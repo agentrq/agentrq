@@ -17,6 +17,9 @@ import (
 type Deployment struct {
 	Domain  string
 	BaseURL string
+	// BasePath is the path the web app is served under in every region, as in
+	// /agentrq; BaseURL has it already.
+	BasePath string
 	// Secure hands the MCP hosts out as https, as an https BaseURL does.
 	Secure bool
 	// Region comes before each host name, as in us.app.example.com. Empty,
@@ -86,7 +89,20 @@ func (d Deployment) DefaultAppURL() string {
 	if d.Region == "" || !d.hasMCPHosts() {
 		return ""
 	}
-	return d.scheme() + d.host("app")
+	return d.appHostURL()
+}
+
+// appHostURL is the web app's at its host, whatever BaseURL is.
+func (d Deployment) appHostURL() string { return d.scheme() + d.host("app") + d.BasePath }
+
+// RegionAppURL is the web app's in a region, this one's included; none where
+// regions have no hosts of their own.
+func (d Deployment) RegionAppURL(region string) string {
+	if region == d.Region {
+		return d.AppURL()
+	}
+	d.Region = region
+	return d.DefaultAppURL()
 }
 
 // OwnHosts are the hosts of the app and CoreMCP; none for a local domain.

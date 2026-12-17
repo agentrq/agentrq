@@ -36,7 +36,7 @@
       <p class="font-mono text-xs text-zinc-500">you → task → agent → you</p>
     </aside>
 
-    <div class="grow min-w-0 flex flex-col items-center justify-center lg:p-4 overflow-y-auto">
+    <div class="grow min-w-0 flex flex-col items-center justify-center-safe lg:p-4 overflow-y-auto">
       <div class="w-full max-w-md p-8 bg-white dark:bg-zinc-900 rounded-3xl shadow-2xl border border-gray-100 dark:border-zinc-800 lg:max-w-sm lg:p-0 lg:bg-transparent lg:dark:bg-transparent lg:rounded-none lg:shadow-none lg:border-0">
         <div class="mb-10 text-center lg:hidden">
           <div class="w-16 h-16 bg-black dark:bg-white rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-xl transform rotate-3">
@@ -53,11 +53,13 @@
           </p>
         </div>
         <div class="hidden lg:block mb-8">
-          <h1 class="text-[26px] font-bold leading-tight tracking-tight text-gray-900 dark:text-zinc-50 mb-2">{{ admin ? 'Admin sign in' : 'Sign in' }}</h1>
-          <p class="text-sm text-gray-500 dark:text-zinc-400">{{ admin ? 'Paste the root access token of this server.' : 'Continue to your workspaces and agents.' }}</p>
+          <h1 class="text-[26px] font-bold leading-tight tracking-tight text-gray-900 dark:text-zinc-50 mb-2">{{ admin ? 'Admin sign in' : signUp ? 'Create your account' : 'Sign in' }}</h1>
+          <p class="text-sm text-gray-500 dark:text-zinc-400">{{ admin ? 'Paste the root access token of this server.' : signUp ? 'Set up your workspaces and agents.' : 'Continue to your workspaces and agents.' }}</p>
         </div>
 
-        <div class="space-y-4">
+        <h1 v-if="signUp" class="mb-6 text-center text-lg font-bold text-gray-900 dark:text-zinc-50 lg:hidden">Create your account</h1>
+
+        <div ref="step" class="space-y-4">
           <div v-if="loadingConfig" class="flex justify-center py-6">
             <svg class="animate-spin h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -65,10 +67,45 @@
             </svg>
           </div>
 
+          <form v-else-if="choosingRegion" data-test="region-chooser" class="space-y-4" novalidate @submit.prevent="continueInRegion">
+            <RegionChooser v-model="pickedRegion" :regions="regions.all" :error="regionError" />
+            <button type="submit" :class="SUBMIT">Continue</button>
+          </form>
+
           <template v-else>
+            <p v-if="signUpRegion" data-test="sign-up-region" class="flex items-center justify-between gap-3 text-sm text-gray-500 dark:text-zinc-400">
+              <span class="min-w-0 truncate" :title="signUpRegion.name">Region: <span class="font-bold text-gray-900 dark:text-zinc-50">{{ signUpRegion.name }}</span></span>
+              <router-link :to="pageLink('/signup')" aria-label="Change region" :class="TEXT_LINK">Change</router-link>
+            </p>
+
+            <div v-if="noAccount" role="alert" data-test="no-account" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl space-y-3 text-sm text-gray-500 dark:text-zinc-400">
+              <div>
+                <p class="font-bold text-gray-900 dark:text-zinc-50">No account in {{ regions.current.name }}</p>
+                <p class="mt-1">{{ regions.others.length ? 'Create one here, or sign in to the region your account is in.' : 'Create one, or sign in with another account.' }}</p>
+              </div>
+              <ul class="space-y-2">
+                <li>
+                  <router-link :to="signUpHere" :title="regions.current.name" class="flex items-center justify-between gap-3 px-3 py-2.5 pointer-coarse:min-h-11 rounded-lg border border-gray-200 dark:border-zinc-700 font-bold text-gray-900 dark:text-zinc-50 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
+                    <span class="min-w-0 truncate">Create an account in {{ regions.current.name }}</span>
+                    <svg class="w-4 h-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
+                  </router-link>
+                </li>
+                <li v-for="r in regions.others" :key="r.id">
+                  <a :href="`${r.appUrl}/login`" :title="r.name" class="flex items-center justify-between gap-3 px-3 py-2.5 pointer-coarse:min-h-11 rounded-lg border border-gray-200 dark:border-zinc-700 font-bold text-gray-900 dark:text-zinc-50 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
+                    <span class="min-w-0 truncate">Sign in to {{ r.name }}</span>
+                    <svg class="w-4 h-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <p v-else-if="elsewhere" data-test="last-region" class="text-center text-sm text-gray-500 dark:text-zinc-400">
+              You last used {{ elsewhere.name }}. <a :href="`${elsewhere.appUrl}/login`" :class="TEXT_LINK">Sign in there</a>
+            </p>
+
             <p v-if="!admin && signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}</p>
 
-            <a v-if="!admin && !rootLoginEnabled" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect)"
+            <a v-if="!admin && !rootLoginEnabled" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
               <svg width="20" height="20" viewBox="0 0 24 24">
                 <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -79,7 +116,7 @@
               Continue with Google
             </a>
 
-            <a v-if="!admin && githubLoginEnabled" :href="providerLoginUrl(`${API_BASE_URL}/auth/github/login`, redirect)"
+            <a v-if="!admin && githubLoginEnabled" :href="providerLoginUrl(`${API_BASE_URL}/auth/github/login`, redirect, signUpRegion?.id)"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
               <svg class="h-5 w-5 text-gray-900 dark:text-zinc-100" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
@@ -88,7 +125,7 @@
             </a>
 
             <template v-if="!admin">
-              <a v-for="p in oauth2Providers" :key="p.id" data-test="oauth2-login" :href="providerLoginUrl(`${API_BASE_URL}/auth/oauth2/${encodeURIComponent(p.id)}/login`, redirect)"
+              <a v-for="p in oauth2Providers" :key="p.id" data-test="oauth2-login" :href="providerLoginUrl(`${API_BASE_URL}/auth/oauth2/${encodeURIComponent(p.id)}/login`, redirect, signUpRegion?.id)"
                 class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
                 <img v-if="p.iconUrl && !brokenIcons.has(p.id)" :src="p.iconUrl" alt="" width="20" height="20" class="h-5 w-5 object-contain" @error="brokenIcons.add(p.id)" />
                 <svg v-else class="h-5 w-5 text-gray-900 dark:text-zinc-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -121,12 +158,17 @@
               <button
                 type="submit"
                 :disabled="loggingIn"
-                class="w-full py-4 bg-gray-900 dark:bg-zinc-800 text-white dark:text-zinc-200 font-bold rounded-2xl hover:bg-black dark:hover:bg-zinc-700 transform active:scale-[0.98] transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                :class="SUBMIT"
               >
                 {{ loggingIn ? 'Verifying...' : admin ? 'Sign in' : 'Access Pipeline' }}
               </button>
             </form>
           </template>
+
+          <p v-if="!loadingConfig && (signUp || (!admin && regions.current && !noAccount))" data-test="other-page" class="text-center text-sm text-gray-500 dark:text-zinc-400">
+            <template v-if="signUp">Already have an account? <router-link :to="pageLink('/login')" :class="TEXT_LINK">Sign in</router-link></template>
+            <template v-else>New to AgentRQ? <router-link :to="pageLink('/signup')" :class="TEXT_LINK">Create an account</router-link></template>
+          </p>
 
           <div class="mt-8 flex items-center justify-between pt-6 border-t border-gray-100 dark:border-zinc-800 text-[11px] font-bold text-gray-500 dark:text-zinc-500">
             <div class="flex gap-4">
@@ -142,15 +184,21 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { API_BASE_URL, adminLogin } from '../api'
-import { loginRedirect, providerLoginUrl, loginErrorMessage } from '../utils/loginRedirect'
+import RegionChooser from '../components/RegionChooser.vue'
+import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
+import { readRegions, lastRegion } from '../utils/regions'
 import { PUBLIC_STATS, formatCount, followPublicStats } from '../utils/publicStats'
 
 // The operator's sign-in at /admin/login: the same page, with only the root
-// token form, opening an admin session rather than a user's.
-defineProps({ admin: { type: Boolean, default: false } })
+// token form, opening an admin session rather than a user's. At /signup it
+// makes an account, in a region chosen first when the server has regions.
+const props = defineProps({ admin: { type: Boolean, default: false }, signUp: { type: Boolean, default: false } })
+
+const SUBMIT = 'w-full py-4 bg-gray-900 dark:bg-zinc-800 text-white dark:text-zinc-200 font-bold rounded-2xl hover:bg-black dark:hover:bg-zinc-700 transform active:scale-[0.98] transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed'
+const TEXT_LINK = 'inline-flex items-center pointer-coarse:min-h-11 font-bold text-gray-900 dark:text-zinc-50 underline underline-offset-2'
 
 const router = useRouter()
 // Set when an MCP client's authorize step, or a site on the server's
@@ -158,7 +206,7 @@ const router = useRouter()
 const route = useRoute()
 const rawRedirect = route.query.redirect_url
 // Why the server sent a provider sign-in back here, such as no verified email.
-const signInError = loginErrorMessage(route.query.error)
+const signInError = computed(() => (props.signUp ? '' : loginErrorMessage(route.query.error)))
 const allowedRedirectDomains = ref([])
 const redirect = computed(() => loginRedirect(rawRedirect, window.location.origin, allowedRedirectDomains.value))
 const rootLoginEnabled = ref(false)
@@ -168,6 +216,43 @@ const oauth2Providers = ref([])
 // Icons that failed to load, such as in the desktop app, show a key instead.
 const brokenIcons = reactive(new Set())
 const loadingConfig = ref(true)
+
+const regions = ref(readRegions({}))
+// The region is in the address once chosen, so Back returns to the choice, and
+// another region's page can send someone here with it made.
+const signUpRegion = computed(() => (props.signUp && regions.value.current && route.query.region === regions.value.current.id ? regions.value.current : null))
+const choosingRegion = computed(() => props.signUp && !!regions.value.current && !signUpRegion.value)
+const pickedRegion = ref('')
+const regionError = ref('')
+watch(pickedRegion, () => { regionError.value = '' })
+const noAccount = computed(() => !props.admin && !props.signUp && !!regions.value.current && route.query.error === NO_ACCOUNT_IN_REGION)
+// Another region this browser was last signed in to, offered at sign-in.
+const elsewhere = computed(() => (props.admin || props.signUp ? undefined : regions.value.others.find((r) => r.id === lastRegion())))
+
+// The other of the two pages, keeping where the person is going after it.
+const pageLink = (path) => ({ path, query: redirect.value ? { redirect_url: redirect.value } : {} })
+// Straight to the providers, as the region is the one the person just tried.
+const signUpHere = computed(() => {
+  const to = pageLink('/signup')
+  return { ...to, query: { ...to.query, region: regions.value.current.id } }
+})
+
+function continueInRegion() {
+  const picked = regions.value.all.find((r) => r.id === pickedRegion.value)
+  if (!picked) regionError.value = 'Choose a region to continue.'
+  else if (picked === regions.value.current) router.push({ path: '/signup', query: { ...route.query, region: picked.id } })
+  else window.location.assign(`${picked.appUrl}/signup?region=${picked.id}`)
+}
+
+// Choosing, Change and the other page each replace the control that had the
+// focus. Not on arrival, where a focused radio would look like a chosen one.
+const step = useTemplateRef('step')
+watch(() => route.fullPath, async () => {
+  await nextTick()
+  // One selector at a time: a list would take whichever comes first in the page.
+  const at = (selector) => step.value?.querySelector(selector)
+  ;(at('input:checked') ?? at('input') ?? at('a[href*="/auth/"]'))?.focus()
+})
 
 // The server's live totals: null until the first event, so nothing shows
 // where they cannot be streamed.
@@ -196,6 +281,9 @@ onMounted(async () => {
     if (data && Array.isArray(data.allowedRedirectDomains)) {
       allowedRedirectDomains.value = data.allowedRedirectDomains
     }
+    regions.value = readRegions(data)
+    const hint = [route.query.region, lastRegion()].find((id) => regions.value.all.some((r) => r.id === id))
+    pickedRegion.value = hint ?? ''
   } catch (err) {
     console.warn('Failed to fetch auth config:', err)
   } finally {

@@ -102,6 +102,12 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 		return nil, err
 	}
 
+	// An account can't move to another region, so none is made in one its
+	// owner did not choose.
+	if c.region != "" && !req.Root && req.SignUpRegion != c.region {
+		return nil, entity.ErrNoAccountInRegion
+	}
+
 	// Not found: a new account, if the license has room for it beside the
 	// seats others hold, open invitations included: a stranger must not
 	// take the seat an invitation holds, or the invitation would fail. Two

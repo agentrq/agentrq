@@ -85,6 +85,7 @@ describe('routes', () => {
       '/workflows',
       '/workflows/:id',
       '/login',
+      '/signup',
       '/license-locked',
       // A team's pages that Me has too: the same page, of its shared work.
       '/teams/:teamId/tasks/:filter',
@@ -118,9 +119,9 @@ describe('routes', () => {
   // An invitation link may be opened signed out; the page offers the sign-in
   // itself and comes back to the link after it.
   // And the locked page, shown while everything else is refused.
-  it('marks only the login route, the invitation link and the locked page public', () => {
+  it('marks only the login and sign-up routes, the invitation link and the locked page public', () => {
     const publicRoutes = routes.filter((r) => r.meta?.public).map((r) => r.path)
-    expect(publicRoutes).toEqual(['/invite', '/login', '/license-locked'])
+    expect(publicRoutes).toEqual(['/invite', '/login', '/signup', '/license-locked'])
   })
 
   it('lazy-loads every view, so no route pulls its component into the entry chunk', () => {

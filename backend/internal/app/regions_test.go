@@ -130,7 +130,7 @@ func TestAuthConfigTellsTheRegions(t *testing.T) {
 	a := newTestApp(t, func(c *Config) { c.RegionCtrl = startedRegions(t) })
 	rec := httptest.NewRecorder()
 	a.server.(http.Handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/auth/config", nil))
-	if body := rec.Body.String(); !strings.Contains(body, `"regions":[{"id":"us","name":"United States"}]`) || !strings.Contains(body, `"region":"us"`) {
+	if body := rec.Body.String(); !strings.Contains(body, `"regions":[{"id":"us","name":"United States","appUrl":"`) || !strings.Contains(body, `"region":"us"`) {
 		t.Fatalf("auth config = %s", body)
 	}
 }

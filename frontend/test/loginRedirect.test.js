@@ -62,6 +62,12 @@ describe('providerLoginUrl', () => {
       .toBe(`/api/v1/auth/github/login?redirect_url=${encodeURIComponent(authorize)}`)
   })
 
+  it('carries the region to sign up in', () => {
+    expect(providerLoginUrl('/api/v1/auth/github/login', null, 'us')).toBe('/api/v1/auth/github/login?region=us')
+    expect(providerLoginUrl('/api/v1/auth/github/login', authorize, 'us'))
+      .toBe(`/api/v1/auth/github/login?redirect_url=${encodeURIComponent(authorize)}&region=us`)
+  })
+
   it('is the bare route without one', () => {
     expect(providerLoginUrl('/api/v1/auth/github/login', null)).toBe('/api/v1/auth/github/login')
   })
@@ -72,6 +78,7 @@ describe('loginErrorMessage', () => {
     expect(loginErrorMessage('githubEmailUnverified')).toBe('Verify an email address on GitHub, then sign in again.')
     expect(loginErrorMessage('googleEmailUnverified')).toBe('Verify your email address with Google, then sign in again.')
     expect(loginErrorMessage('oauth2EmailUnverified')).toBe('Verify your email address with the sign-in provider, then sign in again.')
+    expect(loginErrorMessage('signInExpired')).toBe("This sign-in can't be finished: it took too long, or wasn't started on this page. Start again.")
   })
 
   it.each([

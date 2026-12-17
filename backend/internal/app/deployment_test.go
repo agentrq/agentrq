@@ -138,3 +138,25 @@ func TestTokenRegion(t *testing.T) {
 		}
 	}
 }
+
+// The login page and a refused token send a person to the same address of
+// another region, base path and all.
+func TestARefusedTokenAndTheLoginPageNameOneAddress(t *testing.T) {
+	for _, base := range []string{"", "agentrq/", "/agentrq"} {
+		cfg := Config{Regions: regionConfig("eu", false)}
+		cfg.App.Domain, cfg.App.BasePath, cfg.App.CookieSecure = "example.com", base, "true"
+		d := newDeployment(cfg)
+		want := "https://us.app.example.com" + normalBasePath(base)
+		if got, page := tokenRegion(hostsConfig(cfg, d)).Others["us"].App, d.RegionAppURL("us"); got != want || page != want {
+			t.Errorf("base %q: token names %q, login page %q, want %q", base, got, page, want)
+		}
+		if got := d.AppURL(); got != "https://eu.app.example.com"+normalBasePath(base) {
+			t.Errorf("base %q: own address %q", base, got)
+		}
+	}
+	for in, want := range map[string]string{"": "", "/": "", "a/b/": "/a/b", "//evil.example": "", "/\\evil": ""} {
+		if got := normalBasePath(in); got != want {
+			t.Errorf("normalBasePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

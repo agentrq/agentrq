@@ -32,13 +32,19 @@ export function loginRedirect(raw, origin, allowedDomains = []) {
 }
 
 /**
- * A provider's login route, carrying the return address when there is one.
+ * A provider's login route, carrying the return address when there is one, and
+ * the region to make an account in when the person is signing up.
  *
  * @param {string} route e.g. `/api/v1/auth/github/login`
  * @param {string|null} redirect from {@link loginRedirect}
+ * @param {string} [region] the id of this server's region
  */
-export function providerLoginUrl(route, redirect) {
-  return redirect ? `${route}?redirect_url=${encodeURIComponent(redirect)}` : route
+export function providerLoginUrl(route, redirect, region = '') {
+  const query = [
+    redirect && `redirect_url=${encodeURIComponent(redirect)}`,
+    region && `region=${encodeURIComponent(region)}`,
+  ].filter(Boolean).join('&')
+  return query ? `${route}?${query}` : route
 }
 
 /**
@@ -51,7 +57,11 @@ const LOGIN_ERRORS = {
   googleEmailUnverified: 'Verify your email address with Google, then sign in again.',
   licenseUserLimit: "This server's license has no room for another account. Ask the server's admin.",
   oauth2EmailUnverified: 'Verify your email address with the sign-in provider, then sign in again.',
+  signInExpired: "This sign-in can't be finished: it took too long, or wasn't started on this page. Start again.",
 }
+
+/** The code for someone with no account in this region, which the page answers with links rather than a line. */
+export const NO_ACCOUNT_IN_REGION = 'noAccountInRegion'
 
 /**
  * @param {unknown} code the `error` query value

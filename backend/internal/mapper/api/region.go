@@ -10,10 +10,11 @@ import (
 )
 
 // FromRegionEntitiesToViews is never nil, so a page can read it as a list.
-func FromRegionEntitiesToViews(es []entity.Region) []view.Region {
+// appURL is the web app's address in a region.
+func FromRegionEntitiesToViews(es []entity.Region, appURL func(id string) string) []view.Region {
 	out := make([]view.Region, len(es))
 	for i, e := range es {
-		out[i] = view.Region{ID: e.ID, Name: e.Name}
+		out[i] = view.Region{ID: e.ID, Name: e.Name, AppURL: appURL(e.ID)}
 	}
 	return out
 }
