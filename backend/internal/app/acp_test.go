@@ -16,6 +16,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
 
@@ -95,6 +96,11 @@ func TestACPTokenAuth(t *testing.T) {
 		},
 		"a token whose workspace is not an id is unauthorized": func() (string, error) {
 			return tokens.CreateMCPToken(user, "not-an-id!", "access")
+		},
+		"a token naming two workspaces is unauthorized": func() (string, error) {
+			return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+				Subject: user, Audience: jwt.ClaimStrings{ws7, monoflake.ID(8).String(), "access"},
+			}).SignedString([]byte("acp-test-secret"))
 		},
 		"a token with no user is unauthorized": func() (string, error) { return tokens.CreateMCPToken("", ws7, "access") },
 		"a token from another secret is unauthorized": func() (string, error) {

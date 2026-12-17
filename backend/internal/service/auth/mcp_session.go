@@ -22,9 +22,15 @@ const mcpSessionKeyLabel = "agentrq mcp session"
 // anything.
 type mcpSessionClaims struct {
 	jwt.RegisteredClaims
+	WorkspaceClaims
 	ProtocolVersion string `json:"pv,omitempty"`
 	ClientName      string `json:"cn,omitempty"`
 	ClientVersion   string `json:"cv,omitempty"`
+}
+
+// Validate is called by the jwt parser.
+func (c mcpSessionClaims) Validate() error {
+	return c.WorkspaceClaims.agreesWith(c.Audience)
 }
 
 // deriveKey is the key for one use of secret: HMAC-SHA256 of the label.
@@ -46,6 +52,7 @@ func (s *tokenService) CreateMCPSessionToken(_ context.Context, userID, workspac
 			Audience: jwt.ClaimStrings{workspaceID},
 			IssuedAt: jwt.NewNumericDate(now),
 		},
+		WorkspaceClaims: workspaceClaims(workspaceID),
 		ProtocolVersion: session.ProtocolVersion,
 		ClientName:      session.ClientName,
 		ClientVersion:   session.ClientVersion,
