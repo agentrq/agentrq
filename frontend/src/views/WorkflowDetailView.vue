@@ -6,7 +6,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted } from 'vue';
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   getWorkflow, updateWorkflow, fetchWorkflowSteps, createWorkflowStep,
@@ -18,14 +18,12 @@ import { useTooltipStore } from '../stores/tooltipStore';
 import { useToasts } from '../composables/useToasts';
 import { insertAtCursor } from '../utils/insertAtCursor';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
-import {
-  emittedEventTooltip,
-  eventLabel,
-  nodeTooltip,
-  paletteTooltip,
-  workspaceLabel,
-} from '../composables/useWorkflowLabels';
-import { columnOffsets, enforceEdgeGaps, nodeWidth } from '../composables/useWorkflowLayout';
+import { eventLabel, nodeTooltip, workspaceLabel } from '../composables/useWorkflowLabels';
+import { columnOffsets, enforceEdgeGaps, sharedWidth, stackOrder } from '../composables/useWorkflowLayout';
+import { agentClientName } from '../composables/useAgentSummary';
+import AgentLogo from '../components/AgentLogo.vue';
+import FormField from '../components/FormField.vue';
+import ModalShell from '../components/ModalShell.vue';
 import DeleteModal from '../components/DeleteModal.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
@@ -55,14 +53,11 @@ const mode = ref('graph');
 // dragged gets an entry in `positions` and stops being auto-placed; clearing
 // that entry returns it to the automatic spot.
 
-// Box widths follow their labels, see useWorkflowLayout.
-const ROW_HEIGHT = 104;
-// Boxes render at exactly these heights, so an edge anchored at half of one
-// meets the box at its middle.
-const NODE_HEIGHT = 40;
-// A step that emits an event renders a second line, so it is taller than the
-// base node. Row spacing has to clear the taller one or branches collide.
-const NODE_HEIGHT_WITH_EMIT = 60;
+// On a phone none of this applies: the boxes stack, see stackOrder.
+const ROW_HEIGHT = 88;
+// Every box renders at exactly this height (h-[68px]), so an edge anchored at
+// half of it meets the box at its middle.
+const NODE_HEIGHT = 68;
 const CANVAS_PADDING = 32;
 
 const positions = ref({});
@@ -264,9 +259,8 @@ const graph = computed(() => {
       step,
       label: workspaceName(step.workspaceId),
       column: source.column + 1,
-      // A step that emits carries a second line, so its box is taller. Edges
-      // anchor to the middle, which only lands right if the height is real.
-      height: step.emitEventId ? NODE_HEIGHT_WITH_EMIT : NODE_HEIGHT,
+      title: step.title,
+      height: NODE_HEIGHT,
     };
     nodes.push(node);
     edges.push({ from: source, to: node });
@@ -306,6 +300,7 @@ const graph = computed(() => {
           trigger,
           eventId,
           label: triggerTargetName(trigger),
+          title: trigger.title,
           column: source.column + 1,
           height: NODE_HEIGHT,
         };
@@ -396,9 +391,10 @@ const graph = computed(() => {
   for (const node of nodes) if (!hasParent.has(node)) assignRow(node);
   for (const node of nodes) assignRow(node);
 
+  const boxWidth = sharedWidth(nodes);
   for (const node of nodes) {
     node.row = rowOf.get(node) ?? 0;
-    node.width = nodeWidth(node, node.kind === 'step' && node.step.emitEventId ? eventName(node.step.emitEventId) : '');
+    node.width = boxWidth;
   }
 
   const columnX = columnOffsets(nodes, CANVAS_PADDING);
@@ -412,7 +408,7 @@ const graph = computed(() => {
   const width = Math.max(...nodes.map(n => n.x + n.width), 0) + CANVAS_PADDING;
   const height = Math.max(...nodes.map(n => n.y + n.height), 0) + CANVAS_PADDING;
 
-  return { nodes, edges, width, height };
+  return { nodes: stackOrder(nodes, edges), edges, width, height };
 });
 
 /** A curve from the right edge of one node to the left edge of the next. */
@@ -463,102 +459,45 @@ function wouldCreateCycle(fromEventId, emitEventId) {
   return false;
 }
 
-/** Events a step may legally emit: everything that would not close a loop. */
-function legalEmitEvents(step) {
-  return events.value.filter(ev => !wouldCreateCycle(step.eventId, ev.id));
-}
-
-// ── Drag and drop ─────────────────────────────────────────────────────────────
-// Palette items carry their kind, and a node only accepts the kind the
-// alternation allows — a workspace onto an event, an event onto a workspace.
-// Illegal targets never highlight, so a mistake is not expressible.
-
-const dragItem = ref(null);
-const dropTarget = ref(null);
-
-function startPaletteDrag(kind, id, e) {
-  dragItem.value = { kind, id };
-  try { e.dataTransfer.setData('text/plain', `${kind}:${id}`); } catch { /* Firefox */ }
-  e.dataTransfer.effectAllowed = 'copy';
-}
-
-// The item is passed explicitly rather than read from `dragItem`, because the
-// drop handler has to clear that state before awaiting the API call — reading
-// the ref here made every drop evaluate against an already-cleared item and
-// silently do nothing.
-function canDropOn(node, item = dragItem.value) {
-  if (!item) return false;
-  // A global subscriber belongs to the event, not this workflow, so nothing
-  // dropped here could be saved.
-  if (node.kind === 'global' || node.kind === 'global-event') return false;
-  if (node.kind === 'event') return item.kind === 'workspace';
-  if (node.kind === 'step') {
-    if (item.kind !== 'event') return false;
-    if (node.step.emitEventId) return false; // a step emits at most one event
-    return !wouldCreateCycle(node.step.eventId, item.id);
-  }
-  return false;
-}
-
-function onNodeDragOver(node, e) {
-  if (!canDropOn(node)) return;
-  e.preventDefault();
-  e.dataTransfer.dropEffect = 'copy';
-  dropTarget.value = nodeKey(node);
-}
-
-function onNodeDragLeave(node) {
-  if (dropTarget.value === nodeKey(node)) dropTarget.value = null;
-}
-
-async function onNodeDrop(node, e) {
-  e.preventDefault();
-  const item = dragItem.value;
-  dropTarget.value = null;
-  dragItem.value = null;
-  if (!canDropOn(node, item)) return;
-
-  if (node.kind === 'event' && item.kind === 'workspace') {
-    openStepFormForNew(node.eventId, item.id);
-  } else if (node.kind === 'step' && item.kind === 'event') {
-    await setStepEmit(node.step, item.id);
-  }
-}
+/** Events the open step may emit: everything that would not close a loop. */
+const legalEmitEvents = computed(() => events.value.filter(ev => !wouldCreateCycle(stepForm.value.eventId, ev.id)));
 
 // ── Node repositioning ────────────────────────────────────────────────────────
 
-const draggingNode = ref(null);
+let draggingNode = null;
+// A press that moved is a drag, and must not also open the step it ends on.
+let dragged = false;
+const DRAG_THRESHOLD = 4;
 
 function startNodeDrag(node, e) {
-  // Left button only, and never from the palette-drop path.
   if (e.button !== 0) return;
-  draggingNode.value = {
-    key: nodeKey(node),
-    offsetX: e.clientX - node.x,
-    offsetY: e.clientY - node.y,
-  };
+  dragged = false;
+  // Stacked on a phone, a box has no position to change.
+  if (getComputedStyle(e.currentTarget).position !== 'absolute') return;
+  draggingNode = { key: nodeKey(node), x: node.x, y: node.y, startX: e.clientX, startY: e.clientY };
   window.addEventListener('pointermove', onNodeDragMove);
   window.addEventListener('pointerup', endNodeDrag, { once: true });
 }
 
 function onNodeDragMove(e) {
-  const drag = draggingNode.value;
-  if (!drag) return;
+  const { key, x, y, startX, startY } = draggingNode;
+  const dx = e.clientX - startX;
+  const dy = e.clientY - startY;
+  if (!dragged && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+  dragged = true;
   positions.value = {
     ...positions.value,
-    [drag.key]: {
-      x: Math.max(0, Math.round(e.clientX - drag.offsetX)),
-      y: Math.max(0, Math.round(e.clientY - drag.offsetY)),
-    },
+    [key]: { x: Math.max(0, Math.round(x + dx)), y: Math.max(0, Math.round(y + dy)) },
   };
 }
 
 async function endNodeDrag() {
   window.removeEventListener('pointermove', onNodeDragMove);
-  if (!draggingNode.value) return;
-  draggingNode.value = null;
-  await persistLayout();
+  draggingNode = null;
+  if (dragged) await persistLayout();
 }
+
+const hasManualLayout = computed(() => Object.keys(positions.value).length > 0);
 
 async function persistLayout() {
   try {
@@ -580,7 +519,7 @@ async function resetLayout() {
 // ── Step editor ───────────────────────────────────────────────────────────────
 // A step is a task template, so its title and instructions are the substance of
 // what the agent will actually be asked to do. Generating them silently made
-// every step say the same uninformative thing, so a drop opens this form
+// every step say the same uninformative thing, so adding one opens this form
 // instead of writing a placeholder.
 
 // Template tokens the consumer substitutes at fire time. Declared here rather
@@ -596,13 +535,13 @@ const savingStep = ref(false);
 const bodyInputRef = ref(null);
 const titleInputRef = ref(null);
 
-/** Open the editor for a workspace being added to an event. */
-function openStepFormForNew(eventId, workspaceId) {
+/** Open the editor for a step that runs when an event fires. */
+function openStepFormForNew(eventId) {
   stepForm.value = {
     mode: 'create',
     eventId,
-    workspaceId,
-    title: `${eventName(eventId)} → ${workspaceName(workspaceId)}`,
+    workspaceId: '',
+    title: '',
     body: TOKEN_PAYLOAD,
     assignee: 'agent',
     allowAllCommands: false,
@@ -613,6 +552,10 @@ function openStepFormForNew(eventId, workspaceId) {
 
 /** Open the editor for an existing step, so instructions stay changeable. */
 function openStepFormForEdit(step) {
+  if (dragged) {
+    dragged = false;
+    return;
+  }
   stepForm.value = {
     mode: 'edit',
     eventId: step.eventId,
@@ -661,6 +604,10 @@ async function insertSubject() {
 async function saveStepForm() {
   const form = stepForm.value;
   if (!form) return;
+  if (!form.workspaceId) {
+    notifyError('Choose a workspace');
+    return;
+  }
   if (!form.title.trim()) {
     notifyError('Title is required');
     return;
@@ -704,28 +651,6 @@ async function saveStepForm() {
   }
 }
 
-// A step's emitted event is part of the row, and there is no PATCH for a step,
-// so changing it is a delete plus a create. Ordering matters: create first
-// would momentarily double the fan-out for that event.
-async function setStepEmit(step, emitEventId) {
-  try {
-    await deleteWorkflowStep(workflowId, step.id);
-    const data = await createWorkflowStep(workflowId, {
-      eventId: step.eventId,
-      workspaceId: step.workspaceId,
-      emitEventId,
-      title: step.title,
-      body: step.body,
-      assignee: step.assignee,
-      allowAllCommands: step.allowAllCommands,
-    });
-    steps.value = [...steps.value.filter(s => s.id !== step.id), data.workflowStep];
-  } catch (e) {
-    notifyError(e.message);
-    await loadSteps();
-  }
-}
-
 async function removeStep(step) {
   try {
     await deleteWorkflowStep(workflowId, step.id);
@@ -733,10 +658,6 @@ async function removeStep(step) {
   } catch (e) {
     notifyError(e.message);
   }
-}
-
-async function clearStepEmit(step) {
-  await setStepEmit(step, '');
 }
 
 async function setStartEvent(eventId) {
@@ -801,6 +722,20 @@ const MODES = [
   { value: 'text', label: 'Text', test: 'workflow-mode-text' },
   { value: 'runs', label: 'Runs', test: 'workflow-mode-runs' },
 ];
+// Dashed: it runs, but this workflow does not own it, so it is not edited here.
+const NODE_LOOK = {
+  event: 'bg-violet-50 dark:bg-violet-900/20 border-violet-200 dark:border-violet-900/60',
+  'global-event': 'bg-violet-50/40 dark:bg-violet-900/10 border-dashed border-violet-200 dark:border-violet-900/50',
+  step: 'bg-white dark:bg-zinc-900 border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-600',
+  global: 'bg-gray-50/60 dark:bg-zinc-900/40 border-dashed border-gray-300 dark:border-zinc-700',
+};
+const TOKEN_CHIP = 'text-[10px] font-mono text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/40 px-1.5 py-0.5 rounded transition-colors';
+
+const isEvent = (node) => node.kind === 'event' || node.kind === 'global-event';
+
+/** The agent attached to a box's workspace, for its icon. */
+const agentOf = (node) => agentClientName(workspacesById.value[(node.step ?? node.trigger).workspaceId]);
+
 const ASSIGNEES = [
   { value: 'agent', label: 'Agent', test: 'step-assignee-agent' },
   { value: 'human', label: 'Human', test: 'step-assignee-human' },
@@ -865,6 +800,7 @@ function confirmDeleteStep(step) {
 
 async function handleDeleteStep() {
   if (deletingStep.value) await removeStep(deletingStep.value);
+  closeStepForm();
   showDeleteStepModal.value = false;
   deletingStep.value = null;
 }
@@ -914,6 +850,7 @@ onWebMCPChange(async () => {
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
+        <button v-if="mode === 'graph' && hasManualLayout" type="button" data-test="layout-reset" @click="resetLayout" class="hidden lg:inline-flex" :class="CANCEL_BUTTON">Reset Layout</button>
         <SegmentedControl uppercase :options="MODES" :model-value="mode" @update:model-value="switchMode" aria-label="View" />
       </div>
     </div>
@@ -939,281 +876,89 @@ onWebMCPChange(async () => {
 
       <!-- ── Graph mode ── -->
       <template v-else-if="mode === 'graph'">
-        <div class="flex gap-4 items-start">
-          <!-- Palette -->
-          <div class="shrink-0 w-48 space-y-4">
-            <div>
-              <h3 class="text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-widest mb-2">Workspaces</h3>
-              <p class="text-[10px] text-gray-400 dark:text-zinc-500 mb-2 leading-snug">Drag onto an event to subscribe it</p>
-              <div class="space-y-1 max-h-52 overflow-y-auto custom-scrollbar pr-1">
-                <div
-                  v-for="ws in workspaceStore.workspaces"
-                  :key="ws.id"
-                  draggable="true"
-                  @dragstart="startPaletteDrag('workspace', ws.id, $event)"
-                  @dragend="dragItem = null; dropTarget = null"
-                  @mouseenter="tooltipStore.show($event, paletteTooltip('workspace', ws.name), 'right')"
-                  @mouseleave="tooltipStore.hide()"
-                  class="px-2.5 py-1.5 text-[11px] font-semibold text-gray-700 dark:text-zinc-300 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-lg cursor-grab active:cursor-grabbing hover:border-gray-300 dark:hover:border-zinc-600 transition-all truncate">
-                  {{ ws.name }}
-                </div>
+        <!-- Columns joined by arrows on a wide screen. Below lg the same boxes
+             stack in reading order, so nothing scrolls sideways. -->
+        <div class="lg:overflow-auto custom-scrollbar lg:border lg:border-gray-200 lg:dark:border-zinc-800 lg:rounded-xl lg:bg-gray-50/50 lg:dark:bg-zinc-950/50">
+          <div class="relative flex flex-col gap-2.5 lg:block lg:w-[var(--canvas-w)] lg:h-[var(--canvas-h)]" :style="{ '--canvas-w': graph.width + 'px', '--canvas-h': graph.height + 'px' }">
+            <!-- Edges. currentColor + a text class is how the rest of the app
+                 gets theme-aware SVG. -->
+            <svg class="hidden lg:block absolute inset-0 pointer-events-none text-gray-300 dark:text-zinc-600" :width="graph.width" :height="graph.height">
+              <defs>
+                <marker id="wf-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 3 1 L 8 5 L 3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </marker>
+              </defs>
+              <path
+                v-for="(edge, i) in graph.edges"
+                :key="i"
+                :d="edgePath(edge)"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                :stroke-dasharray="edge.global ? '4 3' : undefined"
+                :opacity="edge.global ? 0.6 : 1"
+                marker-end="url(#wf-arrow)" />
+            </svg>
+
+            <div
+              v-for="node in graph.nodes"
+              :key="nodeKey(node)"
+              data-test="workflow-node"
+              class="relative lg:absolute lg:left-[var(--x)] lg:top-[var(--y)] lg:w-[var(--w)] h-[68px] px-3.5 flex flex-col justify-center gap-1 select-none rounded-xl border transition-colors lg:cursor-grab lg:active:cursor-grabbing"
+              :style="{ '--x': node.x + 'px', '--y': node.y + 'px', '--w': node.width + 'px' }"
+              :class="NODE_LOOK[node.kind]"
+              @pointerdown="startNodeDrag(node, $event)"
+              @mouseenter="tooltipStore.show($event, nodeTooltip(node), 'top')"
+              @mouseleave="tooltipStore.hide()">
+              <!-- The whole box opens its step. Under what else is in it, so a
+                   link on the box still takes its own clicks. -->
+              <button
+                v-if="node.kind === 'step'"
+                type="button"
+                data-test="step-edit"
+                :aria-label="`Edit step: ${node.title}`"
+                @click="openStepFormForEdit(node.step)"
+                class="absolute inset-0 rounded-xl cursor-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"></button>
+
+              <div class="flex items-center gap-2 h-5 text-xs text-gray-500 dark:text-zinc-400 pointer-events-none">
+                <span v-if="isEvent(node)" data-test="node-badge" class="shrink-0 text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded text-violet-700 dark:text-violet-300 bg-violet-100 dark:bg-violet-900/40">{{ node.isStart ? 'Start event' : 'Event' }}</span>
+                <template v-else>
+                  <span v-if="node.trigger?.targetKind" data-test="node-badge" class="shrink-0 text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded text-gray-500 dark:text-zinc-400 bg-gray-100 dark:bg-zinc-800">{{ kindOf(node.trigger).makes }}</span>
+                  <AgentLogo v-else-if="agentOf(node)" :name="agentOf(node)" :size="18" />
+                  <span data-test="node-name" class="min-w-0 truncate">{{ node.label }}</span>
+                </template>
+
+                <button
+                  v-if="node.kind === 'event'"
+                  type="button"
+                  data-test="step-add"
+                  :aria-label="`Add a step to ${node.label}`"
+                  @click="openStepFormForNew(node.eventId)"
+                  @pointerdown.stop
+                  class="ml-auto -mr-2 size-7 pointer-coarse:size-11 pointer-coarse:-mr-3.5 shrink-0 inline-flex items-center justify-center rounded-lg pointer-events-auto cursor-pointer text-violet-500 dark:text-violet-400 hover:bg-violet-100 dark:hover:bg-violet-900/40 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                </button>
+                <!-- Managed on the event, not here: link out rather than
+                     offering an edit this view cannot save. -->
+                <router-link
+                  v-else-if="node.kind === 'global'"
+                  :to="`/events/${node.eventId}`"
+                  @pointerdown.stop
+                  class="ml-auto shrink-0 pointer-events-auto text-[9px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 transition-colors">
+                  global
+                </router-link>
               </div>
-            </div>
-
-            <div>
-              <h3 class="text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-widest mb-2">Events</h3>
-              <p class="text-[10px] text-gray-400 dark:text-zinc-500 mb-2 leading-snug">Drag onto a workspace to emit it on completion</p>
-              <div class="space-y-1 max-h-52 overflow-y-auto custom-scrollbar pr-1">
-                <div
-                  v-for="ev in events"
-                  :key="ev.id"
-                  draggable="true"
-                  @dragstart="startPaletteDrag('event', ev.id, $event)"
-                  @dragend="dragItem = null; dropTarget = null"
-                  @mouseenter="tooltipStore.show($event, paletteTooltip('event', ev.name), 'right')"
-                  @mouseleave="tooltipStore.hide()"
-                  class="px-2.5 py-1.5 text-[11px] font-mono font-semibold text-violet-700 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 border border-violet-100 dark:border-violet-900/40 rounded-lg cursor-grab active:cursor-grabbing hover:border-violet-300 dark:hover:border-violet-700 transition-all truncate">
-                  {{ ev.name }}
-                </div>
-              </div>
-            </div>
-
-            <button
-              @click="resetLayout"
-              class="w-full px-3 py-1.5 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[10px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all active:scale-95">
-              Reset Layout
-            </button>
-          </div>
-
-          <!-- Canvas -->
-          <div class="grow min-w-0 overflow-auto custom-scrollbar border border-gray-200 dark:border-zinc-800 rounded-xl bg-gray-50/50 dark:bg-zinc-950/50">
-            <div class="relative" :style="{ width: graph.width + 'px', height: Math.max(graph.height, 240) + 'px' }">
-              <!-- Edges. currentColor + a text class is how the rest of the app
-                   gets theme-aware SVG. -->
-              <svg class="absolute inset-0 pointer-events-none text-gray-300 dark:text-zinc-700" :width="graph.width" :height="Math.max(graph.height, 240)">
-                <defs>
-                  <marker id="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-                    <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor" />
-                  </marker>
-                </defs>
-                <path
-                  v-for="(edge, i) in graph.edges"
-                  :key="i"
-                  :d="edgePath(edge)"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  :stroke-dasharray="edge.global ? '4 3' : undefined"
-                  :opacity="edge.global ? 0.6 : 1"
-                  marker-end="url(#wf-arrow)" />
-              </svg>
-
-              <!-- Nodes -->
-              <div
-                v-for="node in graph.nodes"
-                :key="nodeKey(node)"
-                class="absolute select-none rounded-xl border transition-shadow flex flex-col justify-center"
-                :style="{ left: node.x + 'px', top: node.y + 'px', width: node.width + 'px', height: node.height + 'px' }"
-                :class="[
-                  node.kind === 'event'
-                    ? 'bg-violet-50 dark:bg-violet-900/20 border-violet-200 dark:border-violet-900/50'
-                    : node.kind === 'global-event'
-                      ? 'bg-violet-50/40 dark:bg-violet-900/10 border-dashed border-violet-200/70 dark:border-violet-900/40'
-                      : node.kind === 'global'
-                      // Dashed and dimmed: it runs, but this workflow does not
-                      // own it, so it cannot be edited from here.
-                      ? 'bg-gray-50/60 dark:bg-zinc-900/40 border-dashed border-gray-300 dark:border-zinc-700'
-                      : 'bg-white dark:bg-zinc-900 border-gray-200 dark:border-zinc-800',
-                  dropTarget === nodeKey(node) ? 'ring-2 ring-black dark:ring-white shadow-lg' : '',
-                  dragItem && !canDropOn(node) ? 'opacity-40' : '',
-                ]"
-                @dragover="onNodeDragOver(node, $event)"
-                @dragleave="onNodeDragLeave(node)"
-                @drop="onNodeDrop(node, $event)">
-                <div class="flex items-center gap-2 px-3 py-2 cursor-grab active:cursor-grabbing" @pointerdown="startNodeDrag(node, $event)">
-                  <span
-                    class="shrink-0 text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded"
-                    :class="node.kind === 'event'
-                      ? 'text-violet-700 dark:text-violet-300 bg-violet-100 dark:bg-violet-900/40'
-                      : node.kind === 'global-event'
-                        ? 'text-violet-600/70 dark:text-violet-400/70 bg-violet-100/60 dark:bg-violet-900/25'
-                        : node.kind === 'global'
-                        ? 'text-gray-500 dark:text-zinc-500 bg-gray-100 dark:bg-zinc-800'
-                        : 'text-gray-600 dark:text-zinc-300 bg-gray-100 dark:bg-zinc-800'">
-                    {{ node.kind === 'event' || node.kind === 'global-event' ? 'event' : node.trigger?.targetKind ? kindOf(node.trigger).makes : 'agent' }}
-                  </span>
-                  <span
-                    @mouseenter="tooltipStore.show($event, nodeTooltip(node), 'top')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="min-w-0 grow truncate text-[11px] font-mono font-semibold"
-                    :class="node.kind === 'global' || node.kind === 'global-event' ? 'text-gray-500 dark:text-zinc-400' : 'text-gray-900 dark:text-zinc-100'">
-                    {{ node.label }}
-                  </span>
-                  <span v-if="node.isStart" class="shrink-0 text-[9px] font-bold uppercase text-emerald-600 dark:text-emerald-400">start</span>
-                  <!-- Managed on the event, not here: link out rather than
-                       offering a delete this view cannot honour. -->
-                  <router-link
-                    v-if="node.kind === 'global'"
-                    :to="`/events/${node.eventId}`"
-                    @click.stop
-                    @mouseenter="tooltipStore.show($event, 'Global subscriber — always runs on this event. Managed in Events.', 'top')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="shrink-0 flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 transition-colors">
-                    <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" />
-                    </svg>
-                    global
-                  </router-link>
-                  <button
-                    v-if="node.kind === 'step'"
-                    data-test="step-edit"
-                    aria-label="Edit step"
-                    @click.stop="openStepFormForEdit(node.step)"
-                    @mouseenter="tooltipStore.show($event, 'Edit task title and instructions', 'top')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="shrink-0 p-0.5 text-gray-300 dark:text-zinc-600 hover:text-gray-700 dark:hover:text-zinc-200 rounded transition-all">
-                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" />
-                    </svg>
-                  </button>
-                  <button
-                    v-if="node.kind === 'step'"
-                    data-test="step-delete"
-                    aria-label="Remove step"
-                    @click.stop="confirmDeleteStep(node.step)"
-                    @mouseenter="tooltipStore.show($event, 'Remove step', 'top')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="shrink-0 p-0.5 text-gray-300 dark:text-zinc-600 hover:text-red-500 dark:hover:text-red-400 rounded transition-all">
-                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                    </svg>
-                  </button>
-                </div>
-                <div v-if="node.kind === 'step' && node.step.emitEventId" class="flex items-center gap-1.5 px-3 pb-1.5 -mt-1">
-                  <span
-                    @mouseenter="tooltipStore.show($event, emittedEventTooltip(eventName(node.step.emitEventId)), 'top')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="min-w-0 grow truncate text-[9px] text-gray-400 dark:text-zinc-500">
-                    emits <span class="font-mono">{{ eventName(node.step.emitEventId) }}</span>
-                  </span>
-                  <!-- Removing the emitted event breaks the chain here, so the
-                       control is coloured as the destructive action it is
-                       rather than reading as part of the label. -->
-                  <button
-                    @click.stop="clearStepEmit(node.step)"
-                    @mouseenter="tooltipStore.show($event, 'Stop emitting this event', 'top')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="shrink-0 flex items-center gap-0.5 px-1 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 hover:text-white dark:hover:text-white hover:bg-red-500 dark:hover:bg-red-500 transition-all">
-                    <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                    </svg>
-                    clear
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="graph.nodes.length <= 1" class="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <p class="text-xs text-gray-400 dark:text-zinc-500">Drag a workspace onto the start event to begin</p>
-              </div>
-            </div>
-
-            <!-- Step editor. The task template is what the agent is actually
-                 asked to do, so it is entered rather than generated. -->
-            <div v-if="stepForm" class="absolute inset-0 z-20 flex items-start justify-center bg-white/70 dark:bg-zinc-950/70 p-4 overflow-y-auto custom-scrollbar">
-              <div class="w-full max-w-md bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-5 space-y-4 shadow-2xl">
-                <div>
-                  <h3 class="text-sm font-bold text-gray-800 dark:text-zinc-200">
-                    {{ stepForm.mode === 'edit' ? 'Edit step' : 'Add step' }}
-                  </h3>
-                  <p class="text-[11px] text-gray-400 dark:text-zinc-500 mt-0.5">
-                    When <span class="font-mono text-violet-600 dark:text-violet-400">{{ eventName(stepForm.eventId) }}</span> fires,
-                    create this task in <span class="font-mono">{{ workspaceName(stepForm.workspaceId) }}</span>
-                  </p>
-                </div>
-
-                <div>
-                  <label class="block text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-widest mb-1">
-                    Task title <span class="text-red-500">*</span>
-                  </label>
-                  <input
-                    ref="titleInputRef"
-                    v-model="stepForm.title"
-                    type="text"
-                    placeholder="Update the changelog"
-                    class="w-full px-3 py-2 text-sm border border-gray-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white transition-all" />
-                  <!-- Only the start event can come from a hook: a later hop is
-                       published by an agent, which sends no subject. -->
-                  <div v-if="stepForm.eventId === workflow?.startEventId" class="flex items-center gap-1.5 mt-2">
-                    <span class="text-[10px] text-gray-400 dark:text-zinc-500">Insert:</span>
-                    <button
-                      type="button"
-                      data-test="step-insert-subject"
-                      @click="insertSubject"
-                      @mouseenter="tooltipStore.show($event, 'Replaced with the event\'s one-line subject, such as Jira issue ABC-1234', 'top')"
-                      @mouseleave="tooltipStore.hide()"
-                      class="text-[10px] font-mono text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/40 px-1.5 py-0.5 rounded transition-colors">
-                      {{ TOKEN_SUBJECT }}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label class="block text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-widest mb-1">Instructions</label>
-                  <textarea
-                    ref="bodyInputRef"
-                    v-model="stepForm.body"
-                    rows="5"
-                    placeholder="What should the agent do when this fires?"
-                    class="w-full px-3 py-2 text-sm font-mono border border-gray-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white transition-all resize-y"></textarea>
-                  <div class="flex items-center gap-1.5 mt-2">
-                    <span class="text-[10px] text-gray-400 dark:text-zinc-500">Insert:</span>
-                    <button
-                      type="button"
-                      @click="insertToken(TOKEN_PAYLOAD)"
-                      @mouseenter="tooltipStore.show($event, 'Replaced with the payload the publisher sent', 'top')"
-                      @mouseleave="tooltipStore.hide()"
-                      class="text-[10px] font-mono text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/40 px-1.5 py-0.5 rounded transition-colors">
-                      {{ TOKEN_PAYLOAD }}
-                    </button>
-                    <button
-                      type="button"
-                      @click="insertToken(TOKEN_FAQ)"
-                      @mouseenter="tooltipStore.show($event, 'Replaced with the publisher\'s question/answer context', 'top')"
-                      @mouseleave="tooltipStore.hide()"
-                      class="text-[10px] font-mono text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/40 px-1.5 py-0.5 rounded transition-colors">
-                      {{ TOKEN_FAQ }}
-                    </button>
-                  </div>
-                </div>
-
-                <div class="flex items-center gap-4">
-                  <div>
-                    <span id="step-assignee-label" class="block text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-widest mb-1">Assignee</span>
-                    <SegmentedControl uppercase :options="ASSIGNEES" v-model="stepForm.assignee" aria-labelledby="step-assignee-label" />
-                  </div>
-                  <label class="flex items-center gap-2 pt-4 cursor-pointer">
-                    <input type="checkbox" v-model="stepForm.allowAllCommands" class="accent-black dark:accent-white" />
-                    <span class="text-[11px] font-semibold text-gray-600 dark:text-zinc-400">Allow all commands</span>
-                  </label>
-                </div>
-
-                <div class="flex items-center gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
-                  <button
-                    @click="saveStepForm"
-                    :disabled="savingStep"
-                    :class="PRIMARY_BUTTON">
-                    {{ savingStep ? 'Saving…' : (stepForm.mode === 'edit' ? 'Save' : 'Add step') }}
-                  </button>
-                  <button
-                    @click="closeStepForm"
-                    :class="SECONDARY_BUTTON">
-                    Cancel
-                  </button>
-                </div>
-              </div>
+              <p
+                data-test="node-title"
+                class="truncate text-[13px] leading-5 font-semibold pointer-events-none"
+                :class="isEvent(node) ? 'font-mono text-violet-700 dark:text-violet-300' : 'text-gray-900 dark:text-zinc-100'">{{ isEvent(node) ? node.label : node.title }}</p>
             </div>
           </div>
         </div>
+
+        <p v-if="graph.nodes.length === 1" class="text-xs text-gray-500 dark:text-zinc-400">
+          Press + on the event to add the first step of this workflow.
+        </p>
 
         <!-- Warnings -->
         <div v-if="orphanSteps.length || deadEndEvents.length" class="space-y-2">
@@ -1311,6 +1056,83 @@ onWebMCPChange(async () => {
         </div>
       </div>
     </div>
+
+    <!-- Step editor. The task template is what the agent is actually asked to
+         do, so it is entered rather than generated. -->
+    <ModalShell v-if="stepForm" show wide as="form" data-test="step-form" :title="stepForm.mode === 'edit' ? 'Edit step' : 'Add step'" @close="closeStepForm" @submit="saveStepForm">
+      <p>When <span class="font-mono text-violet-700 dark:text-violet-300">{{ eventName(stepForm.eventId) }}</span> fires, create this task.</p>
+
+      <FormField v-slot="f" label="Workspace" required>
+        <select :id="f.id" v-model="stepForm.workspaceId" data-test="step-workspace" :class="fieldClass()">
+          <option value="" disabled>Choose a workspace…</option>
+          <option v-for="ws in workspaceStore.workspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
+        </select>
+      </FormField>
+
+      <FormField v-slot="f" label="Task title" required>
+        <input :id="f.id" ref="titleInputRef" v-model="stepForm.title" type="text" placeholder="Update the changelog" :class="fieldClass()" />
+        <!-- Only the start event can come from a hook: a later hop is
+             published by an agent, which sends no subject. -->
+        <div v-if="stepForm.eventId === workflow?.startEventId" class="flex items-center gap-1.5 mt-2">
+          <span class="text-[10px] text-gray-400 dark:text-zinc-500">Insert:</span>
+          <button
+            type="button"
+            data-test="step-insert-subject"
+            @click="insertSubject"
+            @mouseenter="tooltipStore.show($event, 'Replaced with the event\'s one-line subject, such as Jira issue ABC-1234', 'top')"
+            @mouseleave="tooltipStore.hide()"
+            :class="TOKEN_CHIP">
+            {{ TOKEN_SUBJECT }}
+          </button>
+        </div>
+      </FormField>
+
+      <FormField v-slot="f" label="Instructions">
+        <textarea :id="f.id" ref="bodyInputRef" v-model="stepForm.body" rows="5" placeholder="What should the agent do when this fires?" class="font-mono resize-y" :class="fieldClass()"></textarea>
+        <div class="flex flex-wrap items-center gap-1.5 mt-2">
+          <span class="text-[10px] text-gray-400 dark:text-zinc-500">Insert:</span>
+          <button
+            type="button"
+            data-test="step-insert-payload"
+            @click="insertToken(TOKEN_PAYLOAD)"
+            @mouseenter="tooltipStore.show($event, 'Replaced with the payload the publisher sent', 'top')"
+            @mouseleave="tooltipStore.hide()"
+            :class="TOKEN_CHIP">
+            {{ TOKEN_PAYLOAD }}
+          </button>
+          <button
+            type="button"
+            data-test="step-insert-faq"
+            @click="insertToken(TOKEN_FAQ)"
+            @mouseenter="tooltipStore.show($event, 'Replaced with the publisher\'s question/answer context', 'top')"
+            @mouseleave="tooltipStore.hide()"
+            :class="TOKEN_CHIP">
+            {{ TOKEN_FAQ }}
+          </button>
+        </div>
+      </FormField>
+
+      <FormField v-slot="f" label="When the task is completed, fire">
+        <select :id="f.id" v-model="stepForm.emitEventId" data-test="step-emit" :class="fieldClass()">
+          <option value="">No event</option>
+          <option v-for="ev in legalEmitEvents" :key="ev.id" :value="ev.id">{{ ev.name }}</option>
+        </select>
+      </FormField>
+
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <SegmentedControl uppercase :options="ASSIGNEES" v-model="stepForm.assignee" aria-label="Assignee" />
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" v-model="stepForm.allowAllCommands" class="accent-black dark:accent-white" />
+          <span class="text-xs font-semibold text-gray-600 dark:text-zinc-400">Allow all commands</span>
+        </label>
+      </div>
+
+      <template #footer>
+        <button v-if="stepForm.mode === 'edit'" type="button" data-test="step-delete" class="sm:mr-auto" :class="QUIET_DANGER_BUTTON" @click="confirmDeleteStep(steps.find((s) => s.id === stepForm.stepId))">Remove</button>
+        <button type="button" :class="CANCEL_BUTTON" @click="closeStepForm">Cancel</button>
+        <button type="submit" data-test="step-save" :disabled="savingStep" :class="PRIMARY_BUTTON">{{ savingStep ? 'Saving…' : (stepForm.mode === 'edit' ? 'Save' : 'Add step') }}</button>
+      </template>
+    </ModalShell>
 
     <DeleteModal
       :show="showDeleteStepModal"

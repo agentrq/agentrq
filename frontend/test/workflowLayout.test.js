@@ -11,37 +11,34 @@ import {
   columnOffsets,
   enforceEdgeGaps,
   nodeWidth,
+  sharedWidth,
+  stackOrder,
 } from '../src/composables/useWorkflowLayout'
 
 describe('nodeWidth', () => {
-  it('keeps the old width for a short name', () => {
+  it('is the minimum for a short name', () => {
     expect(nodeWidth({ kind: 'event', label: 'go' })).toBe(MIN_NODE_WIDTH)
   })
 
-  // The reported bug: at 200px these read "feature_rel…" and "agentrq…".
-  it('grows to fit a name that the fixed width cut off', () => {
-    const event = nodeWidth({ kind: 'event', label: 'feature_released', isStart: true })
-    expect(event).toBeGreaterThan(MIN_NODE_WIDTH)
-    expect(event).toBeLessThan(MAX_NODE_WIDTH)
-    const global = nodeWidth({ kind: 'global', label: 'agentrq-extensions' })
-    expect(global).toBeGreaterThan(MIN_NODE_WIDTH)
+  // The reported bug: at a fixed 200px names read "feature_rel…" and "agentrq…".
+  it('grows to fit a long event name', () => {
+    const width = nodeWidth({ kind: 'event', label: 'documentation_published' + '_again' })
+    expect(width).toBeGreaterThan(MIN_NODE_WIDTH)
+    expect(width).toBeLessThan(MAX_NODE_WIDTH)
   })
 
-  it('makes room for what else shares the header', () => {
-    const label = 'agentrq-adhoc-tools'
-    const plain = nodeWidth({ kind: 'global-event', label })
-    expect(nodeWidth({ kind: 'event', label, isStart: true })).toBeGreaterThan(plain)
-    expect(nodeWidth({ kind: 'global', label })).toBeGreaterThan(plain)
-    expect(nodeWidth({ kind: 'step', label })).toBeGreaterThan(plain)
+  it('grows to fit the task title of a step or a global subscriber', () => {
+    const title = 'Tag it and write the release notes'
+    const step = nodeWidth({ kind: 'step', label: 'qa', title })
+    expect(step).toBeGreaterThan(MIN_NODE_WIDTH)
+    expect(nodeWidth({ kind: 'global', label: 'qa', title })).toBe(step)
+    // An event draws no title.
+    expect(nodeWidth({ kind: 'event', label: 'qa', title })).toBe(MIN_NODE_WIDTH)
   })
 
-  it('fits the emitted event on a step', () => {
-    const short = nodeWidth({ kind: 'step', label: 'x' }, 'e')
-    const long = nodeWidth({ kind: 'step', label: 'x' }, 'a_very_long_event_name_here')
-    expect(short).toBe(MIN_NODE_WIDTH)
-    expect(long).toBeGreaterThan(MIN_NODE_WIDTH)
-    // Only a step draws an emits line.
-    expect(nodeWidth({ kind: 'event', label: 'x' }, 'a_very_long_event_name_here')).toBe(MIN_NODE_WIDTH)
+  it('makes room for the link beside a global subscriber', () => {
+    const label = 'agentrq-release-engineering'
+    expect(nodeWidth({ kind: 'global', label })).toBeGreaterThan(nodeWidth({ kind: 'step', label }))
   })
 
   it('stops growing, leaving the rest to the tooltip', () => {
@@ -54,7 +51,36 @@ describe('nodeWidth', () => {
   })
 
   it('returns whole pixels', () => {
-    expect(Number.isInteger(nodeWidth({ kind: 'step', label: 'abc' }, 'emitted_event_x'))).toBe(true)
+    expect(Number.isInteger(nodeWidth({ kind: 'step', label: 'x', title: 'Tag it and write the release notes' }))).toBe(true)
+  })
+})
+
+describe('sharedWidth', () => {
+  it('is the widest any box needs', () => {
+    const wide = { kind: 'step', label: 'qa', title: 'Tag it and write the release notes' }
+    expect(sharedWidth([{ kind: 'event', label: 'go' }, wide])).toBe(nodeWidth(wide))
+    expect(sharedWidth([])).toBe(MIN_NODE_WIDTH)
+  })
+})
+
+describe('stackOrder', () => {
+  const ids = (nodes) => nodes.map((n) => n.id).join(' ')
+  const graph = (names, links) => {
+    const nodes = names.split(' ').map((id) => ({ id }))
+    const by = Object.fromEntries(nodes.map((n) => [n.id, n]))
+    return [nodes, links.split(' ').filter(Boolean).map((l) => ({ from: by[l[0]], to: by[l[1]] }))]
+  }
+
+  it('reads a branch to its end before the next one', () => {
+    expect(ids(stackOrder(...graph('a e f b c d g', 'ab ac be cf ed fg')))).toBe('a b e d c f g')
+  })
+
+  it('lists a box two branches join on once, under the first', () => {
+    expect(ids(stackOrder(...graph('a b c d', 'ab ac bd cd')))).toBe('a b d c')
+  })
+
+  it('still lists every box of a cycle', () => {
+    expect(ids(stackOrder(...graph('a b', 'ab ba')))).toBe('a b')
   })
 })
 

@@ -5,8 +5,8 @@
 /**
  * What a workflow's boxes say when you hover them.
  *
- * Canvas boxes grow with their names only up to a cap, and the palette is a
- * narrow column, so both can truncate: a workspace called "agentrq-release-engineering" reads as
+ * Canvas boxes grow with their names only up to a cap, so they can still
+ * truncate: a workspace called "agentrq-release-engineering" reads as
  * "agentrq-release-engi…" and there was no way to see the rest. Worse, the
  * truncated thing is the one fact a reader most needs — which workspace a
  * running event is about to create work in.
@@ -78,33 +78,6 @@ function taskLine(target) {
 function scheduleLine(target) {
   const cron = target?.cronSchedule?.trim();
   return cron ? `Runs on schedule ${cron}` : '';
-}
-
-/**
- * The tooltip for a draggable chip in the palette. The chips are the narrowest
- * thing on the page, so this is often the only place the full name is legible.
- *
- * @param {'workspace'|'event'} kind
- * @param {string} name
- * @returns {string}
- */
-export function paletteTooltip(kind, name) {
-  const label = name ?? '';
-  return kind === 'event'
-    ? lines(label, 'Event · drag onto a workspace to emit it on completion')
-    : lines(label, 'Workspace · drag onto an event to create tasks here');
-}
-
-/**
- * The tooltip for the event a step publishes when its task completes. The line
- * is rendered at nine pixels and truncates almost immediately, so the name it
- * names is usually only half there.
- *
- * @param {string} name
- * @returns {string}
- */
-export function emittedEventTooltip(name) {
-  return lines(name ?? '', 'Event · published when this task completes');
 }
 
 /**
