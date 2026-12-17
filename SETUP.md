@@ -148,7 +148,7 @@ set -a && . ../.env && set +a
 
 | Setting | Local Dev | Production |
 |---|---|---|
-| `AGENTRQ_BASE_URL` | `http://localhost` | `https://your-domain.com` |
+| `AGENTRQ_BASE_URL` | `http://localhost` | `https://app.your-domain.com` |
 | `AGENTRQ_DOMAIN` | `localhost` | `your-domain.com` |
 | `AGENTRQ_SSL_ENABLED` | `false` | `true` |
 | `AGENTRQ_SSL_LETSENCRYPT_EMAIL` | (empty) | `you@example.com` |
@@ -162,7 +162,7 @@ set -a && . ../.env && set +a
 # ── App ──────────────────────────────────────────────────
 ENV=production
 PORT=80
-AGENTRQ_BASE_URL=https://your-domain.com
+AGENTRQ_BASE_URL=https://app.your-domain.com
 AGENTRQ_DOMAIN=your-domain.com
 
 # ── TLS (built-in Let's Encrypt) ─────────────────────────
@@ -219,7 +219,7 @@ This is required for user authentication. Follow these steps:
 2. Click **+ Create Credentials** → **OAuth 2.0 Client ID**
 3. Application type: **Web application**
 4. Add **Authorized Redirect URI**:
-   - Production: `https://your-domain.com/api/v1/auth/google/callback`
+   - Production: `https://app.your-domain.com/api/v1/auth/google/callback`
    - Local dev: `http://localhost:2026/api/v1/auth/google/callback`
 5. Click **Create** — copy the Client ID and Client Secret into your `.env`:
    - `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=<Client ID>`
@@ -276,33 +276,20 @@ Once configured, users visiting the site will be prompted to allow notifications
 
 ---
 
-## Connecting Claude Code / MCP Clients
+## Starting an Agent
 
-After setup, sign into your AgentRQ instance, create a workspace, and copy the MCP token. Then configure `.mcp.json`:
+Agents run on a **machine**: a computer running `agentrqd`, the AgentRQ daemon. Sign in to your AgentRQ instance and create a workspace. Then open **Machines**, click **Add machine**, and run the two commands it shows on the computer that should run the agent, as yourself (never root). The enroll command already names your server:
 
-```json
-{
-  "mcpServers": {
-    "agentrq-workspace": {
-      "type": "http",
-      "url": "https://mcp.your-domain.com/mcp/workspace?token=YOUR_TOKEN"
-    }
-  }
-}
+```bash
+curl -fsSL https://agentrq.com/install-agentrqd.sh | sh
+agentrqd enroll --server https://your-agentrq-server --code ABCD-EFGH
 ```
 
-For local dev (no TLS):
+The code works once and expires in minutes. When the machine is online, start the agent from the workspace's page. `agentrqd` writes the agent's MCP config into its working directory, so there is nothing to copy.
 
-```json
-{
-  "mcpServers": {
-    "agentrq-workspace": {
-      "type": "http",
-      "url": "http://localhost:2026/mcp/workspace?token=YOUR_TOKEN"
-    }
-  }
-}
-```
+Every workspace has the same MCP URL, `https://mcp.your-domain.com/mcp/workspace` (`http://localhost:2026/mcp/workspace` for local dev), and the token says which workspace the agent works in.
+
+See [docs/DAEMON.md](docs/DAEMON.md) for Windows, running at boot, and what enrolling a machine allows.
 
 ---
 
@@ -360,7 +347,7 @@ docker logs --tail 100 agentrq
 |---|---|---|---|
 | `ENV` | Yes | `production` | Environment mode |
 | `PORT` | Yes | `3000` | HTTP listen port |
-| `AGENTRQ_BASE_URL` | Yes | — | Full public URL (e.g. `https://your-domain.com`) |
+| `AGENTRQ_BASE_URL` | Yes | — | Full public URL (e.g. `https://app.your-domain.com`) |
 | `AGENTRQ_DOMAIN` | Yes | — | Domain without protocol (e.g. `your-domain.com`) |
 | `AGENTRQ_BASE_PATH` | No | — | Base path prefix when behind a reverse proxy (e.g., `/abc/def`) |
 | `AGENTRQ_PROXY_DOMAIN` | No | — | Public domain name of the reverse proxy (e.g., `example.com`) |

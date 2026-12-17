@@ -24,7 +24,7 @@ docker-compose up -d
 2. Select your OAuth 2.0 Client ID
 3. Add your redirect URI:
    - Local: `http://localhost:2026/api/v1/auth/google/callback`
-   - Production: `https://your-domain.com/api/v1/auth/google/callback`
+   - Production: `https://app.your-domain.com/api/v1/auth/google/callback`
 4. Save and update `.env` with credentials
 5. Restart: `docker-compose restart agentrq`
 
