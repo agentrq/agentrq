@@ -140,8 +140,10 @@ a supervisor launch token too, so still check the token's type.
 The token alone names the workspace (`handler/mcp/static.go`).
 
 - **Never read a workspace's id from the path or the host**: "workspace" itself
-  reads as base62. Workspaces had URLs of their own once; `/mcp/{id}` answers
-  410 naming the new one, so an agent still on it says why it stopped.
+  reads as base62. Workspaces had URLs of their own once; `/mcp/{id}` and
+  `{id}.mcp.{domain}` answer 410 naming the new one, so an agent still on one
+  says why it stopped. Left to a catch-all or an `allowedHosts` wildcard, they
+  would reach the supervisor instead.
 - **It is registered on the `mcp.` host by name too**, as are the 410 and
   `/api/acp/v1`, which acp-gateway dials at its MCP URL's origin. A pattern with
   a host beats one without, so CoreMCP's catch-all there would take them.

@@ -12,8 +12,10 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // failingTokens is a token service whose minting fails, for the paths that
@@ -161,6 +163,16 @@ func TestToken_RefusesAFormThatDoesNotParse(t *testing.T) {
 func TestToken_RefusesTheWrongGrant(t *testing.T) {
 	h := &handler{tokenSvc: streamTokens, crud: &mockCrud{}}
 	access := mintWorkspaceToken(t, streamWorkspaceID, "access")
+	// With an id of its own, so that only its audience says it is no code.
+	withID, err := jwt.NewWithClaims(jwt.SigningMethodHS256, auth.Claims{RegisteredClaims: jwt.RegisteredClaims{
+		ID:        "an-id",
+		Subject:   "user-1",
+		Audience:  jwt.ClaimStrings{streamWorkspaceID, "access"},
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	}}).SignedString([]byte("streamable-test-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		name string
@@ -171,6 +183,7 @@ func TestToken_RefusesTheWrongGrant(t *testing.T) {
 		{"an unsupported grant", url.Values{"grant_type": {"client_credentials"}}, http.StatusBadRequest, "unsupported_grant_type"},
 		{"a code that does not verify", url.Values{"grant_type": {"authorization_code"}, "code": {"forged"}}, http.StatusUnauthorized, "invalid_grant"},
 		{"an access token presented as a code", url.Values{"grant_type": {"authorization_code"}, "code": {access}}, http.StatusUnauthorized, "invalid_grant"},
+		{"an access token with an id presented as a code", url.Values{"grant_type": {"authorization_code"}, "code": {withID}}, http.StatusUnauthorized, "invalid_grant"},
 		{"an access token presented as a refresh token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {access}}, http.StatusUnauthorized, "invalid_grant"},
 	}
 	for _, tc := range cases {

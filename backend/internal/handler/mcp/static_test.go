@@ -173,9 +173,13 @@ func TestAWorkspacesOwnURLIsGone(t *testing.T) {
 
 	token := mintWorkspaceToken(t, streamWorkspaceID, "access")
 	for _, host := range []string{"mcp.example.com", "app.example.com", "localhost"} {
-		for _, path := range []string{"", "/", "/oauth2/token", "/oauth2/authorize", "/.well-known/oauth-protected-resource"} {
+		own := "/mcp/" + streamWorkspaceID
+		for _, path := range []string{
+			own, own + "/", own + "/oauth2/token", own + "/oauth2/authorize", own + "/.well-known/oauth-protected-resource",
+			"/.well-known/oauth-protected-resource" + own, "/.well-known/oauth-authorization-server" + own,
+		} {
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
-				req := streamRequest(method, "http://"+host+"/mcp/"+streamWorkspaceID+path, initializeBody)
+				req := streamRequest(method, "http://"+host+path, initializeBody)
 				req.Header.Set("Authorization", "Bearer "+token)
 				w := httptest.NewRecorder()
 				mux.ServeHTTP(w, req)

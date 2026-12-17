@@ -44,8 +44,8 @@ func TestClassify(t *testing.T) {
 		{"app", full, "App.Example.com:3000", Match{Kind: App, Host: "app.example.com"}},
 		{"core MCP", full, "MCP.example.com", Match{Kind: CoreMCP, Host: "mcp.example.com"}},
 
-		{"under the MCP host", domainOnly, "qglj.mcp.example.com", Match{Host: "qglj.mcp.example.com"}},
-		{"under the MCP host, by a wildcard", full, "qglj.mcp.example.com", Match{Kind: Allowed, Host: "qglj.mcp.example.com"}},
+		{"under the MCP host", domainOnly, "qglj.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.mcp.example.com"}},
+		{"under the MCP host, whatever a wildcard allows", full, "qglj.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.mcp.example.com"}},
 
 		{"allowed IP", full, "192.168.1.5:3000", Match{Kind: Allowed, Host: "192.168.1.5"}},
 		{"allowed name", full, "agentrq.internal", Match{Kind: Allowed, Host: "agentrq.internal"}},
@@ -59,18 +59,18 @@ func TestClassify(t *testing.T) {
 		{"home: own core MCP", home, "us.mcp.example.com", Match{Kind: CoreMCP, Host: "us.mcp.example.com"}},
 		{"home: the app with no region", home, "app.example.com", Match{Kind: App, Host: "app.example.com"}},
 		{"home: core MCP with no region", home, "mcp.example.com", Match{Kind: CoreMCP, Host: "mcp.example.com"}},
-		{"home: under its core MCP", home, "qglj.us.mcp.example.com", Match{Kind: Allowed, Host: "qglj.us.mcp.example.com"}},
+		{"home: under its core MCP", home, "qglj.us.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.us.mcp.example.com"}},
 		{"home: another region's app", home, "eu.app.example.com", Match{Kind: OtherRegion, Host: "eu.app.example.com", Region: "eu", OwnHost: "us.app.example.com"}},
 		{"home: another region's core MCP, never an allowed host", home, "eu.mcp.example.com", Match{Kind: OtherRegion, Host: "eu.mcp.example.com", Region: "eu", OwnHost: "us.mcp.example.com"}},
 		{"home: an allowed host", home, "docs.example.com", Match{Kind: Allowed, Host: "docs.example.com"}},
 
 		{"not home: own app", region, "eu.app.example.com", Match{Kind: App, Host: "eu.app.example.com"}},
 		{"not home: own core MCP", region, "eu.mcp.example.com", Match{Kind: CoreMCP, Host: "eu.mcp.example.com"}},
-		{"not home: under its core MCP", region, "qglj.eu.mcp.example.com", Match{Kind: Allowed, Host: "qglj.eu.mcp.example.com"}},
+		{"not home: under its core MCP", region, "qglj.eu.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.eu.mcp.example.com"}},
 		{"not home: the home's app", region, "us.app.example.com", Match{Kind: OtherRegion, Host: "us.app.example.com", Region: "us", OwnHost: "eu.app.example.com"}},
 		{"not home: the app with no region", region, "app.example.com", Match{Kind: OtherRegion, Host: "app.example.com", OwnHost: "eu.app.example.com"}},
 		{"not home: core MCP with no region", region, "mcp.example.com", Match{Kind: OtherRegion, Host: "mcp.example.com", OwnHost: "eu.mcp.example.com"}},
-		{"not home: under core MCP with no region", region, "qglj.mcp.example.com", Match{Kind: Allowed, Host: "qglj.mcp.example.com"}},
+		{"not home: under core MCP with no region", region, "qglj.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.mcp.example.com"}},
 		{"not home: the bare domain", region, "example.com", Match{Kind: Domain, Host: "example.com"}},
 
 		{"a region not listed", unlisted, "eu.app.example.com", Match{Host: "eu.app.example.com"}},

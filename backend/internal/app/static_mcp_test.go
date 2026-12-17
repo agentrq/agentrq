@@ -128,8 +128,8 @@ func TestStaticMCPURLServesTheTokensWorkspace(t *testing.T) {
 	if status, _, body := staticMCPPost(a, "http://mcp.example.com/mcp/"+monoflake.ID(wsA).String(), tokenA, "", `{"jsonrpc":"2.0","id":4,"method":"ping"}`); status != http.StatusGone || !strings.Contains(body, "/mcp/workspace") {
 		t.Errorf("the workspace's own path = %d %s, want 410 naming /mcp/workspace", status, body)
 	}
-	if status, _, body := staticMCPPost(a, "http://"+strconv.FormatInt(wsA, 36)+".mcp.example.com/", tokenA, "", `{"jsonrpc":"2.0","id":4,"method":"ping"}`); status != http.StatusNotFound {
-		t.Errorf("the workspace's own host = %d %s, want 404", status, body)
+	if status, _, body := staticMCPPost(a, "http://"+strconv.FormatInt(wsA, 36)+".mcp.example.com/", tokenA, "", `{"jsonrpc":"2.0","id":4,"method":"ping"}`); status != http.StatusGone || !strings.Contains(body, "http://mcp.example.com/mcp/workspace") {
+		t.Errorf("the workspace's own host = %d %s, want 410 naming the URL", status, body)
 	}
 	// It hands that URL out, whichever workspace is asked for.
 	const core = "http://mcp.example.com/mcp"

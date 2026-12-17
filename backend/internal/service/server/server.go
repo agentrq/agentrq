@@ -161,6 +161,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sw.WriteHeader(http.StatusNotFound)
 		fmt.Fprintf(sw, "Host %s not allowed", m.Host)
 		return
+	case hosts.GoneMCP:
+		sw.WriteHeader(http.StatusGone)
+		fmt.Fprintf(sw, "Workspaces no longer have an MCP host of their own: use %s, with the same token", s.hosts.WorkspaceMCPURL())
+		return
 	case hosts.OtherRegion:
 		owner := "the home region"
 		if m.Region != "" {

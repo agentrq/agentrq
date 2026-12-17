@@ -42,8 +42,8 @@ func TestServeHTTP(t *testing.T) {
 			name:       "WorkspaceSubdomain",
 			host:       "1.mcp.example.com",
 			path:       "/",
-			wantStatus: http.StatusNotFound,
-			wantBody:   "Host 1.mcp.example.com not allowed",
+			wantStatus: http.StatusGone,
+			wantBody:   "mcp.example.com/mcp/workspace, with the same token",
 		},
 		{
 			name:       "UnauthorizedHost",

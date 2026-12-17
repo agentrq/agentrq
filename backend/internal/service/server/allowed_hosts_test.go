@@ -51,7 +51,7 @@ func TestNewRefusesABadAllowedHost(t *testing.T) {
 }
 
 // An allowed host is served like the domain; a wildcard covers subdomains
-// only, and nothing else is let in.
+// only, and nothing else is let in, a workspace's old host included.
 func TestServeHTTPAllowedHosts(t *testing.T) {
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("path:" + r.URL.Path))
@@ -77,6 +77,7 @@ func TestServeHTTPAllowedHosts(t *testing.T) {
 		{"a.b.corp.test", http.StatusOK, "/api/x"},
 		{"docs.example.com", http.StatusOK, "/api/x"},
 		{"mcp.example.com", http.StatusOK, "/api/x"},
+		{"1.mcp.example.com", http.StatusGone, ""},
 		{"corp.test", http.StatusNotFound, ""},
 		{"evilcorp.test", http.StatusNotFound, ""},
 		{"192.168.1.6", http.StatusNotFound, ""},

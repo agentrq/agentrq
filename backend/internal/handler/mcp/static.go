@@ -63,7 +63,9 @@ func (h *handler) staticHandler() http.Handler {
 }
 
 // mountGone answers the URLs each workspace had of its own, and their OAuth
-// endpoints, which agents started before the one URL still call.
+// endpoints and metadata, which agents started before the one URL still call.
+// On CoreMCP's hosts its catch-all would otherwise challenge the client to sign
+// in to the supervisor.
 func mountGone(mux *http.ServeMux, coreMCPHosts []string) {
 	gone := corsWrapper(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		sendJSONRPCError(w, msgURLGone, jsonrpc.CodeInvalidRequest, http.StatusGone)
@@ -71,5 +73,7 @@ func mountGone(mux *http.ServeMux, coreMCPHosts []string) {
 	for _, host := range append([]string{""}, coreMCPHosts...) {
 		mux.Handle(host+"/mcp/{workspaceID}", gone)
 		mux.Handle(host+"/mcp/{workspaceID}/{rest...}", gone)
+		mux.Handle(host+"/.well-known/oauth-protected-resource/mcp/{workspaceID}", gone)
+		mux.Handle(host+"/.well-known/oauth-authorization-server/mcp/{workspaceID}", gone)
 	}
 }

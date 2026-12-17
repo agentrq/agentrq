@@ -26,6 +26,9 @@ const (
 	App
 	// CoreMCP is the account-wide MCP server's host.
 	CoreMCP
+	// GoneMCP is under the MCP host, where each workspace had a host of its
+	// own.
+	GoneMCP
 	// Allowed is one of app.allowedHosts.
 	Allowed
 	// OtherRegion is a host of another region's server.
@@ -111,6 +114,9 @@ func (s *service) Classify(host string) Match {
 	case slices.Contains(s.app, m.Host):
 		m.Kind = App
 	case s.isHomeRegions(&m):
+	// Before the allowed hosts: under a wildcard its /mcp would be CoreMCP's.
+	case strings.HasSuffix(m.Host, ".mcp."+s.domain):
+		m.Kind = GoneMCP
 	// Last, so a wildcard over the domain never takes an MCP host from its
 	// routing.
 	case s.allowed.match(m.Host):
