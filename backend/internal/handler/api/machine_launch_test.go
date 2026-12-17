@@ -766,8 +766,16 @@ func TestLaunchAgent_AForkRunsInAFolderMadeFromItsParents(t *testing.T) {
 	if start.Dir != "/srv/api" {
 		t.Errorf("dir = %q, want the parent's", start.Dir)
 	}
-	if !strings.Contains(start.MCPURL, "/"+monoflake.ID(2).String()) {
-		t.Errorf("the fork's agent is pointed at %q, not at the fork", start.MCPURL)
+	base, token, _ := strings.Cut(start.MCPURL, "?token=")
+	if base != "https://agentrq.example/mcp/workspace" {
+		t.Errorf("mcpUrl = %q, want the workspaces' one", base)
+	}
+	claims, err := auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"}).ValidateToken(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws, err := auth.WorkspaceOf(claims); err != nil || ws != monoflake.ID(2).String() {
+		t.Errorf("the fork's agent gets a token for %q, %v, not for the fork", ws, err)
 	}
 }
 

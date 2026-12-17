@@ -54,6 +54,8 @@ type Params struct {
 	Public fs.FS
 	// MCPURL is this server's public endpoint, which its manifest names.
 	MCPURL string
+	// WorkspaceMCPURL is the endpoint every workspace's agent connects to.
+	WorkspaceMCPURL string
 	// OpenAIAppsChallenge is OpenAI's domain verification token for a plugin
 	// submission; empty serves none.
 	OpenAIAppsChallenge string
@@ -111,6 +113,7 @@ func New(p Params) (Handler, error) {
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
 	srv.notifier = p.Notifier
+	srv.workspaceMCPURL = p.WorkspaceMCPURL
 	if p.Pano != nil {
 		srv.pano = p.Pano
 	}
@@ -737,6 +740,20 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		}
 
 		userID := claims.Subject
+
+		// RFC 6749 §4.1.2: a code is used once. Last, so that a request refused
+		// above does not spend it.
+		if grantType == "authorization_code" {
+			first, err := h.crud.RedeemOAuthCode(r.Context(), claims.ID)
+			if err != nil {
+				http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
+				return
+			}
+			if !first {
+				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
+				return
+			}
+		}
 
 		accessToken, err := h.tokenSvc.CreateSupervisorToken(userID, resource, "access")
 		if err != nil {

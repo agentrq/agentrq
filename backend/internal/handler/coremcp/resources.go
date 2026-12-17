@@ -52,7 +52,7 @@ func (s *WorkspaceServer) readNewWorkspaceGuide(ctx context.Context, req *mcp.Re
 		"A workspace is where a single agent runs, with its own tasks and memory.\n\n" +
 		"1. Call **workspace** action `list` first — check one for the same purpose doesn't already exist.\n" +
 		"2. Call **workspace** action `create` with a short, descriptive `name` (and an optional `description`).\n" +
-		"3. Call **workspace** action `get` on the new workspace's id for its `mcpUrl`. A human still has to open that " +
+		"3. Call **workspace** action `get` on the new workspace's id for its `mcpUrl` (the same for every workspace: an agent's token names its own). A human still has to open that " +
 		"workspace's Settings page in the web app to connect an agent to it — creating the workspace here " +
 		"does not by itself start one or write its `.mcp.json`.\n" +
 		"4. Once an agent is connected, hand it its first task with **task** action `create`.\n"

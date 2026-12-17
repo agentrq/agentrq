@@ -243,12 +243,12 @@ func tokenRequest(form url.Values) *http.Request {
 }
 
 func TestToken_RefusesAFormThatDoesNotParse(t *testing.T) {
-	h := &handler{tokenSvc: streamTokens}
+	h := &handler{tokenSvc: streamTokens, crud: &mockCrud{}}
 	req := httptest.NewRequest(http.MethodPost, "/mcp/12345/oauth2/token", strings.NewReader("grant_type=%zz"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	w := httptest.NewRecorder()
-	h.oauthTokenHandler().ServeHTTP(w, req)
+	h.oauthTokenHandler(nil).ServeHTTP(w, req)
 
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid form") {
 		t.Fatalf("answered %d %q, want 400 invalid form", w.Code, w.Body.String())
@@ -257,7 +257,7 @@ func TestToken_RefusesAFormThatDoesNotParse(t *testing.T) {
 
 // Each grant is redeemed only with the kind of token it is for.
 func TestToken_RefusesTheWrongGrant(t *testing.T) {
-	h := &handler{tokenSvc: streamTokens}
+	h := &handler{tokenSvc: streamTokens, crud: &mockCrud{}}
 	access := mintWorkspaceToken(t, streamWorkspaceID, "access")
 
 	cases := []struct {
@@ -274,7 +274,7 @@ func TestToken_RefusesTheWrongGrant(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			h.oauthTokenHandler().ServeHTTP(w, tokenRequest(tc.form))
+			h.oauthTokenHandler(nil).ServeHTTP(w, tokenRequest(tc.form))
 
 			if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.want) {
 				t.Fatalf("answered %d %q, want %d %s", w.Code, w.Body.String(), tc.code, tc.want)
@@ -285,11 +285,11 @@ func TestToken_RefusesTheWrongGrant(t *testing.T) {
 
 // A refresh token buys a fresh access token for the same workspace.
 func TestToken_ARefreshTokenIsExchanged(t *testing.T) {
-	h := &handler{tokenSvc: streamTokens}
+	h := &handler{tokenSvc: streamTokens, crud: &mockCrud{}}
 	refresh := mintWorkspaceToken(t, streamWorkspaceID, "refresh")
 
 	w := httptest.NewRecorder()
-	h.oauthTokenHandler().ServeHTTP(w, tokenRequest(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}))
+	h.oauthTokenHandler(nil).ServeHTTP(w, tokenRequest(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("refresh answered %d: %s", w.Code, w.Body.String())
@@ -311,10 +311,10 @@ func TestToken_ARefreshTokenIsExchanged(t *testing.T) {
 
 func TestToken_ReportsAnAccessTokenThatCouldNotBeSigned(t *testing.T) {
 	refresh := mintWorkspaceToken(t, streamWorkspaceID, "refresh")
-	h := &handler{tokenSvc: failingTokens{streamTokens}}
+	h := &handler{tokenSvc: failingTokens{streamTokens}, crud: &mockCrud{}}
 
 	w := httptest.NewRecorder()
-	h.oauthTokenHandler().ServeHTTP(w, tokenRequest(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}))
+	h.oauthTokenHandler(nil).ServeHTTP(w, tokenRequest(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}))
 
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "server_error") {
 		t.Fatalf("answered %d %q, want 500 server_error", w.Code, w.Body.String())

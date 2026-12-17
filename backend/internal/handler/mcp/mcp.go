@@ -142,8 +142,10 @@ func New(p Params) (Handler, error) {
 
 	// OAuth2 endpoints (path-based)
 	p.Mux.Handle("/mcp/{workspaceID}/oauth2/authorize", h.oauthAuthorizeHandler())
-	p.Mux.Handle("/mcp/{workspaceID}/oauth2/token", corsWrapper(h.oauthTokenHandler()))
+	p.Mux.Handle("/mcp/{workspaceID}/oauth2/token", corsWrapper(h.oauthTokenHandler(workspaceIDFromParam)))
 	p.Mux.Handle("/mcp/{workspaceID}/oauth2/register", corsWrapper(h.oauthRegisterHandler()))
+
+	h.mountStaticOAuth(p.Mux, p.CoreMCPHost)
 
 	return h, nil
 }
@@ -379,7 +381,7 @@ func (h *handler) streamableHandler() http.Handler {
 			// It lapsed since the check above, which did identify the user.
 			claims = &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: userID}}
 		}
-		h.serveWorkspace(w, r, workspaceID, claims)
+		h.serveWorkspace(w, r, workspaceID, claims, refuseForbidden)
 	})
 }
 
@@ -397,13 +399,23 @@ func logCall(r *http.Request) {
 	ev.Msg("MCP call")
 }
 
+func refuseForbidden(w http.ResponseWriter) {
+	sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+}
+
 // serveWorkspace hands a request whose token was checked to the workspace
 // server, once its user is found to still reach the workspace: GET (the push
 // stream), POST (messages) and DELETE, through its Streamable HTTP handler.
-func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) {
+// noAccess answers a user who no longer does.
+func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims, noAccess func(http.ResponseWriter)) {
 	userID := claims.Subject
-	if ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
-		sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+	ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID)
+	if err != nil {
+		refuseForbidden(w)
+		return
+	}
+	if !ok {
+		noAccess(w)
 		return
 	}
 
@@ -455,19 +467,22 @@ func (h *handler) oauthProtectedResourceHandler() http.Handler {
 			return
 		}
 
-		id := oauthIdentityFor(r, workspaceID)
+		writeProtectedResource(w, oauthIdentityFor(r, workspaceID))
+	})
+}
 
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"resource": id.resource,
-			// RFC 9728 §2: "authorization_servers" is an ARRAY of issuer
-			// identifiers — not metadata document URLs. The client derives the
-			// RFC 8414 well-known URL from the issuer itself; handing it the
-			// metadata URL made strict clients resolve
-			// .../.well-known/oauth-authorization-server/.well-known/oauth-authorization-server.
-			"authorization_servers":    []string{id.issuer},
-			"bearer_methods_supported": []string{"header"},
-			"scopes_supported":         []string{oauthScope},
-		})
+// writeProtectedResource answers with id's RFC 9728 metadata.
+func writeProtectedResource(w http.ResponseWriter, id oauthIdentity) {
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"resource": id.resource,
+		// RFC 9728 §2: "authorization_servers" is an ARRAY of issuer
+		// identifiers — not metadata document URLs. The client derives the
+		// RFC 8414 well-known URL from the issuer itself; handing it the
+		// metadata URL made strict clients resolve
+		// .../.well-known/oauth-authorization-server/.well-known/oauth-authorization-server.
+		"authorization_servers":    []string{id.issuer},
+		"bearer_methods_supported": []string{"header"},
+		"scopes_supported":         []string{oauthScope},
 	})
 }
 
@@ -486,39 +501,42 @@ func (h *handler) oauthMetadataHandler() http.Handler {
 		// Every workspace shares the same baseURL/host in the path-based
 		// (non-subdomain) case, so the workspace path segment has to be part
 		// of the issuer or every workspace would claim the same identity.
-		id := oauthIdentityFor(r, workspaceID)
-
-		// The OAuth endpoints hang off the issuer, which already carries the
-		// workspace path segment (or is the subdomain root).
-		metadata := map[string]interface{}{
-			"issuer":                   id.issuer,
-			"authorization_endpoint":   id.issuer + "/oauth2/authorize",
-			"token_endpoint":           id.issuer + "/oauth2/token",
-			"registration_endpoint":    id.issuer + "/oauth2/register",
-			"response_types_supported": []string{"code"},
-			"scopes_supported":         []string{oauthScope},
-			// Deliberately no client_credentials: every token here is bound to
-			// a specific user's workspace access, and that grant has no user to
-			// bind one to. Clients are also all public (see below), so there
-			// would be no secret to authenticate with either — any self-
-			// registered client could mint workspace tokens. Headless callers
-			// reuse a refresh token obtained once via authorization_code.
-			"grant_types_supported": []string{"authorization_code", "refresh_token"},
-			// Registered clients are always public (DCR never issues a
-			// client_secret); advertise "none" rather than letting clients
-			// assume the RFC 8414 default of client_secret_basic.
-			"token_endpoint_auth_methods_supported": []string{"none"},
-			// See draft-ietf-oauth-client-id-metadata-document §6: a client_id
-			// that is itself an https URL is resolved as a client metadata
-			// document (oauthAuthorizeHandler's CIMDResolver backs this).
-			"client_id_metadata_document_supported": true,
-			"code_challenge_methods_supported":      []string{oauthconsent.PKCEMethod},
-			"logo_uri":                              h.baseURL + "/agentrq.png",
-		}
-
-		importJson := json.NewEncoder(w)
-		importJson.Encode(metadata)
+		h.writeServerMetadata(w, oauthIdentityFor(r, workspaceID))
 	})
+}
+
+// writeServerMetadata answers with id's RFC 8414 metadata.
+func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity) {
+	// The OAuth endpoints hang off the issuer, which already carries the
+	// workspace path segment (or is the subdomain root).
+	metadata := map[string]interface{}{
+		"issuer":                   id.issuer,
+		"authorization_endpoint":   id.issuer + "/oauth2/authorize",
+		"token_endpoint":           id.issuer + "/oauth2/token",
+		"registration_endpoint":    id.issuer + "/oauth2/register",
+		"response_types_supported": []string{"code"},
+		"scopes_supported":         []string{oauthScope},
+		// Deliberately no client_credentials: every token here is bound to
+		// a specific user's workspace access, and that grant has no user to
+		// bind one to. Clients are also all public (see below), so there
+		// would be no secret to authenticate with either — any self-
+		// registered client could mint workspace tokens. Headless callers
+		// reuse a refresh token obtained once via authorization_code.
+		"grant_types_supported": []string{"authorization_code", "refresh_token"},
+		// Registered clients are always public (DCR never issues a
+		// client_secret); advertise "none" rather than letting clients
+		// assume the RFC 8414 default of client_secret_basic.
+		"token_endpoint_auth_methods_supported": []string{"none"},
+		// See draft-ietf-oauth-client-id-metadata-document §6: a client_id
+		// that is itself an https URL is resolved as a client metadata
+		// document (oauthAuthorizeHandler's CIMDResolver backs this).
+		"client_id_metadata_document_supported": true,
+		"code_challenge_methods_supported":      []string{oauthconsent.PKCEMethod},
+		"logo_uri":                              h.baseURL + "/agentrq.png",
+	}
+
+	importJson := json.NewEncoder(w)
+	importJson.Encode(metadata)
 }
 
 func (h *handler) oauthAuthorizeHandler() http.Handler {
@@ -531,83 +549,25 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 			return
 		}
 
-		// 1. Is user logged in?
-		var userID, email string
-		if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-			if claims, err := h.tokenSvc.ValidateSessionToken(cookie.Value); err == nil && claims != nil {
-				userID = claims.Subject
-				email = claims.Email
-			}
-		}
-
-		clientID := r.URL.Query().Get("client_id")
-		redirectURI := r.URL.Query().Get("redirect_uri")
-		state := r.URL.Query().Get("state")
-
-		// Who is asking. A client_id is registered one of two ways: a Client
-		// ID Metadata Document URL (draft-ietf-oauth-client-id-metadata-
-		// document), or a client_id minted by our own /oauth2/register (RFC
-		// 7591 DCR). Either way it carries the redirect_uris it may use.
-		var registeredRedirectURIs []string
-		client := oauthconsent.Client{ID: clientID}
-		switch {
-		case clientID != "" && h.cimd.IsClientIDURL(clientID):
-			metadata, err := h.cimd.Resolve(r.Context(), clientID)
-			if err != nil {
-				// The draft requires aborting the authorization request when
-				// the client's metadata document can't be fetched/validated.
-				zlog.Warn().Err(err).Str("client_id", clientID).Msg("CIMD resolution failed")
-				http.Error(w, "invalid_client: could not resolve client_id metadata document", http.StatusBadRequest)
-				return
-			}
-			registeredRedirectURIs = metadata.RedirectURIs
-			client.Name, client.Kind = metadata.ClientName, oauthconsent.ClientMetadataDocument
-		case clientID != "":
-			if claims, err := h.tokenSvc.ValidateClientRegistrationToken(clientID); err == nil {
-				registeredRedirectURIs = claims.RedirectURIs
-				client.Name, client.Kind = claims.ClientName, oauthconsent.ClientRegistered
-			}
-		}
-
-		// Bind the redirect_uri to what the client registered (RFC 6749
-		// §3.1.2.3) before anything else, so a bad one is refused before the
-		// person is sent through a login for nothing.
-		redirectURI, err = oauthconsent.CheckRedirectURI(redirectURI, registeredRedirectURIs, h.baseURL)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-
-		codeChallenge := r.URL.Query().Get("code_challenge")
-		if err := oauthconsent.CheckCodeChallenge(codeChallenge, r.URL.Query().Get("code_challenge_method")); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-
-		if userID == "" {
-			// Not signed in: to the login page, then back here.
-			returnPath := r.URL.Path
-			if hosts.IsWorkspaceMCP(r.Host) {
-				prefix := "/mcp/" + monoflake.ID(workspaceID).String()
-				if strings.HasPrefix(returnPath, prefix) {
-					returnPath = strings.TrimPrefix(returnPath, prefix)
-					if returnPath == "" {
-						returnPath = "/"
-					}
+		// The server strips a workspace host's path prefix on the way in, so
+		// the way back leaves it out.
+		returnPath := r.URL.Path
+		if hosts.IsWorkspaceMCP(r.Host) {
+			prefix := "/mcp/" + monoflake.ID(workspaceID).String()
+			if strings.HasPrefix(returnPath, prefix) {
+				returnPath = strings.TrimPrefix(returnPath, prefix)
+				if returnPath == "" {
+					returnPath = "/"
 				}
 			}
+		}
 
-			returnQuery := ""
-			if r.URL.RawQuery != "" {
-				returnQuery = "?" + r.URL.RawQuery
-			}
-
-			returnURL := requestOrigin(r) + returnPath + returnQuery
-			http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
+		req, codeChallenge, ok := h.authorizeRequest(w, r, returnPath)
+		if !ok {
 			return
 		}
 
-		if monoflake.ID(workspace.UserID).String() != userID {
+		if monoflake.ID(workspace.UserID).String() != req.UserID {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -615,28 +575,106 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 		// Being signed in is not consent: the person sees who is asking and
 		// for what, and the code is issued only when they press Allow.
 		workspaceIDBase62 := monoflake.ID(workspaceID).String()
-		oauthconsent.Serve(w, r, h.tokenSvc, oauthconsent.Request{
-			UserID:                 userID,
-			Email:                  email,
-			Client:                 client,
-			RedirectURI:            redirectURI,
-			RegisteredRedirectURIs: registeredRedirectURIs,
-			BaseURL:                h.baseURL,
-			State:                  state,
-			Resource:               workspaceIDBase62,
-			Access:                 "Work as the agent of " + consentWorkspaceName(workspace.Name, workspaceIDBase62) + ": create and update its tasks, message you, change its memory and skills, and use the websites you shared with it.",
-			Issue: func(string) (string, error) {
-				return h.tokenSvc.CreateOAuthCodeToken(userID, workspaceIDBase62, codeChallenge)
-			},
-			Decided: func(allowed bool, _ string) {
-				h.crud.RecordOAuthConsent(r.Context(), entity.RecordOAuthConsentRequest{
-					UserID:      workspace.UserID,
-					WorkspaceID: workspaceID,
-					Allowed:     allowed,
-				})
-			},
-		})
+		req.Resource = workspaceIDBase62
+		req.Access = consentAccess(consentWorkspaceName(workspace.Name, workspaceIDBase62))
+		req.Issue = func(string) (string, error) {
+			return h.tokenSvc.CreateOAuthCodeToken(req.UserID, workspaceIDBase62, codeChallenge)
+		}
+		req.Decided = func(allowed bool, _ string) {
+			h.crud.RecordOAuthConsent(r.Context(), entity.RecordOAuthConsentRequest{
+				UserID:      workspace.UserID,
+				WorkspaceID: workspaceID,
+				Allowed:     allowed,
+			})
+		}
+		oauthconsent.Serve(w, r, h.tokenSvc, req)
 	})
+}
+
+// authorizeRequest checks what an authorize request says about its client, and
+// who is signed in, and answers the request itself when that does not hold or
+// nobody is: then ok is false. returnPath is where the person comes back to
+// after signing in. The caller adds what is being granted.
+func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request, returnPath string) (req oauthconsent.Request, codeChallenge string, ok bool) {
+	// Is the person signed in?
+	var userID, email string
+	if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
+		if claims, err := h.tokenSvc.ValidateSessionToken(cookie.Value); err == nil && claims != nil {
+			userID = claims.Subject
+			email = claims.Email
+		}
+	}
+
+	clientID := r.URL.Query().Get("client_id")
+	redirectURI := r.URL.Query().Get("redirect_uri")
+	state := r.URL.Query().Get("state")
+
+	// Who is asking. A client_id is registered one of two ways: a Client
+	// ID Metadata Document URL (draft-ietf-oauth-client-id-metadata-
+	// document), or a client_id minted by our own /oauth2/register (RFC
+	// 7591 DCR). Either way it carries the redirect_uris it may use.
+	var registeredRedirectURIs []string
+	client := oauthconsent.Client{ID: clientID}
+	switch {
+	case clientID != "" && h.cimd.IsClientIDURL(clientID):
+		metadata, err := h.cimd.Resolve(r.Context(), clientID)
+		if err != nil {
+			// The draft requires aborting the authorization request when
+			// the client's metadata document can't be fetched/validated.
+			zlog.Warn().Err(err).Str("client_id", clientID).Msg("CIMD resolution failed")
+			http.Error(w, "invalid_client: could not resolve client_id metadata document", http.StatusBadRequest)
+			return oauthconsent.Request{}, "", false
+		}
+		registeredRedirectURIs = metadata.RedirectURIs
+		client.Name, client.Kind = metadata.ClientName, oauthconsent.ClientMetadataDocument
+	case clientID != "":
+		if claims, err := h.tokenSvc.ValidateClientRegistrationToken(clientID); err == nil {
+			registeredRedirectURIs = claims.RedirectURIs
+			client.Name, client.Kind = claims.ClientName, oauthconsent.ClientRegistered
+		}
+	}
+
+	// Bind the redirect_uri to what the client registered (RFC 6749
+	// §3.1.2.3) before anything else, so a bad one is refused before the
+	// person is sent through a login for nothing.
+	redirectURI, err := oauthconsent.CheckRedirectURI(redirectURI, registeredRedirectURIs, h.baseURL)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return oauthconsent.Request{}, "", false
+	}
+
+	codeChallenge = r.URL.Query().Get("code_challenge")
+	if err := oauthconsent.CheckCodeChallenge(codeChallenge, r.URL.Query().Get("code_challenge_method")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return oauthconsent.Request{}, "", false
+	}
+
+	if userID == "" {
+		// Not signed in: to the login page, then back here.
+		returnQuery := ""
+		if r.URL.RawQuery != "" {
+			returnQuery = "?" + r.URL.RawQuery
+		}
+
+		returnURL := requestOrigin(r) + returnPath + returnQuery
+		http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
+		return oauthconsent.Request{}, "", false
+	}
+
+	return oauthconsent.Request{
+		UserID:                 userID,
+		Email:                  email,
+		Client:                 client,
+		RedirectURI:            redirectURI,
+		RegisteredRedirectURIs: registeredRedirectURIs,
+		BaseURL:                h.baseURL,
+		State:                  state,
+	}, codeChallenge, true
+}
+
+// consentAccess says what an app allowed in workspace will be able to do.
+func consentAccess(workspace string) string {
+	return "Work as the agent of " + workspace + ": create and update its tasks, message you, change its memory and skills, and use the websites you shared with it."
 }
 
 // consentWorkspaceName names the workspace on the consent page. Its name is
@@ -644,13 +682,16 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 // can name workspaces, so the name could otherwise be made to mislead. One
 // that fails, or is empty, is named by its ID.
 func consentWorkspaceName(name, workspaceIDBase62 string) string {
-	if valid, err := auth.ValidateDisplayName(name); err == nil && valid != "" {
+	if valid := displayName(name, ""); valid != "" {
 		return "the workspace “" + valid + "”"
 	}
 	return "workspace " + workspaceIDBase62
 }
 
-func (h *handler) oauthTokenHandler() http.Handler {
+// oauthTokenHandler redeems a code or a refresh token for the workspace it was
+// issued for, whatever else the request says. bound is the workspace the URL
+// names, which the token must be for; nil on the static URL, which names none.
+func (h *handler) oauthTokenHandler(bound func(*http.Request) int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		// RFC 6749 §5.1: token responses MUST NOT be cached.
@@ -714,10 +755,38 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			}
 		}
 
+		// A supervisor's token names no workspace, so it is refused here.
 		userID := claims.Subject
-		var workspaceIDBase62 string
-		if len(claims.Audience) > 0 {
-			workspaceIDBase62 = claims.Audience[0]
+		workspaceIDBase62, err := auth.WorkspaceOf(claims)
+		if err != nil || bound != nil && monoflake.ID(bound(r)).String() != workspaceIDBase62 {
+			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
+			return
+		}
+
+		// A grant for a workspace the person no longer has is over: the
+		// client signs in again, rather than renew a token that opens nothing.
+		allowed, err := h.crud.CheckWorkspaceAccess(r.Context(), monoflake.IDFromBase62(workspaceIDBase62).Int64(), userID)
+		if err != nil {
+			http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
+			return
+		}
+		if !allowed {
+			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
+			return
+		}
+
+		// RFC 6749 §4.1.2: a code is used once. Last, so that a request refused
+		// above does not spend it.
+		if grantType == "authorization_code" {
+			first, err := h.crud.RedeemOAuthCode(r.Context(), claims.ID)
+			if err != nil {
+				http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
+				return
+			}
+			if !first {
+				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
+				return
+			}
 		}
 
 		accessToken, err := h.tokenSvc.CreateMCPToken(userID, workspaceIDBase62, "access")

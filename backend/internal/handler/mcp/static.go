@@ -19,7 +19,10 @@ const (
 	staticPath    = "/mcp/" + staticSegment
 )
 
-const msgUseSupervisor = "this token is for the supervisor MCP server: use /mcp, not " + staticPath
+const (
+	msgUseSupervisor = "this token is for the supervisor MCP server: use /mcp, not " + staticPath
+	msgWorkspaceGone = "this token's workspace is gone, or no longer yours: sign in again and choose another"
+)
 
 // mountStatic serves staticPath on every host. CoreMCP takes every path of its
 // own host, so it is also registered there by name, which wins.
@@ -39,7 +42,7 @@ func (h *handler) mountStatic(mux *http.ServeMux, coreMCPHost string) {
 func (h *handler) staticHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logCall(r)
-		id := pathIdentity(requestOrigin(r), staticPath)
+		id := staticIdentity(r)
 		token := getTokenVal(r)
 		if token == "" {
 			challengeUnauthorized(w, id, msgTokenRequired)
@@ -61,6 +64,10 @@ func (h *handler) staticHandler() http.Handler {
 			challengeUnauthorized(w, id, msgUnauthorized)
 			return
 		}
-		h.serveWorkspace(w, r, monoflake.IDFromBase62(workspace).Int64(), claims)
+		// A challenge, unlike on a workspace's own URL: signing in again lets
+		// the person choose another workspace.
+		h.serveWorkspace(w, r, monoflake.IDFromBase62(workspace).Int64(), claims, func(w http.ResponseWriter) {
+			challengeUnauthorized(w, id, msgWorkspaceGone)
+		})
 	})
 }

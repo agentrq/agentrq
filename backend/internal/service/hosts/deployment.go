@@ -7,18 +7,13 @@
 // built from the domain.
 package hosts
 
-import (
-	"strconv"
-	"strings"
-
-	"github.com/mustafaturan/monoflake"
-)
+import "strings"
 
 // Deployment is where this server is served: its names and URLs.
 type Deployment struct {
 	Domain  string
 	BaseURL string
-	// Secure is whether the MCP hosts are handed out as https.
+	// Secure hands the MCP hosts out as https, as an https BaseURL does.
 	Secure bool
 	// Region comes before each host name, as in us.app.example.com. Empty,
 	// the names are the domain's own.
@@ -44,15 +39,9 @@ func (d Deployment) CoreMCPURL() string {
 	return d.BaseURL + "/mcp"
 }
 
-// WorkspaceMCPURL is a workspace's own MCP server's: a host of its own, or a
-// path on BaseURL for a deployment with no domain.
-func (d Deployment) WorkspaceMCPURL(workspaceID int64) string {
-	if d.hasMCPHosts() {
-		// Base36, as a host name does not tell upper case from lower.
-		return d.scheme() + strconv.FormatInt(workspaceID, 36) + "." + d.host("mcp")
-	}
-	return d.BaseURL + "/mcp/" + monoflake.ID(workspaceID).String()
-}
+// WorkspaceMCPURL is the workspaces' MCP server's: one URL for all of them, as
+// the token names the workspace.
+func (d Deployment) WorkspaceMCPURL() string { return d.CoreMCPURL() + "/workspace" }
 
 // CoreMCPHost is the host CoreMCP answers on at every path; none for a local
 // domain, which serves it at /mcp only.
@@ -84,8 +73,10 @@ func (d Deployment) hasMCPHosts() bool {
 	return d.Domain != "" && !strings.HasPrefix(d.Domain, "localhost") && !strings.HasPrefix(d.Domain, "127.0.0.1")
 }
 
+// scheme is the MCP hosts'. An https BaseURL counts as well as Secure, which is
+// off when a proxy in front ends TLS.
 func (d Deployment) scheme() string {
-	if d.Secure {
+	if d.Secure || strings.HasPrefix(strings.ToLower(d.BaseURL), "https://") {
 		return "https://"
 	}
 	return "http://"

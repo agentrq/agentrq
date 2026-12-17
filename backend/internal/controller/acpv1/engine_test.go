@@ -400,7 +400,7 @@ func startAgentWith(t *testing.T, rec *recorder, o agentOpts) *agent {
 	t.Helper()
 	deps := EngineDeps{
 		Workspace:  func(int64, string) Workspace { return rec },
-		MCPURL:     func(int64) string { return "https://agentrq.test/mcp/ws1" },
+		MCPURL:     "https://agentrq.test/mcp/ws1",
 		AppVersion: "0.9.20",
 	}
 	if o.deps != nil {
@@ -2327,7 +2327,7 @@ func TestEngineEdges(t *testing.T) {
 		t.Cleanup(stop)
 		e := &engineV1{c: newConnection("A", 100, "user-1", bridgeMeta{}), ctx: ctx, stop: stop, lim: currentLimits(),
 			updates: make(chan update, queue), sessions: newSessionSet(), ws: &recorder{},
-			deps: EngineDeps{MCPURL: func(int64) string { return "https://agentrq.test/mcp" }}}
+			deps: EngineDeps{MCPURL: "https://agentrq.test/mcp"}}
 		e.peer = newPeer(func(frame []byte) error {
 			var m rpcMessage
 			_ = json.Unmarshal(frame, &m)

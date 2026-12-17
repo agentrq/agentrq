@@ -342,7 +342,7 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	}
 	// The token is a query parameter in the URL, which is why this value
 	// travels in a frame and never in an argv or a log line.
-	start.MCPURL = l.URLs.Workspace(workspaceID) + "?token=" + token
+	start.MCPURL = l.URLs.Workspace() + "?token=" + token
 
 	// The supervisor workspace works across every other one, so its agent
 	// gets the account-wide server as well, with a token of its own. Decided
@@ -631,9 +631,9 @@ func (u URLs) deployment() hosts.Deployment {
 	return hosts.Deployment{Domain: u.Domain, BaseURL: u.Base, Secure: u.Secure}
 }
 
-// Workspace is a workspace's own MCP server.
-func (u URLs) Workspace(workspaceID int64) string {
-	return u.deployment().WorkspaceMCPURL(workspaceID)
+// Workspace is the workspaces' MCP server, the same URL for each.
+func (u URLs) Workspace() string {
+	return u.deployment().WorkspaceMCPURL()
 }
 
 // Core is the account-wide server, templated from the same host as the

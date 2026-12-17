@@ -12,6 +12,7 @@ package oauthconsent
 
 import (
 	"crypto/rand"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -66,11 +67,40 @@ type Request struct {
 	// first unless it names another.
 	Levels   []Level
 	Selected string
-	// Issue mints the authorization code once the person allows the app, at
-	// the level they chose: "" when there are no Levels.
-	Issue func(level string) (string, error)
+	// PickWorkspace has the person choose one of Workspaces for the app to
+	// work in, along with Access. It excludes Levels. With no Workspaces
+	// there is nothing to allow, and the page says so.
+	PickWorkspace bool
+	Workspaces    []Workspace
+	// Issue mints the authorization code once the person allows the app, for
+	// what they chose: the level, or the workspace's ID; "" when the page
+	// offers neither.
+	Issue func(choice string) (string, error)
 	// Decided is told what the person chose, after the redirect is written.
-	Decided func(allowed bool, level string)
+	Decided func(allowed bool, choice string)
+}
+
+// Workspace is one workspace the person may choose. Its names have passed
+// auth.ValidateDisplayName.
+type Workspace struct {
+	// ID is the base62 workspace ID, and what the form posts as workspace.
+	ID   string
+	Name string
+	// Teams names the teams it is shared with; "" when it is not.
+	Teams string
+	// ShowID is for a workspace whose name alone does not tell it apart.
+	ShowID bool
+}
+
+// chosenWorkspace is the workspace a POST chose, false when it is none of the
+// ones offered.
+func chosenWorkspace(req Request, posted string) (string, bool) {
+	for _, ws := range req.Workspaces {
+		if ws.ID == posted {
+			return ws.ID, true
+		}
+	}
+	return "", false
 }
 
 // Level is one kind of access the person may grant.
@@ -139,18 +169,28 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 		}
 		switch r.PostForm.Get("decision") {
 		case DecisionAllow:
-			level, ok := chosenLevel(req, r.PostForm.Get("access"))
+			choice, ok := chosenLevel(req, r.PostForm.Get("access"))
 			if !ok {
 				http.Error(w, "choose the access to allow", http.StatusBadRequest)
 				return
 			}
-			code, err := req.Issue(level)
+			if req.PickWorkspace {
+				if choice, ok = chosenWorkspace(req, r.PostForm.Get("workspace")); !ok {
+					http.Error(w, "Choose one of your workspaces for the app to work in. Go back and choose again.", http.StatusBadRequest)
+					return
+				}
+			}
+			code, err := req.Issue(choice)
+			if errors.Is(err, ErrWorkspaceRefused) {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
 			if err != nil {
 				http.Error(w, "internal server error", http.StatusInternalServerError)
 				return
 			}
 			http.Redirect(w, r, RedirectURL(redirectURI, url.Values{"code": {code}, "state": {req.State}}), http.StatusFound)
-			decided(req, true, level)
+			decided(req, true, choice)
 		case DecisionDeny:
 			// RFC 6749 §4.1.2.1: the client learns the person said no.
 			http.Redirect(w, r, RedirectURL(redirectURI, url.Values{"error": {"access_denied"}, "state": {req.State}}), http.StatusFound)
@@ -164,9 +204,9 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 	}
 }
 
-func decided(req Request, allowed bool, level string) {
+func decided(req Request, allowed bool, choice string) {
 	if req.Decided != nil {
-		req.Decided(allowed, level)
+		req.Decided(allowed, choice)
 	}
 }
 
@@ -196,9 +236,14 @@ type page struct {
 	Destination string
 	Access      string
 	Levels      []pageLevel
-	Email       string
-	Token       string
-	Nonce       string
+	// Pick shows the workspace picker, and Filter its search field.
+	Pick       bool
+	Workspaces []pageWorkspace
+	Filter     bool
+	AppURL     string
+	Email      string
+	Token      string
+	Nonce      string
 }
 
 // pageLevel is a level as the page shows it.
@@ -206,6 +251,16 @@ type pageLevel struct {
 	Level
 	Checked bool
 }
+
+// pageWorkspace is a workspace as the page shows it.
+type pageWorkspace struct {
+	Workspace
+	Checked bool
+}
+
+// filterFrom is how many workspaces it takes for the picker to have a search
+// field: more than its list shows without scrolling.
+const filterFrom = 6
 
 func newPage(req Request, token string) page {
 	p := page{
@@ -216,6 +271,14 @@ func newPage(req Request, token string) page {
 		Access:      req.Access,
 		Email:       req.Email,
 		Token:       token,
+	}
+	if req.PickWorkspace {
+		p.Pick, p.Filter, p.AppURL = true, len(req.Workspaces) >= filterFrom, req.BaseURL
+		for _, ws := range req.Workspaces {
+			// Only a choice of one is made for the person: an app let into
+			// the wrong workspace reads all of it.
+			p.Workspaces = append(p.Workspaces, pageWorkspace{Workspace: ws, Checked: len(req.Workspaces) == 1})
+		}
 	}
 	for _, l := range req.Levels {
 		p.Levels = append(p.Levels, pageLevel{Level: l, Checked: l.Value == req.Selected})

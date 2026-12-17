@@ -194,3 +194,20 @@ func sign(t *testing.T, key []byte, claims jwt.Claims) string {
 	}
 	return tok
 }
+
+// Two codes alike in all else, minted in the same second, are each redeemable.
+func TestEveryAuthorizationCodeHasItsOwnID(t *testing.T) {
+	svc := NewTokenService(TokenConfig{APISecret: "a", MCPSecret: "m"})
+	seen := map[string]bool{"": true}
+	for range 3 {
+		code, err := svc.CreateOAuthCodeToken("u", wsA, "c")
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims, err := svc.ValidateToken(code)
+		if err != nil || seen[claims.ID] {
+			t.Fatalf("a code's ID is %q (%v), want a new one", claims.ID, err)
+		}
+		seen[claims.ID] = true
+	}
+}

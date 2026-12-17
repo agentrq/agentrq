@@ -129,6 +129,9 @@ func TestForkWorkspaceRoute_Creates(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := out.Workspace
+	if !strings.HasSuffix(w.MCPURL, "/mcp/workspace") {
+		t.Errorf("mcpUrl = %q, want the workspaces' one", w.MCPURL)
+	}
 	if w.ID != monoflake.ID(wfForkID).String() || w.ForkOfID != monoflake.ID(wfParentID).String() || w.ForkOf.Name != "api" || w.ForkOf.ID != w.ForkOfID {
 		t.Errorf("workspace = %+v", w)
 	}

@@ -24,6 +24,7 @@ func Migrated() []any {
 		&SlackWorkspaceLink{},
 		&SlackTaskThread{},
 		&SlackEventClaim{},
+		&OAuthCodeRedemption{},
 		&PushSubscription{},
 		&Event{},
 		&EventTrigger{},

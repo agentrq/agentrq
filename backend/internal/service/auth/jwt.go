@@ -6,6 +6,7 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"strings"
 	"time"
@@ -173,7 +174,8 @@ type ClientRegistrationClaims struct {
 // field must match when Allow is posted, so an approval for one app, redirect
 // or workspace cannot be spent on another.
 type OAuthConsent struct {
-	// Resource is the base62 workspace ID, or "coremcp" for the supervisor.
+	// Resource is the base62 workspace ID, "coremcp" for the supervisor, or
+	// "mcp/workspace" where the person chooses the workspace.
 	Resource    string `json:"res"`
 	ClientID    string `json:"cid"`
 	RedirectURI string `json:"ruri"`
@@ -439,9 +441,12 @@ func (s *tokenService) ValidateOAuthConsentToken(tokenStr, userID string, consen
 	return nil
 }
 
+// CreateOAuthCodeToken mints an authorization code. Its ID is how the token
+// endpoints tell that it was redeemed already.
 func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge string) (string, error) {
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        rand.Text(),
 			Subject:   userID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(2 * time.Minute)), // 2 minutes short lived
 		},

@@ -101,10 +101,24 @@ func (authorizeTokenSvc) ValidateMCPSessionToken(context.Context, string, string
 	return nil, errors.New("not implemented")
 }
 
-// consentRecorder is the one controller call the authorize handler makes.
+// consentRecorder is the controller calls the OAuth handlers make.
 type consentRecorder struct {
 	crud.Controller
-	consents []entity.RecordOAuthConsentRequest
+	consents  []entity.RecordOAuthConsentRequest
+	redeemed  map[string]bool
+	redeemErr error
+}
+
+// RedeemOAuthCode spends each code once, as the real one does.
+func (c *consentRecorder) RedeemOAuthCode(_ context.Context, codeID string) (bool, error) {
+	if c.redeemErr != nil || codeID == "" || c.redeemed[codeID] {
+		return false, c.redeemErr
+	}
+	if c.redeemed == nil {
+		c.redeemed = map[string]bool{}
+	}
+	c.redeemed[codeID] = true
+	return true, nil
 }
 
 func (c *consentRecorder) RecordOAuthConsent(ctx context.Context, req entity.RecordOAuthConsentRequest) {
