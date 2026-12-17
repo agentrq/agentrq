@@ -23,10 +23,9 @@ import (
 	"sync"
 	"time"
 
-	"strconv"
-
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/go-acme/lego/v4/certcrypto"
 	"github.com/go-acme/lego/v4/certificate"
 	"github.com/go-acme/lego/v4/lego"
@@ -88,7 +87,7 @@ type (
 		cfg     Config
 		router  http.Handler
 		probes  map[string]http.Handler
-		allowed hostMatcher
+		hosts   hosts.Service
 		acmesrv *http.Server
 		// certStore is nil when no certificate bucket is configured.
 		certStore CertStore
@@ -114,13 +113,17 @@ func (u *legoUser) GetRegistration() *registration.Resource { return u.Registrat
 func (u *legoUser) GetPrivateKey() crypto.PrivateKey        { return u.key }
 
 func New(p Params) (Service, error) {
-	allowed, err := newHostMatcher(p.Config.AllowedHosts)
+	h, err := hosts.New(hosts.Config{
+		Deployment:   hosts.Deployment{Domain: p.Config.Domain},
+		ProxyDomain:  p.Config.ProxyDomain,
+		AllowedHosts: p.Config.AllowedHosts,
+	})
 	if err != nil {
 		return nil, err
 	}
 	streams, stopStreams := context.WithCancel(context.Background())
 	return &service{
-		allowed:     allowed,
+		hosts:       h,
 		streams:     streams,
 		stopStreams: stopStreams,
 		cfg:         p.Config,
@@ -128,6 +131,11 @@ func New(p Params) (Service, error) {
 		probes:      p.Probes,
 		certStore:   p.CertStore,
 	}, nil
+}
+
+// deployment is the domain's names, which the certificate is for.
+func (s *service) deployment() hosts.Deployment {
+	return hosts.Deployment{Domain: s.cfg.Domain}
 }
 
 func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -151,53 +159,27 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Msg("http request")
 	}()
 
-	domain := strings.ToLower(s.cfg.Domain)
-	host := strings.ToLower(r.Host)
-	if col := strings.IndexByte(host, ':'); col != -1 {
-		host = host[:col]
-	}
+	switch m := s.hosts.Classify(r.Host); m.Kind {
+	case hosts.NotOurs:
+		sw.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(sw, "Host %s not allowed", m.Host)
+		return
+	case hosts.BadWorkspaceMCP:
+		sw.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(sw, "Invalid workspace ID in subdomain: %s", m.Label)
+		return
+	case hosts.WorkspaceMCP:
+		// Map it back to the base62 system for internal routing
+		workspaceID := monoflake.ID(m.WorkspaceID).String()
 
-	// Skip hostname checks for localhost and ngrok tunnels to ease local development/testing
-	if domain != "" && !strings.HasPrefix(host, "localhost") && !strings.HasPrefix(host, "127.0.0.1") && !strings.HasSuffix(host, ".ngrok-free.app") && !strings.HasSuffix(host, ".ngrok.io") {
-		mcpSuffix := ".mcp." + domain
-		coreMCPHost := "mcp." + domain
-		appHost := "app." + domain
-
-		// 1. Check if it's the CoreMCP subdomain or matches the raw domain or proxy domain
-		proxyDomain := strings.ToLower(s.cfg.ProxyDomain)
-		if host == domain || (proxyDomain != "" && host == proxyDomain) {
-			// Allow raw domain or proxy domain (e.g. example.com when served directly or behind a path-based proxy)
-		} else if host == coreMCPHost {
-			// Allow it through. Paths starting with /mcp are expected.
-		} else if strings.HasSuffix(host, mcpSuffix) {
-			// 2. Check if it's a workspace-specific MCP subdomain
-			workspaceID36 := strings.TrimSuffix(host, mcpSuffix)
-			// Subdomain is in base36, parse it back to int64
-			id, err := strconv.ParseInt(workspaceID36, 36, 64)
-			if err != nil {
-				sw.WriteHeader(http.StatusBadRequest)
-				fmt.Fprintf(sw, "Invalid workspace ID in subdomain: %s", workspaceID36)
-				return
-			}
-			// Map it back to the base62 system for internal routing
-			workspaceID := monoflake.ID(id).String()
-
-			// acp-gateway reaches native ACP on the workspace's own MCP host;
-			// its token names the workspace, so the path is left as it is.
-			switch {
-			case strings.HasPrefix(r.URL.Path, "/api/acp/"):
-			case r.URL.Path == "/" || r.URL.Path == "":
-				r.URL.Path = "/mcp/" + workspaceID
-			default:
-				r.URL.Path = "/mcp/" + workspaceID + r.URL.Path
-			}
-		} else if host != appHost && !s.allowed.match(host) {
-			// 3. If it's not appHost, CoreMCP host, an MCP host or an allowed
-			// host, reject it. Allowed hosts come last, so a wildcard over
-			// the domain never takes an MCP host from its routing.
-			sw.WriteHeader(http.StatusNotFound)
-			fmt.Fprintf(sw, "Host %s not allowed", host)
-			return
+		// acp-gateway reaches native ACP on the workspace's own MCP host;
+		// its token names the workspace, so the path is left as it is.
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/acp/"):
+		case r.URL.Path == "/" || r.URL.Path == "":
+			r.URL.Path = "/mcp/" + workspaceID
+		default:
+			r.URL.Path = "/mcp/" + workspaceID + r.URL.Path
 		}
 	}
 
@@ -261,18 +243,10 @@ func (s *service) Run() error {
 	s.acmesrv = &http.Server{
 		Addr: addr,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Strip port and ensure lowercase for check
-			host := strings.ToLower(r.Host)
-			if col := strings.IndexByte(host, ':'); col != -1 {
-				host = host[:col]
-			}
-
-			mcpSuffix := ".mcp." + domain
-			coreMCPHost := "mcp." + domain
-			appHost := "app." + domain
+			host := hosts.Name(r.Host)
 
 			// Only redirect authorized hostnames
-			if strings.HasSuffix(host, mcpSuffix) || host == appHost || host == coreMCPHost {
+			if s.deployment().CertCovers(host) {
 				target := "https://" + host
 				if s.cfg.SSLPort != 443 && s.cfg.SSLPort != 0 {
 					target += fmt.Sprintf(":%d", s.cfg.SSLPort)
@@ -304,11 +278,7 @@ func (s *service) Run() error {
 
 			// Ensure requested host is in our allowed list
 			serverName := strings.ToLower(hello.ServerName)
-			mcpSuffix := ".mcp." + domain
-			coreMCPHost := "mcp." + domain
-			appHost := "app." + domain
-
-			if !strings.HasSuffix(serverName, mcpSuffix) && serverName != appHost && serverName != coreMCPHost {
+			if !s.deployment().CertCovers(serverName) {
 				return nil, fmt.Errorf("certificate request for unauthorized host: %s", serverName)
 			}
 
@@ -387,11 +357,7 @@ func certCheckInterval() time.Duration {
 // certDomains are the names the certificate covers: the app, CoreMCP and
 // every workspace's MCP subdomain.
 func certDomains(domain string) []string {
-	return []string{
-		"app." + domain,
-		"mcp." + domain,
-		"*.mcp." + domain,
-	}
+	return hosts.Deployment{Domain: domain}.CertNames()
 }
 
 // refreshCertificate makes sure a usable certificate is served: the one on
