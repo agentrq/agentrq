@@ -52,6 +52,8 @@ type (
 		Auth           auth.Service
 		GithubAuth     auth.Service
 		GithubClientID string
+		// GoogleClientID is empty when Google sign-in is not set up.
+		GoogleClientID string
 		TokenSvc       auth.TokenService
 		MCPManager     *mcpctrl.Manager
 		// ClusterConns counts agent streams on every instance; nil
@@ -145,6 +147,7 @@ type (
 		auth             auth.Service
 		githubAuth       auth.Service
 		githubClientID   string
+		googleClientID   string
 		tokenSvc         auth.TokenService
 		mcpManager       mcpManager
 		clusterConns     clusterconnections.Controller
@@ -206,6 +209,7 @@ func New(p Params) (Handler, error) {
 		auth:             p.Auth,
 		githubAuth:       p.GithubAuth,
 		githubClientID:   p.GithubClientID,
+		googleClientID:   p.GoogleClientID,
 		tokenSvc:         p.TokenSvc,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterConns:     p.ClusterConns,
@@ -588,6 +592,7 @@ func (h *handler) authConfig() fiber.Handler {
 		return c.JSON(fiber.Map{
 			"rootLoginEnabled":   h.rootLoginEnabled,
 			"githubLoginEnabled": h.githubClientID != "",
+			"googleLoginEnabled": h.googleClientID != "",
 			"oauth2Providers":    h.oauth2LoginViews(),
 			"basePath":           h.basePath,
 			// Never null, so the login page can read it as a list.
@@ -650,6 +655,9 @@ func (h *handler) rootLogin() fiber.Handler {
 
 func (h *handler) googleLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if h.googleClientID == "" {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "google login disabled"})
+		}
 		defaultRedirect := "/"
 		if h.basePath != "" {
 			defaultRedirect = h.basePath + "/"
