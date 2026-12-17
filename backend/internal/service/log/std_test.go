@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	legolog "github.com/go-acme/lego/v4/log"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
@@ -27,36 +26,18 @@ func captureLog(t *testing.T) *bytes.Buffer {
 }
 
 func TestRouteLibraryLogs(t *testing.T) {
-	oldLego, oldFlags := legolog.Logger, stdlog.Flags()
+	oldFlags := stdlog.Flags()
 	t.Cleanup(func() {
 		stdlog.SetOutput(os.Stderr)
 		stdlog.SetFlags(oldFlags)
-		legolog.Logger = oldLego
 	})
 	RouteLibraryLogs()
 
-	cases := []struct {
-		name  string
-		write func()
-		want  string
-	}{
-		{"net/http", func() { stdlog.Printf("http: TLS handshake error from %s: EOF", "1.2.3.4:5") },
-			`{"level":"warn","message":"http: TLS handshake error from 1.2.3.4:5: EOF"}`},
-		{"acme info", func() { legolog.Infof("[%s] acme: Obtaining bundled SAN certificate", "a.example") },
-			`{"level":"info","message":"[acme] [a.example] acme: Obtaining bundled SAN certificate"}`},
-		{"acme warning", func() { legolog.Warnf("[%s] acme: retrying", "a.example") },
-			`{"level":"warn","message":"[acme] [a.example] acme: retrying"}`},
-		{"acme untagged", func() { legolog.Println("acme: no tag") },
-			`{"level":"info","message":"[acme] acme: no tag"}`},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			buf := captureLog(t)
-			c.write()
-			if got := strings.TrimSpace(buf.String()); got != c.want {
-				t.Errorf("logged %s, want %s", got, c.want)
-			}
-		})
+	buf := captureLog(t)
+	stdlog.Printf("http: TLS handshake error from %s: EOF", "1.2.3.4:5")
+	want := `{"level":"warn","message":"http: TLS handshake error from 1.2.3.4:5: EOF"}`
+	if got := strings.TrimSpace(buf.String()); got != want {
+		t.Errorf("logged %s, want %s", got, want)
 	}
 }
 

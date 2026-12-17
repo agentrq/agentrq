@@ -5,13 +5,12 @@
 package server
 
 import (
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/mustafaturan/monoflake"
 	"gopkg.in/yaml.v3"
 )
 
@@ -45,31 +44,23 @@ func TestAllowedHostsUnmarshalYAML(t *testing.T) {
 	}
 }
 
-// A port, scheme, path or misplaced wildcard stops startup.
-func TestCheckAllowedHosts(t *testing.T) {
-	if err := CheckAllowedHosts([]string{"192.168.1.5", "Agentrq.Internal", "*.example.com"}); err != nil {
-		t.Errorf("valid hosts: %v", err)
-	}
-	for _, bad := range []string{"https://example.com", "example.com:8080", "example.com/x", "user@example.com", "*", "*.", "*.com", "a.*.example.com", "[::1]", "exa mple.com"} {
-		err := CheckAllowedHosts([]string{bad})
-		if err == nil || !strings.HasPrefix(err.Error(), "app.allowedHosts: ") {
-			t.Errorf("%q: err = %v", bad, err)
-		}
-	}
-	if _, err := New(Params{Config: Config{AllowedHosts: []string{"https://example.com"}}}); err == nil {
+func TestNewRefusesABadAllowedHost(t *testing.T) {
+	if _, err := New(Params{Config: Config{Config: hosts.Config{AllowedHosts: []string{"https://example.com"}}}}); err == nil {
 		t.Error("New took a bad allowed host")
 	}
 }
 
 // An allowed host is served like the domain; a wildcard covers subdomains
-// only, and nothing else is let in. A wildcard over the domain leaves the
-// MCP hosts their routing.
+// only, and nothing else is let in, a workspace's old host included.
 func TestServeHTTPAllowedHosts(t *testing.T) {
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("path:" + r.URL.Path))
 	})
 	s, err := New(Params{
-		Config: Config{Domain: "example.com", AllowedHosts: []string{"192.168.1.5", "AgentRQ.internal", "*.corp.test", "*.example.com"}},
+		Config: Config{Config: hosts.Config{
+			Deployment:   hosts.Deployment{Domain: "example.com"},
+			AllowedHosts: []string{"192.168.1.5", "AgentRQ.internal", "*.corp.test", "*.example.com"},
+		}},
 		Router: router,
 	})
 	if err != nil {
@@ -85,7 +76,8 @@ func TestServeHTTPAllowedHosts(t *testing.T) {
 		{"a.corp.test", http.StatusOK, "/api/x"},
 		{"a.b.corp.test", http.StatusOK, "/api/x"},
 		{"docs.example.com", http.StatusOK, "/api/x"},
-		{"1.mcp.example.com", http.StatusOK, "/mcp/" + monoflake.ID(1).String() + "/api/x"},
+		{"mcp.example.com", http.StatusOK, "/api/x"},
+		{"1.mcp.example.com", http.StatusGone, ""},
 		{"corp.test", http.StatusNotFound, ""},
 		{"evilcorp.test", http.StatusNotFound, ""},
 		{"192.168.1.6", http.StatusNotFound, ""},

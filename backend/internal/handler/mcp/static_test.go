@@ -15,7 +15,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/mustafaturan/monoflake"
 )
 
 // seenCrud records the workspace each access check was for.
@@ -43,7 +42,7 @@ func serveStatic(mux http.Handler, url, token, body string) *httptest.ResponseRe
 func TestStatic_TheWorkspaceIsTheTokens(t *testing.T) {
 	crud := &seenCrud{}
 	mux := http.NewServeMux()
-	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHost: "mcp.example.com"})
+	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHosts: []string{"mcp.example.com"}})
 
 	for _, url := range []string{"http://localhost/mcp/workspace", "http://localhost/mcp/workspace/", "http://mcp.example.com/mcp/workspace", "http://mcp.example.com/mcp/workspace/"} {
 		crud.seen = nil
@@ -59,33 +58,20 @@ func TestStatic_TheWorkspaceIsTheTokens(t *testing.T) {
 // A client whose workspace is gone is sent to sign in again, where the person
 // can choose another; a failed check says nothing about the workspace.
 func TestStatic_AGoneWorkspaceIsAChallenge(t *testing.T) {
-	const own = "http://localhost/mcp/" + "workspace"
 	for name, c := range map[string]struct {
 		crud      *accessCrud
-		url, says string
+		says      string
 		status    int
 		challenge bool
 	}{
-		"gone":                 {&accessCrud{}, own, msgWorkspaceGone, http.StatusUnauthorized, true},
-		"a failed check":       {&accessCrud{err: errors.New("database down")}, own, "forbidden", http.StatusForbidden, false},
-		"gone, on the old URL": {&accessCrud{}, "http://localhost/mcp/" + streamWorkspaceID, "forbidden", http.StatusForbidden, false},
+		"gone":           {&accessCrud{}, msgWorkspaceGone, http.StatusUnauthorized, true},
+		"a failed check": {&accessCrud{err: errors.New("database down")}, "forbidden", http.StatusForbidden, false},
 	} {
 		mux, _ := streamRouter(t, streamTokens, c.crud)
-		w := serveStatic(mux, c.url, mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody)
+		w := serveStatic(mux, "http://localhost/mcp/workspace", mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody)
 		if w.Code != c.status || !strings.Contains(w.Body.String(), c.says) || (w.Header().Get("WWW-Authenticate") != "") != c.challenge {
 			t.Errorf("%s: = %d %s, challenge %q", name, w.Code, w.Body, w.Header().Get("WWW-Authenticate"))
 		}
-	}
-}
-
-func TestWorkspaceIDFromParam_TheSharedSegmentIsNoID(t *testing.T) {
-	if monoflake.IDFromBase62("workspace").Int64() == 0 {
-		t.Fatal("\"workspace\" no longer reads as base62: the guard can go")
-	}
-	req := httptest.NewRequest(http.MethodGet, "/mcp/workspace/oauth2/token", nil)
-	req.SetPathValue("workspaceID", "workspace")
-	if id := workspaceIDFromParam(req); id != 0 {
-		t.Errorf("\"workspace\" read as the id %d", id)
 	}
 }
 
@@ -140,8 +126,8 @@ func TestStatic_Refusals(t *testing.T) {
 	}
 }
 
-// The permission relay works here as on a workspace's own URL, and so does a
-// token minted before the workspace had a claim of its own.
+// The permission relay works, and so does a token minted before the workspace
+// had a claim of its own.
 func TestStatic_AnOlderTokenRelaysAPermissionRequest(t *testing.T) {
 	mux, lookups := streamRouter(t, streamTokens, &accessCrud{allowed: true})
 	older, err := jwt.NewWithClaims(jwt.SigningMethodHS256, auth.Claims{RegisteredClaims: jwt.RegisteredClaims{
@@ -177,10 +163,33 @@ func TestStatic_ARefusedTokensClaimsAreNotUsed(t *testing.T) {
 	}
 }
 
-func TestStreamable_SaysATokenIsMissing(t *testing.T) {
-	mux, _ := streamRouter(t, streamTokens, &accessCrud{allowed: true})
-	w := serveStatic(mux, "http://localhost/mcp/"+streamWorkspaceID, "", initializeBody)
-	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), msgTokenRequired) {
-		t.Errorf("= %d %s, want 401 %q", w.Code, w.Body, msgTokenRequired)
+// An agent still calling its workspace's old URL is told where to go, on every
+// host, whatever it asks for and with a token that would have opened it.
+func TestAWorkspacesOwnURLIsGone(t *testing.T) {
+	crud := &seenCrud{accessCrud: accessCrud{allowed: true}}
+	mux := http.NewServeMux()
+	mux.Handle("mcp.example.com/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHosts: []string{"mcp.example.com"}})
+
+	token := mintWorkspaceToken(t, streamWorkspaceID, "access")
+	for _, host := range []string{"mcp.example.com", "app.example.com", "localhost"} {
+		own := "/mcp/" + streamWorkspaceID
+		for _, path := range []string{
+			own, own + "/", own + "/oauth2/token", own + "/oauth2/authorize", own + "/.well-known/oauth-protected-resource",
+			"/.well-known/oauth-protected-resource" + own, "/.well-known/oauth-authorization-server" + own,
+		} {
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				req := streamRequest(method, "http://"+host+path, initializeBody)
+				req.Header.Set("Authorization", "Bearer "+token)
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, req)
+				if w.Code != http.StatusGone || !strings.Contains(w.Body.String(), "/mcp/workspace") || w.Header().Get("WWW-Authenticate") != "" {
+					t.Errorf("%s %s = %d %s, want 410 naming /mcp/workspace", method, req.URL, w.Code, w.Body)
+				}
+			}
+		}
+	}
+	if len(crud.seen) != 0 {
+		t.Errorf("a gone URL checked access to %v", crud.seen)
 	}
 }

@@ -57,14 +57,14 @@ func newPickCrud() *pickCrud {
 
 var staticTokens = pkceTokens{auth.NewTokenService(auth.TokenConfig{APISecret: "static-test-api", MCPSecret: "static-test-mcp"})}
 
-// staticMux serves both kinds of workspace URL, and CoreMCP's catch-all on
+// staticMux serves the workspace URL, and CoreMCP's catch-all on
 // its host, which must not take the static URL's routes.
 func staticMux(tokens auth.TokenService, crud *pickCrud) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle(staticHost+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "CoreMCP", http.StatusTeapot)
 	}))
-	New(Params{TokenSvc: tokens, Crud: crud, CIMD: &fakeCIMD{}, BaseURL: "https://app.agentrq.com", CoreMCPHost: staticHost, Mux: mux})
+	New(Params{TokenSvc: tokens, Crud: crud, CIMD: &fakeCIMD{}, BaseURL: "https://app.agentrq.com", CoreMCPHosts: []string{staticHost}, Mux: mux})
 	return mux
 }
 
@@ -92,9 +92,6 @@ func pickedCode(t *testing.T, mux http.Handler, id int64) string {
 func exchange(mux http.Handler, path string, form url.Values) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 	req.Host = staticHost
-	if !strings.HasPrefix(path, "/mcp/workspace/") {
-		req.Host = "app.agentrq.com" // the core host serves no workspace's own URL
-	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
@@ -323,28 +320,7 @@ func TestStaticTamperedPickIsRefused(t *testing.T) {
 	}
 }
 
-// An approval given on one page is no good on the other kind.
-func TestStaticApprovalIsNotAWorkspacePagesApproval(t *testing.T) {
-	mux := staticMux(staticTokens, newPickCrud())
-	static := staticAuthorize(true)
-	own := staticAuthorize(true)
-	static.Host, own.Host = "app.agentrq.com", "app.agentrq.com"
-	own.URL.Path = "/mcp/" + b62(pickA) + "/oauth2/authorize"
-	for name, pages := range map[string][2]*http.Request{"static to own": {static, own}, "own to static": {own, static}} {
-		page := httptest.NewRecorder()
-		mux.ServeHTTP(page, pages[0])
-		token := oauthconsenttest.Token(page.Body.String())
-		if token == "" {
-			t.Fatalf("%s: no consent page: %d", name, page.Code)
-		}
-		w := oauthconsenttest.Post(mux, pages[1], url.Values{"consent": {token}, "decision": {"allow"}, "workspace": {b62(pickA)}})
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("%s: answered %d, want 400", name, w.Code)
-		}
-	}
-}
-
-// The approval names the page it was given on, which is no workspace's.
+// The approval names the page it was given on, so it is no good on CoreMCP's.
 func TestStaticApprovalNamesTheStaticURL(t *testing.T) {
 	page := httptest.NewRecorder()
 	staticMux(staticTokens, newPickCrud()).ServeHTTP(page, staticAuthorize(true))
@@ -398,43 +374,21 @@ func TestStaticExchangeCannotSwitchWorkspace(t *testing.T) {
 	granted(t, exchange(mux, path, with(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}})), pickA)
 }
 
-// A workspace's own token endpoint redeems only that workspace's grants.
-func TestTokenEndpointRefusesAnotherWorkspacesGrant(t *testing.T) {
-	mux := staticMux(staticTokens, newPickCrud())
-	code := pickedCode(t, mux, pickA)
-	refresh := granted(t, exchange(mux, "/mcp/"+b62(pickA)+"/oauth2/token", codeForm(code)), pickA)
-
-	for name, form := range map[string]url.Values{
-		"code":    codeForm(pickedCode(t, mux, pickA)),
-		"refresh": {"grant_type": {"refresh_token"}, "refresh_token": {refresh}},
-	} {
-		if w := exchange(mux, "/mcp/"+b62(pickB)+"/oauth2/token", form); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "invalid_grant") {
-			t.Errorf("%s: answered %d %q, want 401 invalid_grant", name, w.Code, w.Body.String())
-		}
-	}
-}
-
-// A code is spent by its first redemption, at either URL, and only by one that
-// would work.
+// A code is spent by its first redemption, and only by one that would work.
 func TestWorkspaceCodeIsRedeemedOnce(t *testing.T) {
 	crud := newPickCrud()
 	mux := staticMux(staticTokens, crud)
 	form := codeForm(pickedCode(t, mux, pickA))
-	static, own, other := "/mcp/workspace/oauth2/token", "/mcp/"+b62(pickA)+"/oauth2/token", "/mcp/"+b62(pickB)+"/oauth2/token"
+	const static = "/mcp/workspace/oauth2/token"
 
-	if w := exchange(mux, other, form); w.Code != http.StatusUnauthorized {
-		t.Errorf("another workspace's URL answered %d, want 401", w.Code)
-	}
 	crud.redeemErr = errors.New("database down")
 	if w := exchange(mux, static, form); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "server_error") {
 		t.Errorf("a failed redemption answered %d %q, want 500 server_error", w.Code, w.Body)
 	}
 	crud.redeemErr = nil
 	refresh := granted(t, exchange(mux, static, form), pickA)
-	for _, path := range []string{static, own} {
-		if w := exchange(mux, path, form); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "invalid_grant") {
-			t.Errorf("%s: a spent code answered %d %q, want 401 invalid_grant", path, w.Code, w.Body)
-		}
+	if w := exchange(mux, static, form); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "invalid_grant") {
+		t.Errorf("a spent code answered %d %q, want 401 invalid_grant", w.Code, w.Body)
 	}
 	again := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}
 	granted(t, exchange(mux, static, again), pickA)

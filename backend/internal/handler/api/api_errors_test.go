@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -255,7 +256,8 @@ func TestLogout_ExpiresBothCookiesWhereTheyWereSet(t *testing.T) {
 			if resp.StatusCode != http.StatusNoContent {
 				t.Fatalf("status = %d, want 204", resp.StatusCode)
 			}
-			cookies := resp.Header.Values("Set-Cookie")
+			// Not those of this host alone, which setSession's own test covers.
+			cookies := slices.DeleteFunc(resp.Header.Values("Set-Cookie"), func(c string) bool { return strings.Contains(c, "Max-Age=0") })
 			if len(cookies) != 2 {
 				t.Fatalf("Set-Cookie = %q, want both halves", cookies)
 			}

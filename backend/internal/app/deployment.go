@@ -1,0 +1,80 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
+)
+
+// defaultBaseURL is app.baseUrl in base.yaml, which a server stores when it
+// was given none.
+const defaultBaseURL = "http://localhost:3000"
+
+// newDeployment is where the server is served, which everything that names a
+// host or builds a URL is given. In a region, app.baseUrl left as it comes is
+// the region's own address.
+func newDeployment(cfg Config) hosts.Deployment {
+	d := hosts.Deployment{Domain: cfg.App.Domain, BaseURL: strings.TrimSuffix(cfg.App.BaseURL, "/"), Secure: effectiveCookieSecure(cfg)}
+	// Also before the list of regions is saved: the admin enters it in the web
+	// app, at the region's own address.
+	if cfg.Regions.Current != "" {
+		d.Region, d.Home = cfg.Regions.Current, cfg.Regions.Home
+	}
+	if url := d.DefaultAppURL(); url != "" && (d.BaseURL == "" || d.BaseURL == defaultBaseURL) {
+		d.BaseURL = url
+	}
+	if d.BaseURL == "" {
+		d.BaseURL = fmt.Sprintf("http://localhost:%d", cfg.App.Port)
+	}
+	return d
+}
+
+// hostsConfig is d with the other hosts the server is reached at, and the
+// regions whose hosts it refuses.
+func hostsConfig(cfg Config, d hosts.Deployment) hosts.Config {
+	c := hosts.Config{Deployment: d, ProxyDomain: cfg.App.ProxyDomain, AllowedHosts: cfg.App.AllowedHosts}
+	for _, r := range cfg.Regions.List {
+		c.Regions = append(c.Regions, r.ID)
+	}
+	return c
+}
+
+// tokenRegion is the region the server at c mints tokens for, and where those
+// of the other regions are to be used.
+func tokenRegion(c hosts.Config) auth.Region {
+	r := auth.Region{ID: c.Region, Home: c.Home, Others: map[string]auth.RegionURLs{}}
+	for id, d := range c.OtherRegions() {
+		r.Others[id] = auth.RegionURLs{App: d.AppURL(), CoreMCP: d.CoreMCPURL(), WorkspaceMCP: d.WorkspaceMCPURL()}
+	}
+	return r
+}
+
+// newLicense is the license of the server at d.
+func newLicense(cfg Config, d hosts.Deployment) license.Service {
+	return license.New(cfg.License, d.AppURL(), licenseNames(d), nil)
+}
+
+// licenseNames are the names a key may give the server at d besides its own
+// address. In a region, its hosts and the domain: one key covers every region,
+// and one from before the regions, for the app's host with none, still holds in
+// the home region.
+func licenseNames(d hosts.Deployment) []string {
+	if d.Region == "" {
+		return nil
+	}
+	return append(d.OwnHosts(), d.Domain)
+}
+
+// appURL is the web app's address under c, a config that loads.
+func appURL(c config.Service) string {
+	cfg, _ := LoadConfig(c)
+	return newDeployment(cfg).AppURL()
+}

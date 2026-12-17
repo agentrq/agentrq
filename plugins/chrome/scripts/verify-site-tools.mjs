@@ -240,7 +240,7 @@ async function main() {
       task: { title: 'Tidy the shop', body: 'e2e', createdBy: 'human', assignee: 'agent', status: 'ongoing' },
     })
     const { token } = await api('GET', `/workspaces/${workspace.id}/token`)
-    const mcp = `${server}/mcp/${workspace.id}?token=${token}`
+    const mcp = `${server}/mcp/workspace?token=${token}`
 
     await sw.evaluate((url) => chrome.storage.sync.set({ serverUrl: url }), server)
     const scripts = await until('the content scripts', () =>

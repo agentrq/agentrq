@@ -39,7 +39,6 @@ AGENTRQ_DOMAIN=localhost
 AGENTRQ_SSL_ENABLED=false
 AGENTRQ_SSL_LETSENCRYPT_EMAIL=
 AGENTRQ_SSL_CACHE_DIR=/_certs
-AGENTRQ_SSL_CLOUDFLARE_API_TOKEN=
 
 # ── Database: SQLite (default, zero setup) ───────────────
 AGENTRQ_SQLITE_ENABLED=true
@@ -149,7 +148,7 @@ set -a && . ../.env && set +a
 
 | Setting | Local Dev | Production |
 |---|---|---|
-| `AGENTRQ_BASE_URL` | `http://localhost` | `https://your-domain.com` |
+| `AGENTRQ_BASE_URL` | `http://localhost` | `https://app.your-domain.com` |
 | `AGENTRQ_DOMAIN` | `localhost` | `your-domain.com` |
 | `AGENTRQ_SSL_ENABLED` | `false` | `true` |
 | `AGENTRQ_SSL_LETSENCRYPT_EMAIL` | (empty) | `you@example.com` |
@@ -163,15 +162,13 @@ set -a && . ../.env && set +a
 # ── App ──────────────────────────────────────────────────
 ENV=production
 PORT=80
-AGENTRQ_BASE_URL=https://your-domain.com
+AGENTRQ_BASE_URL=https://app.your-domain.com
 AGENTRQ_DOMAIN=your-domain.com
 
 # ── TLS (built-in Let's Encrypt) ─────────────────────────
 AGENTRQ_SSL_ENABLED=true
 AGENTRQ_SSL_LETSENCRYPT_EMAIL=you@example.com
 AGENTRQ_SSL_CACHE_DIR=/_certs
-# Optional: Cloudflare DNS challenge for wildcard certs
-AGENTRQ_SSL_CLOUDFLARE_API_TOKEN=
 # Optional: share certificates through a private bucket of their own
 AGENTRQ_SSL_S3_ENABLED=false
 AGENTRQ_SSL_S3_ENDPOINT=
@@ -210,7 +207,7 @@ docker run -d \
     agentrq/agentrq:latest
 ```
 
-> **Note:** Ports 80 and 443 must be reachable from the internet for Let's Encrypt certificate provisioning.
+> **Note:** `app.<domain>` and `mcp.<domain>` must both point at this server, with ports 80 and 443 reachable from the internet: Let's Encrypt checks each name over port 80 (HTTP-01), when the certificate is first obtained and at every renewal.
 
 ---
 
@@ -222,7 +219,7 @@ This is required for user authentication. Follow these steps:
 2. Click **+ Create Credentials** → **OAuth 2.0 Client ID**
 3. Application type: **Web application**
 4. Add **Authorized Redirect URI**:
-   - Production: `https://your-domain.com/api/v1/auth/google/callback`
+   - Production: `https://app.your-domain.com/api/v1/auth/google/callback`
    - Local dev: `http://localhost:2026/api/v1/auth/google/callback`
 5. Click **Create** — copy the Client ID and Client Secret into your `.env`:
    - `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=<Client ID>`
@@ -350,7 +347,7 @@ docker logs --tail 100 agentrq
 |---|---|---|---|
 | `ENV` | Yes | `production` | Environment mode |
 | `PORT` | Yes | `3000` | HTTP listen port |
-| `AGENTRQ_BASE_URL` | Yes | — | Full public URL (e.g. `https://your-domain.com`) |
+| `AGENTRQ_BASE_URL` | Yes | — | Full public URL (e.g. `https://app.your-domain.com`) |
 | `AGENTRQ_DOMAIN` | Yes | — | Domain without protocol (e.g. `your-domain.com`) |
 | `AGENTRQ_BASE_PATH` | No | — | Base path prefix when behind a reverse proxy (e.g., `/abc/def`) |
 | `AGENTRQ_PROXY_DOMAIN` | No | — | Public domain name of the reverse proxy (e.g., `example.com`) |
@@ -359,7 +356,6 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_SSL_ENABLED` | No | `false` | Enable built-in TLS via Let's Encrypt |
 | `AGENTRQ_SSL_LETSENCRYPT_EMAIL` | If TLS | — | Email for Let's Encrypt registration |
 | `AGENTRQ_SSL_CACHE_DIR` | No | `/_certs` | Directory for TLS certificate cache |
-| `AGENTRQ_SSL_CLOUDFLARE_API_TOKEN` | No | — | Cloudflare API token for DNS challenge |
 | `AGENTRQ_SSL_S3_ENABLED` | No | `false` | Share certificates through a private bucket of their own, separate from `AGENTRQ_S3_*` |
 | `AGENTRQ_SSL_S3_ENDPOINT` | If SSL S3 | — | Certificate bucket's S3 endpoint |
 | `AGENTRQ_SSL_S3_ACCESS_KEY` | If SSL S3 | — | Certificate bucket's access key id |

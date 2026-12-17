@@ -31,6 +31,7 @@ func TestCheck(t *testing.T) {
 		"a newline last":          {Config{Current: "us", List: []Region{{ID: "us\n", Name: "x"}}}, ErrID, "regions.list[0].id"},
 		"a dot":                   {Config{Current: "us", List: []Region{{ID: "us.east", Name: "x"}}}, ErrID, "regions.list[0].id"},
 		"a reserved id":           {Config{Current: "us", List: []Region{us, {ID: "admin", Name: "x"}}}, ErrReserved, "regions.list[1].id"},
+		"an id ending in mcp":     {Config{Current: "eu-mcp"}, ErrReserved, `AGENTRQ_REGION: "eu-mcp"`},
 		"an id twice":             {Config{Current: "us", List: []Region{us, us}}, ErrDuplicate, "regions.list[1].id"},
 		"no name":                 {Config{Current: "us", List: []Region{{ID: "us", Name: " "}}}, ErrName, "regions.list[0].name"},
 		"too long a name":         {Config{Current: "us", List: []Region{{ID: "us", Name: strings.Repeat("x", 41)}}}, ErrName, "regions.list[0].name"},

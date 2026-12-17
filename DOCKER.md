@@ -32,7 +32,7 @@ Open **http://localhost:2026** in your browser.
 
 | Variable | Description |
 |---|---|
-| `AGENTRQ_BASE_URL` | Full public URL (e.g. `http://localhost:2026` or `https://your-domain.com`) |
+| `AGENTRQ_BASE_URL` | Full public URL (e.g. `http://localhost:2026` or `https://app.your-domain.com`) |
 | `AGENTRQ_DOMAIN` | Domain without protocol (e.g. `localhost` or `your-domain.com`) |
 | `AGENTRQ_BASE_PATH` | Base path prefix when behind a reverse proxy (e.g., `/abc/def`) |
 | `AGENTRQ_PROXY_DOMAIN` | Public domain name of the reverse proxy (e.g., `example.com`) |
@@ -47,10 +47,9 @@ Open **http://localhost:2026** in your browser.
 
 | Variable | Default | Description |
 |---|---|---|
-| `AGENTRQ_SSL_ENABLED` | `false` | Enable built-in TLS |
+| `AGENTRQ_SSL_ENABLED` | `false` | Enable built-in TLS. `app.<domain>` and `mcp.<domain>` must reach port 80 from the internet |
 | `AGENTRQ_SSL_LETSENCRYPT_EMAIL` | — | Email for certificate registration |
 | `AGENTRQ_SSL_CACHE_DIR` | `/_certs` | Directory for TLS certificate cache |
-| `AGENTRQ_SSL_CLOUDFLARE_API_TOKEN` | — | Cloudflare API token for DNS-01 challenge |
 | `AGENTRQ_SSL_S3_ENABLED` | `false` | Share certificates through a private bucket of their own (see docs/SETUP_PRODUCTION.md) |
 | `AGENTRQ_SSL_S3_ENDPOINT` | — | Certificate bucket's S3 endpoint |
 | `AGENTRQ_SSL_S3_ACCESS_KEY` | — | Certificate bucket's access key id |
@@ -158,7 +157,7 @@ docker run -d \
   agentrq/agentrq:latest
 ```
 
-Set `AGENTRQ_SSL_ENABLED=true`, `AGENTRQ_BASE_URL=https://your-domain.com`, and `AGENTRQ_SSL_LETSENCRYPT_EMAIL=you@example.com` in your `.env`.
+Set `AGENTRQ_SSL_ENABLED=true`, `AGENTRQ_DOMAIN=your-domain.com`, `AGENTRQ_BASE_URL=https://app.your-domain.com`, and `AGENTRQ_SSL_LETSENCRYPT_EMAIL=you@example.com` in your `.env`.
 
 ## Reverse Proxy (Path constraint & TLS termination)
 

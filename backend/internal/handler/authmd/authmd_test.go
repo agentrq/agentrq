@@ -36,7 +36,7 @@ func TestAuthMDDescribesThisServer(t *testing.T) {
 	}
 	for _, want := range []string{
 		"`https://selfhosted.example/mcp/workspace`",
-		"`https://selfhosted.example/mcp/{workspaceId}`",
+		"`https://selfhosted.example/.well-known/oauth-protected-resource/mcp/workspace`",
 		"`https://selfhosted.example/mcp`",
 		"`https://selfhosted.example/.well-known/oauth-authorization-server`",
 		"`mcp`",

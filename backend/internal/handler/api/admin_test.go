@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -226,6 +227,7 @@ func TestGetAdminStats_RefusesWithoutAnAdminToken(t *testing.T) {
 		"another algorithm":           {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer " + sign(jwt.SigningMethodHS512, signer.adminKey(), jwt.RegisteredClaims{Audience: admin, ExpiresAt: soon})}},
 		"signed with the raw token":   {rootToken: "s3cret", header: map[string]string{"Cookie": _adminCookie + "=" + sign(jwt.SigningMethodHS256, []byte("s3cret"), jwt.RegisteredClaims{Audience: admin, ExpiresAt: soon})}},
 		"signed with an old token":    {rootToken: "rotated", header: map[string]string{"Authorization": "Bearer " + valid}},
+		"signed in another region":    {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer " + (&handler{rootToken: "s3cret", deployment: hosts.Deployment{Region: "us"}}).adminToken(time.Now().Add(time.Minute))}},
 		"no root token is set":        {header: map[string]string{"Authorization": "Bearer " + (&handler{}).adminToken(time.Now().Add(time.Minute))}},
 	} {
 		t.Run(name, func(t *testing.T) {

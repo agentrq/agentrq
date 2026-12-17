@@ -7,7 +7,6 @@ package server
 import (
 	"strings"
 
-	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"gopkg.in/yaml.v3"
 )
 
@@ -37,10 +36,4 @@ func (h *AllowedHosts) UnmarshalYAML(n *yaml.Node) error {
 		}
 	}
 	return nil
-}
-
-// CheckAllowedHosts refuses an app.allowedHosts New would refuse.
-func CheckAllowedHosts(names []string) error {
-	_, err := hosts.New(hosts.Config{AllowedHosts: names})
-	return err
 }

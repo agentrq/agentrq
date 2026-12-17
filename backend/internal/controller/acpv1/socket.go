@@ -59,6 +59,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrArchived):
 		http.Error(w, "workspace is archived", http.StatusForbidden)
 		return
+	case errors.Is(err, ErrOtherRegion):
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
 	case err != nil:
 		w.Header().Set("WWW-Authenticate", `Bearer realm="agentrq"`)
 		http.Error(w, "not a workspace access token", http.StatusUnauthorized)

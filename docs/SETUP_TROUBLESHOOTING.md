@@ -24,7 +24,7 @@ docker-compose up -d
 2. Select your OAuth 2.0 Client ID
 3. Add your redirect URI:
    - Local: `http://localhost:2026/api/v1/auth/google/callback`
-   - Production: `https://your-domain.com/api/v1/auth/google/callback`
+   - Production: `https://app.your-domain.com/api/v1/auth/google/callback`
 4. Save and update `.env` with credentials
 5. Restart: `docker-compose restart agentrq`
 
@@ -68,14 +68,20 @@ docker-compose exec postgres psql -U postgres -c "SELECT 1;"
 **Certificate not generating**:
 ```bash
 # Check Let's Encrypt logs
-docker-compose logs agentrq | grep -i letsencrypt
+docker-compose logs agentrq | grep -iE "certificate|acme"
 
 # Verify ports 80 and 443 are open
 sudo netstat -tlnp | grep -E ':80|:443'
 
-# Ensure DNS points to your server
-nslookup your-domain.com
+# Ensure DNS points both names to your server
+nslookup app.your-domain.com
+nslookup mcp.your-domain.com
+
+# Port 80 must answer from outside your network: 404 is right here
+curl -i http://app.your-domain.com/.well-known/acme-challenge/test
 ```
+
+A failed attempt is repeated an hour later. Restart the server to try again at once.
 
 ### High Memory Usage
 

@@ -25,11 +25,14 @@
   human chose the lock. An expired key gets `Grace` first; a missing, forged or
   other-server key has no date to count from and locks at once. `/admin`,
   `/api/v1/auth/` and the web app stay open, or no one could save a new key.
-  Every path on CoreMCP's own host (`coremcp.Host`) is locked: it serves MCP
+  Every path on CoreMCP's own host (`hosts.CoreMCPHosts`) is locked: it serves MCP
   at `/`, which the path checks alone let through. `/mcp/workspace` is locked
-  on every host, as a workspace's own host is. Paths are compared in
+  on every host. Paths are compared in
   lower case, since Fiber routes `/API/` as `/api/`, and `/slack/` is locked
   too: users work there.
+- **In a region a key may name the domain instead of the app's host**, so one
+  key covers every region, or any of the server's own hosts: one from before
+  the regions names `app.{domain}` (`licenseNames`).
 - **An expired key gets its grace only if it held**: edition and server are
   checked first, and a key not begun yet locks, whatever its end.
 - **The root administrator is never kept out by the account limit**
