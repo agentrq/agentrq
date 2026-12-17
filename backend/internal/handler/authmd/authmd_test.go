@@ -35,6 +35,7 @@ func TestAuthMDDescribesThisServer(t *testing.T) {
 		t.Error("the document still has an unfilled {{BASE}}")
 	}
 	for _, want := range []string{
+		"`https://selfhosted.example/mcp/workspace`",
 		"`https://selfhosted.example/mcp/{workspaceId}`",
 		"`https://selfhosted.example/mcp`",
 		"`https://selfhosted.example/.well-known/oauth-authorization-server`",
