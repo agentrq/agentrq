@@ -76,6 +76,10 @@ func TestStatic_Refusals(t *testing.T) {
 		}
 		return token
 	}
+	other := auth.NewTokenService(auth.TokenConfig{APISecret: "another-secret", MCPSecret: "another-secret"})
+	expired := mint(jwt.NewWithClaims(jwt.SigningMethodHS256, auth.Claims{RegisteredClaims: jwt.RegisteredClaims{
+		Subject: streamUser, Audience: jwt.ClaimStrings{streamWorkspaceID, "access"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Hour)),
+	}}).SignedString([]byte("streamable-test-secret")))
 	signed := func(subject string, audience ...string) string {
 		return mint(jwt.NewWithClaims(jwt.SigningMethodHS256, auth.Claims{RegisteredClaims: jwt.RegisteredClaims{
 			Subject: subject, Audience: audience, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
@@ -85,16 +89,18 @@ func TestStatic_Refusals(t *testing.T) {
 		token, says string
 		status      int
 	}{
-		"no token":                     {"", msgTokenRequired, http.StatusUnauthorized},
-		"nonsense":                     {"not.a.token", msgUnauthorized, http.StatusUnauthorized},
-		"a refresh token":              {mintWorkspaceToken(t, streamWorkspaceID, "refresh"), msgUnauthorized, http.StatusUnauthorized},
-		"an authorization code":        {mint(streamTokens.CreateOAuthCodeToken(streamUser, streamWorkspaceID, "")), msgUnauthorized, http.StatusUnauthorized},
-		"a person's session":           {mint(streamTokens.CreateToken(streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
-		"a token with no workspace":    {signed(streamUser, "access"), msgUnauthorized, http.StatusUnauthorized},
-		"a token with no user":         {signed("", streamWorkspaceID, "access"), msgUnauthorized, http.StatusUnauthorized},
-		"a supervisor token":           {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},
-		"a read-only supervisor token": {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResourceReadOnly, "access")), msgUseSupervisor, http.StatusForbidden},
-		"a launch token":               {mint(streamTokens.CreateSupervisorLaunchToken(streamUser, streamWorkspaceID)), msgUseSupervisor, http.StatusForbidden},
+		"no token":                         {"", msgTokenRequired, http.StatusUnauthorized},
+		"nonsense":                         {"not.a.token", msgUnauthorized, http.StatusUnauthorized},
+		"an expired token":                 {expired, msgUnauthorized, http.StatusUnauthorized},
+		"a token signed by another server": {mint(other.CreateMCPToken(streamUser, streamWorkspaceID, "access")), msgUnauthorized, http.StatusUnauthorized},
+		"a refresh token":                  {mintWorkspaceToken(t, streamWorkspaceID, "refresh"), msgUnauthorized, http.StatusUnauthorized},
+		"an authorization code":            {mint(streamTokens.CreateOAuthCodeToken(streamUser, streamWorkspaceID, "")), msgUnauthorized, http.StatusUnauthorized},
+		"a person's session":               {mint(streamTokens.CreateToken(streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
+		"a token with no workspace":        {signed(streamUser, "access"), msgUnauthorized, http.StatusUnauthorized},
+		"a token with no user":             {signed("", streamWorkspaceID, "access"), msgUnauthorized, http.StatusUnauthorized},
+		"a supervisor token":               {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},
+		"a read-only supervisor token":     {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResourceReadOnly, "access")), msgUseSupervisor, http.StatusForbidden},
+		"a launch token":                   {mint(streamTokens.CreateSupervisorLaunchToken(streamUser, streamWorkspaceID)), msgUseSupervisor, http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := serveStatic(mux, "http://localhost/mcp/workspace", c.token, initializeBody)
@@ -126,5 +132,33 @@ func TestStatic_AnOlderTokenRelaysAPermissionRequest(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/claude/channel/permission_request","params":{"request_id":"r1","tool_name":"Bash"}}`)
 	if w.Code != http.StatusOK || w.Body.Len() != 0 || lookups.Load() == 0 {
 		t.Errorf("= %d %q after %d lookups, want an empty 200 and a lookup", w.Code, w.Body, lookups.Load())
+	}
+}
+
+// refusingTokens reads every token and refuses it.
+type refusingTokens struct{ auth.TokenService }
+
+func (r refusingTokens) ValidateToken(token string) (*auth.Claims, error) {
+	claims, err := r.TokenService.ValidateToken(token)
+	if err != nil {
+		return nil, err
+	}
+	return claims, jwt.ErrTokenExpired
+}
+
+// The validator's error alone refuses a token, whatever claims come with it.
+func TestStatic_ARefusedTokensClaimsAreNotUsed(t *testing.T) {
+	mux, _ := streamRouter(t, refusingTokens{streamTokens}, &accessCrud{allowed: true})
+	w := serveStatic(mux, "http://localhost/mcp/workspace", mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("= %d %s, want 401", w.Code, w.Body)
+	}
+}
+
+func TestStreamable_SaysATokenIsMissing(t *testing.T) {
+	mux, _ := streamRouter(t, streamTokens, &accessCrud{allowed: true})
+	w := serveStatic(mux, "http://localhost/mcp/"+streamWorkspaceID, "", initializeBody)
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), msgTokenRequired) {
+		t.Errorf("= %d %s, want 401 %q", w.Code, w.Body, msgTokenRequired)
 	}
 }
