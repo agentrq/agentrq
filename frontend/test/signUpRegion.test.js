@@ -211,6 +211,26 @@ describe('the sign-in page with regions', () => {
     }
     expect(el.querySelector('input[type=password]')).not.toBeNull()
   })
+
+  // The browser has an address bar: another region is a link like any other,
+  // and the desktop app's move is never offered or resumed.
+  it('leaves the move to another region to the desktop app', async () => {
+    sessionStorage.setItem('agentrq:region-page', '/signup?region=eu')
+    const el = await open('/login?error=noAccountInRegion&chooseRegion=1')
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(sessionStorage.getItem('agentrq:region-page')).toBe('/signup?region=eu')
+    expect(el.querySelector('[data-test="sign-in-region"]')).toBeNull()
+    expect(el.querySelector('[data-test="region-chooser"]')).toBeNull()
+
+    const link = el.querySelector('[data-test="no-account"] a[href^="https://eu"]')
+    // Added after the app's own handler, so it runs after it: it reads what the
+    // app did, then stops jsdom navigating.
+    let preventedByApp
+    link.addEventListener('click', (e) => { preventedByApp = e.defaultPrevented; e.preventDefault() }, { once: true })
+    link.dispatchEvent(new MouseEvent('click', { cancelable: true }))
+    expect(preventedByApp).toBe(false)
+    sessionStorage.clear()
+  })
 })
 
 describe('without regions', () => {

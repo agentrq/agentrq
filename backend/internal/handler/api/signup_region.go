@@ -36,13 +36,14 @@ func (h *handler) currentRegions() entity.Regions {
 }
 
 // accountRegion is the region a signed-in account is in: this server's, as
-// every region has accounts of its own. Nil without regions, or before the
-// list naming this server's is saved.
+// every region has accounts of its own, at its own host. Nil without regions,
+// or before the list naming this server's is saved.
 func (h *handler) accountRegion() *view.Region {
 	regions := h.currentRegions()
+	own := func(string) string { return h.deployment.OwnAppURL() }
 	for _, r := range regions.List {
 		if r.ID == regions.Current {
-			v := mapper.FromRegionEntityToView(r, h.deployment.RegionAppURL)
+			v := mapper.FromRegionEntityToView(r, own)
 			return &v
 		}
 	}

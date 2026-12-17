@@ -82,7 +82,6 @@ export async function initOptions(doc, chrome, fetchImpl) {
   chrome.permissions.onAdded.addListener(syncDetect)
   chrome.permissions.onRemoved.addListener(syncDetect)
   await syncDetect()
-  await showRegions()
 
   // The shared websites, with the name of the workspace each is shared with.
   const list = doc.getElementById('shares')
@@ -112,4 +111,6 @@ export async function initOptions(doc, chrome, fetchImpl) {
     },
     () => {},
   )
+  // Last: a server slow to answer must not hold up the shares above.
+  await showRegions()
 }

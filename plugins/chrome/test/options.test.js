@@ -233,3 +233,16 @@ test('only the last read of the regions is shown', async () => {
   assert.equal(el.region.hidden, false)
   assert.deepEqual(radios(el), [['United States', true], ['Europe', false]])
 })
+
+test('a server slow to say its regions holds up nothing else', async () => {
+  const chrome = fakeChrome()
+  await chrome.storage.local.set({ shares: { 'https://github.com': { workspaceId: 'ws1' } } })
+  const hang = (url) => (url.endsWith('/api/v1/auth/config') ? new Promise(() => {}) : workspaces())
+  const doc = fakeDocument(IDS)
+  initOptions(doc, chrome, hang)
+  await settle()
+  await settle()
+  assert.equal(doc.elements.none.hidden, true)
+  assert.deepEqual(doc.elements.shares.children.map((li) => li.children[0].textContent), ['https://github.com'])
+  assert.equal(doc.elements.server.value, 'https://app.agentrq.com')
+})

@@ -7,6 +7,9 @@
  * is choosing the server to open: its address is what gets saved.
  */
 
+// How long the server has to say its regions.
+export const TIMEOUT_MS = 10_000
+
 /**
  * The regions that can be opened, and the one the server at `serverUrl` is in;
  * none when it has no regions, or fewer than two with an address.
@@ -17,7 +20,8 @@ export async function listRegions(fetchImpl, serverUrl) {
   const none = { current: '', regions: [] }
   let config
   try {
-    const res = await fetchImpl(`${serverUrl}/api/v1/auth/config`, { credentials: 'omit' })
+    // A server that never answers offers no choice, rather than none ever.
+    const res = await fetchImpl(`${serverUrl}/api/v1/auth/config`, { credentials: 'omit', signal: AbortSignal.timeout(TIMEOUT_MS) })
     if (!res.ok) return none
     config = await res.json()
   } catch {

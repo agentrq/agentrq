@@ -184,6 +184,16 @@ func TestAuthenticatedUserNamesItsRegionAndOrigins(t *testing.T) {
 			`"appOrigins":["https://us.app.example.com","https://app.example.com"]`,
 			`"region":{"id":"us","name":"United States","appUrl":"https://us.app.example.com"}`,
 		}, ""},
+		// A machine enrolled at the host with no region would follow it to
+		// whichever region is home later.
+		{"home region at the host with no region", usAndEU, hosts.Deployment{Domain: "example.com", BaseURL: "https://app.example.com", Region: "us", Home: true}, []string{
+			`"appOrigins":["https://app.example.com","https://us.app.example.com"]`,
+			`"region":{"id":"us","name":"United States","appUrl":"https://us.app.example.com"}`,
+		}, ""},
+		{"a region not listed first", fixedRegions{regions: entity.Regions{Current: "eu", List: usAndEU.regions.List}}, hosts.Deployment{Domain: "example.com", BaseURL: "https://eu.app.example.com", Region: "eu"}, []string{
+			`"appOrigins":["https://eu.app.example.com"]`,
+			`"region":{"id":"eu","name":"Europe","appUrl":"https://eu.app.example.com"}`,
+		}, ""},
 		{"a region before its list is saved", fixedRegions{regions: entity.Regions{Current: "us"}}, home, []string{`"appOrigins":["https://us.app.example.com","https://app.example.com"]`}, `"region"`},
 		{"no regions", nil, hosts.Deployment{BaseURL: "http://localhost:3000"}, []string{`"appOrigins":["http://localhost:3000"]`}, `"region"`},
 		{"no origins", nil, hosts.Deployment{}, []string{`"appOrigins":[]`}, `"region"`},
