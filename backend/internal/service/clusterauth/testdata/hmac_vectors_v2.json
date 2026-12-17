@@ -1,0 +1,1015 @@
+{
+  "description": "Golden vectors for the HMAC on internal calls between agentrq instances and the cluster proxy, cluster protocol v2. They are signed as v1 calls are: only the protocol header differs. agentrq tests its signer and verifier against every vector (backend/internal/service/clusterauth).",
+  "protocol": "2",
+  "headers": {
+    "protocol": "X-AgentRQ-Cluster-Protocol: 2",
+    "from": "X-AgentRQ-From-Instance: <AGENTRQ_INSTANCE_ID>, or proxy:<replica id> from a proxy",
+    "account": "X-AgentRQ-Account: <account int64 id, decimal>, only on calls about one account",
+    "time": "X-AgentRQ-Cluster-Time: <unix seconds, decimal digits>",
+    "signature": "X-AgentRQ-Cluster-Signature: v1=<lowercase hex HMAC-SHA256(secret, canonical)>"
+  },
+  "canonical": "agentrq-cluster-v1 LF method LF target LF time LF account (empty if absent) LF from LF lowercase hex SHA-256 of the body; LF is \\n, no trailing LF. target is the path plus ? and the raw query if there is one, exactly as sent.",
+  "maxSkewSeconds": 60,
+  "minSecretBytes": 32,
+  "refusals": "400 with body {\"error\":\"cluster_protocol_unsupported\"} for an unknown protocol; 401 with no detail for anything else. reason is informative only: the name agentrq counts the refusal under, never sent.",
+  "vectorFields": {
+    "now": "the verifier's clock, unix seconds",
+    "verifier": "the verifier's AGENTRQ_CLUSTER_SECRET and AGENTRQ_CLUSTER_SECRET_PREVIOUS (empty: unset)",
+    "signed": "what the signer signed, the canonical string it built and the signature it sent; request is what the verifier receives, which a vector may have changed after signing",
+    "request": "the call as received: method, target, headers and body (a UTF-8 string)",
+    "expect": "status 200 means accepted; body is the exact JSON of the answer, null for an empty one"
+  },
+  "vectors": [
+    {
+      "name": "ping",
+      "description": "A call about no account: no X-AgentRQ-Account, and an empty account line in the canonical string. The body is empty, so its hash is SHA-256 of the empty string.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "release_for_an_account",
+      "description": "A call about one account carries X-AgentRQ-Account, the account's int64 id in decimal.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "POST",
+        "target": "/internal/v1/accounts/1234567890123456789/release",
+        "time": "1765720000",
+        "account": "1234567890123456789",
+        "from": "proxy:1",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nPOST\n/internal/v1/accounts/1234567890123456789/release\n1765720000\n1234567890123456789\nproxy:1\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=946af4b6172a72244111fe391c145c1a8d03c0a679caef6b53d5f2fbd67e0b73"
+      },
+      "request": {
+        "method": "POST",
+        "target": "/internal/v1/accounts/1234567890123456789/release",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:1",
+          "X-AgentRQ-Account": "1234567890123456789",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=946af4b6172a72244111fe391c145c1a8d03c0a679caef6b53d5f2fbd67e0b73"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "route_with_a_body",
+      "description": "An instance's call to the proxy: the body's SHA-256 is the last line, and the query is part of the target.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "POST",
+        "target": "/internal/v1/route?path=%2Finternal%2Fv1%2Fdeliver",
+        "time": "1765720000",
+        "account": "42",
+        "from": "agentrq-0",
+        "body": "{\"workspaceId\":\"0\",\"event\":{\"type\":\"task.updated\"}}",
+        "bodySha256": "e4a6b351fefb14c4c344363c58be389c4f77955cce2bc0635e428bebdc45b6d1",
+        "canonical": "agentrq-cluster-v1\nPOST\n/internal/v1/route?path=%2Finternal%2Fv1%2Fdeliver\n1765720000\n42\nagentrq-0\ne4a6b351fefb14c4c344363c58be389c4f77955cce2bc0635e428bebdc45b6d1",
+        "signature": "v1=ae9182f9b4760e6311ab9ba6331f4ba9fe4a9e6c0ba21d8558a5d888e9876d82"
+      },
+      "request": {
+        "method": "POST",
+        "target": "/internal/v1/route?path=%2Finternal%2Fv1%2Fdeliver",
+        "body": "{\"workspaceId\":\"0\",\"event\":{\"type\":\"task.updated\"}}",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "agentrq-0",
+          "X-AgentRQ-Account": "42",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=ae9182f9b4760e6311ab9ba6331f4ba9fe4a9e6c0ba21d8558a5d888e9876d82"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "raw_query_kept_as_sent",
+      "description": "The target keeps the raw query exactly as sent: its order and its percent-encoding.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "POST",
+        "target": "/internal/v1/route?b=2&a=%2F",
+        "time": "1765720000",
+        "account": "7",
+        "from": "agentrq-1",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nPOST\n/internal/v1/route?b=2&a=%2F\n1765720000\n7\nagentrq-1\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=814491a5d73e88c74913c362499f476e71ac869e236a44b71f1a032f8b4ef354"
+      },
+      "request": {
+        "method": "POST",
+        "target": "/internal/v1/route?b=2&a=%2F",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "agentrq-1",
+          "X-AgentRQ-Account": "7",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=814491a5d73e88c74913c362499f476e71ac869e236a44b71f1a032f8b4ef354"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "raw_query_reordered",
+      "description": "Reordering the query parameters changes the target, so the signature no longer matches.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "POST",
+        "target": "/internal/v1/route?b=2&a=%2F",
+        "time": "1765720000",
+        "account": "7",
+        "from": "agentrq-1",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nPOST\n/internal/v1/route?b=2&a=%2F\n1765720000\n7\nagentrq-1\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=814491a5d73e88c74913c362499f476e71ac869e236a44b71f1a032f8b4ef354"
+      },
+      "request": {
+        "method": "POST",
+        "target": "/internal/v1/route?a=%2F&b=2",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "agentrq-1",
+          "X-AgentRQ-Account": "7",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=814491a5d73e88c74913c362499f476e71ac869e236a44b71f1a032f8b4ef354"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "raw_query_decoded",
+      "description": "A verifier that decodes the query before checking computes another target and refuses the call: compare the raw query.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "POST",
+        "target": "/internal/v1/route?b=2&a=%2F",
+        "time": "1765720000",
+        "account": "7",
+        "from": "agentrq-1",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nPOST\n/internal/v1/route?b=2&a=%2F\n1765720000\n7\nagentrq-1\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=814491a5d73e88c74913c362499f476e71ac869e236a44b71f1a032f8b4ef354"
+      },
+      "request": {
+        "method": "POST",
+        "target": "/internal/v1/route?b=2&a=/",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "agentrq-1",
+          "X-AgentRQ-Account": "7",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=814491a5d73e88c74913c362499f476e71ac869e236a44b71f1a032f8b4ef354"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "body_changed",
+      "description": "A body changed after signing no longer matches its hash.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "POST",
+        "target": "/internal/v1/route?path=%2Finternal%2Fv1%2Fdeliver",
+        "time": "1765720000",
+        "account": "42",
+        "from": "agentrq-0",
+        "body": "{\"workspaceId\":\"0\",\"event\":{\"type\":\"task.updated\"}}",
+        "bodySha256": "e4a6b351fefb14c4c344363c58be389c4f77955cce2bc0635e428bebdc45b6d1",
+        "canonical": "agentrq-cluster-v1\nPOST\n/internal/v1/route?path=%2Finternal%2Fv1%2Fdeliver\n1765720000\n42\nagentrq-0\ne4a6b351fefb14c4c344363c58be389c4f77955cce2bc0635e428bebdc45b6d1",
+        "signature": "v1=ae9182f9b4760e6311ab9ba6331f4ba9fe4a9e6c0ba21d8558a5d888e9876d82"
+      },
+      "request": {
+        "method": "POST",
+        "target": "/internal/v1/route?path=%2Finternal%2Fv1%2Fdeliver",
+        "body": "{\"workspaceId\":\"0\",\"event\":{\"type\":\"task.deleted\"}}",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "agentrq-0",
+          "X-AgentRQ-Account": "42",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=ae9182f9b4760e6311ab9ba6331f4ba9fe4a9e6c0ba21d8558a5d888e9876d82"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "account_changed",
+      "description": "The account is signed: swapping it refuses the call.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "POST",
+        "target": "/internal/v1/accounts/42/release",
+        "time": "1765720000",
+        "account": "42",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nPOST\n/internal/v1/accounts/42/release\n1765720000\n42\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=fd21dfdfc2c2e789554a5692b77f7d67ba146b5325d2dc727197a47585472c76"
+      },
+      "request": {
+        "method": "POST",
+        "target": "/internal/v1/accounts/42/release",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Account": "43",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=fd21dfdfc2c2e789554a5692b77f7d67ba146b5325d2dc727197a47585472c76"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "account_added",
+      "description": "An account header added to a call signed without one refuses the call.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0",
+          "X-AgentRQ-Account": "42"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "from_changed",
+      "description": "The from-instance is signed.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:9",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "method_changed",
+      "description": "The method is signed.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "POST",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nPOST\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=61003a9b3171577aca89c0e8d671cb595cd16f39bcfb195409e9bcea9eb5f131"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=61003a9b3171577aca89c0e8d671cb595cd16f39bcfb195409e9bcea9eb5f131"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "signed_with_previous_secret",
+      "description": "Rotation: a call signed with AGENTRQ_CLUSTER_SECRET_PREVIOUS still verifies while it is set.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-previous-secret-000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=ded1d9b33ff92618ab860232b2e96d7f35f7b34fa8284e7ef0f6ccd344393e37"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=ded1d9b33ff92618ab860232b2e96d7f35f7b34fa8284e7ef0f6ccd344393e37"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "previous_secret_unset",
+      "description": "Once the previous secret is unset, a call signed with it is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": ""
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-previous-secret-000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=ded1d9b33ff92618ab860232b2e96d7f35f7b34fa8284e7ef0f6ccd344393e37"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=ded1d9b33ff92618ab860232b2e96d7f35f7b34fa8284e7ef0f6ccd344393e37"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "verifier_rotated_first",
+      "description": "Rotation, the other order: a verifier already on a new secret keeps the old one as previous, and accepts a caller still signing with the old one.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-previous-secret-000000001",
+        "previous": "agentrq-cluster-vectors-current-secret-0000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "unknown_secret",
+      "description": "A call signed with any other secret is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-unknown-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=eb689400e459b7009f26f244cbf3d48f789960cadabdecaadb98b51eff0e231e"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=eb689400e459b7009f26f244cbf3d48f789960cadabdecaadb98b51eff0e231e"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "time_60s_old",
+      "description": "60 seconds in the past is still within the skew.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765719940",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765719940\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=85adfcabe83efe4cd492d79d47622f09d6ffee6895213d2a2a1cf33bd7674a45"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765719940",
+          "X-AgentRQ-Cluster-Signature": "v1=85adfcabe83efe4cd492d79d47622f09d6ffee6895213d2a2a1cf33bd7674a45"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "time_61s_old",
+      "description": "61 seconds in the past is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765719939",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765719939\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=00af56e59efac711046d5dbe2f4bfbc70ebef193367e02c1999f4c469f998be0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765719939",
+          "X-AgentRQ-Cluster-Signature": "v1=00af56e59efac711046d5dbe2f4bfbc70ebef193367e02c1999f4c469f998be0"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "skew"
+    },
+    {
+      "name": "time_60s_ahead",
+      "description": "60 seconds in the future is still within the skew.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720060",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720060\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=6ff9990e4a3f131218cc4edfaa8b5eeef40bcdd3c4d38c6827fc43f01f214bc6"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720060",
+          "X-AgentRQ-Cluster-Signature": "v1=6ff9990e4a3f131218cc4edfaa8b5eeef40bcdd3c4d38c6827fc43f01f214bc6"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "time_61s_ahead",
+      "description": "61 seconds in the future is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720061",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720061\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=b8941dfb3ca1b0ad378ef0b630d740ac285061bde574bcaa9d81e394f54d8003"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720061",
+          "X-AgentRQ-Cluster-Signature": "v1=b8941dfb3ca1b0ad378ef0b630d740ac285061bde574bcaa9d81e394f54d8003"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "skew"
+    },
+    {
+      "name": "time_not_digits",
+      "description": "The time is decimal digits only: a sign, a space or a fraction is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "+1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n+1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=f15f6e361a632efc425efc85270d05dc6cc1ea9dd8fb32e2b5b99fad426e38a7"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "+1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=f15f6e361a632efc425efc85270d05dc6cc1ea9dd8fb32e2b5b99fad426e38a7"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "time"
+    },
+    {
+      "name": "unknown_protocol",
+      "description": "A protocol version this side does not speak answers 400 with a JSON body naming the error, before anything else is checked, so the caller can tell a version skew from a bad secret.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "3",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "cluster_protocol_unsupported"
+        }
+      },
+      "reason": "protocol"
+    },
+    {
+      "name": "missing_protocol",
+      "description": "No protocol header is a protocol this side does not know: 400 with the same JSON body as an unknown one, before anything else is checked.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "error": "cluster_protocol_unsupported"
+        }
+      },
+      "reason": "protocol"
+    },
+    {
+      "name": "missing_signature",
+      "description": "A call with no signature is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "missing"
+    },
+    {
+      "name": "missing_from",
+      "description": "A call with no from-instance is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "missing"
+    },
+    {
+      "name": "missing_time",
+      "description": "A call with no time is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "missing"
+    },
+    {
+      "name": "uppercase_hex",
+      "description": "The signature is lowercase hex: uppercase is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "v1=BFFE3A1FB2770BDE2A1ECD924C8DB9F8A0EBB7A509BC7C71D17ADBC09F88CFE0"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    },
+    {
+      "name": "no_v1_prefix",
+      "description": "The signature header is v1=<hex>: the bare hex is refused.",
+      "now": 1765720000,
+      "verifier": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "previous": "agentrq-cluster-vectors-previous-secret-000000001"
+      },
+      "signed": {
+        "secret": "agentrq-cluster-vectors-current-secret-0000000001",
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "time": "1765720000",
+        "account": "",
+        "from": "proxy:0",
+        "body": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "canonical": "agentrq-cluster-v1\nGET\n/internal/v1/ping\n1765720000\n\nproxy:0\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "v1=bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+      },
+      "request": {
+        "method": "GET",
+        "target": "/internal/v1/ping",
+        "body": "",
+        "headers": {
+          "X-AgentRQ-Cluster-Protocol": "2",
+          "X-AgentRQ-From-Instance": "proxy:0",
+          "X-AgentRQ-Cluster-Time": "1765720000",
+          "X-AgentRQ-Cluster-Signature": "bffe3a1fb2770bde2a1ecd924c8db9f8a0ebb7a509bc7c71d17adbc09f88cfe0"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": null
+      },
+      "reason": "signature"
+    }
+  ]
+}

@@ -52,7 +52,16 @@ func newInternalApp(auth clusterauth.Service, onRefuse func(clusterauth.Reason))
 // it verifies is the raw one as sent, the body the raw bytes, and each
 // refusal answers exactly as the protocol says.
 func TestEveryVectorThroughTheListener(t *testing.T) {
-	raw, err := os.ReadFile("../../service/clusterauth/testdata/hmac_vectors.json")
+	for protocol, file := range map[string]string{
+		clusterauth.Protocol:   "hmac_vectors.json",
+		clusterauth.ProtocolV2: "hmac_vectors_v2.json",
+	} {
+		t.Run("v"+protocol, func(t *testing.T) { vectorsThroughTheListener(t, protocol, file) })
+	}
+}
+
+func vectorsThroughTheListener(t *testing.T, protocol, file string) {
+	raw, err := os.ReadFile("../../service/clusterauth/testdata/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +71,9 @@ func TestEveryVectorThroughTheListener(t *testing.T) {
 	}
 	for _, v := range f.Vectors {
 		t.Run(v.Name, func(t *testing.T) {
+			if protocol == clusterauth.Protocol && v.Name == "unknown_protocol" {
+				t.Skip("the frozen v1 file's unknown protocol is 2, known now; the v2 file's is 3")
+			}
 			auth := clusterauth.New(clusterauth.Params{
 				Secret: v.Verifier.Secret, Previous: v.Verifier.Previous, From: "agentrq-0",
 				Now: func() time.Time { return time.Unix(v.Now, 0) },
@@ -82,7 +94,7 @@ func TestEveryVectorThroughTheListener(t *testing.T) {
 				if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusBadRequest || len(refused) != 0 {
 					t.Fatalf("refused: %d %s %v", res.StatusCode, body, refused)
 				}
-				if strings.HasSuffix(v.Request.Target, "/ping") && string(body) != `{"instanceId":"agentrq-0","protocol":"1"}` {
+				if strings.HasSuffix(v.Request.Target, "/ping") && string(body) != `{"instanceId":"agentrq-0","protocol":"`+protocol+`"}` {
 					t.Errorf("ping = %d %s", res.StatusCode, body)
 				}
 				if strings.HasSuffix(v.Request.Target, "/release") && string(body) != `{"account":"`+v.Request.Headers[clusterauth.HeaderAccount]+`","acpLinks":0,"mcpServers":0}` {
