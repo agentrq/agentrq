@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,9 +19,11 @@ import (
 
 // In the home region a sign-in finishes at the address it started at, the
 // region's own or the one with no region, so its session is in the cookies
-// that address's app sends. Any other host finishes at BaseURL's.
+// that address's app sends. BaseURL's own host, and any other, give the
+// provider no callback: it keeps the one the server was made with.
 func TestASignInFinishesWhereItStarted(t *testing.T) {
 	home := hosts.Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com/base", BasePath: "/base", Region: "us", Home: true}
+	homeAtBare := hosts.Deployment{Domain: "example.com", BaseURL: "https://app.example.com/base", BasePath: "/base", Region: "us", Home: true}
 	eu := hosts.Deployment{Domain: "example.com", BaseURL: "https://eu.app.example.com/base", BasePath: "/base", Region: "eu"}
 	for path, name := range providers {
 		for _, tc := range []struct {
@@ -29,9 +32,14 @@ func TestASignInFinishesWhereItStarted(t *testing.T) {
 			want string
 		}{
 			{home, "app.example.com", "https://app.example.com/base/api/v1/auth/" + path + "/callback"},
-			{home, "us.app.example.com", "https://us.app.example.com/base/api/v1/auth/" + path + "/callback"},
+			{home, "us.app.example.com", ""},
+			{home, "app.example.com:8443", ""},
 			{home, "app.example.com.evil.test", ""},
+			{home, "evil.test", ""},
+			{home, "mcp.example.com", ""},
 			{home, "eu.app.example.com", ""},
+			{homeAtBare, "us.app.example.com", "https://us.app.example.com/base/api/v1/auth/" + path + "/callback"},
+			{homeAtBare, "app.example.com", ""},
 			{eu, "eu.app.example.com", ""},
 		} {
 			provider := &mockAuthService{exchangeFunc: func(context.Context, string) (*auth.User, error) {
@@ -39,7 +47,7 @@ func TestASignInFinishesWhereItStarted(t *testing.T) {
 			}}
 			app := authPathApp(&handler{
 				tokenSvc: &authPathTokens{}, crud: &authPathCrud{}, basePath: "/base", regions: usAndEU,
-				auth: provider, githubAuth: provider, githubClientID: "id",
+				auth: provider, googleClientID: "id", githubAuth: provider, githubClientID: "id",
 				oauth2Logins: []OAuth2Login{{ID: "gitlab", Name: "GitLab", Service: provider}},
 				domain:       "example.com", cookieSecure: true, deployment: tc.d,
 			})
@@ -60,6 +68,10 @@ func TestASignInFinishesWhereItStarted(t *testing.T) {
 						t.Errorf("%s at %s: session cookie = %+v, want one at this host alone", path, tc.host, c)
 					}
 				}
+			}
+			// The admin's Auth tab names each callback a provider is sent.
+			if tc.want != "" && !slices.Contains(tc.d.SignInURLs(), strings.TrimSuffix(tc.want, "/api/v1/auth/"+path+"/callback")) {
+				t.Errorf("%s at %s: callback %q is at none of %q", path, tc.host, tc.want, tc.d.SignInURLs())
 			}
 			if len(provider.callbacks) != 2 || provider.callbacks[0] != tc.want || provider.callbacks[1] != tc.want {
 				t.Errorf("%s at %s (%s): callbacks %q, want %q at both ends", path, tc.host, tc.d.Region, provider.callbacks, tc.want)

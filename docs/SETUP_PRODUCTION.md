@@ -61,7 +61,7 @@ AGENTRQ_POSTGRES_DBNAME=agentrq
 
 To use the included PostgreSQL service:
 ```bash
-docker-compose --profile postgres up -d
+docker compose --profile postgres up -d
 ```
 
 ### 3. Configure TLS/SSL
@@ -98,10 +98,10 @@ mkdir -p storage certs
 chmod 0777 storage certs
 
 # Start with PostgreSQL
-docker-compose --profile postgres up -d
+docker compose --profile postgres up -d
 
 # Or without PostgreSQL (if using external)
-docker-compose up -d
+docker compose up -d
 ```
 
 ### 5. Verify TLS Certificate
@@ -111,7 +111,7 @@ docker-compose up -d
 ls -la certs/
 
 # View logs
-docker-compose logs -f agentrq | grep -i ssl
+docker compose logs -f agentrq | grep -i ssl
 ```
 
 ## Regions (optional)
@@ -377,7 +377,7 @@ openssl rand -hex 16     # Token key (32 bytes)
 
 ```bash
 # Backup PostgreSQL
-docker-compose exec postgres pg_dump -U postgres agentrq > backup.sql
+docker compose exec postgres pg_dump -U postgres agentrq > backup.sql
 
 # Backup storage (attachments)
 tar -czf storage-backup.tar.gz storage/
@@ -399,10 +399,10 @@ cp .env .env.backup
 
 ```bash
 # Pull latest image
-docker-compose pull
+docker compose pull
 
 # Restart services
-docker-compose up -d
+docker compose up -d
 
 # View changelog: https://github.com/agentrq/agentrq/releases
 ```
@@ -413,13 +413,13 @@ docker-compose up -d
 
 ```bash
 # Real-time
-docker-compose logs -f agentrq
+docker compose logs -f agentrq
 
 # Last 100 lines
-docker-compose logs --tail 100 agentrq
+docker compose logs --tail 100 agentrq
 
 # Filter by level
-docker-compose logs agentrq | grep ERROR
+docker compose logs agentrq | grep ERROR
 ```
 
 ### Health Probes
@@ -446,7 +446,7 @@ seconds to finish, and emails already queued are sent, before the process exits.
 
 ```bash
 # PostgreSQL
-docker-compose exec postgres pg_isready -U postgres
+docker compose exec postgres pg_isready -U postgres
 
 # SQLite (if used)
 sqlite3 storage/agentrq.db "SELECT COUNT(*) FROM tasks;"
@@ -459,7 +459,7 @@ sqlite3 storage/agentrq.db "SELECT COUNT(*) FROM tasks;"
 du -sh storage/
 
 # Check database size (PostgreSQL)
-docker-compose exec postgres psql -U postgres -c "SELECT pg_size_pretty(pg_database_size('agentrq'));"
+docker compose exec postgres psql -U postgres -c "SELECT pg_size_pretty(pg_database_size('agentrq'));"
 ```
 
 ### Attachment Auto-Cleanup

@@ -12,7 +12,7 @@ lsof -i :2026
 
 # Kill it or change port in .env
 PORT=3000
-docker-compose up -d
+docker compose up -d
 ```
 
 ### Google OAuth Not Working
@@ -27,13 +27,13 @@ docker-compose up -d
    - Production: `https://app.your-domain.com/api/v1/auth/google/callback`
    - With regions, each region's own: `https://<region>.app.your-domain.com/api/v1/auth/google/callback`. The Auth tab of each region's `/admin/config` shows it.
 4. Save and update `.env` with credentials
-5. Restart: `docker-compose restart agentrq`
+5. Restart: `docker compose restart agentrq`
 
 ### Container Won't Start
 
 ```bash
 # Check logs
-docker-compose logs agentrq
+docker compose logs agentrq
 
 # Common causes:
 # - Missing .env file
@@ -49,19 +49,19 @@ docker-compose logs agentrq
 # Make sure storage directory exists
 mkdir -p storage
 chmod 0777 storage
-docker-compose up -d
+docker compose up -d
 ```
 
 **PostgreSQL Error**:
 ```bash
 # Check PostgreSQL is running
-docker-compose ps postgres
+docker compose ps postgres
 
 # View PostgreSQL logs
-docker-compose logs postgres
+docker compose logs postgres
 
 # Test connection
-docker-compose exec postgres psql -U postgres -c "SELECT 1;"
+docker compose exec postgres psql -U postgres -c "SELECT 1;"
 ```
 
 ### SSL/TLS Certificate Issues
@@ -69,7 +69,7 @@ docker-compose exec postgres psql -U postgres -c "SELECT 1;"
 **Certificate not generating**:
 ```bash
 # Check Let's Encrypt logs
-docker-compose logs agentrq | grep -iE "certificate|acme"
+docker compose logs agentrq | grep -iE "certificate|acme"
 
 # Verify ports 80 and 443 are open
 sudo netstat -tlnp | grep -E ':80|:443'
@@ -91,17 +91,17 @@ A failed attempt is repeated an hour later. Restart the server to try again at o
 docker stats agentrq
 
 # If too high, restart
-docker-compose restart agentrq
+docker compose restart agentrq
 
 # Check for memory leaks in logs
-docker-compose logs agentrq | grep -i "memory\|OOM"
+docker compose logs agentrq | grep -i "memory\|OOM"
 ```
 
 ### Slow Performance
 
 1. **Check logs for errors**:
    ```bash
-   docker-compose logs agentrq | grep ERROR
+   docker compose logs agentrq | grep ERROR
    ```
 
 2. **Check database performance**:
@@ -110,7 +110,7 @@ docker-compose logs agentrq | grep -i "memory\|OOM"
    sqlite3 storage/agentrq.db ".schema tasks" | head -20
    
    # PostgreSQL
-   docker-compose exec postgres psql -U postgres -c "SELECT * FROM pg_stat_statements LIMIT 10;"
+   docker compose exec postgres psql -U postgres -c "SELECT * FROM pg_stat_statements LIMIT 10;"
    ```
 
 3. **Check disk space**:
@@ -121,7 +121,7 @@ docker-compose logs agentrq | grep -i "memory\|OOM"
 
 4. **Restart services**:
    ```bash
-   docker-compose restart
+   docker compose restart
    ```
 
 ## Environment Variable Issues
@@ -149,7 +149,7 @@ openssl rand -hex 16
 AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=<new-key>
 
 # Regenerate workspace tokens
-docker-compose restart agentrq
+docker compose restart agentrq
 ```
 
 ## File System Issues
@@ -184,7 +184,7 @@ tar -czf storage-old-$(date +%s).tar.gz storage/
 
 ```bash
 # Restart container
-docker-compose restart agentrq
+docker compose restart agentrq
 
 # If persistent, migrate to PostgreSQL (recommended)
 ```
@@ -193,10 +193,10 @@ docker-compose restart agentrq
 
 ```bash
 # Check active connections
-docker-compose exec postgres psql -U postgres -c "SELECT * FROM pg_stat_activity;"
+docker compose exec postgres psql -U postgres -c "SELECT * FROM pg_stat_activity;"
 
 # Restart PostgreSQL
-docker-compose restart postgres
+docker compose restart postgres
 ```
 
 ## Network Issues
@@ -210,7 +210,7 @@ docker-compose restart postgres
 
 2. Check binding:
    ```bash
-   docker-compose logs agentrq | grep -i "listen\|bind"
+   docker compose logs agentrq | grep -i "listen\|bind"
    ```
 
 3. Use correct hostname/IP:
@@ -250,9 +250,9 @@ Proxy to the host's own network address instead. See
 
 1. **Collect debug info**:
    ```bash
-   docker-compose logs agentrq > logs.txt
-   docker-compose ps > status.txt
-   docker-compose --version > version.txt
+   docker compose logs agentrq > logs.txt
+   docker compose ps > status.txt
+   docker compose version > version.txt
    ```
 
 2. **Open GitHub issue**: https://github.com/agentrq/agentrq/issues
