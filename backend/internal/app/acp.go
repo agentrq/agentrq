@@ -101,9 +101,9 @@ type acpDeps struct {
 	counter    acpCounter
 	workspaces *mcp.Manager
 	mcpURL     string
-	// coreMCPHost is CoreMCP's own host, none on a local domain.
-	coreMCPHost string
-	appVersion  string
+	// coreMCPHosts are CoreMCP's own hosts, none on a local domain.
+	coreMCPHosts []string
+	appVersion   string
 }
 
 const acpV1Path = "/api/acp/v1"
@@ -131,8 +131,7 @@ func mountACP(mux *http.ServeMux, d acpDeps) {
 			OnModeSelect:  countACPV1(d.counter, entity.RecordACPV1Request{ModeSelect: true}),
 		}),
 	}
-	mux.Handle(acpV1Path, h)
-	if d.coreMCPHost != "" {
-		mux.Handle(d.coreMCPHost+acpV1Path, h)
+	for _, host := range append([]string{""}, d.coreMCPHosts...) {
+		mux.Handle(host+acpV1Path, h)
 	}
 }

@@ -42,7 +42,7 @@ func serveStatic(mux http.Handler, url, token, body string) *httptest.ResponseRe
 func TestStatic_TheWorkspaceIsTheTokens(t *testing.T) {
 	crud := &seenCrud{}
 	mux := http.NewServeMux()
-	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHost: "mcp.example.com"})
+	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHosts: []string{"mcp.example.com"}})
 
 	for _, url := range []string{"http://localhost/mcp/workspace", "http://localhost/mcp/workspace/", "http://mcp.example.com/mcp/workspace", "http://mcp.example.com/mcp/workspace/"} {
 		crud.seen = nil
@@ -169,7 +169,7 @@ func TestAWorkspacesOwnURLIsGone(t *testing.T) {
 	crud := &seenCrud{accessCrud: accessCrud{allowed: true}}
 	mux := http.NewServeMux()
 	mux.Handle("mcp.example.com/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
-	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHost: "mcp.example.com"})
+	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHosts: []string{"mcp.example.com"}})
 
 	token := mintWorkspaceToken(t, streamWorkspaceID, "access")
 	for _, host := range []string{"mcp.example.com", "app.example.com", "localhost"} {

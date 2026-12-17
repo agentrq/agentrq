@@ -75,10 +75,10 @@ type Params struct {
 	// network-backed resolver is used when nil.
 	CIMD    auth.CIMDResolver
 	BaseURL string
-	// CoreMCPHost is the host CoreMCP answers on at every path not registered
-	// there by name; none on a local domain.
-	CoreMCPHost string
-	Mux         *http.ServeMux
+	// CoreMCPHosts are the hosts CoreMCP answers on at every path not
+	// registered there by name; none on a local domain.
+	CoreMCPHosts []string
+	Mux          *http.ServeMux
 }
 
 type Handler interface{}
@@ -120,9 +120,9 @@ func New(p Params) (Handler, error) {
 		baseURL:    p.BaseURL,
 	}
 
-	h.mountStatic(p.Mux, p.CoreMCPHost)
-	h.mountStaticOAuth(p.Mux, p.CoreMCPHost)
-	mountGone(p.Mux, p.CoreMCPHost)
+	h.mountStatic(p.Mux, p.CoreMCPHosts)
+	h.mountStaticOAuth(p.Mux, p.CoreMCPHosts)
+	mountGone(p.Mux, p.CoreMCPHosts)
 
 	return h, nil
 }
@@ -461,7 +461,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 			returnQuery = "?" + r.URL.RawQuery
 		}
 
-		returnURL := requestOrigin(r) + r.URL.Path + returnQuery
+		returnURL := hosts.ReturnURL(requestOrigin(r), h.baseURL, r.Host, r.URL.Path+returnQuery)
 		http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
 		return oauthconsent.Request{}, "", false
 	}

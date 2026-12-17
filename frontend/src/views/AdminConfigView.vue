@@ -190,9 +190,12 @@ const current = computed(() => (active.value === CLUSTER && clusterShown.value ?
 // A list without the server's own region would be refused.
 const missingRegion = computed(() => (current.value.key === REGIONS ? missingOwnRegion(drafts.regions.list, current.value.env?.current) : ''))
 
-// The server's base URL as stored, for the callback URLs sign-in providers
-// need; the page's own origin until the config has loaded.
-provide('configBaseUrl', computed(() => blocks.value?.find((b) => b.key === 'app')?.value?.baseUrl || ''))
+// The web app's address with the config as stored, for the callback URLs
+// sign-in providers need; the page's own origin until the config has loaded.
+// The server works it out, as in a region app.baseUrl has another default, and
+// sends it with each block that decides it.
+const appUrl = ref('')
+provide('configBaseUrl', appUrl)
 const stored = (key) => blocks.value.find((b) => b.key === key).value
 const dirty = (key) => key !== CLUSTER && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))
@@ -244,6 +247,7 @@ async function load() {
   }
   for (const b of list) drafts[b.key] = copy(b.value)
   blocks.value = list
+  appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
   active.value = groups.value[0]?.blocks[0].key ?? ''
 }
 
@@ -251,6 +255,7 @@ async function save(key) {
   const saved = await act(() => updateAdminConfiguration(key, drafts[key]))
   if (!saved) return
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
+  if (saved.appUrl) appUrl.value = saved.appUrl
   drafts[key] = copy(saved.value)
   addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
 }

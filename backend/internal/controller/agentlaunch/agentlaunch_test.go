@@ -8,8 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"slices"
-	"strings"
 	"testing"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -208,7 +208,7 @@ func launcher(caps ...string) (*Launcher, *fakeCrud, *conn) {
 		Agents:   fakeAgents{},
 		Machines: reg,
 		Tokens:   fakeTokens{},
-		URLs:     URLs{Base: "https://agentrq.example"},
+		URLs:     hosts.Deployment{BaseURL: "https://agentrq.example"},
 	}, crud, c
 }
 
@@ -706,31 +706,6 @@ func TestKindsAreAllCounted(t *testing.T) {
 	}
 	if _, ok := launchAction(""); ok || slices.Contains(Kinds, "") {
 		t.Error("an empty kind is counted")
-	}
-}
-
-func TestURLsFollowTheDeployment(t *testing.T) {
-	cases := []struct {
-		urls      URLs
-		workspace string
-		core      string
-	}{
-		{URLs{Base: "https://agentrq.com", Domain: "agentrq.com", Secure: true}, "https://mcp.agentrq.com/mcp/workspace", "https://mcp.agentrq.com/mcp"},
-		{URLs{Base: "http://agentrq.test", Domain: "agentrq.test"}, "http://mcp.agentrq.test/mcp/workspace", "http://mcp.agentrq.test/mcp"},
-		{URLs{Base: "http://localhost:3000"}, "http://localhost:3000/mcp/workspace", "http://localhost:3000/mcp"},
-		{URLs{Base: "http://localhost:3000", Domain: "localhost"}, "http://localhost:3000/mcp/workspace", "http://localhost:3000/mcp"},
-		{URLs{Base: "http://127.0.0.1:3000", Domain: "127.0.0.1"}, "http://127.0.0.1:3000/mcp/workspace", "http://127.0.0.1:3000/mcp"},
-	}
-	for _, tc := range cases {
-		if got := tc.urls.Workspace(); got != tc.workspace {
-			t.Errorf("%+v: workspace = %q, want %q", tc.urls, got, tc.workspace)
-		}
-		if got := tc.urls.Core(); got != tc.core {
-			t.Errorf("%+v: core = %q, want %q", tc.urls, got, tc.core)
-		}
-		if strings.Contains(tc.urls.Core(), "token=") {
-			t.Error("the core URL carries a credential")
-		}
 	}
 }
 

@@ -240,7 +240,7 @@ const orderedKeys = computed(() => {
  * where its key does not read as one. A list not named here is edited comma
  * separated, like any other.
  */
-// The server's app.baseUrl, as stored, which a callback URL starts with.
+// The web app's address with the config as stored, which a callback URL starts with.
 const baseUrl = inject('configBaseUrl', { value: '' })
 
 // The server's own region, which its list of regions must include.

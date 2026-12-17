@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 	"encoding/json"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +28,7 @@ const setupEndpoint = "https://mcp.agentrq.com/mcp"
 func newSetupMux(t *testing.T) *http.ServeMux {
 	t.Helper()
 	mux := http.NewServeMux()
-	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, BaseURL: "https://agentrq.com", Domain: "agentrq.com", MCPURL: setupEndpoint}); err != nil {
+	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, Deployment: hosts.Deployment{Domain: "agentrq.com", BaseURL: "https://agentrq.com", Secure: true}}); err != nil {
 		t.Fatal(err)
 	}
 	return mux
@@ -248,7 +249,7 @@ func TestManifest_EveryHost(t *testing.T) {
 // the MCP host, or a parent domain, exactly as it issued it.
 func TestOpenAIChallenge_EveryHost(t *testing.T) {
 	mux := http.NewServeMux()
-	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, BaseURL: "https://agentrq.com", Domain: "agentrq.com", MCPURL: setupEndpoint, OpenAIAppsChallenge: "challenge-token"}); err != nil {
+	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, Deployment: hosts.Deployment{Domain: "agentrq.com", BaseURL: "https://agentrq.com", Secure: true}, OpenAIAppsChallenge: "challenge-token"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, host := range []string{"agentrq.com", "mcp.agentrq.com"} {

@@ -30,7 +30,7 @@ import (
 	"github.com/go-acme/lego/v4/certificate"
 )
 
-var testDomains = certDomains("example.com")
+var testDomains = certDomains(onDomain("example.com").Deployment)
 
 // newTestPair is a self-signed certificate for names, valid for validFor.
 func newTestPair(t *testing.T, names []string, validFor time.Duration) (certPEM, keyPEM []byte) {
@@ -114,7 +114,7 @@ func (f *fakeObtainer) Obtain(req certificate.ObtainRequest) (*certificate.Resou
 }
 
 func newCertService(store CertStore, obtainer certObtainer) *service {
-	return &service{cfg: Config{Domain: "Example.com"}, certStore: store, obtainer: obtainer}
+	return &service{cfg: Config{Config: onDomain("Example.com")}, certStore: store, obtainer: obtainer}
 }
 
 func certPaths(t *testing.T) (string, string) {
@@ -404,7 +404,7 @@ func useACMEDirectory(t *testing.T, url string) {
 func TestObtainCertificateSetsUpTheACMEClientOnce(t *testing.T) {
 	srv := fakeACME(t, http.StatusCreated)
 	useACMEDirectory(t, srv.URL+"/directory")
-	s := &service{cfg: Config{Domain: "example.com", CloudflareAPIToken: "cf-token"}}
+	s := &service{cfg: Config{Config: onDomain("example.com"), CloudflareAPIToken: "cf-token"}}
 
 	_, err := s.obtainCertificate(testDomains)
 	if err == nil || !strings.Contains(err.Error(), "orders refused") {
@@ -424,7 +424,7 @@ func TestNewACMEObtainerFailures(t *testing.T) {
 	t.Run("DirectoryUnreachable", func(t *testing.T) {
 		srv := fakeACME(t, http.StatusCreated)
 		useACMEDirectory(t, srv.URL+"/no-directory-here")
-		s := &service{cfg: Config{Domain: "example.com", LetsencryptEmail: "ops@example.com", CloudflareAPIToken: "cf-token"}}
+		s := &service{cfg: Config{Config: onDomain("example.com"), LetsencryptEmail: "ops@example.com", CloudflareAPIToken: "cf-token"}}
 		if _, err := s.obtainCertificate(testDomains); err == nil || !strings.Contains(err.Error(), "lego client creation failed") {
 			t.Errorf("got %v", err)
 		}
@@ -436,7 +436,7 @@ func TestNewACMEObtainerFailures(t *testing.T) {
 		srv := fakeACME(t, http.StatusCreated)
 		useACMEDirectory(t, srv.URL+"/directory")
 		t.Setenv("CLOUDFLARE_TTL", "1")
-		s := &service{cfg: Config{Domain: "example.com", CloudflareAPIToken: "cf-token"}}
+		s := &service{cfg: Config{Config: onDomain("example.com"), CloudflareAPIToken: "cf-token"}}
 		if _, err := s.newACMEObtainer(); err == nil || !strings.Contains(err.Error(), "cloudflare provider creation failed") {
 			t.Errorf("got %v", err)
 		}
@@ -444,7 +444,7 @@ func TestNewACMEObtainerFailures(t *testing.T) {
 	t.Run("RegistrationRefused", func(t *testing.T) {
 		srv := fakeACME(t, http.StatusBadRequest)
 		useACMEDirectory(t, srv.URL+"/directory")
-		s := &service{cfg: Config{Domain: "example.com", CloudflareAPIToken: "cf-token"}}
+		s := &service{cfg: Config{Config: onDomain("example.com"), CloudflareAPIToken: "cf-token"}}
 		if _, err := s.newACMEObtainer(); err == nil || !strings.Contains(err.Error(), "ACME registration failed") {
 			t.Errorf("got %v", err)
 		}
@@ -490,7 +490,7 @@ func TestRunServesTheLocalCertificateOverTLS(t *testing.T) {
 	port, httpPort := freePort(t), freePort(t)
 	obtainer := &fakeObtainer{err: errors.New("the CA must not be asked")}
 	s := &service{
-		cfg:      Config{SSLEnabled: true, Port: httpPort, SSLPort: port, Domain: "example.com", SSLCacheDir: dir},
+		cfg:      Config{SSLEnabled: true, Port: httpPort, SSLPort: port, Config: onDomain("example.com"), SSLCacheDir: dir},
 		router:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }),
 		obtainer: obtainer,
 	}

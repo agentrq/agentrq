@@ -95,7 +95,9 @@ func checkID(id string) error {
 	if !validID.MatchString(id) {
 		return ErrID
 	}
-	if slices.Contains(reservedIDs, id) {
+	// The MCP handlers know an MCP host by "mcp." in its name, which
+	// eu-mcp.app.example.com has too.
+	if slices.Contains(reservedIDs, id) || strings.HasSuffix(id, "mcp") {
 		return ErrReserved
 	}
 	return nil

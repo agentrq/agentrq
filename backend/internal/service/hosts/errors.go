@@ -4,6 +4,10 @@
 
 package hosts
 
+// ErrBaseURLRegion is an app.baseUrl at another region's host: sign-ins
+// would come back to that server.
+const ErrBaseURLRegion err = "is another region's address: set this region's own, or leave it empty"
+
 type err string
 
 func (e err) Error() string { return string(e) }

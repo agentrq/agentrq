@@ -23,14 +23,10 @@ const (
 )
 
 // mountStatic serves staticPath on every host. CoreMCP takes every path of its
-// own host, so it is also registered there by name, which wins.
-func (h *handler) mountStatic(mux *http.ServeMux, coreMCPHost string) {
+// own hosts, so it is also registered there by name, which wins.
+func (h *handler) mountStatic(mux *http.ServeMux, coreMCPHosts []string) {
 	static := corsWrapper(h.staticHandler())
-	hosts := []string{""}
-	if coreMCPHost != "" {
-		hosts = append(hosts, coreMCPHost)
-	}
-	for _, host := range hosts {
+	for _, host := range append([]string{""}, coreMCPHosts...) {
 		mux.Handle(host+staticPath, static)
 		mux.Handle(host+staticPath+"/{$}", static)
 	}
@@ -68,15 +64,11 @@ func (h *handler) staticHandler() http.Handler {
 
 // mountGone answers the URLs each workspace had of its own, and their OAuth
 // endpoints, which agents started before the one URL still call.
-func mountGone(mux *http.ServeMux, coreMCPHost string) {
+func mountGone(mux *http.ServeMux, coreMCPHosts []string) {
 	gone := corsWrapper(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		sendJSONRPCError(w, msgURLGone, jsonrpc.CodeInvalidRequest, http.StatusGone)
 	}))
-	hosts := []string{""}
-	if coreMCPHost != "" {
-		hosts = append(hosts, coreMCPHost)
-	}
-	for _, host := range hosts {
+	for _, host := range append([]string{""}, coreMCPHosts...) {
 		mux.Handle(host+"/mcp/{workspaceID}", gone)
 		mux.Handle(host+"/mcp/{workspaceID}/{rest...}", gone)
 	}
