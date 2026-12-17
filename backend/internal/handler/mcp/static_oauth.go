@@ -15,12 +15,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-// staticPath is the workspace MCP endpoint that is the same for every
-// workspace: the token says which one it is for. "workspace" also reads as a
-// base62 id, so each of its routes is registered literally, ahead of the
-// /mcp/{workspaceID} ones.
-const staticPath = "/mcp/workspace"
-
 // staticResource names the static URL in a consent token, where a workspace's
 // page has the workspace's id. The slash keeps it from reading as one.
 const staticResource = "mcp/workspace"
@@ -48,28 +42,22 @@ func (h *handler) mountStaticOAuth(mux *http.ServeMux, coreMCPHost string) {
 	}
 }
 
-// staticIdentityFor is oauthIdentityFor for the static URL.
-func staticIdentityFor(r *http.Request) oauthIdentity {
-	baseURL := requestOrigin(r)
-	return oauthIdentity{
-		baseURL:  baseURL,
-		issuer:   baseURL + staticPath,
-		resource: baseURL + staticPath,
-		prmURL:   baseURL + "/.well-known/oauth-protected-resource" + staticPath,
-	}
+// staticIdentity is the identity of the static URL on the host r came to.
+func staticIdentity(r *http.Request) oauthIdentity {
+	return pathIdentity(requestOrigin(r), staticPath)
 }
 
 func (h *handler) staticProtectedResourceHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		writeProtectedResource(w, staticIdentityFor(r))
+		writeProtectedResource(w, staticIdentity(r))
 	})
 }
 
 func (h *handler) staticMetadataHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		h.writeServerMetadata(w, staticIdentityFor(r))
+		h.writeServerMetadata(w, staticIdentity(r))
 	})
 }
 

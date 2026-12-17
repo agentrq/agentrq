@@ -135,6 +135,20 @@ older code during a rolling deploy reads only the audience. Read it with
 `auth.WorkspaceOf`, which also takes tokens minted before `wid`; it answers for
 a supervisor launch token too, so still check the token's type.
 
+## `/mcp/workspace` is one URL for every workspace
+
+The token alone names the workspace (`handler/mcp/static.go`); after that it
+shares `serveWorkspace` with `/mcp/{id}`, so a check added there covers both.
+
+- **"workspace" reads as base62**, so `workspaceIDFromParam` answers 0 for it.
+  Never parse the path's id anywhere else.
+- **It is registered on the `mcp.` host by name too.** A pattern with a host
+  beats one without, so CoreMCP's catch-all there would take it.
+- **A supervisor token gets a 403 naming `/mcp`, not the 401 challenge**, which
+  would send the client to sign in again for the wrong URL.
+- The trailing slash is `/{$}`: a subtree pattern conflicts with
+  `/mcp/{workspaceID}/oauth2/…` and panics at start.
+
 ## Workspace memory
 
 `memory.load` / `memory.save` (`memory.go`) give agents notes that outlive a task.
@@ -324,7 +338,7 @@ it with any endpoint, grant or scope. It has no `agent_auth` block, and the
 metadata has none either, until agents can really self-register: advertising
 a flow we don't serve sends every agent that trusts it to a 404.
 It and `robots.txt` are public on the `mcp.` host too, which answers every
-other path with the supervisor endpoint, so a new public file there needs its
+other path but `/mcp/workspace` with the supervisor endpoint, so a new public file there needs its
 own route.
 
 ## A task reaches the agent without its title

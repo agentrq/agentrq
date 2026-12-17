@@ -165,10 +165,65 @@ func TestStaticDiscovery(t *testing.T) {
 	}
 }
 
+// All a client has is the URL: the 401 leads it to the metadata, and that to
+// endpoints which answer, on each host the URL is served on.
+func TestStaticChallengeLeadsToTheOAuthEndpoints(t *testing.T) {
+	mux := staticMux(staticTokens, newPickCrud())
+	send := func(method, target, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		u, err := url.Parse(target)
+		if err != nil || u.Host == "" {
+			t.Fatalf("not a URL: %q (%v)", target, err)
+		}
+		req := httptest.NewRequest(method, u.RequestURI(), strings.NewReader(body))
+		req.Host = u.Host
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w
+	}
+	read := func(target string) (doc struct {
+		Resource string   `json:"resource"`
+		Servers  []string `json:"authorization_servers"`
+		Issuer   string   `json:"issuer"`
+		Register string   `json:"registration_endpoint"`
+		Token    string   `json:"token_endpoint"`
+	}) {
+		t.Helper()
+		if w := send(http.MethodGet, target, ""); json.Unmarshal(w.Body.Bytes(), &doc) != nil {
+			t.Fatalf("%s answered %d %q", target, w.Code, w.Body.String())
+		}
+		return doc
+	}
+	for _, origin := range []string{"https://" + staticHost, "http://localhost:3000"} {
+		endpoint := origin + "/mcp/workspace"
+		challenge := send(http.MethodPost, endpoint, initializeBody)
+		_, after, _ := strings.Cut(challenge.Header().Get("WWW-Authenticate"), `resource_metadata="`)
+		metadataURL, _, _ := strings.Cut(after, `"`)
+		if challenge.Code != http.StatusUnauthorized {
+			t.Fatalf("%s answered %d without a token, want 401", endpoint, challenge.Code)
+		}
+		resource := read(metadataURL)
+		if resource.Resource != endpoint || len(resource.Servers) != 1 {
+			t.Fatalf("%s describes %+v, want %s", metadataURL, resource, endpoint)
+		}
+		issuer := resource.Servers[0]
+		server := read(strings.Replace(issuer, origin, origin+"/.well-known/oauth-authorization-server", 1))
+		if server.Issuer != issuer {
+			t.Errorf("the issuer is %q, want %q", server.Issuer, issuer)
+		}
+		if w := send(http.MethodPost, server.Register, `{"client_name":"A client"}`); w.Code != http.StatusCreated {
+			t.Errorf("registering at %s answered %d %s", server.Register, w.Code, w.Body)
+		}
+		if w := send(http.MethodPost, server.Token, ""); !strings.Contains(w.Body.String(), "unsupported_grant_type") {
+			t.Errorf("%s answered %d %s", server.Token, w.Code, w.Body)
+		}
+	}
+}
+
 func TestStaticIdentityNamesItsMetadata(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/mcp/workspace", nil)
 	req.Host = staticHost
-	if got, want := staticIdentityFor(req).prmURL, "https://"+staticHost+"/.well-known/oauth-protected-resource/mcp/workspace"; got != want {
+	if got, want := staticIdentity(req).prmURL, "https://"+staticHost+"/.well-known/oauth-protected-resource/mcp/workspace"; got != want {
 		t.Errorf("the metadata is at %q, want %q", got, want)
 	}
 }

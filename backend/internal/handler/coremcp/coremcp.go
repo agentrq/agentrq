@@ -266,7 +266,7 @@ func requestedLevel(scope string) string {
 // from ever reading as a base62 workspace ID.
 const (
 	resourceSupervisor         = auth.SupervisorResource
-	resourceSupervisorReadOnly = "coremcp:read"
+	resourceSupervisorReadOnly = auth.SupervisorResourceReadOnly
 )
 
 // The kinds of access the consent page offers, read and write first: it is
@@ -444,7 +444,7 @@ func (h *handler) streamableHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
 		for k, v := range r.Header {
-			if strings.ToLower(k) == "authorization" {
+			if k == "Authorization" || k == "Cookie" {
 				ev = ev.Str("h_"+strings.ToLower(k), "[REDACTED]")
 				continue
 			}
