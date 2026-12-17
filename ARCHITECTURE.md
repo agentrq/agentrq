@@ -93,9 +93,7 @@ compare where a graph would have to be diffed node by node.
 
 Each workspace gets its own MCP server instance (`WorkspaceServer`), created lazily on the first agent connection and managed by a central `Manager`. The manager uses a read-write lock and a `map[workspaceID → WorkspaceServer]` for safe concurrent access.
 
-Worker agents connect via:
-- **Path-based**: `POST /mcp/{workspaceID}` (Streamable HTTP transport)
-- **Subdomain-based**: `{workspaceID}.mcp.{domain}`
+Worker agents all connect to one URL, `POST /mcp/workspace` on `mcp.{domain}` (Streamable HTTP transport): the token names the workspace.
 
 Authentication uses the workspace's encrypted token (a 16-char secret, AES-GCM encrypted at rest, provided as a bearer token). Once authenticated, the agent communicates with that workspace exclusively — it has no visibility into other workspaces.
 
@@ -133,9 +131,9 @@ Supervisor Agent
                   └── task list(workspaceId)     → monitors progress across any workspace
 
 Worker Agents (one per workspace, each with its own MCP session)
-├── MCP Session → /mcp/{workspaceB}             [workspace token, isolated]
-├── MCP Session → /mcp/{workspaceC}             [workspace token, isolated]
-└── MCP Session → /mcp/{workspaceD}             [workspace token, isolated]
+├── MCP Session → /mcp/workspace                [workspace B's token, isolated]
+├── MCP Session → /mcp/workspace                [workspace C's token, isolated]
+└── MCP Session → /mcp/workspace                [workspace D's token, isolated]
 ```
 
 The supervisor never touches per-workspace MCP endpoints. It sees everything through the coremcp and uses `task.create(workspaceId, ...)` to delegate subtasks to specialist agents. Each worker agent is entirely isolated within its own workspace MCP server and is unaware of the broader pipeline.
@@ -415,7 +413,7 @@ Attachments are stored on disk under `./_storage/{attachmentID}` as base64-encod
               │                         │                        │
               │             ┌───────────▼────────────────┐       │
               │             │  Per-Workspace MCP Servers │       │
-              │             │  /mcp/{workspaceID}        │       │
+              │             │  /mcp/workspace            │       │
               │             │  workspace-token auth       │       │
               │             └───────────┬────────────────┘       │
               │                         │                        │

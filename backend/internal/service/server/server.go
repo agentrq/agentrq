@@ -7,10 +7,6 @@ package server
 import (
 	"bufio"
 	"context"
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -27,12 +23,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
-	"github.com/go-acme/lego/v4/certcrypto"
-	"github.com/go-acme/lego/v4/certificate"
-	"github.com/go-acme/lego/v4/lego"
-	"github.com/go-acme/lego/v4/providers/dns/cloudflare"
-	"github.com/go-acme/lego/v4/registration"
-	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -45,12 +35,11 @@ type (
 	Config struct {
 		// The hosts the server answers for.
 		hosts.Config
-		Port               int
-		SSLPort            int
-		SSLEnabled         bool
-		SSLCacheDir        string
-		LetsencryptEmail   string
-		CloudflareAPIToken string
+		Port             int
+		SSLPort          int
+		SSLEnabled       bool
+		SSLCacheDir      string
+		LetsencryptEmail string
 	}
 
 	Params struct {
@@ -64,6 +53,9 @@ type (
 		// through: a certificate missing on disk is looked for there
 		// before one is obtained, and a new one is saved to it.
 		CertStore CertStore
+		// HTTPPortGuard, when set, wraps the port-80 server, which Router and
+		// its throttles don't cover: it reads the bucket for the CA.
+		HTTPPortGuard func(http.Handler) http.Handler
 		// Listening, when set, runs once the port is bound and before any
 		// request is served; its error stops the server.
 		Listening func() error
@@ -73,10 +65,7 @@ type (
 	CertStore interface {
 		Get(ctx context.Context, namespace, key string) ([]byte, error)
 		PutPrivate(ctx context.Context, namespace, key string, data []byte, contentType string) (string, error)
-	}
-
-	certObtainer interface {
-		Obtain(request certificate.ObtainRequest) (*certificate.Resource, error)
+		Delete(ctx context.Context, namespace, key string) error
 	}
 
 	Service interface {
@@ -95,6 +84,9 @@ type (
 		listening func() error
 		// obtainer is built on the first certificate request.
 		obtainer certObtainer
+		// challenges is what the port-80 server answers the CA from.
+		challenges    *challenges
+		httpPortGuard func(http.Handler) http.Handler
 		// streams ends every long-lived event stream when Shutdown starts.
 		streams     context.Context
 		stopStreams context.CancelFunc
@@ -102,17 +94,7 @@ type (
 		certMu      sync.RWMutex
 		currCert    *tls.Certificate
 	}
-
-	legoUser struct {
-		Email        string
-		Registration *registration.Resource
-		key          crypto.PrivateKey
-	}
 )
-
-func (u *legoUser) GetEmail() string                        { return u.Email }
-func (u *legoUser) GetRegistration() *registration.Resource { return u.Registration }
-func (u *legoUser) GetPrivateKey() crypto.PrivateKey        { return u.key }
 
 func New(p Params) (Service, error) {
 	h, err := hosts.New(p.Config.Config)
@@ -120,7 +102,7 @@ func New(p Params) (Service, error) {
 		return nil, err
 	}
 	streams, stopStreams := context.WithCancel(context.Background())
-	return &service{
+	s := &service{
 		hosts:       h,
 		streams:     streams,
 		stopStreams: stopStreams,
@@ -129,7 +111,11 @@ func New(p Params) (Service, error) {
 		probes:      p.Probes,
 		certStore:   p.CertStore,
 		listening:   p.Listening,
-	}, nil
+
+		httpPortGuard: p.HTTPPortGuard,
+	}
+	s.challenges = &challenges{store: s.certStore, namespace: s.certStoreNamespace() + "/" + challengeFolder}
+	return s, nil
 }
 
 // deployment has the names the certificate is for.
@@ -162,6 +148,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sw.WriteHeader(http.StatusNotFound)
 		fmt.Fprintf(sw, "Host %s not allowed", m.Host)
 		return
+	case hosts.GoneMCP:
+		sw.WriteHeader(http.StatusGone)
+		fmt.Fprintf(sw, "Workspaces no longer have an MCP host of their own: use %s, with the same token", s.hosts.WorkspaceMCPURL())
+		return
 	case hosts.OtherRegion:
 		owner := "the home region"
 		if m.Region != "" {
@@ -170,23 +160,6 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sw.WriteHeader(http.StatusMisdirectedRequest)
 		fmt.Fprintf(sw, "Host %s belongs to %s. This server is region %s: use %s", m.Host, owner, s.cfg.Region, m.OwnHost)
 		return
-	case hosts.BadWorkspaceMCP:
-		sw.WriteHeader(http.StatusBadRequest)
-		fmt.Fprintf(sw, "Invalid workspace ID in subdomain: %s", m.Label)
-		return
-	case hosts.WorkspaceMCP:
-		// Map it back to the base62 system for internal routing
-		workspaceID := monoflake.ID(m.WorkspaceID).String()
-
-		// acp-gateway reaches native ACP on the workspace's own MCP host;
-		// its token names the workspace, so the path is left as it is.
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/api/acp/"):
-		case r.URL.Path == "/" || r.URL.Path == "":
-			r.URL.Path = "/mcp/" + workspaceID
-		default:
-			r.URL.Path = "/mcp/" + workspaceID + r.URL.Path
-		}
 	}
 
 	if target, ok := s.authorizeOnApp(m.Kind, r); ok {
@@ -209,7 +182,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // there. The web app's host serves every authorize page by its path, where
 // CoreMCP's is under /mcp.
 func (s *service) authorizeOnApp(kind hosts.Kind, r *http.Request) (string, bool) {
-	if s.cfg.Region == "" || kind != hosts.CoreMCP && kind != hosts.WorkspaceMCP || !strings.HasSuffix(r.URL.Path, authorizePath) {
+	if s.cfg.Region == "" || kind != hosts.CoreMCP || !strings.HasSuffix(r.URL.Path, authorizePath) {
 		return "", false
 	}
 	target := url.URL{Path: r.URL.Path, RawQuery: r.URL.RawQuery}
@@ -245,16 +218,12 @@ func (s *service) Run() error {
 		return s.serve(ln)
 	}
 
-	// ── SSL / HTTPS via Lego + Cloudflare DNS-01 ──────────────────────────
+	// ── SSL / HTTPS by ACME HTTP-01 ───────────────────────────────────────
 	domain := strings.ToLower(s.cfg.Domain)
 	if domain == "" {
 		return errNoDomain
 	}
-	email := s.cfg.LetsencryptEmail
-	if email == "" {
-		email = "admin@" + domain
-	}
-	zlog.Info().Str("domain", domain).Str("email", email).Msg("SSL enabled with Lego/Cloudflare DNS-01")
+	zlog.Info().Str("domain", domain).Str("email", s.acmeEmail()).Msg("SSL enabled with ACME HTTP-01")
 
 	// 1. Setup Certificate Storage
 	if err := os.MkdirAll(s.cfg.SSLCacheDir, 0700); err != nil {
@@ -268,36 +237,27 @@ func (s *service) Run() error {
 		zlog.Warn().Err(err).Msg("could not load existing certificate, will obtain new one")
 	}
 
-	// 3. Start certificate manager (obtain/renew in background)
-	go s.manageCertificates(certFile, keyFile)
-
-	// 4. Start HTTP -> HTTPS Redirect Server. It is set up before the
-	// goroutine starts, so a Shutdown that comes first still sees it.
-	s.acmesrv = &http.Server{
-		Addr: addr,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			host := hosts.Name(r.Host)
-
-			// Only redirect authorized hostnames
-			if s.deployment().CertCovers(host) {
-				target := "https://" + host
-				if s.cfg.SSLPort != 443 && s.cfg.SSLPort != 0 {
-					target += fmt.Sprintf(":%d", s.cfg.SSLPort)
-				}
-				target += r.RequestURI
-				http.Redirect(w, r, target, http.StatusMovedPermanently)
-			} else {
-				w.WriteHeader(http.StatusNotFound)
-				fmt.Fprintf(w, "Host %s not allowed for redirect", host)
-			}
-		}),
+	// 3. Start the port-80 server. It is set up before the goroutine starts,
+	// so a Shutdown that comes first still sees it, and listens before the
+	// certificate manager runs, since the CA asks it for the challenge. Without
+	// it no certificate could be renewed, so the server does not start.
+	var httpPort http.Handler = http.HandlerFunc(s.serveHTTPPort)
+	if s.httpPortGuard != nil {
+		httpPort = s.httpPortGuard(httpPort)
 	}
-	go func() {
-		zlog.Info().Str("addr", addr).Msg("starting HTTP redirect server")
-		if err := s.acmesrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			zlog.Error().Err(err).Msg("HTTP redirect server error")
-		}
-	}()
+	s.acmesrv = &http.Server{Addr: addr, Handler: httpPort}
+	httpLn, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("HTTP listener setup failed: %w", err)
+	}
+	if s.cfg.Port != caPort {
+		zlog.Warn().Int("port", s.cfg.Port).Msg("the CA checks the domains on public port 80: forward it to this port, or no certificate can be obtained or renewed")
+	}
+	zlog.Info().Str("addr", addr).Msg("starting HTTP redirect server")
+	go func() { logRedirectError(s.acmesrv.Serve(httpLn)) }()
+
+	// 4. Start certificate manager (obtain/renew in background)
+	go s.manageCertificates(certFile, keyFile)
 
 	// 5. Start HTTPS Server with dynamic certificate
 	tlsConfig := &tls.Config{
@@ -340,6 +300,34 @@ func (s *service) Run() error {
 	return s.serve(ln)
 }
 
+// logRedirectError logs why the port-80 server stopped, unless it was shut
+// down.
+func logRedirectError(err error) {
+	if err != http.ErrServerClosed {
+		zlog.Error().Err(err).Msg("HTTP redirect server error")
+	}
+}
+
+// serveHTTPPort answers the CA's HTTP-01 challenges, and redirects every other
+// request for the app's own hosts to HTTPS.
+func (s *service) serveHTTPPort(w http.ResponseWriter, r *http.Request) {
+	host := hosts.Name(r.Host)
+	if !s.deployment().CertCovers(host) {
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, "Host %s not allowed for redirect", host)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, challengePath) {
+		s.challenges.ServeHTTP(w, r)
+		return
+	}
+	target := "https://" + host
+	if s.cfg.SSLPort != 443 && s.cfg.SSLPort != 0 {
+		target += fmt.Sprintf(":%d", s.cfg.SSLPort)
+	}
+	http.Redirect(w, r, target+r.RequestURI, http.StatusMovedPermanently)
+}
+
 // serve answers requests on ln, once the server has been told it listens.
 func (s *service) serve(ln net.Listener) error {
 	if s.listening != nil {
@@ -361,11 +349,11 @@ const (
 	keyFileName  = "combined.key"
 )
 
+// challengeFolder is where HTTP-01 answers are shared, in the domain's folder.
+const challengeFolder = "acme-challenge"
+
 // certRenewBefore is how long before expiry a certificate is replaced.
 const certRenewBefore = 30 * 24 * time.Hour
-
-// acmeDirectoryURL is the CA certificates are obtained from.
-var acmeDirectoryURL = lego.LEDirectoryProduction
 
 func (s *service) loadCertificate(certPath, keyPath string) error {
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
@@ -381,65 +369,74 @@ func (s *service) loadCertificate(certPath, keyPath string) error {
 func (s *service) manageCertificates(certPath, keyPath string) {
 	domains := certDomains(s.deployment())
 	for {
-		s.refreshCertificate(context.Background(), certPath, keyPath, domains)
-		time.Sleep(certCheckInterval())
+		ok := s.refreshCertificate(context.Background(), certPath, keyPath, domains)
+		time.Sleep(certCheckInterval(ok))
 	}
 }
 
 // The certificate is checked daily, plus a random 1 to 5 minutes, so
-// instances sharing a certificate bucket do not all check at once.
+// instances sharing a certificate bucket do not all check at once. After the
+// CA refused, it is asked again in an hour: Let's Encrypt allows five failed
+// checks of a name an hour.
 const (
 	certCheckEvery     = 24 * time.Hour
+	certRetryEvery     = time.Hour
 	certCheckJitterMin = time.Minute
 	certCheckJitterMax = 5 * time.Minute
 )
 
-func certCheckInterval() time.Duration {
-	return certCheckEvery + certCheckJitterMin + mathrand.N(certCheckJitterMax-certCheckJitterMin+1)
+func certCheckInterval(ok bool) time.Duration {
+	every := certCheckEvery
+	if !ok {
+		every = certRetryEvery
+	}
+	return every + certCheckJitterMin + mathrand.N(certCheckJitterMax-certCheckJitterMin+1)
 }
 
-// certDomains are the names the certificate covers: the app, CoreMCP and
-// every workspace's MCP subdomain.
+// certDomains are the names the certificate covers.
 func certDomains(d hosts.Deployment) []string { return d.CertNames() }
 
 // refreshCertificate makes sure a usable certificate is served: the one on
 // disk, else the one in the certificate bucket, else a new one from the CA,
-// which is written to disk and to the bucket.
-func (s *service) refreshCertificate(ctx context.Context, certPath, keyPath string, domains []string) {
+// which is written to disk and to the bucket. It is false when the CA gave
+// none. One that could not be saved is not asked for again at once, as the CA
+// limits how many it issues.
+func (s *service) refreshCertificate(ctx context.Context, certPath, keyPath string, domains []string) bool {
 	s.certMu.RLock()
 	curr := s.currCert
 	s.certMu.RUnlock()
 	if s.certificateUsable(curr, domains) {
 		zlog.Info().Msg("certificate still valid, skipping renewal")
-		return
+		return true
 	}
 
 	if s.certStore != nil {
 		err := s.restoreCertificate(ctx, certPath, keyPath, domains)
 		if err == nil {
 			zlog.Info().Msg("certificate restored from the certificate bucket")
-			return
+			return true
 		}
 		zlog.Warn().Err(err).Msg("no usable certificate in the certificate bucket, will obtain new one")
 	}
 
 	zlog.Info().Strs("domains", domains).Msg("obtaining/renewing certificate")
-	certs, err := s.obtainCertificate(domains)
+	pair, err := s.obtainCertificate(ctx, domains)
 	if err != nil {
 		zlog.Error().Err(err).Msg("failed to obtain certificate")
-		return
+		return false
 	}
-	if err := s.installCertificate(certPath, keyPath, certs.Certificate, certs.PrivateKey); err != nil {
+	if err := s.installCertificate(certPath, keyPath, pair.cert, pair.key); err != nil {
 		zlog.Error().Err(err).Msg("failed to install certificate")
-		return
+		return true
 	}
 	zlog.Info().Msg("certificate updated successfully")
 
 	if s.certStore != nil {
-		if err := s.storeCertificate(ctx, certs.Certificate, certs.PrivateKey); err != nil {
+		if err := s.storeCertificate(ctx, pair.cert, pair.key); err != nil {
 			zlog.Error().Err(err).Msg("failed to save certificate to the certificate bucket")
 		}
 	}
+	return true
 }
 
 // certificateUsable reports whether cert covers domains and is not due for
@@ -515,64 +512,27 @@ func (s *service) installCertificate(certPath, keyPath string, certPEM, keyPEM [
 	return nil
 }
 
-// obtainCertificate asks the CA for a certificate. The ACME client is set up,
-// and the account registered, only the first time one is needed.
-func (s *service) obtainCertificate(domains []string) (*certificate.Resource, error) {
+// obtainCertificate asks the CA for a certificate. The account is registered
+// only the first time one is needed.
+func (s *service) obtainCertificate(ctx context.Context, domains []string) (certPair, error) {
+	ctx, cancel := context.WithTimeout(ctx, obtainTimeout)
+	defer cancel()
 	if s.obtainer == nil {
-		obtainer, err := s.newACMEObtainer()
+		obtainer, err := newACMEObtainer(ctx, s.acmeEmail(), s.challenges)
 		if err != nil {
-			return nil, err
+			return certPair{}, err
 		}
 		s.obtainer = obtainer
 	}
-	return s.obtainer.Obtain(certificate.ObtainRequest{
-		Domains: domains,
-		Bundle:  true,
-	})
+	return s.obtainer.Obtain(ctx, domains)
 }
 
-func (s *service) newACMEObtainer() (certObtainer, error) {
-	domain := strings.ToLower(s.cfg.Domain)
-	email := s.cfg.LetsencryptEmail
-	if email == "" {
-		email = "admin@" + domain
+// acmeEmail is the contact address of the account with the CA.
+func (s *service) acmeEmail() string {
+	if s.cfg.LetsencryptEmail != "" {
+		return s.cfg.LetsencryptEmail
 	}
-
-	privateKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	user := &legoUser{
-		Email: email,
-		key:   privateKey,
-	}
-
-	config := lego.NewConfig(user)
-	config.CADirURL = acmeDirectoryURL
-	config.Certificate.KeyType = certcrypto.EC256
-
-	client, err := lego.NewClient(config)
-	if err != nil {
-		return nil, fmt.Errorf("lego client creation failed: %w", err)
-	}
-
-	// Configure Cloudflare DNS Provider
-	cfConfig := cloudflare.NewDefaultConfig()
-	cfConfig.AuthToken = s.cfg.CloudflareAPIToken
-
-	dnsProvider, err := cloudflare.NewDNSProviderConfig(cfConfig)
-	if err != nil {
-		return nil, fmt.Errorf("cloudflare provider creation failed: %w", err)
-	}
-
-	var reg *registration.Resource
-	err = client.Challenge.SetDNS01Provider(dnsProvider)
-	if err == nil {
-		reg, err = client.Registration.Register(registration.RegisterOptions{TermsOfServiceAgreed: true})
-	}
-	if err != nil {
-		return nil, fmt.Errorf("ACME registration failed: %w", err)
-	}
-	user.Registration = reg
-
-	return client.Certificate, nil
+	return "admin@" + strings.ToLower(s.cfg.Domain)
 }
 
 // Shutdown ends the event streams first, since they would otherwise hold

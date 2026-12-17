@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	legolog "github.com/go-acme/lego/v4/log"
 	"github.com/golang/mock/gomock"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -23,9 +22,9 @@ import (
 )
 
 func TestSetupStampsEveryLine(t *testing.T) {
-	oldLogger, oldTime, oldLego, oldFlags := log.Logger, zerolog.TimestampFunc, legolog.Logger, stdlog.Flags()
+	oldLogger, oldTime, oldFlags := log.Logger, zerolog.TimestampFunc, stdlog.Flags()
 	t.Cleanup(func() {
-		log.Logger, zerolog.TimestampFunc, legolog.Logger = oldLogger, oldTime, oldLego
+		log.Logger, zerolog.TimestampFunc = oldLogger, oldTime
 		stdlog.SetOutput(os.Stderr)
 		stdlog.SetFlags(oldFlags)
 	})

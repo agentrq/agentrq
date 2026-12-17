@@ -7,6 +7,7 @@ package acpv1
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -256,6 +257,15 @@ func TestSocket(t *testing.T) {
 		_, resp, _ := dialWith(srv, bridgeHeader(""))
 		if body := bodyOf(resp); resp.StatusCode != http.StatusForbidden || body != "workspace is archived\n" {
 			t.Fatalf("status was %d with %q, want 403 workspace is archived", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("a token of another region is 403 with where to go", func(t *testing.T) {
+		srv, _, h := serveHub(t)
+		h.Auth = fakeAuth{fmt.Errorf("%w: use https://eu.example.com", ErrOtherRegion)}
+		_, resp, _ := dialWith(srv, bridgeHeader(""))
+		if body := bodyOf(resp); resp.StatusCode != http.StatusForbidden || body != "wrong region: use https://eu.example.com\n" {
+			t.Fatalf("status was %d with %q, want 403 and the URL", resp.StatusCode, body)
 		}
 	})
 

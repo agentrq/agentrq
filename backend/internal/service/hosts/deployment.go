@@ -95,40 +95,17 @@ func (d Deployment) CoreMCPHosts() []string {
 	return d.hostsOf("mcp")
 }
 
-// IsWorkspaceMCP reports whether host looks like a workspace's MCP host, and
-// is not CoreMCP's in a region, which has the same shape.
-func (d Deployment) IsWorkspaceMCP(host string) bool {
-	return IsWorkspaceMCP(host) && !slices.Contains(d.CoreMCPHosts(), Name(host))
-}
-
-// CertNames are the names the certificate covers: the app, CoreMCP and every
-// workspace's MCP host. The home region's us.mcp.{domain} is left to
-// *.mcp.{domain}: a CA refuses a name a wildcard in the same request covers.
+// CertNames are the names the certificate covers: the app's and the MCP hosts.
 func (d Deployment) CertNames() []string {
-	names, mcps := d.hostsOf("app"), d.hostsOf("mcp")
-	for _, mcp := range mcps {
-		_, parent, _ := strings.Cut(mcp, ".")
-		if !slices.Contains(mcps, parent) {
-			names = append(names, mcp)
-		}
-	}
-	for _, mcp := range mcps {
-		names = append(names, "*."+mcp)
-	}
-	return names
+	return append(d.hostsOf("app"), d.hostsOf("mcp")...)
 }
 
 // CertCovers reports whether host, without a port, is served over TLS here.
-// Unlike Classify it takes a workspace host whose id does not parse: the
-// request after the handshake or the redirect is what gets told so.
 func (d Deployment) CertCovers(host string) bool {
-	host = strings.ToLower(host)
-	return slices.Contains(d.hostsOf("app"), host) || slices.ContainsFunc(d.hostsOf("mcp"), func(mcp string) bool {
-		return host == mcp || strings.HasSuffix(host, "."+mcp)
-	})
+	return slices.Contains(d.CertNames(), strings.ToLower(host))
 }
 
-// hasMCPHosts reports whether each MCP server gets a host of its own.
+// hasMCPHosts reports whether the MCP servers get a host of their own.
 func (d Deployment) hasMCPHosts() bool {
 	return d.Domain != "" && !strings.HasPrefix(d.Domain, "localhost") && !strings.HasPrefix(d.Domain, "127.0.0.1")
 }

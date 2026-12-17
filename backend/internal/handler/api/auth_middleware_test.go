@@ -97,3 +97,24 @@ func TestAuthenticatedUserNamesTheAddOnsOn(t *testing.T) {
 		}
 	}
 }
+
+// A session of another region is told where it belongs.
+func TestAuthMiddleware_AnotherRegionsSessionIsToldItsURL(t *testing.T) {
+	tokens := func(r auth.Region) auth.TokenService {
+		return auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret", Region: r})
+	}
+	h := &handler{tokenSvc: tokens(auth.Region{ID: "us", Others: map[string]auth.RegionURLs{"eu": {App: "https://eu.app.example.com"}}})}
+	app := fiber.New()
+	app.Use(h.authMiddleware())
+	session, _ := tokens(auth.Region{ID: "eu"}).CreateToken("user-1", "a@b.com", "A", "")
+	req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
+	req.AddCookie(&http.Cookie{Name: "at", Value: session})
+	res, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusUnauthorized || string(body) != `{"error":"this token is from another region (eu): use https://eu.app.example.com"}` {
+		t.Errorf("= %d %s", res.StatusCode, body)
+	}
+}

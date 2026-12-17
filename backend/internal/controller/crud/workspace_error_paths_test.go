@@ -64,16 +64,6 @@ func TestWorkspaceReads_PassOnFailures(t *testing.T) {
 		_, err := e.controller.GetDetailedWorkspaceStats(ctx, entity.GetWorkspaceStatsRequest{ID: 1, UserID: testUserIDStr})
 		wantErrIs(t, "GetDetailedWorkspaceStats", err, errDBDown)
 	})
-	t.Run("system get", func(t *testing.T) {
-		e := newTestController(t)
-		e.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(model.Workspace{ID: 1, Name: "ws"}, nil)
-		if w, err := e.controller.SystemGetWorkspace(ctx, 1); err != nil || w.ID != 1 || w.Name != "ws" {
-			t.Errorf("SystemGetWorkspace = %+v, %v", w, err)
-		}
-		e.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(2)).Return(model.Workspace{}, base.ErrNotFound)
-		_, err := e.controller.SystemGetWorkspace(ctx, 2)
-		wantErrIs(t, "SystemGetWorkspace", err, base.ErrNotFound)
-	})
 }
 
 func TestWorkspaceWrites_PassOnFailures(t *testing.T) {

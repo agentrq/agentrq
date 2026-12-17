@@ -15,8 +15,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-// staticResource names the static URL in a consent token, where a workspace's
-// page has the workspace's id. The slash keeps it from reading as one.
+// staticResource names this page in a consent token, as CoreMCP's names its own.
 const staticResource = "mcp/workspace"
 
 // mountStaticOAuth serves the static URL's metadata and OAuth endpoints. On
@@ -31,7 +30,7 @@ func (h *handler) mountStaticOAuth(mux *http.ServeMux, coreMCPHosts []string) {
 		"/.well-known/oauth-authorization-server" + staticPath: metadata,
 		staticPath + "/.well-known/oauth-authorization-server": metadata,
 		staticPath + "/oauth2/authorize":                       h.staticAuthorizeHandler(),
-		staticPath + "/oauth2/token":                           corsWrapper(h.oauthTokenHandler(nil)),
+		staticPath + "/oauth2/token":                           corsWrapper(h.oauthTokenHandler()),
 		staticPath + "/oauth2/register":                        corsWrapper(h.oauthRegisterHandler()),
 	}
 	for path, handler := range routes {
@@ -64,7 +63,7 @@ func (h *handler) staticMetadataHandler() http.Handler {
 // to choose from, and issues the code for the one they chose.
 func (h *handler) staticAuthorizeHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		req, codeChallenge, ok := h.authorizeRequest(w, r, r.URL.Path)
+		req, codeChallenge, ok := h.authorizeRequest(w, r)
 		if !ok {
 			return
 		}
@@ -103,8 +102,8 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 
 // consentWorkspaces is how the picker shows each workspace: by its name and
 // the teams it is shared with, and by its ID too when that is all that tells
-// two of them apart. A name that could mislead is replaced, as
-// consentWorkspaceName does.
+// two of them apart. A name that could mislead is replaced: a supervisor agent
+// can name workspaces.
 func consentWorkspaces(workspaces []entity.ConsentWorkspace) []oauthconsent.Workspace {
 	shown := make([]oauthconsent.Workspace, len(workspaces))
 	named := make(map[string]int, len(workspaces))

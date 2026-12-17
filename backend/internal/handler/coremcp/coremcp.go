@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -71,7 +72,6 @@ type handler struct {
 	revoked       *revokedWorkspaces
 	cimd          auth.CIMDResolver
 	baseURL       string
-	deployment    hosts.Deployment
 	// addOns are the server's, whose tools the setup page lists.
 	addOns AddOns
 }
@@ -119,7 +119,6 @@ func New(p Params) (Handler, error) {
 		tokenSvc:      p.TokenSvc,
 		cimd:          cimd,
 		baseURL:       p.Deployment.AppURL(),
-		deployment:    p.Deployment,
 		addOns:        p.AddOns,
 	}
 	h.revoked = newRevokedWorkspaces(func(ctx context.Context, since time.Time) ([]int64, error) {
@@ -212,23 +211,17 @@ func requestOrigin(r *http.Request) string {
 	return hosts.Origin(r.Host, r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
-func (h *handler) oauthIdentityFor(r *http.Request) oauthIdentity {
+func oauthIdentityFor(r *http.Request) oauthIdentity {
 	baseURL := requestOrigin(r)
 
-	// On a workspace subdomain the resource is the origin root; otherwise the
-	// core MCP endpoint lives under /mcp. The authorization server is the
-	// origin either way, so its RFC 8414 well-known URL needs no path segment.
-	id := oauthIdentity{
+	// The authorization server is the origin, so its RFC 8414 well-known URL
+	// needs no path segment.
+	return oauthIdentity{
 		baseURL:  baseURL,
 		issuer:   baseURL,
 		resource: baseURL + "/mcp",
 		prmURL:   baseURL + "/.well-known/oauth-protected-resource/mcp",
 	}
-	if h.deployment.IsWorkspaceMCP(r.Host) {
-		id.resource = baseURL
-		id.prmURL = baseURL + "/.well-known/oauth-protected-resource"
-	}
-	return id
 }
 
 // oauthScope is everything the supervisor MCP server offers, and
@@ -318,8 +311,8 @@ func outlivesTTL(claims *auth.Claims, ttl time.Duration) bool {
 // challengeUnauthorized writes the RFC 9728 §5.1 challenge that tells an
 // unauthenticated client exactly where to find our metadata, instead of making
 // it guess well-known paths.
-func (h *handler) challengeUnauthorized(w http.ResponseWriter, r *http.Request, message string) {
-	id := h.oauthIdentityFor(r)
+func challengeUnauthorized(w http.ResponseWriter, r *http.Request, message string) {
+	id := oauthIdentityFor(r)
 	w.Header().Set("WWW-Authenticate", fmt.Sprintf(
 		`Bearer realm=%q, resource_metadata=%q, scope=%q`, id.resource, id.prmURL, oauthScope))
 	sendJSONRPCError(w, message, -32000, http.StatusUnauthorized)
@@ -454,13 +447,19 @@ func (h *handler) streamableHandler() http.Handler {
 
 		queryToken := getTokenVal(r)
 		if queryToken == "" {
-			h.challengeUnauthorized(w, r, "unauthorized")
+			challengeUnauthorized(w, r, "unauthorized")
 			return
 		}
 
 		claims, err := h.tokenSvc.ValidateToken(queryToken)
+		// Not a challenge: signing in again here would not make it the right
+		// URL.
+		if errors.Is(err, auth.ErrOtherRegion) {
+			sendJSONRPCError(w, err.Error(), -32000, http.StatusForbidden)
+			return
+		}
 		if err != nil || claims == nil {
-			h.challengeUnauthorized(w, r, "unauthorized")
+			challengeUnauthorized(w, r, "unauthorized")
 			return
 		}
 
@@ -480,7 +479,7 @@ func (h *handler) streamableHandler() http.Handler {
 		}
 		if resource == "" || hasRestricted || claims.Subject == "" || outlivesTTL(claims, ttl) ||
 			(launch && h.launchRevoked(r.Context(), claims)) {
-			h.challengeUnauthorized(w, r, "unauthorized")
+			challengeUnauthorized(w, r, "unauthorized")
 			return
 		}
 
@@ -507,7 +506,7 @@ func (h *handler) launchRevoked(ctx context.Context, claims *auth.Claims) bool {
 func (h *handler) oauthMetadataHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		id := h.oauthIdentityFor(r)
+		id := oauthIdentityFor(r)
 		baseURL := id.baseURL
 
 		// On an MCP host the endpoints are at the root.
@@ -553,7 +552,7 @@ func (h *handler) oauthMetadataHandler() http.Handler {
 func (h *handler) oauthProtectedResourceHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		id := h.oauthIdentityFor(r)
+		id := oauthIdentityFor(r)
 
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"resource": id.resource,
@@ -686,6 +685,11 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		}
 
 		claims, err := h.tokenSvc.ValidateToken(tokenStr)
+		if errors.Is(err, auth.ErrOtherRegion) {
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": err.Error()})
+			return
+		}
 		if err != nil || claims == nil {
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return

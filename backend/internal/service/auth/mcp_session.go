@@ -52,7 +52,7 @@ func (s *tokenService) CreateMCPSessionToken(_ context.Context, userID, workspac
 			Audience: jwt.ClaimStrings{workspaceID},
 			IssuedAt: jwt.NewNumericDate(now),
 		},
-		WorkspaceClaims: workspaceClaims(workspaceID),
+		WorkspaceClaims: s.workspaceClaims(workspaceID),
 		ProtocolVersion: session.ProtocolVersion,
 		ClientName:      session.ClientName,
 		ClientVersion:   session.ClientVersion,

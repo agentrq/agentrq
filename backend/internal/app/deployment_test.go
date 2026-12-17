@@ -129,3 +129,12 @@ func TestCheckConfigRefusesAnotherRegionsBaseURL(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestTokenRegion(t *testing.T) {
+	for _, home := range []bool{true, false} {
+		r := tokenRegion(hosts.Config{Deployment: hosts.Deployment{Domain: "example.com", Secure: true, Region: "us", Home: home}, Regions: []string{"us", "eu"}})
+		if r.ID != "us" || r.Home != home || r.Others["eu"].App != "https://eu.app.example.com" {
+			t.Errorf("home %v: got %+v", home, r)
+		}
+	}
+}

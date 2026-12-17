@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -98,7 +97,7 @@ func TestStreamable_PreflightIsAnsweredByTheCORSWrapper(t *testing.T) {
 	mux, _ := streamRouter(t, streamTokens, &accessCrud{allowed: true})
 
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodOptions, "/mcp/"+streamWorkspaceID, nil))
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodOptions, "/mcp/workspace", nil))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("preflight answered %d, want 200", w.Code)
@@ -111,50 +110,22 @@ func TestStreamable_PreflightIsAnsweredByTheCORSWrapper(t *testing.T) {
 	}
 }
 
-// Neither the path nor the host names a workspace, so there is nothing to
-// authorise against.
-func TestWorkspaceIDFromParam_NoWorkspaceIsZero(t *testing.T) {
-	for _, host := range []string{"agentrq.com", "app.agentrq.com", "zz!.mcp.agentrq.com"} {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.Host = host
-		if got := workspaceIDFromParam(req); got != 0 {
-			t.Errorf("host %q: workspace %d, want 0", host, got)
-		}
-	}
-}
-
-func TestStreamable_RefusesAnUnnamedWorkspace(t *testing.T) {
-	h := &handler{tokenSvc: streamTokens, crud: &accessCrud{allowed: true}}
-	req := streamRequest(http.MethodPost, "/", initializeBody)
-	req.Host = "agentrq.com"
-
-	w := httptest.NewRecorder()
-	h.streamableHandler().ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid workspace id") {
-		t.Fatalf("answered %d %q, want 400 invalid workspace id", w.Code, w.Body.String())
-	}
-}
-
-// Only an access token for this very workspace opens it: another workspace's,
-// a refresh token and one that does not verify are all challenged, wherever
-// the token is carried.
-func TestStreamable_ChallengesATokenNotMintedForThisWorkspace(t *testing.T) {
+// Only an access token opens a workspace: a refresh token and one that does not
+// verify are challenged, wherever the token is carried.
+func TestStreamable_ChallengesAnythingButAnAccessToken(t *testing.T) {
 	mux, _ := streamRouter(t, streamTokens, &accessCrud{allowed: true})
-	other := monoflake.ID(999).String()
 
 	cases := []struct {
 		name  string
 		token string
 	}{
-		{"another workspace's access token", mintWorkspaceToken(t, other, "access")},
-		{"this workspace's refresh token", mintWorkspaceToken(t, streamWorkspaceID, "refresh")},
+		{"a refresh token", mintWorkspaceToken(t, streamWorkspaceID, "refresh")},
 		{"a token that does not verify", "not-a-token"},
 	}
 	for _, tc := range cases {
 		for _, carrier := range []string{"query", "header"} {
 			t.Run(tc.name+" in the "+carrier, func(t *testing.T) {
-				target := "/mcp/" + streamWorkspaceID
+				target := "/mcp/workspace"
 				if carrier == "query" {
 					target += "?token=" + tc.token
 				}
@@ -180,36 +151,11 @@ func TestStreamable_ChallengesATokenNotMintedForThisWorkspace(t *testing.T) {
 	}
 }
 
-// A valid token for a workspace the person can no longer reach is forbidden,
-// and so is one whose access cannot be checked at all.
-func TestStreamable_ForbidsAWorkspaceTheUserCannotReach(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		crud *accessCrud
-	}{
-		{"access denied", &accessCrud{allowed: false}},
-		{"access check failed", &accessCrud{allowed: true, err: errors.New("database unavailable")}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			mux, _ := streamRouter(t, streamTokens, tc.crud)
-			req := streamRequest(http.MethodPost, "/mcp/"+streamWorkspaceID, initializeBody)
-			req.Header.Set("Authorization", "Bearer "+mintWorkspaceToken(t, streamWorkspaceID, "access"))
-
-			w := httptest.NewRecorder()
-			mux.ServeHTTP(w, req)
-
-			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "situational security: forbidden") {
-				t.Fatalf("answered %d %q, want 403 forbidden", w.Code, w.Body.String())
-			}
-		})
-	}
-}
-
 // The workspace's own access token reaches its MCP server, which opens a
 // session for it.
 func TestStreamable_AWorkspaceTokenReachesItsServer(t *testing.T) {
 	mux, _ := streamRouter(t, streamTokens, &accessCrud{allowed: true})
-	req := streamRequest(http.MethodPost, "/mcp/"+streamWorkspaceID, initializeBody)
+	req := streamRequest(http.MethodPost, "/mcp/workspace", initializeBody)
 	req.Header.Set("Authorization", "Bearer "+mintWorkspaceToken(t, streamWorkspaceID, "access"))
 
 	w := httptest.NewRecorder()
@@ -226,44 +172,12 @@ func TestStreamable_AWorkspaceTokenReachesItsServer(t *testing.T) {
 	}
 }
 
-// onceTokens verifies a token the first time it is asked and refuses it after,
-// as happens when it expires between the two checks the handler makes.
-type onceTokens struct {
-	auth.TokenService
-	calls atomic.Int32
-}
-
-func (o *onceTokens) ValidateToken(tokenStr string) (*auth.Claims, error) {
-	if o.calls.Add(1) > 1 {
-		return nil, errors.New("token has expired")
-	}
-	return o.TokenService.ValidateToken(tokenStr)
-}
-
-// A token that stops verifying after the user was identified still goes
-// through, carrying that user, rather than reaching the server unidentified.
-func TestStreamable_ATokenThatLapsesMidRequestStillCarriesItsUser(t *testing.T) {
-	tokens := &onceTokens{TokenService: streamTokens}
-	mux, _ := streamRouter(t, tokens, &accessCrud{allowed: true})
-	req := streamRequest(http.MethodPost, "/mcp/"+streamWorkspaceID+"?token="+mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody)
-
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("initialize answered %d: %s", w.Code, w.Body.String())
-	}
-	if got := tokens.calls.Load(); got != 2 {
-		t.Errorf("the token was checked %d times, want 2", got)
-	}
-}
-
 // A channel notification the SDK would refuse is handed to the workspace
 // server directly and answered with an empty 200.
 func TestStreamable_ACustomChannelNotificationIsHandedToTheServer(t *testing.T) {
 	mux, lookups := streamRouter(t, streamTokens, &accessCrud{allowed: true})
 	body := `{"jsonrpc":"2.0","method":"notifications/claude/channel/permission_request","params":{"request_id":"r1","tool_name":"Bash"}}`
-	req := streamRequest(http.MethodPost, "/mcp/"+streamWorkspaceID, body)
+	req := streamRequest(http.MethodPost, "/mcp/workspace", body)
 	req.Header.Set("Authorization", "Bearer "+mintWorkspaceToken(t, streamWorkspaceID, "access"))
 	req.Header.Set("Mcp-Session-Id", "session-1")
 

@@ -53,7 +53,7 @@ func workspaceCode(t *testing.T, mux *http.ServeMux, challenge, method string) (
 	}
 	req.URL.RawQuery = q.Encode()
 
-	w := oauthconsenttest.Allow(mux, req)
+	w := oauthconsenttest.AllowWorkspace(mux, req, mockWorkspace)
 	if w.Code != http.StatusFound {
 		return "", w
 	}
@@ -69,8 +69,7 @@ func workspaceToken(mux *http.ServeMux, code, verifier string) *httptest.Respons
 	if verifier != "" {
 		form.Set("code_verifier", verifier)
 	}
-	req := httptest.NewRequest("POST", "/mcp/12345/oauth2/token", strings.NewReader(form.Encode()))
-	req.SetPathValue("workspaceID", "12345")
+	req := httptest.NewRequest("POST", "/mcp/workspace/oauth2/token", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
@@ -125,8 +124,7 @@ func TestWorkspacePKCE_OnlyS256IsAccepted(t *testing.T) {
 
 func TestWorkspaceMetadata_AdvertisesS256(t *testing.T) {
 	mux, _ := setupTestRouter()
-	req := httptest.NewRequest("GET", "/mcp/12345/.well-known/oauth-authorization-server", nil)
-	req.SetPathValue("workspaceID", "12345")
+	req := httptest.NewRequest("GET", "/mcp/workspace/.well-known/oauth-authorization-server", nil)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 
