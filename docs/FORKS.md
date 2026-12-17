@@ -38,6 +38,8 @@ Either way, the fork's folder also gets the parent's `.mcp.json` and `.claude` f
 
 The folder is at `~/.agentrq/forks/<fork id>` on that machine (`agentrqd serve --forks-dir <path>` puts forks elsewhere, such as on another drive), and the fork's settings page shows its path. The fork's terminal opens with how the folder was made (the `git worktree add` command, the copy, or that an existing folder was reused) and then the command its agent was started with. The parent must have a working directory set, because that is where the fork's folder is made from.
 
+Cursor and Gemini work only in folders you have trusted, and a fork's folder is a new one to them. If you have trusted the parent's folder, `agentrqd` trusts the fork's too each time it starts the fork, and says so in the fork's terminal. If you have not, open the agent once in the parent's folder, choose to trust it, and start the fork again.
+
 To run a fork, the machine needs `agentrqd` 0.9.3 or newer, the first release that makes fork folders. On an older one, the launch is refused with "update agentrqd on this machine to run a fork (it needs 0.9.3 or newer)". If the parent's repository commits its own `.mcp.json` with an AgentRQ workspace entry, a worktree would inherit that entry and point the fork's agent at the parent, so that launch is refused too, with a message naming the file.
 
 ## Merging a fork back
