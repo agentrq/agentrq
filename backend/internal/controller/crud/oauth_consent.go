@@ -8,11 +8,37 @@ import (
 	"context"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/mustafaturan/monoflake"
 )
 
 // OAuthConsentController counts answers on the OAuth consent page.
 type OAuthConsentController interface {
 	RecordOAuthConsent(ctx context.Context, req entity.RecordOAuthConsentRequest)
+	// ListConsentWorkspaces is the workspaces userID may grant an app: the
+	// ones CheckWorkspaceAccess allows, less the archived, most recently
+	// active first.
+	ListConsentWorkspaces(ctx context.Context, userID string) ([]entity.ConsentWorkspace, error)
+}
+
+func (c *controller) ListConsentWorkspaces(ctx context.Context, userID string) ([]entity.ConsentWorkspace, error) {
+	uid := monoflake.IDFromBase62(userID).Int64()
+	rows, err := c.repository.ListWorkspacesByActivity(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	shares, err := c.repository.ListWorkspaceTeamNames(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	teams := make(map[int64][]string, len(shares))
+	for _, s := range shares {
+		teams[s.WorkspaceID] = append(teams[s.WorkspaceID], s.TeamName)
+	}
+	workspaces := make([]entity.ConsentWorkspace, len(rows))
+	for i, w := range rows {
+		workspaces[i] = entity.ConsentWorkspace{ID: w.ID, Name: w.Name, Teams: teams[w.ID]}
+	}
+	return workspaces, nil
 }
 
 // RecordOAuthConsent counts an app allowed, or denied, on the consent page.

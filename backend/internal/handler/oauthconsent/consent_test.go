@@ -559,3 +559,93 @@ func TestAllowRefusesALevelNotOffered(t *testing.T) {
 		}
 	}
 }
+
+func withWorkspaces(req Request, issuedFor *string, n int) Request {
+	req.PickWorkspace = true
+	for _, ws := range []Workspace{
+		{ID: "ws-a", Name: "Docs", Teams: "Acme"}, {ID: "ws-b", Name: "Docs", ShowID: true}, {ID: "ws-c", Name: "<b>Site</b>"},
+		{ID: "ws-d", Name: "D"}, {ID: "ws-e", Name: "E"}, {ID: "ws-f", Name: "F"},
+	}[:n] {
+		req.Workspaces = append(req.Workspaces, ws)
+	}
+	req.Issue = func(choice string) (string, error) {
+		*issuedFor = choice
+		return "code-1", nil
+	}
+	return req
+}
+
+func TestConsentPagePicksAWorkspace(t *testing.T) {
+	var o outcome
+	var issued string
+	body := showPage(t, newTokens(), withWorkspaces(newRequest(&o), &issued, 3)).Body.String()
+	for _, want := range []string{
+		`data-test="consent-access"`,
+		`value="ws-a" required><strong>Docs</strong><small>Acme</small>`,
+		`value="ws-b" required><strong>Docs</strong><small>ws-b</small>`,
+		`&lt;b&gt;Site&lt;/b&gt;`,
+		`formnovalidate`,
+		`data-test="consent-allow"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page does not show %q", want)
+		}
+	}
+	if strings.Contains(body, "consent-find") {
+		t.Error("a short list has a search field")
+	}
+
+	if w := oauthconsenttest.AllowWorkspace(handlerFor(newTokens(), withWorkspaces(newRequest(&o), &issued, 3)), authorizeGET(), "ws-b"); w.Code != http.StatusFound || issued != "ws-b" {
+		t.Errorf("choosing ws-b answered %d and issued for %q", w.Code, issued)
+	}
+}
+
+func TestConsentPageSearchesALongList(t *testing.T) {
+	var o outcome
+	var issued string
+	if body := showPage(t, newTokens(), withWorkspaces(newRequest(&o), &issued, 6)).Body.String(); !strings.Contains(body, "consent-find") {
+		t.Error("a long list has no search field")
+	}
+}
+
+// With one workspace there is nothing to choose between.
+func TestConsentPageChoosesTheOnlyWorkspace(t *testing.T) {
+	var o outcome
+	var issued string
+	if body := showPage(t, newTokens(), withWorkspaces(newRequest(&o), &issued, 1)).Body.String(); !strings.Contains(body, `value="ws-a" required checked`) {
+		t.Error("the only workspace is not chosen")
+	}
+}
+
+func TestConsentPageWithNoWorkspaceOffersOnlyDeny(t *testing.T) {
+	var o outcome
+	var issued string
+	req := withWorkspaces(newRequest(&o), &issued, 0)
+	req.BaseURL = "https://app.example.com"
+	body := showPage(t, newTokens(), req).Body.String()
+	if !strings.Contains(body, `href="https://app.example.com"`) || !strings.Contains(body, "consent-deny") || strings.Contains(body, "consent-allow") {
+		t.Errorf("the page with no workspace shows %s", body)
+	}
+}
+
+func TestConsentRefusesAWorkspaceNotOffered(t *testing.T) {
+	for _, pick := range []string{"", "ws-z", "ws-a "} {
+		var o outcome
+		issued := "nothing"
+		w := oauthconsenttest.AllowWorkspace(handlerFor(newTokens(), withWorkspaces(newRequest(&o), &issued, 2)), authorizeGET(), pick)
+		if w.Code != http.StatusBadRequest || issued != "nothing" || len(o.decision) != 0 {
+			t.Errorf("choosing %q answered %d, issued for %q, recorded %v", pick, w.Code, issued, o.decision)
+		}
+	}
+}
+
+func TestConsentSaysWhenAWorkspaceIsRefused(t *testing.T) {
+	var o outcome
+	var issued string
+	req := withWorkspaces(newRequest(&o), &issued, 2)
+	req.Issue = func(string) (string, error) { return "", ErrWorkspaceRefused }
+	w := oauthconsenttest.AllowWorkspace(handlerFor(newTokens(), req), authorizeGET(), "ws-a")
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), ErrWorkspaceRefused.Error()) || len(o.decision) != 0 {
+		t.Errorf("answered %d %q, recorded %v", w.Code, w.Body.String(), o.decision)
+	}
+}

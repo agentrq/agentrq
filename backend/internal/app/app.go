@@ -876,11 +876,12 @@ func New(cfg Config) (*App, error) {
 
 	// MCP Handler
 	if _, err := handlermcp.New(handlermcp.Params{
-		MCPManager: mcpManager,
-		Crud:       crudCtrl,
-		TokenSvc:   tokenSvc,
-		BaseURL:    deployment.AppURL(),
-		Mux:        mux,
+		MCPManager:  mcpManager,
+		Crud:        crudCtrl,
+		TokenSvc:    tokenSvc,
+		BaseURL:     deployment.AppURL(),
+		CoreMCPHost: deployment.CoreMCPHost(),
+		Mux:         mux,
 	}); err != nil {
 		return nil, fmt.Errorf("mcp handler: %w", err)
 	}

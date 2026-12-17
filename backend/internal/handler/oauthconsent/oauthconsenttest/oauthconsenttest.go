@@ -36,6 +36,17 @@ func AllowAs(h http.Handler, get *http.Request, access string) *httptest.Respons
 	return decide(h, get, "allow", access)
 }
 
+// AllowWorkspace is Allow with workspace chosen on a page that offers some,
+// or a workspace it does not offer, as a tampered form would name.
+func AllowWorkspace(h http.Handler, get *http.Request, workspace string) *httptest.ResponseRecorder {
+	page := httptest.NewRecorder()
+	h.ServeHTTP(page, get)
+	if page.Code != http.StatusOK {
+		return page
+	}
+	return Post(h, get, url.Values{"consent": {Token(page.Body.String())}, "decision": {"allow"}, "workspace": {workspace}})
+}
+
 // Decide serves the GET authorize request and, when it shows the consent
 // page, posts decision back with the page's own consent token, and the access
 // the page has chosen when it offers a choice.

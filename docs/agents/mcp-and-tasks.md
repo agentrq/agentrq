@@ -298,6 +298,14 @@ its caller. The page is backend-rendered so no WebMCP tool can press Allow,
 and every value on it is validated first (`auth.ValidateDisplayName`, ASCII
 hosts), not cleaned at display.
 
+On `/mcp/workspace` the person picks the workspace on the page
+(`handler/mcp/static_oauth.go`). It offers only what `CheckWorkspaceAccess`
+allows: a team share lets teammates read, never act as the agent. The pick is
+checked against the list, then for access again, and none is preselected
+unless there is one. The token endpoint mints only for the workspace in the
+code or refresh token (`auth.WorkspaceOf`, which also refuses a supervisor's),
+never one the request names.
+
 The workspace server has one scope, `mcp`, and grants it whatever was asked
 for: refusing an unknown scope breaks clients that send `openid` or
 `offline_access` unasked. The supervisor's has two, `supervisor-mcp` and

@@ -33,6 +33,7 @@ const pageHTML = `<!doctype html>
   --ok-bg: #ecfdf5; --ok-border: #a7f3d0; --ok-text: #047857;
 }
 .dark {
+  color-scheme: dark; /* or an unchosen radio is drawn filled in white */
   --page: #09090b; --card: #18181b; --card-border: #27272a; --row: rgba(39, 39, 42, 0.5); --row-border: rgba(63, 63, 70, 0.5);
   --text: #fafafa; --muted: #a1a1aa; --label: #71717a;
   --logo: #ffffff; --logo-ink: #000000;
@@ -84,6 +85,32 @@ h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; font-weight: 900; lett
 .level input { margin: 3px 0 0; accent-color: var(--primary); flex: none; }
 .level strong { display: block; font-size: 14px; font-weight: 700; color: var(--text); }
 .level small { display: block; font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.picker { margin: 0 0 20px; padding: 0; border: 0; min-width: 0; }
+.picker legend { margin: 0 0 8px; padding: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--label); }
+.picker .box { border: 1px solid var(--row-border); border-radius: 16px; background: var(--row); overflow: hidden; }
+.find { display: block; padding: 8px 8px 0; }
+.find[hidden] { display: none; }
+.find input {
+  display: block; width: 100%; height: 44px; padding: 0 12px; font: inherit; font-size: 16px; color: var(--text);
+  background: var(--card); border: 1px solid var(--secondary-border); border-radius: 10px;
+}
+.find input::-webkit-search-cancel-button { filter: grayscale(1); }
+.find input::placeholder { color: var(--muted); opacity: 1; }
+.find input:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
+.list { position: relative; max-height: 252px; overflow-y: auto; padding: 8px; }
+.list.filtered { height: 252px; }
+.ws { display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 4px 8px; border-radius: 10px; cursor: pointer; }
+.ws:hover { background: var(--card); }
+.ws:has(input:checked) { background: var(--card); box-shadow: inset 0 0 0 1px var(--text); }
+.ws:has(input:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
+.ws input { margin: 0; accent-color: var(--primary); flex: none; outline: none; }
+.ws strong, .ws small { overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+.ws strong { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.ws small { flex: 0 1 auto; min-width: 0; max-width: 45%; font-size: 12px; color: var(--muted); text-align: right; }
+.ws[hidden] { display: none; }
+.none { margin: 0; padding: 12px 8px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.box > .none { padding: 12px 16px; }
+.none a { color: var(--text); font-weight: 600; }
 .actions { display: flex; gap: 12px; }
 button {
   flex: 1; padding: 16px 24px; border-radius: 16px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
@@ -132,14 +159,75 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
       {{end}}
     </fieldset>
     {{end}}
+    {{if .Pick}}
+    <fieldset class="picker" data-test="consent-workspaces">
+      <legend>Choose the workspace</legend>
+      <div class="box">
+      {{if .Workspaces}}
+        {{if .Filter}}<label class="find" hidden><input type="search" placeholder="Find a workspace or team" aria-label="Find a workspace or team" autocomplete="off" data-test="consent-find"></label>{{end}}
+        <div class="list">
+        {{range .Workspaces}}
+        <label class="ws" title="{{.Name}}{{if .Teams}} · {{.Teams}}{{end}}" data-test="consent-workspace"><input type="radio" name="workspace" value="{{.ID}}" required{{if .Checked}} checked{{end}}><strong>{{.Name}}</strong>{{if or .Teams .ShowID}}<small>{{.Teams}}{{if .ShowID}}{{if .Teams}} · {{end}}{{.ID}}{{end}}</small>{{end}}</label>
+        {{end}}
+        <p class="none" role="status" hidden data-test="consent-no-match">No workspace matches.</p>
+        </div>
+      {{else}}
+        <p class="none" data-test="consent-no-workspace">You have no workspace for this app to work in. <a href="{{.AppURL}}" target="_blank" rel="noopener">Create one in AgentRQ</a>, then reload this page.</p>
+      {{end}}
+      </div>
+    </fieldset>
+    {{end}}
     <p class="hint">Only allow an app you just asked to connect. If you didn’t, deny.</p>
     <input type="hidden" name="consent" value="{{.Token}}">
     <div class="actions">
-      <button type="submit" name="decision" value="deny" class="deny" data-test="consent-deny">Deny</button>
-      <button type="submit" name="decision" value="allow" class="allow" data-test="consent-allow">Allow</button>
+      <button type="submit" name="decision" value="deny" class="deny" formnovalidate data-test="consent-deny">Deny</button>
+      {{if or .Workspaces (not .Pick)}}<button type="submit" name="decision" value="allow" class="allow" data-test="consent-allow">Allow</button>{{end}}
     </div>
   </form>
 </main>
+{{if .Workspaces}}
+<script nonce="{{.Nonce}}">
+(function () {
+  var list = document.querySelector('.list')
+  var find = document.querySelector('.find input')
+  // Enter in a form presses its first button, which is Deny.
+  function onEnter(el, act) {
+    el.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return
+      e.preventDefault()
+      act()
+    })
+  }
+  onEnter(list, function () { document.querySelector('.allow').focus() })
+  if (!find) return
+
+  var rows = Array.prototype.slice.call(list.querySelectorAll('.ws'))
+  var first = rows[0]
+  find.parentNode.hidden = false
+  find.addEventListener('input', function () {
+    var words = find.value.toLowerCase().split(/\s+/).filter(Boolean)
+    first = null
+    rows.forEach(function (row) {
+      var text = row.textContent.toLowerCase()
+      var match = words.every(function (word) { return text.indexOf(word) >= 0 })
+      if (match && !first) first = row
+      // The chosen one stays in sight: Allow is for it.
+      row.hidden = !match && !row.querySelector('input').checked
+    })
+    list.querySelector('.none').hidden = first !== null
+    list.classList.toggle('filtered', words.length > 0)
+    list.scrollTop = 0
+  })
+  function toFirst() { if (first) first.querySelector('input').focus() }
+  onEnter(find, toFirst)
+  find.addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowDown') return
+    e.preventDefault()
+    toFirst()
+  })
+})()
+</script>
+{{end}}
 </body>
 </html>
 `

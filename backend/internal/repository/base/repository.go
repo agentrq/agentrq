@@ -46,6 +46,8 @@ type Repository interface {
 	CreateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error)
 	GetWorkspace(ctx context.Context, id int64, userID int64) (model.Workspace, error)
 	CheckWorkspaceAccess(ctx context.Context, id int64, userID int64) (bool, error)
+	ListWorkspacesByActivity(ctx context.Context, userID int64) ([]model.Workspace, error)
+	ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]WorkspaceTeamName, error)
 	ListWorkspaces(ctx context.Context, userID int64, includeArchived bool) ([]model.Workspace, error)
 	DeleteWorkspace(ctx context.Context, id int64, userID int64) error
 	UpdateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error)
@@ -542,6 +544,19 @@ func (r *repository) ListWorkspaces(ctx context.Context, userID int64, includeAr
 		query = query.Where("archived_at IS NULL")
 	}
 	err := query.Order("created_at desc").Find(&workspaces).Error
+	return workspaces, err
+}
+
+// ListWorkspacesByActivity lists the user's workspaces that are not archived,
+// id and name only, the one whose tasks changed last first; one with no task
+// counts from when it was created.
+func (r *repository) ListWorkspacesByActivity(ctx context.Context, userID int64) ([]model.Workspace, error) {
+	var workspaces []model.Workspace
+	err := r.conn(ctx).
+		Select("id", "name").
+		Where("user_id = ? AND archived_at IS NULL", userID).
+		Order("COALESCE((SELECT MAX(tasks.updated_at) FROM tasks WHERE tasks.workspace_id = workspaces.id), workspaces.created_at) DESC, workspaces.id DESC").
+		Find(&workspaces).Error
 	return workspaces, err
 }
 

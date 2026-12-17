@@ -35,7 +35,7 @@ func (m *mockTokenSvc) ValidateToken(tokenStr string) (*auth.Claims, error) {
 		return &auth.Claims{
 			RegisteredClaims: jwt.RegisteredClaims{
 				Subject:  monoflake.IDFromBase62("user123").String(),
-				Audience: jwt.ClaimStrings{"ws123", "authorization_code"},
+				Audience: jwt.ClaimStrings{monoflake.ID(monoflake.IDFromBase62("12345").Int64()).String(), "authorization_code"},
 			},
 		}, nil
 	}
