@@ -8,6 +8,9 @@ import { UserError } from './errors.js'
 
 export const CONFIG_FILENAME = '.mcp.json'
 
+/** The name AgentRQ gives the workspace's server in the `.mcp.json` it writes. */
+const WORKSPACE_SERVER = 'agentrq-workspace'
+
 /**
  * Walk up from `startDir` looking for a `.mcp.json`.
  *
@@ -39,8 +42,9 @@ export function findConfigFile(startDir, { readFile = readFileSync } = {}) {
 /**
  * Pick which server in an `.mcp.json` is the workspace.
  *
- * A config with one entry is unambiguous. With several, an `agentrq` name is
- * the strong hint, and anything still ambiguous is an error that lists the
+ * A config with one entry is unambiguous. With several, `agentrq-workspace` is
+ * the workspace: a supervisor's folder also holds `agentrq`, the account's
+ * server. Failing that, a single `agentrq` name is the strong hint, and anything still ambiguous is an error that lists the
  * names rather than a guess — connecting to the wrong server would act on the
  * wrong workspace, which is not something to be quietly wrong about.
  */
@@ -58,6 +62,7 @@ export function selectServer(servers, requested) {
     return requested
   }
   if (names.length === 1) return names[0]
+  if (names.includes(WORKSPACE_SERVER)) return WORKSPACE_SERVER
 
   const agentrq = names.filter((n) => /agentrq/i.test(n))
   if (agentrq.length === 1) return agentrq[0]

@@ -164,15 +164,18 @@ agentrq-ws tools --json | jq -r '.[].name'
 ```
 
 Failures print one line and exit non-zero. A stack trace means a bug in the CLI,
-not a mistake in the command.
+not a mistake in the command. The token in the server's URL is never printed: an
+error that names the URL shows `?token=REDACTED`.
 
 ## Choosing a server
 
 The nearest `.mcp.json` at or above the working directory is used. When it
-defines several servers, name one:
+defines several servers, `agentrq-workspace` is the one used. A supervisor's
+folder also holds `agentrq`, the account's server: name it to reach it, as you
+would any other.
 
 ```bash
-agentrq-ws workspace --server agentrq-workspace
+agentrq-ws tools --server agentrq
 agentrq-ws workspace --config ../other/.mcp.json
 ```
 
@@ -185,7 +188,7 @@ agentrq-ws workspace --config ../other/.mcp.json
 
 ```bash
 cd cli/agentrq-ws
-npm test                  # 147 tests, no network
+npm test                  # 201 tests, no network
 npm run test:coverage
 ```
 

@@ -65,6 +65,12 @@ test('selectServer prefers the agentrq server among several', () => {
   assert.equal(selectServer({ postgres: {}, 'agentrq-workspace': {} }), 'agentrq-workspace')
 })
 
+test('selectServer takes the workspace in a supervisor folder, and the account server by name', () => {
+  const servers = { agentrq: {}, 'agentrq-workspace': {} }
+  assert.equal(selectServer(servers), 'agentrq-workspace')
+  assert.equal(selectServer(servers, 'agentrq'), 'agentrq')
+})
+
 test('selectServer refuses to guess between equally plausible servers', () => {
   // Connecting to the wrong workspace would act on the wrong data, so this is
   // an error that lists the options rather than a coin flip.
