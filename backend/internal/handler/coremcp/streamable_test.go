@@ -140,15 +140,14 @@ func TestSupervisorCORS_PreflightIsAnsweredHere(t *testing.T) {
 }
 
 // The OAuth endpoints are named under /mcp when the server shares the app's
-// host, and at the root on the server's own host or a workspace subdomain.
+// host, and at the root on the server's own host.
 func TestSupervisorMetadata_EndpointsFollowTheHost(t *testing.T) {
 	h := &handler{baseURL: "https://agentrq.com"}
 
 	for host, want := range map[string]string{
-		"agentrq.com":        "https://agentrq.com/mcp/oauth2/token",
-		"localhost:8080":     "http://localhost:8080/mcp/oauth2/token",
-		"mcp.agentrq.com":    "https://mcp.agentrq.com/oauth2/token",
-		"ws.mcp.agentrq.com": "https://ws.mcp.agentrq.com/oauth2/token",
+		"agentrq.com":     "https://agentrq.com/mcp/oauth2/token",
+		"localhost:8080":  "http://localhost:8080/mcp/oauth2/token",
+		"mcp.agentrq.com": "https://mcp.agentrq.com/oauth2/token",
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil)
 		req.Host = host
@@ -165,23 +164,5 @@ func TestSupervisorMetadata_EndpointsFollowTheHost(t *testing.T) {
 		if meta["token_endpoint"] != want {
 			t.Errorf("%s: token_endpoint %v, want %s", host, meta["token_endpoint"], want)
 		}
-	}
-}
-
-// On a workspace subdomain the protected resource is the origin itself.
-func TestSupervisorProtectedResource_OnAWorkspaceSubdomain(t *testing.T) {
-	h := &handler{baseURL: "https://agentrq.com"}
-	req := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-protected-resource", nil)
-	req.Host = "ws.mcp.agentrq.com"
-
-	w := httptest.NewRecorder()
-	h.oauthProtectedResourceHandler().ServeHTTP(w, req)
-
-	var meta map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &meta); err != nil {
-		t.Fatalf("decoding %q: %v", w.Body.String(), err)
-	}
-	if meta["resource"] != "https://ws.mcp.agentrq.com" {
-		t.Errorf("resource %v, want the subdomain's origin", meta["resource"])
 	}
 }

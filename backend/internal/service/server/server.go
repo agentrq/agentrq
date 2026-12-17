@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +23,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
-	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -150,6 +148,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sw.WriteHeader(http.StatusNotFound)
 		fmt.Fprintf(sw, "Host %s not allowed", m.Host)
 		return
+	case hosts.GoneMCP:
+		sw.WriteHeader(http.StatusGone)
+		fmt.Fprintf(sw, "Workspaces no longer have an MCP host of their own: use %s, with the same token", s.hosts.WorkspaceMCPURL())
+		return
 	case hosts.OtherRegion:
 		owner := "the home region"
 		if m.Region != "" {
@@ -158,23 +160,6 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sw.WriteHeader(http.StatusMisdirectedRequest)
 		fmt.Fprintf(sw, "Host %s belongs to %s. This server is region %s: use %s", m.Host, owner, s.cfg.Region, m.OwnHost)
 		return
-	case hosts.BadWorkspaceMCP:
-		sw.WriteHeader(http.StatusBadRequest)
-		fmt.Fprintf(sw, "Invalid workspace ID in subdomain: %s", m.Label)
-		return
-	case hosts.WorkspaceMCP:
-		// Map it back to the base62 system for internal routing
-		workspaceID := monoflake.ID(m.WorkspaceID).String()
-
-		// acp-gateway reaches native ACP on the workspace's own MCP host;
-		// its token names the workspace, so the path is left as it is.
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/api/acp/"):
-		case r.URL.Path == "/" || r.URL.Path == "":
-			r.URL.Path = "/mcp/" + workspaceID
-		default:
-			r.URL.Path = "/mcp/" + workspaceID + r.URL.Path
-		}
 	}
 
 	if target, ok := s.authorizeOnApp(m.Kind, r); ok {
@@ -197,7 +182,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // there. The web app's host serves every authorize page by its path, where
 // CoreMCP's is under /mcp.
 func (s *service) authorizeOnApp(kind hosts.Kind, r *http.Request) (string, bool) {
-	if s.cfg.Region == "" || kind != hosts.CoreMCP && kind != hosts.WorkspaceMCP || !strings.HasSuffix(r.URL.Path, authorizePath) {
+	if s.cfg.Region == "" || kind != hosts.CoreMCP || !strings.HasSuffix(r.URL.Path, authorizePath) {
 		return "", false
 	}
 	target := url.URL{Path: r.URL.Path, RawQuery: r.URL.RawQuery}
@@ -408,13 +393,8 @@ func certCheckInterval(ok bool) time.Duration {
 	return every + certCheckJitterMin + mathrand.N(certCheckJitterMax-certCheckJitterMin+1)
 }
 
-// certDomains are the names the certificate covers. HTTP-01 can't issue a
-// wildcard, so none is asked for.
-func certDomains(d hosts.Deployment) []string {
-	return slices.DeleteFunc(d.CertNames(), func(name string) bool {
-		return strings.HasPrefix(name, "*.")
-	})
-}
+// certDomains are the names the certificate covers.
+func certDomains(d hosts.Deployment) []string { return d.CertNames() }
 
 // refreshCertificate makes sure a usable certificate is served: the one on
 // disk, else the one in the certificate bucket, else a new one from the CA,

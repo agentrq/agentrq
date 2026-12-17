@@ -13,14 +13,12 @@ that connect to one of AgentRQ's two MCP servers on a person's behalf:
 | Server | Endpoint | Scope | What it can do |
 |---|---|---|---|
 | Workspace | `{{BASE}}/mcp/workspace` | `mcp` | Act inside one workspace, which the person chooses: its tasks, messages, memory and skills |
-| Workspace, by ID | `{{BASE}}/mcp/{workspaceId}` | `mcp` | The same, in the workspace the URL names |
 | Supervisor | `{{BASE}}/mcp` | `supervisor-mcp` | Act across every workspace on the account |
 | Supervisor, read only | `{{BASE}}/mcp` | `supervisor-mcp:read` | See every workspace on the account, and change nothing |
 
-`{workspaceId}` is the workspace's base62 ID, shown in the AgentRQ web app.
 `/mcp/workspace` is the same URL for every workspace: the token says which one
-it is for. Where a table or path below has `{workspaceId}`, `workspace` goes in
-its place.
+it is for. The URL each workspace used to have of its own, `/mcp/` and its ID,
+answers `410`.
 
 ## Discovery
 
@@ -31,8 +29,8 @@ whose metadata (RFC 8414) lists every endpoint below.
 
 | | Workspace | Supervisor |
 |---|---|---|
-| Protected resource metadata | `{{BASE}}/.well-known/oauth-protected-resource/mcp/{workspaceId}` | `{{BASE}}/.well-known/oauth-protected-resource/mcp` |
-| Authorization server metadata | `{{BASE}}/.well-known/oauth-authorization-server/mcp/{workspaceId}` | `{{BASE}}/.well-known/oauth-authorization-server` |
+| Protected resource metadata | `{{BASE}}/.well-known/oauth-protected-resource/mcp/workspace` | `{{BASE}}/.well-known/oauth-protected-resource/mcp` |
+| Authorization server metadata | `{{BASE}}/.well-known/oauth-authorization-server/mcp/workspace` | `{{BASE}}/.well-known/oauth-authorization-server` |
 
 ## Registration
 
@@ -42,7 +40,7 @@ Clients are public: no client secret is issued, and the token endpoint takes
 - **Client ID Metadata Document.** Use an `https` URL that serves the client's
   metadata as its `client_id`. Nothing to register first.
 - **Dynamic Client Registration (RFC 7591).** `POST` JSON with `client_name`
-  and `redirect_uris` to `{{BASE}}/mcp/{workspaceId}/oauth2/register` or
+  and `redirect_uris` to `{{BASE}}/mcp/workspace/oauth2/register` or
   `{{BASE}}/mcp/oauth2/register`, and use the `client_id` it returns.
 
 A `redirect_uri` must be one the client registered; loopback addresses match

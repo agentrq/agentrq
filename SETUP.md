@@ -285,7 +285,7 @@ After setup, sign into your AgentRQ instance, create a workspace, and copy the M
   "mcpServers": {
     "agentrq-workspace": {
       "type": "http",
-      "url": "https://WORKSPACE_ID.mcp.your-domain.com/mcp?token=YOUR_TOKEN"
+      "url": "https://mcp.your-domain.com/mcp/workspace?token=YOUR_TOKEN"
     }
   }
 }
@@ -298,7 +298,7 @@ For local dev (no TLS):
   "mcpServers": {
     "agentrq-workspace": {
       "type": "http",
-      "url": "http://WORKSPACE_ID.mcp.localhost:2026/mcp?token=YOUR_TOKEN"
+      "url": "http://localhost:2026/mcp/workspace?token=YOUR_TOKEN"
     }
   }
 }

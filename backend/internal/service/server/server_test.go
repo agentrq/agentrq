@@ -9,11 +9,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
-	"github.com/mustafaturan/monoflake"
 )
 
 func TestServeHTTP(t *testing.T) {
@@ -41,32 +39,11 @@ func TestServeHTTP(t *testing.T) {
 			wantBody:   "path:/api/tasks",
 		},
 		{
-			name:       "MCPSubdomain",
-			host:       "1.mcp.example.com", // 1 in base36 is 1
-			path:       "/some/path",
-			wantStatus: http.StatusOK,
-			wantBody:   "path:/mcp/" + monoflake.ID(1).String(),
-		},
-		{
-			name:       "MCPSubdomainLargerID",
-			host:       strconv.FormatInt(123456789, 36) + ".mcp.example.com",
-			path:       "/",
-			wantStatus: http.StatusOK,
-			wantBody:   "path:/mcp/" + monoflake.ID(123456789).String(),
-		},
-		{
-			name:       "MCPSubdomainNativeACP",
+			name:       "WorkspaceSubdomain",
 			host:       "1.mcp.example.com",
-			path:       "/api/acp/v1",
-			wantStatus: http.StatusOK,
-			wantBody:   "path:/api/acp/v1",
-		},
-		{
-			name:       "InvalidIDSubdomain",
-			host:       "invalid!.mcp.example.com",
 			path:       "/",
-			wantStatus: http.StatusBadRequest,
-			wantBody:   "Invalid workspace ID",
+			wantStatus: http.StatusGone,
+			wantBody:   "mcp.example.com/mcp/workspace, with the same token",
 		},
 		{
 			name:       "UnauthorizedHost",
@@ -227,7 +204,6 @@ func TestServeHTTPInARegion(t *testing.T) {
 		// The session cookie is the app host's, so authorizing goes on there.
 		{eu, "https://eu.mcp.example.com/oauth2/authorize" + query, 302, "", "https://eu.app.example.com/mcp/oauth2/authorize" + query},
 		{us, "https://mcp.example.com/mcp/workspace/oauth2/authorize" + query, 302, "", "https://us.app.example.com/mcp/workspace/oauth2/authorize" + query},
-		{us, "https://1.mcp.example.com/oauth2/authorize", 302, "", "https://us.app.example.com/mcp/" + monoflake.ID(1).String() + "/oauth2/authorize"},
 		{eu, "https://eu.app.example.com/mcp/oauth2/authorize", 200, "/mcp/oauth2/authorize", ""},
 		{eu, "https://eu.mcp.example.com/oauth2/token", 200, "/oauth2/token", ""},
 	} {
