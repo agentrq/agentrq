@@ -69,7 +69,7 @@ docker compose --profile postgres up -d
 The server serves HTTP and HTTPS itself, and obtains and renews its own
 certificate from Let's Encrypt. Nothing needs to run in front of it.
 
-Edit `.env`:
+`scripts/setup.sh production` writes these to `.env`; check them:
 ```env
 PORT=80
 AGENTRQ_SSL_ENABLED=true
