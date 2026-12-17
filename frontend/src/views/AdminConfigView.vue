@@ -196,6 +196,9 @@ const missingRegion = computed(() => (current.value.key === REGIONS ? missingOwn
 // sends it with each block that decides it.
 const appUrl = ref('')
 provide('configBaseUrl', appUrl)
+// The addresses a sign-in finishes at, appUrl's first: the home region has two.
+const signInUrls = ref([])
+provide('configSignInUrls', signInUrls)
 const stored = (key) => blocks.value.find((b) => b.key === key).value
 const dirty = (key) => key !== CLUSTER && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))
@@ -248,6 +251,7 @@ async function load() {
   for (const b of list) drafts[b.key] = copy(b.value)
   blocks.value = list
   appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
+  signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
   active.value = groups.value[0]?.blocks[0].key ?? ''
 }
 
@@ -256,6 +260,7 @@ async function save(key) {
   if (!saved) return
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
+  if (saved.signInUrls) signInUrls.value = saved.signInUrls
   drafts[key] = copy(saved.value)
   addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
 }

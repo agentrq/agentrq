@@ -81,6 +81,20 @@ func (h *handler) startedSignIn(state, provider string) (startedSignIn, error) {
 	return startedSignIn{redirectURL: to}, err
 }
 
+// callbackURL is where a provider sends a sign-in started at c back to, at
+// path: in the home region, the address it started at, whose cookies are the
+// ones its app sends. A desktop app or extension left at the address with no
+// region then sees the session it signed in to. None at BaseURL's host and
+// anywhere else, so the provider keeps the callback it was made with, the one
+// the admin registered first.
+func (h *handler) callbackURL(c fiber.Ctx, path string) string {
+	origin := h.deployment.SignInOrigin(c.Host())
+	if origin == "" || origin == h.deployment.AppOrigins()[0] {
+		return ""
+	}
+	return origin + h.deployment.BasePath + path
+}
+
 // refuseNoAccount sends a sign-in with no account in this region back to the
 // login page, which offers the other regions and a sign-up, keeping where the
 // person was going.

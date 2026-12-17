@@ -35,6 +35,10 @@ func (h *handler) oauth2Provider(id string) (OAuth2Login, bool) {
 	return OAuth2Login{}, false
 }
 
+// oauth2CallbackPath is where provider id sends a sign-in back to, under the
+// web app's origin.
+func oauth2CallbackPath(id string) string { return "/api/v1/auth/oauth2/" + id + "/callback" }
+
 // oauth2State names the provider a state token was made for, apart from
 // Google's and GitHub's, whatever id the operator picks.
 func oauth2State(id string) string { return "oauth2:" + id }
@@ -50,7 +54,7 @@ func (h *handler) oauth2Login() fiber.Handler {
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate state"})
 		}
-		return c.Redirect().Status(fiber.StatusFound).To(p.Service.GetAuthURL(state))
+		return c.Redirect().Status(fiber.StatusFound).To(p.Service.GetAuthURL(state, h.callbackURL(c, oauth2CallbackPath(p.ID))))
 	}
 }
 
@@ -70,7 +74,7 @@ func (h *handler) oauth2Callback() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		user, err := p.Service.Exchange(ctx, c.Query("code"))
+		user, err := p.Service.Exchange(ctx, c.Query("code"), h.callbackURL(c, oauth2CallbackPath(p.ID)))
 		if errors.Is(err, auth.ErrEmailNotVerified) {
 			return h.refuseSignIn(c, "oauth2EmailUnverified")
 		}

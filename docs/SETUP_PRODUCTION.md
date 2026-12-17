@@ -61,7 +61,7 @@ AGENTRQ_POSTGRES_DBNAME=agentrq
 
 To use the included PostgreSQL service:
 ```bash
-docker-compose --profile postgres up -d
+docker compose --profile postgres up -d
 ```
 
 ### 3. Configure TLS/SSL
@@ -98,10 +98,10 @@ mkdir -p storage certs
 chmod 0777 storage certs
 
 # Start with PostgreSQL
-docker-compose --profile postgres up -d
+docker compose --profile postgres up -d
 
 # Or without PostgreSQL (if using external)
-docker-compose up -d
+docker compose up -d
 ```
 
 ### 5. Verify TLS Certificate
@@ -111,7 +111,7 @@ docker-compose up -d
 ls -la certs/
 
 # View logs
-docker-compose logs -f agentrq | grep -i ssl
+docker compose logs -f agentrq | grep -i ssl
 ```
 
 ## Regions (optional)
@@ -136,11 +136,10 @@ taken. `us` and `eu` below are examples.
 | Agents' MCP (workspaces) | `https://mcp.example.com/mcp/workspace` | `https://us.mcp.example.com/mcp/workspace` |
 
 One region is the **home region**. It also answers at `app.example.com` and
-`mcp.example.com`, so links and machines set up before the regions keep
-working there. A desktop app or the Chrome extension needs the region's own
-address, where the session is: see
-[Integrations under regions](#integrations-under-regions). Make exactly one region home: the others refuse
-those two names. A server that ran before you added regions becomes the home
+`mcp.example.com`, so links, machines, desktop apps and extensions set up
+before the regions keep working there: a sign-in started at `app.example.com`
+finishes there. Make exactly one region home: the others refuse those two
+names. A server that ran before you added regions becomes the home
 region.
 
 A server asked for another region's host refuses, with a message that names
@@ -214,21 +213,24 @@ server_name eu.app.example.com eu.mcp.example.com;
 
 ### 5. Sign-in providers
 
-Each region signs people in at its own host, so every provider needs each
-region's callback URL:
+A sign-in finishes at the address it started at, so every provider needs a
+callback URL at each region's host, and the home region's needs a second one
+at `app.example.com`:
 
-- Google: add one authorized redirect URI per region,
-  `https://us.app.example.com/api/v1/auth/google/callback` and
+- Google: add each as an authorized redirect URI,
+  `https://us.app.example.com/api/v1/auth/google/callback`,
+  `https://app.example.com/api/v1/auth/google/callback` and
   `https://eu.app.example.com/api/v1/auth/google/callback`. One Google client
   can hold them all.
-- GitHub: an OAuth app takes one callback URL, so create one app per region,
-  each with `https://<region>.app.example.com/api/v1/auth/github/callback`.
-- A provider added on `/admin/config`:
-  `https://<region>.app.example.com/api/v1/auth/oauth2/<id>/callback`.
+- GitHub: add each as a callback URL of the OAuth app, which takes up to ten,
+  with `/api/v1/auth/github/callback`; or create one app per region.
+- A provider added on `/admin/config`: the same addresses, with
+  `/api/v1/auth/oauth2/<id>/callback`.
 
 Each region stores its own settings, so add the provider on each region's
 `/admin/config` too, with the id and secret that region uses. The **Auth** tab
-there shows that region's callback URL for each provider.
+there shows that region's callback URLs for each provider, both of them in the
+home region.
 
 ### 6. List the regions, in every region
 
@@ -334,9 +336,9 @@ below stands for any domain that is not on the internet.
 - **Hooks** and **invitations** give out links at the region's app host:
   nothing to set.
 - **The desktop app** connects to the person's region,
-  `https://<region>.app.example.com`, in the home region too: a profile left at
-  `app.example.com` never sees the session. On a server with regions its
-  sign-in page shows the region, and **Change** moves the profile to another.
+  `https://<region>.app.example.com`, or for the home region
+  `app.example.com` too. On a server with regions its sign-in page shows the
+  region, and **Change** moves the profile to another.
 - **The Chrome extension**: Options, **Region**, lists the server's regions;
   choosing one saves that region's address.
 - **Machines** enroll with the command their region's web app gives, which
@@ -375,7 +377,7 @@ openssl rand -hex 16     # Token key (32 bytes)
 
 ```bash
 # Backup PostgreSQL
-docker-compose exec postgres pg_dump -U postgres agentrq > backup.sql
+docker compose exec postgres pg_dump -U postgres agentrq > backup.sql
 
 # Backup storage (attachments)
 tar -czf storage-backup.tar.gz storage/
@@ -397,10 +399,10 @@ cp .env .env.backup
 
 ```bash
 # Pull latest image
-docker-compose pull
+docker compose pull
 
 # Restart services
-docker-compose up -d
+docker compose up -d
 
 # View changelog: https://github.com/agentrq/agentrq/releases
 ```
@@ -411,13 +413,13 @@ docker-compose up -d
 
 ```bash
 # Real-time
-docker-compose logs -f agentrq
+docker compose logs -f agentrq
 
 # Last 100 lines
-docker-compose logs --tail 100 agentrq
+docker compose logs --tail 100 agentrq
 
 # Filter by level
-docker-compose logs agentrq | grep ERROR
+docker compose logs agentrq | grep ERROR
 ```
 
 ### Health Probes
@@ -444,7 +446,7 @@ seconds to finish, and emails already queued are sent, before the process exits.
 
 ```bash
 # PostgreSQL
-docker-compose exec postgres pg_isready -U postgres
+docker compose exec postgres pg_isready -U postgres
 
 # SQLite (if used)
 sqlite3 storage/agentrq.db "SELECT COUNT(*) FROM tasks;"
@@ -457,7 +459,7 @@ sqlite3 storage/agentrq.db "SELECT COUNT(*) FROM tasks;"
 du -sh storage/
 
 # Check database size (PostgreSQL)
-docker-compose exec postgres psql -U postgres -c "SELECT pg_size_pretty(pg_database_size('agentrq'));"
+docker compose exec postgres psql -U postgres -c "SELECT pg_size_pretty(pg_database_size('agentrq'));"
 ```
 
 ### Attachment Auto-Cleanup
@@ -520,7 +522,7 @@ Every file is kept at a key that names its workspace and task, or its account an
 
 **Profile pictures.** When `AGENTRQ_S3_ENDPOINT` and `AGENTRQ_S3_BUCKET` are set, each Google or GitHub sign-in copies the account's picture to `avatars/u-<account id>/<hash>.png` as a 32×32 PNG, and the app shows it from there, since a provider's link can stop working. If the copy fails, the sign-in goes ahead with the provider's link. The desktop app's content policy allows only the providers' own picture hosts, so it shows the initial-letter placeholder for a copied picture.
 
-**Sign-in providers.** Besides Google and GitHub, any OAuth2 provider whose userinfo endpoint answers with the OpenID Connect claims (`email`, `email_verified`, `name`, `picture`) can be added on `/admin/config`, under Auth. Its callback URL is `<baseUrl>/api/v1/auth/oauth2/<id>/callback`, and a sign-in whose email the provider has not verified is refused. An icon uploaded for its button is cropped square and resized to a 40×40 PNG, kept under `login-icons/` in the bucket when `AGENTRQ_S3_ENDPOINT` and `AGENTRQ_S3_BUCKET` are set, and in the storage directory otherwise. A new provider shows on the sign-in page once the server restarts.
+**Sign-in providers.** Besides Google and GitHub, any OAuth2 provider whose userinfo endpoint answers with the OpenID Connect claims (`email`, `email_verified`, `name`, `picture`) can be added on `/admin/config`, under Auth. Its callback URL is `<baseUrl>/api/v1/auth/oauth2/<id>/callback`, and in a home region also the same path at `app.<domain>` ([step 5](#5-sign-in-providers)); and a sign-in whose email the provider has not verified is refused. An icon uploaded for its button is cropped square and resized to a 40×40 PNG, kept under `login-icons/` in the bucket when `AGENTRQ_S3_ENDPOINT` and `AGENTRQ_S3_BUCKET` are set, and in the storage directory otherwise. A new provider shows on the sign-in page once the server restarts.
 
 An attachment's upload type is kept only when a browser cannot run it; anything else is stored as `application/octet-stream`.
 

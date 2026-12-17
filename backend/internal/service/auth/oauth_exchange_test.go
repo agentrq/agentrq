@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -129,7 +130,7 @@ func TestGitHubExchange_ProfileEmailThatIsVerified(t *testing.T) {
 		_, _ = w.Write([]byte(`[{"email":"main@example.com","primary":true,"verified":true},{"email":"octo@example.com","primary":false,"verified":true}]`))
 	})
 
-	user, err := NewGitHub("cid", "secret", "http://localhost/cb").Exchange(p.ctx(), "the-code")
+	user, err := NewGitHub("cid", "secret", "http://localhost/cb").Exchange(p.ctx(), "the-code", "")
 	if err != nil {
 		t.Fatalf("Exchange: %v", err)
 	}
@@ -185,7 +186,7 @@ func TestGitHubExchange_TakesOnlyAVerifiedEmail(t *testing.T) {
 				_, _ = w.Write([]byte(tc.emails))
 			})
 
-			user, err := NewGitHub("cid", "secret", "").Exchange(p.ctx(), "code")
+			user, err := NewGitHub("cid", "secret", "").Exchange(p.ctx(), "code", "")
 			if err != nil {
 				t.Fatalf("Exchange: %v", err)
 			}
@@ -233,7 +234,7 @@ func TestGitHubExchange_RefusesAnAccountWithNoVerifiedEmail(t *testing.T) {
 			p.json(githubUser, http.StatusOK, `{"id":7,"login":"octo","email":"`+tc.profile+`"}`)
 			p.json(githubEmails, http.StatusOK, tc.emails)
 
-			user, err := NewGitHub("cid", "secret", "").Exchange(p.ctx(), "code")
+			user, err := NewGitHub("cid", "secret", "").Exchange(p.ctx(), "code", "")
 			if !errors.Is(err, ErrEmailNotVerified) {
 				t.Fatalf("err = %v, want ErrEmailNotVerified", err)
 			}
@@ -311,7 +312,7 @@ func TestGitHubExchange_Errors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newFakeProvider(t)
 			tc.setup(p)
-			user, err := NewGitHub("cid", "secret", "").Exchange(p.ctx(), "code")
+			user, err := NewGitHub("cid", "secret", "").Exchange(p.ctx(), "code", "")
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
 			}
@@ -330,7 +331,7 @@ func TestGoogleExchange(t *testing.T) {
 			requireBearer(t, r)
 			_, _ = w.Write([]byte(`{"id":"g-1","email":"g@example.com","verified_email":true,"name":"Gee","picture":"https://p.example.com/g"}`))
 		})
-		user, err := NewGoogle("cid", "secret", "").Exchange(p.ctx(), "code")
+		user, err := NewGoogle("cid", "secret", "").Exchange(p.ctx(), "code", "")
 		if err != nil {
 			t.Fatalf("Exchange: %v", err)
 		}
@@ -348,7 +349,7 @@ func TestGoogleExchange(t *testing.T) {
 			p := newFakeProvider(t)
 			p.json(googleToken, http.StatusOK, tokenJSON)
 			p.json(googleUser, http.StatusOK, body)
-			user, err := NewGoogle("cid", "secret", "").Exchange(p.ctx(), "code")
+			user, err := NewGoogle("cid", "secret", "").Exchange(p.ctx(), "code", "")
 			if !errors.Is(err, ErrEmailNotVerified) {
 				t.Fatalf("err = %v for %s, want ErrEmailNotVerified", err, body)
 			}
@@ -397,12 +398,53 @@ func TestGoogleExchange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newFakeProvider(t)
 			tc.setup(p)
-			user, err := NewGoogle("cid", "secret", "").Exchange(p.ctx(), "code")
+			user, err := NewGoogle("cid", "secret", "").Exchange(p.ctx(), "code", "")
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
 			}
 			if user != nil {
 				t.Errorf("user = %+v, want nil on error", user)
+			}
+		})
+	}
+}
+
+// A sign-in sent back to another of the app's addresses names that one at
+// both ends: the provider refuses a code exchanged for any other.
+func TestProvidersSendTheCallbackTheyWereGiven(t *testing.T) {
+	const at = "https://app.example.com/api/v1/auth/x/callback"
+	for _, tt := range []struct {
+		name  string
+		svc   Service
+		token string
+		user  string
+		body  string
+	}{
+		{"google", NewGoogle("cid", "secret", "https://us.app.example.com/cb"), googleToken, googleUser, `{"id":"g-1","email":"g@example.com","verified_email":true}`},
+		{"github", NewGitHub("cid", "secret", "https://us.app.example.com/cb"), githubToken, githubUser, `{"id":42,"login":"octo","email":"octo@example.com"}`},
+		{"oauth2", NewOAuth2(validProvider(), "https://us.app.example.com/cb"), "gitlab.example/oauth/token", "gitlab.example/oauth/userinfo", `{"sub":"o-1","email":"o@example.com","email_verified":true}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			u, err := url.Parse(tt.svc.GetAuthURL("st", at))
+			if err != nil || u.Query().Get("redirect_uri") != at {
+				t.Errorf("auth URL = %v (%v), want redirect_uri %s", u, err, at)
+			}
+			if u, _ := url.Parse(tt.svc.GetAuthURL("st", "")); u.Query().Get("redirect_uri") != "https://us.app.example.com/cb" {
+				t.Errorf("auth URL with none = %s, want the configured callback", u)
+			}
+
+			p := newFakeProvider(t)
+			p.handle(tt.token, func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseForm(); err != nil || r.Form.Get("redirect_uri") != at {
+					t.Errorf("token redirect_uri = %q (%v), want %s", r.Form.Get("redirect_uri"), err, at)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tokenJSON))
+			})
+			p.json(tt.user, http.StatusOK, tt.body)
+			p.json(githubEmails, http.StatusOK, `[{"email":"octo@example.com","primary":true,"verified":true}]`)
+			if _, err := tt.svc.Exchange(p.ctx(), "code", at); err != nil {
+				t.Fatalf("Exchange: %v", err)
 			}
 		})
 	}

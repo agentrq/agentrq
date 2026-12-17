@@ -6,6 +6,8 @@ package auth
 
 import (
 	"context"
+
+	"golang.org/x/oauth2"
 )
 
 // ErrEmailNotVerified is returned by Exchange when the provider has no
@@ -22,6 +24,18 @@ type User struct {
 }
 
 type Service interface {
-	GetAuthURL(state string) string
-	Exchange(ctx context.Context, code string) (*User, error)
+	// GetAuthURL and Exchange send the provider back to callbackURL, or with
+	// none to the one the service was made with. Both of one sign-in name the
+	// same, as a provider refuses a code sent back anywhere else.
+	GetAuthURL(state, callbackURL string) string
+	Exchange(ctx context.Context, code, callbackURL string) (*User, error)
+}
+
+// backTo names callbackURL as the provider's redirect_uri in place of the
+// configured one; nothing for none.
+func backTo(callbackURL string) []oauth2.AuthCodeOption {
+	if callbackURL == "" {
+		return nil
+	}
+	return []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("redirect_uri", callbackURL)}
 }

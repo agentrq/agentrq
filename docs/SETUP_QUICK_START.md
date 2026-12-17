@@ -18,7 +18,7 @@ bash scripts/setup.sh
 # 2. Answer the prompts (it auto-generates secrets)
 
 # 3. Start AgentRQ
-docker-compose up -d
+docker compose up -d
 
 # 4. Open http://localhost:2026 (or your configured domain)
 ```
@@ -41,17 +41,17 @@ cp .env.example .env
 #    - Generate TOKEN_KEY: openssl rand -hex 16
 
 # 3. Start AgentRQ
-docker-compose up -d
+docker compose up -d
 ```
 
 ## Verify It's Running
 
 ```bash
 # Check container status
-docker-compose ps
+docker compose ps
 
 # View logs
-docker-compose logs -f agentrq
+docker compose logs -f agentrq
 
 # Open in browser
 open http://localhost:2026  # macOS
@@ -62,12 +62,12 @@ xdg-open http://localhost:2026  # Linux
 
 ### Stop AgentRQ
 ```bash
-docker-compose down
+docker compose down
 ```
 
 ### Restart AgentRQ
 ```bash
-docker-compose restart agentrq
+docker compose restart agentrq
 ```
 
 ### View Database
@@ -76,13 +76,13 @@ docker-compose restart agentrq
 sqlite3 storage/agentrq.db
 
 # PostgreSQL
-docker-compose exec postgres psql -U postgres -d agentrq
+docker compose exec postgres psql -U postgres -d agentrq
 ```
 
 ### Update to Latest Version
 ```bash
-docker-compose pull
-docker-compose up -d
+docker compose pull
+docker compose up -d
 ```
 
 ## Next Steps

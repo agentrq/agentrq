@@ -216,7 +216,7 @@ echo ""
 if [ "$ENV_TYPE" = "local" ]; then
     echo -e "${YELLOW}Next steps:${NC}"
     echo "  1. Start with Docker Compose:"
-    echo -e "     ${GREEN}docker-compose up -d${NC}"
+    echo -e "     ${GREEN}docker compose up -d${NC}"
     echo ""
     echo "  2. Open your browser:"
     echo -e "     ${GREEN}http://localhost:2026${NC}"
@@ -226,7 +226,7 @@ else
     echo -e "${YELLOW}Next steps:${NC}"
     echo "  1. Verify .env file and adjust as needed"
     echo "  2. Start with Docker Compose:"
-    echo -e "     ${GREEN}docker-compose up -d${NC}"
+    echo -e "     ${GREEN}docker compose up -d${NC}"
     echo ""
     echo "  3. Wait for Let's Encrypt certificate provisioning"
     echo "  4. Visit: $BASE_URL"
@@ -238,5 +238,5 @@ else
 fi
 
 echo ""
-echo "View logs: docker-compose logs -f agentrq"
+echo "View logs: docker compose logs -f agentrq"
 echo ""

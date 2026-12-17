@@ -18,6 +18,10 @@ type (
 		// AppURL is the web app's address with the config as stored, on the
 		// blocks that decide it: app and regions.
 		AppURL string `json:"appUrl,omitempty"`
+		// SignInURLs are the web app's addresses a sign-in finishes at,
+		// appUrl's first, on the blocks that carry appUrl: a sign-in
+		// provider is given a callback URL at each.
+		SignInURLs []string `json:"signInUrls,omitempty"`
 		// AddOn is the add-on that reads the block; absent for the server's
 		// own.
 		AddOn *AppConfigurationAddOn `json:"addon,omitempty"`

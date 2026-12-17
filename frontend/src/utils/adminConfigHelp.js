@@ -30,7 +30,7 @@ export const CONFIG_HELP = {
 
   regions: 'Separate deployments of the server, each with its own database, that a person chooses between when they sign up. With none listed, nobody is asked to choose.',
   'regions.list': 'Enter the same list on every region\'s server. It must include the region this server is in.',
-  'regions.list.id': 'Names the region in its host names, such as us: 2 to 20 lowercase letters, digits or -, starting with a letter. app, mcp, www, api, admin and any id ending in mcp are taken.',
+  'regions.list.id': 'Names the region in its host names, such as us: 2 to 20 lowercase letters, digits or -, starting with a letter and not ending in -. app, mcp, www, api, admin and any id ending in mcp are taken.',
   'regions.list.name': 'What people see when they choose a region, such as United States. Up to 40 characters.',
 
   auth: 'How people sign in to the web app.',
@@ -44,7 +44,7 @@ export const CONFIG_HELP = {
   'auth.github': 'Sign in with a GitHub account. The button shows on the login page once a client ID is set.',
   'auth.github.clientId': 'The client ID of the GitHub OAuth app.',
   'auth.github.clientSecret': 'The client secret of the GitHub OAuth app.',
-  'auth.oauth2Providers': 'Other sign-in providers: any OAuth2 server whose userinfo endpoint answers with the OpenID Connect claims. Each shows a button on the login page. Its callback URL is <baseUrl>/api/v1/auth/oauth2/<id>/callback. A sign-in whose email the provider has not verified is refused.',
+  'auth.oauth2Providers': 'Other sign-in providers: any OAuth2 server whose userinfo endpoint answers with the OpenID Connect claims. Each shows a button on the login page, and its callback URLs to register with the provider. A sign-in whose email the provider has not verified is refused.',
   'auth.oauth2Providers.id': 'Names the provider in its sign-in and callback URLs: lowercase letters, digits and -, such as gitlab. Changing it changes the callback URL, and the client secret must be typed again.',
   'auth.oauth2Providers.name': 'Shown on the button, as Continue with <name>.',
   'auth.oauth2Providers.clientId': 'The client ID the provider issued.',

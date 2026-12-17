@@ -667,7 +667,7 @@ func (h *handler) googleLogin() fiber.Handler {
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate state"})
 		}
-		return c.Redirect().Status(fiber.StatusFound).To(h.auth.GetAuthURL(state))
+		return c.Redirect().Status(fiber.StatusFound).To(h.auth.GetAuthURL(state, h.callbackURL(c, "/api/v1/auth/google/callback")))
 	}
 }
 
@@ -684,7 +684,7 @@ func (h *handler) googleCallback() fiber.Handler {
 			return h.refuseSignIn(c, "signInExpired")
 		}
 
-		user, err := h.auth.Exchange(ctx, code)
+		user, err := h.auth.Exchange(ctx, code, h.callbackURL(c, "/api/v1/auth/google/callback"))
 		if errors.Is(err, auth.ErrEmailNotVerified) {
 			return h.refuseSignIn(c, "googleEmailUnverified")
 		}
@@ -757,7 +757,7 @@ func (h *handler) githubLogin() fiber.Handler {
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate state"})
 		}
-		return c.Redirect().Status(fiber.StatusFound).To(h.githubAuth.GetAuthURL(state))
+		return c.Redirect().Status(fiber.StatusFound).To(h.githubAuth.GetAuthURL(state, h.callbackURL(c, "/api/v1/auth/github/callback")))
 	}
 }
 
@@ -774,7 +774,7 @@ func (h *handler) githubCallback() fiber.Handler {
 			return h.refuseSignIn(c, "signInExpired")
 		}
 
-		user, err := h.githubAuth.Exchange(ctx, code)
+		user, err := h.githubAuth.Exchange(ctx, code, h.callbackURL(c, "/api/v1/auth/github/callback"))
 		if errors.Is(err, auth.ErrEmailNotVerified) {
 			return h.refuseSignIn(c, "githubEmailUnverified")
 		}

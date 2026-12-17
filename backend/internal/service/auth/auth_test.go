@@ -14,7 +14,7 @@ func TestGoogleAuthService(t *testing.T) {
 
 	t.Run("GetAuthURL", func(t *testing.T) {
 		state := "some-state"
-		url := s.GetAuthURL(state)
+		url := s.GetAuthURL(state, "")
 		if url == "" {
 			t.Fatalf("expected auth URL, got empty")
 		}
@@ -31,7 +31,7 @@ func TestGoogleAuthService(t *testing.T) {
 
 	t.Run("ExchangeError", func(t *testing.T) {
 		ctx := context.Background()
-		user, err := s.Exchange(ctx, "invalid-code")
+		user, err := s.Exchange(ctx, "invalid-code", "")
 		if err == nil {
 			t.Error("expected error for invalid code, got nil")
 		}
