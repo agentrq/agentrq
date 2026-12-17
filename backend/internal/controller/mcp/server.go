@@ -152,6 +152,7 @@ type WorkspaceServer struct {
 	storage              storage.Service
 	pubsub               pubsub.Service
 	tokenSvc             auth.TokenService
+	stopping             <-chan struct{} // the Manager's: closed as the server shuts down
 	autoAllowedToolsMu   sync.RWMutex
 	autoAllowedTools     []string
 	permissionRequestsMu sync.RWMutex
@@ -2046,10 +2047,10 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 	}
 
 	resp, err := ps.askHuman(ctx, taskID, params.Message, metadata, timeout)
-	if errors.Is(err, errAskCancelled) {
+	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) {
 		return &mcp.CallToolResult{
 			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: "request cancelled"}},
+			Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
 		}, nil, nil
 	}
 	if err != nil {
@@ -2065,10 +2066,18 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 // errAskCancelled is askHuman's caller going away before the human answered.
 const errAskCancelled err = "request cancelled"
 
+// errAskStopping is the server shutting down before the human answered.
+const errAskStopping err = "the server is restarting, so the question was closed: ask again in a moment"
+
 // askHuman posts message to the task as an elicitation and waits for the
 // human's answer. A timeout is the answer "cancel", not an error; the error
-// is a failed post, or errAskCancelled.
+// is a failed post, errAskCancelled or errAskStopping.
 func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration) (elicitationResponse, error) {
+	select {
+	case <-ps.stopping:
+		return elicitationResponse{}, errAskStopping
+	default:
+	}
 	requestID := monoflake.ID(ps.idgen.NextID()).String()
 	metadata["requestId"] = requestID
 	// Any instance can read the deadline, so the one the human's answer lands
@@ -2125,6 +2134,13 @@ func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message s
 		// dismissed, and the task would show as needing input for good.
 		ps.closeQuestion(taskID, msgID, "cancel")
 		return elicitationResponse{}, errAskCancelled
+	case <-mcp.CallerGone(ctx):
+		// The agent's connection dropped, and no answer can reach it there.
+		ps.closeQuestion(taskID, msgID, "cancel")
+		return elicitationResponse{}, errAskCancelled
+	case <-ps.stopping:
+		ps.closeQuestion(taskID, msgID, "cancel")
+		return elicitationResponse{}, errAskStopping
 	}
 }
 

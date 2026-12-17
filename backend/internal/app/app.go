@@ -266,6 +266,8 @@ type (
 		// taskListeners holds the supervisor's listens to tasks, ended on
 		// shutdown.
 		taskListeners interface{ Close() }
+		// questions are those agents wait on a human for, closed on shutdown.
+		questions interface{ CloseQuestions() }
 		// probes is told on shutdown, so readiness fails while it drains.
 		probes *health.Handler
 		// memq holds the queued emails, sent before shutdown returns.
@@ -1130,7 +1132,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1413,8 +1415,8 @@ func (a *App) Run() error {
 
 // Shutdown gracefully stops the app, within ctx's deadline. Readiness fails
 // and the app keeps serving for the drain delay. Then the native ACP links,
-// the supervisor's task listens and the event streams end, in-flight requests
-// finish, and only after them the app context is cancelled, so the consumers
+// the supervisor's task listens, the questions agents wait on and the event
+// streams end, in-flight requests finish, and only after them the app context is cancelled, so the consumers
 // wired to it still see what those requests published. Queued emails are
 // sent, and buffered telemetry, agent names and Sentry events written, before
 // it returns.
@@ -1436,6 +1438,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	if a.taskListeners != nil {
 		a.taskListeners.Close()
+	}
+	if a.questions != nil {
+		a.questions.CloseQuestions()
 	}
 	err := a.server.Shutdown(ctx)
 	if a.cluster != nil {
