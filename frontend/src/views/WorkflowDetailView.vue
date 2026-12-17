@@ -6,7 +6,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted } from 'vue';
-import { CANCEL_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
+import { CANCEL_BUTTON, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   getWorkflow, updateWorkflow, fetchWorkflowSteps, createWorkflowStep,
@@ -626,7 +626,7 @@ async function saveStepForm() {
       title: form.title.trim(),
       body: form.body,
       assignee: form.assignee,
-      allowAllCommands: form.allowAllCommands,
+      allowAllCommands: form.assignee === 'agent' && form.allowAllCommands,
     };
 
     if (form.mode === 'edit') {
@@ -767,6 +767,10 @@ const agentOf = (node) => agentClientName(workspacesById.value[(node.step ?? nod
 const ASSIGNEES = [
   { value: 'agent', label: 'Agent', test: 'step-assignee-agent' },
   { value: 'human', label: 'Human', test: 'step-assignee-human' },
+];
+const YOLO = [
+  { value: true, label: 'On', test: 'step-yolo-on' },
+  { value: false, label: 'Off', test: 'step-yolo-off' },
 ];
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────
@@ -1156,12 +1160,20 @@ onWebMCPChange(async () => {
         </select>
       </FormField>
 
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <SegmentedControl uppercase :options="ASSIGNEES" v-model="stepForm.assignee" aria-label="Assignee" />
-        <label class="flex items-center gap-2 cursor-pointer">
-          <input type="checkbox" v-model="stepForm.allowAllCommands" class="accent-black dark:accent-white" />
-          <span class="text-xs font-semibold text-gray-600 dark:text-zinc-400">Allow all commands</span>
-        </label>
+      <!-- As the event trigger form has it: YOLO is the agent's alone. One
+           row on a phone too, its pills narrowing to fit. -->
+      <div>
+        <div class="flex gap-x-3 sm:gap-x-10">
+          <fieldset class="min-w-0">
+            <legend :class="LABEL" class="mb-1.5">Assignee</legend>
+            <SegmentedControl uppercase :options="ASSIGNEES" v-model="stepForm.assignee" />
+          </fieldset>
+          <fieldset v-if="stepForm.assignee === 'agent'" class="min-w-0" aria-describedby="step-yolo-description">
+            <legend :class="LABEL" class="mb-1.5">YOLO mode</legend>
+            <SegmentedControl uppercase :options="YOLO" v-model="stepForm.allowAllCommands" />
+          </fieldset>
+        </div>
+        <p v-if="stepForm.assignee === 'agent'" id="step-yolo-description" :class="HELP" class="mt-1.5">With YOLO mode on, the agent runs every command without asking you first.</p>
       </div>
 
       <template #footer>

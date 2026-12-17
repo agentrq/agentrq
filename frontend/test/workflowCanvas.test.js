@@ -155,11 +155,10 @@ describe('the step form', () => {
     await set($('step-form').querySelector('input[type=text]'), ' Post it ')
     await set($('step-form').querySelector('textarea'), 'Say it is out')
     await set($('step-emit'), 'e3')
-    await click($('step-assignee-human'))
-    await click($('step-form').querySelector('input[type=checkbox]'))
+    await click($('step-yolo-on'))
     await submit()
     expect(api.createWorkflowStep).toHaveBeenCalledWith('wf1', {
-      eventId: 'e2', workspaceId: 'w1', emitEventId: 'e3', title: 'Post it', body: 'Say it is out', assignee: 'human', allowAllCommands: true,
+      eventId: 'e2', workspaceId: 'w1', emitEventId: 'e3', title: 'Post it', body: 'Say it is out', assignee: 'agent', allowAllCommands: true,
     })
     expect($('step-form')).toBeNull()
     expect(titles()).toContain('passed')
@@ -180,6 +179,18 @@ describe('the step form', () => {
     expect(api.deleteWorkflowStep).toHaveBeenCalledWith('wf1', 's1')
     expect(api.createWorkflowStep.mock.calls[0][1]).toMatchObject({ title: 'Write the guide', emitEventId: 'e3' })
     expect(titles()).toContain('passed')
+  })
+
+  it('offers YOLO mode for an agent only, and saves none for a human', async () => {
+    server.steps[0].allowAllCommands = true
+    await mount()
+    await click($$('step-edit')[0])
+    expect($('step-form').textContent).toContain('YOLO mode')
+    expect($('step-form').textContent).not.toContain('Allow all commands')
+    await click($('step-assignee-human'))
+    expect($('step-yolo-on')).toBeNull()
+    await submit()
+    expect(api.createWorkflowStep.mock.calls[0][1]).toMatchObject({ assignee: 'human', allowAllCommands: false })
   })
 
   it('opens from a press anywhere on the card', async () => {
