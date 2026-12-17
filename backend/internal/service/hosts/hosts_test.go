@@ -89,6 +89,7 @@ func TestURLs(t *testing.T) {
 		app, core, workspace, host string
 	}{
 		{Deployment{Domain: "example.com", BaseURL: "https://app.example.com", Secure: true}, "https://app.example.com", "https://mcp.example.com/mcp", "https://mcp.example.com/mcp/workspace", "mcp.example.com"},
+		{Deployment{Domain: "example.com", BaseURL: "https://example.com"}, "https://example.com", "https://mcp.example.com/mcp", "https://mcp.example.com/mcp/workspace", "mcp.example.com"},
 		{Deployment{Domain: "example.com", BaseURL: "http://example.com"}, "http://example.com", "http://mcp.example.com/mcp", "http://mcp.example.com/mcp/workspace", "mcp.example.com"},
 		{Deployment{BaseURL: "http://localhost:3000"}, "http://localhost:3000", "http://localhost:3000/mcp", "http://localhost:3000/mcp/workspace", ""},
 		{Deployment{Domain: "localhost", BaseURL: "http://localhost:3000"}, "http://localhost:3000", "http://localhost:3000/mcp", "http://localhost:3000/mcp/workspace", ""},

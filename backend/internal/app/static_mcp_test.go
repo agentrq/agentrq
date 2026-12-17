@@ -12,7 +12,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -175,11 +177,57 @@ func TestStaticMCPURLRefusesATokenFromBeforeAReset(t *testing.T) {
 	}
 
 	for name, s := range map[string]string{"a new session": "", "the session it had open": session} {
-		if status, _, body := staticMCPPost(a, url, leaked, s, `{"jsonrpc":"2.0","id":2,"method":"ping"}`); status != http.StatusForbidden {
-			t.Errorf("the old token, %s = %d %s, want 403", name, status, body)
+		if status, _, body := staticMCPPost(a, url, leaked, s, `{"jsonrpc":"2.0","id":2,"method":"ping"}`); status != http.StatusUnauthorized {
+			t.Errorf("the old token, %s = %d %s, want 401", name, status, body)
 		}
 	}
 	if _, status, session := open(reset.ID); status != http.StatusOK || session == "" {
 		t.Errorf("the new id's token: initialize = %d, session %q", status, session)
+	}
+}
+
+// acp-gateway finds native ACP at the origin of the MCP URL it was given, and
+// CoreMCP takes every path of that host.
+func TestNativeACPIsServedAtTheOriginOfTheMCPURL(t *testing.T) {
+	for name, c := range map[string]struct{ domain, host string }{
+		"the MCP host":   {"example.com", "mcp.example.com"},
+		"the app's host": {"example.com", "app.example.com"},
+		"a local server": {"localhost", "localhost"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newTestApp(t, func(cfg *Config) { cfg.App.Domain = c.domain })
+			repo := base.New(a.db)
+			const user, ws = int64(4_320_001), int64(4_320_002)
+			if _, err := repo.CreateUser(t.Context(), model.User{ID: user, Email: "native@example.com", Name: "Native"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repo.CreateWorkspace(t.Context(), model.Workspace{ID: ws, UserID: user, Name: "Native"}); err != nil {
+				t.Fatal(err)
+			}
+			tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
+			token, err := tokens.CreateMCPToken(monoflake.ID(user).String(), monoflake.ID(ws).String(), "access")
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(a.server.(http.Handler))
+			defer srv.Close()
+			dialer := websocket.Dialer{Subprotocols: []string{"agentrq.bridge.1"}}
+			conn, resp, err := dialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/acp/v1",
+				http.Header{"Host": {c.host}, "Authorization": {"Bearer " + token}})
+			if err != nil {
+				t.Fatalf("dial = %v (%+v)", err, resp)
+			}
+			defer conn.Close()
+			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			for {
+				_, frame, err := conn.ReadMessage()
+				if err != nil {
+					t.Fatalf("no initialize: %v", err)
+				}
+				if strings.Contains(string(frame), `"method":"initialize"`) {
+					return
+				}
+			}
+		})
 	}
 }
