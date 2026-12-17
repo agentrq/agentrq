@@ -471,10 +471,10 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 				// Both places on purpose. The log is for whoever is on the
 				// machine; the notice reaches the person who pressed the
 				// button, who can see only the terminal.
-				notice := fmt.Sprintf("%s named %s at another endpoint — replaced, so the agent connects as this workspace.",
+				notice := fmt.Sprintf("%s named %s for another workspace or server — replaced, so the agent connects as this workspace.",
 					MCPConfigName, strings.Join(replaced, " and "))
 				if req.Fork != nil {
-					notice = fmt.Sprintf("%s named %s at another endpoint — replaced in this fork's folder, so the agent connects as this fork.",
+					notice = fmt.Sprintf("%s named %s for another workspace or server — replaced in this fork's folder, so the agent connects as this fork.",
 						MCPConfigName, strings.Join(replaced, " and "))
 				}
 				if hidden {

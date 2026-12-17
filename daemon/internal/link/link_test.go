@@ -1004,7 +1004,7 @@ func TestAReplacedEntryIsAnnouncedInTheTerminal(t *testing.T) {
 	// screen that gets replayed rather than lost before anyone looked.
 	b.send(t, controlFrame(t, wire.OpAttach, wire.KillSession{SessionID: 7}))
 	waitFor(t, func() bool {
-		return outputContains(b, "named agentrq-workspace at another endpoint")
+		return outputContains(b, "named agentrq-workspace for another workspace or server")
 	}, "the replaced entry was never announced in the terminal")
 
 	// And the agent's own process must not have been typed at: a line an

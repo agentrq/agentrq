@@ -381,10 +381,12 @@ it is checked in belongs to the repository.
 its own URL and token; the file's other servers stay as they were. Kept, an
 entry goes on with a token that expired or was revoked, or a workspace id or
 server that changed, and no agent asks to sign in to its MCP servers. An entry
-that pointed at another endpoint is said twice — a daemon log line, and a
-notice fed into the session's terminal, since the log is on the machine and
-the person is in a browser. Feed it into the stream, never write it to the
-pty: writing is typing at the agent.
+that pointed at another workspace or server is said twice — a daemon log line,
+and a notice fed into the session's terminal, since the log is on the machine
+and the person is in a browser. Feed it into the stream, never write it to the
+pty: writing is typing at the agent. **Workspaces can share one URL, so the
+compare also reads the workspace from both tokens**, unverified and for this
+notice only; by URL alone a switch goes unsaid.
 
 **The permissions file allows `mcp__<server>__*`, not a list of tool names.**
 A list here would be a sixth copy of the server's catalogue, and a stale copy

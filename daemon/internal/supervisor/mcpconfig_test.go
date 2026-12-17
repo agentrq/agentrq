@@ -5,6 +5,7 @@
 package supervisor
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -283,6 +284,57 @@ func TestRelaunchingRenewsTheCredential(t *testing.T) {
 		t.Errorf("another server changed: %v", cfg.Servers)
 	}
 	assertKeyOrder(t, path, `"agentrq-workspace"`, `"my-own-thing"`)
+}
+
+// sharedURL is the one URL every workspace has, with a token of these claims.
+func sharedURL(claims string) string {
+	return "https://mcp.agentrq.com/mcp/workspace?token=e30." +
+		base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
+}
+
+// At one shared URL only the token says which workspace an entry is for. A
+// switch is reported; a newer token for the same workspace is not, and neither
+// is a token that does not say.
+func TestAWorkspaceSwitchAtTheSameURLIsReported(t *testing.T) {
+	const (
+		one = `{"wid":"0inioPIhhbt","aud":["0inioPIhhbt","access"],"exp":2}`
+		two = `{"wid":"0jUM5wEc1Hl","aud":["0jUM5wEc1Hl","access"],"exp":2}`
+	)
+	for name, tc := range map[string]struct {
+		got, want string
+		switched  bool
+	}{
+		"another workspace":                  {sharedURL(one), sharedURL(two), true},
+		"a newer token":                      {sharedURL(`{"wid":"0inioPIhhbt","exp":1}`), sharedURL(one), false},
+		"an old token, another workspace":    {sharedURL(`{"aud":["0inioPIhhbt","access"]}`), sharedURL(two), true},
+		"an old token, the same workspace":   {sharedURL(`{"aud":["0inioPIhhbt","access"]}`), sharedURL(one), false},
+		"old tokens, another workspace":      {sharedURL(`{"aud":["0inioPIhhbt","access"]}`), sharedURL(`{"aud":["0jUM5wEc1Hl","access"]}`), true},
+		"an old supervisor token, renewed":   {sharedURL(`{"aud":["coremcp","launch","workspace:0inioPIhhbt"]}`), sharedURL(one), false},
+		"another supervisor":                 {sharedURL(`{"aud":["coremcp","launch","workspace:0inioPIhhbt"]}`), sharedURL(two), true},
+		"an audience that is no workspace":   {sharedURL(`{"aud":["coremcp","access"]}`), sharedURL(two), false},
+		"a new token that is no workspace's": {sharedURL(one), sharedURL(`{"aud":["coremcp","access"]}`), false},
+		"no token":                           {"https://mcp.agentrq.com/mcp/workspace", sharedURL(two), false},
+		"a token that is no JWT":             {"https://mcp.agentrq.com/mcp/workspace?token=opaque", sharedURL(two), false},
+		"a payload that is not base64":       {"https://mcp.agentrq.com/mcp/workspace?token=a.!.c", sharedURL(two), false},
+		"a payload that is not JSON":         {sharedURL("nonsense"), sharedURL(two), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if _, _, err := WriteMCPConfig(dir, ws(tc.got)); err != nil {
+				t.Fatal(err)
+			}
+			path, replaced, err := WriteMCPConfig(dir, ws(tc.want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(replaced) > 0; got != tc.switched {
+				t.Errorf("replaced = %v, want a switch reported: %v", replaced, tc.switched)
+			}
+			if got := readConfig(t, path).Servers["agentrq-workspace"].URL; got != tc.want {
+				t.Error("this launch's own entry was not written")
+			}
+		})
+	}
 }
 
 // Rewriting a file to the bytes it already holds still changes its timestamp,
