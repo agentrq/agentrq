@@ -35,10 +35,10 @@ ssl:
   enabled: ${AGENTRQ_SSL_ENABLED:false}
   cacheDir: ${AGENTRQ_SSL_CACHE_DIR:/_certs}
   letsencryptEmail: ${AGENTRQ_SSL_LETSENCRYPT_EMAIL:}
-  cloudflareApiToken: ${AGENTRQ_SSL_CLOUDFLARE_API_TOKEN:}
   # Optional private bucket certificates are shared through, apart from the
   # s3 section below. A certificate missing on disk is looked for here before
-  # one is obtained, and a new one is saved here.
+  # one is obtained, and a new one is saved here. So are the CA's HTTP-01
+  # challenges: instances behind one load balancer need it.
   s3:
     enabled: ${AGENTRQ_SSL_S3_ENABLED:false}
     endpoint: "${AGENTRQ_SSL_S3_ENDPOINT:}"

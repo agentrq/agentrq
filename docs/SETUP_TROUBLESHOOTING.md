@@ -68,14 +68,20 @@ docker-compose exec postgres psql -U postgres -c "SELECT 1;"
 **Certificate not generating**:
 ```bash
 # Check Let's Encrypt logs
-docker-compose logs agentrq | grep -i letsencrypt
+docker-compose logs agentrq | grep -iE "certificate|acme"
 
 # Verify ports 80 and 443 are open
 sudo netstat -tlnp | grep -E ':80|:443'
 
-# Ensure DNS points to your server
-nslookup your-domain.com
+# Ensure DNS points both names to your server
+nslookup app.your-domain.com
+nslookup mcp.your-domain.com
+
+# Port 80 must answer from outside your network: 404 is right here
+curl -i http://app.your-domain.com/.well-known/acme-challenge/test
 ```
+
+A failed attempt is repeated a day later. Restart the server to try again once the cause is fixed.
 
 ### High Memory Usage
 

@@ -5,7 +5,7 @@
 // Package egress takes the server's own outbound connections through the
 // proxy the environment names, where the network allows no other way out.
 //
-// Every client here, and the AWS SDK, lego and Sentry with them, finds the
+// Every client here, and the AWS SDK, the ACME client and Sentry with them, finds the
 // proxy through net/http's ProxyFromEnvironment, which reads the environment
 // once per process. Setup runs before any of them, so the one thing it adds,
 // ALL_PROXY, reaches all of them, and a setting that cannot work stops the

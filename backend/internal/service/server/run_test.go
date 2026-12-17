@@ -16,7 +16,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -141,24 +140,6 @@ func TestRunSSLSetupFailures(t *testing.T) {
 	})
 }
 
-// waitRedirectServerDone waits until the redirect server's goroutine has
-// returned, which it does at once when its port is taken.
-func waitRedirectServerDone(t *testing.T) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	buf := make([]byte, 1<<20)
-	for {
-		n := runtime.Stack(buf, true)
-		if !strings.Contains(string(buf[:n]), "server.(*service).Run.func2") {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("redirect server goroutine still running after 5s:\n%s", buf[:n])
-		}
-		runtime.Gosched()
-	}
-}
-
 // With no certificate on disk, Run still starts (the certificate manager
 // obtains one), but a port it cannot listen on is an error, and so is the
 // redirect server's.
@@ -187,7 +168,6 @@ func TestRunSSLPortTaken(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the certificate manager never asked the CA")
 	}
-	waitRedirectServerDone(t)
 	if err := s.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}

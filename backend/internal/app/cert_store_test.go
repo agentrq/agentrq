@@ -5,10 +5,14 @@
 package app
 
 import (
+	"bytes"
 	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
@@ -117,5 +121,20 @@ func TestNewRefusesSSLS3WithoutABucket(t *testing.T) {
 	cfg.ConfigSvc = svc
 	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "ssl.s3.bucket is required") {
 		t.Errorf("New: %v, want the missing bucket refused", err)
+	}
+}
+
+// A Cloudflare token left over from DNS-01 is ignored, with one log line.
+func TestWarnCloudflareToken(t *testing.T) {
+	for token, want := range map[string]int{"": 0, "cf-secret": 1} {
+		t.Setenv(cloudflareTokenEnv, token)
+		var buf bytes.Buffer
+		old := zlog.Logger
+		zlog.Logger = zerolog.New(&buf)
+		warnCloudflareToken()
+		zlog.Logger = old
+		if got := strings.Count(buf.String(), "\n"); got != want || strings.Contains(buf.String(), "cf-secret") {
+			t.Errorf("token %q: logged %q", token, buf.String())
+		}
 	}
 }

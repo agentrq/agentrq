@@ -106,19 +106,6 @@ func TestServeHTTP(t *testing.T) {
 	}
 }
 
-func TestLegoUser(t *testing.T) {
-	u := &legoUser{Email: "test@ex.com"}
-	if u.GetEmail() != "test@ex.com" {
-		t.Error("email mismatch")
-	}
-	if u.GetRegistration() != nil {
-		t.Error("registration should be nil initially")
-	}
-	if u.GetPrivateKey() != nil {
-		t.Error("key should be nil initially")
-	}
-}
-
 func TestCertificateCoversDomains(t *testing.T) {
 	s := &service{}
 	cert := &x509.Certificate{

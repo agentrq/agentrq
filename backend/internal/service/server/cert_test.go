@@ -19,15 +19,12 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/go-acme/lego/v4/certificate"
 )
 
 var testDomains = certDomains("example.com")
@@ -60,15 +57,16 @@ func newTestPair(t *testing.T, names []string, validFor time.Duration) (certPEM,
 
 // fakeCertStore is an in-memory certificate bucket.
 type fakeCertStore struct {
-	mu      sync.Mutex
-	objects map[string][]byte
-	getErr  map[string]error
-	putErr  map[string]error
-	puts    []string
+	mu        sync.Mutex
+	objects   map[string][]byte
+	getErr    map[string]error
+	putErr    map[string]error
+	deleteErr map[string]error
+	puts      []string
 }
 
 func newFakeCertStore() *fakeCertStore {
-	return &fakeCertStore{objects: map[string][]byte{}, getErr: map[string]error{}, putErr: map[string]error{}}
+	return &fakeCertStore{objects: map[string][]byte{}, getErr: map[string]error{}, putErr: map[string]error{}, deleteErr: map[string]error{}}
 }
 
 func (f *fakeCertStore) Get(_ context.Context, namespace, key string) ([]byte, error) {
@@ -97,16 +95,27 @@ func (f *fakeCertStore) PutPrivate(_ context.Context, namespace, key string, dat
 	return "etag", nil
 }
 
+func (f *fakeCertStore) Delete(_ context.Context, namespace, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := namespace + "/" + key
+	if err := f.deleteErr[k]; err != nil {
+		return err
+	}
+	delete(f.objects, k)
+	return nil
+}
+
 // fakeObtainer stands in for the CA.
 type fakeObtainer struct {
-	res      *certificate.Resource
+	res      certPair
 	err      error
-	requests []certificate.ObtainRequest
+	requests [][]string
 	called   chan struct{}
 }
 
-func (f *fakeObtainer) Obtain(req certificate.ObtainRequest) (*certificate.Resource, error) {
-	f.requests = append(f.requests, req)
+func (f *fakeObtainer) Obtain(_ context.Context, domains []string) (certPair, error) {
+	f.requests = append(f.requests, domains)
 	if f.called != nil {
 		f.called <- struct{}{}
 	}
@@ -114,7 +123,10 @@ func (f *fakeObtainer) Obtain(req certificate.ObtainRequest) (*certificate.Resou
 }
 
 func newCertService(store CertStore, obtainer certObtainer) *service {
-	return &service{cfg: Config{Domain: "Example.com"}, certStore: store, obtainer: obtainer}
+	svc, _ := New(Params{Config: Config{Domain: "Example.com"}, CertStore: store})
+	s := svc.(*service)
+	s.obtainer = obtainer
+	return s
 }
 
 func certPaths(t *testing.T) (string, string) {
@@ -227,12 +239,12 @@ func TestRefreshCertificateObtainsWhenTheBucketHasNoUsableOne(t *testing.T) {
 			certPEM, keyPEM := newTestPair(t, testDomains, 90*24*time.Hour)
 			store := newFakeCertStore()
 			tt.setup(store)
-			obtainer := &fakeObtainer{res: &certificate.Resource{Certificate: certPEM, PrivateKey: keyPEM}}
+			obtainer := &fakeObtainer{res: certPair{cert: certPEM, key: keyPEM}}
 			s := newCertService(store, obtainer)
 
 			s.refreshCertificate(context.Background(), certPath, keyPath, testDomains)
 
-			if len(obtainer.requests) != 1 || !obtainer.requests[0].Bundle || len(obtainer.requests[0].Domains) != len(testDomains) {
+			if len(obtainer.requests) != 1 || len(obtainer.requests[0]) != len(testDomains) {
 				t.Fatalf("CA requests: %+v", obtainer.requests)
 			}
 			if !bytes.Equal(readFile(t, certPath), certPEM) || !bytes.Equal(readFile(t, keyPath), keyPEM) {
@@ -254,7 +266,7 @@ func TestRefreshCertificateObtainsWhenTheBucketHasNoUsableOne(t *testing.T) {
 func TestRefreshCertificateWithoutABucket(t *testing.T) {
 	certPath, keyPath := certPaths(t)
 	certPEM, keyPEM := newTestPair(t, testDomains, 90*24*time.Hour)
-	obtainer := &fakeObtainer{res: &certificate.Resource{Certificate: certPEM, PrivateKey: keyPEM}}
+	obtainer := &fakeObtainer{res: certPair{cert: certPEM, key: keyPEM}}
 	s := newCertService(nil, obtainer)
 
 	s.refreshCertificate(context.Background(), certPath, keyPath, testDomains)
@@ -280,7 +292,7 @@ func TestRefreshCertificateFailures(t *testing.T) {
 	t.Run("CAReturnsGarbage", func(t *testing.T) {
 		certPath, keyPath := certPaths(t)
 		store := newFakeCertStore()
-		s := newCertService(store, &fakeObtainer{res: &certificate.Resource{Certificate: []byte("not a certificate"), PrivateKey: keyPEM}})
+		s := newCertService(store, &fakeObtainer{res: certPair{cert: []byte("not a certificate"), key: keyPEM}})
 		s.refreshCertificate(context.Background(), certPath, keyPath, testDomains)
 		if _, err := os.Stat(certPath); err == nil {
 			t.Error("a certificate that does not parse was written to disk")
@@ -293,7 +305,7 @@ func TestRefreshCertificateFailures(t *testing.T) {
 	t.Run("DiskUnwritable", func(t *testing.T) {
 		dir := t.TempDir()
 		store := newFakeCertStore()
-		s := newCertService(store, &fakeObtainer{res: &certificate.Resource{Certificate: certPEM, PrivateKey: keyPEM}})
+		s := newCertService(store, &fakeObtainer{res: certPair{cert: certPEM, key: keyPEM}})
 		s.refreshCertificate(context.Background(), filepath.Join(dir, "missing", certFileName), filepath.Join(dir, keyFileName), testDomains)
 		if servedNames(t, s) != nil || len(store.puts) != 0 {
 			t.Error("a certificate that could not be written was served or uploaded")
@@ -302,7 +314,7 @@ func TestRefreshCertificateFailures(t *testing.T) {
 
 	t.Run("KeyUnwritable", func(t *testing.T) {
 		dir := t.TempDir()
-		s := newCertService(nil, &fakeObtainer{res: &certificate.Resource{Certificate: certPEM, PrivateKey: keyPEM}})
+		s := newCertService(nil, &fakeObtainer{res: certPair{cert: certPEM, key: keyPEM}})
 		s.refreshCertificate(context.Background(), filepath.Join(dir, certFileName), filepath.Join(dir, "missing", keyFileName), testDomains)
 		if servedNames(t, s) != nil {
 			t.Error("a certificate whose key could not be written is served")
@@ -314,7 +326,7 @@ func TestRefreshCertificateFailures(t *testing.T) {
 			certPath, keyPath := certPaths(t)
 			store := newFakeCertStore()
 			store.putErr["certs/example.com/"+key] = errors.New("bucket unavailable")
-			s := newCertService(store, &fakeObtainer{res: &certificate.Resource{Certificate: certPEM, PrivateKey: keyPEM}})
+			s := newCertService(store, &fakeObtainer{res: certPair{cert: certPEM, key: keyPEM}})
 			s.refreshCertificate(context.Background(), certPath, keyPath, testDomains)
 			// The bucket is a copy: the certificate is served all the same.
 			if servedNames(t, s) == nil {
@@ -349,108 +361,6 @@ func TestCertificateUsable(t *testing.T) {
 	}
 }
 
-// fakeACME is just enough of an ACME server for an account to register.
-// Orders are refused.
-func fakeACME(t *testing.T, accountStatus int) *httptest.Server {
-	t.Helper()
-	var srv *httptest.Server
-	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Replay-Nonce", fmt.Sprintf("nonce-%d", time.Now().UnixNano()))
-		switch r.URL.Path {
-		case "/directory":
-			fmt.Fprintf(w, `{"newNonce":%q,"newAccount":%q,"newOrder":%q,"revokeCert":%q,"keyChange":%q}`,
-				srv.URL+"/nonce", srv.URL+"/account", srv.URL+"/order", srv.URL+"/revoke", srv.URL+"/key")
-		case "/nonce":
-			w.WriteHeader(http.StatusOK)
-		case "/account":
-			w.Header().Set("Content-Type", "application/json")
-			if accountStatus != http.StatusCreated {
-				w.Header().Set("Content-Type", "application/problem+json")
-				w.WriteHeader(accountStatus)
-				fmt.Fprint(w, `{"type":"urn:ietf:params:acme:error:malformed","detail":"registration refused"}`)
-				return
-			}
-			w.Header().Set("Location", srv.URL+"/account/1")
-			w.WriteHeader(http.StatusCreated)
-			fmt.Fprint(w, `{"status":"valid"}`)
-		default:
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusForbidden)
-			fmt.Fprint(w, `{"type":"urn:ietf:params:acme:error:unauthorized","detail":"orders refused"}`)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	// lego insists on HTTPS, and trusts the roots this variable names.
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("LEGO_CA_CERTIFICATES", ca)
-	return srv
-}
-
-func useACMEDirectory(t *testing.T, url string) {
-	t.Helper()
-	old := acmeDirectoryURL
-	acmeDirectoryURL = url
-	t.Cleanup(func() { acmeDirectoryURL = old })
-	// A Cloudflare setting from the environment must not leak in.
-	for _, k := range []string{"CLOUDFLARE_TTL", "CF_API_TOKEN", "CLOUDFLARE_DNS_API_TOKEN", "CLOUDFLARE_EMAIL", "CLOUDFLARE_API_KEY"} {
-		t.Setenv(k, "")
-	}
-}
-
-// The ACME account is set up on the first request, and kept for the next.
-func TestObtainCertificateSetsUpTheACMEClientOnce(t *testing.T) {
-	srv := fakeACME(t, http.StatusCreated)
-	useACMEDirectory(t, srv.URL+"/directory")
-	s := &service{cfg: Config{Domain: "example.com", CloudflareAPIToken: "cf-token"}}
-
-	_, err := s.obtainCertificate(testDomains)
-	if err == nil || !strings.Contains(err.Error(), "orders refused") {
-		t.Fatalf("obtain: %v, want the fake CA's refusal of the order", err)
-	}
-	first := s.obtainer
-	if first == nil {
-		t.Fatal("the ACME client was not kept")
-	}
-	s.obtainCertificate(testDomains)
-	if s.obtainer != first {
-		t.Error("the ACME client was set up again")
-	}
-}
-
-func TestNewACMEObtainerFailures(t *testing.T) {
-	t.Run("DirectoryUnreachable", func(t *testing.T) {
-		srv := fakeACME(t, http.StatusCreated)
-		useACMEDirectory(t, srv.URL+"/no-directory-here")
-		s := &service{cfg: Config{Domain: "example.com", LetsencryptEmail: "ops@example.com", CloudflareAPIToken: "cf-token"}}
-		if _, err := s.obtainCertificate(testDomains); err == nil || !strings.Contains(err.Error(), "lego client creation failed") {
-			t.Errorf("got %v", err)
-		}
-		if s.obtainer != nil {
-			t.Error("a failed setup was kept")
-		}
-	})
-	t.Run("CloudflareMisconfigured", func(t *testing.T) {
-		srv := fakeACME(t, http.StatusCreated)
-		useACMEDirectory(t, srv.URL+"/directory")
-		t.Setenv("CLOUDFLARE_TTL", "1")
-		s := &service{cfg: Config{Domain: "example.com", CloudflareAPIToken: "cf-token"}}
-		if _, err := s.newACMEObtainer(); err == nil || !strings.Contains(err.Error(), "cloudflare provider creation failed") {
-			t.Errorf("got %v", err)
-		}
-	})
-	t.Run("RegistrationRefused", func(t *testing.T) {
-		srv := fakeACME(t, http.StatusBadRequest)
-		useACMEDirectory(t, srv.URL+"/directory")
-		s := &service{cfg: Config{Domain: "example.com", CloudflareAPIToken: "cf-token"}}
-		if _, err := s.newACMEObtainer(); err == nil || !strings.Contains(err.Error(), "ACME registration failed") {
-			t.Errorf("got %v", err)
-		}
-	})
-}
-
 // The certificate manager checks at once, then sleeps until the next day.
 func TestManageCertificatesChecksAtOnce(t *testing.T) {
 	certPath, keyPath := certPaths(t)
@@ -465,7 +375,7 @@ func TestManageCertificatesChecksAtOnce(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the certificate manager did not check at start")
 	}
-	if got := obtainer.requests[0].Domains; strings.Join(got, ",") != "app.example.com,mcp.example.com,*.mcp.example.com" {
+	if got := obtainer.requests[0]; strings.Join(got, ",") != "app.example.com,mcp.example.com" {
 		t.Errorf("asked for %v", got)
 	}
 }

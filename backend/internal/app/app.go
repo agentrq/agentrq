@@ -128,10 +128,9 @@ type (
 		// Regions are those a person can choose, and the one this server is in.
 		Regions region.Config `yaml:"regions"`
 		SSL     struct {
-			Enabled            bool   `yaml:"enabled"`
-			CacheDir           string `yaml:"cacheDir"`
-			LetsencryptEmail   string `yaml:"letsencryptEmail"`
-			CloudflareAPIToken string `yaml:"cloudflareApiToken"`
+			Enabled          bool   `yaml:"enabled"`
+			CacheDir         string `yaml:"cacheDir"`
+			LetsencryptEmail string `yaml:"letsencryptEmail"`
 			// S3 is an optional bucket certificates are shared through.
 			S3 s3.Config `yaml:"s3"`
 		} `yaml:"ssl"`
@@ -321,6 +320,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("network.trustedProxies: %w", err)
 	}
+	warnCloudflareToken()
 	certStore, err := newCertStore(cfg.SSL.S3)
 	if err != nil {
 		return nil, err
@@ -1116,15 +1116,14 @@ func New(cfg Config) (*App, error) {
 
 	serverSvc, err := server.New(server.Params{
 		Config: server.Config{
-			Port:               cfg.App.Port,
-			SSLPort:            cfg.App.SSLPort,
-			SSLEnabled:         cfg.SSL.Enabled,
-			Domain:             cfg.App.Domain,
-			ProxyDomain:        cfg.App.ProxyDomain,
-			AllowedHosts:       cfg.App.AllowedHosts,
-			SSLCacheDir:        cfg.SSL.CacheDir,
-			LetsencryptEmail:   cfg.SSL.LetsencryptEmail,
-			CloudflareAPIToken: cfg.SSL.CloudflareAPIToken,
+			Port:             cfg.App.Port,
+			SSLPort:          cfg.App.SSLPort,
+			SSLEnabled:       cfg.SSL.Enabled,
+			Domain:           cfg.App.Domain,
+			ProxyDomain:      cfg.App.ProxyDomain,
+			AllowedHosts:     cfg.App.AllowedHosts,
+			SSLCacheDir:      cfg.SSL.CacheDir,
+			LetsencryptEmail: cfg.SSL.LetsencryptEmail,
 		},
 		Router:    finalRouter,
 		Probes:    map[string]http.Handler{health.LivePath: probes, health.ReadyPath: probes},
