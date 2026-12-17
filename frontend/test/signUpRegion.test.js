@@ -118,6 +118,15 @@ describe('the sign-up page with regions', () => {
     expect(assign).not.toHaveBeenCalled()
   })
 
+  it('puts the focus on the region picked, not the first one', async () => {
+    const el = await open('/signup?region=us', { ...inUS, regions: [EU, US] })
+    el.querySelector('[aria-label="Change region"]').click()
+    await settle()
+    await settle()
+    expect(picked(el)).toBe('us')
+    expect(document.activeElement).toBe(el.querySelector('[data-test="region-us"] input'))
+  })
+
   it('lets the choice be changed, keeping it picked', async () => {
     const el = await open('/signup?region=us')
     el.querySelector('[aria-label="Change region"]').click()
@@ -155,23 +164,28 @@ describe('the sign-in page with regions', () => {
     expect(link.getAttribute('href')).toBe('/signup?redirect_url=https://us.app.test/invite')
   })
 
-  it('sends someone with no account here to the other regions', async () => {
-    const el = await open('/login?error=noAccountInRegion')
+  it('offers someone with no account here a sign-up here, or the other regions', async () => {
+    const el = await open(`/login?error=noAccountInRegion&redirect_url=${encodeURIComponent('https://us.app.test/invite')}`)
     const panel = el.querySelector('[data-test="no-account"]')
-    expect([...panel.querySelectorAll('p')].map(text)).toEqual(['No account in United States', 'If your account is in another region, sign in there.'])
-    expect(text(panel.querySelector('li'))).toBe('Sign in to Europe')
-    expect([...panel.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://eu.app.test/login'])
+    expect([...panel.querySelectorAll('p')].map(text)).toEqual(['No account in United States', 'Create one here, or sign in to the region your account is in.'])
+    expect([...panel.querySelectorAll('li')].map(text)).toEqual(['Create an account in United States', 'Sign in to Europe'])
+    expect([...panel.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['/signup?redirect_url=https://us.app.test/invite&region=us', 'https://eu.app.test/login'])
+    expect(el.querySelector('[data-test="other-page"]')).toBeNull()
 
-    el.querySelector('[data-test="other-page"] a').click()
+    // Someone invited, with no account yet, signs up and still lands on the invitation.
+    panel.querySelector('a').click()
     await settle()
     await settle()
     expect(el.querySelector('[data-test="no-account"]')).toBeNull()
-    expect(el.querySelector('[data-test="region-chooser"]')).not.toBeNull()
+    expect(el.querySelector('[data-test="region-chooser"]')).toBeNull()
+    const back = 'redirect_url=https%3A%2F%2Fus.app.test%2Finvite&region=us'
+    expect(providers(el)).toEqual([`/api/v1/auth/google/login?${back}`, `/api/v1/auth/github/login?${back}`])
   })
 
   it('names no other region when there is none', async () => {
     const el = await open('/login?error=noAccountInRegion', { regions: [US], region: 'us' })
     expect([...el.querySelectorAll('[data-test="no-account"] p')].map(text)).toEqual(['No account in United States', 'Create one, or sign in with another account.'])
+    expect([...el.querySelectorAll('[data-test="no-account"] li')].map(text)).toEqual(['Create an account in United States'])
   })
 
   it('offers the region last used when it is another one', async () => {

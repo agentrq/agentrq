@@ -81,9 +81,15 @@
             <div v-if="noAccount" role="alert" data-test="no-account" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl space-y-3 text-sm text-gray-500 dark:text-zinc-400">
               <div>
                 <p class="font-bold text-gray-900 dark:text-zinc-50">No account in {{ regions.current.name }}</p>
-                <p class="mt-1">{{ regions.others.length ? 'If your account is in another region, sign in there.' : 'Create one, or sign in with another account.' }}</p>
+                <p class="mt-1">{{ regions.others.length ? 'Create one here, or sign in to the region your account is in.' : 'Create one, or sign in with another account.' }}</p>
               </div>
-              <ul v-if="regions.others.length" class="space-y-2">
+              <ul class="space-y-2">
+                <li>
+                  <router-link :to="signUpHere" :title="regions.current.name" class="flex items-center justify-between gap-3 px-3 py-2.5 pointer-coarse:min-h-11 rounded-lg border border-gray-200 dark:border-zinc-700 font-bold text-gray-900 dark:text-zinc-50 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
+                    <span class="min-w-0 truncate">Create an account in {{ regions.current.name }}</span>
+                    <svg class="w-4 h-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
+                  </router-link>
+                </li>
                 <li v-for="r in regions.others" :key="r.id">
                   <a :href="`${r.appUrl}/login`" :title="r.name" class="flex items-center justify-between gap-3 px-3 py-2.5 pointer-coarse:min-h-11 rounded-lg border border-gray-200 dark:border-zinc-700 font-bold text-gray-900 dark:text-zinc-50 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
                     <span class="min-w-0 truncate">Sign in to {{ r.name }}</span>
@@ -159,7 +165,7 @@
             </form>
           </template>
 
-          <p v-if="!loadingConfig && (signUp || (!admin && regions.current))" data-test="other-page" class="text-center text-sm text-gray-500 dark:text-zinc-400">
+          <p v-if="!loadingConfig && (signUp || (!admin && regions.current && !noAccount))" data-test="other-page" class="text-center text-sm text-gray-500 dark:text-zinc-400">
             <template v-if="signUp">Already have an account? <router-link :to="pageLink('/login')" :class="TEXT_LINK">Sign in</router-link></template>
             <template v-else>New to AgentRQ? <router-link :to="pageLink('/signup')" :class="TEXT_LINK">Create an account</router-link></template>
           </p>
@@ -225,6 +231,11 @@ const elsewhere = computed(() => (props.admin || props.signUp ? undefined : regi
 
 // The other of the two pages, keeping where the person is going after it.
 const pageLink = (path) => ({ path, query: redirect.value ? { redirect_url: redirect.value } : {} })
+// Straight to the providers, as the region is the one the person just tried.
+const signUpHere = computed(() => {
+  const to = pageLink('/signup')
+  return { ...to, query: { ...to.query, region: regions.value.current.id } }
+})
 
 function continueInRegion() {
   const picked = regions.value.all.find((r) => r.id === pickedRegion.value)
@@ -238,7 +249,9 @@ function continueInRegion() {
 const step = useTemplateRef('step')
 watch(() => route.fullPath, async () => {
   await nextTick()
-  step.value?.querySelector('input:checked, input, a[href*="/auth/"]')?.focus()
+  // One selector at a time: a list would take whichever comes first in the page.
+  const at = (selector) => step.value?.querySelector(selector)
+  ;(at('input:checked') ?? at('input') ?? at('a[href*="/auth/"]'))?.focus()
 })
 
 // The server's live totals: null until the first event, so nothing shows
