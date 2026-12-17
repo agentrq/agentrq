@@ -44,9 +44,10 @@ export function findConfigFile(startDir, { readFile = readFileSync } = {}) {
  *
  * A config with one entry is unambiguous. With several, `agentrq-workspace` is
  * the workspace: a supervisor's folder also holds `agentrq`, the account's
- * server. Failing that, a single `agentrq` name is the strong hint, and anything still ambiguous is an error that lists the
- * names rather than a guess — connecting to the wrong server would act on the
- * wrong workspace, which is not something to be quietly wrong about.
+ * server. Failing that, a single `agentrq` name is the strong hint, and anything
+ * still ambiguous is an error that lists the names rather than a guess —
+ * connecting to the wrong server would act on the wrong workspace, which is not
+ * something to be quietly wrong about.
  */
 export function selectServer(servers, requested) {
   const names = Object.keys(servers || {})
@@ -110,7 +111,9 @@ export function resolveServer({
   try {
     parsed = JSON.parse(String(raw))
   } catch (err) {
-    throw new UserError(`${path} is not valid JSON: ${err.message}`)
+    // The parser may quote the text around the mistake, which can be the token.
+    const reason = err.message.replace(/, (?:\.\.\.)?"[\s\S]*$/, '')
+    throw new UserError(`${path} is not valid JSON: ${reason}`)
   }
 
   const name = selectServer(parsed.mcpServers, serverName || env.AGENTRQ_WS_SERVER)

@@ -130,6 +130,16 @@ test('resolveServer reports invalid JSON', () => {
   assert.throws(() => resolveServer({ cwd: dir, env: {} }), /is not valid JSON/)
 })
 
+test('resolveServer does not quote the token of a malformed config', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentrq-ws-test-'))
+  writeFileSync(join(dir, CONFIG_FILENAME), '{"url":h?token=SECRET}')
+  assert.throws(() => resolveServer({ cwd: dir, env: {} }), (err) => {
+    assert.match(err.message, /is not valid JSON: Unexpected token/)
+    assert.doesNotMatch(err.message, /SE/)
+    return true
+  })
+})
+
 test('resolveServer refuses a stdio server', () => {
   // The CLI speaks HTTP; a command-based server has no URL to talk to.
   const dir = workspaceDir({ mcpServers: { local: { command: 'npx', args: ['thing'] } } })

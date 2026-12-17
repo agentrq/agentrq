@@ -188,7 +188,7 @@ agentrq-ws workspace --config ../other/.mcp.json
 
 ```bash
 cd cli/agentrq-ws
-npm test                  # 201 tests, no network
+npm test                  # 202 tests, no network
 npm run test:coverage
 ```
 
