@@ -9,6 +9,8 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -31,6 +33,26 @@ func (h *handler) currentRegions() entity.Regions {
 		return entity.Regions{}
 	}
 	return h.regions.Regions()
+}
+
+// accountRegion is the region a signed-in account is in: this server's, as
+// every region has accounts of its own. Nil without regions, or before the
+// list naming this server's is saved.
+func (h *handler) accountRegion() *view.Region {
+	regions := h.currentRegions()
+	for _, r := range regions.List {
+		if r.ID == regions.Current {
+			v := mapper.FromRegionEntityToView(r, h.deployment.RegionAppURL)
+			return &v
+		}
+	}
+	return nil
+}
+
+// appOrigins are the origins of this server's web app, which a link to one of
+// its pages may start with; never nil, and never another region's.
+func (h *handler) appOrigins() []string {
+	return append([]string{}, h.deployment.AppOrigins()...)
 }
 
 // signUpState names the provider of a state token whose person chose to sign

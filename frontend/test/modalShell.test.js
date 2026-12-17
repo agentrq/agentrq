@@ -7,10 +7,14 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { createApp, h, nextTick, ref } from 'vue'
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve, relative } from 'node:path'
 import ModalShell from '../src/components/ModalShell.vue'
+
+// LoginView reads the platform store.
+setActivePinia(createPinia())
 
 const apps = []
 function mount(props = {}, slots = {}) {

@@ -55,7 +55,7 @@
  */
 import { computed, ref } from 'vue';
 import { linkPaths, useAddOns } from '../addons';
-import { serverOrigin } from '../api';
+import { useServerOrigins } from '../composables/useServerOrigins';
 import { LINK_ICON, LINK_MARKS as MARKS, taskLinks } from '../composables/useTaskLinks';
 
 const props = defineProps({
@@ -73,13 +73,10 @@ const chip = 'max-w-full px-1.5 py-0.5 rounded border border-gray-200 dark:borde
 const expanded = ref(props.pinned);
 const folded = computed(() => props.pinned && !expanded.value);
 
-// Links to this server are what make a task or Pano link. In the desktop app
-// the page's own origin is `app://`, so the server is asked for its address.
-const origin = ref(window.location.origin);
-Promise.resolve()
-  .then(() => serverOrigin())
-  .then((o) => { origin.value = o; })
-  .catch(() => {});
+// Links to this server are what make a task or Pano link: at any of its
+// origins, as a region's app answers at more than one. In the desktop app the
+// page's own origin is `app://`, so the server is asked for its address.
+const origin = useServerOrigins();
 
 // The add-ons that are on may serve pages of their own it lists, such as an issue.
 const addOns = useAddOns();

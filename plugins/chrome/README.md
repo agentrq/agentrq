@@ -19,6 +19,7 @@ opened full size in a tab when you want the room.
 | Open AgentRQ | Click the toolbar button, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> |
 | Open full size, in a tab | **Full size** in the header, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>, or right-click the button → **Open full size** |
 | Use a self-hosted server | Right-click → **Options** |
+| Open your account's region | Right-click → **Options** → **Region**, shown when the server has regions |
 | Let your agents use a website | Turn on detection in the popup, then **Share** the site you are on |
 | Stop sharing a website | **Stop sharing** in the popup, or **Stop** in Options → **Shared websites** |
 
@@ -78,7 +79,8 @@ the desktop app needs its `app://` proxy for.
 an extension page, and Chrome sends it the sign-in cookie only when the
 extension has access to that site. Without it the app shows as signed out
 however signed in the browser is. A self-hosted server's access is asked for
-when you save it in Options, and given back when you switch away. The other
+when you save it in Options, and given back when you switch away; so is a
+region's, since choosing a region saves that region's address. The other
 permissions are `contextMenus` for the right-click menu, `storage` for your
 settings and shared sites, `scripting` and `tabs` for site tools: to add
 the detection script to pages once you allow it, and to find, and reopen, the

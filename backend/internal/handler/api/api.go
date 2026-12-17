@@ -541,6 +541,11 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			"name":    getLocalString("user_name"),
 			"picture": getLocalString("user_picture"),
 			"addons":  addOns,
+			// A link at any of them is to this server, the app's own page.
+			"appOrigins": h.appOrigins(),
+		}
+		if r := h.accountRegion(); r != nil {
+			out["region"] = r
 		}
 		// A licensed edition whose key does not hold: the app warns through
 		// the grace, and shows the lock after it.

@@ -217,6 +217,18 @@ describe('the account settings page', () => {
     expect(q('profile-email').readOnly).toBe(true)
   })
 
+  it('shows the account\'s region on Profile, and no trace of one without regions', async () => {
+    route.query = { tab: 'profile' }
+    let { q } = await mount()
+    expect(q('profile-region')).toBeNull()
+    app.unmount()
+    fetchUser.mockResolvedValue({ id: 'u1', name: 'Ada', email: 'ada@example.com', region: { id: 'eu', name: 'Europe', appUrl: 'https://eu.app.example.com' } })
+    ;({ q } = await mount())
+    expect(q('profile-region').value).toBe('Europe')
+    expect(q('profile-region').readOnly).toBe(true)
+    expect(document.getElementById(q('profile-region').getAttribute('aria-describedby')).textContent).toMatch(/stay in this region/)
+  })
+
   it('shows empty fields when who is signed in cannot be read', async () => {
     fetchUser.mockRejectedValue(new Error('down'))
     route.query = { tab: 'profile' }

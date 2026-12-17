@@ -67,15 +67,25 @@
             </svg>
           </div>
 
-          <form v-else-if="choosingRegion" data-test="region-chooser" class="space-y-4" novalidate @submit.prevent="continueInRegion">
-            <RegionChooser v-model="pickedRegion" :regions="regions.all" :error="regionError" />
+          <p v-if="moveError" role="alert" data-test="move-error" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ moveError }}</p>
+
+          <form v-if="!loadingConfig && choosingRegion" data-test="region-chooser" class="space-y-4" novalidate @submit.prevent="continueInRegion">
+            <RegionChooser v-if="signUp" v-model="pickedRegion" :regions="regions.all" :error="regionError" />
+            <RegionChooser v-else v-model="pickedRegion" :regions="regions.all" :error="regionError" legend="Choose your account's region" help="Your account is in the region you signed up in." />
             <button type="submit" :class="SUBMIT">Continue</button>
           </form>
 
-          <template v-else>
+          <template v-else-if="!loadingConfig">
             <p v-if="signUpRegion" data-test="sign-up-region" class="flex items-center justify-between gap-3 text-sm text-gray-500 dark:text-zinc-400">
               <span class="min-w-0 truncate" :title="signUpRegion.name">Region: <span class="font-bold text-gray-900 dark:text-zinc-50">{{ signUpRegion.name }}</span></span>
               <router-link :to="pageLink('/signup')" aria-label="Change region" :class="TEXT_LINK">Change</router-link>
+            </p>
+
+            <!-- The desktop app talks to one region's address, so it says which,
+                 and moves to another's here: there is no address bar. -->
+            <p v-else-if="signInRegion" data-test="sign-in-region" class="flex items-center justify-between gap-3 text-sm text-gray-500 dark:text-zinc-400">
+              <span class="min-w-0 truncate" :title="signInRegion.name">Region: <span class="font-bold text-gray-900 dark:text-zinc-50">{{ signInRegion.name }}</span></span>
+              <router-link :to="{ path: '/login', query: { ...route.query, chooseRegion: '1' } }" aria-label="Change region" :class="TEXT_LINK">Change</router-link>
             </p>
 
             <div v-if="noAccount" role="alert" data-test="no-account" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl space-y-3 text-sm text-gray-500 dark:text-zinc-400">
@@ -91,7 +101,7 @@
                   </router-link>
                 </li>
                 <li v-for="r in regions.others" :key="r.id">
-                  <a :href="`${r.appUrl}/login`" :title="r.name" class="flex items-center justify-between gap-3 px-3 py-2.5 pointer-coarse:min-h-11 rounded-lg border border-gray-200 dark:border-zinc-700 font-bold text-gray-900 dark:text-zinc-50 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
+                  <a :href="`${r.appUrl}/login`" :title="r.name" @click="openRegion($event, r, '/login')" class="flex items-center justify-between gap-3 px-3 py-2.5 pointer-coarse:min-h-11 rounded-lg border border-gray-200 dark:border-zinc-700 font-bold text-gray-900 dark:text-zinc-50 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
                     <span class="min-w-0 truncate">Sign in to {{ r.name }}</span>
                     <svg class="w-4 h-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
                   </a>
@@ -100,7 +110,7 @@
             </div>
 
             <p v-else-if="elsewhere" data-test="last-region" class="text-center text-sm text-gray-500 dark:text-zinc-400">
-              You last used {{ elsewhere.name }}. <a :href="`${elsewhere.appUrl}/login`" :class="TEXT_LINK">Sign in there</a>
+              You last used {{ elsewhere.name }}. <a :href="`${elsewhere.appUrl}/login`" :class="TEXT_LINK" @click="openRegion($event, elsewhere, '/login')">Sign in there</a>
             </p>
 
             <p v-if="!admin && signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}</p>
@@ -187,6 +197,7 @@
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { API_BASE_URL, adminLogin } from '../api'
+import { usePlatformStore } from '../stores/platformStore'
 import RegionChooser from '../components/RegionChooser.vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
@@ -217,13 +228,24 @@ const oauth2Providers = ref([])
 const brokenIcons = reactive(new Set())
 const loadingConfig = ref(true)
 
-const regions = ref(readRegions({}))
+// The desktop app is one profile at one server's address: another region is
+// reached by moving the profile there, never by leaving for the browser.
+const desktop = usePlatformStore().isDesktop
+// A desktop server pinned by AGENTRQ_SERVER_URL, which can't be moved.
+const pinned = ref(false)
+const read = ref(readRegions({}))
+// The regions that can be opened from here: on a pinned desktop, its own alone.
+const regions = computed(() => (pinned.value && read.value.current ? { current: read.value.current, all: [read.value.current], others: [] } : read.value))
 // The region is in the address once chosen, so Back returns to the choice, and
 // another region's page can send someone here with it made.
 const signUpRegion = computed(() => (props.signUp && regions.value.current && route.query.region === regions.value.current.id ? regions.value.current : null))
-const choosingRegion = computed(() => props.signUp && !!regions.value.current && !signUpRegion.value)
+// The desktop sign-in page offers the move with Change, as ?chooseRegion=1.
+const signInRegion = computed(() => (desktop && !props.admin && !props.signUp && regions.value.others.length ? regions.value.current : null))
+const choosingRegion = computed(() => (props.signUp && !!regions.value.current && !signUpRegion.value) || (!!signInRegion.value && route.query.chooseRegion === '1'))
 const pickedRegion = ref('')
 const regionError = ref('')
+// Why the desktop app could not move to another region, as its shell says.
+const moveError = ref('')
 watch(pickedRegion, () => { regionError.value = '' })
 const noAccount = computed(() => !props.admin && !props.signUp && !!regions.value.current && route.query.error === NO_ACCOUNT_IN_REGION)
 // Another region this browser was last signed in to, offered at sign-in.
@@ -240,9 +262,50 @@ const signUpHere = computed(() => {
 function continueInRegion() {
   const picked = regions.value.all.find((r) => r.id === pickedRegion.value)
   if (!picked) regionError.value = 'Choose a region to continue.'
-  else if (picked === regions.value.current) router.push({ path: '/signup', query: { ...route.query, region: picked.id } })
-  else window.location.assign(`${picked.appUrl}/signup?region=${picked.id}`)
+  else if (!props.signUp) {
+    const { chooseRegion, ...query } = route.query
+    if (picked === regions.value.current) router.push({ path: '/login', query })
+    else goToRegion(picked, '/login')
+  } else if (picked === regions.value.current) router.push({ path: '/signup', query: { ...route.query, region: picked.id } })
+  else goToRegion(picked, `/signup?region=${picked.id}`)
 }
+
+// The page to open once the desktop app has moved to another region's
+// address; the move reloads the window at its start page.
+const PENDING_PAGE = 'agentrq:region-page'
+
+// Opens another region's page: in the browser, at its address; in the desktop
+// app, by moving the profile there, which the shell may refuse.
+async function goToRegion(region, path) {
+  if (!desktop) return window.location.assign(`${region.appUrl}${path}`)
+  sessionStorage.setItem(PENDING_PAGE, path)
+  let refused
+  try {
+    const result = await window.agentrq.connection.save(region.appUrl)
+    refused = result?.ok ? '' : result?.reason || `Could not open ${region.name}.`
+  } catch (err) {
+    refused = String(err?.message ?? err)
+  }
+  if (!refused) return
+  sessionStorage.removeItem(PENDING_PAGE)
+  moveError.value = refused
+}
+
+// A link to another region's page, followed as goToRegion does.
+function openRegion(event, region, path) {
+  if (!desktop) return
+  event.preventDefault()
+  goToRegion(region, path)
+}
+
+// Where a move to this region was going, from the page that moved here.
+function pendingPage() {
+  const path = desktop ? sessionStorage.getItem(PENDING_PAGE) : null
+  if (!path) return
+  sessionStorage.removeItem(PENDING_PAGE)
+  if (/^\/(login|signup)(\?|$)/.test(path)) router.replace(path)
+}
+pendingPage()
 
 // Choosing, Change and the other page each replace the control that had the
 // focus. Not on arrival, where a focused radio would look like a chosen one.
@@ -281,7 +344,8 @@ onMounted(async () => {
     if (data && Array.isArray(data.allowedRedirectDomains)) {
       allowedRedirectDomains.value = data.allowedRedirectDomains
     }
-    regions.value = readRegions(data)
+    if (desktop) pinned.value = Boolean((await window.agentrq.connection.get().catch(() => null))?.locked)
+    read.value = readRegions(data)
     const hint = [route.query.region, lastRegion()].find((id) => regions.value.all.some((r) => r.id === id))
     pickedRegion.value = hint ?? ''
   } catch (err) {

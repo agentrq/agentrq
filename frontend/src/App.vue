@@ -567,6 +567,7 @@ import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEM
 // function — naming each one here would be a second list to keep in step.
 import * as api from './api'
 import { addOnApi, addOnsOn, textLinks } from './addons'
+import { ownOrigins } from './utils/regions'
 import { setTextLinks } from './utils/textLinks'
 import { useToasts } from './composables/useToasts'
 import { useEventBus } from './useEventBus'
@@ -584,6 +585,7 @@ import {
   fileLinkFromEvent,
   panelLinkFromEvent,
   serverLinkFromEvent,
+  rehomeServerLink,
   appLinkFromEvent,
   followFileLink,
   writeClipboard,
@@ -691,6 +693,9 @@ const desktopServerOrigin = ref('')
 if (platformStore.isDesktop) {
   api.serverOrigin().then((origin) => { desktopServerOrigin.value = origin }).catch(() => {})
 }
+// Every origin of the server's app, its region's and the one with no region,
+// once the user is read: a full link at any of them is one of its pages.
+const serverOrigins = computed(() => ownOrigins(desktopServerOrigin.value || window.location.origin, user.value))
 
 /** The clipboard, through the shell where there is one. */
 const copyText = (text) =>
@@ -727,9 +732,13 @@ async function onMarkdownLinkActivate(event) {
     return
   }
 
+  // On the web, a link at the server's other origin goes to this one, where
+  // the session is; it then opens as any link to the app does.
+  if (!platformStore.isDesktop && rehomeServerLink(event, serverOrigins.value)) return
+
   // A full link to this server's Pano doc or task opens in the app: the
   // browser it would leave for has no session, and shows the sign-in page.
-  const appPath = platformStore.isDesktop ? serverLinkFromEvent(event, desktopServerOrigin.value) : ''
+  const appPath = platformStore.isDesktop ? serverLinkFromEvent(event, serverOrigins.value) : ''
   if (appPath) {
     event.preventDefault()
     router.push(appPath)

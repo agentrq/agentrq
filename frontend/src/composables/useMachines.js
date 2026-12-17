@@ -14,6 +14,7 @@
 import { ref, computed } from 'vue'
 import * as api from '../api'
 import { freshReads } from './useStreamReconnect'
+import { enrolOrigin } from '../utils/regions'
 
 /**
  * Fold a live update into a machine.
@@ -80,6 +81,7 @@ export function useMachines(deps = {}) {
     fetchMachines = api.fetchMachines,
     createEnrolmentCode = api.createEnrolmentCode,
     serverOrigin = api.serverOrigin,
+    fetchUser = api.fetchUser,
     onEnrolled = () => {},
   } = deps
 
@@ -136,7 +138,9 @@ export function useMachines(deps = {}) {
     try {
       // The address first: a code shown beside a command with no server in it
       // is a command somebody will copy and then have to debug.
-      origin.value = await serverOrigin()
+      // In a region, the region's own address: the one with no region may
+      // be the home region's today and still not the account's tomorrow.
+      origin.value = enrolOrigin(await serverOrigin(), await fetchUser().catch(() => null))
       enrolmentCode.value = await createEnrolmentCode()
     } catch (e) {
       error.value = e?.message || 'Failed to create an enrolment code'
