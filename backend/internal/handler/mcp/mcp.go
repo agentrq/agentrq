@@ -383,11 +383,12 @@ func (h *handler) streamableHandler() http.Handler {
 	})
 }
 
-// logCall logs an MCP call with its headers, the credential left out.
+// logCall logs an MCP call with its headers, the credentials left out: a browser
+// sends its session cookie here too.
 func logCall(r *http.Request) {
 	ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
 	for k, v := range r.Header {
-		if strings.ToLower(k) == "authorization" {
+		if k == "Authorization" || k == "Cookie" {
 			ev = ev.Str("h_"+strings.ToLower(k), "[REDACTED]")
 			continue
 		}
