@@ -17,6 +17,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
 	"github.com/agentrq/agentrq/backend/internal/service/mcpskill"
@@ -107,7 +108,7 @@ func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Servic
 	// revision 2026-07-28. Older revisions are served exactly as before.
 	streamHandler := mcp.NewStreamableHTTPHandler(func(request *http.Request) *mcp.Server {
 		return srv
-	}, &mcp.StreamableHTTPOptions{Stateless: true})
+	}, &mcp.StreamableHTTPOptions{Stateless: true, TrustedHost: hosts.IsOwnHost})
 
 	ws := &WorkspaceServer{
 		server:       srv,
