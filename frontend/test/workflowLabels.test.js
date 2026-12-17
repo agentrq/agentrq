@@ -5,10 +5,8 @@
 import { describe, it, expect } from 'vitest'
 
 import {
-  emittedEventTooltip,
   eventLabel,
   nodeTooltip,
-  paletteTooltip,
   triggerWorkspaceTooltip,
   workspaceLabel,
 } from '../src/composables/useWorkflowLabels'
@@ -115,31 +113,6 @@ describe('nodeTooltip', () => {
     expect(nodeTooltip({ kind: 'something-else', label: 'mystery' })).toBe('mystery')
     // No blank first line when there is no name to lead with.
     expect(nodeTooltip({ kind: 'event' })).toBe('Event')
-  })
-})
-
-describe('paletteTooltip', () => {
-  it('names the chip and what dragging it does', () => {
-    expect(paletteTooltip('workspace', 'agentrq-release-engineering'))
-      .toBe('agentrq-release-engineering\nWorkspace · drag onto an event to create tasks here')
-    expect(paletteTooltip('event', 'deploy_done'))
-      .toBe('deploy_done\nEvent · drag onto a workspace to emit it on completion')
-  })
-
-  it('survives a chip with no name yet', () => {
-    expect(paletteTooltip('workspace', undefined))
-      .toBe('Workspace · drag onto an event to create tasks here')
-  })
-})
-
-describe('emittedEventTooltip', () => {
-  it('names the event and when it fires', () => {
-    expect(emittedEventTooltip('docs_updated'))
-      .toBe('docs_updated\nEvent · published when this task completes')
-  })
-
-  it('survives a missing name', () => {
-    expect(emittedEventTooltip(null)).toBe('Event · published when this task completes')
   })
 })
 

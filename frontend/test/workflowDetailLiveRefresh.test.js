@@ -100,8 +100,7 @@ describe('the open workflow page', () => {
     const el = await mount()
     expect(el.textContent).toContain('Pick a start event')
 
-    // The boxes on the canvas; the palette beside it names every workspace.
-    const nodes = () => [...el.querySelectorAll('div.select-none.rounded-xl')].map((n) => n.textContent.trim())
+    const nodes = () => [...el.querySelectorAll('[data-test="workflow-node"]')].map((n) => n.textContent.trim())
 
     await agentCalls('updateWorkflow', { workflowId: 'wf1', startEventId: 'e1' })
     expect(el.textContent).not.toContain('Pick a start event')

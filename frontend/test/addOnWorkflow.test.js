@@ -64,20 +64,18 @@ async function mount() {
   return el
 }
 
-// Each box on the canvas: its badge and its name.
-const nodes = (el) => [...el.querySelectorAll('div.select-none.rounded-xl')].map((n) => {
-  const [badge, name] = n.querySelectorAll('span')
-  return [badge.textContent.trim(), name.textContent.trim()]
-})
+// Each box on the canvas: its badge, if any, its name and its task's title.
+const nodes = (el) => [...el.querySelectorAll('[data-test="workflow-node"]')].map((n) =>
+  ['badge', 'name', 'title'].map((part) => n.querySelector(`[data-test="node-${part}"]`)?.textContent.trim()))
 
 describe('a workflow\'s global triggers into an add-on\'s target', () => {
   it('names each by its target, badged with what it makes, a kind that is off left out', async () => {
     const el = await mount()
     expect(nodes(el)).toEqual([
-      ['event', 'deploy_requested'],
-      ['card', 'Checkout'],
-      ['card', '(board out of reach)'],
-      ['agent', 'Payments'],
+      ['Start event', undefined, 'deploy_requested'],
+      ['card', 'Checkout', 'Card it'],
+      ['card', '(board out of reach)', 'Lost'],
+      [undefined, 'Payments', 'Run it'],
     ])
   })
 
@@ -86,8 +84,8 @@ describe('a workflow\'s global triggers into an add-on\'s target', () => {
     user.addons = []
     const el = await mount()
     expect(nodes(el)).toEqual([
-      ['event', 'deploy_requested'],
-      ['agent', 'Payments'],
+      ['Start event', undefined, 'deploy_requested'],
+      [undefined, 'Payments', 'Run it'],
     ])
   })
 })
