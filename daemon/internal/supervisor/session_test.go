@@ -1083,6 +1083,45 @@ func TestALaunchSaysWhatItReplaced(t *testing.T) {
 	}
 }
 
+// Two workspaces at one URL: a switch is said, a relaunch with a newer token
+// is not, and neither puts the token in the log or the notice.
+func TestALaunchSaysItSwitchedTheWorkspaceAtTheSameURL(t *testing.T) {
+	for name, tc := range map[string]struct {
+		earlier string
+		said    bool
+	}{
+		"another workspace": {sharedURL(`{"wid":"0inioPIhhbt"}`), true},
+		"a token refresh":   {sharedURL(`{"wid":"0jUM5wEc1Hl","exp":1}`), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logged strings.Builder
+			st := &recordingStarter{}
+			s := New(st.start, 0, 0)
+			s.Log = slog.New(slog.NewTextHandler(&logged, nil))
+
+			req := claudeRequest(t, 1)
+			req.MCPURL = sharedURL(`{"wid":"0jUM5wEc1Hl","exp":2}`)
+			if _, _, err := WriteMCPConfig(req.Dir, ws(tc.earlier)); err != nil {
+				t.Fatal(err)
+			}
+			sess, err := s.Start(t.Context(), "work", req)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			notice := noticeWith(sess, "for another workspace or server")
+			if (notice != "") != tc.said {
+				t.Errorf("notices = %q, want the switch said: %v", sess.Notices(), tc.said)
+			}
+			if strings.Contains(logged.String(), "replaced the MCP servers") != tc.said {
+				t.Errorf("log = %q, want the switch said: %v", logged.String(), tc.said)
+			}
+			if strings.Contains(logged.String()+notice, "token=") {
+				t.Error("a credential reached the log or the notice")
+			}
+		})
+	}
+}
+
 // A supervisor nobody gave a logger to still launches: the daemon's default
 // logger is the fallback, not a nil dereference.
 func TestALaunchWithNoLoggerConfiguredStillWorks(t *testing.T) {
