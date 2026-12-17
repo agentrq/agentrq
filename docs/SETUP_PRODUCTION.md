@@ -114,6 +114,236 @@ ls -la certs/
 docker-compose logs -f agentrq | grep -i ssl
 ```
 
+## Regions (optional)
+
+A region is a separate AgentRQ deployment: its own server or servers, its own
+database, file storage, certificate and secrets. Nothing is shared or copied
+between regions. A person chooses a region when they sign up, and their account
+stays there: it can't move to another region later. Use regions to keep each
+person's data in the place they chose. Without regions, skip this section:
+nothing in it applies. Regions need a release of AgentRQ newer than v0.26.5.
+
+Region ids are 2 to 20 lowercase letters, digits or `-`, start with a letter,
+and don't end in `-` or `mcp`. `app`, `mcp`, `www`, `api` and `admin` are
+taken. `us` and `eu` below are examples.
+
+### Hosts
+
+| | No regions | Region `us` of `example.com` |
+|---|---|---|
+| Web app | `https://app.example.com` | `https://us.app.example.com` |
+| Agents' MCP (supervisor) | `https://mcp.example.com/mcp` | `https://us.mcp.example.com/mcp` |
+| Agents' MCP (workspaces) | `https://mcp.example.com/mcp/workspace` | `https://us.mcp.example.com/mcp/workspace` |
+
+One region is the **home region**. It also answers at `app.example.com` and
+`mcp.example.com`, so links and machines set up before the regions keep
+working there. A desktop app or the Chrome extension needs the region's own
+address, where the session is: see
+[Integrations under regions](#integrations-under-regions). Make exactly one region home: the others refuse
+those two names. A server that ran before you added regions becomes the home
+region.
+
+A server asked for another region's host refuses, with a message that names
+its own once the regions are listed (step 6). A token, too, works only in the region that issued it; used
+elsewhere, it is refused with the URL to use instead.
+
+### 1. DNS
+
+For each region, point two names at that region's server, or its load balancer:
+
+```
+us.app.example.com   us.mcp.example.com    → the us servers
+eu.app.example.com   eu.mcp.example.com    → the eu servers
+app.example.com      mcp.example.com       → the home region's servers
+```
+
+### 2. Each region's `.env`
+
+Each region is set up as its own server, as in the steps above, with three
+differences:
+
+```env
+AGENTRQ_DOMAIN=example.com     # the same in every region
+AGENTRQ_REGION=us              # this server's region
+AGENTRQ_REGION_HOME=true       # in the home region only; false elsewhere
+# AGENTRQ_BASE_URL: leave it unset, or set it to https://us.app.example.com
+```
+
+- **`AGENTRQ_DOMAIN` is the bare domain**, never a region's host. The server
+  puts the region in front of `app` and `mcp` itself.
+- **Leave `AGENTRQ_BASE_URL` unset**, and the server uses its region's app
+  host. A base URL at another region's host, `app.example.com` in a region
+  that is not home included, stops the server at start.
+- **Behind a proxy that ends TLS, set `AGENTRQ_COOKIE_SECURE=true`**, or the
+  server hands out `http://` addresses. With `AGENTRQ_SSL_ENABLED=true` it
+  already uses `https://`.
+- **Give each region secrets of its own** (`AGENTRQ_AUTH_JWT_SECRET`,
+  `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`), its
+  own database and its own storage. `scripts/setup.sh production` asks for the
+  region, and generates fresh secrets on each run.
+- **`AGENTRQ_REGION` can't change once the region has accounts.** The server
+  then refuses to start under another one. A server that ran with no region
+  can be given one, and its accounts stay with it: make it the home region.
+  Its base URL was stored at its first start and wins over the env var, so
+  change it on `/admin/config`, **App** tab, to `https://us.app.example.com`
+  after the restart.
+- One license key covers every region: it names the domain.
+
+### 3. Certificates
+
+With built-in TLS (`AGENTRQ_SSL_ENABLED=true`), each region's server obtains a
+certificate for its own names: `us.app.example.com` and `us.mcp.example.com`,
+and in the home region `app.example.com` and `mcp.example.com` too. Port 80 of
+each of those names must reach that region from the internet, as above. When
+regions share one certificate bucket, each region keeps its certificate in a
+folder of its own, so their renewals do not overwrite each other.
+
+Behind your own proxy, its certificate must name the same hosts.
+
+### 4. Proxy
+
+Each region's proxy serves that region's names. For nginx, change
+`server_name` in [the example below](#reverse-proxy-setup-nginx-example):
+
+```nginx
+# the home region, us
+server_name us.app.example.com us.mcp.example.com app.example.com mcp.example.com;
+# region eu
+server_name eu.app.example.com eu.mcp.example.com;
+```
+
+### 5. Sign-in providers
+
+Each region signs people in at its own host, so every provider needs each
+region's callback URL:
+
+- Google: add one authorized redirect URI per region,
+  `https://us.app.example.com/api/v1/auth/google/callback` and
+  `https://eu.app.example.com/api/v1/auth/google/callback`. One Google client
+  can hold them all.
+- GitHub: an OAuth app takes one callback URL, so create one app per region,
+  each with `https://<region>.app.example.com/api/v1/auth/github/callback`.
+- A provider added on `/admin/config`:
+  `https://<region>.app.example.com/api/v1/auth/oauth2/<id>/callback`.
+
+Each region stores its own settings, so add the provider on each region's
+`/admin/config` too, with the id and secret that region uses. The **Auth** tab
+there shows that region's callback URL for each provider.
+
+### 6. List the regions, in every region
+
+Start each region's server, then on each region sign in to its admin pages, at
+`https://<region>.app.example.com/admin/login`, with that region's root access
+token (`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`). The admin sign-in is allowed once
+every 10 minutes per address, so keep that browser window open.
+
+List every region, with an id and the name people see: on the setup's second
+step, **Regions**, after the license, or later on `/admin/config`'s **Regions**
+tab. Enter the same list in every region, its own included. A save takes
+effect at the next restart, so restart each region's server.
+
+Until the list is saved and the server restarted, the region's server already
+answers at its own hosts, but it creates no account: only the root
+administrator can sign in, and everyone else's sign-up is refused.
+
+### 7. Check
+
+In a private window:
+
+1. Open `https://app.example.com/signup`. The page asks for a region, and
+   offers each one in the list.
+2. Choose a region that is not home. The browser moves to that region's
+   `/signup`, with the region already chosen. Sign up there. **Settings**,
+   **Profile**, shows the account's region.
+3. Open `https://app.example.com/login` and sign in as the same person. The
+   home region has no account for them: its sign-in page says so, and offers
+   to create one there or to sign in to each other region.
+
+In a region, a sign-in creates no account: only a sign-up that
+chose this region does. The root administrator is the exception. A cookie,
+`agentrq_region`, set on the whole domain and holding no secret, remembers the
+region the person last signed up in, and the sign-up page starts on it.
+
+### Trying regions on one machine
+
+To try two regions before giving them public DNS, run both on one machine,
+behind one nginx that ends TLS with a certificate of your own. `example.test`
+below stands for any domain that is not on the internet.
+
+1. Name the six hosts in `/etc/hosts`:
+
+   ```
+   127.0.0.1 app.example.test mcp.example.test us.app.example.test us.mcp.example.test eu.app.example.test eu.mcp.example.test
+   ```
+
+2. In one directory per region, copy `docker-compose.yml` from this
+   repository and run `bash scripts/setup.sh production` there, with
+   domain `example.test`, leaving the Google prompts empty: region `us`, home, in one, and `eu`, not home, in the
+   other. In each `.env`, set a port of its own and leave TLS to nginx:
+
+   ```env
+   PORT=3101                    # 3102 in eu
+   AGENTRQ_SSL_ENABLED=false
+   AGENTRQ_COOKIE_SECURE=true
+   ```
+
+3. Make one certificate for the six names:
+
+   ```bash
+   openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout key.pem -out cert.pem \
+     -subj /CN=example.test -addext "subjectAltName=DNS:app.example.test,DNS:mcp.example.test,DNS:us.app.example.test,DNS:us.mcp.example.test,DNS:eu.app.example.test,DNS:eu.mcp.example.test"
+   ```
+
+4. Give nginx one `server` block per region. Proxy to the machine's own
+   network address, such as `192.168.1.5` (`hostname -I` shows it), not to
+   `127.0.0.1` or `localhost`: the agents' MCP endpoints refuse a request that
+   reached the server over loopback for any host but `localhost`.
+
+   ```nginx
+   server {
+       listen 443 ssl;
+       server_name us.app.example.test us.mcp.example.test app.example.test mcp.example.test;
+       ssl_certificate     /path/to/cert.pem;
+       ssl_certificate_key /path/to/key.pem;
+       location / {
+           proxy_pass http://192.168.1.5:3101;    # this machine's address; 3102 in the eu block
+           proxy_http_version 1.1;
+           proxy_set_header Upgrade $http_upgrade;
+           proxy_set_header Connection "upgrade";
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-Proto https;
+       }
+   }
+   ```
+
+5. Both copies of `docker-compose.yml` name the container `agentrq`, and
+   Docker refuses a second container by that name: in the eu directory's copy,
+   change `container_name: agentrq` to `container_name: agentrq-eu`. Then
+   start each region with `docker compose up -d` from its own directory, and
+   follow steps 5 to 7 above. The browser warns about the certificate until
+   you trust `cert.pem`. Google refuses a callback on a domain that is not on
+   the internet: sign in with GitHub, or with a provider added on
+   `/admin/config`.
+
+### Integrations under regions
+
+- **Slack.** A Slack app has one request URL, so create one Slack app per
+  region, with that region's app host in every URL of
+  [the Slack guide](../integrations/slack/README.md), and set its credentials
+  on that region's `/admin/config`.
+- **Hooks** and **invitations** give out links at the region's app host:
+  nothing to set.
+- **The desktop app** connects to the person's region,
+  `https://<region>.app.example.com`, in the home region too: a profile left at
+  `app.example.com` never sees the session. On a server with regions its
+  sign-in page shows the region, and **Change** moves the profile to another.
+- **The Chrome extension**: Options, **Region**, lists the server's regions;
+  choosing one saves that region's address.
+- **Machines** enroll with the command their region's web app gives, which
+  names the region's address.
+- **Agents** are given their region's MCP URLs when they are started from a
+  workspace's page.
+
 ## Security Hardening
 
 ### 1. Disable Root Login
@@ -430,6 +660,11 @@ server {
     }
 }
 ```
+
+When nginx runs on the same host as the server, and reaches it over loopback,
+proxy to the host's own network address instead of `localhost`: the agents'
+MCP endpoints refuse a request that reached the server over loopback for any
+host but `localhost`, and answer `403 Forbidden: invalid Host header`.
 
 ### Client addresses
 
