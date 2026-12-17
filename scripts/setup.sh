@@ -46,6 +46,7 @@ fi
 echo -e "${GREEN}✓ Generating secrets...${NC}"
 JWT_SECRET=$(openssl rand -base64 32)
 TOKEN_KEY=$(openssl rand -hex 16)  # 32 bytes
+ROOT_TOKEN=$(openssl rand -hex 24)  # signs in to the admin pages, at /admin/login
 
 echo -e "${GREEN}✓ Secrets generated${NC}"
 echo ""
@@ -61,9 +62,36 @@ if [ "$ENV_TYPE" = "production" ]; then
     echo -e "${YELLOW}Configure Production Environment${NC}"
     read -p "Domain (e.g., agentrq.mycompany.com): " DOMAIN
     read -p "Email for Let's Encrypt: " LE_EMAIL
+
+    # A region is a deployment of its own; see docs/SETUP_PRODUCTION.md#regions-optional.
+    echo ""
+    echo -e "${YELLOW}Optional: Regions${NC}"
+    echo "Run this script once per region, on that region's server."
+    while true; do
+        read -p "This server's region id, such as us (empty for no regions): " REGION
+        if [ -z "$REGION" ]; then
+            break
+        fi
+        if [[ ! "$REGION" =~ ^[a-z][a-z0-9-]{1,19}$ || "$REGION" == *- || "$REGION" == *mcp ]] ||
+            [[ "$REGION" =~ ^(app|mcp|www|api|admin)$ ]]; then
+            echo -e "${RED}2 to 20 lowercase letters, digits or -, starting with a letter, not ending in - or mcp, and not app, mcp, www, api or admin.${NC}"
+            continue
+        fi
+        break
+    done
+    REGION_HOME=false
+    if [ -n "$REGION" ]; then
+        read -p "Is $REGION the home region, also served at app.$DOMAIN? (y/N) " -n 1 -r
+        echo
+        if [[ $REPLY =~ ^[Yy]$ ]]; then
+            REGION_HOME=true
+        fi
+    fi
 else
     DOMAIN="localhost"
     LE_EMAIL=""
+    REGION=""
+    REGION_HOME=false
 fi
 
 echo ""
@@ -101,7 +129,8 @@ fi
 
 # Determine base URL
 if [ "$ENV_TYPE" = "production" ]; then
-    BASE_URL="https://app.$DOMAIN"
+    # In a region the web app is at the region's own host.
+    BASE_URL="https://${REGION:+$REGION.}app.$DOMAIN"
     SSL_ENABLED="true"
     PORT="80"
 else
@@ -123,11 +152,15 @@ PORT=$PORT
 AGENTRQ_BASE_URL=$BASE_URL
 AGENTRQ_DOMAIN=$DOMAIN
 
+# Region: this server's, and whether it is the home region
+AGENTRQ_REGION=$REGION
+AGENTRQ_REGION_HOME=$REGION_HOME
+
 # Authentication
 AGENTRQ_AUTH_JWT_SECRET=$JWT_SECRET
 AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=$TOKEN_KEY
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
-AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
+AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=$ROOT_TOKEN
 
 # Google OAuth
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID
@@ -196,7 +229,12 @@ else
     echo -e "     ${GREEN}docker-compose up -d${NC}"
     echo ""
     echo "  3. Wait for Let's Encrypt certificate provisioning"
-    echo "  4. Visit: https://app.$DOMAIN"
+    echo "  4. Visit: $BASE_URL"
+    if [ -n "$REGION" ]; then
+        echo "  5. Sign in to $BASE_URL/admin/login with AGENTRQ_AUTH_ROOT_ACCESS_TOKEN"
+        echo "     from .env, and list every region on the setup's Regions step."
+        echo "     Enter the same list in every region."
+    fi
 fi
 
 echo ""

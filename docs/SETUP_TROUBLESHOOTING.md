@@ -25,6 +25,7 @@ docker-compose up -d
 3. Add your redirect URI:
    - Local: `http://localhost:2026/api/v1/auth/google/callback`
    - Production: `https://app.your-domain.com/api/v1/auth/google/callback`
+   - With regions, each region's own: `https://<region>.app.your-domain.com/api/v1/auth/google/callback`. The Auth tab of each region's `/admin/config` shows it.
 4. Save and update `.env` with credentials
 5. Restart: `docker-compose restart agentrq`
 

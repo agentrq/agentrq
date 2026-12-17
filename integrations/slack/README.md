@@ -14,6 +14,10 @@ AgentRQ's Slack integration allows seamless, real-time collaboration between you
 2. Select **From scratch**.
 3. Name your app (e.g., `AgentRQ`) and choose your Slack Development Workspace.
 
+`<your-domain>` below is the host of your server's web app, such as `app.example.com`.
+
+**With regions, create one Slack app per region.** A Slack app has one request URL for each kind of request, and each region is a server of its own, so every URL below uses that region's app host, such as `eu.app.example.com`. Then set that app's credentials on that region's `/admin/config`, Slack tab: Step 5's environment variables are read only at a server's first start. See [Regions](../../docs/SETUP_PRODUCTION.md#regions-optional).
+
 ---
 
 ## 🔑 Step 2: Configure Scopes & OAuth

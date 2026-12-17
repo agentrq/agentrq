@@ -25,7 +25,11 @@ license:
 # current is the region this server is in, one of the list's ids, and home
 # whether it also serves the addresses that name no region. Both differ per
 # deployment, so they are read from env vars only and never stored. current
-# can't change once the server has accounts.
+# can't change once the server has accounts. Region us of example.com is
+# served at us.app.example.com and us.mcp.example.com, and the home region at
+# app.example.com and mcp.example.com too; app.baseUrl left at its default is
+# the region's app host. Setting regions up:
+# docs/SETUP_PRODUCTION.md#regions-optional.
 regions:
   current: "${AGENTRQ_REGION:}"
   home: ${AGENTRQ_REGION_HOME:false}

@@ -209,6 +209,8 @@ docker run -d \
 
 > **Note:** `app.<domain>` and `mcp.<domain>` must both point at this server, with ports 80 and 443 reachable from the internet: Let's Encrypt checks each name over port 80 (HTTP-01), when the certificate is first obtained and at every renewal.
 
+> **Regions.** To run several deployments that people choose between at sign-up, each with its own database, see [Regions](docs/SETUP_PRODUCTION.md#regions-optional). Each region is set up as its own server, at `<region>.app.<domain>` and `<region>.mcp.<domain>`.
+
 ---
 
 ## Google OAuth2 Setup
@@ -220,7 +222,10 @@ This is required for user authentication. Follow these steps:
 3. Application type: **Web application**
 4. Add **Authorized Redirect URI**:
    - Production: `https://app.your-domain.com/api/v1/auth/google/callback`
+   - With [regions](docs/SETUP_PRODUCTION.md#regions-optional), one for each region instead: `https://<region>.app.your-domain.com/api/v1/auth/google/callback`
    - Local dev: `http://localhost:2026/api/v1/auth/google/callback`
+
+   The Auth tab of `/admin/config` shows the exact callback URL of the server you are signed in to.
 5. Click **Create** — copy the Client ID and Client Secret into your `.env`:
    - `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=<Client ID>`
    - `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=<Client Secret>`
@@ -353,6 +358,8 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_PROXY_DOMAIN` | No | — | Public domain name of the reverse proxy (e.g., `example.com`) |
 | `AGENTRQ_APP_ALLOWED_HOSTS` | No | — | Other hosts the web app is served at, comma separated (e.g., `192.168.1.5,*.example.com`) |
 | `AGENTRQ_COOKIE_SECURE` | No | — | Force cookie Secure flag for TLS-terminating proxies (`true`/`false`) |
+| `AGENTRQ_REGION` | No | — | This server's [region](docs/SETUP_PRODUCTION.md#regions-optional), such as `us`. Can't change once the region has accounts |
+| `AGENTRQ_REGION_HOME` | No | `false` | `true` in the one region that also answers at `app.<domain>` and `mcp.<domain>` |
 | `AGENTRQ_SSL_ENABLED` | No | `false` | Enable built-in TLS via Let's Encrypt |
 | `AGENTRQ_SSL_LETSENCRYPT_EMAIL` | If TLS | — | Email for Let's Encrypt registration |
 | `AGENTRQ_SSL_CACHE_DIR` | No | `/_certs` | Directory for TLS certificate cache |

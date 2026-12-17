@@ -121,6 +121,9 @@ services:
       # Instance identity
       MONOFLAKE_NODE: ${MONOFLAKE_NODE:-}
       AGENTRQ_INSTANCE_ID: ${AGENTRQ_INSTANCE_ID:-}
+      # Regions (optional): this server's region, served at <region>.app and
+      # <region>.mcp of AGENTRQ_DOMAIN, and whether it is the one region also at
+      # app and mcp. See docs/SETUP_PRODUCTION.md#regions-optional.
       AGENTRQ_REGION: ${AGENTRQ_REGION:-}
       AGENTRQ_REGION_HOME: ${AGENTRQ_REGION_HOME:-false}
       AGENTRQ_APP_DRAIN_DELAY: ${AGENTRQ_APP_DRAIN_DELAY:-0s}

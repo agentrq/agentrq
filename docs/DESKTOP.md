@@ -124,6 +124,9 @@ not the operating system's. See [Auto-update](#auto-update).
 On first launch the app asks for your AgentRQ server URL, defaulting to the
 hosted instance at `https://app.agentrq.com`. If you run your own server, put
 its address in instead -- `http://localhost:3000` for one on this machine.
+On a server with [regions](SETUP_PRODUCTION.md#regions-optional), use the
+address of the region your account is in, such as `https://eu.app.example.com`:
+the home region's `app.` address signs in only the accounts it holds.
 
 The address is checked before it is saved, so a typo is caught immediately
 instead of turning into a mysterious failure to sign in later. Then you sign in
