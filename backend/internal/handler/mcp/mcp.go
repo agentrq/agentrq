@@ -77,10 +77,10 @@ type Params struct {
 	// network-backed resolver is used when nil.
 	CIMD    auth.CIMDResolver
 	BaseURL string
-	// CoreMCPHost is the host CoreMCP answers on at every path but
+	// CoreMCPHosts are the hosts CoreMCP answers on at every path but
 	// /mcp/workspace; none on a local domain.
-	CoreMCPHost string
-	Mux         *http.ServeMux
+	CoreMCPHosts []string
+	Mux          *http.ServeMux
 }
 
 type Handler interface{}
@@ -126,7 +126,7 @@ func New(p Params) (Handler, error) {
 	// We handle both exact and trailing slash versions to be robust.
 	p.Mux.Handle("/mcp/{workspaceID}", corsWrapper(h.streamableHandler()))
 
-	h.mountStatic(p.Mux, p.CoreMCPHost)
+	h.mountStatic(p.Mux, p.CoreMCPHosts)
 
 	// discovery endpoints (path-based)
 	p.Mux.Handle("/mcp/{workspaceID}/.well-known/oauth-authorization-server", corsWrapper(h.oauthMetadataHandler()))
@@ -145,7 +145,7 @@ func New(p Params) (Handler, error) {
 	p.Mux.Handle("/mcp/{workspaceID}/oauth2/token", corsWrapper(h.oauthTokenHandler(workspaceIDFromParam)))
 	p.Mux.Handle("/mcp/{workspaceID}/oauth2/register", corsWrapper(h.oauthRegisterHandler()))
 
-	h.mountStaticOAuth(p.Mux, p.CoreMCPHost)
+	h.mountStaticOAuth(p.Mux, p.CoreMCPHosts)
 
 	return h, nil
 }
@@ -656,7 +656,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request, retur
 			returnQuery = "?" + r.URL.RawQuery
 		}
 
-		returnURL := requestOrigin(r) + returnPath + returnQuery
+		returnURL := hosts.ReturnURL(requestOrigin(r), h.baseURL, r.Host, returnPath+returnQuery)
 		http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
 		return oauthconsent.Request{}, "", false
 	}

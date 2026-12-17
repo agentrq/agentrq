@@ -465,7 +465,7 @@ describe('the login icon upload', () => {
 describe('AdminConfigView sign-in providers', () => {
   const provider = { id: 'gitlab', name: 'GitLab', clientId: 'cid', clientSecret: MASK, authUrl: 'https://gl/a', tokenUrl: 'https://gl/t', userInfoUrl: 'https://gl/u', scopes: ['openid'], iconUrl: '' }
   const withProviders = (providers) => [
-    { key: 'app', value: { baseUrl: 'https://app.example/' } },
+    { key: 'app', value: { baseUrl: '' }, appUrl: 'https://app.example' },
     { key: 'auth', value: { allowedRedirectDomains: [], apiJwtSecret: MASK, github: { clientId: '' }, mcpJwtSecret: MASK, oauth2Providers: providers } },
   ]
 
@@ -540,6 +540,29 @@ describe('AdminConfigView sign-in providers', () => {
   it('starts a callback URL with the page origin before the app block is known', async () => {
     const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: withProviders([provider]).slice(1) }, 200]] })
     expect(q(q(el, 'config-list-item'), 'config-callback-url').querySelector('code').textContent).toBe(`${window.location.origin}/api/v1/auth/oauth2/gitlab/callback`)
+  })
+
+  // In a region an unset app.baseUrl is the region's address, which only the
+  // server knows; saving the regions can change it.
+  it('starts a callback URL with the address the server sends, also after a save', async () => {
+    const list = [{ id: 'us', name: 'US' }]
+    const configs = [...withProviders([provider]), { key: 'regions', value: { list }, env: { current: 'us', home: true }, appUrl: 'https://app.example' }]
+    const { el } = await openAuth({
+      [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]],
+      [`PUT ${CONFIGS}/regions`]: [[{ key: 'regions', value: { list }, env: { current: 'us', home: true }, appUrl: 'https://us.app.example' }, 200]],
+      [`PUT ${CONFIGS}/auth`]: [[configs[1], 200]],
+    })
+    const callback = () => q(q(el, 'config-list-item'), 'config-callback-url').querySelector('code').textContent
+    expect(callback()).toBe('https://app.example/api/v1/auth/oauth2/gitlab/callback')
+    await openTab(el, 'regions')
+    const name = q(el, 'config-regions.list.0.name')
+    name.value = 'America'
+    name.dispatchEvent(new Event('input'))
+    await settle()
+    q(el, 'config-save').click()
+    await settle()
+    await openTab(el, 'auth')
+    expect(callback()).toBe('https://us.app.example/api/v1/auth/oauth2/gitlab/callback')
   })
 
   it('shows the Google and GitHub callback URLs in their groups', async () => {

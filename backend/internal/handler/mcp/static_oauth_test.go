@@ -64,7 +64,7 @@ func staticMux(tokens auth.TokenService, crud *pickCrud) *http.ServeMux {
 	mux.Handle(staticHost+"/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "CoreMCP", http.StatusTeapot)
 	}))
-	New(Params{TokenSvc: tokens, Crud: crud, CIMD: &fakeCIMD{}, BaseURL: "https://app.agentrq.com", CoreMCPHost: staticHost, Mux: mux})
+	New(Params{TokenSvc: tokens, Crud: crud, CIMD: &fakeCIMD{}, BaseURL: "https://app.agentrq.com", CoreMCPHosts: []string{staticHost}, Mux: mux})
 	return mux
 }
 

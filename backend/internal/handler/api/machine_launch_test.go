@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -471,7 +472,7 @@ func withLauncher(h *handler) *handler {
 		Agents:     h.mcpManager,
 		Machines:   h.machineRegistry,
 		Tokens:     h.tokenSvc,
-		URLs:       h.mcpURLs(),
+		URLs:       h.deployment,
 		ACPEnabled: func(string) bool { return true },
 	}
 	return h
@@ -630,7 +631,7 @@ func launchInto(t *testing.T, workspaceName string) wire.StartSession {
 		mcpManager:      &fakeMCPManager{},
 		machineRegistry: registry,
 		tokenSvc:        auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"}),
-		mcpBaseURL:      "https://agentrq.example",
+		deployment:      hosts.Deployment{BaseURL: "https://agentrq.example"},
 	})
 
 	req := httptest.NewRequest(
@@ -680,16 +681,16 @@ func TestLaunchAgent_AnOrdinaryWorkspaceGetsNoCoreServer(t *testing.T) {
 // Templated from the same host as the per-workspace URL and by the same rule,
 // so the two never disagree about which deployment they mean.
 func TestCoreMCPURLFollowsTheDeployment(t *testing.T) {
-	masked := &handler{domain: "agentrq.com", cookieSecure: true, mcpBaseURL: "https://agentrq.com"}
+	masked := &handler{deployment: hosts.Deployment{Domain: "agentrq.com", Secure: true, BaseURL: "https://agentrq.com"}}
 	if got := masked.coreMCPURL(); got != "https://mcp.agentrq.com/mcp" {
 		t.Errorf("masked = %q", got)
 	}
-	insecure := &handler{domain: "agentrq.test", mcpBaseURL: "http://agentrq.test"}
+	insecure := &handler{deployment: hosts.Deployment{Domain: "agentrq.test", BaseURL: "http://agentrq.test"}}
 	if got := insecure.coreMCPURL(); got != "http://mcp.agentrq.test/mcp" {
 		t.Errorf("http deployment = %q", got)
 	}
 	for _, domain := range []string{"", "localhost", "127.0.0.1"} {
-		local := &handler{domain: domain, mcpBaseURL: "http://localhost:3000"}
+		local := &handler{deployment: hosts.Deployment{Domain: domain, BaseURL: "http://localhost:3000"}}
 		if got := local.coreMCPURL(); got != "http://localhost:3000/mcp" {
 			t.Errorf("domain %q = %q, want the bare base URL", domain, got)
 		}
@@ -724,7 +725,7 @@ func launchWith(t *testing.T, crudCtrl *fakeLaunchCrud, caps []string, version, 
 		mcpManager:      &fakeMCPManager{},
 		machineRegistry: registry,
 		tokenSvc:        auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"}),
-		mcpBaseURL:      "https://agentrq.example",
+		deployment:      hosts.Deployment{BaseURL: "https://agentrq.example"},
 	})
 	req := httptest.NewRequest(http.MethodPost,
 		"/api/v1/workspaces/"+monoflake.ID(crudCtrl.workspace.ID).String()+"/agent",

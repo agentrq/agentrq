@@ -25,14 +25,10 @@ const (
 )
 
 // mountStatic serves staticPath on every host. CoreMCP takes every path of its
-// own host, so it is also registered there by name, which wins.
-func (h *handler) mountStatic(mux *http.ServeMux, coreMCPHost string) {
+// own hosts, so it is also registered there by name, which wins.
+func (h *handler) mountStatic(mux *http.ServeMux, coreMCPHosts []string) {
 	static := corsWrapper(h.staticHandler())
-	hosts := []string{""}
-	if coreMCPHost != "" {
-		hosts = append(hosts, coreMCPHost)
-	}
-	for _, host := range hosts {
+	for _, host := range append([]string{""}, coreMCPHosts...) {
 		mux.Handle(host+staticPath, static)
 		mux.Handle(host+staticPath+"/{$}", static)
 	}
