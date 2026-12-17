@@ -57,7 +57,7 @@ const LOGIN_ERRORS = {
   googleEmailUnverified: 'Verify your email address with Google, then sign in again.',
   licenseUserLimit: "This server's license has no room for another account. Ask the server's admin.",
   oauth2EmailUnverified: 'Verify your email address with the sign-in provider, then sign in again.',
-  signInExpired: 'The sign-in took too long, so it was stopped. Start again.',
+  signInExpired: "This sign-in can't be finished: it took too long, or wasn't started on this page. Start again.",
 }
 
 /** The code for someone with no account in this region, which the page answers with links rather than a line. */

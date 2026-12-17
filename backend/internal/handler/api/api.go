@@ -664,6 +664,13 @@ func (h *handler) googleCallback() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
+		// Only a sign-in this server started, or anyone could finish theirs in
+		// someone else's browser and sign them in as themselves.
+		started, err := h.startedSignIn(c.Query("state"), "google")
+		if err != nil {
+			return h.refuseSignIn(c, "signInExpired")
+		}
+
 		user, err := h.auth.Exchange(ctx, code)
 		if errors.Is(err, auth.ErrEmailNotVerified) {
 			return h.refuseSignIn(c, "googleEmailUnverified")
@@ -684,7 +691,6 @@ func (h *handler) googleCallback() fiber.Handler {
 		}
 
 		// Find or create user in DB
-		started, stateErr := h.startedSignIn(c.Query("state"), "google")
 		dbUser, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
 			Email:        user.Email,
 			Name:         user.Name,
@@ -720,15 +726,7 @@ func (h *handler) googleCallback() fiber.Handler {
 
 		h.signIn(c, tokenString, dbUser.User.ID)
 
-		redirectURL := "/"
-		if h.basePath != "" {
-			redirectURL = h.basePath + "/"
-		}
-		if stateErr == nil {
-			redirectURL = h.sanitizeRedirectURL(started.redirectURL)
-		}
-
-		return c.Redirect().Status(fiber.StatusFound).To(redirectURL)
+		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
 	}
 }
 
@@ -756,6 +754,13 @@ func (h *handler) githubCallback() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
+		// Only a sign-in this server started, or anyone could finish theirs in
+		// someone else's browser and sign them in as themselves.
+		started, err := h.startedSignIn(c.Query("state"), "github")
+		if err != nil {
+			return h.refuseSignIn(c, "signInExpired")
+		}
+
 		user, err := h.githubAuth.Exchange(ctx, code)
 		if errors.Is(err, auth.ErrEmailNotVerified) {
 			return h.refuseSignIn(c, "githubEmailUnverified")
@@ -770,7 +775,6 @@ func (h *handler) githubCallback() fiber.Handler {
 
 		zlog.Info().Str("id", user.ID).Str("email", user.Email).Str("name", user.Name).Msg("GitHub OAuth code exchanged")
 
-		started, stateErr := h.startedSignIn(c.Query("state"), "github")
 		dbUser, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
 			Email:        user.Email,
 			Name:         user.Name,
@@ -804,15 +808,7 @@ func (h *handler) githubCallback() fiber.Handler {
 
 		h.signIn(c, tokenString, dbUser.User.ID)
 
-		redirectURL := "/"
-		if h.basePath != "" {
-			redirectURL = h.basePath + "/"
-		}
-		if stateErr == nil {
-			redirectURL = h.sanitizeRedirectURL(started.redirectURL)
-		}
-
-		return c.Redirect().Status(fiber.StatusFound).To(redirectURL)
+		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
 	}
 }
 

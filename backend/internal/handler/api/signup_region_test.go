@@ -35,13 +35,17 @@ func regionApp(basePath string, regions regionctrl.Controller, crudErr error) (*
 	provider := &mockAuthService{exchangeFunc: func(context.Context, string) (*auth.User, error) {
 		return &auth.User{Sub: "s1", Email: "a@b.com", Name: "Ada"}, nil
 	}}
+	own := "us"
+	if regions == nil {
+		own = ""
+	}
 	return authPathApp(&handler{
 		tokenSvc: &authPathTokens{}, crud: ctrl, basePath: basePath, regions: regions,
 		auth: provider, githubAuth: provider, githubClientID: "id",
 		oauth2Logins:     []OAuth2Login{{ID: "gitlab", Name: "GitLab", Service: provider}},
 		rootLoginEnabled: true, rootToken: "s3cret",
 		domain: "example.com", cookieSecure: true,
-		deployment: hosts.Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com" + basePath, Region: "us"},
+		deployment: hosts.Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com" + basePath, Region: own},
 	}), ctrl
 }
 

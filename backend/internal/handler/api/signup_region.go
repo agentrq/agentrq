@@ -24,9 +24,6 @@ type startedSignIn struct {
 	redirectURL string
 	// signUpRegion is this region when the person chose to sign up in it.
 	signUpRegion string
-	// expired is a state that no longer holds, so nobody knows which of the
-	// two it was.
-	expired bool
 }
 
 func (h *handler) currentRegions() entity.Regions {
@@ -44,7 +41,7 @@ func signUpState(region, provider string) string { return "signUp:" + region + "
 // Only this server's own region counts as chosen: an account is made in no
 // other from here.
 func (h *handler) startSignIn(c fiber.Ctx, redirectURL, provider string) (string, error) {
-	if region := h.currentRegions().Current; region != "" && c.Query("region") == region {
+	if region := h.deployment.Region; region != "" && c.Query("region") == region {
 		h.rememberRegion(c)
 		provider = signUpState(region, provider)
 	}
@@ -52,22 +49,19 @@ func (h *handler) startSignIn(c fiber.Ctx, redirectURL, provider string) (string
 }
 
 func (h *handler) startedSignIn(state, provider string) (startedSignIn, error) {
-	if region := h.currentRegions().Current; region != "" {
+	if region := h.deployment.Region; region != "" {
 		if to, err := h.tokenSvc.ValidateOAuthStateToken(state, signUpState(region, provider)); err == nil {
 			return startedSignIn{redirectURL: to, signUpRegion: region}, nil
 		}
 	}
 	to, err := h.tokenSvc.ValidateOAuthStateToken(state, provider)
-	return startedSignIn{redirectURL: to, expired: err != nil}, err
+	return startedSignIn{redirectURL: to}, err
 }
 
 // refuseNoAccount sends a sign-in with no account in this region back to the
 // login page, which offers the other regions and a sign-up, keeping where the
 // person was going.
 func (h *handler) refuseNoAccount(c fiber.Ctx, s startedSignIn) error {
-	if s.expired {
-		return h.refuseSignIn(c, "signInExpired")
-	}
 	q := url.Values{"error": {"noAccountInRegion"}}
 	if to := h.sanitizeRedirectURL(s.redirectURL); to != h.basePath+"/" {
 		q.Set("redirect_url", to)
@@ -78,7 +72,7 @@ func (h *handler) refuseNoAccount(c fiber.Ctx, s startedSignIn) error {
 // rememberRegion keeps this server's region for the sign-up page of every
 // region; it does nothing without regions.
 func (h *handler) rememberRegion(c fiber.Ctx) {
-	region := h.currentRegions().Current
+	region := h.deployment.Region
 	if region == "" {
 		return
 	}

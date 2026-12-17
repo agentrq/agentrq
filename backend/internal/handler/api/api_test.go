@@ -138,18 +138,21 @@ func TestGoogleCallback_StateJWT(t *testing.T) {
 		}
 	})
 
-	t.Run("Forged state falls back to /", func(t *testing.T) {
+	t.Run("Forged state is refused, signing nobody in", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/google/callback?code=valid-code&state=forged-not-a-jwt", nil)
 		resp, _ := app.Test(req)
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("expected 302, got %d", resp.StatusCode)
 		}
-		if loc := resp.Header.Get("Location"); loc != "/" {
-			t.Errorf("expected /, got %s", loc)
+		if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
+			t.Errorf("expected the sign-in page, got %s", loc)
+		}
+		if cookies := resp.Header.Values("Set-Cookie"); len(cookies) != 0 {
+			t.Errorf("signed in: %q", cookies)
 		}
 	})
 
-	t.Run("Wrong provider state falls back to /", func(t *testing.T) {
+	t.Run("Wrong provider state is refused, signing nobody in", func(t *testing.T) {
 		// State signed for github should be rejected by google callback
 		state, _ := realTokenSvc.CreateOAuthStateToken("/workspaces", "github")
 		req := httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil)
@@ -157,19 +160,25 @@ func TestGoogleCallback_StateJWT(t *testing.T) {
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("expected 302, got %d", resp.StatusCode)
 		}
-		if loc := resp.Header.Get("Location"); loc != "/" {
-			t.Errorf("expected /, got %s", loc)
+		if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
+			t.Errorf("expected the sign-in page, got %s", loc)
+		}
+		if cookies := resp.Header.Values("Set-Cookie"); len(cookies) != 0 {
+			t.Errorf("signed in: %q", cookies)
 		}
 	})
 
-	t.Run("Missing state falls back to /", func(t *testing.T) {
+	t.Run("Missing state is refused, signing nobody in", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/google/callback?code=valid-code", nil)
 		resp, _ := app.Test(req)
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("expected 302, got %d", resp.StatusCode)
 		}
-		if loc := resp.Header.Get("Location"); loc != "/" {
-			t.Errorf("expected /, got %s", loc)
+		if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
+			t.Errorf("expected the sign-in page, got %s", loc)
+		}
+		if cookies := resp.Header.Values("Set-Cookie"); len(cookies) != 0 {
+			t.Errorf("signed in: %q", cookies)
 		}
 	})
 }

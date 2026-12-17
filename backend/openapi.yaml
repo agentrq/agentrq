@@ -160,7 +160,7 @@ paths:
           schema: { type: string }
       responses:
         '302':
-          description: Session cookies set, then redirect.
+          description: Session cookies set, then redirect. A state that is missing, expired or for another provider signs nobody in and redirects to the login page with `error=signInExpired`.
 
   /auth/github/login:
     get:
@@ -202,7 +202,7 @@ paths:
           schema: { type: string }
       responses:
         '302':
-          description: Session cookies set, then redirect.
+          description: Session cookies set, then redirect. A state that is missing, expired or for another provider signs nobody in and redirects to the login page with `error=signInExpired`.
 
   /auth/oauth2/{id}/login:
     get:

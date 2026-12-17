@@ -30,7 +30,7 @@
 - **In a region, a sign-in never makes an account**: only a sign-up that chose
   this region does, as an account can't move. `FindOrCreateUser` checks it, and
   the choice travels in the provider's signed `state`, never in the callback's
-  query. `agentrq_region` is a hint anyone can write: it only preselects.
+  query. A callback without a state of ours signs nobody in: login CSRF. `agentrq_region` is a hint anyone can write: it only preselects.
 - The outbound proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) is
   the environment's, not config: no `AGENTRQ_` name, no row. The SDKs read
   those names themselves, and net/http only once per process, so
