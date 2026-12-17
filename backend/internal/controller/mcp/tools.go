@@ -72,6 +72,7 @@ func (ps *WorkspaceServer) memoryActions() []ToolAction {
 			WithExample(`{"name": "deploys.md"}`),
 		NewToolAction("save", "Write a memory, replacing it completely; changing one needs the version you loaded.", ps.handleSaveMemory).
 			WithDetails("There is no append: pass the full new content. Send the version load showed; leave it out only to create a memory. If another agent saved it since, the save is refused: load it again, merge your change in, and retry with the new version, so neither agent's learnings are lost. With no name it writes " + DefaultMemoryName + ", which should stay an index linking named memories as [title](memory://<name>). " +
+				"In a workspace shared with a team, " + DefaultMemoryName + " is the team's index and saving it is refused: load <workspaceId>/" + DefaultMemoryName + ", the one the index marks as yours, and save under that full name with the version it shows. " +
 				"Names are lowercase words joined by single hyphens and ending in .md. " +
 				fmt.Sprintf("A memory holds at most %d KiB; a larger one is refused rather than truncated, so split it and index the parts.", MaxMemoryBytes/1024)).
 			WithExample(`{"name": "deploys.md", "content": "# How we ship\n\nTag main, then ...", "version": 3}`),

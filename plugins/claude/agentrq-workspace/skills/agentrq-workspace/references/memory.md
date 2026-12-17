@@ -9,7 +9,7 @@ Examples:
 { "action": "load", "payload": { "name": "deploys.md" } }
 ```
 
-- `save`: `name` and `content`; replaces the memory whole, there is no append. Changing one needs the `version` `load` showed; if refused, load again, merge and retry. A new memory is found only through the index, so save `memory.md` too with a `memory://<name>` link to it.
+- `save`: `name` and `content`; replaces the memory whole, there is no append. Changing one needs the `version` `load` showed; if refused, load again, merge and retry. A new memory is found only through the index, so save `memory.md` too with a `memory://<name>` link to it. In a workspace shared with a team, `memory.md` is the team's index: load and save yours as `<workspaceId>/memory.md`.
 Examples:
 ```json
 { "action": "save", "payload": { "name": "deploys.md", "content": "# How we ship\n\nTag main, then ...", "version": 3 } }

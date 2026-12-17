@@ -13,6 +13,7 @@ import (
 	mathrand "math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,14 +35,11 @@ const (
 
 type (
 	Config struct {
-		Port        int
-		SSLPort     int
-		SSLEnabled  bool
-		Domain      string
-		ProxyDomain string
-		// AllowedHosts are other hosts the web app is served at, like
-		// the domain; *.example.com allows each subdomain.
-		AllowedHosts     []string
+		// The hosts the server answers for.
+		hosts.Config
+		Port             int
+		SSLPort          int
+		SSLEnabled       bool
 		SSLCacheDir      string
 		LetsencryptEmail string
 	}
@@ -57,6 +55,9 @@ type (
 		// through: a certificate missing on disk is looked for there
 		// before one is obtained, and a new one is saved to it.
 		CertStore CertStore
+		// HTTPPortGuard, when set, wraps the port-80 server, which Router and
+		// its throttles don't cover: it reads the bucket for the CA.
+		HTTPPortGuard func(http.Handler) http.Handler
 		// Listening, when set, runs once the port is bound and before any
 		// request is served; its error stops the server.
 		Listening func() error
@@ -86,7 +87,8 @@ type (
 		// obtainer is built on the first certificate request.
 		obtainer certObtainer
 		// challenges is what the port-80 server answers the CA from.
-		challenges *challenges
+		challenges    *challenges
+		httpPortGuard func(http.Handler) http.Handler
 		// streams ends every long-lived event stream when Shutdown starts.
 		streams     context.Context
 		stopStreams context.CancelFunc
@@ -97,11 +99,7 @@ type (
 )
 
 func New(p Params) (Service, error) {
-	h, err := hosts.New(hosts.Config{
-		Deployment:   hosts.Deployment{Domain: p.Config.Domain},
-		ProxyDomain:  p.Config.ProxyDomain,
-		AllowedHosts: p.Config.AllowedHosts,
-	})
+	h, err := hosts.New(p.Config.Config)
 	if err != nil {
 		return nil, err
 	}
@@ -115,15 +113,15 @@ func New(p Params) (Service, error) {
 		probes:      p.Probes,
 		certStore:   p.CertStore,
 		listening:   p.Listening,
+
+		httpPortGuard: p.HTTPPortGuard,
 	}
 	s.challenges = &challenges{store: s.certStore, namespace: s.certStoreNamespace() + "/" + challengeFolder}
 	return s, nil
 }
 
-// deployment is the domain's names, which the certificate is for.
-func (s *service) deployment() hosts.Deployment {
-	return hosts.Deployment{Domain: s.cfg.Domain}
-}
+// deployment has the names the certificate is for.
+func (s *service) deployment() hosts.Deployment { return s.cfg.Deployment }
 
 func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if probe, ok := s.probes[r.URL.Path]; ok {
@@ -146,10 +144,19 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Msg("http request")
 	}()
 
-	switch m := s.hosts.Classify(r.Host); m.Kind {
+	m := s.hosts.Classify(r.Host)
+	switch m.Kind {
 	case hosts.NotOurs:
 		sw.WriteHeader(http.StatusNotFound)
 		fmt.Fprintf(sw, "Host %s not allowed", m.Host)
+		return
+	case hosts.OtherRegion:
+		owner := "the home region"
+		if m.Region != "" {
+			owner = "region " + m.Region
+		}
+		sw.WriteHeader(http.StatusMisdirectedRequest)
+		fmt.Fprintf(sw, "Host %s belongs to %s. This server is region %s: use %s", m.Host, owner, s.cfg.Region, m.OwnHost)
 		return
 	case hosts.BadWorkspaceMCP:
 		sw.WriteHeader(http.StatusBadRequest)
@@ -170,6 +177,11 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if target, ok := s.authorizeOnApp(m.Kind, r); ok {
+		http.Redirect(sw, r, target, http.StatusFound)
+		return
+	}
+
 	if isEventStream(r) {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
@@ -179,6 +191,24 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	s.router.ServeHTTP(sw, r)
 }
+
+// authorizeOnApp is where an OAuth authorization opened on an MCP host goes on
+// in a region: the app's host, the only one the session cookie is sent to
+// there. The web app's host serves every authorize page by its path, where
+// CoreMCP's is under /mcp.
+func (s *service) authorizeOnApp(kind hosts.Kind, r *http.Request) (string, bool) {
+	if s.cfg.Region == "" || kind != hosts.CoreMCP && kind != hosts.WorkspaceMCP || !strings.HasSuffix(r.URL.Path, authorizePath) {
+		return "", false
+	}
+	target := url.URL{Path: r.URL.Path, RawQuery: r.URL.RawQuery}
+	if target.Path == authorizePath {
+		target.Path = "/mcp" + authorizePath
+	}
+	return s.hosts.AppURL() + target.String(), true
+}
+
+// authorizePath ends the path of every OAuth authorize page.
+const authorizePath = "/oauth2/authorize"
 
 // isEventStream reports whether r opens a long-lived event stream: the web
 // app's live updates, or an agent's MCP stream. Each is a GET that accepts
@@ -224,14 +254,22 @@ func (s *service) Run() error {
 
 	// 3. Start the port-80 server. It is set up before the goroutine starts,
 	// so a Shutdown that comes first still sees it, and listens before the
-	// certificate manager runs, since the CA asks it for the challenge.
-	s.acmesrv = &http.Server{Addr: addr, Handler: http.HandlerFunc(s.serveHTTPPort)}
-	if ln, err := net.Listen("tcp", addr); err != nil {
-		logRedirectError(err)
-	} else {
-		zlog.Info().Str("addr", addr).Msg("starting HTTP redirect server")
-		go func() { logRedirectError(s.acmesrv.Serve(ln)) }()
+	// certificate manager runs, since the CA asks it for the challenge. Without
+	// it no certificate could be renewed, so the server does not start.
+	var httpPort http.Handler = http.HandlerFunc(s.serveHTTPPort)
+	if s.httpPortGuard != nil {
+		httpPort = s.httpPortGuard(httpPort)
 	}
+	s.acmesrv = &http.Server{Addr: addr, Handler: httpPort}
+	httpLn, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("HTTP listener setup failed: %w", err)
+	}
+	if s.cfg.Port != caPort {
+		zlog.Warn().Int("port", s.cfg.Port).Msg("the CA checks the domains on public port 80: forward it to this port, or no certificate can be obtained or renewed")
+	}
+	zlog.Info().Str("addr", addr).Msg("starting HTTP redirect server")
+	go func() { logRedirectError(s.acmesrv.Serve(httpLn)) }()
 
 	// 4. Start certificate manager (obtain/renew in background)
 	go s.manageCertificates(certFile, keyFile)
@@ -278,7 +316,7 @@ func (s *service) Run() error {
 }
 
 // logRedirectError logs why the port-80 server stopped, unless it was shut
-// down. HTTPS is served without it.
+// down.
 func logRedirectError(err error) {
 	if err != http.ErrServerClosed {
 		zlog.Error().Err(err).Msg("HTTP redirect server error")
@@ -344,50 +382,59 @@ func (s *service) loadCertificate(certPath, keyPath string) error {
 }
 
 func (s *service) manageCertificates(certPath, keyPath string) {
-	domains := certDomains(strings.ToLower(s.cfg.Domain))
+	domains := certDomains(s.deployment())
 	for {
-		s.refreshCertificate(context.Background(), certPath, keyPath, domains)
-		time.Sleep(certCheckInterval())
+		ok := s.refreshCertificate(context.Background(), certPath, keyPath, domains)
+		time.Sleep(certCheckInterval(ok))
 	}
 }
 
 // The certificate is checked daily, plus a random 1 to 5 minutes, so
-// instances sharing a certificate bucket do not all check at once.
+// instances sharing a certificate bucket do not all check at once. After the
+// CA refused, it is asked again in an hour: Let's Encrypt allows five failed
+// checks of a name an hour.
 const (
 	certCheckEvery     = 24 * time.Hour
+	certRetryEvery     = time.Hour
 	certCheckJitterMin = time.Minute
 	certCheckJitterMax = 5 * time.Minute
 )
 
-func certCheckInterval() time.Duration {
-	return certCheckEvery + certCheckJitterMin + mathrand.N(certCheckJitterMax-certCheckJitterMin+1)
+func certCheckInterval(ok bool) time.Duration {
+	every := certCheckEvery
+	if !ok {
+		every = certRetryEvery
+	}
+	return every + certCheckJitterMin + mathrand.N(certCheckJitterMax-certCheckJitterMin+1)
 }
 
 // certDomains are the names the certificate covers. HTTP-01 can't issue a
 // wildcard, so none is asked for.
-func certDomains(domain string) []string {
-	return slices.DeleteFunc(hosts.Deployment{Domain: domain}.CertNames(), func(name string) bool {
+func certDomains(d hosts.Deployment) []string {
+	return slices.DeleteFunc(d.CertNames(), func(name string) bool {
 		return strings.HasPrefix(name, "*.")
 	})
 }
 
 // refreshCertificate makes sure a usable certificate is served: the one on
 // disk, else the one in the certificate bucket, else a new one from the CA,
-// which is written to disk and to the bucket.
-func (s *service) refreshCertificate(ctx context.Context, certPath, keyPath string, domains []string) {
+// which is written to disk and to the bucket. It is false when the CA gave
+// none. One that could not be saved is not asked for again at once, as the CA
+// limits how many it issues.
+func (s *service) refreshCertificate(ctx context.Context, certPath, keyPath string, domains []string) bool {
 	s.certMu.RLock()
 	curr := s.currCert
 	s.certMu.RUnlock()
 	if s.certificateUsable(curr, domains) {
 		zlog.Info().Msg("certificate still valid, skipping renewal")
-		return
+		return true
 	}
 
 	if s.certStore != nil {
 		err := s.restoreCertificate(ctx, certPath, keyPath, domains)
 		if err == nil {
 			zlog.Info().Msg("certificate restored from the certificate bucket")
-			return
+			return true
 		}
 		zlog.Warn().Err(err).Msg("no usable certificate in the certificate bucket, will obtain new one")
 	}
@@ -396,11 +443,11 @@ func (s *service) refreshCertificate(ctx context.Context, certPath, keyPath stri
 	pair, err := s.obtainCertificate(ctx, domains)
 	if err != nil {
 		zlog.Error().Err(err).Msg("failed to obtain certificate")
-		return
+		return false
 	}
 	if err := s.installCertificate(certPath, keyPath, pair.cert, pair.key); err != nil {
 		zlog.Error().Err(err).Msg("failed to install certificate")
-		return
+		return true
 	}
 	zlog.Info().Msg("certificate updated successfully")
 
@@ -409,6 +456,7 @@ func (s *service) refreshCertificate(ctx context.Context, certPath, keyPath stri
 			zlog.Error().Err(err).Msg("failed to save certificate to the certificate bucket")
 		}
 	}
+	return true
 }
 
 // certificateUsable reports whether cert covers domains and is not due for
@@ -455,8 +503,14 @@ func (s *service) storeCertificate(ctx context.Context, certPEM, keyPEM []byte) 
 	return err
 }
 
+// certStoreNamespace is a folder of each region's own, as their certificates
+// cover different names and would replace each other.
 func (s *service) certStoreNamespace() string {
-	return certNamespace + "/" + strings.ToLower(s.cfg.Domain)
+	folder := strings.ToLower(s.cfg.Domain)
+	if s.cfg.Region != "" {
+		folder = s.cfg.Region + "." + folder
+	}
+	return certNamespace + "/" + folder
 }
 
 // installCertificate writes the pair to disk and serves it. A pair that does

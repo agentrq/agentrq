@@ -172,19 +172,23 @@ func TestModes(t *testing.T) {
 	t.Run("the agent moving its session is reported, and a move out of asking is undone", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgent(t, rec)
-		l := a.ready(rec, cursorSession("idle-1"))
+		a.ready(rec, cursorSession("idle-1"))
 		a.update("idle-1", `{"sessionUpdate":"current_mode_update","currentModeId":"plan"}`)
 		rec.wait(t, func() bool { return rec.modes[len(rec.modes)-1].CurrentMode == "plan" })
 		a.update("idle-1", `{"sessionUpdate":"current_mode_update","currentModeId":"yolo"}`)
 		a.answer(a.expectParams("session/set_mode", `{"sessionId":"idle-1","modeId":"ask"}`), `{}`)
 		rec.wait(t, func() bool { return rec.modes[len(rec.modes)-1].CurrentMode == "ask" })
+		var reports int
+		rec.read(func() { reports = len(rec.modes) })
 		for range maxModeReenforcements {
 			a.update("idle-1", `{"sessionUpdate":"current_mode_update","currentModeId":"yolo"}`)
 		}
 		for range maxModeReenforcements - 1 {
 			a.answer(a.expect("session/set_mode"), `{}`)
 		}
-		a.sync(l)
+		// Each answer lands in its own goroutine, which sync does not wait for: one
+		// landing after the next update would overwrite it.
+		rec.wait(t, func() bool { return len(rec.modes) == reports+maxModeReenforcements })
 		a.update("idle-1", `{"sessionUpdate":"current_mode_update","currentModeId":"yolo"}`) // given up on: reported as it is
 		rec.wait(t, func() bool { return rec.modes[len(rec.modes)-1].CurrentMode == "yolo" })
 		a.quiet()

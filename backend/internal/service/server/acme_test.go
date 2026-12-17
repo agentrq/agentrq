@@ -21,6 +21,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -187,7 +188,7 @@ func (ca *fakeCA) validate(domain string) string {
 // port80 is another instance's port-80 server, sharing only the bucket.
 func port80(t *testing.T, store CertStore) string {
 	t.Helper()
-	svc, err := New(Params{Config: Config{Domain: "example.com", SSLEnabled: true}, CertStore: store})
+	svc, err := New(Params{Config: Config{Config: onDomain("example.com"), SSLEnabled: true}, CertStore: store})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestRunIssuesAndRenewsByHTTP01(t *testing.T) {
 	ca.httpAddr = fmt.Sprintf("127.0.0.1:%d", httpPort)
 	dir := t.TempDir()
 	svc, err := New(Params{
-		Config: Config{SSLEnabled: true, Port: httpPort, SSLPort: tlsPort, Domain: "Example.com", SSLCacheDir: dir},
+		Config: Config{Config: onDomain("Example.com"), SSLEnabled: true, Port: httpPort, SSLPort: tlsPort, SSLCacheDir: dir},
 		Router: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }),
 	})
 	if err != nil {
@@ -238,7 +239,7 @@ func TestRunIssuesAndRenewsByHTTP01(t *testing.T) {
 	}
 
 	ca.validFor = 90 * 24 * time.Hour
-	s.refreshCertificate(context.Background(), dir+"/"+certFileName, dir+"/"+keyFileName, certDomains("example.com"))
+	s.refreshCertificate(context.Background(), dir+"/"+certFileName, dir+"/"+keyFileName, certDomains(s.deployment()))
 	if serial("app.example.com").Cmp(first) == 0 {
 		t.Error("the certificate was not renewed")
 	}
@@ -270,8 +271,41 @@ func TestHTTP01ChallengesGoThroughTheBucket(t *testing.T) {
 			t.Errorf("%s was left in the bucket", k)
 		}
 	}
-	if want := "certs/example.com/acme-challenge/token-app_example_com text/plain"; store.puts[0] != want {
-		t.Errorf("first upload %q, want %q", store.puts[0], want)
+	if want := "certs/example.com/acme-challenge/token-app_example_com text/plain"; !slices.Contains(store.puts, want) {
+		t.Errorf("uploads %q, want %q among them", store.puts, want)
+	}
+}
+
+// A region's certificate covers its own hosts, and the home region's the
+// domain's too, each proven over port 80.
+func TestHTTP01ProvesEveryRegionHost(t *testing.T) {
+	for _, tt := range []struct {
+		home bool
+		want []string
+	}{
+		{false, []string{"eu.app.example.com", "eu.mcp.example.com"}},
+		{true, []string{"app.example.com", "eu.app.example.com", "eu.mcp.example.com", "mcp.example.com"}},
+	} {
+		ca := newFakeCA(t)
+		cfg := onDomain("example.com")
+		cfg.Region, cfg.Home = "eu", tt.home
+		svc, err := New(Params{Config: Config{Config: cfg, SSLEnabled: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := svc.(*service)
+		srv := httptest.NewServer(http.HandlerFunc(s.serveHTTPPort))
+		defer srv.Close()
+		ca.httpAddr = srv.Listener.Addr().String()
+		certPath, keyPath := certPaths(t)
+		s.refreshCertificate(context.Background(), certPath, keyPath, certDomains(s.deployment()))
+
+		got := slices.Clone(servedNames(t, s))
+		slices.Sort(got)
+		slices.Sort(ca.seen)
+		if !slices.Equal(got, tt.want) || !slices.Equal(ca.seen, tt.want) {
+			t.Errorf("home=%v: certificate for %v, proven %v, want %v", tt.home, got, ca.seen, tt.want)
+		}
 	}
 }
 
@@ -290,6 +324,29 @@ func TestHTTP01SurvivesABucketThatFails(t *testing.T) {
 
 	if _, err := s.obtainCertificate(context.Background(), testDomains); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// ctxStore is a bucket that, like a real one, refuses an ended context.
+type ctxStore struct{ *fakeCertStore }
+
+func (c ctxStore) Delete(ctx context.Context, namespace, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.fakeCertStore.Delete(ctx, namespace, key)
+}
+
+// An attempt that ran out of time still takes its answer out of the bucket.
+func TestChallengeIsRemovedAfterTheContextEnds(t *testing.T) {
+	store := newFakeCertStore()
+	s := newCertService(ctxStore{store}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.challenges.put(ctx, "mine", "mine.key")
+	cancel()
+	s.challenges.remove(ctx, "mine")
+	if len(store.objects) != 0 {
+		t.Errorf("left in the bucket: %d objects", len(store.objects))
 	}
 }
 
@@ -357,6 +414,11 @@ func TestServeHTTPPortAnswersOnlyKnownChallenges(t *testing.T) {
 	store := newFakeCertStore()
 	store.objects["certs/example.com/acme-challenge/shared"] = []byte("shared.key")
 	store.objects["certs/example.com/"+keyFileName] = []byte("PRIVATE")
+	// Stores that resolve .. or keep it would both serve the key.
+	long := strings.Repeat("a", 129)
+	for _, name := range []string{"../" + keyFileName, "a/b", "a.b", long} {
+		store.objects["certs/example.com/acme-challenge/"+name] = []byte("PRIVATE")
+	}
 	s := newCertService(store, nil)
 	s.challenges.put(context.Background(), "mine", "mine.key")
 	for _, tt := range []struct {
@@ -370,6 +432,9 @@ func TestServeHTTPPortAnswersOnlyKnownChallenges(t *testing.T) {
 		{"app.example.com", challengePath, http.StatusNotFound, ""},
 		{"app.example.com", challengePath + "../" + keyFileName, http.StatusNotFound, ""},
 		{"app.example.com", challengePath + "..%2f" + keyFileName, http.StatusNotFound, ""},
+		{"app.example.com", challengePath + "a/b", http.StatusNotFound, ""},
+		{"app.example.com", challengePath + "a.b", http.StatusNotFound, ""},
+		{"app.example.com", challengePath + long, http.StatusNotFound, ""},
 		{"attacker.com", challengePath + "mine", http.StatusNotFound, ""},
 		{"app.example.com", "/mine", http.StatusMovedPermanently, ""},
 	} {

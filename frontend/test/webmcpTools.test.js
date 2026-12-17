@@ -196,7 +196,7 @@ describe('the catalogue as a whole', () => {
         // Not a delete: the tasks survive in the parent. But it stops the
         // fork's agent mid-work and the fork itself is gone.
         'mergeFork',
-        // Not a delete either, but every agent connected with the old MCP URL
+        // Not a delete either, but every agent connected with an old token
         // stops working, and every link to the workspace changes.
         'resetWorkspaceId',
         // Teams' changes, grouped in one tool: it deletes a team, removes

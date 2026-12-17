@@ -34,6 +34,9 @@ func page(checked string, status int) http.Handler {
 			"proto":    {r.Header.Get("X-Forwarded-Proto")},
 			"ws":       {r.PathValue("workspaceID")},
 		}
+		if r.PostForm.Has("workspace") {
+			got.Set("workspace", r.PostForm.Get("workspace"))
+		}
 		if cookie != nil {
 			got.Set("cookie", cookie.Value)
 		}
@@ -92,5 +95,15 @@ func TestPostWithoutPathValueOrProxy(t *testing.T) {
 	v := posted(t, Post(page("", 200), r, url.Values{"decision": {"deny"}}))
 	if v.Get("ws") != "" || v.Get("proto") != "" || v.Get("cookie") != "" {
 		t.Errorf("posted %v", v)
+	}
+}
+
+func TestAllowWorkspacePostsTheOneNamed(t *testing.T) {
+	v := posted(t, AllowWorkspace(page("", 200), get(), "ws2"))
+	if v.Get("workspace") != "ws2" || v.Get("decision") != "allow" || v.Get("consent") != "tok" {
+		t.Errorf("posted %v", v)
+	}
+	if w := AllowWorkspace(page("", http.StatusFound), get(), "ws2"); w.Code != http.StatusFound {
+		t.Errorf("a redirect came back as %d", w.Code)
 	}
 }

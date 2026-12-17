@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-var testDomains = certDomains("example.com")
+var testDomains = certDomains(onDomain("example.com").Deployment)
 
 // newTestPair is a self-signed certificate for names, valid for validFor.
 func newTestPair(t *testing.T, names []string, validFor time.Duration) (certPEM, keyPEM []byte) {
@@ -123,7 +123,7 @@ func (f *fakeObtainer) Obtain(_ context.Context, domains []string) (certPair, er
 }
 
 func newCertService(store CertStore, obtainer certObtainer) *service {
-	svc, _ := New(Params{Config: Config{Domain: "Example.com"}, CertStore: store})
+	svc, _ := New(Params{Config: Config{Config: onDomain("Example.com")}, CertStore: store})
 	s := svc.(*service)
 	s.obtainer = obtainer
 	return s
@@ -283,7 +283,9 @@ func TestRefreshCertificateFailures(t *testing.T) {
 		certPath, keyPath := certPaths(t)
 		store := newFakeCertStore()
 		s := newCertService(store, &fakeObtainer{err: errors.New("CA unavailable")})
-		s.refreshCertificate(context.Background(), certPath, keyPath, testDomains)
+		if s.refreshCertificate(context.Background(), certPath, keyPath, testDomains) {
+			t.Error("a refusal by the CA is not asked again soon")
+		}
 		if servedNames(t, s) != nil || len(store.puts) != 0 {
 			t.Error("a failed request still served or uploaded a certificate")
 		}
@@ -306,7 +308,9 @@ func TestRefreshCertificateFailures(t *testing.T) {
 		dir := t.TempDir()
 		store := newFakeCertStore()
 		s := newCertService(store, &fakeObtainer{res: certPair{cert: certPEM, key: keyPEM}})
-		s.refreshCertificate(context.Background(), filepath.Join(dir, "missing", certFileName), filepath.Join(dir, keyFileName), testDomains)
+		if !s.refreshCertificate(context.Background(), filepath.Join(dir, "missing", certFileName), filepath.Join(dir, keyFileName), testDomains) {
+			t.Error("an issued certificate that could not be saved is asked for again soon, against the CA's limits")
+		}
 		if servedNames(t, s) != nil || len(store.puts) != 0 {
 			t.Error("a certificate that could not be written was served or uploaded")
 		}
@@ -400,7 +404,7 @@ func TestRunServesTheLocalCertificateOverTLS(t *testing.T) {
 	port, httpPort := freePort(t), freePort(t)
 	obtainer := &fakeObtainer{err: errors.New("the CA must not be asked")}
 	s := &service{
-		cfg:      Config{SSLEnabled: true, Port: httpPort, SSLPort: port, Domain: "example.com", SSLCacheDir: dir},
+		cfg:      Config{SSLEnabled: true, Port: httpPort, SSLPort: port, Config: onDomain("example.com"), SSLCacheDir: dir},
 		router:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }),
 		obtainer: obtainer,
 	}
@@ -483,18 +487,21 @@ func TestRunServesTheLocalCertificateOverTLS(t *testing.T) {
 	}
 }
 
-// Each wait is a day plus 1 to 5 minutes, and not the same every time.
-func TestCertCheckIntervalIsADayPlusJitter(t *testing.T) {
-	lo, hi := 24*time.Hour+time.Minute, 24*time.Hour+5*time.Minute
-	seen := map[time.Duration]bool{}
-	for range 1000 {
-		d := certCheckInterval()
-		if d < lo || d > hi {
-			t.Fatalf("waited %s, want between %s and %s", d, lo, hi)
+// Each wait is a day, or an hour after the CA refused, plus 1 to 5 minutes, and
+// not the same every time.
+func TestCertCheckIntervalHasJitter(t *testing.T) {
+	for ok, every := range map[bool]time.Duration{true: 24 * time.Hour, false: time.Hour} {
+		lo, hi := every+time.Minute, every+5*time.Minute
+		seen := map[time.Duration]bool{}
+		for range 1000 {
+			d := certCheckInterval(ok)
+			if d < lo || d > hi {
+				t.Fatalf("waited %s, want between %s and %s", d, lo, hi)
+			}
+			seen[d] = true
 		}
-		seen[d] = true
-	}
-	if len(seen) < 2 {
-		t.Error("every wait was the same: no jitter")
+		if len(seen) < 2 {
+			t.Error("every wait was the same: no jitter")
+		}
 	}
 }

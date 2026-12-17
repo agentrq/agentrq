@@ -40,6 +40,9 @@ const (
 	challengeCleanupTimeout = 10 * time.Second
 )
 
+// caPort is the public port the CA asks on.
+const caPort = 80
+
 // challengePath is where the CA asks for an HTTP-01 token.
 const challengePath = "/.well-known/acme-challenge/"
 

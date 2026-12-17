@@ -135,6 +135,22 @@ older code during a rolling deploy reads only the audience. Read it with
 `auth.WorkspaceOf`, which also takes tokens minted before `wid`; it answers for
 a supervisor launch token too, so still check the token's type.
 
+## `/mcp/workspace` is one URL for every workspace
+
+The token alone names the workspace (`handler/mcp/static.go`); after that it
+shares `serveWorkspace` with `/mcp/{id}`, so a check added there covers both.
+
+- **"workspace" reads as base62**, so `workspaceIDFromParam` answers 0 for it.
+  Never parse the path's id anywhere else.
+- **It is registered on the `mcp.` host by name too.** A pattern with a host
+  beats one without, so CoreMCP's catch-all there would take it.
+- **A supervisor token gets a 403 naming `/mcp`, not the 401 challenge**, which
+  would send the client to sign in again for the wrong URL. A token whose
+  workspace is gone does get the challenge: a bare 403 would leave the client
+  stuck, never offered the picker again.
+- The trailing slash is `/{$}`: a subtree pattern conflicts with
+  `/mcp/{workspaceID}/oauth2/…` and panics at start.
+
 ## Workspace memory
 
 `memory.load` / `memory.save` (`memory.go`) give agents notes that outlive a task.
@@ -296,7 +312,16 @@ Both servers' `/oauth2/authorize` issue a code only from `oauthconsent.Serve`,
 after Allow, and `Serve` re-checks the redirect_uri itself rather than trust
 its caller. The page is backend-rendered so no WebMCP tool can press Allow,
 and every value on it is validated first (`auth.ValidateDisplayName`, ASCII
-hosts), not cleaned at display.
+hosts), not cleaned at display. A workspace's name is cut to fit and loses
+its invisible joiners before that, so an ordinary name is not refused.
+
+On `/mcp/workspace` the person picks the workspace on the page
+(`handler/mcp/static_oauth.go`). It offers only what `CheckWorkspaceAccess`
+allows: a team share lets teammates read, never act as the agent. The pick is
+checked against the list, then for access again, and none is preselected
+unless there is one. The token endpoint mints only for the workspace in the
+code or refresh token (`auth.WorkspaceOf`, which also refuses a supervisor's),
+never one the request names.
 
 The workspace server has one scope, `mcp`, and grants it whatever was asked
 for: refusing an unknown scope breaks clients that send `openid` or
@@ -307,6 +332,9 @@ sets the choice the page opens with, and is never refused either.
 PKCE is S256 only and optional: a code issued without a challenge is redeemed
 without a verifier, so clients that never sent PKCE keep signing in.
 
+A code is redeemed once, on any instance: `RedeemOAuthCode` writes its `jti` to
+a shared table, after every other check, so a refused request does not spend it.
+
 A signed-out person goes to the app's `/login` (`oauthconsent.LoginURL`), never
 a provider's login route: that one provider would be their only way in, which
 locks out GitHub and root-token accounts.
@@ -316,7 +344,7 @@ it with any endpoint, grant or scope. It has no `agent_auth` block, and the
 metadata has none either, until agents can really self-register: advertising
 a flow we don't serve sends every agent that trusts it to a 404.
 It and `robots.txt` are public on the `mcp.` host too, which answers every
-other path with the supervisor endpoint, so a new public file there needs its
+other path but `/mcp/workspace` with the supervisor endpoint, so a new public file there needs its
 own route.
 
 ## A task reaches the agent without its title

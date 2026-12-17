@@ -419,7 +419,7 @@ export const COMMANDS = [
   },
   {
     path: ['memory', 'save'],
-    summary: 'Replace a workspace memory',
+    summary: 'Replace a workspace memory; when shared with a team, name your index <workspaceId>/memory.md',
     usage: 'agentrq-ws memory save [name] --content TEXT|@file|- [--version N]',
     options: {
       content: { type: 'string', short: 'C', description: 'The full new content (@file or - for stdin)' },

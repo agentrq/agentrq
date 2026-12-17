@@ -98,7 +98,7 @@ func (e *engineV1) mcpServers() []mcpServerHTTP {
 	if !e.caps.MCPCapabilities.HTTP {
 		return nil
 	}
-	return []mcpServerHTTP{{Type: "http", Name: mcpServerName, URL: e.deps.MCPURL(e.c.WorkspaceID()),
+	return []mcpServerHTTP{{Type: "http", Name: mcpServerName, URL: e.deps.MCPURL,
 		Headers: []httpHeader{{Name: "Authorization", Value: "Bearer " + e.c.Token()}}}}
 }
 

@@ -6,6 +6,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -19,6 +20,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 )
 
 // retryUntil calls try until it succeeds or 10s pass, for a server Run is
@@ -132,7 +136,7 @@ func TestRunSSLSetupFailures(t *testing.T) {
 		if err := os.WriteFile(file, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		s := &service{cfg: Config{SSLEnabled: true, Domain: "example.com", SSLCacheDir: filepath.Join(file, "certs")}}
+		s := &service{cfg: Config{SSLEnabled: true, Config: onDomain("example.com"), SSLCacheDir: filepath.Join(file, "certs")}}
 		err := s.Run()
 		if err == nil || !strings.Contains(err.Error(), "failed to create ssl cache dir") {
 			t.Fatalf("Run = %v, want the cache dir failure", err)
@@ -141,8 +145,7 @@ func TestRunSSLSetupFailures(t *testing.T) {
 }
 
 // With no certificate on disk, Run still starts (the certificate manager
-// obtains one), but a port it cannot listen on is an error, and so is the
-// redirect server's.
+// obtains one), but a port it cannot listen on is an error.
 func TestRunSSLPortTaken(t *testing.T) {
 	busy, err := net.Listen("tcp", ":0")
 	if err != nil {
@@ -153,7 +156,7 @@ func TestRunSSLPortTaken(t *testing.T) {
 
 	obtained := make(chan struct{}, 1)
 	s := &service{
-		cfg:      Config{SSLEnabled: true, Port: port, SSLPort: port, Domain: "example.com", SSLCacheDir: t.TempDir()},
+		cfg:      Config{SSLEnabled: true, Port: freePort(t), SSLPort: port, Config: onDomain("example.com"), SSLCacheDir: t.TempDir()},
 		obtainer: &fakeObtainer{err: errors.New("CA unavailable"), called: obtained},
 	}
 
@@ -173,6 +176,78 @@ func TestRunSSLPortTaken(t *testing.T) {
 	}
 }
 
+// Without its HTTP port no certificate could be renewed: the server refuses to
+// start, and does not ask the CA.
+func TestRunSSLNeedsTheHTTPPort(t *testing.T) {
+	busy, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	obtained := make(chan struct{}, 1)
+	s := &service{
+		cfg:      Config{SSLEnabled: true, Port: busy.Addr().(*net.TCPAddr).Port, SSLPort: freePort(t), Config: onDomain("example.com"), SSLCacheDir: t.TempDir()},
+		obtainer: &fakeObtainer{err: errors.New("CA unavailable"), called: obtained},
+	}
+	if err := s.Run(); err == nil || !strings.Contains(err.Error(), "HTTP listener setup failed") {
+		t.Fatalf("Run = %v, want the HTTP listener failure", err)
+	}
+	select {
+	case <-obtained:
+		t.Error("the CA was asked")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// A port-80 server that stops on its own is logged, and one shut down is not.
+func TestLogRedirectError(t *testing.T) {
+	var out bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&out)
+	defer func() { zlog.Logger = old }()
+	logRedirectError(http.ErrServerClosed)
+	if out.Len() != 0 {
+		t.Errorf("a shutdown was logged: %s", out.String())
+	}
+	logRedirectError(errors.New("accept failed"))
+	if !strings.Contains(out.String(), "accept failed") {
+		t.Errorf("logged %q, want the failure", out.String())
+	}
+}
+
+// The port-80 server is behind the guard it is given.
+func TestRunGuardsTheHTTPPort(t *testing.T) {
+	port := freePort(t)
+	listening := make(chan struct{})
+	svc, err := New(Params{
+		Config:    Config{SSLEnabled: true, Port: port, SSLPort: freePort(t), Config: onDomain("example.com"), SSLCacheDir: t.TempDir()},
+		Listening: func() error { close(listening); return nil },
+		HTTPPortGuard: func(http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) })
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := svc.(*service)
+	s.obtainer = &fakeObtainer{err: errors.New("CA unavailable")}
+	done := make(chan error, 1)
+	go func() { done <- s.Run() }()
+	<-listening
+	retryUntil(t, "a guarded port 80", func() error {
+		res, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d%stoken", port, challengePath))
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusTooManyRequests {
+			return fmt.Errorf("status %d", res.StatusCode)
+		}
+		return nil
+	})
+	shutdown(t, s, done)
+}
+
 // An unset SSL port means 443.
 func TestRunSSLDefaultsToPort443(t *testing.T) {
 	// Where the test may bind :443 it holds it, so Run cannot; elsewhere Run
@@ -183,7 +258,7 @@ func TestRunSSLDefaultsToPort443(t *testing.T) {
 
 	obtained := make(chan struct{}, 1)
 	s := &service{
-		cfg:      Config{SSLEnabled: true, Port: freePort(t), Domain: "example.com", SSLCacheDir: t.TempDir()},
+		cfg:      Config{SSLEnabled: true, Port: freePort(t), Config: onDomain("example.com"), SSLCacheDir: t.TempDir()},
 		obtainer: &fakeObtainer{err: errors.New("CA unavailable"), called: obtained},
 	}
 	err := s.Run()
@@ -214,7 +289,7 @@ func TestRunTLSRefusesUnknownHostsAndAMissingCertificate(t *testing.T) {
 
 	port := freePort(t)
 	s := &service{
-		cfg:      Config{SSLEnabled: true, Port: freePort(t), SSLPort: port, Domain: "example.com", SSLCacheDir: dir},
+		cfg:      Config{SSLEnabled: true, Port: freePort(t), SSLPort: port, Config: onDomain("example.com"), SSLCacheDir: dir},
 		router:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }),
 		obtainer: &fakeObtainer{err: errors.New("the CA must not be asked")},
 	}

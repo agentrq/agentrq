@@ -98,7 +98,8 @@ function actionsIn(file, fn) {
   const start = new RegExp(`func (?:\\([^)]*\\) )?${fn}\\([^)]*\\) \\[\\](?:\\w+\\.)?ToolAction \\{`).exec(source)
   expect(start, `${fn} in ${file}`).not.toBeNull()
   const body = source.slice(start.index, source.indexOf('\n}\n', start.index))
-  return [...body.matchAll(/NewToolAction\("(\w+)"/g)].map((m) => m[1]).concat('help')
+  // An action with two variants is named twice there and offered once.
+  return [...new Set([...body.matchAll(/NewToolAction\("(\w+)"/g)].map((m) => m[1])), 'help']
 }
 
 const WS = 'backend/internal/controller/mcp/'

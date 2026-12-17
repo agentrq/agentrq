@@ -81,7 +81,7 @@ nslookup mcp.your-domain.com
 curl -i http://app.your-domain.com/.well-known/acme-challenge/test
 ```
 
-A failed attempt is repeated a day later. Restart the server to try again once the cause is fixed.
+A failed attempt is repeated an hour later. Restart the server to try again at once.
 
 ### High Memory Usage
 

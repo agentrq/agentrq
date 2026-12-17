@@ -6,6 +6,7 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"strings"
 	"time"
@@ -101,16 +102,23 @@ const (
 	SupervisorLaunchTokenTTL = 30 * 24 * time.Hour
 )
 
-// SupervisorResource is the supervisor's audience. SupervisorLaunchToken is
+// SupervisorResource is the supervisor's audience, and
+// SupervisorResourceReadOnly its reads alone. SupervisorLaunchToken is
 // the token type of a launch token, the one that may outlive an access token.
 // A launch token also names its supervisor workspace, as
 // launchWorkspacePrefix and the workspace's base62 id: resetting that id
 // revokes it. The ':' keeps it from ever reading as a workspace's audience.
 const (
-	SupervisorResource    = "coremcp"
-	SupervisorLaunchToken = "launch"
-	launchWorkspacePrefix = "workspace:"
+	SupervisorResource         = "coremcp"
+	SupervisorResourceReadOnly = "coremcp:read"
+	SupervisorLaunchToken      = "launch"
+	launchWorkspacePrefix      = "workspace:"
 )
+
+// IsSupervisor reports whether a token is the supervisor's, of any type.
+func IsSupervisor(claims *Claims) bool {
+	return HasAudience(claims, SupervisorResource) || HasAudience(claims, SupervisorResourceReadOnly)
+}
 
 // LaunchWorkspaceID is the base62 workspace id a launch token names, "" when
 // it names none.
@@ -166,7 +174,8 @@ type ClientRegistrationClaims struct {
 // field must match when Allow is posted, so an approval for one app, redirect
 // or workspace cannot be spent on another.
 type OAuthConsent struct {
-	// Resource is the base62 workspace ID, or "coremcp" for the supervisor.
+	// Resource is the base62 workspace ID, "coremcp" for the supervisor, or
+	// "mcp/workspace" where the person chooses the workspace.
 	Resource    string `json:"res"`
 	ClientID    string `json:"cid"`
 	RedirectURI string `json:"ruri"`
@@ -432,9 +441,12 @@ func (s *tokenService) ValidateOAuthConsentToken(tokenStr, userID string, consen
 	return nil
 }
 
+// CreateOAuthCodeToken mints an authorization code. Its ID is how the token
+// endpoints tell that it was redeemed already.
 func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge string) (string, error) {
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        rand.Text(),
 			Subject:   userID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(2 * time.Minute)), // 2 minutes short lived
 		},

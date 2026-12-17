@@ -68,13 +68,14 @@ docker-compose --profile postgres up -d
 
 Edit `.env`:
 ```env
+PORT=80
 AGENTRQ_SSL_ENABLED=true
 AGENTRQ_SSL_LETSENCRYPT_EMAIL=admin@your-domain.com
 AGENTRQ_DOMAIN=your-domain.com
 AGENTRQ_BASE_URL=https://your-domain.com
 ```
 
-**Important**: `app.<domain>` and `mcp.<domain>` must both point at this server, with ports 80 and 443 publicly accessible. Let's Encrypt checks each name over port 80 (HTTP-01), when the certificate is first obtained and at every renewal. No DNS provider token is needed: `AGENTRQ_SSL_CLOUDFLARE_API_TOKEN` is no longer used.
+**Important**: `app.<domain>` and `mcp.<domain>` must both point at this server, with ports 80 and 443 publicly accessible. Let's Encrypt checks each name over port 80 (HTTP-01), when the certificate is first obtained and at every renewal. With another `PORT`, forward public port 80 to it. The server does not start when it can't listen on `PORT`. No DNS provider token is needed: `AGENTRQ_SSL_CLOUDFLARE_API_TOKEN` is no longer used.
 
 **Optional: share certificates through S3.** Set a private bucket of its own, separate from the `AGENTRQ_S3_*` one files are stored in, and a redeploy or another instance reuses the certificate instead of obtaining a new one. Every day, plus a random 1 to 5 minutes so instances do not check at once, the server serves the certificate on disk while it is valid for 30 more days and covers every domain; otherwise it takes the bucket's, if that one is; otherwise it obtains a new one and saves it to disk and to the bucket, at `certs/<domain>/combined.crt` and `combined.key`. Several instances behind one load balancer need the bucket: Let's Encrypt may reach any of them, so its challenges are shared through it too, at `certs/<domain>/acme-challenge/`, and removed once answered. The key is private: never allow public reads of this bucket. Its access key needs to read, write and delete objects.
 

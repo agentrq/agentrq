@@ -44,16 +44,14 @@ type Params struct {
 	TokenSvc auth.TokenService
 	// CIMD resolves Client ID Metadata Document URLs. Optional: a default
 	// network-backed resolver is used when nil.
-	CIMD    auth.CIMDResolver
-	BaseURL string
-	Domain  string
-	Mux     *http.ServeMux
-	PubSub  pubsub.Service
+	CIMD auth.CIMDResolver
+	// Deployment is where the server is served.
+	Deployment hosts.Deployment
+	Mux        *http.ServeMux
+	PubSub     pubsub.Service
 	// Public is the web build the static handler serves, for its robots.txt
 	// on the mcp. host.
 	Public fs.FS
-	// MCPURL is this server's public endpoint, which its manifest names.
-	MCPURL string
 	// OpenAIAppsChallenge is OpenAI's domain verification token for a plugin
 	// submission; empty serves none.
 	OpenAIAppsChallenge string
@@ -73,7 +71,7 @@ type handler struct {
 	revoked       *revokedWorkspaces
 	cimd          auth.CIMDResolver
 	baseURL       string
-	domain        string
+	deployment    hosts.Deployment
 	// addOns are the server's, whose tools the setup page lists.
 	addOns AddOns
 }
@@ -106,11 +104,12 @@ func New(p Params) (Handler, error) {
 		cimd = auth.NewCIMDResolver()
 	}
 
-	srv := newServer(p.Crud, p.BaseURL, p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.AddOns)
+	srv := newServer(p.Crud, p.Deployment.AppURL(), p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.AddOns)
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
 	srv.notifier = p.Notifier
+	srv.workspaceMCPURL = p.Deployment.WorkspaceMCPURL()
 	if p.Pano != nil {
 		srv.pano = p.Pano
 	}
@@ -119,20 +118,15 @@ func New(p Params) (Handler, error) {
 		crud:          p.Crud,
 		tokenSvc:      p.TokenSvc,
 		cimd:          cimd,
-		baseURL:       p.BaseURL,
-		domain:        p.Domain,
+		baseURL:       p.Deployment.AppURL(),
+		deployment:    p.Deployment,
 		addOns:        p.AddOns,
 	}
 	h.revoked = newRevokedWorkspaces(func(ctx context.Context, since time.Time) ([]int64, error) {
 		return h.crud.ListRevokedWorkspaceIDs(ctx, since)
 	})
 
-	hostPattern := Host(p.Domain)
-
 	p.Mux.Handle("/mcp", corsWrapper(h.streamableHandler()))
-	if hostPattern != "" {
-		p.Mux.Handle(hostPattern+"/", corsWrapper(h.streamableHandler()))
-	}
 
 	// Localhost distinct paths
 	p.Mux.Handle("/.well-known/oauth-authorization-server", corsWrapper(h.oauthMetadataHandler()))
@@ -144,15 +138,16 @@ func New(p Params) (Handler, error) {
 	p.Mux.Handle("/mcp/oauth2/register", corsWrapper(h.oauthRegisterHandler()))
 	// Covers the workspace servers too; it lives here because the mcp. host
 	// below answers every other path with this server's endpoint.
-	authMD := authmd.Handler(p.BaseURL)
+	authMD := authmd.Handler(p.Deployment.AppURL())
 	p.Mux.Handle("/auth.md", authMD)
-	manifest := manifestHandler(p.MCPURL)
+	manifest := manifestHandler(p.Deployment.CoreMCPURL())
 	p.Mux.Handle(manifestPath, manifest)
 	openAIChallenge := openAIChallengeHandler(p.OpenAIAppsChallenge)
 	p.Mux.Handle(openAIChallengePath, openAIChallenge)
 
 	// Host-based distinct paths
-	if hostPattern != "" {
+	for _, hostPattern := range p.Deployment.CoreMCPHosts() {
+		p.Mux.Handle(hostPattern+"/", corsWrapper(h.streamableHandler()))
 		p.Mux.Handle(hostPattern+"/.well-known/oauth-authorization-server", corsWrapper(h.oauthMetadataHandler()))
 		p.Mux.Handle(hostPattern+"/.well-known/oauth-protected-resource", corsWrapper(h.oauthProtectedResourceHandler()))
 		p.Mux.Handle(hostPattern+"/.well-known/oauth-protected-resource/mcp", corsWrapper(h.oauthProtectedResourceHandler()))
@@ -217,7 +212,7 @@ func requestOrigin(r *http.Request) string {
 	return hosts.Origin(r.Host, r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
-func oauthIdentityFor(r *http.Request) oauthIdentity {
+func (h *handler) oauthIdentityFor(r *http.Request) oauthIdentity {
 	baseURL := requestOrigin(r)
 
 	// On a workspace subdomain the resource is the origin root; otherwise the
@@ -229,7 +224,7 @@ func oauthIdentityFor(r *http.Request) oauthIdentity {
 		resource: baseURL + "/mcp",
 		prmURL:   baseURL + "/.well-known/oauth-protected-resource/mcp",
 	}
-	if hosts.IsWorkspaceMCP(r.Host) {
+	if h.deployment.IsWorkspaceMCP(r.Host) {
 		id.resource = baseURL
 		id.prmURL = baseURL + "/.well-known/oauth-protected-resource"
 	}
@@ -266,7 +261,7 @@ func requestedLevel(scope string) string {
 // from ever reading as a base62 workspace ID.
 const (
 	resourceSupervisor         = auth.SupervisorResource
-	resourceSupervisorReadOnly = "coremcp:read"
+	resourceSupervisorReadOnly = auth.SupervisorResourceReadOnly
 )
 
 // The kinds of access the consent page offers, read and write first: it is
@@ -323,8 +318,8 @@ func outlivesTTL(claims *auth.Claims, ttl time.Duration) bool {
 // challengeUnauthorized writes the RFC 9728 §5.1 challenge that tells an
 // unauthenticated client exactly where to find our metadata, instead of making
 // it guess well-known paths.
-func challengeUnauthorized(w http.ResponseWriter, r *http.Request, message string) {
-	id := oauthIdentityFor(r)
+func (h *handler) challengeUnauthorized(w http.ResponseWriter, r *http.Request, message string) {
+	id := h.oauthIdentityFor(r)
 	w.Header().Set("WWW-Authenticate", fmt.Sprintf(
 		`Bearer realm=%q, resource_metadata=%q, scope=%q`, id.resource, id.prmURL, oauthScope))
 	sendJSONRPCError(w, message, -32000, http.StatusUnauthorized)
@@ -444,7 +439,7 @@ func (h *handler) streamableHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
 		for k, v := range r.Header {
-			if strings.ToLower(k) == "authorization" {
+			if k == "Authorization" || k == "Cookie" {
 				ev = ev.Str("h_"+strings.ToLower(k), "[REDACTED]")
 				continue
 			}
@@ -459,13 +454,13 @@ func (h *handler) streamableHandler() http.Handler {
 
 		queryToken := getTokenVal(r)
 		if queryToken == "" {
-			challengeUnauthorized(w, r, "unauthorized")
+			h.challengeUnauthorized(w, r, "unauthorized")
 			return
 		}
 
 		claims, err := h.tokenSvc.ValidateToken(queryToken)
 		if err != nil || claims == nil {
-			challengeUnauthorized(w, r, "unauthorized")
+			h.challengeUnauthorized(w, r, "unauthorized")
 			return
 		}
 
@@ -485,7 +480,7 @@ func (h *handler) streamableHandler() http.Handler {
 		}
 		if resource == "" || hasRestricted || claims.Subject == "" || outlivesTTL(claims, ttl) ||
 			(launch && h.launchRevoked(r.Context(), claims)) {
-			challengeUnauthorized(w, r, "unauthorized")
+			h.challengeUnauthorized(w, r, "unauthorized")
 			return
 		}
 
@@ -512,7 +507,7 @@ func (h *handler) launchRevoked(ctx context.Context, claims *auth.Claims) bool {
 func (h *handler) oauthMetadataHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		id := oauthIdentityFor(r)
+		id := h.oauthIdentityFor(r)
 		baseURL := id.baseURL
 
 		// On an MCP host the endpoints are at the root.
@@ -558,7 +553,7 @@ func (h *handler) oauthMetadataHandler() http.Handler {
 func (h *handler) oauthProtectedResourceHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		id := oauthIdentityFor(r)
+		id := h.oauthIdentityFor(r)
 
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"resource": id.resource,
@@ -629,7 +624,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 		}
 
 		if userID == "" {
-			returnURL := requestOrigin(r) + r.URL.Path
+			returnURL := hosts.ReturnURL(requestOrigin(r), h.baseURL, r.Host, r.URL.Path)
 			if r.URL.RawQuery != "" {
 				returnURL += "?" + r.URL.RawQuery
 			}
@@ -738,6 +733,20 @@ func (h *handler) oauthTokenHandler() http.Handler {
 
 		userID := claims.Subject
 
+		// RFC 6749 §4.1.2: a code is used once. Last, so that a request refused
+		// above does not spend it.
+		if grantType == "authorization_code" {
+			first, err := h.crud.RedeemOAuthCode(r.Context(), claims.ID)
+			if err != nil {
+				http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
+				return
+			}
+			if !first {
+				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
+				return
+			}
+		}
+
 		accessToken, err := h.tokenSvc.CreateSupervisorToken(userID, resource, "access")
 		if err != nil {
 			http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
@@ -754,10 +763,4 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			"expires_in":    int(auth.SupervisorAccessTokenTTL.Seconds()),
 		})
 	})
-}
-
-// Host is the host CoreMCP answers on at every path; none for a local domain,
-// which serves it at /mcp only.
-func Host(domain string) string {
-	return hosts.Deployment{Domain: domain}.CoreMCPHost()
 }

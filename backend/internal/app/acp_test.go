@@ -193,7 +193,7 @@ func TestMountACP(t *testing.T) {
 			hub: hub, counter: counter,
 			auth:       acpTokenAuth{tokens: tokens, workspaces: &fakeACPWorkspaces{}},
 			workspaces: mcp.NewManager(func(int64, string) *mcp.WorkspaceServer { return &mcp.WorkspaceServer{} }),
-			mcpURL:     func(int64) string { return "https://agentrq.test/mcp/ws" },
+			mcpURL:     "https://agentrq.test/mcp/workspace",
 			appVersion: "0.10.3",
 		})
 		srv := httptest.NewServer(mux)
