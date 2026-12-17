@@ -6,7 +6,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted } from 'vue';
-import { CANCEL_BUTTON, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
+import { CANCEL_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   getWorkflow, updateWorkflow, fetchWorkflowSteps, createWorkflowStep,
@@ -19,7 +19,7 @@ import { useToasts } from '../composables/useToasts';
 import { insertAtCursor } from '../utils/insertAtCursor';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { eventLabel, nodeTooltip, workspaceLabel } from '../composables/useWorkflowLabels';
-import { columnOffsets, enforceEdgeGaps, sharedWidth, stackOrder } from '../composables/useWorkflowLayout';
+import { columnOffsets, enforceEdgeGaps, sharedWidth, stackRows } from '../composables/useWorkflowLayout';
 import { agentClientName } from '../composables/useAgentSummary';
 import AgentLogo from '../components/AgentLogo.vue';
 import FormField from '../components/FormField.vue';
@@ -53,7 +53,7 @@ const mode = ref('graph');
 // dragged gets an entry in `positions` and stops being auto-placed; clearing
 // that entry returns it to the automatic spot.
 
-// On a phone none of this applies: the boxes stack, see stackOrder.
+// On a phone none of this applies: the boxes stack, see stackRows.
 const ROW_HEIGHT = 88;
 // Every box renders at exactly this height (h-[68px]), so an edge anchored at
 // half of it meets the box at its middle.
@@ -408,8 +408,10 @@ const graph = computed(() => {
   const width = Math.max(...nodes.map(n => n.x + n.width), 0) + CANVAS_PADDING;
   const height = Math.max(...nodes.map(n => n.y + n.height), 0) + CANVAS_PADDING;
 
-  return { nodes: stackOrder(nodes, edges), edges, width, height };
+  return { nodes, edges, width, height };
 });
+
+const stack = computed(() => stackRows(graph.value.nodes, graph.value.edges));
 
 /** A curve from the right edge of one node to the left edge of the next. */
 function edgePath(edge) {
@@ -550,12 +552,15 @@ function openStepFormForNew(eventId) {
   };
 }
 
+/** A press anywhere on a step's card edits it, unless it was a drag. */
+function pressCard(node) {
+  const wasDrag = dragged;
+  dragged = false;
+  if (node.kind === 'step' && !wasDrag) openStepFormForEdit(node.step);
+}
+
 /** Open the editor for an existing step, so instructions stay changeable. */
 function openStepFormForEdit(step) {
-  if (dragged) {
-    dragged = false;
-    return;
-  }
   stepForm.value = {
     mode: 'edit',
     eventId: step.eventId,
@@ -625,19 +630,7 @@ async function saveStepForm() {
     };
 
     if (form.mode === 'edit') {
-      // No PATCH for a step, so an edit is delete-then-create. Delete first:
-      // creating first would briefly double the fan-out for this event.
-      await deleteWorkflowStep(workflowId, form.stepId);
-      const data = await createWorkflowStep(workflowId, payload);
-      // Carry the manual position across, or the node would jump back to its
-      // automatic slot purely because its id changed.
-      const previous = positions.value[`step:${form.stepId}`];
-      if (previous) {
-        const { [`step:${form.stepId}`]: _dropped, ...rest } = positions.value;
-        positions.value = { ...rest, [`step:${data.workflowStep.id}`]: previous };
-        persistLayout();
-      }
-      steps.value = [...steps.value.filter(s => s.id !== form.stepId), data.workflowStep];
+      await replaceStep(form.stepId, payload);
     } else {
       const data = await createWorkflowStep(workflowId, payload);
       steps.value = [...steps.value, data.workflowStep];
@@ -648,6 +641,31 @@ async function saveStepForm() {
     if (form.mode === 'edit') await loadSteps(); // the delete may have landed
   } finally {
     savingStep.value = false;
+  }
+}
+
+// No PATCH for a step, so a change is delete-then-create. Delete first:
+// creating first would briefly double the fan-out for its event.
+async function replaceStep(stepId, payload) {
+  await deleteWorkflowStep(workflowId, stepId);
+  const { workflowStep } = await createWorkflowStep(workflowId, payload);
+  // Carry the manual position across, or the node would jump back to its
+  // automatic slot purely because its id changed.
+  const { [`step:${stepId}`]: previous, ...rest } = positions.value;
+  if (previous) {
+    positions.value = { ...rest, [`step:${workflowStep.id}`]: previous };
+    persistLayout();
+  }
+  steps.value = [...steps.value.filter(s => s.id !== stepId), workflowStep];
+}
+
+/** Stop a step firing its event, which ends the chain there. */
+async function clearStepEmit({ id, eventId, workspaceId, title, body, assignee, allowAllCommands }) {
+  try {
+    await replaceStep(id, { eventId, workspaceId, emitEventId: '', title, body, assignee, allowAllCommands });
+  } catch (e) {
+    notifyError(e.message);
+    await loadSteps(); // the delete may have landed
   }
 }
 
@@ -729,6 +747,16 @@ const NODE_LOOK = {
   step: 'bg-white dark:bg-zinc-900 border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-600',
   global: 'bg-gray-50/60 dark:bg-zinc-900/40 border-dashed border-gray-300 dark:border-zinc-700',
 };
+// On a phone a branch hangs on the line a workspace's forks do: the line this
+// far into the card above, and the card this much further in.
+const RAIL = 10;
+const INDENT = 24;
+const railLeft = (level, depth) => `${(level - depth) * INDENT + RAIL - 1}px`;
+const RAIL_LINE = 'lg:hidden absolute -top-[17px] border-l-2 border-gray-300 dark:border-zinc-700';
+
+const CARD_BUTTON = 'size-6 pointer-coarse:w-10 pointer-coarse:h-11 shrink-0 inline-flex items-center justify-center rounded-lg cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25';
+const STEP_BUTTON = `${CARD_BUTTON} text-gray-400 dark:text-zinc-500 hover:text-gray-800 dark:hover:text-zinc-100`;
+
 const TOKEN_CHIP = 'text-[10px] font-mono text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/40 px-1.5 py-0.5 rounded transition-colors';
 
 const isEvent = (node) => node.kind === 'event' || node.kind === 'global-event';
@@ -800,7 +828,6 @@ function confirmDeleteStep(step) {
 
 async function handleDeleteStep() {
   if (deletingStep.value) await removeStep(deletingStep.value);
-  closeStepForm();
   showDeleteStepModal.value = false;
   deletingStep.value = null;
 }
@@ -879,7 +906,7 @@ onWebMCPChange(async () => {
         <!-- Columns joined by arrows on a wide screen. Below lg the same boxes
              stack in reading order, so nothing scrolls sideways. -->
         <div class="lg:overflow-auto custom-scrollbar lg:border lg:border-gray-200 lg:dark:border-zinc-800 lg:rounded-xl lg:bg-gray-50/50 lg:dark:bg-zinc-950/50">
-          <div class="relative flex flex-col gap-2.5 lg:block lg:w-[var(--canvas-w)] lg:h-[var(--canvas-h)]" :style="{ '--canvas-w': graph.width + 'px', '--canvas-h': graph.height + 'px' }">
+          <div class="relative flex flex-col gap-4 lg:block lg:w-[var(--canvas-w)] lg:h-[var(--canvas-h)]" :style="{ '--canvas-w': graph.width + 'px', '--canvas-h': graph.height + 'px' }">
             <!-- Edges. currentColor + a text class is how the rest of the app
                  gets theme-aware SVG. -->
             <svg class="hidden lg:block absolute inset-0 pointer-events-none text-gray-300 dark:text-zinc-600" :width="graph.width" :height="graph.height">
@@ -901,26 +928,21 @@ onWebMCPChange(async () => {
             </svg>
 
             <div
-              v-for="node in graph.nodes"
+              v-for="{ node, depth, link, rails } in stack"
               :key="nodeKey(node)"
               data-test="workflow-node"
-              class="relative lg:absolute lg:left-[var(--x)] lg:top-[var(--y)] lg:w-[var(--w)] h-[68px] px-3.5 flex flex-col justify-center gap-1 select-none rounded-xl border transition-colors lg:cursor-grab lg:active:cursor-grabbing"
-              :style="{ '--x': node.x + 'px', '--y': node.y + 'px', '--w': node.width + 'px' }"
+              class="relative ml-[var(--indent)] lg:ml-0 lg:absolute lg:left-[var(--x)] lg:top-[var(--y)] lg:w-[var(--w)] h-[68px] px-3.5 flex flex-col justify-center gap-1 select-none rounded-xl border transition-colors lg:cursor-grab lg:active:cursor-grabbing"
+              :style="{ '--x': node.x + 'px', '--y': node.y + 'px', '--w': node.width + 'px', '--indent': depth * INDENT + 'px' }"
               :class="NODE_LOOK[node.kind]"
+              @click="pressCard(node)"
               @pointerdown="startNodeDrag(node, $event)"
               @mouseenter="tooltipStore.show($event, nodeTooltip(node), 'top')"
               @mouseleave="tooltipStore.hide()">
-              <!-- The whole box opens its step. Under what else is in it, so a
-                   link on the box still takes its own clicks. -->
-              <button
-                v-if="node.kind === 'step'"
-                type="button"
-                data-test="step-edit"
-                :aria-label="`Edit step: ${node.title}`"
-                @click="openStepFormForEdit(node.step)"
-                class="absolute inset-0 rounded-xl cursor-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"></button>
+              <span v-for="level in rails" :key="level" data-test="stack-rail" :class="RAIL_LINE" class="-bottom-px" :style="{ left: railLeft(level, depth) }"></span>
+              <span v-if="link === 'line'" data-test="stack-line" :class="RAIL_LINE" class="h-4" :style="{ left: railLeft(depth, depth) }"></span>
+              <span v-else-if="link === 'elbow'" data-test="stack-elbow" :class="RAIL_LINE" class="h-[50px] w-3.5 border-b-2 rounded-bl-sm" :style="{ left: railLeft(depth - 1, depth) }"></span>
 
-              <div class="flex items-center gap-2 h-5 text-xs text-gray-500 dark:text-zinc-400 pointer-events-none">
+              <div class="flex items-center gap-2 h-5 text-xs text-gray-500 dark:text-zinc-400">
                 <span v-if="isEvent(node)" data-test="node-badge" class="shrink-0 text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded text-violet-700 dark:text-violet-300 bg-violet-100 dark:bg-violet-900/40">{{ node.isStart ? 'Start event' : 'Event' }}</span>
                 <template v-else>
                   <span v-if="node.trigger?.targetKind" data-test="node-badge" class="shrink-0 text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded text-gray-500 dark:text-zinc-400 bg-gray-100 dark:bg-zinc-800">{{ kindOf(node.trigger).makes }}</span>
@@ -933,24 +955,39 @@ onWebMCPChange(async () => {
                   type="button"
                   data-test="step-add"
                   :aria-label="`Add a step to ${node.label}`"
-                  @click="openStepFormForNew(node.eventId)"
+                  @click.stop="openStepFormForNew(node.eventId)"
                   @pointerdown.stop
-                  class="ml-auto -mr-2 size-7 pointer-coarse:size-11 pointer-coarse:-mr-3.5 shrink-0 inline-flex items-center justify-center rounded-lg pointer-events-auto cursor-pointer text-violet-500 dark:text-violet-400 hover:bg-violet-100 dark:hover:bg-violet-900/40 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40">
+                  :class="CARD_BUTTON"
+                  class="ml-auto -mr-1 pointer-coarse:-mr-3 text-violet-500 dark:text-violet-400 hover:bg-violet-100 dark:hover:bg-violet-900/40">
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                 </button>
+                <span v-else-if="node.kind === 'step'" class="ml-auto -mr-1 pointer-coarse:-mr-3 shrink-0 flex" @click.stop @pointerdown.stop>
+                  <button v-if="node.step.emitEventId" type="button" data-test="step-clear" :aria-label="`Stop firing ${eventName(node.step.emitEventId)}`" :class="STEP_BUTTON" @click="clearStepEmit(node.step)"
+                          @mouseenter="tooltipStore.show($event, `Clear: stop firing ${eventName(node.step.emitEventId)}`, 'top')" @mouseleave="tooltipStore.hide()">
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.181 8.68a4.503 4.503 0 0 1 1.903 6.405m-9.768-2.782L3.56 14.06a4.5 4.5 0 0 0 6.364 6.365l3.129-3.129m5.614-5.615 1.757-1.757a4.5 4.5 0 0 0-6.364-6.365l-4.5 4.5c-.258.26-.479.541-.661.84m1.903 6.405a4.495 4.495 0 0 1-1.242-.88 4.483 4.483 0 0 1-1.062-1.683m6.587 2.345 5.907 5.907m-5.907-5.907L8.898 8.898M2.991 2.99 8.898 8.9" /></svg>
+                  </button>
+                  <button type="button" data-test="step-edit" :aria-label="`Edit step: ${node.title}`" :class="STEP_BUTTON" @click="openStepFormForEdit(node.step)"
+                          @mouseenter="tooltipStore.show($event, 'Edit step', 'top')" @mouseleave="tooltipStore.hide()">
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" /></svg>
+                  </button>
+                  <button type="button" data-test="step-delete" :aria-label="`Remove step: ${node.title}`" :class="STEP_BUTTON" class="hover:text-red-500 dark:hover:text-red-400" @click="confirmDeleteStep(node.step)"
+                          @mouseenter="tooltipStore.show($event, 'Remove step', 'top')" @mouseleave="tooltipStore.hide()">
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                  </button>
+                </span>
                 <!-- Managed on the event, not here: link out rather than
                      offering an edit this view cannot save. -->
                 <router-link
                   v-else-if="node.kind === 'global'"
                   :to="`/events/${node.eventId}`"
                   @pointerdown.stop
-                  class="ml-auto shrink-0 pointer-events-auto text-[9px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 transition-colors">
+                  class="ml-auto shrink-0 text-[9px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 transition-colors">
                   global
                 </router-link>
               </div>
               <p
                 data-test="node-title"
-                class="truncate text-[13px] leading-5 font-semibold pointer-events-none"
+                class="truncate text-[13px] leading-5 font-semibold"
                 :class="isEvent(node) ? 'font-mono text-violet-700 dark:text-violet-300' : 'text-gray-900 dark:text-zinc-100'">{{ isEvent(node) ? node.label : node.title }}</p>
             </div>
           </div>
@@ -1128,7 +1165,6 @@ onWebMCPChange(async () => {
       </div>
 
       <template #footer>
-        <button v-if="stepForm.mode === 'edit'" type="button" data-test="step-delete" class="sm:mr-auto" :class="QUIET_DANGER_BUTTON" @click="confirmDeleteStep(steps.find((s) => s.id === stepForm.stepId))">Remove</button>
         <button type="button" :class="CANCEL_BUTTON" @click="closeStepForm">Cancel</button>
         <button type="submit" data-test="step-save" :disabled="savingStep" :class="PRIMARY_BUTTON">{{ savingStep ? 'Saving…' : (stepForm.mode === 'edit' ? 'Save' : 'Add step') }}</button>
       </template>

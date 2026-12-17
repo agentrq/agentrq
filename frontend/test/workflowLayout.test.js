@@ -12,7 +12,7 @@ import {
   enforceEdgeGaps,
   nodeWidth,
   sharedWidth,
-  stackOrder,
+  stackRows,
 } from '../src/composables/useWorkflowLayout'
 
 describe('nodeWidth', () => {
@@ -36,9 +36,11 @@ describe('nodeWidth', () => {
     expect(nodeWidth({ kind: 'event', label: 'qa', title })).toBe(MIN_NODE_WIDTH)
   })
 
-  it('makes room for the link beside a global subscriber', () => {
-    const label = 'agentrq-release-engineering'
-    expect(nodeWidth({ kind: 'global', label })).toBeGreaterThan(nodeWidth({ kind: 'step', label }))
+  it('makes room for what shares the name line: a step\'s controls, a global subscriber\'s link', () => {
+    const label = 'agentrq-release-team' // fits the minimum on its own
+    expect(nodeWidth({ kind: 'event', label })).toBe(MIN_NODE_WIDTH)
+    expect(nodeWidth({ kind: 'step', label })).toBeGreaterThan(MIN_NODE_WIDTH)
+    expect(nodeWidth({ kind: 'global', label })).toBeGreaterThan(MIN_NODE_WIDTH)
   })
 
   it('stops growing, leaving the rest to the tooltip', () => {
@@ -63,24 +65,39 @@ describe('sharedWidth', () => {
   })
 })
 
-describe('stackOrder', () => {
-  const ids = (nodes) => nodes.map((n) => n.id).join(' ')
-  const graph = (names, links) => {
+describe('stackRows', () => {
+  // "ab" is an edge from a to b; a row reads id, depth, link, rails.
+  const rows = (names, links) => {
     const nodes = names.split(' ').map((id) => ({ id }))
     const by = Object.fromEntries(nodes.map((n) => [n.id, n]))
-    return [nodes, links.split(' ').filter(Boolean).map((l) => ({ from: by[l[0]], to: by[l[1]] }))]
+    const edges = links.split(' ').filter(Boolean).map((l) => ({ from: by[l[0]], to: by[l[1]] }))
+    return stackRows(nodes, edges).map(({ node, depth, link, rails }) => [node.id, depth, link, rails.join()].join(' ').trim())
   }
 
-  it('reads a branch to its end before the next one', () => {
-    expect(ids(stackOrder(...graph('a e f b c d g', 'ab ac be cf ed fg')))).toBe('a b e d c f g')
+  it('keeps a chain at one level, each box joined to the one above', () => {
+    expect(rows('a b c', 'ab bc')).toEqual(['a 0', 'b 0 line', 'c 0 line'])
+  })
+
+  it('indents a branch and reads it to its end, its line running on to the next', () => {
+    expect(rows('a c e b d', 'ab ac bd ce')).toEqual([
+      'a 0',
+      'b 1 elbow 0', 'd 1 line 0',
+      'c 1 elbow', 'e 1 line',
+    ])
+  })
+
+  it('carries the outer line past a branch inside a branch', () => {
+    expect(rows('a b c d e', 'ab ac bd be')).toEqual([
+      'a 0', 'b 1 elbow 0', 'd 2 elbow 0,1', 'e 2 elbow 0', 'c 1 elbow',
+    ])
   })
 
   it('lists a box two branches join on once, under the first', () => {
-    expect(ids(stackOrder(...graph('a b c d', 'ab ac bd cd')))).toBe('a b d c')
+    expect(rows('a b c d', 'ab ac bd cd')).toEqual(['a 0', 'b 1 elbow 0', 'd 1 line 0', 'c 1 elbow'])
   })
 
   it('still lists every box of a cycle', () => {
-    expect(ids(stackOrder(...graph('a b', 'ab ba')))).toBe('a b')
+    expect(rows('a b', 'ab ba')).toEqual(['a 0', 'b 0 line'])
   })
 })
 

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * How wide a workflow canvas box is, where each column starts, and the order
- * the boxes stack in on a phone.
+ * How wide a workflow canvas box is, where each column starts, and how the
+ * boxes stack on a phone.
  *
  * Boxes used to be a fixed 200px, which cut names to about ten characters,
  * and on a phone there is no hover to show the rest. Edges anchor to a box's
@@ -25,6 +25,7 @@ const NAME_CHAR = 7; // text-xs
 const PADDING = 28 + 2; // px-3.5 plus the border
 const LOGO = 18 + 8; // the agent's icon and gap-2
 const GLOBAL_LINK = 8 + 54;
+const STEP_BUTTONS = 8 + 3 * 24; // clear, edit and remove
 
 /**
  * The width a canvas box needs to show its two lines without truncating.
@@ -36,7 +37,7 @@ export function nodeWidth(node) {
   const label = String(node?.label ?? '').length;
   let text = label * EVENT_CHAR;
   if (node?.kind === 'step' || node?.kind === 'global') {
-    const name = LOGO + label * NAME_CHAR + (node.kind === 'global' ? GLOBAL_LINK : 0);
+    const name = LOGO + label * NAME_CHAR + (node.kind === 'global' ? GLOBAL_LINK : STEP_BUTTONS);
     text = Math.max(name, String(node.title ?? '').length * TITLE_CHAR);
   }
   return Math.ceil(Math.min(MAX_NODE_WIDTH, Math.max(MIN_NODE_WIDTH, PADDING + text)));
@@ -50,27 +51,42 @@ export function sharedWidth(nodes) {
 /**
  * The boxes from top to bottom for a phone, which stacks them: each one
  * followed by what it leads to, so a branch reads to its end before the next.
+ * Only a branch indents, as a workspace's forks do, so a long chain keeps its
+ * width. A box two branches join on is listed once, under the first.
  *
  * @param {Array<object>} nodes
  * @param {Array<{from: object, to: object}>} edges
- * @returns {Array<object>} every node once
+ * @returns {Array<{node: object, depth: number, link: ''|'line'|'elbow', rails: number[]}>}
+ *   how far in the box sits, what joins it to the one it follows, and the
+ *   levels whose line runs past it to a later branch
  */
-export function stackOrder(nodes, edges) {
+export function stackRows(nodes, edges) {
   const next = new Map(nodes.map((node) => [node, []]));
   const reached = new Set();
   for (const { from, to } of edges) {
     next.get(from).push(to);
     reached.add(to);
   }
-  const ordered = new Set();
-  const visit = (node) => {
-    if (ordered.has(node)) return;
-    ordered.add(node);
-    next.get(node).forEach(visit);
+  const listed = new Set();
+  const rows = [];
+  const visit = (node, depth, link, rails) => {
+    if (listed.has(node)) return;
+    listed.add(node);
+    rows.push({ node, depth, link, rails });
+    const children = next.get(node).filter((child) => !listed.has(child));
+    if (children.length < 2) {
+      children.forEach((child) => visit(child, depth, 'line', rails));
+      return;
+    }
+    // Only an event branches, and each thing it starts is started by it alone,
+    // so no branch lists a later one and the last is always known.
+    children.forEach((child, i) => {
+      visit(child, depth + 1, 'elbow', i < children.length - 1 ? [...rails, depth] : rails);
+    });
   };
-  nodes.filter((node) => !reached.has(node)).forEach(visit);
-  nodes.forEach(visit); // what only a cycle reaches
-  return [...ordered];
+  nodes.filter((node) => !reached.has(node)).forEach((node) => visit(node, 0, '', []));
+  nodes.forEach((node) => visit(node, 0, '', [])); // what only a cycle reaches
+  return rows;
 }
 
 /**

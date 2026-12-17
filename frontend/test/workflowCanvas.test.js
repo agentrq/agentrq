@@ -92,6 +92,16 @@ describe('the cards', () => {
     expect($$('agent-logo')).toHaveLength(1)
   })
 
+  it('hang a branch on the line a workspace\'s forks do, and join a chain with a short one', async () => {
+    await mount()
+    const links = $$('workflow-node').map((n) => ['elbow', 'line', 'rail'].filter((l) => n.querySelector(`[data-test="stack-${l}"]`)).join('+'))
+    expect(links).toEqual(['', 'elbow+rail', 'line+rail', 'line+rail', 'elbow'])
+    expect($$('workflow-node').map((n) => n.style.getPropertyValue('--indent'))).toEqual(['0px', '24px', '24px', '24px', '24px'])
+    // Every piece of a branch's line is at one x, whichever card draws it.
+    const x = (name) => $$(name).map((l) => l.style.left)
+    expect(new Set([...x('stack-elbow'), ...x('stack-rail')])).toEqual(new Set(['-15px']))
+  })
+
   it('are all one width, so they line up', async () => {
     await mount()
     expect(new Set($$('workflow-node').map((n) => n.style.getPropertyValue('--w'))).size).toBe(1)
@@ -116,6 +126,8 @@ describe('the cards', () => {
     const global = $$('workflow-node')[1]
     expect(global.querySelector('a').getAttribute('href')).toBe('/events/e1')
     expect(global.querySelector('button')).toBeNull()
+    await click(global)
+    expect($('step-form')).toBeNull()
     // Published outside this workflow, so no step of it can hang off it.
     expect($$('step-add')).toHaveLength(1)
   })
@@ -132,7 +144,6 @@ describe('the step form', () => {
     await mount()
     await click($$('step-add')[1])
     expect($('step-form').textContent).toContain('When published fires')
-    expect($('step-delete')).toBeNull()
 
     await submit()
     expect(toasts.notifyError).toHaveBeenLastCalledWith('Choose a workspace')
@@ -160,28 +171,21 @@ describe('the step form', () => {
     expect([...$('step-emit').options].map((o) => o.textContent)).toEqual(['No event', 'passed'])
   })
 
-  it('clears the event a step fires', async () => {
+  it('changes the event a step fires', async () => {
     await mount()
     await click($$('step-edit')[0])
     expect($('step-emit').value).toBe('e2')
-    await set($('step-emit'), '')
+    await set($('step-emit'), 'e3')
     await submit()
     expect(api.deleteWorkflowStep).toHaveBeenCalledWith('wf1', 's1')
-    expect(api.createWorkflowStep.mock.calls[0][1]).toMatchObject({ title: 'Write the guide', emitEventId: '' })
-    expect(titles()).not.toContain('published')
+    expect(api.createWorkflowStep.mock.calls[0][1]).toMatchObject({ title: 'Write the guide', emitEventId: 'e3' })
+    expect(titles()).toContain('passed')
   })
 
-  it('removes a step once confirmed, and closes', async () => {
+  it('opens from a press anywhere on the card', async () => {
     await mount()
-    await click($$('step-edit')[2])
-    await click($('step-delete'))
-    expect(api.deleteWorkflowStep).not.toHaveBeenCalled()
-    const confirm = [...document.querySelectorAll('[role=dialog]')].at(-1)
-    expect(confirm.textContent).toContain('Remove Step')
-    await click([...confirm.querySelectorAll('button')].at(-1))
-    expect(api.deleteWorkflowStep).toHaveBeenCalledWith('wf1', 's2')
-    expect($('step-form')).toBeNull()
-    expect(titles()).not.toContain('Test it')
+    await click($$('workflow-node')[1])
+    expect($('step-form').querySelector('input[type=text]').value).toBe('Write the guide')
   })
 
   it('inserts what the event carried, and closes on Cancel', async () => {
@@ -204,6 +208,54 @@ describe('the step form', () => {
   })
 })
 
+describe('a step\'s own controls', () => {
+  it('say what they do', async () => {
+    await mount()
+    const show = vi.spyOn(useTooltipStore(pinia), 'show')
+    for (const name of ['step-clear', 'step-edit', 'step-delete']) {
+      $(name).dispatchEvent(new MouseEvent('mouseenter'))
+      $(name).dispatchEvent(new MouseEvent('mouseleave'))
+    }
+    expect(show.mock.calls.map((c) => c[1])).toEqual(['Clear: stop firing published', 'Edit step', 'Remove step'])
+    // Only the step that fires an event has one to clear.
+    expect($$('step-clear')).toHaveLength(1)
+    expect($$('step-edit')).toHaveLength(3)
+  })
+
+  it('clear the event it fires, keeping the rest and where it was put', async () => {
+    server.workflow.layout = JSON.stringify({ 'step:s1': { x: 400, y: 90 } })
+    await mount()
+    await click($('step-clear'))
+    expect(api.deleteWorkflowStep).toHaveBeenCalledWith('wf1', 's1')
+    expect(api.createWorkflowStep).toHaveBeenCalledWith('wf1', {
+      eventId: 'e1', workspaceId: 'w1', emitEventId: '', title: 'Write the guide', body: 'do it', assignee: 'agent', allowAllCommands: false,
+    })
+    expect(JSON.parse(api.updateWorkflow.mock.calls[0][1].layout)).toEqual({ 'step:new': { x: 400, y: 90 } })
+    expect(titles()).not.toContain('published')
+    expect($('step-form')).toBeNull()
+  })
+
+  it('read the steps again when clearing fails half way', async () => {
+    await mount()
+    api.createWorkflowStep.mockRejectedValueOnce(new Error('no room'))
+    api.fetchWorkflowSteps.mockClear()
+    await click($('step-clear'))
+    expect(toasts.notifyError).toHaveBeenCalledWith('no room')
+    expect(api.fetchWorkflowSteps).toHaveBeenCalled()
+  })
+
+  it('remove the step once confirmed', async () => {
+    await mount()
+    await click($$('step-delete')[2])
+    expect(api.deleteWorkflowStep).not.toHaveBeenCalled()
+    const confirm = document.querySelector('[role=dialog]')
+    expect(confirm.textContent).toContain('Remove Step')
+    await click([...confirm.querySelectorAll('button')].at(-1))
+    expect(api.deleteWorkflowStep).toHaveBeenCalledWith('wf1', 's2')
+    expect(titles()).not.toContain('Test it')
+  })
+})
+
 describe('moving a card', () => {
   const layout = () => JSON.parse(api.updateWorkflow.mock.calls.at(-1)[1].layout)
 
@@ -212,18 +264,17 @@ describe('moving a card', () => {
     expect($('layout-reset')).toBeNull()
     const card = $$('workflow-node')[1]
     card.style.position = 'absolute' // what lg:absolute does on a wide screen
-    const edit = card.querySelector('[data-test="step-edit"]')
     const left = parseInt(card.style.getPropertyValue('--x'))
     const top = parseInt(card.style.getPropertyValue('--y'))
 
-    pointer(edit, 'pointerdown', 100, 100)
+    pointer(card, 'pointerdown', 100, 100)
     pointer(window, 'pointermove', 130, 150)
     pointer(window, 'pointerup', 130, 150)
-    await click(edit)
+    await click(card)
     expect(layout()).toEqual({ 'step:s1': { x: left + 30, y: top + 50 } })
     expect($('step-form')).toBeNull()
 
-    await click(edit)
+    await click(card)
     expect($('step-form')).not.toBeNull()
     await click([...$('step-form').querySelectorAll('button')].find((b) => b.textContent === 'Cancel'))
 
@@ -236,20 +287,19 @@ describe('moving a card', () => {
     await mount()
     const card = $$('workflow-node')[1]
     card.style.position = 'absolute'
-    const edit = card.querySelector('[data-test="step-edit"]')
-    pointer(edit, 'pointerdown', 100, 100)
+    pointer(card, 'pointerdown', 100, 100)
     pointer(window, 'pointermove', 102, 101)
     pointer(window, 'pointerup', 102, 101)
-    await click(edit)
+    await click(card)
     expect(api.updateWorkflow).not.toHaveBeenCalled()
     expect($('step-form')).not.toBeNull()
   })
 
-  it('leaves the + and the global link to their own presses', async () => {
+  it('leaves the controls of a card to their own presses', async () => {
     server.triggers = { e1: [{ id: 't1', eventId: 'e1', workspaceId: 'w1', title: 'Log it' }] }
     await mount()
     $$('workflow-node').forEach((n) => { n.style.position = 'absolute' })
-    for (const target of [$('step-add'), el.querySelector('a[href="/events/e1"]')]) {
+    for (const target of [$('step-add'), $('step-edit'), el.querySelector('a[href="/events/e1"]')]) {
       pointer(target, 'pointerdown', 100, 100)
       pointer(window, 'pointermove', 200, 200)
       pointer(window, 'pointerup', 200, 200)
