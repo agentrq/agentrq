@@ -79,9 +79,9 @@ func TestAProviderSignInCarriesTheChosenRegion(t *testing.T) {
 		}{
 			"?region=us&redirect_url=/a": {usAndEU, "signUp:us:" + name + ":/a", true},
 			// Another region's account is made by that region's server alone.
-			"?region=eu&redirect_url=/a":  {usAndEU, name + ":/a", false},
-			"?redirect_url=/a":            {usAndEU, name + ":/a", false},
-			"?region=us&redirect_url=/b":  {nil, name + ":/b", false},
+			"?region=eu&redirect_url=/a": {usAndEU, name + ":/a", false},
+			"?redirect_url=/a":           {usAndEU, name + ":/a", false},
+			"?region=us&redirect_url=/b": {nil, name + ":/b", false},
 		} {
 			app, _ := regionApp("", tc.regions, nil)
 			resp := regionGet(t, app, http.MethodGet, "/auth/"+path+"/login"+query, "")
