@@ -6,17 +6,22 @@ package supervisor
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
 // MCPConfigName is the file claude-code reads from its working directory.
 const MCPConfigName = ".mcp.json"
+
+// workspaceID is how the server spells a workspace's id: 11 base62 characters.
+var workspaceID = regexp.MustCompile(`^[0-9A-Za-z]{11}$`)
 
 // MCPServer is one entry in that file.
 type MCPServer struct {
@@ -49,7 +54,7 @@ var (
 
 // WriteMCPConfig puts the MCP endpoints the agent is to have where it will
 // find them. It returns the path and the names it replaced: entries that
-// pointed at another endpoint, so the daemon can say so.
+// pointed at another workspace or server, so the daemon can say so.
 //
 // Usually one entry, the workspace's own. A "supervisor" workspace also gets
 // the account-wide server, and the backend decides that by sending its URL.
@@ -105,7 +110,7 @@ func WriteMCPConfig(dir string, entries ...MCPEntry) (path string, replaced []st
 			}
 			// Only the token differs on an earlier launch's entry, and that
 			// is not worth saying.
-			if endpointDiffers(existing.URL, e.URL) {
+			if targetDiffers(existing.URL, e.URL) {
 				replaced = append(replaced, e.Name)
 			}
 		}
@@ -189,14 +194,51 @@ func objectKeys(obj json.RawMessage) []string {
 	return keys
 }
 
-// endpointDiffers reports whether two MCP URLs name different endpoints. The
-// query, which holds the token, is not compared: an entry an earlier launch
-// wrote with an older token is still this workspace's.
-func endpointDiffers(got, want string) bool {
+// targetDiffers reports whether two MCP URLs reach different endpoints, or
+// different workspaces at one endpoint: every workspace may share one URL, and
+// then only the token names it. A newer token for the same workspace is no
+// difference, and neither is a token that names none.
+func targetDiffers(got, want string) bool {
 	g, gotErr := url.Parse(got)
 	w, wantErr := url.Parse(want)
-	return gotErr != nil || wantErr != nil ||
-		g.Scheme != w.Scheme || g.Host != w.Host || g.Path != w.Path
+	if gotErr != nil || wantErr != nil ||
+		g.Scheme != w.Scheme || g.Host != w.Host || g.Path != w.Path {
+		return true
+	}
+	from, to := tokenWorkspace(g), tokenWorkspace(w)
+	return from != "" && to != "" && from != to
+}
+
+// tokenWorkspace is the id of the workspace an MCP URL's token names, "" when
+// it names none. The token is not verified, so the answer is only good for
+// telling the person about a switch, never for deciding access.
+func tokenWorkspace(u *url.URL) string {
+	parts := strings.Split(u.Query().Get("token"), ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Workspace string   `json:"wid"`
+		Audience  []string `json:"aud"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	if claims.Workspace != "" {
+		return claims.Workspace
+	}
+	// A token from before the wid claim names it in the audience, next to
+	// markers such as "access". The supervisor's carries a prefix.
+	for _, aud := range claims.Audience {
+		if id := strings.TrimPrefix(aud, "workspace:"); workspaceID.MatchString(id) {
+			return id
+		}
+	}
+	return ""
 }
 
 // writePrivate replaces a file with content only its owner can read.

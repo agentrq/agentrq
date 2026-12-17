@@ -296,6 +296,27 @@ func TestAForkOfAPlainFolderReplacesAnEntryWithoutGit(t *testing.T) {
 	}
 }
 
+// Every workspace may share one URL, so a fork's folder that holds its parent's
+// entry differs from the fork's own by the token alone.
+func TestAForkSaysItReplacedItsParentsEntryAtTheSameURL(t *testing.T) {
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	s.Home = t.TempDir()
+	target := filepath.Join(s.Home, ".agentrq", "forks", forkID)
+	writeFile(t, filepath.Join(target, MCPConfigName),
+		`{"mcpServers":{"agentrq-workspace":{"type":"http","url":"`+sharedURL(`{"wid":"0inioPIhhbt"}`)+`"}}}`)
+
+	req := forkRequest(t, 1, t.TempDir())
+	req.MCPURL = sharedURL(`{"wid":"0jUM5wEc1Hl"}`)
+	sess, err := s.Start(t.Context(), "work", req)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if n := noticeWith(sess, "replaced in this fork's folder"); n == "" {
+		t.Errorf("notices = %q, want the replacement said", sess.Notices())
+	}
+}
+
 func TestAForkThatCannotBeMadeIsRefused(t *testing.T) {
 	st := &recordingStarter{}
 	s := New(st.start, 0, 0)
@@ -515,7 +536,7 @@ func noticeWith(sess *Session, text string) string {
 	return ""
 }
 
-func TestEndpointDiffers(t *testing.T) {
+func TestTargetDiffersByEndpoint(t *testing.T) {
 	const got = "https://a.example.com/mcp/1?token=old"
 	for want, differs := range map[string]bool{
 		"https://a.example.com/mcp/1?token=new": false,
@@ -524,11 +545,11 @@ func TestEndpointDiffers(t *testing.T) {
 		"http://a.example.com/mcp/1":            true,
 		"://bad":                                true,
 	} {
-		if endpointDiffers(got, want) != differs {
+		if targetDiffers(got, want) != differs {
 			t.Errorf("%s: differs = %v, want %v", want, !differs, differs)
 		}
 	}
-	if !endpointDiffers("://bad", "https://a.example.com/mcp/1") {
+	if !targetDiffers("://bad", "https://a.example.com/mcp/1") {
 		t.Error("an unreadable URL was taken for the same endpoint")
 	}
 }
