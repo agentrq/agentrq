@@ -19,6 +19,18 @@ license:
   edition: ${AGENTRQ_LICENSE_EDITION:}
   key: ${AGENTRQ_LICENSE_KEY:}
 
+# Regions: separate deployments, each with its own database, that a person
+# chooses between. The list is entered on the setup step or /admin/config, the
+# same on every one of them; empty, there are no regions and nothing changes.
+# current is the region this server is in, one of the list's ids, and home
+# whether it also serves the addresses that name no region. Both differ per
+# deployment, so they are read from env vars only and never stored. current
+# can't change once the server has accounts.
+regions:
+  current: "${AGENTRQ_REGION:}"
+  home: ${AGENTRQ_REGION_HOME:false}
+  list: []
+
 ssl:
   enabled: ${AGENTRQ_SSL_ENABLED:false}
   cacheDir: ${AGENTRQ_SSL_CACHE_DIR:/_certs}

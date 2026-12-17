@@ -44,6 +44,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
 	"github.com/agentrq/agentrq/backend/internal/controller/pub"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
+	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/controller/siteshare"
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
@@ -87,6 +88,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	svclimit "github.com/agentrq/agentrq/backend/internal/service/ratelimit"
+	"github.com/agentrq/agentrq/backend/internal/service/region"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/scheduler"
 	"github.com/agentrq/agentrq/backend/internal/service/server"
@@ -123,6 +125,8 @@ type (
 		} `yaml:"app"`
 		// License is the edition the admin chose, and its key.
 		License license.Config `yaml:"license"`
+		// Regions are those a person can choose, and the one this server is in.
+		Regions region.Config `yaml:"regions"`
 		SSL     struct {
 			Enabled            bool   `yaml:"enabled"`
 			CacheDir           string `yaml:"cacheDir"`
@@ -249,6 +253,9 @@ type (
 		// LicenseSvc is the license Load read, which an admin's save
 		// changes; nil, New makes it from License.
 		LicenseSvc license.Service `yaml:"-"`
+		// RegionCtrl is the regions Load started the server with; nil, there
+		// are none.
+		RegionCtrl regionctrl.Controller `yaml:"-"`
 		// The built web app, served at the root; main passes the copy built
 		// into the binary.
 		Web fs.FS `yaml:"-"`
@@ -930,6 +937,7 @@ func New(cfg Config) (*App, error) {
 		AddOns:           addOnNames(addOns),
 		AppConfig:        cfg.AppConfig,
 		License:          cfg.LicenseSvc,
+		Regions:          cfg.RegionCtrl,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		OAuth2Logins:     oauth2Logins,
 	}); err != nil {
@@ -1121,6 +1129,7 @@ func New(cfg Config) (*App, error) {
 		Router:    finalRouter,
 		Probes:    map[string]http.Handler{health.LivePath: probes, health.ReadyPath: probes},
 		CertStore: certStore,
+		Listening: recordRegion(appCtx, cfg.RegionCtrl),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server service: %w", err)
