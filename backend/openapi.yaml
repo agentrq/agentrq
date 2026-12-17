@@ -64,6 +64,9 @@ paths:
                 properties:
                   rootLoginEnabled: { type: boolean }
                   githubLoginEnabled: { type: boolean }
+                  googleLoginEnabled:
+                    type: boolean
+                    description: False when Google sign-in has no client ID, so the login page shows no Google button.
                   oauth2Providers:
                     type: array
                     description: Sign-in providers besides Google and GitHub, added by the operator.

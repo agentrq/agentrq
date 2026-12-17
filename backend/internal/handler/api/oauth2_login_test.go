@@ -178,3 +178,37 @@ func TestAuthConfigListsOAuth2Providers(t *testing.T) {
 		t.Errorf("oauth2Providers = %s, want %s", got, want)
 	}
 }
+
+// Google is offered only with a client ID: without one its sign-in could
+// only fail at Google, so the page shows no button and the route refuses.
+func TestGoogleLoginNeedsAClientID(t *testing.T) {
+	config := func(h *handler) map[string]any {
+		app := fiber.New()
+		app.Get("/auth/config", h.authConfig())
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/config", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	if got := config(&handler{})["googleLoginEnabled"]; got != false {
+		t.Errorf("googleLoginEnabled without a client ID = %v, want false", got)
+	}
+	if got := config(&handler{googleClientID: "g"})["googleLoginEnabled"]; got != true {
+		t.Errorf("googleLoginEnabled with a client ID = %v, want true", got)
+	}
+
+	app := fiber.New()
+	app.Get("/auth/google/login", (&handler{auth: &mockAuthService{}}).googleLogin())
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/google/login", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("status without a client ID = %d, want 403", resp.StatusCode)
+	}
+}
