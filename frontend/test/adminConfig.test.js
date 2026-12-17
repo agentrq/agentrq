@@ -577,6 +577,39 @@ describe('AdminConfigView sign-in providers', () => {
     expect(qa(el, 'config-callback-copy').every((b) => !b.disabled)).toBe(true)
   })
 
+  // The home region also signs people in at its address with no region, where
+  // desktop apps and extensions start, so each provider needs a callback there.
+  it('shows a sign-in callback URL at each address the server names, also after a save', async () => {
+    const list = [{ id: 'us', name: 'US' }]
+    const regions = (signInUrls) => ({ key: 'regions', value: { list }, env: { current: 'us', home: true }, appUrl: signInUrls[0], signInUrls })
+    const configs = [...withProviders([provider]), regions(['https://us.app.example', 'https://app.example'])]
+    configs[1].value.google = { clientId: '', clientSecret: '' }
+    const { el } = await openAuth({
+      [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]],
+      [`PUT ${CONFIGS}/regions`]: [[regions(['https://us.app.example', 'https://app.example', 'https://other.example']), 200]],
+    })
+    const google = () => qa(el, 'config-group').find((g) => g.querySelector('legend').textContent.includes('auth.google'))
+    const shown = () => qa(google(), 'config-callback-url').map((u) => [u.querySelector('p').textContent, u.querySelector('code').textContent])
+    expect(shown()).toEqual([
+      ['Callback URL', 'https://us.app.example/api/v1/auth/google/callback'],
+      ['Callback URL at app.example', 'https://app.example/api/v1/auth/google/callback'],
+    ])
+    expect(qa(q(el, 'config-list-item'), 'config-callback-url').map((u) => u.querySelector('code').textContent)).toEqual([
+      'https://us.app.example/api/v1/auth/oauth2/gitlab/callback', 'https://app.example/api/v1/auth/oauth2/gitlab/callback',
+    ])
+    await openTab(el, 'regions')
+    const name = q(el, 'config-regions.list.0.name')
+    name.value = 'America'
+    name.dispatchEvent(new Event('input'))
+    await settle()
+    q(el, 'config-save').click()
+    await settle()
+    await openTab(el, 'auth')
+    expect(shown().map(([, url]) => url)).toEqual([
+      'https://us.app.example/api/v1/auth/google/callback', 'https://app.example/api/v1/auth/google/callback', 'https://other.example/api/v1/auth/google/callback',
+    ])
+  })
+
   it("shows the GitHub App's callback URL, under Features", async () => {
     const configs = [withProviders([])[0], { key: 'githubApp', value: { enabled: false, appId: '', slug: '', clientId: '', clientSecret: MASK, privateKey: MASK } }]
     const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })

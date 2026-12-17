@@ -243,6 +243,9 @@ const orderedKeys = computed(() => {
 // The web app's address with the config as stored, which a callback URL starts with.
 const baseUrl = inject('configBaseUrl', { value: '' })
 
+// The addresses a sign-in finishes at, the web app's first; none before they load.
+const signInUrls = inject('configSignInUrls', { value: [] })
+
 // The server's own region, which its list of regions must include.
 const ownRegion = inject('configOwnRegion', { value: '' })
 
@@ -265,19 +268,30 @@ const LISTS = {
 const at = (path) => `${(baseUrl.value || window.location.origin).replace(/\/+$/, '')}${path}`
 
 /**
+ * A sign-in provider's callback URL at each address a sign-in finishes at: in
+ * the home region a second one, where desktop apps and extensions sign in.
+ */
+const signInCallbacks = (path, hint) => {
+  const [first, ...more] = signInUrls.value.length ? signInUrls.value : [baseUrl.value || window.location.origin]
+  const url = (base) => `${base.replace(/\/+$/, '')}${path}`
+  return [
+    { label: 'Callback URL', hint, url: url(first) },
+    ...more.map((base) => ({
+      label: `Callback URL at ${new URL(base).host}`,
+      hint: 'Add this one too: this region also signs people in at this address, where desktop apps and browser extensions start.',
+      url: url(base),
+    })),
+  ]
+}
+
+/**
  * The URLs a block's app must be registered with at its provider, shown at
  * the top of the block, by setting path: what each is called there, and where.
  */
 const URLS = {
-  'auth.google': () => [
-    { label: 'Callback URL', hint: 'Add this as an authorized redirect URI of the OAuth client in the Google Cloud console.', url: at('/api/v1/auth/google/callback') },
-  ],
-  'auth.github': () => [
-    { label: 'Callback URL', hint: 'Set this as the authorization callback URL of the GitHub OAuth app.', url: at('/api/v1/auth/github/callback') },
-  ],
-  'auth.oauth2Providers': (item) => [
-    { label: 'Callback URL', hint: 'Register this as the redirect (callback) URL of the OAuth app at the provider.', url: at(`/api/v1/auth/oauth2/${item.id || '<id>'}/callback`) },
-  ],
+  'auth.google': () => signInCallbacks('/api/v1/auth/google/callback', 'Add this as an authorized redirect URI of the OAuth client in the Google Cloud console.'),
+  'auth.github': () => signInCallbacks('/api/v1/auth/github/callback', 'Add this as an authorization callback URL of the GitHub OAuth app.'),
+  'auth.oauth2Providers': (item) => signInCallbacks(`/api/v1/auth/oauth2/${item.id || '<id>'}/callback`, 'Register this as the redirect (callback) URL of the OAuth app at the provider.'),
   githubApp: () => [
     { label: 'Callback URL', hint: 'Set this as the GitHub App\'s callback URL, and turn on "Request user authorization (OAuth) during installation". Give the app read-only Contents permission.', url: at('/github/callback') },
   ],

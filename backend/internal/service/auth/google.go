@@ -33,12 +33,12 @@ func NewGoogle(clientID, clientSecret, redirectURL string) Service {
 	}
 }
 
-func (s *googleService) GetAuthURL(state string) string {
-	return s.config.AuthCodeURL(state, oauth2.AccessTypeOffline)
+func (s *googleService) GetAuthURL(state, callbackURL string) string {
+	return s.config.AuthCodeURL(state, append(backTo(callbackURL), oauth2.AccessTypeOffline)...)
 }
 
-func (s *googleService) Exchange(ctx context.Context, code string) (*User, error) {
-	token, err := s.config.Exchange(ctx, code)
+func (s *googleService) Exchange(ctx context.Context, code, callbackURL string) (*User, error) {
+	token, err := s.config.Exchange(ctx, code, backTo(callbackURL)...)
 	if err != nil {
 		return nil, fmt.Errorf("google oauth exchange: %w", err)
 	}

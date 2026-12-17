@@ -136,11 +136,10 @@ taken. `us` and `eu` below are examples.
 | Agents' MCP (workspaces) | `https://mcp.example.com/mcp/workspace` | `https://us.mcp.example.com/mcp/workspace` |
 
 One region is the **home region**. It also answers at `app.example.com` and
-`mcp.example.com`, so links and machines set up before the regions keep
-working there. A desktop app or the Chrome extension needs the region's own
-address, where the session is: see
-[Integrations under regions](#integrations-under-regions). Make exactly one region home: the others refuse
-those two names. A server that ran before you added regions becomes the home
+`mcp.example.com`, so links, machines, desktop apps and extensions set up
+before the regions keep working there: a sign-in started at `app.example.com`
+finishes there. Make exactly one region home: the others refuse those two
+names. A server that ran before you added regions becomes the home
 region.
 
 A server asked for another region's host refuses, with a message that names
@@ -214,21 +213,24 @@ server_name eu.app.example.com eu.mcp.example.com;
 
 ### 5. Sign-in providers
 
-Each region signs people in at its own host, so every provider needs each
-region's callback URL:
+A sign-in finishes at the address it started at, so every provider needs a
+callback URL at each region's host, and the home region's needs a second one
+at `app.example.com`:
 
-- Google: add one authorized redirect URI per region,
-  `https://us.app.example.com/api/v1/auth/google/callback` and
+- Google: add each as an authorized redirect URI,
+  `https://us.app.example.com/api/v1/auth/google/callback`,
+  `https://app.example.com/api/v1/auth/google/callback` and
   `https://eu.app.example.com/api/v1/auth/google/callback`. One Google client
   can hold them all.
-- GitHub: an OAuth app takes one callback URL, so create one app per region,
-  each with `https://<region>.app.example.com/api/v1/auth/github/callback`.
-- A provider added on `/admin/config`:
-  `https://<region>.app.example.com/api/v1/auth/oauth2/<id>/callback`.
+- GitHub: add each as a callback URL of the OAuth app, which takes up to ten,
+  with `/api/v1/auth/github/callback`; or create one app per region.
+- A provider added on `/admin/config`: the same addresses, with
+  `/api/v1/auth/oauth2/<id>/callback`.
 
 Each region stores its own settings, so add the provider on each region's
 `/admin/config` too, with the id and secret that region uses. The **Auth** tab
-there shows that region's callback URL for each provider.
+there shows that region's callback URLs for each provider, both of them in the
+home region.
 
 ### 6. List the regions, in every region
 
@@ -334,9 +336,9 @@ below stands for any domain that is not on the internet.
 - **Hooks** and **invitations** give out links at the region's app host:
   nothing to set.
 - **The desktop app** connects to the person's region,
-  `https://<region>.app.example.com`, in the home region too: a profile left at
-  `app.example.com` never sees the session. On a server with regions its
-  sign-in page shows the region, and **Change** moves the profile to another.
+  `https://<region>.app.example.com`, or for the home region
+  `app.example.com` too. On a server with regions its sign-in page shows the
+  region, and **Change** moves the profile to another.
 - **The Chrome extension**: Options, **Region**, lists the server's regions;
   choosing one saves that region's address.
 - **Machines** enroll with the command their region's web app gives, which

@@ -100,7 +100,7 @@ func providerAt(srv *httptest.Server) Service {
 }
 
 func TestOAuth2AuthURL(t *testing.T) {
-	got, err := url.Parse(NewOAuth2(validProvider(), "https://app.example/cb").GetAuthURL("st"))
+	got, err := url.Parse(NewOAuth2(validProvider(), "https://app.example/cb").GetAuthURL("st", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +109,9 @@ func TestOAuth2AuthURL(t *testing.T) {
 		q.Get("redirect_uri") != "https://app.example/cb" || q.Get("scope") != "openid email" || q.Get("response_type") != "code" {
 		t.Errorf("auth URL = %s", got)
 	}
+	if got, _ := url.Parse(NewOAuth2(validProvider(), "https://app.example/cb").GetAuthURL("st", "https://us.app.example/cb")); got.Query().Get("redirect_uri") != "https://us.app.example/cb" {
+		t.Errorf("auth URL sent elsewhere = %s", got)
+	}
 }
 
 func TestOAuth2Exchange(t *testing.T) {
@@ -116,7 +119,7 @@ func TestOAuth2Exchange(t *testing.T) {
 
 	t.Run("reads the verified user", func(t *testing.T) {
 		srv := userInfoServer(t, http.StatusOK, `{"sub":"42","email":"a@b.com","email_verified":true,"name":"Ada","picture":"https://p/x.png"}`)
-		u, err := providerAt(srv).Exchange(ctx, "c1")
+		u, err := providerAt(srv).Exchange(ctx, "c1", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -127,11 +130,11 @@ func TestOAuth2Exchange(t *testing.T) {
 
 	t.Run("takes a verified claim sent as a string, and names the user by username or email", func(t *testing.T) {
 		srv := userInfoServer(t, http.StatusOK, `{"sub":"1","email":"a@b.com","email_verified":"true","preferred_username":"ada"}`)
-		if u, err := providerAt(srv).Exchange(ctx, "c1"); err != nil || u.Name != "ada" {
+		if u, err := providerAt(srv).Exchange(ctx, "c1", ""); err != nil || u.Name != "ada" {
 			t.Errorf("user = %+v, %v; want the username", u, err)
 		}
 		srv = userInfoServer(t, http.StatusOK, `{"sub":"1","email":"a@b.com","email_verified":true}`)
-		if u, err := providerAt(srv).Exchange(ctx, "c1"); err != nil || u.Name != "a@b.com" {
+		if u, err := providerAt(srv).Exchange(ctx, "c1", ""); err != nil || u.Name != "a@b.com" {
 			t.Errorf("user = %+v, %v; want the email", u, err)
 		}
 	})
@@ -144,7 +147,7 @@ func TestOAuth2Exchange(t *testing.T) {
 			`{"sub":"1","email_verified":true}`,
 		} {
 			srv := userInfoServer(t, http.StatusOK, body)
-			if _, err := providerAt(srv).Exchange(ctx, "c1"); !errors.Is(err, ErrEmailNotVerified) {
+			if _, err := providerAt(srv).Exchange(ctx, "c1", ""); !errors.Is(err, ErrEmailNotVerified) {
 				t.Errorf("%s: err = %v, want ErrEmailNotVerified", body, err)
 			}
 		}
@@ -152,15 +155,15 @@ func TestOAuth2Exchange(t *testing.T) {
 
 	t.Run("fails on a refused code, a failing or garbled userinfo", func(t *testing.T) {
 		srv := userInfoServer(t, http.StatusOK, `{}`)
-		if _, err := providerAt(srv).Exchange(ctx, "bad"); err == nil || !strings.Contains(err.Error(), "gitlab oauth exchange") {
+		if _, err := providerAt(srv).Exchange(ctx, "bad", ""); err == nil || !strings.Contains(err.Error(), "gitlab oauth exchange") {
 			t.Errorf("refused code: err = %v", err)
 		}
 		srv = userInfoServer(t, http.StatusInternalServerError, `{}`)
-		if _, err := providerAt(srv).Exchange(ctx, "c1"); err == nil || !strings.Contains(err.Error(), "userinfo status: 500") {
+		if _, err := providerAt(srv).Exchange(ctx, "c1", ""); err == nil || !strings.Contains(err.Error(), "userinfo status: 500") {
 			t.Errorf("failing userinfo: err = %v", err)
 		}
 		srv = userInfoServer(t, http.StatusOK, `not json`)
-		if _, err := providerAt(srv).Exchange(ctx, "c1"); err == nil || !strings.Contains(err.Error(), "decode userinfo") {
+		if _, err := providerAt(srv).Exchange(ctx, "c1", ""); err == nil || !strings.Contains(err.Error(), "decode userinfo") {
 			t.Errorf("garbled userinfo: err = %v", err)
 		}
 	})
@@ -169,7 +172,7 @@ func TestOAuth2Exchange(t *testing.T) {
 		srv := userInfoServer(t, http.StatusOK, `{}`)
 		p := validProvider()
 		p.TokenURL, p.UserInfoURL = srv.URL+"/token", "http://127.0.0.1:1/userinfo"
-		if _, err := NewOAuth2(p, "https://app.example/cb").Exchange(ctx, "c1"); err == nil || !strings.Contains(err.Error(), "get userinfo") {
+		if _, err := NewOAuth2(p, "https://app.example/cb").Exchange(ctx, "c1", ""); err == nil || !strings.Contains(err.Error(), "get userinfo") {
 			t.Errorf("err = %v", err)
 		}
 	})

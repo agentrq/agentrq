@@ -91,3 +91,10 @@ func appURL(c config.Service) string {
 	cfg, _ := LoadConfig(c)
 	return newDeployment(cfg).AppURL()
 }
+
+// signInURLs are the web app's addresses a sign-in finishes at under c, as
+// stored.
+func signInURLs(c config.Service) []string {
+	cfg, _ := LoadConfig(c)
+	return newDeployment(cfg).SignInURLs()
+}

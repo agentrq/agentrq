@@ -725,7 +725,7 @@ func TestTheAppURLFollowsTheStoredConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		return fmt.Sprintf("https://%d.example", len(r.List))
-	}})
+	}, SignInURLs: func(config.Service) []string { return []string{"https://a.example", "https://b.example"} }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -749,8 +749,17 @@ func TestTheAppURLFollowsTheStoredConfig(t *testing.T) {
 	if got := urls(); got["regions"] != "https://0.example" || got["smtp"] != "" {
 		t.Fatalf("before: %v", got)
 	}
+	blocks, err := c.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range blocks {
+		if carries := b.Key == "app" || b.Key == "regions"; carries != (len(b.SignInURLs) == 2) {
+			t.Errorf("%s: sign-in URLs %q", b.Key, b.SignInURLs)
+		}
+	}
 	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "regions", Value: json.RawMessage(`{"list":[{"id":"us","name":"US"}]}`)})
-	if err != nil || saved.AppURL != "https://1.example" {
+	if err != nil || saved.AppURL != "https://1.example" || len(saved.SignInURLs) != 2 {
 		t.Fatalf("saved: %+v, %v", saved, err)
 	}
 	if got := urls(); got["regions"] != "https://1.example" {

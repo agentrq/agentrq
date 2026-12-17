@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -308,5 +309,38 @@ func TestCheckConfig(t *testing.T) {
 func TestNoStorageCreatesNothing(t *testing.T) {
 	if s, err := noStorage(); s != nil || err != nil {
 		t.Fatalf("noStorage = %v, %v", s, err)
+	}
+}
+
+// The admin page gives each sign-in provider a callback URL at every address
+// a sign-in finishes at: in the home region, its own and the one with no region.
+func TestTheConfigNamesWhereASignInFinishes(t *testing.T) {
+	for _, tc := range []struct {
+		home string
+		want []string
+	}{
+		{"true", []string{"https://us.app.example.com", "https://app.example.com"}},
+		{"false", []string{"https://us.app.example.com"}},
+	} {
+		setConfigEnv(t)
+		t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
+		t.Setenv("AGENTRQ_DOMAIN", "example.com")
+		t.Setenv("AGENTRQ_BASE_URL", "https://us.app.example.com")
+		t.Setenv("AGENTRQ_REGION", "us")
+		t.Setenv("AGENTRQ_REGION_HOME", tc.home)
+		cfg, err := Load(bundledConfig(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocks, err := cfg.AppConfig.List(context.Background())
+		cfg.DB.Close(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range blocks {
+			if want := map[string][]string{"app": tc.want, "regions": tc.want}[b.Key]; !slices.Equal(b.SignInURLs, want) {
+				t.Errorf("home %s: %s's sign-in URLs = %q, want %q", tc.home, b.Key, b.SignInURLs, want)
+			}
+		}
 	}
 }

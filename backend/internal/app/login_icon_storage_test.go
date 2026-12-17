@@ -68,7 +68,7 @@ func TestNewOAuth2Logins(t *testing.T) {
 	if len(got) != 1 || got[0].ID != "gitlab" || got[0].Name != "GitLab" || got[0].IconURL != "https://i/x" {
 		t.Fatalf("logins = %+v", got)
 	}
-	u, _ := url.Parse(got[0].Service.GetAuthURL("st"))
+	u, _ := url.Parse(got[0].Service.GetAuthURL("st", ""))
 	if cb := u.Query().Get("redirect_uri"); cb != "https://app.example/api/v1/auth/oauth2/gitlab/callback" {
 		t.Errorf("callback = %q", cb)
 	}

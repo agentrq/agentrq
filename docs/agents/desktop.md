@@ -43,7 +43,9 @@ drift apart silently.
   (`frontend/src/utils/markdown.js`); clicking it is a bridge request.
 - **Another region is another server: move the profile, never leave.** The
   sign-in page moves to a region with `connection.save(appUrl)`; a link to its
-  address would open the browser, where the app's session is not.
+  address would open the browser, where the app's session is not. The home
+  region's address with no region is the home region, not another: a sign-in
+  finishes where it started (`hosts.SignInOrigin`), so never move a profile off it.
 - **Copying goes through the shell on desktop.** `navigator.clipboard.writeText`
   throws in a window that is not frontmost, so `writeClipboard` prefers
   `window.agentrq.clipboard`.

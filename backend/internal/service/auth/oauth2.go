@@ -105,12 +105,12 @@ func NewOAuth2(p OAuth2Provider, redirectURL string) Service {
 	}
 }
 
-func (s *oauth2Service) GetAuthURL(state string) string {
-	return s.config.AuthCodeURL(state)
+func (s *oauth2Service) GetAuthURL(state, callbackURL string) string {
+	return s.config.AuthCodeURL(state, backTo(callbackURL)...)
 }
 
-func (s *oauth2Service) Exchange(ctx context.Context, code string) (*User, error) {
-	token, err := s.config.Exchange(ctx, code)
+func (s *oauth2Service) Exchange(ctx context.Context, code, callbackURL string) (*User, error) {
+	token, err := s.config.Exchange(ctx, code, backTo(callbackURL)...)
 	if err != nil {
 		return nil, fmt.Errorf("%s oauth exchange: %w", s.id, err)
 	}

@@ -31,13 +31,17 @@ import (
 type mockAuthService struct {
 	auth.Service
 	exchangeFunc func(ctx context.Context, code string) (*auth.User, error)
+	// callbacks are the callback URLs each call was given, in order.
+	callbacks []string
 }
 
-func (m *mockAuthService) GetAuthURL(state string) string {
+func (m *mockAuthService) GetAuthURL(state, callbackURL string) string {
+	m.callbacks = append(m.callbacks, callbackURL)
 	return "https://google.com/auth?state=" + state
 }
 
-func (m *mockAuthService) Exchange(ctx context.Context, code string) (*auth.User, error) {
+func (m *mockAuthService) Exchange(ctx context.Context, code, callbackURL string) (*auth.User, error) {
+	m.callbacks = append(m.callbacks, callbackURL)
 	return m.exchangeFunc(ctx, code)
 }
 

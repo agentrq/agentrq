@@ -32,12 +32,12 @@ func NewGitHub(clientID, clientSecret, redirectURL string) Service {
 	}
 }
 
-func (s *githubService) GetAuthURL(state string) string {
-	return s.config.AuthCodeURL(state)
+func (s *githubService) GetAuthURL(state, callbackURL string) string {
+	return s.config.AuthCodeURL(state, backTo(callbackURL)...)
 }
 
-func (s *githubService) Exchange(ctx context.Context, code string) (*User, error) {
-	token, err := s.config.Exchange(ctx, code)
+func (s *githubService) Exchange(ctx context.Context, code, callbackURL string) (*User, error) {
+	token, err := s.config.Exchange(ctx, code, backTo(callbackURL)...)
 	if err != nil {
 		return nil, fmt.Errorf("github oauth exchange: %w", err)
 	}

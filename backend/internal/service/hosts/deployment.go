@@ -70,6 +70,40 @@ func (d Deployment) AppOrigins() []string {
 	return origins
 }
 
+// SignInOrigin is the web app's origin a sign-in addressed at host finishes
+// at, for its session to land where it started: in the home region, which
+// answers at its region's host and at the one with no region, the one of those
+// host is. None elsewhere, and for any other host, which the request names and
+// so is never taken; such a sign-in finishes at BaseURL's.
+func (d Deployment) SignInOrigin(host string) string {
+	if d.Region == "" || !d.Home {
+		return ""
+	}
+	host = strings.ToLower(host)
+	for _, o := range d.AppOrigins() {
+		if u, err := url.Parse(o); err == nil && u.Host == host {
+			return o
+		}
+	}
+	return ""
+}
+
+// SignInURLs are the web app's addresses a sign-in finishes at, AppURL first:
+// in the home region, also its other host's, at which each provider needs a
+// callback URL of its own.
+func (d Deployment) SignInURLs() []string {
+	urls := []string{d.AppURL()}
+	if d.Region == "" || !d.Home {
+		return urls
+	}
+	for _, o := range d.AppOrigins() {
+		if u := o + d.BasePath; !slices.Contains(urls, u) {
+			urls = append(urls, u)
+		}
+	}
+	return urls
+}
+
 // OwnAppURL is the web app's at its region's own host, at BaseURL's port and
 // with the base path: in the home region, not the host with no region, which
 // another region may answer at later. BaseURL without regions.
