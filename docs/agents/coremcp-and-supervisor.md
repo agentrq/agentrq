@@ -7,10 +7,11 @@
 Every account gets a "supervisor" workspace auto-created on signup
 (`internal/controller/crud/user.go`, `FindOrCreateUser`). Its `.mcp.json`
 carries a *second* server entry, named `agentrq`, pointing at coremcp
-(`/mcp`, no workspace id) alongside its own normal per-workspace one — wired in
-`frontend/src/composables/useWorkspaceSettings.js` (`buildSupervisorMcpUrl`,
-`buildMcpServers`). That is the only wiring a coremcp addition needs; nothing
-per-workspace has to change for it to be reachable.
+(`/mcp`) alongside the workspace one every agent gets (`/mcp/workspace`). A
+launch sends both URLs (`URLs.Core` and `URLs.Workspace` in
+`controller/agentlaunch`) and the daemon writes them. That is the only wiring a
+coremcp addition needs; nothing per-workspace has to change for it to be
+reachable.
 
 **Adding or renaming a *tool*** here means updating `SUPERVISOR_TOOLS`
 (`desktop/src/main/extensions/servers.js`), which

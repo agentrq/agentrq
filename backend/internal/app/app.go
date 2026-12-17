@@ -517,7 +517,7 @@ func New(cfg Config) (*App, error) {
 	// before the controller, which runs their parts; their host reads it
 	// once it exists.
 	addOnSvc := &addOnServices{
-		cfg: cfg, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
+		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
 		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.WorkspaceTokenKey,
 	}
 	addOns, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)

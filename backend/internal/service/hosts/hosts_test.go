@@ -116,6 +116,37 @@ func TestNewRefusesAnotherRegionsBaseURL(t *testing.T) {
 	}
 }
 
+func TestAppOrigins(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		d    Deployment
+		want []string
+	}{
+		{"no region", Deployment{Domain: "Example.com", BaseURL: "https://App.example.com"}, []string{"https://app.example.com"}},
+		{"the app at the bare domain", Deployment{Domain: "example.com", BaseURL: "https://example.com"}, []string{"https://example.com", "https://app.example.com"}},
+		{"home region", Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com", Region: "us", Home: true}, []string{"https://us.app.example.com", "https://app.example.com"}},
+		{"home region, served at the name with no region", Deployment{Domain: "example.com", BaseURL: "https://app.example.com", Region: "us", Home: true}, []string{"https://app.example.com", "https://us.app.example.com"}},
+		{"not the home region", Deployment{Domain: "example.com", BaseURL: "https://eu.app.example.com", Region: "eu"}, []string{"https://eu.app.example.com"}},
+		{"a base path", Deployment{Domain: "example.com", BaseURL: "https://app.example.com/agentrq"}, []string{"https://app.example.com"}},
+		{"local", Deployment{Domain: "localhost", BaseURL: "http://localhost:3000"}, []string{"http://localhost:3000"}},
+		{"no domain", Deployment{BaseURL: "http://10.0.0.5:3000"}, []string{"http://10.0.0.5:3000"}},
+		{"a base URL with no host", Deployment{Domain: "example.com", BaseURL: "/agentrq", Secure: true}, []string{"https://app.example.com"}},
+		{"a port", Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com:8443", Region: "us", Home: true}, []string{"https://us.app.example.com:8443", "https://app.example.com:8443"}},
+	} {
+		if got := tt.d.AppOrigins(); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: AppOrigins = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestLicenseDomain(t *testing.T) {
+	for d, want := range map[string]string{"Example.com": "example.com", "localhost": "", "localhost:3000": "", "127.0.0.1": "", "": ""} {
+		if got := (Deployment{Domain: d}).LicenseDomain(); got != want {
+			t.Errorf("%q: LicenseDomain = %q, want %q", d, got, want)
+		}
+	}
+}
+
 func TestDefaultAppURL(t *testing.T) {
 	for _, tt := range []struct {
 		d    Deployment

@@ -91,8 +91,20 @@ type Host struct {
 	DB func(ctx context.Context) *gorm.DB
 	// NextID is a new id, unique across the server's instances.
 	NextID func() int64
-	// Origin is the web app's, which the add-on's links start with.
+	// Origin is the web app's address, which the add-on's links start with:
+	// its own region's, on a server in one.
 	Origin string
+	// Origins are the origins of this server's web app, Origin's first: a link
+	// whose origin is one of them, under Origin's path, is the server's own.
+	// In a region they are the region's and, in the home region, the one with
+	// no region too; never another region's. Each is a lowercase
+	// scheme://host[:port], with no path. Hosts the app is also allowed at,
+	// such as app.allowedHosts, are not among them.
+	Origins []string
+	// Domain is the server's domain, lowercase: the same in every region, so
+	// one license key that names it covers them all. Empty for a local
+	// server, which has no domain a key can name.
+	Domain string
 	// LicenseKey is the server's own license key, as its admin saved it:
 	// the key an add-on whose own key is empty checks instead.
 	LicenseKey string
