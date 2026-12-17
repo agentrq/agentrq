@@ -101,16 +101,23 @@ const (
 	SupervisorLaunchTokenTTL = 30 * 24 * time.Hour
 )
 
-// SupervisorResource is the supervisor's audience. SupervisorLaunchToken is
+// SupervisorResource is the supervisor's audience, and
+// SupervisorResourceReadOnly its reads alone. SupervisorLaunchToken is
 // the token type of a launch token, the one that may outlive an access token.
 // A launch token also names its supervisor workspace, as
 // launchWorkspacePrefix and the workspace's base62 id: resetting that id
 // revokes it. The ':' keeps it from ever reading as a workspace's audience.
 const (
-	SupervisorResource    = "coremcp"
-	SupervisorLaunchToken = "launch"
-	launchWorkspacePrefix = "workspace:"
+	SupervisorResource         = "coremcp"
+	SupervisorResourceReadOnly = "coremcp:read"
+	SupervisorLaunchToken      = "launch"
+	launchWorkspacePrefix      = "workspace:"
 )
+
+// IsSupervisor reports whether a token is the supervisor's, of any type.
+func IsSupervisor(claims *Claims) bool {
+	return HasAudience(claims, SupervisorResource) || HasAudience(claims, SupervisorResourceReadOnly)
+}
 
 // LaunchWorkspaceID is the base62 workspace id a launch token names, "" when
 // it names none.

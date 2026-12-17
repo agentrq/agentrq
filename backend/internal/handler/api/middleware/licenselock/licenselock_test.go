@@ -27,7 +27,7 @@ func serve(h http.Handler, path string) *httptest.ResponseRecorder {
 
 func TestALockedServerRefusesTheUsersAPIAndTheAgents(t *testing.T) {
 	h := New(state{Edition: license.Commercial, Status: license.StatusExpired, Locked: true}, []string{"mcp.example.com"})(ok)
-	for _, p := range []string{"/api/v1/workspaces", "/API/v1/Workspaces", "/api/acp/v1", "/api/v1/daemon/connect", "/mcp", "/mcp/abc",
+	for _, p := range []string{"/api/v1/workspaces", "/API/v1/Workspaces", "/api/acp/v1", "/api/v1/daemon/connect", "/mcp", "/mcp/abc", "/mcp/workspace", "/mcp/workspace/",
 		"/slack/events", "/slack/commands", "/slack/interactions", "/slack/oauth/callback"} {
 		rec := serve(h, p)
 		if rec.Code != http.StatusForbidden || rec.Header().Get(Header) != "locked" ||
@@ -46,7 +46,7 @@ func TestALockedServerRefusesTheUsersAPIAndTheAgents(t *testing.T) {
 // paths alone would let through.
 func TestALockedServerRefusesEveryPathOnCoreMCPsHost(t *testing.T) {
 	h := New(state{Edition: license.Commercial, Status: license.StatusInvalid, Locked: true}, []string{"mcp.example.com"})(ok)
-	for _, u := range []string{"https://mcp.example.com/", "https://MCP.Example.com:8443/", "https://mcp.example.com/oauth2/token", "https://mcp.example.com/robots.txt"} {
+	for _, u := range []string{"https://mcp.example.com/", "https://MCP.Example.com:8443/", "https://mcp.example.com/oauth2/token", "https://mcp.example.com/mcp/workspace", "https://mcp.example.com/robots.txt"} {
 		if rec := serve(h, u); rec.Code != http.StatusForbidden || rec.Header().Get(Header) != "locked" {
 			t.Errorf("%s = %d, want the lock", u, rec.Code)
 		}

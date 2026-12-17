@@ -757,3 +757,15 @@ func TestTheAppURLFollowsTheStoredConfig(t *testing.T) {
 		t.Fatalf("after: %v", got)
 	}
 }
+
+// A block yaml no longer has as settings can't be laid under the stored one.
+func TestListRefusesABaseItCannotRead(t *testing.T) {
+	db := testDB(t)
+	if _, err := newTestController(t, db, testBase(t, baseYAML), nil).Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	broken := newTestController(t, db, testBase(t, strings.Replace(baseYAML, "smtp:\n  host: mail\n  port: 587\n", "smtp: 5\n", 1)), nil)
+	if _, err := broken.List(context.Background()); err == nil || !strings.Contains(err.Error(), "smtp") {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -69,6 +69,12 @@ func TestAServerInARegion(t *testing.T) {
 			t.Errorf("%s: POST / = %d %q, want CoreMCP's challenge", host, rec.Code, rec.Header().Get("WWW-Authenticate"))
 		}
 	}
+	for _, host := range []string{"us.mcp.example.com", "mcp.example.com"} {
+		want := `resource_metadata="https://` + host + `/.well-known/oauth-protected-resource/mcp/workspace"`
+		if rec := get("https://" + host + "/mcp/workspace"); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Header().Get("WWW-Authenticate"), want) {
+			t.Errorf("%s: /mcp/workspace = %d %q", host, rec.Code, rec.Header().Get("WWW-Authenticate"))
+		}
+	}
 	if rec := get("https://eu.app.example.com/"); rec.Code != http.StatusMisdirectedRequest {
 		t.Errorf("another region's host = %d", rec.Code)
 	}

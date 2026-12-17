@@ -77,7 +77,10 @@ type Params struct {
 	// network-backed resolver is used when nil.
 	CIMD    auth.CIMDResolver
 	BaseURL string
-	Mux     *http.ServeMux
+	// CoreMCPHosts are the hosts CoreMCP answers on at every path but
+	// /mcp/workspace; none on a local domain.
+	CoreMCPHosts []string
+	Mux          *http.ServeMux
 }
 
 type Handler interface{}
@@ -123,6 +126,8 @@ func New(p Params) (Handler, error) {
 	// We handle both exact and trailing slash versions to be robust.
 	p.Mux.Handle("/mcp/{workspaceID}", corsWrapper(h.streamableHandler()))
 
+	h.mountStatic(p.Mux, p.CoreMCPHosts)
+
 	// discovery endpoints (path-based)
 	p.Mux.Handle("/mcp/{workspaceID}/.well-known/oauth-authorization-server", corsWrapper(h.oauthMetadataHandler()))
 	// RFC 8414 §3.1: the well-known suffix MUST be inserted between the host
@@ -146,6 +151,10 @@ func New(p Params) (Handler, error) {
 // workspaceIDFromParam parses the base62 workspace ID from the route or base36 from host.
 func workspaceIDFromParam(r *http.Request) int64 {
 	idStr := r.PathValue("workspaceID")
+	if idStr == staticSegment {
+		// It reads as base62, but names the URL every workspace shares.
+		return 0
+	}
 	if idStr != "" {
 		return monoflake.IDFromBase62(idStr).Int64()
 	}
@@ -202,12 +211,16 @@ func oauthIdentityFor(r *http.Request, workspaceID int64) oauthIdentity {
 	// path segment has to be part of both identifiers or all workspaces would
 	// claim the same identity. RFC 8414 §3.1 and RFC 9728 §3.1 both insert the
 	// well-known suffix between the host and that path component.
-	wsPath := "/mcp/" + monoflake.ID(workspaceID).String()
+	return pathIdentity(baseURL, "/mcp/"+monoflake.ID(workspaceID).String())
+}
+
+// pathIdentity is the identity of the MCP endpoint at path on baseURL.
+func pathIdentity(baseURL, path string) oauthIdentity {
 	return oauthIdentity{
 		baseURL:  baseURL,
-		issuer:   baseURL + wsPath,
-		resource: baseURL + wsPath,
-		prmURL:   baseURL + "/.well-known/oauth-protected-resource" + wsPath,
+		issuer:   baseURL + path,
+		resource: baseURL + path,
+		prmURL:   baseURL + "/.well-known/oauth-protected-resource" + path,
 	}
 }
 
@@ -217,11 +230,15 @@ func oauthIdentityFor(r *http.Request, workspaceID int64) oauthIdentity {
 // scope such as openid or offline_access without reading ours.
 const oauthScope = "mcp"
 
+const (
+	msgTokenRequired = "situational security: mission token required"
+	msgUnauthorized  = "situational security: unauthorized"
+)
+
 // challengeUnauthorized writes the RFC 9728 §5.1 challenge that tells an
 // unauthenticated client exactly where to find our metadata, instead of making
 // it guess well-known paths.
-func challengeUnauthorized(w http.ResponseWriter, r *http.Request, workspaceID int64, message string) {
-	id := oauthIdentityFor(r, workspaceID)
+func challengeUnauthorized(w http.ResponseWriter, id oauthIdentity, message string) {
 	w.Header().Set("WWW-Authenticate", fmt.Sprintf(
 		`Bearer realm=%q, resource_metadata=%q, scope=%q`, id.resource, id.prmURL, oauthScope))
 	sendJSONRPCError(w, message, jsonrpc.CodeInvalidRequest, http.StatusUnauthorized)
@@ -337,8 +354,7 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 	})
 }
 
-// streamableHandler serves GET (the push stream), POST (messages) and DELETE
-// through the workspace server's Streamable HTTP handler.
+// streamableHandler serves the workspace the path or the host names.
 func (h *handler) streamableHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		workspaceID := workspaceIDFromParam(r)
@@ -346,86 +362,70 @@ func (h *handler) streamableHandler() http.Handler {
 			sendJSONRPCError(w, "invalid workspace id", jsonrpc.CodeInvalidParams, http.StatusBadRequest)
 			return
 		}
+		logCall(r)
 
-		// Log all incoming MCP calls with headers
-		ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
-		for k, v := range r.Header {
-			if strings.ToLower(k) == "authorization" {
-				ev = ev.Str("h_"+strings.ToLower(k), "[REDACTED]")
-				continue
-			}
-			ev = ev.Str("h_"+strings.ToLower(k), strings.Join(v, ", "))
-		}
-		ev.Msg("MCP call")
-
-		// 1. Mandatory token check if workspace has it in DB
-		queryToken := getTokenVal(r)
-		userID := ""
-		if queryToken == "" {
-			challengeUnauthorized(w, r, workspaceID, "situational security: mission token required")
+		token := getTokenVal(r)
+		if token == "" {
+			challengeUnauthorized(w, oauthIdentityFor(r, workspaceID), msgTokenRequired)
 			return
 		}
-
-		// 2. Mandatory Mcp-Session-Id for non-initialize requests
-		sessionID := r.Header.Get("Mcp-Session-Id")
-
-		var body []byte
-		if r.Method == "POST" {
-			body, _ = io.ReadAll(r.Body)
-			r.Body = io.NopCloser(bytes.NewBuffer(body))
-		}
-
-		// Try to identify user if not already set by secret
+		userID := h.identifyUser(r.Context(), workspaceID, token)
 		if userID == "" {
-			if queryToken != "" {
-				userID = h.identifyUser(r.Context(), workspaceID, queryToken)
-			}
-		}
-
-		// Final check: userID must be set
-		if userID == "" {
-			challengeUnauthorized(w, r, workspaceID, "situational security: unauthorized")
+			challengeUnauthorized(w, oauthIdentityFor(r, workspaceID), msgUnauthorized)
 			return
 		}
-
-		// Authorization: verify that the user has access to this workspace
-		if ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
-			sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
-			return
+		claims, err := h.tokenSvc.ValidateToken(token)
+		if err != nil || claims == nil {
+			// It lapsed since the check above, which did identify the user.
+			claims = &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: userID}}
 		}
-
-		srv := h.mcpManager.Get(workspaceID, userID)
-		zlog.Debug().Int64("workspace_id", workspaceID).Str("user_id", userID).Str("method", r.Method).Msg("MCP streamable handler")
-
-		// Create a new context with claims if we have them
-		ctx := r.Context()
-		var requestClaims *auth.Claims
-		if claims, err := h.tokenSvc.ValidateToken(queryToken); err == nil {
-			requestClaims = claims
-		}
-		if requestClaims == nil && userID != "" {
-			requestClaims = &auth.Claims{
-				RegisteredClaims: jwt.RegisteredClaims{Subject: userID},
-			}
-		}
-		if requestClaims != nil {
-			ctx = context.WithValue(ctx, auth.CtxKeyMCPClaims, requestClaims)
-		}
-
-		if r.Method == "POST" {
-			// Custom handling for the channel notifications the mcp package
-			// does not know about: it rejects them as unsupported methods
-			// before any middleware sees them.
-			if method, ok := customNotificationMethod(body); ok {
-				zlog.Debug().Str("session_id", sessionID).Str("method", method).Msg("Handling custom channel notification")
-				srv.HandleCustomNotification(ctx, sessionID, body)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusOK)
-				return
-			}
-		}
-		srv.Handler().ServeHTTP(w, r.WithContext(ctx))
+		h.serveWorkspace(w, r, workspaceID, claims)
 	})
+}
+
+// logCall logs an MCP call with its headers, the credentials left out: a browser
+// sends its session cookie here too.
+func logCall(r *http.Request) {
+	ev := zlog.Debug().Str("method", r.Method).Str("path", r.URL.Path).Str("remote", r.RemoteAddr)
+	for k, v := range r.Header {
+		if k == "Authorization" || k == "Cookie" {
+			ev = ev.Str("h_"+strings.ToLower(k), "[REDACTED]")
+			continue
+		}
+		ev = ev.Str("h_"+strings.ToLower(k), strings.Join(v, ", "))
+	}
+	ev.Msg("MCP call")
+}
+
+// serveWorkspace hands a request whose token was checked to the workspace
+// server, once its user is found to still reach the workspace: GET (the push
+// stream), POST (messages) and DELETE, through its Streamable HTTP handler.
+func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) {
+	userID := claims.Subject
+	if ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
+		sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+		return
+	}
+
+	srv := h.mcpManager.Get(workspaceID, userID)
+	zlog.Debug().Int64("workspace_id", workspaceID).Str("user_id", userID).Str("method", r.Method).Msg("MCP streamable handler")
+	ctx := context.WithValue(r.Context(), auth.CtxKeyMCPClaims, claims)
+
+	if r.Method == http.MethodPost {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		// The channel notifications the mcp package does not know about: it
+		// rejects them as unsupported methods before any middleware sees them.
+		if method, ok := customNotificationMethod(body); ok {
+			sessionID := r.Header.Get("Mcp-Session-Id")
+			zlog.Debug().Str("session_id", sessionID).Str("method", method).Msg("Handling custom channel notification")
+			srv.HandleCustomNotification(ctx, sessionID, body)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+	}
+	srv.Handler().ServeHTTP(w, r.WithContext(ctx))
 }
 
 func (h *handler) identifyUser(ctx context.Context, workspaceID int64, tokenStr string) string {
