@@ -266,7 +266,7 @@ func requestedLevel(scope string) string {
 // from ever reading as a base62 workspace ID.
 const (
 	resourceSupervisor         = auth.SupervisorResource
-	resourceSupervisorReadOnly = "coremcp:read"
+	resourceSupervisorReadOnly = auth.SupervisorResourceReadOnly
 )
 
 // The kinds of access the consent page offers, read and write first: it is

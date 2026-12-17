@@ -1,0 +1,130 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/mustafaturan/monoflake"
+)
+
+// seenCrud records the workspace each access check was for.
+type seenCrud struct {
+	accessCrud
+	seen []int64
+}
+
+func (c *seenCrud) CheckWorkspaceAccess(ctx context.Context, id int64, userID string) (bool, error) {
+	c.seen = append(c.seen, id)
+	return c.accessCrud.CheckWorkspaceAccess(ctx, id, userID)
+}
+
+func serveStatic(mux http.Handler, url, token, body string) *httptest.ResponseRecorder {
+	req := streamRequest(http.MethodPost, url, body)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	return w
+}
+
+// The workspace checked is the token's, and never "workspace" read as an id.
+func TestStatic_TheWorkspaceIsTheTokens(t *testing.T) {
+	crud := &seenCrud{}
+	mux := http.NewServeMux()
+	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHost: "mcp.example.com"})
+
+	for _, url := range []string{"http://localhost/mcp/workspace", "http://localhost/mcp/workspace/", "http://mcp.example.com/mcp/workspace", "http://mcp.example.com/mcp/workspace/"} {
+		crud.seen = nil
+		if w := serveStatic(mux, url, mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody); w.Code != http.StatusForbidden {
+			t.Errorf("%s = %d, want the refused access check's 403", url, w.Code)
+		}
+		if len(crud.seen) != 1 || crud.seen[0] != streamWorkspace {
+			t.Errorf("%s checked access to %v, want only %d", url, crud.seen, streamWorkspace)
+		}
+	}
+}
+
+func TestWorkspaceIDFromParam_TheSharedSegmentIsNoID(t *testing.T) {
+	if monoflake.IDFromBase62("workspace").Int64() == 0 {
+		t.Fatal("\"workspace\" no longer reads as base62: the guard can go")
+	}
+	mux, _ := streamRouter(t, streamTokens, &accessCrud{allowed: true})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/mcp/workspace/.well-known/oauth-protected-resource", nil))
+	if w.Code != http.StatusNotFound {
+		t.Errorf("metadata for an id of \"workspace\" = %d, want 404", w.Code)
+	}
+}
+
+func TestStatic_Refusals(t *testing.T) {
+	mux, _ := streamRouter(t, streamTokens, &accessCrud{allowed: true})
+	mint := func(token string, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	signed := func(subject string, audience ...string) string {
+		return mint(jwt.NewWithClaims(jwt.SigningMethodHS256, auth.Claims{RegisteredClaims: jwt.RegisteredClaims{
+			Subject: subject, Audience: audience, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		}}).SignedString([]byte("streamable-test-secret")))
+	}
+	for name, c := range map[string]struct {
+		token, says string
+		status      int
+	}{
+		"no token":                     {"", msgTokenRequired, http.StatusUnauthorized},
+		"nonsense":                     {"not.a.token", msgUnauthorized, http.StatusUnauthorized},
+		"a refresh token":              {mintWorkspaceToken(t, streamWorkspaceID, "refresh"), msgUnauthorized, http.StatusUnauthorized},
+		"an authorization code":        {mint(streamTokens.CreateOAuthCodeToken(streamUser, streamWorkspaceID, "")), msgUnauthorized, http.StatusUnauthorized},
+		"a person's session":           {mint(streamTokens.CreateToken(streamUser, "a@b.com", "A", "")), msgUnauthorized, http.StatusUnauthorized},
+		"a token with no workspace":    {signed(streamUser, "access"), msgUnauthorized, http.StatusUnauthorized},
+		"a token with no user":         {signed("", streamWorkspaceID, "access"), msgUnauthorized, http.StatusUnauthorized},
+		"a supervisor token":           {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResource, "access")), msgUseSupervisor, http.StatusForbidden},
+		"a read-only supervisor token": {mint(streamTokens.CreateSupervisorToken(streamUser, auth.SupervisorResourceReadOnly, "access")), msgUseSupervisor, http.StatusForbidden},
+		"a launch token":               {mint(streamTokens.CreateSupervisorLaunchToken(streamUser, streamWorkspaceID)), msgUseSupervisor, http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := serveStatic(mux, "http://localhost/mcp/workspace", c.token, initializeBody)
+			if w.Code != c.status || !strings.Contains(w.Body.String(), c.says) {
+				t.Errorf("= %d %s, want %d %q", w.Code, w.Body, c.status, c.says)
+			}
+			want := ""
+			if c.status == http.StatusUnauthorized {
+				want = `Bearer realm="http://localhost/mcp/workspace", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/workspace", scope="mcp"`
+			}
+			if got := w.Header().Get("WWW-Authenticate"); got != want {
+				t.Errorf("challenge = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// The permission relay works here as on a workspace's own URL, and so does a
+// token minted before the workspace had a claim of its own.
+func TestStatic_AnOlderTokenRelaysAPermissionRequest(t *testing.T) {
+	mux, lookups := streamRouter(t, streamTokens, &accessCrud{allowed: true})
+	older, err := jwt.NewWithClaims(jwt.SigningMethodHS256, auth.Claims{RegisteredClaims: jwt.RegisteredClaims{
+		Subject: streamUser, Audience: jwt.ClaimStrings{streamWorkspaceID, "access"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	}}).SignedString([]byte("streamable-test-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := serveStatic(mux, "http://localhost/mcp/workspace?token="+older, "",
+		`{"jsonrpc":"2.0","method":"notifications/claude/channel/permission_request","params":{"request_id":"r1","tool_name":"Bash"}}`)
+	if w.Code != http.StatusOK || w.Body.Len() != 0 || lookups.Load() == 0 {
+		t.Errorf("= %d %q after %d lookups, want an empty 200 and a lookup", w.Code, w.Body, lookups.Load())
+	}
+}

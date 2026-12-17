@@ -26,7 +26,8 @@
   other-server key has no date to count from and locks at once. `/admin`,
   `/api/v1/auth/` and the web app stay open, or no one could save a new key.
   Every path on CoreMCP's own host (`coremcp.Host`) is locked: it serves MCP
-  at `/`, which the path checks alone let through. Paths are compared in
+  at `/`, which the path checks alone let through. `/mcp/workspace` is locked
+  on every host, as a workspace's own host is. Paths are compared in
   lower case, since Fiber routes `/API/` as `/api/`, and `/slack/` is locked
   too: users work there.
 - **An expired key gets its grace only if it held**: edition and server are
