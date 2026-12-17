@@ -663,10 +663,14 @@ reverse proxy in front all the same, it must:
   seconds, as for [native ACP](#native-acp).
 - with SSL off on the server, since the proxy ends TLS, set
   `AGENTRQ_COOKIE_SECURE=true`, or the server hands out `http://` addresses.
-- reach the server at the host's own network address, not over loopback
-  (`localhost` or `127.0.0.1`), when it runs on the same host: the agents' MCP
-  endpoints refuse a request that reached the server over loopback for any
-  host but `localhost`, and answer `403 Forbidden: invalid Host header`.
+- on the same host, reaching the server over loopback (`localhost` or
+  `127.0.0.1`), keep the client's `Host` header unchanged. The agents' MCP
+  endpoints serve a request that reaches them over loopback only under
+  `localhost` or the server's own names: the domain and its app and MCP hosts,
+  with no port or the base URL's. Under any other host, an allowed host
+  included, they answer `403 Forbidden: invalid Host header`. That stops a web
+  page from reaching a server that only listens on localhost by DNS rebinding.
+  With no domain set, only `localhost` is served over loopback.
 
 ### Client addresses
 

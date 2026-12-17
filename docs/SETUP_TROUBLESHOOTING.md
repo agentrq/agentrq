@@ -220,9 +220,12 @@ docker compose restart postgres
 
 ### Agents Get `403 Forbidden: invalid Host header`
 
-A proxy on the same host reaches the server over loopback (`localhost` or
-`127.0.0.1`), and the MCP endpoints refuse that for any other host name.
-Proxy to the host's own network address instead. See
+A request that reached the server over loopback (`localhost` or `127.0.0.1`),
+as from a proxy on the same host, is served by the MCP endpoints only under
+`localhost` or the server's own names: the domain and its app and MCP hosts.
+Set the domain (`AGENTRQ_DOMAIN`), have the proxy pass the client's `Host`
+header on unchanged, without a port, and point agents at the MCP host rather
+than an allowed host. See
 [Behind a load balancer or proxy](SETUP_PRODUCTION.md#behind-a-load-balancer-or-proxy).
 
 ### Regions

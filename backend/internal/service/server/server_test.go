@@ -237,3 +237,50 @@ func TestCertificateFolderPerRegion(t *testing.T) {
 		}
 	}
 }
+
+// Only a request at one of the deployment's own hosts, at no port or
+// BaseURL's, reaches the router marked: a reverse proxy may bring it in over
+// loopback. A server with no domain or a local one marks none, nor an allowed
+// host, which a wildcard may give to others; a rebinding host never reaches
+// the router.
+func TestServeHTTPMarksTheDeploymentsOwnHosts(t *testing.T) {
+	var reached, own bool
+	router := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		reached, own = true, hosts.IsOwnHost(r)
+	})
+	for _, tt := range []struct {
+		domain, host       string
+		wantReach, wantOwn bool
+	}{
+		{"example.com", "mcp.example.com", true, true},
+		{"example.com", "app.example.com", true, true},
+		{"example.com", "example.com", true, true},
+		{"example.com", "localhost:2026", true, false},
+		{"example.com", "mcp.example.com:9999", true, false},
+		{"example.com", "evil.example", false, false},
+		{"example.com", "mcp.example.com.evil.example", false, false},
+		{"example.com", "evilexample.com", false, false},
+		{"example.com", "mcp.example.com.", false, false},
+		{"example.com", "127.0.0.2", false, false},
+		{"example.com", "192.168.1.5", false, false},
+		{"example.com", "[::1]:2026", false, false},
+		{"", "evil.example", true, false},
+		{"", "mcp.example.com", true, false},
+		{"localhost", "mcp.localhost", true, false},
+		{"localhost", "app.localhost", true, false},
+		{"example.com", "tenant.example.com", true, false},
+		{"example.com", "x.ngrok-free.app", true, false},
+	} {
+		reached, own = false, false
+		cfg := onDomain(tt.domain)
+		cfg.AllowedHosts = []string{"*.example.com"}
+		s, err := New(Params{Config: Config{Config: cfg}, Router: router})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.(*service).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "http://"+tt.host+"/mcp/workspace", nil))
+		if reached != tt.wantReach || own != tt.wantOwn {
+			t.Errorf("domain %q, Host %s: reached %v own %v, want %v %v", tt.domain, tt.host, reached, own, tt.wantReach, tt.wantOwn)
+		}
+	}
+}

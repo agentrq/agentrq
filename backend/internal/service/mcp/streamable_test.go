@@ -1348,6 +1348,13 @@ func TestStreamableProtections(t *testing.T) {
 	if w := shDo(h, withLocal(shReq(http.MethodPost, shInit(1, "2025-11-25", "c")), public, "agentrq.example")); w.Code != http.StatusOK {
 		t.Fatalf("a request to a public address answered %d", w.Code)
 	}
+	vouch := shHandler(srv, &StreamableHTTPOptions{TrustedHost: func(r *http.Request) bool { return r.Host == "agentrq.example" }})
+	if w := shDo(vouch, withLocal(shReq(http.MethodPost, shInit(1, "2025-11-25", "c")), loopback, "agentrq.example")); w.Code != http.StatusOK {
+		t.Fatalf("a host TrustedHost vouches for answered %d over loopback", w.Code)
+	}
+	if w := shDo(vouch, withLocal(shReq(http.MethodPost, shInit(1, "2025-11-25", "c")), loopback, "evil.example")); w.Code != http.StatusForbidden {
+		t.Fatalf("a host TrustedHost refuses answered %d over loopback", w.Code)
+	}
 	open := shHandler(srv, &StreamableHTTPOptions{DisableLocalhostProtection: true})
 	if w := shDo(open, withLocal(shReq(http.MethodPost, shInit(1, "2025-11-25", "c")), loopback, "evil.example")); w.Code != http.StatusOK {
 		t.Fatalf("with the protection off the request answered %d", w.Code)

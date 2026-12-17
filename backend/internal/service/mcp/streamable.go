@@ -78,6 +78,11 @@ type StreamableHTTPOptions struct {
 	// address under another host's name, which is refused by default as
 	// DNS rebinding.
 	DisableLocalhostProtection bool
+	// TrustedHost, when set, serves a request that reached a loopback address
+	// under a host it vouches for: the deployment's own, which a reverse
+	// proxy on the same machine brings in, and which no rebinding page can
+	// claim.
+	TrustedHost func(*http.Request) bool
 	// OnStreamOpen, when set, runs each time a session's client opens its
 	// push stream, once the stream carries messages: what the session could
 	// not be sent while it had none can go out then.
@@ -203,10 +208,15 @@ func NewStreamableHTTPHandler(getServer func(*http.Request) *Server, opts *Strea
 	return h
 }
 
+// trustedHost says TrustedHost vouches for req's host.
+func (h *StreamableHTTPHandler) trustedHost(req *http.Request) bool {
+	return h.opts.TrustedHost != nil && h.opts.TrustedHost(req)
+}
+
 func (h *StreamableHTTPHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !h.opts.DisableLocalhostProtection {
 		if local, ok := req.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && local != nil {
-			if isLoopback(local.String()) && !isLoopback(req.Host) {
+			if isLoopback(local.String()) && !isLoopback(req.Host) && !h.trustedHost(req) {
 				http.Error(w, fmt.Sprintf("Forbidden: invalid Host header %q", req.Host), http.StatusForbidden)
 				return
 			}
