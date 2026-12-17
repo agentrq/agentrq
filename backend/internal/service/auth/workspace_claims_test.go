@@ -89,6 +89,8 @@ func TestTokensForNoWorkspace_HaveNoWid(t *testing.T) {
 		"supervisor code":      func() (string, error) { return svc.CreateOAuthCodeToken("u", SupervisorResource, "") },
 		"no resource":          func() (string, error) { return svc.CreateMCPToken("u", "", "access") },
 		"not an id":            func() (string, error) { return svc.CreateMCPToken("u", "not-an-id!", "access") },
+		"zero id":              func() (string, error) { return svc.CreateMCPToken("u", monoflake.ID(0).String(), "access") },
+		"overflowing id":       func() (string, error) { return svc.CreateMCPToken("u", monoflake.ID(-1).String(), "access") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			tok, err := mint()
