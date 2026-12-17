@@ -144,7 +144,7 @@ A URL with no token, a wrong token, or a deleted or disabled registration answer
 
 The payload URL is built from the server's `AGENTRQ_BASE_URL`, so that must be the address the outside service can reach, not `localhost`.
 
-- **Behind a reverse proxy**, it must pass `POST /api/v1/hooks/in/` through. The proxy setup in [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md) does.
+- **Behind a load balancer or reverse proxy**, it must pass `POST /api/v1/hooks/in/` through. The server needs none in front: it serves HTTPS itself ([SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#3-configure-tlsssl)).
 - **On a laptop or a private network**, put a tunnel such as `cloudflared tunnel --url http://localhost:3000` or `ngrok http 3000` in front of the server, and set `AGENTRQ_BASE_URL` to the tunnel's address.
 
 The page always shows the URL at the current `AGENTRQ_BASE_URL`. When that address changes, the service still has the old one: change the address in the URL it holds (the token stays the same), or **Rotate** and give it the new full URL.

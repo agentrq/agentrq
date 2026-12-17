@@ -202,10 +202,15 @@ EOF
 echo -e "${GREEN}✓ .env file created${NC}"
 echo ""
 
-# Create storage directory
+# Create the storage directory, and in production the certificate directory,
+# both writable by the image's user.
 echo -e "${GREEN}✓ Creating storage directory...${NC}"
 mkdir -p storage
 chmod 0777 storage
+if [ "$ENV_TYPE" = "production" ]; then
+    mkdir -p certs
+    chmod 0777 certs
+fi
 
 echo ""
 echo -e "${GREEN}╔══════════════════════════════════════════════════════════════╗${NC}"
@@ -225,13 +230,25 @@ if [ "$ENV_TYPE" = "local" ]; then
 else
     echo -e "${YELLOW}Next steps:${NC}"
     echo "  1. Verify .env file and adjust as needed"
-    echo "  2. Start with Docker Compose:"
+    # The names this server answers at, and its certificate names.
+    NAMES="app.$DOMAIN and mcp.$DOMAIN"
+    if [ -n "$REGION" ]; then
+        NAMES="$REGION.app.$DOMAIN and $REGION.mcp.$DOMAIN"
+        if [ "$REGION_HOME" = "true" ]; then
+            NAMES="$REGION.app.$DOMAIN, $REGION.mcp.$DOMAIN, app.$DOMAIN and mcp.$DOMAIN"
+        fi
+    fi
+    echo "  2. Point $NAMES at this server,"
+    echo "     with ports 80 and 443 reachable from the internet"
+    echo "  3. Publish port 443 too: add \"443:443\" to the agentrq service's ports"
+    echo "     in docker-compose.yml (docs/SETUP_PRODUCTION.md#3-configure-tlsssl)"
+    echo "  4. Start with Docker Compose:"
     echo -e "     ${GREEN}docker compose up -d${NC}"
     echo ""
-    echo "  3. Wait for Let's Encrypt certificate provisioning"
-    echo "  4. Visit: $BASE_URL"
+    echo "  5. Wait for Let's Encrypt certificate provisioning"
+    echo "  6. Visit: $BASE_URL"
     if [ -n "$REGION" ]; then
-        echo "  5. Sign in to $BASE_URL/admin/login with AGENTRQ_AUTH_ROOT_ACCESS_TOKEN"
+        echo "  7. Sign in to $BASE_URL/admin/login with AGENTRQ_AUTH_ROOT_ACCESS_TOKEN"
         echo "     from .env, and list every region on the setup's Regions step."
         echo "     Enter the same list in every region, then restart each region's server."
     fi

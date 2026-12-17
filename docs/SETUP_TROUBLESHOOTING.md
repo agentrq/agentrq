@@ -223,10 +223,10 @@ docker compose restart postgres
 A request that reached the server over loopback (`localhost` or `127.0.0.1`),
 as from a proxy on the same host, is served by the MCP endpoints only under
 `localhost` or the server's own names: the domain and its app and MCP hosts.
-Set the domain (`AGENTRQ_DOMAIN`), have the proxy pass the client's host on
-without a port (`proxy_set_header Host $host`), and point agents at the MCP
-host rather than an allowed host.
-See [the nginx example](SETUP_PRODUCTION.md#reverse-proxy-setup-nginx-example).
+Set the domain (`AGENTRQ_DOMAIN`), have the proxy pass the client's `Host`
+header on unchanged, without a port, and point agents at the MCP host rather
+than an allowed host. See
+[Behind a load balancer or proxy](SETUP_PRODUCTION.md#behind-a-load-balancer-or-proxy).
 
 ### Regions
 
