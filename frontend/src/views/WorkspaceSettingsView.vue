@@ -550,7 +550,7 @@
                     <div class="flex-1">
                       <h4 class="text-sm font-bold text-gray-900 dark:text-zinc-100">Reset Workspace ID</h4>
                       <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Only needed if this workspace's MCP token has been compromised. The workspace gets a new ID, which revokes every token issued for the old one.</p>
-                      <p class="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-semibold">The MCP URL will change. A running agent stops working until you start it again.</p>
+                      <p class="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-semibold">A running agent stops working until you start it again. Links to this workspace and its tasks change too.</p>
                     </div>
                     <button type="button" @click="showResetIdConfirm = true" :class="['whitespace-nowrap', SECONDARY_BUTTON]">
                       Reset ID
@@ -626,7 +626,7 @@
     <DeleteModal
       :show="showResetIdConfirm"
       title="Reset Workspace ID"
-      :message="`Give '${workspace?.name}' a new ID? Do this only if its MCP token has been compromised. Its MCP URL will change: a running agent stops working until you start it again, and links to this workspace and its tasks change too.`"
+      :message="`Give '${workspace?.name}' a new ID? Do this only if its MCP token has been compromised. Every token issued for it is revoked: a running agent stops working until you start it again, and links to this workspace and its tasks change too.`"
       confirmLabel="Reset ID"
       @close="showResetIdConfirm = false"
       @confirm="doResetId"

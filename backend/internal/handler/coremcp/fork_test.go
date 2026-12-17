@@ -70,7 +70,7 @@ func b62(id int64) string { return monoflake.ID(id).String() }
 
 func TestForkWorkspace_ForksForTheCaller(t *testing.T) {
 	c := &mockForkCrud{}
-	s := &WorkspaceServer{crud: c, baseURL: "https://agentrq.example"}
+	s := &WorkspaceServer{crud: c, workspaceMCPURL: "https://mcp.agentrq.example/mcp/workspace"}
 
 	body := textOf(t, toolResult(s.handleForkWorkspace(authedContext(), nil, ForkWorkspaceParams{WorkspaceID: b62(forkParentID), Name: "  second pair of hands  "})))
 
@@ -89,7 +89,7 @@ func TestForkWorkspace_ForksForTheCaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Workspace.ID != b62(forkID) || got.Workspace.ForkOfID != b62(forkParentID) || got.Workspace.Icon != "" ||
-		got.Workspace.MCPURL != "https://agentrq.example/mcp/"+b62(forkID) {
+		got.Workspace.MCPURL != "https://mcp.agentrq.example/mcp/workspace" {
 		t.Errorf("workspace = %+v, from %s", got.Workspace, body)
 	}
 }

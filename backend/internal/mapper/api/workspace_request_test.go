@@ -118,7 +118,7 @@ var (
 		AgentEffort:   &view.AgentEffort{ConfigID: "effort", CurrentEffort: "high", Efforts: []view.AgentEffortLevel{{ID: "high", Name: "High"}}},
 		AgentCommands: &view.AgentCommands{Commands: []view.AgentCommand{{Name: "compact", Description: "d", Hint: "h"}}},
 		AgentClient:   &view.AgentClient{Name: "acp-gateway", Title: "Gateway", Version: "0.2.13"},
-		MCPURL:        "https://mcp/20", AutoAllowedTools: []string{"Bash"}, AllowAllCommands: true, ClearContextDefault: true,
+		MCPURL:        "https://mcp/workspace", AutoAllowedTools: []string{"Bash"}, AllowAllCommands: true, ClearContextDefault: true,
 		SelfLearningLoopNote: "n", InputSendDelaySeconds: 3, WorkingDirectory: "/src/api",
 		Slack:    &view.SlackConfig{Enabled: true, Installed: true, ChannelID: "C1", ChannelName: "api", AutoCreated: true, ClientID: "cid", AuthURL: "https://slack/auth"},
 		ForkOfID: b62(19), ForkOf: &view.WorkspaceRef{ID: b62(19), Name: "parent"}, ForkCount: 2, UnfinishedTasks: 4,
@@ -127,14 +127,14 @@ var (
 
 	// bareWorkspace leaves every optional field out.
 	bareWorkspace     = entity.Workspace{ID: 21, CreatedAt: at, UpdatedAt: at, Name: "bare", Icon: "data:y"}
-	bareWorkspaceView = view.Workspace{ID: b62(21), CreatedAt: at, UpdatedAt: at, Name: "bare", Icon: "data:y", MCPURL: "https://mcp/21"}
+	bareWorkspaceView = view.Workspace{ID: b62(21), CreatedAt: at, UpdatedAt: at, Name: "bare", Icon: "data:y", MCPURL: "https://mcp/workspace"}
 )
 
 func TestFromEntityWorkspaceToView(t *testing.T) {
-	if got := fromEntityWorkspaceToView(fullWorkspace, "https://mcp/20"); !reflect.DeepEqual(got, fullWorkspaceView) {
+	if got := fromEntityWorkspaceToView(fullWorkspace, "https://mcp/workspace"); !reflect.DeepEqual(got, fullWorkspaceView) {
 		t.Errorf("got  %+v\nwant %+v", got, fullWorkspaceView)
 	}
-	if got := fromEntityWorkspaceToView(bareWorkspace, "https://mcp/21"); !reflect.DeepEqual(got, bareWorkspaceView) {
+	if got := fromEntityWorkspaceToView(bareWorkspace, "https://mcp/workspace"); !reflect.DeepEqual(got, bareWorkspaceView) {
 		t.Errorf("got  %+v\nwant %+v", got, bareWorkspaceView)
 	}
 }
@@ -151,14 +151,14 @@ func TestWorkspaceResponses(t *testing.T) {
 		raw  []byte
 		want view.Workspace
 	}{
-		"create":     {FromCreateWorkspaceResponseEntityToHTTPResponse(&entity.CreateWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/20"), fullWorkspaceView},
-		"create MCP": {FromCreateWorkspaceResponseEntityToMCPResponse(&entity.CreateWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/20"), noIcon},
-		"get":        {FromGetWorkspaceResponseEntityToHTTPResponse(&entity.GetWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/20"), fullWorkspaceView},
-		"get MCP":    {FromGetWorkspaceResponseEntityToMCPResponse(&entity.GetWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/20"), noIcon},
-		"update":     {FromUpdateWorkspaceResponseEntityToHTTPResponse(&fullWorkspace, "https://mcp/20"), fullWorkspaceView},
-		"update MCP": {FromUpdateWorkspaceResponseEntityToMCPResponse(&fullWorkspace, "https://mcp/20"), noIcon},
-		"fork":       {FromForkWorkspaceResponseEntityToHTTPResponse(&entity.ForkWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/20"), fullWorkspaceView},
-		"fork MCP":   {FromForkWorkspaceResponseEntityToMCPResponse(&entity.ForkWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/20"), noIcon},
+		"create":     {FromCreateWorkspaceResponseEntityToHTTPResponse(&entity.CreateWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/workspace"), fullWorkspaceView},
+		"create MCP": {FromCreateWorkspaceResponseEntityToMCPResponse(&entity.CreateWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/workspace"), noIcon},
+		"get":        {FromGetWorkspaceResponseEntityToHTTPResponse(&entity.GetWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/workspace"), fullWorkspaceView},
+		"get MCP":    {FromGetWorkspaceResponseEntityToMCPResponse(&entity.GetWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/workspace"), noIcon},
+		"update":     {FromUpdateWorkspaceResponseEntityToHTTPResponse(&fullWorkspace, "https://mcp/workspace"), fullWorkspaceView},
+		"update MCP": {FromUpdateWorkspaceResponseEntityToMCPResponse(&fullWorkspace, "https://mcp/workspace"), noIcon},
+		"fork":       {FromForkWorkspaceResponseEntityToHTTPResponse(&entity.ForkWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/workspace"), fullWorkspaceView},
+		"fork MCP":   {FromForkWorkspaceResponseEntityToMCPResponse(&entity.ForkWorkspaceResponse{Workspace: fullWorkspace}, "https://mcp/workspace"), noIcon},
 	} {
 		t.Run(name, func(t *testing.T) { checkResponse(t, tc.raw, one{tc.want}) })
 	}
@@ -166,7 +166,7 @@ func TestWorkspaceResponses(t *testing.T) {
 
 func TestListWorkspacesResponses(t *testing.T) {
 	rs := &entity.ListWorkspacesResponse{Workspaces: []entity.Workspace{fullWorkspace, bareWorkspace}}
-	mcpURL := func(id int64) string { return "https://mcp/" + map[int64]string{20: "20", 21: "21"}[id] }
+	const mcpURL = "https://mcp/workspace"
 
 	checkResponse(t, FromListWorkspacesResponseEntityToHTTPResponse(rs, mcpURL),
 		view.ListWorkspacesResponse{Workspaces: []view.Workspace{fullWorkspaceView, bareWorkspaceView}})

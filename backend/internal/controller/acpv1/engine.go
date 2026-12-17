@@ -41,7 +41,7 @@ const maxStderrLines = 40
 // EngineDeps is what app hands the engine.
 type EngineDeps struct {
 	Workspace  func(workspaceID int64, userID string) Workspace // app: the MCP manager's Get
-	MCPURL     func(workspaceID int64) string                   // app: the launcher's URLs.Workspace
+	MCPURL     string                                           // app: the launcher's URLs.Workspace
 	AppVersion string
 	OnConnect  func(ctx context.Context, workspaceID int64, userID string) // telemetry, Task 6
 	OnTurn     func(ctx context.Context, workspaceID int64, userID string) // telemetry, Task 6

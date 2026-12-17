@@ -577,8 +577,9 @@ paths:
       description: |
         Revokes every MCP token issued for the workspace, each of which is
         bound to its id. The workspace, everything in it and its attachment
-        files move to the new id, so its MCP URL and the links to it and its
-        tasks change. Agents connected with the old URL must be set up again.
+        files move to the new id, so the links to it and its tasks change. Its
+        MCP URL does not. A running agent must be started again, to get a new
+        token.
       responses:
         '200':
           description: The new id
@@ -5178,7 +5179,11 @@ components:
             The reasoning levels the connected agent offers for its current
             model. Absent when it offers none, as after a switch to a model
             without levels.
-        mcpUrl: { type: string }
+        mcpUrl:
+          type: string
+          description: |
+            Where the workspace's agent connects, the same for every
+            workspace: its token says which one.
         mcpToken:
           type: string
           description: Only present where the caller is entitled to see it.

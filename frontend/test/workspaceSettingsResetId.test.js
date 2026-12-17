@@ -4,7 +4,7 @@
 
 /**
  * Resetting a workspace's id from its Danger Zone: the card says when it is
- * needed and that the MCP URL changes, the dialog asks first, and a reset
+ * needed and that a running agent stops, the dialog asks first, and a reset
  * lands on the new id's workspace page, where its agent is started again.
  */
 
@@ -66,19 +66,19 @@ beforeEach(() => {
 afterEach(() => app?.unmount())
 
 describe('resetting a workspace id', () => {
-  it('says it is only for a compromised MCP token, and that the MCP URL changes', async () => {
+  it('says it is only for a compromised MCP token, and that a running agent stops', async () => {
     const el = await mount()
     const card = el.querySelector('[data-test=reset-id-card]')
     expect(text(card.querySelector('h4'))).toBe('Reset Workspace ID')
     expect(text(card)).toMatch(/Only needed if this workspace's MCP token has been compromised\./)
-    expect(text(card)).toMatch(/The MCP URL will change\./)
+    expect(text(card)).toMatch(/revokes every token issued for the old one\.\s*A running agent stops working until you start it again\./)
   })
 
   it('asks first, and leaves the workspace alone when cancelled', async () => {
     const el = await mount()
     button(el.querySelector('[data-test=reset-id-card]'), 'Reset ID').click()
     await settle()
-    expect(text(dialog())).toMatch(/Give 'ops' a new ID\? Do this only if its MCP token has been compromised\. Its MCP URL will change/)
+    expect(text(dialog())).toMatch(/Give 'ops' a new ID\? Do this only if its MCP token has been compromised\. Every token issued for it is revoked/)
     button(dialog(), 'Cancel').click()
     await settle()
     expect(resetWorkspaceId).not.toHaveBeenCalled()

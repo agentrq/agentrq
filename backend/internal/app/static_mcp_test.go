@@ -121,4 +121,65 @@ func TestStaticMCPURLServesTheTokensWorkspace(t *testing.T) {
 	if status, _, body := staticMCPPost(a, "http://mcp.example.com/mcp", tokenA, "", `{"jsonrpc":"2.0","id":4,"method":"ping"}`); status != http.StatusUnauthorized {
 		t.Errorf("a workspace token at /mcp = %d %s", status, body)
 	}
+	// It hands that URL out, whichever workspace is asked for.
+	const core = "http://mcp.example.com/mcp"
+	for _, ws := range []int64{wsA, wsB} {
+		call := fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"workspace","arguments":{"action":"get","payload":{"id":%q}}}}`, monoflake.ID(ws).String())
+		if _, _, body := staticMCPPost(a, core, supervisor, "", call); !strings.Contains(body, "://mcp.example.com/mcp/workspace") {
+			t.Errorf("workspace get = %s", body)
+		}
+	}
+}
+
+// The URL outlives a reset of the workspace's id, so the old token is all that
+// is left to refuse: at once, with the session it had open, and the new id's
+// token works.
+func TestStaticMCPURLRefusesATokenFromBeforeAReset(t *testing.T) {
+	a := newTestApp(t)
+	repo := base.New(a.db)
+	ctx := context.Background()
+	const user, ws = int64(4_310_001), int64(4_310_002)
+	if _, err := repo.CreateUser(ctx, model.User{ID: user, Email: "reset@example.com", Name: "Reset"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CreateWorkspace(ctx, model.Workspace{ID: ws, UserID: user, Name: "Leaked"}); err != nil {
+		t.Fatal(err)
+	}
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
+	userID := monoflake.ID(user).String()
+	const url = "http://localhost/mcp/workspace"
+	open := func(workspaceID string) (token string, status int, session string) {
+		t.Helper()
+		token, err := tokens.CreateMCPToken(userID, workspaceID, "access")
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, session, _ = staticMCPPost(a, url, token, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`)
+		return token, status, session
+	}
+	oldID := monoflake.ID(ws).String()
+	leaked, status, session := open(oldID)
+	if status != http.StatusOK || session == "" {
+		t.Fatalf("before the reset: initialize = %d, session %q", status, session)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/workspaces/"+oldID+"/reset-id", nil)
+	req.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, userID)})
+	rec := httptest.NewRecorder()
+	a.server.(http.Handler).ServeHTTP(rec, req)
+	var reset struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &reset); err != nil || rec.Code != http.StatusOK || reset.ID == "" || reset.ID == oldID {
+		t.Fatalf("reset = %d %s", rec.Code, rec.Body)
+	}
+
+	for name, s := range map[string]string{"a new session": "", "the session it had open": session} {
+		if status, _, body := staticMCPPost(a, url, leaked, s, `{"jsonrpc":"2.0","id":2,"method":"ping"}`); status != http.StatusForbidden {
+			t.Errorf("the old token, %s = %d %s, want 403", name, status, body)
+		}
+	}
+	if _, status, session := open(reset.ID); status != http.StatusOK || session == "" {
+		t.Errorf("the new id's token: initialize = %d, session %q", status, session)
+	}
 }

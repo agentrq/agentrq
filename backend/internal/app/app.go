@@ -867,6 +867,8 @@ func New(cfg Config) (*App, error) {
 		Public:     cfg.Web,
 		MCPURL:     deployment.CoreMCPURL(),
 
+		WorkspaceMCPURL: deployment.WorkspaceMCPURL(),
+
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
 		AddOns:              addOnSupervisorParts(addOns, taskAgentCtrl.Register),
@@ -1052,7 +1054,7 @@ func New(cfg Config) (*App, error) {
 		auth:       acpTokenAuth{tokens: tokenSvc, workspaces: crudCtrl},
 		counter:    crudCtrl,
 		workspaces: mcpManager,
-		mcpURL:     deployment.WorkspaceMCPURL,
+		mcpURL:     deployment.WorkspaceMCPURL(),
 		appVersion: strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
 	})
 

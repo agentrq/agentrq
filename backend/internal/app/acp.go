@@ -100,7 +100,7 @@ type acpDeps struct {
 	auth       acpTokenAuth
 	counter    acpCounter
 	workspaces *mcp.Manager
-	mcpURL     func(workspaceID int64) string
+	mcpURL     string
 	appVersion string
 }
 

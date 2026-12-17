@@ -7,12 +7,7 @@
 // built from the domain.
 package hosts
 
-import (
-	"strconv"
-	"strings"
-
-	"github.com/mustafaturan/monoflake"
-)
+import "strings"
 
 // Deployment is where this server is served: its names and URLs.
 type Deployment struct {
@@ -44,15 +39,9 @@ func (d Deployment) CoreMCPURL() string {
 	return d.BaseURL + "/mcp"
 }
 
-// WorkspaceMCPURL is a workspace's own MCP server's: a host of its own, or a
-// path on BaseURL for a deployment with no domain.
-func (d Deployment) WorkspaceMCPURL(workspaceID int64) string {
-	if d.hasMCPHosts() {
-		// Base36, as a host name does not tell upper case from lower.
-		return d.scheme() + strconv.FormatInt(workspaceID, 36) + "." + d.host("mcp")
-	}
-	return d.BaseURL + "/mcp/" + monoflake.ID(workspaceID).String()
-}
+// WorkspaceMCPURL is the workspaces' MCP server's: one URL for all of them, as
+// the token names the workspace.
+func (d Deployment) WorkspaceMCPURL() string { return d.CoreMCPURL() + "/workspace" }
 
 // CoreMCPHost is the host CoreMCP answers on at every path; none for a local
 // domain, which serves it at /mcp only.
