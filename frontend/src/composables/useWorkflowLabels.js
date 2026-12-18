@@ -79,13 +79,3 @@ function scheduleLine(target) {
   const cron = target?.cronSchedule?.trim();
   return cron ? `Runs on schedule ${cron}` : '';
 }
-
-/**
- * The tooltip for the workspace a trigger fires into, on an event's page.
- *
- * @param {string} name
- * @returns {string}
- */
-export function triggerWorkspaceTooltip(name) {
-  return lines(name ?? '', 'Workspace · a task is created here when this event fires');
-}

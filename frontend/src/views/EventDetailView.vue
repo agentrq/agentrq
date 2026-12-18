@@ -12,20 +12,20 @@ import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { isFork } from '../composables/useWorkspaceForks'
-import { useTooltipStore } from '../stores/tooltipStore'
-import { triggerWorkspaceTooltip, workspaceLabel } from '../composables/useWorkflowLabels'
+import { workspaceLabel } from '../composables/useWorkflowLabels'
 import { usesCommandKey } from '../composables/useKeyboardShortcuts'
 import { onAddOns, triggerTargets } from '../addons'
-import { article, capital, loadTriggerSources, triggerTarget } from '../utils/triggerTargets'
+import { article, capital, loadTriggerSources } from '../utils/triggerTargets'
+import { triggerDeleteMessage, triggerGroups, triggerPlace } from '../utils/triggerRows'
 import { ACTIONS, CANCEL_BUTTON, FORM_CARD, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles'
 import { formKeyAction, submitHint } from '../utils/forms'
 import DeleteModal from '../components/DeleteModal.vue'
 import DetailActions from '../components/DetailActions.vue'
 import EventTriggerForm from '../components/EventTriggerForm.vue'
 import FormField from '../components/FormField.vue'
-import LoadingState from '../components/LoadingState.vue'
 import PageActionButton from '../components/PageActionButton.vue'
 import RunRows from '../components/RunRows.vue'
+import TriggerRows from '../components/TriggerRows.vue'
 import { TASK_RUN_STATUSES, madeStatuses, taskRunRow } from '../utils/runRows'
 import SegmentedControl from '../components/SegmentedControl.vue'
 
@@ -33,7 +33,6 @@ const route = useRoute()
 const router = useRouter()
 const { notifyError, notifySuccess } = useToasts()
 const workspaceStore = useWorkspaceStore()
-const tooltipStore = useTooltipStore()
 const saveKeys = submitHint(usesCommandKey())
 
 const eventId = route.params.id
@@ -107,6 +106,7 @@ function onGuidelinesKeydown(e) {
 
 const triggers = ref([])
 const loadingTriggers = ref(false)
+const triggersFailed = ref('')
 
 async function loadTriggers({ quiet = false } = {}) {
   if (!quiet) loadingTriggers.value = true
@@ -115,8 +115,11 @@ async function loadTriggers({ quiet = false } = {}) {
     // A trigger into an add-on's target only while that add-on is on: else it is not listed.
     kinds.value = await targetKinds
     triggers.value = (data.eventTriggers ?? []).filter((t) => !t.targetKind || kinds.value.some((k) => k.kind === t.targetKind))
+    triggersFailed.value = ''
   } catch (e) {
-    notifyError(e.message)
+    // A list on screen stays; a first read that failed says so, with Try again.
+    if (quiet && !triggersFailed.value) notifyError(e.message)
+    else triggersFailed.value = e.message
   } finally {
     loadingTriggers.value = false
   }
@@ -189,25 +192,22 @@ async function handleDeleteEvent() {
   }
 }
 
-// delete trigger
-const showDeleteTriggerModal = ref(false)
+// delete trigger: the row asked about, and what its delete stops
 const deletingTrigger = ref(null)
-
-function confirmDeleteTrigger(t) {
-  deletingTrigger.value = t
-  showDeleteTriggerModal.value = true
-}
+const deleteTriggerMessage = computed(() => {
+  const row = deletingTrigger.value
+  return row ? triggerDeleteMessage(row, triggerPlace(row.trigger, placeContext.value), event.value?.name ?? 'this event') : ''
+})
 
 async function handleDeleteTrigger() {
+  const id = deletingTrigger.value.key
+  deletingTrigger.value = null
   try {
-    await deleteEventTrigger(eventId, deletingTrigger.value.id)
-    triggers.value = triggers.value.filter(t => t.id !== deletingTrigger.value.id)
+    await deleteEventTrigger(eventId, id)
+    triggers.value = triggers.value.filter(t => t.id !== id)
     notifySuccess('Trigger deleted')
   } catch (e) {
     notifyError(e.message)
-  } finally {
-    showDeleteTriggerModal.value = false
-    deletingTrigger.value = null
   }
 }
 
@@ -239,16 +239,9 @@ async function loadSources() {
 // ", or a card in a board," after "a task in a workspace".
 const sourcesIntro = computed(() => sources.value.map((s) => `, or ${article(s.makes)} ${s.makes} in ${article(s.label)} ${s.label},`).join(''))
 
-// A target trigger's kind, target and group; no target before its kind is
-// read, or once the person cannot see it.
-const found = (t) => triggerTarget(t, sources.value) ?? { source: kinds.value.find((k) => k.kind === t.targetKind) }
-
-function targetTooltip(t) {
-  const { source, target, group } = found(t)
-  return target
-    ? `${target.name}\n${group.name} · ${article(source.makes)} ${source.makes} is created here when this event fires`
-    : `${capital(article(source.label))} ${source.label} you can no longer see`
-}
+// The Triggers tab's groups: a group per place the triggers make their work.
+const placeContext = computed(() => ({ workspacesById: workspacesById.value, sources: sources.value, kinds: kinds.value }))
+const triggerList = computed(() => triggerGroups(triggers.value, { ...placeContext.value, eventsById: eventsById.value }))
 
 // ── runs ──────────────────────────────────────────────────────────────────────
 
@@ -309,9 +302,6 @@ onWebMCPChange(() => Promise.all([
 
 const SECTION_TITLE = 'text-sm font-bold text-gray-900 dark:text-zinc-50'
 const SECTION_HELP = 'text-xs text-gray-500 dark:text-zinc-400 mt-0.5'
-// Row actions show on hover where there is a mouse, and always on a touch screen.
-const ROW_ACTIONS = 'flex items-center gap-0.5 shrink-0 transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100'
-const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/20'
 </script>
 
 <template>
@@ -369,98 +359,24 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
         </div>
       </section>
 
-      <!-- Triggers -->
-      <section v-else-if="tab === 'triggers'" aria-labelledby="event-triggers-title">
-        <div class="flex items-start justify-between gap-4 mb-3">
-          <div class="min-w-0">
-            <h2 id="event-triggers-title" :class="SECTION_TITLE">Triggers</h2>
-            <p :class="SECTION_HELP">Each one creates a task in a workspace{{ sourcesIntro }} when this event fires.</p>
-          </div>
-          <PageActionButton data-test="trigger-add" @click="openNewTrigger">
-            <span>Add<span class="hidden sm:inline"> trigger</span></span>
-          </PageActionButton>
-        </div>
-
-        <!-- A new trigger, or the one being edited, in a dialog over the list. -->
+      <!-- Triggers: what the event makes each time it fires, by where. A new
+           trigger, or the one being edited, opens in a dialog over the list. -->
+      <template v-else-if="tab === 'triggers'">
+        <TriggerRows :groups="triggerList" :loading="loadingTriggers" :failed="triggersFailed"
+          :help="`Each one creates a task in a workspace${sourcesIntro} when this event fires.`"
+          @add="openNewTrigger" @edit="startEditTrigger" @delete="deletingTrigger = $event" @retry="loadTriggers()">
+          <template #empty>
+            <p class="text-sm font-semibold text-gray-800 dark:text-zinc-200">No triggers yet</p>
+            <p class="mt-1 max-w-md text-xs leading-5 text-gray-500 dark:text-zinc-400">
+              Firing this event does nothing until a trigger turns it into work. An agent adds one with <span class="font-mono">events createTrigger</span>.
+            </p>
+            <PageActionButton class="mt-5" data-test="triggers-empty-add" @click="openNewTrigger">Add trigger</PageActionButton>
+          </template>
+        </TriggerRows>
         <EventTriggerForm v-if="showNewTrigger || editingTrigger" :key="editingTriggerId ?? 'new'" :trigger="editingTrigger"
           :workspaces="triggerWorkspaces" :sources="sources" :events="allEvents"
           :busy="submittingTrigger" @submit="handleSubmitTrigger" @cancel="closeTriggerForm" />
-
-        <div v-if="loadingTriggers" class="py-4">
-          <LoadingState label="Loading triggers…" />
-        </div>
-        <div v-else-if="triggers.length === 0" data-test="triggers-empty"
-          class="py-10 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-center">
-          <p class="text-sm font-semibold text-gray-600 dark:text-zinc-300">No triggers yet</p>
-          <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">Firing this event does nothing until a trigger turns it into a task.</p>
-          <PageActionButton data-test="triggers-empty-add" @click="openNewTrigger" class="mt-4">
-            Add trigger
-          </PageActionButton>
-        </div>
-        <ul v-else class="space-y-2" aria-label="Triggers">
-          <li v-for="t in triggers" :key="t.id" data-test="trigger-row">
-            <div
-              class="group flex items-start gap-3 px-4 py-3 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl hover:border-gray-200 dark:hover:border-zinc-700 transition-colors">
-              <div class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg bg-gray-50 dark:bg-zinc-800 border border-gray-100 dark:border-zinc-700 mt-0.5" aria-hidden="true">
-                <svg class="w-3.5 h-3.5 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
-                </svg>
-              </div>
-              <div class="flex-1 min-w-0">
-                <div class="flex flex-col sm:flex-row sm:items-center gap-x-2 gap-y-0.5 min-w-0">
-                  <span v-if="t.targetKind" data-test="trigger-target"
-                    @mouseenter="tooltipStore.show($event, targetTooltip(t), 'top')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="sm:max-w-[16rem] min-w-0 inline-flex items-center gap-1.5 text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider">
-                    <template v-if="found(t).target">
-                      <component :is="found(t).source.Icon" :icon="found(t).target.icon" :color="found(t).target.color" />
-                      <span class="truncate">{{ found(t).target.name }}</span>
-                      <span class="shrink-0 font-semibold normal-case tracking-normal text-gray-400 dark:text-zinc-500">{{ found(t).group.name }}</span>
-                    </template>
-                    <span v-else class="truncate">({{ found(t).source.label }} out of reach)</span>
-                  </span>
-                  <span v-else
-                    @mouseenter="tooltipStore.show($event, triggerWorkspaceTooltip(workspaceName(t.workspaceId)), 'top')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="sm:max-w-[12rem] truncate text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider">{{ workspaceName(t.workspaceId) }}</span>
-                  <svg class="hidden sm:block w-3 h-3 text-gray-300 dark:text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
-                  <span class="text-sm font-bold text-gray-800 dark:text-zinc-200 truncate">{{ t.title }}</span>
-                </div>
-                <p v-if="t.body" class="text-xs text-gray-500 dark:text-zinc-400 truncate mt-0.5">{{ t.body }}</p>
-                <div class="flex items-center gap-1.5 mt-2 flex-wrap">
-                  <span v-if="t.targetKind" data-test="trigger-makes" class="inline-flex items-center h-5 px-1.5 rounded bg-gray-100 dark:bg-zinc-800 text-[10px] font-bold text-gray-600 dark:text-zinc-300 leading-none">
-                    {{ capital(found(t).source.makes) }}<template v-if="found(t).target?.archived"> · {{ found(t).source.label }} archived, paused</template>
-                  </span>
-                  <span v-else data-test="trigger-assignee" class="inline-flex items-center h-5 px-1.5 rounded bg-gray-100 dark:bg-zinc-800 text-[10px] font-bold text-gray-600 dark:text-zinc-300 leading-none">
-                    {{ t.assignee === 'human' ? 'Human' : 'Agent' }}
-                  </span>
-                  <span v-if="t.assignee !== 'human' && t.allowAllCommands" data-test="trigger-yolo-badge"
-                    class="inline-flex items-center h-5 px-1.5 rounded bg-amber-50 dark:bg-amber-500/10 text-[10px] font-bold text-amber-700 dark:text-amber-300 leading-none">YOLO</span>
-                  <span v-if="t.emitEventId" data-test="trigger-emits"
-                    class="inline-flex items-center gap-1 h-5 px-1.5 rounded bg-sky-50 dark:bg-sky-500/10 text-[10px] font-bold text-sky-700 dark:text-sky-300 leading-none">
-                    then fires <span class="font-mono leading-none">{{ eventsById[t.emitEventId]?.name ?? '(deleted event)' }}</span>
-                  </span>
-                  <code v-if="t.cronSchedule" class="inline-flex items-center h-5 px-1.5 rounded text-[10px] font-mono text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 leading-none">{{ t.cronSchedule }}</code>
-                </div>
-              </div>
-              <div :class="ROW_ACTIONS">
-                <button type="button" data-test="trigger-edit" :aria-label="`Edit trigger ${t.title}`" title="Edit trigger" @click="startEditTrigger(t)"
-                  :class="ICON_BUTTON" class="hover:text-gray-700 dark:hover:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800">
-                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                  </svg>
-                </button>
-                <button type="button" data-test="trigger-delete" :aria-label="`Delete trigger ${t.title}`" title="Delete trigger" @click="confirmDeleteTrigger(t)"
-                  :class="ICON_BUTTON" class="hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10">
-                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          </li>
-        </ul>
-      </section>
+      </template>
 
       <!-- Runs: what the event made each time it fired -->
       <div v-else class="space-y-8">
@@ -490,13 +406,7 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
       @confirm="handleDeleteEvent"
     />
 
-    <!-- Delete Trigger Modal -->
-    <DeleteModal
-      :show="showDeleteTriggerModal"
-      title="Delete Trigger"
-      :taskTitle="deletingTrigger?.title ?? ''"
-      @close="showDeleteTriggerModal = false; deletingTrigger = null"
-      @confirm="handleDeleteTrigger"
-    />
+    <DeleteModal :show="!!deletingTrigger" title="Delete trigger" :message="deleteTriggerMessage"
+      @close="deletingTrigger = null" @confirm="handleDeleteTrigger" />
   </div>
 </template>

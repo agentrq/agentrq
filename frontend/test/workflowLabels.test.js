@@ -7,7 +7,6 @@ import { describe, it, expect } from 'vitest'
 import {
   eventLabel,
   nodeTooltip,
-  triggerWorkspaceTooltip,
   workspaceLabel,
 } from '../src/composables/useWorkflowLabels'
 
@@ -116,14 +115,3 @@ describe('nodeTooltip', () => {
   })
 })
 
-describe('triggerWorkspaceTooltip', () => {
-  it('spells out where the work lands', () => {
-    expect(triggerWorkspaceTooltip('agentrq-code'))
-      .toBe('agentrq-code\nWorkspace · a task is created here when this event fires')
-  })
-
-  it('survives a missing name', () => {
-    expect(triggerWorkspaceTooltip(undefined))
-      .toBe('Workspace · a task is created here when this event fires')
-  })
-})
