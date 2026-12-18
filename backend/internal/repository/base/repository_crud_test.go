@@ -341,11 +341,6 @@ func TestRepository_TelemetryCounts(t *testing.T) {
 		t.Errorf("summary = %+v", s)
 	}
 
-	counts, err := repo.GetTelemetryActionCounts(ctx)
-	if err != nil || counts[model.ActionIDMessageCreate] != 2 || counts[model.ActionIDTaskComplete] != 1 {
-		t.Errorf("GetTelemetryActionCounts = %v, %v", counts, err)
-	}
-
 	// Summed over several workspaces, whoever owns them; none sums nothing.
 	mustCreate(t, db, &model.Telemetry{UserID: crudUser + 1, WorkspaceID: crudWS + 1, OccurredAt: 100, Action: model.ActionIDTaskComplete})
 	mustCreate(t, db, &model.Telemetry{UserID: crudUser + 1, WorkspaceID: crudWS + 2, OccurredAt: 100, Action: model.ActionIDTaskComplete})

@@ -42,7 +42,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
-	"github.com/agentrq/agentrq/backend/internal/controller/pub"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/controller/siteshare"
@@ -600,19 +599,6 @@ func New(cfg Config) (*App, error) {
 	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
 	go backfillPanoDocTasks(appCtx, repo, crudCtrl)
 
-	// ── Pub/Stats ─────────────────────────────────────────────────────────────
-	pubStatsCtrl := pub.NewStatsController(pub.Params{
-		Repository: repo,
-		PubSub:     pubsubSvc,
-	})
-	if err := pubStatsCtrl.Start(context.Background()); err != nil {
-		zlog.Error().Err(err).Msg("failed to start pub stats controller")
-	}
-	if cfg.Cluster.Enabled && cfg.Telemetry.Database {
-		// Every instance writes the totals; each counts only its own events.
-		pubStatsCtrl.RefreshEvery(appCtx, pubStatsRefreshInterval)
-	}
-
 	// ── Scheduler ─────────────────────────────────────────────────────────────
 	schedSvc := scheduler.New(repo, ids, bus, pubsubSvc)
 	schedSvc.Start(context.Background())
@@ -936,8 +922,9 @@ func New(cfg Config) (*App, error) {
 		path := c.Path()
 		// /admin/v1/ is the operator's API, as /api/ is the users': a route
 		// it lacks, such as cluster mode's view with cluster mode off, is
-		// not found, never the app shell.
-		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/admin/v1/") || strings.HasPrefix(path, "/mcp") || strings.HasPrefix(path, "/.well-known/") {
+		// not found, never the app shell. /pub/ served no page either: the
+		// public stats stream that was there is gone.
+		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/admin/v1/") || strings.HasPrefix(path, "/pub/") || strings.HasPrefix(path, "/mcp") || strings.HasPrefix(path, "/.well-known/") {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Not Found"})
 		}
 		// A missing static asset is a genuine 404 rather than the app shell:
@@ -1041,7 +1028,6 @@ func New(cfg Config) (*App, error) {
 		appVersion:   strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
 	})
 
-	mux.Handle("/pub/stats", pubStatsHandler(pubStatsCtrl))
 	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, tokenSvc))
 	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, tokenSvc))
 	fiberHandler := adaptor.FiberApp(fiberApp)
@@ -1257,39 +1243,6 @@ func skipStaticHandler(path string) bool {
 	return !namesAFile(path)
 }
 
-func pubStatsHandler(ctrl pub.StatsController) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Cache-Control", "no-cache")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("Access-Control-Allow-Origin", "https://agentrq.com")
-
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			http.Error(w, "Streaming unsupported", http.StatusInternalServerError)
-			return
-		}
-
-		ch := ctrl.Subscribe()
-		defer ctrl.Unsubscribe(ch)
-
-		for {
-			select {
-			case data, ok := <-ch:
-				if !ok {
-					return
-				}
-				_, _ = w.Write([]byte("data: "))
-				_, _ = w.Write(data)
-				_, _ = w.Write([]byte("\n\n"))
-				flusher.Flush()
-			case <-r.Context().Done():
-				return
-			}
-		}
-	})
-}
-
 // terminalViewCounter is the one thing the terminal hooks need.
 //
 // Narrow rather than the whole controller, so the hook can be tested with four
@@ -1327,10 +1280,6 @@ var streamPing = []byte("event: ping\ndata: {}\n\n")
 
 // streamPingInterval is how often it goes out; a var so a test need not wait.
 var streamPingInterval = 30 * time.Second
-
-// pubStatsRefreshInterval is how often /pub/stats re-reads its totals in
-// cluster mode.
-const pubStatsRefreshInterval = 30 * time.Second
 
 func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, tokenSvc auth.TokenService) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -404,7 +404,6 @@ type Repository interface {
 	GetWorkspaceTaskCountsByCategory(ctx context.Context, workspaceID int64, userID int64) (map[string]int64, error)
 	GetTaskCountsByWorkspace(ctx context.Context, userID int64) (map[int64]map[string]int64, error)
 	ListTaskPreviews(ctx context.Context, userID int64, perWorkspace int) ([]model.Task, error)
-	GetTelemetryActionCounts(ctx context.Context) (map[uint8]int64, error)
 
 	// Telemetry aggregation — hourly/daily/monthly rollups (see
 	// model.HourlyTelemetry) and the claim row that stops two backend
@@ -2010,24 +2009,6 @@ func (r *repository) GetWorkspaceTaskCounts(ctx context.Context, workspaceID int
 		Where("workspace_id = ? AND status NOT IN ?", workspaceID, []string{"completed", "archived"}).
 		Count(&active).Error
 	return active, total, err
-}
-
-func (r *repository) GetTelemetryActionCounts(ctx context.Context) (map[uint8]int64, error) {
-	type countResult struct {
-		Action uint8
-		Count  int64
-	}
-	var results []countResult
-	err := r.conn(ctx).Model(&model.Telemetry{}).
-		Select("action, count(*) as count").
-		Group("action").
-		Scan(&results).Error
-
-	m := make(map[uint8]int64)
-	for _, rr := range results {
-		m[rr.Action] = rr.Count
-	}
-	return m, err
 }
 
 // ClaimTelemetryAggregation is the distributed lock for the telemetry

@@ -132,8 +132,6 @@ async function signInWithToken(el) {
 beforeEach(() => {
   document.body.innerHTML = ''
   vi.clearAllMocks()
-  // The page follows the server's public totals; jsdom has no EventSource.
-  vi.stubGlobal('EventSource', class { close() {} })
 })
 afterEach(() => {
   app?.unmount()
@@ -142,6 +140,16 @@ afterEach(() => {
 
 describe('the login page', () => {
   const back = `${window.location.origin}/mcp/oauth2/authorize?client_id=a`
+
+  // No public figures any more: the page says what AgentRQ is, and opens no
+  // stream (jsdom has no EventSource, so following one would throw here).
+  it('carries the tagline and no figures', async () => {
+    const el = await mount({ config: { githubLoginEnabled: true } })
+    expect(el.querySelector('aside').textContent.replace(/\s+/g, ' ')).toContain(
+      'Self-learning task manager and orchestrator for AI agents, with distributed memory, shared skills and built-in project management.',
+    )
+    expect(el.querySelector('dl')).toBeNull()
+  })
 
   it('sends Google and GitHub back to the authorize step', async () => {
     const el = await mount({ query: { redirect_url: back }, config: { githubLoginEnabled: true } })
