@@ -1,3 +1,9 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+-->
+
 <script setup>
 /**
  * A count and its icon, for a list row too narrow for a column per count:
