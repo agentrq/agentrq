@@ -83,18 +83,19 @@ func tokenRegion(c hosts.Config) auth.Region {
 
 // newLicense is the license of the server at d.
 func newLicense(cfg Config, d hosts.Deployment) license.Service {
-	return license.New(cfg.License, d.AppURL(), licenseNames(d), nil)
+	return license.New(cfg.License, licenseNames(d), nil)
 }
 
-// licenseNames are the names a key may give the server at d besides its own
-// address. In a region, its hosts and the domain: one key covers every region,
-// and one from before the regions, for the app's host with none, still holds in
-// the home region.
+// licenseNames are the names a key may give the server at d: its web app's
+// host and, in a region, its hosts and the domain: one key covers every
+// region, and one from before the regions, for the app's host with none, still
+// holds in the home region. The server checks its own key against them, and
+// gives add-ons the same list (addon.Host.LicenseNames) to check theirs.
 func licenseNames(d hosts.Deployment) []string {
 	if d.Region == "" {
-		return nil
+		return license.Names(d.AppURL())
 	}
-	return append(d.OwnHosts(), d.Domain)
+	return license.Names(d.AppURL(), append(d.OwnHosts(), d.Domain)...)
 }
 
 // appURL is the web app's address under c, a config that loads.
