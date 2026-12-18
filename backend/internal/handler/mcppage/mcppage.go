@@ -132,9 +132,10 @@ p { margin: 0 0 12px; }
 pre, .url { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--row); white-space: pre-wrap; overflow-wrap: anywhere; }
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .url { font-size: 15px; font-weight: 700; }
+.mcp-json { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
 ul, ol { margin: 0 0 12px; padding-left: 20px; }
 a { color: inherit; }
-@media (max-width: 480px) { body { padding: 16px; } main { padding: 20px; } }
+@media (max-width: 480px) { body { padding: 12px; } main { padding: 16px; } pre, .url { padding: 10px 12px; } .url { font-size: 13px; } }
 </style>
 </head>
 <body>
