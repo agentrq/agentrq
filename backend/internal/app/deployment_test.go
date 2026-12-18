@@ -5,6 +5,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/region"
 )
@@ -50,18 +52,37 @@ func TestNewDeployment(t *testing.T) {
 	}
 }
 
+// The names add-ons check a key against are the very names the server checks
+// its own against, with or without regions.
 func TestLicenseNames(t *testing.T) {
-	d := hosts.Deployment{Domain: "example.com"}
-	if got := licenseNames(d); got != nil {
-		t.Errorf("no region: %q", got)
+	regions := func(own string, home bool) region.Config {
+		return region.Config{Current: own, Home: home, List: []region.Region{{ID: "us", Name: "Home"}, {ID: "west", Name: "West"}}}
 	}
-	d.Region = "us"
-	if got := licenseNames(d); !slices.Contains(got, "example.com") || slices.Contains(got, "app.example.com") {
-		t.Errorf("a region that is not home: %q", got)
-	}
-	d.Home = true
-	if got := licenseNames(d); !slices.Contains(got, "example.com") || !slices.Contains(got, "app.example.com") {
-		t.Errorf("the home region: %q", got)
+	for _, tt := range []struct {
+		name    string
+		base    string
+		regions region.Config
+		want    []string
+	}{
+		{"no regions", "https://app.example.com/", region.Config{}, []string{"app.example.com"}},
+		{"no regions, a BaseURL of its own", "https://Agents.Example.org:8443/x", region.Config{}, []string{"agents.example.org"}},
+		{"the home region", defaultBaseURL, regions("us", true), []string{"us.app.example.com", "app.example.com", "us.mcp.example.com", "mcp.example.com", "example.com"}},
+		{"a region that is not home", defaultBaseURL, regions("west", false), []string{"west.app.example.com", "west.mcp.example.com", "example.com"}},
+		{"a region with a BaseURL of its own", "https://agents.example.org", regions("west", false), []string{"agents.example.org", "west.app.example.com", "west.mcp.example.com", "example.com"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{Regions: tt.regions, ConfigSvc: bundledConfig(t)}
+			cfg.App.BaseURL, cfg.App.Domain, cfg.App.CookieSecure = tt.base, "Example.com", "true"
+			d := newDeployment(cfg)
+			cfg.LicenseSvc = newLicense(cfg, d)
+			if got := cfg.LicenseSvc.Names(context.Background()); !slices.Equal(got, tt.want) {
+				t.Errorf("the server checks %q, want %q", got, tt.want)
+			}
+			h, err := (&addOnServices{cfg: cfg, deployment: d, storageDir: t.TempDir()}).host(addon.AddOn{Name: "probe"})
+			if err != nil || !slices.Equal(h.LicenseNames, tt.want) {
+				t.Errorf("add-ons check %q (%v), want %q", h.LicenseNames, err, tt.want)
+			}
+		})
 	}
 }
 

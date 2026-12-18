@@ -94,6 +94,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Origin:         s.deployment.AppURL(),
 		Origins:        s.deployment.AppOrigins(),
 		Domain:         s.deployment.LicenseDomain(),
+		LicenseNames:   licenseNamesOf(s.cfg.LicenseSvc),
 		LicenseKey:     licenseKey(s.cfg.LicenseSvc),
 		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
 		UserID:         signedInUserID,
@@ -477,6 +478,15 @@ func licenseKey(l license.Service) string {
 		return ""
 	}
 	return l.Key(context.Background())
+}
+
+// licenseNamesOf are the names l checks a key against; none without a
+// license.
+func licenseNamesOf(l license.Service) []string {
+	if l == nil {
+		return nil
+	}
+	return l.Names(context.Background())
 }
 
 // licenseEdition is the edition the admin chose; none without a license.

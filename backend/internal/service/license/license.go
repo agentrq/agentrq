@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
@@ -220,27 +221,47 @@ type Service interface {
 	Key(ctx context.Context) string
 	// Set replaces the block, after an admin saved it.
 	Set(ctx context.Context, c Config)
+	// Names are the names a key's serverName must equal one of, as Names
+	// made them: those the add-ons check their keys against too.
+	Names(ctx context.Context) []string
 }
 
 type service struct {
-	cfg    atomic.Pointer[Config]
-	server string
-	// also are the other names a key may give this server.
-	also []string
-	now  func() time.Time
+	cfg atomic.Pointer[Config]
+	// names are the names a key may give this server, as Names makes them.
+	names []string
+	now   func() time.Time
 }
 
-// New is the license of the server at origin, the web app's URL. also are
-// the other names its key may give: in a region the domain, so one key covers
-// every region.
-func New(c Config, origin string, also []string, now func() time.Time) Service {
+// Names are the names a key's serverName must equal one of, for the server
+// at origin, the web app's URL, that a key may also name by also: in a region
+// the domain, so one key covers every region. Each is lowercase, with no
+// port, and there once; origin's host is first. The server checks its key
+// against them, and gives them to add-ons to check theirs, so that both
+// accept the same keys.
+func Names(origin string, also ...string) []string {
+	var names []string
+	for _, name := range append([]string{hostOf(origin)}, also...) {
+		if host, _, err := net.SplitHostPort(name); err == nil {
+			name = host
+		}
+		if name = strings.ToLower(name); name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// New is the license of the server whose key may give one of names, as
+// Names makes them.
+func New(c Config, names []string, now func() time.Time) Service {
 	if now == nil {
 		now = time.Now
 	}
 	if qaBuild {
 		zlog.Warn().Msg("[license] a QA build (-tags agentrq_qa): license keys are verified with the published QA key, so anyone can sign one. Never run it for real use")
 	}
-	s := &service{server: hostOf(origin), also: also, now: now}
+	s := &service{names: names, now: now}
 	s.cfg.Store(&c)
 	return s
 }
@@ -251,6 +272,8 @@ var qaBuild = false
 func (s *service) Set(_ context.Context, c Config) { s.cfg.Store(&c) }
 
 func (s *service) Key(context.Context) string { return strings.TrimSpace(s.cfg.Load().Key) }
+
+func (s *service) Names(context.Context) []string { return slices.Clone(s.names) }
 
 func (s *service) State(context.Context) State {
 	now := s.now()
@@ -293,8 +316,8 @@ func (s *service) status(now time.Time) State {
 	switch {
 	case k.Type != string(c.Edition):
 		st.Status, st.Reason = StatusInvalid, fmt.Sprintf("the license key is for the %q edition, not %q", k.Type, c.Edition)
-	case !strings.EqualFold(k.ServerName, s.server) && !slices.ContainsFunc(s.also, func(name string) bool { return strings.EqualFold(k.ServerName, name) }):
-		st.Status, st.Reason = StatusOtherServer, fmt.Sprintf("the license key is for %q, and this server is %q", k.ServerName, s.server)
+	case !slices.Contains(s.names, strings.ToLower(k.ServerName)):
+		st.Status, st.Reason = StatusOtherServer, fmt.Sprintf("the license key is for %q, and this server is %q", k.ServerName, s.server())
 	case err == nil:
 		st.Status = StatusOK
 	case k.ExpiresAt.IsZero() || now.Before(k.ExpiresAt):
@@ -313,6 +336,15 @@ func (s *service) Limits(ctx context.Context) Limits {
 		return st.Key.Limits
 	}
 	return Limits{}
+}
+
+// server is the name the server goes by, its web app's host: the first of
+// its names.
+func (s *service) server() string {
+	if len(s.names) == 0 {
+		return ""
+	}
+	return s.names[0]
 }
 
 // hostOf is the host of origin, which a key names.

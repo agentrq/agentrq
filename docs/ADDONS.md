@@ -57,9 +57,12 @@ func init() {
     with `Origin`'s path. Another region's origin is never among them, and
     neither are the extra hosts in `app.allowedHosts`.
   - `Domain`, the server's domain, the same in every region; empty on a local
-    server. Accept a license key that names it or the host of one of
-    `Origins`, so one key covers every region and a key for the app's own
-    host still holds.
+    server.
+  - `LicenseNames`: a license key's `serverName` must equal one of these.
+    They are the names the server checks its own key against: the web app's
+    host and, in a region, the region's hosts and `Domain`, so one key covers
+    every region and a key for the app's own host still holds. Each is
+    lowercase, with no port; compare the key's lowercased.
   - `Events`, the server's events under their public names (`task.created`,
     `message.created`, …; `addon.EventTypes()` lists them), each with its
     workspace, a fork's own. Read the channel without pause: an event the
