@@ -48,6 +48,18 @@ const CHROME_WIDTH = 20
 const CHROME_HEIGHT = 128
 
 /**
+ * From Tailwind's `md` up the page insets the terminal 16px on each side and
+ * pads its text 4px more on each side, so that much more width is chrome there.
+ */
+export const WIDE_QUERY = '(min-width: 768px)'
+const WIDE_CHROME_WIDTH = CHROME_WIDTH + 2 * 16 + 2 * 4
+
+/** Whether the window is at least `md` wide; narrow when it cannot be asked. */
+export function isWide(win = globalThis) {
+  return typeof win.matchMedia === 'function' && win.matchMedia(WIDE_QUERY).matches
+}
+
+/**
  * Cols/rows for a box of this size, using the exact font the real terminal
  * renders with: a temporary, invisible `Terminal` and `FitAddon`, not a
  * hand-rolled "characters are about N px wide" — that guess is exactly the
@@ -94,15 +106,18 @@ export async function fitToBox(width, height) {
  *        proposes cols/rows for a box of that size. Swapped in tests, which
  *        cannot lay out a real terminal in jsdom any more than the terminal
  *        page's own tests can.
+ * @param {() => boolean} [deps.wide] whether the window is `md` wide, which
+ *        decides the side chrome. Defaults to `isWide`.
  */
 export async function launchTerminalSize({
   query = () => document.querySelector(CONTENT_AREA_SELECTOR),
   fit = fitToBox,
+  wide = isWide,
 } = {}) {
   const area = query()
   if (!area) return { cols: FALLBACK_COLS, rows: FALLBACK_ROWS }
 
-  const width = area.clientWidth - CHROME_WIDTH
+  const width = area.clientWidth - (wide() ? WIDE_CHROME_WIDTH : CHROME_WIDTH)
   const height = area.clientHeight - CHROME_HEIGHT
   if (width < 1 || height < 1) return { cols: FALLBACK_COLS, rows: FALLBACK_ROWS }
 

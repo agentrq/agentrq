@@ -17,6 +17,8 @@ import {
   FALLBACK_COLS,
   FALLBACK_ROWS,
   CONTENT_AREA_SELECTOR,
+  WIDE_QUERY,
+  isWide,
 } from '../src/composables/useLaunchTerminalSize.js'
 
 describe('launchTerminalSize', () => {
@@ -48,6 +50,18 @@ describe('launchTerminalSize', () => {
     // whole box being handed to the fit.
     expect(width).toBeLessThan(1200)
     expect(height).toBeLessThan(800)
+  })
+
+  it('sets aside the page inset and the wider text padding on an md window only', async () => {
+    const widthFor = async (wide) => {
+      const fit = vi.fn().mockResolvedValue({ cols: 100, rows: 30 })
+      await launchTerminalSize({ query: () => ({ clientWidth: 1200, clientHeight: 800 }), fit, wide: () => wide })
+      return fit.mock.calls[0][0]
+    }
+    const narrow = await widthFor(false)
+    const wide = await widthFor(true)
+    // 16px of page inset and 4px more text padding on each side: 40px.
+    expect(narrow - wide).toBe(40)
   })
 
   it('falls back when the fit addon has not measured a cell yet', async () => {
@@ -90,6 +104,29 @@ describe('launchTerminalSize', () => {
       expect(size).toEqual({ cols: 100, rows: 30 })
     } finally {
       area.remove()
+    }
+  })
+})
+
+describe('isWide', () => {
+  it('asks the window for Tailwind\'s md breakpoint', () => {
+    const matchMedia = vi.fn((q) => ({ matches: q === WIDE_QUERY }))
+    expect(isWide({ matchMedia })).toBe(true)
+    expect(matchMedia).toHaveBeenCalledWith('(min-width: 768px)')
+    expect(isWide({ matchMedia: () => ({ matches: false }) })).toBe(false)
+  })
+
+  it('is narrow where the window cannot be asked', () => {
+    expect(isWide({})).toBe(false)
+  })
+
+  it('reads the real window by default', () => {
+    const before = globalThis.matchMedia
+    globalThis.matchMedia = () => ({ matches: true })
+    try {
+      expect(isWide()).toBe(true)
+    } finally {
+      globalThis.matchMedia = before
     }
   })
 })
