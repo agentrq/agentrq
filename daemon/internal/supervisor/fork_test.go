@@ -513,7 +513,7 @@ func TestARelaunchedForkRenewsItsOwnEntry(t *testing.T) {
 	<-first.Ended()
 
 	req := forkRequest(t, 2, from)
-	req.MCPURL = "https://abc123.mcp.agentrq.com?token=a-newer-token"
+	req.MCPURL = "https://mcp.agentrq.com/mcp/workspace?token=a-newer-token"
 	sess, err := s.Start(t.Context(), "work", req)
 	if err != nil {
 		t.Fatalf("relaunch: %v", err)

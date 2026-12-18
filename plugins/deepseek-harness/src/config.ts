@@ -23,9 +23,9 @@ export interface ReconnectConfig {
 /** Resolved plugin configuration. */
 export interface Config {
   /**
-   * The workspace's AgentRQ MCP endpoint. Copy it from Workspace Settings —
-   * the URL there already carries `?token=…`, which is how AgentRQ
-   * authenticates a headless client.
+   * The AgentRQ workspace MCP endpoint, `https://mcp.agentrq.com/mcp/workspace`
+   * for every workspace, with the `?token=…` that authenticates a headless
+   * client and names the workspace.
    */
   url: string
   /**

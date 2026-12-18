@@ -8,7 +8,7 @@ import type { Config } from '../src/config.js'
 import { TaskSessionManager } from '../src/sessions.js'
 
 const CONFIG: Config = {
-  url: 'https://workspace.mcp.example/mcp?token=t',
+  url: 'https://mcp.example/mcp/workspace?token=t',
   token: '',
   mountBridge: false,
   serverName: 'agentrq',

@@ -8,19 +8,19 @@ Create, manage, and automatically receive [AgentRQ](https://agentrq.com) tasks w
 
 **Requires pnpm.** `dsh plugin` is a thin forwarder to `pnpm` for every profile — installing any plugin, this one included, fails with `pnpm not found on PATH` unless pnpm is already installed (`npm install -g pnpm`, `corepack enable pnpm`, or `brew install pnpm`). This is a DeepSeek Harness CLI requirement, not something this plugin can opt out of.
 
-**One profile per workspace.** A profile serves one AgentRQ workspace and carries its own endpoint, so name it after the workspace rather than using `default` — that is what makes [several workspaces](#multiple-workspaces) work.
+**One profile per workspace.** A profile serves one AgentRQ workspace and carries its own token, so name it after the workspace rather than using `default` — that is what makes [several workspaces](#multiple-workspaces) work.
 
 ```sh
 npx @deepseek-ai/dsh plugin --profile agentrq-<workspace> add @agentrq/dsh-plugin-agentrq
 ```
 
-Then pin this workspace's endpoint in the profile's own patch layer, `~/.dsh/profiles/agentrq-<workspace>/cordis.patch.yml`. Copy the URL from the Settings page — it already carries the `?token=` credential that authenticates a headless client:
+Then pin this workspace's endpoint in the profile's own patch layer, `~/.dsh/profiles/agentrq-<workspace>/cordis.patch.yml`. Every workspace shares one URL, `https://mcp.agentrq.com/mcp/workspace` (`https://mcp.<your-domain>/mcp/workspace` on a self-hosted server); its `?token=` credential authenticates the headless client and names the workspace. AgentRQ hands that token out when it starts an agent on a machine running `agentrqd`: start the workspace's agent there once, and copy the `agentrq-workspace` URL from the `.mcp.json` it writes in the agent's folder (see [the daemon guide](../../docs/DAEMON.md)):
 
 ```yaml
 - id: agentrq
   name: '@agentrq/dsh-plugin-agentrq'
   config:
-    url: "https://<workspace>.mcp.agentrq.com/mcp?token=<token>"
+    url: "https://mcp.agentrq.com/mcp/workspace?token=<token>"
 ```
 
 One row, one URL: the plugin mounts `@deepseek-ai/dsh-mcp-client` itself as a child fiber, so the endpoint is configured in exactly one place and the bridge shares this row's lifetime — disposal and HMR take it along.
@@ -43,7 +43,7 @@ npx @deepseek-ai/dsh plugin --profile web add @agentrq/dsh-plugin-agentrq
 Then either pin the endpoint in `~/.dsh/profiles/web/cordis.patch.yml` (same block as above) or export `AGENTRQ_WORKSPACE_MCP_URL` before starting:
 
 ```sh
-export AGENTRQ_WORKSPACE_MCP_URL='https://<workspace>.mcp.agentrq.com/mcp?token=<token>'
+export AGENTRQ_WORKSPACE_MCP_URL='https://mcp.agentrq.com/mcp/workspace?token=<token>'
 npx @deepseek-ai/dsh web
 ```
 
@@ -54,7 +54,7 @@ Because [a single profile cannot serve two workspaces](#multiple-workspaces), on
 The bundle's own patch defaults both rows to `!!js process.env.AGENTRQ_WORKSPACE_MCP_URL`, so a container or CI job can export the endpoint instead of writing a profile patch:
 
 ```sh
-export AGENTRQ_WORKSPACE_MCP_URL='https://<workspace>.mcp.agentrq.com/mcp?token=<token>'
+export AGENTRQ_WORKSPACE_MCP_URL='https://mcp.agentrq.com/mcp/workspace?token=<token>'
 npx @deepseek-ai/dsh --profile agentrq-<workspace>
 ```
 
@@ -173,7 +173,7 @@ Set any of these in the same profile patch. A patch replaces a row's whole `conf
 - id: agentrq
   name: '@agentrq/dsh-plugin-agentrq'
   config:
-    url: "https://<workspace>.mcp.agentrq.com/mcp?token=<token>"
+    url: "https://mcp.agentrq.com/mcp/workspace?token=<token>"
     catchUpOnStart: false
     reconnect:
       initialDelayMs: 2000

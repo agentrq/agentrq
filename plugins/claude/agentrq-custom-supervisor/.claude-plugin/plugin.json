@@ -1,14 +1,14 @@
 {
   "name": "agentrq-custom-supervisor",
   "description": "Human-in-the-loop task supervisor for AI agents, for a self-hosted AgentRQ server",
-  "version": "1.0.16",
+  "version": "1.0.17",
   "icon": "./.claude-plugin/icon.png",
   "privacyPolicyUrl": "https://agentrq.com/privacy",
   "userConfig": {
     "agentrq_supervisor_mcp_url": {
       "type": "string",
       "title": "Supervisor MCP URL",
-      "description": "Your AgentRQ server's supervisor MCP URL, shown in the supervisor workspace's Setup tab (e.g., https://mcp.example.com/mcp)",
+      "description": "Your AgentRQ server's supervisor MCP URL: its MCP host followed by /mcp (e.g., https://mcp.example.com/mcp)",
       "required": true
     }
   },
