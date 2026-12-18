@@ -452,3 +452,49 @@ func TestDeleteHookDeliveriesBefore(t *testing.T) {
 		t.Error("without the deliveries table: no error")
 	}
 }
+
+func TestListLatestHookDeliveries(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range deliveryRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			for _, reg := range []model.HookRegistration{
+				{ID: 1, UserID: 7, Name: "two requests"}, {ID: 2, UserID: 7, Name: "one request"},
+				{ID: 3, UserID: 7, Name: "no request"}, {ID: 4, UserID: 8, Name: "another account's"},
+			} {
+				if err := r.CreateHookRegistration(ctx, reg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			theirs := delivery(53, 4, model.HookDeliveryPublished, t0)
+			theirs.UserID = 8
+			for _, d := range []model.HookDelivery{
+				delivery(50, 1, model.HookDeliveryPublished, t0), delivery(52, 1, model.HookDeliveryFailed, t0),
+				delivery(51, 2, model.HookDeliveryQueued, t0), theirs,
+			} {
+				if err := r.CreateHookDelivery(ctx, d); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ds, err := r.ListLatestHookDeliveries(ctx, 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[int64]int64{}
+			for _, d := range ds {
+				got[d.RegistrationID] = d.ID
+				if len(d.Request) != 0 {
+					t.Errorf("delivery %d carries its request", d.ID)
+				}
+			}
+			// Each of the account's registrations with a request has its
+			// newest, and only that one; none with no request, none of
+			// another account's.
+			if len(ds) != 2 || got[1] != 52 || got[2] != 51 {
+				t.Errorf("latest = %+v, want 52 for registration 1 and 51 for 2", got)
+			}
+			if ds, err := r.ListLatestHookDeliveries(ctx, 9); err != nil || len(ds) != 0 {
+				t.Errorf("an account with no registration = %v, %v", ds, err)
+			}
+		})
+	}
+}

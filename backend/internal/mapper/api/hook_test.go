@@ -65,12 +65,26 @@ func TestFromHookRegistrationEntityToHTTPResponse(t *testing.T) {
 	if got := string(FromHookRegistrationEntityToHTTPResponse(reg)); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	// Nothing set is empty, never null; no token, no urlWithToken.
+	// One registration alone never says its last request, not even as null.
+	reg.LastDelivery = &entity.HookDelivery{ID: 8, Status: "published"}
+	if got := string(FromHookRegistrationEntityToHTTPResponse(reg)); got != want {
+		t.Errorf("one registration with its last request\ngot  %s\nwant %s", got, want)
+	}
+	// Nothing set is empty, never null; no token, no urlWithToken; no request
+	// yet is a null lastDelivery.
 	got := string(FromHookRegistrationEntitiesToHTTPResponse([]entity.HookRegistration{{ID: 4, CreatedAt: at, UpdatedAt: at}}))
 	want = `{"registrations":[{"id":"00000000004","hookId":"00000000000","hookName":"","hookAvailable":false,"name":"","enabled":false,` +
-		`"inputs":{},"secretsSet":[],"routes":{},"url":"","allowAllCommandsEvents":[],"createdAt":"2026-11-12T04:00:00Z","updatedAt":"2026-11-12T04:00:00Z"}]}`
+		`"inputs":{},"secretsSet":[],"routes":{},"url":"","allowAllCommandsEvents":[],"createdAt":"2026-11-12T04:00:00Z","updatedAt":"2026-11-12T04:00:00Z",` +
+		`"lastDelivery":null}]}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	// The list carries each one's last request, as its log shows it.
+	got = string(FromHookRegistrationEntitiesToHTTPResponse([]entity.HookRegistration{{ID: 4, CreatedAt: at, UpdatedAt: at,
+		LastDelivery: &entity.HookDelivery{ID: 8, RegistrationID: 4, ReceivedAt: at, Status: "failed", Attempts: 5, Error: "timed out", Replayable: true}}}))
+	if !strings.HasSuffix(got, `"lastDelivery":{"id":"00000000008","registrationId":"00000000004","receivedAt":"2026-11-12T04:00:00Z",`+
+		`"status":"failed","attempts":5,"eventNames":[],"error":"timed out","durationMs":0,"replayable":true}}]}`) {
+		t.Errorf("a registration's last request: got %s, want it after its fields, with no event names as []", got)
 	}
 	if got := string(FromHookRegistrationEntitiesToHTTPResponse(nil)); got != `{"registrations":[]}` {
 		t.Errorf("none = %s", got)

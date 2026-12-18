@@ -92,6 +92,13 @@ func (r *repo) ListHookDeliveries(ctx context.Context, regID, userID, before int
 	return r.Repository.ListHookDeliveries(ctx, regID, userID, before, limit)
 }
 
+func (r *repo) ListLatestHookDeliveries(ctx context.Context, userID int64) ([]model.HookDelivery, error) {
+	if err := r.err("ListLatestHookDeliveries"); err != nil {
+		return nil, err
+	}
+	return r.Repository.ListLatestHookDeliveries(ctx, userID)
+}
+
 func (r *repo) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) error {
 	if err := r.err("DeleteHookDeliveriesBefore"); err != nil {
 		return err

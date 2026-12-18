@@ -79,6 +79,14 @@ func (c *controller) ListRegistrations(ctx context.Context, userID int64) ([]ent
 	if err != nil {
 		return nil, err
 	}
+	latest, err := c.repo.ListLatestHookDeliveries(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	last := make(map[int64]entity.HookDelivery, len(latest))
+	for _, d := range latest {
+		last[d.RegistrationID] = deliveryEntity(d)
+	}
 	out := make([]entity.HookRegistration, 0, len(regs))
 	hooks := map[int64]model.Hook{}
 	for _, reg := range regs {
@@ -92,6 +100,9 @@ func (c *controller) ListRegistrations(ctx context.Context, userID int64) ([]ent
 		e, err := c.toRegistration(reg, h, "", allowAll)
 		if err != nil {
 			return nil, err
+		}
+		if d, ok := last[reg.ID]; ok {
+			e.LastDelivery = &d
 		}
 		out = append(out, e)
 	}

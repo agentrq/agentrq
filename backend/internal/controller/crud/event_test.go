@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/golang/mock/gomock"
 )
 
@@ -141,15 +143,63 @@ func TestListEvents_Success(t *testing.T) {
 	models := []model.Event{
 		{ID: 1, UserID: testUserID, Name: "event_a"},
 		{ID: 2, UserID: testUserID, Name: "event_b"},
+		{ID: 3, UserID: testUserID, Name: "event_c"},
 	}
 	e.repo.EXPECT().ListEventsByUser(gomock.Any(), testUserID).Return(models, nil)
+	// Two triggers on event 1, one on event 2.
+	e.repo.EXPECT().ListEventTriggerEventIDsByUser(gomock.Any(), testUserID).Return([]int64{1, 2, 1}, nil)
+	// Workflow 7 starts on event 1, workflow 8 has no start event yet.
+	e.repo.EXPECT().ListWorkflowsByUser(gomock.Any(), testUserID).Return([]model.Workflow{{ID: 7, StartEventID: 1}, {ID: 8}}, nil)
+	// Workflow 7 names event 1 again in a step, and event 2 as the event
+	// that step fires; workflow 8's step is on event 2 and fires nothing.
+	e.repo.EXPECT().ListWorkflowStepLinksByUser(gomock.Any(), testUserID).Return([]model.WorkflowStep{
+		{WorkflowID: 7, EventID: 1, EmitEventID: 2},
+		{WorkflowID: 7, EventID: 1},
+		{WorkflowID: 8, EventID: 2},
+	}, nil)
 
 	resp, err := e.controller.ListEvents(context.Background(), entity.ListEventsRequest{UserID: testUserIDStr})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(resp.Events) != 2 {
-		t.Errorf("expected 2 events, got %d", len(resp.Events))
+	if len(resp.Events) != 3 {
+		t.Errorf("expected 3 events, got %d", len(resp.Events))
+	}
+	// A workflow counts once however often it names an event; no event is
+	// counted for a workflow without a start event or a step firing nothing.
+	want := map[int64]entity.EventUses{1: {Triggers: 2, Workflows: 1}, 2: {Triggers: 1, Workflows: 2}}
+	if !reflect.DeepEqual(resp.Uses, want) {
+		t.Errorf("uses = %+v, want %+v", resp.Uses, want)
+	}
+}
+
+func TestListEvents_CountsFail(t *testing.T) {
+	boom := errors.New("db down")
+	for _, tc := range []struct {
+		name string
+		mock func(r *mock_repo.MockRepository)
+	}{
+		{"triggers", func(r *mock_repo.MockRepository) {
+			r.EXPECT().ListEventTriggerEventIDsByUser(gomock.Any(), testUserID).Return(nil, boom)
+		}},
+		{"workflows", func(r *mock_repo.MockRepository) {
+			r.EXPECT().ListEventTriggerEventIDsByUser(gomock.Any(), testUserID).Return(nil, nil)
+			r.EXPECT().ListWorkflowsByUser(gomock.Any(), testUserID).Return(nil, boom)
+		}},
+		{"steps", func(r *mock_repo.MockRepository) {
+			r.EXPECT().ListEventTriggerEventIDsByUser(gomock.Any(), testUserID).Return(nil, nil)
+			r.EXPECT().ListWorkflowsByUser(gomock.Any(), testUserID).Return(nil, nil)
+			r.EXPECT().ListWorkflowStepLinksByUser(gomock.Any(), testUserID).Return(nil, boom)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestController(t)
+			e.repo.EXPECT().ListEventsByUser(gomock.Any(), testUserID).Return([]model.Event{{ID: 1}}, nil)
+			tc.mock(e.repo)
+			if _, err := e.controller.ListEvents(context.Background(), entity.ListEventsRequest{UserID: testUserIDStr}); !errors.Is(err, boom) {
+				t.Errorf("expected the repository error, got %v", err)
+			}
+		})
 	}
 }
 

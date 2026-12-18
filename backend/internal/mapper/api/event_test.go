@@ -92,8 +92,18 @@ func TestEventResponses(t *testing.T) {
 	checkResponse(t, FromCreateEventResponseEntityToHTTPResponse(&entity.CreateEventResponse{Event: ev}), view.CreateEventResponse{Event: want})
 	checkResponse(t, FromGetEventResponseEntityToHTTPResponse(&entity.GetEventResponse{Event: ev}), view.GetEventResponse{Event: want})
 	checkResponse(t, FromUpdateEventResponseEntityToHTTPResponse(&entity.UpdateEventResponse{Event: ev}), view.UpdateEventResponse{Event: want})
-	checkResponse(t, FromListEventsResponseEntityToHTTPResponse(&entity.ListEventsResponse{Events: []entity.Event{ev, ev}}),
-		view.ListEventsResponse{Events: []view.Event{want, want}})
+	unused := entity.Event{ID: 11, CreatedAt: at, UpdatedAt: at, Name: "docs.done"}
+	wantUnused := view.Event{ID: b62(11), CreatedAt: at, UpdatedAt: at, Name: "docs.done"}
+	// An event with no entry in Uses is used by nothing: both counts are 0.
+	checkResponse(t, FromListEventsResponseEntityToHTTPResponse(&entity.ListEventsResponse{
+		Events: []entity.Event{ev, unused}, Uses: map[int64]entity.EventUses{10: {Triggers: 2, Workflows: 1}},
+	}), view.ListEventsResponse{Events: []view.EventListItem{
+		{Event: want, TriggerCount: 2, WorkflowCount: 1},
+		{Event: wantUnused},
+	}})
+	if got := string(FromListEventsResponseEntityToHTTPResponse(&entity.ListEventsResponse{Events: []entity.Event{unused}})); !strings.Contains(got, `"triggerCount":0,"workflowCount":0`) {
+		t.Errorf("an unused event = %s, want both counts at 0, flat beside its fields", got)
+	}
 
 	if got := string(FromListEventsResponseEntityToHTTPResponse(&entity.ListEventsResponse{})); got != `{"events":[]}` {
 		t.Errorf("no events = %s, want an empty list", got)

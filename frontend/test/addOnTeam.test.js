@@ -134,7 +134,7 @@ describe('an add-on\'s keyboard shortcuts', () => {
   it('are on the ? sheet under their own heading, after core\'s', async () => {
     await mount(ShortcutsHelp, { props: { show: true } })
     const sheet = $('[data-test=shortcuts-help]')
-    expect([...sheet.querySelectorAll('h4')].map((x) => x.textContent.trim())).toEqual(['Anywhere', 'In a task', "On a team's boards"])
+    expect([...sheet.querySelectorAll('h4')].map((x) => x.textContent.trim())).toEqual(['Anywhere', 'In a task', 'On Events, Hooks and Workflows', "On a team's boards"])
     expect([...sheet.querySelectorAll('section')].at(-1).textContent).toContain('New board')
   })
 })

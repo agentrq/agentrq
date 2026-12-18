@@ -48,9 +48,10 @@ func FromGetEventResponseEntityToHTTPResponse(rs *entity.GetEventResponse) []byt
 }
 
 func FromListEventsResponseEntityToHTTPResponse(rs *entity.ListEventsResponse) []byte {
-	events := make([]view.Event, len(rs.Events))
+	events := make([]view.EventListItem, len(rs.Events))
 	for i, e := range rs.Events {
-		events[i] = fromEntityEventToView(e)
+		uses := rs.Uses[e.ID]
+		events[i] = view.EventListItem{Event: fromEntityEventToView(e), TriggerCount: uses.Triggers, WorkflowCount: uses.Workflows}
 	}
 	payload, _ := json.Marshal(view.ListEventsResponse{Events: events})
 	return payload

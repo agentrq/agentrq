@@ -6,23 +6,24 @@
 
 <script setup>
 // Events and Hooks: one page, two tabs. A hook only exists to fire events.
+// The switch is the toolbar's first control, 32px as the rest of the row.
+import { useRouter } from 'vue-router'
+import SegmentedControl from './SegmentedControl.vue'
+
 defineProps({ active: { type: String, required: true } })
 
-const tabs = [
-  { key: 'events', label: 'Events', to: '/events' },
-  { key: 'hooks', label: 'Hooks', to: '/events/hooks' },
+const router = useRouter()
+const TABS = [
+  { value: 'events', label: 'Events', test: 'tab-events', to: '/events' },
+  { value: 'hooks', label: 'Hooks', test: 'tab-hooks', to: '/events/hooks' },
 ]
+
+function go(key) {
+  router.push(TABS.find((t) => t.value === key).to)
+}
 </script>
 
 <template>
-  <nav class="px-4 mb-4 flex gap-1 border-b border-gray-100 dark:border-zinc-800" aria-label="Events">
-    <RouterLink v-for="tab in tabs" :key="tab.key" :to="tab.to" :data-test="`tab-${tab.key}`"
-      :aria-current="tab.key === active ? 'page' : undefined"
-      class="px-3 py-2 -mb-px text-[11px] font-black uppercase tracking-widest border-b-2 transition-colors"
-      :class="tab.key === active
-        ? 'border-black dark:border-white text-gray-900 dark:text-zinc-50'
-        : 'border-transparent text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300'">
-      {{ tab.label }}
-    </RouterLink>
-  </nav>
+  <SegmentedControl :model-value="active" :options="TABS" aria-label="Events or hooks" data-test="events-tabs"
+    class="shrink-0 !h-8 !py-[3px] [&_label]:!py-0" @update:model-value="go" />
 </template>

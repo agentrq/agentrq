@@ -227,58 +227,117 @@ describe('the hook helpers', () => {
 })
 
 describe('the Events tabs', () => {
-  it('marks the tab shown', async () => {
+  it('marks the tab shown, and goes to the other', async () => {
     const el = await mount(EventsTabs, { active: 'hooks' })
-    expect(q(el, 'tab-hooks').getAttribute('aria-current')).toBe('page')
-    expect(q(el, 'tab-events').getAttribute('href')).toBe('/events')
-    expect(q(el, 'tab-events').hasAttribute('aria-current')).toBe(false)
+    expect(q(el, 'tab-hooks').querySelector('input').checked).toBe(true)
+    expect(q(el, 'tab-events').querySelector('input').checked).toBe(false)
+    await showTab(el, 'tab-events')
+    expect(push).toHaveBeenCalledWith('/events')
   })
 
   it('shows on the Events page', async () => {
-    serve({ [`GET ${API}/events`]: [[{ events: [] }, 200]] })
+    serve({ [`GET ${API}/events`]: [[{ events: [] }, 200]], [`GET ${API}/hooks/registrations`]: [[{}, 200]], [`GET ${API}/hooks`]: [[{}, 200]] })
     const el = await mount(EventsView)
-    expect(q(el, 'tab-events').getAttribute('aria-current')).toBe('page')
+    expect(q(el, 'tab-events').querySelector('input').checked).toBe(true)
+    await showTab(el, 'tab-hooks')
+    expect(push).toHaveBeenCalledWith('/events/hooks')
   })
 })
 
 describe('HooksView', () => {
+  const now = new Date().toISOString()
   const list = (regs, available = { hooks: [github()], allowUserHooks: false }) => ({
     [`GET ${API}/hooks/registrations`]: [[{ registrations: regs }, 200]],
     [`GET ${API}/hooks`]: [[available, 200]],
   })
+  const names = (el) => qa(el, 'reg-link').map((a) => a.textContent.trim())
 
-  it('lists the registrations, marking the risky, the off and the broken', async () => {
+  it('groups the registrations On and Off, each with its hook, routes and last request', async () => {
     serve(list([
-      reg(),
-      reg({ id: 'r2', name: 'releases', enabled: false, hookAvailable: false, routes: {}, allowAllCommandsEvents: ['pr.opened'] }),
+      reg({ id: 'r1', name: 'zeta CI', lastDelivery: delivery({ receivedAt: now }) }),
+      reg({ id: 'r2', name: 'alpha', routes: { 'ci.failed': 'ev1', 'pr.opened': 'ev2' }, allowAllCommandsEvents: ['pr.opened'], lastDelivery: delivery({ status: 'failed', receivedAt: now }) }),
+      reg({ id: 'r3', name: 'beta', lastDelivery: delivery({ status: 'rejected', receivedAt: now }) }),
+      reg({ id: 'r4', name: 'gamma', lastDelivery: delivery({ status: 'queued', receivedAt: now }) }),
+      reg({ id: 'r5', name: 'old', enabled: false, hookAvailable: false, routes: {}, lastDelivery: null }),
     ]))
     const el = await mount(HooksView)
-    const rows = qa(el, 'reg-row')
-    expect(rows.map((r) => r.getAttribute('href'))).toEqual(['/events/hooks/r1', '/events/hooks/r2'])
-    expect(rows[0].textContent).toContain('1 route')
-    expect(q(rows[0], 'reg-risky')).toBeNull()
-    expect(q(rows[1], 'reg-risky')).not.toBeNull()
-    expect(rows[1].textContent).toContain('0 routes')
-    expect(rows[1].textContent).toContain('hook unavailable')
-    expect(rows[1].textContent).toContain('Off')
+    expect(qa(q(el, 'regs-group-on'), 'reg-link').map((a) => a.getAttribute('href'))).toEqual(['/events/hooks/r2', '/events/hooks/r3', '/events/hooks/r4', '/events/hooks/r1'])
+    expect(q(q(el, 'regs-group-off'), 'list-group-hint').textContent).toBe('Requests to their URL are refused')
+    const [alpha, beta, gamma, zeta, old] = qa(el, 'reg-row')
+
+    expect(q(alpha, 'reg-risky').getAttribute('aria-label')).toBe('Runs all commands')
+    expect(q(zeta, 'reg-risky')).toBeNull()
+    expect(q(alpha, 'reg-hook').textContent.trim()).toBe('github')
+    expect(q(alpha, 'reg-routes').textContent).toBe('2')
+    expect(q(alpha, 'reg-routes').title).toBe('2 routes')
+    expect(q(alpha, 'reg-routes-chip').title).toBe('2 routes')
+    expect(q(zeta, 'reg-last').textContent).toContain('Published')
+    expect(q(zeta, 'reg-last').title).toMatch(/^Last request .+: published$/)
+    expect(q(zeta, 'reg-last').querySelector('.bg-emerald-500')).not.toBeNull()
+    expect(q(alpha, 'reg-last').querySelector('.bg-red-500')).not.toBeNull()
+    expect(q(beta, 'reg-last').textContent).toContain('Rejected')
+    expect(q(beta, 'reg-last').querySelector('.bg-amber-500')).not.toBeNull()
+    expect(q(gamma, 'reg-last').textContent).toContain('Queued')
+
+    expect(q(old, 'reg-link').className).toContain('text-gray-500')
+    expect(q(old, 'reg-hook').textContent.trim()).toBe('Hook unavailable')
+    expect(q(old, 'reg-hook').title).toBe('github: the hook is unavailable, so requests are refused')
+    expect(q(old, 'reg-routes').textContent).toBe('')
+    expect(q(old, 'reg-routes').title).toBe('No routes: its requests fire nothing')
+    expect(q(old, 'reg-routes-chip')).toBeNull()
+    expect(q(old, 'reg-last').textContent.trim()).toBe('No request yet')
+    expect(q(old, 'reg-last').title).toBe('No request yet')
+
     expect(q(el, 'own-hooks')).toBeNull()
     q(el, 'reg-new').click()
     expect(push).toHaveBeenCalledWith('/events/hooks/new')
   })
 
-  it("shows each registration's hook icon, or its name's first letters when the hook has none or is gone", async () => {
+  it("shows each registration's hook icon, or its name's first letter when the hook has none or is gone", async () => {
     serve(list(
-      [reg(), reg({ id: 'r2', hookId: 'own1', hookName: 'sentry' }), reg({ id: 'r3', hookId: 'gone', hookName: 'jira' })],
-      { hooks: [github({ icon: ICON }), own({ icon: '' })], allowUserHooks: true },
+      [reg(), reg({ id: 'r2', name: 'b', hookId: 'own1', hookName: 'sentry' }), reg({ id: 'r3', name: 'c', hookId: 'gone', hookName: 'jira' })],
+      { hooks: [github({ icon: ICON }), own({ icon: undefined })], allowUserHooks: true },
     ))
     const el = await mount(HooksView)
     const rows = qa(el, 'reg-row')
     expect(q(rows[0], 'hook-icon').getAttribute('src')).toBe(ICON)
     expect(q(rows[1], 'hook-icon')).toBeNull()
-    expect(rows[1].textContent).toContain('se')
+    expect(rows[1].textContent).toContain('s')
     expect(q(rows[2], 'hook-icon')).toBeNull()
-    expect(rows[2].textContent).toContain('ji')
     expect(q(q(el, 'own-hook'), 'hook-icon')).toBeNull()
+  })
+
+  it('searches the names and the hooks, and says when nothing matches', async () => {
+    serve(list([reg(), reg({ id: 'r2', name: 'Sentry prod', hookName: 'sentry' })], { hooks: [github(), own()], allowUserHooks: true }))
+    const el = await mount(HooksView)
+    const search = q(el, 'list-search')
+    type(search, 'GITHUB')
+    await flush()
+    expect(names(el)).toEqual(['agentrq CI'])
+    expect(qa(el, 'own-hook')).toHaveLength(0)
+    expect(q(q(el, 'own-hooks'), 'list-group-count').textContent).toBe('0')
+    type(search, 'sentry')
+    await flush()
+    expect(names(el)).toEqual(['Sentry prod'])
+    expect(qa(el, 'own-hook')).toHaveLength(1)
+    type(search, 'stripe')
+    await flush()
+    expect(q(el, 'regs-no-match').textContent).toBe('No registration matches “stripe”.')
+    // Search, then ↓ into the rows, and C for a new registration.
+    keydown(document.body, '/')
+    expect(document.activeElement).toBe(search)
+    type(search, '')
+    await flush()
+    keydown(search, 'ArrowDown')
+    expect(document.activeElement).toBe(qa(el, 'reg-link')[0])
+    keydown(document.activeElement, 'j')
+    expect(document.activeElement).toBe(qa(el, 'reg-link')[1])
+    // A group folds by its header.
+    q(q(el, 'regs-group-on'), 'list-group-toggle').click()
+    await flush()
+    expect(names(el)).toEqual([])
+    keydown(document.body, 'c')
+    expect(push).toHaveBeenCalledWith('/events/hooks/new')
   })
 
   it('says so when there is none, and reloads on a WebMCP change', async () => {
@@ -296,24 +355,41 @@ describe('HooksView', () => {
     serve({ [`GET ${API}/hooks`]: [[{}, 200]], [`GET ${API}/hooks/registrations`]: [[{}, 200]] })
     const el = await mount(HooksView)
     expect(q(el, 'reg-empty')).not.toBeNull()
+    expect(q(el, 'own-hooks')).toBeNull()
   })
 
-  it('reads a registration with no routes or warnings', async () => {
-    serve(list([reg({ routes: undefined, allowAllCommandsEvents: undefined })], { hooks: [own()], allowUserHooks: true }))
+  it('shows a failed read with Try again, then a failed quiet reload as a toast', async () => {
+    serve({
+      [`GET ${API}/hooks`]: [[null, 500], [{ hooks: [] }, 200], [null, 500]],
+      [`GET ${API}/hooks/registrations`]: [[{ registrations: [reg()] }, 200]],
+    })
     const el = await mount(HooksView)
-    expect(q(el, 'reg-row').textContent).toContain('0 routes')
-    q(el, 'own-hook-delete').click()
+    expect(q(el, 'hooks-failed').textContent).toContain('Failed to fetch hooks')
+    q(el, 'hooks-retry').click()
     await flush()
-    modalButton('Cancel').click()
-    // The dialog leaves through a transition that ends on animation frames,
-    // which a busy runner can delay past any fixed wait.
-    await vi.waitFor(() => expect(document.body.textContent).not.toContain('Delete the hook sentry?'))
+    expect(names(el)).toEqual(['agentrq CI'])
+    notifyWebMCPChange()
+    await flush()
+    expect(toastMessages()).toEqual(['Failed to fetch hooks'])
+    expect(names(el)).toEqual(['agentrq CI'])
   })
 
-  it('shows a failed read', async () => {
+  it('keeps a failed read on screen when a quiet reload fails too', async () => {
     serve({ [`GET ${API}/hooks`]: [[null, 500]], [`GET ${API}/hooks/registrations`]: [[{ registrations: [] }, 200]] })
-    await mount(HooksView)
-    expect(toastMessages()).toEqual(['Failed to fetch hooks'])
+    const el = await mount(HooksView)
+    notifyWebMCPChange()
+    await flush()
+    expect(q(el, 'hooks-failed')).not.toBeNull()
+    expect(toastMessages()).toEqual([])
+  })
+
+  it('says when the account has no hook of its own yet', async () => {
+    serve(list([reg()], { hooks: [github()], allowUserHooks: true }))
+    const el = await mount(HooksView)
+    expect(q(el, 'own-hooks-none')).not.toBeNull()
+    q(q(el, 'own-hooks'), 'list-group-toggle').click()
+    await flush()
+    expect(q(el, 'own-hooks-none')).toBeNull()
   })
 
   it("lists, uploads, upgrades and deletes the account's own hooks", async () => {
@@ -325,6 +401,7 @@ describe('HooksView', () => {
     })
     const el = await mount(HooksView)
     expect(qa(el, 'own-hook').map((r) => r.textContent)).toEqual([expect.stringContaining('sentry')])
+    expect(q(el, 'own-hook').textContent).toContain('2 events · 4 inputs')
     const file = q(el, 'hook-file')
     const click = vi.spyOn(file, 'click').mockImplementation(() => {})
     const choose = async (files) => {
@@ -349,7 +426,11 @@ describe('HooksView', () => {
 
     q(el, 'own-hook-delete').click()
     await flush()
-    expect(document.body.textContent).toContain('Delete the hook sentry?')
+    expect(document.body.textContent).toContain('Delete the hook sentry? This is refused while a registration uses it.')
+    modalButton('Cancel').click()
+    await flush()
+    q(el, 'own-hook-delete').click()
+    await flush()
     modalButton('Delete').click()
     await flush()
     expect(toastMessages()).toContain('registered')

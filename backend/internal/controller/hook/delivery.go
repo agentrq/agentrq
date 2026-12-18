@@ -181,15 +181,20 @@ func (c *controller) ListDeliveries(ctx context.Context, userID, registrationID,
 	}
 	out := make([]entity.HookDelivery, len(ds))
 	for i, d := range ds {
-		names := []string{}
-		_ = json.Unmarshal([]byte(d.EventNames), &names) // written by the queue
-		out[i] = entity.HookDelivery{
-			ID: d.ID, RegistrationID: d.RegistrationID, ReceivedAt: d.ReceivedAt, Status: statusNames[d.Status],
-			Attempts: int(d.Attempts), EventNames: names, Error: d.Error, DurationMs: int(d.DurationMs),
-			Replayable: d.Status == model.HookDeliveryFailed,
-		}
+		out[i] = deliveryEntity(d)
 	}
 	return out, nil
+}
+
+// deliveryEntity is a delivery as its log shows it.
+func deliveryEntity(d model.HookDelivery) entity.HookDelivery {
+	names := []string{}
+	_ = json.Unmarshal([]byte(d.EventNames), &names) // written by the queue
+	return entity.HookDelivery{
+		ID: d.ID, RegistrationID: d.RegistrationID, ReceivedAt: d.ReceivedAt, Status: statusNames[d.Status],
+		Attempts: int(d.Attempts), EventNames: names, Error: d.Error, DurationMs: int(d.DurationMs),
+		Replayable: d.Status == model.HookDeliveryFailed,
+	}
 }
 
 // ReplayDelivery queues a failed delivery again, unless its registration is

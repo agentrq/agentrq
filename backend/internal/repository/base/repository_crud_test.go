@@ -865,3 +865,35 @@ func TestRepository_GetTaskCountsByWorkspace(t *testing.T) {
 		t.Errorf("a workspace without tasks = %v, %v; want zeroes", one, err)
 	}
 }
+
+// The list pages' counts read only the links: whose event a trigger is on,
+// and each step's workflow, events and workspace.
+func TestRepository_ListPageLinks(t *testing.T) {
+	ctx := context.Background()
+	_, repo := crudDB(t)
+	for _, tr := range []model.EventTrigger{{ID: 20, UserID: crudUser, EventID: 1}, {ID: 21, UserID: crudUser, EventID: 1}, {ID: 22, UserID: crudOther, EventID: 2}} {
+		if _, err := repo.CreateEventTrigger(ctx, tr); err != nil {
+			t.Fatalf("CreateEventTrigger: %v", err)
+		}
+	}
+	if ids, err := repo.ListEventTriggerEventIDsByUser(ctx, crudUser); err != nil || !reflect.DeepEqual(ids, []int64{1, 1}) {
+		t.Errorf("ListEventTriggerEventIDsByUser = %v, %v; want one id per trigger, none of another account's", ids, err)
+	}
+	for _, s := range []model.WorkflowStep{
+		{ID: 31, UserID: crudUser, WorkflowID: 3, EventID: 1, EmitEventID: 2, WorkspaceID: crudWS, Title: "second"},
+		{ID: 30, UserID: crudUser, WorkflowID: 3, EventID: 2, WorkspaceID: crudWS, Title: "first"},
+		{ID: 32, UserID: crudOther, WorkflowID: 4, EventID: 1},
+	} {
+		if _, err := repo.CreateWorkflowStep(ctx, s); err != nil {
+			t.Fatalf("CreateWorkflowStep: %v", err)
+		}
+	}
+	steps, err := repo.ListWorkflowStepLinksByUser(ctx, crudUser)
+	want := []model.WorkflowStep{
+		{ID: 30, WorkflowID: 3, EventID: 2, WorkspaceID: crudWS},
+		{ID: 31, WorkflowID: 3, EventID: 1, EmitEventID: 2, WorkspaceID: crudWS},
+	}
+	if err != nil || !reflect.DeepEqual(steps, want) {
+		t.Errorf("ListWorkflowStepLinksByUser = %+v, %v; want %+v (links only, by id)", steps, err, want)
+	}
+}

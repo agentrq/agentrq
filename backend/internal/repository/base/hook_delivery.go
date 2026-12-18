@@ -168,6 +168,19 @@ func (r *repository) ListHookDeliveries(ctx context.Context, registrationID, use
 	return ds, err
 }
 
+// ListLatestHookDeliveries returns the newest delivery of each of an
+// account's registrations that has one, without its request or pending
+// events. Each is found through the registration's own index, newest first,
+// so an account's long delivery log is never read whole.
+func (r *repository) ListLatestHookDeliveries(ctx context.Context, userID int64) ([]model.HookDelivery, error) {
+	newest := r.conn(ctx).Model(&model.HookRegistration{}).
+		Select("(SELECT d.id FROM hook_deliveries d WHERE d.registration_id = hook_registrations.id ORDER BY d.id DESC LIMIT 1)").
+		Where("hook_registrations.user_id = ?", userID)
+	var ds []model.HookDelivery
+	err := r.conn(ctx).Omit("request", "pending").Where("id IN (?)", newest).Find(&ds).Error
+	return ds, err
+}
+
 // ReplayHookDelivery queues a failed delivery again, due at now, with its
 // attempts back to none but its claims kept, and returns ErrNotFound when
 // there is none to replay. A failed delivery keeps its request until the

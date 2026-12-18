@@ -121,10 +121,24 @@ export const SHORTCUTS = [
     hint: "The agent's reasoning and tool calls",
     scope: 'task',
   },
+  {
+    id: 'search-list',
+    key: '/',
+    label: 'Search',
+    hint: 'Then ↑ ↓ to move through the rows, Enter to open one, Esc to leave',
+    scope: 'lists',
+  },
+  {
+    // `C` for create; on a task it is the chat view, and a list page is never a task.
+    id: 'new-in-list',
+    key: 'c',
+    label: 'New event, registration or workflow',
+    scope: 'lists',
+  },
 ];
 
 /** The scopes the help sheet groups by, in its order. */
-export const SHORTCUT_SCOPES = ['global', 'task'];
+export const SHORTCUT_SCOPES = ['global', 'task', 'lists'];
 
 /**
  * Adds groups of shortcuts, `[{ scope, title, shortcuts }]`, each in its own

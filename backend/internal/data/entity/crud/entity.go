@@ -1325,6 +1325,17 @@ type (
 
 	ListEventsResponse struct {
 		Events []Event
+		// Uses holds, by event, what the account has that listens to it or
+		// names it; an event nothing uses has no entry.
+		Uses map[int64]EventUses
+	}
+
+	// EventUses is what one event is used by: the triggers that turn it
+	// into work, and the workflows that name it, as their start event, a
+	// step's event or the event a step fires.
+	EventUses struct {
+		Triggers  int
+		Workflows int
 	}
 
 	UpdateEventRequest struct {
@@ -1479,6 +1490,16 @@ type (
 
 	ListWorkflowsResponse struct {
 		Workflows []Workflow
+		// Shapes holds, by workflow, how many steps it has and in how many
+		// workspaces they make tasks; a workflow with no step has no entry.
+		Shapes map[int64]WorkflowShape
+	}
+
+	// WorkflowShape is the size of one workflow: its steps, and the
+	// workspaces they make tasks in, each counted once.
+	WorkflowShape struct {
+		Steps      int
+		Workspaces int
 	}
 
 	// UpdateWorkflowRequest carries only the mutable fields. Each is a pointer

@@ -186,6 +186,7 @@ type Repository interface {
 	DeleteHookDelivery(ctx context.Context, d model.HookDelivery) error
 	RouteHookDelivery(ctx context.Context, d model.HookDelivery, events []model.HookPendingEvent) ([]model.HookPendingEvent, error)
 	ListHookDeliveries(ctx context.Context, registrationID, userID, beforeID int64, limit int) ([]model.HookDelivery, error)
+	ListLatestHookDeliveries(ctx context.Context, userID int64) ([]model.HookDelivery, error)
 	ReplayHookDelivery(ctx context.Context, id, registrationID, userID int64, now time.Time) error
 	DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) error
 
@@ -458,6 +459,9 @@ type Repository interface {
 	CreateEventTrigger(ctx context.Context, t model.EventTrigger) (model.EventTrigger, error)
 	GetEventTrigger(ctx context.Context, id int64, userID int64) (model.EventTrigger, error)
 	ListEventTriggersByEvent(ctx context.Context, eventID int64, userID int64) ([]model.EventTrigger, error)
+	// ListEventTriggerEventIDsByUser returns the event of each of an
+	// account's triggers, one row a trigger, with no other field read.
+	ListEventTriggerEventIDsByUser(ctx context.Context, userID int64) ([]int64, error)
 	SystemListEventTriggersByEventID(ctx context.Context, eventID int64) ([]model.EventTrigger, error)
 	ListAllowAllCommandsEventIDs(ctx context.Context, userID int64, eventIDs []int64) ([]int64, error)
 	UpdateEventTrigger(ctx context.Context, id int64, userID int64, t model.EventTrigger) (model.EventTrigger, error)
@@ -477,6 +481,9 @@ type Repository interface {
 	// WorkflowSteps
 	CreateWorkflowStep(ctx context.Context, s model.WorkflowStep) (model.WorkflowStep, error)
 	ListWorkflowStepsByWorkflow(ctx context.Context, workflowID int64, userID int64) ([]model.WorkflowStep, error)
+	// ListWorkflowStepLinksByUser returns every step of an account's
+	// workflows with only its workflow, events and workspace read.
+	ListWorkflowStepLinksByUser(ctx context.Context, userID int64) ([]model.WorkflowStep, error)
 	DeleteWorkflowStep(ctx context.Context, id int64, userID int64) error
 	// SystemListWorkflowStepsByEvent resolves the fan-out for one hop of a
 	// workflow run. Deliberately userID-free: the consumer runs outside any
@@ -2714,6 +2721,14 @@ func (r *repository) ListAllowAllCommandsEventIDs(ctx context.Context, userID in
 	return ids, err
 }
 
+// ListEventTriggerEventIDsByUser returns the event of each of an account's
+// triggers, one id a trigger, so a list of events can say how many each has.
+func (r *repository) ListEventTriggerEventIDsByUser(ctx context.Context, userID int64) ([]int64, error) {
+	var ids []int64
+	err := r.conn(ctx).Model(&model.EventTrigger{}).Where("user_id = ?", userID).Pluck("event_id", &ids).Error
+	return ids, err
+}
+
 func (r *repository) SystemListEventTriggersByEventID(ctx context.Context, eventID int64) ([]model.EventTrigger, error) {
 	var triggers []model.EventTrigger
 	err := r.conn(ctx).Where("event_id = ?", eventID).Find(&triggers).Error
@@ -2836,6 +2851,15 @@ func (r *repository) CreateWorkflowStep(ctx context.Context, s model.WorkflowSte
 func (r *repository) ListWorkflowStepsByWorkflow(ctx context.Context, workflowID int64, userID int64) ([]model.WorkflowStep, error) {
 	var steps []model.WorkflowStep
 	err := r.conn(ctx).Where("workflow_id = ? AND user_id = ?", workflowID, userID).Order("created_at asc").Find(&steps).Error
+	return steps, err
+}
+
+// ListWorkflowStepLinksByUser returns every step of an account's workflows,
+// reading only what links it: its workflow, its events and its workspace.
+func (r *repository) ListWorkflowStepLinksByUser(ctx context.Context, userID int64) ([]model.WorkflowStep, error) {
+	var steps []model.WorkflowStep
+	err := r.conn(ctx).Select("id", "workflow_id", "event_id", "emit_event_id", "workspace_id").
+		Where("user_id = ?", userID).Order("id asc").Find(&steps).Error
 	return steps, err
 }
 

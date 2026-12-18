@@ -67,8 +67,11 @@ type HookRegistration struct {
 	// AllowAllCommandsEvents are the routed hook events whose event has a
 	// trigger that runs every command without asking.
 	AllowAllCommandsEvents []string
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
+	// LastDelivery is its newest request, in a list of registrations only:
+	// nil there when it has had none, and always nil elsewhere.
+	LastDelivery *HookDelivery
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // HookRegistrationRequest is what a person sets on a registration. On an

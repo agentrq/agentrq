@@ -1051,7 +1051,16 @@ type (
 	}
 
 	ListEventsResponse struct {
-		Events []Event `json:"events"`
+		Events []EventListItem `json:"events"`
+	}
+
+	// EventListItem is an event in the account's list, with what uses it:
+	// its triggers, and the workflows that name it as their start event, a
+	// step's event or the event a step fires.
+	EventListItem struct {
+		Event
+		TriggerCount  int `json:"triggerCount"`
+		WorkflowCount int `json:"workflowCount"`
 	}
 
 	// EventTrigger views
@@ -1156,7 +1165,15 @@ type (
 	}
 
 	ListWorkflowsResponse struct {
-		Workflows []Workflow `json:"workflows"`
+		Workflows []WorkflowListItem `json:"workflows"`
+	}
+
+	// WorkflowListItem is a workflow in the account's list, with its steps
+	// and the workspaces they make tasks in, each counted once.
+	WorkflowListItem struct {
+		Workflow
+		StepCount      int `json:"stepCount"`
+		WorkspaceCount int `json:"workspaceCount"`
 	}
 
 	// WorkflowStep views

@@ -96,7 +96,53 @@ func (c *controller) ListEvents(ctx context.Context, req entity.ListEventsReques
 	for i, m := range models {
 		events[i] = modelMapper.FromEventModelToEventEntity(m)
 	}
-	return &entity.ListEventsResponse{Events: events}, nil
+	uses, err := c.eventUses(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	return &entity.ListEventsResponse{Events: events, Uses: uses}, nil
+}
+
+// eventUses counts, by event, an account's triggers on it and the workflows
+// that name it: as their start event, a step's event or the event a step
+// fires, each workflow once however many times it names the event.
+func (c *controller) eventUses(ctx context.Context, uid int64) (map[int64]entity.EventUses, error) {
+	triggers, err := c.repository.ListEventTriggerEventIDsByUser(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	workflows, err := c.repository.ListWorkflowsByUser(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := c.repository.ListWorkflowStepLinksByUser(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	uses := map[int64]entity.EventUses{}
+	for _, id := range triggers {
+		u := uses[id]
+		u.Triggers++
+		uses[id] = u
+	}
+	type pair struct{ event, workflow int64 }
+	named := map[pair]bool{}
+	for _, w := range workflows {
+		named[pair{w.StartEventID, w.ID}] = true
+	}
+	for _, s := range steps {
+		named[pair{s.EventID, s.WorkflowID}] = true
+		named[pair{s.EmitEventID, s.WorkflowID}] = true
+	}
+	for p := range named {
+		if p.event == 0 {
+			continue
+		}
+		u := uses[p.event]
+		u.Workflows++
+		uses[p.event] = u
+	}
+	return uses, nil
 }
 
 func (c *controller) UpdateEvent(ctx context.Context, req entity.UpdateEventRequest) (*entity.UpdateEventResponse, error) {
