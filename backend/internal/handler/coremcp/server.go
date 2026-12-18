@@ -78,6 +78,7 @@ const (
 		"- `machines`: agentrqd machines; launch or stop their agents.\n" +
 		"- `pano`: markdown docs every workspace shares.\n" +
 		"IDs come from list and get results; never guess one.\n" +
+		"From a shell here, `npx -y @agentrq/agentrq-core@latest` runs each action; its `attachment get` saves a file to disk, not base64.\n" +
 		"The skill at skill://agentrq/SKILL.md (skills/list, resources/read) is the full supervisor guide."
 )
 

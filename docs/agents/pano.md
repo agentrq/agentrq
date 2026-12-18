@@ -62,7 +62,9 @@
 - **Color is a uint8 in the database and a name everywhere else.** Append new
   colors; never reorder them.
 - **The workspace tool's description ends with the agentrq-ws hint; CoreMCP's
-  does not**, because the CLI reads a workspace's `.mcp.json`.
+  does not**, because agentrq-ws reads a workspace's `.mcp.json`. CoreMCP's
+  instructions name agentrq-core, which reads the supervisor's: its task
+  tool's description has no room left under Claude Code's 2048 bytes.
 - **The board and the doc page read again when their stream reopens**: no
   event is replayed, so an item whose task moved during a drop or a spell in
   the background stays stale until a reload. Never over an edit.

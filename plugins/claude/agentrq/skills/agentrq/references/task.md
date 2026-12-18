@@ -13,4 +13,4 @@ Every action but `listAll` and `changes` takes `workspaceId`. Following tasks up
 ```
 - `create`, `reply`, `respond` and the updates answer only the task's `id`, `workspaceId`, `title`, `status`, `assignee`, `updatedAt` (`reply` and `followUp` add `messageId`); `verbose: true`: the whole task.
 - `delete` removes a task and all it holds, for good; `rejected` stops a schedule, keeping its history.
-- `getAttachment`: its public link, base64 with `format=base64`, or a text file's text: `format=textContent`.
+- `getAttachment`: its public link, base64 with `format=base64`, or a text file's text: `format=textContent`. To disk: `npx -y @agentrq/agentrq-core@latest attachment get <id> --workspace W --task T --out DIR`.
