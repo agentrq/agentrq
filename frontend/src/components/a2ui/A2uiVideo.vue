@@ -8,7 +8,7 @@
 /**
  * Video: only a file of ours, and a poster only when that is one too. In a
  * Pano doc, a frame taped to the note, its play button in the note's ink
- * until it first plays.
+ * until it first plays. min-w-0, as an Image's, so a Row of them fits its card.
  */
 import { computed, ref } from 'vue'
 
@@ -30,7 +30,7 @@ const started = ref(false)
 
 <template>
   <figure v-if="ctx.pano && allowed" data-pano="true"
-          class="relative m-0 p-1.5 bg-white rounded-[3px] shadow-[0_1px_2px_rgba(0,0,0,0.08),0_10px_20px_-12px_rgba(0,0,0,0.35)] w-full max-w-xl"
+          class="relative m-0 p-1.5 bg-white rounded-[3px] shadow-[0_1px_2px_rgba(0,0,0,0.08),0_10px_20px_-12px_rgba(0,0,0,0.35)] min-w-0 w-full max-w-xl"
           :style="{ transform: `rotate(${panoPieceTilt(ctx.surface.surfaceId + c.id)}deg)` }">
     <span aria-hidden="true" :class="ctx.pano.tape" class="absolute -top-2.5 left-8 -rotate-3 w-14 h-5 rounded-[2px] z-10"></span>
     <video ref="video" data-test="a2ui-video" :src="url" :poster="poster" :controls="started" preload="metadata" playsinline
@@ -42,7 +42,7 @@ const started = ref(false)
     </button>
   </figure>
   <video v-else-if="allowed" data-test="a2ui-video" :src="url" :poster="poster" controls preload="metadata" playsinline
-         class="block w-full max-w-xl rounded-lg bg-black"></video>
+         class="block min-w-0 w-full max-w-xl rounded-lg bg-black"></video>
   <div v-else data-test="a2ui-media-refused"
        class="flex items-center justify-center rounded-lg border border-dashed border-gray-300 dark:border-zinc-600 text-[10px] text-gray-400 dark:text-zinc-500 min-h-10 px-2 w-full max-w-xl">Video not shown</div>
 </template>
