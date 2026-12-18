@@ -474,9 +474,9 @@
                  <div class="p-3 flex flex-col gap-3 min-w-0">
                    <template v-if="m.metadata.status === 'pending' && isElicitExpired(m, elicitNow)">
                      <p class="text-[11px] text-gray-600 dark:text-zinc-400">The agent stopped waiting for this answer. It has to ask again.</p>
-                     <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                     <div v-if="!isTeamMode" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                         <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"
-                                class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
+                                :class="CHAT_SECONDARY_BUTTON">
                           Dismiss
                         </button>
                      </div>
@@ -543,28 +543,28 @@
                                 :value="getElicitFormValue(m, field.name)" @input="setElicitFormValue(m, field.name, $event.target.value)"
                                 :class="['mt-0.5', ELICIT_FIELD]" />
                        </div>
-                       <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                       <div v-if="!isTeamMode" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                          <button @click="submitElicitation(m, 'decline')" :disabled="!!workspace.archivedAt"
+                                  :class="CHAT_SECONDARY_BUTTON">
+                            Decline
+                          </button>
                           <button @click="submitElicitation(m, 'accept')" :disabled="!!workspace.archivedAt"
                                   :class="CHAT_PRIMARY_BUTTON">
                             Submit
-                          </button>
-                          <button @click="submitElicitation(m, 'decline')" :disabled="!!workspace.archivedAt"
-                                  class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
-                            Decline
                           </button>
                        </div>
                      </template>
                      <template v-else>
                        <a :href="m.metadata.url" target="_blank" rel="noopener noreferrer"
                           class="text-[11px] text-blue-600 dark:text-blue-400 underline break-all">{{ m.metadata.url }}</a>
-                       <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                       <div v-if="!isTeamMode" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                          <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"
+                                  :class="CHAT_SECONDARY_BUTTON">
+                            Cancel
+                          </button>
                           <button @click="submitElicitation(m, 'accept')" :disabled="!!workspace.archivedAt"
                                   :class="CHAT_PRIMARY_BUTTON">
                             I'm Done
-                          </button>
-                          <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"
-                                  class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
-                            Cancel
                           </button>
                        </div>
                      </template>
@@ -1150,7 +1150,7 @@ import { draftEnded, draftReplacedBy, useAgentDraft, withDraft } from '../compos
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
-import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
+import { BUTTON_ROW, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
 import DateTimeInput from '../components/DateTimeInput.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';

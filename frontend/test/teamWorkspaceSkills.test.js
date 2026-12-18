@@ -55,6 +55,8 @@ vi.mock('../src/useEventBus', () => ({
 }));
 
 const { default: SkillsPanel } = await import('../src/components/SkillsPanel.vue');
+const { CANCEL_BUTTON, PRIMARY_BUTTON } = await import('../src/utils/formStyles');
+const { expectButtonRow } = await import('./buttonRow');
 const { default: SkillsView } = await import('../src/views/SkillsView.vue');
 const { toasts } = (await import('../src/composables/useToasts')).useToasts();
 
@@ -349,6 +351,14 @@ describe("the team's Skills page", () => {
     expect(api.getTeamWorkspaceSkill).toHaveBeenCalledWith('tm1', 'tw1', 's9');
   });
 
+  it('puts the create form\'s buttons at the right, Cancel first, and Cancel closes it', async () => {
+    await mount(SkillsView, { path: '/teams/tm1/skills' });
+    await click($('[data-test=tws-new]'));
+    expectButtonRow($('[data-test=tws-create-actions]'), { labels: ['Cancel', 'Create'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON });
+    await click($('[data-test=tws-create-cancel]'));
+    expect($('[data-test=tws-create]')).toBe(null);
+  });
+
   it("shows a refused create in the server's words", async () => {
     api.createTeamWorkspaceSkill.mockRejectedValue(failure(409, 'backend already has a skill named lint'));
     await mount(SkillsView, { path: '/teams/tm1/skills' });
@@ -435,6 +445,7 @@ describe("the team's Skills page", () => {
     expect(api.getTeamWorkspaceSkillFile).toHaveBeenCalledWith('tm1', 'tw1', 's1', 'SKILL.md');
     expect($('[data-test=tws-content]').value).toBe('content of SKILL.md');
     expect($('[data-test=tws-save]').disabled).toBe(true);
+    expectButtonRow($('[data-test=tws-editor-actions]'), { labels: ['Close', 'Save'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON });
 
     await click($('[data-test=tws-back]'));
     expect($('[data-test=tws-skill]')).toBe(null);

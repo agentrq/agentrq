@@ -48,7 +48,7 @@
     <div v-if="error" data-test="license-error" role="alert" :class="ERROR">{{ error }}</div>
 
     <StickyActions>
-      <button v-if="cancellable" type="button" data-test="license-cancel" :disabled="busy || !changed" @click="cancel" :class="SECONDARY_BUTTON">
+      <button v-if="cancellable" type="button" data-test="license-cancel" :disabled="busy || !changed" @click="cancel" :class="CANCEL_BUTTON">
         Cancel
       </button>
       <button type="button" data-test="license-save" :disabled="busy || !edition || (needsKey && !key)" @click="save" :class="PRIMARY_BUTTON">
@@ -69,7 +69,7 @@ import LicenseStatusNote from './LicenseStatusNote.vue'
 import StickyActions from './StickyActions.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import { noAutofill, SECRET_MASK } from '../utils/secretFields'
-import { ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { CANCEL_BUTTON, ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON } from '../utils/formStyles'
 import { fetchAdminLicense, updateAdminConfiguration } from '../api'
 
 const props = defineProps({

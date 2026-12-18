@@ -69,7 +69,7 @@
       </div>
       <div data-test="preset-actions" class="flex items-center justify-end gap-3">
         <button v-if="editing" type="button" data-test="preset-cancel" @click="clear"
-                :class="SECONDARY_BUTTON">
+                :class="CANCEL_BUTTON">
           Cancel
         </button>
         <button type="button" data-test="preset-add" :disabled="!canAdd" @click="submit"
@@ -86,7 +86,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useWorkspacePresets } from '../composables/usePresets';
 import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import SlashCommandMenu from './SlashCommandMenu.vue';
-import { FIELD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON } from '../utils/formStyles';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { useFormat } from '../composables/useFormat';
 

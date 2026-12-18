@@ -6,6 +6,8 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { createApp, h, reactive } from 'vue'
 import TaskPlanPanel from '../src/components/TaskPlanPanel.vue'
 import { planCommentText } from '../src/composables/useTaskPlan'
+import { CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON } from '../src/utils/formStyles'
+import { expectButtonRow } from './buttonRow'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const mounted = []
@@ -85,6 +87,7 @@ describe('TaskPlanPanel', () => {
 
     commentOn(2).click()
     await settle()
+    expectButtonRow(q('task-plan-comment-actions'), { labels: ['Cancel', 'Send'], primary: CHAT_PRIMARY_BUTTON, cancel: CHAT_SECONDARY_BUTTON })
     ;[...q('task-plan-comment-form').querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click()
     await settle()
     expect(q('task-plan-comment-form')).toBeNull()

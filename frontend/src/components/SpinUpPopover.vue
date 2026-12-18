@@ -13,7 +13,7 @@
 -->
 <script setup>
 import { computed } from 'vue'
-import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles'
+import { BUTTON_ROW, CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import AcpAgentList from './AcpAgentList.vue'
 import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
@@ -144,14 +144,14 @@ async function start() {
       <router-link v-if="spin.forked.value" :to="`/workspaces/${spin.forked.value.id}`" @click="spin.close()"
                    class="block text-[11px] font-semibold underline text-gray-700 dark:text-zinc-200">Open {{ spin.forked.value.name }}</router-link>
 
-      <div class="flex items-center gap-2">
-        <button type="button" :disabled="!spin.canRun.value" @click="start"
-                :class="PRIMARY_BUTTON">
-          {{ runLabel }}
-        </button>
+      <div data-test="spin-up-actions" :class="BUTTON_ROW">
         <button type="button" @click="spin.close()"
                 :class="CANCEL_BUTTON">
           Cancel
+        </button>
+        <button type="button" data-test="spin-up-run" :disabled="!spin.canRun.value" @click="start"
+                :class="PRIMARY_BUTTON">
+          {{ runLabel }}
         </button>
       </div>
     </div>

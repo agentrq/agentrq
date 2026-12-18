@@ -39,6 +39,8 @@ vi.mock('../src/api', async (importOriginal) => ({
 
 const { default: WorkspaceSettingsView } = await import('../src/views/WorkspaceSettingsView.vue')
 const { notifyWebMCPChange } = await import('../src/composables/useWebMCPChanges')
+const { CANCEL_BUTTON, PRIMARY_BUTTON } = await import('../src/utils/formStyles')
+const { expectButtonRow } = await import('./buttonRow')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app
@@ -174,6 +176,7 @@ describe('the Presets tab', () => {
     // The form's buttons sit at the right, Cancel before Save.
     expect(page.q('preset-actions').classList.contains('justify-end')).toBe(true)
     expect([...page.q('preset-actions').children].map((b) => b.dataset.test)).toEqual(['preset-cancel', 'preset-add'])
+    expectButtonRow(page.q('preset-actions'), { labels: ['Cancel', 'Save Preset'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON })
     expect(page.names()).toEqual(['#pull-n-push'])
 
     page.q('preset-cancel').click()

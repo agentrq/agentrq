@@ -10,7 +10,7 @@
 import { computed, ref, watch } from 'vue';
 import ForkIcon from './ForkIcon.vue';
 import ModalShell from './ModalShell.vue';
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
 import { mergeConfirmMessage } from '../composables/useWorkspaceForks';
 
 const props = defineProps({
@@ -37,7 +37,7 @@ const message = computed(() => mergeConfirmMessage(props.fork, props.parentName,
       <span class="text-[13px] leading-snug font-semibold text-gray-700 dark:text-zinc-300">Delete the fork's folder on the machine</span>
     </label>
     <template #footer>
-      <button type="button" @click="emit('close')" :class="SECONDARY_BUTTON">Cancel</button>
+      <button type="button" @click="emit('close')" :class="CANCEL_BUTTON">Cancel</button>
       <button type="button" @click="emit('confirm', hasFolder && deleteFolder)" :disabled="busy" :class="PRIMARY_BUTTON">
         {{ busy ? 'Merging…' : 'Merge' }}
       </button>

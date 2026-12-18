@@ -14,7 +14,7 @@ defineProps({
 })
 
 import { useFormat } from '../composables/useFormat';
-import { DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, DANGER_BUTTON } from '../utils/formStyles';
 import ModalShell from './ModalShell.vue';
 
 const { toKebabCase } = useFormat();
@@ -39,7 +39,7 @@ const confirmArchive = () => {
       Event triggers and workflow steps that create tasks in it are deleted, and unarchiving does not restore them.
     </p>
     <template #footer>
-      <button type="button" @click="closeModal" :class="SECONDARY_BUTTON">Cancel</button>
+      <button type="button" @click="closeModal" :class="CANCEL_BUTTON">Cancel</button>
       <button type="button" @click="confirmArchive" :class="DANGER_BUTTON">Archive</button>
     </template>
   </ModalShell>

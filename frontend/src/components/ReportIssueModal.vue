@@ -12,7 +12,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import ModalShell from './ModalShell.vue';
 import FormField from './FormField.vue';
 import SegmentedControl from './SegmentedControl.vue';
-import { LABEL, HELP, ERROR, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
+import { CANCEL_BUTTON, ERROR, HELP, LABEL, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles';
 import { ISSUE_KINDS, MAX_ISSUE_URL, issueKind } from '../utils/githubIssue';
 import { useIssueReport } from '../composables/useIssueReport';
 
@@ -96,7 +96,7 @@ function submit() {
     </FormField>
 
     <template #footer>
-      <button type="button" :class="SECONDARY_BUTTON" @click="close">Cancel</button>
+      <button type="button" :class="CANCEL_BUTTON" @click="close">Cancel</button>
       <button type="submit" data-test="issue-submit" :disabled="tooLong" :class="PRIMARY_BUTTON">Continue on GitHub</button>
     </template>
   </ModalShell>

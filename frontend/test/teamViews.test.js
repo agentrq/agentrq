@@ -47,6 +47,8 @@ import TeamSettingsView from '../src/views/TeamSettingsView.vue';
 import InvitationsView from '../src/views/InvitationsView.vue';
 import InvitationAcceptView from '../src/views/InvitationAcceptView.vue';
 import InviteLinkModal from '../src/components/InviteLinkModal.vue';
+import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../src/utils/formStyles';
+import { expectButtonRow } from './buttonRow';
 
 const Blank = { render: () => h('div', { 'data-test': 'blank' }) };
 
@@ -846,6 +848,13 @@ describe('the invitation link', () => {
     answer(preview());
     await flush();
     expect(card().dataset.state).toBe('ready');
+  });
+
+  it('puts Not now and Accept at the right, Not now borderless and first', async () => {
+    api.fetchUser.mockResolvedValue(ME);
+    api.previewInvitation.mockResolvedValue(preview());
+    await mount('/invite#t1');
+    expectButtonRow($('[data-test=accept-actions]'), { labels: ['Not now', 'Accept'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON });
   });
 
   it('takes the token out of the address bar, keeping it for this tab', async () => {

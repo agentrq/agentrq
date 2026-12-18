@@ -87,6 +87,8 @@ vi.mock('../src/api', () => ({
 
 const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
 const { useToasts } = await import('../src/composables/useToasts')
+const { CHAT_SECONDARY_BUTTON } = await import('../src/utils/formStyles')
+const { expectButtonRow } = await import('./buttonRow')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 let app
@@ -133,6 +135,8 @@ describe('a question past its deadline', () => {
     expect(el.textContent).toContain('The agent stopped waiting for this answer')
     expect(button(el, 'Submit')).toBeUndefined()
     expect(button(el, 'Decline')).toBeUndefined()
+    // Alone, and at the card's right as every card's buttons are.
+    expectButtonRow(el.querySelector('[data-test=elicit-actions]'), { labels: ['Dismiss'], primary: CHAT_SECONDARY_BUTTON })
 
     button(el, 'Dismiss').click()
     await settle()

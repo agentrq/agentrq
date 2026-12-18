@@ -31,8 +31,8 @@
           {{ preview.invitedByName || 'Someone' }} invited you to {{ preview.teamName }}
         </h1>
         <p class="text-sm text-gray-500 dark:text-zinc-400">You will see what its members share with it, read-only, and choose what of yours to share.</p>
-        <div class="flex gap-2">
-          <router-link to="/" class="px-4 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200">Not now</router-link>
+        <div data-test="accept-actions" :class="BUTTON_ROW">
+          <router-link to="/" data-test="accept-not-now" :class="CANCEL_BUTTON">Not now</router-link>
           <button type="button" data-test="accept-button" :disabled="busy" @click="accept"
                   :class="PRIMARY_BUTTON">{{ busy ? 'Joining…' : 'Accept' }}</button>
         </div>
@@ -76,7 +76,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import { PRIMARY_BUTTON } from '../utils/formStyles';
+import { BUTTON_ROW, CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { acceptInvitation, fetchUser, previewInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';

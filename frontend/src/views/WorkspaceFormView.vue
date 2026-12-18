@@ -124,8 +124,8 @@
                bottom edge of the screen. -->
           <div class="flex flex-col-reverse md:flex-row md:items-center md:justify-end gap-2 md:gap-3 px-4 md:px-6 py-4 md:py-3 border-t border-gray-100 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/40 rounded-b-xl">
             <span class="hidden md:inline text-[10px] font-medium text-gray-400 dark:text-zinc-500 mr-auto">Cmd ⌘ + Enter to create</span>
-            <button type="button" @click="goBack"
-                    class="w-full md:w-auto px-4 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-widest text-gray-600 dark:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors">
+            <button type="button" data-test="workspace-form-cancel" @click="goBack"
+                    :class="['w-full md:w-auto', CANCEL_BUTTON]">
               Cancel
             </button>
             <button type="submit" :disabled="!canCreate"
@@ -160,7 +160,7 @@ import {
   emptyWorkspaceForm,
 } from '../utils/workspaceForm';
 import { DEFAULT_WORKSPACE_MISSION } from '../utils/missionTemplates';
-import { FIELD, PRIMARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, FIELD, PRIMARY_BUTTON } from '../utils/formStyles';
 
 const router = useRouter();
 const { notifyError } = useToasts();

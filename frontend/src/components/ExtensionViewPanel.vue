@@ -17,7 +17,7 @@
                      @submit="$emit('submit', $event)" />
     </div>
     <template #footer>
-      <button type="button" @click="$emit('close')" :class="SECONDARY_BUTTON">Close</button>
+      <button type="button" @click="$emit('close')" :class="CANCEL_BUTTON">Close</button>
     </template>
   </ModalShell>
 </template>
@@ -38,7 +38,7 @@
  */
 import ExtensionNode from './ExtensionNode.vue';
 import ModalShell from './ModalShell.vue';
-import { SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON } from '../utils/formStyles';
 
 defineProps({
   view: { type: Object, required: true },

@@ -21,6 +21,8 @@ const RouterLink = { props: ['to'], setup: (props, { slots }) => () => h('a', { 
 import { fetchAdminConfigurations, updateAdminConfiguration, uploadAdminLoginIcon } from '../src/api'
 import { useToasts } from '../src/composables/useToasts'
 import AdminConfigView from '../src/views/AdminConfigView.vue'
+import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../src/utils/formStyles'
+import { expectButtonRow } from './buttonRow'
 
 const CONFIGS = '/admin/v1/configurations'
 // What the server sends for a secret that is set.
@@ -266,6 +268,7 @@ describe('AdminConfigView', () => {
     await type(q(el, 'config-smtp.port'), '')
     expect(q(el, 'config-smtp.port').value).toBe('0')
     expect(q(el, 'config-reset').textContent.trim()).toBe('Cancel')
+    expectButtonRow(q(el, 'sticky-actions'), { labels: ['Cancel', 'Save'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON })
     expect(q(el, 'sticky-actions').contains(q(el, 'config-save'))).toBe(true)
     expect(q(el, 'admin-surface').classList).toContain('overflow-hidden')
     q(el, 'config-reset').click()
