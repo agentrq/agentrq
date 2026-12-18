@@ -26,6 +26,7 @@
  */
 
 import { agentTelemetryKind, noticeLine, noticeSeverity } from './useAgentTelemetry';
+import { isSignInSession } from './useMachineFormat';
 
 /** The last message on a task, or null when the payload carries none. */
 export function lastMessage(task) {
@@ -97,8 +98,9 @@ export function toastFor(event, { platform = 'web', openTaskId = '' } = {}) {
   //
   // Gated on there being a reason, not on the status alone: an exit code with
   // nothing to explain it is not worth interrupting anybody for.
+  // A sign-in's end is said in its own dialog.
   if (event.type === 'session.updated') {
-    if (!SESSION_ENDS[payload.status] || !payload.error) return null;
+    if (!SESSION_ENDS[payload.status] || !payload.error || isSignInSession(payload)) return null;
     // A session is not a task — there is nothing here to link to.
     return { tone: 'error', kind: 'failed', title: SESSION_ENDS[payload.status], message: payload.error, taskId: '', workspaceId: '' };
   }

@@ -34,9 +34,11 @@ type jsonAgents struct {
 }
 
 type jsonModels struct {
-	Models      []wire.AcpModel `json:"models"`
-	Modes       []wire.AcpMode  `json:"modes"`
-	CurrentMode string          `json:"currentMode"`
+	Models         []wire.AcpModel `json:"models"`
+	Modes          []wire.AcpMode  `json:"modes"`
+	CurrentMode    string          `json:"currentMode"`
+	Installed      *bool           `json:"installed"`
+	SignInRequired bool            `json:"signInRequired"`
 }
 
 // ListAcpAgents asks the gateway what it can run.
@@ -98,9 +100,14 @@ func ListAcpModels(ctx context.Context, profile, dir, agent string) wire.AcpMode
 	}
 	ctx, cancel := context.WithTimeout(ctx, listModelsTimeout)
 	defer cancel()
-	env := gitEnv()
+	// A kept key signs the agent in for the lookup as it does for a start.
+	keyEnv, method := keySignIn(profile, agent)
+	env := append(gitEnv(), keyEnv...)
 	head, tail := gatewayAgentArgs(profile, agent)
 	args := append(append([]string{"--list-models"}, head...), "--json")
+	if method != "" {
+		args = append(args, "--auth-method", method)
+	}
 	cmd := gatewayCommand(ctx, profile, env, append(args, tail...)...)
 	if home, err := os.UserHomeDir(); err == nil {
 		dir = expandTilde(dir, home)
@@ -114,5 +121,7 @@ func ListAcpModels(ctx context.Context, profile, dir, agent string) wire.AcpMode
 	if err := json.Unmarshal(out, &parsed); err != nil {
 		return wire.AcpModelsList{}
 	}
-	return wire.AcpModelsList{Models: parsed.Models, Modes: parsed.Modes, CurrentMode: parsed.CurrentMode}
+	// The gateway installs nothing and signs nothing in to answer: it says so.
+	return wire.AcpModelsList{Models: parsed.Models, Modes: parsed.Modes, CurrentMode: parsed.CurrentMode,
+		NotInstalled: parsed.Installed != nil && !*parsed.Installed, SignInRequired: parsed.SignInRequired}
 }

@@ -152,6 +152,14 @@ export function isSessionLive(status) {
 }
 
 /**
+ * Whether a session update is an agent's sign-in: no agent, so no page that
+ * shows or counts agents takes it in, and only its sign-in dialog follows it.
+ */
+export function isSignInSession(session) {
+  return session?.kind === 'acp-login'
+}
+
+/**
  * The colour a status should read as.
  *
  * Returned as a token rather than as classes so the mapping is testable and

@@ -495,3 +495,35 @@ func TestResumeSession(t *testing.T) {
 		t.Errorf("session 10 = %q, want running", s.Status)
 	}
 }
+
+// A sign-in runs as a session but is no agent: it never stands in a
+// workspace's way, fills a machine's limit, counts against the license, or
+// shows among what a machine runs.
+func TestASignInIsNoAgent(t *testing.T) {
+	_, repo := machineDB(t)
+	ctx := context.Background()
+	now := time.Now()
+	login := model.Session{ID: 30, MachineID: 1, UserID: memUserID, WorkspaceID: 7, Kind: model.SessionKindACPLogin, Status: "running", CreatedAt: now}
+	if _, err := repo.CreateSession(ctx, login); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ActiveSessionForWorkspace(ctx, 7, memUserID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the workspace's active session = %v, want none", err)
+	}
+	if got, err := repo.ActiveSessionsForWorkspace(ctx, 7, memUserID); err != nil || len(got) != 0 {
+		t.Errorf("the workspace's live sessions = %+v, %v; want none", got, err)
+	}
+	if got, err := repo.CountLiveSessionsByUser(ctx, memUserID); err != nil || len(got) != 0 {
+		t.Errorf("live counts = %v, %v; want none", got, err)
+	}
+	if got, err := repo.ListLiveSessionsByUser(ctx, memUserID); err != nil || len(got) != 0 {
+		t.Errorf("live sessions = %+v, %v; want none", got, err)
+	}
+	if got, err := repo.ListSessionsByMachine(ctx, 1, memUserID); err != nil || len(got) != 0 {
+		t.Errorf("machine 1's sessions = %+v, %v; want none", got, err)
+	}
+	// Its own row is still read by id, for its terminal and its end.
+	if got, err := repo.GetSession(ctx, 30, memUserID); err != nil || got.Kind != model.SessionKindACPLogin {
+		t.Errorf("the sign-in's row = %+v, %v", got, err)
+	}
+}

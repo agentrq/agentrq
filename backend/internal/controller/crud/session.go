@@ -97,15 +97,18 @@ func (c *controller) CreateSession(ctx context.Context, req entity.CreateSession
 		return nil, err
 	}
 	// The workspace is free here — this is the one place that knows it
-	// without a lookup, because it just wrote it.
-	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionMachineSessionCreate,
-		WorkspaceID:  created.WorkspaceID,
-		UserID:       created.UserID,
-		ResourceType: entity.ResourceSession,
-		ResourceID:   created.ID,
-		Actor:        entity.ActorHuman,
-	})
+	// without a lookup, because it just wrote it. A sign-in is no agent's
+	// session, and is not counted as one.
+	if created.Kind != model.SessionKindACPLogin {
+		c.emitEvent(ctx, entity.CRUDEvent{
+			Action:       entity.ActionMachineSessionCreate,
+			WorkspaceID:  created.WorkspaceID,
+			UserID:       created.UserID,
+			ResourceType: entity.ResourceSession,
+			ResourceID:   created.ID,
+			Actor:        entity.ActorHuman,
+		})
+	}
 	return &entity.CreateSessionResponse{Session: toSessionView(created)}, nil
 }
 
@@ -132,7 +135,8 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	var counted *model.Session
 	if req.UserID != "" && (req.Status == machinerules.SessionRunning || machinerules.SessionTerminal(req.Status)) {
 		if uid := monoflake.IDFromBase62(req.UserID).Int64(); uid != 0 {
-			if s, err := c.repository.GetSession(ctx, id, uid); err == nil {
+			// A sign-in is no agent's session, and is not counted as one.
+			if s, err := c.repository.GetSession(ctx, id, uid); err == nil && s.Kind != model.SessionKindACPLogin {
 				counted = &s
 			}
 		}

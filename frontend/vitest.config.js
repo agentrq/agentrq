@@ -205,6 +205,8 @@ export default defineConfig({
         'src/composables/useAgentLaunch.js',
         'src/composables/useAgentPicker.js',
         'src/components/AgentPickerPanel.vue',
+        'src/composables/useAgentSignIn.js',
+        'src/components/AgentSignInDialog.vue',
         'src/components/AgentPickerChip.vue',
         'src/components/AgentModeRow.vue',
         'src/composables/useTaskAgentStart.js',

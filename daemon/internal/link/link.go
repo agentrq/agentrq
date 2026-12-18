@@ -77,6 +77,10 @@ type Link struct {
 	// defaults to the supervisor package's real implementation.
 	ListAcpAgents func(ctx context.Context, profile string) []wire.AcpAgent
 	ListAcpModels func(ctx context.Context, profile, dir, agent string) wire.AcpModelsList
+	// ListAgentSignIn and SaveAgentKey sign agents in; nil is the supervisor
+	// package's own.
+	ListAgentSignIn func(ctx context.Context, profile, agent string) wire.AgentSignIn
+	SaveAgentKey    func(ctx context.Context, profile string, req wire.SaveAgentKey) error
 
 	streams  *streams
 	viewers  *viewerCount
@@ -345,6 +349,9 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 	case wire.OpListCustomAgents, wire.OpSaveCustomAgent, wire.OpRemoveCustomAgent:
 		// Its own goroutine: saving looks the program up on disk.
 		go l.customAgents(conn, c)
+	case wire.OpListAgentSignIn, wire.OpSaveAgentKey:
+		// Its own goroutine: the gateway starts the agent to ask it.
+		go l.agentSignIn(ctx, conn, c)
 	case wire.OpGetAcpGateway, wire.OpSetAcpGateway:
 		// Its own goroutine: setting looks the program up on disk.
 		go l.acpGateway(conn, c)
@@ -511,7 +518,7 @@ func (l *Link) caps() *wire.SessionCaps {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway, wire.CapabilityAgentSignIn}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}
@@ -636,6 +643,41 @@ func (l *Link) acpGateway(conn *Conn, c wire.Control) {
 		out.Error = strings.TrimPrefix(err.Error(), "supervisor: ")
 	}
 	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpAcpGateway, Body: mustJSON(out)})
+}
+
+// agentSignIn answers how an agent can be signed in from another device, after
+// keeping or removing its key when asked to. A key is never logged.
+func (l *Link) agentSignIn(ctx context.Context, conn *Conn, c wire.Control) {
+	list, save := l.ListAgentSignIn, l.SaveAgentKey
+	if list == nil {
+		list = supervisor.ListAgentSignIn
+	}
+	if save == nil {
+		save = supervisor.SaveAgentKey
+	}
+	var agent string
+	if c.Op == wire.OpSaveAgentKey {
+		var r wire.SaveAgentKey
+		if err := json.Unmarshal(c.Body, &r); err != nil {
+			l.report(conn, c.ID, "the key could not be read")
+			return
+		}
+		if err := save(ctx, l.Profile, r); err != nil {
+			// Shown to a person: the package's prefix means nothing there.
+			l.report(conn, c.ID, strings.TrimPrefix(err.Error(), "supervisor: "))
+			return
+		}
+		l.Log.Info("agent key saved", "profile", l.Profile, "agent", r.Agent, "method", r.Method, "removed", r.Key == "")
+		agent = r.Agent
+	} else {
+		var r wire.ListAgentSignIn
+		if err := json.Unmarshal(c.Body, &r); err != nil {
+			l.report(conn, c.ID, "the request could not be read")
+			return
+		}
+		agent = r.Agent
+	}
+	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpAgentSignIn, Body: mustJSON(list(ctx, l.Profile, agent))})
 }
 
 // resizeScreen matches a session's screen to its new window; see

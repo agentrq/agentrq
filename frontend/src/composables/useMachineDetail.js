@@ -12,7 +12,7 @@
 
 import { ref, computed } from 'vue'
 import * as api from '../api'
-import { isSessionLive } from './useMachineFormat'
+import { isSessionLive, isSignInSession } from './useMachineFormat'
 import { freshReads } from './useStreamReconnect'
 
 /**
@@ -224,7 +224,7 @@ export function useMachineDetail(deps = {}) {
     if (event?.type !== 'session.updated') return
 
     const payload = event.payload
-    if (!payload?.id) return
+    if (!payload?.id || isSignInSession(payload)) return
     const index = sessions.value.findIndex((s) => s.id === payload.id)
 
     // A session that has ended leaves the list, because the row behind it has

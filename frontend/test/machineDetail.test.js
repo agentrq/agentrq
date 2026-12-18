@@ -396,6 +396,17 @@ describe('live updates', () => {
     expect(h.d.sessions.value[0].id).toBe('s3')
   })
 
+  // A sign-in is no agent: its dialog follows it, not this page.
+  it('never shows a sign-in', async () => {
+    const h = harness()
+    await h.d.load()
+    h.d.handleEvent({
+      type: 'session.updated',
+      payload: { id: 's9', machineId: 'm1', status: 'running', kind: 'acp-login' },
+    })
+    expect(h.d.sessions.value).toHaveLength(2)
+  })
+
   it('does not adopt a session from another machine', async () => {
     const h = harness()
     await h.d.load()

@@ -20,6 +20,7 @@ import {
   needsServe,
   offlineLabel,
   isSessionLive,
+  isSignInSession,
   sessionTone,
   sessionLabel,
   sessionSummary,
@@ -203,6 +204,15 @@ describe('an offline machine', () => {
     expect(offlineLabel({}, now)).toBe('Offline')
     expect(offlineLabel(null)).toBe('Offline')
     expect(offlineLabel({ lastSeenAt: new Date().toISOString() })).toBe('Offline, last seen just now')
+  })
+})
+
+describe('a sign-in', () => {
+  it('is known by its kind', () => {
+    expect(isSignInSession({ kind: 'acp-login' })).toBe(true)
+    expect(isSignInSession({ kind: 'acp' })).toBe(false)
+    expect(isSignInSession({})).toBe(false)
+    expect(isSignInSession(undefined)).toBe(false)
   })
 })
 

@@ -1410,6 +1410,21 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       run: ({ workspaceId, machineId, agent }) => api.fetchAcpModels(workspaceId, machineId, agent),
     }),
     tool({
+      name: 'listAgentSignIn',
+      description:
+        'How an agent can be signed in on a machine from another device: a "link" way, the agent\'s own login run on ' +
+        'the machine, finished on a sign-in page; and a "key" way, an API key kept on the machine (saved says one is). ' +
+        'Refused with the reason when the machine is offline or its agentrqd is too old. Signing in is the person\'s ' +
+        'to do, in the sign-in dialog Start opens for an agent that is not signed in.',
+      properties: {
+        machineId: MACHINE_ID,
+        agent: str('The acp-gateway agent id, from listAcpAgents.'),
+      },
+      required: ['machineId', 'agent'],
+      readOnly: true,
+      run: ({ machineId, agent }) => api.fetchAgentSignIn(machineId, agent),
+    }),
+    tool({
       name: 'launchAgent',
       description:
         'Start an agent for a workspace on a chosen machine. Answers before it has started: the session reports its own state.',

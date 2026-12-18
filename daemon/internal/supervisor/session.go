@@ -325,6 +325,15 @@ func workspaceDir(dir string) (string, error) {
 // before a process exists, so a rejected request leaves nothing behind.
 func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*Session, error) {
 	req.Params.Profile = profile
+	// An agent with a kept key starts with it in its environment, signed in
+	// with that key's method unless the start names another.
+	var keyEnv []string
+	if req.Kind == KindACPGateway {
+		var method string
+		if keyEnv, method = keySignIn(profile, req.Params.Agent); req.Params.AuthMethod == "" {
+			req.Params.AuthMethod = method
+		}
+	}
 	cmd, err := Resolve(req.Kind, req.Params)
 	if err != nil {
 		return nil, err
@@ -365,7 +374,8 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %d", ErrAlreadyExists, req.ID)
 	}
-	if !req.Restored {
+	// A login is no agent: it never counts against the cap on agents.
+	if !req.Restored && req.Kind != KindACPLogin {
 		if err := s.checkCapacityLocked(profile); err != nil {
 			s.mu.Unlock()
 			return nil, err
@@ -527,7 +537,8 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	// it. No argument carries a credential: the token is in the MCP config.
 	sess.addNotice(CommandLine(req.Dir, argv))
 	// npx may be on the login shell's PATH only: it is looked up there.
-	env := gitEnv()
+	// The kept key last, so it wins over one the daemon was started with.
+	env := append(gitEnv(), keyEnv...)
 	tty, err := s.start(context.WithoutCancel(ctx), pty.Spec{
 		Argv: slices.Concat([]string{commandIn(env, argv[0])}, argv[1:]),
 		Dir:  req.Dir,

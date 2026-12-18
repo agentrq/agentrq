@@ -157,12 +157,12 @@ func gatewayCommand(ctx context.Context, profile string, env []string, args ...s
 }
 
 // ForgetProfile removes what the machine page saved for profile: its custom
-// agents and its acp-gateway. Enrolment calls it when the profile id is
+// agents, its acp-gateway and its agents' keys. Enrolment calls it when the profile id is
 // taken by another account, whose launches must never run what the last one
 // saved. Nothing to remove is no error.
 func ForgetProfile(profile string) error {
 	var errs []error
-	for _, path := range []string{customAgentsFile(profile), gatewayFile(profile)} {
+	for _, path := range []string{customAgentsFile(profile), gatewayFile(profile), agentKeysFile(profile)} {
 		if path == "" {
 			continue
 		}

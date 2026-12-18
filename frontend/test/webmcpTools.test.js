@@ -269,6 +269,11 @@ describe('parity with the interface', () => {
     // as they decide what to type in a terminal.
     saveMachineCustomAgent: 'names a program the machine will run; a deliberate non-grant',
     removeMachineCustomAgent: 'changes the same list as saveMachineCustomAgent; the same non-grant',
+    // A sign-in is finished by a person: its link and code pass only through
+    // the login's terminal, and the key is a credential, which a person
+    // decides to hand to a machine.
+    startAgentSignIn: 'a login only its terminal finishes; the same non-grant as terminalSocketUrl',
+    saveAgentKey: 'keeps a credential on a machine; a person decides that',
     // The acp-gateway is a program the machine runs on every launch, so
     // naming it is the same grant as adding a custom agent.
     setMachineAcpGateway: 'names a program the machine will run; the same non-grant',

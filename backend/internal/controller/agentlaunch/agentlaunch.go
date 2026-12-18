@@ -18,6 +18,7 @@ import (
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -149,6 +150,10 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	if workspaceID == 0 || machineID == 0 {
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace and a machine to launch an agent")
 	}
+	// A sign-in is no agent, and names a way to sign in: SignIn starts it.
+	if rq.Kind == model.SessionKindACPLogin {
+		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "sign an agent in from its sign-in, not as a launch")
+	}
 
 	// Access first: everything below leaks something about the workspace.
 	ws, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: rq.UserID})
@@ -205,27 +210,9 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		return nil, busy("this workspace already has " + agentWord(key.agent) + " " + active.Status + " on a machine")
 	}
 
-	// The folder. Empty means the person has to choose one — never guessed,
-	// and never defaulted to wherever the daemon happens to live.
-	//
-	// A fork runs in a folder the daemon makes from its parent's, so it is
-	// the parent's that has to be set.
-	dir := ws.Workspace.WorkingDirectory
-	var fork *wire.ForkSpec
-	if ws.Workspace.ForkOfID != 0 {
-		parent, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: ws.Workspace.ForkOfID, UserID: rq.UserID})
-		if err != nil {
-			return nil, err
-		}
-		if parent.Workspace.WorkingDirectory == "" {
-			return nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
-				"set "+parent.Workspace.Name+"'s working directory before launching an agent in its fork")
-		}
-		dir = parent.Workspace.WorkingDirectory
-		fork = &wire.ForkSpec{ID: monoflake.ID(ws.Workspace.ID).String(), From: dir}
-	} else if dir == "" {
-		return nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
-			"set this workspace's working directory before launching an agent")
+	dir, fork, err := l.folder(ctx, ws, rq.UserID)
+	if err != nil {
+		return nil, err
 	}
 
 	if max := license.LimitsOf(ctx, l.License).MaxRunningAgentsPerUser; max > 0 {
@@ -389,6 +376,32 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	}
 
 	return session, nil
+}
+
+// folder is where a workspace's agent runs. Empty means the person has to
+// choose one — never guessed, and never defaulted to wherever the daemon
+// happens to live.
+//
+// A fork runs in a folder the daemon makes from its parent's, so it is the
+// parent's that has to be set; fork names the folder to make.
+func (l *Launcher) folder(ctx context.Context, ws *entity.GetWorkspaceResponse, userID string) (string, *wire.ForkSpec, error) {
+	if ws.Workspace.ForkOfID != 0 {
+		parent, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: ws.Workspace.ForkOfID, UserID: userID})
+		if err != nil {
+			return "", nil, err
+		}
+		if parent.Workspace.WorkingDirectory == "" {
+			return "", nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
+				"set "+parent.Workspace.Name+"'s working directory before launching an agent in its fork")
+		}
+		dir := parent.Workspace.WorkingDirectory
+		return dir, &wire.ForkSpec{ID: monoflake.ID(ws.Workspace.ID).String(), From: dir}, nil
+	}
+	if ws.Workspace.WorkingDirectory == "" {
+		return "", nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
+			"set this workspace's working directory before launching an agent")
+	}
+	return ws.Workspace.WorkingDirectory, nil, nil
 }
 
 // agentWord names the agent a refusal is about: the one asked for, or any.

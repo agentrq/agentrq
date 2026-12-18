@@ -792,7 +792,7 @@ func TestEngine(t *testing.T) {
 			`{"type":"resource_link","uri":"https://example.com/storage/artifacts/w-1/2/3","name":"spec.pdf","mimeType":"application/pdf"}]}`)
 	})
 
-	t.Run("a task whose session needs a terminal login is told the command", func(t *testing.T) {
+	t.Run("a task whose session needs a terminal login is told to sign the agent in", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgentWith(t, rec, agentOpts{header: map[string]string{"X-AgentRQ-Agent": "example-agent"}})
 		a.answer(a.expect("initialize"), `{"protocolVersion":1,"authMethods":[{"id":"api-key","name":"API key","type":"terminal"}]}`)
@@ -802,8 +802,8 @@ func TestEngine(t *testing.T) {
 		a.fail(a.expect("session/new"), codeAuthRequired, "auth required")
 		rec.wait(t, func() bool { return len(rec.replies) == 1 })
 		rec.read(func() {
-			if !strings.Contains(rec.replies[0], "--login --agent example-agent") || !strings.HasPrefix(rec.replies[0], "42|"+noteErrorPrefix) {
-				t.Fatalf("reply was %q, want the error note naming the login command", rec.replies[0])
+			if !strings.Contains(rec.replies[0], "sign it in from AgentRQ") || !strings.HasPrefix(rec.replies[0], "42|"+noteErrorPrefix) {
+				t.Fatalf("reply was %q, want the error note saying where to sign in", rec.replies[0])
 			}
 		})
 	})
@@ -895,7 +895,7 @@ func TestEngine(t *testing.T) {
 		rec.link(t)
 	})
 
-	t.Run("a terminal-only login closes with 4003 and names the command", func(t *testing.T) {
+	t.Run("a terminal-only login closes with 4003 and says where to sign in", func(t *testing.T) {
 		a := startAgentWith(t, &recorder{}, agentOpts{header: map[string]string{"X-AgentRQ-Agent": "example-agent"}})
 		a.answer(a.expect("initialize"), `{"protocolVersion":1,"authMethods":[{"id":"api-key","name":"API key","type":"terminal"}]}`)
 		a.fail(a.expect("session/new"), codeAuthRequired, "auth required")
@@ -903,8 +903,8 @@ func TestEngine(t *testing.T) {
 			t.Fatalf("socket closed with %d, want 4003", code)
 		}
 		ctl := a.controlOf("error")
-		if ctl.Error != "auth_required" || ctl.Message != "the agent needs a terminal login: run npx -y @agentrq/acp-gateway@latest --login --agent example-agent on this machine, then start it again" {
-			t.Fatalf("got %+v, want auth_required naming the login command", ctl)
+		if ctl.Error != "auth_required" || ctl.Message != "the agent is not signed in on this machine: sign it in from AgentRQ (Sign in, where you start it), then start it again" {
+			t.Fatalf("got %+v, want auth_required saying where to sign in", ctl)
 		}
 	})
 
@@ -917,8 +917,8 @@ func TestEngine(t *testing.T) {
 		if code := a.closeCode(); code != closeAuthRequired {
 			t.Fatalf("socket closed with %d, want 4003", code)
 		}
-		if msg := a.controlOf("error").Message; !strings.Contains(msg, "--login --agent <agent>") {
-			t.Fatalf("message was %q, want the command with a placeholder for an unnamed agent", msg)
+		if msg := a.controlOf("error").Message; msg != "the agent is not signed in on this machine: sign it in from AgentRQ (Sign in, where you start it), then start it again" {
+			t.Fatalf("message was %q, want it to say where to sign in", msg)
 		}
 	})
 

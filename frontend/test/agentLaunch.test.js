@@ -37,6 +37,7 @@ import {
   isUnverifiedAgent,
   lastAgentParams,
   usedAcpAgents,
+  agentState,
 } from '../src/composables/useAgentLaunch.js'
 
 const READY_WORKSPACE = {
@@ -652,6 +653,27 @@ describe('acp-gateway suggestions', () => {
 
     expect(h.deps.fetchAcpModels).toHaveBeenCalledWith('ws1', 'm1', 'codex-acp')
     expect(h.l.acpModels.value).toEqual([{ id: 'gpt-5.5', current: true }])
+  })
+
+  // The same lookup says where the agent stands, and asking again after a
+  // sign-in is how the form learns it can now list the models.
+  it('says the agent is not signed in, and asks again when told to', async () => {
+    const fetchAcpModels = vi
+      .fn()
+      .mockResolvedValueOnce({ agent: 'antigravity-acp', models: [], signInRequired: true })
+      .mockResolvedValueOnce({ agent: 'antigravity-acp', models: [{ id: 'gemini-3.1-pro' }] })
+    const h = harness({ deps: { fetchAcpModels } })
+    h.l.workspaceId.value = 'ws1'
+    h.l.kind.value = 'acp-gateway'
+    h.l.params.value = { ...h.l.params.value, agent: 'antigravity-acp' }
+    await flush()
+    expect(h.l.acpAgentState.value).toBe('signInRequired')
+
+    h.l.recheck()
+    await flush()
+    expect(fetchAcpModels).toHaveBeenCalledTimes(2)
+    expect(h.l.acpAgentState.value).toBe('ready')
+    expect(h.l.acpModels.value).toEqual([{ id: 'gemini-3.1-pro' }])
   })
 
   it('does not ask for models before a workspace is picked', async () => {
@@ -1360,5 +1382,16 @@ describe('the models the machine lists for the picked agent', () => {
     release({ agents: [{ id: 'crow-cli', unverified: true }] })
     await flush()
     expect(h.l.acpAgents.value.map((a) => a.id)).toContain('crow-cli')
+  })
+})
+
+describe('agentState', () => {
+  it('reads where the agent stands from a model lookup', () => {
+    expect(agentState({ models: [], signInRequired: true })).toBe('signInRequired')
+    expect(agentState({ models: [], notInstalled: true })).toBe('notInstalled')
+    expect(agentState({ models: [{ id: 'm' }] })).toBe('ready')
+    // An older agentrqd or gateway says nothing, and neither does a failure.
+    expect(agentState({ models: [] })).toBe('')
+    expect(agentState(null)).toBe('')
   })
 })

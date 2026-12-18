@@ -15,6 +15,7 @@ import { ref, computed } from 'vue'
 import * as api from '../api'
 import { freshReads } from './useStreamReconnect'
 import { enrolOrigin } from '../utils/regions'
+import { isSignInSession } from './useMachineFormat'
 
 /**
  * Fold a live update into a machine.
@@ -60,7 +61,7 @@ export function applyMachineEvent(machines, event) {
 export function applySessionEventToMachines(machines, event, wasLive) {
   if (event?.type !== 'session.updated') return machines
   const payload = event.payload
-  if (!payload?.machineId) return machines
+  if (!payload?.machineId || isSignInSession(payload)) return machines
 
   const nowLive = payload.status === 'starting' || payload.status === 'running'
   const delta = (nowLive ? 1 : 0) - (wasLive ? 1 : 0)
@@ -201,7 +202,7 @@ export function useMachines(deps = {}) {
       // a number it can never step back — and the machine's agent count would
       // drift upwards for the rest of the session.
       const id = event.payload?.id
-      if (!id) return
+      if (!id || isSignInSession(event.payload)) return
 
       const wasLive = liveSessions.has(id)
       const next = applySessionEventToMachines(machines.value, event, wasLive)

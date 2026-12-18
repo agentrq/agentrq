@@ -3154,6 +3154,39 @@ const (
 	ErrLaunchUnreachable err = "machine could not be reached"
 )
 
+// Kinds of AgentSignInWay.
+const (
+	// AgentSignInLink is the agent's own login, run on the machine: it shows
+	// a link to open on any device, and takes back the code that page gives.
+	AgentSignInLink = "link"
+	// AgentSignInKey is an API key kept on the machine for the agent.
+	AgentSignInKey = "key"
+)
+
+type (
+	// AgentSignIn is how one agent can be signed in on a machine from another
+	// device: at most a link way and a key way, the link first.
+	AgentSignIn struct {
+		Agent string
+		Ways  []AgentSignInWay
+	}
+
+	// AgentSignInWay is one of them. ID is the agent's own sign-in method,
+	// which a start or a key names it by.
+	AgentSignInWay struct {
+		ID   string
+		Kind string
+		// Name is what the person signs in with: an account, or a key.
+		Name string
+		// KeyLabel names the key a key way takes, and KeyLink is where to
+		// get one; both blank when not known.
+		KeyLabel string
+		KeyLink  string
+		// Saved is a key way with a key kept on the machine.
+		Saved bool
+	}
+)
+
 // LaunchError is one of the ErrLaunch* kinds above with the sentence a person
 // sees.
 type LaunchError struct {

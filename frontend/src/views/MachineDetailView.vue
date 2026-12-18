@@ -50,6 +50,7 @@ import SessionActionIcon from '../components/SessionActionIcon.vue'
 import AgentPickerPanel from '../components/AgentPickerPanel.vue'
 import AgentModeRow from '../components/AgentModeRow.vue'
 import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
+import AgentSignInDialog from '../components/AgentSignInDialog.vue'
 import LaunchTargetInput from '../components/LaunchTargetInput.vue'
 import { WORKSPACE_ICON } from '../composables/useTeamMode'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
@@ -103,10 +104,14 @@ const {
   autocompacts: launchAutocompacts,
   loading: launchModelsLoading,
   modelsNote: launchModelsNote,
+  state: launchAgentState,
   recall: recallLaunchAgent,
   modes: launchModes,
   mode: launchMode,
 } = picker
+// An agent that is not signed in would be refused: Start signs it in instead.
+const launchSigningIn = ref(false)
+
 // The picker's height in rows: its model list's, which the screen may cap.
 const launchRows = computed(() => launchModels.value.length)
 // The launch form's two labels, on a wide screen only: on a phone the rows
@@ -662,6 +667,8 @@ function confirmSession() {
                 :models="launchModels"
                 :loading="launchModelsLoading"
                 :note="launchModelsNote"
+                :state="launchAgentState"
+                :machine-name="machine?.name ?? ''"
                 :autocompacts="launchAutocompacts"
                 :recall="recallLaunchAgent"
                 :height="0"
@@ -689,6 +696,15 @@ function confirmSession() {
             </ul>
             <!-- Full width on a phone, as the folded Start agent is. -->
             <button
+              v-if="launchAgentState === 'signInRequired'"
+              data-test="launch-sign-in"
+              @click="launchSigningIn = true"
+              :class="[PRIMARY_BUTTON, 'w-full @lg:w-auto']"
+            >
+              Sign in
+            </button>
+            <button
+              v-else
               data-test="launch-start"
               :disabled="!canLaunch"
               @click="startAgent"
@@ -696,6 +712,18 @@ function confirmSession() {
             >
               {{ launching ? 'Starting…' : `Start ${launchPicked.name}` }}
             </button>
+            <AgentSignInDialog
+              v-if="machine"
+              :show="launchSigningIn"
+              :agent="launchPicked"
+              :machine="machine"
+              :workspace-id="launchWorkspace ?? ''"
+              :allow-unverified="!!launchParams.allowUnverified"
+              :start-label="`Start ${launchPicked.name}`"
+              @signed-in="launcher.recheck?.()"
+              @start="startAgent"
+              @close="launchSigningIn = false"
+            />
           </div>
         </div>
 

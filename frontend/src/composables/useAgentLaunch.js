@@ -677,6 +677,10 @@ export function useAcpGatewaySuggestions({
   // True while the machine is asked for the chosen agent's models, which
   // starts the agent and can take seconds: the picker says so meanwhile.
   const modelsLoading = ref(false)
+  // Where the chosen agent stands on the machine, from the same lookup:
+  // 'signInRequired', 'notInstalled', 'ready', or '' when the machine could
+  // not say (an older agentrqd or acp-gateway says nothing).
+  const acpAgentState = ref('')
   const claudeReported = ref([])
 
   // Asked whatever the kind: the picker lists every agent at once.
@@ -718,10 +722,13 @@ export function useAcpGatewaySuggestions({
   // arrives after the next question was asked is dropped, or a slow agent's
   // list would land on the one picked after it.
   let modelsAsked = 0
+  // Asked again once an agent is signed in, so the form shows its models.
+  const asks = ref(0)
+  const recheck = () => asks.value++
   watch(
     () => {
       const agent = kind.value === 'acp-gateway' ? (params.value.agent ?? '').trim() : ''
-      return `${agent}\n${getWorkspaceId() ?? ''}\n${getMachineId() ?? ''}`
+      return `${agent}\n${getWorkspaceId() ?? ''}\n${getMachineId() ?? ''}\n${asks.value}`
     },
     async (key, prev) => {
       const asked = ++modelsAsked
@@ -729,6 +736,7 @@ export function useAcpGatewaySuggestions({
       acpModels.value = []
       acpModes.value = []
       acpCurrentMode.value = ''
+      acpAgentState.value = ''
       modelsLoading.value = false
       // Consent is to one agent, never carried over to the next, and so is a mode.
       if (agent !== prev.split('\n')[0]) {
@@ -747,6 +755,7 @@ export function useAcpGatewaySuggestions({
       acpModels.value = data?.models ?? []
       acpModes.value = modeChoices(data?.modes)
       acpCurrentMode.value = data?.currentMode ?? ''
+      acpAgentState.value = agentState(data)
       modelsLoading.value = false
     }
   )
@@ -774,7 +783,14 @@ export function useAcpGatewaySuggestions({
   )
   const claudeModels = computed(() => claudeModelSteps(claudeReported.value))
 
-  return { acpAgents, agentsLoaded, acpModels, acpModes, acpCurrentMode, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent }
+  return { acpAgents, agentsLoaded, acpModels, acpModes, acpCurrentMode, acpAgentState, recheck, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent }
+}
+
+/** Where a model lookup says the agent stands, '' when it does not say. */
+export function agentState(data) {
+  if (data?.signInRequired) return 'signInRequired'
+  if (data?.notInstalled) return 'notInstalled'
+  return data?.models?.length ? 'ready' : ''
 }
 
 /** An agent's session modes worth a choice: those with an id, and only when there are two. */
@@ -821,7 +837,7 @@ export function useAgentLaunch(deps = {}) {
     { flush: 'sync' }
   )
 
-  const { acpAgents, acpModels, acpModes, acpCurrentMode, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
+  const { acpAgents, acpModels, acpModes, acpCurrentMode, acpAgentState, recheck, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
     kind,
     params,
     getMachineId: () => machine?.value?.id,
@@ -925,6 +941,8 @@ export function useAgentLaunch(deps = {}) {
     acpModels,
     acpModes,
     acpCurrentMode,
+    acpAgentState,
+    recheck,
     modelsLoading,
     claudeModels,
     pickAcpAgent,

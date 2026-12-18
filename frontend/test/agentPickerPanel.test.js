@@ -337,4 +337,22 @@ describe('AgentPickerPanel', () => {
     await click('[data-agent=codex-acp]')
     expect(sel.value.agent).toBe('codex-acp')
   })
+
+  // Where the agent stands takes the models' place: there are none to show
+  // until it is signed in, and one not installed yet is installed by Start.
+  it('says the agent is not signed in or not installed, in place of its models', async () => {
+    const { q } = mount({ state: 'signInRequired', machineName: 'studio', models: [] }, { selection: { agent: 'codex-acp', model: '', effort: '', autocompact: '' } })
+    await settle()
+    const state = q('[data-test=agent-picker-state]')
+    expect(state.getAttribute('role')).toBe('status')
+    expect(state.dataset.state).toBe('signInRequired')
+    expect(state.textContent).toContain('Not signed in on studio')
+    expect(state.textContent).toContain('Sign in to list its models and start it.')
+    app.unmount()
+    document.body.innerHTML = ''
+
+    const other = mount({ state: 'notInstalled', models: [] }, { selection: { agent: 'codex-acp', model: '', effort: '', autocompact: '' } })
+    await settle()
+    expect(other.q('[data-test=agent-picker-state]').textContent).toContain('Not installed yet')
+  })
 })

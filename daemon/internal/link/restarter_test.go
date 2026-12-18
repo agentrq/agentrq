@@ -508,3 +508,37 @@ func TestAFailedRollbackIsReportedToo(t *testing.T) {
 		t.Errorf("error = %v, want both failures", err)
 	}
 }
+
+// A login waits on a person's code, which a new process cannot take over: it
+// is left out of the handover, and the agent beside it is not.
+func TestARestartLeavesALoginBehind(t *testing.T) {
+	b := newBackend(t)
+	rig := &restartRig{state: t.TempDir()}
+	var note restore.File
+	rig.atRestart = func() {
+		raw, err := os.ReadFile(restore.Path(rig.state))
+		if err == nil {
+			err = json.Unmarshal(raw, &note)
+		}
+		if err != nil {
+			t.Errorf("no note at the handover: %v", err)
+		}
+	}
+	h := start(t, b, rig.option)
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Agent: "a",
+		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
+	}))
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{SessionID: 8, Kind: "acp-login", Dir: t.TempDir(), Agent: "a", AuthMethod: "terminal-login"}))
+	waitFor(t, func() bool {
+		running := h.link.Supervisor.Running("work")
+		return slices.Contains(running, uint64(7)) && slices.Contains(running, uint64(8))
+	}, "the sessions never started")
+
+	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
+	waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never restarted")
+
+	if len(note.Sessions) != 1 || note.Sessions[0].ID != 7 {
+		t.Errorf("the note said %+v, want the agent alone", note)
+	}
+}

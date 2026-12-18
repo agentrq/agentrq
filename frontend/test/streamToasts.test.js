@@ -226,6 +226,10 @@ describe('toastFor', () => {
 describe('a launch that was refused', () => {
   const session = (payload) => ({ type: 'session.updated', payload });
 
+  it('leaves a sign-in to its own dialog', () => {
+    expect(toastFor(session({ id: 's1', status: 'exited', error: 'invalid_grant', kind: 'acp-login' }))).toBeNull();
+  });
+
   it('says why', () => {
     const refused = session({
       id: 's1',

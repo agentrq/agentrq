@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -955,4 +956,23 @@ func mustControl(t *testing.T, op wire.Op, body any) wire.Frame {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// A sign-in's changes say it is one, so the pages that show or count agents
+// can leave it out while its dialog follows it.
+func TestASignInsChangesSayTheyAreASignIn(t *testing.T) {
+	var sent []announced
+	rec := &recordedState{}
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent))
+	session := &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}
+	code := 1
+	if err := handle(context.Background(), session, controlFrame(t, wire.SessionState{SessionID: 9, State: machine.SessionExited, ExitCode: &code, Kind: model.SessionKindACPLogin})); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 || len(rec.reqs) != 1 {
+		t.Fatalf("announced %+v, recorded %+v", sent, rec.reqs)
+	}
+	if p := sent[0].evt.Payload.(map[string]any); p["kind"] != model.SessionKindACPLogin || p["status"] != machine.SessionExited {
+		t.Errorf("payload = %+v", p)
+	}
 }

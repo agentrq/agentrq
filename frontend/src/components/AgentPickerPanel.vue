@@ -40,6 +40,14 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
   /** Why the list holds only the default, said under it. */
   note: { type: String, default: '' },
+  /**
+   * Where the chosen agent stands on the machine, as its model lookup said:
+   * 'signInRequired' or 'notInstalled' say so in the models' place, which
+   * the launch form's button then acts on; anything else shows the models.
+   */
+  state: { type: String, default: '' },
+  /** The machine the state is about, named in it. */
+  machineName: { type: String, default: '' },
   /** Claude Code's auto-compact windows, which only a launch can set; null for none. */
   autocompacts: { type: Array, default: null },
   /** An agent's own last model and effort, brought back when it is picked. */
@@ -184,6 +192,20 @@ const ROW_OFF = 'text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg
 const HEAD = 'h-10 shrink-0 px-3.5 flex items-center gap-2 border-b border-gray-100 dark:border-zinc-800 text-[10px] font-bold uppercase tracking-wider'
 const SEARCH = 'min-w-0 flex-1 bg-transparent normal-case tracking-normal text-[11px] font-semibold text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 outline-none'
 const QUIET = 'px-2 py-1.5 text-[11px] text-gray-400 dark:text-zinc-500'
+
+const LOCK_ICON = 'M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z'
+const DOWNLOAD_ICON = 'M12 4v11m0 0l-4-4m4 4l4-4M5 20h14'
+/** What the models' place says instead of them, or null to show them. */
+const standing = computed(() => {
+  const on = props.machineName ? ` on ${props.machineName}` : ''
+  if (props.state === 'signInRequired') {
+    return { icon: LOCK_ICON, title: `Not signed in${on}`, help: `Sign in to list its models and start it.` }
+  }
+  if (props.state === 'notInstalled') {
+    return { icon: DOWNLOAD_ICON, title: `Not installed${on} yet`, help: `Starting it installs it first; the terminal shows the download.` }
+  }
+  return null
+})
 // Terminal or ACP, beside the agent's name; on a phone the rail's badge says it.
 const KIND = 'hidden @3xs:inline shrink-0 text-gray-400 dark:text-zinc-500'
 const RAIL_ON = 'bg-white dark:bg-zinc-800 ring-1 ring-gray-200 dark:ring-zinc-700'
@@ -252,7 +274,7 @@ const ADDED = 'shrink-0 h-4 px-1.5 rounded-full flex items-center gap-1 bg-gray-
            a wide column a long list lays each group out in two or three
            columns, scanned across rather than scrolled down; a short one
            stays one column, read straight down. -->
-      <div v-if="models.length" class="@container/models flex-1 min-w-0 flex flex-col bg-white dark:bg-zinc-900">
+      <div v-if="models.length || standing" class="@container/models flex-1 min-w-0 flex flex-col bg-white dark:bg-zinc-900">
         <label v-if="searchable" :class="[HEAD, 'cursor-text']">
           <svg class="w-3.5 h-3.5 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" :d="SEARCH_ICON" /></svg>
           <input ref="modelSearch" v-model="modelQuery" type="text" :placeholder="modelPlaceholder" :aria-label="modelPlaceholder"
@@ -265,7 +287,16 @@ const ADDED = 'shrink-0 h-4 px-1.5 rounded-full flex items-center gap-1 bg-gray-
           <span :class="[KIND, 'ml-auto']">{{ acp ? 'ACP' : 'Terminal' }}</span>
         </div>
         <div ref="modelList" role="radiogroup" aria-label="Model" class="relative flex-1 min-h-0 overflow-y-auto overscroll-contain p-1.5 flex flex-col gap-px custom-scrollbar">
-          <template v-for="g in shownGroups" :key="g.name">
+          <!-- Where the agent stands, in the models' own place: nothing
+               else moves when the answer arrives. -->
+          <div v-if="standing" role="status" data-test="agent-picker-state" :data-state="state" class="px-2 py-2 space-y-1">
+            <p class="flex items-start gap-1.5 text-[11px] font-semibold text-gray-900 dark:text-zinc-100">
+              <svg class="w-3.5 h-3.5 mt-px shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="standing.icon" /></svg>
+              {{ standing.title }}
+            </p>
+            <p class="pl-5 text-[11px] text-gray-500 dark:text-zinc-400">{{ standing.help }}</p>
+          </div>
+          <template v-for="g in standing ? [] : shownGroups" :key="g.name">
             <p v-if="g.name" class="px-2 pt-2.5 pb-1 text-[9px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500">{{ g.name }}</p>
             <div class="grid gap-px" :class="models.length > SEARCH_THRESHOLD && '@lg/models:grid-cols-2 @3xl/models:grid-cols-3'">
               <button v-for="m in g.models" :key="m.id" type="button" role="radio" :aria-checked="m.id === selection.model"
@@ -278,7 +309,7 @@ const ADDED = 'shrink-0 h-4 px-1.5 rounded-full flex items-center gap-1 bg-gray-
           <button v-if="typedModel" type="button" data-model-typed @click="pickModel(typedModel)" :class="[ROW, ROW_OFF]">
             <span class="grow min-w-0 wrap-anywhere">Use <span class="font-mono">{{ typedModel }}</span></span>
           </button>
-          <p v-else-if="!shownGroups.length" :class="QUIET">No match</p>
+          <p v-else-if="!shownGroups.length && !standing" :class="QUIET">No match</p>
           <p v-if="loading" :class="QUIET" data-test="agent-picker-loading">Loading {{ agent.name }}'s models…</p>
           <p v-else-if="note && !modelQuery" :class="QUIET" data-test="agent-picker-note">{{ note }}</p>
         </div>

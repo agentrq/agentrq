@@ -31,7 +31,7 @@ const (
 	// What refuse tells the bridge, ahead of the detail.
 	errUnreadableInitialize err = "the agent's initialize answer could not be read"
 	errSpeaksACP            err = "this agent speaks ACP"
-	errNeedsTerminalLogin   err = "the agent needs a terminal login"
+	errNeedsSignIn          err = "the agent is not signed in on this machine"
 )
 
 // maxStderrLines is how much of the agent's stderr is kept for the log line
@@ -246,12 +246,11 @@ func (e *engineV1) openIdleSession() error {
 	}
 }
 
+// loginRequired says how to sign the agent in: from AgentRQ, where Start
+// becomes Sign in for an agent that is not signed in, so no terminal on the
+// machine is needed.
 func (e *engineV1) loginRequired() error {
-	agent := e.c.Meta().Agent
-	if agent == "" {
-		agent = "<agent>"
-	}
-	return fmt.Errorf("%w: run npx -y @agentrq/acp-gateway@latest --login --agent %s on this machine, then start it again", errNeedsTerminalLogin, agent)
+	return fmt.Errorf("%w: sign it in from AgentRQ (Sign in, where you start it), then start it again", errNeedsSignIn)
 }
 
 // attach makes the agent visible: the link first, then everything it reported

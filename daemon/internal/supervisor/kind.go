@@ -4,7 +4,7 @@
 
 // Package supervisor starts and stops agent processes.
 //
-// The daemon runs exactly two kinds of process, and this package is where a
+// The daemon runs exactly three kinds of process, and this package is where a
 // kind becomes a command line. That translation lives here, on the machine,
 // rather than coming from the backend — the start request names a *kind* and
 // carries validated parameters, never an argv. A backend that has been taken
@@ -30,6 +30,9 @@ const (
 	KindClaudeCode Kind = "claude-code"
 	// KindACPGateway mirrors `remote-agy`.
 	KindACPGateway Kind = "acp-gateway"
+	// KindACPLogin signs an acp-gateway agent in: `acp-gateway --login`, the
+	// agent's own login in a terminal, and nothing else.
+	KindACPLogin Kind = "acp-login"
 )
 
 // Errors from turning a request into a command.
@@ -64,6 +67,9 @@ type Params struct {
 	Mode string
 	// AllowUnverified lets the acp-gateway install an agent with no checksum.
 	AllowUnverified bool
+	// AuthMethod is the sign-in method an acp-login session runs, and the one
+	// an acp-gateway agent with a kept key signs in with.
+	AuthMethod string
 	// ACPVersion is the ACP version the acp-gateway runs: "1", the only one,
 	// or blank for it.
 	ACPVersion string
@@ -267,6 +273,13 @@ func Resolve(kind Kind, p Params) (Command, error) {
 		if p.AllowUnverified && tail == nil {
 			argv = append(argv, "--allow-unverified-agent")
 		}
+		// The method a kept key signs it in with; the key is in its env.
+		if p.AuthMethod != "" {
+			if err := checkParam("authMethod", p.AuthMethod); err != nil {
+				return Command{}, err
+			}
+			argv = append(argv, "--auth-method", p.AuthMethod)
+		}
 		argv = append(argv, tail...)
 		// The gateway reads .mcp.json from its working directory, exactly as
 		// claude-code does — `make remote-agy` works only because it is run
@@ -277,6 +290,23 @@ func Resolve(kind Kind, p Params) (Command, error) {
 			Argv:           argv,
 			NeedsMCPConfig: true,
 		}, nil
+
+	case KindACPLogin:
+		if err := checkParam("agent", p.Agent); err != nil {
+			return Command{}, err
+		}
+		if err := checkParam("authMethod", p.AuthMethod); err != nil {
+			return Command{}, err
+		}
+		head, tail := gatewayAgentArgs(p.Profile, p.Agent)
+		argv := append(gatewayArgv(p.Profile), head...)
+		argv = append(argv, "--login", p.AuthMethod)
+		if p.AllowUnverified && tail == nil {
+			argv = append(argv, "--allow-unverified-agent")
+		}
+		// A login deals with the agent alone and reads no workspace's
+		// config, so the folder is left as it is.
+		return Command{Argv: append(argv, tail...)}, nil
 
 	default:
 		return Command{}, fmt.Errorf("%w: %q", ErrUnknownKind, kind)
@@ -290,4 +320,4 @@ func DevChannel(p Params) string { return "server:" + p.ServerName }
 
 // Kinds lists what this daemon will run, for `agentrqd status` and for
 // answering the backend when it asks.
-func Kinds() []Kind { return []Kind{KindClaudeCode, KindACPGateway} }
+func Kinds() []Kind { return []Kind{KindClaudeCode, KindACPGateway, KindACPLogin} }

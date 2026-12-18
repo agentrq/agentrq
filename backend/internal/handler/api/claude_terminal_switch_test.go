@@ -31,6 +31,18 @@ func (f *fakeClaude) Launch(context.Context, agentlaunch.Request) (*entity.Creat
 	return nil, errors.New("no launch here")
 }
 
+func (f *fakeClaude) SignInWays(context.Context, agentlaunch.SignInWaysRequest) (*entity.AgentSignIn, error) {
+	return nil, errors.New("no sign-in here")
+}
+
+func (f *fakeClaude) SaveAgentKey(context.Context, agentlaunch.SaveAgentKeyRequest) (*entity.AgentSignIn, error) {
+	return nil, errors.New("no sign-in here")
+}
+
+func (f *fakeClaude) SignIn(context.Context, agentlaunch.SignInRequest) (*entity.CreateSessionResponse, error) {
+	return nil, errors.New("no sign-in here")
+}
+
 func (f *fakeClaude) SetClaudeOption(_ context.Context, rq agentlaunch.ClaudeOptionRequest) (*entity.SessionView, error) {
 	f.asked = append(f.asked, rq)
 	return &entity.SessionView{}, f.err

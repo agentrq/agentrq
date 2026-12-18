@@ -135,6 +135,9 @@ type (
 	agentLauncher interface {
 		Launch(ctx context.Context, rq agentlaunch.Request) (*entity.CreateSessionResponse, error)
 		SetClaudeOption(ctx context.Context, rq agentlaunch.ClaudeOptionRequest) (*entity.SessionView, error)
+		SignInWays(ctx context.Context, rq agentlaunch.SignInWaysRequest) (*entity.AgentSignIn, error)
+		SaveAgentKey(ctx context.Context, rq agentlaunch.SaveAgentKeyRequest) (*entity.AgentSignIn, error)
+		SignIn(ctx context.Context, rq agentlaunch.SignInRequest) (*entity.CreateSessionResponse, error)
 	}
 
 	// forkMerger is forkmerge.Merger, the one merge REST and CoreMCP share.
@@ -282,6 +285,7 @@ func New(p Params) (Handler, error) {
 	h.registerTeamViewRoutes()
 	h.registerSessionRoutes()
 	h.registerAgentLaunchRoutes()
+	h.registerAgentSignInRoutes()
 	h.registerBrowserRoutes()
 	h.registerWorkflowRoutes()
 	if err := h.registerTelemetryRoutes(); err != nil {
