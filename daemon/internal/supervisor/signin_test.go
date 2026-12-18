@@ -255,6 +255,10 @@ func TestKeysNeedAFolderTheyCanBeKeptIn(t *testing.T) {
 	if _, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "gemini"}); !errors.Is(err, ErrNoKeysFile) {
 		t.Errorf("no folder: %v", err)
 	}
+	fakeNpx(t, geminiMethods)
+	if _, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "gemini", Method: "gemini-api-key", Key: "k1"}); !errors.Is(err, ErrNoKeysFile) {
+		t.Errorf("saving with no folder: %v", err)
+	}
 	if env, _ := keySignIn(me, "gemini"); env != nil {
 		t.Errorf("no folder: %v", env)
 	}
