@@ -226,6 +226,10 @@ created after it, permanently and silently: the handler skipped them and the
 poller re-offered the stuck one forever, which acp-gateway then dropped as a
 repeat.
 
+**A task assigned to the human is pushed to no agent**: `SendChannelNotification`
+drops it, since every reply path (web, `/reply`, cards, Slack, follow-ups) ends
+there; checking in each caller left most of them pushing.
+
 **A task that names its agent (`Task.AgentID`) goes to that agent alone**, a
 link or MCP client matching by the id it was started as or the name it gave
 (`runsAgent`); the poller passes over it while that agent is absent rather
