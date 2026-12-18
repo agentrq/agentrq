@@ -511,6 +511,7 @@ func (l *Launcher) stopSession(ctx context.Context, userID string, session *enti
 		UserID:      userID,
 		WorkspaceID: session.WorkspaceID,
 		SessionID:   session.ID,
+		Kind:        session.Kind,
 	})
 	return nil
 }

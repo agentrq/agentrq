@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
 import * as api from '../src/api.js'
-import { LOGIN_COLS, loginLines, readLogin, useAgentSignIn, wayLabel } from '../src/composables/useAgentSignIn.js'
+import { LOGIN_COLS, loginLines, RECONNECTING, readLogin, useAgentSignIn, wayLabel } from '../src/composables/useAgentSignIn.js'
 import { decodeFrame, encodeFrame, FrameType } from '../src/composables/useTerminalSession.js'
 import AgentSignInDialog from '../src/components/AgentSignInDialog.vue'
 
@@ -235,6 +235,29 @@ describe('useAgentSignIn', () => {
     await s.start()
     await settle()
     s.handleEvent({ type: 'session.updated', payload: { id: 's1', status: 'killed' } })
+    expect(s.error.value).toBe('')
+  })
+
+  it('keeps a code or an Enter the login could not be sent while its terminal reconnects', async () => {
+    const { s, socket } = make()
+    await s.load()
+    s.start()
+    await settle()
+    socket().open()
+    socket().print(ANTIGRAVITY)
+    const dropped = socket()
+    dropped.readyState = 3
+    dropped.onclose()
+    expect(s.sendCode('4/0Ab-code')).toBe(false)
+    expect(s.confirm()).toBe(false)
+    expect(dropped.typed()).toEqual([])
+    expect(s.step.value).toBe('link')
+    expect(s.error.value).toBe(RECONNECTING)
+    // Back: the same code goes through, and the note is gone.
+    dropped.readyState = 1
+    expect(s.sendCode('4/0Ab-code')).toBe(true)
+    expect(dropped.typed()).toEqual(['4/0Ab-code\r'])
+    expect(s.step.value).toBe('checking')
     expect(s.error.value).toBe('')
   })
 
@@ -497,6 +520,22 @@ describe('AgentSignInDialog', () => {
     expect(d.q('[data-test=agent-sign-in-cancel]').textContent).toBe('Close')
     await d.click('[data-test=agent-sign-in-finish]')
     expect(d.events.slice(-2)).toEqual(['start', 'close'])
+  })
+
+  it('keeps the pasted code to send again while the login\'s terminal reconnects', async () => {
+    const d = mount()
+    await settle()
+    d.socket().open()
+    d.socket().print(ANTIGRAVITY)
+    await settle()
+    d.socket().readyState = 3
+    d.socket().onclose()
+    await d.type('[data-test=agent-sign-in-code]', '4/0Ab')
+    await d.submit()
+    expect(d.q('[data-test=agent-sign-in-error]').textContent).toBe(RECONNECTING)
+    expect(d.q('[data-test=agent-sign-in-code]').disabled).toBe(false)
+    expect(d.q('[data-test=agent-sign-in-code]').value).toBe('4/0Ab')
+    expect(d.q('[data-test=agent-sign-in-submit]').disabled).toBe(false)
   })
 
   it('shows a device code to enter on the page, then the Enter the login waits for', async () => {

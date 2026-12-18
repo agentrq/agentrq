@@ -446,6 +446,7 @@ func TestRecordSessionKillCountsThePerson(t *testing.T) {
 		UserID:      testUserIDStr,
 		WorkspaceID: monoflake.ID(testWorkspaceID).String(),
 		SessionID:   monoflake.ID(500).String(),
+		Kind:        "acp-gateway",
 	})
 
 	ev := env.only(t)
@@ -459,6 +460,22 @@ func TestRecordSessionKillCountsThePerson(t *testing.T) {
 	}
 	if ev.WorkspaceID != testWorkspaceID || ev.ResourceID != 500 {
 		t.Errorf("event = %+v", ev)
+	}
+}
+
+// A sign-in sent no session.created, so its stop is no agent's either.
+func TestRecordSessionKillIgnoresASignIn(t *testing.T) {
+	env := newMachineTelemetryEnv(t)
+
+	env.controller.RecordSessionKill(t.Context(), entity.RecordSessionKillRequest{
+		UserID:      testUserIDStr,
+		WorkspaceID: monoflake.ID(testWorkspaceID).String(),
+		SessionID:   monoflake.ID(500).String(),
+		Kind:        model.SessionKindACPLogin,
+	})
+
+	if len(*env.events) != 0 {
+		t.Errorf("published %+v, want nothing", *env.events)
 	}
 }
 

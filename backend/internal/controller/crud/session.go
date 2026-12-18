@@ -494,7 +494,8 @@ func (c *controller) RecordTerminalView(ctx context.Context, req entity.RecordTe
 	})
 }
 
-// RecordSessionKill counts a person stopping an agent.
+// RecordSessionKill counts a person stopping an agent, never a sign-in,
+// which sent no session.created.
 //
 // Emitted from the handler that asks the daemon rather than from the state
 // report that follows, because by then the two are indistinguishable: a
@@ -506,7 +507,7 @@ func (c *controller) RecordTerminalView(ctx context.Context, req entity.RecordTe
 // nothing and report a failure that did not happen.
 func (c *controller) RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	if uid == 0 {
+	if uid == 0 || req.Kind == model.SessionKindACPLogin {
 		return
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
