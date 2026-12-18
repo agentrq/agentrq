@@ -5,6 +5,7 @@
 package supervisor
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -351,5 +352,69 @@ func TestAForkStartsWhenItsTrustCannotBePassedOn(t *testing.T) {
 	}
 	if noticeWith(sess, "could not pass the parent folder's trust on") == "" {
 		t.Errorf("notices = %q", sess.Notices())
+	}
+}
+
+// A fork's folder is reused as it is, so one copied while the parent's folder
+// was another holds that folder's files, which the new parent's trust is not for.
+func TestTrustIsNotPassedOnToAFolderMadeFromAnotherParent(t *testing.T) {
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	s.Home = trustHome(t)
+	untrusted, trusted := filepath.Join(s.Home, "downloads", "repo"), filepath.Join(s.Home, "code", "app")
+	mkdirs(t, untrusted, trusted)
+	trustInCursor(t, s.Home, trusted)
+	list := trustInGemini(t, s.Home, map[string]string{trusted: geminiTrustFolder})
+	if _, err := s.Start(t.Context(), "work", gatewayFork(t, 1, untrusted)); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	// The parent's folder is changed to a trusted one, and the fork started again.
+	sess, err := s.Start(t.Context(), "work", gatewayFork(t, 2, trusted))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if noticeWith(sess, "trust") != "" {
+		t.Errorf("notices = %q", sess.Notices())
+	}
+	if isFile(cursorMarker(filepath.Join(s.Home, ".cursor", "projects"), sess.Dir)) {
+		t.Error("Cursor trusts a copy of a folder nobody trusted")
+	}
+	if rules := geminiRules(t, list); len(rules) != 1 {
+		t.Errorf("gemini rules = %v", rules)
+	}
+
+	// Made again from the trusted folder, it is that folder's.
+	if err := RemoveForkDir(forksIn(s.Home), forkID); err != nil {
+		t.Fatal(err)
+	}
+	sess, err = s.Start(t.Context(), "work", gatewayFork(t, 3, trusted))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if noticeWith(sess, "trusted this fork's folder in Cursor and Gemini") == "" {
+		t.Errorf("notices = %q", sess.Notices())
+	}
+}
+
+func TestAForkFolderMadeElsewhereIsNotTrusted(t *testing.T) {
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	s.Home = trustHome(t)
+	from := filepath.Join(s.Home, "code", "app")
+	mkdirs(t, from)
+	trustInCursor(t, s.Home, from)
+	// A folder made by an older agentrqd, or by hand, names no origin.
+	s.PrepareDir = func(_ context.Context, forks, _, id string, _ Progress) (string, error) {
+		dir := filepath.Join(forks, id)
+		mkdirs(t, dir)
+		return dir, nil
+	}
+	sess, err := s.Start(t.Context(), "work", gatewayFork(t, 1, from))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if noticeWith(sess, "trust") != "" || isFile(cursorMarker(filepath.Join(s.Home, ".cursor", "projects"), sess.Dir)) {
+		t.Errorf("a folder of no known origin was trusted: %q", sess.Notices())
 	}
 }
