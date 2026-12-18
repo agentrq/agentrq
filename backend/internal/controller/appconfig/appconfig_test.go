@@ -791,8 +791,8 @@ func TestTheAppBlockCarriesTheDefaultBaseURL(t *testing.T) {
 		inUse              bool
 		wantShown, wantURL string
 	}{
-		{"left at the default", "https://eu.app.example", true, "", "https://eu.app.example"},
-		{"set", "https://eu.app.example", false, "http://localhost:3000", "https://eu.app.example"},
+		{"left at the default", "https://west.app.example", true, "", "https://west.app.example"},
+		{"set", "https://west.app.example", false, "http://localhost:3000", "https://west.app.example"},
 		{"no regions", "", true, "http://localhost:3000", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -354,9 +354,9 @@ func TestTheConfigShowsTheBaseURLInEffect(t *testing.T) {
 		name, region, baseURL  string
 		wantShown, wantDefault string
 	}{
-		{"region, default", "eu", "", "", "https://eu.app.example.com"},
-		{"region, default with a slash", "eu", "http://localhost:3000/", "", "https://eu.app.example.com"},
-		{"region, set", "eu", "https://agentrq.example.org", "https://agentrq.example.org", "https://eu.app.example.com"},
+		{"region, default", "west", "", "", "https://west.app.example.com"},
+		{"region, default with a slash", "west", "http://localhost:3000/", "", "https://west.app.example.com"},
+		{"region, set", "west", "https://agentrq.example.org", "https://agentrq.example.org", "https://west.app.example.com"},
 		{"no regions, default", "", "", "http://localhost:3000", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

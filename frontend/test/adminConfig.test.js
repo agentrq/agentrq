@@ -731,7 +731,7 @@ describe('AdminConfigView base URL', () => {
 
   it("shows the region's address for a base URL left at its default, and saves it still empty", async () => {
     // In a region the server sends baseUrl empty, with the address it stands for.
-    const regional = app({ value: { baseUrl: '', port: 3000 }, appUrl: 'https://eu.app.example', defaultBaseUrl: 'https://eu.app.example' })
+    const regional = app({ value: { baseUrl: '', port: 3000 }, appUrl: 'https://west.app.example', defaultBaseUrl: 'https://west.app.example' })
     const seen = serve({
       [`GET ${CONFIGS}`]: [[{ configurations: [regional] }, 200]],
       [`PUT ${CONFIGS}/app`]: [[{ ...regional, value: { baseUrl: '', port: 3001 } }, 200]],
@@ -739,21 +739,21 @@ describe('AdminConfigView base URL', () => {
     const el = await mount()
     const input = q(el, 'config-app.baseUrl')
     expect(input.value).toBe('')
-    expect(input.placeholder).toBe("https://eu.app.example (this region's address)")
+    expect(input.placeholder).toBe("https://west.app.example (this region's address)")
     await type(q(el, 'config-app.port'), '3001')
     q(el, 'config-save').click()
     await settle()
     expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { baseUrl: '', port: 3001 } })
-    expect(q(el, 'config-app.baseUrl').placeholder).toBe("https://eu.app.example (this region's address)")
+    expect(q(el, 'config-app.baseUrl').placeholder).toBe("https://west.app.example (this region's address)")
   })
 
   it('shows a base URL that is set as it is, the region\'s address only once emptied', async () => {
-    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [app({ value: { baseUrl: 'https://agentrq.example.org', port: 3000 }, defaultBaseUrl: 'https://eu.app.example' })] }, 200]] })
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [app({ value: { baseUrl: 'https://agentrq.example.org', port: 3000 }, defaultBaseUrl: 'https://west.app.example' })] }, 200]] })
     const el = await mount()
     const input = q(el, 'config-app.baseUrl')
     expect(input.value).toBe('https://agentrq.example.org')
     await type(input, '')
-    expect(input.placeholder).toBe("https://eu.app.example (this region's address)")
+    expect(input.placeholder).toBe("https://west.app.example (this region's address)")
   })
 
   it('shows the default as it is without regions', async () => {

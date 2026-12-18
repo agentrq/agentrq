@@ -234,7 +234,11 @@ describe('TextField', () => {
     expect(actions[0].dataModel).toEqual({ n: '42' })
 
     el = mount(field({ variant: 'obscured' })).el
-    expect(q(el, 'a2ui-textfield').querySelector('input').type).toBe('password')
+    const secret = q(el, 'a2ui-textfield').querySelector('input')
+    // A secret an agent asks for is never kept or offered by a browser or a password manager.
+    expect([secret.type, secret.getAttribute('autocomplete'), secret.getAttribute('data-1p-ignore'), secret.getAttribute('data-lpignore'), secret.getAttribute('data-form-type')])
+      .toEqual(['password', 'new-password', '', 'true', 'other'])
+    expect(n.getAttribute('autocomplete')).toBeNull()
 
     el = mount(field({ variant: 'longText' })).el
     const area = q(el, 'a2ui-textfield').querySelector('textarea')
