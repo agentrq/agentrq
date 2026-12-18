@@ -178,6 +178,8 @@ describe('LoginView in admin mode', () => {
 
   async function submit(el, token) {
     const input = el.querySelector('input[type="password"]')
+    // The root token is no password a browser or manager may keep.
+    expect([input.getAttribute('autocomplete'), input.getAttribute('data-1p-ignore'), input.getAttribute('data-lpignore'), input.getAttribute('data-form-type')]).toEqual(['new-password', '', 'true', 'other'])
     input.value = token
     input.dispatchEvent(new Event('input'))
     el.querySelector('form').dispatchEvent(new Event('submit'))

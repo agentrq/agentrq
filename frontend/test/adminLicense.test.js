@@ -31,6 +31,8 @@ import AdminConfigView from '../src/views/AdminConfigView.vue'
 
 const LICENSE = '/admin/v1/license'
 const CONFIGS = '/admin/v1/configurations'
+// What the server sends for a secret that is set.
+const MASK = '••••••••'
 
 // Answers each call with the next reply for its method and path.
 function serve(replies) {
@@ -188,6 +190,52 @@ describe('AdminLicensePanel', () => {
     await nextTick()
     expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'commercial', key: 'jwt' } })
     expect(q(el, 'license-error').textContent).toContain('not genuine')
+  })
+
+  it('hides the key behind a reveal button, and no browser or password manager keeps it', async () => {
+    serve({ [`GET ${LICENSE}`]: [[OK, 200]] })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: '' } })
+    const marks = (f) => [f.getAttribute('data-1p-ignore'), f.getAttribute('data-lpignore'), f.getAttribute('data-form-type')]
+    let field = q(el, 'license-key')
+    expect([field.tagName, field.type, field.getAttribute('autocomplete')]).toEqual(['INPUT', 'password', 'new-password'])
+    expect(marks(field)).toEqual(['', 'true', 'other'])
+    await typeKey(el, 'eyJ.k')
+    const eye = q(el, 'license-key-reveal')
+    expect(eye.getAttribute('aria-label')).toBe('Show license key')
+    eye.click()
+    await nextTick()
+    // Shown, the whole key, to read it through.
+    field = q(el, 'license-key')
+    expect([field.tagName, field.value, field.getAttribute('autocomplete')]).toEqual(['TEXTAREA', 'eyJ.k', 'off'])
+    expect(marks(field)).toEqual(['', 'true', 'other'])
+    expect(eye.getAttribute('aria-pressed')).toBe('true')
+    // Typed while shown, the key is the same one hidden again.
+    field.value = 'eyJ.k2'
+    field.dispatchEvent(new Event('input'))
+    await nextTick()
+    eye.click()
+    await nextTick()
+    expect(q(el, 'license-key').type).toBe('password')
+    expect(q(el, 'license-key').value).toBe('eyJ.k2')
+  })
+
+  it('shows a stored key as set, never itself, and keeps it unless a new one is typed', async () => {
+    const seen = serve({ [`GET ${LICENSE}`]: [[OK, 200], [OK, 200]], [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]] })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'commercial', key: MASK } })
+    expect(q(el, 'license-key').value).toBe('')
+    expect(q(el, 'license-key').placeholder).toBe('Set. Type a new key to replace it')
+    await typeKey(el, 'k2')
+    expect(q(el, 'license-cancel').disabled).toBe(false)
+    // Emptied again, it is the stored key: nothing changed.
+    await typeKey(el, '')
+    expect(q(el, 'license-cancel').disabled).toBe(true)
+    expect(q(el, 'license-save').disabled).toBe(false)
+    q(el, 'license-save').click()
+    await settle()
+    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'commercial', key: MASK } })
+    // Without a stored key, emptied is empty.
+    const fresh = await mount(AdminLicensePanel, { block: { edition: 'commercial' } })
+    expect(q(fresh, 'license-key').placeholder).toBe('eyJhbGciOiJFZERTQSIs…')
   })
 
   it('keeps a stored key, and goes to sign-in once the session ended', async () => {

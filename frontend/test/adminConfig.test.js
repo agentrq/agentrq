@@ -693,3 +693,73 @@ describe('AdminConfigView sign-in providers', () => {
     expect(q(el, 'config-auth.oauth2Providers.0.iconUrl').value).toBe('https://cdn.example/login-icons/abc')
   })
 })
+
+describe('AdminConfigView secrets and autofill', () => {
+  // Every secret name, in an add-on's block as the server sends it: set ones
+  // masked, unset ones empty.
+  const SECRETS = ['licenseKey', 'key', 'apiJwtSecret', 'clientSecret', 'password', 'privateKey', 'secretAccessKey', 'signingSecret', 'token', 'vapidPrivateKey', 'apiKey']
+  const value = () => ({ ...Object.fromEntries(SECRETS.map((k, i) => [k, i % 2 ? '' : MASK])), host: 'h', tokenUrl: 'https://t', dsn: 'https://pub@sentry.example/1' })
+
+  it('hides every secret behind a reveal button, and no field is remembered or filled', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'future', value: value() }] }, 200]] })
+    const el = await mount()
+    for (const k of SECRETS) {
+      const input = q(el, `config-future.${k}`)
+      expect([k, input.type, input.getAttribute('autocomplete')]).toEqual([k, 'password', 'new-password'])
+      expect(input.getAttribute('data-1p-ignore')).toBe('')
+      expect(input.getAttribute('data-lpignore')).toBe('true')
+      expect(input.getAttribute('data-form-type')).toBe('other')
+      const eye = q(el, `config-reveal-future.${k}`)
+      expect(eye).not.toBeNull()
+      eye.click()
+      await nextTick()
+      expect([k, input.type, input.getAttribute('autocomplete')]).toEqual([k, 'text', 'off'])
+    }
+    // A set one says so, and shows nothing of it.
+    expect(q(el, 'config-future.licenseKey').value).toBe('')
+    expect(q(el, 'config-future.licenseKey').placeholder).toBe('Set. Type a new value to replace it')
+    for (const k of ['host', 'tokenUrl', 'dsn']) {
+      const input = q(el, `config-future.${k}`)
+      expect([k, input.type, input.getAttribute('autocomplete'), input.getAttribute('data-lpignore')]).toEqual([k, 'text', 'off', 'true'])
+      expect(q(el, `config-reveal-future.${k}`)).toBeNull()
+    }
+  })
+})
+
+describe('AdminConfigView base URL', () => {
+  const app = (extra) => ({ key: 'app', value: { baseUrl: 'http://localhost:3000', port: 3000 }, appUrl: 'http://localhost:3000', ...extra })
+
+  it("shows the region's address for a base URL left at its default, and saves it still empty", async () => {
+    // In a region the server sends baseUrl empty, with the address it stands for.
+    const regional = app({ value: { baseUrl: '', port: 3000 }, appUrl: 'https://west.app.example', defaultBaseUrl: 'https://west.app.example' })
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [regional] }, 200]],
+      [`PUT ${CONFIGS}/app`]: [[{ ...regional, value: { baseUrl: '', port: 3001 } }, 200]],
+    })
+    const el = await mount()
+    const input = q(el, 'config-app.baseUrl')
+    expect(input.value).toBe('')
+    expect(input.placeholder).toBe("https://west.app.example (this region's address)")
+    await type(q(el, 'config-app.port'), '3001')
+    q(el, 'config-save').click()
+    await settle()
+    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { baseUrl: '', port: 3001 } })
+    expect(q(el, 'config-app.baseUrl').placeholder).toBe("https://west.app.example (this region's address)")
+  })
+
+  it('shows a base URL that is set as it is, the region\'s address only once emptied', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [app({ value: { baseUrl: 'https://agentrq.example.org', port: 3000 }, defaultBaseUrl: 'https://west.app.example' })] }, 200]] })
+    const el = await mount()
+    const input = q(el, 'config-app.baseUrl')
+    expect(input.value).toBe('https://agentrq.example.org')
+    await type(input, '')
+    expect(input.placeholder).toBe("https://west.app.example (this region's address)")
+  })
+
+  it('shows the default as it is without regions', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [app()] }, 200]] })
+    const el = await mount()
+    expect(q(el, 'config-app.baseUrl').value).toBe('http://localhost:3000')
+    expect(q(el, 'config-app.baseUrl').placeholder).toBe('')
+  })
+})

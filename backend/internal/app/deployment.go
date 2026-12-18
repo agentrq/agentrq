@@ -98,3 +98,14 @@ func signInURLs(c config.Service) []string {
 	cfg, _ := LoadConfig(c)
 	return newDeployment(cfg).SignInURLs()
 }
+
+// regionBaseURL is the address app.baseUrl left at its default takes under
+// c, a config that loads: the region's own, in a region; none without
+// regions, where the default is what it says. inUse is whether app.baseUrl
+// is left so.
+func regionBaseURL(c config.Service) (url string, inUse bool) {
+	cfg, _ := LoadConfig(c)
+	set := strings.TrimSuffix(cfg.App.BaseURL, "/")
+	cfg.App.BaseURL = ""
+	return newDeployment(cfg).DefaultAppURL(), set == "" || set == defaultBaseURL
+}

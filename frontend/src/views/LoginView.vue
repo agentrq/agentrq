@@ -162,6 +162,7 @@
               <input
                 v-model="rootToken"
                 type="password"
+                v-bind="noAutofill(true)"
                 placeholder="Paste access token..."
                 class="w-full px-4 py-4 bg-gray-50 dark:bg-zinc-800/50 text-gray-900 dark:text-zinc-50 border border-gray-100 dark:border-zinc-700/50 rounded-2xl outline-none focus:ring-4 focus:ring-black/5 dark:focus:ring-white/10 focus:border-black dark:focus:border-white transition-all text-center placeholder:text-gray-500"
                 required
@@ -205,6 +206,7 @@ import { usePlatformStore } from '../stores/platformStore'
 import RegionChooser from '../components/RegionChooser.vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
+import { noAutofill } from '../utils/secretFields'
 import { PUBLIC_STATS, formatCount, followPublicStats } from '../utils/publicStats'
 
 // The operator's sign-in at /admin/login: the same page, with only the root

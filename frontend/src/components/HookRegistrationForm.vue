@@ -17,6 +17,7 @@ import { usesCommandKey } from '../composables/useKeyboardShortcuts'
 import { generateSecret, inputText, inputValue, notANumber } from '../utils/hooks'
 import { ACTIONS, CANCEL_BUTTON, FORM_CARD, HELP, LABEL, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles'
 import { focusFirstInvalid, formKeyAction, submitHint } from '../utils/forms'
+import { noAutofill } from '../utils/secretFields'
 import ChoiceCards from './ChoiceCards.vue'
 import FormField from './FormField.vue'
 import HookIcon from './HookIcon.vue'
@@ -210,7 +211,7 @@ const INLINE_BUTTON = 'inline-flex items-center justify-center gap-1.5 px-3 text
                 <div class="relative flex-1 basis-full sm:basis-[22rem] min-w-0">
                   <input :id="f.id" v-model="values[input.name]" :data-test="`reg-input-${input.name}`"
                     :type="input.secret ? (shown[input.name] ? 'text' : 'password') : input.type === 'number' ? 'number' : 'text'"
-                    autocomplete="off" spellcheck="false" :required="input.required && !(input.secret && secretSet(input))"
+                    v-bind="noAutofill(input.secret && !shown[input.name])" spellcheck="false" :required="input.required && !(input.secret && secretSet(input))"
                     :placeholder="input.secret && secretSet(input) ? '•••••••• set' : input.placeholder || ''"
                     :aria-describedby="f.describedBy" :aria-invalid="f.invalid"
                     :class="[fieldClass(f.invalid), input.secret && 'font-mono pr-10']" @input="clear(input.name)" />

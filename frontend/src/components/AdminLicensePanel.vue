@@ -30,8 +30,15 @@
 
     <div v-if="needsKey" class="flex flex-col gap-1.5">
       <label for="license-key" :class="LABEL">License key</label>
-      <textarea id="license-key" data-test="license-key" v-model.trim="key" rows="4" spellcheck="false"
-        placeholder="eyJhbGciOiJFZERTQSIs…" :class="[FIELD, 'font-mono text-[11px] break-all']"></textarea>
+      <!-- Hidden, one line of dots; shown, the whole key, to read it through. -->
+      <div class="relative">
+        <textarea v-if="revealed" id="license-key" data-test="license-key" :value="shownKey" @input="type($event.target.value)" rows="4"
+          spellcheck="false" v-bind="noAutofill()" :placeholder="keyPlaceholder" :class="[FIELD, 'font-mono text-[11px] break-all pr-10']"></textarea>
+        <input v-else id="license-key" data-test="license-key" type="password" :value="shownKey" @input="type($event.target.value)"
+          spellcheck="false" v-bind="noAutofill(true)" :placeholder="keyPlaceholder" :class="[FIELD, 'font-mono pr-10']" />
+        <SecretRevealButton data-test="license-key-reveal" class="top-0 h-[42px] pointer-coarse:h-11" :revealed="revealed" label="license key"
+          @toggle="revealed = !revealed" />
+      </div>
       <p :class="HELP">
         The key Contextual, Inc. issued for this server's host. The add-ons use it too, unless they have a key of their own.
         For a key, email <a href="mailto:hi@agentrq.com?subject=AgentRQ%20license" class="underline underline-offset-2">hi@agentrq.com</a>.
@@ -60,6 +67,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import LicenseStatusNote from './LicenseStatusNote.vue'
 import StickyActions from './StickyActions.vue'
+import SecretRevealButton from './SecretRevealButton.vue'
+import { noAutofill, SECRET_MASK } from '../utils/secretFields'
 import { ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { fetchAdminLicense, updateAdminConfiguration } from '../api'
 
@@ -120,6 +129,20 @@ const key = ref(stored.value.key)
 const status = ref(null)
 const busy = ref(false)
 const error = ref('')
+
+// The key shown in the clear, to read it through.
+const revealed = ref(false)
+
+// A stored key comes as the mask, never itself: the field is then empty, and
+// says it is set.
+const shownKey = computed(() => (key.value === SECRET_MASK ? '' : key.value))
+const keyPlaceholder = computed(() => (key.value === SECRET_MASK ? 'Set. Type a new key to replace it' : 'eyJhbGciOiJFZERTQSIs…'))
+
+/** Takes the key typed; emptied, a stored key stays as it is. */
+function type(text) {
+  const typed = text.trim()
+  key.value = typed === '' && stored.value.key === SECRET_MASK ? SECRET_MASK : typed
+}
 
 const needsKey = computed(() => edition.value !== 'agplv3')
 const changed = computed(() => edition.value !== stored.value.edition || (needsKey.value && key.value !== stored.value.key))
