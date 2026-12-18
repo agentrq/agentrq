@@ -620,19 +620,6 @@ export function mergeAcpAgents(registry = [], machine = []) {
 }
 
 /**
- * The agents to show for what is typed in the Agent field: all of them while
- * it is empty or names one exactly, so a chosen agent can still be swapped
- * for another; otherwise those whose id, name or description contains it.
- */
-export function filterAcpAgents(agents, query) {
-  const q = (query ?? '').trim().toLowerCase()
-  if (!q || agents.some((a) => a.id.toLowerCase() === q)) return agents
-  return agents.filter((a) =>
-    [a.id, a.name, a.description].some((s) => (s ?? '').toLowerCase().includes(q))
-  )
-}
-
-/**
  * Suggestions for the gateway's Agent and Model fields, kept behind the two
  * launch composables so there is one place that decides when to ask rather
  * than two that could disagree.

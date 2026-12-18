@@ -222,6 +222,7 @@ export default defineConfig({
         'src/components/WorkspaceOverviewCard.vue',
         'src/composables/useWorkspaceContextMenu.js',
         'src/composables/useSpinUp.js',
+        'src/components/SpinUpPopover.vue',
         'src/composables/useLaunchTerminalSize.js',
         'src/composables/useWorkspaceTerminal.js',
         'src/composables/useTerminalView.js',

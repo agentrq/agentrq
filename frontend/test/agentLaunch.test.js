@@ -33,7 +33,6 @@ import {
   stepIndex,
   claudeModelSteps,
   mergeAcpAgents,
-  filterAcpAgents,
   isUnverifiedAgent,
   lastAgentParams,
   usedAcpAgents,
@@ -744,31 +743,6 @@ describe('mergeAcpAgents', () => {
   it('takes either side missing', () => {
     expect(mergeAcpAgents()).toEqual([])
     expect(mergeAcpAgents(undefined, [{ id: 'b' }])).toEqual([{ id: 'b' }])
-  })
-})
-
-describe('filterAcpAgents', () => {
-  const AGENTS = [
-    { id: 'codex-acp', name: 'Codex', description: 'OpenAI coding agent' },
-    { id: 'gemini', name: 'Gemini CLI', description: "Google's agent" },
-    { id: 'bare' },
-  ]
-
-  it('shows every agent while the field is empty', () => {
-    expect(filterAcpAgents(AGENTS, '')).toBe(AGENTS)
-    expect(filterAcpAgents(AGENTS, '  ')).toBe(AGENTS)
-    expect(filterAcpAgents(AGENTS, undefined)).toBe(AGENTS)
-  })
-
-  it('shows every agent once the field names one exactly, so it can be swapped', () => {
-    expect(filterAcpAgents(AGENTS, 'Gemini ')).toBe(AGENTS)
-  })
-
-  it('narrows by id, name or description, ignoring case', () => {
-    expect(filterAcpAgents(AGENTS, 'acp').map((a) => a.id)).toEqual(['codex-acp'])
-    expect(filterAcpAgents(AGENTS, 'cli').map((a) => a.id)).toEqual(['gemini'])
-    expect(filterAcpAgents(AGENTS, 'OPENAI').map((a) => a.id)).toEqual(['codex-acp'])
-    expect(filterAcpAgents(AGENTS, 'nothing like it')).toEqual([])
   })
 })
 
