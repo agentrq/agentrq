@@ -29,14 +29,14 @@ use manifest::{Manifest, newer};
 
 /// The latest release's manifest.
 pub const MANIFEST_URL: &str =
-    "https://github.com/agentrq/agentrq/releases/latest/download/agentrq-workspace.json";
+    "https://github.com/agentrq/agentrq/releases/latest/download/agentrq-ws.json";
 
 /// How long a check is good for.
 pub const TTL: Duration = Duration::from_secs(60 * 60);
 
 /// Set (to anything but `0`) to never update: the re-run after an update sets
 /// it, so one command never updates twice.
-pub const NO_UPDATE_ENV: &str = "AGENTRQ_WORKSPACE_NO_UPDATE";
+pub const NO_UPDATE_ENV: &str = "AGENTRQ_WS_NO_UPDATE";
 
 /// The file in the cache directory that remembers the last check.
 const STATE_FILE: &str = "update-check.json";
@@ -287,7 +287,7 @@ pub fn retired_path(exe: &Path) -> PathBuf {
 
 fn file_name(exe: &Path) -> String {
     exe.file_name().map_or_else(
-        || "agentrq-workspace".to_owned(),
+        || "agentrq-ws".to_owned(),
         |name| name.to_string_lossy().into_owned(),
     )
 }
@@ -400,12 +400,12 @@ mod tests {
                 ..Web::default()
             };
             let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join("agentrq-workspace"), b"old build").unwrap();
+            std::fs::write(dir.path().join("agentrq-ws"), b"old build").unwrap();
             Self { dir, public, web }
         }
 
         fn exe(&self) -> PathBuf {
-            self.dir.path().join("agentrq-workspace")
+            self.dir.path().join("agentrq-ws")
         }
 
         fn updater<'a>(
@@ -626,7 +626,7 @@ mod tests {
         let rig = Rig::new("1.1.0", BUILD);
         let self_test = says("1.1.0");
         let mut updater = rig.updater(&self_test);
-        updater.exe = rig.dir.path().join("missing-dir/agentrq-workspace");
+        updater.exe = rig.dir.path().join("missing-dir/agentrq-ws");
         assert!(
             updater
                 .check()
@@ -694,21 +694,15 @@ mod tests {
 
     #[test]
     fn names_staged_and_retired_files_beside_the_binary() {
-        let exe = Path::new("/opt/bin/agentrq-workspace");
+        let exe = Path::new("/opt/bin/agentrq-ws");
         let staged = staged_path(exe, "1.2.3");
         assert_eq!(staged.parent(), exe.parent());
         assert_eq!(
             staged.file_name().unwrap().to_string_lossy(),
-            format!(".agentrq-workspace.1.2.3.{}.tmp", std::process::id())
+            format!(".agentrq-ws.1.2.3.{}.tmp", std::process::id())
         );
-        assert_eq!(
-            retired_path(exe),
-            Path::new("/opt/bin/.agentrq-workspace.old")
-        );
-        assert_eq!(
-            retired_path(Path::new("/")),
-            Path::new("/.agentrq-workspace.old")
-        );
+        assert_eq!(retired_path(exe), Path::new("/opt/bin/.agentrq-ws.old"));
+        assert_eq!(retired_path(Path::new("/")), Path::new("/.agentrq-ws.old"));
     }
 
     #[test]

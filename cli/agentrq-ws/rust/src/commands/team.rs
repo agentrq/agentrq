@@ -42,7 +42,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["issue", "search"],
         summary: "Find a team's issues by text, project, milestone, status or person",
-        usage: "agentrq-workspace issue search [q] [--project ID] [--status S] [--assignee ID] [--blocked] [--limit N] [--cursor C]",
+        usage: "agentrq-ws issue search [q] [--project ID] [--status S] [--assignee ID] [--blocked] [--limit N] [--cursor C]",
         options: &[
             Opt::value("project", "Only this project's issues"),
             MILESTONE,
@@ -60,7 +60,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["issue", "get"],
         summary: "Read an issue, with its version",
-        usage: "agentrq-workspace issue get <issueId>",
+        usage: "agentrq-ws issue get <issueId>",
         options: &[],
         run: |ctx| {
             ctx.action(
@@ -73,7 +73,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["issue", "create"],
         summary: "Open an issue in a project",
-        usage: "agentrq-workspace issue create <title> --project ID [--description TEXT|@file|-] [--status S] [--priority P] [--assignee ID] [--due DATE]",
+        usage: "agentrq-ws issue create <title> --project ID [--description TEXT|@file|-] [--status S] [--priority P] [--assignee ID] [--due DATE]",
         options: &[
             Opt::value("project", "The project it belongs to (required)"),
             DESCRIPTION,
@@ -89,7 +89,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["issue", "update"],
         summary: "Change an issue; only the fields given change",
-        usage: "agentrq-workspace issue update <issueId> --version N [--title T] [--description TEXT|@file|-] [--status S] [--priority P] [--assignee ID] [--due DATE]",
+        usage: "agentrq-ws issue update <issueId> --version N [--title T] [--description TEXT|@file|-] [--status S] [--priority P] [--assignee ID] [--due DATE]",
         options: &[
             VERSION,
             Opt::value("title", "Its new title").short('T'),
@@ -106,14 +106,14 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["issue", "help"],
         summary: "Show the issue tool's actions, or one action's payload",
-        usage: "agentrq-workspace issue help [action]",
+        usage: "agentrq-ws issue help [action]",
         options: &[],
         run: |ctx| ctx.action_help("issue"),
     },
     Command {
         path: &["project", "get"],
         summary: "Read a project, with its milestones and version",
-        usage: "agentrq-workspace project get <projectId>",
+        usage: "agentrq-ws project get <projectId>",
         options: &[],
         run: |ctx| {
             ctx.action(
@@ -126,7 +126,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["project", "create"],
         summary: "Start a project",
-        usage: "agentrq-workspace project create <name> [--summary TEXT] [--description TEXT|@file|-] [--team ID] [--issue-key KEY] [--target DATE]",
+        usage: "agentrq-ws project create <name> [--summary TEXT] [--description TEXT|@file|-] [--team ID] [--issue-key KEY] [--target DATE]",
         options: &[
             PROJECT_FIELDS[0],
             PROJECT_FIELDS[1],
@@ -148,7 +148,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["project", "update"],
         summary: "Change a project; only the fields given change",
-        usage: "agentrq-workspace project update <projectId> --version N [--name N] [--summary TEXT] [--status S] [--target DATE]",
+        usage: "agentrq-ws project update <projectId> --version N [--name N] [--summary TEXT] [--status S] [--target DATE]",
         options: &[
             VERSION,
             Opt::value("name", "Its new name"),
@@ -167,14 +167,14 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["project", "add-milestone"],
         summary: "Add a milestone to a project",
-        usage: "agentrq-workspace project add-milestone <projectId> <name> [--description TEXT|@file|-] [--target DATE]",
+        usage: "agentrq-ws project add-milestone <projectId> <name> [--description TEXT|@file|-] [--target DATE]",
         options: &[DESCRIPTION, TARGET],
         run: add_milestone,
     },
     Command {
         path: &["project", "update-milestone"],
         summary: "Change a project's milestone; only the fields given change",
-        usage: "agentrq-workspace project update-milestone <projectId> <milestoneId> --version N [--name N] [--target DATE] [--sort-order N]",
+        usage: "agentrq-ws project update-milestone <projectId> <milestoneId> --version N [--name N] [--target DATE] [--sort-order N]",
         options: &[
             VERSION,
             Opt::value("name", "Its new name"),
@@ -187,7 +187,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["project", "help"],
         summary: "Show the project tool's actions, or one action's payload",
-        usage: "agentrq-workspace project help [action]",
+        usage: "agentrq-ws project help [action]",
         options: &[],
         run: |ctx| ctx.action_help("project"),
     },

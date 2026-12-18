@@ -56,7 +56,7 @@ pub fn run(args: &[String], system: &System<'_>, io: &mut Io<'_>) -> u8 {
         // Somebody piped the output into `head`: what they wanted was printed.
         Err(Failure::Closed) => 0,
         Err(Failure::Error(err)) => {
-            let _ = writeln!(io.stderr, "agentrq-workspace: {err}");
+            let _ = writeln!(io.stderr, "agentrq-ws: {err}");
             1
         }
     }
@@ -121,7 +121,7 @@ fn dispatch(
             .map(|command| command.name())
             .collect();
         return Err(Error::usage(format!(
-            "unknown command \"{}\".\nTry one of: {}\nRun `agentrq-workspace help` for the full list.",
+            "unknown command \"{}\".\nTry one of: {}\nRun `agentrq-ws help` for the full list.",
             args.join(" "),
             names.join(", ")
         ))
@@ -313,12 +313,12 @@ mod tests {
         assert!(
             run_url(&server, &["help", "memory"])
                 .stdout
-                .starts_with("Usage: agentrq-workspace memory <command>")
+                .starts_with("Usage: agentrq-ws memory <command>")
         );
         let unknown = run_url(&server, &["help", "nope"]);
         assert_eq!(
             (unknown.code, unknown.stderr.as_str()),
-            (1, "agentrq-workspace: unknown command \"nope\"\n")
+            (1, "agentrq-ws: unknown command \"nope\"\n")
         );
         for argv in [
             &["--version"][..],
@@ -341,20 +341,17 @@ mod tests {
         let server = FakeServer::default();
         let out = run_url(&server, &["task"]);
         assert_eq!(out.code, 1);
-        assert!(
-            out.stdout
-                .starts_with("Usage: agentrq-workspace task <command>")
-        );
+        assert!(out.stdout.starts_with("Usage: agentrq-ws task <command>"));
         assert_eq!(run_url(&server, &["task", "--help"]).code, 0);
         let unknown = run_url(&server, &["frobnicate"]);
         assert_eq!(unknown.code, 1);
         assert!(unknown.stderr.starts_with(
-            "agentrq-workspace: unknown command \"frobnicate\".\nTry one of: workspace, task get,"
+            "agentrq-ws: unknown command \"frobnicate\".\nTry one of: workspace, task get,"
         ));
         assert!(
             unknown
                 .stderr
-                .ends_with("Run `agentrq-workspace help` for the full list.\n")
+                .ends_with("Run `agentrq-ws help` for the full list.\n")
         );
     }
 
@@ -408,14 +405,16 @@ mod tests {
         assert!(
             usage
                 .stderr
-                .starts_with("agentrq-workspace: Unknown option '--bogus'.")
+                .starts_with("agentrq-ws: Unknown option '--bogus'.")
         );
-        assert!(usage.stderr.ends_with("\n\nUsage: agentrq-workspace task get <taskId> [--conversation] [--cursor N] [--limit N]\n"));
+        assert!(usage.stderr.ends_with(
+            "\n\nUsage: agentrq-ws task get <taskId> [--conversation] [--cursor N] [--limit N]\n"
+        ));
         server.reply_json(200, &json!({"jsonrpc": "2.0", "id": 9, "result": {"isError": true, "content": [{"type": "text", "text": "no such task"}]}}));
         let refused = run_url(&server, &["task", "get", "t1"]);
         assert_eq!(
             (refused.code, refused.stderr.as_str()),
-            (1, "agentrq-workspace: no such task\n")
+            (1, "agentrq-ws: no such task\n")
         );
         let dir = tempfile::tempdir().unwrap();
         let missing = run_in(dir.path(), &server, &[], "", &["workspace"]);
@@ -423,7 +422,7 @@ mod tests {
         assert!(
             missing
                 .stderr
-                .starts_with("agentrq-workspace: no .mcp.json found in ")
+                .starts_with("agentrq-ws: no .mcp.json found in ")
         );
     }
 
@@ -512,7 +511,7 @@ mod tests {
         );
         assert_eq!(
             say(Err("offline".into())),
-            (1, "agentrq-workspace: cannot update: offline\n".into())
+            (1, "agentrq-ws: cannot update: offline\n".into())
         );
     }
 
@@ -577,7 +576,7 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8_lossy(&stderr),
-            "agentrq-workspace: cannot write the output: no storage space\n".repeat(2)
+            "agentrq-ws: cannot write the output: no storage space\n".repeat(2)
         );
     }
 }

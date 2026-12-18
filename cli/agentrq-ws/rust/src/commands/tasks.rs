@@ -29,14 +29,14 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["workspace"],
         summary: "Show the workspace title and mission",
-        usage: "agentrq-workspace workspace",
+        usage: "agentrq-ws workspace",
         options: &[],
         run: |ctx| ctx.act("workspace", "get", json!({}), "getWorkspace"),
     },
     Command {
         path: &["task", "get"],
         summary: "Fetch a task by id, optionally with its conversation",
-        usage: "agentrq-workspace task get <taskId> [--conversation] [--cursor N] [--limit N]",
+        usage: "agentrq-ws task get <taskId> [--conversation] [--cursor N] [--limit N]",
         options: &[
             CONVERSATION,
             Opt::value("cursor", "Message pagination offset (default 0)"),
@@ -47,7 +47,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["task", "next"],
         summary: "Take the next not-started task (dequeues the work queue)",
-        usage: "agentrq-workspace task next [--conversation]",
+        usage: "agentrq-ws task next [--conversation]",
         options: &[CONVERSATION],
         // Its own verb rather than a bare `task get`: this call takes work off
         // the queue, and a command that silently claims work is a bad surprise.
@@ -60,7 +60,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["task", "create"],
         summary: "Create a task",
-        usage: "agentrq-workspace task create <title> [--body TEXT|@file|-] [--clear-context] [--attach PATH]...",
+        usage: "agentrq-ws task create <title> [--body TEXT|@file|-] [--clear-context] [--attach PATH]...",
         options: &[
             Opt::value("body", "Task details (@file or - for stdin)").short('b'),
             Opt::value("assignee", "'human' or 'agent' (default agent)"),
@@ -77,21 +77,21 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["task", "status"],
         summary: "Update a task status",
-        usage: "agentrq-workspace task status <taskId> <notstarted|ongoing|completed|rejected|cron|blocked>",
+        usage: "agentrq-ws task status <taskId> <notstarted|ongoing|completed|rejected|cron|blocked>",
         options: &[],
         run: task_status,
     },
     Command {
         path: &["task", "body"],
         summary: "Replace a not started task's body, its description",
-        usage: "agentrq-workspace task body <taskId> <text|@file|->",
+        usage: "agentrq-ws task body <taskId> <text|@file|->",
         options: &[],
         run: task_body,
     },
     Command {
         path: &["reply"],
         summary: "Send a message to a task, optionally with files attached and an A2UI card",
-        usage: "agentrq-workspace reply <taskId> <text|@file|-> [--attach PATH]... [--ui JSON|@file|-]",
+        usage: "agentrq-ws reply <taskId> <text|@file|-> [--attach PATH]... [--ui JSON|@file|-]",
         options: &[
             ATTACH,
             Opt::value(
@@ -105,7 +105,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["task", "help"],
         summary: "Show the task tool's actions, or one action's payload",
-        usage: "agentrq-workspace task help [action]",
+        usage: "agentrq-ws task help [action]",
         options: &[],
         run: |ctx| ctx.action_help("task"),
     },

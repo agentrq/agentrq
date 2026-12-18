@@ -1,7 +1,7 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
 
-//! `agentrq-workspace`: the AgentRQ workspace client.
+//! `agentrq-ws`: the AgentRQ workspace client.
 //!
 //! Kept to the process boundary: everything it does is in the library, where
 //! it runs against injected streams and a fake server in the tests.
@@ -15,5 +15,5 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    ExitCode::from(agentrq_workspace::main_entry(&args))
+    ExitCode::from(agentrq_ws::main_entry(&args))
 }

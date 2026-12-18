@@ -42,7 +42,7 @@ fn var(name: &str) -> Option<String> {
 
 /// Run the process: update first when one is due, then the command.
 pub fn main_entry(args: &[String]) -> u8 {
-    let user_agent = format!("agentrq-workspace/{}", version::VERSION);
+    let user_agent = format!("agentrq-ws/{}", version::VERSION);
     let exe = std::env::current_exe().ok();
     let manifests = Ureq::new(
         &user_agent,
@@ -132,13 +132,13 @@ pub fn auto_update(
     }
     match updater.check_if_due() {
         Ok(update::Outcome::Updated { from, to }) => {
-            let _ = writeln!(stderr, "agentrq-workspace: updated {from} → {to}");
+            let _ = writeln!(stderr, "agentrq-ws: updated {from} → {to}");
             match relaunch(&updater.exe, args) {
                 Ok(code) => Some(code),
                 Err(err) => {
                     let _ = writeln!(
                         stderr,
-                        "agentrq-workspace: cannot start {to}, running {from}: {err}"
+                        "agentrq-ws: cannot start {to}, running {from}: {err}"
                     );
                     None
                 }
@@ -148,7 +148,7 @@ pub fn auto_update(
         Err(err) => {
             let _ = writeln!(
                 stderr,
-                "agentrq-workspace: update check failed, running {}: {err}",
+                "agentrq-ws: update check failed, running {}: {err}",
                 updater.current
             );
             None
@@ -239,7 +239,7 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8(stderr).unwrap(),
-            "agentrq-workspace: update check failed, running 1.0.0: cannot read the latest release: offline\n"
+            "agentrq-ws: update check failed, running 1.0.0: cannot read the latest release: offline\n"
         );
         let mut again = Vec::new();
         assert_eq!(
@@ -286,7 +286,7 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8(stderr).unwrap(),
-            "agentrq-workspace: updated 1.0.0 → 1.1.0\n"
+            "agentrq-ws: updated 1.0.0 → 1.1.0\n"
         );
         assert_eq!(
             seen.borrow().as_slice(),
@@ -299,7 +299,7 @@ mod tests {
         assert_eq!(auto_update(&updater, &args, &mut stderr, &never), None);
         assert_eq!(
             String::from_utf8(stderr).unwrap(),
-            "agentrq-workspace: updated 1.0.0 → 1.1.0\nagentrq-workspace: cannot start 1.1.0, running 1.0.0: not expected\n"
+            "agentrq-ws: updated 1.0.0 → 1.1.0\nagentrq-ws: cannot start 1.1.0, running 1.0.0: not expected\n"
         );
     }
 

@@ -3,15 +3,18 @@
 
 //! Running a build: once to test it, and again in place of this one.
 
-use std::io::Read as _;
+use std::io::{ErrorKind, Read as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::NO_UPDATE_ENV;
 
 /// How long a new build has to print its version.
 const SELF_TEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a build that is still open for writing somewhere is waited for.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Mark a file executable: `0755` where that means something.
 pub fn make_executable(path: &Path) -> Result<(), String> {
@@ -32,14 +35,15 @@ pub fn run_version(binary: &Path) -> Result<String, String> {
 }
 
 fn run_version_within(binary: &Path, timeout: Duration) -> Result<String, String> {
-    let mut child = Command::new(binary)
-        .arg("--version")
-        .env(NO_UPDATE_ENV, "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| err.to_string())?;
+    let mut child = spawn(
+        Command::new(binary)
+            .arg("--version")
+            .env(NO_UPDATE_ENV, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|err| err.to_string())?;
     let deadline = Instant::now() + timeout;
     let status = loop {
         // A failed wait is waited out like a slow build: until the deadline.
@@ -65,6 +69,23 @@ fn run_version_within(binary: &Path, timeout: Duration) -> Result<String, String
         return Err(format!("it exited with {status}"));
     }
     Ok(printed)
+}
+
+/// Start `command`, waiting out "text file busy": Linux will not run a file
+/// any process holds open for writing, and a process that another thread is
+/// starting holds a copy of every open file until it has started.
+fn spawn(command: &mut Command) -> std::io::Result<Child> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match command.spawn() {
+            Err(err)
+                if err.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            started => return started,
+        }
+    }
 }
 
 /// Run the command again on the binary now at `exe`, with updates off, and
@@ -107,7 +128,7 @@ mod tests {
         let ok = script(
             dir.path(),
             "ok",
-            "[ \"$1\" = --version ] && [ \"$AGENTRQ_WORKSPACE_NO_UPDATE\" = 1 ] && echo 1.2.3",
+            "[ \"$1\" = --version ] && [ \"$AGENTRQ_WS_NO_UPDATE\" = 1 ] && echo 1.2.3",
         );
         assert_eq!(run_version(&ok).unwrap(), "1.2.3\n");
         let fails = script(dir.path(), "fails", "exit 3");
@@ -121,6 +142,23 @@ mod tests {
             "it did not answer within 0 seconds"
         );
         assert!(run_version(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn waits_for_a_build_still_open_for_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let busy = script(dir.path(), "busy", "echo 4.5.6");
+        let writer = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&busy)
+            .unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(writer);
+        });
+        assert_eq!(run_version(&busy).unwrap(), "4.5.6\n");
+        closer.join().unwrap();
     }
 
     #[test]

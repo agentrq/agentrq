@@ -16,14 +16,14 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["memory", "load"],
         summary: "Read a workspace memory (defaults to the index); its version goes to stderr",
-        usage: "agentrq-workspace memory load [name]",
+        usage: "agentrq-ws memory load [name]",
         options: &[],
         run: memory_load,
     },
     Command {
         path: &["memory", "save"],
         summary: "Replace a workspace memory; when shared with a team, name your index <workspaceId>/memory.md",
-        usage: "agentrq-workspace memory save [name] --content TEXT|@file|- [--version N]",
+        usage: "agentrq-ws memory save [name] --content TEXT|@file|- [--version N]",
         options: &[
             CONTENT,
             Opt::value(
@@ -37,14 +37,14 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["memory", "delete"],
         summary: "Delete a workspace memory",
-        usage: "agentrq-workspace memory delete [name]",
+        usage: "agentrq-ws memory delete [name]",
         options: &[],
         run: |ctx| ctx.act("memory", "delete", json!({ "name": ctx.positional(0) }), "deleteMemory"),
     },
     Command {
         path: &["skill", "search"],
         summary: "Find the skills this workspace can use, by name or description",
-        usage: "agentrq-workspace skill search [q] [--limit N] [--offset N]",
+        usage: "agentrq-ws skill search [q] [--limit N] [--offset N]",
         options: &[
             Opt::value("limit", "How many to return (at most 100; default all)"),
             Opt::value("offset", "How many matches to skip"),
@@ -57,14 +57,14 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["skill", "load"],
         summary: "Read a skill file (skill://<name> reads its SKILL.md)",
-        usage: "agentrq-workspace skill load <uri>",
+        usage: "agentrq-ws skill load <uri>",
         options: &[],
         run: |ctx| ctx.act("skills", "load", json!({ "uri": ctx.required(0, "uri")? }), "loadSkill"),
     },
     Command {
         path: &["skill", "save"],
         summary: "Replace a file of one of this workspace's skills",
-        usage: "agentrq-workspace skill save <uri> --content TEXT|@file|- [--version N] [--team | --no-team] [--team-workspace NAME]",
+        usage: "agentrq-ws skill save <uri> --content TEXT|@file|- [--version N] [--team | --no-team] [--team-workspace NAME]",
         options: &[
             CONTENT,
             Opt::value(
@@ -90,7 +90,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["skill", "delete"],
         summary: "Delete a skill (skill://<name>) or one of its files",
-        usage: "agentrq-workspace skill delete <uri>",
+        usage: "agentrq-ws skill delete <uri>",
         options: &[],
         run: |ctx| ctx.act("skills", "delete", json!({ "uri": ctx.required(0, "uri")? }), "deleteSkill"),
     },

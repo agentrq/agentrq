@@ -5,7 +5,7 @@
 
 /// The version: the release tag a release build is stamped with, else the
 /// crate's own `0.0.0`, which no release is older than.
-pub const VERSION: &str = match option_env!("AGENTRQ_WORKSPACE_VERSION") {
+pub const VERSION: &str = match option_env!("AGENTRQ_WS_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
@@ -16,7 +16,7 @@ pub const VERSION: &str = match option_env!("AGENTRQ_WORKSPACE_VERSION") {
 /// Empty unless a release build stamps it in, and that default is the point: a
 /// build nobody gave a key to never replaces itself, because a check with
 /// nothing to check against would only look like one.
-pub const RELEASE_KEY: &str = match option_env!("AGENTRQ_WORKSPACE_RELEASE_KEY") {
+pub const RELEASE_KEY: &str = match option_env!("AGENTRQ_WS_RELEASE_KEY") {
     Some(key) => key,
     None => "",
 };

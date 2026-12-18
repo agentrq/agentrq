@@ -122,7 +122,7 @@ pub fn resolve_server(lookup: &Lookup<'_>) -> Result<Server> {
         None => find_config_file(lookup.cwd).ok_or_else(|| {
             Error::usage(format!(
                 "no {CONFIG_FILENAME} found in {} or any parent directory.\n\
-                 Run agentrq-workspace from a workspace directory, or set AGENTRQ_WS_URL.",
+                 Run agentrq-ws from a workspace directory, or set AGENTRQ_WS_URL.",
                 crate::paths::absolute(lookup.cwd, Path::new("")).display()
             ))
         })?,
@@ -150,7 +150,7 @@ pub fn resolve_server(lookup: &Lookup<'_>) -> Result<Server> {
     else {
         return Err(Error::usage(format!(
             "server \"{name}\" in {shown} has no url. \
-             agentrq-workspace speaks HTTP to a workspace server; stdio servers are not supported."
+             agentrq-ws speaks HTTP to a workspace server; stdio servers are not supported."
         )));
     };
     let headers = entry

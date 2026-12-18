@@ -206,7 +206,7 @@ mod tests {
             seen
         });
 
-        let transport = Ureq::new("agentrq-workspace/test", Settings::SERVER);
+        let transport = Ureq::new("agentrq-ws/test", Settings::SERVER);
         let headers = vec![("X-Test".to_owned(), "1".to_owned())];
         for (method, body) in [
             (Method::Post, Some(&b"{}"[..])),

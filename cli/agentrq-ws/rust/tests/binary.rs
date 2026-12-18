@@ -14,7 +14,7 @@ use std::thread;
 
 use serde_json::{Value, json};
 
-const BIN: &str = env!("CARGO_BIN_EXE_agentrq-workspace");
+const BIN: &str = env!("CARGO_BIN_EXE_agentrq-ws");
 
 /// A workspace server on a free port: every tool takes an action and a
 /// payload, and a call answers with its own arguments as text.
@@ -137,7 +137,7 @@ fn prints_its_version_and_help() {
         format!("{}\n", env!("CARGO_PKG_VERSION"))
     );
     let help = run(dir.path(), None, "", &[]);
-    assert!(text(&help.stdout).starts_with("agentrq-workspace 0.0.0 — AgentRQ workspace client"));
+    assert!(text(&help.stdout).starts_with("agentrq-ws 0.0.0 — AgentRQ workspace client"));
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn runs_commands_against_a_workspace_server() {
 
     let failed = run(dir.path(), url, "", &["task", "get", "missing"]);
     assert_eq!(failed.status.code(), Some(1));
-    assert_eq!(text(&failed.stderr), "agentrq-workspace: no such task\n");
+    assert_eq!(text(&failed.stderr), "agentrq-ws: no such task\n");
 
     assert_eq!(
         workspace.calls(),
@@ -205,7 +205,12 @@ fn a_server_it_cannot_reach_is_one_line_with_the_token_hidden() {
     );
     assert_eq!(out.status.code(), Some(1));
     let stderr = text(&out.stderr);
-    assert!(stderr.starts_with("agentrq-workspace: cannot reach the workspace server at http://127.0.0.1:9/mcp?token=REDACTED"), "{stderr}");
+    assert!(
+        stderr.starts_with(
+            "agentrq-ws: cannot reach the workspace server at http://127.0.0.1:9/mcp?token=REDACTED"
+        ),
+        "{stderr}"
+    );
     assert!(!stderr.contains("secret"));
     assert_eq!(stderr.lines().count(), 1);
 }
@@ -217,11 +222,11 @@ fn a_build_without_a_release_key_never_updates() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "agentrq-workspace: cannot update: this build has no release key and cannot update itself\n"
+        "agentrq-ws: cannot update: this build has no release key and cannot update itself\n"
     );
     // Nor does it check before a command, or say anything about it.
     let missing = run(dir.path(), None, "", &["workspace"]);
-    assert!(text(&missing.stderr).starts_with("agentrq-workspace: no .mcp.json found in "));
+    assert!(text(&missing.stderr).starts_with("agentrq-ws: no .mcp.json found in "));
     assert!(!dir.path().join("cache").exists());
 }
 

@@ -91,16 +91,14 @@ func (ps *WorkspaceServer) AgentClient() *agentlink.ClientInfo {
 	return info
 }
 
-// cliClientNames are what the workspace's command-line clients call themselves
-// in their handshake: agentrq-workspace, and agentrq-ws, the Node client it
-// replaced, which agents keep running until they update. An agent runs one to
-// act for itself, so it is never an agent, and what it does on a task is the
-// task's agent's.
-var cliClientNames = []string{"agentrq-workspace", "agentrq-ws"}
+// cliClientName is what agentrq-ws, the workspace's command-line client, calls
+// itself in its handshake. An agent runs it to act for itself, so it is never
+// an agent, and what it does on a task is the task's agent's.
+const cliClientName = "agentrq-ws"
 
-// isCLI reports whether a client is one of the command-line clients.
+// isCLI reports whether a client is agentrq-ws.
 func isCLI(info *agentlink.ClientInfo) bool {
-	return info != nil && slices.Contains(cliClientNames, info.Name)
+	return info != nil && info.Name == cliClientName
 }
 
 // agentSession is the first attached session running the agent agentID

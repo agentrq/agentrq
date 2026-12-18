@@ -15,7 +15,7 @@ use crate::http::{Method, Request};
 pub(super) const COMMANDS: &[Command] = &[Command {
     path: &["attachment", "get"],
     summary: "Download an attachment to a file (no base64, ever)",
-    usage: "agentrq-workspace attachment get <attachmentId> --task <taskId> [--out DIR|FILE]",
+    usage: "agentrq-ws attachment get <attachmentId> --task <taskId> [--out DIR|FILE]",
     options: &[
         Opt::value("task", "The task holding the attachment (required)").short('t'),
         Opt::value(

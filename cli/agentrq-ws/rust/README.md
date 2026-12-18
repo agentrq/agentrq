@@ -1,4 +1,4 @@
-# agentrq-workspace
+# agentrq-ws, in Rust
 
 The AgentRQ workspace client: everything an agent can do in a workspace, from a
 shell, without spending an agent's tokens to do it. One static binary with no
@@ -10,12 +10,13 @@ configure.
 
 ```bash
 cd ~/code/my-workspace
-agentrq-workspace workspace
+agentrq-ws workspace
 ```
 
-It succeeds `@agentrq/agentrq-ws`, the Node client, with the same commands,
-flags and output, and adds the `issue` and `project` tools of a server with
-teams.
+It is the Node client in [the folder above](..), rewritten with the same
+commands, flags and output, plus the `issue` and `project` tools of a server
+with teams. Once its builds ship with a release, `@agentrq/agentrq-ws` on npm
+becomes a launcher that runs this binary.
 
 ## Install
 
@@ -25,7 +26,7 @@ Download the one for your machine, make it executable and put it on your
 `PATH`. From source:
 
 ```bash
-cargo install --path cli/agentrq-workspace
+cargo install --path cli/agentrq-ws/rust
 ```
 
 A build from source has no release key, so it never updates itself.
@@ -45,10 +46,10 @@ from GitHub and, when that names a newer version:
 
 Anything that fails leaves the binary as it was: one line goes to stderr and
 the command still runs. A failed check is not retried for an hour. `help`,
-`--version` and `--help` never check, and `agentrq-workspace update` checks
+`--version` and `--help` never check, and `agentrq-ws update` checks
 right away. The time of the last check is kept in the user's cache directory
 (`$XDG_CACHE_HOME`, `~/Library/Caches` or `%LOCALAPPDATA%`, under
-`agentrq-workspace`).
+`agentrq-ws`).
 
 ## Commands
 
@@ -101,8 +102,8 @@ right away. The time of the last check is kept in the user's cache directory
 Every command takes `--help`, and so does every family:
 
 ```bash
-agentrq-workspace task --help          # lists task get / next / create / status / body / help
-agentrq-workspace attachment get -h    # the one command, its options and defaults
+agentrq-ws task --help          # lists task get / next / create / status / body / help
+agentrq-ws attachment get -h    # the one command, its options and defaults
 ```
 
 `task next` is a separate verb rather than a bare `task get` on purpose: it
@@ -116,8 +117,8 @@ The underlying tools speak base64 in both directions. This CLI does not.
 for you:
 
 ```bash
-agentrq-workspace reply 0isnjTCkpW5 "Build is green — log attached" --attach ./run.log
-agentrq-workspace task create "Review the design" --body @brief.md --attach ./mock.png
+agentrq-ws reply 0isnjTCkpW5 "Build is green — log attached" --attach ./run.log
+agentrq-ws task create "Review the design" --body @brief.md --attach ./mock.png
 ```
 
 The server takes at most 4 MiB per request, and base64 adds a third, so a file
@@ -129,23 +130,23 @@ files attached to the same reply as `attachment:<filename>`, so they must fit
 one request together:
 
 ```bash
-agentrq-workspace reply 0isnjTCkpW5 "PR opened, coverage chart attached" --ui @card.json --attach ./chart.png
+agentrq-ws reply 0isnjTCkpW5 "PR opened, coverage chart attached" --ui @card.json --attach ./chart.png
 ```
 
 **Downloading** writes a file and prints where it went. With no `--out` it lands
 in the OS temp directory:
 
 ```bash
-$ agentrq-workspace attachment get 0isp9dJxr85 --task 0isnjTCkpW5
-/tmp/agentrq-workspace-help.txt
+$ agentrq-ws attachment get 0isp9dJxr85 --task 0isnjTCkpW5
+/tmp/agentrq-ws-help.txt
 ```
 
 `--out` takes a directory (keeping the attachment's own name) or a full path
 (renaming it):
 
 ```bash
-agentrq-workspace attachment get 0isp9dJxr85 --task 0isnjTCkpW5 --out ~/Downloads
-agentrq-workspace attachment get 0isp9dJxr85 --task 0isnjTCkpW5 --out ./report.pdf
+agentrq-ws attachment get 0isp9dJxr85 --task 0isnjTCkpW5 --out ~/Downloads
+agentrq-ws attachment get 0isp9dJxr85 --task 0isnjTCkpW5 --out ./report.pdf
 ```
 
 The `--task` is needed because an attachment belongs to a task. The CLI asks
@@ -159,20 +160,20 @@ Anywhere prose is expected — `--body`, `--content`, `--payload`, and a reply's
 text — `@path` reads a file and `-` reads stdin:
 
 ```bash
-agentrq-workspace task create "Post-mortem" --body @notes.md
-git log --oneline -20 | agentrq-workspace reply 0isnjTCkpW5 -
-agentrq-workspace memory save release-notes.md --content @CHANGELOG.md
+agentrq-ws task create "Post-mortem" --body @notes.md
+git log --oneline -20 | agentrq-ws reply 0isnjTCkpW5 -
+agentrq-ws memory save release-notes.md --content @CHANGELOG.md
 ```
 
 ## Asking the human something
 
 ```bash
 # a form
-agentrq-workspace ask 0isnjTCkpW5 "Which branch should I release from?" \
+agentrq-ws ask 0isnjTCkpW5 "Which branch should I release from?" \
   --field branch:string:"Branch name" --field sign:boolean:"Sign the tag?"
 
 # or a link to go and do something
-agentrq-workspace ask 0isnjTCkpW5 "Approve the deploy, then confirm" --url https://example.com/approve
+agentrq-ws ask 0isnjTCkpW5 "Approve the deploy, then confirm" --url https://example.com/approve
 ```
 
 Both block until the human answers or the timeout elapses (`--timeout`, one hour
@@ -184,7 +185,7 @@ Commands print the server's text. `--json` prints the raw result instead, for
 piping into `jq`:
 
 ```bash
-agentrq-workspace tools --json | jq -r '.[].name'
+agentrq-ws tools --json | jq -r '.[].name'
 ```
 
 Failures print one line and exit non-zero. A stack trace means a bug in the CLI,
@@ -199,20 +200,20 @@ folder also holds `agentrq`, the account's server: name it to reach it, as you
 would any other.
 
 ```bash
-agentrq-workspace tools --server agentrq
-agentrq-workspace workspace --config ../other/.mcp.json
+agentrq-ws tools --server agentrq
+agentrq-ws workspace --config ../other/.mcp.json
 ```
 
 | Variable | Effect |
 | --- | --- |
 | `AGENTRQ_WS_URL` | Use this server URL and ignore `.mcp.json` entirely |
 | `AGENTRQ_WS_SERVER` | Which server in `.mcp.json` to use |
-| `AGENTRQ_WORKSPACE_NO_UPDATE` | Set to `1` to never update itself |
+| `AGENTRQ_WS_NO_UPDATE` | Set to `1` to never update itself |
 
 ## Development
 
 ```bash
-cd cli/agentrq-workspace
+cd cli/agentrq-ws/rust
 cargo test                         # unit tests, then the binary end to end
 cargo clippy --all-targets         # pedantic, and warnings fail CI
 cargo llvm-cov --summary-only      # CI requires every line covered
@@ -221,8 +222,8 @@ cargo llvm-cov --summary-only      # CI requires every line covered
 The unit tests drive every command against an MCP server in memory, and
 `tests/binary.rs` runs the built binary against one on localhost. The update
 tests sign manifests with a key of their own; a release build is stamped with
-`AGENTRQ_WORKSPACE_VERSION` and `AGENTRQ_WORKSPACE_RELEASE_KEY`.
+`AGENTRQ_WS_VERSION` and `AGENTRQ_WS_RELEASE_KEY`.
 
 ## License
 
-Apache-2.0
+Apache-2.0, as [the client](../LICENSE).

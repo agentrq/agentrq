@@ -409,7 +409,7 @@ mod tests {
             assert!(
                 command
                     .usage
-                    .starts_with(&format!("agentrq-workspace {}", command.name())),
+                    .starts_with(&format!("agentrq-ws {}", command.name())),
                 "{}",
                 command.usage
             );

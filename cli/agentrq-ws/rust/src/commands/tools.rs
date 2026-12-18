@@ -18,7 +18,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["event", "publish"],
         summary: "Publish a named event",
-        usage: "agentrq-workspace event publish <name> [--payload TEXT|@file|-] [--task ID] [--faq Q=A]...",
+        usage: "agentrq-ws event publish <name> [--payload TEXT|@file|-] [--task ID] [--faq Q=A]...",
         options: &[
             Opt::value("payload", "What happened (@file or - for stdin)").short('p'),
             Opt::value("task", "The task this publish completes").short('t'),
@@ -29,7 +29,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["ask"],
         summary: "Ask the human a question and wait for the answer",
-        usage: "agentrq-workspace ask <taskId> <message> [--field name[:type[:description]]]... [--url URL] [--ui JSON|@file|-]",
+        usage: "agentrq-ws ask <taskId> <message> [--field name[:type[:description]]]... [--url URL] [--ui JSON|@file|-]",
         options: &[
             Opt::value("mode", "'form', 'url' or 'a2ui' (inferred when omitted)").short('m'),
             Opt::value("field", "Form field, e.g. branch:string:Which branch").many(),
@@ -47,7 +47,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["site-tools"],
         summary: "List the websites shared with this workspace and their tools, ranked by q or filtered by a pattern",
-        usage: "agentrq-workspace site-tools [q] [--pattern REGEX] [--limit N] [--offset N]",
+        usage: "agentrq-ws site-tools [q] [--pattern REGEX] [--limit N] [--offset N]",
         options: &[
             Opt::value(
                 "pattern",
@@ -70,7 +70,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["site-tool"],
         summary: "Show a shared website's tool, with its input schema",
-        usage: "agentrq-workspace site-tool <site> <tool>",
+        usage: "agentrq-ws site-tool <site> <tool>",
         options: &[],
         run: |ctx| {
             let payload =
@@ -86,7 +86,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["call-site-tool"],
         summary: "Run a shared website's tool in the human's Chrome",
-        usage: "agentrq-workspace call-site-tool <site> <tool> --task <taskId> [--args '{\"k\":\"v\"}'|@file|-]",
+        usage: "agentrq-ws call-site-tool <site> <tool> --task <taskId> [--args '{\"k\":\"v\"}'|@file|-]",
         options: &[
             Opt::value(
                 "task",
@@ -100,7 +100,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["tools", "help"],
         summary: "The server's help: every tool, one tool's actions, or one action's payload with an example",
-        usage: "agentrq-workspace tools help [tool|tool.action]",
+        usage: "agentrq-ws tools help [tool|tool.action]",
         options: &[],
         run: |ctx| {
             ctx.client
@@ -111,14 +111,14 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["tools"],
         summary: "List the tools this workspace server offers",
-        usage: "agentrq-workspace tools",
+        usage: "agentrq-ws tools",
         options: &[],
         run: list_tools,
     },
     Command {
         path: &["call"],
         summary: "Call any workspace tool directly with JSON arguments",
-        usage: "agentrq-workspace call <tool> [--args '{\"k\":\"v\"}'|@file|-]",
+        usage: "agentrq-ws call <tool> [--args '{\"k\":\"v\"}'|@file|-]",
         options: &[ARGS],
         // An escape hatch, so a tool added to the server tomorrow is reachable
         // today without waiting for this client to grow a verb for it.

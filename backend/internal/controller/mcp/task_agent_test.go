@@ -261,32 +261,11 @@ func TestWithTaskAgent_CLICallIsTheTasksAgents(t *testing.T) {
 		if got := ps.callerInfo(req); got != nil {
 			t.Errorf("callerInfo(cli) = %+v, want nil", got)
 		}
-		for _, name := range cliClientNames {
-			replies := 0
-			alone := permissionServer(t, &replies)
-			streamFor(alone, connectedServer(t, alone, name))
-			if got := alone.AgentClient(); got != nil {
-				t.Errorf("AgentClient() = %+v, want nil: %s is no agent", got, name)
-			}
+		replies := 0
+		alone := permissionServer(t, &replies)
+		streamFor(alone, connectedServer(t, alone, "agentrq-ws"))
+		if got := alone.AgentClient(); got != nil {
+			t.Errorf("AgentClient() = %+v, want nil: agentrq-ws is no agent", got)
 		}
 	})
-}
-
-// Both command-line clients are the CLI, and nothing else is, not even a
-// name that only contains one of theirs.
-func TestIsCLI(t *testing.T) {
-	for name, want := range map[string]bool{
-		"agentrq-workspace":    true,
-		"agentrq-ws":           true,
-		"claude-code":          false,
-		"agentrq-workspace-v2": false,
-		"":                     false,
-	} {
-		if got := isCLI(&agentlink.ClientInfo{Name: name}); got != want {
-			t.Errorf("isCLI(%q) = %v, want %v", name, got, want)
-		}
-	}
-	if isCLI(nil) {
-		t.Error("isCLI(nil) = true, want false")
-	}
 }

@@ -1,20 +1,20 @@
-name: AgentRQ Workspace CLI (Rust)
+name: agentrq-ws (Rust)
 
 on:
   push:
     branches:
       - main
     paths:
-      - 'cli/agentrq-workspace/**'
-      - '.github/workflows/cli-agentrq-workspace.yml'
+      - 'cli/agentrq-ws/rust/**'
+      - '.github/workflows/cli-agentrq-ws-rust.yml'
   pull_request:
     paths:
-      - 'cli/agentrq-workspace/**'
-      - '.github/workflows/cli-agentrq-workspace.yml'
+      - 'cli/agentrq-ws/rust/**'
+      - '.github/workflows/cli-agentrq-ws-rust.yml'
 
 defaults:
   run:
-    working-directory: cli/agentrq-workspace
+    working-directory: cli/agentrq-ws/rust
 
 env:
   CARGO_TERM_COLOR: always

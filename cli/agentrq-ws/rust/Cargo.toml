@@ -1,7 +1,7 @@
 [package]
-name = "agentrq-workspace"
+name = "agentrq-ws"
 # Rides the repository's release: the release build stamps the tag's version
-# in with AGENTRQ_WORKSPACE_VERSION, the way the daemon's -ldflags do, so this
+# in with AGENTRQ_WS_VERSION, the way the daemon's -ldflags do, so this
 # number is only what a local build reports.
 version = "0.0.0"
 edition = "2024"
@@ -9,14 +9,14 @@ rust-version = "1.88"
 description = "AgentRQ workspace client: drive an AgentRQ workspace from the command line, using the workspace's own .mcp.json"
 license = "Apache-2.0"
 repository = "https://github.com/agentrq/agentrq"
-homepage = "https://github.com/agentrq/agentrq/tree/main/cli/agentrq-workspace"
+homepage = "https://github.com/agentrq/agentrq/tree/main/cli/agentrq-ws/rust"
 readme = "README.md"
 keywords = ["agentrq", "workspace", "mcp", "cli"]
 categories = ["command-line-utilities"]
 publish = false
 
 [[bin]]
-name = "agentrq-workspace"
+name = "agentrq-ws"
 path = "src/main.rs"
 
 [dependencies]

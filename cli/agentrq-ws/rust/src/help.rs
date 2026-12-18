@@ -92,7 +92,7 @@ pub fn group_help(group: &Group) -> String {
         .iter()
         .map(|command| (command.name(), command.summary));
     format!(
-        "Usage: agentrq-workspace {name} <command>\n\nCommands:\n{}\n\nRun `agentrq-workspace help {name} <command>` for one of them.",
+        "Usage: agentrq-ws {name} <command>\n\nCommands:\n{}\n\nRun `agentrq-ws help {name} <command>` for one of them.",
         list(rows)
     )
 }
@@ -111,7 +111,7 @@ pub fn main_help() -> String {
             ("help".to_owned(), "Show this help, or help for a command"),
         ]);
     format!(
-        "agentrq-workspace {VERSION} — AgentRQ workspace client
+        "agentrq-ws {VERSION} — AgentRQ workspace client
 
 Drives the workspace named by the .mcp.json in the current directory (or the
 nearest one above it), using the same tools an agent would, without spending an
@@ -120,7 +120,7 @@ agent's tokens to do it.
 A supervisor's folder also names the account's server, agentrq: commands use
 agentrq-workspace there unless you pass --server agentrq.
 
-Usage: agentrq-workspace <command> [options]
+Usage: agentrq-ws <command> [options]
 
 Commands:
 {}
@@ -137,18 +137,18 @@ the latest GitHub release and replaces itself with it when it is newer and its
 signature checks out.
 
 Examples:
-  agentrq-workspace workspace
-  agentrq-workspace task next
-  agentrq-workspace task create \"Ship the CLI\" --body @notes.md --attach ./diagram.png
-  agentrq-workspace reply 0isnjTCkpW5 \"Done — logs attached\" --attach ./run.log
-  agentrq-workspace attachment get att-42 --task 0isnjTCkpW5 --out ~/Downloads
-  agentrq-workspace memory load
-  echo \"the full note\" | agentrq-workspace memory save release-notes.md --content -
+  agentrq-ws workspace
+  agentrq-ws task next
+  agentrq-ws task create \"Ship the CLI\" --body @notes.md --attach ./diagram.png
+  agentrq-ws reply 0isnjTCkpW5 \"Done — logs attached\" --attach ./run.log
+  agentrq-ws attachment get att-42 --task 0isnjTCkpW5 --out ~/Downloads
+  agentrq-ws memory load
+  echo \"the full note\" | agentrq-ws memory save release-notes.md --content -
 
 Environment:
   AGENTRQ_WS_URL               Use this server URL instead of reading .mcp.json
   AGENTRQ_WS_SERVER            Which server in .mcp.json to use
-  AGENTRQ_WORKSPACE_NO_UPDATE  Set to 1 to never update itself",
+  AGENTRQ_WS_NO_UPDATE  Set to 1 to never update itself",
         list(rows),
         render_options(GLOBAL_OPTIONS)
     )
@@ -163,7 +163,9 @@ mod tests {
         let argv = vec!["attachment".to_owned(), "get".to_owned()];
         let (command, _) = commands::find(&argv).unwrap();
         let help = command_help(command);
-        assert!(help.starts_with("Download an attachment to a file (no base64, ever)\n\nUsage: agentrq-workspace attachment get"));
+        assert!(help.starts_with(
+            "Download an attachment to a file (no base64, ever)\n\nUsage: agentrq-ws attachment get"
+        ));
         assert!(help.contains("Options:\n  --task, -t <value>  The task holding the attachment (required)\n  --out, -o <value>   Destination"));
         assert!(help.contains(
             "Global options:\n  --json            Print the raw JSON result instead of text\n"
@@ -178,18 +180,16 @@ mod tests {
         let group = commands::find_group(&["memory".to_owned()]).unwrap();
         assert_eq!(
             group_help(&group),
-            "Usage: agentrq-workspace memory <command>\n\nCommands:\n  memory load    Read a workspace memory (defaults to the index); its version goes to stderr\n  \
+            "Usage: agentrq-ws memory <command>\n\nCommands:\n  memory load    Read a workspace memory (defaults to the index); its version goes to stderr\n  \
              memory save    Replace a workspace memory; when shared with a team, name your index <workspaceId>/memory.md\n  \
-             memory delete  Delete a workspace memory\n\nRun `agentrq-workspace help memory <command>` for one of them."
+             memory delete  Delete a workspace memory\n\nRun `agentrq-ws help memory <command>` for one of them."
         );
     }
 
     #[test]
     fn main_help_lists_every_command() {
         let help = main_help();
-        assert!(help.starts_with(&format!(
-            "agentrq-workspace {VERSION} — AgentRQ workspace client"
-        )));
+        assert!(help.starts_with(&format!("agentrq-ws {VERSION} — AgentRQ workspace client")));
         for command in commands::all() {
             assert!(
                 help.contains(&format!("  {} ", command.name())),
@@ -199,7 +199,7 @@ mod tests {
         }
         assert!(help.contains("  help "));
         assert!(help.contains("  update "));
-        assert!(help.ends_with("AGENTRQ_WORKSPACE_NO_UPDATE  Set to 1 to never update itself"));
+        assert!(help.ends_with("AGENTRQ_WS_NO_UPDATE  Set to 1 to never update itself"));
         assert_eq!(list(std::iter::empty()), "");
         assert_eq!(render_options(&[]), "");
     }

@@ -23,7 +23,7 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// What this client calls itself in its handshake. The server takes a call
 /// from it as the task's own agent's, since an agent runs it to act for itself.
-pub const CLIENT_NAME: &str = "agentrq-workspace";
+pub const CLIENT_NAME: &str = "agentrq-ws";
 
 /// How many sessions a request or a handshake tries before "session not
 /// found" fails it.
@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(seen[0].header("mcp-session-id"), None);
         assert_eq!(
             seen[0].body["params"]["clientInfo"],
-            json!({"name": "agentrq-workspace", "version": "1.2.3"})
+            json!({"name": "agentrq-ws", "version": "1.2.3"})
         );
         assert_eq!(seen[2].header("mcp-session-id"), Some("sess-1"));
         assert_eq!(

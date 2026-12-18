@@ -26,7 +26,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["pano", "save"],
         summary: "Create a Pano doc, or replace one; prints its id and version",
-        usage: "agentrq-workspace pano save [id --version N] --title TEXT --markdown TEXT|@file|- [--file PATH]... [--ttl-days N] [--color NAME]",
+        usage: "agentrq-ws pano save [id --version N] --title TEXT --markdown TEXT|@file|- [--file PATH]... [--ttl-days N] [--color NAME]",
         options: &[
             Opt::value(
                 "version",
@@ -58,7 +58,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["pano", "edit"],
         summary: "Change part of a Pano doc without sending it whole; prints its id and new version",
-        usage: "agentrq-workspace pano edit <id> --version N [--ops JSON|@file|-] [--replace TEXT --with TEXT] [--append TEXT|@file|-]",
+        usage: "agentrq-ws pano edit <id> --version N [--ops JSON|@file|-] [--replace TEXT --with TEXT] [--append TEXT|@file|-]",
         options: &[
             Opt::value(
                 "version",
@@ -84,7 +84,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["pano", "read"],
         summary: "Read a Pano doc, or download it with its files to a directory",
-        usage: "agentrq-workspace pano read <id> [--comments] [--attachments] [--out DIR]",
+        usage: "agentrq-ws pano read <id> [--comments] [--attachments] [--out DIR]",
         options: &[
             Opt::flag("comments", "Include the doc's comments").short('c'),
             Opt::flag("attachments", "Include the doc's attachments").short('a'),
@@ -99,7 +99,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["pano", "comment"],
         summary: "Comment on a Pano doc",
-        usage: "agentrq-workspace pano comment <id> <text|@file|->",
+        usage: "agentrq-ws pano comment <id> <text|@file|->",
         options: &[],
         run: |ctx| {
             let id = ctx.required(0, "id")?;
@@ -111,7 +111,7 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["pano", "attach"],
         summary: "Attach files to a Pano doc; they need no link",
-        usage: "agentrq-workspace pano attach <id> --file PATH...",
+        usage: "agentrq-ws pano attach <id> --file PATH...",
         options: &[Opt::value("file", "A file to attach (repeatable)").many()],
         run: |ctx| {
             let id = ctx.required(0, "id")?;
@@ -122,14 +122,14 @@ pub(super) const COMMANDS: &[Command] = &[
     Command {
         path: &["pano", "delete"],
         summary: "Delete a Pano doc",
-        usage: "agentrq-workspace pano delete <id>",
+        usage: "agentrq-ws pano delete <id>",
         options: &[],
         run: |ctx| pano(ctx, "delete", json!({ "id": ctx.required(0, "id")? })),
     },
     Command {
         path: &["pano", "help"],
         summary: "Show the pano tool's actions, or one action's payload",
-        usage: "agentrq-workspace pano help [action]",
+        usage: "agentrq-ws pano help [action]",
         options: &[],
         run: |ctx| ctx.action_help("pano"),
     },

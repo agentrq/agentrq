@@ -35,7 +35,7 @@ pub fn cache_dir(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
             .map(PathBuf::from)
     };
     let base = set("XDG_CACHE_HOME").or_else(|| platform_cache(&set))?;
-    Some(base.join("agentrq-workspace"))
+    Some(base.join("agentrq-ws"))
 }
 
 #[cfg(target_os = "macos")]
@@ -73,10 +73,7 @@ mod tests {
     #[test]
     fn caches_under_xdg_then_the_platform_default() {
         let xdg = |name: &str| (name == "XDG_CACHE_HOME").then(|| "/xdg".to_owned());
-        assert_eq!(
-            cache_dir(&xdg),
-            Some(PathBuf::from("/xdg/agentrq-workspace"))
-        );
+        assert_eq!(cache_dir(&xdg), Some(PathBuf::from("/xdg/agentrq-ws")));
         let nothing = |_: &str| None;
         assert_eq!(cache_dir(&nothing), None);
         let empty = |_: &str| Some(String::new());
@@ -84,6 +81,6 @@ mod tests {
         let home = |name: &str| matches!(name, "HOME" | "LOCALAPPDATA").then(|| "/h".to_owned());
         let dir = cache_dir(&home).unwrap();
         assert!(dir.starts_with("/h"), "{}", dir.display());
-        assert!(dir.ends_with("agentrq-workspace"), "{}", dir.display());
+        assert!(dir.ends_with("agentrq-ws"), "{}", dir.display());
     }
 }
