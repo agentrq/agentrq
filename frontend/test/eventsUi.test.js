@@ -520,7 +520,7 @@ describe('EventDetailView', () => {
   })
 
   it('shows the guidelines, the triggers and the tasks', async () => {
-    serve(page({ [`GET ${E}/triggers`]: [[{ eventTriggers: [trigger({ allowAllCommands: true, emitEventId: 'ev2', cronSchedule: '0 9 * * *' }), trigger({ id: 't2', workspaceId: 'gone', assignee: 'human', allowAllCommands: true, emitEventId: 'evX' })] }, 200]] }))
+    serve(page({ [`GET ${E}/triggers`]: [[{ eventTriggers: [trigger({ allowAllCommands: true, emitEventId: 'ev2', cronSchedule: '0 9 * * *' }), trigger({ id: 't3', title: 'Again', emitEventId: 'ev1', createdAt: '2026-11-19T10:00:00Z' }), trigger({ id: 't2', workspaceId: 'gone', assignee: 'human', allowAllCommands: true, emitEventId: 'evX' })] }, 200]] }))
     const el = await mount(EventDetailView)
     expect(q(el, 'event-name').textContent).toBe('issue_opened')
     expect(q(el, 'event-guidelines-text').textContent).toBe('The issue')
@@ -532,14 +532,19 @@ describe('EventDetailView', () => {
     // A group per place the work is made, each trigger in fixed slots.
     expect(q(el, 'triggers').textContent).toContain('Each one creates a task in a workspace when this event fires.')
     expect(qa(el, 'list-group-name').map((n) => n.textContent)).toEqual(['backend', 'A workspace you can no longer see'])
+    // A long name is cut short, whole in its tooltip.
+    expect(q(el, 'list-group-name').title).toBe('backend')
     const rows = qa(el, 'trigger-row')
     expect(q(rows[0], 'trigger-who').dataset.who).toBe('agent')
     expect(q(rows[0], 'trigger-yolo')).not.toBeNull()
-    expect(q(rows[0], 'trigger-cron').textContent).toBe('0 9 * * *')
+    // Its schedule is left out: the server ignores it when the event fires.
+    expect(q(rows[0], 'trigger-cron')).toBeNull()
     expect(q(rows[0], 'trigger-fires').textContent).toBe('deploy_done')
-    expect(q(rows[1], 'trigger-who').dataset.who).toBe('human')
-    expect(q(rows[1], 'trigger-yolo')).toBeNull()
-    expect(q(rows[1], 'trigger-fires').textContent).toBe('Deleted event')
+    // A trigger may fire this event again: it is named, not taken for deleted.
+    expect(q(rows[1], 'trigger-fires').textContent).toBe('issue_opened')
+    expect(q(rows[2], 'trigger-who').dataset.who).toBe('human')
+    expect(q(rows[2], 'trigger-yolo')).toBeNull()
+    expect(q(rows[2], 'trigger-fires').textContent).toBe('Deleted event')
     expect(q(el, 'runs')).toBeNull()
     await showTab(el, 'event-tab-runs')
     // By status, as the issue list: Done starts folded, with its count, and a
@@ -845,9 +850,11 @@ describe('EventDetailView', () => {
   })
 
   it('searches the triggers, adds one with C, and names the event a delete stops even before it loads', async () => {
-    serve(page({ [`GET ${E}`]: [[null, 500]] }))
+    serve(page({ [`GET ${E}`]: [[null, 500]], [`GET ${API}/events`]: [[null, 500]] }))
     const el = await mount(EventDetailView)
     await showTab(el, 'event-tab-triggers')
+    // The events unread, what a trigger fires is not taken for deleted.
+    expect(qa(el, 'trigger-fires').map((f) => f.textContent)).toEqual(['', '…'])
     const tab = q(el, 'event-tab-triggers').querySelector('input')
     tab.focus()
     keydown(tab, '/')
@@ -861,6 +868,19 @@ describe('EventDetailView', () => {
     keydown(document.body, 'c')
     await flush()
     expect(q(el, 'trigger-form').textContent).toContain('New trigger')
+    q(el, 'trigger-cancel').click()
+    await flush()
+    // In an open dialog, C and / are the dialog's: an edit is never swapped
+    // for a blank form, nor focus sent to the search behind it.
+    q(el, 'trigger-title').click()
+    await flush()
+    const human = q(el, 'trigger-assignee-human').querySelector('input')
+    human.focus()
+    keydown(human, 'c')
+    keydown(human, '/')
+    await flush()
+    expect(q(el, 'trigger-form').textContent).toContain('Edit trigger')
+    expect(document.activeElement).toBe(human)
     q(el, 'trigger-cancel').click()
     await flush()
     q(el, 'trigger-delete').click()

@@ -58,10 +58,15 @@ describe('where a trigger makes its work', () => {
   it('reads a row: who works on it, its marks, its first line and what it fires', () => {
     const place = triggerPlace(trigger(), ctx)
     expect(triggerRow(trigger({ body: '  First\nsecond', allowAllCommands: true, cronSchedule: '0 9 * * *', emitEventId: 'ev2' }), place, ctx.eventsById)).toMatchObject({
-      key: 't1', who: 'agent', yolo: true, detail: 'First', cron: '0 9 * * *', paused: false, fires: { name: 'deploy_done' },
+      key: 't1', who: 'agent', yolo: true, detail: 'First', paused: false, fires: { name: 'deploy_done' },
     })
+    // The server ignores a trigger's schedule when the event fires: the row leaves it out.
+    expect(triggerRow(trigger({ cronSchedule: '0 9 * * *' }), place, {})).not.toHaveProperty('cron')
+    // Until the events are read, what it fires is not taken for deleted.
+    expect(triggerRow(trigger({ emitEventId: 'ev2' }), place, null).fires).toEqual({ loading: true })
+    expect(triggerRow(trigger(), place, null).fires).toBeNull()
     // A person's task never runs in YOLO mode; a stored trigger may lack a body.
-    expect(triggerRow(trigger({ assignee: 'human', allowAllCommands: true, body: undefined, emitEventId: 'gone' }), place, {})).toMatchObject({ who: 'human', yolo: false, detail: '', cron: '', fires: { deleted: true } })
+    expect(triggerRow(trigger({ assignee: 'human', allowAllCommands: true, body: undefined, emitEventId: 'gone' }), place, {})).toMatchObject({ who: 'human', yolo: false, detail: '', fires: { deleted: true } })
     const archived = triggerPlace(trigger({ targetKind: 'board', targetId: 'b2' }), ctx)
     expect(triggerRow(trigger({ targetKind: 'board', targetId: 'b2', assignee: '', allowAllCommands: true }), archived, {})).toMatchObject({ who: 'target', yolo: false, paused: true, fires: null })
     // A workspace out of sight still has an assignee.
@@ -105,7 +110,7 @@ describe('the Triggers list', () => {
   const groups = () => triggerGroups([
     trigger({ id: 't1', title: 'Triage it', body: 'Look: {{EVENT_PAYLOAD}}', allowAllCommands: true, emitEventId: 'ev2', cronSchedule: '0 9 * * *' }),
     trigger({ id: 't2', workspaceId: 'w2', title: 'Note it', assignee: 'human', emitEventId: 'evX' }),
-    trigger({ id: 't3', workspaceId: 'w2', title: 'Plan it', createdAt: at(60 * 24 * 3), cronSchedule: '0 * * * *' }),
+    trigger({ id: 't3', workspaceId: 'w2', title: 'Plan it', createdAt: at(60 * 24 * 3) }),
     trigger({ id: 't4', targetKind: 'board', targetId: 'b1', title: 'Card it', assignee: '' }),
     trigger({ id: 't5', targetKind: 'board', targetId: 'b2', title: 'Old card' }),
     trigger({ id: 't6', targetKind: 'board', targetId: 'x', title: 'Lost card' }),
@@ -124,11 +129,11 @@ describe('the Triggers list', () => {
     expect(q(triage, 'trigger-who').dataset.who).toBe('agent')
     expect(q(triage, 'trigger-who').querySelector('svg').getAttribute('aria-label')).toBe('An agent works on its task, running every command without asking (YOLO)')
     expect(q(triage, 'trigger-yolo').textContent).toBe('YOLO')
-    expect(q(triage, 'trigger-cron').title).toBe('Runs on schedule 0 9 * * *')
+    expect(q(triage, 'trigger-cron')).toBeNull()
     expect(q(triage, 'trigger-detail').textContent).toBe('Look: {{EVENT_PAYLOAD}}')
     expect(q(triage, 'trigger-fires').textContent).toBe('deploy_done')
     expect(q(triage, 'trigger-fires').title).toBe('Fires deploy_done once its work is done')
-    expect(q(triage, 'trigger-folded').textContent.replace(/\s+/g, ' ').trim()).toBe('Runs on schedule 0 9 * * * · Then fires deploy_done')
+    expect(q(triage, 'trigger-folded').textContent.replace(/\s+/g, ' ').trim()).toBe('Then fires deploy_done')
     expect(q(triage, 'trigger-time').textContent).toBe('1h ago')
     expect(q(triage, 'trigger-time').title).toMatch(/^Added /)
     expect(q(triage, 'trigger-title').title).toBe('Edit trigger: Triage it')
@@ -140,7 +145,7 @@ describe('the Triggers list', () => {
     expect(q(note, 'trigger-fires').textContent).toBe('Deleted event')
     expect(q(note, 'trigger-fires').title).toBe('The event it fired was deleted: edit the trigger to pick another')
     expect(q(note, 'trigger-folded').textContent.trim()).toBe('Then fires a deleted event')
-    expect(q(plan, 'trigger-folded').textContent.replace(/\s+/g, ' ').trim()).toBe('Runs on schedule 0 * * * *')
+    expect(q(plan, 'trigger-folded')).toBeNull()
     expect(q(plan, 'trigger-fires').title).toBe('Fires nothing once done')
 
     // An add-on's work has no assignee: the row draws its target, named.
@@ -150,6 +155,14 @@ describe('the Triggers list', () => {
     expect(q(old, 'trigger-paused').title).toBe('The board is archived: it makes nothing until the board is unarchived')
     expect(q(old, 'trigger-title').className).toContain('text-gray-500')
     expect(q(lost, 'trigger-who').querySelector('[role="img"]').title).toBe('It makes a card')
+  })
+
+  it('names what a trigger fires as … until the events are read', () => {
+    const el = mount({ groups: triggerGroups([trigger({ emitEventId: 'ev2' })], { ...ctx, eventsById: null }) })
+    expect(q(el, 'trigger-fires').textContent).toBe('…')
+    expect(q(el, 'trigger-fires').title).toBe("The event's name has not loaded yet")
+    expect(q(el, 'trigger-fires').className).not.toContain('text-red')
+    expect(q(el, 'trigger-folded').textContent.trim()).toBe('Then fires …')
   })
 
   it('folds a group, keeping its name and count', async () => {
@@ -170,15 +183,21 @@ describe('the Triggers list', () => {
     const el = mount({ groups: list, onEdit, onDelete, onAdd })
     q(el, 'trigger-title').click()
     expect(onEdit).toHaveBeenCalledWith(list[0].rows[0].trigger)
+    // Anywhere on the row opens it: the parts keep their own tooltips.
+    q(qa(el, 'trigger-row')[1], 'trigger-time').click()
+    expect(onEdit).toHaveBeenLastCalledWith(list[1].rows[0].trigger)
+    expect(onEdit).toHaveBeenCalledTimes(2)
+    // Delete asks, and opens nothing else.
     q(el, 'trigger-delete').click()
     expect(onDelete).toHaveBeenCalledWith(list[0].rows[0])
+    expect(onEdit).toHaveBeenCalledTimes(2)
     q(el, 'trigger-add').click()
     keydown(document.body, 'c')
     expect(onAdd).toHaveBeenCalledTimes(2)
     expect(q(el, 'trigger-add').title).toBe('Add trigger (C)')
   })
 
-  it('searches by title, body, place, what it fires, schedule or who; walks the rows; says when nothing matches', async () => {
+  it('searches by title, body, place, what it fires or who; walks the rows; says when nothing matches', async () => {
     const el = mount({ groups: groups() })
     keydown(document.body, '/')
     const search = q(el, 'triggers').querySelector('input[type="search"]')
@@ -188,7 +207,6 @@ describe('the Triggers list', () => {
       ['NOTES', ['Note it', 'Plan it']],
       ['payload', ['Triage it']],
       ['deploy', ['Triage it']],
-      ['0 *', ['Plan it']],
       ['human', ['Note it']],
       ['yolo', ['Triage it']],
       ['agent', ['Triage it', 'Plan it']],

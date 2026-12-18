@@ -233,6 +233,9 @@ export function matchShortcuts(event, { mac = false, shortcuts = SHORTCUTS } = {
   const modPressed = mac ? Boolean(event.metaKey) : Boolean(event.ctrlKey);
   const otherMod = mac ? Boolean(event.ctrlKey) : Boolean(event.metaKey);
   const typing = isTypingTarget(event.target);
+  // While a dialog is open, a bare key is the dialog's: C on its radio must
+  // not open another form over it, nor / reach a search behind it.
+  const dialogOpen = Boolean(globalThis.document?.querySelector?.('[aria-modal="true"]'));
 
   const clean = !otherMod && !event.altKey;
   const shift = Boolean(event.shiftKey);
@@ -250,7 +253,7 @@ export function matchShortcuts(event, { mac = false, shortcuts = SHORTCUTS } = {
     //
     // `?` is Shift+/ on most layouts, so Shift is judged by the resulting
     // character rather than by the flag.
-    return !modPressed && !typing && clean;
+    return !modPressed && !typing && !dialogOpen && clean;
   });
 }
 

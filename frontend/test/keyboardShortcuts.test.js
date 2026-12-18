@@ -167,6 +167,20 @@ describe('matchShortcut', () => {
     expect(matchShortcut(press('n', { metaKey: true, shiftKey: true }), { mac: true })).toBeNull()
   })
 
+  it('leaves the bare letters to an open dialog, but not a chord', () => {
+    const dialog = document.createElement('div')
+    dialog.setAttribute('aria-modal', 'true')
+    document.body.append(dialog)
+    try {
+      expect(matchShortcut(press('c'))).toBeNull()
+      expect(matchShortcut(press('/'))).toBeNull()
+      expect(matchShortcut(press('k', { ctrlKey: true })).id).toBe('find-task')
+    } finally {
+      dialog.remove()
+    }
+    expect(matchShortcut(press('/')).id).toBe('search-list')
+  })
+
   it('refuses a shifted version of a declared chord', () => {
     // Cmd+Shift+K is not Cmd+K.
     expect(matchShortcut(press('k', { ctrlKey: true, shiftKey: true }))).toBeNull()
