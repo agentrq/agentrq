@@ -157,6 +157,9 @@ The token alone names the workspace (`handler/mcp/static.go`).
   would send the client to sign in again for the wrong URL. A token whose
   workspace is gone does get the challenge: a bare 403 would leave the client
   stuck, never offered the picker again.
+- **A browser gets a page, by `mcppage.Wants`, the same rule as `/mcp`'s**: a
+  GET or HEAD with no token that asks for neither JSON nor an event stream. MCP
+  clients send both, so they keep the 401 challenge; change the rule in one place.
 - The trailing slash is `/{$}`: a subtree pattern conflicts with
   `/mcp/{workspaceID}/{rest...}` and panics at start.
 

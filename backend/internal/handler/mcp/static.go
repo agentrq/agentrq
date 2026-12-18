@@ -7,6 +7,7 @@ package mcp
 import (
 	"net/http"
 
+	"github.com/agentrq/agentrq/backend/internal/handler/mcppage"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/mustafaturan/monoflake"
@@ -36,6 +37,10 @@ func (h *handler) mountStatic(mux *http.ServeMux, coreMCPHosts []string) {
 func (h *handler) staticHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logCall(r)
+		if mcppage.Wants(r) {
+			h.serveStaticPage(w, r)
+			return
+		}
 		id := staticIdentity(r)
 		token := getTokenVal(r)
 		if token == "" {

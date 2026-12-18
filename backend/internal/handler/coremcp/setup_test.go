@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/handler/mcppage"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -70,7 +71,7 @@ func TestSetupPage_Browsers(t *testing.T) {
 			if got := w.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
 				t.Errorf("Content-Type = %q", got)
 			}
-			if got, want := w.Header().Get("Content-Security-Policy"), setupPageCSP("https://agentrq.com"); got != want {
+			if got, want := w.Header().Get("Content-Security-Policy"), mcppage.CSP("https://agentrq.com"); got != want {
 				t.Errorf("Content-Security-Policy = %q, want %q", got, want)
 			}
 			if got := w.Header().Get("X-Frame-Options"); got != "DENY" {
@@ -151,7 +152,7 @@ func TestSetupPage_NoBaseURL(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
 	}
-	if got, want := w.Header().Get("Content-Security-Policy"), setupPageCSP("'none'"); got != want {
+	if got, want := w.Header().Get("Content-Security-Policy"), mcppage.CSP("'none'"); got != want {
 		t.Errorf("Content-Security-Policy = %q, want %q", got, want)
 	}
 	if strings.Contains(w.Body.String(), "<img") {
