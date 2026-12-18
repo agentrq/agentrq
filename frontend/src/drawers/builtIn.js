@@ -59,10 +59,13 @@ export const FRAME_CSP = [
   "base-uri 'none'",
 ].join('; ');
 
-/** The document a built-in format is drawn in, loading `./<format>.js`. */
-export function frameDocument(format) {
+/**
+ * The document a built-in format is drawn in, loading `./<script>`: the build
+ * names the script for its content (`drawers.vite.js`), so the server lets
+ * browsers keep it; dev serves `<format>.js`.
+ */
+export function frameDocument(format, script = `${String(format).toLowerCase()}.js`) {
   if (!isBuiltInDrawer(format)) throw new Error(`No built-in drawer for "${format}".`);
-  const name = String(format).toLowerCase();
   return `<!doctype html>
 <html>
 <head>
@@ -76,7 +79,7 @@ export function frameDocument(format) {
   #root svg, #root img { max-width: 100%; height: auto; }
 </style>
 </head>
-<body><div id="root"></div><script src="./${name}.js"></script></body>
+<body><div id="root"></div><script src="./${script}"></script></body>
 </html>
 `;
 }

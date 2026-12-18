@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -1182,17 +1183,47 @@ func namesAFile(path string) bool {
 	return dot != -1 && dot > strings.LastIndex(path, "/")
 }
 
+// hashedFileCacheControl is sent with a file whose name carries a hash of its
+// content: a new version is a new name, so a kept copy is never stale.
+const hashedFileCacheControl = "public, max-age=31536000, immutable"
+
+// drawerScript is a diagram drawer's script, named for its content by
+// frontend/drawers.vite.js. Its document, drawers/<format>.html, is not.
+var drawerScript = regexp.MustCompile(`^/drawers/[a-z]+-[0-9a-f]{8}\.js$`)
+
+// namesHashedFile reports whether path names a file whose name changes with
+// its content: everything the build writes under /assets/, and the drawer
+// scripts. index.html, sw.js and the manifest name the new files, so they
+// keep fixed names and are never cached.
+func namesHashedFile(path string) bool {
+	return strings.HasPrefix(path, "/assets/") || drawerScript.MatchString(path)
+}
+
 // staticHandler serves the web app's files from web, each as its .br or .gz
-// copy when the build carries one and the client accepts it.
+// copy when the build carries one and the client accepts it, and lets the
+// browser keep a file whose name changes with its content.
 func staticHandler(web fs.FS) fiber.Handler {
+	serve := serveStaticFile(web)
+	return func(c fiber.Ctx) error {
+		if skipStaticHandler(c.Path()) {
+			return c.Next()
+		}
+		err := serve(c)
+		// Only a file that was found: a 404 must not be kept for a year.
+		if err == nil && c.Response().StatusCode() == fiber.StatusOK && namesHashedFile(c.Path()) {
+			c.Set(fiber.HeaderCacheControl, hashedFileCacheControl)
+		}
+		return err
+	}
+}
+
+// serveStaticFile sends the file a request names from web.
+func serveStaticFile(web fs.FS) fiber.Handler {
 	// A miss goes on to the routes behind as a 404, which the app shell keeps.
 	files := static.New("", static.Config{FS: web, NotFoundHandler: func(c fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).Next()
 	}})
 	return func(c fiber.Ctx) error {
-		if skipStaticHandler(c.Path()) {
-			return c.Next()
-		}
 		// Embedded files all date from year 1, so a Last-Modified never
 		// changes between releases and an If-Modified-Since check is always
 		// a 304: the browser would never see a new sw.js.

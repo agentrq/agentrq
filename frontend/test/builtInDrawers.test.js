@@ -97,6 +97,11 @@ describe('frameDocument', () => {
     expect(FRAME_CSP).toMatch(/(^|; )script-src 'self' app:(;|$)/);
   });
 
+  // The build names the script for its content, so a browser may keep it.
+  it('loads the script the build named for its content', () => {
+    expect(frameDocument('math', 'math-0123abcd.js')).toContain('<script src="./math-0123abcd.js"></script>');
+  });
+
   it('has no document for a format it does not draw', () => {
     expect(() => frameDocument('plantuml')).toThrow('No built-in drawer for "plantuml".');
   });
