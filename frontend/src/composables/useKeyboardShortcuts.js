@@ -195,8 +195,14 @@ export function isTypingTarget(target) {
   if (el.closest?.('[data-shortcuts="off"]')) return true;
 
   const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  // A switch's option, a box to tick or a button takes no text: a tab just
+  // picked with SegmentedControl still lets `/` reach the list under it.
+  if (tag === 'INPUT') return !NOT_TEXT.has(String(el.type).toLowerCase());
+  return tag === 'TEXTAREA' || tag === 'SELECT';
 }
+
+// The inputs nobody types into.
+const NOT_TEXT = new Set(['radio', 'checkbox', 'button', 'submit', 'reset']);
 
 /**
  * The shortcut a key event stands for, or null.

@@ -29,11 +29,11 @@ import DeleteModal from '../components/DeleteModal.vue';
 import DetailActions from '../components/DetailActions.vue';
 import WorkflowModal from '../components/WorkflowModal.vue';
 import LoadingState from '../components/LoadingState.vue';
-import { taskDotClass } from '../composables/useTaskStatusStyle';
 import { onAddOns, triggerTargets } from '../addons';
 import { loadTriggerSources, triggerTarget } from '../utils/triggerTargets';
 import SegmentedControl from '../components/SegmentedControl.vue';
-import LoadMoreButton from '../components/LoadMoreButton.vue';
+import RunRows from '../components/RunRows.vue';
+import { TASK_RUN_STATUSES, taskRunRow } from '../utils/runRows';
 
 const route = useRoute();
 const router = useRouter();
@@ -809,29 +809,27 @@ const YOLO = [
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────
 
-const TASKS_PAGE_SIZE = 10;
 const tasks = ref([]);
 const loadingTasks = ref(false);
-const visibleTaskCount = ref(TASKS_PAGE_SIZE);
-const visibleTasks = computed(() => tasks.value.slice(0, visibleTaskCount.value));
-const hasMoreTasks = computed(() => visibleTaskCount.value < tasks.value.length);
-
-function loadMoreTasks() {
-  visibleTaskCount.value += TASKS_PAGE_SIZE;
-}
+const tasksFailed = ref('');
 
 async function loadTasks({ quiet = false } = {}) {
   if (!quiet) loadingTasks.value = true;
   try {
     const data = await fetchWorkflowTasks(workflowId);
     tasks.value = data.tasks ?? [];
-    if (!quiet) visibleTaskCount.value = TASKS_PAGE_SIZE;
+    tasksFailed.value = '';
   } catch (e) {
-    notifyError(e.message);
+    // A list on screen stays; a first read that failed says so, with Try again.
+    if (quiet && !tasksFailed.value) notifyError(e.message);
+    else tasksFailed.value = e.message;
   } finally {
     loadingTasks.value = false;
   }
 }
+
+// The Runs tab's rows: every task a run of this workflow made.
+const taskRows = computed(() => tasks.value.map((t) => taskRunRow(t, workspaceName(t.workspaceId))));
 
 // ── Loading ───────────────────────────────────────────────────────────────────
 
@@ -1102,35 +1100,16 @@ onWebMCPChange(async () => {
         </div>
       </template>
 
-      <!-- Runs: the tasks this workflow created -->
-      <div v-else class="space-y-2">
-        <div>
-          <h2 class="text-sm font-bold text-gray-800 dark:text-zinc-200">Tasks from this workflow</h2>
-          <p class="text-[11px] text-gray-400 dark:text-zinc-500 mt-0.5">Created by runs of this pipeline</p>
-        </div>
-
-        <LoadingState v-if="loadingTasks" label="Loading tasks…" class="py-4" />
-
-        <div v-else-if="tasks.length === 0" class="py-8 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-center">
-          <p class="text-xs text-gray-400 dark:text-zinc-500">No runs yet</p>
-        </div>
-
-        <div v-else class="space-y-2">
-          <router-link
-            v-for="t in visibleTasks"
-            :key="t.id"
-            :to="`/workspaces/${t.workspaceId}/tasks/${t.id}`"
-            class="flex items-center gap-3 px-4 py-2.5 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl hover:border-gray-200 dark:hover:border-zinc-700 transition-all">
-            <span class="shrink-0 inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
-              <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="taskDotClass(t.status)"></span>{{ t.status }}
-            </span>
-            <span class="min-w-0 grow truncate text-xs text-gray-800 dark:text-zinc-200">{{ t.title }}</span>
-            <span class="shrink-0 text-[10px] text-gray-400 dark:text-zinc-500 font-mono">{{ workspaceName(t.workspaceId) }}</span>
-          </router-link>
-
-          <LoadMoreButton v-if="hasMoreTasks" @click="loadMoreTasks" />
-        </div>
-      </div>
+      <!-- Runs: the tasks this workflow's runs made -->
+      <RunRows v-else title="Runs" help="The tasks this workflow's steps made, newest first." :rows="taskRows" :statuses="TASK_RUN_STATUSES"
+        :loading="loadingTasks" :failed="tasksFailed" place-label="Workspace" @retry="loadTasks()">
+        <template #empty>
+          <p class="text-sm font-semibold text-gray-800 dark:text-zinc-200">No runs yet</p>
+          <p class="mt-1 max-w-md text-xs leading-5 text-gray-500 dark:text-zinc-400">
+            A run begins when the start event fires; the task each step makes is listed here.
+          </p>
+        </template>
+      </RunRows>
     </div>
 
     <!-- Step editor. The task template is what the agent is actually asked to

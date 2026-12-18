@@ -55,17 +55,6 @@ export function generateSecret() {
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-// The colour a delivery's status reads in.
-export const statusStyles = {
-  published: 'text-emerald-700 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-500/10',
-  failed: 'text-red-700 bg-red-50 dark:text-red-300 dark:bg-red-500/10',
-  rejected: 'text-amber-700 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/10',
-}
-
-export function statusStyle(status) {
-  return statusStyles[status] || 'text-gray-600 bg-gray-100 dark:text-zinc-300 dark:bg-zinc-800'
-}
-
 export function plural(n, noun) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }

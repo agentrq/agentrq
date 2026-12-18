@@ -25,7 +25,7 @@ import {
 import { useToasts } from '../src/composables/useToasts'
 import { notifyWebMCPChange } from '../src/composables/useWebMCPChanges'
 import {
-  generateSecret, inputText, inputValue, notANumber, plural, rememberTokenUrl, statusStyle, takeTokenUrl,
+  generateSecret, inputText, inputValue, notANumber, plural, rememberTokenUrl, takeTokenUrl,
 } from '../src/utils/hooks'
 import EventsTabs from '../src/components/EventsTabs.vue'
 import HookRegistrationForm from '../src/components/HookRegistrationForm.vue'
@@ -216,11 +216,9 @@ describe('the hook helpers', () => {
     expect(notANumber(inputValue(list, 'a'))).toBe(false)
   })
 
-  it('makes a secret, styles a status, counts', () => {
+  it('makes a secret, counts', () => {
     expect(generateSecret()).toMatch(/^[0-9a-f]{32}$/)
     expect(generateSecret()).not.toBe(generateSecret())
-    expect(statusStyle('failed')).toContain('red')
-    expect(statusStyle('queued')).toContain('gray')
     expect(plural(1, 'route')).toBe('1 route')
     expect(plural(2, 'route')).toBe('2 routes')
   })
@@ -863,10 +861,14 @@ describe('HookRegistrationView', () => {
     expect(q(el, 'reg-no-inputs')).toBeNull()
     expect(qa(el, 'reg-route-risky')).toHaveLength(1)
     expect(q(el, 'reg-route-risky').textContent).toContain('YOLO')
-    expect(q(el, 'reg-no-deliveries')).toBeNull()
+    expect(q(el, 'runs')).toBeNull()
     await showTab(el, 'reg-tab-runs')
     expect(q(el, 'reg-url')).toBeNull()
-    expect(q(el, 'reg-no-deliveries').textContent).toContain('No requests yet')
+    expect(q(el, 'runs-empty').textContent).toContain('No requests yet')
+    // The way to the URL to give the provider.
+    q(el, 'reg-show-url').click()
+    await flush()
+    expect(q(el, 'reg-url')).not.toBeNull()
   })
 
   it("shows the hook's icon beside the title, or none once the hook is gone", async () => {
@@ -984,32 +986,59 @@ describe('HookRegistrationView', () => {
     expect(toastMessages()).toEqual(['Failed to rotate the token'])
   })
 
-  it('lists, filters, replays and pages the deliveries', async () => {
+  it('lists the requests by status, replays a failed one, and pages them', async () => {
     const first = Array.from({ length: 50 }, (_, i) => delivery({ id: `d${i}` }))
     first[1] = delivery({ id: 'd1', status: 'failed', eventNames: [], error: 'Timed out', attempts: 5, durationMs: 0, replayable: true })
     first[2] = delivery({ id: 'd2', status: 'rejected', eventNames: [], error: 'signature mismatch' })
+    first[3] = delivery({ id: 'd3', status: 'queued', eventNames: [], durationMs: 0 })
+    first[4] = delivery({ id: 'd4', status: 'ignored', eventNames: undefined, attempts: 2 })
+    first[5] = delivery({ id: 'd5', status: 'routed', eventNames: [] })
+    first[6] = delivery({ id: 'd6', status: 'new-kind', eventNames: [] })
     const seen = serve(page({
       [`GET ${R}/deliveries?limit=50`]: [[{ deliveries: first }, 200], [{ deliveries: first.slice(0, 3) }, 200]],
-      [`GET ${R}/deliveries?limit=50&before=d49`]: [[{ deliveries: [delivery({ id: 'd50', status: 'duplicate', error: 'retry' })] }, 200]],
+      [`GET ${R}/deliveries?limit=50&before=d49`]: [[{ deliveries: [delivery({ id: 'd50', status: 'duplicate', error: 'retry', attempts: 3 })] }, 200]],
       [`POST ${R}/deliveries/d1/replay`]: [[{ error: { message: 'gone' } }, 404], [undefined, 204]],
     }))
     const el = await mount(HookRegistrationView)
     await showTab(el, 'reg-tab-runs')
-    expect(qa(el, 'reg-delivery')).toHaveLength(50)
-    expect(qa(el, 'reg-delivery')[1].textContent.replace(/\s+/g, ' ')).toContain('Timed out · 5 attempts')
-    expect(q(el, 'reg-filter-failed').textContent).toBe('Failed 1')
+    // By status, in the order a request moves; the settled ones folded.
+    const names = () => qa(el, 'list-group-name').map((n) => n.textContent)
+    expect(names()).toEqual(['Queued', 'Routed', 'Failed', 'Published', 'Rejected', 'Ignored', 'new-kind'])
+    expect(q(q(el, 'runs-group-published'), 'list-group-count').textContent).toBe('44')
+    const [queued] = qa(q(el, 'runs-group-queued'), 'run-row')
+    expect(q(queued, 'run-title').textContent).toBe('Waiting for its turn')
+    expect(q(queued, 'run-title').className).toContain('text-gray-500')
+    expect(q(queued, 'reg-delivery-took').textContent).toBe('')
+    expect(q(queued, 'reg-replay')).toBeNull()
+    expect(q(q(el, 'runs-group-routed'), 'run-title').textContent).toBe('Firing its events')
+    expect(q(q(el, 'runs-group-new-kind'), 'run-title').textContent).toBe('Fired nothing')
+    const failed = q(q(el, 'runs-group-failed'), 'run-row')
+    expect(q(failed, 'run-title').textContent).toBe('Timed out · 5 attempts')
+    expect(q(failed, 'status-icon').getAttribute('aria-label')).toBe('Failed')
+    expect(q(failed, 'reg-replay').getAttribute('aria-label')).toBe('Replay this request')
+    q(q(el, 'runs-group-published'), 'list-group-toggle').click()
+    q(q(el, 'runs-group-ignored'), 'list-group-toggle').click()
+    await flush()
+    const published = q(q(el, 'runs-group-published'), 'run-row')
+    expect(q(published, 'run-title').textContent).toBe('ci.failed')
+    expect(q(published, 'run-title').className).toContain('font-mono')
+    expect(q(published, 'reg-delivery-took').textContent).toBe('3 ms')
+    expect(q(q(el, 'runs-group-ignored'), 'run-title').textContent).toBe('Nothing to fire · 2 attempts')
 
-    q(el, 'reg-more').click()
+    q(el, 'runs-more').click()
     await flush()
-    expect(qa(el, 'reg-delivery')).toHaveLength(51)
-    expect(q(el, 'reg-more')).toBeNull()
-    expect(qa(el, 'reg-delivery')[50].textContent).toContain('ci.failed · retry')
+    expect(q(el, 'runs-more')).toBeNull()
+    q(q(el, 'runs-group-duplicate'), 'list-group-toggle').click()
+    await flush()
+    expect(q(q(el, 'runs-group-duplicate'), 'run-title').textContent).toBe('ci.failed · retry · 3 attempts')
 
-    q(el, 'reg-filter-rejected').click()
+    // A search reads the events, the error and the status.
+    type(q(el, 'runs').querySelector('input[type="search"]'), 'signature')
     await flush()
-    expect(qa(el, 'reg-delivery').map((d) => d.textContent)).toEqual([expect.stringContaining('signature mismatch')])
-    q(el, 'reg-filter-failed').click()
+    expect(names()).toEqual(['Rejected'])
+    type(q(el, 'runs').querySelector('input[type="search"]'), '')
     await flush()
+
     q(el, 'reg-replay').click()
     await flush()
     expect(toastMessages()).toEqual(['gone'])
@@ -1017,27 +1046,36 @@ describe('HookRegistrationView', () => {
     await flush()
     expect(toastMessages()).toContain('Queued again.')
     expect(calls(seen).filter((c) => c === `GET ${R}/deliveries?limit=50`)).toHaveLength(2)
-    q(el, 'reg-filter-all').click()
-    await flush()
-    expect(qa(el, 'reg-delivery')).toHaveLength(3)
-    q(el, 'reg-filter-failed').click()
-    await flush()
-    expect(q(el, 'reg-delivery')).not.toBeNull()
+    expect(names()).toEqual(['Failed', 'Published', 'Rejected'])
   })
 
-  it('says when a filter shows nothing, and when a page fails', async () => {
+  it('says when a page fails, and when the requests do not load, with Try again', async () => {
     serve(page({
-      [`GET ${R}/deliveries?limit=50`]: [[{ deliveries: Array.from({ length: 50 }, (_, i) => delivery({ id: `d${i}` })) }, 200]],
+      [`GET ${R}/deliveries?limit=50`]: [[null, 500], [null, 500], [{ deliveries: Array.from({ length: 50 }, (_, i) => delivery({ id: `d${i}` })) }, 200], [null, 500]],
       [`GET ${R}/deliveries?limit=50&before=d49`]: [[null, 500]],
     }))
     const el = await mount(HookRegistrationView)
+    // The rest of the page is there; the Runs tab says what failed.
+    expect(q(el, 'reg-title').textContent).toBe('agentrq CI')
+    expect(toastMessages()).toEqual([])
     await showTab(el, 'reg-tab-runs')
-    q(el, 'reg-more').click()
+    expect(q(el, 'runs-failed').textContent).toContain("The requests didn't load")
+    // A quiet reload that fails again keeps saying so.
+    notifyWebMCPChange()
+    await flush()
+    expect(q(el, 'runs-failed')).not.toBeNull()
+    expect(toastMessages()).toEqual([])
+    q(el, 'runs-retry').click()
+    await flush()
+    expect(q(q(el, 'runs-group-published'), 'list-group-count').textContent).toBe('50')
+    q(el, 'runs-more').click()
     await flush()
     expect(toastMessages()).toEqual(['Failed to fetch deliveries'])
-    q(el, 'reg-filter-failed').click()
+    // With the list on screen, a failed quiet reload keeps it, and toasts.
+    notifyWebMCPChange()
     await flush()
-    expect(q(el, 'reg-no-deliveries').textContent).toContain('None of these.')
+    expect(q(el, 'runs-group-published')).not.toBeNull()
+    expect(toastMessages()).toEqual(['Failed to fetch deliveries', 'Failed to fetch deliveries'])
   })
 
   it("shows an own hook's registration, its secret not set, nothing routed", async () => {
@@ -1052,10 +1090,10 @@ describe('HookRegistrationView', () => {
     expect(q(el, 'reg-inputs').textContent).toContain('clientSecretnot set')
     expect(q(el, 'reg-routes').textContent).toContain('Nothing routed')
     await showTab(el, 'reg-tab-runs')
-    q(el, 'reg-more').click()
+    q(el, 'runs-more').click()
     await flush()
-    expect(qa(el, 'reg-delivery')).toHaveLength(50)
-    expect(q(el, 'reg-more')).toBeNull()
+    expect(q(q(el, 'runs-group-published'), 'list-group-count').textContent).toBe('50')
+    expect(q(el, 'runs-more')).toBeNull()
   })
 
   it('reads an answer with no lists as empty', async () => {
@@ -1066,7 +1104,7 @@ describe('HookRegistrationView', () => {
     const el = await mount(HookRegistrationView)
     expect(q(el, 'reg-edit')).toBeNull()
     await showTab(el, 'reg-tab-runs')
-    expect(q(el, 'reg-no-deliveries')).not.toBeNull()
+    expect(q(el, 'runs-empty')).not.toBeNull()
   })
 
   it('deletes the registration once confirmed, and shows a refused delete', async () => {

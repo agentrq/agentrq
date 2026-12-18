@@ -542,11 +542,27 @@ describe('EventDetailView', () => {
     const where = rows[0].querySelector('span.truncate')
     where.dispatchEvent(new MouseEvent('mouseenter'))
     where.dispatchEvent(new MouseEvent('mouseleave'))
-    expect(qa(el, 'event-task')).toHaveLength(0)
+    expect(q(el, 'runs')).toBeNull()
     await showTab(el, 'event-tab-runs')
-    const tasks = qa(el, 'event-task')
-    expect(tasks[0].textContent.replace(/\s+/g, ' ')).toContain('Done · backend · Nov 23, 2026')
-    expect(tasks[1].textContent).toContain('weird · notes')
+    // By status, as the issue list: Done starts folded, with its count, and a
+    // status this build does not know comes last, under its own name.
+    expect(qa(el, 'list-group-name').map((n) => n.textContent)).toEqual(['Done', 'weird'])
+    expect(q(q(el, 'runs-group-completed'), 'list-group-count').textContent).toBe('1')
+    expect(q(el, 'runs-group-completed').querySelectorAll('[data-test="run-row"]')).toHaveLength(0)
+    const [odd] = qa(el, 'run-row')
+    expect(q(odd, 'run-title').textContent).toBe('Triage it')
+    expect(q(odd, 'run-place').textContent).toBe('notes')
+    expect(q(odd, 'run-folded').textContent).toBe('notes')
+    expect(q(odd, 'status-icon').getAttribute('aria-label')).toBe('weird')
+    q(q(el, 'runs-group-completed'), 'list-group-toggle').click()
+    await flush()
+    const done = q(el, 'runs-group-completed').querySelector('[data-test="run-row"]')
+    expect(q(done, 'run-title').getAttribute('href')).toBe('/workspaces/w1/tasks/k1')
+    expect(q(done, 'run-title').hasAttribute('data-row')).toBe(true)
+    expect(q(done, 'run-place').textContent).toBe('backend')
+    expect(q(done, 'run-time').textContent).toMatch(/^\d+d ago$/)
+    expect(q(done, 'run-time').title).toMatch(/2026/)
+    expect(q(done, 'status-icon').getAttribute('aria-label')).toBe('Done')
   })
 
   it('edits the guidelines in place: Esc cancels, Cmd+Enter saves, a refusal keeps the form', async () => {
@@ -647,7 +663,20 @@ describe('EventDetailView', () => {
     await flush()
     expect(q(el, 'trigger-form')).toBeNull()
     await showTab(el, 'event-tab-runs')
-    expect(el.textContent).toContain('No tasks yet')
+    // With a trigger now, the empty list only says what will be here.
+    expect(q(el, 'runs-empty').textContent).toContain('No runs yet')
+    expect(q(el, 'runs-add-trigger')).toBeNull()
+    expect(q(el, 'runs').querySelector('input')).toBeNull()
+  })
+
+  it('offers the first trigger from an empty Runs tab', async () => {
+    serve(page({ [`GET ${E}/triggers`]: [[{ eventTriggers: [] }, 200]], [`GET ${E}/tasks`]: [[{ tasks: [] }, 200]] }))
+    const el = await mount(EventDetailView)
+    await showTab(el, 'event-tab-runs')
+    q(el, 'runs-add-trigger').click()
+    await flush()
+    expect(q(el, 'event-tab-triggers').querySelector('input').checked).toBe(true)
+    expect(q(el, 'trigger-form').textContent).toContain('New trigger')
   })
 
   it('shows each tab loading while its list is on the way', async () => {
@@ -658,7 +687,8 @@ describe('EventDetailView', () => {
     await showTab(el, 'event-tab-triggers')
     expect(el.textContent).toContain('Loading triggers…')
     await showTab(el, 'event-tab-runs')
-    expect(el.textContent).toContain('Loading tasks…')
+    expect(q(el, 'runs').textContent).toContain('Loading…')
+    expect(q(el, 'runs').querySelector('input')).toBeNull()
   })
 
   it('edits a trigger in a dialog, the list staying as it is', async () => {
@@ -732,18 +762,42 @@ describe('EventDetailView', () => {
     expect(push).toHaveBeenCalledWith('/events')
   })
 
-  it('pages the tasks ten at a time, using the workspaces already loaded', async () => {
-    const seen = serve(page({ [`GET ${E}/tasks`]: [[{ tasks: Array.from({ length: 12 }, (_, i) => task({ id: `k${i}`, createdAt: '' })) }, 200]] }))
+  it('lists every task, using the workspaces already loaded, and searches them', async () => {
+    const tasks = Array.from({ length: 12 }, (_, i) => task({ id: `k${i}`, title: `Run ${i}`, status: i % 2 ? 'ongoing' : 'blocked', workspaceId: i < 6 ? 'w1' : 'w2' }))
+    const seen = serve(page({ [`GET ${E}/tasks`]: [[{ tasks }, 200]] }))
     const pinia = createPinia()
     useWorkspaceStore(pinia).workspaces = workspaces
     const el = await mount(EventDetailView, {}, pinia)
     expect(calls(seen)).not.toContain(`GET ${API}/workspaces`)
     await showTab(el, 'event-tab-runs')
-    expect(qa(el, 'event-task')).toHaveLength(10)
-    const more = [...el.querySelectorAll('button')].find((b) => /Load More/i.test(b.textContent))
-    more.click()
+    expect(qa(el, 'run-row')).toHaveLength(12)
+    expect(qa(el, 'list-group-name').map((n) => n.textContent)).toEqual(['Ongoing', 'Blocked'])
+    // `/` finds the search, even from the tab just picked; it matches a title,
+    // a workspace or a status, and says when nothing does.
+    const tab = q(el, 'event-tab-runs').querySelector('input')
+    tab.focus()
+    keydown(tab, '/')
     await flush()
-    expect(qa(el, 'event-task')).toHaveLength(12)
+    const search = q(el, 'runs').querySelector('input[type="search"]')
+    expect(document.activeElement).toBe(search)
+    type(search, 'notes')
+    await flush()
+    expect(qa(el, 'run-row')).toHaveLength(6)
+    type(search, 'BLOCKED')
+    await flush()
+    expect(qa(el, 'list-group-name').map((n) => n.textContent)).toEqual(['Blocked'])
+    type(search, 'Run 11')
+    await flush()
+    expect(qa(el, 'run-row').map((r) => q(r, 'run-title').textContent)).toEqual(['Run 11'])
+    // ↓ from the search walks into the rows.
+    keydown(search, 'ArrowDown')
+    expect(document.activeElement).toBe(q(qa(el, 'run-row')[0], 'run-title'))
+    // Esc there leaves the row.
+    keydown(document.activeElement, 'Escape')
+    expect(document.activeElement).not.toBe(q(qa(el, 'run-row')[0], 'run-title'))
+    type(search, 'nothing like it')
+    await flush()
+    expect(q(el, 'runs-no-match').textContent).toBe('No run matches “nothing like it”.')
   })
 
   it('shows failed reads, and reloads quietly on a WebMCP change', async () => {
@@ -754,7 +808,9 @@ describe('EventDetailView', () => {
       [`GET ${API}/events`]: [[null, 500], [{ events }, 200]],
     }))
     const el = await mount(EventDetailView)
-    expect(toastMessages()).toEqual(expect.arrayContaining(['Failed to fetch event', 'Failed to fetch event triggers', 'Failed to fetch event tasks']))
+    expect(toastMessages()).toEqual(expect.arrayContaining(['Failed to fetch event', 'Failed to fetch event triggers']))
+    // The Runs tab says its own read failed, in place of a toast.
+    expect(toastMessages()).not.toContain('Failed to fetch event tasks')
     expect(q(el, 'event-delete')).toBeNull()
     notifyWebMCPChange()
     await flush()
@@ -762,5 +818,27 @@ describe('EventDetailView', () => {
     await showTab(el, 'event-tab-triggers')
     expect(qa(el, 'trigger-row')).toHaveLength(1)
     expect(calls(seen).filter((c) => c === `GET ${API}/workspaces`)).toHaveLength(1)
+  })
+
+  it('says the runs did not load, with Try again; a quiet reload that fails keeps the list', async () => {
+    serve(page({ [`GET ${E}/tasks`]: [[null, 500], [null, 500], [{ tasks: [task()] }, 200], [null, 500]] }))
+    const el = await mount(EventDetailView)
+    await showTab(el, 'event-tab-runs')
+    expect(q(el, 'runs-failed').textContent).toContain("The runs didn't load")
+    expect(q(el, 'runs-failed').textContent).toContain('Failed to fetch event tasks')
+    // A quiet reload that fails again keeps saying so, without a toast.
+    notifyWebMCPChange()
+    await flush()
+    expect(q(el, 'runs-failed')).not.toBeNull()
+    expect(toastMessages()).not.toContain('Failed to fetch event tasks')
+    q(el, 'runs-retry').click()
+    await flush()
+    expect(q(el, 'runs-failed')).toBeNull()
+    expect(q(el, 'runs-group-completed')).not.toBeNull()
+    // Once the list is on screen, a failed quiet reload keeps it, and toasts.
+    notifyWebMCPChange()
+    await flush()
+    expect(q(el, 'runs-group-completed')).not.toBeNull()
+    expect(toastMessages()).toContain('Failed to fetch event tasks')
   })
 })

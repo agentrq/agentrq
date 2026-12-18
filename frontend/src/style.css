@@ -346,3 +346,6 @@ a.pano-assignee { cursor: pointer; }
 @keyframes a2ui-changed { from { background-color: rgba(250, 204, 21, 0.35); } to { background-color: transparent; } }
 .a2ui-changed { animation: a2ui-changed 1.6s ease-out; border-radius: 4px; }
 @media (prefers-reduced-motion: reduce) { .a2ui-changed { animation: none; background-color: rgba(250, 204, 21, 0.2); } }
+
+/* A run status icon's running core fades to 45% and back (utils/runGlyphs.js); motion-safe only. */
+@keyframes run-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
