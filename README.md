@@ -608,7 +608,8 @@ Test coverage of each tested component, measured on `main` in November 2026. Whe
 | Desktop (shared code in `desktop/`) | 100% | — | `cd desktop && npm run test:coverage` |
 | `agentrqd` daemon (Go) | 87.2% | — | `cd daemon && go test ./... -cover` |
 | WebAssembly hooks (Go) | 100% | — | `cd wasm-hooks && go test ./... -cover` |
-| `agentrq-ws` CLI | 100% lines, 98.3% branches | 100% lines, 95% branches | `cd cli/agentrq-ws && npm run test:ci` |
+| `agentrq-ws` CLI (Rust) | 100% lines and functions | 100% lines and functions | `cd cli/agentrq-ws/rust && cargo llvm-cov` |
+| `agentrq-ws` npm launcher | 100% | 100% | `cd cli/agentrq-ws && npm run test:ci` |
 | Chrome extension | 100% | 100% | `cd plugins/chrome && npm run test:ci` |
 
 ## 🙌 Contributing

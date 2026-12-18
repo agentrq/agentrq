@@ -1,0 +1,30 @@
+{
+  "comment": "Signed by daemon/cmd/agentrqd-release manifest --name agentrq-ws, with a throwaway key",
+  "publicKey": "a66cf3844be0403c9aa7bad6ac63cabd848dfd8ab0a1df79dfc86f4790a2ff2e",
+  "manifest": {
+    "version": "1.2.3",
+    "artifacts": {
+      "darwin/arm64": {
+        "url": "https://github.com/agentrq/agentrq/releases/download/v1.2.3/agentrq-ws_darwin_arm64",
+        "sha256": "269133eac3b9b74b961b3117824593cc4979f467ef1855717586a0f4ef606644",
+        "size": 23
+      },
+      "linux/amd64": {
+        "url": "https://github.com/agentrq/agentrq/releases/download/v1.2.3/agentrq-ws_linux_amd64",
+        "sha256": "fa413f34b7f33df86c53ed85125f0ea5edb1fd3efd2d2e60e643859cc62b899d",
+        "size": 22
+      },
+      "linux/arm64": {
+        "url": "https://github.com/agentrq/agentrq/releases/download/v1.2.3/agentrq-ws_linux_arm64",
+        "sha256": "8e3430d5b9771b19fa45a8a4e15d9c340c7afbc29dbd31e50bb037310766bcb3",
+        "size": 22
+      },
+      "windows/amd64": {
+        "url": "https://github.com/agentrq/agentrq/releases/download/v1.2.3/agentrq-ws_windows_amd64.exe",
+        "sha256": "6b02119be805626a11f0a52db5d52af3b3865d6066c9c8dfac15d71a2a295685",
+        "size": 28
+      }
+    },
+    "signature": "af89554348106f11272f725873350fea363949c635625ca63c95e241933278f552ee47220ebc4a581c8eee61745d9e2d291bcd7f7f401ad026ef5be18f2c6609"
+  }
+}

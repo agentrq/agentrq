@@ -21,22 +21,51 @@ npx -y @agentrq/agentrq-ws@latest workspace
 An agent talks to its workspace over MCP, which is the right shape for an agent
 and the wrong shape for a person: every call is a JSON envelope, and every
 answer is tokens the agent pays for. The same seven tools are underneath this
-CLI, but a command is a line of shell and the answer is plain text.
+CLI, and on a server with teams `issue` and `project` as well, but a command is
+a line of shell and the answer is plain text.
 
 It is also the difference between reading an attachment and *handling* one — see
 below.
 
 ## Install
 
-Nothing to install: `npx -y @agentrq/agentrq-ws@latest <command>` fetches it on
-demand, and it has no runtime dependencies. To keep it around:
+Nothing to install: `npx -y @agentrq/agentrq-ws@latest <command>` works
+anywhere Node 20.6 or newer is. The first run downloads the `agentrq-ws` binary
+for this machine, a single static file for Linux, macOS or Windows on x86-64 or
+arm64, checks it against the release's signed manifest, and puts it in the cache
+directory below. Every later run starts it from there, and it keeps itself
+current.
+
+To keep it on your `PATH`:
 
 ```bash
 npm install -g @agentrq/agentrq-ws
 agentrq-ws help
 ```
 
-Node 20.6 or newer.
+Or skip Node: download the build for your machine from
+[the latest release](https://github.com/agentrq/agentrq/releases/latest)
+(`agentrq-ws_<os>_<arch>`), make it executable, and put it on your `PATH`.
+
+## Keeping up to date
+
+At most once an hour, before a command, it reads the latest release's manifest
+from GitHub and, when that names a newer version:
+
+1. checks the manifest's ed25519 signature against the release key built into
+   it, the key agentrqd's releases are signed with;
+2. downloads the build for this platform over https and checks its sha256 and
+   size against the signed manifest;
+3. runs the new build once with `--version`, and swaps it in only when it
+   answers with the version the release names;
+4. renames it over itself, which is atomic, and runs the command again on it.
+
+Anything that fails leaves the binary as it was: one line goes to stderr and
+the command still runs. A failed check is not retried for an hour. `help`,
+`--version` and `--help` never check, and `agentrq-ws update` checks
+right away. The time of the last check is kept in the user's cache directory
+(`$XDG_CACHE_HOME`, `~/Library/Caches` or `%LOCALAPPDATA%`, under
+`agentrq-ws`).
 
 ## Commands
 
@@ -73,6 +102,18 @@ Node 20.6 or newer.
 | `tools` | List the tools this workspace server offers |
 | `tools help [tool\|tool.action]` | The server's help: every tool, one tool's actions, or one action's payload with an example |
 | `call <tool> --args '{…}'` | Call any tool directly |
+| `issue search [q]` | Find a team's issues by text, `--project`, `--milestone`, `--status`, `--priority`, `--assignee`, `--worked-by`, `--parent` or `--blocked`; `--limit`/`--cursor` page |
+| `issue get <issueId>` | Read an issue, with its version |
+| `issue create <title> --project ID` | Open an issue, with `--description`, `--status`, `--priority`, `--milestone`, `--parent`, `--assignee` and `--due` |
+| `issue update <issueId> --version N` | Change an issue; only the fields given change |
+| `issue help [action]` | The server's help for its `issue` tool |
+| `project get <projectId>` | Read a project, with its milestones and version |
+| `project create <name>` | Start a project, with `--summary`, `--description`, `--status`, `--priority`, `--lead`, `--start`, `--target`, `--team` and `--issue-key` |
+| `project update <projectId> --version N` | Change a project; only the fields given change |
+| `project add-milestone <projectId> <name>` | Add a milestone, with `--description` and `--target` |
+| `project update-milestone <projectId> <milestoneId> --version N` | Change a milestone, `--sort-order` among them |
+| `project help [action]` | The server's help for its `project` tool |
+| `update` | Update this binary to the latest release now |
 
 Every command takes `--help`, and so does every family:
 
@@ -183,17 +224,30 @@ agentrq-ws workspace --config ../other/.mcp.json
 | --- | --- |
 | `AGENTRQ_WS_URL` | Use this server URL and ignore `.mcp.json` entirely |
 | `AGENTRQ_WS_SERVER` | Which server in `.mcp.json` to use |
+| `AGENTRQ_WS_NO_UPDATE` | Set to `1` to never update itself |
 
 ## Development
 
+The client is the Rust crate in [`rust/`](rust); this package is the launcher
+that installs and runs its release build.
+
 ```bash
 cd cli/agentrq-ws
-npm test                  # 203 tests, no network
-npm run test:coverage
+npm run test:ci                    # the launcher, every line and branch covered
+
+cd rust
+cargo test                         # unit tests, then the binary end to end
+cargo clippy --all-targets         # pedantic, and warnings fail CI
+cargo llvm-cov --summary-only      # CI requires every line covered
 ```
 
-The tests drive the whole path — argv, config loading, the MCP handshake, SSE
-framing, files on disk — with only the socket replaced.
+The launcher's tests verify a manifest that `agentrqd-release` itself signed,
+so the two cannot drift apart. The crate's unit tests drive every command
+against an MCP server in memory, and `rust/tests/binary.rs` runs the built
+binary against one on localhost. The update tests sign manifests with a key of
+their own; a release build is stamped with `AGENTRQ_WS_VERSION` and
+`AGENTRQ_WS_RELEASE_KEY`, and the published package carries the same key in
+`package.json`.
 
 ## License
 

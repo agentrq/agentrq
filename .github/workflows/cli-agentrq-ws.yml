@@ -136,17 +136,32 @@ jobs:
             echo "$NAME@$VERSION is new; publishing."
           fi
 
+      # The launcher verifies the binary it downloads with agentrqd's release
+      # key, the one the binaries are built with. A package without it can
+      # install nothing, so it is never published.
+      - name: Write the release key into the package
+        if: steps.release.outputs.published == 'false'
+        env:
+          KEY: ${{ secrets.AGENTRQD_RELEASE_PUBKEY }}
+        run: |
+          if ! printf '%s' "$KEY" | grep -qE '^[0-9a-f]{64}$'; then
+            echo "::error::AGENTRQD_RELEASE_PUBKEY must be the 64-hex-digit release public key."
+            exit 1
+          fi
+          npm pkg set "agentrq.releaseKey=$KEY"
+
       # A last check that what is about to be published actually runs, from the
-      # packed tarball rather than the working tree — `files` in package.json
-      # decides what ships, and leaving bin/ or src/ out of it would produce a
-      # package that installs and then does nothing.
-      - name: Verify the packed package runs
+      # packed tarball rather than the working tree: `files` in package.json
+      # decides what ships. It installs the latest release's binary into an
+      # empty cache, as a first run anywhere does, so it also proves that
+      # release verifies against the key in the package.
+      - name: Verify the packed package installs and runs the client
         if: steps.release.outputs.published == 'false'
         run: |
           npm pack --silent
           TARBALL="$(ls ./*.tgz)"
           mkdir -p /tmp/verify && tar -xzf "$TARBALL" -C /tmp/verify
-          node /tmp/verify/package/bin/agentrq-ws.js help | grep -q 'AgentRQ workspace client'
+          XDG_CACHE_HOME="$RUNNER_TEMP/cache" node /tmp/verify/package/bin/agentrq-ws.js help | grep -q 'AgentRQ workspace client'
           rm -f "$TARBALL"
 
       # Authenticated by the OIDC token above, not by a secret. npm attaches

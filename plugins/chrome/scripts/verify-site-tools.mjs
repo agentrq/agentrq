@@ -19,8 +19,11 @@
  *
  *   npm run verify:site-tools
  *
+ * It also builds agentrq-ws, the agent's client, which needs cargo.
+ *
  * PLAYWRIGHT_DIR points at a directory whose node_modules holds playwright(-core),
- * CHROMIUM at a Chrome binary, and AGENTRQ_SERVER_BIN at a prebuilt server.
+ * CHROMIUM at a Chrome binary, AGENTRQ_SERVER_BIN at a prebuilt server, and
+ * AGENTRQ_WS_BIN at a prebuilt agentrq-ws.
  */
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -31,12 +34,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { McpClient } from '../../../cli/agentrq-ws/src/mcp.js'
-
 const HERE = dirname(fileURLToPath(import.meta.url))
 const EXTENSION = join(HERE, '..')
 const REPO = join(EXTENSION, '../..')
-const CLI = join(REPO, 'cli/agentrq-ws/bin/agentrq-ws.js')
 const PAGE_TOOLS = 8
 const ALL_SITES = ['https://*/*', 'http://*/*']
 
@@ -144,6 +144,20 @@ async function buildServer(dir) {
   return out
 }
 
+/** agentrq-ws built from this checkout, never a release's: the client under test. */
+async function buildClient() {
+  if (process.env.AGENTRQ_WS_BIN) return process.env.AGENTRQ_WS_BIN
+  const crate = join(REPO, 'cli/agentrq-ws/rust')
+  await new Promise((resolve, reject) =>
+    execFile('cargo', ['build', '--release', '--locked'], { cwd: crate }, (err, _o, stderr) =>
+      err ? reject(new Error(`cargo build failed: ${stderr}`)) : resolve(),
+    ),
+  )
+  return join(crate, 'target/release', process.platform === 'win32' ? 'agentrq-ws.exe' : 'agentrq-ws')
+}
+
+let client
+
 function startServer(bin, port, dir) {
   const log = []
   const child = spawn(bin, [], {
@@ -171,8 +185,11 @@ function startServer(bin, port, dir) {
 /** Run agentrq-ws as an agent would; resolves with its exit code and output. */
 function agentrqWs(url, args) {
   return new Promise((resolve) => {
-    execFile(process.execPath, [CLI, ...args], { env: { ...process.env, AGENTRQ_WS_URL: url } }, (err, stdout, stderr) =>
-      resolve({ code: err ? (err.code ?? 1) : 0, out: (stdout + stderr).trim() }),
+    execFile(
+      client,
+      args,
+      { env: { ...process.env, AGENTRQ_WS_URL: url, AGENTRQ_WS_NO_UPDATE: '1' }, maxBuffer: 64 * 1024 * 1024 },
+      (err, stdout, stderr) => resolve({ code: err ? (err.code ?? 1) : 0, out: (stdout + stderr).trim(), stdout }),
     )
   })
 }
@@ -199,6 +216,7 @@ async function main() {
     const server = `http://127.0.0.1:${serverPort}`
     const site = `http://localhost:${pagePort}`
 
+    client = await buildClient()
     const backend = startServer(await buildServer(dir), serverPort, dir)
     cleanup.push(() => backend.child.kill())
     await until('the backend', () => fetch(`${server}/api/v1/auth/user`).then(() => true, () => false), 30000).catch((err) => {
@@ -375,14 +393,15 @@ async function main() {
     const out = await form.evaluate(() => document.getElementById('out').textContent)
     record('a click lands on the element', clicked.code === 0 && out === 'Ordered: blue shoes', `${JSON.stringify(clicked.out)}; the page says "${out}"`)
 
-    const client = new McpClient({ url: mcp })
-    const shot = (await client.callTool('siteTools', { action: 'call', payload: { taskId: task.id, site, tool: 'page.screenshot', arguments: {} } })).result
+    const args = { action: 'call', payload: { taskId: task.id, site, tool: 'page.screenshot', arguments: {} } }
+    const called = await agentrqWs(mcp, ['call', 'siteTools', '--args', JSON.stringify(args), '--json'])
+    const shot = called.code === 0 ? JSON.parse(called.stdout) : { content: [] }
     const image = shot.content.find((c) => c.type === 'image')
     const jpeg = image && Buffer.from(image.data, 'base64')
     record(
       'a screenshot reaches the agent as an image',
-      !shot.isError && image?.mimeType === 'image/jpeg' && jpeg[0] === 0xff && jpeg[1] === 0xd8,
-      `${shot.content.map((c) => c.type).join(' + ')}, ${jpeg?.length ?? 0} bytes`,
+      called.code === 0 && image?.mimeType === 'image/jpeg' && jpeg[0] === 0xff && jpeg[1] === 0xd8,
+      called.code === 0 ? `${shot.content.map((c) => c.type).join(' + ')}, ${jpeg?.length ?? 0} bytes` : called.out,
     )
 
     const leaving = call('page.navigate', { url: 'https://example.com/' })

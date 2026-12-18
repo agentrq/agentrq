@@ -1,7 +1,7 @@
 {
   "name": "@agentrq/agentrq-ws",
   "version": "0.27.8",
-  "description": "AgentRQ workspace client \u2014 drive an AgentRQ workspace from the command line, using the workspace's own .mcp.json",
+  "description": "AgentRQ workspace client: drive an AgentRQ workspace from the command line, using the workspace's own .mcp.json. Runs the agentrq-ws binary for this machine, which keeps itself at the latest signed release",
   "keywords": [
     "agentrq",
     "workspace",
@@ -24,7 +24,6 @@
     "agentrq-ws": "bin/agentrq-ws.js"
   },
   "exports": {
-    ".": "./src/index.js",
     "./package.json": "./package.json"
   },
   "files": [
@@ -39,6 +38,9 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude=test/** test/*.test.js",
-    "test:ci": "node --test --experimental-test-coverage --test-coverage-exclude=test/** --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=95 test/*.test.js"
+    "test:ci": "node --test --experimental-test-coverage --test-coverage-exclude=test/** --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 test/*.test.js"
+  },
+  "agentrq": {
+    "releaseKey": ""
   }
 }

@@ -414,7 +414,8 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 | 桌面端（`desktop/` 共享代码） | 100% | — | `cd desktop && npm run test:coverage` |
 | `agentrqd` 守护进程（Go） | 87.2% | — | `cd daemon && go test ./... -cover` |
 | WebAssembly hooks（Go） | 100% | — | `cd wasm-hooks && go test ./... -cover` |
-| `agentrq-ws` CLI | 行 100%，分支 98.3% | 行 100%，分支 95% | `cd cli/agentrq-ws && npm run test:ci` |
+| `agentrq-ws` CLI（Rust） | 行与函数 100% | 行与函数 100% | `cd cli/agentrq-ws/rust && cargo llvm-cov` |
+| `agentrq-ws` npm 启动器 | 100% | 100% | `cd cli/agentrq-ws && npm run test:ci` |
 | Chrome 扩展 | 100% | 100% | `cd plugins/chrome && npm run test:ci` |
 
 ## 贡献指南
