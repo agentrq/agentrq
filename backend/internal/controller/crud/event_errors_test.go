@@ -78,7 +78,7 @@ func TestCreateEventTrigger_RepositoryErrors(t *testing.T) {
 	t.Run("workspace access check fails", func(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetEvent(gomock.Any(), int64(100), testUserID).Return(model.Event{ID: 100}, nil)
-		e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(10), testUserID).Return(false, errEventDBDown)
+		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(10), testUserID).Return(model.Workspace{}, errEventDBDown)
 
 		if _, err := e.controller.CreateEventTrigger(context.Background(), req); !errors.Is(err, errEventDBDown) {
 			t.Fatalf("expected the access check error, got %v", err)
@@ -88,7 +88,7 @@ func TestCreateEventTrigger_RepositoryErrors(t *testing.T) {
 	t.Run("create fails", func(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetEvent(gomock.Any(), int64(100), testUserID).Return(model.Event{ID: 100}, nil)
-		e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(10), testUserID).Return(true, nil)
+		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(10), testUserID).Return(model.Workspace{ID: int64(10)}, nil)
 		e.idgen.EXPECT().NextID().Return(int64(200))
 		e.repo.EXPECT().CreateEventTrigger(gomock.Any(), gomock.Any()).Return(model.EventTrigger{}, errEventDBDown)
 
@@ -119,7 +119,7 @@ func TestListEventTriggers_RepositoryError(t *testing.T) {
 func TestUpdateEventTrigger_WorkspaceAccessCheckFails(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(200), testUserID).Return(model.EventTrigger{ID: 200, EventID: 100}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(10), testUserID).Return(false, errEventDBDown)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(10), testUserID).Return(model.Workspace{}, errEventDBDown)
 
 	_, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{
 		ID: 200, UserID: testUserIDStr, WorkspaceID: 10, Title: "Review",

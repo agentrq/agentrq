@@ -54,14 +54,7 @@ func (c *controller) checkTriggerTarget(ctx context.Context, t model.EventTrigge
 		if t.WorkspaceID == 0 {
 			return &entity.TriggerError{Message: "a trigger names the workspace it creates a task in, or a targetKind and targetId"}
 		}
-		ok, err := c.repository.CheckWorkspaceAccess(ctx, t.WorkspaceID, t.UserID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("workspace not found")
-		}
-		return nil
+		return c.checkActionWorkspace(ctx, t.WorkspaceID, t.UserID)
 	}
 	target := c.addOns.TriggerTarget(t.TargetKind)
 	switch {

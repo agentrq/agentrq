@@ -27,6 +27,7 @@ var (
 	textWorkspaces = []model.Workspace{
 		{ID: 20, Name: "doc"},
 		{ID: 21, Name: "blog"},
+		{ID: 22, Name: "doc-fork001", ForkOfID: 20},
 	}
 )
 
@@ -270,6 +271,13 @@ func TestReplaceWorkflowFromText_DocumentErrors(t *testing.T) {
 			lookups:  true,
 			wantLine: 3,
 			wantMsg:  `unknown workspace "ghost"`,
+		},
+		{
+			name:     "a fork",
+			text:     "workflow: release\nevent: code_changed\n- agent:doc\n  - event:doc_updated\n    - agent:doc-fork001\n",
+			lookups:  true,
+			wantLine: 5,
+			wantMsg:  `"doc-fork001" is a workspace fork, which a merge deletes`,
 		},
 		{
 			name:     "unknown emitted event",

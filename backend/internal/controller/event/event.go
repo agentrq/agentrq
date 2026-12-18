@@ -242,7 +242,8 @@ func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger,
 // SystemGetWorkspace does not filter archived workspaces, and a task created in
 // one is seen by nobody, so an archived target is skipped like a missing one.
 // Archiving deletes a workspace's triggers and steps; this covers a publish
-// that read them just before.
+// that read them just before. A fork is skipped too: none may be a target,
+// but one saved before that rule may still name one.
 func (c *controller) targetWorkspace(ctx context.Context, id int64, kind string, sourceID int64) (model.Workspace, bool) {
 	ws, err := c.repo.SystemGetWorkspace(ctx, id)
 	if err != nil {
@@ -251,6 +252,10 @@ func (c *controller) targetWorkspace(ctx context.Context, id int64, kind string,
 	}
 	if ws.ArchivedAt != nil {
 		zlog.Info().Int64("workspaceID", id).Int64(kind, sourceID).Msg("[event-consumer] workspace is archived, skipping")
+		return model.Workspace{}, false
+	}
+	if ws.ForkOfID != 0 {
+		zlog.Info().Int64("workspaceID", id).Int64(kind, sourceID).Msg("[event-consumer] workspace is a fork, skipping")
 		return model.Workspace{}, false
 	}
 	return ws, true

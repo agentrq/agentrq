@@ -3133,6 +3133,9 @@ const (
 	ErrForkInherited err = "setting is inherited"
 	// ErrNotAFork: only a fork can be merged.
 	ErrNotAFork err = "workspace is not a fork"
+	// ErrForkTarget: an event trigger or a workflow step creates its tasks
+	// in a workspace that stays, never in a fork, which a merge deletes.
+	ErrForkTarget err = "fork cannot take an event's tasks"
 	// ErrForkAgentRunning: a merge is refused while the fork's agent cannot
 	// be stopped, or it would keep working, token on disk, for a workspace
 	// that is gone.

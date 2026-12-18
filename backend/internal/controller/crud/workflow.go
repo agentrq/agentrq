@@ -173,12 +173,8 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 		return nil, fmt.Errorf("event not found")
 	}
 
-	ok, err := c.repository.CheckWorkspaceAccess(ctx, req.WorkspaceID, uid)
-	if err != nil {
+	if err := c.checkActionWorkspace(ctx, req.WorkspaceID, uid); err != nil {
 		return nil, err
-	}
-	if !ok {
-		return nil, fmt.Errorf("workspace not found")
 	}
 
 	if req.Title == "" {

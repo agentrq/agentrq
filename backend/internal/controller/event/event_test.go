@@ -522,6 +522,23 @@ func TestProcessEvent_ArchivedTargetsAreSkipped(t *testing.T) {
 	}
 }
 
+// No trigger or step may target a fork, but one saved before that rule may
+// still name one: it is skipped on both paths, like an archived workspace.
+func TestProcessEvent_ForkTargetsAreSkipped(t *testing.T) {
+	c, mockRepo, _, _ := newTestController(t)
+
+	mockRepo.EXPECT().
+		SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
+		Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 10, Title: "fork step", Assignee: "agent"}}, nil)
+	mockRepo.EXPECT().
+		SystemListEventTriggersByEventID(gomock.Any(), int64(42)).
+		Return([]model.EventTrigger{{ID: 3, EventID: 42, WorkspaceID: 10, Title: "fork trigger", Assignee: "agent"}}, nil)
+	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100, ForkOfID: 9}, nil).Times(2)
+
+	// No CreateTask call expected.
+	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42, Name: "code_changed", WorkflowID: 7})
+}
+
 func TestProcessEvent_WorkflowStepWorkspaceNotFound(t *testing.T) {
 	c, mockRepo, _, _ := newTestController(t)
 

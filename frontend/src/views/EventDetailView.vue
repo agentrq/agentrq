@@ -11,6 +11,7 @@ import { getEvent, updateEvent, deleteEvent, fetchEvents, fetchEventTriggers, cr
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import { useWorkspaceStore } from '../stores/workspaceStore'
+import { isFork } from '../composables/useWorkspaceForks'
 import { useTooltipStore } from '../stores/tooltipStore'
 import { triggerWorkspaceTooltip, workspaceLabel } from '../composables/useWorkflowLabels'
 import { taskDotClass } from '../composables/useTaskStatusStyle'
@@ -218,6 +219,9 @@ const workspacesById = computed(() => {
   return map
 })
 
+// A trigger's workspace: never a fork, which the server refuses.
+const triggerWorkspaces = computed(() => workspaceStore.workspaces.filter((ws) => !isFork(ws)))
+
 function workspaceName(wsId) {
   return workspaceLabel(workspacesById.value, wsId)
 }
@@ -385,7 +389,7 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
           </PageActionButton>
         </div>
 
-        <EventTriggerForm v-if="showNewTrigger" class="mb-3" :workspaces="workspaceStore.workspaces" :sources="sources" :events="allEvents"
+        <EventTriggerForm v-if="showNewTrigger" class="mb-3" :workspaces="triggerWorkspaces" :sources="sources" :events="allEvents"
           :busy="submittingTrigger" @submit="handleSubmitTrigger" @cancel="closeTriggerForm" />
 
         <div v-if="loadingTriggers" class="py-4">
@@ -401,7 +405,7 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
         </div>
         <ul v-else class="space-y-2" aria-label="Triggers">
           <li v-for="t in triggers" :key="t.id" data-test="trigger-row">
-            <EventTriggerForm v-if="editingTriggerId === t.id" :trigger="t" :workspaces="workspaceStore.workspaces" :sources="sources" :events="allEvents"
+            <EventTriggerForm v-if="editingTriggerId === t.id" :trigger="t" :workspaces="triggerWorkspaces" :sources="sources" :events="allEvents"
               :busy="submittingTrigger" @submit="handleSubmitTrigger" @cancel="closeTriggerForm" />
             <div v-else
               class="group flex items-start gap-3 px-4 py-3 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl hover:border-gray-200 dark:hover:border-zinc-700 transition-colors">

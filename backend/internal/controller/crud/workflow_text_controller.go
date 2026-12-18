@@ -95,7 +95,7 @@ func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.Rep
 	if err != nil {
 		return nil, err
 	}
-	workspaceIDs, err := c.workspaceIDsByName(ctx, uid)
+	workspaces, err := c.workspacesByName(ctx, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.Rep
 	if !ok {
 		return nil, textErr(0, "unknown event %q; create it first", parsed.StartEvent)
 	}
-	if err := validateTextNames(parsed.Roots, eventIDs, workspaceIDs); err != nil {
+	if err := validateTextNames(parsed.Roots, eventIDs, workspaces); err != nil {
 		return nil, err
 	}
 
@@ -135,7 +135,7 @@ func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.Rep
 			WorkflowID:  req.ID,
 			UserID:      uid,
 			EventID:     eventIDs[ts.EventName],
-			WorkspaceID: workspaceIDs[ts.WorkspaceName],
+			WorkspaceID: workspaces[ts.WorkspaceName].ID,
 			EmitEventID: eventIDs[ts.EmitEventName],
 			// Text mode cannot express a per-step template, so the title names
 			// the triggering event and the body forwards its payload.
@@ -164,18 +164,22 @@ func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.Rep
 	}, nil
 }
 
-// validateTextNames walks the tree reporting the first unknown name with the
-// line that introduced it, so the editor can mark the exact row.
-func validateTextNames(agents []*TextNode, eventIDs map[string]int64, workspaceIDs map[string]int64) error {
+// validateTextNames walks the tree reporting the first unknown name, or fork,
+// with the line that introduced it, so the editor can mark the exact row.
+func validateTextNames(agents []*TextNode, eventIDs map[string]int64, workspaces map[string]model.Workspace) error {
 	for _, agent := range agents {
-		if _, ok := workspaceIDs[agent.Name]; !ok {
+		ws, ok := workspaces[agent.Name]
+		if !ok {
 			return textErr(agent.Line, "unknown workspace %q", agent.Name)
+		}
+		if ws.ForkOfID != 0 {
+			return textErr(agent.Line, "%s", forkTargetMessage(agent.Name))
 		}
 		for _, emitted := range agent.Children {
 			if _, ok := eventIDs[emitted.Name]; !ok {
 				return textErr(emitted.Line, "unknown event %q; create it first", emitted.Name)
 			}
-			if err := validateTextNames(emitted.Children, eventIDs, workspaceIDs); err != nil {
+			if err := validateTextNames(emitted.Children, eventIDs, workspaces); err != nil {
 				return err
 			}
 		}
@@ -221,14 +225,14 @@ func (c *controller) workspaceNamesByID(ctx context.Context, userID int64) (map[
 	return names, nil
 }
 
-func (c *controller) workspaceIDsByName(ctx context.Context, userID int64) (map[string]int64, error) {
+func (c *controller) workspacesByName(ctx context.Context, userID int64) (map[string]model.Workspace, error) {
 	workspaces, err := c.repository.ListWorkspaces(ctx, userID, false)
 	if err != nil {
 		return nil, err
 	}
-	ids := make(map[string]int64, len(workspaces))
+	byName := make(map[string]model.Workspace, len(workspaces))
 	for _, w := range workspaces {
-		ids[w.Name] = w.ID
+		byName[w.Name] = w
 	}
-	return ids, nil
+	return byName, nil
 }
