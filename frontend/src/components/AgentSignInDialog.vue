@@ -18,6 +18,7 @@ import CopyField from './CopyField.vue'
 import { useAgentSignIn, wayLabel } from '../composables/useAgentSignIn'
 import { useEventBus } from '../useEventBus'
 import { safeHref } from '../composables/useExtensionView'
+import { noAutofill } from '../utils/secretFields'
 import { CANCEL_BUTTON, COMPACT_SECONDARY_BUTTON, ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON } from '../utils/formStyles'
 
 const props = defineProps({
@@ -158,7 +159,7 @@ function retry() {
             <li v-else-if="login.asksForCode" class="space-y-2">
               <label for="agent-sign-in-code" :class="LABEL"><span class="text-gray-400 dark:text-zinc-500">2.</span> Paste the code the page shows</label>
               <input id="agent-sign-in-code" ref="codeField" v-model="code" type="text" :disabled="step === 'checking'" data-test="agent-sign-in-code"
-                     autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"
+                     v-bind="noAutofill()" spellcheck="false" autocapitalize="off" autocorrect="off"
                      placeholder="Code" :class="[FIELD, 'font-mono max-sm:text-base']" />
             </li>
           </ol>
@@ -181,7 +182,7 @@ function retry() {
           </div>
           <div class="relative">
             <input id="agent-sign-in-key" v-model="key" :type="reveal ? 'text' : 'password'" data-test="agent-sign-in-key-field"
-                   autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"
+                   v-bind="noAutofill(!reveal)" spellcheck="false" autocapitalize="off" autocorrect="off"
                    placeholder="Paste it here" :class="[FIELD, 'pr-16 font-mono max-sm:text-base']" />
             <button type="button" :aria-pressed="reveal" :aria-label="reveal ? 'Hide key' : 'Show key'" @click="reveal = !reveal"
                     class="absolute inset-y-0 right-0 px-3 text-[11px] font-semibold text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white">
