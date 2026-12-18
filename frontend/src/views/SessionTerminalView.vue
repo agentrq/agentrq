@@ -12,7 +12,7 @@
  * and scrolls its own contents, which is what a terminal is supposed to do.
  * Before this it sized itself to its output and pushed the page down forever.
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON, QUIET_DANGER_COLORS, SECONDARY_COLORS, ICON_BUTTON } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import SessionTerminal from '../components/SessionTerminal.vue'
@@ -26,7 +26,9 @@ import {
 import { useEventBus } from '../useEventBus'
 import { useStreamReconnect } from '../composables/useStreamReconnect'
 import { useToasts } from '../composables/useToasts'
-import { killSession } from '../api'
+import { getMachine, killSession } from '../api'
+import AgentSignInDialog from '../components/AgentSignInDialog.vue'
+import { authNotice, needsAuth } from '../utils/agentAuthNotice'
 import { useSessionRestart, canRestart, restartLabel, sessionConfirm } from '../composables/useSessionRestart'
 import DeleteModal from '../components/DeleteModal.vue'
 import SessionActionIcon from '../components/SessionActionIcon.vue'
@@ -46,6 +48,28 @@ const { session, loading, others, ended, shownStatus, title, subtitle, titleIsWo
 function onStatus(next) {
   view.status.value = next
 }
+
+// The agent waits on a sign-in or failed one: its output says so while it
+// runs, or why it failed to start says so after. Its own words point to a
+// terminal on the machine; the notice points here instead, or, on an
+// agentrqd too old to sign agents in, to updating it.
+const authSeen = ref(false)
+const wantsAuth = computed(() => authSeen.value || needsAuth(session.value?.error))
+const authMachine = ref(null)
+watch(wantsAuth, async (yes) => {
+  const id = session.value?.machineId
+  if (!yes || !id) return
+  try {
+    authMachine.value = (await getMachine(id))?.machine ?? null
+  } catch {
+    authMachine.value = null
+  }
+  // Unread, the version is unknown: Sign in, whose dialog says so itself
+  // when the machine cannot.
+  authMachine.value ??= { id, name: machineLabel.value }
+})
+const notice = computed(() => (wantsAuth.value && authMachine.value ? authNotice(authMachine.value) : null))
+const signingIn = ref(false)
 
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
 useStreamReconnect(isConnected, view.load)
@@ -205,6 +229,31 @@ function confirmAction() {
       </div>
     </div>
 
+    <!-- Above the terminal and above its end alike: a failed sign-in usually
+         ends the session, and the way forward outlives it. -->
+    <div
+      v-if="notice"
+      role="status"
+      data-test="agent-auth-notice"
+      class="shrink-0 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 px-4 py-3"
+    >
+      <p class="text-sm font-bold text-amber-900 dark:text-amber-200">{{ notice.text }}</p>
+      <button v-if="notice.update" data-test="agent-auth-update" @click="router.push(machineHref)" :class="PRIMARY_BUTTON">
+        Update daemon
+      </button>
+      <button v-else-if="session?.agent" data-test="agent-auth-sign-in" @click="signingIn = true" :class="PRIMARY_BUTTON">
+        Sign in
+      </button>
+    </div>
+    <AgentSignInDialog
+      v-if="notice && !notice.update && session?.agent"
+      :show="signingIn"
+      :agent="{ id: session.agent }"
+      :machine="authMachine"
+      :workspace-id="session.workspaceId ?? ''"
+      @close="signingIn = false"
+    />
+
     <!-- A terminal that has ended says so. A blank rectangle is the worst
          version of this: it looks exactly like one that is simply quiet. -->
     <div
@@ -243,6 +292,7 @@ function confirmAction() {
       :ended="ended"
       @status="onStatus"
       @control="view.handleControl"
+      @auth="authSeen = true"
     >
       <template #title>
         <span class="flex items-center gap-2 min-w-0">

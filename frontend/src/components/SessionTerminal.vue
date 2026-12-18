@@ -59,13 +59,16 @@ import {
 } from '../composables/useTerminalView'
 import { TERMINAL_KEYS, pressKey, pasteClipboard } from '../composables/useTerminalKeys'
 import { terminalSocketUrl } from '../api'
+import { authWatcher } from '../utils/agentAuthNotice'
 
 const props = defineProps({
   sessionId: { type: String, required: true },
   /** Stops the terminal accepting input once the session is over. */
   ended: { type: Boolean, default: false },
 })
-const emit = defineEmits(['status', 'control', 'exit'])
+const emit = defineEmits(['status', 'control', 'exit', 'auth'])
+// Told once, when the agent's output says it waits on a sign-in or failed one.
+const watchAuth = authWatcher(() => emit('auth'))
 
 const host = ref(null)
 const failed = ref('')
@@ -154,7 +157,10 @@ onMounted(async () => {
     // after the first minute, which is the failure nobody would think to look
     // for on a terminal left open all afternoon.
     connect: async () => new WebSocket(await terminalSocketUrl(props.sessionId)),
-    onOutput: (bytes) => term.write(bytes),
+    onOutput: (bytes) => {
+      term.write(bytes)
+      watchAuth(bytes)
+    },
     onReplay: () => term.reset(),
     onControl: (payload) => emit('control', payload),
     onExit: (code) => emit('exit', code),

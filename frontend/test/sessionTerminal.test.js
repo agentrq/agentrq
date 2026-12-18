@@ -23,6 +23,8 @@ const terms = []
 /** What reached the session as input, and the cursor mode the terminal reports. */
 const sent = []
 let applicationCursor = false
+/** What the terminal handed the session, to play output into it. */
+let sessionOpts = null
 
 // jsdom has no ResizeObserver; without this the mount throws.
 globalThis.ResizeObserver = class {
@@ -106,7 +108,7 @@ vi.mock('../src/api', () => ({
 
 vi.mock('../src/composables/useTerminalSession', () => ({
   VIEWER_SESSION: 0,
-  useTerminalSession: () => ({
+  useTerminalSession: (opts) => (sessionOpts = opts, {
     open: () => {},
     close: () => {},
     sendInput: (data) => sent.push(data),
@@ -120,11 +122,11 @@ const { TERMINAL_DARK_THEME, TERMINAL_LIGHT_THEME, LIGHT_MINIMUM_CONTRAST } = aw
 )
 
 /** Mount it into the jsdom the suite already runs in. */
-function mount({ ended = false } = {}) {
+function mount({ ended = false, onAuth } = {}) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   const app = createApp({
-    render: () => h(SessionTerminal, { sessionId: 'abc123', ended }),
+    render: () => h(SessionTerminal, { sessionId: 'abc123', ended, onAuth }),
   })
   app.mount(el)
   return { app, el }
@@ -332,5 +334,20 @@ describe('the theme', () => {
     html.classList.add('dark')
     await tick()
     expect(terms[0].options.theme).toBe(TERMINAL_LIGHT_THEME)
+  })
+})
+
+describe('a sign-in the agent waits on', () => {
+  it("is told once the agent's output says so", async () => {
+    sessionOpts = null
+    const onAuth = vi.fn()
+    const { app } = mount({ onAuth })
+    await vi.waitFor(() => expect(sessionOpts).toBeTruthy())
+    const out = (s) => sessionOpts.onOutput(new TextEncoder().encode(s))
+    out('agent starting\r\n')
+    expect(onAuth).not.toHaveBeenCalled()
+    out('[auth] The agent requires authentication (oauth-personal); waiting for sign-in...\r\n')
+    expect(onAuth).toHaveBeenCalledTimes(1)
+    app.unmount()
   })
 })

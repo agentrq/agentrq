@@ -77,6 +77,7 @@ export default defineConfig({
         'src/views/LicenseLockedView.vue',
         'src/components/LicenseGraceBanner.vue',
         'src/utils/licenseLock.js',
+        'src/utils/agentAuthNotice.js',
         'src/components/SessionActionIcon.vue',
         'src/composables/useOverlayOpen.js',
         'src/composables/useEscapeKey.js',
