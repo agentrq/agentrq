@@ -156,10 +156,10 @@ import {
 } from '../composables/useDirectoryPicker';
 import {
   DEFAULT_SELF_LEARNING_LOOP_NOTE,
-  DEFAULT_WORKSPACE_MISSION,
   canCreateWorkspace,
   emptyWorkspaceForm,
 } from '../utils/workspaceForm';
+import { DEFAULT_WORKSPACE_MISSION } from '../utils/missionTemplates';
 import { FIELD, PRIMARY_BUTTON } from '../utils/formStyles';
 
 const router = useRouter();

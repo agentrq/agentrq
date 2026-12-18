@@ -34,8 +34,8 @@ import WorkspaceFormView from '../src/views/WorkspaceFormView.vue';
 import WorkspaceView from '../src/views/WorkspaceView.vue';
 import { usePlatformStore } from '../src/stores/platformStore';
 import { useToasts } from '../src/composables/useToasts';
-import { DEFAULT_SELF_LEARNING_LOOP_NOTE, DEFAULT_WORKSPACE_MISSION } from '../src/utils/workspaceForm';
-import { MISSION_CATEGORIES } from '../src/utils/missionTemplates';
+import { DEFAULT_SELF_LEARNING_LOOP_NOTE } from '../src/utils/workspaceForm';
+import { DEFAULT_WORKSPACE_MISSION, MISSION_CATEGORIES, WORKSPACE_WORKING_RULES } from '../src/utils/missionTemplates';
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
 
@@ -193,8 +193,15 @@ describe('the create-workspace page', () => {
   it('pre-fills the mission from a category and speciality, and the text stays editable', async () => {
     await mount();
     const coding = MISSION_CATEGORIES.find((c) => c.id === 'coding');
+    // The default mission is Coding > Full Stack, so the picker opens on Coding.
+    expect(button('Full Stack').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Sales')).toBeUndefined();
+
+    $('button[title="Back to all categories"]').click();
+    await settle();
     for (const c of MISSION_CATEGORIES) expect(button(c.label)).toBeDefined();
-    expect(button('General').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Coding').getAttribute('aria-pressed')).toBe('true');
+    expect(button('General').getAttribute('aria-pressed')).toBe('false');
     expect(button('iOS')).toBeUndefined();
 
     button('Coding').click();
@@ -216,7 +223,7 @@ describe('the create-workspace page', () => {
     button('General').click();
     await settle();
     expect(button('General').getAttribute('aria-pressed')).toBe('true');
-    expect($('#workspaceMission').value).toBe(DEFAULT_WORKSPACE_MISSION);
+    expect($('#workspaceMission').value).toBe(WORKSPACE_WORKING_RULES);
     button('Undo').click();
     await settle();
     expect($('#workspaceMission').value).toBe('My own words.');

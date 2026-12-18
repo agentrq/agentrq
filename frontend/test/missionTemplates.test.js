@@ -9,9 +9,14 @@
 
 import { describe, it, expect } from 'vitest';
 import { ref, nextTick } from 'vue';
-import { MISSION_CATEGORIES, findMissionTemplate, isUntouchedMission } from '../src/utils/missionTemplates';
+import {
+  DEFAULT_WORKSPACE_MISSION,
+  MISSION_CATEGORIES,
+  WORKSPACE_WORKING_RULES,
+  findMissionTemplate,
+  isUntouchedMission,
+} from '../src/utils/missionTemplates';
 import { useMissionPicker } from '../src/composables/useMissionPicker';
-import { DEFAULT_WORKSPACE_MISSION, WORKSPACE_WORKING_RULES } from '../src/utils/workspaceForm';
 
 const category = (id) => MISSION_CATEGORIES.find((c) => c.id === id);
 const sub = (catId, id) => category(catId).subcategories.find((s) => s.id === id);
@@ -44,7 +49,7 @@ describe('MISSION_CATEGORIES', () => {
     const missions = MISSION_CATEGORIES.flatMap((c) => c.subcategories.map((s) => s.mission));
     expect(new Set(missions).size).toBe(missions.length);
     expect(sub('coding', 'ios').mission.split('\n')[0]).toBe('This workspace is for iOS app development (Coding).');
-    for (const m of missions.filter((m) => m !== DEFAULT_WORKSPACE_MISSION)) {
+    for (const m of missions.filter((m) => m !== WORKSPACE_WORKING_RULES)) {
       expect(m.startsWith('This workspace is for ')).toBe(true);
       expect(m).toContain('**Focus**\n- ');
       expect(m).toContain(WORKSPACE_WORKING_RULES);
@@ -53,7 +58,7 @@ describe('MISSION_CATEGORIES', () => {
 
   it('ends coding missions with the pull request checklist, and every other mission with the working rules', () => {
     for (const c of MISSION_CATEGORIES) {
-      for (const s of c.subcategories.filter((s) => s.mission !== DEFAULT_WORKSPACE_MISSION)) {
+      for (const s of c.subcategories) {
         if (c.id === 'coding') {
           expect(s.mission).toContain(`${WORKSPACE_WORKING_RULES}\n\n**Pull requests**\n`);
           expect(s.mission.endsWith('- AgentRQ Task ID: <task ID>')).toBe(true);
@@ -65,10 +70,11 @@ describe('MISSION_CATEGORIES', () => {
     }
   });
 
-  it('makes the form\'s default mission the General template', () => {
+  it('makes the form\'s default mission the Coding > Full Stack template, and General the working rules alone', () => {
+    expect(sub('coding', 'full-stack').mission).toBe(DEFAULT_WORKSPACE_MISSION);
+    expect(findMissionTemplate(DEFAULT_WORKSPACE_MISSION)).toEqual({ categoryId: 'coding', subcategoryId: 'full-stack' });
     expect(category('general').subcategories).toHaveLength(1);
-    expect(sub('general', 'general').mission).toBe(DEFAULT_WORKSPACE_MISSION);
-    expect(findMissionTemplate(DEFAULT_WORKSPACE_MISSION)).toEqual({ categoryId: 'general', subcategoryId: 'general' });
+    expect(sub('general', 'general').mission).toBe(WORKSPACE_WORKING_RULES);
   });
 
   it('keeps legal templates from passing for legal advice', () => {
@@ -122,10 +128,10 @@ describe('useMissionPicker', () => {
     expect(picker.holdsSelection(category('sales'))).toBe(false);
   });
 
-  it('starts on the category row with General chosen for the default mission, and opens on another template', () => {
+  it('opens on Coding with Full Stack chosen for the default mission, and on another template\'s category', () => {
     const fresh = useMissionPicker(ref(DEFAULT_WORKSPACE_MISSION));
-    expect(fresh.openCategory.value).toBeNull();
-    expect(fresh.holdsSelection(category('general'))).toBe(true);
+    expect(fresh.openCategory.value.id).toBe('coding');
+    expect(fresh.isSelected(category('coding'), sub('coding', 'full-stack'))).toBe(true);
     expect(useMissionPicker(ref(sub('coding', 'android').mission)).openCategory.value.id).toBe('coding');
   });
 

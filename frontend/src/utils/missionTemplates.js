@@ -2,7 +2,14 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { DEFAULT_WORKSPACE_MISSION, WORKSPACE_WORKING_RULES } from './workspaceForm';
+/**
+ * The working rules every suggested mission ends with; on their own they are
+ * the General template.
+ */
+export const WORKSPACE_WORKING_RULES = `**Working rules**
+- Keep the human up to date at every milestone: they only see what you send through AgentRQ.
+- When you are blocked, or a decision is the human's to make, ask rather than guess.
+- Before marking a task completed, summarise what you changed and why.`;
 
 /**
  * Suggested missions, by category and then by speciality. They only pre-fill
@@ -14,8 +21,7 @@ const CATALOGUE = [
     id: 'general',
     label: 'General',
     subcategories: [
-      // The form's own default, so a new workspace starts with General chosen.
-      { id: 'general', label: 'General Purpose', mission: DEFAULT_WORKSPACE_MISSION },
+      { id: 'general', label: 'General Purpose', mission: WORKSPACE_WORKING_RULES },
     ],
   },
   {
@@ -414,12 +420,21 @@ export const MISSION_CATEGORIES = CATALOGUE.map((category) => ({
 const ALL_MISSIONS = MISSION_CATEGORIES.flatMap((c) => c.subcategories.map((s) => s.mission));
 
 /**
+ * The mission a new workspace's form starts with: the Coding > Full Stack
+ * template, so the picker opens on it. Only the form offers it; a workspace
+ * created elsewhere without one keeps none.
+ */
+export const DEFAULT_WORKSPACE_MISSION = MISSION_CATEGORIES
+  .find((c) => c.id === 'coding').subcategories
+  .find((s) => s.id === 'full-stack').mission;
+
+/**
  * Whether a mission can be replaced by a template without losing anything:
  * it is empty, the form's default, or a template nobody has edited since.
  */
 export function isUntouchedMission(text) {
   const trimmed = (text ?? '').trim();
-  return trimmed === '' || trimmed === DEFAULT_WORKSPACE_MISSION || ALL_MISSIONS.includes(trimmed);
+  return trimmed === '' || ALL_MISSIONS.includes(trimmed);
 }
 
 /** The category and speciality whose template the text is, unedited, or null. */

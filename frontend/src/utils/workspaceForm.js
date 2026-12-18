@@ -2,6 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { DEFAULT_WORKSPACE_MISSION } from './missionTemplates';
+
 /**
  * The self-learning loop note a new workspace starts with. The server applies
  * the same text to a workspace created with none, so a workspace made over MCP
@@ -18,22 +20,6 @@ export const DEFAULT_SELF_LEARNING_LOOP_NOTE = `Just before marking the task as 
 - Learn only from the default branch, never your unmerged changes. Steps to repeat (posting to X or YouTube) go in a skill, not memory.
 - Update the memory or skill that already covers the topic rather than adding a near-duplicate, and rewrite any older note the new lesson contradicts.
 - Keep memory small: the rule, not the story, a line or two linked from the memory index. If nothing was learned, save nothing.`;
-
-/**
- * The working rules every suggested mission ends with, the default one and
- * each category's template alike.
- */
-export const WORKSPACE_WORKING_RULES = `**Working rules**
-- Keep the human up to date at every milestone: they only see what you send through AgentRQ.
-- When you are blocked, or a decision is the human's to make, ask rather than guess.
-- Before marking a task completed, summarise what you changed and why.`;
-
-/**
- * The mission a new workspace's form starts with: the working rules most
- * workspaces want anyway, which is also the General template. Only the form
- * offers it; a workspace created elsewhere without one keeps none.
- */
-export const DEFAULT_WORKSPACE_MISSION = WORKSPACE_WORKING_RULES;
 
 /** A blank create-workspace form, with the default mission and note filled in to edit. */
 export function emptyWorkspaceForm() {
