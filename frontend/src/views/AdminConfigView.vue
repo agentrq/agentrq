@@ -199,6 +199,9 @@ provide('configBaseUrl', appUrl)
 // The addresses a sign-in finishes at, appUrl's first: the home region has two.
 const signInUrls = ref([])
 provide('configSignInUrls', signInUrls)
+// In a region, the address app.baseUrl left empty stands for, which the
+// server sends with the app block, as stored: the field's placeholder.
+provide('configDefaultBaseUrl', computed(() => blocks.value?.find((b) => b.key === 'app')?.defaultBaseUrl ?? ''))
 const stored = (key) => blocks.value.find((b) => b.key === key).value
 const dirty = (key) => key !== CLUSTER && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))

@@ -74,6 +74,7 @@
     <input v-else :value="String(values[node.key] ?? '')"
            @input="$emit('input', { key: node.key, value: $event.target.value })"
            :type="node.input === 'secret' ? 'password' : node.input === 'number' ? 'number' : 'text'"
+           v-bind="node.input === 'secret' ? noAutofill(true) : {}"
            :placeholder="node.placeholder"
            class="px-2.5 py-1.5 text-[12px] rounded-sm border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-gray-900 dark:text-white focus:outline-none focus:border-gray-400 dark:focus:border-zinc-600" />
   </label>
@@ -144,6 +145,7 @@
  */
 import { computed } from 'vue';
 import { DANGER_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
+import { noAutofill } from '../utils/secretFields';
 
 import DiagramBlock from './DiagramBlock.vue';
 

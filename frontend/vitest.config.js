@@ -171,6 +171,8 @@ export default defineConfig({
         'src/components/AdminLayout.vue',
         'src/views/AdminConfigView.vue',
         'src/components/AdminConfigFields.vue',
+        'src/components/SecretRevealButton.vue',
+        'src/utils/secretFields.js',
         'src/utils/adminConfigHelp.js',
         'src/composables/useAdminStats.js',
         'src/composables/useUiTelemetry.js',

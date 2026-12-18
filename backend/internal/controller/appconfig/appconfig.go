@@ -86,6 +86,10 @@ type (
 		// SignInURLs, if set, are the web app's addresses a sign-in finishes
 		// at under a config.
 		SignInURLs func(config.Service) []string
+		// DefaultBaseURL, if set, is the address app.baseUrl left at its
+		// default takes under a config, none where that is the default
+		// itself, and whether app.baseUrl is left so.
+		DefaultBaseURL func(config.Service) (url string, inUse bool)
 		// Saved, if set, is told of each block saved, with the config it
 		// makes, for a setting that takes effect at once.
 		Saved func(key string, next config.Service)
@@ -99,6 +103,7 @@ type (
 		addOns map[string]entity.AppConfigurationAddOn
 		appURL func(config.Service) string
 		signIn func(config.Service) []string
+		defURL func(config.Service) (string, bool)
 		saved  func(key string, next config.Service)
 	}
 )
@@ -108,7 +113,7 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.workspaceTokenKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, appURL: p.AppURL, signIn: p.SignInURLs, saved: p.Saved}, nil
+	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -168,7 +173,7 @@ func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error
 	out := make([]entity.AppConfiguration, 0, len(stored))
 	for _, key := range c.keys() {
 		if val, ok := stored[key]; ok {
-			out = append(out, entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)})
+			out = append(out, c.shown(key, val, cfg))
 		}
 	}
 	return out, nil
@@ -208,7 +213,31 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	if c.saved != nil {
 		c.saved(rq.Key, next)
 	}
-	return &entity.AppConfiguration{Key: rq.Key, Value: masked(val), Env: c.env(rq.Key), AppURL: c.appURLFor(rq.Key, next), SignInURLs: c.signInURLsFor(rq.Key, next), AddOn: c.addOn(rq.Key)}, nil
+	shown := c.shown(rq.Key, val, next)
+	return &shown, nil
+}
+
+// shown is the block key, stored as val, as the admin page is sent it under
+// cfg: its secrets masked, with the addresses it decides. In a region, an
+// app.baseUrl left at its default is sent empty beside the region's address
+// it stands for, so the page shows the address in effect, and a save of the
+// empty field keeps the default.
+func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
+	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
+	if key != "app" || c.defURL == nil {
+		return out
+	}
+	url, inUse := c.defURL(cfg)
+	if url == "" {
+		return out
+	}
+	out.DefaultBaseURL = url
+	if inUse {
+		block, _ := decodeObject(out.Value)
+		block["baseUrl"] = ""
+		out.Value, _ = json.Marshal(block)
+	}
+	return out
 }
 
 // keepSecrets gives each secret in old that block sends back as the mask, or

@@ -778,3 +778,56 @@ func TestListRefusesABaseItCannotRead(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// The app block is sent with the address app.baseUrl left at its default
+// takes, when that is not the default itself, and its baseUrl empty while it
+// is left so; no other block, and no block without the function, changes.
+func TestTheAppBlockCarriesTheDefaultBaseURL(t *testing.T) {
+	ctx := context.Background()
+	yaml := baseYAML + "app:\n  baseUrl: http://localhost:3000\n  port: 3000\n"
+	for _, tc := range []struct {
+		name               string
+		url                string
+		inUse              bool
+		wantShown, wantURL string
+	}{
+		{"left at the default", "https://eu.app.example", true, "", "https://eu.app.example"},
+		{"set", "https://eu.app.example", false, "http://localhost:3000", "https://eu.app.example"},
+		{"no regions", "", true, "http://localhost:3000", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, yaml), Key: testKey, Check: func(config.Service) error { return nil },
+				DefaultBaseURL: func(config.Service) (string, bool) { return tc.url, tc.inUse }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Load(ctx); err != nil {
+				t.Fatal(err)
+			}
+			blocks, err := c.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range blocks {
+				if b.Key != "app" {
+					if b.DefaultBaseURL != "" {
+						t.Errorf("%s carries %q", b.Key, b.DefaultBaseURL)
+					}
+					continue
+				}
+				if want := `{"baseUrl":"` + tc.wantShown + `","port":3000}`; string(b.Value) != want || b.DefaultBaseURL != tc.wantURL {
+					t.Errorf("app = %s, default %q", b.Value, b.DefaultBaseURL)
+				}
+			}
+		})
+	}
+	// Without the function, the block is sent as stored.
+	c := newTestController(t, testDB(t), testBase(t, yaml), nil)
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "app", Value: json.RawMessage(`{"baseUrl":"http://localhost:3000","port":3000}`)})
+	if err != nil || saved.DefaultBaseURL != "" || string(saved.Value) != `{"baseUrl":"http://localhost:3000","port":3000}` {
+		t.Fatalf("saved = %+v, %v", saved, err)
+	}
+}

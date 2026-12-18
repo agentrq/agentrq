@@ -22,6 +22,10 @@ type (
 		// appUrl's first, on the blocks that carry appUrl: a sign-in
 		// provider is given a callback URL at each.
 		SignInURLs []string `json:"signInUrls,omitempty"`
+		// DefaultBaseURL is the address app.baseUrl left at its default
+		// takes: the region's own, on the app block of a server in a region,
+		// whose baseUrl is then sent empty.
+		DefaultBaseURL string `json:"defaultBaseUrl,omitempty"`
 		// AddOn is the add-on that reads the block; absent for the server's
 		// own.
 		AddOn *AppConfigurationAddOn `json:"addon,omitempty"`

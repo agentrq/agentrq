@@ -20,6 +20,10 @@ type AppConfiguration struct {
 	// SignInURLs are the web app's addresses a sign-in finishes at, AppURL's
 	// first, on the blocks that carry AppURL: the home region has two.
 	SignInURLs []string
+	// DefaultBaseURL is the address app.baseUrl left at its default takes:
+	// the region's own, on the app block of a server in a region. Empty
+	// otherwise, where the default is what it says.
+	DefaultBaseURL string
 	// AddOn is the add-on that reads the block; nil for the server's own.
 	AddOn *AppConfigurationAddOn
 }

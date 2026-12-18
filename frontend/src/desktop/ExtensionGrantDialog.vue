@@ -116,6 +116,7 @@
               </span>
               <input v-model="values[field.key]"
                      :type="field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text'"
+                     v-bind="field.type === 'secret' ? noAutofill(true) : {}"
                      :class="FIELD" />
             </label>
           </div>
@@ -164,6 +165,7 @@
 import { reactive } from 'vue';
 import ModalShell from '../components/ModalShell.vue';
 import { FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { noAutofill } from '../utils/secretFields';
 
 import { SCOPE, consentLabel, useExtensionGrant, scopeLabel as labelFor } from '../composables/useExtensionGrant';
 

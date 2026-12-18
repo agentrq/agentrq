@@ -344,3 +344,99 @@ func TestTheConfigNamesWhereASignInFinishes(t *testing.T) {
 		}
 	}
 }
+
+// In a region, an app.baseUrl left at its default is the region's own
+// address: the admin page is sent it empty, beside that address, and a save
+// of the empty field keeps it so. Without regions, the default is sent as it
+// is.
+func TestTheConfigShowsTheBaseURLInEffect(t *testing.T) {
+	for _, tc := range []struct {
+		name, region, baseURL  string
+		wantShown, wantDefault string
+	}{
+		{"region, default", "eu", "", "", "https://eu.app.example.com"},
+		{"region, default with a slash", "eu", "http://localhost:3000/", "", "https://eu.app.example.com"},
+		{"region, set", "eu", "https://agentrq.example.org", "https://agentrq.example.org", "https://eu.app.example.com"},
+		{"no regions, default", "", "", "http://localhost:3000", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setConfigEnv(t)
+			t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
+			t.Setenv("AGENTRQ_DOMAIN", "example.com")
+			t.Setenv("AGENTRQ_COOKIE_SECURE", "true")
+			if tc.baseURL != "" {
+				t.Setenv("AGENTRQ_BASE_URL", tc.baseURL)
+			}
+			if tc.region != "" {
+				t.Setenv("AGENTRQ_REGION", tc.region)
+			}
+			cfg, err := Load(bundledConfig(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cfg.DB.Close(context.Background())
+			app := appBlock(t, cfg.AppConfig)
+			if app.DefaultBaseURL != tc.wantDefault || baseURLOf(t, app.Value) != tc.wantShown {
+				t.Fatalf("app block: baseUrl %q, default %q", baseURLOf(t, app.Value), app.DefaultBaseURL)
+			}
+			for _, b := range mustList(t, cfg.AppConfig) {
+				if b.Key != "app" && b.DefaultBaseURL != "" {
+					t.Errorf("%s carries the default base URL %q", b.Key, b.DefaultBaseURL)
+				}
+			}
+			if tc.region == "" || tc.wantShown != "" {
+				return
+			}
+			// The page sends the block back as it was shown.
+			saved, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "app", Value: app.Value})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if baseURLOf(t, saved.Value) != "" || saved.DefaultBaseURL != tc.wantDefault {
+				t.Fatalf("saved: baseUrl %q, default %q", baseURLOf(t, saved.Value), saved.DefaultBaseURL)
+			}
+			next, err := cfg.AppConfig.Load(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			reloaded, err := LoadConfig(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reloaded.App.BaseURL != "" || newDeployment(reloaded).AppURL() != tc.wantDefault {
+				t.Fatalf("stored baseUrl %q, in effect %q", reloaded.App.BaseURL, newDeployment(reloaded).AppURL())
+			}
+		})
+	}
+}
+
+func mustList(t *testing.T, c appconfig.Controller) []entity.AppConfiguration {
+	t.Helper()
+	blocks, err := c.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blocks
+}
+
+func appBlock(t *testing.T, c appconfig.Controller) entity.AppConfiguration {
+	t.Helper()
+	for _, b := range mustList(t, c) {
+		if b.Key == "app" {
+			return b
+		}
+	}
+	t.Fatal("no app block")
+	return entity.AppConfiguration{}
+}
+
+func baseURLOf(t *testing.T, value json.RawMessage) string {
+	t.Helper()
+	var app struct {
+		BaseURL string `json:"baseUrl"`
+	}
+	if err := json.Unmarshal(value, &app); err != nil {
+		t.Fatal(err)
+	}
+	return app.BaseURL
+}

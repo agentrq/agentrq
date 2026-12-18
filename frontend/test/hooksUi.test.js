@@ -533,6 +533,10 @@ describe('HookRegistrationForm', () => {
 
     const secretInput = q(el, 'reg-input-webhookSecret')
     expect(secretInput.type).toBe('password')
+    // No browser or password manager keeps or offers a secret.
+    expect(secretInput.getAttribute('autocomplete')).toBe('new-password')
+    expect([secretInput.getAttribute('data-1p-ignore'), secretInput.getAttribute('data-lpignore'), secretInput.getAttribute('data-form-type')]).toEqual(['', 'true', 'other'])
+    expect(q(el, 'reg-input-branches').getAttribute('autocomplete')).toBe('off')
     expect(q(el, 'reg-copy-webhookSecret')).toBeNull()
     q(el, 'reg-generate-webhookSecret').click()
     await flush()
@@ -540,6 +544,7 @@ describe('HookRegistrationForm', () => {
     expect(secret).toMatch(/^[0-9a-f]{32}$/)
     // A generated secret is shown, to be copied to the provider.
     expect(secretInput.type).toBe('text')
+    expect(secretInput.getAttribute('autocomplete')).toBe('off')
     q(el, 'reg-reveal-webhookSecret').click()
     await flush()
     expect(secretInput.type).toBe('password')
