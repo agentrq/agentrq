@@ -203,20 +203,22 @@ echo -e "${GREEN}✓ .env file created${NC}"
 echo ""
 
 # Create the storage directory, and in production the certificate directory,
-# both writable by the image's user. The certificate directory holds the TLS
-# key, so it belongs to that user (uid 65534) alone: another account on this
-# machine could otherwise replace the certificate the server loads.
-echo -e "${GREEN}✓ Creating storage directory...${NC}"
-mkdir -p storage
-chmod 0777 storage
-if [ "$ENV_TYPE" = "production" ]; then
-    mkdir -p certs
-    if chown 65534:65534 certs 2>/dev/null || sudo -n chown 65534:65534 certs 2>/dev/null; then
-        chmod 0700 certs 2>/dev/null || sudo -n chmod 0700 certs
+# each the image's user's (uid 65534) alone. Storage holds the database and
+# every attachment, and the certificate directory the TLS key: another account
+# on this machine could otherwise read them, or replace what the server loads.
+server_owns() {
+    mkdir -p "$1"
+    if chown 65534:65534 "$1" 2>/dev/null || sudo -n chown 65534:65534 "$1" 2>/dev/null; then
+        chmod 0700 "$1" 2>/dev/null || sudo -n chmod 0700 "$1"
     else
-        echo -e "${YELLOW}⚠ Could not give certs/ to the server's user. Run:${NC}"
-        echo "    sudo chown 65534:65534 certs && sudo chmod 0700 certs"
+        echo -e "${YELLOW}⚠ Could not give $1/ to the server's user. Run:${NC}"
+        echo "    sudo chown 65534:65534 $1 && sudo chmod 0700 $1"
     fi
+}
+echo -e "${GREEN}✓ Creating storage directory...${NC}"
+server_owns storage
+if [ "$ENV_TYPE" = "production" ]; then
+    server_owns certs
 fi
 
 echo ""

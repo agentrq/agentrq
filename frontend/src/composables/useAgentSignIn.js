@@ -53,6 +53,9 @@ const ENDED = new Set(['exited', 'failed', 'killed'])
 export const LOGIN_COLS = 1000
 // A login that waits for Enter once the person has signed in on the page.
 const ASKS_FOR_ENTER = /\bpress enter once\b/i
+// Why a code or an Enter was not sent: the login's terminal is reconnecting,
+// and what is typed meanwhile never reaches it.
+export const RECONNECTING = 'Reconnecting to the machine. Try again in a moment.'
 
 /**
  * What a login has said so far: the link to open, the device code to enter
@@ -228,21 +231,29 @@ export function useAgentSignIn({ getMachineId, getWorkspaceId, getAgent, getAllo
     step.value = 'failed'
   }
 
-  /** Tells a login that waits for Enter that the person has signed in. */
-  function confirm() {
-    if (!terminal) return false
-    terminal.sendInput('\r')
+  /**
+   * Types input into the login, and checks it once it got there. Input sent
+   * while the terminal reconnects is lost, so it stays to be sent again.
+   */
+  function send(input) {
+    if (!terminal.sendInput(input)) {
+      error.value = RECONNECTING
+      return false
+    }
+    error.value = ''
     step.value = 'checking'
     return true
+  }
+
+  /** Tells a login that waits for Enter that the person has signed in. */
+  function confirm() {
+    return !!terminal && send('\r')
   }
 
   /** Sends the code the sign-in page showed back to the login. */
   function sendCode(code) {
     const typed = code.trim()
-    if (!typed || !terminal) return false
-    terminal.sendInput(`${typed}\r`)
-    step.value = 'checking'
-    return true
+    return !!typed && !!terminal && send(`${typed}\r`)
   }
 
   /**

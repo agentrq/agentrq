@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -90,6 +91,29 @@ func TestKillSessionCountsTheStop(t *testing.T) {
 	}
 	if got.SessionID != monoflake.ID(500).String() {
 		t.Errorf("sessionID = %q", got.SessionID)
+	}
+	if got.Kind != "claude-code" {
+		t.Errorf("kind = %q", got.Kind)
+	}
+}
+
+// A sign-in's stop carries its kind, which is what keeps it from being
+// counted as an agent stopped by hand.
+func TestKillSessionSaysASignInIsOne(t *testing.T) {
+	reg := machinectrl.NewRegistry("pod-a")
+	reg.Add(11, &stubDaemonConn{})
+	session := runningSession()
+	session.Kind = model.SessionKindACPLogin
+	c := &killCrud{session: session}
+
+	res, _ := killApp(c, reg).Test(
+		httptest.NewRequest(http.MethodDelete, "/sessions/"+monoflake.ID(500).String(), nil))
+
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", res.StatusCode)
+	}
+	if len(c.kills) != 1 || c.kills[0].Kind != model.SessionKindACPLogin {
+		t.Errorf("counted %+v, want the sign-in's kind", c.kills)
 	}
 }
 

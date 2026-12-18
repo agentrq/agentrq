@@ -2802,6 +2802,9 @@ type (
 		UserID      string
 		WorkspaceID string
 		SessionID   string
+		// Kind is the session's: a sign-in is no agent, and stopping one is
+		// not counted.
+		Kind string
 	}
 
 	// RecordTerminalViewRequest counts a person watching a session's terminal.

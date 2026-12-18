@@ -257,6 +257,9 @@ func TestServeHTTPMarksTheDeploymentsOwnHosts(t *testing.T) {
 		{"example.com", "example.com", true, true},
 		{"example.com", "localhost:2026", true, false},
 		{"example.com", "mcp.example.com:9999", true, false},
+		// No BaseURL is plain http: its port is the same host as none.
+		{"example.com", "mcp.example.com:80", true, true},
+		{"example.com", "mcp.example.com:443", true, false},
 		{"example.com", "evil.example", false, false},
 		{"example.com", "mcp.example.com.evil.example", false, false},
 		{"example.com", "evilexample.com", false, false},

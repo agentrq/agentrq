@@ -194,6 +194,7 @@ func (h *handler) killSession() fiber.Handler {
 			UserID:      userID,
 			WorkspaceID: rs.Session.WorkspaceID,
 			SessionID:   rs.Session.ID,
+			Kind:        rs.Session.Kind,
 		})
 
 		c.Status(http.StatusAccepted)

@@ -104,7 +104,8 @@ AGENTRQ_CLIENT_IP_HEADER=X-Real-IP
 
 ```bash
 mkdir -p _storage
-chmod 0777 _storage
+# The server's user (uid 65534) alone: it holds the database.
+sudo chown 65534:65534 _storage && sudo chmod 0700 _storage
 docker run -d \
     --name agentrq \
     --restart unless-stopped \
@@ -196,7 +197,8 @@ AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME
 
 ```bash
 mkdir -p _storage _certs
-chmod 0777 _storage _certs
+# The server's user (uid 65534) alone: they hold the database and the TLS key.
+sudo chown 65534:65534 _storage _certs && sudo chmod 0700 _storage _certs
 docker run -d \
     --name agentrq \
     --restart unless-stopped \

@@ -17,11 +17,19 @@ func (k Kind) Own() bool { return k == Domain || k == App || k == CoreMCP }
 
 // Proxied says a reverse proxy in front of the deployment may bring host, one
 // of its own, in over loopback: the deployment has names of its own, which a
-// local one has not, and host has no port or BaseURL's. Any other port is not
-// how the deployment is reached.
+// local one has not, and host has no port, its scheme's own or BaseURL's. Any
+// other port is not how the deployment is reached.
 func (d Deployment) Proxied(host string) bool {
 	_, port, _ := strings.Cut(host, ":")
-	return d.hasMCPHosts() && (port == "" || ":"+port == d.basePort())
+	return d.hasMCPHosts() && (port == "" || port == d.defaultPort() || ":"+port == d.basePort())
+}
+
+// defaultPort is the port the scheme's URLs leave out.
+func (d Deployment) defaultPort() string {
+	if d.scheme() == "https://" {
+		return "443"
+	}
+	return "80"
 }
 
 type ownHostKey struct{}

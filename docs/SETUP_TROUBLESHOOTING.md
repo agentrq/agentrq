@@ -48,7 +48,7 @@ docker compose logs agentrq
 ```bash
 # Make sure storage directory exists
 mkdir -p storage
-chmod 0777 storage
+sudo chown 65534:65534 storage && sudo chmod 0700 storage
 docker compose up -d
 ```
 
@@ -157,12 +157,10 @@ docker compose restart agentrq
 ### Permission Denied on Storage
 
 ```bash
-# Fix permissions
-chmod -R 0777 storage
-chmod -R 0777 certs
-
-# Or change owner
-sudo chown -R 1000:1000 storage certs
+# The server runs as uid 65534, and only it may read them: storage holds
+# the database, certs the TLS key.
+sudo chown -R 65534:65534 storage certs
+sudo chmod 0700 storage certs
 ```
 
 ### Disk Space Full

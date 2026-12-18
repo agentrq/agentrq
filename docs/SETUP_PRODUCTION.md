@@ -120,9 +120,8 @@ AGENTRQ_BASE_URL=https://app.your-domain.com
 ```bash
 # Create necessary directories
 mkdir -p storage certs
-chmod 0777 storage
-# The TLS key lives here: the server's user (uid 65534) alone.
-sudo chown 65534:65534 certs && sudo chmod 0700 certs
+# The database and the TLS key live here: the server's user (uid 65534) alone.
+sudo chown 65534:65534 storage certs && sudo chmod 0700 storage certs
 
 # Start with PostgreSQL
 docker compose --profile postgres up -d

@@ -37,6 +37,14 @@ func TestProxied(t *testing.T) {
 	}{
 		{"example.com", "https://app.example.com", "mcp.example.com", true},
 		{"example.com", "https://app.example.com", "mcp.example.com:9999", false},
+		// The scheme's own port is the same address as none.
+		{"example.com", "https://app.example.com", "mcp.example.com:443", true},
+		{"example.com", "https://app.example.com", "mcp.example.com:80", false},
+		{"example.com", "http://app.example.com", "mcp.example.com:80", true},
+		{"example.com", "http://app.example.com", "mcp.example.com:443", false},
+		{"example.com", "https://app.example.com", "mcp.example.com:4430", false},
+		{"example.com", "https://app.example.com", "mcp.example.com:44", false},
+		{"example.com", "https://app.example.com:8443", "mcp.example.com:443", true},
 		{"example.com", "https://app.example.com:8443", "app.example.com:8443", true},
 		{"example.com", "https://app.example.com:8443", "mcp.example.com", true},
 		{"example.com", "https://app.example.com:8443", "app.example.com:2026", false},

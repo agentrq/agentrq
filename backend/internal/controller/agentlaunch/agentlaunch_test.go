@@ -632,7 +632,7 @@ func TestLaunch_AStartThatCannotBeSentMarksTheSessionFailed(t *testing.T) {
 
 func TestStop_KillsTheRunningSessionAndCountsIt(t *testing.T) {
 	l, crud, c := launcher()
-	crud.active = &entity.SessionView{ID: session9, MachineID: machine5, WorkspaceID: workspace1, Status: "running"}
+	crud.active = &entity.SessionView{ID: session9, MachineID: machine5, WorkspaceID: workspace1, Kind: "claude-code", Status: "running"}
 
 	session, err := l.Stop(context.Background(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
 	if err != nil {
@@ -648,7 +648,7 @@ func TestStop_KillsTheRunningSessionAndCountsIt(t *testing.T) {
 	if err := json.Unmarshal(c.sent[0].Body, &kill); err != nil || kill.SessionID != 9 {
 		t.Errorf("kill = %+v (%v)", kill, err)
 	}
-	if len(crud.killed) != 1 || crud.killed[0] != (entity.RecordSessionKillRequest{UserID: "user-1", WorkspaceID: workspace1, SessionID: session9}) {
+	if len(crud.killed) != 1 || crud.killed[0] != (entity.RecordSessionKillRequest{UserID: "user-1", WorkspaceID: workspace1, SessionID: session9, Kind: "claude-code"}) {
 		t.Errorf("killed %+v", crud.killed)
 	}
 }
