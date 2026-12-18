@@ -79,6 +79,9 @@ func WriteMCPConfig(dir string, entries ...MCPEntry) (path string, replaced []st
 	if len(entries) == 0 {
 		return "", nil, ErrNoMCPURL
 	}
+	if err := refuseDotDot(dir); err != nil {
+		return "", nil, err
+	}
 
 	path = filepath.Join(dir, MCPConfigName)
 	cfg, raw, _, err := loadMCPConfig(path)
@@ -289,6 +292,9 @@ func writePrivate(dir, path, pattern string, body []byte) error {
 // was already in its folder before the update, written when it was first
 // launched.
 func HasMCPConfig(dir, serverName string) bool {
+	if refuseDotDot(dir) != nil {
+		return false
+	}
 	cfg, existed, err := readMCPConfig(filepath.Join(dir, MCPConfigName))
 	if err != nil || !existed {
 		return false

@@ -43,6 +43,9 @@ func WriteClaudeSettings(dir string, serverNames ...string) (string, error) {
 	if len(serverNames) == 0 {
 		return "", ErrMissingParam
 	}
+	if err := refuseDotDot(dir); err != nil {
+		return "", err
+	}
 	for _, name := range serverNames {
 		if err := checkParam("serverName", name); err != nil {
 			return "", err
