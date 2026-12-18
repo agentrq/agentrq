@@ -37,6 +37,10 @@ var trustMu sync.Mutex
 // passOnTrust is [inheritTrust] for a launch. Best effort: an agent that needs
 // no trust starts without it, so a failure is a notice.
 func (s *Supervisor) passOnTrust(sess *Session, fork *wire.ForkSpec, forks string) {
+	// Said no more than a parent nobody trusted is.
+	if !madeFrom(forks, fork.ID, fork.From) {
+		return
+	}
 	home, err := s.home()
 	var agents []string
 	if err == nil {
