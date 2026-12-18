@@ -222,7 +222,7 @@ This is required for user authentication. Follow these steps:
 3. Application type: **Web application**
 4. Add **Authorized Redirect URI**:
    - Production: `https://app.your-domain.com/api/v1/auth/google/callback`
-   - With [regions](docs/SETUP_PRODUCTION.md#regions-optional), one for each region instead: `https://<region>.app.your-domain.com/api/v1/auth/google/callback`
+   - With [regions](docs/SETUP_PRODUCTION.md#regions-optional), one for each region, `https://<region>.app.your-domain.com/api/v1/auth/google/callback`, and the production one above as well for the home region, where a sign-in started at `app.your-domain.com` finishes
    - Local dev: `http://localhost:2026/api/v1/auth/google/callback`
 
    The Auth tab of `/admin/config` shows the exact callback URL of the server you are signed in to.

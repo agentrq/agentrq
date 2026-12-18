@@ -203,13 +203,20 @@ echo -e "${GREEN}✓ .env file created${NC}"
 echo ""
 
 # Create the storage directory, and in production the certificate directory,
-# both writable by the image's user.
+# both writable by the image's user. The certificate directory holds the TLS
+# key, so it belongs to that user (uid 65534) alone: another account on this
+# machine could otherwise replace the certificate the server loads.
 echo -e "${GREEN}✓ Creating storage directory...${NC}"
 mkdir -p storage
 chmod 0777 storage
 if [ "$ENV_TYPE" = "production" ]; then
     mkdir -p certs
-    chmod 0777 certs
+    if chown 65534:65534 certs 2>/dev/null || sudo -n chown 65534:65534 certs 2>/dev/null; then
+        chmod 0700 certs 2>/dev/null || sudo -n chmod 0700 certs
+    else
+        echo -e "${YELLOW}⚠ Could not give certs/ to the server's user. Run:${NC}"
+        echo "    sudo chown 65534:65534 certs && sudo chmod 0700 certs"
+    fi
 fi
 
 echo ""

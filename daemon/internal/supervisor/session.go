@@ -823,10 +823,16 @@ func (s *Supervisor) StopAll(ctx context.Context, wait time.Duration) []uint64 {
 // the backend deletes the row of a session that ends, and a restored agent
 // with no row is one nothing can list or stop. Finished, they are dropped from
 // the map so the same ids can be started again.
+//
+// A login is stopped too, but it is not coming back: its end is reported as
+// any other's, or the dialog waiting on it is never told.
 func (s *Supervisor) HandOver(ctx context.Context, wait time.Duration) []*Session {
 	live := s.Live()
 	s.mu.Lock()
 	for _, sess := range live {
+		if sess.Kind == KindACPLogin {
+			continue
+		}
 		sess.mu.Lock()
 		sess.handedOver = true
 		sess.mu.Unlock()
