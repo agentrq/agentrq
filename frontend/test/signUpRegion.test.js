@@ -88,7 +88,6 @@ async function choose(el, id) {
 
 beforeEach(() => {
   document.body.innerHTML = ''
-  vi.stubGlobal('EventSource', class { close() {} })
   assign = vi.fn()
   vi.stubGlobal('location', { origin: 'https://us.app.test', assign })
 })

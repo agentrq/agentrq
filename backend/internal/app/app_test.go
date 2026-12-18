@@ -456,3 +456,22 @@ func TestTheAppServesItsWebBuild(t *testing.T) {
 		}
 	}
 }
+
+// The public stats stream is gone: its path, and anything else under /pub/,
+// is not found, never an event stream and never the app shell, while a page
+// path still gets the shell.
+func TestPubIsNotFound(t *testing.T) {
+	a := newTestApp(t)
+	for _, path := range []string{"/pub/stats", "/pub/anything"} {
+		rr := httptest.NewRecorder()
+		a.server.(http.Handler).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil))
+		if rr.Code != http.StatusNotFound || strings.Contains(rr.Body.String(), "<html") || rr.Header().Get("Content-Type") == "text/event-stream" {
+			t.Errorf("GET %s = %d %q %q, want a 404", path, rr.Code, rr.Header().Get("Content-Type"), rr.Body.String())
+		}
+	}
+	rr := httptest.NewRecorder()
+	a.server.(http.Handler).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "http://localhost/publications", nil))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "<html") {
+		t.Errorf("GET /publications = %d %q, want the app shell", rr.Code, rr.Body.String())
+	}
+}

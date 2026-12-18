@@ -150,7 +150,7 @@ area they belong to — while adding a route, or a single API call.
   MCP servers', and the certificate's. A copy elsewhere is missed when the
   names change, and its requests are refused or sent to the wrong server.
 - **REST routes go on Fiber**, under `/api/v1`. The stdlib `mux` in `app.go` is
-  only for SSE, pub-stats and the WebSockets (daemon, terminal, browser,
+  only for SSE and the WebSockets (daemon, terminal, browser,
   native ACP), and it **takes precedence for
   exact path matches** — so registering a Fiber route there as well does not
   duplicate it, it silently shadows the handler and hangs the request.
