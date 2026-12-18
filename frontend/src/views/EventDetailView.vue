@@ -22,6 +22,7 @@ import { article, capital, loadTriggerSources, triggerTarget } from '../utils/tr
 import { ACTIONS, CANCEL_BUTTON, FORM_CARD, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles'
 import { formKeyAction, submitHint } from '../utils/forms'
 import DeleteModal from '../components/DeleteModal.vue'
+import DetailActions from '../components/DetailActions.vue'
 import EventTriggerForm from '../components/EventTriggerForm.vue'
 import FormField from '../components/FormField.vue'
 import LoadingState from '../components/LoadingState.vue'
@@ -122,10 +123,10 @@ async function loadTriggers({ quiet = false } = {}) {
   }
 }
 
-// The form opens at the top of the list for a new trigger, and in place of
-// the trigger being edited.
+// The form opens in a dialog, for a new trigger or the one being edited.
 const showNewTrigger = ref(false)
 const editingTriggerId = ref(null)
+const editingTrigger = computed(() => triggers.value.find((t) => t.id === editingTriggerId.value) ?? null)
 const submittingTrigger = ref(false)
 
 // The events a trigger's task may fire once completed: every other event.
@@ -323,22 +324,8 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
       <div class="order-last basis-full md:order-none md:basis-auto">
         <SegmentedControl uppercase aria-label="View" :options="TABS" v-model="tab" />
       </div>
-      <div v-if="!loadingEvent && event" class="flex items-center gap-0.5 shrink-0 -my-1">
-        <button type="button" data-test="event-guidelines-edit" aria-label="Edit payload guidelines" title="Edit payload guidelines"
-          @click="startEditGuidelines"
-          :class="ICON_BUTTON" class="hover:text-gray-700 dark:hover:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-          </svg>
-        </button>
-        <button type="button" data-test="event-delete" aria-label="Delete event" title="Delete event"
-          @click="showDeleteEventModal = true"
-          :class="ICON_BUTTON" class="hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-          </svg>
-        </button>
-      </div>
+      <DetailActions v-if="!loadingEvent && event" class="-my-1" edit-label="Edit payload guidelines" edit-test="event-guidelines-edit"
+        delete-label="Delete event" delete-test="event-delete" @edit="startEditGuidelines" @delete="showDeleteEventModal = true" />
     </div>
 
     <div class="px-4 pb-10">
@@ -384,18 +371,20 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
             <h2 id="event-triggers-title" :class="SECTION_TITLE">Triggers</h2>
             <p :class="SECTION_HELP">Each one creates a task in a workspace{{ sourcesIntro }} when this event fires.</p>
           </div>
-          <PageActionButton v-if="!showNewTrigger" data-test="trigger-add" @click="openNewTrigger">
+          <PageActionButton data-test="trigger-add" @click="openNewTrigger">
             <span>Add<span class="hidden sm:inline"> trigger</span></span>
           </PageActionButton>
         </div>
 
-        <EventTriggerForm v-if="showNewTrigger" class="mb-3" :workspaces="triggerWorkspaces" :sources="sources" :events="allEvents"
+        <!-- A new trigger, or the one being edited, in a dialog over the list. -->
+        <EventTriggerForm v-if="showNewTrigger || editingTrigger" :key="editingTriggerId ?? 'new'" :trigger="editingTrigger"
+          :workspaces="triggerWorkspaces" :sources="sources" :events="allEvents"
           :busy="submittingTrigger" @submit="handleSubmitTrigger" @cancel="closeTriggerForm" />
 
         <div v-if="loadingTriggers" class="py-4">
           <LoadingState label="Loading triggers…" />
         </div>
-        <div v-else-if="triggers.length === 0 && !showNewTrigger" data-test="triggers-empty"
+        <div v-else-if="triggers.length === 0" data-test="triggers-empty"
           class="py-10 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-center">
           <p class="text-sm font-semibold text-gray-600 dark:text-zinc-300">No triggers yet</p>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">Firing this event does nothing until a trigger turns it into a task.</p>
@@ -405,9 +394,7 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
         </div>
         <ul v-else class="space-y-2" aria-label="Triggers">
           <li v-for="t in triggers" :key="t.id" data-test="trigger-row">
-            <EventTriggerForm v-if="editingTriggerId === t.id" :trigger="t" :workspaces="triggerWorkspaces" :sources="sources" :events="allEvents"
-              :busy="submittingTrigger" @submit="handleSubmitTrigger" @cancel="closeTriggerForm" />
-            <div v-else
+            <div
               class="group flex items-start gap-3 px-4 py-3 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl hover:border-gray-200 dark:hover:border-zinc-700 transition-colors">
               <div class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg bg-gray-50 dark:bg-zinc-800 border border-gray-100 dark:border-zinc-700 mt-0.5" aria-hidden="true">
                 <svg class="w-3.5 h-3.5 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">

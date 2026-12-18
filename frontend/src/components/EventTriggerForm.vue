@@ -16,10 +16,11 @@
  */
 import { computed, nextTick, onMounted, reactive, ref, useId } from 'vue'
 import { insertAtCursor } from '../utils/insertAtCursor'
-import { ACTIONS, CANCEL_BUTTON, FORM_CARD, HELP, LABEL, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles'
+import { CANCEL_BUTTON, HELP, LABEL, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles'
 import { focusFirstInvalid, formKeyAction, submitHint } from '../utils/forms'
 import { usesCommandKey } from '../composables/useKeyboardShortcuts'
 import FormField from './FormField.vue'
+import ModalShell from './ModalShell.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import TriggerTargetPicker from './TriggerTargetPicker.vue'
 import { article, capital, parseTarget, targetValue } from '../utils/triggerTargets'
@@ -65,8 +66,8 @@ const errors = reactive({ target: '', title: '' })
 const formEl = ref(null)
 const bodyEl = ref(null)
 const titleEl = ref(null)
-const headingId = `trigger-form-${useId()}`
-const yoloId = `${headingId}-yolo`
+const idBase = `trigger-form-${useId()}`
+const yoloId = `${idBase}-yolo`
 
 const keys = submitHint(usesCommandKey())
 const assigneeHelp = computed(() => ASSIGNEES.find((a) => a.value === form.assignee).description)
@@ -134,25 +135,21 @@ async function submit() {
   })
 }
 
+// Esc is the dialog's own, and closes it.
 function onKeydown(event) {
-  const action = formKeyAction(event)
-  if (!action) return
+  if (formKeyAction(event) !== 'submit') return
   event.preventDefault()
-  if (action === 'submit') submit()
-  else emit('cancel')
+  submit()
 }
 
 onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test="trigger-target"]').focus())
 </script>
 
 <template>
-  <form ref="formEl" novalidate data-test="trigger-form" :aria-labelledby="headingId" :class="FORM_CARD"
-    @submit.prevent="submit" @keydown="onKeydown">
-    <div class="p-4 sm:p-5 space-y-6">
-      <div>
-        <h3 :id="headingId" class="text-sm font-bold text-gray-900 dark:text-zinc-50">{{ editing ? 'Edit trigger' : 'New trigger' }}</h3>
-        <p :class="HELP" class="mt-0.5">Each time this event fires, a task is created in the workspace you pick{{ intro }}.</p>
-      </div>
+  <ModalShell show large anchored as="form" data-test="trigger-form" :title="editing ? 'Edit trigger' : 'New trigger'"
+    @close="emit('cancel')" @submit="submit" @keydown="onKeydown">
+    <div ref="formEl" class="space-y-6 text-gray-800 dark:text-zinc-200">
+      <p :class="HELP">Each time this event fires, a task is created in the workspace you pick{{ intro }}.</p>
 
       <div class="grid gap-6 lg:grid-cols-2">
         <FormField v-slot="f" label="Create in" required :error="errors.target"
@@ -175,7 +172,7 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
             <span class="whitespace-nowrap">Jira issue ABC-1234</span>; the rest is used word for word.
           </template>
           <template #default="f">
-            <input :id="f.id" ref="titleEl" v-model="form.title" data-test="trigger-title" type="text" required maxlength="255"
+            <input :id="f.id" ref="titleEl" v-model="form.title" data-test="trigger-title" type="text" aria-required="true" maxlength="255"
               autocomplete="off" placeholder="Review the latest deploy"
               :aria-describedby="f.describedBy" :aria-invalid="f.invalid" :class="fieldClass(f.invalid)"
               @input="errors.title = ''" />
@@ -216,10 +213,10 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
 
       <div v-if="!source" class="space-y-3">
         <div class="flex flex-wrap gap-x-10 gap-y-6">
-          <fieldset :aria-describedby="`${headingId}-assignee`">
+          <fieldset :aria-describedby="`${idBase}-assignee`">
             <legend :class="LABEL" class="mb-1.5">Who works on it</legend>
             <SegmentedControl v-model="form.assignee" :options="ASSIGNEES" />
-            <p :id="`${headingId}-assignee`" :class="HELP" class="mt-1.5 max-w-xs">{{ assigneeHelp }}</p>
+            <p :id="`${idBase}-assignee`" :class="HELP" class="mt-1.5 max-w-xs">{{ assigneeHelp }}</p>
           </fieldset>
           <fieldset v-if="form.assignee === 'agent'" :aria-describedby="`${yoloId}-description`">
             <legend :class="LABEL" class="mb-1.5">YOLO mode</legend>
@@ -243,13 +240,13 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
 
     </div>
 
-    <div :class="ACTIONS">
+    <template #footer>
       <span class="hidden sm:inline text-[10px] font-medium text-gray-400 dark:text-zinc-500 mr-auto">{{ keys }} to save · Esc to cancel</span>
       <button type="button" data-test="trigger-cancel" :class="CANCEL_BUTTON" @click="emit('cancel')">Cancel</button>
       <button type="submit" data-test="trigger-submit" :disabled="busy" :class="PRIMARY_BUTTON">
         <svg v-if="busy" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 12a8 8 0 018-8v8H4z" /></svg>
         {{ editing ? (busy ? 'Saving…' : 'Save trigger') : (busy ? 'Creating…' : 'Create trigger') }}
       </button>
-    </div>
-  </form>
+    </template>
+  </ModalShell>
 </template>

@@ -6,13 +6,13 @@
 
 <script setup>
 /**
- * A new workflow: its name, with the focus, what it does, and the event
- * that starts a run, which can wait. The name is cleaned as it is typed and
- * Enter in it creates the workflow. A name the server refuses is said under
- * the field and what was typed stays.
+ * A workflow's name, with the focus, what it does, and the event that starts
+ * a run, which can wait: a new one, or the one given to edit. The name is
+ * cleaned as it is typed and Enter in it saves. A name the server refuses is
+ * said under the field and what was typed stays.
  */
-import { nextTick, ref, watch } from 'vue'
-import { createWorkflow } from '../api'
+import { computed, nextTick, ref, watch } from 'vue'
+import { createWorkflow, updateWorkflow } from '../api'
 import { usesCommandKey } from '../composables/useKeyboardShortcuts'
 import { CANCEL_BUTTON, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles'
 import { submitHint } from '../utils/forms'
@@ -24,10 +24,13 @@ const props = defineProps({
   show: Boolean,
   // The account's events, [{ id, name }], for the start event.
   events: { type: Array, default: () => [] },
+  // The workflow to edit; none for a new one.
+  workflow: { type: Object, default: null },
 })
-// created: the new workflow.
-const emit = defineEmits(['close', 'created'])
+// created: the new workflow. saved: the edited one.
+const emit = defineEmits(['close', 'created', 'saved'])
 
+const editing = computed(() => !!props.workflow)
 const saveKeys = submitHint(usesCommandKey())
 const nameInput = ref(null)
 const name = ref('')
@@ -38,9 +41,11 @@ const busy = ref(false)
 
 watch(() => props.show, async (open) => {
   if (!open) return
-  name.value = ''
-  description.value = ''
-  startEventId.value = ''
+  const w = props.workflow ?? { name: '', description: '' }
+  name.value = w.name
+  description.value = w.description
+  // Absent, not empty, on a workflow without one.
+  startEventId.value = w.startEventId ?? ''
   nameError.value = ''
   await nextTick()
   nameInput.value.focus()
@@ -59,9 +64,15 @@ async function submit() {
     return
   }
   busy.value = true
+  const fields = { name: name.value, description: description.value.trim(), startEventId: startEventId.value }
   try {
-    const { workflow } = await createWorkflow({ name: name.value, description: description.value.trim(), startEventId: startEventId.value })
-    emit('created', workflow)
+    if (editing.value) {
+      const { workflow } = await updateWorkflow(props.workflow.id, fields)
+      emit('saved', workflow)
+    } else {
+      const { workflow } = await createWorkflow(fields)
+      emit('created', workflow)
+    }
   } catch (e) {
     nameError.value = e.message
     nameInput.value.focus()
@@ -72,9 +83,9 @@ async function submit() {
 </script>
 
 <template>
-  <ModalShell :show="show" title="New workflow" as="form" large anchored novalidate data-test="new-workflow-modal" @close="emit('close')" @submit="submit">
+  <ModalShell :show="show" :title="editing ? 'Edit workflow' : 'New workflow'" as="form" large anchored novalidate data-test="workflow-modal" @close="emit('close')" @submit="submit">
     <div class="space-y-5 text-gray-800 dark:text-zinc-200">
-      <p class="text-xs text-gray-500 dark:text-zinc-400">A task set to run it fires its start event on completion; from there, each step turns an event into a task in a workspace.</p>
+      <p v-if="!editing" class="text-xs text-gray-500 dark:text-zinc-400">A task set to run it fires its start event on completion; from there, each step turns an event into a task in a workspace.</p>
       <FormField v-slot="f" label="Name" required :error="nameError" description="Lowercase letters, digits and underscores.">
         <input :id="f.id" ref="nameInput" :value="name" type="text" :maxlength="MAX_NAME" data-test="workflow-name-input"
           spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="release_pipeline"
@@ -85,17 +96,20 @@ async function submit() {
           :aria-describedby="f.describedBy" :class="[fieldClass(), 'leading-relaxed resize-y custom-scrollbar']"
           @keydown.enter.ctrl.prevent="submit" @keydown.enter.meta.prevent="submit"></textarea>
       </FormField>
-      <FormField v-slot="f" label="Start event" optional description="The event that starts a run. It can wait, but no task can run the workflow until it has one.">
+      <FormField v-slot="f" label="Start event" optional
+        :description="editing ? 'The event that starts a run. Each step stays with the event it reacts to.' : 'The event that starts a run. It can wait, but no task can run the workflow until it has one.'">
         <select :id="f.id" v-model="startEventId" data-test="workflow-start-input" :aria-describedby="f.describedBy" :class="[fieldClass(), 'font-mono']">
-          <option value="">Choose later</option>
+          <option value="">{{ editing ? 'None: nothing can run it' : 'Choose later' }}</option>
           <option v-for="ev in events" :key="ev.id" :value="ev.id">{{ ev.name }}</option>
         </select>
       </FormField>
     </div>
     <template #footer>
-      <span class="hidden sm:inline text-[10px] font-medium text-gray-400 dark:text-zinc-500 mr-auto">{{ saveKeys }} to create · Esc to cancel</span>
+      <span class="hidden sm:inline text-[10px] font-medium text-gray-400 dark:text-zinc-500 mr-auto">{{ saveKeys }} to {{ editing ? 'save' : 'create' }} · Esc to cancel</span>
       <button type="button" data-test="workflow-cancel" :class="CANCEL_BUTTON" @click="emit('close')">Cancel</button>
-      <button type="submit" data-test="workflow-submit" :disabled="busy" :class="PRIMARY_BUTTON">{{ busy ? 'Creating…' : 'Create workflow' }}</button>
+      <button type="submit" data-test="workflow-submit" :disabled="busy" :class="PRIMARY_BUTTON">
+        {{ editing ? (busy ? 'Saving…' : 'Save changes') : (busy ? 'Creating…' : 'Create workflow') }}
+      </button>
     </template>
   </ModalShell>
 </template>

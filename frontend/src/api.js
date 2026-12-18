@@ -1639,7 +1639,11 @@ export async function updateWorkflow(id, { name, description, startEventId, layo
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) throw new Error('Failed to update workflow');
+  if (!res.ok) {
+    // 409 is a name another workflow has, 422 one the rules refuse: the form says which.
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error?.message || body.error || `Failed to update workflow (${res.status})`);
+  }
   return res.json();
 }
 

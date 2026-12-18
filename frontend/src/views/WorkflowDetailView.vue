@@ -9,7 +9,7 @@ import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { CANCEL_BUTTON, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
-  getWorkflow, updateWorkflow, fetchWorkflowSteps, createWorkflowStep,
+  getWorkflow, updateWorkflow, deleteWorkflow, fetchWorkflowSteps, createWorkflowStep,
   deleteWorkflowStep, fetchWorkflowTasks, fetchWorkflowText, replaceWorkflowFromText,
   fetchEvents, fetchEventTriggers,
 } from '../api';
@@ -26,6 +26,8 @@ import AgentLogo from '../components/AgentLogo.vue';
 import FormField from '../components/FormField.vue';
 import ModalShell from '../components/ModalShell.vue';
 import DeleteModal from '../components/DeleteModal.vue';
+import DetailActions from '../components/DetailActions.vue';
+import WorkflowModal from '../components/WorkflowModal.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
 import { onAddOns, triggerTargets } from '../addons';
@@ -682,6 +684,34 @@ async function removeStep(step) {
   }
 }
 
+// The header's Edit: name, description and start event, in a dialog. A new
+// start event changes which triggers hang off the graph.
+const editingWorkflow = ref(false);
+
+async function onWorkflowSaved(saved) {
+  editingWorkflow.value = false;
+  workflow.value = saved;
+  notifySuccess('Workflow saved');
+  await Promise.all([
+    loadGlobalTriggers(),
+    mode.value === 'text' && !textDirty.value ? loadText() : null,
+  ]);
+}
+
+const showDeleteWorkflowModal = ref(false);
+
+async function handleDeleteWorkflow() {
+  try {
+    await deleteWorkflow(workflowId);
+    notifySuccess('Workflow deleted');
+    router.push('/workflows');
+  } catch (e) {
+    notifyError(e.message);
+  } finally {
+    showDeleteWorkflowModal.value = false;
+  }
+}
+
 async function setStartEvent(eventId) {
   try {
     const data = await updateWorkflow(workflowId, { startEventId: eventId });
@@ -873,21 +903,23 @@ onWebMCPChange(async () => {
 
 <template>
   <div class="flex flex-col h-full w-full overflow-y-auto custom-scrollbar">
-    <!-- Header -->
-    <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-col md:flex-row md:items-start justify-between gap-4">
-      <div class="min-w-0">
+    <!-- Header: the name, the tabs, then the workflow's own actions, as on
+         an event's page. On a phone the tabs take a row of their own. -->
+    <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-wrap items-start gap-x-4 gap-y-3">
+      <div class="min-w-0 flex-1 basis-0">
         <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight truncate">
-          <span class="opacity-50 cursor-pointer hover:opacity-100 transition-opacity" @click="router.push('/workflows')">Workflows</span>
-          <span class="mx-1.5 text-gray-300 dark:text-zinc-700 font-medium">/</span>
-          <span class="font-mono">{{ workflow?.name }}</span>
+          <RouterLink to="/workflows" class="opacity-50 hover:opacity-100 transition-opacity">Workflows</RouterLink>
+          <span class="mx-1.5 text-gray-300 dark:text-zinc-700 font-medium" aria-hidden="true">/</span>
+          <span class="font-mono" data-test="workflow-name">{{ workflow?.name }}</span>
         </h1>
-        <p v-if="workflow?.description" class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">{{ workflow.description }}</p>
+        <p v-if="workflow?.description" data-test="workflow-description" class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">{{ workflow.description }}</p>
       </div>
-
-      <div class="flex items-center gap-2 shrink-0">
-        <button v-if="mode === 'graph' && hasManualLayout" type="button" data-test="layout-reset" @click="resetLayout" class="hidden lg:inline-flex" :class="CANCEL_BUTTON">Reset Layout</button>
+      <button v-if="mode === 'graph' && hasManualLayout" type="button" data-test="layout-reset" @click="resetLayout" class="hidden lg:inline-flex" :class="CANCEL_BUTTON">Reset Layout</button>
+      <div class="order-last basis-full md:order-none md:basis-auto">
         <SegmentedControl uppercase :options="MODES" :model-value="mode" @update:model-value="switchMode" aria-label="View" />
       </div>
+      <DetailActions v-if="workflow" edit-label="Edit workflow" edit-test="workflow-edit" delete-label="Delete workflow" delete-test="workflow-delete"
+        @edit="editingWorkflow = true" @delete="showDeleteWorkflowModal = true" />
     </div>
 
     <LoadingState v-if="loading" label="Loading workflow…" class="py-20" />
@@ -901,9 +933,8 @@ onWebMCPChange(async () => {
             A run begins when this event fires. Everything else hangs off it.
           </p>
         </div>
-        <select
-          @change="setStartEvent($event.target.value)"
-          class="w-full px-3 py-2 text-sm border border-gray-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-gray-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white transition-all">
+        <select data-test="workflow-start-pick" aria-label="Start event" :class="[fieldClass(), 'font-mono']"
+          @change="setStartEvent($event.target.value)">
           <option value="">Choose an event…</option>
           <option v-for="ev in events" :key="ev.id" :value="ev.id">{{ ev.name }}</option>
         </select>
@@ -1192,5 +1223,14 @@ onWebMCPChange(async () => {
       :taskTitle="deletingStep ? workspaceName(deletingStep.workspaceId) : ''"
       @close="showDeleteStepModal = false; deletingStep = null"
       @confirm="handleDeleteStep" />
+
+    <WorkflowModal :show="editingWorkflow" :workflow="workflow" :events="events" @close="editingWorkflow = false" @saved="onWorkflowSaved" />
+
+    <DeleteModal
+      :show="showDeleteWorkflowModal"
+      title="Delete Workflow"
+      :taskTitle="workflow?.name ?? ''"
+      @close="showDeleteWorkflowModal = false"
+      @confirm="handleDeleteWorkflow" />
   </div>
 </template>
