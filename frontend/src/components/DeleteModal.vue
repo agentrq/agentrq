@@ -38,7 +38,7 @@ const props = defineProps({
 
 import { ref, watch } from 'vue';
 import { useFormat } from '../composables/useFormat';
-import { DANGER_BUTTON, FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, DANGER_BUTTON, FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import ModalShell from './ModalShell.vue';
 const { toKebabCase } = useFormat();
 
@@ -73,7 +73,7 @@ const confirmDelete = () => {
              :class="FIELD" />
     </label>
     <template #footer>
-      <button type="button" @click="closeModal" :class="SECONDARY_BUTTON">Cancel</button>
+      <button type="button" @click="closeModal" :class="CANCEL_BUTTON">Cancel</button>
       <button v-if="alternativeLabel" type="button" data-test="delete-alternative" @click="emit('alternative')" :class="SECONDARY_BUTTON" class="whitespace-nowrap">{{ alternativeLabel }}</button>
       <button type="button" @click="confirmDelete" :disabled="!!confirmText && typed !== confirmText" :class="DANGER_BUTTON" class="whitespace-nowrap">
         {{ confirmLabel }}

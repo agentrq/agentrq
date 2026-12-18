@@ -27,7 +27,7 @@
       </div>
     </template>
     <template #footer>
-      <button type="button" @click="emit('close')" :class="SECONDARY_BUTTON">Cancel</button>
+      <button type="button" @click="emit('close')" :class="CANCEL_BUTTON">Cancel</button>
       <button type="submit" data-test="clone-confirm" :disabled="busy || !workspaceId" :class="PRIMARY_BUTTON">
         {{ busy ? 'Cloning…' : 'Clone' }}
       </button>
@@ -44,7 +44,7 @@ import { preferredWorkspace } from '../composables/useTeamMode';
 import ItemPicker from './ItemPicker.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import ModalShell from './ModalShell.vue';
-import { LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, LABEL, PRIMARY_BUTTON } from '../utils/formStyles';
 
 const ASSIGNEES = [
   { value: 'human', label: 'Human', test: 'clone-assignee-human' },

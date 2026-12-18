@@ -40,6 +40,8 @@ vi.mock('../src/api', async (importOriginal) => ({
 }))
 
 const { default: TaskFormView } = await import('../src/views/TaskFormView.vue')
+const { CANCEL_BUTTON } = await import('../src/utils/formStyles')
+const { expectButtonRow } = await import('./buttonRow')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app
@@ -87,6 +89,16 @@ describe('the task form opened from a board', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await settle()
     expect(push).toHaveBeenCalledWith('/workspaces/ws1/board/chat/t1?q=x')
+  })
+
+  it('goes back on Cancel, which sits at the card\'s right edge', async () => {
+    const el = await mountFrom('/kanban')
+    const row = el.querySelector('[data-test=task-form-actions]')
+    expectButtonRow(row, { labels: ['Cancel'], primary: CANCEL_BUTTON })
+    expect(row.previousElementSibling.id).toBe('taskForm')
+    row.querySelector('[data-test=task-form-cancel]').click()
+    await settle()
+    expect(push).toHaveBeenCalledWith('/kanban')
   })
 
   it('goes to the workspace when opened from anywhere else', async () => {

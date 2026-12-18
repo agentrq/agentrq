@@ -12,7 +12,7 @@
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
-import { QUIET_DANGER_COLORS } from '../utils/formStyles'
+import { BUTTON_ROW, CANCEL_BUTTON, ICON_BUTTON, PRIMARY_BUTTON, QUIET_DANGER_COLORS } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import * as api from '../api'
@@ -344,8 +344,6 @@ const FORMAT_BUTTONS = [
 
 const label = 'block text-[13px] font-black text-gray-800 dark:text-zinc-100 mb-2'
 const field = 'w-full px-3 py-2 text-sm border border-gray-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white transition-all'
-const primary = 'px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 disabled:opacity-50'
-const secondary = 'px-4 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all active:scale-95 disabled:opacity-50'
 const iconButton = 'flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 !text-gray-600 dark:!text-zinc-300 hover:!text-black dark:hover:!text-white hover:bg-gray-50 dark:hover:bg-zinc-700 transition-colors'
 const menuHeader = 'px-3 py-1.5 text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500'
 const section = 'text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest'
@@ -394,7 +392,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
           <p class="min-w-0 flex-1 text-[12px] font-bold text-amber-800 dark:text-amber-300">
             This note changed while you were editing it, so your changes were not saved. Copy what you need from your draft, then load the latest version, which replaces it.
           </p>
-          <button type="button" data-test="pano-conflict-reload" :class="primary" :disabled="busy" @click="run(reloadEditing)">Load latest</button>
+          <button type="button" data-test="pano-conflict-reload" :class="PRIMARY_BUTTON" :disabled="busy" @click="run(reloadEditing)">Load latest</button>
         </div>
 
         <div class="grid @min-[64rem]:grid-cols-[minmax(0,1fr)_340px]">
@@ -463,14 +461,16 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
             </div>
 
             <div class="pt-2 space-y-2">
-              <div class="flex gap-2">
-                <button type="submit" data-test="pano-save" :class="primary" class="flex-1 !py-3" :disabled="!canSave">{{ id ? 'Save changes' : 'Post note' }}</button>
+              <!-- Delete at the left, apart from the row's Cancel and the primary. -->
+              <div data-test="pano-editor-actions" :class="BUTTON_ROW">
                 <button v-if="id" type="button" title="Delete" aria-label="Delete" data-test="pano-editor-delete" @click="pendingDelete = true"
-                  :class="['px-3 rounded-lg border', QUIET_DANGER_COLORS]">
-                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="trash" /></svg>
+                  :class="[ICON_BUTTON, QUIET_DANGER_COLORS, 'mr-auto']">
+                  <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="trash" /></svg>
                 </button>
+                <button type="button" data-test="pano-editor-cancel" :class="CANCEL_BUTTON" @click="onCancel">Cancel</button>
+                <button type="submit" data-test="pano-save" :class="PRIMARY_BUTTON" :disabled="!canSave">{{ id ? 'Save changes' : 'Post note' }}</button>
               </div>
-              <p class="text-center text-[10px] text-gray-400 dark:text-zinc-500">
+              <p class="text-right text-[10px] text-gray-400 dark:text-zinc-500">
                 <kbd class="px-1 rounded bg-gray-100 dark:bg-zinc-800 font-mono">⌘ S</kbd> to save · <kbd class="px-1 rounded bg-gray-100 dark:bg-zinc-800 font-mono">Esc</kbd> to cancel
               </p>
             </div>

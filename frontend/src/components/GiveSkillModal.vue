@@ -23,7 +23,7 @@
     </div>
     <p v-if="error" data-test="give-skill-error" role="alert" :class="['break-words', ERROR]">{{ error }}</p>
     <template #footer>
-      <button type="button" data-test="give-skill-cancel" @click="emit('close')" :class="SECONDARY_BUTTON">Cancel</button>
+      <button type="button" data-test="give-skill-cancel" @click="emit('close')" :class="CANCEL_BUTTON">Cancel</button>
       <button type="button" data-test="give-skill-confirm" :disabled="busy || !picked" @click="emit('confirm', picked)" :class="PRIMARY_BUTTON">
         {{ busy ? 'Giving…' : 'Give' }}
       </button>
@@ -34,7 +34,7 @@
 <script setup>
 import { ref, watch } from 'vue';
 import ModalShell from './ModalShell.vue';
-import { ERROR, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, ERROR, FIELD, LABEL, PRIMARY_BUTTON } from '../utils/formStyles';
 
 const props = defineProps({
   show: { type: Boolean, default: false },

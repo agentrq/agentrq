@@ -228,7 +228,7 @@
           {{ nodeError }}
         </p>
         <template #footer>
-          <button type="button" data-test="node-cancel" @click="cancelDownloadNode()" :class="SECONDARY_BUTTON">Cancel</button>
+          <button type="button" data-test="node-cancel" @click="cancelDownloadNode()" :class="CANCEL_BUTTON">Cancel</button>
           <button type="button" data-test="node-download" @click="downloadNode()" :disabled="downloadingNode" :class="PRIMARY_BUTTON">
             {{ downloadingNode ? 'Downloading…' : nodeError ? 'Try again' : 'Download' }}
           </button>
@@ -263,7 +263,7 @@ import { megabytes, useExtensionCatalogue } from '../composables/useExtensionCat
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import ExtensionGrantDialog from './ExtensionGrantDialog.vue';
 import ModalShell from '../components/ModalShell.vue';
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
 
 const GROUP_LABELS = {
   installed: 'Installed',

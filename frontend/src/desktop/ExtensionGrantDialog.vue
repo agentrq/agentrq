@@ -125,7 +125,7 @@
 
       <template #footer>
         <p v-if="problem" class="sm:mr-auto text-[11px] text-amber-700 dark:text-amber-400">{{ problem }}</p>
-        <button type="button" @click="$emit('cancel')" :class="SECONDARY_BUTTON">Cancel</button>
+        <button type="button" @click="$emit('cancel')" :class="CANCEL_BUTTON">Cancel</button>
         <button type="button" @click="confirm" :disabled="!valid" :class="PRIMARY_BUTTON">Install</button>
       </template>
   </ModalShell>
@@ -164,7 +164,7 @@
  */
 import { reactive } from 'vue';
 import ModalShell from '../components/ModalShell.vue';
-import { FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, FIELD, PRIMARY_BUTTON } from '../utils/formStyles';
 import { noAutofill } from '../utils/secretFields';
 
 import { SCOPE, consentLabel, useExtensionGrant, scopeLabel as labelFor } from '../composables/useExtensionGrant';

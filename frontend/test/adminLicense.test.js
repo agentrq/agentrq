@@ -24,6 +24,8 @@ const RouterLink = { props: ['to'], setup: (props, { slots }) => () => h('a', { 
 import { fetchAdminLicense } from '../src/api'
 import { useToasts } from '../src/composables/useToasts'
 import AdminLicensePanel from '../src/components/AdminLicensePanel.vue'
+import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../src/utils/formStyles'
+import { expectButtonRow } from './buttonRow'
 import LicenseStatusNote from '../src/components/LicenseStatusNote.vue'
 import AdminLayout from '../src/components/AdminLayout.vue'
 import AdminSetupView from '../src/views/AdminSetupView.vue'
@@ -151,6 +153,7 @@ describe('AdminLicensePanel', () => {
     })
     const el = await mount(AdminLicensePanel, { block: { edition: 'polyform-noncommercial', key: 'k1' } })
     expect(q(el, 'sticky-actions').contains(q(el, 'license-save'))).toBe(true)
+    expectButtonRow(q(el, 'sticky-actions'), { labels: ['Cancel', 'Save'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON })
     expect(q(el, 'license-cancel').disabled).toBe(true)
     await typeKey(el, 'k9')
     expect(q(el, 'license-cancel').disabled).toBe(false)

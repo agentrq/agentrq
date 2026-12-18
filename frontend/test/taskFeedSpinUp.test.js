@@ -46,6 +46,8 @@ vi.mock('../src/api', async (importOriginal) => ({
 const recordTelemetry = vi.fn()
 
 const { default: TaskFeed } = await import('../src/components/TaskFeed.vue')
+const { CANCEL_BUTTON, PRIMARY_BUTTON } = await import('../src/utils/formStyles')
+const { expectButtonRow } = await import('./buttonRow')
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 const { loadAcpRegistry, resetAcpRegistry } = await import('../src/composables/useAcpRegistry')
 
@@ -102,6 +104,13 @@ describe('Spin up on a task row', () => {
     ;[...document.body.querySelectorAll('[data-test=spin-up] button')].find((b) => b.textContent.trim() === 'Spin up').click()
     await settle()
     expect(launchAgent).toHaveBeenCalledWith('f1', expect.objectContaining({ machineId: 'm2' }))
+  })
+
+  it('puts its buttons at the right, Cancel first and Spin up last', async () => {
+    const { row } = await mount(PARENT)
+    row('Fix login').querySelector('[title="Spin up in a fork"]').click()
+    await settle()
+    expectButtonRow(document.body.querySelector('[data-test=spin-up-actions]'), { labels: ['Cancel', 'Spin up'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON })
   })
 
   it('is not offered in a fork', async () => {

@@ -82,6 +82,8 @@ vi.mock('../src/api', () => ({
 
 const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
 const { useToasts } = await import('../src/composables/useToasts')
+const { CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON } = await import('../src/utils/formStyles')
+const { expectButtonRow } = await import('./buttonRow')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 let app
@@ -123,6 +125,18 @@ const formQuestion = () => ({
 })
 
 describe('answering a question', () => {
+  it('puts a link question\'s buttons at the right, Cancel first and I\'m Done last', async () => {
+    card = linkQuestion()
+    const el = await mount()
+    expectButtonRow(el.querySelector('[data-test=elicit-actions]'), { labels: ['Cancel', "I'm Done"], primary: CHAT_PRIMARY_BUTTON, cancel: CHAT_SECONDARY_BUTTON })
+  })
+
+  it('puts a form question\'s buttons at the right, Decline first and Submit last', async () => {
+    card = formQuestion()
+    const el = await mount()
+    expectButtonRow(el.querySelector('[data-test=elicit-actions]'), { labels: ['Decline', 'Submit'], primary: CHAT_PRIMARY_BUTTON, cancel: CHAT_SECONDARY_BUTTON })
+  })
+
   it('shows a link question answered once the server takes "I\'m Done"', async () => {
     card = linkQuestion()
     respondToElicitation.mockResolvedValue({})

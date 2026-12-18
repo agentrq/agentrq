@@ -53,8 +53,8 @@
             <textarea ref="draftRef" v-model="draft" rows="2" @keydown.enter.exact.prevent="submit" @keydown.esc.prevent="cancel"
                       placeholder="Comment on this step — the agent gets it as a message"
                       class="w-full text-[12px] px-2 py-1.5 rounded border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-gray-800 dark:text-zinc-200 focus:outline-none focus:border-gray-400 dark:focus:border-zinc-500 resize-none"></textarea>
-            <div class="flex items-center justify-end gap-2">
-              <button type="button" @click="cancel" class="text-[10px] font-black uppercase tracking-widest px-2 py-1 rounded-lg border border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300">Cancel</button>
+            <div data-testid="task-plan-comment-actions" :class="BUTTON_ROW">
+              <button type="button" @click="cancel" :class="CHAT_SECONDARY_BUTTON">Cancel</button>
               <button type="submit" :disabled="!draft.trim() || disabled" :class="CHAT_PRIMARY_BUTTON">Send</button>
             </div>
           </form>
@@ -84,7 +84,7 @@
  * path: held while the agent is mid-turn, and subject to the send delay.
  */
 import { computed, nextTick, ref } from 'vue';
-import { CHAT_PRIMARY_BUTTON } from '../utils/formStyles';
+import { BUTTON_ROW, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON } from '../utils/formStyles';
 import { renderMarkdown } from '../utils/markdown';
 import { parsePlan, planComments, planSummary } from '../composables/useTaskPlan';
 

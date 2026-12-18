@@ -90,13 +90,13 @@
                 Reload, dropping my changes
               </button>
             </div>
-            <div class="flex items-center gap-2">
+            <div data-test="tws-editor-actions" :class="BUTTON_ROW">
+              <button type="button" data-test="tws-cancel" @click="editor = null"
+                      :class="CANCEL_BUTTON">Close</button>
               <button type="button" data-test="tws-save" :disabled="editor.saving || editor.loading || !editor.path.trim() || (!editor.isNew && !dirty)" @click="saveFile"
                       :class="PRIMARY_BUTTON">
                 {{ editor.saving ? 'Saving…' : (editor.isNew ? 'Add file' : 'Save') }}
               </button>
-              <button type="button" data-test="tws-cancel" @click="editor = null"
-                      :class="CANCEL_BUTTON">Close</button>
             </div>
           </div>
         </template>
@@ -117,13 +117,13 @@
                     class="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-sm text-gray-900 dark:text-zinc-100 focus:outline-none focus:border-gray-400 dark:focus:border-zinc-500"></textarea>
           <p class="text-[10px] text-gray-500 dark:text-zinc-400">The frontmatter's name and description name the skill and say when to use it.</p>
           <p v-if="createError" data-test="tws-create-error" role="alert" class="text-[11px] font-bold text-red-600 dark:text-red-400 break-words">{{ createError }}</p>
-          <div class="flex items-center gap-2">
+          <div data-test="tws-create-actions" :class="BUTTON_ROW">
+            <button type="button" data-test="tws-create-cancel" @click="creating = false"
+                    :class="CANCEL_BUTTON">Cancel</button>
             <button type="submit" data-test="tws-create-submit" :disabled="createBusy || !newContent.trim()"
                     :class="PRIMARY_BUTTON">
               {{ createBusy ? 'Creating…' : 'Create' }}
             </button>
-            <button type="button" @click="creating = false"
-                    :class="CANCEL_BUTTON">Cancel</button>
           </div>
         </form>
 
@@ -159,7 +159,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { CANCEL_BUTTON, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
+import { BUTTON_ROW, CANCEL_BUTTON, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   createTeamWorkspaceSkill,

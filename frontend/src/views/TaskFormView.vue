@@ -132,8 +132,10 @@
           </div>
         </form>
         
-        <div class="flex justify-center mt-6">
-          <button type="button" @click="() => goBack()" :class="CANCEL_BUTTON">Cancel</button>
+        <!-- At the card's right edge, under its round submit, as every
+             form's Cancel is. -->
+        <div data-test="task-form-actions" :class="BUTTON_ROW">
+          <button type="button" data-test="task-form-cancel" @click="() => goBack()" :class="CANCEL_BUTTON">Cancel</button>
         </div>
       </div>
     </main>
@@ -142,7 +144,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, nextTick } from 'vue';
-import { CANCEL_BUTTON } from '../utils/formStyles';
+import { BUTTON_ROW, CANCEL_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, createTask, updateScheduledTask, getTask, fetchEvents, fetchWorkflows } from '../api';
 import { useToasts } from '../composables/useToasts';

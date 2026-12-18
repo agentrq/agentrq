@@ -10,7 +10,7 @@
 import { nextTick, ref, watch } from 'vue';
 import ForkIcon from './ForkIcon.vue';
 import ModalShell from './ModalShell.vue';
-import { FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, FIELD, LABEL, PRIMARY_BUTTON } from '../utils/formStyles';
 import { MAX_WORKSPACE_NAME, kebabName } from '../composables/useWorkspaceForks';
 import { useFormat } from '../composables/useFormat';
 
@@ -62,7 +62,7 @@ function confirm() {
              :class="FIELD" />
     </div>
     <template #footer>
-      <button type="button" @click="emit('close')" :class="SECONDARY_BUTTON">Cancel</button>
+      <button type="button" @click="emit('close')" :class="CANCEL_BUTTON">Cancel</button>
       <button type="submit" :disabled="!kebabName(modelValue) || busy" :class="PRIMARY_BUTTON">
         {{ busy ? 'Forking…' : 'Fork' }}
       </button>

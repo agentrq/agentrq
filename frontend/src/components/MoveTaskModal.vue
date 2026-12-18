@@ -13,7 +13,7 @@ import { canFork, forkShortName, kebabName, MAX_WORKSPACE_NAME, workspaceTree } 
 import ForkIcon from './ForkIcon.vue';
 import ModalShell from './ModalShell.vue';
 import SegmentedControl from './SegmentedControl.vue';
-import { ERROR, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, ERROR, FIELD, LABEL, PRIMARY_BUTTON } from '../utils/formStyles';
 
 const props = defineProps({
   show: Boolean,
@@ -227,7 +227,7 @@ async function confirmMove() {
       <p v-if="forkError" :class="['mt-2', ERROR]">{{ forkError }}</p>
     </div>
     <template #footer>
-      <button type="button" @click="closeModal" :class="SECONDARY_BUTTON">Cancel</button>
+      <button type="button" @click="closeModal" :class="CANCEL_BUTTON">Cancel</button>
       <button type="button" @click="confirmMove" :disabled="!destinationWorkspaceId || forking || (destinationWorkspaceId === NEW_FORK && !kebabName(newForkName))"
               :class="PRIMARY_BUTTON">
         {{ forking ? 'Forking…' : destinationWorkspaceId === NEW_FORK ? 'Fork and move' : 'Move' }}

@@ -76,7 +76,7 @@
               <StickyActions v-if="current.key !== REGIONS || current.env?.current">
                 <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
-                  :class="SECONDARY_BUTTON">
+                  :class="CANCEL_BUTTON">
                   Cancel
                 </button>
                 <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="save(current.key)"
@@ -108,7 +108,7 @@ import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
-import { ERROR, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { adminConfig } from '../addons'

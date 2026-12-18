@@ -76,6 +76,8 @@ const { default: PanoDocView } = await import('../src/views/PanoDocView.vue');
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore');
 const { useTeamStore } = await import('../src/stores/teamStore');
 const { notifyWebMCPChange } = await import('../src/composables/useWebMCPChanges');
+const { CANCEL_BUTTON, ICON_BUTTON, PRIMARY_BUTTON } = await import('../src/utils/formStyles');
+const { expectButtonRow } = await import('./buttonRow');
 const { PANO_COLORS, PANO_MAX_FILE_BYTES, panoTilt, isPanoChatRoute } = await import('../src/composables/usePano');
 const { default: PanoChatColumn } = await import('../src/components/PanoChatColumn.vue');
 const { taskRingClass } = await import('../src/composables/useTaskStatusStyle');
@@ -1424,6 +1426,18 @@ describe('a doc', () => {
       expect(text($(el, 'pano-title'))).toBe('Release plan');
     });
 
+    it('puts Delete at the left and Cancel and Save at the right, and Cancel closes it as the ✕ does', async () => {
+      const { el } = await mount('/pano/d1?edit=1');
+      const row = $(el, 'pano-editor-actions');
+      expectButtonRow(row, { labels: ['Delete', 'Cancel', 'Save changes'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON });
+      expect($(el, 'pano-editor-delete').className).toContain('mr-auto');
+      expect($(el, 'pano-editor-delete').className).toContain(ICON_BUTTON);
+      expect($(el, 'pano-save').className).not.toContain('flex-1');
+      await click($(el, 'pano-editor-cancel'));
+      expect($(el, 'pano-editor')).toBeNull();
+      expect(text($(el, 'pano-title'))).toBe('Release plan');
+    });
+
     it('changes the paper', async () => {
       const { el } = await mount('/pano/d1?edit=1');
       await click($(el, 'pano-color-purple'));
@@ -1630,8 +1644,12 @@ describe('a doc', () => {
 
     it('goes back to the board on cancel or Esc', async () => {
       const { el, router } = await mount('/pano/new');
-      await click($(el, 'pano-cancel'));
+      expectButtonRow($(el, 'pano-editor-actions'), { labels: ['Cancel', 'Post note'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON });
+      await click($(el, 'pano-editor-cancel'));
       expect(router.currentRoute.value.path).toBe('/pano');
+      const viaCross = await mount('/pano/new');
+      await click($(viaCross.el, 'pano-cancel'));
+      expect(viaCross.router.currentRoute.value.path).toBe('/pano');
       const again = await mount('/pano/new');
       await key($(again.el, 'pano-title-input'), { key: 'Escape' });
       expect(again.router.currentRoute.value.path).toBe('/pano');

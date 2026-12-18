@@ -157,6 +157,12 @@ export const ACTIONS =
   'border-t border-gray-100 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/40 rounded-b-xl';
 
 /**
+ * A card's or a popover's own buttons, where there is no band: at its right,
+ * Cancel first and the primary last, as in ACTIONS.
+ */
+export const BUTTON_ROW = 'flex flex-wrap items-center justify-end gap-2';
+
+/**
  * Puts an ACTIONS band drawn inside a settings card's `p-4 sm:p-8` padding at
  * the card's foot, its full width, where Update Workspace's is.
  */

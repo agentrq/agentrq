@@ -33,6 +33,7 @@ vi.mock('../src/useEventBus', () => ({
 import WorkspaceFormView from '../src/views/WorkspaceFormView.vue';
 import WorkspaceView from '../src/views/WorkspaceView.vue';
 import { usePlatformStore } from '../src/stores/platformStore';
+import { CANCEL_BUTTON } from '../src/utils/formStyles';
 import { useToasts } from '../src/composables/useToasts';
 import { DEFAULT_SELF_LEARNING_LOOP_NOTE } from '../src/utils/workspaceForm';
 import { DEFAULT_WORKSPACE_MISSION, MISSION_CATEGORIES, WORKSPACE_WORKING_RULES } from '../src/utils/missionTemplates';
@@ -235,6 +236,7 @@ describe('the create-workspace page', () => {
 
   it('returns to the overview on Cancel and on the close button', async () => {
     await mount();
+    expect($('[data-test=workspace-form-cancel]').className).toContain(CANCEL_BUTTON);
     button('Cancel').click();
     $('button[title="Cancel"]').click();
     expect(push.mock.calls).toEqual([['/'], ['/']]);

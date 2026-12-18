@@ -106,8 +106,9 @@
   <div v-else-if="node.type === 'form'" class="flex flex-col gap-3">
     <ExtensionNode v-for="(child, i) in node.children" :key="i" :node="child" :values="values"
                    @action="$emit('action', $event)" @input="$emit('input', $event)" @submit="$emit('submit', $event)" />
-    <button type="button" @click="$emit('submit', node.action)"
-            :class="['self-start', PRIMARY_BUTTON]">
+    <!-- At the form's right, as every form's primary is. -->
+    <button type="button" data-test="extension-form-submit" @click="$emit('submit', node.action)"
+            :class="['self-end', PRIMARY_BUTTON]">
       {{ node.submit }}
     </button>
   </div>
