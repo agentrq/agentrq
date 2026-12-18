@@ -118,6 +118,28 @@ func (c *controller) DeleteEvent(ctx context.Context, req entity.DeleteEventRequ
 
 // ── EventTriggers ─────────────────────────────────────────────────────────────
 
+// checkActionWorkspace refuses a trigger or workflow step a workspace that is
+// not the user's, or is a fork: a merge deletes the fork, and every trigger
+// and step with it.
+func (c *controller) checkActionWorkspace(ctx context.Context, id, userID int64) error {
+	ws, err := c.repository.GetWorkspace(ctx, id, userID)
+	if errors.Is(err, entity.ErrNotFound) {
+		return fmt.Errorf("workspace not found")
+	}
+	if err != nil {
+		return err
+	}
+	if ws.ForkOfID != 0 {
+		return entity.NewForkError(entity.ErrForkTarget, forkTargetMessage(ws.Name))
+	}
+	return nil
+}
+
+// forkTargetMessage is the sentence that refuses the fork named name.
+func forkTargetMessage(name string) string {
+	return fmt.Sprintf("%q is a workspace fork, which a merge deletes: pick its parent or another workspace", name)
+}
+
 func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEventTriggerRequest) (*entity.CreateEventTriggerResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if uid == 0 {

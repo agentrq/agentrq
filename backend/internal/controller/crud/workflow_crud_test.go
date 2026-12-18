@@ -290,7 +290,7 @@ func validStepRequest() entity.CreateWorkflowStepRequest {
 func expectStepLookups(e *testEnv) {
 	e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(model.Workflow{ID: 5}, nil)
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(10), testUserID).Return(model.Event{ID: 10}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(20), testUserID).Return(true, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(20), testUserID).Return(model.Workspace{ID: int64(20)}, nil)
 }
 
 func TestCreateWorkflowStep_Success(t *testing.T) {
@@ -367,7 +367,7 @@ func TestCreateWorkflowStep_Errors(t *testing.T) {
 			setup: func(e *testEnv) {
 				e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(model.Workflow{ID: 5}, nil)
 				e.repo.EXPECT().GetEvent(gomock.Any(), int64(10), testUserID).Return(model.Event{ID: 10}, nil)
-				e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(20), testUserID).Return(false, errWorkflowRepo)
+				e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(20), testUserID).Return(model.Workspace{}, errWorkflowRepo)
 			},
 			wantErr: errWorkflowRepo,
 		},
@@ -376,9 +376,18 @@ func TestCreateWorkflowStep_Errors(t *testing.T) {
 			setup: func(e *testEnv) {
 				e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(model.Workflow{ID: 5}, nil)
 				e.repo.EXPECT().GetEvent(gomock.Any(), int64(10), testUserID).Return(model.Event{ID: 10}, nil)
-				e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(20), testUserID).Return(false, nil)
+				e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(20), testUserID).Return(model.Workspace{}, base.ErrNotFound)
 			},
 			wantMsg: "workspace not found",
+		},
+		{
+			name: "workspace is a fork",
+			setup: func(e *testEnv) {
+				e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(model.Workflow{ID: 5}, nil)
+				e.repo.EXPECT().GetEvent(gomock.Any(), int64(10), testUserID).Return(model.Event{ID: 10}, nil)
+				e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(20), testUserID).Return(model.Workspace{ID: 20, Name: "doc-fork001", ForkOfID: 19}, nil)
+			},
+			wantErr: entity.ErrForkTarget,
 		},
 		{
 			name:    "missing title",

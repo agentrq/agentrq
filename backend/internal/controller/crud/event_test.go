@@ -193,7 +193,7 @@ func TestCreateEventTrigger_Success(t *testing.T) {
 	}
 
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(100), testUserID).Return(model.Event{ID: 100}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(1), testUserID).Return(true, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: int64(1)}, nil)
 	e.idgen.EXPECT().NextID().Return(int64(500))
 	e.repo.EXPECT().CreateEventTrigger(gomock.Any(), gomock.Any()).Return(created, nil)
 
@@ -227,10 +227,40 @@ func TestCreateEventTrigger_EventNotFound(t *testing.T) {
 	}
 }
 
+// A fork is deleted by its merge, and every trigger into it with it, so none
+// may be a trigger's workspace, on create or on update.
+func TestEventTrigger_ForkWorkspaceRefused(t *testing.T) {
+	fork := model.Workspace{ID: 99, Name: "doc-fork001", ForkOfID: 1}
+
+	e := newTestController(t)
+	e.repo.EXPECT().GetEvent(gomock.Any(), int64(100), testUserID).Return(model.Event{ID: 100}, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(99), testUserID).Return(fork, nil)
+	_, err := e.controller.CreateEventTrigger(context.Background(), entity.CreateEventTriggerRequest{
+		EventID: 100, WorkspaceID: 99, Title: "My trigger", UserID: testUserIDStr,
+	})
+	var forkErr *entity.ForkError
+	if !errors.As(err, &forkErr) || !errors.Is(err, entity.ErrForkTarget) {
+		t.Fatalf("create: err = %v, want a ForkError of ErrForkTarget", err)
+	}
+	if want := `"doc-fork001" is a workspace fork, which a merge deletes: pick its parent or another workspace`; forkErr.Message != want {
+		t.Errorf("create: message = %q, want %q", forkErr.Message, want)
+	}
+
+	e = newTestController(t)
+	e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(50), testUserID).Return(model.EventTrigger{ID: 50, EventID: 100, WorkspaceID: 1}, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(99), testUserID).Return(fork, nil)
+	_, err = e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{
+		ID: 50, WorkspaceID: 99, Title: "My trigger", UserID: testUserIDStr,
+	})
+	if !errors.Is(err, entity.ErrForkTarget) {
+		t.Fatalf("update: err = %v, want ErrForkTarget", err)
+	}
+}
+
 func TestCreateEventTrigger_WorkspaceNotOwned(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(100), testUserID).Return(model.Event{ID: 100}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(99), testUserID).Return(false, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(99), testUserID).Return(model.Workspace{}, base.ErrNotFound)
 
 	_, err := e.controller.CreateEventTrigger(context.Background(), entity.CreateEventTriggerRequest{
 		EventID:     100,
@@ -246,7 +276,7 @@ func TestCreateEventTrigger_WorkspaceNotOwned(t *testing.T) {
 func TestCreateEventTrigger_InvalidCron(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(100), testUserID).Return(model.Event{ID: 100}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(1), testUserID).Return(true, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: int64(1)}, nil)
 
 	_, err := e.controller.CreateEventTrigger(context.Background(), entity.CreateEventTriggerRequest{
 		EventID:      100,
@@ -269,7 +299,7 @@ func TestCreateEventTrigger_InvalidCron(t *testing.T) {
 func TestCreateEventTrigger_EmptyTitle(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(100), testUserID).Return(model.Event{ID: 100}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(1), testUserID).Return(true, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: int64(1)}, nil)
 
 	_, err := e.controller.CreateEventTrigger(context.Background(), entity.CreateEventTriggerRequest{
 		EventID:     100,
@@ -298,7 +328,7 @@ func TestCreateEventTrigger_InvalidUserID(t *testing.T) {
 func TestCreateEventTrigger_EmitEventNotOwned(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(100), testUserID).Return(model.Event{ID: 100}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(1), testUserID).Return(true, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: int64(1)}, nil)
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(999), testUserID).Return(model.Event{}, base.ErrNotFound)
 
 	_, err := e.controller.CreateEventTrigger(context.Background(), entity.CreateEventTriggerRequest{
@@ -324,7 +354,7 @@ func TestUpdateEventTrigger_Success(t *testing.T) {
 		Title: "Updated title", Assignee: "agent", UpdatedAt: now,
 	}
 
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(1), testUserID).Return(true, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: int64(1)}, nil)
 	e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any()).Return(updated, nil)
 
 	resp, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{
@@ -361,7 +391,7 @@ func TestUpdateEventTrigger_NotFound(t *testing.T) {
 func TestUpdateEventTrigger_WorkspaceNotOwned(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(99), testUserID).Return(false, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(99), testUserID).Return(model.Workspace{}, base.ErrNotFound)
 
 	_, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{
 		ID:          500,
@@ -377,7 +407,7 @@ func TestUpdateEventTrigger_WorkspaceNotOwned(t *testing.T) {
 func TestUpdateEventTrigger_InvalidCron(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(1), testUserID).Return(true, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: int64(1)}, nil)
 
 	_, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{
 		ID:           500,
@@ -423,7 +453,7 @@ func TestUpdateEventTrigger_InvalidUserID(t *testing.T) {
 func TestUpdateEventTrigger_EmitEventNotOwned(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100}, nil)
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(1), testUserID).Return(true, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: int64(1)}, nil)
 	e.repo.EXPECT().GetEvent(gomock.Any(), int64(999), testUserID).Return(model.Event{}, base.ErrNotFound)
 
 	_, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{

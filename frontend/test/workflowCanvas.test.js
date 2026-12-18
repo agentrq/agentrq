@@ -31,6 +31,7 @@ vi.mock('../src/api', () => ({
   fetchWorkspaces: vi.fn(async () => ({ workspaces: [
     { id: 'w1', name: 'docs', agentClient: { name: 'claude-code' } },
     { id: 'w2', name: 'qa' },
+    { id: 'w3', name: 'docs-fork001', forkOfId: 'w1' },
   ] })),
   API_BASE_URL: '/api/v1',
 }))
@@ -162,6 +163,12 @@ describe('the step form', () => {
     })
     expect($('step-form')).toBeNull()
     expect(titles()).toContain('passed')
+  })
+
+  it('offers no fork as the workspace, since a merge deletes it', async () => {
+    await mount()
+    await click($$('step-add')[1])
+    expect([...$('step-workspace').options].map((o) => o.textContent)).toEqual(['Choose a workspace…', 'docs', 'qa'])
   })
 
   it('offers only events that close no loop', async () => {

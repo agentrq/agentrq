@@ -21,6 +21,7 @@ import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { eventLabel, nodeTooltip, workspaceLabel } from '../composables/useWorkflowLabels';
 import { columnOffsets, enforceEdgeGaps, sharedWidth, stackRows } from '../composables/useWorkflowLayout';
 import { agentClientName } from '../composables/useAgentSummary';
+import { isFork } from '../composables/useWorkspaceForks';
 import AgentLogo from '../components/AgentLogo.vue';
 import FormField from '../components/FormField.vue';
 import ModalShell from '../components/ModalShell.vue';
@@ -87,6 +88,9 @@ const workspacesById = computed(() => {
   for (const ws of workspaceStore.workspaces) map[ws.id] = ws;
   return map;
 });
+
+// A step's workspace: never a fork, which the server refuses.
+const stepWorkspaces = computed(() => workspaceStore.workspaces.filter((ws) => !isFork(ws)));
 
 function eventName(id) {
   return eventLabel(eventsById.value, id);
@@ -1106,7 +1110,7 @@ onWebMCPChange(async () => {
       <FormField v-slot="f" label="Workspace" required>
         <select :id="f.id" v-model="stepForm.workspaceId" data-test="step-workspace" :class="fieldClass()">
           <option value="" disabled>Choose a workspace…</option>
-          <option v-for="ws in workspaceStore.workspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
+          <option v-for="ws in stepWorkspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
         </select>
       </FormField>
 

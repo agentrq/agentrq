@@ -125,7 +125,7 @@ func TestCheckTriggerTarget(t *testing.T) {
 		t.Errorf("a target the add-on does not have: %v", err)
 	}
 	down := errors.New("down")
-	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(1), testUserID).Return(false, down)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{}, down)
 	if err := c.checkTriggerTarget(ctx, model.EventTrigger{WorkspaceID: 1, UserID: testUserID}); !errors.Is(err, down) {
 		t.Errorf("an access check that fails: %v", err)
 	}

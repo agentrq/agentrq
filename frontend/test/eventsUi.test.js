@@ -26,7 +26,7 @@ import EventDetailView from '../src/views/EventDetailView.vue'
 import EventTriggerForm from '../src/components/EventTriggerForm.vue'
 
 const API = '/api/v1'
-const workspaces = [{ id: 'w1', name: 'backend' }, { id: 'w2', name: 'notes' }]
+const workspaces = [{ id: 'w1', name: 'backend' }, { id: 'w2', name: 'notes' }, { id: 'w3', name: 'backend-fork001', forkOfId: 'w1' }]
 const events = [
   { id: 'ev1', name: 'issue_opened', payloadGuidelines: 'The issue', createdAt: '2026-11-20T10:00:00Z' },
   { id: 'ev2', name: 'deploy_done', payloadGuidelines: '', createdAt: '' },
@@ -492,6 +492,12 @@ describe('EventDetailView', () => {
     q(el, 'triggers-empty-add').click()
     await flush()
     expect(q(el, 'trigger-add')).toBeNull()
+    // A fork is never offered: a merge deletes it, and its triggers with it.
+    q(el, 'trigger-target').click()
+    await flush()
+    expect(qa(el, 'trigger-target-option').map((o) => o.dataset.value)).toEqual(['w:w1', 'w:w2'])
+    q(el, 'trigger-target').click()
+    await flush()
     await pickTarget(el, 'w:w1')
     type(q(el, 'trigger-title'), 'New one')
     q(el, 'trigger-submit').click()
