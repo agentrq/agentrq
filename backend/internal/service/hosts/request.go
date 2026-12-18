@@ -13,8 +13,13 @@ import (
 // its shape alone: behind a proxy or a tunnel it need not be under the
 // configured domain.
 
-// IsMCP reports whether host looks like the MCP host.
-func IsMCP(host string) bool { return strings.Contains(host, "mcp.") }
+// IsMCP reports whether host looks like the MCP host: its first label is mcp,
+// or its second, after a region's id. A label that only ends in mcp, as in
+// app.hasmcp.com, is not.
+func IsMCP(host string) bool {
+	labels := strings.SplitN(Name(host), ".", 3)
+	return len(labels) > 1 && (labels[0] == "mcp" || len(labels) > 2 && labels[1] == "mcp")
+}
 
 // ReturnURL is the address of path, with its query, for a person to come back
 // to after signing in. At the web app's own host it starts with baseURL, whose
