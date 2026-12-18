@@ -1,8 +1,15 @@
 {
   "url": "https://mcp.agentrq.com/mcp",
-  "group": "productivity",
-  "category": "project-management",
+  "group": "ai",
+  "category": "agent-orchestration",
   "name": "agentrq",
   "title": "AgentRQ",
-  "description": "Self-learning task manager for AI agents. Orchestrate agents from a unified control plane."
+  "description": "Self-learning task manager for AI agents. Orchestrate agents from a unified control plane.",
+  "icons": [
+    {
+      "src": "https://agentrq.com/agentrq.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ]
 }
