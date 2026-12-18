@@ -1,0 +1,74 @@
+name: CodeQL
+
+# Replaces GitHub's default setup, which analyses every language on every
+# pull request: here a pull request analyses only the languages whose files
+# it changes. A push to main and the weekly run analyse every language, so
+# nothing goes unscanned. Each category is the default setup's, so the alerts
+# it found carry over.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  languages:
+    name: Languages changed
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      languages: ${{ steps.pick.outputs.languages }}
+    steps:
+      - name: Pick the languages to analyse
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo 'languages=["actions","go","javascript-typescript"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api "repos/$GH_REPO/pulls/$PR/files" --paginate --jq '.[].filename')
+          langs=()
+          grep -qE '^\.github/(workflows|actions)/' <<< "$files" && langs+=('"actions"')
+          grep -qE '\.go$|(^|/)go\.(mod|sum|work)$' <<< "$files" && langs+=('"go"')
+          grep -qE '\.(js|mjs|cjs|jsx|ts|mts|cts|tsx|vue|html)$' <<< "$files" && langs+=('"javascript-typescript"')
+          echo "languages=[$(IFS=,; echo "${langs[*]}")]" >> "$GITHUB_OUTPUT"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: languages
+    if: needs.languages.outputs.languages != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.languages.outputs.languages) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          # As the default setup did: Go is built, the others are read as they are.
+          build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
