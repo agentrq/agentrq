@@ -67,7 +67,7 @@ func (h *handler) oauth2Callback() fiber.Handler {
 		if !ok {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "no such sign-in provider"})
 		}
-		started, err := h.startedSignIn(c.Query("state"), oauth2State(p.ID))
+		started, err := h.startedSignIn(c, oauth2State(p.ID))
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid state"})
 		}

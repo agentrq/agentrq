@@ -94,6 +94,17 @@ func TestSanitizeRedirectURL(t *testing.T) {
 		{"http://localhost:3000/safe", "http://localhost:3000/safe"},
 		{"//evil.com", "/"},
 		{"/\\evil.com", "/"},
+		// A browser drops tabs and newlines and reads \ as /: each is //evil.com.
+		{"/\t/evil.com", "/"},
+		{"/\n/evil.com", "/"},
+		{"/\r\n/evil.com", "/"},
+		{"/\r/evil.com", "/"},
+		{"/a\x1fb", "/"},
+		{"/\t\\evil.com", "/"},
+		{"/a\\b", "/"},
+		{"/a\x7fb", "/"},
+		{"http://localhost:3000/\t/x", "/"},
+		{"/ok?q=a%09b", "/ok?q=a%09b"},
 		{"http://localhost:3000.evil.com", "/"},
 		{"http://evil.com/phish", "/"},
 		{"", "/"},
@@ -131,8 +142,8 @@ func TestGoogleCallback_StateJWT(t *testing.T) {
 	}
 
 	t.Run("Valid JWT state redirects correctly", func(t *testing.T) {
-		state, _ := realTokenSvc.CreateOAuthStateToken("/workspaces", "google")
-		req := httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil)
+		state, _ := realTokenSvc.CreateOAuthStateToken("/workspaces", startedHere("google"))
+		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil))
 		resp, _ := app.Test(req)
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("expected 302, got %d", resp.StatusCode)
@@ -142,8 +153,21 @@ func TestGoogleCallback_StateJWT(t *testing.T) {
 		}
 	})
 
+	t.Run("A return address a browser reads as another site goes home", func(t *testing.T) {
+		// Signed as the login route would sign it, had the sanitiser let it through.
+		state, _ := realTokenSvc.CreateOAuthStateToken("/\t/evil.com", startedHere("google"))
+		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil))
+		resp, _ := app.Test(req)
+		if resp.StatusCode != http.StatusFound {
+			t.Fatalf("expected 302, got %d", resp.StatusCode)
+		}
+		if loc := resp.Header.Get("Location"); loc != "/" {
+			t.Errorf("expected /, got %q", loc)
+		}
+	})
+
 	t.Run("Forged state is refused, signing nobody in", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/google/callback?code=valid-code&state=forged-not-a-jwt", nil)
+		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code&state=forged-not-a-jwt", nil))
 		resp, _ := app.Test(req)
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("expected 302, got %d", resp.StatusCode)
@@ -151,15 +175,15 @@ func TestGoogleCallback_StateJWT(t *testing.T) {
 		if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
 			t.Errorf("expected the sign-in page, got %s", loc)
 		}
-		if cookies := resp.Header.Values("Set-Cookie"); len(cookies) != 0 {
+		if cookies := strings.Join(resp.Header.Values("Set-Cookie"), "\n"); strings.Contains(cookies, "at=") {
 			t.Errorf("signed in: %q", cookies)
 		}
 	})
 
 	t.Run("Wrong provider state is refused, signing nobody in", func(t *testing.T) {
 		// State signed for github should be rejected by google callback
-		state, _ := realTokenSvc.CreateOAuthStateToken("/workspaces", "github")
-		req := httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil)
+		state, _ := realTokenSvc.CreateOAuthStateToken("/workspaces", startedHere("github"))
+		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil))
 		resp, _ := app.Test(req)
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("expected 302, got %d", resp.StatusCode)
@@ -167,13 +191,13 @@ func TestGoogleCallback_StateJWT(t *testing.T) {
 		if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
 			t.Errorf("expected the sign-in page, got %s", loc)
 		}
-		if cookies := resp.Header.Values("Set-Cookie"); len(cookies) != 0 {
+		if cookies := strings.Join(resp.Header.Values("Set-Cookie"), "\n"); strings.Contains(cookies, "at=") {
 			t.Errorf("signed in: %q", cookies)
 		}
 	})
 
 	t.Run("Missing state is refused, signing nobody in", func(t *testing.T) {
-		req := httptest.NewRequest("GET", "/google/callback?code=valid-code", nil)
+		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code", nil))
 		resp, _ := app.Test(req)
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("expected 302, got %d", resp.StatusCode)
@@ -181,7 +205,7 @@ func TestGoogleCallback_StateJWT(t *testing.T) {
 		if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
 			t.Errorf("expected the sign-in page, got %s", loc)
 		}
-		if cookies := resp.Header.Values("Set-Cookie"); len(cookies) != 0 {
+		if cookies := strings.Join(resp.Header.Values("Set-Cookie"), "\n"); strings.Contains(cookies, "at=") {
 			t.Errorf("signed in: %q", cookies)
 		}
 	})

@@ -5,6 +5,9 @@
 package api
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"net/url"
 	"time"
 
@@ -20,6 +23,13 @@ import (
 const _regionCookie = "agentrq_region"
 
 const _regionCookieTTL = 365 * 24 * time.Hour
+
+// _signInCookie binds a provider sign-in to the browser that started it. It
+// outlives the state token, which is what limits how long a sign-in may take.
+const (
+	_signInCookie    = "agentrq_signin"
+	_signInCookieTTL = 10 * time.Minute
+)
 
 // startedSignIn is what a provider sign-in's state says it was started with.
 type startedSignIn struct {
@@ -62,23 +72,48 @@ func signUpState(region, provider string) string { return "signUp:" + region + "
 
 // startSignIn is the state a provider sign-in goes through the provider with.
 // Only this server's own region counts as chosen: an account is made in no
-// other from here.
+// other from here. The state is bound to this browser by a cookie, so that a
+// sign-in finishes only where it started.
 func (h *handler) startSignIn(c fiber.Ctx, redirectURL, provider string) (string, error) {
 	if region := h.deployment.Region; region != "" && c.Query("region") == region {
 		h.rememberRegion(c)
 		provider = signUpState(region, provider)
 	}
-	return h.tokenSvc.CreateOAuthStateToken(redirectURL, provider)
+	nonce := rand.Text()
+	c.Cookie(h.sessionCookie(c, _signInCookie, nonce, time.Now().Add(_signInCookieTTL), h.signInCookiePath()))
+	return h.tokenSvc.CreateOAuthStateToken(redirectURL, boundTo(provider, nonce))
 }
 
-func (h *handler) startedSignIn(state, provider string) (startedSignIn, error) {
+// startedSignIn is what the sign-in c finishes was started with: its state
+// must be one startSignIn made in this browser. Without that check anyone
+// could finish their own sign-in in someone else's browser, and sign them in
+// as themselves. The cookie is spent either way.
+func (h *handler) startedSignIn(c fiber.Ctx, provider string) (startedSignIn, error) {
+	// No cookie reads as "", which no state is bound to.
+	nonce := c.Cookies(_signInCookie)
+	c.Cookie(h.sessionCookie(c, _signInCookie, "", time.Now().Add(-time.Hour), h.signInCookiePath()))
+	state := c.Query("state")
 	if region := h.deployment.Region; region != "" {
-		if to, err := h.tokenSvc.ValidateOAuthStateToken(state, signUpState(region, provider)); err == nil {
+		if to, err := h.tokenSvc.ValidateOAuthStateToken(state, boundTo(signUpState(region, provider), nonce)); err == nil {
 			return startedSignIn{redirectURL: to, signUpRegion: region}, nil
 		}
 	}
-	to, err := h.tokenSvc.ValidateOAuthStateToken(state, provider)
+	to, err := h.tokenSvc.ValidateOAuthStateToken(state, boundTo(provider, nonce))
 	return startedSignIn{redirectURL: to}, err
+}
+
+// boundTo is the audience of a state token for provider, made in the browser
+// holding nonce. The state passes through the provider, so it carries a hash
+// of the nonce rather than the nonce.
+func boundTo(provider, nonce string) string {
+	sum := sha256.Sum256([]byte(nonce))
+	return provider + "#" + base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// signInCookiePath scopes the sign-in cookie to the routes a provider sends
+// a sign-in back to.
+func (h *handler) signInCookiePath() string {
+	return h.basePath + _routeBasePath + "/auth/"
 }
 
 // callbackURL is where a provider sends a sign-in started at c back to, at

@@ -37,16 +37,16 @@ func TestOAuth2Login(t *testing.T) {
 		if resp.StatusCode != http.StatusFound {
 			t.Fatalf("status = %d, want 302", resp.StatusCode)
 		}
-		if loc := resp.Header.Get("Location"); loc != "https://google.com/auth?state=oauth2:gitlab:/workspaces" {
-			t.Errorf("Location = %q", loc)
+		if state := unboundState(t, resp); state != "oauth2:gitlab:/workspaces" {
+			t.Errorf("state = %q", state)
 		}
 	})
 
 	t.Run("defaults to the root under the base path", func(t *testing.T) {
 		app, _ := oauth2App("/agentrq", nil, nil, &authPathTokens{})
 		resp, _ := errPathDo(t, app, http.MethodGet, "/auth/oauth2/gitlab/login", "")
-		if loc := resp.Header.Get("Location"); loc != "https://google.com/auth?state=oauth2:gitlab:/agentrq/" {
-			t.Errorf("Location = %q", loc)
+		if state := unboundState(t, resp); state != "oauth2:gitlab:/agentrq/" {
+			t.Errorf("state = %q", state)
 		}
 	})
 
@@ -71,7 +71,7 @@ func TestOAuth2Callback(t *testing.T) {
 	exchanged := func(context.Context, string) (*auth.User, error) {
 		return &auth.User{Sub: "s1", Email: "a@b.com", Name: "Ada"}, nil
 	}
-	state := "&state=" + url.QueryEscape("oauth2:gitlab:/workspaces")
+	state := "&state=" + url.QueryEscape(startedHere("oauth2:gitlab")+":/workspaces")
 
 	t.Run("signs in and returns where the state says", func(t *testing.T) {
 		app, ctrl := oauth2App("", exchanged, nil, &authPathTokens{})
@@ -91,7 +91,7 @@ func TestOAuth2Callback(t *testing.T) {
 	})
 
 	t.Run("refuses a missing state, or one made for another provider", func(t *testing.T) {
-		for _, q := range []string{"", "&state=" + url.QueryEscape("github:/"), "&state=" + url.QueryEscape("oauth2:okta:/")} {
+		for _, q := range []string{"", "&state=" + url.QueryEscape(startedHere("github")+":/"), "&state=" + url.QueryEscape(startedHere("oauth2:okta")+":/")} {
 			app, ctrl := oauth2App("", exchanged, nil, &authPathTokens{})
 			resp, body := errPathDo(t, app, http.MethodGet, "/auth/oauth2/gitlab/callback?code=c1"+q, "")
 			if resp.StatusCode != http.StatusBadRequest {

@@ -210,7 +210,7 @@ func errPathDo(t *testing.T, app *fiber.App, method, path, body string) (*http.R
 	if body != "" {
 		rd = strings.NewReader(body)
 	}
-	req := httptest.NewRequest(method, path, rd)
+	req := withSignInCookie(httptest.NewRequest(method, path, rd))
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

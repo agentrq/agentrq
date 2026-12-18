@@ -46,6 +46,9 @@ drift apart silently.
   address would open the browser, where the app's session is not. The home
   region's address with no region is the home region, not another: a sign-in
   finishes where it started (`hosts.SignInOrigin`), so never move a profile off it.
+  A provider sign-in is also bound to the cookie jar that started it (the
+  `agentrq_signin` cookie), so one that starts in the app and finishes in the
+  real browser fails, on purpose: it is what stops login CSRF.
 - **Copying goes through the shell on desktop.** `navigator.clipboard.writeText`
   throws in a window that is not frontmost, so `writeClipboard` prefers
   `window.agentrq.clipboard`.
