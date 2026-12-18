@@ -150,6 +150,7 @@ func TestValidate_Messages(t *testing.T) {
 	}{
 		"not an object":     {ui(`"createSurface"`), []string{"ui[0]: must be an object"}},
 		"no version":        {ui(`{"createSurface":{"surfaceId":"s"}}`), []string{`ui[0]: version must be "1.0"`}},
+		"another shape":     {ui(`{"type":"card","title":"t","buttons":[]}`), []string{`ui[0]: is not an A2UI message: each one is {"version": "1.0"} and exactly one of createSurface, updateComponents, updateDataModel, deleteSurface; a card is createSurface, then updateComponents with a component whose id is "root"`}},
 		"old version":       {ui(`{"version":"0.9","createSurface":{"surfaceId":"s"}}`), []string{`version must be "1.0"`}},
 		"no kind":           {ui(`{"version":"1.0"}`), []string{"must hold exactly one of createSurface, updateComponents, updateDataModel, deleteSurface; it holds 0"}},
 		"two kinds":         {ui(`{"version":"1.0","createSurface":{"surfaceId":"s"},"deleteSurface":{"surfaceId":"s"}}`), []string{"it holds 2"}},

@@ -218,6 +218,13 @@ func (v *validator) message(i int, m, p any) {
 		return
 	}
 	if obj["version"] != "1.0" {
+		// Neither a version nor a kind: a card of another shape, such as
+		// {"type": "card", ...}. Fixing the version alone would only meet
+		// the next refusal, so give the shape instead.
+		if !slices.ContainsFunc(acceptedKinds, func(k string) bool { _, ok := obj[k]; return ok }) {
+			v.addf(`%s: is not an A2UI message: each one is {"version": "1.0"} and exactly one of %s; a card is createSurface, then updateComponents with a component whose id is "root"`, at, strings.Join(acceptedKinds, ", "))
+			return
+		}
 		// A client on an older version names that version's catalog too:
 		// say both, so one retry fixes them.
 		body, _ := obj["createSurface"].(map[string]any)
