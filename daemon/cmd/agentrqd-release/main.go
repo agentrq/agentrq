@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command agentrqd-release produces the signed manifest the daemon verifies
-// before it replaces itself.
+// before it replaces itself, and the one agentrq-ws, the workspace client,
+// verifies the same way with the same key (--name agentrq-ws).
 //
 // This is the other half of the rule in internal/update: a daemon refuses to
 // install anything that is not signed by the release key, so the release has
@@ -12,7 +13,7 @@
 // safe failure, and still a broken release.
 //
 //	agentrqd-release keygen
-//	agentrqd-release manifest --version 0.7.1 --base-url https://… dist/
+//	agentrqd-release manifest [--name agentrqd] --version 0.7.1 --base-url https://… dist/
 //
 // The private key is read from AGENTRQD_RELEASE_KEY and never from a flag: an
 // argument is visible in `ps` to every user on the build machine, and a CI log
@@ -73,8 +74,11 @@ func run(args []string) error {
 const usage = `agentrqd-release — sign a daemon release
 
   agentrqd-release keygen
-  agentrqd-release manifest --version <x.y.z> --base-url <url> <dist dir>
-  agentrqd-release verify   --version <x.y.z> <dist dir>
+  agentrqd-release manifest [--name <binary>] --version <x.y.z> --base-url <url> <dist dir>
+  agentrqd-release verify   [--name <binary>] --version <x.y.z> <dist dir>
+
+--name is the binary released, agentrqd by default: its builds are named
+<binary>_<os>_<arch>[.exe] and its manifest <binary>.json.
 
 The private key is read from ` + KeyEnv + `. Never pass it as an argument:
 that is visible in ps to every user on the machine.
@@ -98,13 +102,30 @@ func keygen(out io.Writer) error {
 	return nil
 }
 
-// artifactPattern is how a released binary is named, and how its platform is
-// read back out of the filename.
+// defaultName is the binary released when --name is not given.
+const defaultName = "agentrqd"
+
+// namePattern is what --name may be: it becomes part of a file name and of a
+// regular expression, so nothing that means anything in either.
+var namePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// artifactPattern is how a released binary of name is named, and how its
+// platform is read back out of the filename.
 //
 // Matching the name rather than being told the platform: the filename is what
 // is published, and deriving the mapping from it makes a mismatch between the
 // manifest and the file impossible rather than merely unlikely.
-var artifactPattern = regexp.MustCompile(`^agentrqd_([a-z0-9]+)_([a-z0-9]+)(\.exe)?$`)
+func artifactPattern(name string) *regexp.Regexp {
+	return regexp.MustCompile(`^` + regexp.QuoteMeta(name) + `_([a-z0-9]+)_([a-z0-9]+)(\.exe)?$`)
+}
+
+// checkName refuses a --name that is not a plain binary name.
+func checkName(name string) error {
+	if !namePattern.MatchString(name) {
+		return fmt.Errorf("--name must be a binary's name, lowercase words joined by hyphens, got %q", name)
+	}
+	return nil
+}
 
 type artifact struct {
 	URL    string `json:"url"`
@@ -125,6 +146,7 @@ type manifest struct {
 
 func manifestCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("manifest", flag.ContinueOnError)
+	name := fs.String("name", defaultName, "the binary released")
 	version := fs.String("version", "", "the release version, x.y.z")
 	baseURL := fs.String("base-url", "", "where the binaries will be published, https")
 	if err := fs.Parse(args); err != nil {
@@ -135,6 +157,9 @@ func manifestCmd(args []string, out io.Writer) error {
 	}
 	dir := fs.Arg(0)
 
+	if err := checkName(*name); err != nil {
+		return err
+	}
 	if *version == "" {
 		return errors.New("--version is required")
 	}
@@ -155,12 +180,12 @@ func manifestCmd(args []string, out io.Writer) error {
 		return fmt.Errorf("%s is not an ed25519 private key", KeyEnv)
 	}
 
-	artifacts, err := collect(dir, strings.TrimSuffix(*baseURL, "/"))
+	artifacts, err := collect(dir, *name, strings.TrimSuffix(*baseURL, "/"))
 	if err != nil {
 		return err
 	}
 	if len(artifacts) == 0 {
-		return fmt.Errorf("no binaries named agentrqd_<os>_<arch> in %s", dir)
+		return fmt.Errorf("no binaries named %s_<os>_<arch> in %s", *name, dir)
 	}
 
 	part := signedPart{Version: *version, Artifacts: artifacts}
@@ -192,19 +217,20 @@ func manifestCmd(args []string, out io.Writer) error {
 	return nil
 }
 
-// collect hashes every released binary in a directory.
-func collect(dir, baseURL string) (map[string]artifact, error) {
+// collect hashes every released binary of name in a directory.
+func collect(dir, name, baseURL string) (map[string]artifact, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 
+	pattern := artifactPattern(name)
 	out := map[string]artifact{}
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
 		}
-		m := artifactPattern.FindStringSubmatch(e.Name())
+		m := pattern.FindStringSubmatch(e.Name())
 		if m == nil {
 			continue
 		}
@@ -248,12 +274,16 @@ func hashFile(path string) (string, int64, error) {
 // in the release job costs a minute.
 func verifyCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	name := fs.String("name", defaultName, "the binary released")
 	version := fs.String("version", "", "the version that should be in the manifest")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := checkName(*name); err != nil {
+		return err
+	}
 	if fs.NArg() != 1 {
-		return errors.New("give exactly one directory containing agentrqd.json")
+		return fmt.Errorf("give exactly one directory containing %s.json", *name)
 	}
 	dir := fs.Arg(0)
 
@@ -266,7 +296,7 @@ func verifyCmd(args []string, out io.Writer) error {
 		return fmt.Errorf("%s is not an ed25519 public key", PubKeyEnv)
 	}
 
-	b, err := os.ReadFile(filepath.Join(dir, "agentrqd.json"))
+	b, err := os.ReadFile(filepath.Join(dir, *name+".json"))
 	if err != nil {
 		return fmt.Errorf("no manifest to verify: %w", err)
 	}
@@ -291,7 +321,7 @@ func verifyCmd(args []string, out io.Writer) error {
 		return errors.New("the manifest's signature is not hex")
 	}
 	if !ed25519.Verify(ed25519.PublicKey(pub), body, sig) {
-		return errors.New("the manifest does not verify against the key built into these binaries — no daemon will install this release")
+		return fmt.Errorf("the manifest does not verify against the key built into these binaries — no %s will install this release", *name)
 	}
 
 	// And every file it names is actually here, with the hash it claims. A
