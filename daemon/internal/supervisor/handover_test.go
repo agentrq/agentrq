@@ -82,6 +82,41 @@ func TestAHandedOverSessionsEndIsNotReported(t *testing.T) {
 	}
 }
 
+// A login is not coming back: it stops with the rest, its end is reported,
+// so the dialog waiting on it hears, and it is not named afterwards, while
+// the agent beside it is handed over as before.
+func TestAHandOverReportsTheEndOfALogin(t *testing.T) {
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	rep := &recordingReporter{}
+	login := control(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: string(KindACPLogin), Agent: "antigravity-acp", AuthMethod: "terminal-login", Dir: t.TempDir(),
+	})
+	if err := s.Handle(t.Context(), "work", login, rep); err != nil {
+		t.Fatal(err)
+	}
+	rep.waitFor(t, string(StateRunning))
+	if _, err := s.Start(t.Context(), "work", gatewayRequest(t, 8)); err != nil {
+		t.Fatal(err)
+	}
+
+	handed := s.HandOver(t.Context(), 5*time.Second)
+	if len(handed) != 2 {
+		t.Fatalf("stopped %d sessions, want both", len(handed))
+	}
+	for _, sess := range handed {
+		if want := sess.Kind != KindACPLogin; sess.HandedOver() != want {
+			t.Errorf("%s: HandedOver() = %v, want %v", sess.Kind, sess.HandedOver(), want)
+		}
+	}
+	if got := rep.waitFor(t, string(StateKilled)); got.SessionID != 7 || got.Kind != string(KindACPLogin) {
+		t.Errorf("reported %+v, want the login's end", got)
+	}
+	if got := s.Running("work"); !slices.Equal(got, []uint64{8}) {
+		t.Errorf("Running() = %v, want only the agent coming back", got)
+	}
+}
+
 // A process that ignores the hang-up must not hold the restart open, and
 // stays listed as the live process it still is.
 func TestHandOverGivesUpOnAProcessThatWillNotGo(t *testing.T) {

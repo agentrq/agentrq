@@ -116,7 +116,26 @@ func PrepareForkDir(ctx context.Context, forks, from, id string, out Progress) (
 		return "", err
 	}
 	copyAgentConfig(from, dir, out)
+	// Best effort: without the record the fork's folder is only never given
+	// its parent's trust.
+	_ = writePrivate(forks, forkOrigin(forks, id), ".origin-*", []byte(from))
 	return dir, nil
+}
+
+// forkOrigin is the file that names the folder a fork's folder was made
+// from: beside it, so it is neither copied nor committed with it.
+func forkOrigin(forks, id string) string { return filepath.Join(forks, id+".origin") }
+
+// madeFrom reports whether the fork's folder was made from the folder from. A
+// folder is reused as it is, so it may hold a copy of another one, made
+// before the parent's folder changed, whose trust is not from's. id is
+// checked again here, as it names the file read.
+func madeFrom(forks, id, from string) bool {
+	if !forkIDPattern.MatchString(id) {
+		return false
+	}
+	origin, err := os.ReadFile(forkOrigin(forks, id))
+	return err == nil && sameFolder(string(origin), from)
 }
 
 // RemoveForkDir deletes the folder PrepareForkDir made for a fork, and nothing
@@ -128,6 +147,10 @@ func RemoveForkDir(forks, id string) error {
 	}
 	if !filepath.IsAbs(forks) {
 		return fmt.Errorf("%w: forks=%q is not an absolute path", ErrBadFork, forks)
+	}
+	// First, so a folder that outlives this is never taken for the one made.
+	if err := os.Remove(forkOrigin(forks, id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("supervisor: remove fork folder's origin: %w", err)
 	}
 	target := filepath.Join(forks, id)
 	if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {

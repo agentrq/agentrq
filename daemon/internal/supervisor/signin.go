@@ -176,7 +176,11 @@ func SaveAgentKey(ctx context.Context, profile string, req wire.SaveAgentKey) (w
 		if err := setKey(profile, req.Agent, nil); err != nil {
 			return none, err
 		}
-		return ListAgentSignIn(ctx, profile, req.Agent), nil
+		// Removed whether or not the agent can be asked again: an answer
+		// with no ways says so, where an unlisted one would read as failed.
+		out := ListAgentSignIn(ctx, profile, req.Agent)
+		out.Listed = true
+		return out, nil
 	}
 	if err := checkKeyValue(req.Key); err != nil {
 		return none, err

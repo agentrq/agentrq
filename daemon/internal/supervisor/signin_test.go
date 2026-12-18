@@ -226,6 +226,25 @@ func TestAKeptKeySignsTheAgentIn(t *testing.T) {
 	}
 }
 
+// A key removed is reported removed even when the agent cannot be asked
+// again afterwards: an unlisted answer would read as the removal failing.
+func TestARemovedKeyIsRemovedWhenTheAgentCannotBeAskedAgain(t *testing.T) {
+	useKeysDir(t)
+	fakeNpx(t, antigravityMethods)
+	ctx := context.Background()
+	if _, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "antigravity-acp", Method: "gemini-api-key", Key: "AIza-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	fakeNpx(t, "not json")
+	removed, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "antigravity-acp", Method: "gemini-api-key"})
+	if err != nil || !removed.Listed || removed.Ways != nil || removed.Agent != "antigravity-acp" {
+		t.Fatalf("removing answered %+v, %v", removed, err)
+	}
+	if env, _ := keySignIn(me, "antigravity-acp"); env != nil {
+		t.Errorf("removed key still used: %v", env)
+	}
+}
+
 func TestSaveAgentKeyRefusesWhatIsNotTheAgentsKey(t *testing.T) {
 	useKeysDir(t)
 	fakeNpx(t, antigravityMethods)
