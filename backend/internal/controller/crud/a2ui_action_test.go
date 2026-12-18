@@ -50,6 +50,8 @@ type a2uiActionEnv struct {
 	afterAnswer error
 	// status is the task's, blocked when empty.
 	status string
+	// assignee is the task's.
+	assignee string
 }
 
 func newA2uiActionEnv(t *testing.T) *a2uiActionEnv {
@@ -77,7 +79,7 @@ func a2uiActionRequest(component, name string) entity.SendA2uiActionRequest {
 // unless the store fails with storeErr first. It returns what was answered.
 func (e *a2uiActionEnv) expectCard(metadata string, storeErr error) *a2uiAnswer {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: cmp.Or(e.status, "blocked")}, nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: cmp.Or(e.status, "blocked"), Assignee: e.assignee}, nil)
 	got := &a2uiAnswer{}
 	e.repo.EXPECT().AnswerCard(gomock.Any(), int64(10), int64(500), gomock.Any()).DoAndReturn(
 		func(_ context.Context, _, _ int64, answer func(model.Message) (model.Message, []byte, error)) error {
@@ -172,6 +174,30 @@ func TestSendA2uiAction_ReopensACompletedTask(t *testing.T) {
 	}
 	if !rs.Reopened {
 		t.Errorf("response = %+v, want the completed task reported reopened", rs)
+	}
+}
+
+// A click on the card of a completed task assigned to the human leaves it
+// completed: its status changes only by hand.
+func TestSendA2uiAction_LeavesAHumansTaskAlone(t *testing.T) {
+	e := newA2uiActionEnv(t)
+	e.status, e.assignee = "completed", "human"
+	e.expectCard(a2uiCardMetadata, nil)
+	e.idgen.EXPECT().NextID().Return(int64(600))
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+		if m.Status != "completed" {
+			t.Errorf("status = %q, want completed", m.Status)
+		}
+		return m, nil
+	})
+	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "completed"}, nil)
+
+	rs, err := e.c.SendA2uiAction(context.Background(), a2uiActionRequest("ok", "approve"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs.Reopened {
+		t.Errorf("response = %+v, want the task not reported reopened", rs)
 	}
 }
 

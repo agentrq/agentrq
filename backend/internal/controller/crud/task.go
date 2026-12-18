@@ -515,14 +515,24 @@ func (c *controller) nameTaskAgents(ctx context.Context, byTask map[int64]int64)
 
 // resumedByMessage puts a task a message was posted to back to ongoing, even
 // with another task ongoing; not a notstarted one, still waiting for its agent,
-// nor a schedule. It returns the column to write, if any.
+// nor a schedule, nor a task assigned to the human, whose status changes only
+// by hand. It returns the column to write, if any.
 func resumedByMessage(m *model.Task) []string {
+	if m.Assignee == "human" {
+		return nil
+	}
 	switch m.Status {
 	case "blocked", "completed", "rejected":
 		m.Status = "ongoing"
 		return []string{"Status"}
 	}
 	return nil
+}
+
+// reopenedByMessage says whether a message posted to m, as it was before the
+// message, puts it back from completed.
+func reopenedByMessage(m model.Task) bool {
+	return m.Status == "completed" && m.Assignee != "human"
 }
 
 func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
@@ -628,7 +638,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 			Actor:        entity.ActorHuman,
 		})
 		if req.Action == "text" {
-			reopened = m.Status == "completed"
+			reopened = reopenedByMessage(m)
 			changed = resumedByMessage(&m)
 		}
 	}
@@ -1001,7 +1011,7 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 	if err != nil {
 		return nil, err
 	}
-	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: m.Status == "completed"}, nil
+	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopenedByMessage(m)}, nil
 }
 
 // postHumanMessage stores a person's message on task m, which it resumes, and
