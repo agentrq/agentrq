@@ -415,6 +415,10 @@ Started by systemd or launchd, the daemon never saw the shell profile; started a
 
 A fork's folder is `~/.agentrq/forks/<id>` (or `<serve --forks-dir>/<id>`), a worktree when the parent's folder is in a repository and a copy (no `.mcp.json`) otherwise — never the parent's own folder, or its `.mcp.json` entry would connect the fork as the parent. An agentrqd that predates this ignores `StartSession.Fork` and does exactly that, so the backend refuses a fork launch unless the hello listed `wire.CapabilityFork`, and the daemon refuses one whose folder already names the workspace server. A merge sends only the fork's id, so making and removing the folder must both read the supervisor's one forks root (`Supervisor.forks`), never their own.
 
+## A sign-in is a session, and never an agent
+
+Signing an agent in from another device runs the agent's own login on the machine (`--login <method>` through the gateway) as an `acp-login` session, and the dialog lifts the link and code out of its terminal and writes the code back. It is no agent: the repository queries, telemetry, machine counts and toasts all leave `kind = acp-login` out, and the daemon skips the session cap and the restart handover for it. Its end comes as its session's state on the account stream, which carries `kind` so pages can tell — hide that event and the dialog never learns the login finished. Only a daemon whose hello lists `agentSignIn` is asked, and a key is kept on the machine, never in the database.
+
 ## The terminal must never size itself
 
 The fit addon reads the host element's box and sets the terminal's rows to

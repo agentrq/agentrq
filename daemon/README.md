@@ -291,6 +291,11 @@ fails in ways that are miserable to debug over SSH. [`secret.Store`] is the
 interface a keychain-backed store can be dropped into when there is a desktop
 case that wants one.
 
+An agent's API key, saved from the panel's sign-in, is kept the same way:
+`agent-keys/<profile>.json`, `0600`, written to a temporary file and renamed.
+It reaches only the gateway, as the variable the agent reads, and is never
+sent back: the panel learns only that one is saved.
+
 ## `wire` is imported by the backend
 
 This is the one package here that is **not** `internal`, and that is the whole

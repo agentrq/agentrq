@@ -26,6 +26,7 @@ import AgentPickerPanel from './AgentPickerPanel.vue'
 import AgentModeRow from './AgentModeRow.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
+import AgentSignInDialog from './AgentSignInDialog.vue'
 import { MACHINE_ICON } from '../composables/useTeamMode'
 import { terminalPath } from '../composables/useTerminalView'
 import { launchFolderNote } from '../composables/useAgentLaunch'
@@ -78,6 +79,7 @@ const {
   autocompacts,
   loading: modelsLoading,
   modelsNote,
+  state: agentState,
   recall,
   label: pickedLabel,
   modes,
@@ -120,6 +122,14 @@ const onlyMachine = computed(() => (available.value.length === 1 ? available.val
 
 /** The button starts what it names: the picked agent. */
 const primaryLabel = computed(() => (launching.value || started.value ? 'Starting…' : `Start ${picked.value.name}`))
+
+// An agent that is not signed in would be refused: the button signs it in
+// instead, and the sign-in ends on Start.
+const needsSignIn = computed(() => agentState.value === 'signInRequired')
+const signingIn = ref(false)
+function signedIn() {
+  launcher.recheck?.()
+}
 
 const quickLabel = computed(() => {
   if (launching.value || started.value) return 'Starting…'
@@ -217,6 +227,8 @@ async function start() {
           :models="models"
           :loading="modelsLoading"
           :note="modelsNote"
+          :state="agentState"
+          :machine-name="selected?.name ?? ''"
           :autocompacts="autocompacts"
           :recall="recall"
           launch
@@ -253,6 +265,16 @@ async function start() {
           Cancel
         </button>
         <button
+          v-if="needsSignIn"
+          type="button"
+          data-test="start-agent-sign-in"
+          @click="signingIn = true"
+          :class="PRIMARY_BUTTON"
+        >
+          Sign in
+        </button>
+        <button
+          v-else
           type="button"
           data-test="start-agent-start"
           :disabled="!canLaunch"
@@ -262,6 +284,18 @@ async function start() {
           {{ primaryLabel }}
         </button>
       </div>
+      <AgentSignInDialog
+        v-if="selected"
+        :show="signingIn"
+        :agent="picked"
+        :machine="selected"
+        :workspace-id="workspace?.id ?? ''"
+        :allow-unverified="!!params.allowUnverified"
+        :start-label="`Start ${picked.name}`"
+        @signed-in="signedIn"
+        @start="start"
+        @close="signingIn = false"
+      />
     </div>
   </div>
 </template>

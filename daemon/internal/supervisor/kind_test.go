@@ -290,8 +290,8 @@ func TestRefusalNamesTheParameter(t *testing.T) {
 
 func TestKindsListsWhatWillRun(t *testing.T) {
 	ks := Kinds()
-	if len(ks) != 2 {
-		t.Fatalf("Kinds() = %v, want exactly the two the daemon runs", ks)
+	if len(ks) != 3 {
+		t.Fatalf("Kinds() = %v, want exactly the three the daemon runs", ks)
 	}
 }
 

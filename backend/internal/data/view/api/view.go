@@ -1378,3 +1378,42 @@ type MachineAcpGateway struct {
 type SetMachineAcpGatewayRequest struct {
 	Program string `json:"program"`
 }
+
+// AgentSignIn is how an agent can be signed in on a machine from another
+// device: at most a "link" way, the agent's own login run there, and a "key"
+// way, an API key kept there; the link first.
+type AgentSignIn struct {
+	Agent string           `json:"agent"`
+	Ways  []AgentSignInWay `json:"ways"`
+}
+
+// AgentSignInWay is one of them, named as the person reads it. id is the
+// agent's own method, which a start or a key names. keyLabel and keyLink
+// name a key way's key and where to get one; saved is a key kept already.
+type AgentSignInWay struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	KeyLabel string `json:"keyLabel,omitempty"`
+	KeyLink  string `json:"keyLink,omitempty"`
+	Saved    bool   `json:"saved"`
+}
+
+// StartAgentSignInRequest starts a link way's login on a machine.
+type StartAgentSignInRequest struct {
+	MachineID       string `json:"machineId"`
+	Agent           string `json:"agent"`
+	Way             string `json:"way"`
+	AllowUnverified bool   `json:"allowUnverified,omitempty"`
+	Cols            uint16 `json:"cols,omitempty"`
+	Rows            uint16 `json:"rows,omitempty"`
+}
+
+// SaveAgentKeyRequest keeps an API key on a machine for a key way, or with
+// a blank key removes the one kept. The server passes it on and keeps
+// nothing.
+type SaveAgentKeyRequest struct {
+	Agent string `json:"agent"`
+	Way   string `json:"way"`
+	Key   string `json:"key"`
+}

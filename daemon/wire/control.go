@@ -52,6 +52,11 @@ const (
 	// OpSessionLimit is the most agents the server lets this machine's
 	// account run there. An older daemon ignores it and keeps its own caps.
 	OpSessionLimit Op = "sessionLimit" // backend → daemon
+	// How an agent can be signed in from another device, and an API key kept
+	// for it, both answered with [OpAgentSignIn]. Need [CapabilityAgentSignIn].
+	OpListAgentSignIn Op = "listAgentSignIn" // backend → daemon, correlated by ID
+	OpSaveAgentKey    Op = "saveAgentKey"    // backend → daemon, correlated by ID; a refusal is an OpError
+	OpAgentSignIn     Op = "agentSignIn"     // daemon → backend, reply
 )
 
 // Control is the envelope every control message shares.
@@ -132,6 +137,12 @@ const CapabilityCustomAgents = "customAgents"
 // CapabilityAcpGateway is a daemon that keeps an acp-gateway program per
 // account and answers [OpGetAcpGateway] and [OpSetAcpGateway].
 const CapabilityAcpGateway = "acpGateway"
+
+// CapabilityAgentSignIn is a daemon that signs acp-gateway agents in: it
+// answers [OpListAgentSignIn] and [OpSaveAgentKey], runs the
+// [StartSession.AuthMethod] login as the "acp-login" kind, and says in
+// [AcpModelsList] whether an agent is signed in or installed.
+const CapabilityAgentSignIn = "agentSignIn"
 
 // CapabilityRestart is a daemon that honours [OpRestart], and CapabilityUpdate
 // one that can also install an [OpUpdateNow]. An older daemon ignores the op,
@@ -390,6 +401,9 @@ type StartSession struct {
 	// ACPVersion is the ACP version acp-gateway runs: "1", the only one, or
 	// blank for it. Needs [CapabilityACPVersion].
 	ACPVersion string `json:"acpVersion,omitempty"`
+	// AuthMethod is the agent's own sign-in an "acp-login" session runs, one
+	// of the methods [OpListAgentSignIn] offered. Needs [CapabilityAgentSignIn].
+	AuthMethod string `json:"authMethod,omitempty"`
 
 	// Fork runs this session in a folder of its own, made from Dir, for a
 	// workspace fork. Nil for every other workspace.
@@ -528,11 +542,64 @@ type AcpMode struct {
 // AcpModelsList answers [OpListAcpModels], empty for the same reasons
 // [AcpAgentsList] is. Modes and CurrentMode are the agent's session modes, and
 // the one a new session opens in; an older gateway lists none.
+//
+// The lookup installs nothing and signs nothing in: an agent not on the
+// machine yet is NotInstalled, and one that refused a session until it is
+// signed in is SignInRequired. An older daemon or gateway sets neither.
 type AcpModelsList struct {
-	Agent       string     `json:"agent"`
-	Models      []AcpModel `json:"models,omitempty"`
-	Modes       []AcpMode  `json:"modes,omitempty"`
-	CurrentMode string     `json:"currentMode,omitempty"`
+	Agent          string     `json:"agent"`
+	Models         []AcpModel `json:"models,omitempty"`
+	Modes          []AcpMode  `json:"modes,omitempty"`
+	CurrentMode    string     `json:"currentMode,omitempty"`
+	NotInstalled   bool       `json:"notInstalled,omitempty"`
+	SignInRequired bool       `json:"signInRequired,omitempty"`
+}
+
+// ListAgentSignIn asks how one agent can be signed in.
+type ListAgentSignIn struct {
+	Agent string `json:"agent"`
+}
+
+// SaveAgentKey keeps an API key for an agent's key way, which the daemon sets
+// in that agent's environment when it starts, signing it in with Method. An
+// empty Key removes the saved one. The key is never logged, on either side.
+type SaveAgentKey struct {
+	Agent  string `json:"agent"`
+	Method string `json:"method"`
+	Key    string `json:"key"`
+}
+
+// Kinds of [SignInWay].
+const (
+	// SignInLink is the agent's own login, run on the machine, which prints a
+	// link to open on any device and takes back a code or an Enter.
+	SignInLink = "link"
+	// SignInKey is an API key kept on the machine.
+	SignInKey = "key"
+)
+
+// SignInWay is one way an agent can be signed in from another device: never
+// one that opens a browser on the machine itself.
+type SignInWay struct {
+	// Method is the agent's own sign-in method id.
+	Method string `json:"method"`
+	// Kind is [SignInLink] or [SignInKey].
+	Kind string `json:"kind"`
+	// Name is the method's name, as the agent gives it.
+	Name string `json:"name,omitempty"`
+	// KeyVar is the variable a key way's key is set in.
+	KeyVar string `json:"keyVar,omitempty"`
+	// Saved says a key way has a key kept on this machine.
+	Saved bool `json:"saved,omitempty"`
+}
+
+// AgentSignIn answers [OpListAgentSignIn] and [OpSaveAgentKey]. Listed says
+// the gateway answered, so an agent with no way is told apart from a lookup
+// that failed.
+type AgentSignIn struct {
+	Agent  string      `json:"agent"`
+	Ways   []SignInWay `json:"ways,omitempty"`
+	Listed bool        `json:"listed,omitempty"`
 }
 
 // SessionState reports a session's lifecycle to the backend.
@@ -549,4 +616,8 @@ type SessionState struct {
 	// Dir is the folder the session runs in, sent with "running". For a fork
 	// it is the one the daemon made, which the backend records as the fork's.
 	Dir string `json:"dir,omitempty"`
+	// Kind is the session's kind, as it was started, on the reports of a
+	// start: a login ("acp-login") is no agent, and the backend tells no
+	// page it started or ended.
+	Kind string `json:"kind,omitempty"`
 }

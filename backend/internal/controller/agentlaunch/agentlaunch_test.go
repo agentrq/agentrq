@@ -38,8 +38,12 @@ type fakeCrud struct {
 	asked        []entity.ActiveSessionRequest
 	machine      entity.MachineView
 	machineErr   error
-	createErr    error
-	telemetryErr error
+	// Who asked for the workspace and the machine, so a test can see the
+	// caller's own were asked for.
+	workspaceAsks []entity.GetWorkspaceRequest
+	machineAsks   []entity.GetMachineRequest
+	createErr     error
+	telemetryErr  error
 
 	created    []entity.CreateSessionRequest
 	failed     []entity.UpdateSessionStateRequest
@@ -63,6 +67,7 @@ func (f *fakeCrud) RecordSessionOptions(_ context.Context, req entity.RecordSess
 }
 
 func (f *fakeCrud) GetWorkspace(_ context.Context, req entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error) {
+	f.workspaceAsks = append(f.workspaceAsks, req)
 	if f.workspace.ForkOfID != 0 && req.ID == f.workspace.ForkOfID {
 		return &entity.GetWorkspaceResponse{Workspace: f.parent}, f.parentErr
 	}
@@ -106,7 +111,8 @@ func (f *fakeCrud) running(agent string) []entity.SessionView {
 	return out
 }
 
-func (f *fakeCrud) GetMachine(context.Context, entity.GetMachineRequest) (*entity.GetMachineResponse, error) {
+func (f *fakeCrud) GetMachine(_ context.Context, req entity.GetMachineRequest) (*entity.GetMachineResponse, error) {
+	f.machineAsks = append(f.machineAsks, req)
 	return &entity.GetMachineResponse{Machine: f.machine}, f.machineErr
 }
 

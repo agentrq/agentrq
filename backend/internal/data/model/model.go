@@ -711,7 +711,8 @@ type (
 		MachineID int64 `gorm:"index:idx_sessions_machine_id"`
 		UserID    int64 `gorm:"index:idx_sessions_user_id"`
 
-		// Kind is claude-code or acp-gateway. Never a command line: the
+		// Kind is claude-code, acp-gateway, or SessionKindACPLogin for an
+		// agent's sign-in, which is no agent. Never a command line: the
 		// daemon resolves a kind to an executable from its own config, so a
 		// backend that has been taken over cannot ask for /bin/sh.
 		Kind        string `gorm:"type:varchar(32)"`
@@ -805,6 +806,11 @@ type (
 // MaxMemoryContentBytes is the most a memory may hold whatever memory.maxFileSize
 // says: the repository refuses anything larger.
 const MaxMemoryContentBytes = 128 * 1024
+
+// SessionKindACPLogin is a session that signs an agent in on a machine: the
+// agent's own login, run by acp-gateway. It is no agent, so every count and
+// list of a workspace's or an account's agents leaves it out.
+const SessionKindACPLogin = "acp-login"
 
 const (
 	ActionIDUnknown uint8 = iota

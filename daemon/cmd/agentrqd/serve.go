@@ -161,10 +161,12 @@ func useGateway(getenv func(string) string) error {
 }
 
 // useProfileDirs names where the machine page's per-account settings sit:
-// custom ACP agents and the acp-gateway program, beside the config.
+// custom ACP agents, the acp-gateway program and agents' keys, beside the
+// config.
 func useProfileDirs(dir string) {
 	supervisor.SetCustomAgentsDir(filepath.Join(dir, "agents"))
 	supervisor.SetGatewayDir(filepath.Join(dir, "gateway"))
+	supervisor.SetAgentKeysDir(filepath.Join(dir, "agent-keys"))
 }
 
 // applyGateway is [useGateway] for serve, which never stops on it: a program

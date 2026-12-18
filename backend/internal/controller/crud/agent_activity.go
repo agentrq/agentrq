@@ -12,6 +12,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 )
 
@@ -42,7 +43,8 @@ func (c *controller) RecordSessionAsking(ctx context.Context, req entity.RecordS
 		return nil, err
 	}
 	rs := &entity.RecordSessionAskingResponse{}
-	if s.WorkspaceID == 0 {
+	// A sign-in's prompt is its own dialog's to show: no agent is asking.
+	if s.WorkspaceID == 0 || s.Kind == model.SessionKindACPLogin {
 		return rs, nil
 	}
 	rs.WorkspaceID = monoflake.ID(s.WorkspaceID).String()

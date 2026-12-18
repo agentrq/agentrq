@@ -535,6 +535,15 @@ func TestRecordForkDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	t.Run("a sign-in in a fork leaves the fork's folder alone", func(t *testing.T) {
+		env := newMachineTelemetryEnv(t)
+		login := session
+		login.Kind = model.SessionKindACPLogin
+		env.repo.EXPECT().GetSession(gomock.Any(), sessionID, testUserID).Return(login, nil)
+		if err := env.controller.RecordForkDirectory(context.Background(), req("/src/api")); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("a workspace that is not a fork keeps its own folder", func(t *testing.T) {
 		env := newMachineTelemetryEnv(t)
 		env.repo.EXPECT().GetSession(gomock.Any(), sessionID, testUserID).Return(model.Session{WorkspaceID: fkParent}, nil)

@@ -320,3 +320,32 @@ func TestRemoveForkDirOpNeedsAHome(t *testing.T) {
 		t.Error("Handle accepted a daemon with no home folder")
 	}
 }
+
+// A login's start, refusal and end each say it is a login: the backend tells
+// no page about one, since it is no agent.
+func TestALoginsReportsSayItIsALogin(t *testing.T) {
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	rep := &recordingReporter{}
+	c := control(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: string(KindACPLogin), Agent: "antigravity-acp", AuthMethod: "terminal-login", Dir: t.TempDir(),
+	})
+	if err := s.Handle(t.Context(), "work", c, rep); err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.waitFor(t, string(StateRunning)); got.Kind != string(KindACPLogin) {
+		t.Errorf("running = %+v", got)
+	}
+	_, p := st.last()
+	p.exit(0, nil)
+	if got := rep.waitFor(t, string(StateExited)); got.Kind != string(KindACPLogin) {
+		t.Errorf("exited = %+v", got)
+	}
+	bad := control(t, wire.OpStartSession, wire.StartSession{SessionID: 8, Kind: string(KindACPLogin), Agent: "a", Dir: t.TempDir()})
+	if err := s.Handle(t.Context(), "work", bad, rep); err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.waitFor(t, string(StateFailed)); got.Kind != string(KindACPLogin) {
+		t.Errorf("failed = %+v", got)
+	}
+}

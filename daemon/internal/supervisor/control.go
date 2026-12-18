@@ -90,6 +90,7 @@ func (s *Supervisor) handleStart(ctx context.Context, profile string, req wire.S
 			SessionID: req.SessionID,
 			State:     string(StateFailed),
 			Error:     err.Error(),
+			Kind:      req.Kind,
 		}); reportErr != nil {
 			return errors.Join(err, reportErr)
 		}
@@ -112,6 +113,7 @@ func (s *Supervisor) handleStart(ctx context.Context, profile string, req wire.S
 			Mode:            req.Mode,
 			AllowUnverified: req.AllowUnverified,
 			ACPVersion:      req.ACPVersion,
+			AuthMethod:      req.AuthMethod,
 		},
 		Dir:        req.Dir,
 		MCPURL:     req.MCPURL,
@@ -129,6 +131,7 @@ func (s *Supervisor) handleStart(ctx context.Context, profile string, req wire.S
 		SessionID: req.SessionID,
 		State:     string(StateRunning),
 		Dir:       sess.Dir,
+		Kind:      req.Kind,
 	}); err != nil {
 		return err
 	}
@@ -145,6 +148,7 @@ func (s *Supervisor) handleStart(ctx context.Context, profile string, req wire.S
 			SessionID: req.SessionID,
 			State:     string(state),
 			ExitCode:  &code,
+			Kind:      req.Kind,
 		})
 	}()
 	return nil

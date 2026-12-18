@@ -149,6 +149,9 @@ describe('applySessionEventToMachines', () => {
     const list = [machine()]
     expect(applySessionEventToMachines(list, { type: 'machine.updated' }, false)).toBe(list)
     expect(applySessionEventToMachines(list, { type: 'session.updated', payload: {} }, false)).toBe(list)
+    // A sign-in is no agent, so no machine counts it.
+    const signIn = { type: 'session.updated', payload: { id: 's1', machineId: 'm1', status: 'running', kind: 'acp-login' } }
+    expect(applySessionEventToMachines(list, signIn, false)).toBe(list)
     expect(applySessionEventToMachines(list, undefined, false)).toBe(list)
   })
 })
@@ -451,6 +454,13 @@ describe('useMachines', () => {
     const h = harness()
     await h.m.load()
     h.m.handleEvent({ type: 'session.updated', payload: { machineId: 'm1', status: 'running' } })
+    expect(h.m.machines.value[0].sessions).toBe(0)
+  })
+
+  it('never counts a sign-in as a running agent', async () => {
+    const h = harness()
+    await h.m.load()
+    h.m.handleEvent({ type: 'session.updated', payload: { id: 's9', machineId: 'm1', status: 'running', kind: 'acp-login' } })
     expect(h.m.machines.value[0].sessions).toBe(0)
   })
 

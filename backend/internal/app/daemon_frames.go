@@ -125,7 +125,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 			}
 			announceAsking(notify, s.Identity, rs.WorkspaceID, a.Asking)
 			return nil
-		case wire.OpAcpAgents, wire.OpAcpModels, wire.OpCustomAgents, wire.OpAcpGateway:
+		case wire.OpAcpAgents, wire.OpAcpModels, wire.OpCustomAgents, wire.OpAcpGateway, wire.OpAgentSignIn:
 			// A reply to an on-demand acp-gateway lookup, correlated by id
 			// with whatever REST request sent it — never something this
 			// dispatcher itself acts on. A reply nothing is waiting for is a
@@ -353,6 +353,9 @@ func announceVersion(notify notifier, id machine.Identity, version string) {
 // The error travels with it. A session that failed to start is exactly the
 // moment somebody needs to be told why, and the reason is not stored on the
 // row — the event stream is how it reaches them.
+//
+// The kind travels too when the daemon said it: a sign-in is no agent, so the
+// pages that show or count agents leave it out, and only its dialog follows it.
 func announceSession(notify notifier, id machine.Identity, req entity.UpdateSessionStateRequest, st wire.SessionState) {
 	if notify == nil {
 		return
@@ -366,6 +369,7 @@ func announceSession(notify notifier, id machine.Identity, req entity.UpdateSess
 			"exitCode":  st.ExitCode,
 			"error":     st.Error,
 			"restored":  st.Restored,
+			"kind":      st.Kind,
 		},
 	})
 }

@@ -221,7 +221,8 @@ func TestForgetProfile(t *testing.T) {
 	agentsDir := filepath.Join(t.TempDir(), "agents")
 	SetCustomAgentsDir(agentsDir)
 	t.Cleanup(func() { SetCustomAgentsDir("") })
-	for _, d := range []string{gwDir, agentsDir} {
+	keysDir := useKeysDir(t)
+	for _, d := range []string{gwDir, agentsDir, keysDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +235,7 @@ func TestForgetProfile(t *testing.T) {
 	if err := ForgetProfile("work"); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{gwDir, agentsDir} {
+	for _, d := range []string{gwDir, agentsDir, keysDir} {
 		if _, err := os.Stat(filepath.Join(d, "work.json")); !os.IsNotExist(err) {
 			t.Errorf("%s/work.json left: %v", d, err)
 		}

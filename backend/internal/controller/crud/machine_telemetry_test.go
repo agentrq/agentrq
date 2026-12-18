@@ -625,3 +625,33 @@ func TestMachineResourceTypesStringify(t *testing.T) {
 func boolPtr(b bool) *bool    { return &b }
 func intPtr(n int) *int       { return &n }
 func strPtr(s string) *string { return &s }
+
+// A sign-in runs as a session but is no agent's: neither its row nor its
+// start or end is counted as one.
+func TestASignInIsNotCountedAsASession(t *testing.T) {
+	env := newMachineTelemetryEnv(t)
+	env.idgen.EXPECT().NextID().Return(int64(500))
+	env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, s model.Session) (model.Session, error) { return s, nil })
+	if _, err := env.controller.CreateSession(t.Context(), entity.CreateSessionRequest{
+		UserID: testUserIDStr, MachineID: monoflake.ID(9).String(), WorkspaceID: monoflake.ID(testWorkspaceID).String(), Kind: model.SessionKindACPLogin,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{machinerules.SessionRunning, machinerules.SessionExited} {
+		env.repo.EXPECT().GetSession(gomock.Any(), int64(500), testUserID).
+			Return(model.Session{ID: 500, UserID: testUserID, WorkspaceID: testWorkspaceID, Kind: model.SessionKindACPLogin}, nil)
+		env.repo.EXPECT().UpdateSessionState(gomock.Any(), int64(500), int64(7), status, gomock.Any(), gomock.Any(), false).Return(nil)
+		if status == machinerules.SessionExited {
+			env.repo.EXPECT().DeleteFinishedSession(gomock.Any(), int64(500)).Return(nil)
+		}
+		if err := env.controller.UpdateSessionState(t.Context(), entity.UpdateSessionStateRequest{
+			SessionID: monoflake.ID(500).String(), MachineID: 7, UserID: testUserIDStr, Status: status,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*env.events) != 0 {
+		t.Errorf("published %+v, want nothing", *env.events)
+	}
+}

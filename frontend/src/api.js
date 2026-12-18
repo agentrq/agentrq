@@ -579,6 +579,49 @@ export async function fetchAcpModels(workspaceId, machineId, agent) {
 }
 
 /**
+ * The ways an agent can be signed in on a machine from here, at most two:
+ * `{ agent, ways: [{ id, kind: 'link' | 'key', name, keyLabel, keyLink, saved }] }`.
+ * A `link` way runs the agent's own login on the machine and is finished in
+ * this browser; a `key` way keeps an API key on the machine. Throws the
+ * server's reason for a machine that is offline or whose agentrqd is too old.
+ */
+export async function fetchAgentSignIn(machineId, agent) {
+  const params = new URLSearchParams({ agent });
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/agent-sign-in?${params}`);
+  if (!res.ok) throw await responseError(res, 'Could not ask the machine how the agent signs in');
+  return res.json();
+}
+
+/**
+ * Start a `link` way: the machine runs the agent's own login in a session,
+ * whose output carries the link and whose input takes the code back.
+ */
+export async function startAgentSignIn(workspaceId, { machineId, agent, way, allowUnverified = false, cols = 0, rows = 0 }) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/agent/sign-in`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ machineId, agent, way, allowUnverified, cols, rows })
+  });
+  if (!res.ok) throw await responseError(res, 'Could not start the sign-in');
+  return res.json();
+}
+
+/**
+ * Keep an API key for an agent on a machine, or remove it with an empty key,
+ * answering the ways as they now stand. The server passes it on and keeps
+ * nothing.
+ */
+export async function saveAgentKey(machineId, { agent, way, key }) {
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/agent-sign-in/key`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agent, way, key })
+  });
+  if (!res.ok) throw await responseError(res, 'Could not save the key');
+  return res.json();
+}
+
+/**
  * Ask the daemon to end a session.
  *
  * Answers 202 for the same reason as launching: the daemon reports what
