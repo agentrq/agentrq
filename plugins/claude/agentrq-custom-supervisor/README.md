@@ -11,9 +11,9 @@ Installed from this repository's marketplace:
 /plugin install agentrq-custom-supervisor@agentrq
 ```
 
-At install it asks for one setting, the **Supervisor MCP URL** (`agentrq_supervisor_mcp_url`),
-shown in your supervisor workspace's **Setup** tab. Claude Code opens your server's sign-in
-the first time a tool is used.
+At install it asks for one setting, the **Supervisor MCP URL** (`agentrq_supervisor_mcp_url`):
+your server's MCP host followed by `/mcp`, for example `https://mcp.example.com/mcp`. Claude
+Code opens your server's sign-in the first time a tool is used.
 
 For a single workspace rather than the whole account, see
 [`agentrq-workspace`](../agentrq-workspace/README.md).

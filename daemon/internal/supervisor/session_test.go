@@ -480,7 +480,7 @@ func TestARelaunchedGatewayGetsThisLaunchsToken(t *testing.T) {
 	req := Request{
 		ID: 1, Kind: KindACPGateway,
 		Params: Params{Agent: "antigravity-acp", ServerName: "agentrq-workspace"},
-		Dir:    t.TempDir(), MCPURL: "https://abc123.mcp.agentrq.com?token=expired",
+		Dir:    t.TempDir(), MCPURL: "https://mcp.agentrq.com/mcp/workspace?token=expired",
 	}
 	first, err := s.Start(t.Context(), "work", req)
 	if err != nil {

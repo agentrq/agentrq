@@ -1,7 +1,7 @@
 # AgentRQ Workspace plugin for Cursor
 
-The **workspace** plugin: it connects to one workspace's own MCP server and works the
-queue there — picking up tasks, reporting progress, and asking the human when it needs
+The **workspace** plugin: it connects to one AgentRQ workspace and works the queue
+there — picking up tasks, reporting progress, and asking the human when it needs
 something.
 
 Install it from the Cursor Marketplace: open **Customize** in the sidebar, find **AgentRQ
@@ -9,15 +9,23 @@ Workspace** and select **Install**. The marketplace manifest is
 [`.cursor-plugin/marketplace.json`](../../../.cursor-plugin/marketplace.json) at the
 repository root, and its `source` points back here.
 
-It needs one variable, **Workspace MCP URL** (`AGENTRQ_WORKSPACE_MCP_URL`): the URL with its
-token, shown in the workspace's **Setup** tab. Cursor takes plugin variables from the
-dashboard, under **Plugins → Configure**, where a team admin sets them. Without a team, add
-the server to `~/.cursor/mcp.json` yourself instead:
+It connects to `https://mcp.agentrq.com/mcp/workspace`, the same URL for every workspace,
+so there is nothing to configure. The first time a tool is used, Cursor opens AgentRQ's
+sign-in, and you choose the workspace on the consent page. Cursor keeps one sign-in per URL,
+so the plugin works in one workspace at a time: to switch, log out of the server in Cursor's
+MCP settings and sign in again.
+
+For several workspaces at once, start their agents from AgentRQ instead: a machine running
+`agentrqd` starts each agent in its own folder and writes its MCP config, token included. See
+[the daemon guide](../../../docs/DAEMON.md).
+
+On a self-hosted server, add the server to `~/.cursor/mcp.json` yourself, with your own MCP
+host:
 
 ```json
 {
   "mcpServers": {
-    "agentrq-workspace": { "url": "https://<WORKSPACEID>.mcp.agentrq.com/?token=..." }
+    "agentrq-workspace": { "url": "https://mcp.example.com/mcp/workspace" }
   }
 }
 ```

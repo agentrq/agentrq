@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const testURL = "https://abc123.mcp.agentrq.com?token=eyJhbGciOiJIUzI1NiJ9.test.signature"
+const testURL = "https://mcp.agentrq.com/mcp/workspace?token=eyJhbGciOiJIUzI1NiJ9.test.signature"
 
 // ws is the ordinary single entry every non-supervisor launch writes.
 func ws(url string) MCPEntry { return MCPEntry{Name: "agentrq-workspace", URL: url} }
@@ -230,7 +230,7 @@ func TestAnEntryAtAnotherEndpointIsReplacedAndReported(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, MCPConfigName)
 			writeFile(t, path, `{"mcpServers":{`+
-				`"agentrq-workspace":{"type":"http","url":"https://agentrq.example/mcp/0inioPIhhbt?token=first"},`+
+				`"agentrq-workspace":{"type":"http","url":"https://agentrq.example/mcp/workspace?token=first"},`+
 				`"my-own-thing":{"type":"http","url":"https://elsewhere.example"},`+
 				`"agentrq":{"type":"http","url":"`+existing+`"}}}`)
 
@@ -263,7 +263,7 @@ func TestAnEntryAtAnotherEndpointIsReplacedAndReported(t *testing.T) {
 // it.
 func TestRelaunchingRenewsTheCredential(t *testing.T) {
 	dir := t.TempDir()
-	const endpoint = "https://agentrq.example/mcp/0inioPIhhbt"
+	const endpoint = "https://agentrq.example/mcp/workspace"
 	path := filepath.Join(dir, MCPConfigName)
 	writeFile(t, path, `{"mcpServers":{`+
 		`"agentrq-workspace":{"type":"http","url":"`+endpoint+`?token=first","headers":{"X":"y"}},`+

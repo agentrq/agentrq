@@ -416,11 +416,11 @@ func TestCursorPluginManifest(t *testing.T) {
 		t.Errorf("%s needs a kebab-case name and an owner.name, got %q and %q", marketPath, market.Name, market.Owner.Name)
 	}
 
-	// The MCP server each plugin declares. The workspace one has no fixed URL:
-	// it is the variable its manifest declares, filled in by Cursor.
+	// The MCP server each plugin declares. Every workspace shares one URL: the
+	// sign-in names the workspace.
 	servers := map[string][2]string{
 		"agentrq":           {"agentrq", "https://mcp.agentrq.com/mcp"},
-		"agentrq-workspace": {"agentrq-workspace", "${AGENTRQ_WORKSPACE_MCP_URL}"},
+		"agentrq-workspace": {"agentrq-workspace", "https://mcp.agentrq.com/mcp/workspace"},
 	}
 	var names []string
 	for _, entry := range market.Plugins {
