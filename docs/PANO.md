@@ -113,7 +113,7 @@ edit needs), `comment`,
 `{"topic": "save"}` prints one action's payload. The supervisor writes as its
 supervisor workspace.
 
-From a shell, [agentrq-ws](../cli/agentrq-ws/README.md) does the same, and it
+From a shell, [agentrq-ws](https://github.com/agentrq/agentrq-cli/tree/main/crates/agentrq-ws) does the same, and it
 keeps the doc's markdown and files out of the agent's context:
 
 ```bash
