@@ -16,10 +16,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   DEFAULT_SELF_LEARNING_LOOP_NOTE,
-  DEFAULT_WORKSPACE_MISSION,
   canCreateWorkspace,
   emptyWorkspaceForm,
 } from '../src/utils/workspaceForm';
+import { DEFAULT_WORKSPACE_MISSION } from '../src/utils/missionTemplates';
 
 function serverNote() {
   const src = readFileSync(resolve(__dirname, '../../backend/internal/controller/crud/workspace.go'), 'utf-8');
