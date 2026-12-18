@@ -110,25 +110,146 @@ afterEach(() => {
 })
 
 describe('EventsView', () => {
-  const list = (over = {}) => ({ [`GET ${API}/events`]: [[{ events }, 200]], ...over })
+  const now = new Date().toISOString()
+  const ev = (over = {}) => ({ id: 'ev1', name: 'issue_opened', payloadGuidelines: '', triggerCount: 0, workflowCount: 0, createdAt: now, updatedAt: now, ...over })
+  const listed = [
+    ev({ id: 'ev1', name: 'issue_opened', payloadGuidelines: 'The issue\nand its labels', triggerCount: 2, workflowCount: 1 }),
+    ev({ id: 'ev2', name: 'deploy_done', workflowCount: 2 }),
+    ev({ id: 'ev3', name: 'ci_failed', triggerCount: 1 }),
+    ev({ id: 'ev4', name: 'docs_done' }),
+    ev({ id: 'ev5', name: 'pushed' }),
+  ]
+  const regs = [
+    { id: 'r1', name: 'agentrq', hookId: 'gh1', hookName: 'github', routes: { 'push': 'ev5', 'ci.failed': 'ev3', 'ci.retried': 'ev3' } },
+    { id: 'r2', name: 'CI', hookId: 'gen1', hookName: 'generic', routes: { 'request.received': 'ev3' } },
+    { id: 'r3', name: 'more', hookId: 'gen1', hookName: 'generic', routes: { 'request.received': 'ev3' } },
+    { id: 'r4', name: 'still more', hookId: 'gone', hookName: 'jira', routes: { 'issue.created': 'ev3' } },
+  ]
+  const list = (over = {}) => ({
+    [`GET ${API}/events`]: [[{ events: listed }, 200]],
+    [`GET ${API}/hooks/registrations`]: [[{ registrations: regs }, 200]],
+    [`GET ${API}/hooks`]: [[{ hooks: [{ id: 'gh1', name: 'github', icon: 'data:image/svg+xml;base64,PHN2Zy8+' }, { id: 'gen1', name: 'generic' }] }, 200]],
+    ...over,
+  })
+  const names = (el) => qa(el, 'event-link').map((a) => a.textContent.trim())
+  const group = (el, key) => q(el, `events-group-${key}`)
 
-  it('lists the events as links, each with a delete button named for it', async () => {
+  it('groups the events by whether anything uses them, each by name, with what uses it', async () => {
     serve(list())
     const el = await mount(EventsView)
-    expect(qa(el, 'event-link').map((a) => a.getAttribute('href'))).toEqual(['/events/ev1', '/events/ev2'])
-    const del = qa(el, 'event-row-delete')
-    expect(del.map((b) => b.getAttribute('aria-label'))).toEqual(['Delete event issue_opened', 'Delete event deploy_done'])
-    expect(q(el, 'event-row').textContent).toContain('Nov 20, 2026')
+    // A hook routing to an event uses it, though nothing else does.
+    expect(qa(group(el, 'used'), 'event-link').map((a) => a.textContent.trim())).toEqual(['ci_failed', 'deploy_done', 'issue_opened', 'pushed'])
+    expect(qa(group(el, 'unused'), 'event-link').map((a) => a.getAttribute('href'))).toEqual(['/events/ev4'])
+    expect(q(group(el, 'used'), 'list-group-count').textContent).toBe('4')
+    expect(q(group(el, 'unused'), 'list-group-hint').textContent).toBe('No trigger, workflow or hook uses it')
+    const [ci, deploy, issue, pushed] = qa(el, 'event-row')
+
+    expect(q(issue, 'event-triggers').textContent).toBe('2')
+    expect(q(issue, 'event-triggers').title).toBe('2 triggers')
+    expect(q(issue, 'event-workflows').textContent).toBe('1')
+    expect(q(issue, 'event-workflows').title).toBe('In 1 workflow')
+    expect(q(issue, 'event-guidelines').textContent).toBe('The issue')
+    expect(qa(issue, 'count-chip').map((c) => c.title)).toEqual(['2 triggers', '1 workflow'])
+    expect(q(deploy, 'event-triggers').textContent).toBe('')
+    expect(q(deploy, 'event-triggers').title).toBe('No triggers')
+    expect(q(deploy, 'event-guidelines')).toBeNull()
+    expect(qa(deploy, 'count-chip').map((c) => c.dataset.kind)).toEqual(['workflow'])
+    expect(q(ci, 'event-workflows').title).toBe('In no workflow')
+
+    // The hooks that fire it: each registration once, three icons, then +N.
+    expect(q(ci, 'event-hooks').title).toBe('Fired by agentrq (github), CI (generic), more (generic), still more (jira)')
+    expect(q(ci, 'event-hooks').querySelectorAll('img')).toHaveLength(1)
+    expect(q(ci, 'event-hooks').textContent).toContain('+1')
+    expect(q(pushed, 'event-hooks').textContent).not.toContain('+')
+    expect(q(deploy, 'event-hooks').title).toBe('No hook fires it')
+    expect(q(issue, 'event-updated').textContent).toBe('now')
+    expect(q(issue, 'event-updated').title).toMatch(/^Updated /)
   })
 
-  it('offers a first event when there is none, and focuses its name', async () => {
-    serve({ [`GET ${API}/events`]: [[{}, 200]] })
+  it('reads answers with no lists as empty, and offers a first event', async () => {
+    serve({ [`GET ${API}/events`]: [[{}, 200]], [`GET ${API}/hooks/registrations`]: [[{}, 200]], [`GET ${API}/hooks`]: [[{}, 200]] })
     const el = await mount(EventsView)
     expect(q(el, 'events-empty')).not.toBeNull()
+    expect(q(el, 'events-list')).toBeNull()
     q(el, 'events-empty-new').click()
     await flush()
-    expect(document.activeElement).toBe(q(el, 'event-name-input'))
-    expect(q(el, 'event-new').getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(q(document.body, 'event-name-input'))
+  })
+
+  it('searches the names and the guidelines, and says when nothing matches', async () => {
+    serve(list())
+    const el = await mount(EventsView)
+    const search = q(el, 'list-search')
+    type(search, ' LABELS ')
+    await flush()
+    expect(names(el)).toEqual(['issue_opened'])
+    expect(group(el, 'unused')).toBeNull()
+    type(search, 'done')
+    await flush()
+    expect(names(el)).toEqual(['deploy_done', 'docs_done'])
+    type(search, 'stripe')
+    await flush()
+    expect(names(el)).toEqual([])
+    expect(q(el, 'events-no-match').textContent).toBe('No event matches “stripe”.')
+    // ↓ from the search with no row to go to stays put.
+    search.focus()
+    keydown(search, 'ArrowDown')
+    expect(document.activeElement).toBe(search)
+  })
+
+  it('folds a group by its header, each group on its own', async () => {
+    serve(list())
+    const el = await mount(EventsView)
+    const toggle = q(group(el, 'unused'), 'list-group-toggle')
+    toggle.click()
+    await flush()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(names(el)).toEqual(['ci_failed', 'deploy_done', 'issue_opened', 'pushed'])
+    expect(q(group(el, 'used'), 'list-group-toggle').getAttribute('aria-expanded')).toBe('true')
+    toggle.click()
+    await flush()
+    expect(names(el)).toHaveLength(5)
+  })
+
+  it('goes to the search on /, into the rows on ↓, and opens a new event on C', async () => {
+    serve(list())
+    const el = await mount(EventsView)
+    keydown(document.body, '/')
+    await flush()
+    const search = q(el, 'list-search')
+    expect(document.activeElement).toBe(search)
+    keydown(search, 'ArrowDown')
+    expect(document.activeElement).toBe(qa(el, 'event-link')[0])
+    keydown(document.activeElement, 'j')
+    expect(document.activeElement).toBe(qa(el, 'event-link')[1])
+    keydown(document.activeElement, 'Escape')
+    expect(document.activeElement).toBe(document.body)
+    keydown(document.body, 'c')
+    await flush()
+    expect(document.activeElement).toBe(q(document.body, 'event-name-input'))
+  })
+
+  it('creates an event and opens it; a name taken is said under the field', async () => {
+    const seen = serve(list({
+      [`POST ${API}/events`]: [[{ error: { message: 'An event named deploy_done already exists.' } }, 409], [{ event: { id: 'ev9', name: 'deploy_done' } }, 201]],
+    }))
+    const el = await mount(EventsView)
+    q(el, 'event-new').click()
+    await flush()
+    const name = q(document.body, 'event-name-input')
+    type(name, 'Deploy Done')
+    type(q(document.body, 'event-guidelines-new'), '  The SHA  ')
+    keydown(q(document.body, 'event-guidelines-new'), 'Enter', { metaKey: true })
+    await flush()
+    expect(bodyOf(seen, 'POST')).toEqual({ name: 'deploy_done', payloadGuidelines: 'The SHA' })
+    expect(errorFor(name).textContent.trim()).toBe('An event named deploy_done already exists.')
+    expect(document.activeElement).toBe(name)
+    expect(name.value).toBe('deploy_done')
+
+    q(document.body, 'event-submit').click()
+    await flush()
+    expect(toastMessages()).toEqual(['Created deploy_done'])
+    expect(push).toHaveBeenCalledWith('/events/ev9')
   })
 
   it('says why a name is refused, under the field, and keeps the cursor there', async () => {
@@ -136,8 +257,8 @@ describe('EventsView', () => {
     const el = await mount(EventsView)
     q(el, 'event-new').click()
     await flush()
-    const name = q(el, 'event-name-input')
-    q(el, 'event-submit').click()
+    const name = q(document.body, 'event-name-input')
+    q(document.body, 'event-submit').click()
     await flush()
     expect(errorFor(name).textContent.trim()).toBe('Give the event a name.')
     expect(name.getAttribute('aria-invalid')).toBe('true')
@@ -147,51 +268,18 @@ describe('EventsView', () => {
     await flush()
     expect(name.value).toBe('1_deploy')
     expect(errorFor(name)).toBeNull()
-    q(el, 'event-submit').click()
+    keydown(name, 'Enter')
+    q(document.body, 'event-submit').click()
     await flush()
     expect(errorFor(name).textContent.trim()).toBe('Start with a letter; then only letters, digits and underscores.')
-
-    type(name, 'a'.repeat(130))
-    q(el, 'event-submit').click()
-    await flush()
-    expect(errorFor(name).textContent.trim()).toBe('Use at most 129 characters.')
     expect(calls(seen).some((c) => c.startsWith('POST'))).toBe(false)
+    // Esc closes it.
+    keydown(name, 'Escape')
+    await flush()
+    expect(q(el, 'event-new')).not.toBeNull()
   })
 
-  it('creates an event from Cmd+Enter, shows a refusal, and closes on Esc', async () => {
-    const seen = serve(list({
-      [`POST ${API}/events`]: [[{ error: { message: 'name taken' } }, 409], [{ event: events[0] }, 201]],
-    }))
-    const el = await mount(EventsView)
-    q(el, 'event-new').click()
-    await flush()
-    type(q(el, 'event-name-input'), 'Deploy Done')
-    type(q(el, 'event-guidelines-new'), '  The SHA  ')
-    keydown(q(el, 'event-guidelines-new'), 'Enter', { metaKey: true })
-    await flush()
-    expect(toastMessages()).toEqual(['name taken'])
-    expect(bodyOf(seen, 'POST')).toEqual({ name: 'deploy_done', payloadGuidelines: 'The SHA' })
-
-    keydown(q(el, 'event-name-input'), 'a')
-    keydown(q(el, 'event-name-input'), 'Enter', { ctrlKey: true })
-    await flush()
-    expect(toastMessages()).toContain('Event created')
-    // A Transition's leave never ends in jsdom: the toggle says it closed.
-    expect(q(el, 'event-new').getAttribute('aria-expanded')).toBe('false')
-
-    q(el, 'event-new').click()
-    await flush()
-    keydown(q(el, 'event-name-input'), 'Escape')
-    await flush()
-    expect(q(el, 'event-new').getAttribute('aria-expanded')).toBe('false')
-    q(el, 'event-new').click()
-    await flush()
-    q(el, 'event-new').click()
-    await flush()
-    expect(q(el, 'event-new').getAttribute('aria-expanded')).toBe('false')
-  })
-
-  it('ignores a second submit while the first is on its way', async () => {
+  it('sends one create at a time', async () => {
     let answer
     const seen = serve(list())
     const plain = globalThis.fetch
@@ -202,46 +290,89 @@ describe('EventsView', () => {
     const el = await mount(EventsView)
     q(el, 'event-new').click()
     await flush()
-    type(q(el, 'event-name-input'), 'deploy')
-    q(el, 'event-submit').click()
+    type(q(document.body, 'event-name-input'), 'deploy')
+    q(document.body, 'event-submit').click()
     await flush()
-    expect(q(el, 'event-submit').textContent.trim()).toBe('Creating…')
-    keydown(q(el, 'event-name-input'), 'Enter', { metaKey: true })
+    expect(q(document.body, 'event-submit').textContent.trim()).toBe('Creating…')
+    keydown(q(document.body, 'event-guidelines-new'), 'Enter', { ctrlKey: true })
     await flush()
     expect(calls(seen).filter((c) => c.startsWith('POST'))).toHaveLength(1)
-    answer(new Response(JSON.stringify({ event: events[0] }), { status: 201 }))
+    answer(new Response(JSON.stringify({ event: { id: 'ev9', name: 'deploy' } }), { status: 201 }))
     await flush()
+    expect(push).toHaveBeenCalledWith('/events/ev9')
   })
 
-  it('deletes an event once confirmed, and shows a refused delete', async () => {
+  it('cancels a new event, and opens it empty again', async () => {
+    serve(list())
+    const el = await mount(EventsView)
+    q(el, 'event-new').click()
+    await flush()
+    type(q(document.body, 'event-name-input'), 'half')
+    q(document.body, 'event-cancel').click()
+    await flush()
+    q(el, 'event-new').click()
+    await flush()
+    expect(q(document.body, 'event-name-input').value).toBe('')
+  })
+
+  it('deletes an event once confirmed, saying what goes with it, and shows a refused delete', async () => {
     serve(list({ [`DELETE ${API}/events/ev2`]: [[{ error: { message: 'busy' } }, 500], [undefined, 204]] }))
     const el = await mount(EventsView)
-    qa(el, 'event-row-delete')[1].click()
+    const del = (n) => qa(el, 'event-row-delete').find((b) => b.getAttribute('aria-label') === `Delete event ${n}`)
+    del('issue_opened').click()
     await flush()
+    expect(document.body.textContent).toContain('Delete the event issue_opened? Its 2 triggers go with it. It is taken out of 1 workflow.')
+    modalButton('Cancel').click()
+    await flush()
+    del('ci_failed').click()
+    await flush()
+    expect(document.body.textContent).toContain('Delete the event ci_failed? Its trigger goes with it.')
+    modalButton('Cancel').click()
+    await flush()
+    del('docs_done').click()
+    await flush()
+    expect(document.body.textContent).toContain('Delete the event docs_done?')
+    modalButton('Cancel').click()
+    await flush()
+
+    del('deploy_done').click()
+    await flush()
+    expect(document.body.textContent).toContain('Delete the event deploy_done? It is taken out of 2 workflows.')
     modalButton('Delete').click()
     await flush()
     expect(toastMessages()).toEqual(['Failed to delete event'])
-    expect(qa(el, 'event-row')).toHaveLength(2)
-    qa(el, 'event-row-delete')[1].click()
+    expect(names(el)).toContain('deploy_done')
+    del('deploy_done').click()
     await flush()
     modalButton('Delete').click()
     await flush()
-    expect(qa(el, 'event-row')).toHaveLength(1)
-    qa(el, 'event-row-delete')[0].click()
-    await flush()
-    modalButton('Cancel').click()
-    await flush()
-    expect(qa(el, 'event-row')).toHaveLength(1)
+    expect(names(el)).not.toContain('deploy_done')
+    expect(toastMessages()).toContain('Deleted deploy_done')
   })
 
-  it('shows a failed read, and reloads quietly on a WebMCP change', async () => {
-    const seen = serve({ [`GET ${API}/events`]: [[null, 500], [{ events }, 200]] })
+  it('shows a failed read with Try again, then a failed quiet reload as a toast', async () => {
+    const seen = serve(list({ [`GET ${API}/events`]: [[null, 500], [{ events: listed }, 200], [null, 500]] }))
     const el = await mount(EventsView)
-    expect(toastMessages()).toEqual(['Failed to fetch events'])
+    expect(q(el, 'events-failed').textContent).toContain('Failed to fetch events')
+    expect(toastMessages()).toEqual([])
+    q(el, 'events-retry').click()
+    await flush()
+    expect(names(el)).toHaveLength(5)
+    // A list on screen stays when a reload fails.
     notifyWebMCPChange()
     await flush()
-    expect(qa(el, 'event-row')).toHaveLength(2)
-    expect(calls(seen)).toHaveLength(2)
+    expect(toastMessages()).toEqual(['Failed to fetch events'])
+    expect(names(el)).toHaveLength(5)
+    expect(calls(seen).filter((c) => c === `GET ${API}/events`)).toHaveLength(3)
+  })
+
+  it('keeps a failed read on screen when a quiet reload fails too', async () => {
+    serve(list({ [`GET ${API}/events`]: [[null, 500]] }))
+    const el = await mount(EventsView)
+    notifyWebMCPChange()
+    await flush()
+    expect(q(el, 'events-failed')).not.toBeNull()
+    expect(toastMessages()).toEqual([])
   })
 })
 

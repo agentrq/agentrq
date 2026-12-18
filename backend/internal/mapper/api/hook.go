@@ -104,11 +104,15 @@ func FromHookRegistrationEntityToHTTPResponse(e entity.HookRegistration) []byte 
 }
 
 // FromHookRegistrationEntitiesToHTTPResponse renders an account's
-// registrations; none is an empty list.
+// registrations, each with its newest request; none is an empty list.
 func FromHookRegistrationEntitiesToHTTPResponse(es []entity.HookRegistration) []byte {
-	out := view.ListHookRegistrationsResponse{Registrations: make([]view.HookRegistration, len(es))}
+	out := view.ListHookRegistrationsResponse{Registrations: make([]view.HookRegistrationListItem, len(es))}
 	for i, e := range es {
-		out.Registrations[i] = FromHookRegistrationEntityToHookRegistrationView(e)
+		out.Registrations[i] = view.HookRegistrationListItem{HookRegistration: FromHookRegistrationEntityToHookRegistrationView(e)}
+		if e.LastDelivery != nil {
+			d := fromHookDeliveryEntityToView(*e.LastDelivery)
+			out.Registrations[i].LastDelivery = &d
+		}
 	}
 	b, _ := json.Marshal(out)
 	return b
@@ -152,17 +156,22 @@ func FromHookDeliveryIDToHTTPResponse(id int64) []byte {
 func FromHookDeliveryEntitiesToHTTPResponse(es []entity.HookDelivery) []byte {
 	out := view.ListHookDeliveriesResponse{Deliveries: make([]view.HookDelivery, len(es))}
 	for i, e := range es {
-		names := e.EventNames
-		if names == nil {
-			names = []string{}
-		}
-		out.Deliveries[i] = view.HookDelivery{
-			ID: monoflake.ID(e.ID).String(), RegistrationID: monoflake.ID(e.RegistrationID).String(), ReceivedAt: e.ReceivedAt,
-			Status: e.Status, Attempts: e.Attempts, EventNames: names, Error: e.Error, DurationMs: e.DurationMs, Replayable: e.Replayable,
-		}
+		out.Deliveries[i] = fromHookDeliveryEntityToView(e)
 	}
 	b, _ := json.Marshal(out)
 	return b
+}
+
+// fromHookDeliveryEntityToView renders one delivery as the log shows it.
+func fromHookDeliveryEntityToView(e entity.HookDelivery) view.HookDelivery {
+	names := e.EventNames
+	if names == nil {
+		names = []string{}
+	}
+	return view.HookDelivery{
+		ID: monoflake.ID(e.ID).String(), RegistrationID: monoflake.ID(e.RegistrationID).String(), ReceivedAt: e.ReceivedAt,
+		Status: e.Status, Attempts: e.Attempts, EventNames: names, Error: e.Error, DurationMs: e.DurationMs, Replayable: e.Replayable,
+	}
 }
 
 // FromAvailableHookEntitiesToHTTPResponse renders the hooks an account may

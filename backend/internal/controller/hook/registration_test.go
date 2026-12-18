@@ -432,9 +432,26 @@ func TestGetAndListRegistrations(t *testing.T) {
 		t.Errorf("another account's = %v", err)
 	}
 
+	// The list says each one's last request, without its body; the one
+	// alone does not.
+	for _, d := range []model.HookDelivery{
+		{ID: 90, RegistrationID: first.ID, UserID: user, Status: model.HookDeliveryPublished, Request: []byte(`{}`), EventNames: `["push"]`},
+		{ID: 91, RegistrationID: first.ID, UserID: user, Status: model.HookDeliveryFailed, Request: []byte(`{}`), EventNames: "[]", Error: "timed out"},
+	} {
+		if err := f.repo.CreateHookDelivery(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
 	regs, err := f.c.ListRegistrations(ctx, user)
 	if err != nil || len(regs) != 2 || regs[0].ID != second.ID || regs[1].ID != first.ID || regs[0].URLWithToken != "" {
 		t.Errorf("list = %+v, %v", regs, err)
+	}
+	if len(regs) == 2 && (regs[0].LastDelivery != nil || regs[1].LastDelivery == nil || regs[1].LastDelivery.ID != 91 ||
+		regs[1].LastDelivery.Status != "failed" || regs[1].LastDelivery.Error != "timed out") {
+		t.Errorf("last requests = %+v and %+v, want none and 91, failed", regs[0].LastDelivery, regs[1].LastDelivery)
+	}
+	if got, _ := f.c.GetRegistration(ctx, user, first.ID); got.LastDelivery != nil {
+		t.Errorf("one registration says its last request: %+v", got.LastDelivery)
 	}
 	// The whole list reads its triggers in one query, over each event once.
 	f.events.triggerQueries, f.events.asked = 0, nil
@@ -489,6 +506,15 @@ func TestGetAndListRegistrationsFail(t *testing.T) {
 				t.Error("list did not fail")
 			}
 		})
+	}
+}
+
+func TestListRegistrationsLastRequestsFail(t *testing.T) {
+	f := regSetup(t, false)
+	f.create(t)
+	f.repo.fail["ListLatestHookDeliveries"] = errBoom
+	if _, err := f.c.ListRegistrations(context.Background(), user); !errors.Is(err, errBoom) {
+		t.Errorf("list = %v, want the error reading the last requests", err)
 	}
 }
 

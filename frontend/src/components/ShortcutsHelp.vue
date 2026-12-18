@@ -30,6 +30,7 @@ const addOns = useAddOns();
 const scopes = computed(() => [
   { scope: 'global', title: 'Anywhere' },
   { scope: 'task', title: 'In a task' },
+  { scope: 'lists', title: 'On Events, Hooks and Workflows' },
   ...shortcutGroups(addOns.value).map((g) => ({ scope: g.scope, title: g.title })),
 ]);
 

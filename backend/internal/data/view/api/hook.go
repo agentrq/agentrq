@@ -83,7 +83,14 @@ type HookRegistration struct {
 
 // ListHookRegistrationsResponse is an account's registrations.
 type ListHookRegistrationsResponse struct {
-	Registrations []HookRegistration `json:"registrations"`
+	Registrations []HookRegistrationListItem `json:"registrations"`
+}
+
+// HookRegistrationListItem is a registration in the account's list, with
+// its newest request: null when it has had none.
+type HookRegistrationListItem struct {
+	HookRegistration
+	LastDelivery *HookDelivery `json:"lastDelivery"`
 }
 
 // HookRegistrationRequest creates or changes a registration; a field left out

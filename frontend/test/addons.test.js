@@ -171,7 +171,7 @@ describe('add-on slots', () => {
   })
 
   it('hands the bundle\'s shortcuts and sections over as it loads: none here', () => {
-    expect(SHORTCUT_SCOPES).toEqual(['global', 'task'])
+    expect(SHORTCUT_SCOPES).toEqual(['global', 'task', 'lists'])
     expect(teamSectionAt('/boards')).toBe(null)
   })
 })

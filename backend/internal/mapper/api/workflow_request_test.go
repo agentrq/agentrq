@@ -97,8 +97,13 @@ func TestWorkflowResponses(t *testing.T) {
 	checkResponse(t, FromCreateWorkflowResponseEntityToHTTPResponse(&entity.CreateWorkflowResponse{Workflow: wf}), view.CreateWorkflowResponse{Workflow: want})
 	checkResponse(t, FromGetWorkflowResponseEntityToHTTPResponse(&entity.GetWorkflowResponse{Workflow: wf}), view.GetWorkflowResponse{Workflow: want})
 	checkResponse(t, FromUpdateWorkflowResponseEntityToHTTPResponse(&entity.UpdateWorkflowResponse{Workflow: bare}), view.UpdateWorkflowResponse{Workflow: wantBare})
-	checkResponse(t, FromListWorkflowsResponseEntityToHTTPResponse(&entity.ListWorkflowsResponse{Workflows: []entity.Workflow{wf, bare}}),
-		view.ListWorkflowsResponse{Workflows: []view.Workflow{want, wantBare}})
+	// A workflow with no entry in Shapes has no step: both counts are 0.
+	checkResponse(t, FromListWorkflowsResponseEntityToHTTPResponse(&entity.ListWorkflowsResponse{
+		Workflows: []entity.Workflow{wf, bare}, Shapes: map[int64]entity.WorkflowShape{5: {Steps: 4, Workspaces: 2}},
+	}), view.ListWorkflowsResponse{Workflows: []view.WorkflowListItem{
+		{Workflow: want, StepCount: 4, WorkspaceCount: 2},
+		{Workflow: wantBare},
+	}})
 	if got := string(FromListWorkflowsResponseEntityToHTTPResponse(&entity.ListWorkflowsResponse{})); got != `{"workflows":[]}` {
 		t.Errorf("no workflows = %s", got)
 	}

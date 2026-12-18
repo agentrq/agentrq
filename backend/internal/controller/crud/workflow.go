@@ -106,7 +106,29 @@ func (c *controller) ListWorkflows(ctx context.Context, req entity.ListWorkflows
 	for i, m := range models {
 		workflows[i] = modelMapper.FromWorkflowModelToWorkflowEntity(m)
 	}
-	return &entity.ListWorkflowsResponse{Workflows: workflows}, nil
+	steps, err := c.repository.ListWorkflowStepLinksByUser(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	return &entity.ListWorkflowsResponse{Workflows: workflows, Shapes: workflowShapes(steps)}, nil
+}
+
+// workflowShapes counts, by workflow, its steps and the workspaces they make
+// tasks in, each workspace once.
+func workflowShapes(steps []model.WorkflowStep) map[int64]entity.WorkflowShape {
+	shapes := map[int64]entity.WorkflowShape{}
+	type pair struct{ workflow, workspace int64 }
+	seen := map[pair]bool{}
+	for _, s := range steps {
+		shape := shapes[s.WorkflowID]
+		shape.Steps++
+		if p := (pair{s.WorkflowID, s.WorkspaceID}); !seen[p] {
+			seen[p] = true
+			shape.Workspaces++
+		}
+		shapes[s.WorkflowID] = shape
+	}
+	return shapes
 }
 
 func (c *controller) UpdateWorkflow(ctx context.Context, req entity.UpdateWorkflowRequest) (*entity.UpdateWorkflowResponse, error) {

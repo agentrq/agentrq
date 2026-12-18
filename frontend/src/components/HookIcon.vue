@@ -14,14 +14,18 @@
 defineProps({
   name: { type: String, default: '' },
   icon: { type: String, default: '' },
+  // 16px, for a list's row: the name's first letter when it has no icon.
+  small: Boolean,
 })
 </script>
 
 <template>
   <span aria-hidden="true"
-    class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-gray-100 dark:border-zinc-700 overflow-hidden"
-    :class="icon ? 'bg-white p-1.5' : 'bg-gray-50 dark:bg-zinc-800 text-[10px] font-black uppercase text-gray-500 dark:text-zinc-400'">
+    class="shrink-0 flex items-center justify-center border border-gray-100 dark:border-zinc-700 overflow-hidden"
+    :class="[small ? 'w-4 h-4 rounded' : 'w-8 h-8 rounded-lg', icon
+      ? (small ? 'bg-white p-px' : 'bg-white p-1.5')
+      : ['bg-gray-50 dark:bg-zinc-800 font-black uppercase text-gray-500 dark:text-zinc-400', small ? 'text-[8px]' : 'text-[10px]']]">
     <img v-if="icon" data-test="hook-icon" :src="icon" alt="" class="w-full h-full object-contain" />
-    <span v-else>{{ name.slice(0, 2) }}</span>
+    <span v-else>{{ name.slice(0, small ? 1 : 2) }}</span>
   </span>
 </template>

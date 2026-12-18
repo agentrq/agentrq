@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -135,6 +136,10 @@ func TestGetWorkflow_NotFound(t *testing.T) {
 func TestListWorkflows(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().ListWorkflowsByUser(gomock.Any(), testUserID).Return([]model.Workflow{{ID: 1}, {ID: 2}}, nil)
+	// Workflow 1: three steps in two workspaces. Workflow 2: none.
+	e.repo.EXPECT().ListWorkflowStepLinksByUser(gomock.Any(), testUserID).Return([]model.WorkflowStep{
+		{WorkflowID: 1, WorkspaceID: 20}, {WorkflowID: 1, WorkspaceID: 21}, {WorkflowID: 1, WorkspaceID: 20},
+	}, nil)
 	rs, err := e.controller.ListWorkflows(context.Background(), entity.ListWorkflowsRequest{UserID: testUserIDStr})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -142,11 +147,23 @@ func TestListWorkflows(t *testing.T) {
 	if len(rs.Workflows) != 2 || rs.Workflows[1].ID != 2 {
 		t.Errorf("unexpected workflows: %+v", rs.Workflows)
 	}
+	if want := map[int64]entity.WorkflowShape{1: {Steps: 3, Workspaces: 2}}; !reflect.DeepEqual(rs.Shapes, want) {
+		t.Errorf("shapes = %+v, want %+v", rs.Shapes, want)
+	}
 }
 
 func TestListWorkflows_RepositoryError(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().ListWorkflowsByUser(gomock.Any(), testUserID).Return(nil, errWorkflowRepo)
+	if _, err := e.controller.ListWorkflows(context.Background(), entity.ListWorkflowsRequest{UserID: testUserIDStr}); !errors.Is(err, errWorkflowRepo) {
+		t.Errorf("expected the repository error, got %v", err)
+	}
+}
+
+func TestListWorkflows_StepsFail(t *testing.T) {
+	e := newTestController(t)
+	e.repo.EXPECT().ListWorkflowsByUser(gomock.Any(), testUserID).Return([]model.Workflow{{ID: 1}}, nil)
+	e.repo.EXPECT().ListWorkflowStepLinksByUser(gomock.Any(), testUserID).Return(nil, errWorkflowRepo)
 	if _, err := e.controller.ListWorkflows(context.Background(), entity.ListWorkflowsRequest{UserID: testUserIDStr}); !errors.Is(err, errWorkflowRepo) {
 		t.Errorf("expected the repository error, got %v", err)
 	}

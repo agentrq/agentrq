@@ -96,6 +96,7 @@ type Repository interface {
 	DeleteHookDelivery(ctx context.Context, d model.HookDelivery) error
 	RouteHookDelivery(ctx context.Context, d model.HookDelivery, events []model.HookPendingEvent) ([]model.HookPendingEvent, error)
 	ListHookDeliveries(ctx context.Context, registrationID, userID, beforeID int64, limit int) ([]model.HookDelivery, error)
+	ListLatestHookDeliveries(ctx context.Context, userID int64) ([]model.HookDelivery, error)
 	ReplayHookDelivery(ctx context.Context, id, registrationID, userID int64, now time.Time) error
 	DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) error
 }

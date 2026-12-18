@@ -49,9 +49,10 @@ func FromGetWorkflowResponseEntityToHTTPResponse(rs *entity.GetWorkflowResponse)
 }
 
 func FromListWorkflowsResponseEntityToHTTPResponse(rs *entity.ListWorkflowsResponse) []byte {
-	workflows := make([]view.Workflow, len(rs.Workflows))
+	workflows := make([]view.WorkflowListItem, len(rs.Workflows))
 	for i, w := range rs.Workflows {
-		workflows[i] = fromEntityWorkflowToView(w)
+		shape := rs.Shapes[w.ID]
+		workflows[i] = view.WorkflowListItem{Workflow: fromEntityWorkflowToView(w), StepCount: shape.Steps, WorkspaceCount: shape.Workspaces}
 	}
 	payload, _ := json.Marshal(view.ListWorkflowsResponse{Workflows: workflows})
 	return payload

@@ -276,10 +276,11 @@ describe('shortcutHint', () => {
 
 describe('dispatchShortcut', () => {
   it('sends a key two screens share to the one that is listening', () => {
-    // C is Chat in a task, and New card on an add-on's cards.
-    expect(SHORTCUT_SCOPES).toEqual(['global', 'task', 'boards', 'cards'])
+    // C is Chat in a task, New on the Events, Hooks and Workflows lists,
+    // and New card on an add-on's cards.
+    expect(SHORTCUT_SCOPES).toEqual(['global', 'task', 'lists', 'boards', 'cards'])
     expect(SHORTCUTS.filter((s) => s.scope === 'cards').map((s) => s.id)).toEqual(['search-cards', 'new-card'])
-    expect(matchShortcuts(press('c')).map((s) => s.id)).toEqual(['chat-view', 'new-board', 'new-card'])
+    expect(matchShortcuts(press('c')).map((s) => s.id)).toEqual(['chat-view', 'new-in-list', 'new-board', 'new-card'])
     expect(matchShortcuts({})).toEqual([])
 
     const chat = vi.fn()
