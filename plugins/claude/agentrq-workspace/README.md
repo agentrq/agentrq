@@ -25,7 +25,10 @@ On a self-hosted server, add the server to `.mcp.json` yourself, with your own M
 ```json
 {
   "mcpServers": {
-    "agentrq-workspace": { "type": "http", "url": "https://mcp.example.com/mcp/workspace" }
+    "agentrq-workspace": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp/workspace"
+    }
   }
 }
 ```
