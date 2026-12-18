@@ -94,6 +94,17 @@ func TestSanitizeRedirectURL(t *testing.T) {
 		{"http://localhost:3000/safe", "http://localhost:3000/safe"},
 		{"//evil.com", "/"},
 		{"/\\evil.com", "/"},
+		// A browser drops tabs and newlines and reads \ as /: each is //evil.com.
+		{"/\t/evil.com", "/"},
+		{"/\n/evil.com", "/"},
+		{"/\r\n/evil.com", "/"},
+		{"/\r/evil.com", "/"},
+		{"/a\x1fb", "/"},
+		{"/\t\\evil.com", "/"},
+		{"/a\\b", "/"},
+		{"/a\x7fb", "/"},
+		{"http://localhost:3000/\t/x", "/"},
+		{"/ok?q=a%09b", "/ok?q=a%09b"},
 		{"http://localhost:3000.evil.com", "/"},
 		{"http://evil.com/phish", "/"},
 		{"", "/"},
@@ -139,6 +150,19 @@ func TestGoogleCallback_StateJWT(t *testing.T) {
 		}
 		if loc := resp.Header.Get("Location"); loc != "/workspaces" {
 			t.Errorf("expected /workspaces, got %s", loc)
+		}
+	})
+
+	t.Run("A return address a browser reads as another site goes home", func(t *testing.T) {
+		// Signed as the login route would sign it, had the sanitiser let it through.
+		state, _ := realTokenSvc.CreateOAuthStateToken("/\t/evil.com", "google")
+		req := httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil)
+		resp, _ := app.Test(req)
+		if resp.StatusCode != http.StatusFound {
+			t.Fatalf("expected 302, got %d", resp.StatusCode)
+		}
+		if loc := resp.Header.Get("Location"); loc != "/" {
+			t.Errorf("expected /, got %q", loc)
 		}
 	})
 

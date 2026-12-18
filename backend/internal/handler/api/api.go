@@ -841,9 +841,14 @@ func (h *handler) refuseSignIn(c fiber.Ctx, code string) error {
 // the configured baseURL, or http(s) URLs whose host is exactly one of
 // auth.allowedRedirectDomains are accepted; everything else falls back to /.
 // The host is compared, not the text, so app.example.com.evil.com is not
-// let through by app.example.com.
+// let through by app.example.com. A browser drops tabs and newlines from a
+// Location and reads a backslash as a slash, so "/\t/evil.com" goes to
+// evil.com: a URL with any of them is refused whole.
 func (h *handler) sanitizeRedirectURL(raw string) string {
-	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") && !strings.HasPrefix(raw, "/\\") {
+	if strings.ContainsFunc(raw, browserRewrites) {
+		raw = ""
+	}
+	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
 		return raw
 	}
 	if pRedirect, err := url.Parse(raw); err == nil && pRedirect.IsAbs() {
@@ -862,6 +867,12 @@ func (h *handler) sanitizeRedirectURL(raw string) string {
 		return h.basePath + "/"
 	}
 	return "/"
+}
+
+// browserRewrites is whether a browser reads r in a URL as something else, or
+// not at all: a backslash, or a control character such as a tab or newline.
+func browserRewrites(r rune) bool {
+	return r == '\\' || r < 0x20 || r == 0x7f
 }
 
 // ── Workspaces ──────────────────────────────────────────────────────────────────
