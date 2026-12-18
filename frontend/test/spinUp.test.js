@@ -3,16 +3,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { reactive, ref } from 'vue';
+import { nextTick, reactive, ref } from 'vue';
 
-import { STEP_LABELS, canSpinUp, spinUpFailure, spinUpName, useSpinUp } from '../src/composables/useSpinUp';
+import { STEP_LABELS, canSpinUp, forkMachineEligibility, spinUpFailure, spinUpName, useSpinUp } from '../src/composables/useSpinUp';
 import { lastLaunchChoice, lastLaunchParams, rememberLaunchChoice } from '../src/composables/useAgentLaunch';
+import { useLaunchPicker } from '../src/composables/useAgentPicker';
+import { MIN_FORK_VERSION } from '../src/composables/useMachineFormat';
 import { MAX_WORKSPACE_NAME } from '../src/composables/useWorkspaceForks';
 
 const parent = { id: 'p1', name: 'ops', workingDirectory: '/srv/ops' };
 const task = { id: 't1', title: 'Fix the login page', status: 'notstarted' };
-const M1 = { id: 'm1', name: 'pi', enabled: true, online: true };
-const M2 = { id: 'm2', name: 'laptop', enabled: true, online: true };
+const M1 = { id: 'm1', name: 'pi', enabled: true, online: true, version: MIN_FORK_VERSION };
+const M2 = { id: 'm2', name: 'laptop', enabled: true, online: true, version: '0.9.10' };
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => localStorage.clear());
@@ -48,6 +50,28 @@ describe('names and failures', () => {
     expect(spinUpFailure('fork', new Error('rate limit exceeded'), 'x')).toBe('Could not fork the workspace: rate limit exceeded');
     expect(spinUpFailure('move', new Error('task not found'), 'Fix it')).toBe(`Forked Fix it, but could not ${STEP_LABELS.move}: task not found`);
     expect(spinUpFailure('launch', {}, 'Fix it')).toBe('Forked Fix it, but could not start the agent in the fork: unknown error');
+  });
+});
+
+describe('forkMachineEligibility', () => {
+  it('passes a machine on the first agentrqd that runs a fork, or a later one, and no machine at all', () => {
+    expect(forkMachineEligibility(M1)).toEqual({ ok: true });
+    expect(forkMachineEligibility(M2)).toEqual({ ok: true });
+    expect(forkMachineEligibility({ ...M1, version: '1.0.0-rc1' })).toEqual({ ok: true });
+    // No machine is machineChoiceEligibility's to explain.
+    expect(forkMachineEligibility(null)).toEqual({ ok: true });
+  });
+
+  it('refuses an older agentrqd, a pre-release of the first and a build that is no release, as the server does', () => {
+    expect(forkMachineEligibility({ ...M1, version: '0.9.2' })).toEqual({
+      ok: false,
+      reason: `pi runs agentrqd 0.9.2, and a fork needs ${MIN_FORK_VERSION} or newer.`,
+      fix: { label: 'Update it', to: '/machines/m1' },
+    });
+    expect(forkMachineEligibility({ ...M1, version: `${MIN_FORK_VERSION}-rc1` }).ok).toBe(false);
+    expect(forkMachineEligibility({ ...M1, version: 'dev' }).reason).toBe(`pi runs agentrqd dev, and a fork needs ${MIN_FORK_VERSION} or newer.`);
+    expect(forkMachineEligibility({ ...M1, version: '' }).reason).toBe(`pi runs agentrqd of no known version, and a fork needs ${MIN_FORK_VERSION} or newer.`);
+    expect(forkMachineEligibility({ id: 'm1', name: 'pi' }).ok).toBe(false);
   });
 });
 
@@ -145,6 +169,24 @@ describe('useSpinUp: opening', () => {
       'An agent has already started on this task, so it stays here.',
     ]);
     expect(await spin.run()).toBe(null);
+  });
+
+  it('refuses before forking on a machine whose agentrqd cannot run a fork, and names the machine picked', async () => {
+    const old = { ...M2, version: '0.9.2' };
+    const { spin, deps } = setup({ fetchMachines: vi.fn(() => Promise.resolve({ machines: [M1, old] })) });
+    await spin.open(task, parent);
+    expect(spin.selected.value).toBe(null);
+    spin.machineId.value = 'm2';
+    expect(spin.selected.value).toEqual(old);
+    expect(spin.blockers.value).toEqual([
+      { ok: false, reason: `laptop runs agentrqd 0.9.2, and a fork needs ${MIN_FORK_VERSION} or newer.`, fix: { label: 'Update it', to: '/machines/m2' } },
+    ]);
+    expect(await spin.run()).toBe(null);
+    expect(deps.forkWorkspace).not.toHaveBeenCalled();
+
+    spin.machineId.value = 'm1';
+    expect(spin.selected.value).toEqual(M1);
+    expect(spin.blockers.value).toEqual([]);
   });
 
   it('closes', async () => {
@@ -247,6 +289,84 @@ describe('useSpinUp: running', () => {
     const result = await spin.run();
     expect(result.failedStep).toBe('move');
     expect(result.fork).toBe(null);
+  });
+});
+
+// The popover picks with the launch forms' picker, over the spin up itself:
+// what it produces is what the launch sends, for each kind of agent.
+describe('useSpinUp: the launch picker over it', () => {
+  async function picker(over = {}) {
+    const { spin, deps } = setup({ fetchMachines: vi.fn(() => Promise.resolve({ machines: [M1] })), ...over });
+    const pick = useLaunchPicker(spin, () => spin.state.workspace?.id);
+    await spin.open(task, parent);
+    await settle();
+    return { spin, deps, pick };
+  }
+
+  it('sends Claude Code with the model, effort and auto-compact window picked', async () => {
+    const { spin, deps, pick } = await picker();
+    expect(pick.agent.value.id).toBe('claude-code');
+    pick.selection.value = { agent: 'claude-code', model: 'opus', effort: 'xhigh', autocompact: '600k' };
+    await spin.run();
+    expect(deps.launchAgent).toHaveBeenCalledWith('f1', {
+      machineId: 'm1', kind: 'claude-code', cols: 80, rows: 24, model: 'opus', effort: 'xhigh', autocompact: '600k',
+    });
+  });
+
+  it('sends an ACP agent through the gateway with its model, effort and session mode, and never an auto-compact window', async () => {
+    const { spin, deps, pick } = await picker({
+      fetchAcpModels: vi.fn(() => Promise.resolve({
+        models: [{ id: 'gpt-5.5', name: 'GPT-5.5' }], currentMode: 'auto', modes: [{ id: 'auto' }, { id: 'read-only' }],
+      })),
+    });
+    pick.selection.value = { agent: 'claude-code', model: 'opus', effort: 'high', autocompact: '600k' };
+    pick.selection.value = { agent: 'codex-acp', model: '', effort: 'high', autocompact: '' };
+    await settle();
+    expect(deps.fetchAcpModels).toHaveBeenLastCalledWith('p1', 'm1', 'codex-acp');
+    expect(pick.models.value.map((m) => m.id)).toEqual(['', 'gpt-5.5']);
+    expect(pick.autocompacts.value).toBe(null);
+    expect(pick.mode.value).toBe('auto');
+    pick.selection.value = { ...pick.selection.value, model: 'gpt-5.5' };
+    pick.mode.value = 'read-only';
+    await spin.run();
+    expect(deps.launchAgent).toHaveBeenCalledWith('f1', {
+      machineId: 'm1', kind: 'acp-gateway', cols: 80, rows: 24, agent: 'codex-acp', model: 'gpt-5.5', effort: 'high', mode: 'read-only',
+    });
+    expect(deps.recordTelemetry).toHaveBeenCalledWith('ui_acp_agent_pick', 'p1');
+  });
+
+  it('sends an agent with no checksum only once it is consented to', async () => {
+    const { spin, deps, pick } = await picker({
+      fetchAcpAgents: vi.fn(() => Promise.resolve({ agents: [{ id: 'crow-cli', name: 'crow-cli', unverified: true }] })),
+    });
+    pick.selection.value = { agent: 'crow-cli', model: '', effort: '', autocompact: '' };
+    await settle();
+    expect(spin.unverifiedAgent.value).toBe(true);
+    expect(spin.canRun.value).toBe(false);
+    spin.params.value.allowUnverified = true;
+    await spin.run();
+    expect(deps.launchAgent).toHaveBeenCalledWith('f1', {
+      machineId: 'm1', kind: 'acp-gateway', cols: 80, rows: 24, agent: 'crow-cli', allowUnverified: true,
+    });
+  });
+
+  it('says where the agent stands on the machine, and asks again once it is signed in', async () => {
+    let answer;
+    const fetchAcpModels = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    const { spin, pick } = await picker({ fetchAcpModels });
+    pick.selection.value = { agent: 'codex-acp', model: '', effort: '', autocompact: '' };
+    await nextTick();
+    expect(spin.modelsLoading.value).toBe(true);
+    expect(pick.loading.value).toBe(true);
+    answer({ models: [], signInRequired: true });
+    await settle();
+    expect(spin.acpAgentState.value).toBe('signInRequired');
+    expect(pick.state.value).toBe('signInRequired');
+    fetchAcpModels.mockImplementation(() => Promise.resolve({ models: [{ id: 'gpt-5.5' }] }));
+    spin.recheck();
+    await settle();
+    await settle();
+    expect(pick.state.value).toBe('ready');
   });
 });
 

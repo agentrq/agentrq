@@ -26,6 +26,7 @@ import {
   useKindParams,
 } from './useAgentLaunch'
 import { launchableMachines, machineChoiceEligibility } from './useWorkspaceAgentLaunch'
+import { MIN_FORK_VERSION, versionAtLeast } from './useMachineFormat'
 import { canFork, kebabName } from './useWorkspaceForks'
 import { launchTerminalSize } from './useLaunchTerminalSize'
 
@@ -44,6 +45,20 @@ export function canSpinUp(task, workspace) {
 /** The fork is named after the task, in kebab-case, cut to what a workspace name may hold. */
 export function spinUpName(task) {
   return kebabName(task?.title) || 'spin-up'
+}
+
+/**
+ * Whether a machine's agentrqd runs a fork. The server refuses one older than
+ * `MIN_FORK_VERSION`, or no release at all, only at the launch: by then the
+ * fork is made and the task moved into it.
+ */
+export function forkMachineEligibility(machine) {
+  if (!machine || versionAtLeast(machine.version, MIN_FORK_VERSION)) return { ok: true }
+  return {
+    ok: false,
+    reason: `${machine.name} runs agentrqd ${machine.version || 'of no known version'}, and a fork needs ${MIN_FORK_VERSION} or newer.`,
+    fix: { label: 'Update it', to: `/machines/${machine.id}` },
+  }
 }
 
 /** What each step is called when it fails. */
@@ -90,7 +105,18 @@ export function useSpinUp(deps = {}) {
   // make a second one, so the popover says what happened and offers no retry.
   const forked = ref(null)
 
-  const { acpAgents, acpModels, acpModes, acpCurrentMode, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
+  const {
+    acpAgents,
+    acpModels,
+    acpModes,
+    acpCurrentMode,
+    acpAgentState,
+    modelsLoading,
+    recheck,
+    claudeModels,
+    pickAcpAgent,
+    unverifiedAgent,
+  } = useAcpGatewaySuggestions({
     kind,
     params,
     getMachineId: () => machineId.value,
@@ -104,6 +130,8 @@ export function useSpinUp(deps = {}) {
   })
 
   const available = computed(() => launchableMachines(machines.value))
+  /** The machine picked, while it is still online. */
+  const selected = computed(() => available.value.find((m) => m.id === machineId.value) ?? null)
 
   /**
    * Every reason this would be refused before anything is made. The parent's
@@ -123,8 +151,13 @@ export function useSpinUp(deps = {}) {
     const waiting = state.task?.status === 'ongoing'
       ? { ok: false, reason: 'An agent has already started on this task, so it stays here.' }
       : { ok: true }
-    return [waiting, machineChoiceEligibility(machineId.value, machines.value), folder, paramsEligibility(kind.value, params.value, acpAgents.value)]
-      .filter((e) => !e.ok)
+    return [
+      waiting,
+      machineChoiceEligibility(machineId.value, machines.value),
+      forkMachineEligibility(selected.value),
+      folder,
+      paramsEligibility(kind.value, params.value, acpAgents.value),
+    ].filter((e) => !e.ok)
   })
 
   const canRun = computed(() => !!state.task && !forked.value && blockers.value.length === 0 && !running.value)
@@ -195,6 +228,7 @@ export function useSpinUp(deps = {}) {
     state,
     machines,
     available,
+    selected,
     machineId,
     kind,
     params,
@@ -208,6 +242,9 @@ export function useSpinUp(deps = {}) {
     acpModels,
     acpModes,
     acpCurrentMode,
+    acpAgentState,
+    modelsLoading,
+    recheck,
     claudeModels,
     pickAcpAgent,
     unverifiedAgent,
