@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -765,5 +766,58 @@ func TestAForkShowsItsProgressAsItHappens(t *testing.T) {
 	}
 	if !strings.Contains(rep.shown.printed(), "Preparing worktree") {
 		t.Errorf("what git printed was not shown: %q", rep.shown.printed())
+	}
+}
+
+func TestAForkFolderNamesWhatItWasMadeFrom(t *testing.T) {
+	root := gitRepo(t, map[string]string{"app/main.go": "package main\n"})
+	plain := t.TempDir()
+	for name, from := range map[string]string{"worktree": filepath.Join(root, "app"), "copy": plain} {
+		t.Run(name, func(t *testing.T) {
+			forks := forksIn(t.TempDir())
+			if _, err := PrepareForkDir(t.Context(), forks, from, forkID, nil); err != nil {
+				t.Fatal(err)
+			}
+			// An id outside the pattern is refused, even one that leads to the record.
+			if madeFrom(forks, "x/../"+forkID, from) {
+				t.Error("an id outside the pattern was read")
+			}
+			if !madeFrom(forks, forkID, from) || madeFrom(forks, forkID, t.TempDir()) {
+				t.Errorf("origin = %q, want %s", readFile(t, forkOrigin(forks, forkID)), from)
+			}
+			if info, err := os.Stat(forkOrigin(forks, forkID)); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+				t.Errorf("origin file: %v, %v", info, err)
+			}
+			if err := RemoveForkDir(forks, forkID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(forkOrigin(forks, forkID)); !os.IsNotExist(err) {
+				t.Errorf("the origin outlived the folder: %v", err)
+			}
+			// Gone already, it is done.
+			if err := RemoveForkDir(forks, forkID); err != nil {
+				t.Errorf("again: %v", err)
+			}
+		})
+	}
+}
+
+// An origin that cannot be removed leaves the folder in place, still its.
+func TestAForkFolderWhoseOriginCannotBeRemovedStays(t *testing.T) {
+	from := t.TempDir()
+	forks := forksIn(t.TempDir())
+	if _, err := PrepareForkDir(t.Context(), forks, from, forkID, nil); err != nil {
+		t.Fatal(err)
+	}
+	origin := forkOrigin(forks, forkID)
+	if err := os.Remove(origin); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(origin, "x"), "a folder in its place")
+	if err := RemoveForkDir(forks, forkID); err == nil || !strings.Contains(err.Error(), "origin") {
+		t.Fatalf("RemoveForkDir = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(forks, forkID)); err != nil {
+		t.Errorf("the folder went: %v", err)
 	}
 }
