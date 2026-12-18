@@ -261,7 +261,7 @@ func TestVerifyCatchesAManifestSignedWithTheWrongKey(t *testing.T) {
 	t.Setenv(PubKeyEnv, hex.EncodeToString(other))
 
 	err = verifyCmd([]string{"--version", "0.7.1", dir}, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "no daemon will install") {
+	if err == nil || !strings.Contains(err.Error(), "no agentrqd will install") {
 		t.Errorf("error = %v, want one saying the release is uninstallable", err)
 	}
 }
@@ -349,5 +349,69 @@ func TestVerifyCatchesASignatureThatIsNotHex(t *testing.T) {
 	}
 	if err := verifyCmd([]string{dir}, &bytes.Buffer{}); err == nil {
 		t.Error("a manifest with a nonsense signature verified")
+	}
+}
+
+// agentrq-ws, the workspace client, is released and verified the same
+// way: its own builds and its own manifest, never agentrqd's.
+func TestANamedBinaryIsSignedAndVerifiedOnItsOwn(t *testing.T) {
+	pub := withKey(t)
+	t.Setenv(PubKeyEnv, hex.EncodeToString(pub))
+	dir := distWith(t,
+		"agentrq-ws_linux_amd64", "agentrq-ws_windows_arm64.exe",
+		"agentrqd_linux_amd64", "agentrq-ws_linux_amd64.tar.gz",
+	)
+
+	var out bytes.Buffer
+	args := []string{"--name", "agentrq-ws", "--version", "0.28.0", "--base-url", "https://releases.example/v0.28.0", dir}
+	if err := manifestCmd(args, &out); err != nil {
+		t.Fatal(err)
+	}
+	var m manifest
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Artifacts) != 2 || m.Artifacts["linux/amd64"].URL != "https://releases.example/v0.28.0/agentrq-ws_linux_amd64" {
+		t.Fatalf("artifacts = %+v, want the two agentrq-ws builds", m.Artifacts)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agentrq-ws.json"), out.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var said bytes.Buffer
+	if err := verifyCmd([]string{"--name", "agentrq-ws", "--version", "0.28.0", dir}, &said); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if !strings.Contains(said.String(), "windows/arm64") {
+		t.Errorf("verify said %q", said.String())
+	}
+	// Without --name it looks for agentrqd's manifest, which is not there.
+	if err := verifyCmd([]string{"--version", "0.28.0", dir}, &bytes.Buffer{}); err == nil {
+		t.Error("agentrqd's verify passed on a directory with no agentrqd.json")
+	}
+
+	t.Setenv(PubKeyEnv, hex.EncodeToString(make([]byte, ed25519.PublicKeySize)))
+	err := verifyCmd([]string{"--name", "agentrq-ws", dir}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "no agentrq-ws will install") {
+		t.Errorf("error = %v, want one naming agentrq-ws", err)
+	}
+}
+
+// A name ends up in a file name and a regular expression: only a plain one.
+func TestANameMustBeAPlainBinaryName(t *testing.T) {
+	withKey(t)
+	dir := distWith(t, "agentrqd_linux_amd64")
+	for _, name := range []string{"", "Agentrqd", "../agentrqd", "agent.rqd", "a_b", "-a", "a-"} {
+		args := []string{"--name", name, "--version", "0.7.1", "--base-url", "https://releases.example", dir}
+		if err := manifestCmd(args, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "--name") {
+			t.Errorf("manifest --name %q: error = %v, want one about --name", name, err)
+		}
+		if err := verifyCmd([]string{"--name", name, dir}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "--name") {
+			t.Errorf("verify --name %q: error = %v, want one about --name", name, err)
+		}
+	}
+	err := manifestCmd([]string{"--name", "agentrq-ws", "--version", "0.7.1", "--base-url", "https://releases.example", dir}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "no binaries named agentrq-ws_<os>_<arch>") {
+		t.Errorf("error = %v, want one naming the binaries it looked for", err)
 	}
 }
