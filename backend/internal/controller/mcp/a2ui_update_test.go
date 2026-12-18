@@ -237,7 +237,7 @@ func TestHandleReply_AnUpdateIsRefused(t *testing.T) {
 			name:   "an update that breaks the card",
 			thread: func(t *testing.T, e *a2uiReplyEnv) []model.Message { return []model.Message{postedCard(t, e, 555)} },
 			params: updateParams("x", `[{"version":"1.0","updateComponents":{"surfaceId":"pr-1","components":[{"id":"col","component":"Column","children":["gone"]}]}}]`),
-			want:   `ui is not valid A2UI v1.0: ui[1].updateComponents.components[1] "col": children[0] names "gone", which is not a component in this ui`,
+			want:   `ui is not valid A2UI v1.0: ui[1].updateComponents.components[1] "col": children[0] names "gone", which is not a component in this ui. ` + cardGuide,
 		},
 		{
 			name:    "a message that cannot be edited",

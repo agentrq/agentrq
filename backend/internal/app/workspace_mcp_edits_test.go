@@ -115,7 +115,8 @@ func TestWorkspaceMCP_UpdateCard(t *testing.T) {
 			{map[string]any{"taskId": b62, "text": "x", "ui": ui(`[{"version":"1.0","updateComponents":{"surfaceId":"nope","components":[]}}]`)},
 				`no card with surfaceId "nope" in task ` + b62 + `: a ui without createSurface updates a card already in the task; start a new one with createSurface`},
 			{map[string]any{"taskId": b62, "text": "x", "ui": ui(`[{"version":"1.0","updateComponents":{"surfaceId":"pr-1","components":[{"id":"col","component":"Column","children":["gone"]}]}}]`)},
-				`ui is not valid A2UI v1.0: ui[1].updateComponents.components[1] "col": children[0] names "gone", which is not a component in this ui`},
+				`ui is not valid A2UI v1.0: ui[1].updateComponents.components[1] "col": children[0] names "gone", which is not a component in this ui. ` +
+					`Guide: skills {"action": "load", "payload": {"uri": "skill://agentrq/references/a2ui.md"}}`},
 		} {
 			if text, refused := env.agent.tool("task", "reply", c.payload); text != c.want || !refused {
 				t.Errorf("reply %v answered %q (refused: %v), want %q refused", c.payload["ui"], text, refused, c.want)

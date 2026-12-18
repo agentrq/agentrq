@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -62,8 +63,22 @@ func (ps *WorkspaceServer) validateCard(ctx context.Context, ui json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
-	return validator.Validate(ctx, ui, a2ui.Options{Interactive: true, Attachments: attachments})
+	surface, err := validator.Validate(ctx, ui, a2ui.Options{Interactive: true, Attachments: attachments})
+	return surface, withGuide(err)
 }
+
+// withGuide ends a refused card's problems with where the shape is taught,
+// so the agent can fix the card in one retry.
+func withGuide(err error) error {
+	var invalid *a2ui.Error
+	if !errors.As(err, &invalid) {
+		return err
+	}
+	return fmt.Errorf("%w. %s", err, cardGuide)
+}
+
+// cardGuide is how an agent loads the A2UI guide.
+const cardGuide = `Guide: skills {"action": "load", "payload": {"uri": "skill://agentrq/references/a2ui.md"}}`
 
 // cardValidator is the validator; without it, the error says to do instead.
 func (ps *WorkspaceServer) cardValidator(instead string) (a2ui.Service, error) {
@@ -168,7 +183,7 @@ func (ps *WorkspaceServer) mergeCard(ctx context.Context, validator a2ui.Service
 	surface, err := validator.Merge(ctx, &a2ui.Surface{SurfaceID: surfaceID, Messages: meta.Messages}, params.UI,
 		a2ui.Options{Interactive: true, Attachments: ps.attachmentURLs(m.TaskID, m.Attachments)})
 	if err != nil {
-		return "", nil, err
+		return "", nil, withGuide(err)
 	}
 	if surface.Deleted {
 		// The message keeps its text and drops the card.

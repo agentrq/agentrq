@@ -124,7 +124,8 @@ func TestHandleReply_AnInvalidCardIsRefusedWithTheValidatorsWords(t *testing.T) 
 		t.Fatal("an invalid card was accepted")
 	}
 	text := res.Content[0].(*mcp.TextContent).Text
-	if !strings.HasPrefix(text, "ui is not valid A2UI v1.0: ") || !strings.Contains(text, "media cannot come from a link") {
+	if !strings.HasPrefix(text, "ui is not valid A2UI v1.0: ") || !strings.Contains(text, "media cannot come from a link") ||
+		!strings.HasSuffix(text, ". "+cardGuide) {
 		t.Errorf("refusal = %q, want the validator's message", text)
 	}
 	if e.replies != 0 || len(e.events) != 0 {
@@ -549,5 +550,26 @@ func TestA2UIExamples_EveryQuestionCardShownToAnAgentIsValid(t *testing.T) {
 	}
 	if cards < 1 {
 		t.Error("no question card is shown to an agent; want the a2ui reference's")
+	}
+}
+
+// A card of another shape is refused with the shape and the guide, so the
+// agent fixes it in one retry, whether it replies or asks.
+func TestCardOfAnotherShapeIsRefusedWithTheShapeAndTheGuide(t *testing.T) {
+	const card = `[{"type":"card","title":"Pick one","buttons":[{"label":"A"}]}]`
+	e := newA2UIReplyEnv(t)
+	reply, _, _ := e.ps.handleReply(context.Background(), nil, a2uiReplyParams(card))
+	p := a2uiElicitParams(a2uiTestQuestion)
+	p.UI = json.RawMessage(card)
+	elicit, _, _ := e.ps.handleElicit(context.Background(), nil, p)
+	for name, res := range map[string]*mcp.CallToolResult{"reply": reply, "elicit": elicit} {
+		text := toolText(res)
+		if !res.IsError || !strings.Contains(text, `ui[0]: is not an A2UI message: each one is {"version": "1.0"}`) ||
+			!strings.HasSuffix(text, ". "+cardGuide) {
+			t.Errorf("%s = %q, want the shape and the guide", name, text)
+		}
+	}
+	if e.replies != 0 || len(e.events) != 0 {
+		t.Errorf("a refused card was posted (%d) or counted (%v)", e.replies, e.events)
 	}
 }
