@@ -87,13 +87,19 @@ func (s *WorkspaceServer) asSupervisor(ctx context.Context, req *mcp.CallToolReq
 	return entity.WithTaskAgent(ctx, s.addOns.RegisterTaskAgent(ctx, agent)), call, nil
 }
 
-// clientName is the name the calling client gave itself, if it did.
+// cliClientName is what agentrq-core, the account's command-line client,
+// calls itself. The supervisor's agent runs it to act for itself, so it is
+// never an agent, and what it does is the connected agent's.
+const cliClientName = "agentrq-core"
+
+// clientName is the name the calling client gave itself, if it did and is
+// not agentrq-core.
 func clientName(req *mcp.CallToolRequest) string {
 	if req == nil || req.Session == nil {
 		return ""
 	}
 	p := req.Session.InitializeParams()
-	if p == nil || p.ClientInfo == nil {
+	if p == nil || p.ClientInfo == nil || p.ClientInfo.Name == cliClientName {
 		return ""
 	}
 	return p.ClientInfo.Name

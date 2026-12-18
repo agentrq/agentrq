@@ -136,6 +136,49 @@ func TestAddOns_ServesASupervisorTool(t *testing.T) {
 	}
 }
 
+// agentrq-core is run by the supervisor's agent, so a call from it is that
+// agent's, and with no agent connected, no agent's.
+func TestAsSupervisor_AgentrqCoreIsTheConnectedAgent(t *testing.T) {
+	ctx := context.Background()
+	var named []string
+	addOns := boardsAddOns()
+	addOns.RegisterTaskAgent = func(_ context.Context, a entity.TaskAgent) entity.TaskAgent {
+		named = append(named, a.Name)
+		a.ID = 77
+		return a
+	}
+	s := newServer(withSupervisor(), "https://agentrq.example", nil, NewTaskListeners(), addOns)
+	call := func() string {
+		t.Helper()
+		st, ct := mcp.NewInMemoryTransports()
+		ss, err := s.server.Connect(ctx, st, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ss.Close() }()
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "agentrq-core", Version: "0.28.0"}, nil).Connect(ctx, ct, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cs.Close() }()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "boards", Arguments: map[string]any{"action": "list"}})
+		if err != nil || res.IsError {
+			t.Fatalf("boards list: %+v, %v", res, err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+
+	s.agents = fakePresence{clients: map[int64]string{supervisorID: "claude-code"}}
+	if text := call(); !strings.HasSuffix(text, " 77") || strings.Join(named, ",") != "claude-code" {
+		t.Errorf("with claude-code connected: %q, named %v", text, named)
+	}
+	named = nil
+	s.agents = fakePresence{}
+	if text := call(); !strings.HasSuffix(text, " 0") || len(named) != 0 {
+		t.Errorf("with no agent connected: %q, named %v", text, named)
+	}
+}
+
 // The supervisor's tool call is made in the supervisor workspace, as the
 // agent the client is; an account with none makes it in none.
 func TestAsSupervisor(t *testing.T) {
