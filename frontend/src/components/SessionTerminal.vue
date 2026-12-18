@@ -252,8 +252,9 @@ const surface = computed(() => terminalAppearance(dark.value).theme.background)
 
     <!-- The padding belongs here, not on the host: the fit addon measures the
          host's border-box height, so padding there is counted but undrawable
-         and the bottom row is clipped. -->
-    <div class="flex-1 min-h-0 px-2 py-1.5 flex flex-col">
+         and the bottom row is clipped. md:px-3 lines the text up with the
+         header bar's dots; a phone keeps every column it can. -->
+    <div class="flex-1 min-h-0 px-2 md:px-3 py-1.5 flex flex-col">
       <!-- flex-1 min-h-0 gives a definite height that does not depend on its
            content. No padding, or see above. -->
       <div ref="host" class="flex-1 min-h-0" />
