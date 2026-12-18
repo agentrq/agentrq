@@ -35,15 +35,19 @@ export function triggerPlace(t, { workspacesById, sources, kinds }) {
 }
 
 /**
- * One trigger's row: `{ key, trigger, who, yolo, title, detail, cron,
- * paused, fires, at }`. `who` is `agent`, `human` or `target` (an add-on's
- * work, which has no assignee); `fires` is the event it fires once its
- * task is done, `{ name }` or `{ deleted: true }`, or null for none.
+ * One trigger's row: `{ key, trigger, who, yolo, title, detail, paused,
+ * fires, at }`. `who` is `agent`, `human` or `target` (an add-on's work,
+ * which has no assignee); `fires` is the event it fires once its task is
+ * done, `{ name }`, `{ deleted: true }`, or `{ loading: true }` while
+ * `eventsById` (every event, this one too) is null, not read yet; null for
+ * none. A trigger's `cronSchedule` is not shown: the server ignores it when
+ * the event fires.
  */
 export function triggerRow(t, place, eventsById) {
   const target = !!t.targetKind
   let fires = null
-  if (t.emitEventId) fires = eventsById[t.emitEventId] ? { name: eventsById[t.emitEventId].name } : { deleted: true }
+  if (t.emitEventId && !eventsById) fires = { loading: true }
+  else if (t.emitEventId) fires = eventsById[t.emitEventId] ? { name: eventsById[t.emitEventId].name } : { deleted: true }
   return {
     key: t.id,
     trigger: t,
@@ -51,7 +55,6 @@ export function triggerRow(t, place, eventsById) {
     yolo: !target && t.assignee !== 'human' && !!t.allowAllCommands,
     title: t.title,
     detail: firstLine(t.body),
-    cron: t.cronSchedule ?? '',
     paused: !!place.target?.archived,
     fires,
     at: t.createdAt,

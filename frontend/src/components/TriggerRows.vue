@@ -11,7 +11,9 @@
  * A row is who works on what it makes, its title and marks, the first line
  * of its body, the event it fires once done and when it was added, each in a
  * slot of its own width; on a narrow screen what it fires folds under the
- * title. A row opens the trigger to edit; Delete shows on hover or focus.
+ * title. A click anywhere on a row opens the trigger to edit, and its title
+ * is the button that does it from the keyboard; Delete shows on hover or
+ * focus. The row is no overlaid link, so each part's tooltip still shows.
  * Keys: / search, C add, ↑ ↓ rows, Enter opens, Esc leaves.
  */
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
@@ -50,7 +52,7 @@ const count = computed(() => props.groups.reduce((n, g) => n + g.rows.length, 0)
 
 // A search finds a row by who works on it too: "agent", "yolo", "person".
 const whoWords = (row) => ({ agent: row.yolo ? 'agent yolo' : 'agent', human: 'human person' })[row.who]
-const matches = (g, row, needle) => [row.title, row.detail, row.fires?.name, g.label, row.cron, whoWords(row)]
+const matches = (g, row, needle) => [row.title, row.detail, row.fires?.name, g.label, whoWords(row)]
   .some((t) => t?.toLowerCase().includes(needle))
 const shown = computed(() => {
   const needle = q.value.trim().toLowerCase()
@@ -65,7 +67,11 @@ const WHO = {
 }
 const makesTip = (g) => `It makes ${article(g.source.makes)} ${g.source.makes}${g.kind === 'target' ? ` in ${g.label}` : ''}`
 const whoTip = (row) => (row.yolo ? `${WHO.agent}, running every command without asking (YOLO)` : WHO[row.who])
-const firesTip = (row) => (row.fires.deleted ? 'The event it fired was deleted: edit the trigger to pick another' : `Fires ${row.fires.name} once its work is done`)
+const firesTip = (fires) => {
+  if (fires.loading) return "The event's name has not loaded yet"
+  return fires.deleted ? 'The event it fired was deleted: edit the trigger to pick another' : `Fires ${fires.name} once its work is done`
+}
+const firesText = (fires, deleted) => (fires.loading ? '…' : fires.deleted ? deleted : fires.name)
 </script>
 
 <template>
@@ -110,8 +116,8 @@ const firesTip = (row) => (row.fires.deleted ? 'The event it fired was deleted: 
           <component :is="g.source.Icon" v-else-if="g.source" />
           <svg v-else class="w-3.5 h-3.5 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true" data-test="workspace-icon"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_ICON" /></svg>
         </template>
-        <div v-for="row in g.rows" :key="row.key" data-test="trigger-row"
-          class="group relative flex items-center gap-3 min-h-10 py-1.5 px-2 rounded-md text-[13px] min-w-0 transition-colors hover:bg-gray-100 dark:hover:bg-zinc-800/60 has-[[data-row]:focus-visible]:bg-gray-100 dark:has-[[data-row]:focus-visible]:bg-zinc-800/60">
+        <div v-for="row in g.rows" :key="row.key" data-test="trigger-row" @click="emit('edit', row.trigger)"
+          class="group relative flex items-center gap-3 min-h-10 py-1.5 px-2 rounded-md text-[13px] min-w-0 cursor-pointer transition-colors hover:bg-gray-100 dark:hover:bg-zinc-800/60 has-[[data-row]:focus-visible]:bg-gray-100 dark:has-[[data-row]:focus-visible]:bg-zinc-800/60">
           <!-- The icon under the group's: past the chevron's room. -->
           <span class="w-3 shrink-0" aria-hidden="true"></span>
           <span class="-ml-1 flex shrink-0 text-gray-500 dark:text-zinc-400" data-test="trigger-who" :data-who="row.who">
@@ -133,28 +139,26 @@ const firesTip = (row) => (row.fires.deleted ? 'The event it fired was deleted: 
           <span class="flex-1 min-w-0">
             <span class="flex items-center gap-2 min-w-0">
               <button type="button" data-row data-test="trigger-title" :title="`Edit trigger: ${row.title}`" aria-haspopup="dialog"
-                class="shrink min-w-0 truncate text-left outline-none after:absolute after:inset-0 after:rounded-md [text-box:trim-both_cap_alphabetic] py-1 -my-1"
-                :class="row.paused ? 'text-gray-500 dark:text-zinc-400' : 'text-gray-900 dark:text-zinc-100'"
-                @click="emit('edit', row.trigger)">{{ row.title }}</button>
+                class="shrink min-w-0 truncate text-left outline-none [text-box:trim-both_cap_alphabetic] py-1 -my-1"
+                :class="row.paused ? 'text-gray-500 dark:text-zinc-400' : 'text-gray-900 dark:text-zinc-100'">{{ row.title }}</button>
+              <!-- A tag's text is trimmed to its capitals, so it sits in the middle
+                   of its box whatever the font's ascent. -->
               <span v-if="row.yolo" data-test="trigger-yolo" title="The agent runs every command without asking"
-                class="shrink-0 inline-flex items-center h-4 px-1 rounded text-[10px] font-semibold leading-none bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">YOLO</span>
-              <span v-if="row.cron" data-test="trigger-cron" :title="`Runs on schedule ${row.cron}`"
-                class="hidden @min-[40rem]:inline-flex shrink-0 items-center h-4 px-1 rounded font-mono text-[10px] leading-none bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-zinc-300">{{ row.cron }}</span>
+                class="shrink-0 inline-flex items-center h-4 px-1 rounded text-[10px] font-semibold leading-none bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"><span class="[text-box:trim-both_cap_alphabetic]">YOLO</span></span>
               <span v-if="row.paused" data-test="trigger-paused" :title="`The ${g.source.label} is archived: it makes nothing until the ${g.source.label} is unarchived`"
-                class="shrink-0 inline-flex items-center h-4 px-1 rounded text-[10px] font-semibold leading-none bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-zinc-300">Paused</span>
+                class="shrink-0 inline-flex items-center h-4 px-1 rounded text-[10px] font-semibold leading-none bg-gray-100 text-gray-600 dark:bg-zinc-800 dark:text-zinc-300"><span class="[text-box:trim-both_cap_alphabetic]">Paused</span></span>
               <span v-if="row.detail" class="hidden @min-[40rem]:block flex-1 min-w-0 truncate text-xs text-gray-500 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="trigger-detail">{{ row.detail }}</span>
             </span>
-            <!-- Narrow, the schedule and what it fires fold under the title. -->
-            <span v-if="row.fires || row.cron" class="@min-[40rem]:hidden block truncate mt-0.5 text-[11px] text-gray-500 dark:text-zinc-400" data-test="trigger-folded">
-              <template v-if="row.cron">Runs on schedule <span class="font-mono">{{ row.cron }}</span><template v-if="row.fires"> · </template></template>
-              <template v-if="row.fires">Then fires <span :class="row.fires.deleted ? 'text-red-500 dark:text-red-400' : 'font-mono'">{{ row.fires.deleted ? 'a deleted event' : row.fires.name }}</span></template>
+            <!-- Narrow, what it fires folds under the title. -->
+            <span v-if="row.fires" class="@min-[40rem]:hidden block truncate mt-0.5 text-[11px] text-gray-500 dark:text-zinc-400" data-test="trigger-folded">
+              Then fires <span :class="row.fires.deleted ? 'text-red-500 dark:text-red-400' : 'font-mono'">{{ firesText(row.fires, 'a deleted event') }}</span>
             </span>
           </span>
           <span class="hidden @min-[40rem]:block w-40 shrink-0 truncate text-[12px] [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="trigger-fires"
-            :class="row.fires?.deleted ? 'text-red-500 dark:text-red-400' : 'font-mono text-gray-500 dark:text-zinc-400'" :title="row.fires ? firesTip(row) : 'Fires nothing once done'">{{ row.fires ? (row.fires.deleted ? 'Deleted event' : row.fires.name) : '' }}</span>
+            :class="row.fires?.deleted ? 'text-red-500 dark:text-red-400' : 'font-mono text-gray-500 dark:text-zinc-400'" :title="row.fires ? firesTip(row.fires) : 'Fires nothing once done'">{{ row.fires ? firesText(row.fires, 'Deleted event') : '' }}</span>
           <span class="w-16 shrink-0 text-right text-[11px] tabular-nums text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]" :title="`Added ${fullTime(row.at)}`" data-test="trigger-time">{{ shortAgo(row.at, now) }}</span>
           <span class="w-8 shrink-0 flex justify-center">
-            <button type="button" data-test="trigger-delete" :aria-label="`Delete trigger ${row.title}`" title="Delete trigger" @click="emit('delete', row)"
+            <button type="button" data-test="trigger-delete" :aria-label="`Delete trigger ${row.title}`" title="Delete trigger" @click.stop="emit('delete', row)"
               class="relative z-10 p-1.5 rounded-md text-gray-400 dark:text-zinc-500 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-opacity outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/20 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
             </button>

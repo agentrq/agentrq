@@ -131,15 +131,19 @@ const editingTriggerId = ref(null)
 const editingTrigger = computed(() => triggers.value.find((t) => t.id === editingTriggerId.value) ?? null)
 const submittingTrigger = ref(false)
 
-// The events a trigger's task may fire once completed: every other event.
-const allEvents = ref([])
+// Every event, by id, to name what a trigger fires: this one too, which a
+// trigger may fire again. Null until read, so a name not loaded yet is never
+// taken for a deleted event.
+const everyEvent = ref(null)
 async function loadAllEvents() {
   try {
     const data = await fetchEvents()
-    allEvents.value = (data.events ?? []).filter(e => e.id !== eventId)
+    everyEvent.value = data.events ?? []
   } catch (_) {}
 }
-const eventsById = computed(() => Object.fromEntries(allEvents.value.map(e => [e.id, e])))
+const eventsById = computed(() => everyEvent.value && Object.fromEntries(everyEvent.value.map(e => [e.id, e])))
+// The events a trigger's task may fire once completed: every other event.
+const allEvents = computed(() => (everyEvent.value ?? []).filter(e => e.id !== eventId))
 
 function openNewTrigger() {
   editingTriggerId.value = null
