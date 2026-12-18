@@ -231,10 +231,6 @@ serves, and the signed calls it accepts.
   `fenced`; the lease: `node`, `node_lease_renewals_failed_total`), built in `newClusterMetrics`, which
   `New` calls only in cluster mode: a nil `*clustermetrics.Metrics` is how a piece
   built before the node knows cluster mode is off.
-- **Counts across instances never fail.** `/pub/stats` re-reads its totals
-  every 30 s in cluster mode with telemetry stored, since every instance
-  writes them; a read only raises a total, as the database lags this
-  instance by its unflushed telemetry.
 - **Agent stream counts go through Postgres, never another instance or the
   cluster proxy**: instances share only the database and S3. Each writes its
   own row of `cluster_stream_counts` at start and every 15 s, off any

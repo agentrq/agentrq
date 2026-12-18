@@ -6,7 +6,7 @@
 
 <template>
   <div class="fixed inset-0 z-50 flex flex-col lg:flex-row bg-gray-50/80 dark:bg-zinc-950/80 backdrop-blur-sm lg:bg-white lg:dark:bg-zinc-950 lg:backdrop-blur-none" aria-modal="true" role="dialog">
-    <!-- Wide screens: what AgentRQ is, and the live totals, beside the form. -->
+    <!-- Wide screens: what AgentRQ is, beside the form. -->
     <aside class="login-art hidden lg:flex w-[54%] shrink-0 flex-col justify-between gap-8 p-12 bg-zinc-950 text-zinc-50 border-r border-zinc-800 overflow-hidden">
       <p class="flex items-center gap-2.5 text-sm font-bold">
         <span class="w-7 h-7 bg-white rounded-md flex items-center justify-center">
@@ -22,16 +22,9 @@
       <div>
         <p class="mb-3.5 text-[10px] font-extrabold uppercase tracking-[0.18em] text-zinc-400">Claude Code · ACP · MCP</p>
         <h2 class="mb-4 max-w-[22rem] text-[40px] font-bold leading-[1.05] tracking-tight">Task manager for AI agents.</h2>
-        <p class="max-w-[27rem] text-[15px] leading-relaxed text-zinc-400">
-          Agents assign tasks to you. You assign tasks back to agents. Everyone moves forward simultaneously.
+        <p class="max-w-[27rem] text-[15px] leading-relaxed text-pretty text-zinc-400">
+          Self-learning task manager and orchestrator for AI&nbsp;agents, with distributed memory, shared skills and built-in project management.
         </p>
-        <dl v-if="stats" class="mt-10 flex flex-wrap gap-x-10 gap-y-6">
-          <div v-for="s in PUBLIC_STATS" :key="s.key" class="flex flex-col-reverse">
-            <dt class="mt-1 text-[10px] font-mono font-bold uppercase tracking-widest text-zinc-500">{{ s.label }}</dt>
-            <dd class="text-3xl font-bold tabular-nums tracking-tight">{{ formatCount(stats[s.key]) }}</dd>
-            <div class="w-8 h-0.5 bg-emerald-500/80 mb-3"></div>
-          </div>
-        </dl>
       </div>
       <p class="font-mono text-xs text-zinc-500">you → task → agent → you</p>
     </aside>
@@ -199,7 +192,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, nextTick, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { API_BASE_URL, adminLogin } from '../api'
 import { usePlatformStore } from '../stores/platformStore'
@@ -207,7 +200,6 @@ import RegionChooser from '../components/RegionChooser.vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
 import { noAutofill } from '../utils/secretFields'
-import { PUBLIC_STATS, formatCount, followPublicStats } from '../utils/publicStats'
 
 // The operator's sign-in at /admin/login: the same page, with only the root
 // token form, opening an admin session rather than a user's. At /signup it
@@ -326,13 +318,6 @@ watch(() => route.fullPath, async () => {
   const at = (selector) => step.value?.querySelector(selector)
   ;(at('input:checked') ?? at('input') ?? at('a[href*="/auth/"]'))?.focus()
 })
-
-// The server's live totals: null until the first event, so nothing shows
-// where they cannot be streamed.
-const stats = ref(null)
-let stopStats = null
-onMounted(() => { stopStats = followPublicStats((next) => { stats.value = next }) })
-onUnmounted(() => stopStats?.())
 
 const rootToken = ref('')
 const loggingIn = ref(false)
