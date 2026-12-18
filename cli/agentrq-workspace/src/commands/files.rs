@@ -131,7 +131,7 @@ mod tests {
             &["attachment", "get", "att1", "--task", "t1", "--out", "out/"],
         )
         .unwrap();
-        let expected = dir.path().join("out/report.pdf");
+        let expected = dir.path().join("out").join("report.pdf");
         assert_eq!(outcome.text, expected.display().to_string());
         assert_eq!(
             outcome.data.unwrap(),

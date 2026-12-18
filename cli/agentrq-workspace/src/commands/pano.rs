@@ -545,12 +545,12 @@ mod tests {
             &["pano", "read", "d1", "--out", "docs"],
         )
         .unwrap();
-        let base = dir.path().join("docs/d1");
+        let base = dir.path().join("docs").join("d1");
         let expected = [
             "version 7".to_owned(),
             base.join("d1.md").display().to_string(),
             base.join("c.png").display().to_string(),
-            base.join("attachments/a.txt").display().to_string(),
+            base.join("attachments").join("a.txt").display().to_string(),
             base.join("comments.json").display().to_string(),
         ];
         assert_eq!(outcome.text, expected.join("\n"));
@@ -598,7 +598,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             outcome.text,
-            dir.path().join("y/d2/d2.md").display().to_string()
+            dir.path()
+                .join("y")
+                .join("d2")
+                .join("d2.md")
+                .display()
+                .to_string()
         );
     }
 

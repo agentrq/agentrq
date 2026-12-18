@@ -365,7 +365,8 @@ mod tests {
         );
         assert_eq!(
             resolve_output_path("a.png", Some("/abs/b.png"), cwd, temp),
-            Path::new("/abs/b.png")
+            // Taken as it is: on Windows, on the working directory's drive.
+            crate::paths::absolute(cwd, Path::new("/abs/b.png"))
         );
     }
 
