@@ -76,6 +76,17 @@ describe('your own sidebar\'s Tasks', () => {
     expect(lit(tasks)).toBe(false)
   })
 
+  it('lists the tasks by status only while folded to icons', async () => {
+    const lists = () => ['scheduled', 'pending', 'notstarted', 'ongoing', 'completed']
+      .filter((s) => el.querySelector(`a[href="/tasks/${s}"]`))
+    await mount('/pano')
+    expect(lists()).toEqual(['scheduled', 'pending', 'notstarted', 'ongoing', 'completed'])
+    el.querySelector('button[title="Expand sidebar"]').click()
+    await nextTick()
+    expect(lists()).toEqual([])
+    expect([...el.querySelectorAll('span')].some((s) => s.textContent.trim() === 'Tasks' && s.classList.contains('text-[11px]'))).toBe(false)
+  })
+
   it('is lit on the board and the Active list, not on a list with its own entry', async () => {
     expect(lit(await mount('/kanban/chat/w1/t1'))).toBe(true)
     app.unmount(); el.remove()

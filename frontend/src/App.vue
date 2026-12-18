@@ -197,74 +197,54 @@
             <SidebarWorkspaces :workspaces="workspaces" :overview="taskOverview" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
           </template>
 
-          <div v-if="!isCollapsed || isMobileMenuOpen" class="p-2 border-gray-200/50 dark:border-zinc-600/50">
-            <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Tasks</span>
-          </div>
+          <!-- The task lists by status, as icons while the sidebar is folded; opened,
+               the sidebar leaves them to the Tasks page's own switcher. -->
+          <template v-if="isCollapsed && !isMobileMenuOpen">
+            <router-link to="/tasks/scheduled"
+                @mouseenter="showTooltip($event, 'Scheduled')" @mouseleave="hideTooltip"
+                class="flex items-center justify-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
+                :class="$route.path === '/tasks/scheduled' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'">
+              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </router-link>
 
-          <router-link to="/tasks/scheduled"
-              @mouseenter="showTooltip($event, 'Scheduled')" @mouseleave="hideTooltip"
-              class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-              :class="[
-                (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
-                $route.path === '/tasks/scheduled' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
-              ]">
-            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-               <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <span v-if="!isCollapsed || isMobileMenuOpen">Scheduled</span>
-          </router-link>
+            <router-link to="/tasks/pending"
+                @mouseenter="showTooltip($event, 'Pending on Me')" @mouseleave="hideTooltip"
+                class="flex items-center justify-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
+                :class="$route.path === '/tasks/pending' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'">
+              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                 <path stroke-linecap="round" stroke-linejoin="round" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </router-link>
 
-          <router-link to="/tasks/pending"
-              @mouseenter="showTooltip($event, 'Pending on Me')" @mouseleave="hideTooltip"
-              class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-              :class="[
-                (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
-                $route.path === '/tasks/pending' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
-              ]">
-            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-               <path stroke-linecap="round" stroke-linejoin="round" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <span v-if="!isCollapsed || isMobileMenuOpen">Pending on Me</span>
-          </router-link>
+            <router-link to="/tasks/notstarted"
+                @mouseenter="showTooltip($event, 'Not Started')" @mouseleave="hideTooltip"
+                class="flex items-center justify-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
+                :class="$route.path === '/tasks/notstarted' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'">
+              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+              </svg>
+            </router-link>
 
-          <router-link to="/tasks/notstarted"
-              @mouseenter="showTooltip($event, 'Not Started')" @mouseleave="hideTooltip"
-              class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-              :class="[
-                (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
-                $route.path === '/tasks/notstarted' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
-              ]">
-            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-               <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-            </svg>
-            <span v-if="!isCollapsed || isMobileMenuOpen">Not Started</span>
-          </router-link>
+            <router-link to="/tasks/ongoing"
+                @mouseenter="showTooltip($event, 'Ongoing')" @mouseleave="hideTooltip"
+                class="flex items-center justify-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
+                :class="$route.path === '/tasks/ongoing' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'">
+              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                 <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+            </router-link>
 
-          <router-link to="/tasks/ongoing"
-              @mouseenter="showTooltip($event, 'Ongoing')" @mouseleave="hideTooltip"
-              class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-              :class="[
-                (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
-                $route.path === '/tasks/ongoing' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
-              ]">
-            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-               <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
-            <span v-if="!isCollapsed || isMobileMenuOpen">Ongoing</span>
-          </router-link>
-
-          <router-link to="/tasks/completed"
-              @mouseenter="showTooltip($event, 'Completed')" @mouseleave="hideTooltip"
-              class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-              :class="[
-                (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
-                $route.path === '/tasks/completed' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
-              ]">
-            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-               <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <span v-if="!isCollapsed || isMobileMenuOpen">Completed</span>
-          </router-link>
+            <router-link to="/tasks/completed"
+                @mouseenter="showTooltip($event, 'Completed')" @mouseleave="hideTooltip"
+                class="flex items-center justify-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
+                :class="$route.path === '/tasks/completed' ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'">
+              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </router-link>
+          </template>
 
           <div v-if="!isCollapsed || isMobileMenuOpen" class="p-2 border-gray-200/50 dark:border-zinc-600/50">
             <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Advanced</span>
