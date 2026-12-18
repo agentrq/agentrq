@@ -48,8 +48,8 @@ func (s *Supervisor) prepareDir(dir string) (string, error) {
 	// The path comes from the server and a folder may be made from it, so
 	// "..", which could climb out of what was meant, is refused outright.
 	dir = filepath.Clean(dir)
-	if strings.Contains(dir, "..") {
-		return "", fmt.Errorf("%w: dir=%q contains \"..\"", ErrBadParameter, dir)
+	if err := refuseDotDot(dir); err != nil {
+		return "", err
 	}
 	if info, err := os.Stat(dir); err != nil {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

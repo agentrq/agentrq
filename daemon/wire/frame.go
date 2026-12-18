@@ -29,6 +29,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Version is the protocol version announced in the hello control message.
@@ -132,11 +133,12 @@ func (f Frame) Encode() ([]byte, error) {
 	if err := f.validate(); err != nil {
 		return nil, err
 	}
-	out := make([]byte, HeaderSize+len(f.Payload))
-	out[0] = byte(f.Type)
-	binary.BigEndian.PutUint64(out[1:HeaderSize], f.SessionID)
-	copy(out[HeaderSize:], f.Payload)
-	return out, nil
+	var header [HeaderSize]byte
+	header[0] = byte(f.Type)
+	binary.BigEndian.PutUint64(header[1:], f.SessionID)
+	// Concat sizes the frame and checks that sum for overflow itself, in one
+	// allocation; validate has bounded the payload long before that matters.
+	return slices.Concat(header[:], f.Payload), nil
 }
 
 // Decode parses one frame.

@@ -48,15 +48,16 @@ const gitIgnoreBanner = "# Added by agentrqd: written per launch, and it holds t
 // that changes nothing; the cost of reading it too broadly is a token in a
 // commit.
 func EnsureGitIgnored(dir string, paths ...string) (bool, error) {
+	// dir is absolute and clean (workspaceDir), so ".." can only be part of a
+	// name; refusing it outright, before the walk up to the repository's top,
+	// is what lets every folder from root down to dir be read and written
+	// without a second look, as a fork's source is. root is a parent of dir.
+	if err := refuseDotDot(dir); err != nil {
+		return false, err
+	}
 	root, ok := gitRoot(dir)
 	if !ok {
 		return false, nil
-	}
-	// dir is absolute and clean (workspaceDir), so ".." can only be part of a
-	// name; refusing it outright is what lets every folder from root down to
-	// dir be read and written without a second look, as a fork's source is.
-	if strings.Contains(dir, "..") || strings.Contains(root, "..") {
-		return false, fmt.Errorf("%w: dir=%q contains \"..\"", ErrBadParameter, dir)
 	}
 
 	var missing []string

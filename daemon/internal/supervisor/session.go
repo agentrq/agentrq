@@ -290,6 +290,8 @@ func (s *Supervisor) forks() (string, error) {
 //     say so. It is refused rather than resolved, because guessing which of
 //     the two was meant is exactly the kind of guess that goes unnoticed.
 //   - Cleaned, so one folder has one spelling however the path was typed.
+//   - No "..", even as part of a name: every file written below is joined
+//     onto this path, and refusing it here bounds them all.
 //   - It has to exist and be a directory by now: [Supervisor.prepareDir] has
 //     already made a missing one, and expanded a leading ~.
 //
@@ -304,6 +306,9 @@ func workspaceDir(dir string) (string, error) {
 		return "", fmt.Errorf("%w: dir=%q is not an absolute path", ErrBadParameter, dir)
 	}
 	clean := filepath.Clean(dir)
+	if err := refuseDotDot(clean); err != nil {
+		return "", err
+	}
 
 	info, err := os.Stat(clean)
 	if errors.Is(err, os.ErrNotExist) {
@@ -316,6 +321,17 @@ func workspaceDir(dir string) (string, error) {
 		return "", fmt.Errorf("%w: %s", pty.ErrDirNotDir, clean)
 	}
 	return clean, nil
+}
+
+// refuseDotDot refuses a folder whose path holds "..", even inside a name. A
+// clean absolute path cannot climb with one, but every function that joins a
+// file onto a folder the server named checks for itself, so none of them
+// depends on its caller having cleaned the path first.
+func refuseDotDot(dir string) error {
+	if strings.Contains(dir, "..") {
+		return fmt.Errorf("%w: dir=%q contains \"..\"", ErrBadParameter, dir)
+	}
+	return nil
 }
 
 // Start launches an agent.

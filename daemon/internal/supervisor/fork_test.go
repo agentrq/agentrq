@@ -782,6 +782,14 @@ func TestAForkFolderNamesWhatItWasMadeFrom(t *testing.T) {
 			if madeFrom(forks, "x/../"+forkID, from) {
 				t.Error("an id outside the pattern was read")
 			}
+			// So is a parent folder spelled with "..", even one that leads
+			// back to the folder the fork was made from.
+			if err := os.MkdirAll(filepath.Join(from, "sub"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if sep := string(filepath.Separator); madeFrom(forks, forkID, from+sep+"sub"+sep+"..") {
+				t.Error("a parent folder with \"..\" in it was looked at")
+			}
 			if !madeFrom(forks, forkID, from) || madeFrom(forks, forkID, t.TempDir()) {
 				t.Errorf("origin = %q, want %s", readFile(t, forkOrigin(forks, forkID)), from)
 			}

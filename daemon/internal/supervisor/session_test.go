@@ -1203,6 +1203,39 @@ func TestTheWorkspaceFolderIsCheckedBeforeAnythingIsWritten(t *testing.T) {
 	}
 }
 
+// A clean absolute path can hold ".." only inside a name, and is refused all
+// the same: every file the launch writes is joined onto it.
+//
+// Each function that joins a file onto the folder refuses it too, so none of
+// them depends on its caller having gone through workspaceDir; and nothing is
+// written into the folder by any of them.
+func TestAWorkspaceFolderWithDotDotInItsNameIsRefused(t *testing.T) {
+	dir := dotDotDir(t)
+	refusals := map[string]func() error{
+		"workspaceDir": func() error { _, err := workspaceDir(dir); return err },
+		"WriteMCPConfig": func() error {
+			_, _, err := WriteMCPConfig(dir, ws(testURL))
+			return err
+		},
+		"WriteClaudeSettings": func() error { _, err := WriteClaudeSettings(dir, "agentrq-workspace"); return err },
+		// Not in a repository: refused before the walk up looks for one.
+		"EnsureGitIgnored": func() error { _, err := EnsureGitIgnored(dir, MCPConfigName); return err },
+	}
+	for name, refuse := range refusals {
+		if err := refuse(); !errors.Is(err, ErrBadParameter) {
+			t.Errorf("%s: err = %v, want ErrBadParameter", name, err)
+		}
+	}
+	// A config already there is not read through such a path either.
+	writeFile(t, filepath.Join(dir, MCPConfigName), `{"mcpServers":{"agentrq-workspace":{"type":"http","url":"`+testURL+`"}}}`)
+	if HasMCPConfig(dir, "agentrq-workspace") {
+		t.Error("HasMCPConfig read a config under a folder with \"..\" in it")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("the folder holds %v (%v), want only the config put there by the test", entries, err)
+	}
+}
+
 // One folder, one spelling, however the path was typed.
 func TestTheWorkspaceFolderIsCleaned(t *testing.T) {
 	st := &recordingStarter{}
