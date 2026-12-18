@@ -1,0 +1,67 @@
+[package]
+name = "agentrq-ws"
+# Rides the repository's release: the release build stamps the tag's version
+# in with AGENTRQ_WS_VERSION, the way the daemon's -ldflags do, so this
+# number is only what a local build reports.
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+description = "AgentRQ workspace client: drive an AgentRQ workspace from the command line, using the workspace's own .mcp.json"
+license = "Apache-2.0"
+repository = "https://github.com/agentrq/agentrq"
+homepage = "https://github.com/agentrq/agentrq/tree/main/cli/agentrq-ws/rust"
+readme = "README.md"
+keywords = ["agentrq", "workspace", "mcp", "cli"]
+categories = ["command-line-utilities"]
+publish = false
+
+[[bin]]
+name = "agentrq-ws"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.23.1"
+ed25519-dalek = { version = "3.0.0", default-features = false }
+hex = "0.4.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+ureq = "3.6.0"
+
+[dev-dependencies]
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
+tempfile = "3.27.0"
+tiny_http = "0.12.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unexpected_cfgs = "warn"
+
+[lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+unwrap_used = "warn"
+
+[lints.cargo]
+unused_dependencies = "deny"
+
+# A command-line client is started for every command an agent runs, so it is
+# built small and stripped. Size beats the last few percent of speed here: the
+# time goes to the network, not to this code.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = "s"

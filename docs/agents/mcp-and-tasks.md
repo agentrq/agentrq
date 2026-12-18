@@ -16,8 +16,9 @@ in this repository is a copy, and the copies are what go stale.
 separate npm package and nothing in the backend mentions it. It is a
 command-line client over exactly these tools, with a verb per action, so
 **adding, renaming or removing a tool on the server is a change to the CLI
-too**: `COMMANDS` in `cli/agentrq-ws/src/commands.js`, the command table in its
-`README.md`, and the sentence there that spells the tool count out in words. A
+too**: `COMMANDS` in `cli/agentrq-ws/src/commands.js` and in the Rust client's
+modules under `cli/agentrq-ws/rust/src/commands/`, the command tables in their
+`README.md`s, and the sentence there that spells the tool count out in words. A
 renamed tool is worse than a missing one, because the verb stays in the help
 output and fails at the server instead of at the parser.
 
