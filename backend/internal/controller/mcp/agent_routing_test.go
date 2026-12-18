@@ -73,6 +73,33 @@ func TestAPushReachesOnlyTheMCPClientsRunningTheTasksAgent(t *testing.T) {
 	ps.SendChannelNotification(context.Background(), 2, "for Codex")
 }
 
+// A message on a task assigned to the human reaches no agent, link or MCP
+// client, whatever its status; the same message on an agent's task does.
+func TestAPushOnAHumansTaskReachesNoAgent(t *testing.T) {
+	ps := pushServer(t)
+	tokens := mock_auth.NewMockTokenService(gomock.NewController(t))
+	// Reached once per session notified: only for the agent's task.
+	tokens.EXPECT().ValidateToken("a-session-id-longer-than-twelve").Return(nil, errNotTheRealThing).Times(1)
+	ps.tokenSvc = tokens
+	ps.SetAgentSessions(&fakeSessions{})
+	tasks := map[int64]entity.Task{
+		1: {ID: 1, Status: "notstarted", Assignee: "human"},
+		2: {ID: 2, Status: "ongoing", Assignee: "human"},
+		3: {ID: 3, Status: "blocked", Assignee: "human"},
+		4: {ID: 4, Status: "ongoing", Assignee: "agent"},
+	}
+	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) { return tasks[id], nil }
+	l := attachLink(ps, "acp1:a")
+	namedSession(t, ps, "a-session-id-longer-than-twelve")
+
+	for id := int64(1); id <= 4; id++ {
+		ps.SendChannelNotification(context.Background(), id, "reply")
+	}
+	if got, _, _ := l.recorded(); len(got) != 1 || got[0] != fmtTask(4, "reply") {
+		t.Fatalf("the link got %v, want the agent's task 4 alone", got)
+	}
+}
+
 // The queue passes over a task whose agent is not here, rather than hand it
 // to another, and offers the next one; a task naming none is anyone's.
 func TestPollOncePassesOverATaskWhoseAgentIsNotHere(t *testing.T) {

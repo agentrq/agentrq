@@ -766,6 +766,11 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// An ongoing task whose agent has gone goes to one still here: the human
 	// switched agents, and a message for the one that left reaches nobody.
 	t := ps.routedTask(ctx, taskID)
+	// A task assigned to the human is theirs: a message on it would start
+	// an agent on it, and a not started one would even be claimed.
+	if t.Assignee == "human" {
+		return
+	}
 	agentID := t.ChosenAgentID
 	switch {
 	case agentID == 0 && t.Status == "notstarted":
