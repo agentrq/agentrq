@@ -128,8 +128,12 @@ func forkOrigin(forks, id string) string { return filepath.Join(forks, id+".orig
 
 // madeFrom reports whether the fork's folder was made from the folder from. A
 // folder is reused as it is, so it may hold a copy of another one, made
-// before the parent's folder changed, whose trust is not from's.
+// before the parent's folder changed, whose trust is not from's. id is
+// checked again here, as it names the file read.
 func madeFrom(forks, id, from string) bool {
+	if !forkIDPattern.MatchString(id) {
+		return false
+	}
 	origin, err := os.ReadFile(forkOrigin(forks, id))
 	return err == nil && sameFolder(string(origin), from)
 }

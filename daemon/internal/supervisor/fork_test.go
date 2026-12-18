@@ -778,6 +778,10 @@ func TestAForkFolderNamesWhatItWasMadeFrom(t *testing.T) {
 			if _, err := PrepareForkDir(t.Context(), forks, from, forkID, nil); err != nil {
 				t.Fatal(err)
 			}
+			// An id outside the pattern is refused, even one that leads to the record.
+			if madeFrom(forks, "x/../"+forkID, from) {
+				t.Error("an id outside the pattern was read")
+			}
 			if !madeFrom(forks, forkID, from) || madeFrom(forks, forkID, t.TempDir()) {
 				t.Errorf("origin = %q, want %s", readFile(t, forkOrigin(forks, forkID)), from)
 			}
