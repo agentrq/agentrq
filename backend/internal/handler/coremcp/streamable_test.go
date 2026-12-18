@@ -148,6 +148,11 @@ func TestSupervisorMetadata_EndpointsFollowTheHost(t *testing.T) {
 		"agentrq.com":     "https://agentrq.com/mcp/oauth2/token",
 		"localhost:8080":  "http://localhost:8080/mcp/oauth2/token",
 		"mcp.agentrq.com": "https://mcp.agentrq.com/oauth2/token",
+		// The region's MCP host serves them at the root too.
+		"us.mcp.agentrq.com": "https://us.mcp.agentrq.com/oauth2/token",
+		// An app host whose domain only ends in mcp shares the app's paths,
+		// and its scheme.
+		"app.hasmcp.com": "http://app.hasmcp.com/mcp/oauth2/token",
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil)
 		req.Host = host
