@@ -1,0 +1,111 @@
+name: AgentRQ Workspace CLI (Rust)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'cli/agentrq-workspace/**'
+      - '.github/workflows/cli-agentrq-workspace.yml'
+  pull_request:
+    paths:
+      - 'cli/agentrq-workspace/**'
+      - '.github/workflows/cli-agentrq-workspace.yml'
+
+defaults:
+  run:
+    working-directory: cli/agentrq-workspace
+
+env:
+  CARGO_TERM_COLOR: always
+  # Every warning fails the build, clippy's included.
+  RUSTFLAGS: -D warnings
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Format and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every platform a release builds for, on its own runner: the update
+        # swap and the process handling differ on each.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Test
+        run: cargo test --locked
+
+  msrv:
+    name: Builds on the declared rust-version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        run: |
+          VERSION="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+          rustup toolchain install "$VERSION" --profile minimal
+          rustup default "$VERSION"
+
+      - name: Check
+        run: cargo check --locked --all-targets
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview
+          rustup default stable
+
+      - name: Install cargo-llvm-cov
+        env:
+          VERSION: 0.9.1
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${VERSION}/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xzf - -C "$HOME/.cargo/bin"
+
+      # Every line and every function, enforced here rather than asserted in a
+      # README. The end-to-end tests run the binary itself, and count.
+      - name: Test with coverage
+        run: cargo llvm-cov --locked --fail-under-lines 100 --fail-under-functions 100
+
+      - name: Summary
+        if: always()
+        run: cargo llvm-cov report --summary-only | tail -1 >> "$GITHUB_STEP_SUMMARY"

@@ -33,7 +33,12 @@ jobs:
           # robust-predicates, which mermaid's d3 pulls in: Unlicense, but read
           # here as "public domain AND Unlicense", and public domain is no
           # licence id on the list.
+          # webpki-roots, Mozilla's CA list the Rust CLI trusts as agentrq-ws's
+          # fetch did: CDLA-Permissive-2.0, a permissive licence for data.
+          # unicode-ident, which every Rust derive macro pulls in at build
+          # time: MIT OR Apache-2.0, and Unicode-3.0 for its tables.
           allow-dependencies-licenses: >-
+            pkg:cargo/webpki-roots, pkg:cargo/unicode-ident,
             pkg:npm/robust-predicates,
             pkg:npm/sharp,
             pkg:npm/%40img/sharp-darwin-arm64, pkg:npm/%40img/sharp-darwin-x64,
