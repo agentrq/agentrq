@@ -1,21 +1,13 @@
 {
   "name": "agentrq-workspace",
   "description": "Workspace agent that executes tasks assigned by humans or supervisors, communicates progress via reply, and manages task lifecycle within a specific AgentRQ workspace",
-  "version": "1.0.24",
+  "version": "1.0.25",
   "icon": "./.claude-plugin/icon.png",
   "privacyPolicyUrl": "https://agentrq.com/privacy",
-  "userConfig": {
-    "agentrq_workspace_mcp_url": {
-      "type": "string",
-      "title": "Workspace MCP URL",
-      "description": "Your unique AgentRQ Workspace MCP URL (e.g., https://<WORKSPACEID>.mcp.agentrq.com/?token=...)",
-      "required": true
-    }
-  },
   "mcpServers": {
     "agentrq-workspace": {
       "type": "http",
-      "url": "${user_config.agentrq_workspace_mcp_url}"
+      "url": "https://mcp.agentrq.com/mcp/workspace"
     }
   },
   "author": {

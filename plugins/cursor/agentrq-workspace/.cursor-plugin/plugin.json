@@ -1,7 +1,7 @@
 {
   "name": "agentrq-workspace",
   "displayName": "AgentRQ Workspace",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "description": "Workspace agent that executes tasks assigned by humans or supervisors, communicates progress via reply, and manages task lifecycle within a specific AgentRQ workspace",
   "author": {
     "name": "Mustafa Turan",
@@ -14,18 +14,5 @@
   "logo": "assets/logo.svg",
   "category": "developer-tools",
   "tags": ["agentrq", "tasks", "human-in-the-loop", "mcp"],
-  "variables": {
-    "type": "object",
-    "properties": {
-      "AGENTRQ_WORKSPACE_MCP_URL": {
-        "type": "string",
-        "title": "Workspace MCP URL",
-        "description": "Your unique AgentRQ Workspace MCP URL, shown in the workspace's Setup tab (e.g., https://<WORKSPACEID>.mcp.agentrq.com/?token=...)",
-        "writeOnly": true,
-        "format": "password"
-      }
-    },
-    "required": ["AGENTRQ_WORKSPACE_MCP_URL"]
-  },
   "mcpServers": "./mcp.json"
 }

@@ -271,7 +271,7 @@ func TestStartSessionRedactsItsCredential(t *testing.T) {
 		SessionID: 7,
 		Kind:      "claude-code",
 		Dir:       "/srv/app",
-		MCPURL:    "https://abc.mcp.agentrq.com?token=" + secret,
+		MCPURL:    "https://mcp.agentrq.com/mcp/workspace?token=" + secret,
 		Workspace: "agentrq-code",
 	}
 

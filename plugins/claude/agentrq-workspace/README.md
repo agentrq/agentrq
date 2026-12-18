@@ -1,7 +1,7 @@
 # AgentRQ Workspace plugin for Claude Code
 
-The **workspace** plugin: it connects to one workspace's own MCP server and works the
-queue there — picking up tasks, reporting progress, and asking the human when it needs
+The **workspace** plugin: it connects to one AgentRQ workspace and works the queue
+there — picking up tasks, reporting progress, and asking the human when it needs
 something.
 
 Installed from this repository's marketplace:
@@ -11,7 +11,24 @@ Installed from this repository's marketplace:
 /plugin install agentrq-workspace@agentrq
 ```
 
-Each workspace has its own MCP URL and token, both shown in the workspace's **Setup** tab.
+It connects to `https://mcp.agentrq.com/mcp/workspace`, the same URL for every workspace.
+The first time a tool is used, Claude Code opens AgentRQ's sign-in, and you choose the
+workspace on the consent page. Claude Code keeps one sign-in per URL, so the plugin works in
+one workspace at a time: to switch, clear its authentication in `/mcp` and sign in again.
+
+For several workspaces at once, start their agents from AgentRQ instead: a machine running
+`agentrqd` starts each agent in its own folder and writes its `.mcp.json`, token included, so
+there is nothing to configure. See [the daemon guide](../../../docs/DAEMON.md).
+
+On a self-hosted server, add the server to `.mcp.json` yourself, with your own MCP host:
+
+```json
+{
+  "mcpServers": {
+    "agentrq-workspace": { "type": "http", "url": "https://mcp.example.com/mcp/workspace" }
+  }
+}
+```
 
 To supervise several workspaces from one session, see [`agentrq`](../agentrq/README.md).
 

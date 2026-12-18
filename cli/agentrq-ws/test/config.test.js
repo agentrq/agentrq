@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import { CONFIG_FILENAME, findConfigFile, resolveServer, selectServer } from '../src/config.js'
 import { UserError } from '../src/errors.js'
 
-const WORKSPACE_URL = 'https://example.mcp.agentrq.com?token=abc'
+const WORKSPACE_URL = 'https://mcp.agentrq.com/mcp/workspace?token=abc'
 
 function workspaceDir(config = { mcpServers: { 'agentrq-workspace': { url: WORKSPACE_URL } } }) {
   const dir = mkdtempSync(join(tmpdir(), 'agentrq-ws-test-'))
