@@ -44,6 +44,11 @@ const DEVICE_CODE = /\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b/
 const ASKS_FOR_CODE = /\b(paste|enter)\b[^.]*\bcode\b/i
 // The states a session ends in.
 const ENDED = new Set(['exited', 'failed', 'killed'])
+// How wide the login's terminal is. A login drawn as a full-screen page wraps
+// a long link at the terminal's edge with a real line break, which would cut
+// the link short; nothing reads this terminal but the dialog, so it is wide
+// enough that no sign-in link is wrapped.
+export const LOGIN_COLS = 1000
 // A login that waits for Enter once the person has signed in on the page.
 const ASKS_FOR_ENTER = /\bpress enter once\b/i
 
@@ -104,8 +109,16 @@ export function useAgentSignIn({ getMachineId, getWorkspaceId, getAgent, getAllo
   const login = computed(() => readLogin(output.value))
   let session = null
   let terminal = null
+  // Ends heard while the machine was still answering the start: a login
+  // refused at once can end before its id is known here.
+  const endedEarly = new Map()
+  // Bumped by every stop: an answer that arrives after one belongs to a
+  // sign-in already left, and a login it started is stopped at once.
+  let turn = 0
 
   function stop() {
+    turn++
+    endedEarly.clear()
     terminal?.close()
     terminal = null
     if (session && step.value !== 'done' && step.value !== 'failed') killSession(session.id).catch(() => {})
@@ -115,14 +128,17 @@ export function useAgentSignIn({ getMachineId, getWorkspaceId, getAgent, getAllo
 
   async function load() {
     stop()
+    const mine = turn
     step.value = 'loading'
     error.value = ''
     try {
       const data = await fetchAgentSignIn(getMachineId(), getAgent())
+      if (mine !== turn) return
       ways.value = data?.ways ?? []
       if (!ways.value.some((w) => w.id === wayId.value)) wayId.value = ways.value[0]?.id ?? ''
       step.value = 'choose'
     } catch (err) {
+      if (mine !== turn) return
       ways.value = []
       error.value = err.message
       step.value = 'failed'
@@ -133,6 +149,7 @@ export function useAgentSignIn({ getMachineId, getWorkspaceId, getAgent, getAllo
   async function start() {
     stop()
     if (way.value?.kind !== 'link') return
+    const mine = turn
     step.value = 'starting'
     error.value = ''
     try {
@@ -141,15 +158,28 @@ export function useAgentSignIn({ getMachineId, getWorkspaceId, getAgent, getAllo
         agent: getAgent(),
         way: way.value.id,
         allowUnverified: !!getAllowUnverified(),
-        cols: 200,
+        cols: LOGIN_COLS,
         rows: 40,
       })
+      // Closed or switched away while the machine started it: a login
+      // nobody follows must not keep running there.
+      if (mine !== turn) {
+        if (data?.session?.id) killSession(data.session.id).catch(() => {})
+        return
+      }
       session = data?.session
       // A server that answers without a session started nothing to follow.
       if (!session?.id) throw new Error('The machine did not start a sign-in.')
     } catch (err) {
+      if (mine !== turn) return
       error.value = err.message
       step.value = 'failed'
+      return
+    }
+    const early = endedEarly.get(session.id)
+    endedEarly.clear()
+    if (early) {
+      ended(early)
       return
     }
     const decoder = new TextDecoder()
@@ -173,7 +203,16 @@ export function useAgentSignIn({ getMachineId, getWorkspaceId, getAgent, getAllo
    */
   function handleEvent(event) {
     const payload = event?.type === 'session.updated' ? event.payload : null
-    if (!session || payload?.id !== session.id || !ENDED.has(payload.status)) return
+    if (!ENDED.has(payload?.status)) return
+    if (!session) {
+      if (step.value === 'starting') endedEarly.set(payload.id, payload)
+      return
+    }
+    if (payload.id === session.id) ended(payload)
+  }
+
+  /** Where a login that ended leaves the sign-in: done, or failed and why. */
+  function ended(payload) {
     if (step.value === 'done' || step.value === 'failed') return
     terminal?.close()
     terminal = null

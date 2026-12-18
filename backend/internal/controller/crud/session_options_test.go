@@ -46,6 +46,7 @@ func TestRecordSessionAsking(t *testing.T) {
 	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(9), int64(11), true).Return(model.Session{ID: 9, WorkspaceID: 7}, false, nil)
 	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(10), int64(11), false).Return(model.Session{ID: 10}, true, nil)
 	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(12), int64(11), true).Return(model.Session{}, false, errors.New("database is down"))
+	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(13), int64(11), true).Return(model.Session{ID: 13, WorkspaceID: 7, Kind: model.SessionKindACPLogin}, true, nil)
 
 	rs, err := env.controller.RecordSessionAsking(t.Context(), entity.RecordSessionAskingRequest{MachineID: 11, SessionID: 9, Asking: true})
 	if err != nil || rs.WorkspaceID != monoflake.ID(7).String() {
@@ -57,6 +58,11 @@ func TestRecordSessionAsking(t *testing.T) {
 	}
 	if _, err := env.controller.RecordSessionAsking(t.Context(), entity.RecordSessionAskingRequest{MachineID: 11, SessionID: 12, Asking: true}); err == nil {
 		t.Error("a failed record was not said")
+	}
+	// A sign-in's prompt names no workspace: no agent there is asking.
+	rs, err = env.controller.RecordSessionAsking(t.Context(), entity.RecordSessionAskingRequest{MachineID: 11, SessionID: 13, Asking: true})
+	if err != nil || rs.WorkspaceID != "" {
+		t.Errorf("a sign-in's question: rs, err = %+v, %v", rs, err)
 	}
 }
 

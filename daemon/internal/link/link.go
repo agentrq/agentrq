@@ -80,7 +80,7 @@ type Link struct {
 	// ListAgentSignIn and SaveAgentKey sign agents in; nil is the supervisor
 	// package's own.
 	ListAgentSignIn func(ctx context.Context, profile, agent string) wire.AgentSignIn
-	SaveAgentKey    func(ctx context.Context, profile string, req wire.SaveAgentKey) error
+	SaveAgentKey    func(ctx context.Context, profile string, req wire.SaveAgentKey) (wire.AgentSignIn, error)
 
 	streams  *streams
 	viewers  *viewerCount
@@ -646,7 +646,8 @@ func (l *Link) acpGateway(conn *Conn, c wire.Control) {
 }
 
 // agentSignIn answers how an agent can be signed in from another device, after
-// keeping or removing its key when asked to. A key is never logged.
+// keeping or removing its key when asked to, as the save itself answers. A
+// key is never logged.
 func (l *Link) agentSignIn(ctx context.Context, conn *Conn, c wire.Control) {
 	list, save := l.ListAgentSignIn, l.SaveAgentKey
 	if list == nil {
@@ -655,29 +656,30 @@ func (l *Link) agentSignIn(ctx context.Context, conn *Conn, c wire.Control) {
 	if save == nil {
 		save = supervisor.SaveAgentKey
 	}
-	var agent string
+	var out wire.AgentSignIn
 	if c.Op == wire.OpSaveAgentKey {
 		var r wire.SaveAgentKey
 		if err := json.Unmarshal(c.Body, &r); err != nil {
 			l.report(conn, c.ID, "the key could not be read")
 			return
 		}
-		if err := save(ctx, l.Profile, r); err != nil {
+		saved, err := save(ctx, l.Profile, r)
+		if err != nil {
 			// Shown to a person: the package's prefix means nothing there.
 			l.report(conn, c.ID, strings.TrimPrefix(err.Error(), "supervisor: "))
 			return
 		}
 		l.Log.Info("agent key saved", "profile", l.Profile, "agent", r.Agent, "method", r.Method, "removed", r.Key == "")
-		agent = r.Agent
+		out = saved
 	} else {
 		var r wire.ListAgentSignIn
 		if err := json.Unmarshal(c.Body, &r); err != nil {
 			l.report(conn, c.ID, "the request could not be read")
 			return
 		}
-		agent = r.Agent
+		out = list(ctx, l.Profile, r.Agent)
 	}
-	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpAgentSignIn, Body: mustJSON(list(ctx, l.Profile, agent))})
+	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpAgentSignIn, Body: mustJSON(out)})
 }
 
 // resizeScreen matches a session's screen to its new window; see

@@ -55,16 +55,18 @@ func TestAgentSignInIsListedAndAKeySaved(t *testing.T) {
 	h := start(t, b)
 	saved := false
 	var gotProfile string
+	lists := 0
 	h.link.ListAgentSignIn = func(_ context.Context, profile, agent string) wire.AgentSignIn {
+		lists++
 		gotProfile = profile
 		return wire.AgentSignIn{Agent: agent, Listed: true, Ways: []wire.SignInWay{{Method: "gemini-api-key", Kind: wire.SignInKey, Saved: saved}}}
 	}
-	h.link.SaveAgentKey = func(_ context.Context, profile string, req wire.SaveAgentKey) error {
+	h.link.SaveAgentKey = func(_ context.Context, profile string, req wire.SaveAgentKey) (wire.AgentSignIn, error) {
 		if req.Key == "bad" {
-			return errors.New("supervisor: not a key this agent reads")
+			return wire.AgentSignIn{}, errors.New("supervisor: not a key this agent reads")
 		}
 		saved = req.Key != ""
-		return nil
+		return wire.AgentSignIn{Agent: req.Agent, Listed: true, Ways: []wire.SignInWay{{Method: req.Method, Kind: wire.SignInKey, Saved: saved}}}, nil
 	}
 
 	r := askSignIn(t, b, "s1", wire.OpListAgentSignIn, `{"agent":"antigravity-acp"}`)
@@ -75,6 +77,10 @@ func TestAgentSignInIsListedAndAKeySaved(t *testing.T) {
 	r = askSignIn(t, b, "s2", wire.OpSaveAgentKey, `{"agent":"antigravity-acp","method":"gemini-api-key","key":"AIza"}`)
 	if err := json.Unmarshal(r.Body, &got); err != nil || r.Op != wire.OpAgentSignIn || !got.Ways[0].Saved {
 		t.Fatalf("save = %s %+v, %v", r.Op, got, err)
+	}
+	// The save's own answer: asking again would start the agent a second time.
+	if lists != 1 {
+		t.Errorf("listed %d times, want once, for the list alone", lists)
 	}
 	r = askSignIn(t, b, "s3", wire.OpSaveAgentKey, `{"agent":"antigravity-acp","method":"gemini-api-key","key":"bad"}`)
 	if r.Op != wire.OpError || string(r.Body) != `{"error":"not a key this agent reads"}` {

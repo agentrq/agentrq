@@ -29,6 +29,11 @@ import (
 // the agent's environment when it starts, with the gateway told to sign in
 // with that key's method.
 
+// loginDeadline is how long a login may wait for its code: longer than a
+// sign-in page's code or device code lives. A variable so a test need not
+// wait it out.
+var loginDeadline = 15 * time.Minute
+
 // listAuthTimeout bounds the gateway's --list-auth-methods, which starts the
 // agent for its handshake.
 const listAuthTimeout = 45 * time.Second
@@ -144,8 +149,12 @@ func ListAgentSignIn(ctx context.Context, profile, agent string) wire.AgentSignI
 	if !ok {
 		return out
 	}
-	out.Listed = true
-	out.Ways = signInWays(agent, methods)
+	return answer(profile, agent, methods)
+}
+
+// answer is the ways methods offer for agent, with whether a key is kept.
+func answer(profile, agent string, methods []authMethod) wire.AgentSignIn {
+	out := wire.AgentSignIn{Agent: agent, Listed: true, Ways: signInWays(agent, methods)}
 	saved, _ := savedKey(profile, agent)
 	for i := range out.Ways {
 		w := &out.Ways[i]
@@ -155,27 +164,36 @@ func ListAgentSignIn(ctx context.Context, profile, agent string) wire.AgentSignI
 }
 
 // SaveAgentKey keeps key for agent's key way method, or removes the kept one
-// when key is empty. The way must be one [ListAgentSignIn] offers.
-func SaveAgentKey(ctx context.Context, profile string, req wire.SaveAgentKey) error {
+// when key is empty, and answers the ways as they now stand. The way must be
+// one [ListAgentSignIn] offers. The agent is asked once: each asking starts
+// it, and the server waits for one answer, not two.
+func SaveAgentKey(ctx context.Context, profile string, req wire.SaveAgentKey) (wire.AgentSignIn, error) {
+	none := wire.AgentSignIn{Agent: req.Agent}
 	if err := checkParam("agent", req.Agent); err != nil {
-		return err
+		return none, err
 	}
 	if req.Key == "" {
-		return setKey(profile, req.Agent, nil)
+		if err := setKey(profile, req.Agent, nil); err != nil {
+			return none, err
+		}
+		return ListAgentSignIn(ctx, profile, req.Agent), nil
 	}
 	if err := checkKeyValue(req.Key); err != nil {
-		return err
+		return none, err
 	}
 	methods, ok := listAuthMethods(ctx, profile, req.Agent)
 	if !ok {
-		return fmt.Errorf("%w: could not ask %s how it signs in", ErrBadKey, req.Agent)
+		return none, fmt.Errorf("%w: could not ask %s how it signs in", ErrBadKey, req.Agent)
 	}
 	for _, w := range signInWays(req.Agent, methods) {
 		if w.Kind == wire.SignInKey && w.Method == req.Method {
-			return setKey(profile, req.Agent, &agentKey{Method: w.Method, Var: w.KeyVar, Key: req.Key})
+			if err := setKey(profile, req.Agent, &agentKey{Method: w.Method, Var: w.KeyVar, Key: req.Key}); err != nil {
+				return none, err
+			}
+			return answer(profile, req.Agent, methods), nil
 		}
 	}
-	return fmt.Errorf("%w: %s has no API key sign-in called %q", ErrBadKey, req.Agent, req.Method)
+	return none, fmt.Errorf("%w: %s has no API key sign-in called %q", ErrBadKey, req.Agent, req.Method)
 }
 
 // agentKey is one agent's kept key: the method it signs in with, and the

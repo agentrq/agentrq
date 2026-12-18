@@ -313,6 +313,11 @@ func (c *controller) RecordForkDirectory(ctx context.Context, req entity.RecordF
 	if err != nil {
 		return err
 	}
+	// A sign-in runs in the parent's folder with no fork made: the folder it
+	// reports is no fork's.
+	if session.Kind == model.SessionKindACPLogin {
+		return nil
+	}
 	ws, err := c.repository.GetWorkspace(ctx, session.WorkspaceID, uid)
 	if err != nil {
 		return err

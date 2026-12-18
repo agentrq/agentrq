@@ -903,7 +903,7 @@ func TestEngine(t *testing.T) {
 			t.Fatalf("socket closed with %d, want 4003", code)
 		}
 		ctl := a.controlOf("error")
-		if ctl.Error != "auth_required" || ctl.Message != "the agent is not signed in on this machine: sign it in from AgentRQ (Sign in, where you start it), then start it again" {
+		if ctl.Error != "auth_required" || ctl.Message != "the agent is not signed in on this machine: sign it in from AgentRQ (Sign in, where you start it; no Sign in there means agentrqd on this machine needs an update), then start it again" {
 			t.Fatalf("got %+v, want auth_required saying where to sign in", ctl)
 		}
 	})
@@ -917,7 +917,7 @@ func TestEngine(t *testing.T) {
 		if code := a.closeCode(); code != closeAuthRequired {
 			t.Fatalf("socket closed with %d, want 4003", code)
 		}
-		if msg := a.controlOf("error").Message; msg != "the agent is not signed in on this machine: sign it in from AgentRQ (Sign in, where you start it), then start it again" {
+		if msg := a.controlOf("error").Message; msg != "the agent is not signed in on this machine: sign it in from AgentRQ (Sign in, where you start it; no Sign in there means agentrqd on this machine needs an update), then start it again" {
 			t.Fatalf("message was %q, want it to say where to sign in", msg)
 		}
 	})

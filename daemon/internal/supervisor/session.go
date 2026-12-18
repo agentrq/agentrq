@@ -397,6 +397,17 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	s.profiles[req.ID] = profile
 	delete(s.returning, req.ID)
 	s.mu.Unlock()
+	// A login waits on a person's code; one left behind, by a closed tab, is
+	// stopped once no sign-in page would still take its code.
+	if req.Kind == KindACPLogin {
+		go func(deadline <-chan time.Time) {
+			select {
+			case <-sess.ended:
+			case <-deadline:
+				_ = s.Kill(sess.ID)
+			}
+		}(time.After(loginDeadline))
+	}
 
 	// From here, any failure has to release the reservation.
 	release := func() {
@@ -570,7 +581,8 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 func (s *Supervisor) checkCapacityLocked(profile string) error {
 	machine, forProfile := 0, 0
 	for id, sess := range s.sessions {
-		if state, _, _ := sess.State(); state.Terminal() {
+		// A login is no agent, and holds no agent's slot.
+		if state, _, _ := sess.State(); state.Terminal() || sess.Kind == KindACPLogin {
 			continue
 		}
 		machine++

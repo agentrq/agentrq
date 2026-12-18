@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
 import * as api from '../src/api.js'
-import { loginLines, readLogin, useAgentSignIn, wayLabel } from '../src/composables/useAgentSignIn.js'
+import { LOGIN_COLS, loginLines, readLogin, useAgentSignIn, wayLabel } from '../src/composables/useAgentSignIn.js'
 import { decodeFrame, encodeFrame, FrameType } from '../src/composables/useTerminalSession.js'
 import AgentSignInDialog from '../src/components/AgentSignInDialog.vue'
 
@@ -176,7 +176,7 @@ describe('useAgentSignIn', () => {
     await s.load()
     s.start()
     await settle()
-    expect(deps.startAgentSignIn).toHaveBeenCalledWith('ws1', { machineId: 'm1', agent: 'antigravity-acp', way: 'terminal-login', allowUnverified: true, cols: 200, rows: 40 })
+    expect(deps.startAgentSignIn).toHaveBeenCalledWith('ws1', { machineId: 'm1', agent: 'antigravity-acp', way: 'terminal-login', allowUnverified: true, cols: LOGIN_COLS, rows: 40 })
     expect(deps.socketUrl).toHaveBeenCalledWith('s1')
     expect(s.sessionId()).toBe('s1')
     socket().open()
@@ -265,6 +265,79 @@ describe('useAgentSignIn', () => {
     s.wayId.value = 'gemini-api-key'
     await s.start()
     expect(deps.startAgentSignIn).toHaveBeenCalledTimes(3)
+  })
+
+  it('stops a login the machine started after it was left, and drops answers that come late', async () => {
+    let answer
+    // The machine may not be reachable to stop it either: still dropped quietly.
+    const { s, deps } = make({ startAgentSignIn: vi.fn(() => new Promise((resolve) => (answer = resolve))), killSession: vi.fn().mockRejectedValue(new Error('gone')) })
+    await s.load()
+    s.start()
+    s.stop()
+    answer({ session: { id: 's9' } })
+    await settle()
+    expect(deps.killSession).toHaveBeenCalledWith('s9')
+    expect(deps.openSocket).not.toHaveBeenCalled()
+    expect(s.sessionId()).toBe('')
+
+    // Left with nothing started: nothing to stop.
+    deps.killSession.mockClear()
+    s.start()
+    s.stop()
+    answer({})
+    await settle()
+    expect(deps.killSession).not.toHaveBeenCalled()
+
+    // A refusal for a sign-in already left is not shown.
+    let refuse
+    deps.startAgentSignIn.mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)))
+    s.start()
+    s.stop()
+    refuse(new Error('could not reach that machine'))
+    await settle()
+    expect(s.error.value).toBe('')
+
+    // Nor are ways, or a failure to list them, that arrive after a stop.
+    let list
+    deps.fetchAgentSignIn.mockImplementationOnce(() => new Promise((resolve) => (list = resolve)))
+    s.load()
+    s.stop()
+    list({ ways: [] })
+    await settle()
+    expect(s.ways.value).not.toEqual([])
+    deps.fetchAgentSignIn.mockImplementationOnce(() => new Promise((_, reject) => (list = reject)))
+    s.load()
+    s.stop()
+    list(new Error('studio is offline.'))
+    await settle()
+    expect(s.error.value).toBe('')
+  })
+
+  it('hears a login that ended before the machine answered the start', async () => {
+    let answer
+    const { s, deps } = make({ startAgentSignIn: vi.fn(() => new Promise((resolve) => (answer = resolve))) })
+    await s.load()
+    // Before any start, an end is nobody's.
+    s.handleEvent({ type: 'session.updated', payload: { id: 's1', status: 'exited', exitCode: 0 } })
+    expect(s.step.value).toBe('choose')
+    s.start()
+    // Refused at once on the machine: its end arrives first, beside another
+    // session's and an update that is no end.
+    s.handleEvent({ type: 'session.updated', payload: { id: 's7', status: 'exited', exitCode: 0 } })
+    s.handleEvent({ type: 'session.updated', payload: { id: 's1', status: 'running' } })
+    s.handleEvent({ type: 'session.updated', payload: { id: 's1', status: 'failed', error: 'unknown sign-in method', kind: 'acp-login' } })
+    answer({ session: { id: 's1' } })
+    await settle()
+    expect(s.step.value).toBe('failed')
+    expect(s.error.value).toBe('unknown sign-in method')
+    expect(deps.openSocket).not.toHaveBeenCalled()
+
+    // An end heard while not starting is nobody's.
+    s.handleEvent({ type: 'session.updated', payload: { id: 's2', status: 'exited', exitCode: 0 } })
+    deps.startAgentSignIn.mockResolvedValueOnce({ session: { id: 's2' } })
+    await s.start()
+    expect(s.step.value).toBe('starting')
+    expect(deps.openSocket).toHaveBeenCalledTimes(1)
   })
 
   it('keeps a key, removes it, and says why the machine refused one', async () => {
@@ -532,8 +605,10 @@ describe('AgentSignInDialog on its own', () => {
     await settle()
     expect(accountStream.onEvent).toHaveBeenCalledTimes(1)
     expect(accountStream.connect).toHaveBeenCalledTimes(1)
+    // Unmounted while open, as when the page around it goes: the login stops.
     app.unmount()
     expect(accountStream.disconnect).toHaveBeenCalledTimes(1)
+    expect(f.deps.killSession).toHaveBeenCalledWith('s1')
     document.body.innerHTML = ''
   })
 })

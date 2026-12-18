@@ -14,9 +14,29 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
 )
+
+func mustGet(t *testing.T, s *Supervisor, id uint64) *Session {
+	t.Helper()
+	sess, err := s.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+// waitEnded waits for session id to end, for at most five seconds.
+func waitEnded(t *testing.T, s *Supervisor, id uint64) {
+	t.Helper()
+	select {
+	case <-mustGet(t, s, id).Ended():
+	case <-time.After(5 * time.Second):
+		t.Fatalf("session %d never ended", id)
+	}
+}
 
 // The agents' real --list-auth-methods answers (acp-gateway 0.5.6, December
 // 2026): Antigravity 1.5.32, Codex 2.16.1, Claude Agent 0.118.1, Gemini CLI
@@ -154,10 +174,18 @@ func TestListAgentSignInIsUnlistedWhenTheGatewayCannotSay(t *testing.T) {
 // that signs it in; it is shown as saved, and removed with an empty key.
 func TestAKeptKeySignsTheAgentIn(t *testing.T) {
 	dir := useKeysDir(t)
-	fakeNpx(t, antigravityMethods)
+	asked := recordingNpx(t, antigravityMethods)
 	ctx := context.Background()
-	if err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "antigravity-acp", Method: "gemini-api-key", Key: "AIza-secret"}); err != nil {
+	saved, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "antigravity-acp", Method: "gemini-api-key", Key: "AIza-secret"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	// Answered from the one asking the save made: each asking starts the agent.
+	if !saved.Listed || len(saved.Ways) != 2 || !saved.Ways[1].Saved {
+		t.Errorf("the save answered %+v", saved)
+	}
+	if n := strings.Count(strings.Join(lines(t, asked), "\n"), "--list-auth-methods"); n != 1 {
+		t.Errorf("the agent was asked %d times to save a key, want once", n)
 	}
 	info, err := os.Stat(filepath.Join(dir, me+".json"))
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -189,8 +217,9 @@ func TestAKeptKeySignsTheAgentIn(t *testing.T) {
 	}
 
 	fakeNpx(t, antigravityMethods)
-	if err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "antigravity-acp", Method: "gemini-api-key"}); err != nil {
-		t.Fatal(err)
+	removed, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "antigravity-acp", Method: "gemini-api-key"})
+	if err != nil || !removed.Listed || removed.Ways[1].Saved {
+		t.Fatalf("removing answered %+v, %v", removed, err)
 	}
 	if env, method := keySignIn(me, "antigravity-acp"); env != nil || method != "" {
 		t.Errorf("removed key still used: %v, %q", env, method)
@@ -208,29 +237,29 @@ func TestSaveAgentKeyRefusesWhatIsNotTheAgentsKey(t *testing.T) {
 		"a key with newlines": {Agent: "antigravity-acp", Method: "gemini-api-key", Key: "a\nPATH=/x"},
 		"a key too long":      {Agent: "antigravity-acp", Method: "gemini-api-key", Key: strings.Repeat("k", maxKey+1)},
 	} {
-		if err := SaveAgentKey(ctx, me, req); !errors.Is(err, ErrBadKey) {
+		if _, err := SaveAgentKey(ctx, me, req); !errors.Is(err, ErrBadKey) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "-x", Key: "k"}); !errors.Is(err, ErrBadParameter) {
+	if _, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "-x", Key: "k"}); !errors.Is(err, ErrBadParameter) {
 		t.Errorf("unsafe agent: %v", err)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "antigravity-acp", Method: "gemini-api-key", Key: "k"}); !errors.Is(err, ErrBadKey) {
+	if _, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "antigravity-acp", Method: "gemini-api-key", Key: "k"}); !errors.Is(err, ErrBadKey) {
 		t.Errorf("gateway could not say: %v", err)
 	}
 }
 
 func TestKeysNeedAFolderTheyCanBeKeptIn(t *testing.T) {
 	ctx := context.Background()
-	if err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "gemini"}); !errors.Is(err, ErrNoKeysFile) {
+	if _, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "gemini"}); !errors.Is(err, ErrNoKeysFile) {
 		t.Errorf("no folder: %v", err)
 	}
 	if env, _ := keySignIn(me, "gemini"); env != nil {
 		t.Errorf("no folder: %v", env)
 	}
 	dir := useKeysDir(t)
-	if err := SaveAgentKey(ctx, "../x", wire.SaveAgentKey{Agent: "gemini"}); !errors.Is(err, ErrNoKeysFile) {
+	if _, err := SaveAgentKey(ctx, "../x", wire.SaveAgentKey{Agent: "gemini"}); !errors.Is(err, ErrNoKeysFile) {
 		t.Errorf("unnamable profile: %v", err)
 	}
 	// A file that is not JSON gives no key, and is replaced by the next save.
@@ -244,7 +273,7 @@ func TestKeysNeedAFolderTheyCanBeKeptIn(t *testing.T) {
 		t.Errorf("unreadable file: %v", env)
 	}
 	fakeNpx(t, geminiMethods)
-	if err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "gemini", Method: "gemini-api-key", Key: "k1"}); err != nil {
+	if _, err := SaveAgentKey(ctx, me, wire.SaveAgentKey{Agent: "gemini", Method: "gemini-api-key", Key: "k1"}); err != nil {
 		t.Fatal(err)
 	}
 	if env, _ := keySignIn(me, "gemini"); !slices.Equal(env, []string{"GEMINI_API_KEY=k1"}) {
@@ -377,5 +406,117 @@ func TestStartSignsTheAgentIn(t *testing.T) {
 	}
 	if spec := st.specs[1]; slices.Contains(spec.Env, "GEMINI_API_KEY=AIza-k") {
 		t.Errorf("a login got the key: %v", spec.Env)
+	}
+	// The key is in the environment alone, never on a command line.
+	for _, spec := range st.specs {
+		for _, a := range spec.Argv {
+			if strings.Contains(a, "AIza-k") {
+				t.Errorf("the key is in argv: %q", spec.Argv)
+			}
+		}
+	}
+	// A login holds no agent's slot: at the cap of 1 a second agent is
+	// refused while the first runs, and fits beside the waiting login once the
+	// first has gone.
+	if _, err := s.Start(t.Context(), me, Request{ID: 3, Kind: KindACPGateway, Params: Params{Agent: "codex-acp", ServerName: "agentrq-workspace"}, Dir: t.TempDir(), MCPURL: testURL}); !errors.Is(err, ErrAtCapacity) {
+		t.Errorf("a second agent at the cap of 1: %v, want ErrAtCapacity", err)
+	}
+	if err := s.Kill(1); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, s, 1)
+	if _, err := s.Start(t.Context(), me, Request{ID: 4, Kind: KindACPGateway, Params: Params{Agent: "codex-acp", ServerName: "agentrq-workspace"}, Dir: t.TempDir(), MCPURL: testURL}); err != nil {
+		t.Errorf("an agent beside a waiting login, at the cap of 1: %v", err)
+	}
+}
+
+// A login left waiting for its code is stopped at its deadline.
+func TestALoginLeftWaitingIsStopped(t *testing.T) {
+	was := loginDeadline
+	loginDeadline = 20 * time.Millisecond
+	t.Cleanup(func() { loginDeadline = was })
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	if _, err := s.Start(t.Context(), "work", Request{ID: 2, Kind: KindACPLogin, Params: Params{Agent: "antigravity-acp", AuthMethod: "terminal-login"}, Dir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, s, 2)
+	if state, _, _ := mustGet(t, s, 2).State(); state != StateKilled {
+		t.Errorf("a login past its deadline is %s, want killed", state)
+	}
+	// An agent has no deadline.
+	if _, err := s.Start(t.Context(), "work", Request{ID: 3, Kind: KindACPGateway, Params: Params{Agent: "codex-acp", ServerName: "agentrq-workspace"}, Dir: t.TempDir(), MCPURL: testURL}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if state, _, _ := mustGet(t, s, 3).State(); state.Terminal() {
+		t.Errorf("an agent was stopped at a login's deadline: %s", state)
+	}
+}
+
+// No key may set a variable that changes what runs rather than who signs in,
+// whatever an agent declares, nor one that is not a variable's name.
+func TestAKeyNeverSetsWhatChangesWhatRuns(t *testing.T) {
+	for _, name := range []string{"PATH", "HOME", "SHELL", "USER", "LOGNAME", "TMPDIR", "PWD", "NODE_OPTIONS", "NODE_PATH",
+		"GIT_SSH_COMMAND", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NPM_CONFIG_PREFIX"} {
+		if checkKeyVar(name) == nil {
+			t.Errorf("%s was allowed", name)
+		}
+		one := authMethod{ID: "env", Type: "env_var", Vars: []struct {
+			Name     string `json:"name"`
+			Optional bool   `json:"optional"`
+		}{{Name: name}}}
+		if ways := signInWays("other", []authMethod{one}); ways != nil {
+			t.Errorf("an agent declaring %s was offered %+v", name, ways)
+		}
+	}
+	for _, name := range []string{"", "lower_key", "1KEY", "A-B", "A=B", "A B", strings.Repeat("K", 129)} {
+		if checkKeyVar(name) == nil {
+			t.Errorf("%q was allowed", name)
+		}
+	}
+	for _, name := range []string{"GEMINI_API_KEY", "OPENAI_API_KEY", "_K", strings.Repeat("K", 128)} {
+		if err := checkKeyVar(name); err != nil {
+			t.Errorf("%q was refused: %v", name, err)
+		}
+	}
+	// A method that only mentions a variable is no key way: it must say it
+	// is one by its type.
+	mentions := authMethod{ID: "agent-login", Type: "agent", Vars: []struct {
+		Name     string `json:"name"`
+		Optional bool   `json:"optional"`
+	}{{Name: "SOME_TOKEN"}}}
+	if v := keyVar("other", mentions); v != "" {
+		t.Errorf("a %q method set %s", mentions.Type, v)
+	}
+}
+
+// The keys' folder is this user's alone, and a hand-edited file naming an
+// unsafe method is not used.
+func TestKeysAreKeptPrivately(t *testing.T) {
+	dir := useKeysDir(t)
+	fakeNpx(t, geminiMethods)
+	if _, err := SaveAgentKey(context.Background(), me, wire.SaveAgentKey{Agent: "gemini", Method: "gemini-api-key", Key: "k1"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("keys folder: %v, %v", info, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, me+".json"), []byte(`{"agents":{"gemini":{"method":"--exec","var":"GEMINI_API_KEY","key":"k"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if env, method := keySignIn(me, "gemini"); env != nil || method != "" {
+		t.Errorf("an unsafe method was used: %v, %q", env, method)
+	}
+}
+
+// An agent name that is not one never reaches the gateway.
+func TestAnUnsafeAgentIsNeverAsked(t *testing.T) {
+	asked := recordingNpx(t, antigravityMethods)
+	if got := ListAgentSignIn(context.Background(), me, "-x"); got.Listed || got.Ways != nil {
+		t.Errorf("unsafe agent: %+v", got)
+	}
+	if _, err := os.Stat(asked); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the gateway was started for an unsafe agent: %v", err)
 	}
 }

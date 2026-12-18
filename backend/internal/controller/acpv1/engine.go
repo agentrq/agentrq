@@ -248,9 +248,10 @@ func (e *engineV1) openIdleSession() error {
 
 // loginRequired says how to sign the agent in: from AgentRQ, where Start
 // becomes Sign in for an agent that is not signed in, so no terminal on the
-// machine is needed.
+// machine is needed. An agentrqd too old to say an agent is signed out never
+// shows Sign in, so the sentence says what its absence means.
 func (e *engineV1) loginRequired() error {
-	return fmt.Errorf("%w: sign it in from AgentRQ (Sign in, where you start it), then start it again", errNeedsSignIn)
+	return fmt.Errorf("%w: sign it in from AgentRQ (Sign in, where you start it; no Sign in there means agentrqd on this machine needs an update), then start it again", errNeedsSignIn)
 }
 
 // attach makes the agent visible: the link first, then everything it reported

@@ -59,7 +59,7 @@ func signInReply(list wire.AgentSignIn) func(wire.Control) *wire.Control {
 
 // What the machine offers for each agent, named as a person says it.
 func TestSignInWaysNameWhatThePersonSignsInWith(t *testing.T) {
-	l, _, a := signInLauncher(signInReply(wire.AgentSignIn{Agent: "antigravity-acp", Listed: true, Ways: []wire.SignInWay{
+	l, crud, a := signInLauncher(signInReply(wire.AgentSignIn{Agent: "antigravity-acp", Listed: true, Ways: []wire.SignInWay{
 		{Method: "terminal-login", Kind: wire.SignInLink, Name: "Log in from the terminal"},
 		{Method: "gemini-api-key", Kind: wire.SignInKey, Name: "Gemini API key", KeyVar: "GEMINI_API_KEY", Saved: true},
 		{Method: "future", Kind: "passkey"},
@@ -74,6 +74,9 @@ func TestSignInWaysNameWhatThePersonSignsInWith(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ways = %+v, want %+v", got, want)
+	}
+	if len(crud.machineAsks) != 1 || crud.machineAsks[0].UserID != "user-1" {
+		t.Errorf("machine asked as %+v", crud.machineAsks)
 	}
 	var asked wire.ListAgentSignIn
 	if len(a.sent) != 1 || a.sent[0].Op != wire.OpListAgentSignIn || json.Unmarshal(a.sent[0].Body, &asked) != nil || asked.Agent != "antigravity-acp" {
@@ -204,6 +207,15 @@ func TestSignInStartsTheAgentsOwnLogin(t *testing.T) {
 	if len(crud.counted) != 0 {
 		t.Errorf("a sign-in was counted as a launch: %+v", crud.counted)
 	}
+	// The same rule as a launch: the caller's own workspace, on the caller's
+	// own machine.
+	wantWorkspace := []entity.GetWorkspaceRequest{{ID: crud.workspaceAsks[0].ID, UserID: "user-1"}}
+	if crud.workspaceAsks[0].ID == 0 || !reflect.DeepEqual(crud.workspaceAsks, wantWorkspace) {
+		t.Errorf("workspace asked as %+v", crud.workspaceAsks)
+	}
+	if want := []entity.GetMachineRequest{{UserID: "user-1", MachineID: machine5}}; !reflect.DeepEqual(crud.machineAsks, want) {
+		t.Errorf("machine asked as %+v, want %+v", crud.machineAsks, want)
+	}
 }
 
 func TestSignInRefusesBeforeAnythingIsLeftBehind(t *testing.T) {
@@ -219,6 +231,9 @@ func TestSignInRefusesBeforeAnythingIsLeftBehind(t *testing.T) {
 	crud.workspaceErr = entity.ErrNotFound
 	if _, err := l.SignIn(ctx, rq); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("another account's workspace = %v", err)
+	}
+	if len(crud.machineAsks) != 0 {
+		t.Errorf("the machine was asked for after the workspace was refused: %+v", crud.machineAsks)
 	}
 	crud.workspaceErr = nil
 	crud.workspace.WorkingDirectory = ""
