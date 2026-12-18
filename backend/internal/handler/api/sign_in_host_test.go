@@ -51,8 +51,8 @@ func TestASignInFinishesWhereItStarted(t *testing.T) {
 				oauth2Logins: []OAuth2Login{{ID: "gitlab", Name: "GitLab", Service: provider}},
 				domain:       "example.com", cookieSecure: true, deployment: tc.d,
 			})
-			for _, target := range []string{"/auth/" + path + "/login", "/auth/" + path + "/callback?code=c&state=" + url.QueryEscape(name+":/base/x")} {
-				resp, err := app.Test(httptest.NewRequest(http.MethodGet, "http://"+tc.host+target, nil))
+			for _, target := range []string{"/auth/" + path + "/login", "/auth/" + path + "/callback?code=c&state=" + url.QueryEscape(startedHere(name)+":/base/x")} {
+				resp, err := app.Test(withSignInCookie(httptest.NewRequest(http.MethodGet, "http://"+tc.host+target, nil)))
 				if err != nil {
 					t.Fatal(err)
 				}

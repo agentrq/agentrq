@@ -163,3 +163,19 @@ func TestARefusedTokenAndTheLoginPageNameOneAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestSignUpRegion(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		regions region.Config
+		want    string
+	}{
+		{"none", region.Config{}, ""},
+		{"a region with no list yet", region.Config{Current: "us"}, ""},
+		{"a region in the list", regionConfig("us", true), "us"},
+	} {
+		if got := signUpRegion(tt.regions); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}

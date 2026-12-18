@@ -340,22 +340,22 @@ func TestOAuthLogin(t *testing.T) {
 				if resp.StatusCode != http.StatusFound {
 					t.Fatalf("status = %d, want 302", resp.StatusCode)
 				}
-				if loc := resp.Header.Get("Location"); loc != "https://google.com/auth?state="+p.name+":/" {
-					t.Errorf("Location = %q", loc)
+				if state := unboundState(t, resp); state != p.name+":/" {
+					t.Errorf("state = %q", state)
 				}
 			})
 
 			t.Run("defaults to the root under the base path", func(t *testing.T) {
 				resp, _ := errPathDo(t, newApp("/agentrq", &authPathTokens{}), http.MethodGet, p.path, "")
-				if loc := resp.Header.Get("Location"); loc != "https://google.com/auth?state="+p.name+":/agentrq/" {
-					t.Errorf("Location = %q", loc)
+				if state := unboundState(t, resp); state != p.name+":/agentrq/" {
+					t.Errorf("state = %q", state)
 				}
 			})
 
 			t.Run("keeps a same-origin redirect", func(t *testing.T) {
 				resp, _ := errPathDo(t, newApp("", &authPathTokens{}), http.MethodGet, p.path+"?redirect_url=/workspaces", "")
-				if loc := resp.Header.Get("Location"); loc != "https://google.com/auth?state="+p.name+":/workspaces" {
-					t.Errorf("Location = %q", loc)
+				if state := unboundState(t, resp); state != p.name+":/workspaces" {
+					t.Errorf("state = %q", state)
 				}
 			})
 
@@ -413,7 +413,7 @@ func TestOAuthCallback(t *testing.T) {
 			for _, f := range failures {
 				t.Run(f.name, func(t *testing.T) {
 					app, _ := newApp("", f.exchange, f.crudErr, f.tokens)
-					resp, body := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+p.name+"%3A", "")
+					resp, body := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+url.QueryEscape(startedHere(p.name)+":"), "")
 					if resp.StatusCode != http.StatusInternalServerError {
 						t.Fatalf("status = %d, want 500 (body %s)", resp.StatusCode, body)
 					}
@@ -428,7 +428,7 @@ func TestOAuthCallback(t *testing.T) {
 
 			t.Run("sends a sign-in the license has no room for back to the login page", func(t *testing.T) {
 				app, _ := newApp("/agentrq", exchanged, fmt.Errorf("wrapped: %w", entity.ErrLicenseUserLimit), &authPathTokens{})
-				resp, _ := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+p.name+"%3A", "")
+				resp, _ := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+url.QueryEscape(startedHere(p.name)+":"), "")
 				if loc, want := resp.Header.Get("Location"), "/agentrq/login?error=licenseUserLimit"; resp.StatusCode != http.StatusFound || loc != want {
 					t.Errorf("status %d, Location = %q, want 302 to %q", resp.StatusCode, loc, want)
 				}
@@ -442,7 +442,7 @@ func TestOAuthCallback(t *testing.T) {
 					return nil, fmt.Errorf("wrapped: %w", auth.ErrEmailNotVerified)
 				}
 				app, ctrl := newApp("/agentrq", refused, nil, &authPathTokens{})
-				resp, body := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+p.name+"%3A", "")
+				resp, body := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+url.QueryEscape(startedHere(p.name)+":"), "")
 				if resp.StatusCode != http.StatusFound {
 					t.Fatalf("status = %d, want 302 (body %s)", resp.StatusCode, body)
 				}
@@ -459,7 +459,7 @@ func TestOAuthCallback(t *testing.T) {
 
 			t.Run("signs in and returns to the root under the base path", func(t *testing.T) {
 				app, ctrl := newApp("/agentrq", exchanged, nil, &authPathTokens{})
-				resp, _ := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+p.name+"%3A", "")
+				resp, _ := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+url.QueryEscape(startedHere(p.name)+":"), "")
 				if resp.StatusCode != http.StatusFound {
 					t.Fatalf("status = %d, want 302", resp.StatusCode)
 				}
@@ -481,7 +481,7 @@ func TestOAuthCallback(t *testing.T) {
 				}
 				tokens := &authPathTokens{}
 				app, _ := newApp("", fromProvider, nil, tokens)
-				if resp, _ := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+p.name+"%3A", ""); resp.StatusCode != http.StatusFound {
+				if resp, _ := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+url.QueryEscape(startedHere(p.name)+":"), ""); resp.StatusCode != http.StatusFound {
 					t.Fatalf("status = %d, want 302", resp.StatusCode)
 				}
 				if want := "https://cdn.example/avatars/u-7/abc.png"; tokens.sawPicture != want {
@@ -491,7 +491,7 @@ func TestOAuthCallback(t *testing.T) {
 
 			t.Run("returns where the state says", func(t *testing.T) {
 				app, _ := newApp("", exchanged, nil, &authPathTokens{})
-				state := url.QueryEscape(p.name + ":/workspaces")
+				state := url.QueryEscape(startedHere(p.name) + ":/workspaces")
 				resp, _ := errPathDo(t, app, http.MethodGet, p.path+"?code=c1&state="+state, "")
 				if loc := resp.Header.Get("Location"); loc != "/workspaces" {
 					t.Errorf("Location = %q, want /workspaces", loc)
@@ -500,14 +500,14 @@ func TestOAuthCallback(t *testing.T) {
 
 			// A sign-in this server did not start is someone else's, finishing
 			// theirs in this browser: it signs nobody in.
-			for _, state := range []string{"", "&state=forged", "&state=" + url.QueryEscape(map[string]string{"google": "github", "github": "google"}[p.name]+":/")} {
+			for _, state := range []string{"", "&state=forged", "&state=" + url.QueryEscape(startedHere(map[string]string{"google": "github", "github": "google"}[p.name])+":/")} {
 				t.Run("refuses a sign-in it did not start"+state, func(t *testing.T) {
 					app, ctrl := newApp("", exchanged, nil, &authPathTokens{})
 					resp, _ := errPathDo(t, app, http.MethodGet, p.path+"?code=c1"+state, "")
 					if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
 						t.Errorf("Location = %q, want the sign-in page", loc)
 					}
-					if ctrl.sawEmail != "" || setCookies(resp) != "" {
+					if ctrl.sawEmail != "" || strings.Contains(setCookies(resp), "at=") {
 						t.Errorf("synced %q, Set-Cookie %q: want nobody signed in", ctrl.sawEmail, setCookies(resp))
 					}
 				})

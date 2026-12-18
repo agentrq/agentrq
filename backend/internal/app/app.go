@@ -551,7 +551,7 @@ func New(cfg Config) (*App, error) {
 		MemoryPeers:        teamview.MemoryPeersFor(repo),
 		AddOns:             addOnCrud(addOns),
 		License:            cfg.LicenseSvc,
-		Region:             deployment.Region,
+		Region:             signUpRegion(cfg.Regions),
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.

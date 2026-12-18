@@ -12,6 +12,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/internal/service/region"
 )
 
 // defaultBaseURL is app.baseUrl in base.yaml, which a server stores when it
@@ -35,6 +36,16 @@ func newDeployment(cfg Config) hosts.Deployment {
 		d.BaseURL = fmt.Sprintf("http://localhost:%d", cfg.App.Port)
 	}
 	return d
+}
+
+// signUpRegion is the region an account is made in only for who chose it, ""
+// for none. None until the list of regions is saved: the sign-up page offers
+// a region only from the list, so before it nobody could choose this one.
+func signUpRegion(regions region.Config) string {
+	if !regions.Enabled() {
+		return ""
+	}
+	return regions.Current
 }
 
 // normalBasePath is app.basePath with a leading slash and no trailing one, or

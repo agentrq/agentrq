@@ -681,9 +681,8 @@ func (h *handler) googleCallback() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		// Only a sign-in this server started, or anyone could finish theirs in
-		// someone else's browser and sign them in as themselves.
-		started, err := h.startedSignIn(c.Query("state"), "google")
+		// Only a sign-in started in this browser.
+		started, err := h.startedSignIn(c, "google")
 		if err != nil {
 			return h.refuseSignIn(c, "signInExpired")
 		}
@@ -771,9 +770,8 @@ func (h *handler) githubCallback() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		// Only a sign-in this server started, or anyone could finish theirs in
-		// someone else's browser and sign them in as themselves.
-		started, err := h.startedSignIn(c.Query("state"), "github")
+		// Only a sign-in started in this browser.
+		started, err := h.startedSignIn(c, "github")
 		if err != nil {
 			return h.refuseSignIn(c, "signInExpired")
 		}
