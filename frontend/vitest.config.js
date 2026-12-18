@@ -262,6 +262,8 @@ export default defineConfig({
         'src/components/RunStatusIcon.vue',
         'src/utils/runGlyphs.js',
         'src/utils/runRows.js',
+        'src/components/TriggerRows.vue',
+        'src/utils/triggerRows.js',
         'src/components/CountChip.vue',
         'src/components/HookIcon.vue',
         'src/composables/useListKeys.js',

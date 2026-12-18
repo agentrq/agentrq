@@ -132,7 +132,7 @@ export const SHORTCUTS = [
     // `C` for create; on a task it is the chat view, and a list page is never a task.
     id: 'new-in-list',
     key: 'c',
-    label: 'New event, registration or workflow',
+    label: 'New event, registration, workflow or trigger',
     scope: 'lists',
   },
 ];
