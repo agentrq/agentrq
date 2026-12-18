@@ -2,17 +2,12 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
 
-import { run } from '../src/cli.js'
+import { createRequire } from 'node:module'
 
-// `agentrq-ws tools | head -1` closes the pipe while we are still writing to
-// it, and an unhandled EPIPE turns an ordinary shell idiom into a stack trace
-// and a failed exit. Piping into something that stops reading is the reader's
-// decision, not an error here.
-for (const stream of [process.stdout, process.stderr]) {
-  stream.on('error', (err) => {
-    if (err && err.code === 'EPIPE') process.exit(0)
-    throw err
-  })
-}
+import { main } from '../src/launcher.js'
 
-process.exitCode = await run({ argv: process.argv.slice(2) })
+// The release key is written into package.json when the package is published,
+// from the secret the binaries are built with.
+const { agentrq } = createRequire(import.meta.url)('../package.json')
+
+process.exitCode = await main({ argv: process.argv.slice(2), key: agentrq?.releaseKey })

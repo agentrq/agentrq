@@ -13,14 +13,14 @@ what a workspace offers — 7 tools as of 2026-10-13 (CoreMCP has 9). Every othe
 in this repository is a copy, and the copies are what go stale.
 
 **`cli/agentrq-ws` is the one that is easiest to forget**, because it is a
-separate npm package and nothing in the backend mentions it. It is a
-command-line client over exactly these tools, with a verb per action, so
-**adding, renaming or removing a tool on the server is a change to the CLI
-too**: `COMMANDS` in `cli/agentrq-ws/src/commands.js` and in the Rust client's
-modules under `cli/agentrq-ws/rust/src/commands/`, the command tables in their
-`README.md`s, and the sentence there that spells the tool count out in words. A
-renamed tool is worse than a missing one, because the verb stays in the help
-output and fails at the server instead of at the parser.
+separate Rust crate, released on its own, and nothing in the backend mentions
+it. It is a command-line client over exactly these tools, with a verb per
+action, so **adding, renaming or removing a tool on the server is a change to
+the CLI too**: the `COMMANDS` of its modules under
+`cli/agentrq-ws/rust/src/commands/`, the command table in
+`cli/agentrq-ws/README.md`, and the sentence there that spells the tool count
+out in words. A renamed tool is worse than a missing one, because the verb
+stays in the help output and fails at the server instead of at the parser.
 
 Skipping it is survivable and that is the trap: the `call` escape hatch means a
 tool added today is *reachable* today (`agentrq-ws call <tool> --args '{…}'`).
@@ -28,10 +28,10 @@ But reachable is not covered — `call` asks the person to write the JSON
 envelope the CLI exists to spare them.
 
 **The test there is not the safety net it looks like.**
-`cli/agentrq-ws/test/commands.test.js` has a case called "the CLI covers every
-tool the workspace server offers", and its list of tool names is a literal *in
-the test file*; it never reads the Go source. Add a tool to the server and it
-stays green. It catches only the reverse — a CLI verb that stops calling a tool
+`the_cli_covers_every_tool_the_workspace_server_offers` in
+`cli/agentrq-ws/rust/src/commands/mod.rs` keeps its list of tool names as a
+literal *in the test*; it never reads the Go source. Add a tool to the server
+and it stays green. It catches only the reverse — a CLI verb that stops calling a tool
 it used to.
 
 The one test that really compares the two is `plugin_docs_test.go`: it fails
