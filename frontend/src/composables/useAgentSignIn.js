@@ -25,19 +25,21 @@ const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_
 /**
  * A login's output as plain lines. The gateway relays an agent's own sign-in
  * prompt under "[auth]", which is kept without it; its other notes are not
- * the agent's and are left out.
+ * the agent's and are left out, as are agentrqd's notices (the command line
+ * among them) and npm's, whose links are never the sign-in page.
  */
 export function loginLines(text) {
   return text
     .replace(ANSI, '')
     .split(/\r?\n|\r/)
     .map((l) => l.replace(/^[⠁-⣿\s]+/, '').replace(/^\[auth\]\s*/, '').trim())
-    .filter((l) => l && !/^\[acp-gateway\]/.test(l) && !/^(Running terminal login|Complete the login in your terminal|Logging in with)\b/.test(l))
+    .filter((l) => l && !/^(\[acp-gateway\]|agentrqd: |npm )/.test(l) && !/^(Running terminal login|Complete the login in your terminal|Logging in with)\b/.test(l))
 }
 
-// A link the login asks somebody to open. Never one on the machine itself:
-// that is the redirect this flow exists to avoid.
-const LINK = /https?:\/\/[^\s"'<>]+/
+// A link the login asks somebody to open, without the full stop or bracket a
+// sentence ends it with. Never one on the machine itself: that is the
+// redirect this flow exists to avoid.
+const LINK = /https?:\/\/[^\s"'<>]*[^\s"'<>.,;:!?)\]}]/
 // A device code: letters and digits in two dashed groups, as "WDJB-MJ7K".
 const DEVICE_CODE = /\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b/
 // A login that waits for a code to be pasted back.
@@ -254,6 +256,9 @@ export function useAgentSignIn({ getMachineId, getWorkspaceId, getAgent, getAllo
     try {
       const data = await saveAgentKey(getMachineId(), { agent: getAgent(), way: way.value.id, key: typed })
       if (data?.ways?.length) ways.value = data.ways
+      // Removed, though the machine could not ask the agent again: the key
+      // is gone all the same.
+      else if (!typed) ways.value = ways.value.map((w) => (w.id === way.value.id ? { ...w, saved: false } : w))
       if (typed) step.value = 'done'
       return true
     } catch (err) {

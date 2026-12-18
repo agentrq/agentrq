@@ -120,7 +120,9 @@ AGENTRQ_BASE_URL=https://app.your-domain.com
 ```bash
 # Create necessary directories
 mkdir -p storage certs
-chmod 0777 storage certs
+chmod 0777 storage
+# The TLS key lives here: the server's user (uid 65534) alone.
+sudo chown 65534:65534 certs && sudo chmod 0700 certs
 
 # Start with PostgreSQL
 docker compose --profile postgres up -d
@@ -304,8 +306,9 @@ any domain that is not on the internet.
    Linux answers on every `127.x.x.x` address. On macOS, add the two first:
    `sudo ifconfig lo0 alias 127.0.0.2 up` and the same for `127.0.0.3`.
 
-2. In two directories, `us` and `eu`, copy `docker-compose.yml` from this
-   repository and run `bash scripts/setup.sh production` in each, with
+2. In two directories of this checkout, `us` and `eu`, copy
+   `docker-compose.yml` and run `bash ../scripts/setup.sh production` in each
+   (it writes `.env` where it is run), with
    domain `example.test`, leaving the Google prompts empty: region `us`, home,
    in one, and `eu`, not home, in the other. It turns on the server's own TLS,
    with `PORT=80`.
@@ -318,8 +321,8 @@ any domain that is not on the internet.
    openssl req -x509 -newkey rsa:2048 -nodes -days 90 -keyout key.pem -out cert.pem \
      -subj /CN=example.test -addext "subjectAltName=DNS:app.example.test,DNS:mcp.example.test,DNS:us.app.example.test,DNS:us.mcp.example.test,DNS:eu.app.example.test,DNS:eu.mcp.example.test"
    for r in us eu; do
-     mkdir -p $r/certs && cp cert.pem $r/certs/combined.crt && cp key.pem $r/certs/combined.key
-     chmod 0777 $r/certs && chmod 0644 $r/certs/combined.*
+     sudo mkdir -p $r/certs && sudo cp cert.pem $r/certs/combined.crt && sudo cp key.pem $r/certs/combined.key
+     sudo chown -R 65534:65534 $r/certs && sudo chmod 0700 $r/certs && sudo chmod 0600 $r/certs/combined.*
    done
    ```
 

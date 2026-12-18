@@ -134,6 +134,19 @@ describe('reading a login', () => {
     expect(readLogin('').last).toBe('')
   })
 
+  // What reaches the login's terminal before the agent speaks: agentrqd's
+  // command line (a custom agent's may carry a link) and npm's notes.
+  it('takes no link from agentrqd\'s notices or npm\'s, and none of a sentence\'s last stop', () => {
+    const before = '\x1b[33magentrqd: $ cd /w && npx -y @agentrq/acp-gateway@latest --login x -- my-agent --base https://api.example.test/v1\x1b[0m\r\n' +
+      'npm warn deprecated glob@7.2.3: see https://github.com/isaacs/node-glob\n' +
+      'npm notice Changelog: https://github.com/npm/cli/releases/tag/v11.0.0\n'
+    expect(readLogin(before + ANTIGRAVITY).link).toMatch(/^https:\/\/accounts\.google\.com\//)
+    expect(loginLines(before)).toEqual([])
+    expect(readLogin('Open https://example.test/login.').link).toBe('https://example.test/login')
+    expect(readLogin('(see https://example.test/a?b=c)').link).toBe('https://example.test/a?b=c')
+    expect(readLogin('at https://example.test/x/, then').link).toBe('https://example.test/x/')
+  })
+
   it('names a way as people say it', () => {
     expect(wayLabel(LINK)).toBe('Google account')
     expect(wayLabel({ kind: 'key' })).toBe('API key')
@@ -358,6 +371,22 @@ describe('useAgentSignIn', () => {
     expect(await s.saveKey('')).toBe(true)
     expect(s.ways.value).toHaveLength(2)
 
+    // Removed, though the machine could not ask the agent again: no ways
+    // come back, and the key is shown gone, the other way left as it was.
+    expect(await s.saveKey('AIza')).toBe(true)
+    expect(s.way.value.saved).toBe(true)
+    const before = s.ways.value.find((w) => w.id !== 'gemini-api-key')
+    deps.saveAgentKey.mockResolvedValueOnce({ agent: 'antigravity-acp', ways: [] })
+    expect(await s.saveKey('')).toBe(true)
+    expect(s.ways.value).toHaveLength(2)
+    expect(s.way.value.saved).toBe(false)
+    expect(s.ways.value.find((w) => w.id !== 'gemini-api-key')).toBe(before)
+    // A key kept with no ways answered leaves the ways as they were.
+    deps.saveAgentKey.mockResolvedValueOnce({ ways: [] })
+    const kept = s.ways.value
+    expect(await s.saveKey('AIza')).toBe(true)
+    expect(s.ways.value).toBe(kept)
+
     deps.saveAgentKey.mockRejectedValueOnce(new Error('studio refused: not a key this agent reads: that is not a key'))
     expect(await s.saveKey('a b')).toBe(false)
     expect(s.error.value).toContain('that is not a key')
@@ -393,6 +422,8 @@ describe('useAgentSignIn', () => {
     expect(f.deps.startAgentSignIn.mock.calls[0][1].allowUnverified).toBe(false)
   })
 })
+
+const autofill = (el) => ['autocomplete', 'data-1p-ignore', 'data-lpignore', 'data-form-type'].map((a) => el.getAttribute(a))
 
 describe('AgentSignInDialog', () => {
   let app
@@ -451,6 +482,8 @@ describe('AgentSignInDialog', () => {
     await settle()
     expect(d.q('[data-test=agent-sign-in-open]').getAttribute('href')).toMatch(/^https:\/\/accounts\.google\.com\//)
     expect(document.activeElement).toBe(d.q('[data-test=agent-sign-in-code]'))
+    // A one-time code is no field for the browser's form history.
+    expect(autofill(d.q('[data-test=agent-sign-in-code]'))).toEqual(['off', '', 'true', 'other'])
     expect(d.q('[data-test=agent-sign-in-submit]').disabled).toBe(true)
     await d.type('[data-test=agent-sign-in-code]', '4/0Ab')
     await d.submit()
@@ -502,8 +535,12 @@ describe('AgentSignInDialog', () => {
     expect(d.q('[data-test=agent-sign-in-key]').textContent).toContain('Kept on studio in a file only you can read.')
     const field = d.q('[data-test=agent-sign-in-key-field]')
     expect(field.type).toBe('password')
+    // No browser or password manager keeps or fills the key: new-password is
+    // the one value Chrome honours on a hidden one.
+    expect(autofill(field)).toEqual(['new-password', '', 'true', 'other'])
     await d.click('[aria-label="Show key"]')
     expect(field.type).toBe('text')
+    expect(autofill(field)).toEqual(['off', '', 'true', 'other'])
     await d.click('[aria-label="Hide key"]')
     expect(d.q('[data-test=agent-sign-in-save]').disabled).toBe(true)
     await d.submit()
