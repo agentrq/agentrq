@@ -8,6 +8,7 @@
 package mcppage
 
 import (
+	"encoding/json"
 	"html/template"
 	"net/http"
 	"strings"
@@ -22,6 +23,8 @@ type (
 
 	// Page is what a page shows.
 	Page struct {
+		// Name is the server's name in every client's config.
+		Name string
 		// Endpoint is the MCP URL the browser opened, on the host it opened.
 		Endpoint string
 		// AppURL is the app's origin; empty on a server that has none.
@@ -30,7 +33,24 @@ type (
 		Logo  string
 		Tools []Tool
 	}
+
+	mcpConfig struct {
+		MCPServers map[string]mcpServer `json:"mcpServers"`
+	}
+
+	mcpServer struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	}
 )
+
+// MCPJSON is an .mcp.json that adds the server, pretty-printed as a client
+// writes it, ending with a newline.
+func (p Page) MCPJSON() string {
+	// Plain strings only, so it cannot fail.
+	b, _ := json.MarshalIndent(mcpConfig{MCPServers: map[string]mcpServer{p.Name: {Type: "http", URL: p.Endpoint}}}, "", "  ")
+	return string(b) + "\n"
+}
 
 // Wants reports whether r is a person or a plain HTTP client opening the
 // endpoint, rather than an MCP client: a GET without a token that asks for
@@ -55,8 +75,8 @@ func CSP(imgSrc string) string {
 }
 
 // New is a page whose body defines "title", "description" and "main", in the
-// frame every page shares. "main" may show "clients": how to add .Endpoint to
-// each MCP client.
+// frame every page shares. "main" may show "clients": how to add .Endpoint,
+// as .Name, to each MCP client.
 func New(name, body string) *template.Template {
 	return template.Must(template.Must(layout.Clone()).New(name).Parse(body))
 }
@@ -131,23 +151,20 @@ a { color: inherit; }
 </html>
 {{- define "clients"}}
   <h2>Claude Code</h2>
-  <pre>claude mcp add --transport http agentrq {{.Endpoint}}</pre>
+  <pre>claude mcp add --transport http {{.Name}} {{.Endpoint}}</pre>
 
   <h2>Claude.ai and Claude Desktop</h2>
   <p>Settings &rarr; Connectors &rarr; Add custom connector, then paste the URL above.</p>
 
   <h2>Codex</h2>
-  <pre>codex mcp add agentrq --url {{.Endpoint}}</pre>
+  <pre>codex mcp add {{.Name}} --url {{.Endpoint}}</pre>
 
   <h2>Gemini CLI</h2>
-  <pre>gemini mcp add --transport http agentrq {{.Endpoint}}</pre>
+  <pre>gemini mcp add --transport http {{.Name}} {{.Endpoint}}</pre>
 
-  <h2>VS Code and other clients</h2>
-  <p>Add an HTTP server, for example in <code>.vscode/mcp.json</code>:</p>
-  <pre>{
-  "servers": {
-    "agentrq": { "type": "http", "url": "{{.Endpoint}}" }
-  }
-}</pre>
+  <h2>Other clients</h2>
+  <p>Add an HTTP server to the client&#39;s MCP config, such as a project&#39;s <code>.mcp.json</code>:</p>
+  <pre class="mcp-json">{{.MCPJSON}}</pre>
+  <p>VS Code takes the same entry under <code>"servers"</code> in <code>.vscode/mcp.json</code>.</p>
 {{- end}}
 `))

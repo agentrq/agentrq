@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	"html"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -95,6 +96,7 @@ func TestSetupPage_Browsers(t *testing.T) {
 					t.Errorf("the page lacks %q", want)
 				}
 			}
+			checkMCPJSON(t, page, "agentrq", tc.endpoint)
 			if strings.Contains(page, "<script") {
 				t.Error("the page carries a script")
 			}
@@ -277,5 +279,27 @@ func TestOpenAIChallenge_NoneSet(t *testing.T) {
 		if w.Code != http.StatusNotFound {
 			t.Errorf("%s: status = %d, want 404", host, w.Code)
 		}
+	}
+}
+
+// checkMCPJSON parses the page's .mcp.json snippet, which must add the server
+// as name at endpoint, pretty-printed with one key per line.
+func checkMCPJSON(t *testing.T, page, name, endpoint string) {
+	t.Helper()
+	_, after, _ := strings.Cut(page, `<pre class="mcp-json">`)
+	snippet, _, found := strings.Cut(after, "</pre>")
+	snippet = html.UnescapeString(snippet)
+	var cfg struct {
+		MCPServers map[string]struct{ Type, URL string } `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(snippet), &cfg); !found || err != nil {
+		t.Fatalf("the page's .mcp.json does not parse (%v): %q", err, snippet)
+	}
+	if s := cfg.MCPServers[name]; len(cfg.MCPServers) != 1 || s.Type != "http" || s.URL != endpoint {
+		t.Errorf(".mcp.json = %+v, want only %s at %s", cfg.MCPServers, name, endpoint)
+	}
+	want := "{\n  \"mcpServers\": {\n    \"" + name + "\": {\n      \"type\": \"http\",\n      \"url\": \"" + endpoint + "\"\n    }\n  }\n}\n"
+	if snippet != want {
+		t.Errorf(".mcp.json = %q, want %q", snippet, want)
 	}
 }

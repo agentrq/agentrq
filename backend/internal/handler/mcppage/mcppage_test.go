@@ -45,7 +45,7 @@ func TestServe(t *testing.T) {
 	page := New("test", `{{define "title"}}T{{end}}{{define "description"}}D{{end}}{{define "main"}}<p>{{.Endpoint}}</p>{{template "clients" .}}{{end}}`)
 	for appURL, img := range map[string]string{"https://app.example": "https://app.example", "": "'none'"} {
 		w := httptest.NewRecorder()
-		Serve(w, page, Page{Endpoint: "https://mcp.example/mcp", AppURL: appURL})
+		Serve(w, page, Page{Name: "srv", Endpoint: "https://mcp.example/mcp", AppURL: appURL})
 
 		if got := w.Header().Get("Content-Security-Policy"); got != CSP(img) {
 			t.Errorf("%q: Content-Security-Policy = %q", appURL, got)
@@ -57,11 +57,27 @@ func TestServe(t *testing.T) {
 		}
 		body := w.Body.String()
 		if !strings.Contains(body, "<title>T</title>") || !strings.Contains(body, "<h1>T</h1>") || !strings.Contains(body, `content="D"`) ||
-			!strings.Contains(body, "codex mcp add agentrq --url https://mcp.example/mcp") {
+			!strings.Contains(body, "codex mcp add srv --url https://mcp.example/mcp") {
 			t.Errorf("%q: body = %s", appURL, body)
 		}
 		if strings.Contains(body, "<img") != (appURL != "") {
 			t.Errorf("%q: logo shown = %v", appURL, strings.Contains(body, "<img"))
 		}
+	}
+}
+
+func TestMCPJSON(t *testing.T) {
+	got := Page{Name: "agentrq-workspace", Endpoint: "https://mcp.example/mcp/workspace"}.MCPJSON()
+	want := `{
+  "mcpServers": {
+    "agentrq-workspace": {
+      "type": "http",
+      "url": "https://mcp.example/mcp/workspace"
+    }
+  }
+}
+`
+	if got != want {
+		t.Errorf("MCPJSON = %q, want %q", got, want)
 	}
 }

@@ -7,6 +7,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -71,7 +72,9 @@ func TestStaticPage_Browsers(t *testing.T) {
 				"One MCP URL for every AgentRQ workspace",
 				`Copy the setup from the workspace's page in <a href="https://app.agentrq.com">AgentRQ</a>`,
 				"sign in. AgentRQ then asks which workspace to connect.",
-				"claude mcp add --transport http agentrq " + endpoint,
+				"claude mcp add --transport http agentrq-workspace " + endpoint,
+				"codex mcp add agentrq-workspace --url " + endpoint,
+				"gemini mcp add --transport http agentrq-workspace " + endpoint,
 				`<a href="https://app.agentrq.com">Open AgentRQ</a>`,
 				`<a href="https://agentrq.com/docs">Docs</a>`,
 			} {
@@ -79,7 +82,9 @@ func TestStaticPage_Browsers(t *testing.T) {
 					t.Errorf("the page lacks %q", want)
 				}
 			}
-			for _, never := range []string{"<script", "region", "Region", "EU"} {
+			checkMCPJSON(t, page, "agentrq-workspace", endpoint)
+			// "agentrq" is the account-wide server at /mcp.
+			for _, never := range []string{"<script", "region", "Region", "EU", "add agentrq ", "add --transport http agentrq ", "&#34;agentrq&#34;"} {
 				if strings.Contains(page, never) {
 					t.Errorf("the page carries %q", never)
 				}
@@ -157,5 +162,27 @@ func TestStaticPage_MCPClients(t *testing.T) {
 	}
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc.Resource != endpoint {
 		t.Errorf("the metadata answered %d %s, want the resource %s", w.Code, w.Body.String(), endpoint)
+	}
+}
+
+// checkMCPJSON parses the page's .mcp.json snippet, which must add the server
+// as name at endpoint, pretty-printed with one key per line.
+func checkMCPJSON(t *testing.T, page, name, endpoint string) {
+	t.Helper()
+	_, after, _ := strings.Cut(page, `<pre class="mcp-json">`)
+	snippet, _, found := strings.Cut(after, "</pre>")
+	snippet = html.UnescapeString(snippet)
+	var cfg struct {
+		MCPServers map[string]struct{ Type, URL string } `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(snippet), &cfg); !found || err != nil {
+		t.Fatalf("the page's .mcp.json does not parse (%v): %q", err, snippet)
+	}
+	if s := cfg.MCPServers[name]; len(cfg.MCPServers) != 1 || s.Type != "http" || s.URL != endpoint {
+		t.Errorf(".mcp.json = %+v, want only %s at %s", cfg.MCPServers, name, endpoint)
+	}
+	want := "{\n  \"mcpServers\": {\n    \"" + name + "\": {\n      \"type\": \"http\",\n      \"url\": \"" + endpoint + "\"\n    }\n  }\n}\n"
+	if snippet != want {
+		t.Errorf(".mcp.json = %q, want %q", snippet, want)
 	}
 }

@@ -20,7 +20,9 @@ supervisor MCP URL to `~/.cursor/mcp.json` yourself instead:
 ```json
 {
   "mcpServers": {
-    "agentrq": { "url": "https://agentrq.example.com/mcp" }
+    "agentrq": {
+      "url": "https://agentrq.example.com/mcp"
+    }
   }
 }
 ```

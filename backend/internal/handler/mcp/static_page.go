@@ -10,10 +10,14 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/mcppage"
 )
 
+// staticServerName is the server's name in the setup the page shows, as
+// agentrqd writes it into .mcp.json: "agentrq" is the account-wide server.
+const staticServerName = "agentrq-workspace"
+
 // serveStaticPage tells a person who opened staticPath in a browser what the
 // URL is and how to connect a workspace to it.
 func (h *handler) serveStaticPage(w http.ResponseWriter, r *http.Request) {
-	mcppage.Serve(w, staticPageTemplate, mcppage.Page{Endpoint: staticIdentity(r).resource, AppURL: h.baseURL})
+	mcppage.Serve(w, staticPageTemplate, mcppage.Page{Name: staticServerName, Endpoint: staticIdentity(r).resource, AppURL: h.baseURL})
 }
 
 var staticPageTemplate = mcppage.New("workspace", `{{define "title"}}AgentRQ workspace MCP server{{end}}

@@ -73,7 +73,10 @@ func TestAServerInARegion(t *testing.T) {
 	})
 	get := func(url string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		a.server.(http.Handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		req := httptest.NewRequest(http.MethodGet, url, nil)
+		// As an MCP client asks: a browser gets the setup page instead.
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		a.server.(http.Handler).ServeHTTP(rec, req)
 		return rec
 	}
 	for _, host := range []string{"us.mcp.example.com", "mcp.example.com"} {
