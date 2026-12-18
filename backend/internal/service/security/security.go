@@ -67,6 +67,10 @@ func Decrypt(ciphertextHex, key, nonceHex string) (string, error) {
 		return "", err
 	}
 
+	if len(nonce) != gcm.NonceSize() {
+		return "", fmt.Errorf("situational security: invalid nonce length %d, expected %d", len(nonce), gcm.NonceSize())
+	}
+
 	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
 		return "", err
