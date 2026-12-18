@@ -1202,6 +1202,7 @@ func TestReplyToTask_Success(t *testing.T) {
 // A message, by reply or by a text response, puts a blocked, completed or
 // rejected task back to ongoing; a notstarted, ongoing or schedule task keeps
 // its status, which is not written. Only a completed one is reported reopened.
+// A task assigned to the human keeps any status: it changes only by hand.
 // A text response with nothing in it posts no message and changes nothing.
 func TestMessage_ResumesTheTask(t *testing.T) {
 	// Each says whether the message reopened the task.
@@ -1221,8 +1222,8 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 			return rs.Reopened, nil
 		},
 	}
-	expect := func(t *testing.T, e *testEnv, from, want string) {
-		task := model.Task{ID: 10, WorkspaceID: 1, Status: from}
+	expect := func(t *testing.T, e *testEnv, assignee, from, want string) {
+		task := model.Task{ID: 10, WorkspaceID: 1, Status: from, Assignee: assignee}
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, columns ...string) (model.Task, error) {
@@ -1237,32 +1238,38 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 		e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	}
 	for path, sendFn := range send {
-		for from, want := range map[string]string{
-			"blocked":    "ongoing",
-			"completed":  "ongoing",
-			"rejected":   "ongoing",
-			"notstarted": "notstarted",
-			"ongoing":    "ongoing",
-			"cron":       "cron",
-		} {
-			t.Run(path+"/"+from, func(t *testing.T) {
-				e := newTestController(t)
-				expect(t, e, from, want)
-				e.idgen.EXPECT().NextID().Return(int64(101))
-				e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
-				reopened, err := sendFn(e.controller, "hello")
-				if err != nil {
-					t.Fatalf("%s: %v", path, err)
+		for _, assignee := range []string{"agent", "human"} {
+			for from, want := range map[string]string{
+				"blocked":    "ongoing",
+				"completed":  "ongoing",
+				"rejected":   "ongoing",
+				"notstarted": "notstarted",
+				"ongoing":    "ongoing",
+				"cron":       "cron",
+			} {
+				byAgent := assignee == "agent"
+				if !byAgent {
+					want = from
 				}
-				if reopened != (from == "completed") {
-					t.Errorf("reopened = %v, want it only for a completed task", reopened)
-				}
-			})
+				t.Run(path+"/"+assignee+"/"+from, func(t *testing.T) {
+					e := newTestController(t)
+					expect(t, e, assignee, from, want)
+					e.idgen.EXPECT().NextID().Return(int64(101))
+					e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
+					reopened, err := sendFn(e.controller, "hello")
+					if err != nil {
+						t.Fatalf("%s: %v", path, err)
+					}
+					if reopened != (byAgent && from == "completed") {
+						t.Errorf("reopened = %v, want it only for the agent's completed task", reopened)
+					}
+				})
+			}
 		}
 	}
 	t.Run("respond/empty", func(t *testing.T) {
 		e := newTestController(t)
-		expect(t, e, "completed", "completed")
+		expect(t, e, "agent", "completed", "completed")
 		reopened, err := send["respond"](e.controller, "")
 		if err != nil {
 			t.Fatalf("respond: %v", err)

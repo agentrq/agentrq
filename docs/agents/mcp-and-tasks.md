@@ -228,7 +228,9 @@ repeat.
 
 **A task assigned to the human is pushed to no agent**: `SendChannelNotification`
 drops it, since every reply path (web, `/reply`, cards, Slack, follow-ups) ends
-there; checking in each caller left most of them pushing.
+there; checking in each caller left most of them pushing. **Nor does a
+message change its status**, whoever posts it: only a person does, by hand
+(`resumedByMessage`, and the agent's reply in `agenttask`).
 
 **A task that names its agent (`Task.AgentID`) goes to that agent alone**, a
 link or MCP client matching by the id it was started as or the name it gave

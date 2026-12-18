@@ -20,7 +20,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
 
-// Reply posts the agent's message to a task, starting a task that had not.
+// Reply posts the agent's message to a task, starting a task that had not,
+// unless it is assigned to the human.
 // Its attachments are already saved: the MCP server saves them first, since
 // a card in the message names them by their stored links.
 func (c Controller) Reply(ctx context.Context, chatID string, text string, attachments []entity.Attachment, metadata any) (int64, error) {
@@ -52,7 +53,8 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 	// A usage footer is no sign the task was started: a turn marks its task
 	// ongoing before it prompts, and a delivery stopped before its turn began
 	// still ends with one (#1351), which must leave the task to be sent again.
-	if m.Status == "notstarted" && !isUsageFooter(metadataJSON) {
+	// A task assigned to the human changes status only by hand.
+	if m.Status == "notstarted" && m.Assignee != "human" && !isUsageFooter(metadataJSON) {
 		m.Status = "ongoing"
 		_, _ = c.Repo.UpdateTask(ctx, m, "Status")
 	}

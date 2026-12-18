@@ -77,6 +77,20 @@ func TestReply(t *testing.T) {
 		}
 	})
 
+	t.Run("a task assigned to the human is not started", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		task := row("notstarted")
+		task.Assignee = "human"
+		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(task, nil)
+		e.ids.EXPECT().NextID().Return(int64(8))
+		e.repo.EXPECT().CreateMessage(ctx, gomock.Any()).Return(nil)
+		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(task, nil)
+
+		if _, err := e.c.Reply(call, chatID, "a note for you", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("a started task keeps its status", func(t *testing.T) {
 		e := newEnv(t, model.Workspace{})
 		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(row("ongoing"), nil)
