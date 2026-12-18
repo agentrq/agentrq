@@ -137,9 +137,10 @@ export function isAllowedMedia(url, attachments = []) {
   return (attachments ?? []).some((a) => a?.url === url)
 }
 
+// An image gives way in a Row (min-w-0 on it) unless it is a fixed size: then it keeps it.
 const IMAGE_VARIANT = {
-  icon: 'w-6 h-6',
-  avatar: 'w-10 h-10 rounded-full',
+  icon: 'w-6 h-6 shrink-0',
+  avatar: 'w-10 h-10 rounded-full shrink-0',
   smallFeature: 'w-full max-w-32',
   mediumFeature: 'w-full max-w-80',
   largeFeature: 'w-full max-w-xl',

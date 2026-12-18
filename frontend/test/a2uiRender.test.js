@@ -40,11 +40,11 @@ describe('a2ui layout classes', () => {
     expect(weightStyle(undefined)).toBeUndefined()
   })
 
-  it('sizes and fits an Image by its variant and fit', () => {
+  it('sizes and fits an Image by its variant and fit; an icon or avatar keeps its size in a crowded Row', () => {
     expect(imageClasses({})).toEqual(['w-full max-w-80', 'object-fill'])
     expect(imageClasses({ variant: 'header' })).toEqual(['w-full max-h-48', 'object-cover'])
-    expect(imageClasses({ variant: 'avatar' })).toEqual(['w-10 h-10 rounded-full', 'object-cover'])
-    expect(imageClasses({ variant: 'icon', fit: 'contain' })).toEqual(['w-6 h-6', 'object-contain'])
+    expect(imageClasses({ variant: 'avatar' })).toEqual(['w-10 h-10 rounded-full shrink-0', 'object-cover'])
+    expect(imageClasses({ variant: 'icon', fit: 'contain' })).toEqual(['w-6 h-6 shrink-0', 'object-contain'])
     expect(imageClasses({ variant: 'smallFeature', fit: 'scaleDown' })).toEqual(['w-full max-w-32', 'object-scale-down'])
     expect(imageClasses({ variant: 'largeFeature', fit: 'none' })[1]).toBe('object-none')
     expect(imageClasses({ variant: 'mediumFeature', fit: 'cover' })[1]).toBe('object-cover')

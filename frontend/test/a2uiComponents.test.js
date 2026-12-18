@@ -237,6 +237,31 @@ describe('Row and Column', () => {
     expect(b.style.flex).toBe('')
   })
 
+  // A flex item is never narrower than its content unless it says so: a Row of
+  // phone screenshots drew each at its natural share and the last past the card.
+  it('let a Row\'s images and videos shrink to share its width, an icon-sized image keeping its size', () => {
+    const el = mount(card([
+      { id: 'root', component: 'Column', children: ['shots', 'clips'] },
+      { id: 'shots', component: 'Row', children: ['a', 'b', 'c', 'i'] },
+      { id: 'a', component: 'Image', url: STORED },
+      { id: 'b', component: 'Image', url: STORED, variant: 'largeFeature' },
+      { id: 'c', component: 'Image', url: STORED, variant: 'header' },
+      { id: 'i', component: 'Image', url: STORED, variant: 'icon' },
+      { id: 'clips', component: 'Row', children: ['v', 'w'] },
+      { id: 'v', component: 'Video', url: STORED },
+      { id: 'w', component: 'Video', url: STORED },
+    ]))
+    const [a, b, c, icon] = qa(el, 'a2ui-image')
+    for (const img of [a, b, c]) {
+      expect(img.classList.contains('min-w-0')).toBe(true)
+      expect(img.classList.contains('w-full')).toBe(true)
+      expect(img.classList.contains('h-auto')).toBe(true)
+      expect(img.classList.contains('shrink-0')).toBe(false)
+    }
+    expect(icon.classList.contains('shrink-0')).toBe(true)
+    for (const video of qa(el, 'a2ui-video')) expect(video.classList.contains('min-w-0')).toBe(true)
+  })
+
   it('pass a component its accessibility attributes', () => {
     const el = mount(card([{ id: 'root', component: 'Row', children: [], '@accessibility': { label: 'Header' } }]))
     expect(q(el, 'a2ui-row').getAttribute('aria-label')).toBe('Header')
