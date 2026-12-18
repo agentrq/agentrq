@@ -140,7 +140,8 @@ fn faq(ctx: &Ctx<'_>) -> Result<Option<Vec<Value>>> {
         .iter()
         .map(|pair| match pair.split_once('=') {
             Some((question, answer)) if !question.is_empty() => {
-                Ok(json!({ "question": question, "answer": answer }))
+                // The server's names, q and a: it refuses any other field.
+                Ok(json!({ "q": question, "a": answer }))
             }
             _ => Err(Error::usage(format!(
                 "--faq expects question=answer, got \"{pair}\""
@@ -300,7 +301,7 @@ mod tests {
         assert_eq!(
             only_call(&server).1,
             json!({"action": "publishEvent", "payload": {"name": "release", "payload": "v1 out", "taskId": "t1",
-                   "faq": [{"question": "why", "answer": "because"}, {"question": "a", "answer": "b=c"}]}})
+                   "faq": [{"q": "why", "a": "because"}, {"q": "a", "a": "b=c"}]}})
         );
         assert_eq!(
             run(&server, &["event", "publish", "x", "--faq", "=no"])
