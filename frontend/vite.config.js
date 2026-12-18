@@ -124,7 +124,6 @@ export default defineConfig({
       // handshake.
       '/api': { target: apiTarget, ws: true },
       '/mcp': apiTarget,
-      '/pub': apiTarget,
       // The health probes, which would otherwise get the app and its sign-in page.
       '/healthz': apiTarget,
       '/readyz': apiTarget,
