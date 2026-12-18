@@ -63,6 +63,18 @@ func TestSecurity(t *testing.T) {
 		}
 	})
 
+	t.Run("InvalidNonceLength", func(t *testing.T) {
+		ciphertext, _, err := Encrypt(plaintext, key)
+		if err != nil {
+			t.Fatalf("failed to encrypt: %v", err)
+		}
+		for _, badNonce := range []string{"", "00112233", "00112233445566778899aabbccdd"} {
+			if _, err := Decrypt(ciphertext, key, badNonce); err == nil {
+				t.Errorf("Decrypt with nonce %q returned nil error, want error", badNonce)
+			}
+		}
+	})
+
 	t.Run("GenerateSecret", func(t *testing.T) {
 		s, err := GenerateSecret(16)
 		if err != nil {
