@@ -27,6 +27,7 @@ function reset() {
   server.steps = []
   server.text = 'workflow release'
   server.tasks = []
+  server.tasksFail = false
 }
 
 vi.mock('../src/api', () => ({
@@ -42,7 +43,10 @@ vi.mock('../src/api', () => ({
     return { workflowStep: created }
   }),
   deleteWorkflowStep: vi.fn(),
-  fetchWorkflowTasks: vi.fn(async () => ({ tasks: server.tasks })),
+  fetchWorkflowTasks: vi.fn(async () => {
+    if (server.tasksFail) throw new Error('Failed to fetch workflow tasks')
+    return { tasks: server.tasks }
+  }),
   fetchWorkflowText: vi.fn(async () => ({ text: server.text })),
   replaceWorkflowFromText: vi.fn(),
   fetchWorkflows: vi.fn(async () => ({ workflows: [{ ...server.workflow }] })),
@@ -55,7 +59,7 @@ vi.mock('../src/api', () => ({
 const api = await import('../src/api')
 const { default: WorkflowDetailView } = await import('../src/views/WorkflowDetailView.vue')
 const { connectWebMCP } = await import('../src/composables/useWebMCP')
-const { taskDotClass } = await import('../src/composables/useTaskStatusStyle')
+const { useToasts } = await import('../src/composables/useToasts')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
@@ -197,17 +201,41 @@ describe('the open workflow page', () => {
     expect(el.querySelector('[data-test="step-insert-subject"]')).toBeNull()
   })
 
-  it('colours its tasks by status as every other task list does', async () => {
-    server.tasks = ['ongoing', 'blocked', 'cron', 'completed'].map((status, i) => ({ id: `t${i}`, workspaceId: 'ws1', title: status, status }))
+  it('groups its tasks by status, as the other run lists do', async () => {
+    server.tasks = ['ongoing', 'blocked', 'cron', 'completed'].map((status, i) => ({ id: `t${i}`, workspaceId: 'ws1', title: status, status, createdAt: '2026-12-01T10:00:00Z' }))
     const el = await mount()
-    expect(el.querySelectorAll('a span.rounded-full')).toHaveLength(0)
+    expect(el.querySelector('[data-test="runs"]')).toBeNull()
     el.querySelector('[data-test="workflow-mode-runs"]').click()
     await settle()
     // The runs show with no start event yet: the picker is for the graph.
     expect(el.textContent).not.toContain('Pick a start event')
-    const dots = [...el.querySelectorAll('a span.rounded-full')]
-    expect(dots.map((d) => d.className.split(' ').filter((c) => c !== 'w-1.5' && c !== 'h-1.5' && c !== 'rounded-full' && c !== 'shrink-0').join(' ')))
-      .toEqual(server.tasks.map((t) => taskDotClass(t.status)))
+    const groups = [...el.querySelectorAll('[data-test="list-group-name"]')].map((n) => n.textContent)
+    expect(groups).toEqual(['Ongoing', 'Blocked', 'Done', 'Scheduled'])
+    // Done starts folded; every row's status is named, never only coloured.
+    const icons = [...el.querySelectorAll('[data-test="run-row"] [data-test="status-icon"]')].map((i) => i.getAttribute('aria-label'))
+    expect(icons).toEqual(['Ongoing', 'Blocked', 'Scheduled'])
+    expect(el.querySelector('[data-test="run-title"]').textContent).toBe('ongoing')
+  })
+
+  it('says the runs did not load, with Try again; a failed quiet reload keeps the list', async () => {
+    server.workflow.startEventId = 'e1'
+    server.tasksFail = true
+    const el = await mount()
+    el.querySelector('[data-test="workflow-mode-runs"]').click()
+    await settle()
+    expect(el.querySelector('[data-test="runs-failed"]').textContent).toContain("The runs didn't load")
+    // An agent's change re-reads quietly: still failing, it still says so.
+    await agentCalls('updateWorkflow', { workflowId: 'wf1', name: 'release-2' })
+    expect(el.querySelector('[data-test="runs-failed"]')).not.toBeNull()
+    expect(useToasts().toasts.value.map((t) => t.message)).not.toContain('Failed to fetch workflow tasks')
+    server.tasksFail = false
+    el.querySelector('[data-test="runs-retry"]').click()
+    await settle()
+    expect(el.querySelector('[data-test="runs-empty"]').textContent).toContain('No runs yet')
+    server.tasksFail = true
+    await agentCalls('updateWorkflow', { workflowId: 'wf1', name: 'release-3' })
+    expect(el.querySelector('[data-test="runs-empty"]')).not.toBeNull()
+    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Failed to fetch workflow tasks')
   })
 
   it('keeps unsaved text across a look at the runs', async () => {

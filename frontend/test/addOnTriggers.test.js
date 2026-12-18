@@ -425,15 +425,22 @@ describe('EventDetailView with an add-on\'s targets', () => {
     expect(values(el)).toEqual(['w:w1', 'w:w2', 't:board:b1', 't:board:b3'])
 
     await showTab(el, 'event-tab-runs')
-    expect(el.textContent).toContain('Created from this event')
-    const made = qa(el, 'event-made-item')
-    expect(made).toHaveLength(2)
-    expect(made[0].textContent.replace(/\s+/g, ' ')).toContain('PAY-7Card declinedTo do · Checkout · Nov 23, 2026')
-    expect(q(made[0], 'card-status').dataset.status).toBe('todo')
-    expect(made[1].textContent).toContain('Done')
-    // One kind and no tasks: no heading of its own.
-    expect(el.querySelectorAll('h3')).toHaveLength(0)
-    expect(el.textContent).not.toContain('No tasks yet')
+    // What the boards got, by status, drawn and worded by the add-on.
+    const made = q(el, 'event-made')
+    expect(q(made, 'runs').querySelector('h2').textContent).toBe('Cards')
+    expect(made.querySelector('input').getAttribute('aria-label')).toBe('Search cards')
+    expect(qa(made, 'list-group-name').map((n) => n.textContent)).toEqual(['To do', 'Done'])
+    const items = qa(made, 'run-row')
+    expect(items).toHaveLength(2)
+    expect(q(items[0], 'run-ref').textContent).toBe('PAY-7')
+    expect(q(items[0], 'run-title').textContent).toBe('PAY-7Card declined')
+    expect(q(items[0], 'run-title').tagName).toBe('SPAN')
+    expect(q(items[0], 'run-place').textContent).toBe('Checkout')
+    expect(q(items[0], 'card-status').dataset.status).toBe('todo')
+    expect(q(q(made, 'runs-group-done'), 'card-status').dataset.status).toBe('done')
+    // No tasks: their list is left out.
+    expect(qa(el, 'runs')).toHaveLength(1)
+    expect(el.textContent).not.toContain('No runs yet')
   })
 
   it('words a target out of reach in its tooltip', async () => {
@@ -459,8 +466,8 @@ describe('EventDetailView with an add-on\'s targets', () => {
       expect(q(rows[0], 'trigger-target').textContent.trim()).toBe('(board out of reach)')
       expect(q(rows[0], 'trigger-makes').textContent.trim()).toBe('Card')
       await showTab(el, 'event-tab-runs')
-      expect(qa(el, 'event-made-item')).toHaveLength(0)
-      expect(el.textContent).toContain('No tasks yet')
+      expect(q(el, 'event-made')).toBeNull()
+      expect(q(el, 'runs-empty').textContent).toContain('No runs yet')
     } finally {
       board.load = load
     }
@@ -470,9 +477,9 @@ describe('EventDetailView with an add-on\'s targets', () => {
     serve(page({ [`GET ${E}/tasks`]: [[{ tasks: [{ id: 'k1', workspaceId: 'w1', title: 'Run', status: 'ongoing', createdAt: '' }], made: { cards: [card()] } }, 200]] }))
     const el = await mount(EventDetailView)
     await showTab(el, 'event-tab-runs')
-    expect([...el.querySelectorAll('h3')].map((x) => x.textContent.trim())).toEqual(['Cards', 'Tasks'])
-    expect(qa(el, 'event-made-item')).toHaveLength(1)
-    expect(qa(el, 'event-task')).toHaveLength(1)
+    expect(qa(el, 'runs').map((r) => r.querySelector('h2').textContent)).toEqual(['Cards', 'Tasks'])
+    expect(qa(q(el, 'event-made'), 'run-row')).toHaveLength(1)
+    expect(qa(el, 'run-row')).toHaveLength(2)
   })
 
   it('lists no target triggers and nothing made while the add-on is off', async () => {
@@ -488,7 +495,7 @@ describe('EventDetailView with an add-on\'s targets', () => {
     expect(qa(el, 'trigger-row')).toHaveLength(1)
     expect(el.textContent).toContain('Each one creates a task in a workspace when this event fires.')
     await showTab(el, 'event-tab-runs')
-    expect(qa(el, 'event-made-item')).toHaveLength(0)
-    expect(el.textContent).toContain('No tasks yet')
+    expect(q(el, 'event-made')).toBeNull()
+    expect(q(el, 'runs-empty').textContent).toContain('No runs yet')
   })
 })

@@ -14,8 +14,6 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 import { isFork } from '../composables/useWorkspaceForks'
 import { useTooltipStore } from '../stores/tooltipStore'
 import { triggerWorkspaceTooltip, workspaceLabel } from '../composables/useWorkflowLabels'
-import { taskDotClass } from '../composables/useTaskStatusStyle'
-import { STATUS_LABELS } from '../composables/useStreamToasts'
 import { usesCommandKey } from '../composables/useKeyboardShortcuts'
 import { onAddOns, triggerTargets } from '../addons'
 import { article, capital, loadTriggerSources, triggerTarget } from '../utils/triggerTargets'
@@ -26,8 +24,9 @@ import DetailActions from '../components/DetailActions.vue'
 import EventTriggerForm from '../components/EventTriggerForm.vue'
 import FormField from '../components/FormField.vue'
 import LoadingState from '../components/LoadingState.vue'
-import LoadMoreButton from '../components/LoadMoreButton.vue'
 import PageActionButton from '../components/PageActionButton.vue'
+import RunRows from '../components/RunRows.vue'
+import { TASK_RUN_STATUSES, madeStatuses, taskRunRow } from '../utils/runRows'
 import SegmentedControl from '../components/SegmentedControl.vue'
 
 const route = useRoute()
@@ -251,20 +250,13 @@ function targetTooltip(t) {
     : `${capital(article(source.label))} ${source.label} you can no longer see`
 }
 
-// ── tasks ─────────────────────────────────────────────────────────────────────
+// ── runs ──────────────────────────────────────────────────────────────────────
 
-const TASKS_PAGE_SIZE = 10
 const tasks = ref([])
 // What the event created in the add-ons' targets, by kind, each newest first.
 const made = ref([])
 const loadingTasks = ref(false)
-const visibleTaskCount = ref(TASKS_PAGE_SIZE)
-const visibleTasks = computed(() => tasks.value.slice(0, visibleTaskCount.value))
-const hasMoreTasks = computed(() => visibleTaskCount.value < tasks.value.length)
-
-function loadMoreTasks() {
-  visibleTaskCount.value += TASKS_PAGE_SIZE
-}
+const tasksFailed = ref('')
 
 async function loadTasks({ quiet = false } = {}) {
   if (!quiet) loadingTasks.value = true
@@ -272,17 +264,30 @@ async function loadTasks({ quiet = false } = {}) {
     const data = await fetchEventTasks(eventId)
     tasks.value = data.tasks ?? []
     made.value = (await targetKinds).map((source) => ({ source, items: data.made?.[source.key] ?? [] })).filter((m) => m.items.length)
-    if (!quiet) visibleTaskCount.value = TASKS_PAGE_SIZE
+    tasksFailed.value = ''
   } catch (e) {
-    notifyError(e.message)
+    // A list on screen stays; a first read that failed says so, with Try again.
+    if (quiet && !tasksFailed.value) notifyError(e.message)
+    else tasksFailed.value = e.message
   } finally {
     loadingTasks.value = false
   }
 }
 
-function formatDate(iso) {
-  if (!iso) return ''
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+// The Runs tab's rows: the tasks, and what each add-on's target got.
+const taskRows = computed(() => tasks.value.map((t) => taskRunRow(t, workspaceName(t.workspaceId))))
+const madeRuns = computed(() => made.value.map(({ source, items }) => ({
+  source,
+  statuses: madeStatuses(source, items),
+  rows: items.map((i) => ({ key: i.id, status: i.status, ref: source.itemRef(i), title: i.title, place: source.itemPlace(i), at: i.createdAt })),
+})))
+
+// The task list shows while it loads, failed, has rows, or nothing else does.
+const showTaskRows = computed(() => loadingTasks.value || !!tasksFailed.value || taskRows.value.length > 0 || madeRuns.value.length === 0)
+
+function addFirstTrigger() {
+  tab.value = 'triggers'
+  openNewTrigger()
 }
 
 // ── init ──────────────────────────────────────────────────────────────────────
@@ -457,58 +462,23 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
         </ul>
       </section>
 
-      <!-- Tasks From This Event -->
-      <section v-else aria-labelledby="event-tasks-title">
-        <div class="mb-3">
-          <h2 id="event-tasks-title" :class="SECTION_TITLE">{{ made.length ? 'Created from this event' : 'Tasks created from this event' }}</h2>
-          <p :class="SECTION_HELP">Newest first, one for each trigger every time the event fired.</p>
+      <!-- Runs: what the event made each time it fired -->
+      <div v-else class="space-y-8">
+        <div v-for="m in loadingTasks || tasksFailed ? [] : madeRuns" :key="m.source.kind" data-test="event-made">
+          <RunRows :title="m.source.madeLabel" :rows="m.rows" :statuses="m.statuses" :icon="m.source.StatusIcon"
+            :noun="`${m.source.makes}s`" :name-label="capital(m.source.makes)" :place-label="capital(m.source.label)" />
         </div>
-
-        <div v-if="loadingTasks" class="py-4">
-          <LoadingState label="Loading tasks…" />
-        </div>
-        <div v-else-if="tasks.length === 0 && made.length === 0"
-          class="py-8 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-center">
-          <p class="text-sm font-semibold text-gray-600 dark:text-zinc-300">No tasks yet</p>
-          <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">They appear here once the event fires.</p>
-        </div>
-        <div v-for="m in loadingTasks ? [] : made" :key="m.source.kind" class="mb-6 last:mb-0" data-test="event-made">
-          <h3 v-if="tasks.length || made.length > 1" class="mb-2 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">{{ m.source.madeLabel }}</h3>
-          <ul class="space-y-2" :aria-label="`${m.source.madeLabel} created from this event`">
-            <li v-for="i in m.items" :key="i.id" data-test="event-made-item"
-              class="flex items-center gap-3 px-4 py-3 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl">
-              <component :is="m.source.StatusIcon" :status="i.status" />
-              <div class="flex-1 min-w-0">
-                <p class="text-sm font-semibold text-gray-800 dark:text-zinc-200 truncate">
-                  <span class="font-mono text-xs font-medium text-gray-500 dark:text-zinc-400 mr-1.5">{{ m.source.itemRef(i) }}</span>{{ i.title }}
-                </p>
-                <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5 truncate">
-                  {{ m.source.statusLabel(i.status) }} · {{ m.source.itemPlace(i) }} · <span class="tabular-nums">{{ formatDate(i.createdAt) }}</span>
-                </p>
-              </div>
-            </li>
-          </ul>
-        </div>
-        <div v-if="!loadingTasks && tasks.length" class="space-y-2">
-          <h3 v-if="made.length" class="mb-2 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">Tasks</h3>
-          <RouterLink
-            v-for="t in visibleTasks"
-            :key="t.id"
-            :to="`/workspaces/${t.workspaceId}/tasks/${t.id}`"
-            data-test="event-task"
-            class="flex items-center gap-3 px-4 py-3 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl hover:border-gray-200 dark:hover:border-zinc-700 transition-colors">
-            <span class="w-2 h-2 rounded-full shrink-0" :class="taskDotClass(t)" aria-hidden="true"></span>
-            <div class="flex-1 min-w-0">
-              <p class="text-sm font-semibold text-gray-800 dark:text-zinc-200 truncate">{{ t.title }}</p>
-              <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5 truncate">
-                {{ STATUS_LABELS[t.status] ?? t.status }} · {{ workspaceName(t.workspaceId) }} · <span class="tabular-nums">{{ formatDate(t.createdAt) }}</span>
-              </p>
-            </div>
-            <svg class="w-4 h-4 text-gray-300 dark:text-zinc-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
-          </RouterLink>
-          <LoadMoreButton v-if="hasMoreTasks" @click="loadMoreTasks" />
-        </div>
-      </section>
+        <RunRows v-if="showTaskRows" :title="madeRuns.length ? 'Tasks' : 'Runs'" help="What this event's triggers made each time it fired, newest first."
+          :rows="taskRows" :statuses="TASK_RUN_STATUSES" :loading="loadingTasks" :failed="tasksFailed" place-label="Workspace" @retry="loadTasks()">
+          <template #empty>
+            <p class="text-sm font-semibold text-gray-800 dark:text-zinc-200">No runs yet</p>
+            <p class="mt-1 max-w-md text-xs leading-5 text-gray-500 dark:text-zinc-400">
+              Each time this event fires, what its triggers make is listed here. A hook fires it when its service calls; an agent fires it with <span class="font-mono">workspace publishEvent</span>.
+            </p>
+            <PageActionButton v-if="!triggers.length" class="mt-5" data-test="runs-add-trigger" @click="addFirstTrigger">Add trigger</PageActionButton>
+          </template>
+        </RunRows>
+      </div>
     </div>
 
     <!-- Delete Event Modal -->
