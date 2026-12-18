@@ -25,7 +25,9 @@ host:
 ```json
 {
   "mcpServers": {
-    "agentrq-workspace": { "url": "https://mcp.example.com/mcp/workspace" }
+    "agentrq-workspace": {
+      "url": "https://mcp.example.com/mcp/workspace"
+    }
   }
 }
 ```

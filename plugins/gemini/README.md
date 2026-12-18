@@ -17,7 +17,10 @@ there takes precedence over the extension's:
 ```json
 {
   "mcpServers": {
-    "agentrq": { "type": "http", "url": "https://agentrq.example.com/mcp" }
+    "agentrq": {
+      "type": "http",
+      "url": "https://agentrq.example.com/mcp"
+    }
   }
 }
 ```
