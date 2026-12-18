@@ -836,6 +836,13 @@ describe('HookRegistrationView', () => {
     route.params = { id: 'r1' }
   })
 
+  it('says when its hook takes no inputs', async () => {
+    serve(page({ [`GET ${API}/hooks`]: [[{ hooks: [github({ inputs: [] })], allowUserHooks: false }, 200]] }))
+    const el = await mount(HookRegistrationView)
+    expect(q(el, 'reg-no-inputs').textContent).toBe('None: this hook takes no settings.')
+    expect(q(el, 'reg-inputs').querySelector('dl')).toBeNull()
+  })
+
   it('shows the URL, inputs and routes, and that the token was shown once', async () => {
     serve(page({ [`GET ${R}`]: [[reg({ allowAllCommandsEvents: ['ci.failed'], routes: { 'ci.failed': 'ev1', 'pr.opened': 'evX' }, inputs: { branches: ['main'], maxRuns: 2 } }), 200]] }))
     const el = await mount(HookRegistrationView)
@@ -851,6 +858,9 @@ describe('HookRegistrationView', () => {
     const routes = q(el, 'reg-routes').textContent.replace(/\s+/g, ' ')
     expect(routes).toContain('ci.failed → ci_failed')
     expect(routes).toContain('pr.opened → evX')
+    // A route's event links to its page; one no longer there is only named.
+    expect(qa(el, 'reg-route-event').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['ci_failed', '/events/ev1']])
+    expect(q(el, 'reg-no-inputs')).toBeNull()
     expect(qa(el, 'reg-route-risky')).toHaveLength(1)
     expect(q(el, 'reg-route-risky').textContent).toContain('YOLO')
     expect(q(el, 'reg-no-deliveries')).toBeNull()

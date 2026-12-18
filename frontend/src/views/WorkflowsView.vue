@@ -24,7 +24,7 @@ import DeleteModal from '../components/DeleteModal.vue'
 import ListGroup from '../components/ListGroup.vue'
 import ListSearch from '../components/ListSearch.vue'
 import LoadingState from '../components/LoadingState.vue'
-import NewWorkflowModal from '../components/NewWorkflowModal.vue'
+import WorkflowModal from '../components/WorkflowModal.vue'
 import PageActionButton from '../components/PageActionButton.vue'
 
 const router = useRouter()
@@ -194,7 +194,7 @@ onWebMCPChange(() => load({ quiet: true }))
       <p v-if="!groups.length" class="px-2 py-6 text-[12px] text-gray-500 dark:text-zinc-400" data-test="workflows-no-match">No workflow matches “{{ q.trim() }}”.</p>
     </div>
 
-    <NewWorkflowModal :show="creating" :events="events" @close="creating = false" @created="onCreated" />
+    <WorkflowModal :show="creating" :events="events" @close="creating = false" @created="onCreated" />
     <DeleteModal :show="!!deleting" title="Delete workflow" :message="deleting ? deleteMessage(deleting) : ''"
       @close="deleting = null" @confirm="remove" />
   </div>

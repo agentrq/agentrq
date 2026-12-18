@@ -170,6 +170,10 @@ func (c *controller) UpdateWorkflow(ctx context.Context, req entity.UpdateWorkfl
 
 	updated, err := c.repository.UpdateWorkflow(ctx, existing)
 	if err != nil {
+		// A rename onto another workflow's name, refused as create refuses it.
+		if isUniqueConstraintErr(err) {
+			return nil, fmt.Errorf("%w: %q", ErrDuplicateName, existing.Name)
+		}
 		return nil, err
 	}
 	return &entity.UpdateWorkflowResponse{Workflow: modelMapper.FromWorkflowModelToWorkflowEntity(updated)}, nil

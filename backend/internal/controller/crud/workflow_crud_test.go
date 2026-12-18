@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -284,6 +285,18 @@ func TestUpdateWorkflow_RepositoryError(t *testing.T) {
 	})
 	if !errors.Is(err, errWorkflowRepo) {
 		t.Errorf("expected the repository error, got %v", err)
+	}
+}
+
+func TestUpdateWorkflow_NameTaken(t *testing.T) {
+	e := newTestController(t)
+	e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(5), testUserID).Return(model.Workflow{ID: 5, Name: "release"}, nil)
+	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any()).Return(model.Workflow{}, gorm.ErrDuplicatedKey)
+	_, err := e.controller.UpdateWorkflow(context.Background(), entity.UpdateWorkflowRequest{
+		ID: 5, UserID: testUserIDStr, Name: strPtr("deploy"),
+	})
+	if !errors.Is(err, ErrDuplicateName) || !strings.Contains(err.Error(), `"deploy"`) {
+		t.Errorf("expected ErrDuplicateName naming deploy, got %v", err)
 	}
 }
 

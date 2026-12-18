@@ -622,7 +622,9 @@ describe('EventDetailView', () => {
     await showTab(el, 'event-tab-triggers')
     q(el, 'triggers-empty-add').click()
     await flush()
-    expect(q(el, 'trigger-add')).toBeNull()
+    // A dialog over the list.
+    expect(q(el, 'trigger-form').getAttribute('role')).toBe('dialog')
+    expect(q(el, 'trigger-form').textContent).toContain('New trigger')
     // A fork is never offered: a merge deletes it, and its triggers with it.
     q(el, 'trigger-target').click()
     await flush()
@@ -659,7 +661,7 @@ describe('EventDetailView', () => {
     expect(el.textContent).toContain('Loading tasks…')
   })
 
-  it('edits a trigger in place of its row', async () => {
+  it('edits a trigger in a dialog, the list staying as it is', async () => {
     const seen = serve(page({ [`PATCH ${E}/triggers/t2`]: [[{ eventTrigger: trigger({ id: 't2', title: 'Renamed' }) }, 200]] }))
     const el = await mount(EventDetailView)
     await showTab(el, 'event-tab-triggers')
@@ -667,9 +669,11 @@ describe('EventDetailView', () => {
     await flush()
     qa(el, 'trigger-edit')[1].click()
     await flush()
-    // One form at a time: the new one closed, the row turned into the form.
+    // One form at a time, the new one closed; every row still shown.
     expect(qa(el, 'trigger-form')).toHaveLength(1)
-    expect(q(qa(el, 'trigger-row')[1], 'trigger-form')).not.toBeNull()
+    expect(q(el, 'trigger-form').textContent).toContain('Edit trigger')
+    expect(qa(el, 'trigger-row')[1].textContent).toContain(q(el, 'trigger-title').value)
+    expect(qa(el, 'trigger-row').some((r) => q(r, 'trigger-form'))).toBe(false)
     type(q(el, 'trigger-title'), 'Renamed')
     q(el, 'trigger-submit').click()
     await flush()
@@ -681,7 +685,11 @@ describe('EventDetailView', () => {
     q(el, 'trigger-add').click()
     await flush()
     expect(qa(el, 'trigger-form')).toHaveLength(1)
-    expect(q(qa(el, 'trigger-row')[0], 'trigger-form')).toBeNull()
+    expect(q(el, 'trigger-form').textContent).toContain('New trigger')
+    // Esc closes it, as every dialog.
+    keydown(q(el, 'trigger-title'), 'Escape')
+    await flush()
+    expect(q(el, 'trigger-form')).toBeNull()
   })
 
   it('deletes a trigger and the event once confirmed', async () => {

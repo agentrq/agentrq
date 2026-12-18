@@ -20,6 +20,7 @@ import {
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
+import DetailActions from '../components/DetailActions.vue'
 import HookIcon from '../components/HookIcon.vue'
 import HookRegistrationForm from '../components/HookRegistrationForm.vue'
 import LoadingState from '../components/LoadingState.vue'
@@ -157,7 +158,8 @@ async function copy() {
 
 const hook = computed(() => hooks.value.find((h) => h.id === reg.value?.hookId) || null)
 const eventName = (eventId) => events.value.find((e) => e.id === eventId)?.name || eventId
-const routes = computed(() => Object.entries(reg.value.routes ?? {}).map(([from, to]) => ({ from, to: eventName(to) })))
+// Each route's event, linked to its page while it is still there.
+const routes = computed(() => Object.entries(reg.value.routes ?? {}).map(([from, to]) => ({ from, to: eventName(to), link: events.value.some((e) => e.id === to) ? `/events/${to}` : '' })))
 const inputRows = computed(() => (hook.value?.inputs ?? []).map((input) => {
   if (input.secret) return { name: input.label || input.name, value: reg.value.secretsSet?.includes(input.name) ? '•••••••• set' : 'not set' }
   const v = reg.value.inputs?.[input.name]
@@ -167,6 +169,11 @@ const counts = computed(() => ({
   failed: deliveries.value.filter((d) => d.status === 'failed').length,
   rejected: deliveries.value.filter((d) => d.status === 'rejected').length,
 }))
+const FILTERS = computed(() => [
+  { value: 'all', label: 'All', test: 'reg-filter-all' },
+  { value: 'failed', label: `Failed ${counts.value.failed}`, test: 'reg-filter-failed' },
+  { value: 'rejected', label: `Rejected ${counts.value.rejected}`, test: 'reg-filter-rejected' },
+])
 const shown = computed(() => filter.value === 'all' ? deliveries.value : deliveries.value.filter((d) => d.status === filter.value))
 
 function when(iso) {
@@ -178,7 +185,6 @@ onWebMCPChange(() => load({ quiet: true }))
 
 const card = 'bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl p-4'
 const heading = 'text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-widest'
-const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/20 disabled:opacity-50'
 const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-50'
 </script>
 
@@ -215,20 +221,8 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
           <span id="reg-enabled-label" class="hidden sm:inline text-[11px] font-bold text-gray-600 dark:text-zinc-300">{{ reg.enabled ? 'Receiving' : 'Off' }}</span>
           <ToggleSwitch data-test="reg-enabled" :model-value="reg.enabled" :disabled="busy" aria-label="Receive requests"
             @update:model-value="toggle" />
-          <div class="flex items-center gap-0.5">
-            <button v-if="hook" data-test="reg-edit" type="button" aria-label="Edit registration" title="Edit registration" @click="startEdit"
-              :class="ICON_BUTTON" class="hover:text-gray-700 dark:hover:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-              </svg>
-            </button>
-            <button data-test="reg-delete" type="button" aria-label="Delete registration" title="Delete registration" :disabled="busy" @click="confirmDelete = true"
-              :class="ICON_BUTTON" class="hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-              </svg>
-            </button>
-          </div>
+          <DetailActions :edit-label="hook ? 'Edit registration' : ''" edit-test="reg-edit" delete-label="Delete registration" delete-test="reg-delete"
+            :disabled="busy" @edit="startEdit" @delete="confirmDelete = true" />
         </div>
       </div>
 
@@ -262,7 +256,8 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
         <section v-else :class="card" class="grid gap-4 sm:grid-cols-2">
           <div class="space-y-1.5" data-test="reg-inputs">
             <p :class="heading">Inputs</p>
-            <dl class="space-y-1.5">
+            <p v-if="!inputRows.length" data-test="reg-no-inputs" class="text-xs text-gray-500 dark:text-zinc-400">None: this hook takes no settings.</p>
+            <dl v-else class="space-y-1.5">
               <div v-for="row in inputRows" :key="row.name" class="text-xs flex gap-2">
                 <dt class="text-gray-500 dark:text-zinc-400 min-w-[7rem]">{{ row.name }}</dt>
                 <dd class="font-mono text-gray-800 dark:text-zinc-200 break-all">{{ row.value }}</dd>
@@ -273,7 +268,8 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
             <p :class="heading">Routes</p>
             <p v-if="!routes.length" class="text-xs text-gray-500 dark:text-zinc-400">Nothing routed: requests are logged but fire no event.</p>
             <p v-for="r in routes" :key="r.from" class="text-xs font-mono text-gray-800 dark:text-zinc-200">
-              {{ r.from }} <span class="text-gray-400">→</span> {{ r.to }}
+              {{ r.from }} <span class="text-gray-400">→</span> <RouterLink v-if="r.link" :to="r.link" data-test="reg-route-event" class="underline decoration-gray-300 dark:decoration-zinc-600 underline-offset-2 hover:decoration-current">{{ r.to }}</RouterLink>
+              <template v-else>{{ r.to }}</template>
               <span v-if="reg.allowAllCommandsEvents?.includes(r.from)" data-test="reg-route-risky" title="An event with a trigger in YOLO mode, which runs every command"
                 class="inline-flex align-middle ml-0.5 text-amber-600 dark:text-amber-300">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
@@ -288,12 +284,7 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
         <section :class="card" class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <p :class="heading">Deliveries</p>
-            <div class="flex gap-1" role="group" aria-label="Show">
-              <button v-for="f in [['all', 'All'], ['failed', `Failed ${counts.failed}`], ['rejected', `Rejected ${counts.rejected}`]]" :key="f[0]"
-                type="button" :data-test="`reg-filter-${f[0]}`" :aria-pressed="filter === f[0]" @click="filter = f[0]"
-                class="px-2 py-1 text-[11px] font-bold rounded-md"
-                :class="filter === f[0] ? 'bg-black text-white dark:bg-white dark:text-black' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800'">{{ f[1] }}</button>
-            </div>
+            <SegmentedControl chat aria-label="Show" :options="FILTERS" v-model="filter" />
           </div>
           <p v-if="!shown.length" data-test="reg-no-deliveries" class="text-xs text-gray-500 dark:text-zinc-400 py-4 text-center">
             {{ deliveries.length ? 'None of these.' : 'No requests yet. Give the provider the URL above.' }}

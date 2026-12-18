@@ -21,11 +21,12 @@ import { notifyWebMCPChange } from '../src/composables/useWebMCPChanges'
 import { focusFirstRow, onListKeydown } from '../src/composables/useListKeys'
 import { MAX_NAME, eventNameProblem, identifierName } from '../src/utils/eventNames'
 import WorkflowsView from '../src/views/WorkflowsView.vue'
-import NewWorkflowModal from '../src/components/NewWorkflowModal.vue'
+import WorkflowModal from '../src/components/WorkflowModal.vue'
 import ListSearch from '../src/components/ListSearch.vue'
 import ListGroup from '../src/components/ListGroup.vue'
 import CountChip from '../src/components/CountChip.vue'
 import HookIcon from '../src/components/HookIcon.vue'
+import DetailActions from '../src/components/DetailActions.vue'
 
 const API = '/api/v1'
 const now = new Date().toISOString()
@@ -254,11 +255,11 @@ describe('WorkflowsView', () => {
   })
 })
 
-describe('NewWorkflowModal', () => {
+describe('WorkflowModal', () => {
   it('says why a name is refused, under the field, and keeps what was typed', async () => {
     const seen = serve({ [`POST ${API}/workflows`]: [[{ error: { message: 'A workflow named release already exists.' } }, 409]] })
     const close = vi.fn()
-    await mount(NewWorkflowModal, { show: true, onClose: close })
+    await mount(WorkflowModal, { show: true, onClose: close })
     const name = q(document.body, 'workflow-name-input')
     expect(document.activeElement).toBe(name)
     // No events given: only Choose later.
@@ -289,7 +290,7 @@ describe('NewWorkflowModal', () => {
       seen.push(url)
       return new Promise((r) => { answer = r })
     }))
-    await mount(NewWorkflowModal, { show: true, events })
+    await mount(WorkflowModal, { show: true, events })
     type(q(document.body, 'workflow-name-input'), 'release')
     q(document.body, 'workflow-submit').click()
     await flush()
@@ -300,6 +301,82 @@ describe('NewWorkflowModal', () => {
     answer(new Response(JSON.stringify({ workflow: { id: 'wf9', name: 'release' } }), { status: 201 }))
     await flush()
     expect(q(document.body, 'workflow-submit').textContent.trim()).toBe('Create workflow')
+  })
+})
+
+describe('WorkflowModal, editing', () => {
+  it('starts from the workflow, saves one change at a time, and says a refusal under the name', async () => {
+    let answer
+    const seen = []
+    vi.stubGlobal('fetch', vi.fn((url, init = {}) => {
+      seen.push({ url, init })
+      return new Promise((r) => { answer = r })
+    }))
+    const saved = vi.fn()
+    await mount(WorkflowModal, { show: true, events, workflow: { id: 'wf1', name: 'release', description: 'Ship it' }, onSaved: saved })
+    const dialog = q(document.body, 'workflow-modal')
+    expect(dialog.textContent).toContain('Edit workflow')
+    expect(dialog.textContent).not.toContain('A task set to run it')
+    const name = q(dialog, 'workflow-name-input')
+    expect(name.value).toBe('release')
+    expect(q(dialog, 'workflow-description-input').value).toBe('Ship it')
+    // A workflow without a start event has none to show.
+    const start = q(dialog, 'workflow-start-input')
+    expect(start.value).toBe('')
+    expect(start.options[0].textContent).toBe('None: nothing can run it')
+    expect(q(dialog, 'workflow-submit').textContent.trim()).toBe('Save changes')
+
+    q(dialog, 'workflow-submit').click()
+    await flush()
+    expect(q(dialog, 'workflow-submit').textContent.trim()).toBe('Saving…')
+    keydown(q(dialog, 'workflow-description-input'), 'Enter', { metaKey: true })
+    await flush()
+    expect(seen).toHaveLength(1)
+    expect(seen[0].url).toBe(`${API}/workflows/wf1`)
+    expect(seen[0].init.method).toBe('PATCH')
+    expect(JSON.parse(seen[0].init.body)).toEqual({ name: 'release', description: 'Ship it', startEventId: '' })
+    answer(new Response(JSON.stringify({ error: { message: 'name already exists: "release"' } }), { status: 409 }))
+    await flush()
+    expect(errorFor(name).textContent.trim()).toBe('name already exists: "release"')
+    expect(saved).not.toHaveBeenCalled()
+
+    // A reply that is not JSON still says what failed.
+    q(dialog, 'workflow-submit').click()
+    await flush()
+    answer(new Response('bad gateway', { status: 502 }))
+    await flush()
+    expect(errorFor(name).textContent.trim()).toBe('Failed to update workflow (502)')
+
+    q(dialog, 'workflow-submit').click()
+    await flush()
+    answer(new Response(JSON.stringify({ workflow: { id: 'wf1', name: 'release', description: 'Ship it' } }), { status: 200 }))
+    await flush()
+    expect(saved).toHaveBeenCalledWith({ id: 'wf1', name: 'release', description: 'Ship it' })
+  })
+
+  it('shows the start event it has', async () => {
+    await mount(WorkflowModal, { show: true, events, workflow: { id: 'wf1', name: 'release', description: '', startEventId: events[0].id } })
+    expect(q(document.body, 'workflow-start-input').value).toBe(events[0].id)
+  })
+})
+
+describe('DetailActions', () => {
+  it('draws Edit only when it has a label, then Delete, and says which was pressed', async () => {
+    const edit = vi.fn()
+    const remove = vi.fn()
+    const el = await mount(DetailActions, { editLabel: 'Edit thing', editTest: 'x-edit', deleteLabel: 'Delete thing', deleteTest: 'x-delete', onEdit: edit, onDelete: remove })
+    const buttons = [...el.querySelectorAll('button')]
+    expect(buttons.map((b) => [b.dataset.test, b.getAttribute('aria-label'), b.title])).toEqual([
+      ['x-edit', 'Edit thing', 'Edit thing'],
+      ['x-delete', 'Delete thing', 'Delete thing'],
+    ])
+    buttons[0].click()
+    buttons[1].click()
+    expect(edit).toHaveBeenCalledOnce()
+    expect(remove).toHaveBeenCalledOnce()
+
+    const bare = await mount(DetailActions, { deleteLabel: 'Delete thing', disabled: true })
+    expect([...bare.querySelectorAll('button')].map((b) => [b.getAttribute('aria-label'), b.disabled])).toEqual([['Delete thing', true]])
   })
 })
 
