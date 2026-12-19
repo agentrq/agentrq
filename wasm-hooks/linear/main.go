@@ -8,6 +8,7 @@
 package main
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -25,7 +26,7 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "linear",
-	Version:     "1.1.0",
+	Version:     "1.1.1",
 	Icon:        sdk.SVGIcon(icon),
 	Description: "Linear issues and comments, from a Linear webhook. Checks Linear-Signature.",
 	Inputs: []sdk.Input{
@@ -148,14 +149,7 @@ func handle(in sdk.In) sdk.Result {
 // header of its own, which the signature does not cover: either is a
 // duplicate. Only a body naming no change falls back to that header.
 func dedupKey(in sdk.In, p payload, d *data) string {
-	key := in.Request.Header("Linear-Delivery")
-	if d.ID != "" && d.UpdatedAt != "" {
-		key = cut(p.Type+":"+p.Action+":"+d.ID+":"+d.UpdatedAt, 255, "")
-	}
-	if len(key) > 255 {
-		return ""
-	}
-	return key
+	return cmp.Or(sdk.DedupKey(p.Type, p.Action, d.ID, d.UpdatedAt), sdk.DedupKey(in.Request.Header("Linear-Delivery")))
 }
 
 // subjectIssue is the issue an event is about: the data itself, or the

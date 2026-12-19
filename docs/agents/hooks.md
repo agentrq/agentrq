@@ -44,6 +44,9 @@ only while `hooks.allowUserHooks` is on.
 - **An update checks only the fields it sends.** A route's event may be
   deleted since, and an upgrade may drop an input; re-checking the stored ones
   would refuse even a toggle. A hook is given only the inputs it declares.
+- **A built-in hook's dedup key comes from the signed body**, never only from
+  a delivery-id header: the signature does not cover it, so whoever holds the
+  URL could resend a signed body under a new one and fire it again.
 - **The validation lives in the hook, not the server.** A new signing scheme is
   a new hook; never teach the server a provider's format.
 - **A hook runs in a fresh instance for every request**, with no filesystem,

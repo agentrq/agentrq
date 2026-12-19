@@ -240,3 +240,50 @@ func TestDependabotAlerts(t *testing.T) {
 	none(t, handle(in))
 	none(t, handle(delivery("dependabot_alert", `{"action":"created","repository":{"full_name":"o/r"}}`)))
 }
+
+// The dedup key comes from the signed body, so a body sent again under
+// another X-GitHub-Delivery is still a duplicate, while what may happen twice
+// (a re-run, a review re-requested, a label added again) is told apart.
+func TestTheDedupKeyComesFromTheSignedBody(t *testing.T) {
+	const repo = `"repository":{"full_name":"Agentrq/Agentrq"}`
+	pr := func(action, extra string) string {
+		return `{"action":"` + action + `",` + repo + `,"pull_request":{"number":7,"title":"T","updated_at":"2026-12-19T05:00:00Z","user":{"login":"octocat"},"base":{"ref":"main"},"head":{"ref":"f"}}` + extra + `}`
+	}
+	for _, c := range []struct{ kind, body, want string }{
+		{"workflow_run", `{"action":"completed",` + repo + `,"workflow_run":{"id":99,"run_attempt":2,"name":"test","head_branch":"main","conclusion":"failure"}}`, "run:agentrq/agentrq:99:2"},
+		{"workflow_run", `{"action":"completed",` + repo + `,"workflow_run":{"id":99,"run_attempt":1,"name":"test","head_branch":"main","conclusion":"success"}}`, "run:agentrq/agentrq:99:1"},
+		{"pull_request", pr("opened", ""), "pr:agentrq/agentrq:7:opened"},
+		{"pull_request", pr("review_requested", `,"requested_reviewer":{"login":"ada"}`), "pr:agentrq/agentrq:7:review_requested:ada:2026-12-19T05:00:00Z"},
+		{"pull_request", pr("review_requested", `,"requested_team":{"slug":"core"}`), "pr:agentrq/agentrq:7:review_requested:team/core:2026-12-19T05:00:00Z"},
+		{"pull_request", pr("labeled", `,"label":{"name":"code-review"}`), "pr:agentrq/agentrq:7:labeled:code-review:2026-12-19T05:00:00Z"},
+		{"issues", `{"action":"opened",` + repo + `,"issue":{"number":12,"title":"T","user":{"login":"o"}}}`, "issue:agentrq/agentrq:12:opened"},
+		{"release", `{"action":"published",` + repo + `,"release":{"id":5,"tag_name":"v1"}}`, "release:agentrq/agentrq:5:published"},
+		{"push", `{` + repo + `,"ref":"refs/heads/main","before":"aaa","after":"bbb","commits":[{"id":"bbb","message":"m"}]}`, "push:agentrq/agentrq:refs/heads/main:aaa:bbb"},
+		{"dependabot_alert", `{"action":"reopened",` + repo + `,"alert":{"number":3,"updated_at":"2026-12-19T06:00:00Z"}}`, "alert:agentrq/agentrq:3:reopened:2026-12-19T06:00:00Z"},
+	} {
+		for _, header := range []string{"d-1", "replayed", ""} {
+			in := delivery(c.kind, c.body)
+			in.Request.Headers["x-github-delivery"] = []string{header}
+			if e := one(t, handle(in)); e.DedupKey != c.want {
+				t.Errorf("%s with X-GitHub-Delivery %q: key %q, want %q", c.kind, header, e.DedupKey, c.want)
+			}
+		}
+	}
+	// A body that does not say falls back to X-GitHub-Delivery, cut to what
+	// the server takes.
+	for kind, body := range map[string]string{
+		"workflow_run":     `{"action":"completed",` + repo + `,"workflow_run":{"run_attempt":1,"name":"test","head_branch":"main","conclusion":"failure"}}`,
+		"pull_request":     pr("review_requested", ""),
+		"release":          `{"action":"published",` + repo + `,"release":{"tag_name":"v1"}}`,
+		"dependabot_alert": `{"action":"created",` + repo + `,"alert":{"number":3}}`,
+	} {
+		if e := one(t, handle(delivery(kind, body))); e.DedupKey != "d-1" {
+			t.Errorf("%s without its ids: key %q, want the header's", kind, e.DedupKey)
+		}
+	}
+	in := delivery("pull_request", pr("review_requested", ""))
+	in.Request.Headers["x-github-delivery"] = []string{strings.Repeat("x", 300)}
+	if e := one(t, handle(in)); len(e.DedupKey) > sdk.MaxDedupKeyLength {
+		t.Errorf("a long header gave a %d-byte key", len(e.DedupKey))
+	}
+}

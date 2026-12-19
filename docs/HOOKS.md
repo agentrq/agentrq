@@ -111,7 +111,7 @@ Set it up in Sentry and in AgentRQ, in this order:
 3. Back in the Sentry integration, set **Webhook URL** to the payload URL, `agentrq_hook_token` included. Under **Permissions**, give **Issue & Event** read access. Under **Webhooks**, tick **issue**, **error** and **comment** as you need them, and turn on **Alert Rule Action** to send issue and metric alerts. **Save Changes**.
 4. For alerts, add an action that sends a notification via the integration to an issue or metric alert rule.
 
-Every payload has the issue's or event's title, culprit, level and link; a metric alert's has its title, description and link. **Project slugs** limits it to the projects it lists, such as `backend`; left empty, every project counts. A delivery that comes again with the same `Request-ID` header fires nothing the second time.
+Every payload has the issue's or event's title, culprit, level and link; a metric alert's has its title, description and link. **Project slugs** limits it to the projects it lists, such as `backend`; left empty, every project counts. A new issue, an error, an alert an error fired and a comment fire once, however often the same request comes; an issue's later changes and a metric alert fire nothing a second time for the same `Request-ID` header.
 
 ### `generic`
 
@@ -162,7 +162,7 @@ When the server allows it (`AGENTRQ_HOOKS_ALLOW_USER_HOOKS=true`), **Events → 
 A hook is a WASI preview1 program, written in any language that compiles to `wasip1`. It runs in a sandbox, a fresh one for every request: no files, no network, no environment, 32 MiB of memory and 250 ms. It is called two ways:
 
 - **`manifest`**: it prints its name, version, inputs and events as JSON. It must declare at least one input that is both `secret` and `required`, and check it, because the URL's id alone can be guessed. A secret input marked `fromProvider` is one the service issues: the form asks for it to be pasted, and offers no Generate.
-- **`handle`**: it reads `{registrationId, request, inputs, now}` on stdin and prints `{accept, reason, events}`. Each event has a `name` the manifest declares, and optionally a `dedupKey`, a `subject` (one line of at most 76 characters that a trigger's title takes through `{{EVENT_SUBJECT}}`; `sdk.Subject` makes one), a `payload` (a string or any JSON value) and a `faq`.
+- **`handle`**: it reads `{registrationId, request, inputs, now}` on stdin and prints `{accept, reason, events}`. Each event has a `name` the manifest declares, and optionally a `dedupKey` (at most 255 bytes: an event whose key was seen before fires nothing; make it from the signed body, as `sdk.DedupKey` does, since anyone holding the hook's URL can resend a signed body under a header of their choosing), a `subject` (one line of at most 76 characters that a trigger's title takes through `{{EVENT_SUBJECT}}`; `sdk.Subject` makes one), a `payload` (a string or any JSON value) and a `faq`.
 
 In Go, the SDK in [`wasm-hooks/sdk`](../wasm-hooks/sdk) does the plumbing:
 

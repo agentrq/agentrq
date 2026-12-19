@@ -142,7 +142,7 @@ func TestBuiltInSentryHookRunsOnTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Accept || len(res.Events) != 1 || res.Events[0].Name != "issue.created" || res.Events[0].DedupKey != "r-1" ||
+	if !res.Accept || len(res.Events) != 1 || res.Events[0].Name != "issue.created" || res.Events[0].DedupKey != "issue:42:created" ||
 		!strings.HasPrefix(res.Events[0].Payload, "Sentry issue WEB-1 created in web") {
 		t.Errorf("result = %+v", res)
 	}

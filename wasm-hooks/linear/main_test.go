@@ -408,8 +408,8 @@ func TestCommentKeywords(t *testing.T) {
 func TestDedupKey(t *testing.T) {
 	in := issueEvent("create", "")
 	in.Request.Headers["linear-delivery"] = []string{strings.Repeat("x", 256)}
-	if e := one(t, handle(in)); e.DedupKey != "" {
-		t.Errorf("an over-long delivery id was kept: %q", e.DedupKey)
+	if e := one(t, handle(in)); len(e.DedupKey) > sdk.MaxDedupKeyLength || !strings.HasPrefix(e.DedupKey, "sha256:") {
+		t.Errorf("an over-long delivery id gave the key %q", e.DedupKey)
 	}
 	delete(in.Request.Headers, "linear-delivery")
 	if e := one(t, handle(in)); e.DedupKey != "" {
@@ -502,8 +502,8 @@ func TestTheDedupKeyComesFromTheSignedBody(t *testing.T) {
 		t.Errorf("no updatedAt gave the key %q", e.DedupKey)
 	}
 	long := strings.Replace(body, `"id":"i-1"`, `"id":"`+strings.Repeat("i", 300)+`"`, 1)
-	if e := one(t, handle(webhook(long))); len(e.DedupKey) != 255 {
-		t.Errorf("a long id made a %d-byte key", len(e.DedupKey))
+	if e := one(t, handle(webhook(long))); len(e.DedupKey) > sdk.MaxDedupKeyLength || !strings.HasPrefix(e.DedupKey, "sha256:") {
+		t.Errorf("a long id made the key %q", e.DedupKey)
 	}
 }
 

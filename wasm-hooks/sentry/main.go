@@ -23,7 +23,7 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "sentry",
-	Version:     "1.1.0",
+	Version:     "1.2.0",
 	Icon:        sdk.SVGIcon(icon),
 	Description: "Issues, errors, issue and metric alerts, and comments. Checks Sentry-Hook-Signature.",
 	Inputs: []sdk.Input{
@@ -122,6 +122,7 @@ type payload struct {
 		} `json:"metric_alert"`
 		// A comment's.
 		Comment     *string `json:"comment"`
+		CommentID   id      `json:"comment_id"`
 		IssueID     id      `json:"issue_id"`
 		ProjectSlug string  `json:"project_slug"`
 	} `json:"data"`
@@ -140,8 +141,28 @@ func handle(in sdk.In) sdk.Result {
 		// installation, an action of no interest, or a project not watched.
 		return sdk.Accept()
 	}
-	ev.DedupKey = in.Request.Header("Request-ID")
+	ev.DedupKey = cmp.Or(dedupKey(ev.Name, p), sdk.DedupKey(in.Request.Header("Request-ID")))
 	return sdk.Accept(*ev)
+}
+
+// dedupKey names what an event is about from the signed body: Request-ID is
+// not signed, so a body sent again under a new one would otherwise fire
+// again. Only what happens once has a key here: an issue made, an error, an
+// alert fired by an error, a comment. An issue's later changes and a metric
+// alert's carry no mark of which change they are, so they keep Request-ID.
+func dedupKey(name string, p payload) string {
+	d := p.Data
+	switch name {
+	case "issue.created":
+		return sdk.DedupKey("issue", string(d.Issue.ID), "created")
+	case "error.created":
+		return sdk.DedupKey("error", d.Error.EventID)
+	case "alert.triggered":
+		return sdk.DedupKey("alert", d.Event.EventID, d.TriggeredRule)
+	case "comment.created":
+		return sdk.DedupKey("comment", string(d.CommentID))
+	}
+	return ""
 }
 
 func toEvent(resource string, p payload, projects []string) *sdk.Out {

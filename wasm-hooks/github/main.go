@@ -8,11 +8,13 @@
 package main
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/agentrq/agentrq/wasm-hooks/sdk"
@@ -23,7 +25,7 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "github",
-	Version:     "1.4.0",
+	Version:     "1.5.0",
 	Icon:        sdk.SVGIcon(icon),
 	Description: "CI runs, pull requests, issues, releases, pushes and Dependabot alerts. Checks X-Hub-Signature-256.",
 	Inputs: []sdk.Input{
@@ -60,6 +62,8 @@ type payload struct {
 	Action      string `json:"action"`
 	Repository  repo   `json:"repository"`
 	WorkflowRun *struct {
+		ID         int64  `json:"id"`
+		RunAttempt int    `json:"run_attempt"`
 		Name       string `json:"name"`
 		HeadBranch string `json:"head_branch"`
 		HeadSHA    string `json:"head_sha"`
@@ -73,11 +77,12 @@ type payload struct {
 		} `json:"head_commit"`
 	} `json:"workflow_run"`
 	PullRequest *struct {
-		Number  int    `json:"number"`
-		Title   string `json:"title"`
-		HTMLURL string `json:"html_url"`
-		User    user   `json:"user"`
-		Base    struct {
+		Number    int    `json:"number"`
+		Title     string `json:"title"`
+		HTMLURL   string `json:"html_url"`
+		UpdatedAt string `json:"updated_at"`
+		User      user   `json:"user"`
+		Base      struct {
 			Ref string `json:"ref"`
 		} `json:"base"`
 		Head struct {
@@ -85,7 +90,10 @@ type payload struct {
 		} `json:"head"`
 	} `json:"pull_request"`
 	RequestedReviewer *user `json:"requested_reviewer"`
-	Label             struct {
+	RequestedTeam     *struct {
+		Slug string `json:"slug"`
+	} `json:"requested_team"`
+	Label struct {
 		Name string `json:"name"`
 	} `json:"label"`
 	Issue *struct {
@@ -95,11 +103,14 @@ type payload struct {
 		User    user   `json:"user"`
 	} `json:"issue"`
 	Release *struct {
+		ID      int64  `json:"id"`
 		TagName string `json:"tag_name"`
 		Name    string `json:"name"`
 		HTMLURL string `json:"html_url"`
 	} `json:"release"`
 	Ref     string `json:"ref"`
+	Before  string `json:"before"`
+	After   string `json:"after"`
 	Compare string `json:"compare"`
 	Pusher  struct {
 		Name string `json:"name"`
@@ -111,6 +122,7 @@ type payload struct {
 	Alert *struct {
 		Number     int    `json:"number"`
 		HTMLURL    string `json:"html_url"`
+		UpdatedAt  string `json:"updated_at"`
 		Dependency struct {
 			Package struct {
 				Ecosystem string `json:"ecosystem"`
@@ -156,8 +168,51 @@ func handle(in sdk.In) sdk.Result {
 		// watched.
 		return sdk.Accept()
 	}
-	ev.DedupKey = in.Request.Header("X-GitHub-Delivery")
+	ev.DedupKey = cmp.Or(dedupKey(ev.Name, p), sdk.DedupKey(in.Request.Header("X-GitHub-Delivery")))
 	return sdk.Accept(*ev)
+}
+
+// dedupKey names what an event is about from the signed body, which GitHub
+// sends again unchanged when it redelivers: X-GitHub-Delivery is not signed,
+// so a body sent again under a new one would otherwise fire again. What may
+// happen twice, a run re-run or a review re-requested, is told apart by its
+// attempt or the time it changed the pull request. "" when the body does not
+// say.
+func dedupKey(name string, p payload) string {
+	repo := strings.ToLower(p.Repository.FullName)
+	switch name {
+	case "ci.failed", "ci.succeeded":
+		r := p.WorkflowRun
+		return sdk.DedupKey("run", repo, id(r.ID), id(int64(r.RunAttempt)))
+	case "pr.opened":
+		return sdk.DedupKey("pr", repo, id(int64(p.PullRequest.Number)), "opened")
+	case "pr.review_requested":
+		who := ""
+		if p.RequestedReviewer != nil {
+			who = p.RequestedReviewer.Login
+		} else if p.RequestedTeam != nil {
+			who = "team/" + p.RequestedTeam.Slug
+		}
+		return sdk.DedupKey("pr", repo, id(int64(p.PullRequest.Number)), "review_requested", who, p.PullRequest.UpdatedAt)
+	case "pr.labeled":
+		return sdk.DedupKey("pr", repo, id(int64(p.PullRequest.Number)), "labeled", p.Label.Name, p.PullRequest.UpdatedAt)
+	case "issue.opened":
+		return sdk.DedupKey("issue", repo, id(int64(p.Issue.Number)), "opened")
+	case "release.published":
+		return sdk.DedupKey("release", repo, id(p.Release.ID), "published")
+	case "push":
+		return sdk.DedupKey("push", repo, p.Ref, p.Before, p.After)
+	default: // dependabot.alert
+		return sdk.DedupKey("alert", repo, id(int64(p.Alert.Number)), p.Action, p.Alert.UpdatedAt)
+	}
+}
+
+// id is a positive id as text, or "" for none.
+func id(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(n, 10)
 }
 
 // filters are the registration's inputs that narrow what fires.
