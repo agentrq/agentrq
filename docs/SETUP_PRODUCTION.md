@@ -346,7 +346,7 @@ any domain that is not on the internet.
 
 - **Slack.** A Slack app has one request URL, so create one Slack app per
   region, with that region's app host in every URL of
-  [the Slack guide](../integrations/slack/README.md), and set its credentials
+  [the Slack guide](SLACK.md), and set its credentials
   on that region's `/admin/config`.
 - **Hooks** and **invitations** give out links at the region's app host:
   nothing to set.

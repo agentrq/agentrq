@@ -377,7 +377,7 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 
 集成能力包括：
 
-- [Slack Integration](integrations/slack/README.md)
+- [Slack Integration](docs/SLACK.md)
 - SMTP 邮件通知
 - Web Push / PWA 原生推送
 
