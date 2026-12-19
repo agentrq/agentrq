@@ -59,6 +59,8 @@ func (l *link) SetMode(_ context.Context, acpSessionID, modeID string) bool {
 	return l.e.setMode(acpSessionID, modeID)
 }
 
+func (l *link) Holds(taskID int64) bool { return l.e.q.owns(taskID) }
+
 func (l *link) Dispatch(taskID int64) (bool, int) {
 	if l.e.q.owns(taskID) || l.e.ownsTask(taskID) {
 		return true, 0

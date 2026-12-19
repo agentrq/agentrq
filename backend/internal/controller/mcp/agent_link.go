@@ -100,6 +100,16 @@ func (ps *WorkspaceServer) pickLinkFor(taskID, agentID int64) agentlink.Link {
 	return best
 }
 
+// linkHolding is the attached link with a turn for the task queued or
+// running, if any.
+func (ps *WorkspaceServer) linkHolding(taskID int64) (agentlink.Link, bool) {
+	links := ps.agentLinks()
+	if i := slices.IndexFunc(links, func(l agentlink.Link) bool { return l.Holds(taskID) }); i >= 0 {
+		return links[i], true
+	}
+	return nil, false
+}
+
 // refreshConnected publishes agent.connected when the combined answer — any
 // MCP stream, or any link — changes, and only then. Holding connectedMu while
 // recomputing is what keeps a stream ending and a link attaching at the same

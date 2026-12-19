@@ -39,6 +39,9 @@ type Link interface {
 	// and how many more turns it could start right now: 1 when it is idle,
 	// else 0, since a link runs one turn at a time.
 	Dispatch(taskID int64) (owns bool, free int)
+	// Holds says whether the link has a turn for the task queued or
+	// running: the task is in the agent's hands, even before it is ongoing.
+	Holds(taskID int64) bool
 	// Token is the workspace token the link's bridge presented, which its
 	// agent is handed for the workspace's tools. An MCP stream opened with it
 	// is that agent fetching its tools, never another agent.

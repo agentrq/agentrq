@@ -1979,8 +1979,16 @@ watch(() => queuedMessages.value.length, (now, before) => {
 // the transition rather than on the value, because `agentWorking` is also
 // false while the task is still loading, and sending then would post into a
 // turn that is in fact running.
+//
+// A turn starting while a message is held for the send delay (one the person
+// did not start: the footer marks it) takes the message into the queue
+// rather than let the countdown post it into that turn.
 watch(agentWorking, (working, wasWorking) => {
   if (wasWorking && !working) sendNextQueued();
+  if (!wasWorking && working && pendingSend.value) {
+    const held = takeBackHeldMessage();
+    queueMessage({ text: held.text, atts: held.atts });
+  }
 });
 
 // A teammate's task: through the team, never the cache (it holds your own

@@ -31,24 +31,26 @@ type recorder struct {
 	links     []agentlink.Link
 	replies   []string // "taskID|text"
 	telemetry []agentlink.TelemetryReport
-	models    []agentlink.ModelsReport
-	effort    []agentlink.EffortReport
-	commands  []agentlink.CommandsReport
-	ongoing   []int64
-	offers    int
-	identity  []agentlink.IdentityReport
-	detached  []string
-	log       []string
-	connects  int
-	turns     int
-	logouts   int
-	failReply error
-	failMark  error
-	failBlock error
-	blocked   []int64
-	ended     []int64 // tasks BlockEndedTask was asked about
-	endedNot  bool    // BlockEndedTask answers that it left the task alone
-	failEnd   error
+	// turnStarts are the "turn" reports, each turn's start.
+	turnStarts []agentlink.TelemetryReport
+	models     []agentlink.ModelsReport
+	effort     []agentlink.EffortReport
+	commands   []agentlink.CommandsReport
+	ongoing    []int64
+	offers     int
+	identity   []agentlink.IdentityReport
+	detached   []string
+	log        []string
+	connects   int
+	turns      int
+	logouts    int
+	failReply  error
+	failMark   error
+	failBlock  error
+	blocked    []int64
+	ended      []int64 // tasks BlockEndedTask was asked about
+	endedNot   bool    // BlockEndedTask answers that it left the task alone
+	failEnd    error
 	// endedUnnamed: BlockEndedTask was called without the agent's context.
 	endedUnnamed bool
 	leftTo       []int64              // what TasksLeftTo hands over
@@ -168,6 +170,11 @@ func (r *recorder) ends(taskID int64) int {
 func (r *recorder) HandleAgentTelemetry(_ context.Context, _ string, p agentlink.TelemetryReport) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if p.Kind == "turn" {
+		// A mark on the footer, nothing the human reads: kept apart.
+		r.turnStarts = append(r.turnStarts, p)
+		return
+	}
 	r.telemetry = append(r.telemetry, p)
 	r.log = append(r.log, p.Kind+":"+p.Text)
 }
@@ -1204,6 +1211,32 @@ func TestEngine(t *testing.T) {
 		}
 	})
 
+	// A turn nobody started with a message (a task pushed twice, a status
+	// check, a cut turn carried on) is seen by the composer only through
+	// this mark; one a Stop skips never started.
+	t.Run("a turn marks its start before its prompt, and a skipped one marks none", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "first")
+		p := a.expect("session/prompt")
+		rec.read(func() {
+			if len(rec.turnStarts) != 1 || rec.turnStarts[0].TaskID != b62(42) || rec.turnStarts[0].SessionID != "idle-1" {
+				t.Fatalf("turn starts were %+v before the prompt, want task 42's on its session", rec.turnStarts)
+			}
+		})
+		l.DeliverTask(context.Background(), 43, "waiting")
+		l.CancelTask(context.Background(), 43)
+		a.answer(p, `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.offers >= 2 })
+		a.quiet()
+		rec.read(func() {
+			if len(rec.turnStarts) != 1 {
+				t.Fatalf("turn starts were %+v, want none for the skipped turn", rec.turnStarts)
+			}
+		})
+	})
+
 	t.Run("a Stop before the turn starts skips it", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgent(t, rec)
@@ -1299,13 +1332,22 @@ func TestEngine(t *testing.T) {
 		if owns, free := l.Dispatch(42); owns || free != 1 {
 			t.Fatalf("Dispatch(42) on an idle link was (%v, %d), want (false, 1)", owns, free)
 		}
+		if l.Holds(42) {
+			t.Fatal("an idle link holds task 42")
+		}
 		l.DeliverTask(context.Background(), 42, "go")
 		p := a.expect("session/prompt")
 		if owns, free := l.Dispatch(43); owns || free != 0 {
 			t.Fatalf("Dispatch(43) mid-turn was (%v, %d), want (false, 0)", owns, free)
 		}
+		if !l.Holds(42) || l.Holds(43) {
+			t.Fatalf("mid-turn Holds(42)=%v Holds(43)=%v, want only the running task held", l.Holds(42), l.Holds(43))
+		}
 		a.answer(p, `{"stopReason":"end_turn"}`)
 		rec.wait(t, func() bool { return rec.offers == 2 })
+		if l.Holds(42) {
+			t.Fatal("the link still holds task 42 after its turn ended")
+		}
 		if owns, _ := l.Dispatch(42); !owns {
 			t.Fatal("Dispatch did not see the session the task ran on")
 		}

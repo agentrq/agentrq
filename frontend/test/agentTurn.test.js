@@ -240,6 +240,54 @@ describe('agentIsWorking', () => {
     expect(agentIsWorking({ task: ongoing, workspace: gateway, messages: null })).toBe(true)
     expect(agentIsWorking()).toBe(false)
   })
+
+  // The bug: a turn nobody sent a message for (the task handed over twice,
+  // a status check, a cut turn carried on) left the composer idle, and a
+  // message sent then waited on the server behind it, unseen by the agent.
+  // The engine marks every turn's start on the footer; its end clears it.
+  describe('a turn the footer marks as started', () => {
+    const native = { ...gateway, agentEndsTurns: true }
+    const ended = (id, reportedAt) => ({ id, sender: 'agent', metadata: { type: 'agent_usage', reportedAt } })
+    const marked = (id, reportedAt, turnStartedAt) => ({ id, sender: 'agent', metadata: { type: 'agent_usage', reportedAt, turnStartedAt } })
+    const spoke = { id: 'h1', sender: 'human', text: 'hi', createdAt: '2026-12-19T17:00:00Z' }
+
+    it('is working though nobody spoke since the last turn ended', () => {
+      const messages = [spoke, marked('u1', '2026-12-19T17:01:00Z', '2026-12-19T17:02:00Z')]
+
+      expect(agentIsWorking({ task: ongoing, workspace: native, messages })).toBe(true)
+      expect(agentIsBusy({ task: ongoing, workspace: native, messages })).toBe(true)
+    })
+
+    it('is working from a mark on a footer the turn has not yet reported on', () => {
+      expect(agentIsWorking({ task: ongoing, workspace: native, messages: [marked('u1', undefined, '2026-12-19T17:02:00Z'), fromAgent()] })).toBe(true)
+    })
+
+    it('has ended once the footer is reported after the mark, or the mark is cleared', () => {
+      const after = [spoke, marked('u1', '2026-12-19T17:03:00Z', '2026-12-19T17:02:00Z')]
+      const cleared = [spoke, marked('u1', '2026-12-19T17:03:00Z', null)]
+      const garbled = [spoke, marked('u1', '2026-12-19T17:03:00Z', 'not a time')]
+
+      for (const messages of [after, cleared, garbled]) {
+        expect(agentIsWorking({ task: ongoing, workspace: native, messages })).toBe(false)
+      }
+    })
+
+    // A mark whose turn never ended (the server killed mid-turn, an agent
+    // that cannot carry on) must not hold the composer with no agent there.
+    it('is ignored while no agent is connected', () => {
+      const messages = [spoke, marked('u1', '2026-12-19T17:01:00Z', '2026-12-19T17:02:00Z')]
+
+      expect(agentIsWorking({ task: ongoing, workspace: { ...native, agentConnected: false }, messages })).toBe(false)
+    })
+
+    // A server restart starts a footer of its own: the one before it may
+    // have been left marked, and says nothing of now.
+    it('reads only the latest footer', () => {
+      const messages = [spoke, marked('u1', undefined, '2026-12-19T17:02:00Z'), ended('u2', '2026-12-19T17:05:00Z')]
+
+      expect(agentIsWorking({ task: ongoing, workspace: native, messages })).toBe(false)
+    })
+  })
 })
 
 describe('what the composer says', () => {
@@ -330,6 +378,15 @@ describe('turnStartedAt', () => {
       { sender: 'slack', createdAt: '2026-10-11T10:02:00Z' },
     ]
     expect(turnStartedAt(messages)).toBe(Date.parse('2026-10-11T10:02:00Z'))
+  })
+
+  it('is when the footer marks a turn started, if that is later than the last person spoke', () => {
+    const footer = (turnStartedAt) => ({ sender: 'agent', metadata: { type: 'agent_usage', reportedAt: '2026-10-11T10:01:00Z', turnStartedAt } })
+    const human = { sender: 'human', createdAt: '2026-10-11T10:00:00Z' }
+
+    expect(turnStartedAt([human, footer('2026-10-11T10:05:00Z')])).toBe(Date.parse('2026-10-11T10:05:00Z'))
+    expect(turnStartedAt([footer('2026-10-11T10:05:00Z')])).toBe(Date.parse('2026-10-11T10:05:00Z'))
+    expect(turnStartedAt([footer('2026-10-11T10:05:00Z'), { sender: 'human', createdAt: '2026-10-11T10:06:00Z' }])).toBe(Date.parse('2026-10-11T10:06:00Z'))
   })
 
   it('is null when nobody has spoken', () => {

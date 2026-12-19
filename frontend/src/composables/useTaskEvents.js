@@ -96,11 +96,16 @@ function keepWriters(current, incoming) {
   return kept ? out : incoming;
 }
 
-/** When a usage footer was last revised, or null for any other message. */
+/**
+ * When a usage footer was last revised, or null for any other message: at a
+ * turn's end (`reportedAt`) or at its start (`turnStartedAt`), whichever is
+ * later.
+ */
 function footerReportedAt(message) {
   if (message.metadata?.type !== 'agent_usage') return null;
-  const at = Date.parse(message.metadata.reportedAt);
-  return Number.isFinite(at) ? at : null;
+  const times = [message.metadata.reportedAt, message.metadata.turnStartedAt]
+    .map((v) => Date.parse(v ?? '')).filter(Number.isFinite);
+  return times.length ? Math.max(...times) : null;
 }
 
 /**

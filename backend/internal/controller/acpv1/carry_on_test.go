@@ -62,6 +62,10 @@ func TestCarryOn(t *testing.T) {
 			if rec.cutAsked != "example-agent" || !slices.Equal(rec.log, []string{"reply:Back on it.", "usage:"}) {
 				t.Fatalf("asked about %q and the human read %q, want example-agent's cut turns and only the agent's answer", rec.cutAsked, rec.log)
 			}
+			// No message starts it, so the composer knows of it only by this.
+			if len(rec.turnStarts) != 1 || rec.turnStarts[0].TaskID != b62(42) {
+				t.Fatalf("turn starts were %+v, want the carrying on's", rec.turnStarts)
+			}
 		})
 		// Tried once: the mark goes before the carrying on, which sets none, so
 		// a carrying on cut off again is not handed back on the next connect.
