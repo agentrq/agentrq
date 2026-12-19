@@ -5213,6 +5213,11 @@ components:
             person, as its machine's agentrqd last said. Absent when not, and
             from a write's answer, which does not read it.
         agentSupportsStop: { type: boolean }
+        agentEndsTurns:
+          type: boolean
+          description: |
+            Whether every agent connected ends each turn with the usage
+            footer, so a reply from one never ends its turn.
         agentModels:
           allOf: [{ $ref: '#/components/schemas/AgentModels' }]
           description: |

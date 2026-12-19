@@ -50,6 +50,18 @@ describe('agentIsWorking', () => {
     ).toBe(false)
   })
 
+  // The bug: on a task's first turn there is no footer yet, so an agent's
+  // progress reply released the composer. Its next message went to the server,
+  // waited there behind the running turn, and a Stop skipped it. Where every
+  // agent attached ends its turns with a footer, a reply never ends one.
+  it('is still working after a first-turn reply where every agent ends its turns with a footer', () => {
+    const native = { ...gateway, agentEndsTurns: true }
+
+    expect(agentIsWorking({ task: ongoing, workspace: native, messages: [fromAgent('progress')] })).toBe(true)
+    expect(agentIsWorking({ task: ongoing, workspace: native, messages: [fromHuman(), fromAgent('progress')] })).toBe(true)
+    expect(agentIsWorking({ task: ongoing, workspace: native, messages: [fromHuman(), fromAgent('progress'), usageFooter()] })).toBe(false)
+  })
+
   // Pressing stop makes the prompt resolve, which flushes the footer — so the
   // composer comes back without anything else having to happen.
   it('is waiting again after a stopped turn is footed', () => {

@@ -25,6 +25,7 @@ type (
 		AgentAsking          bool                  `json:"agentAsking,omitempty"`
 		Agent                *AgentState           `json:"agent,omitempty"`
 		AgentSupportsStop    bool                  `json:"agentSupportsStop"`
+		AgentEndsTurns       bool                  `json:"agentEndsTurns"` // every agent connected ends each turn with the usage footer
 		AgentModels          *AgentModels          `json:"agentModels,omitempty"`
 		AgentEffort          *AgentEffort          `json:"agentEffort,omitempty"`
 		AgentCommands        *AgentCommands        `json:"agentCommands,omitempty"`

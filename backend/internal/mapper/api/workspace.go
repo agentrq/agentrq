@@ -210,6 +210,7 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 		AgentAsking:           p.AgentAsking,
 		Agent:                 fromEntityAgentStateToView(p.Agent),
 		AgentSupportsStop:     p.AgentSupportsStop,
+		AgentEndsTurns:        p.AgentEndsTurns,
 		AgentModels:           fromEntityAgentModelsToView(p.AgentModels),
 		AgentEffort:           fromEntityAgentEffortToView(p.AgentEffort),
 		AgentCommands:         fromEntityAgentCommandsToView(p.AgentCommands),

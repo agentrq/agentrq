@@ -1168,6 +1168,12 @@ onEvent((event) => {
     workspaceStore.updateAgents(event.payload.workspaceId, event.payload.agents)
   }
 
+  // Whether Stop works and how a turn ends, which an agent arriving or leaving
+  // changes: the composer decides from them whether to hold a message.
+  if (event.type === 'agent.agents') {
+    workspaceStore.updateAgentTurns(event.payload.workspaceId, event.payload)
+  }
+
   // A task's agent session being taken up again, and ready: the task says
   // "Resuming session…" meanwhile, from this signal and nothing else.
   if (event.type === 'agent.session') {
