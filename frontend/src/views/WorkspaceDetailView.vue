@@ -150,13 +150,19 @@
       <router-view v-if="selectedTaskId || isFullPane" />
       
       <!-- Empty state when no task is selected -->
-      <div v-else class="relative flex-1 min-h-0 overflow-y-auto custom-scrollbar flex flex-col items-center justify-center-safe m-4 md:mb-0 p-8 text-center h-full bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800 animate-in fade-in zoom-in-95 duration-500">
-        
+      <!-- On a phone that opened it from the toolbar, a page of its own like
+           the new-task screen's: no dashed box, so the picker keeps the width. -->
+      <div v-else data-test="workspace-empty-pane"
+           :class="startPage
+             ? 'pt-2 px-2 pb-24'
+             : 'justify-center-safe m-4 md:mb-0 p-8 bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800'"
+           class="relative flex-1 min-h-0 overflow-y-auto custom-scrollbar flex flex-col items-center text-center h-full animate-in fade-in zoom-in-95 duration-500">
+
         <template v-if="!isAgentConnected">
           <!-- A phone shows this pane instead of the list: the way back. -->
-          <button v-if="startAgentShown && isMobile" type="button" @click="closeStartAgent"
+          <button v-if="startPage" type="button" @click="closeStartAgent"
                   data-test="start-agent-back"
-                  class="absolute top-2 left-2 h-7 pr-2 flex items-center gap-1 text-xs font-bold text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors">
+                  class="self-start mb-2 h-7 pr-2 flex items-center gap-1 text-xs font-bold text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
             Back to tasks
           </button>
@@ -178,6 +184,7 @@
            <div class="w-full max-w-4xl flex flex-col items-center gap-3" :class="startFormOpen ? '' : 'mt-8'">
              <StartAgentPanel
                :workspace="workspace"
+               :bare="startPage"
                @availability="canStartAgent = $event"
                @no-machine="noMachine = $event"
                @offline-machine="offlineMachine = $event"
@@ -356,6 +363,8 @@ const startFormOpen = ref(false);
 // Asked for from the header's offline terminal icon. In the URL, so a phone's
 // back button returns to the list; gone once an agent connects.
 const startAgentShown = computed(() => route.query.start === 'agent' && !isAgentConnected.value);
+// A phone showing the start pane instead of the list.
+const startPage = computed(() => startAgentShown.value && isMobile.value);
 function openStartAgent() {
   router.push(withTeam({
     path: `/workspaces/${workspaceId.value}`,
