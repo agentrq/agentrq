@@ -141,8 +141,10 @@ function createConnection(url, sink) {
   let open = false;
   let reconnectDelay = 1000;
   let reconnectTimer = null;
-  let hiddenAt = 0;
+  // A connection opened while its tab is hidden is away from its start.
+  let hiddenAt = document.visibilityState === 'hidden' ? Date.now() : 0;
   let stallTimer = null;
+  let heardAt = 0;
   let closed = false;
 
   function setOpen(value) {
@@ -169,6 +171,7 @@ function createConnection(url, sink) {
   // silent between events, and would be reopened every STALL_MS.
   function heard() {
     if (!pingingUrls.has(url)) return false;
+    heardAt = Date.now();
     clearTimeout(stallTimer);
     stallTimer = setTimeout(reopen, STALL_MS);
     return true;
@@ -185,8 +188,10 @@ function createConnection(url, sink) {
     if (!sink.shared()) {
       reopen();
     } else if (pingingUrls.has(url)) {
+      // Never later than its silence allows: one already too long reopens now.
+      const left = STALL_MS - (Date.now() - heardAt);
       clearTimeout(stallTimer);
-      stallTimer = setTimeout(reopen, RESUME_PING_MS);
+      stallTimer = setTimeout(reopen, Math.max(0, Math.min(left, RESUME_PING_MS)));
     }
   }
 
@@ -306,6 +311,17 @@ export const CLAIM_MS = 500;
  */
 export const ANSWER_MS = 3000;
 
+/**
+ * Without Web Locks, how long the leader keeps the URLs of a tab it has not
+ * heard from: a tab tells it again on the pings it passes on, every 30
+ * seconds, so one that has crashed, or that the browser discarded, which no
+ * pagehide announces, is forgotten after three missed.
+ */
+export const TAB_EXPIRY_MS = 100000;
+
+// How often, at most, a tab without Web Locks tells the leader again.
+const REANNOUNCE_MS = 20000;
+
 let sharing = null; // decided at the first connect
 let channel = null;
 let locks = null;
@@ -319,11 +335,13 @@ let queued = null; // aborts this tab's waiting request for the lead
 let claimTimer = null; // without Web Locks: the claim to make unless a leader is heard
 let answerTimer = null; // the lead to take unless the leader answers
 let lastHeardAt = 0; // when the leader was last heard
+let announcedAt = 0; // when this tab last told the leader its URLs
 let hiddenAt = 0;
 const tabId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
 const connections = new Map(); // the leader's, by URL
 const wants = new Map(); // the leader's: each other tab's URLs
 const watching = new Map(); // the leader's: an abort for each tab it waits on
+const seen = new Map(); // the leader's, without Web Locks: when each tab last told it
 
 function initHub() {
   sharing = typeof BroadcastChannel === 'function';
@@ -337,6 +355,8 @@ function initHub() {
   channel.onmessage = (e) => receive(e.data);
   document.addEventListener('visibilitychange', onTabVisibilityChange);
   window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pageshow', onPageShow);
+  if (document.visibilityState === 'hidden') hiddenAt = Date.now();
   if (!locks) {
     ready = Promise.resolve();
     campaign(false);
@@ -430,6 +450,7 @@ function stepDown() {
   for (const stop of watching.values()) stop.abort();
   watching.clear();
   wants.clear();
+  seen.clear();
   awaitLeader();
   campaign(false);
 }
@@ -464,14 +485,36 @@ function heardLeader() {
 }
 
 function announce(poke) {
+  announcedAt = Date.now();
   ready.then(() => post({ t: 'want', tab: tabId, urls: [...streams.keys()], poke }));
 }
 
-// A leader closing says so, for a tab without Web Locks to take the lead at
-// once; a follower closing gives up its URLs.
+// A leader closing says so, for another tab to take the lead at once; a
+// follower closing gives up its URLs.
 function onPageHide() {
   if (leading) post({ t: 'bye' });
   else post({ t: 'want', tab: tabId, urls: [] });
+}
+
+// Back from the back/forward cache, after its pagehide: a leader reopens its
+// streams, which may have died meanwhile; a follower asks for its URLs again,
+// which it gave up, and re-reads on the answer.
+function onPageShow(e) {
+  if (!e.persisted) return;
+  if (leading) reopenConnections();
+  else awaitLeader();
+}
+
+// Without Web Locks, nothing says a tab has crashed: the leader forgets the
+// URLs of one that has not told it again for TAB_EXPIRY_MS.
+function forgetSilentTabs() {
+  const before = wants.size;
+  for (const [tab, at] of seen) {
+    if (Date.now() - at <= TAB_EXPIRY_MS) continue;
+    seen.delete(tab);
+    wants.delete(tab);
+  }
+  if (wants.size !== before) sync();
 }
 
 // The leader's connections: one for each URL this tab or another subscribes to.
@@ -503,6 +546,8 @@ function sinkFor(url) {
     },
     alive() {
       post({ t: 'alive', url });
+      // After the ping's own work: a sync may close this very connection.
+      if (!locks) queueMicrotask(forgetSilentTabs);
     },
     shared() {
       return [...wants.values()].some((urls) => urls.has(url));
@@ -516,6 +561,7 @@ function sinkFor(url) {
 
 function setWants(tab, urls) {
   wants.set(tab, new Set(urls));
+  seen.set(tab, Date.now());
   if (locks && !watching.has(tab)) {
     const stop = new AbortController();
     watching.set(tab, stop);
@@ -561,19 +607,24 @@ function receive(message) {
     stepDown();
   }
   // A new leader's hello, or the first word of one this tab has not heard.
-  if (later(message.from, leaderTerm)) {
+  const switched = later(message.from, leaderTerm);
+  if (switched) {
     leaderTerm = message.from;
     awaitLeader();
   }
   if (message.from !== leaderTerm) return;
   heardLeader();
   if (message.t === 'bye') {
-    // Without Web Locks, nothing hands the lead on: one tab claims it, at a
-    // moment of its own, so that the first to claim is heard by the others.
+    // Closed until the next leader answers: with Web Locks, the next tab
+    // holding the lock, which may be frozen. Without, nothing hands the lead
+    // on: one tab claims it, at a moment of its own, so that the first to
+    // claim is heard by the others.
+    awaitLeader();
     if (!locks) campaign(false, Math.random() * CLAIM_MS);
     return;
   }
   if (message.pinging || message.t === 'alive') pingingUrls.add(message.url);
+  if (!locks && message.t === 'alive' && Date.now() - announcedAt >= REANNOUNCE_MS) announce();
   const stream = streams.get(message.url);
   if (!stream) return;
   if (message.t === 'unauthorized') {
@@ -584,7 +635,9 @@ function receive(message) {
   }
   stream.watchLeader(pingingUrls.has(message.url));
   if (message.t === 'open') stream.setOpen(message.open);
-  else if (message.t === 'event') stream.deliver(message.payload);
+  // An event from a leader this tab has just switched to, or stepped down
+  // for, may be one it already has: it re-reads on the reopen instead.
+  else if (message.t === 'event' && !switched) stream.deliver(message.payload);
 }
 
 // A tab back after a while that heard nothing from the leader meanwhile may

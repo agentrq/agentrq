@@ -8,7 +8,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-import { ANSWER_MS, CLAIM_MS, STALL_MS } from '../src/useEventBus'
+import { ANSWER_MS, CLAIM_MS, STALL_MS, TAB_EXPIRY_MS } from '../src/useEventBus'
 
 import { ACCOUNT, FakeEventSource, connectedEvent, flush, tabHarness, ws } from './fakeTabs'
 
@@ -104,5 +104,32 @@ describe('tabs without Web Locks', () => {
     await flush()
     expect(old.closed).toBe(true)
     expect(FakeEventSource.live(ws('w'))).toEqual(fresh)
+  })
+
+  it('forgets the URLs of a tab that went without a word, and keeps those of one that tells it again', async () => {
+    const a = await openTab()
+    a.bus()
+    await claimed()
+    const b = await openTab()
+    b.bus('x')
+    const c = await openTab()
+    c.bus('y')
+    await flush()
+    const account = FakeEventSource.live(ACCOUNT)[0]
+    account.open()
+    account.ping()
+    await flush()
+
+    // b crashes: no pagehide.
+    b.crash()
+    for (let t = 0; t <= TAB_EXPIRY_MS; t += 30000) {
+      await vi.advanceTimersByTimeAsync(30000)
+      account.ping()
+      for (const es of FakeEventSource.live()) if (es !== account) es.ping()
+      await flush()
+    }
+
+    expect(FakeEventSource.live(ws('x'))).toHaveLength(0)
+    expect(FakeEventSource.live(ws('y'))).toHaveLength(1)
   })
 })

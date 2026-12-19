@@ -245,6 +245,34 @@ describe('tabs sharing their streams', () => {
     })
   })
 
+  describe('a leader going', () => {
+    it('waits on the next tab to hold the lock after a bye, and takes the lead if it does not answer', async () => {
+      const a = await openTab()
+      a.bus('w')
+      await flush()
+      const b = await openTab()
+      const bus = b.bus('w')
+      const heard = []
+      const raw = rawChannel()
+      raw.onmessage = (e) => heard.push(e.data)
+      await flush()
+      FakeEventSource.live(ws('w'))[0].open()
+      await flush()
+      const aTerm = heard.find((m) => m.from).from
+
+      // a says bye, and the tab the lock goes to next is frozen.
+      a.freeze()
+      raw.postMessage({ t: 'bye', from: aTerm })
+      await flush()
+      expect(bus.isConnected.value).toBe(false)
+      await vi.advanceTimersByTimeAsync(ANSWER_MS)
+      await flush()
+
+      expect(tabs.locks.held.get('agentrq-events').owner).toBe(b.owner)
+      expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
+    })
+  })
+
   describe('a leader gone quiet', () => {
     it('asks a leader that stops passing on its pings, and takes the lead when it does not answer', async () => {
       const a = await openTab()
@@ -381,17 +409,29 @@ describe('tabs sharing their streams', () => {
       expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
     })
 
-    it('steps down for a later leader it hears without its hello', async () => {
+    it('steps down for a later leader it hears without its hello, and re-reads rather than take its event twice', async () => {
       const a = await openTab()
       const bus = a.bus('w')
       await flush()
+      const own = FakeEventSource.live(ws('w'))[0]
+      own.open()
+      own.send(connectedEvent('w', true))
       const later = termAt(Date.now() + 1e6, 'later')
 
-      rawChannel().postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', true), from: later })
+      // The same event, from the later leader's own stream.
+      const leader = rawChannel()
+      leader.postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', true), from: later })
       await flush()
 
       expect(FakeEventSource.live()).toHaveLength(0)
       expect(bus.events.value).toEqual([connectedEvent('w', true)])
+      expect(bus.isConnected.value).toBe(false)
+
+      // Its next events arrive as ever.
+      leader.postMessage({ t: 'open', url: ws('w'), open: true, from: later })
+      leader.postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', false), from: later })
+      await flush()
+      expect(bus.events.value).toEqual([connectedEvent('w', false)])
     })
 
     it('stays open when its leader says hello again', async () => {

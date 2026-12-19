@@ -7,9 +7,9 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-import { ANSWER_MS, CLAIM_MS, RESUME_PING_MS } from '../src/useEventBus'
+import { ANSWER_MS, CLAIM_MS, RESUME_PING_MS, STALL_MS } from '../src/useEventBus'
 
-import { FakeEventSource, connectedEvent, flush, tabHarness, ws } from './fakeTabs'
+import { ACCOUNT, FakeEventSource, connectedEvent, flush, tabHarness, ws } from './fakeTabs'
 
 const tabs = tabHarness(vi)
 const openTab = tabs.openTab
@@ -159,6 +159,35 @@ describe('the leader coming back', () => {
     expect(stream.closed).toBe(false)
   })
 
+  it('reopens a shared stream at once when its silence has run out while away', async () => {
+    const { stream } = await leaderAndFollower()
+    stream.ping()
+    await flush()
+
+    // Away past the stall: its timer never ran, as in a suspended tab.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + STALL_MS + 1000)
+    setVisibility('hidden')
+    Date.now.mockReturnValue(Date.now() + 6000)
+    setVisibility('visible')
+    vi.restoreAllMocks()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(stream.closed).toBe(true)
+  })
+
+  it('counts a stream opened while hidden as away from its start', async () => {
+    setVisibility('hidden')
+    const a = await openTab()
+    a.bus('w')
+    await flush()
+    const old = FakeEventSource.live(ws('w'))[0]
+
+    await vi.advanceTimersByTimeAsync(6000)
+    setVisibility('visible')
+
+    expect(old.closed).toBe(true)
+  })
+
   it('leaves a shared stream of a server that never pings as it is', async () => {
     const { stream } = await leaderAndFollower()
 
@@ -169,22 +198,78 @@ describe('the leader coming back', () => {
   })
 })
 
+describe('a tab back from the back/forward cache', () => {
+  function pageshow(persisted) {
+    const e = new Event('pageshow')
+    e.persisted = persisted
+    window.dispatchEvent(e)
+  }
+
+  it('reopens the leader streams, which may have died meanwhile', async () => {
+    const { stream } = await leaderAndFollower()
+
+    pageshow(true)
+    await flush()
+
+    expect(stream.closed).toBe(true)
+    expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
+  })
+
+  it('asks the leader again for the URLs a follower gave up', async () => {
+    const a = await openTab({ locks: false })
+    a.bus()
+    await vi.advanceTimersByTimeAsync(CLAIM_MS)
+    const b = await openTab({ locks: false })
+    const bus = b.bus('x')
+    await flush()
+    FakeEventSource.live(ws('x'))[0].open()
+    await flush()
+    // b goes into the cache. (The page is shared, so a hears the pagehide
+    // too, and says bye: b, gone, never hears that.)
+    window.dispatchEvent(new Event('pagehide'))
+    for (const channel of tabs.channels) if (channel.owner === b.owner) channel.closed = true
+    await flush()
+    for (const channel of tabs.channels) if (channel.owner === b.owner) channel.closed = false
+    expect(FakeEventSource.live(ws('x'))).toHaveLength(0)
+
+    // Only b comes back: a, as a leader, reopens nothing it has not.
+    pageshow(true)
+    await flush()
+
+    expect(FakeEventSource.live(ws('x'))).toHaveLength(1)
+    FakeEventSource.live(ws('x'))[0].open()
+    await flush()
+    expect(bus.isConnected.value).toBe(true)
+  })
+
+  it('does nothing on a first show', async () => {
+    const { stream } = await leaderAndFollower()
+
+    pageshow(false)
+    await flush()
+
+    expect(stream.closed).toBe(false)
+  })
+})
+
 describe('a tab closing', () => {
   it('gives its URLs up as it goes', async () => {
-    const a = await openTab()
+    const a = await openTab({ locks: false })
     a.bus()
-    await flush()
-    const b = await openTab()
+    await vi.advanceTimersByTimeAsync(CLAIM_MS)
+    const b = await openTab({ locks: false })
     b.bus('x')
     await flush()
     expect(FakeEventSource.live(ws('x'))).toHaveLength(1)
 
+    // b goes. (The page is shared, so a hears the pagehide too, and says
+    // bye: b, gone, never hears that.)
     window.dispatchEvent(new Event('pagehide'))
+    b.crash()
     await flush()
 
-    // Web Locks hand the lead on: the leader's bye changes nothing.
     expect(FakeEventSource.live(ws('x'))).toHaveLength(0)
-    expect(tabs.locks.held.get('agentrq-events').owner).toBe(a.owner)
+    expect(FakeEventSource.live(ACCOUNT)).toHaveLength(1)
   })
 
   it('hands the lead on as the leader goes, where there are no Web Locks', async () => {
