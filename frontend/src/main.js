@@ -14,11 +14,12 @@
  */
 import { createWebHistory } from 'vue-router'
 
-import { createAgentRQApp } from './app'
+import { createAgentRQApp, mainPages } from './app'
 import { reportRouteToExtensionPopup } from './utils/extensionPopup'
 import { followNotificationClicks } from './composables/useNotificationClick'
 import { captureInstallPrompt } from './utils/installPrompt'
 import { reloadOnStaleChunk } from './utils/staleChunk'
+import { prefetchPages } from './utils/prefetchPages'
 
 const { app, router } = createAgentRQApp({
   history: createWebHistory(window.__AGENTRQ_BASE_PATH__ || '/'),
@@ -31,3 +32,6 @@ followNotificationClicks(router)
 captureInstallPrompt()
 
 app.mount('#app')
+
+// Not in the desktop app, which reads its files from disk.
+router.isReady().then(() => prefetchPages(mainPages), () => {})

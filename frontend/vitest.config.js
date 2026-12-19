@@ -43,6 +43,7 @@ export default defineConfig({
         'src/addons.js',
         'addons/**/*.{js,vue}',
         'src/pageKey.js',
+        'src/utils/prefetchPages.js',
         'src/useEventBus.js',
         'src/stores/platformStore.js',
         'src/stores/workspaceStore.js',

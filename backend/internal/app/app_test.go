@@ -398,6 +398,73 @@ func TestStaticHandlerServesPrecompressedCopies(t *testing.T) {
 	}
 }
 
+// A file whose name changes with its content is kept for a year, its compressed
+// copy too; one with a fixed name, and a miss, are never kept.
+func TestStaticHandlerLetsHashedFilesBeKept(t *testing.T) {
+	app := fiber.New()
+	app.Use("/", staticHandler(fstest.MapFS{
+		"assets/app-Ab3_x-9Z.js":      {Data: []byte("PLAIN")},
+		"assets/app-Ab3_x-9Z.js.gz":   {Data: []byte("GZIP")},
+		"drawers/mermaid-0123abcd.js": {Data: []byte("DRAWER")},
+		"drawers/mermaid.html":        {Data: []byte("FRAME")},
+		"drawers/mermaid.js":          {Data: []byte("OLD NAME")},
+		"sw.js":                       {Data: []byte("WORKER")},
+		"index.html":                  {Data: []byte("SHELL")},
+		"manifest.webmanifest":        {Data: []byte("{}")},
+	}))
+	app.Get("/*", func(c fiber.Ctx) error { return c.Status(fiber.StatusNotFound).SendString("Not Found") })
+
+	for _, tc := range []struct {
+		path, accept string
+		code         int
+		kept         bool
+	}{
+		{"/assets/app-Ab3_x-9Z.js", "", http.StatusOK, true},
+		{"/assets/app-Ab3_x-9Z.js", "gzip", http.StatusOK, true},
+		{"/drawers/mermaid-0123abcd.js", "", http.StatusOK, true},
+		{"/assets/missing-00000000.js", "", http.StatusNotFound, false},
+		{"/drawers/mermaid-01234567.js", "", http.StatusNotFound, false},
+		{"/drawers/mermaid.html", "", http.StatusOK, false},
+		{"/drawers/mermaid.js", "", http.StatusOK, false},
+		{"/sw.js", "", http.StatusOK, false},
+		{"/manifest.webmanifest", "", http.StatusOK, false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		if tc.accept != "" {
+			req.Header.Set("Accept-Encoding", tc.accept)
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", tc.path, err)
+		}
+		resp.Body.Close()
+		kept := resp.Header.Get("Cache-Control") == hashedFileCacheControl
+		if resp.StatusCode != tc.code || kept != tc.kept {
+			t.Errorf("GET %s (Accept-Encoding %q): %d, Cache-Control %q; want %d, kept %v",
+				tc.path, tc.accept, resp.StatusCode, resp.Header.Get("Cache-Control"), tc.code, tc.kept)
+		}
+	}
+}
+
+func TestNamesHashedFile(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/assets/TaskDetailView-Cxwt16q0.js": true,
+		"/assets/index-SbeCfbA7.css":         true,
+		"/drawers/math-89abcdef.js":          true,
+		"/drawers/math.js":                   false,
+		"/drawers/math-89ABCDEF.js":          false,
+		"/drawers/math-89abcdef.html":        false,
+		"/drawers/sub/math-89abcdef.js":      false,
+		"/sw.js":                             false,
+		"/index.html":                        false,
+		"/x/assets/a-12345678.js":            false,
+	} {
+		if got := namesHashedFile(path); got != want {
+			t.Errorf("namesHashedFile(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
 // A browser revalidating a file with the date it was given still gets the
 // file: an embedded file's date is the same in every release, so a 304 would
 // keep a new sw.js from ever being seen.

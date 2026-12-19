@@ -28,6 +28,13 @@ import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
 import { startSentry } from './utils/sentry'
 import { teamPageRoutes } from './addons'
 
+// The pages opened most, which the web app also fetches ahead once it is idle
+// (main.js), so the first click on one does not wait for its file.
+const WorkspaceView = () => import('./views/WorkspaceView.vue')
+const TaskListView = () => import('./views/TaskListView.vue')
+const TaskDetailView = () => import('./views/TaskDetailView.vue')
+export const mainPages = [WorkspaceView, TaskListView, TaskDetailView]
+
 // The Pano's board, shared by its two routes below.
 const PanoView = () => import('./views/PanoView.vue')
 // The Kanban board, shared by its two routes below.
@@ -39,14 +46,14 @@ const KanbanBoardView = () => import('./views/KanbanBoardView.vue')
 // reuses the mounted page when only the params change, so without a fresh
 // instance /events/a → /events/b keeps drawing a — see `pageKey`.
 export const routes = [
-  { path: '/', component: () => import('./views/WorkspaceView.vue') },
+  { path: '/', component: WorkspaceView },
   // Ranked above /workspaces/:id by the router, since a static segment wins.
   { path: '/workspaces/new', component: () => import('./views/WorkspaceFormView.vue') },
   {
     path: '/tasks/:filter',
-    component: () => import('./views/TaskListView.vue'),
+    component: TaskListView,
     children: [
-      { path: ':workspaceId/:taskId', component: () => import('./views/TaskDetailView.vue') },
+      { path: ':workspaceId/:taskId', component: TaskDetailView },
       { path: ':workspaceId/:taskId/instances', component: () => import('./views/ScheduledTaskInstancesView.vue') }
     ]
   },
@@ -56,12 +63,12 @@ export const routes = [
     children: [
       { path: 'board', component: KanbanBoardView },
       // A card opened beside the board, as on /kanban below.
-      { path: 'board/chat/:taskId', components: { default: KanbanBoardView, chat: () => import('./views/TaskDetailView.vue') } },
+      { path: 'board/chat/:taskId', components: { default: KanbanBoardView, chat: TaskDetailView } },
       { path: 'analytics', component: () => import('./views/WorkspaceAnalyticsView.vue') },
       { path: 'settings', component: () => import('./views/WorkspaceSettingsView.vue') },
       // One skill, drawn by the settings screen in place of its Skills tab.
       { path: 'settings/skills/:name', component: () => import('./views/WorkspaceSettingsView.vue') },
-      { path: 'tasks/:taskId', component: () => import('./views/TaskDetailView.vue') },
+      { path: 'tasks/:taskId', component: TaskDetailView },
       { path: 'tasks/:taskId/instances', component: () => import('./views/ScheduledTaskInstancesView.vue') }
     ]
   },
@@ -73,7 +80,7 @@ export const routes = [
   // A card opened beside the board on a large screen, in the Pano's chat
   // column (App.vue's `chat` view). One KanbanView for both, so opening a
   // card does not reload the board.
-  { path: '/kanban/chat/:workspaceId/:taskId', components: { default: KanbanView, chat: () => import('./views/TaskDetailView.vue') } },
+  { path: '/kanban/chat/:workspaceId/:taskId', components: { default: KanbanView, chat: TaskDetailView } },
 
   { path: '/events', component: () => import('./views/EventsView.vue') },
   // The Hooks tab, ranked above an event's own page by its static segment.
@@ -101,13 +108,13 @@ export const routes = [
   // A chat with the supervisor, started from the board's chat box: the board,
   // and the chat in a card of its own beside it (App.vue's `chat` view). One
   // PanoView for both, so opening a chat does not reload the board.
-  { path: '/pano/chat/:workspaceId/:taskId', components: { default: PanoView, chat: () => import('./views/TaskDetailView.vue') } },
+  { path: '/pano/chat/:workspaceId/:taskId', components: { default: PanoView, chat: TaskDetailView } },
   { path: '/pano/new', component: () => import('./views/PanoDocView.vue'), meta: { remount: true } },
   { path: '/pano/:id', component: () => import('./views/PanoDocView.vue'), meta: { remount: true } },
   // A task assigned on a doc, opened beside it on a large screen. Keyed by the
   // doc, not the path, so opening a task does not rebuild the doc. `docId`,
   // not `id`: the task view reads `id` as a workspace.
-  { path: '/pano/:docId/chat/:workspaceId/:taskId', components: { default: () => import('./views/PanoDocView.vue'), chat: () => import('./views/TaskDetailView.vue') },
+  { path: '/pano/:docId/chat/:workspaceId/:taskId', components: { default: () => import('./views/PanoDocView.vue'), chat: TaskDetailView },
     meta: { remount: true, remountKey: (r) => `/pano/${r.params.docId}` } },
 
   // Teams. A team's pages are under /teams/<teamId>: those it shares with Me

@@ -14,6 +14,7 @@
  * `html.html`, the frame an HTML attachment is shown in, is written beside them.
  */
 import { build } from 'vite';
+import { createHash } from 'node:crypto';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -65,6 +66,16 @@ export async function bundleDrawer(format) {
   return chunk.code;
 }
 
+/**
+ * A drawer script's name, carrying a hash of its content: the server lets a
+ * browser keep such a file for a year (`namesHashedFile` in the backend, whose
+ * pattern this must match), so a new version must be a new name. Its document,
+ * `<format>.html`, keeps a fixed name, the one the app frames.
+ */
+export function hashedScriptName(format, code) {
+  return `${format}-${createHash('sha256').update(code).digest('hex').slice(0, 8)}.js`;
+}
+
 export function drawersPlugin() {
   let outDir = '';
   const built = new Map();
@@ -103,8 +114,10 @@ export function drawersPlugin() {
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, 'html.html'), htmlPageDocument());
       for (const format of BUILT_IN_DRAWERS) {
-        await writeFile(join(dir, `${format}.html`), frameDocument(format));
-        await writeFile(join(dir, `${format}.js`), await bundled(format));
+        const code = await bundled(format);
+        const script = hashedScriptName(format, code);
+        await writeFile(join(dir, `${format}.html`), frameDocument(format, script));
+        await writeFile(join(dir, script), code);
       }
     },
   };
