@@ -88,7 +88,7 @@ docker compose up -d
 ## Next Steps
 
 - **Run agents**: Enrol a machine; see [docs/DAEMON.md](./DAEMON.md)
-- **Setup Slack**: See [integrations/slack/README.md](../integrations/slack/README.md)
+- **Setup Slack**: See [docs/SLACK.md](SLACK.md)
 - **Production Deployment**: See [docs/SETUP_PRODUCTION.md](./SETUP_PRODUCTION.md)
 - **Troubleshooting**: See [docs/SETUP_TROUBLESHOOTING.md](./SETUP_TROUBLESHOOTING.md)
 

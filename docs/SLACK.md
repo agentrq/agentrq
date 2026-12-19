@@ -24,7 +24,7 @@ own app host, such as `eu.app.example.com`, in place of `<your-domain>` below. G
 in Step 5 on a new server, or on that region's `/admin/config`, **Slack** tab,
 once it has started, since Step 5's environment variables are read only at a
 server's first start. A workspace links to the Slack app of the region its
-account is in. See [Regions](../../docs/SETUP_PRODUCTION.md#regions-optional).
+account is in. See [Regions](SETUP_PRODUCTION.md#regions-optional).
 
 ---
 
