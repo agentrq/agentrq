@@ -1,0 +1,113 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * The page's event streams are shared by every view, and a stream carries the
+ * session it was opened with. Signing out, or in without a reload, must
+ * reopen them, or the next person's views join the last one's stream.
+ */
+
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { createApp, h, nextTick } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+
+const nav = vi.hoisted(() => ({ route: null, push: null }))
+vi.mock('vue-router', async () => {
+  const { reactive } = await import('vue')
+  nav.route = reactive({ params: {}, path: '/', fullPath: '/', query: {}, meta: {}, matched: [{ path: '/' }] })
+  nav.push = vi.fn()
+  const router = { push: (...a) => nav.push(...a), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: nav.route } }
+  return {
+    useRoute: () => nav.route,
+    useRouter: () => router,
+    RouterView: { render: () => null },
+    RouterLink: { render: () => null },
+  }
+})
+
+const reopenStreams = vi.hoisted(() => vi.fn())
+vi.mock('../src/useEventBus', async () => {
+  const { ref } = await import('vue')
+  return {
+    reopenStreams,
+    useEventBus: () => ({ connect() {}, disconnect() {}, isConnected: ref(false), events: ref([]), onEvent: () => () => {} }),
+  }
+})
+
+vi.mock('../src/api', async (importOriginal) => {
+  const real = await importOriginal()
+  return {
+    ...Object.fromEntries(
+      Object.entries(real).map(([name, value]) => [name, typeof value === 'function' ? vi.fn(async () => null) : value])
+    ),
+    fetchUser: vi.fn(async () => ({ id: 'u1', name: 'Dev', email: 'user@example.com' })),
+  }
+})
+
+const { default: App } = await import('../src/App.vue')
+
+let app
+let el
+
+beforeEach(() => {
+  reopenStreams.mockClear()
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
+  nav.route.meta = {}
+})
+
+afterEach(() => {
+  app?.unmount()
+  vi.unstubAllGlobals()
+})
+
+async function mount() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  el = document.createElement('div')
+  document.body.appendChild(el)
+  app = createApp({ render: () => h(App) })
+  app.use(pinia)
+  app.component('RouterView', { render: () => null })
+  app.component('RouterLink', { render: () => null })
+  app.directive('click-outside', {})
+  app.config.globalProperties.$route = nav.route
+  app.config.globalProperties.$router = { push: nav.push }
+  app.mount(el)
+  await new Promise((r) => setTimeout(r, 30))
+}
+
+describe('the shell\'s streams and the session', () => {
+  it('reopens every stream on sign-out, before going to the login page', async () => {
+    await mount()
+    el.querySelector('button[aria-expanded]').click()
+    await nextTick()
+    const logOut = [...el.querySelectorAll('button[role="menuitem"]')].find((b) => b.textContent.includes('Log out'))
+
+    logOut.click()
+    await new Promise((r) => setTimeout(r, 30))
+
+    expect(reopenStreams).toHaveBeenCalledOnce()
+    expect(nav.push).toHaveBeenCalledWith('/login')
+  })
+
+  it('reopens every stream when a sign-in leaves the login page', async () => {
+    nav.route.meta = { public: true }
+    await mount()
+    expect(reopenStreams).not.toHaveBeenCalled()
+
+    nav.route.meta = {}
+    await nextTick()
+
+    expect(reopenStreams).toHaveBeenCalledOnce()
+  })
+
+  it('leaves them alone on the way to the login page', async () => {
+    await mount()
+
+    nav.route.meta = { public: true }
+    await nextTick()
+
+    expect(reopenStreams).not.toHaveBeenCalled()
+  })
+})

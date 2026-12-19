@@ -2252,10 +2252,11 @@ async function deliverReply(text, atts, target = null) {
   } catch(err) {
     notifyError("Failed to deliver message: " + err.message);
     // Putting the text back is only right while its own task is on screen. Into
-    // a different task's composer it would be worse than losing it.
+    // a different task's composer it would be worse than losing it. A send can
+    // fail long after it left, so it goes in front of whatever was typed since.
     if (stillViewing()) {
-      replyText.value = text;
-      replyAttachments.value = atts;
+      replyText.value = replyText.value ? `${text}\n\n${replyText.value}` : text;
+      replyAttachments.value = [...atts, ...replyAttachments.value];
     }
   }
 }

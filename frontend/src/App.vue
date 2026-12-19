@@ -550,7 +550,7 @@ import { addOnApi, addOnsOn, textLinks } from './addons'
 import { ownOrigins } from './utils/regions'
 import { setTextLinks } from './utils/textLinks'
 import { useToasts } from './composables/useToasts'
-import { useEventBus } from './useEventBus'
+import { reopenStreams, useEventBus } from './useEventBus'
 import { duplicateNotice, profileDisplay } from './composables/useProfileDisplay'
 import { useWindowTitle } from './composables/useWindowTitle'
 import { connectWebMCP } from './composables/useWebMCP'
@@ -1303,6 +1303,8 @@ async function logout() {
   // Clears the icon's badge too: the next person's count is not this one's.
   taskOverview.value = new Map()
   await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST' })
+  // Every stream still carries this person's session.
+  reopenStreams()
   router.push('/login')
 }
 
@@ -1415,6 +1417,9 @@ watch(isLoginPage, (val) => {
   if (!val) {
     loadUser()
     loadWorkspaces()
+    // Signed in without a reload: the streams opened before carry no session,
+    // or the last person's.
+    reopenStreams()
   }
 })
 </script>

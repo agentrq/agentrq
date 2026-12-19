@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { ref, onUnmounted, unref, getCurrentInstance } from 'vue';
+import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
 import { apiBreaker } from './utils/circuitBreaker';
 
@@ -37,8 +37,203 @@ async function checkAuth() {
   return sharedAuthCheckPromise;
 }
 
+// Frames that go to onEvent's handlers only, never into events.
+const STREAMED_ONLY = new Set(['agent.draft', 'toolCall.activity']);
+
+/**
+ * The page's open streams, one per URL, however many components subscribe.
+ * A browser holds at most six connections to a host over HTTP/1.1, and every
+ * stream keeps one for good: a task page used to open three (the account
+ * stream and its workspace's twice), so two tabs on a plain-HTTP server left
+ * no connection for any request, which then waited forever.
+ */
+const streams = new Map();
+
+// The URLs whose server has been heard to ping. Kept past a stream's close, so
+// the stream a page reopens is held to the ping from its start, as before.
+const pingingUrls = new Set();
+
+function streamUrl(wsId) {
+  const cleanBase = (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
+  return wsId ? `${cleanBase}/api/v1/workspaces/${wsId}/events` : `${cleanBase}/api/v1/events/stream`;
+}
+
+/**
+ * One EventSource and everything that keeps it alive, shared by every
+ * subscriber to its URL. It closes when the last one leaves.
+ */
+function createStream(url) {
+  const subscribers = new Set();
+  let eventSource = null;
+  let open = false;
+  let reconnectDelay = 1000;
+  let reconnectTimer = null;
+  let hiddenAt = 0;
+  let stallTimer = null;
+
+  function setOpen(value) {
+    open = value;
+    for (const sub of subscribers) sub.isConnected.value = value;
+  }
+
+  // A fresh stream, whose open is the reconnect every `isConnected` watcher
+  // already re-reads on. Reached only while subscribed: the last leave drops
+  // every listener and timer that calls it.
+  function reopen() {
+    clearTimeout(stallTimer);
+    stallTimer = null;
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+      setOpen(false);
+    }
+    reconnectDelay = 1000;
+    start();
+  }
+
+  // Anything heard proves the stream alive for another STALL_MS.
+  // Only a server that sends the ping can be held to it: an older one is
+  // silent between events, and would be reopened every STALL_MS.
+  function heard() {
+    if (!pingingUrls.has(url)) return;
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(reopen, STALL_MS);
+  }
+
+  function onVisibilityChange() {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      return;
+    }
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    if (away >= RESUME_RECONNECT_MS) reopen();
+  }
+
+  function reconnectIn(ms) {
+    if (!subscribers.size) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      start();
+    }, ms);
+    reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+  }
+
+  function start() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    if (eventSource) return;
+
+    for (const sub of subscribers) sub.events.value = [];
+    eventSource = new EventSource(url);
+    // Held to the ping from the start: a stream that never opens is as dead.
+    heard();
+
+    eventSource.addEventListener('ping', () => {
+      pingingUrls.add(url);
+      heard();
+    });
+
+    eventSource.onopen = () => {
+      setOpen(true);
+      reconnectDelay = 1000;
+    };
+
+    eventSource.onerror = async (error) => {
+      console.error('EventSource failed:', error);
+      clearTimeout(stallTimer);
+      stallTimer = null;
+      setOpen(false);
+      eventSource.close();
+      eventSource = null;
+
+      // While the API is backing off, so does the stream: no auth check, and
+      // no reconnect before the cooldown is over.
+      const busyFor = apiBreaker.retryIn();
+      if (busyFor > 0) {
+        reconnectIn(Math.max(reconnectDelay, busyFor));
+        return;
+      }
+
+      const status = await checkAuth();
+      if (status === 401) {
+        console.warn('Not authenticated. Stopping EventSource reconnection and redirecting to login.');
+        const cleanBase = (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
+        const loginPath = cleanBase ? `${cleanBase}/login` : '/login';
+        const isPublicPage = [...subscribers].some((sub) => sub.isPublicPage());
+        if (window.location.pathname !== loginPath && !isPublicPage) {
+          window.location.href = loginPath;
+        }
+        return;
+      }
+
+      reconnectIn(reconnectDelay);
+    };
+
+    eventSource.onmessage = (e) => {
+      heard();
+      let payload;
+      try {
+        payload = JSON.parse(e.data);
+      } catch (err) {
+        console.error('Error parsing SSE data', err, e.data);
+        return;
+      }
+      for (const sub of subscribers) sub.deliver(payload);
+    };
+  }
+
+  // Joining again is how a subscriber asks for the stream now: a failed one
+  // waiting out its backoff reconnects at once.
+  function join(sub) {
+    if (!subscribers.size) {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('online', reopen);
+    }
+    if (!subscribers.has(sub)) {
+      subscribers.add(sub);
+      sub.events.value = [];
+      sub.isConnected.value = open;
+    }
+    start();
+  }
+
+  function leave(sub) {
+    subscribers.delete(sub);
+    sub.isConnected.value = false;
+    if (subscribers.size) return;
+    streams.delete(url);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('online', reopen);
+    hiddenAt = 0;
+    clearTimeout(stallTimer);
+    stallTimer = null;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+      open = false;
+    }
+  }
+
+  return { url, join, leave, reopen };
+}
+
+/**
+ * Reopen every stream the page holds. A stream carries the session it was
+ * opened with, so a sign-out, or a sign-in without a reload, calls this:
+ * without it the next person's views would join the last one's stream.
+ */
+export function reopenStreams() {
+  for (const stream of streams.values()) stream.reopen();
+}
+
 /**
  * Subscribe to the server's event stream.
+ *
+ * Every subscriber to one URL shares the page's single connection to it; each
+ * keeps its own handlers, buffer and `isConnected`.
  *
  * Two ways to read it, and they are not interchangeable:
  *
@@ -61,65 +256,32 @@ async function checkAuth() {
  * @param {string | import('vue').Ref<string>} [workspaceId]  scope to one workspace; omit for the user-wide stream
  * @param {{ buffer?: boolean, isPublicPage?: () => boolean }} [options]
  */
-// Frames that go to onEvent's handlers only, never into events.
-const STREAMED_ONLY = new Set(['agent.draft', 'toolCall.activity']);
-
 export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => false } = {}) {
   const events = ref([]);
   const isConnected = ref(false);
   const handlers = new Set();
-  let eventSource = null;
-  let reconnectDelay = 1000;
-  // Set between connect() and disconnect(): a reconnect is only scheduled,
-  // and a scheduled one only kept, while the caller still wants the stream.
-  let wanted = false;
-  let reconnectTimer = null;
-  let hiddenAt = 0;
-  let stallTimer = null;
-  // Only a server that sends the ping can be held to it: an older one is
-  // silent between events, and would be reopened every STALL_MS.
-  let pinged = false;
+  // The stream joined, from connect() until disconnect().
+  let stream = null;
 
-  // A fresh stream, whose open is the reconnect every `isConnected` watcher
-  // already re-reads on. Reached only while wanted: disconnect() drops every
-  // listener and timer that calls it.
-  function reopen() {
-    clearTimeout(stallTimer);
-    stallTimer = null;
-    if (eventSource) {
-      eventSource.close();
-      eventSource = null;
-      isConnected.value = false;
-    }
-    reconnectDelay = 1000;
-    connect();
-  }
-
-  // Anything heard proves the stream alive for another STALL_MS.
-  function heard() {
-    if (!pinged) return;
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(reopen, STALL_MS);
-  }
-
-  function onVisibilityChange() {
-    if (document.visibilityState === 'hidden') {
-      hiddenAt = Date.now();
-      return;
-    }
-    const away = hiddenAt ? Date.now() - hiddenAt : 0;
-    hiddenAt = 0;
-    if (away >= RESUME_RECONNECT_MS) reopen();
-  }
-
-  function reconnectIn(ms) {
-    if (!wanted) return;
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      connect();
-    }, ms);
-    reconnectDelay = Math.min(reconnectDelay * 2, 30000);
-  }
+  const sub = {
+    events,
+    isConnected,
+    isPublicPage,
+    deliver(payload) {
+      // A draft frame, and a call's activity, come several times a second while
+      // an agent works, and only their handlers read them: buffered, every
+      // partial would grow the list views watch.
+      if (buffer && !STREAMED_ONLY.has(payload?.type)) events.value.push(payload);
+      // One bad handler must not stop the others from seeing the event.
+      for (const fn of handlers) {
+        try {
+          fn(payload);
+        } catch (err) {
+          console.error('SSE handler failed', err, payload);
+        }
+      }
+    },
+  };
 
   /**
    * Call `fn` for each event from now on. Returns an unsubscribe function; the
@@ -133,102 +295,30 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   }
 
   function connect() {
-    if (!wanted) {
-      document.addEventListener('visibilitychange', onVisibilityChange);
-      window.addEventListener('online', reopen);
+    if (!stream) {
+      const url = streamUrl(unref(workspaceId));
+      stream = streams.get(url);
+      if (!stream) {
+        stream = createStream(url);
+        streams.set(url, stream);
+      }
     }
-    wanted = true;
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-    if (eventSource) return;
-
-    events.value = [];
-    const wsId = unref(workspaceId);
-    const cleanBase = (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
-    const url = wsId ? `${cleanBase}/api/v1/workspaces/${wsId}/events` : `${cleanBase}/api/v1/events/stream`;
-    eventSource = new EventSource(url);
-    // Held to the ping from the start: a stream that never opens is as dead.
-    heard();
-
-    eventSource.addEventListener('ping', () => {
-      pinged = true;
-      heard();
-    });
-
-    eventSource.onopen = () => {
-      isConnected.value = true;
-      reconnectDelay = 1000;
-    };
-
-    eventSource.onerror = async (error) => {
-      console.error('EventSource failed:', error);
-      clearTimeout(stallTimer);
-      stallTimer = null;
-      isConnected.value = false;
-      eventSource.close();
-      eventSource = null;
-
-      // While the API is backing off, so does the stream: no auth check, and
-      // no reconnect before the cooldown is over.
-      const busyFor = apiBreaker.retryIn();
-      if (busyFor > 0) {
-        reconnectIn(Math.max(reconnectDelay, busyFor));
-        return;
-      }
-
-      const status = await checkAuth();
-      if (status === 401) {
-        console.warn('Not authenticated. Stopping EventSource reconnection and redirecting to login.');
-        const cleanBase = (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
-        const loginPath = cleanBase ? `${cleanBase}/login` : '/login';
-        if (window.location.pathname !== loginPath && !isPublicPage()) {
-          window.location.href = loginPath;
-        }
-        return;
-      }
-
-      reconnectIn(reconnectDelay);
-    };
-
-    eventSource.onmessage = (e) => {
-      heard();
-      let payload;
-      try {
-        payload = JSON.parse(e.data);
-      } catch (err) {
-        console.error('Error parsing SSE data', err, e.data);
-        return;
-      }
-      // A draft frame, and a call's activity, come several times a second while
-      // an agent works, and only their handlers read them: buffered, every
-      // partial would grow the list views watch.
-      if (buffer && !STREAMED_ONLY.has(payload?.type)) events.value.push(payload);
-      // One bad handler must not stop the others from seeing the event.
-      for (const fn of handlers) {
-        try {
-          fn(payload);
-        } catch (err) {
-          console.error('SSE handler failed', err, payload);
-        }
-      }
-    };
+    stream.join(sub);
   }
 
   function disconnect() {
-    document.removeEventListener('visibilitychange', onVisibilityChange);
-    window.removeEventListener('online', reopen);
-    hiddenAt = 0;
-    clearTimeout(stallTimer);
-    stallTimer = null;
-    wanted = false;
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-    if (eventSource) {
-      eventSource.close();
-      eventSource = null;
-      isConnected.value = false;
-    }
+    if (!stream) return;
+    stream.leave(sub);
+    stream = null;
   }
+
+  // A page reused for another workspace moves to that workspace's stream,
+  // rather than holding the old one's connection with nobody reading it.
+  watch(() => streamUrl(unref(workspaceId)), (url) => {
+    if (!stream || stream.url === url) return;
+    disconnect();
+    connect();
+  });
 
   onUnmounted(() => {
     disconnect();

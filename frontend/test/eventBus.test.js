@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { createApp, defineComponent, h, ref } from 'vue'
+import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 
-import { RESUME_RECONNECT_MS, STALL_MS, useEventBus } from '../src/useEventBus'
+import { RESUME_RECONNECT_MS, STALL_MS, reopenStreams, useEventBus as realUseEventBus } from '../src/useEventBus'
 import { apiBreaker } from '../src/utils/circuitBreaker'
 
 /**
@@ -65,6 +65,15 @@ const connectedEvent = (workspaceId, connected) => ({
 
 let fetchMock
 
+// Streams are shared by URL across the page, so a bus a test leaves connected
+// would hand its stream to the next test: every bus is disconnected after each.
+let buses = []
+const useEventBus = (...args) => {
+  const bus = realUseEventBus(...args)
+  buses.push(bus)
+  return bus
+}
+
 beforeEach(() => {
   FakeEventSource.instances = []
   vi.stubGlobal('EventSource', FakeEventSource)
@@ -75,6 +84,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const bus of buses) bus.disconnect()
+  buses = []
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -116,6 +127,213 @@ describe('useEventBus', () => {
       bus.connect()
 
       expect(FakeEventSource.instances).toHaveLength(1)
+    })
+  })
+
+  // A browser holds six connections to a host over HTTP/1.1, and a stream
+  // keeps one for good: a task page subscribed three times, two of them to
+  // its workspace, so two tabs left no connection for any request.
+  describe('one stream per URL across the page', () => {
+    it('opens one connection for every subscriber to a URL', () => {
+      const page = useEventBus('0ZzhYQG2qtl')
+      const chat = useEventBus('0ZzhYQG2qtl')
+      page.connect()
+      chat.connect()
+
+      expect(FakeEventSource.instances).toHaveLength(1)
+    })
+
+    it('opens its own connection for another URL', () => {
+      useEventBus().connect()
+      useEventBus('0ZzhYQG2qtl').connect()
+
+      expect(FakeEventSource.instances.map((s) => s.url)).toEqual([
+        '/api/v1/events/stream', '/api/v1/workspaces/0ZzhYQG2qtl/events',
+      ])
+    })
+
+    it('gives every subscriber the event, each into its own buffer', () => {
+      const page = useEventBus('w')
+      const shell = useEventBus('w', { buffer: false })
+      const seen = vi.fn()
+      shell.onEvent(seen)
+      page.connect()
+      shell.connect()
+
+      FakeEventSource.last().send(connectedEvent('w', true))
+
+      expect(page.events.value).toEqual([connectedEvent('w', true)])
+      expect(shell.events.value).toEqual([])
+      expect(seen).toHaveBeenCalledWith(connectedEvent('w', true))
+    })
+
+    it('reports a stream already open as connected to a subscriber joining it', () => {
+      const first = useEventBus('w')
+      first.connect()
+      FakeEventSource.last().open()
+      first.events.value.push(connectedEvent('w', true))
+
+      const second = useEventBus('w')
+      second.connect()
+
+      expect(second.isConnected.value).toBe(true)
+      expect(first.events.value).toHaveLength(1)
+    })
+
+    it('keeps the stream for the others when one subscriber leaves', () => {
+      const first = useEventBus('w')
+      const second = useEventBus('w')
+      first.connect()
+      second.connect()
+      FakeEventSource.last().open()
+
+      first.disconnect()
+      FakeEventSource.last().send(connectedEvent('w', true))
+
+      expect(FakeEventSource.last().closed).toBe(false)
+      expect(first.isConnected.value).toBe(false)
+      expect(first.events.value).toEqual([])
+      expect(second.isConnected.value).toBe(true)
+      expect(second.events.value).toEqual([connectedEvent('w', true)])
+    })
+
+    it('closes the stream with its last subscriber, and opens a new one for the next', () => {
+      const first = useEventBus('w')
+      const second = useEventBus('w')
+      first.connect()
+      second.connect()
+
+      first.disconnect()
+      second.disconnect()
+      expect(FakeEventSource.instances[0].closed).toBe(true)
+
+      useEventBus('w').connect()
+      expect(FakeEventSource.instances).toHaveLength(2)
+    })
+
+    it('keeps its buffer when a subscriber connects again', () => {
+      const bus = useEventBus('w')
+      bus.connect()
+      FakeEventSource.last().send(connectedEvent('w', true))
+
+      bus.connect()
+
+      expect(bus.events.value).toHaveLength(1)
+    })
+
+    it('starts every subscriber clean, and reports each connected, on a reconnect', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const first = useEventBus('w')
+      const second = useEventBus('w')
+      first.connect()
+      second.connect()
+      FakeEventSource.last().send(connectedEvent('w', true))
+
+      FakeEventSource.last().fail()
+      expect(second.isConnected.value).toBe(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      FakeEventSource.last().open()
+
+      expect(FakeEventSource.instances).toHaveLength(2)
+      expect(first.events.value).toEqual([])
+      expect(second.events.value).toEqual([])
+      expect(first.isConnected.value).toBe(true)
+      expect(second.isConnected.value).toBe(true)
+    })
+
+    it('stays on a public page when any subscriber is on one', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      fetchMock.mockResolvedValue({ status: 401 })
+      const href = vi.fn()
+      vi.stubGlobal('location', { pathname: '/invite', set href(v) { href(v) } })
+
+      useEventBus().connect()
+      useEventBus(undefined, { isPublicPage: () => true }).connect()
+      FakeEventSource.last().fail()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(href).not.toHaveBeenCalled()
+    })
+
+    // A board reused from one workspace for the next kept the first one's
+    // stream, and its connection, for as long as the page stayed open.
+    it('moves to the new workspace\'s stream when its workspace changes', async () => {
+      const id = ref('a')
+      const bus = useEventBus(id)
+      bus.connect()
+
+      id.value = 'b'
+      await nextTick()
+
+      const [old, fresh] = FakeEventSource.instances
+      expect(old.closed).toBe(true)
+      expect(fresh.url).toBe('/api/v1/workspaces/b/events')
+      expect(fresh.closed).toBe(false)
+    })
+
+    it('opens the new stream once when the page reconnects itself as well', async () => {
+      const id = ref('a')
+      const bus = useEventBus(id)
+      bus.connect()
+
+      id.value = 'b'
+      bus.disconnect()
+      bus.connect()
+      await nextTick()
+
+      expect(FakeEventSource.instances.map((s) => s.url)).toEqual([
+        '/api/v1/workspaces/a/events', '/api/v1/workspaces/b/events',
+      ])
+    })
+
+    it('opens nothing when its workspace changes while it is disconnected', async () => {
+      const id = ref('a')
+      useEventBus(id)
+
+      id.value = 'b'
+      await nextTick()
+
+      expect(FakeEventSource.instances).toHaveLength(0)
+    })
+  })
+
+  // A stream carries the session it was opened with: after a sign-out, or a
+  // sign-in with no reload, the next person's views must not join it.
+  describe('reopenStreams', () => {
+    it('opens every stream the page holds anew', () => {
+      const shell = useEventBus()
+      const page = useEventBus('w')
+      shell.connect()
+      page.connect()
+      FakeEventSource.instances.forEach((s) => s.open())
+
+      reopenStreams()
+
+      expect(FakeEventSource.instances.slice(0, 2).every((s) => s.closed)).toBe(true)
+      expect(FakeEventSource.instances.slice(2).map((s) => s.url)).toEqual([
+        '/api/v1/events/stream', '/api/v1/workspaces/w/events',
+      ])
+      expect(shell.isConnected.value).toBe(false)
+      expect(page.isConnected.value).toBe(false)
+    })
+
+    // On the login page a signed-out stream stops retrying; the sign-in that
+    // leaves it starts it again.
+    it('starts a stream that stopped when its session was gone', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      fetchMock.mockResolvedValue({ status: 401 })
+      vi.stubGlobal('location', { pathname: '/login', set href(v) {} })
+      useEventBus().connect()
+      FakeEventSource.last().fail()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(FakeEventSource.instances).toHaveLength(1)
+
+      reopenStreams()
+
+      expect(FakeEventSource.instances).toHaveLength(2)
+      expect(FakeEventSource.last().closed).toBe(false)
     })
   })
 
@@ -747,6 +965,20 @@ describe('useEventBus', () => {
       await vi.advanceTimersByTimeAsync(STALL_MS - 1000)
 
       expect(streams('stall-failed')).toHaveLength(2)
+    })
+
+    // A page that moves to another task closes its stream and opens a fresh
+    // one: that one must be held to the ping from its start too.
+    it('holds a reopened page\'s fresh stream to the ping its server was heard to send', () => {
+      const bus = useEventBus('stall-reconnect')
+      bus.connect()
+      streams('stall-reconnect')[0].ping()
+      bus.disconnect()
+
+      bus.connect()
+      vi.advanceTimersByTime(STALL_MS)
+
+      expect(streams('stall-reconnect')).toHaveLength(3)
     })
 
     it('stops watching once disconnected', () => {

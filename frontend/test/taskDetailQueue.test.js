@@ -112,6 +112,7 @@ vi.mock('../src/api', () => ({
 }))
 
 const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
+const { useToasts } = await import('../src/composables/useToasts')
 
 /** Let the page's own load() and any delivery resolve. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
@@ -671,6 +672,36 @@ describe('when the turn ends', () => {
 
     expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first thought'])
     expect(queuedBubbles()).toHaveLength(0)
+  })
+
+  // A send the browser never got out, on a plain-HTTP server whose six
+  // connections were all held, used to take the message off the queue and
+  // lose it without a word.
+  it('puts the message back in the composer, and says so, when its send fails', async () => {
+    respondToTask.mockRejectedValueOnce(new Error('the server did not answer in time'))
+    const { send, endTheTurn, queuedBubbles, composer } = await mount()
+    await send('first thought')
+    await endTheTurn()
+
+    expect(queuedBubbles()).toHaveLength(0)
+    expect(composer().value).toBe('first thought')
+    expect(useToasts().toasts.value.at(-1).message).toBe('Failed to deliver message: the server did not answer in time')
+  })
+
+  // The send can fail long after it left, with the next message half written.
+  it('puts it back in front of what was typed since, losing neither', async () => {
+    let fail
+    respondToTask.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    const { send, endTheTurn, composer } = await mount()
+    await send('first thought')
+    await endTheTurn()
+
+    composer().value = 'a new draft'
+    composer().dispatchEvent(new Event('input'))
+    fail(new Error('the server did not answer in time'))
+    await settle()
+
+    expect(composer().value).toBe('first thought\n\na new draft')
   })
 
   it('sends nothing when nothing was queued', async () => {
