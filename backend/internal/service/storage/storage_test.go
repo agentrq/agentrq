@@ -194,6 +194,39 @@ func TestLocalAttachments(t *testing.T) {
 	}
 }
 
+// The flat store is the storage directory, where the SQLite database lives by
+// default. An attachment kept without data keeps the id its caller gave it,
+// so an id naming the database must neither read nor delete it.
+func TestAttachment_NeverReachesTheDatabase(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agentrq.db", "agentrq.db-wal", "x_y-1.png"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if raw, err := LoadAttachment(s, 62, 63, name); err == nil {
+			t.Errorf("LoadAttachment(%q) read %q, want an error", name, raw)
+		}
+		DeleteAttachment(s, 62, 63, name)
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("DeleteAttachment(%q) removed it: %v", name, err)
+		}
+	}
+	for _, id := range []string{"", "a b", "été"} {
+		if legacyID(id) {
+			t.Errorf("legacyID(%q) = true", id)
+		}
+	}
+	for _, id := range []string{"0kGogHmaqvZ", "architecture-md", "a_b"} {
+		if !legacyID(id) {
+			t.Errorf("legacyID(%q) = false", id)
+		}
+	}
+}
+
 // linker is a store that hands out links, as the public S3 store does.
 type linker struct{ Service }
 

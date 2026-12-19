@@ -263,14 +263,18 @@ func wanted(in sdk.In, p payload, d *data, is *issue, name string) bool {
 	return matches(in.Strings("actors"), acting...)
 }
 
-// added reports whether an update that changed the issue's labels added
+// added reports whether an update that changed only the issue's labels added
 // this one, so that adding another label to an issue already labelled for the
-// agent starts no second task. Any other event, or labels it cannot tell
+// agent starts no second task. Any other event, an update that changed more
+// than labels (the label then only picks the issue), or labels it cannot tell
 // apart, counts as added.
 func added(p payload, name string, l named) bool {
 	raw, ok := p.UpdatedFrom["labelIds"]
 	var before []string
 	if name != "linear.issue.updated" || !ok || json.Unmarshal(raw, &before) != nil || l.ID == "" {
+		return true
+	}
+	if slices.ContainsFunc(changedKeys(p), func(k string) bool { return k != "labelIds" && !slices.Contains(bookkeeping, k) }) {
 		return true
 	}
 	return !slices.Contains(before, l.ID)
