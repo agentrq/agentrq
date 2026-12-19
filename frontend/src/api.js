@@ -199,14 +199,36 @@ export async function createTask(workspaceId, title, body, assignee = 'agent', a
   return res.json();
 }
 
+/**
+ * How long a message send may wait for its answer, plus a second for every
+ * RESPOND_BYTES_PER_SECOND it uploads. A request the browser never sends, as
+ * when every connection to a plain-HTTP server is held, waits forever and
+ * says nothing: past this it fails, and the composer gets the message back.
+ */
+export const RESPOND_TIMEOUT_MS = 30000;
+export const RESPOND_BYTES_PER_SECOND = 25000;
+export const RESPOND_TIMED_OUT = 'the server did not answer in time';
+
 export async function respondToTask(workspaceId, taskId, action, text = '', attachments = []) {
-  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/respond`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ response: { action, text, attachments } })
-  });
-  if (!res.ok) throw new Error('Failed to respond to task');
-  return res.json();
+  const body = JSON.stringify({ response: { action, text, attachments } });
+  const controller = new AbortController();
+  const limit = RESPOND_TIMEOUT_MS + Math.floor(body.length / RESPOND_BYTES_PER_SECOND) * 1000;
+  const timer = setTimeout(() => controller.abort(), limit);
+  try {
+    const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/respond`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('Failed to respond to task');
+    return await res.json();
+  } catch (err) {
+    if (controller.signal.aborted) throw new Error(RESPOND_TIMED_OUT);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Copies a task's conversation, up to and including messageId, into a new

@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createApp, defineComponent, h, ref } from 'vue'
 
-import { RESUME_RECONNECT_MS, STALL_MS, useEventBus } from '../src/useEventBus'
+import { RESUME_RECONNECT_MS, STALL_MS, useEventBus as realUseEventBus } from '../src/useEventBus'
 import { apiBreaker } from '../src/utils/circuitBreaker'
 
 /**
@@ -65,6 +65,15 @@ const connectedEvent = (workspaceId, connected) => ({
 
 let fetchMock
 
+// Streams are shared by URL across the page, so a bus a test leaves connected
+// would hand its stream to the next test: every bus is disconnected after each.
+let buses = []
+const useEventBus = (...args) => {
+  const bus = realUseEventBus(...args)
+  buses.push(bus)
+  return bus
+}
+
 beforeEach(() => {
   FakeEventSource.instances = []
   vi.stubGlobal('EventSource', FakeEventSource)
@@ -75,6 +84,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const bus of buses) bus.disconnect()
+  buses = []
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -116,6 +127,147 @@ describe('useEventBus', () => {
       bus.connect()
 
       expect(FakeEventSource.instances).toHaveLength(1)
+    })
+  })
+
+  // A browser holds six connections to a host over HTTP/1.1, and a stream
+  // keeps one for good: a task page subscribed three times, two of them to
+  // its workspace, so two tabs left no connection for any request.
+  describe('one stream per URL across the page', () => {
+    it('opens one connection for every subscriber to a URL', () => {
+      const page = useEventBus('0ZzhYQG2qtl')
+      const chat = useEventBus('0ZzhYQG2qtl')
+      page.connect()
+      chat.connect()
+
+      expect(FakeEventSource.instances).toHaveLength(1)
+    })
+
+    it('opens its own connection for another URL', () => {
+      useEventBus().connect()
+      useEventBus('0ZzhYQG2qtl').connect()
+
+      expect(FakeEventSource.instances.map((s) => s.url)).toEqual([
+        '/api/v1/events/stream', '/api/v1/workspaces/0ZzhYQG2qtl/events',
+      ])
+    })
+
+    it('gives every subscriber the event, each into its own buffer', () => {
+      const page = useEventBus('w')
+      const shell = useEventBus('w', { buffer: false })
+      const seen = vi.fn()
+      shell.onEvent(seen)
+      page.connect()
+      shell.connect()
+
+      FakeEventSource.last().send(connectedEvent('w', true))
+
+      expect(page.events.value).toEqual([connectedEvent('w', true)])
+      expect(shell.events.value).toEqual([])
+      expect(seen).toHaveBeenCalledWith(connectedEvent('w', true))
+    })
+
+    it('reports a stream already open as connected to a subscriber joining it', () => {
+      const first = useEventBus('w')
+      first.connect()
+      FakeEventSource.last().open()
+      first.events.value.push(connectedEvent('w', true))
+
+      const second = useEventBus('w')
+      second.connect()
+
+      expect(second.isConnected.value).toBe(true)
+      expect(first.events.value).toHaveLength(1)
+    })
+
+    it('keeps the stream for the others when one subscriber leaves', () => {
+      const first = useEventBus('w')
+      const second = useEventBus('w')
+      first.connect()
+      second.connect()
+      FakeEventSource.last().open()
+
+      first.disconnect()
+      FakeEventSource.last().send(connectedEvent('w', true))
+
+      expect(FakeEventSource.last().closed).toBe(false)
+      expect(first.isConnected.value).toBe(false)
+      expect(first.events.value).toEqual([])
+      expect(second.isConnected.value).toBe(true)
+      expect(second.events.value).toEqual([connectedEvent('w', true)])
+    })
+
+    it('closes the stream with its last subscriber, and opens a new one for the next', () => {
+      const first = useEventBus('w')
+      const second = useEventBus('w')
+      first.connect()
+      second.connect()
+
+      first.disconnect()
+      second.disconnect()
+      expect(FakeEventSource.instances[0].closed).toBe(true)
+
+      useEventBus('w').connect()
+      expect(FakeEventSource.instances).toHaveLength(2)
+    })
+
+    it('keeps its buffer when a subscriber connects again', () => {
+      const bus = useEventBus('w')
+      bus.connect()
+      FakeEventSource.last().send(connectedEvent('w', true))
+
+      bus.connect()
+
+      expect(bus.events.value).toHaveLength(1)
+    })
+
+    it('starts every subscriber clean, and reports each connected, on a reconnect', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const first = useEventBus('w')
+      const second = useEventBus('w')
+      first.connect()
+      second.connect()
+      FakeEventSource.last().send(connectedEvent('w', true))
+
+      FakeEventSource.last().fail()
+      expect(second.isConnected.value).toBe(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      FakeEventSource.last().open()
+
+      expect(FakeEventSource.instances).toHaveLength(2)
+      expect(first.events.value).toEqual([])
+      expect(second.events.value).toEqual([])
+      expect(first.isConnected.value).toBe(true)
+      expect(second.isConnected.value).toBe(true)
+    })
+
+    it('stays on a public page when any subscriber is on one', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      fetchMock.mockResolvedValue({ status: 401 })
+      const href = vi.fn()
+      vi.stubGlobal('location', { pathname: '/invite', set href(v) { href(v) } })
+
+      useEventBus().connect()
+      useEventBus(undefined, { isPublicPage: () => true }).connect()
+      FakeEventSource.last().fail()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(href).not.toHaveBeenCalled()
+    })
+
+    it('stays on the stream it joined when its workspace changes, until it reconnects', () => {
+      const id = ref('a')
+      const bus = useEventBus(id)
+      bus.connect()
+
+      id.value = 'b'
+      bus.connect()
+      expect(FakeEventSource.instances).toHaveLength(1)
+
+      bus.disconnect()
+      bus.connect()
+      expect(FakeEventSource.last().url).toBe('/api/v1/workspaces/b/events')
     })
   })
 
