@@ -304,6 +304,22 @@ describe('a turn the footer marks as started, with no message to start it', () =
     expect(queuedBubbles()).toHaveLength(1)
   })
 
+  // A mark whose turn's end never came, with the agent attached: Stop finds
+  // nothing running and releases the composer, as for any turn left open.
+  it('lets Stop release a mark nothing is running for', async () => {
+    workspace = { ...WORKSPACE, agentEndsTurns: true }
+    opening = marked()
+    stopTask.mockImplementationOnce(() => Promise.reject(new Error('the agent has nothing running for this task')))
+    const { el, send, queuedBubbles } = await mount()
+
+    el.querySelector('button[title^="Stop the agent"]').click()
+    await settle()
+    await send('go on')
+
+    expect(queuedBubbles()).toHaveLength(0)
+    expect(respondToTask).toHaveBeenCalledTimes(1)
+  })
+
   // Held for the send delay when the turn starts: the countdown would post
   // it into that turn, so it goes into the queue, and out at the turn's end.
   it('takes a message held for the send delay into the queue, and sends it when the turn ends', async () => {

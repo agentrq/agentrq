@@ -100,10 +100,14 @@ func (ps *WorkspaceServer) pickLinkFor(taskID, agentID int64) agentlink.Link {
 	return best
 }
 
-// linkHolds reports whether an attached link has a turn for the task queued
-// or running.
-func (ps *WorkspaceServer) linkHolds(taskID int64) bool {
-	return slices.ContainsFunc(ps.agentLinks(), func(l agentlink.Link) bool { return l.Holds(taskID) })
+// linkHolding is the attached link with a turn for the task queued or
+// running, if any.
+func (ps *WorkspaceServer) linkHolding(taskID int64) (agentlink.Link, bool) {
+	links := ps.agentLinks()
+	if i := slices.IndexFunc(links, func(l agentlink.Link) bool { return l.Holds(taskID) }); i >= 0 {
+		return links[i], true
+	}
+	return nil, false
 }
 
 // refreshConnected publishes agent.connected when the combined answer — any

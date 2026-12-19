@@ -350,3 +350,48 @@ func TestPollOnceNeverOffersATaskALinkHolds(t *testing.T) {
 		t.Errorf("no longer held: offered %d, want 7", got)
 	}
 }
+
+// A held task naming no agent (pushed while no agent was free to claim it)
+// holds only its holder's lane: counted against every lane, it left a free
+// agent idle.
+func TestPollOnceCountsAnUnnamedHeldTaskAgainstItsHolderOnly(t *testing.T) {
+	ps := pushServer(t)
+	ps.agentIdentities = make(map[string]agentlink.ClientInfo)
+	ps.lastUpdateCheckAt = time.Now()
+	store := &fakeSessions{}
+	ps.SetAgentSessions(store)
+	codex := &fakeLink{id: "acp1:a", free: 0, holds: map[int64]bool{7: true}}
+	ps.AttachAgentLink(codex)
+	held := entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"}
+	next := entity.Task{ID: 8, Status: "notstarted", Assignee: "agent"}
+
+	// One agent, named or not yet: one lane, which the held task fills.
+	if got := ps.pollOnce(pendingTaskRepo(held, next)); got != 0 {
+		t.Errorf("the only link, unnamed, holding 7: offered %d, want nothing", got)
+	}
+	ps.HandleAgentIdentity(context.Background(), "acp1:a", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
+	if got := ps.pollOnce(pendingTaskRepo(held, next)); got != 0 {
+		t.Errorf("the only agent holding 7: offered %d, want nothing", got)
+	}
+
+	ps.AttachAgentLink(&fakeLink{id: "acp1:b", free: 1})
+	ps.HandleAgentIdentity(context.Background(), "acp1:b", agentlink.IdentityReport{Agent: "gemini", Name: "gemini-cli"})
+	if got := ps.pollOnce(pendingTaskRepo(held, next)); got != 8 {
+		t.Errorf("Codex holding unnamed 7, Gemini free: offered %d, want 8", got)
+	}
+	forCodex := entity.Task{ID: 9, Status: "notstarted", Assignee: "agent", ChosenAgentID: store.AgentID("codex")}
+	if got := ps.pollOnce(pendingTaskRepo(held, forCodex)); got != 0 {
+		t.Errorf("Codex holding unnamed 7: offered %d, want Codex's own task 9 to wait", got)
+	}
+
+	// A holder that never said which agent it is holds no lane it can be
+	// told by; its own Dispatch keeps a second turn off it.
+	ps.AttachAgentLink(&fakeLink{id: "acp1:c", free: 1})
+	ps.HandleAgentIdentity(context.Background(), "acp1:c", agentlink.IdentityReport{Agent: "claude-acp", Name: "claude"})
+	ps.agentIdentitiesMu.Lock()
+	delete(ps.agentIdentities, "acp1:a")
+	ps.agentIdentitiesMu.Unlock()
+	if got := ps.pollOnce(pendingTaskRepo(held, next)); got != 8 {
+		t.Errorf("an unnamed holder of 7, Gemini free: offered %d, want 8", got)
+	}
+}

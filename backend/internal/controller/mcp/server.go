@@ -1429,12 +1429,21 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	// A task a link already has a turn for is in the agent's hands, though not
 	// ongoing until its session opens: offered again, the agent runs it twice,
 	// and the second turn has no message to show the person it is working.
-	// It holds its agent's lane as an ongoing task does.
+	// It holds the lane of the agent holding it, as an ongoing task does:
+	// never every lane, as one naming no agent would among several.
 	pendingTasks = slices.DeleteFunc(pendingTasks, func(t entity.Task) bool {
-		if !ps.linkHolds(t.ID) {
+		l, ok := ps.linkHolding(t.ID)
+		if !ok {
 			return false
 		}
-		ongoing = append(ongoing, t)
+		if t.ChosenAgentID == 0 && ps.agentSessions != nil {
+			if name := launchName(ps.reportedAgent(l.ID())); name != "" {
+				t.ChosenAgentID = ps.agentSessions.AgentID(name)
+			}
+		}
+		if t.ChosenAgentID != 0 || len(ps.Agents()) < 2 {
+			ongoing = append(ongoing, t)
+		}
 		return true
 	})
 

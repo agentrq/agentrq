@@ -272,6 +272,14 @@ describe('agentIsWorking', () => {
       }
     })
 
+    // A mark whose turn never ended (the server killed mid-turn, an agent
+    // that cannot carry on) must not hold the composer with no agent there.
+    it('is ignored while no agent is connected', () => {
+      const messages = [spoke, marked('u1', '2026-12-19T17:01:00Z', '2026-12-19T17:02:00Z')]
+
+      expect(agentIsWorking({ task: ongoing, workspace: { ...native, agentConnected: false }, messages })).toBe(false)
+    })
+
     // A server restart starts a footer of its own: the one before it may
     // have been left marked, and says nothing of now.
     it('reads only the latest footer', () => {

@@ -148,7 +148,10 @@ export function agentIsWorking({ task, workspace, messages } = {}) {
   // Whether this agent publishes usage footers at all decides which marker is
   // trusted. One that does gets the accurate answer; one that does not gets the
   // old, loose one rather than a composer that never unlocks.
-  return !turnHasEnded(list, !workspace.agentEndsTurns && !list.some(isUsageFooter))
+  // A turn's mark counts only while an agent is attached: one whose end never
+  // came (the server killed mid-turn, an agent that cannot carry on) would
+  // otherwise hold the composer. Stop clears one left marked while attached.
+  return !turnHasEnded(list, !workspace.agentEndsTurns && !list.some(isUsageFooter), !!workspace.agentConnected)
 }
 
 /**
@@ -195,14 +198,15 @@ function markedTurnAt(list) {
 }
 
 /**
- * Whether the latest turn has ended: not while the footer marks one running;
+ * Whether the latest turn has ended: not while the footer marks one running
+ * and `markCounts`;
  * else a footer revised since a person last spoke, wherever it sits; or a
  * footer or a stop-reason note after their message, or, with `repliesEnd`, a
  * plain reply. A task that has been started and has not said anything yet has
  * not ended one: the agent has the task and is working on it.
  */
-function turnHasEnded(list, repliesEnd) {
-  if (markedTurnAt(list) !== null) return false
+function turnHasEnded(list, repliesEnd, markCounts) {
+  if (markCounts && markedTurnAt(list) !== null) return false
   const spokeAt = lastSpokeAt(list)
   if (spokeAt !== null && list.some((m) => (footerReportedAt(m) ?? -Infinity) > spokeAt)) return true
   for (let i = list.length - 1; i >= 0; i -= 1) {
@@ -242,7 +246,7 @@ export function agentIsBusy({ task, workspace, messages } = {}) {
   if (task?.assignee === 'human') return false
   if (!ACTIVE_STATUSES.has(task?.status)) return false
   if (!workspace.agentSupportsStop) return true
-  return !turnHasEnded(Array.isArray(messages) ? messages : [], false)
+  return !turnHasEnded(Array.isArray(messages) ? messages : [], false, true)
 }
 
 /**
