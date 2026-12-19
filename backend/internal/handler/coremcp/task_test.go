@@ -6,9 +6,11 @@ package coremcp
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -20,6 +22,11 @@ type mockTaskCrud struct {
 	createTask func(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error)
 	listTasks  func(ctx context.Context, req entity.ListTasksRequest) (*entity.ListTasksResponse, error)
 	getTask    func(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error)
+	reply      func(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error)
+}
+
+func (m *mockTaskCrud) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
+	return m.reply(ctx, req)
 }
 
 func (m *mockTaskCrud) GetTask(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
@@ -80,6 +87,73 @@ func TestCreateTask_PassesAllowAllCommandsThrough(t *testing.T) {
 
 	if !got.Task.AllowAllCommands {
 		t.Errorf("expected AllowAllCommands to be carried through to the create request")
+	}
+}
+
+// The supervisor's tool takes files as the workspace's own tools do, for an
+// app such as the Jira one that sends an issue's screenshots with its task.
+// crud stores them; this layer passes them on, a text file's text as base64.
+func TestCreateTask_PassesAttachmentsThrough(t *testing.T) {
+	var got entity.CreateTaskRequest
+	ctrl := &mockTaskCrud{createTask: func(_ context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
+		got = req
+		return &entity.CreateTaskResponse{Task: entity.Task{ID: testWorkspace}}, nil
+	}}
+
+	textOf(t, toolResult(taskServer(ctrl).handleCreateTask(authedContext(), nil, CreateTaskParams{
+		WorkspaceID: base62(testWorkspace),
+		Title:       "Fix the login page",
+		Attachments: []mcpevent.AttachmentParam{
+			{Filename: "login.png", MimeType: "image/png", Data: "iVBORw0KGgo="},
+			{Filename: "run.log", MimeType: "text/plain", TextContent: "ok"},
+		},
+	})))
+
+	want := []entity.Attachment{
+		{Filename: "login.png", MimeType: "image/png", Data: "iVBORw0KGgo="},
+		{Filename: "run.log", MimeType: "text/plain", Data: "b2s="},
+	}
+	if !reflect.DeepEqual(got.Task.Attachments, want) {
+		t.Errorf("Task.Attachments = %+v, want %+v", got.Task.Attachments, want)
+	}
+}
+
+func TestReplyToTask_PassesAttachmentsThrough(t *testing.T) {
+	var got entity.ReplyToTaskRequest
+	ctrl := &mockTaskCrud{reply: func(_ context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
+		got = req
+		return &entity.ReplyToTaskResponse{Task: entity.Task{ID: testTriggerID}}, nil
+	}}
+
+	textOf(t, toolResult(taskServer(ctrl).handleReplyToTask(authedContext(), nil, ReplyToTaskParams{
+		WorkspaceID: base62(testWorkspace),
+		TaskID:      base62(testTriggerID),
+		Text:        "A new screenshot.",
+		Attachments: []mcpevent.AttachmentParam{{Filename: "after.png", MimeType: "image/png", Data: "iVBORw0KGgo="}},
+	})))
+
+	want := []entity.Attachment{{Filename: "after.png", MimeType: "image/png", Data: "iVBORw0KGgo="}}
+	if !reflect.DeepEqual(got.Attachments, want) || got.Text != "A new screenshot." || !got.BySupervisor {
+		t.Errorf("reply request = %+v, want the text, the attachments %+v and BySupervisor", got, want)
+	}
+}
+
+// A reply without files stays as it was: no attachments, not an empty list.
+func TestReplyToTask_NoAttachments(t *testing.T) {
+	var got entity.ReplyToTaskRequest
+	ctrl := &mockTaskCrud{reply: func(_ context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
+		got = req
+		return &entity.ReplyToTaskResponse{Task: entity.Task{ID: testTriggerID}}, nil
+	}}
+
+	textOf(t, toolResult(taskServer(ctrl).handleReplyToTask(authedContext(), nil, ReplyToTaskParams{
+		WorkspaceID: base62(testWorkspace),
+		TaskID:      base62(testTriggerID),
+		Text:        "hi",
+	})))
+
+	if got.Attachments != nil {
+		t.Errorf("Attachments = %+v, want nil", got.Attachments)
 	}
 }
 
