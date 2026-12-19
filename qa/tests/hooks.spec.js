@@ -89,15 +89,17 @@ test('a request to a hook URL becomes a task, and a wrong token or secret does n
   // The same delivery again is a duplicate, and makes no second task.
   expect((await provider.post(url, { headers: { ...auth, 'Idempotency-Key': name }, data: { run: name } })).status()).toBe(202)
 
-  // The delivery log tells the three apart.
-  const rows = page.getByTestId('reg-delivery')
+  // The delivery log tells the three apart, on the Runs tab in its groups.
+  const id = bare.split('/').pop()
   await expect.poll(async () => {
-    await page.reload()
-    await expect(rows.first()).toBeVisible()
-    return (await rows.evaluateAll((els) => els.map((e) => e.firstElementChild.textContent.trim()))).sort()
-  }, { timeout: 30_000 }).toEqual(['duplicate', 'published', 'rejected'])
-  await expect(rows.filter({ hasText: 'rejected' })).toContainText('missing or wrong token in Authorization')
+    const { deliveries } = await (await page.request.get(`/api/v1/hooks/registrations/${id}/deliveries`)).json()
+    return deliveries.map((d) => `${d.status} ${d.error}`.trim()).sort()
+  }, { timeout: 30_000 }).toEqual(['duplicate', 'published', expect.stringMatching(/^rejected .*missing or wrong token in Authorization/)])
+  await page.reload()
   await expect(page.getByTestId('reg-token-once'), 'the token is shown once').toHaveCount(0)
+  await page.getByTestId('reg-tab-runs').click()
+  for (const status of ['duplicate', 'published', 'rejected']) await expect(page.getByTestId(`runs-group-${status}`)).toBeVisible()
+  await page.getByTestId('reg-tab-configure').click()
   const { tasks } = await (await page.request.get(`/api/v1/workspaces/${workspace.id}/tasks?status=notstarted`)).json()
   expect(tasks.filter((t) => t.title === title), 'one task only').toHaveLength(1)
 
