@@ -32,6 +32,7 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"any other fork refusal", entity.NewForkError(errors.New("other"), "never"), http.StatusUnprocessableEntity, "never"},
 		{"any other launch refusal", entity.NewLaunchError(errors.New("other"), "no"), http.StatusUnprocessableEntity, "no"},
 		{"an unknown assignee", entity.ErrInvalidAssignee, http.StatusUnprocessableEntity, entity.ErrInvalidAssignee.Error()},
+		{"a stats window outside real dates", entity.ErrStatsWindow, http.StatusUnprocessableEntity, entity.ErrStatsWindow.Error()},
 		{"a locked title", fmt.Errorf("rename: %w", entity.ErrTaskTitleLocked), http.StatusConflict, "rename: " + entity.ErrTaskTitleLocked.Error()},
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},

@@ -28,9 +28,25 @@ func (c *controller) GetTaskLatencyStats(ctx context.Context, req entity.GetTask
 		}
 	}
 
-	start, end := statsWindow(req.Range, req.From, req.To, time.Now())
+	now := time.Now()
+	start, end := statsWindow(req.Range, req.From, req.To, now)
+	if start < 0 || end > now.AddDate(1, 0, 0).Unix() {
+		return nil, entity.ErrStatsWindow
+	}
 	g := tasklatency.GranularityFor(start, end)
 	periods := tasklatency.Periods(start, end, g)
+	if len(periods) == 0 {
+		// A custom range picked backwards ends before its first bucket
+		// begins: no range, as the chart reads it, so no points.
+		return &entity.GetTaskLatencyStatsResponse{
+			Granularity: string(g),
+			Aggregate:   req.Aggregate,
+			RangeStart:  start,
+			RangeEnd:    end,
+			Points:      []entity.TaskLatencyPoint{},
+			Summary:     entity.TaskLatencyPoint{PeriodStart: start},
+		}, nil
+	}
 	first, last := periods[0], tasklatency.Next(periods[len(periods)-1], g)
 
 	key, ok, err := c.repository.LatestTelemetryAggregation(ctx, tasklatency.ClaimType(g))

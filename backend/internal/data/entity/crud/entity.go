@@ -3279,6 +3279,12 @@ var ErrVersionConflict = dataerr.ErrVersionConflict
 // caller but the REST API fills in a default, so an empty one is refused too.
 const ErrInvalidAssignee err = "assignee must be human or agent"
 
+// ErrStatsWindow refuses a stats window outside the dates tasks can close in:
+// the latency chart has a bucket for each of its hours, days or months, so a
+// window from year -292 billion would never finish answering. Its text is
+// shown to the person as it is.
+const ErrStatsWindow err = "the range must lie between 1970 and a year from now"
+
 // ErrTaskTitleLocked refuses a rename past TaskTitleEditWindow. Its text is
 // shown to the person as it is.
 const ErrTaskTitleLocked err = "a task can only be renamed in the first 7 days after it was created"

@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -144,6 +145,45 @@ func TestGetTaskLatencyStats_Errors(t *testing.T) {
 			tc.setup(e)
 			if _, err := e.controller.GetTaskLatencyStats(context.Background(), latencyDayRequest(tc.ws, "p50")); !errors.Is(err, errDB) {
 				t.Fatalf("GetTaskLatencyStats returned %v, want the database error %v", err, errDB)
+			}
+		})
+	}
+}
+
+// A custom range picked backwards is no range: an empty chart, read from
+// nowhere, where it once read the first of no buckets and panicked.
+func TestGetTaskLatencyStats_BackwardsRange(t *testing.T) {
+	e := newTestController(t)
+	rq := latencyDayRequest(0, tasklatency.AggregateP50)
+	rq.From, rq.To = latencyHour(23)+3600, latencyHour(0)
+
+	stats, err := e.controller.GetTaskLatencyStats(context.Background(), rq)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(stats.Points) != 0 || stats.Points == nil || stats.Summary.Closed != 0 || stats.Summary.Worked.Seconds != nil ||
+		stats.Summary.PeriodStart != rq.From || stats.RangeStart != rq.From || stats.RangeEnd != rq.To || stats.Aggregate != "p50" {
+		t.Fatalf("got %+v, want no points and an empty summary over the window asked for", stats)
+	}
+}
+
+// A window outside the dates tasks close in is refused before anything is
+// read: its buckets could not be counted in any time.
+func TestGetTaskLatencyStats_WindowOutsideRealDates(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		from, to int64
+	}{
+		{"one starting before 1970", -1, latencyHour(0)},
+		{"one starting at the dawn of int64", math.MinInt64, 0},
+		{"one ending past a year from now", 0, time.Now().AddDate(1, 0, 1).Unix()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestController(t)
+			rq := latencyDayRequest(0, tasklatency.AggregateP50)
+			rq.From, rq.To = tc.from, tc.to
+			if _, err := e.controller.GetTaskLatencyStats(context.Background(), rq); !errors.Is(err, entity.ErrStatsWindow) {
+				t.Fatalf("GetTaskLatencyStats returned %v, want %v", err, entity.ErrStatsWindow)
 			}
 		})
 	}
