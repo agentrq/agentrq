@@ -159,6 +159,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     workspaces.value[idx] = { ...workspaces.value[idx], agents: Array.isArray(agents) && agents.length > 0 ? agents : undefined };
   }
 
+  /**
+   * Whether Stop reaches the workspace's agents, and whether every one ends its
+   * turns with the usage footer. Both change only as agents arrive and leave,
+   * so the agents event carries them: a page loaded earlier would otherwise
+   * keep the answers of its last load.
+   */
+  function updateAgentTurns(workspaceId, { supportsStop, endsTurns }) {
+    const idx = findIndex(workspaceId);
+    if (idx === -1) return;
+    workspaces.value[idx] = { ...workspaces.value[idx], agentSupportsStop: supportsStop === true, agentEndsTurns: endsTurns === true };
+  }
+
   /** Whether the workspace's agent has a question waiting in its terminal. */
   function updateAgentAsking(workspaceId, asking) {
     const idx = findIndex(workspaceId);
@@ -234,6 +246,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     updateAgentModels,
     updateAgentEffort,
     updateAgents,
+    updateAgentTurns,
     updateAgentSession,
     clearAgentSessions,
     isResuming,

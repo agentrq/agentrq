@@ -261,6 +261,34 @@ describe('workspaceStore', () => {
     })
   })
 
+  describe('updateAgentTurns', () => {
+    beforeEach(async () => {
+      fetchWorkspaces.mockResolvedValue({ workspaces: [ws('0ZzhYQG2qtl', 'alpha'), ws('0iAx25vra8v', 'beta')] })
+      await useWorkspaceStore().fetchWorkspaces()
+    })
+
+    it('records whether Stop works and how turns end, on the named workspace only', () => {
+      const store = useWorkspaceStore()
+      store.updateAgentTurns('0ZzhYQG2qtl', { supportsStop: true, endsTurns: true })
+      expect(store.getWorkspace('0ZzhYQG2qtl')).toMatchObject({ agentSupportsStop: true, agentEndsTurns: true })
+      expect(store.getWorkspace('0iAx25vra8v').agentEndsTurns).toBeUndefined()
+      store.updateAgentTurns('0ZzhYQG2qtl', { supportsStop: true, endsTurns: false })
+      expect(store.getWorkspace('0ZzhYQG2qtl')).toMatchObject({ agentSupportsStop: true, agentEndsTurns: false })
+    })
+
+    it('reads anything but true as false', () => {
+      const store = useWorkspaceStore()
+      store.updateAgentTurns('0ZzhYQG2qtl', {})
+      expect(store.getWorkspace('0ZzhYQG2qtl')).toMatchObject({ agentSupportsStop: false, agentEndsTurns: false })
+    })
+
+    it('ignores a workspace it does not hold', () => {
+      const store = useWorkspaceStore()
+      store.updateAgentTurns('nope', { supportsStop: true, endsTurns: true })
+      expect(store.workspaces.some((w) => 'agentEndsTurns' in w)).toBe(false)
+    })
+  })
+
   describe('updateAgentEffort', () => {
     beforeEach(async () => {
       fetchWorkspaces.mockResolvedValue({ workspaces: [ws('0ZzhYQG2qtl', 'alpha'), ws('0iAx25vra8v', 'beta')] })

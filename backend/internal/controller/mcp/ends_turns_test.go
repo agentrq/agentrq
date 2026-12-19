@@ -73,6 +73,35 @@ func TestEndsTurns(t *testing.T) {
 	})
 }
 
+// A page loaded before an agent arrived learns the new answers from the agents
+// event, the way it learns the agents themselves.
+func TestTheAgentsEventSaysHowTurnsEnd(t *testing.T) {
+	ps, events := newLinkServer(t)
+	want := func(when string, supportsStop, endsTurns bool) {
+		t.Helper()
+		evt := nextEventOfType(t, events, "agent.agents")
+		if evt.Payload["supportsStop"] != supportsStop || evt.Payload["endsTurns"] != endsTurns {
+			t.Errorf("%s: supportsStop=%v endsTurns=%v, want %v %v",
+				when, evt.Payload["supportsStop"], evt.Payload["endsTurns"], supportsStop, endsTurns)
+		}
+	}
+
+	ps.AttachAgentLink(&fakeLink{id: "acp1:a", token: "link-token"})
+	want("a native link attached", true, true)
+
+	ps.addStreamingSession("claude")
+	ps.setStreamToken("claude", "workspace-token")
+	ps.refreshConnected()
+	want("an MCP agent beside it", true, false)
+
+	ps.removeStreamingSession("claude")
+	ps.refreshConnected()
+	want("the MCP agent gone", true, true)
+
+	ps.DetachAgentLink(context.Background(), "acp1:a")
+	want("the link gone", false, false)
+}
+
 func TestManager_EndsTurns(t *testing.T) {
 	replies := 0
 	srv := permissionServer(t, &replies)

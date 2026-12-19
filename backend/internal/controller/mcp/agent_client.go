@@ -192,12 +192,17 @@ func (ps *WorkspaceServer) agentSessionIDs(agent string) []string {
 // publishAgents tells the open pages which agents are attached, when one
 // arrives, leaves or names itself. A change to what one offers goes out on
 // agent.models, agent.effort or agent.commands, each carrying the same list.
+// It also carries the workspace's supportsStop and endsTurns, which change
+// only as agents arrive and leave: a page loaded earlier would otherwise keep
+// the answers its last load fetched.
 func (ps *WorkspaceServer) publishAgents() {
 	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{
 		Type: "agent.agents",
 		Payload: map[string]any{
-			"agents":      ps.agentsPayload(),
-			"workspaceId": monoflake.ID(ps.workspaceID).String(),
+			"agents":       ps.agentsPayload(),
+			"supportsStop": ps.SupportsStop(),
+			"endsTurns":    ps.EndsTurns(),
+			"workspaceId":  monoflake.ID(ps.workspaceID).String(),
 		},
 	})
 }
