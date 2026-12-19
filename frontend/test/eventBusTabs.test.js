@@ -6,7 +6,9 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-import { ACCOUNT, FakeEventSource, connectedEvent, flush, tabHarness, ws } from './fakeTabs'
+import { ANSWER_MS, CLAIM_MS, STALL_MS } from '../src/useEventBus'
+
+import { ACCOUNT, FakeEventSource, connectedEvent, flush, tabHarness, termAt, ws } from './fakeTabs'
 
 const tabs = tabHarness(vi)
 const openTab = tabs.openTab
@@ -169,7 +171,7 @@ describe('tabs sharing their streams', () => {
       await flush()
       const stale = rawChannel()
 
-      stale.postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', true), from: 'gone.1' })
+      stale.postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', true), from: termAt(1, 'gone') })
       await flush()
 
       expect(bus.events.value).toEqual([])
@@ -186,19 +188,20 @@ describe('tabs sharing their streams', () => {
       const wants = []
       other.onmessage = (e) => wants.push(e.data)
 
-      other.postMessage({ t: 'hello', from: 'other.1' })
+      other.postMessage({ t: 'hello', from: termAt(Date.now() + 1e6, 'other') })
       await flush()
 
       expect(FakeEventSource.live()).toHaveLength(0)
       expect(aBus.isConnected.value).toBe(false)
       expect(wants.find((m) => m.t === 'want')).toMatchObject({ urls: [ws('w')] })
 
-      other.postMessage({ t: 'open', url: ws('w'), open: true, from: 'other.1' })
+      other.postMessage({ t: 'open', url: ws('w'), open: true, from: termAt(Date.now() + 1e6, 'other') })
       await flush()
       expect(aBus.isConnected.value).toBe(true)
     })
 
     it('heeds the first leader it hears when it opened after the hello', async () => {
+      const LEAD = termAt(Date.now(), 'lead')
       const b = await openTab()
       // Another tab holds the lead, so this one only follows.
       tabs.locks.held.set('agentrq-events', { owner: {}, resolve() {}, reject() {} })
@@ -206,10 +209,10 @@ describe('tabs sharing their streams', () => {
       await flush()
       const leader = rawChannel()
 
-      leader.postMessage({ t: 'open', url: ws('w'), open: true, from: 'lead.1' })
-      leader.postMessage({ t: 'event', url: ws('x'), payload: connectedEvent('x', true), from: 'lead.1' })
-      leader.postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', true), from: 'lead.1' })
-      leader.postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', false), from: 'stale.1' })
+      leader.postMessage({ t: 'open', url: ws('w'), open: true, from: LEAD })
+      leader.postMessage({ t: 'event', url: ws('x'), payload: connectedEvent('x', true), from: LEAD })
+      leader.postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', true), from: LEAD })
+      leader.postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', false), from: termAt(1, 'stale') })
       await flush()
 
       expect(bus.isConnected.value).toBe(true)
@@ -235,7 +238,7 @@ describe('tabs sharing their streams', () => {
       const bus = a.bus('w')
       await flush()
 
-      rawChannel().postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', true), from: 'x.1' })
+      rawChannel().postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', true), from: termAt(1, 'x') })
       await flush()
 
       expect(bus.events.value).toEqual([])
@@ -243,11 +246,7 @@ describe('tabs sharing their streams', () => {
   })
 
   describe('a leader gone quiet', () => {
-    beforeEach(() => {
-      vi.useFakeTimers()
-    })
-
-    it('takes the lead when the leader stops passing on its pings', async () => {
+    it('asks a leader that stops passing on its pings, and takes the lead when it does not answer', async () => {
       const a = await openTab()
       a.bus('w')
       await flush()
@@ -261,19 +260,51 @@ describe('tabs sharing their streams', () => {
       await flush()
       expect(bBus.isConnected.value).toBe(true)
 
-      // Frozen: still holding the lock, saying nothing.
-      for (const channel of tabs.channels) if (channel.owner === a.owner) channel.closed = true
-      await vi.advanceTimersByTimeAsync(74000)
-      expect(FakeEventSource.live(ws('w'))).toEqual([old])
+      // Frozen: it holds the lock and passes nothing on, though its stream
+      // still pings.
+      a.freeze()
+      for (let i = 0; i < 2; i++) {
+        await vi.advanceTimersByTimeAsync(30000)
+        old.ping()
+      }
+      await vi.advanceTimersByTimeAsync(15000 + ANSWER_MS - 1000)
+      await flush()
+      expect(old.closed).toBe(false)
       await vi.advanceTimersByTimeAsync(2000)
       await flush()
 
       // b leads; a, its lock taken, has closed its connections.
       expect(old.closed).toBe(true)
       expect(FakeEventSource.live().map((es) => es.url).sort()).toEqual([ACCOUNT, ws('w')])
+      expect(tabs.locks.held.get('agentrq-events').owner).toBe(b.owner)
       FakeEventSource.live(ws('w'))[0].open()
       expect(bBus.isConnected.value).toBe(true)
       expect(bAccount.isConnected.value).toBe(false)
+    })
+
+    it('keeps a leader that answers, as after a laptop wakes and every timer has run out', async () => {
+      const a = await openTab()
+      a.bus('w')
+      await flush()
+      const b = await openTab()
+      const bus = b.bus('w')
+      await flush()
+      const stream = FakeEventSource.live(ws('w'))[0]
+      stream.open()
+      stream.ping()
+      await flush()
+
+      // Asleep: nothing for a long while, then every timer at once.
+      await vi.advanceTimersByTimeAsync(10 * 60000)
+      await flush()
+
+      expect(tabs.locks.held.get('agentrq-events').owner).toBe(a.owner)
+      // a reopened its own stream, and b follows it.
+      const fresh = FakeEventSource.live(ws('w'))
+      expect(fresh).toHaveLength(1)
+      fresh[0].open()
+      await flush()
+      expect(bus.isConnected.value).toBe(true)
     })
 
     it('takes the lead when nobody answers its first request', async () => {
@@ -281,9 +312,10 @@ describe('tabs sharing their streams', () => {
       tabs.locks.held.set('agentrq-events', { owner: {}, resolve() {}, reject() {} })
       b.bus('w')
       await flush()
+      await vi.advanceTimersByTimeAsync(ANSWER_MS - 1)
       expect(FakeEventSource.instances).toHaveLength(0)
 
-      await vi.advanceTimersByTimeAsync(75000)
+      await vi.advanceTimersByTimeAsync(1)
       await flush()
 
       expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
@@ -310,6 +342,7 @@ describe('tabs sharing their streams', () => {
       await flush()
 
       expect(FakeEventSource.instances).toEqual([old])
+      expect(tabs.locks.held.get('agentrq-events').owner).toBe(a.owner)
     })
 
     it('keeps waiting on a leader that passes its pings on', async () => {
@@ -330,6 +363,143 @@ describe('tabs sharing their streams', () => {
 
       expect(FakeEventSource.instances).toEqual([stream])
     })
+  })
+
+  describe('the latest leader', () => {
+    it('tells a tab that claimed before it that it leads', async () => {
+      const a = await openTab()
+      a.bus('w')
+      await flush()
+      const other = rawChannel()
+      const heard = []
+      other.onmessage = (e) => heard.push(e.data)
+
+      other.postMessage({ t: 'hello', from: termAt(1, 'older') })
+      await flush()
+
+      expect(heard.filter((m) => m.t === 'hello')).toHaveLength(1)
+      expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
+    })
+
+    it('steps down for a later leader it hears without its hello', async () => {
+      const a = await openTab()
+      const bus = a.bus('w')
+      await flush()
+      const later = termAt(Date.now() + 1e6, 'later')
+
+      rawChannel().postMessage({ t: 'event', url: ws('w'), payload: connectedEvent('w', true), from: later })
+      await flush()
+
+      expect(FakeEventSource.live()).toHaveLength(0)
+      expect(bus.events.value).toEqual([connectedEvent('w', true)])
+    })
+
+    it('stays open when its leader says hello again', async () => {
+      const a = await openTab()
+      a.bus('w')
+      await flush()
+      const b = await openTab()
+      const bus = b.bus('w')
+      await flush()
+      FakeEventSource.live(ws('w'))[0].open()
+      await flush()
+      // An older claim than a's: a says hello again, which b already heeds.
+      rawChannel().postMessage({ t: 'hello', from: termAt(1, 'older') })
+      await flush()
+
+      expect(bus.isConnected.value).toBe(true)
+    })
+
+    it('claims later than any leader it has heard, even with its clock behind', async () => {
+      const b = await openTab()
+      tabs.locks.held.set('agentrq-events', { owner: {}, resolve() {}, reject() {} })
+      b.bus('w')
+      await flush()
+      const ahead = termAt(Date.now() + 1e6, 'ahead')
+      const leader = rawChannel()
+      const heard = []
+      leader.onmessage = (e) => heard.push(e.data)
+      leader.postMessage({ t: 'open', url: ws('w'), open: false, from: ahead })
+      await flush()
+
+      // The leader stops answering: b takes the lead.
+      leader.postMessage({ t: 'alive', url: ws('w'), from: ahead })
+      await flush()
+      await vi.advanceTimersByTimeAsync(STALL_MS + ANSWER_MS)
+      await flush()
+
+      const hello = heard.find((m) => m.t === 'hello')
+      expect(hello.from > ahead).toBe(true)
+    })
+
+    it('leaves a steal alone once it has stepped down for a later leader', async () => {
+      const a = await openTab()
+      a.bus('w')
+      await flush()
+      rawChannel().postMessage({ t: 'hello', from: termAt(Date.now() + 1e6, 'later') })
+      await flush()
+      expect(FakeEventSource.live()).toHaveLength(0)
+
+      // A new tab, answered by nobody, takes the lock a still held: a, which
+      // stepped down already, has nothing to undo.
+      const c = await openTab()
+      c.bus('w')
+      await flush()
+      await vi.advanceTimersByTimeAsync(ANSWER_MS)
+      await flush()
+
+      expect(tabs.locks.held.get('agentrq-events').owner).toBe(c.owner)
+      expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
+    })
+
+    it('ignores a hello in a tab with no streams, which needs no leader', async () => {
+      const a = await openTab()
+      a.bus('w')
+      await flush()
+      const b = await openTab()
+      b.bus().disconnect()
+      await flush()
+
+      rawChannel().postMessage({ t: 'hello', from: termAt(Date.now() + 1e6, 'later') })
+      await flush()
+      await vi.advanceTimersByTimeAsync(ANSWER_MS * 2)
+      await flush()
+
+      // b, with nothing to stream, takes no lead.
+      expect(tabs.locks.held.get('agentrq-events').owner).toBe(a.owner)
+    })
+  })
+
+  it('forgets nothing of a tab that went while it stepped down', async () => {
+    const a = await openTab()
+    a.bus()
+    await flush()
+    const b = await openTab()
+    b.bus('w')
+    await flush()
+    expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
+
+    // b goes, and a steps down before its wait on b's lock is answered.
+    b.crash()
+    rawChannel().postMessage({ t: 'hello', from: termAt(Date.now() + 1e6, 'later') })
+    await flush()
+
+    expect(FakeEventSource.live()).toHaveLength(0)
+  })
+
+  it('elects over the channel where Web Locks refuse it', async () => {
+    const a = await openTab({ refuse: true })
+    a.bus('w')
+    await flush()
+    await vi.advanceTimersByTimeAsync(CLAIM_MS)
+    await flush()
+    const b = await openTab({ refuse: true })
+    b.bus('w')
+    await flush()
+    await vi.advanceTimersByTimeAsync(CLAIM_MS)
+    await flush()
+
+    expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
   })
 
   it('sends every tab to the login page on a 401, unless its page signs in itself', async () => {

@@ -55,8 +55,13 @@ export class FakeLocks {
     return this.queues.get(name)
   }
 
-  facade(owner) {
-    return { request: (name, options, cb) => this.request(owner, name, options, cb) }
+  // `refuse`: a page that has Web Locks but may not use them.
+  facade(owner, refuse = false) {
+    return {
+      request: (name, options, cb) => (refuse
+        ? Promise.reject(new DOMException('refused', 'SecurityError'))
+        : this.request(owner, name, options, cb)),
+    }
   }
 
   request(owner, name, options, cb) {
@@ -92,13 +97,14 @@ export class FakeLocks {
     const req = this.queue(name).shift()
     if (!req) return
     this.held.set(name, req)
-    Promise.resolve(req.cb({ name })).then((value) => {
+    // Granted in a task of its own: an abort after the grant changes nothing.
+    queueMicrotask(() => Promise.resolve(req.cb({ name })).then((value) => {
       if (this.held.get(name) === req) {
         this.held.delete(name)
         this.pump(name)
       }
       req.resolve(value)
-    })
+    }))
   }
 
   close(owner) {
@@ -147,6 +153,9 @@ export const flush = async () => {
 
 export const ACCOUNT = '/api/v1/events/stream'
 export const ws = (id) => `/api/v1/workspaces/${id}/events`
+// A leader's term, as the module writes one: its time, then its tab.
+export const termAt = (ms, tab) => `${String(ms).padStart(16, '0')}.${tab}`
+
 export const connectedEvent = (workspaceId, connected) => ({ type: 'agent.connected', payload: { workspaceId, connected } })
 
 /**
@@ -156,7 +165,10 @@ export const connectedEvent = (workspaceId, connected) => ({ type: 'agent.connec
 export function tabHarness(vi) {
   const h = { locks: null, channels: null, tabs: [], fetchMock: null }
 
+  // Fake timers throughout: a timer a tab of an earlier test left behind is
+  // dropped with them, and never opens a stream in a later one.
   h.setup = () => {
+    vi.useFakeTimers()
     FakeEventSource.instances = []
     vi.stubGlobal('EventSource', FakeEventSource)
     h.fetchMock = vi.fn().mockResolvedValue({ status: 200 })
@@ -179,7 +191,9 @@ export function tabHarness(vi) {
     delete navigator.locks
   }
 
-  h.openTab = async () => {
+  // `locks: false` is a page that is no secure context: no Web Locks.
+  // `refuse`: Web Locks that refuse every request.
+  h.openTab = async ({ locks = true, refuse = false } = {}) => {
     const owner = {}
     vi.resetModules()
     const mod = await import('../src/useEventBus')
@@ -190,7 +204,7 @@ export function tabHarness(vi) {
       buses,
       // Its first connect decides the tab's locks and channel: install its own.
       bus(workspaceId, options) {
-        Object.defineProperty(navigator, 'locks', { value: h.locks.facade(owner), configurable: true })
+        Object.defineProperty(navigator, 'locks', { value: locks ? h.locks.facade(owner, refuse) : undefined, configurable: true })
         vi.stubGlobal('BroadcastChannel', channelClass(h.channels, owner))
         const bus = mod.useEventBus(workspaceId, options)
         buses.push(bus)
@@ -202,6 +216,10 @@ export function tabHarness(vi) {
       crash() {
         h.locks.close(owner)
         for (const channel of h.channels) if (channel.owner === owner) channel.close()
+      },
+      // Frozen: it holds its locks, and says and hears nothing.
+      freeze() {
+        for (const channel of h.channels) if (channel.owner === owner) channel.closed = true
       },
     }
     h.tabs.push(tab)

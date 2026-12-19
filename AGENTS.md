@@ -155,7 +155,8 @@ area they belong to — while adding a route, or a single API call.
   exact path matches** — so registering a Fiber route there as well does not
   duplicate it, it silently shadows the handler and hangs the request.
 - **The live stream is subscribed to only through `useEventBus`**, where one
-  tab, chosen by a Web Lock, holds every tab's streams. An `EventSource` opened
+  tab holds every tab's streams, elected by a Web Lock or, at a plain-HTTP
+  address that has none, over a BroadcastChannel. An `EventSource` opened
   anywhere else keeps one of HTTP/1.1's six connections to the host for good,
   and on a plain-HTTP server three tabs then never send another request.
 - **Never introduce an absolute API URL in the frontend.** It addresses the API

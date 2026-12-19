@@ -26,6 +26,14 @@ export const RESUME_RECONNECT_MS = 5000;
  */
 export const STALL_MS = 75000;
 
+/**
+ * How long a stream shared with other tabs may stay silent once its leading
+ * tab comes back, before it is reopened: the server pings every 30 seconds.
+ * Reopening it at once, as a stream only this tab holds is, would make every
+ * other tab re-read too.
+ */
+export const RESUME_PING_MS = 40000;
+
 // Through apiFetch, so an access token that aged out is renewed here like on
 // any other call: a plain fetch would send a still-renewable session to login.
 async function checkAuth() {
@@ -71,7 +79,8 @@ function createStream(url) {
   const subscribers = new Set();
   let open = false;
   // While another tab leads: how long its silence is borne before this tab
-  // takes the lead, as a stream's own silence is borne before it is reopened.
+  // asks whether it is still there, as a stream's own silence is borne
+  // before it is reopened.
   let leaderTimer = null;
 
   // A stream opening again is a new connection, which starts its events anew.
@@ -96,7 +105,7 @@ function createStream(url) {
 
   function watchLeader(armed) {
     clearTimeout(leaderTimer);
-    leaderTimer = armed ? setTimeout(leaderStalled, STALL_MS) : null;
+    leaderTimer = armed ? setTimeout(() => askLeader(), STALL_MS) : null;
   }
 
   // Joining again is how a subscriber asks for the stream now: a failed one
@@ -172,7 +181,13 @@ function createConnection(url, sink) {
     }
     const away = hiddenAt ? Date.now() - hiddenAt : 0;
     hiddenAt = 0;
-    if (away >= RESUME_RECONNECT_MS) reopen();
+    if (away < RESUME_RECONNECT_MS) return;
+    if (!sink.shared()) {
+      reopen();
+    } else if (pingingUrls.has(url)) {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(reopen, RESUME_PING_MS);
+    }
   }
 
   function reconnectIn(ms) {
@@ -261,27 +276,49 @@ function createConnection(url, sink) {
 /*
  * Tabs share their streams. Every tab of the app would otherwise hold its own,
  * and three tabs on one task fill the six connections, so no other request of
- * theirs is ever sent. One tab leads, chosen by a Web Lock: it holds one
- * connection for each URL any tab subscribes to, and passes all that happens
- * on it to the others over a BroadcastChannel. When it goes, the lock passes
- * to another tab, which says hello; every tab tells it the URLs it needs, and
- * sees its streams close and open again, so each re-reads what the handover
- * may have missed. A browser with neither leaves each tab leading its own.
+ * theirs is ever sent. One tab leads: it holds one connection for each URL any
+ * tab subscribes to, and passes all that happens on it to the others over a
+ * BroadcastChannel. When it goes, another tab takes the lead and says hello;
+ * every tab tells it the URLs it needs, and sees its streams close and open
+ * again, so each re-reads what the handover may have missed. A browser
+ * without BroadcastChannel leaves each tab leading its own.
  *
- * Every message names the leader's term, and a follower heeds only the leader
- * whose hello it heard last: one whose lock was taken may still be sending.
+ * The leader is chosen by a Web Lock, which passes on by itself when its tab
+ * closes or crashes. A page that is no secure context, as on a plain-HTTP
+ * server at any address but localhost, has no Web Locks: there a tab that
+ * hears no leader for CLAIM_MS claims the lead, and a leader closing says bye.
+ *
+ * Every claim's term is later than any the tab has heard, and the latest
+ * claim leads: a leader that hears a later one steps down, and a follower
+ * heeds only the latest leader it has heard.
  */
+
+/**
+ * How long a tab without Web Locks waits to hear a leader before it claims
+ * the lead: at most this long, a page's first streams wait on a new tab.
+ */
+export const CLAIM_MS = 500;
+
+/**
+ * How long the leader has to answer a tab that asks for its streams, or that
+ * has stopped hearing from it, before that tab takes the lead. A leader that
+ * is there answers at once: one that does not is a tab the browser froze.
+ */
+export const ANSWER_MS = 3000;
 
 let sharing = null; // decided at the first connect
 let channel = null;
 let locks = null;
 let hubName = '';
-let ready = null; // settles once this tab holds its presence lock
+let ready = null; // settles once this tab may ask for streams
 let leading = false;
 let term = null; // this tab's term while it leads
-let terms = 0;
+let lastTime = 0; // the latest time in any term heard
 let leaderTerm = null; // the leader a follower heeds
 let queued = null; // aborts this tab's waiting request for the lead
+let claimTimer = null; // without Web Locks: the claim to make unless a leader is heard
+let answerTimer = null; // the lead to take unless the leader answers
+let lastHeardAt = 0; // when the leader was last heard
 let hiddenAt = 0;
 const tabId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
 const connections = new Map(); // the leader's, by URL
@@ -289,23 +326,33 @@ const wants = new Map(); // the leader's: each other tab's URLs
 const watching = new Map(); // the leader's: an abort for each tab it waits on
 
 function initHub() {
-  sharing = typeof BroadcastChannel === 'function' && !!navigator.locks;
+  sharing = typeof BroadcastChannel === 'function';
   if (!sharing) {
     leading = true;
     return;
   }
-  locks = navigator.locks;
+  locks = navigator.locks ?? null;
   hubName = `agentrq-events${basePath()}`;
   channel = new BroadcastChannel(hubName);
   channel.onmessage = (e) => receive(e.data);
   document.addEventListener('visibilitychange', onTabVisibilityChange);
+  window.addEventListener('pagehide', onPageHide);
+  if (!locks) {
+    ready = Promise.resolve();
+    campaign(false);
+    return;
+  }
   // Held until the tab goes, closed or crashed: the leader waits on it to
   // forget the tab's URLs. Asked for first, so no leader can be waiting
-  // on it before it is held, and take this tab for gone.
+  // on it before it is held, and take this tab for gone. A page that has
+  // Web Locks but may not use them elects over the channel alone.
   ready = new Promise((granted) => {
     locks.request(`${hubName}:tab:${tabId}`, () => {
       granted();
       return new Promise(() => {});
+    }).catch(() => {
+      locks = null;
+      granted();
     });
   });
   ready.then(() => campaign(false));
@@ -315,13 +362,31 @@ function post(message) {
   channel?.postMessage({ ...message, from: term });
 }
 
+// A term sorts by its time, then by its tab. Its time is later than any
+// heard, so a clock set back cannot make a new leader's claim the older.
+function newTerm() {
+  lastTime = Math.max(Date.now(), lastTime + 1);
+  return `${String(lastTime).padStart(16, '0')}.${tabId}`;
+}
+
+function later(a, b) {
+  return b === null || a > b;
+}
+
 // Waits for the lead, or with `steal` takes it from a leader that has gone
 // quiet. A request may not both steal and be aborted, so only a waiting one
-// can be withdrawn, when this tab steals instead.
-function campaign(steal) {
+// can be withdrawn, when this tab steals instead. Without Web Locks, a tab
+// claims the lead unless a leader is heard within `wait`.
+function campaign(steal, wait = CLAIM_MS) {
+  if (!locks) {
+    clearTimeout(claimTimer);
+    claimTimer = null;
+    if (steal) lead(newTerm());
+    else claimTimer = setTimeout(() => lead(newTerm()), wait);
+    return;
+  }
   queued?.abort();
   queued = null;
-  const myTerm = `${tabId}.${++terms}`;
   const options = {};
   if (steal) {
     options.steal = true;
@@ -329,13 +394,15 @@ function campaign(steal) {
     queued = new AbortController();
     options.signal = queued.signal;
   }
+  let myTerm = null;
   locks.request(hubName, options, () => {
     queued = null;
+    myTerm = newTerm();
     lead(myTerm);
     return new Promise(() => {});
   }).catch(() => {
     // Withdrawn, or taken by a tab that stole it.
-    if (term === myTerm) stepDown();
+    if (myTerm && term === myTerm) stepDown();
   });
 }
 
@@ -343,6 +410,10 @@ function lead(myTerm) {
   leading = true;
   term = myTerm;
   leaderTerm = null;
+  clearTimeout(claimTimer);
+  claimTimer = null;
+  clearTimeout(answerTimer);
+  answerTimer = null;
   post({ t: 'hello' });
   for (const stream of streams.values()) {
     stream.watchLeader(false);
@@ -363,24 +434,44 @@ function stepDown() {
   campaign(false);
 }
 
-// A follower's streams are closed until the leader says otherwise, and
-// the leader must say so within STALL_MS.
+// A follower's streams are closed until the leader says otherwise.
 function awaitLeader() {
-  for (const stream of streams.values()) {
-    stream.setOpen(false);
-    stream.watchLeader(true);
-  }
+  for (const stream of streams.values()) stream.setOpen(false);
+  askLeader();
 }
 
-// Every stream waits on the same leader: the first to give up takes the lead
-// once, for all of them.
-function leaderStalled() {
-  for (const stream of streams.values()) stream.watchLeader(false);
-  campaign(true);
+// Tells the leader the streams this tab needs, which it answers at once with
+// their state. Asked for one, or after a silence, a leader that does not
+// answer within ANSWER_MS is taken for gone. Asking first keeps the tabs of
+// a laptop waking from sleep, whose every timer has run out, from all taking
+// the lead in turn while the leader reopens its streams.
+function askLeader(poke) {
+  announce(poke);
+  // A tab with no streams needs no leader, and is answered nothing.
+  if (answerTimer || !streams.size) return;
+  answerTimer = setTimeout(() => {
+    answerTimer = null;
+    campaign(true);
+  }, ANSWER_MS);
+}
+
+function heardLeader() {
+  lastHeardAt = Date.now();
+  clearTimeout(claimTimer);
+  claimTimer = null;
+  clearTimeout(answerTimer);
+  answerTimer = null;
 }
 
 function announce(poke) {
   ready.then(() => post({ t: 'want', tab: tabId, urls: [...streams.keys()], poke }));
+}
+
+// A leader closing says so, for a tab without Web Locks to take the lead at
+// once; a follower closing gives up its URLs.
+function onPageHide() {
+  if (leading) post({ t: 'bye' });
+  else post({ t: 'want', tab: tabId, urls: [] });
 }
 
 // The leader's connections: one for each URL this tab or another subscribes to.
@@ -413,6 +504,9 @@ function sinkFor(url) {
     alive() {
       post({ t: 'alive', url });
     },
+    shared() {
+      return [...wants.values()].some((urls) => urls.has(url));
+    },
     unauthorized() {
       streams.get(url)?.unauthorized();
       post({ t: 'unauthorized', url });
@@ -422,11 +516,13 @@ function sinkFor(url) {
 
 function setWants(tab, urls) {
   wants.set(tab, new Set(urls));
-  if (!watching.has(tab)) {
+  if (locks && !watching.has(tab)) {
     const stop = new AbortController();
     watching.set(tab, stop);
-    // Granted once that tab has gone.
+    // Granted once that tab has gone. An abort comes too late once it is
+    // granted: a tab that has stepped down since leaves it be.
     locks.request(`${hubName}:tab:${tab}`, { signal: stop.signal }, () => {
+      if (watching.get(tab) !== stop) return;
       watching.delete(tab);
       wants.delete(tab);
       sync();
@@ -444,23 +540,39 @@ function receive(message) {
     for (const url of message.urls) {
       post({ t: 'open', url, open: connections.get(url).isOpen(), pinging: pingingUrls.has(url) });
     }
+    // Answered even with no URLs: a tab that left them all since it asked
+    // still waits on an answer.
+    post({ t: 'ack' });
     return;
   }
   if (message.t === 'reopen') {
     if (leading) reopenConnections();
     return;
   }
-  if (message.t === 'hello') {
-    if (leading) stepDown();
+  // From here on, a leader speaks.
+  lastTime = Math.max(lastTime, Number(message.from.slice(0, 16)));
+  if (leading) {
+    // Two tabs claimed at once, or this one was paused while another took
+    // over: the later claim leads. One that claimed before this tab is told so.
+    if (message.from < term) {
+      if (message.t === 'hello') post({ t: 'hello' });
+      return;
+    }
+    stepDown();
+  }
+  // A new leader's hello, or the first word of one this tab has not heard.
+  if (later(message.from, leaderTerm)) {
     leaderTerm = message.from;
     awaitLeader();
-    announce();
+  }
+  if (message.from !== leaderTerm) return;
+  heardLeader();
+  if (message.t === 'bye') {
+    // Without Web Locks, nothing hands the lead on: one tab claims it, at a
+    // moment of its own, so that the first to claim is heard by the others.
+    if (!locks) campaign(false, Math.random() * CLAIM_MS);
     return;
   }
-  if (leading) return;
-  // A tab opened after the leader's hello heeds the first leader it hears.
-  leaderTerm ??= message.from;
-  if (message.from !== leaderTerm) return;
   if (message.pinging || message.t === 'alive') pingingUrls.add(message.url);
   const stream = streams.get(message.url);
   if (!stream) return;
@@ -475,16 +587,19 @@ function receive(message) {
   else if (message.t === 'event') stream.deliver(message.payload);
 }
 
-// A tab back after a while takes the lead: its own stream would have been
-// reopened, and the leader may be a background tab the browser suspended.
+// A tab back after a while that heard nothing from the leader meanwhile may
+// have been suspended, and missed what it passed on, or the leader may be a
+// background tab the browser suspended: its streams close, and open again on
+// the leader's answer, so its views re-read; no answer, and it takes the lead.
 function onTabVisibilityChange() {
   if (document.visibilityState === 'hidden') {
     hiddenAt = Date.now();
     return;
   }
-  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  const since = hiddenAt;
   hiddenAt = 0;
-  if (away >= RESUME_RECONNECT_MS && !leading && streams.size) campaign(true);
+  if (!since || Date.now() - since < RESUME_RECONNECT_MS) return;
+  if (!leading && lastHeardAt <= since) awaitLeader();
 }
 
 function joined(url) {
@@ -496,8 +611,7 @@ function joined(url) {
     streams.get(url).setOpen(connection.isOpen());
     return;
   }
-  streams.get(url).watchLeader(true);
-  announce(url);
+  askLeader(url);
 }
 
 function left() {
