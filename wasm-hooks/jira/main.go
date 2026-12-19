@@ -9,6 +9,7 @@
 package main
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -26,7 +27,7 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "jira",
-	Version:     "1.4.0",
+	Version:     "1.5.0",
 	Icon:        sdk.SVGIcon(icon),
 	Description: "Jira Cloud issues and comments, from an admin webhook (checks X-Hub-Signature) or an Automation rule's Send web request (checks a bearer token).",
 	Inputs: []sdk.Input{
@@ -75,6 +76,7 @@ type named struct {
 }
 
 type issue struct {
+	ID     string `json:"id"`
 	Self   string `json:"self"`
 	Key    string `json:"key"`
 	Fields struct {
@@ -106,6 +108,7 @@ type payload struct {
 	User           *person `json:"user"`
 	Issue          *issue  `json:"issue"`
 	Comment        *struct {
+		ID           string          `json:"id"`
 		Body         json.RawMessage `json:"body"`
 		Author       *person         `json:"author"`
 		UpdateAuthor *person         `json:"updateAuthor"`
@@ -144,14 +147,28 @@ func handle(in sdk.In) sdk.Result {
 		return sdk.Accept()
 	}
 	ev := event(name, p, in.String("site"))
-	if id := in.Request.Header("X-Atlassian-Webhook-Identifier"); id != "" && len(id) <= 255 {
-		ev.DedupKey = id
-	} else if name == "jira.issue.sent" && p.Timestamp > 0 {
-		// A rule sends no identifier, so a double click would make two
-		// tasks; the issue and the window of Jira's timestamp make one key.
-		ev.DedupKey = fmt.Sprintf("sent:%s:%d", cut(p.Issue.Key, 200, ""), p.Timestamp/sendWindow)
-	}
+	ev.DedupKey = cmp.Or(dedupKey(name, p), sdk.DedupKey(in.Request.Header("X-Atlassian-Webhook-Identifier")))
 	return sdk.Accept(ev)
+}
+
+// dedupKey names what an event is about from the signed body: the
+// identifier header is not signed, so a body sent again under a new one would
+// otherwise fire again. A webhook's is its event, issue, comment and Jira's
+// timestamp of it, which a retry repeats. "" when the body has no timestamp.
+func dedupKey(name string, p payload) string {
+	if p.Timestamp <= 0 {
+		return ""
+	}
+	if name == "jira.issue.sent" {
+		// A rule's request is not signed, but a double click would make two
+		// tasks; the issue and the window of Jira's timestamp make one key.
+		return sdk.DedupKey("sent", p.Issue.Key, strconv.FormatInt(p.Timestamp/sendWindow, 10))
+	}
+	comment := "-"
+	if p.Comment != nil && p.Comment.ID != "" {
+		comment = p.Comment.ID
+	}
+	return sdk.DedupKey(p.WebhookEvent, cmp.Or(p.Issue.ID, p.Issue.Key), comment, strconv.FormatInt(p.Timestamp, 10))
 }
 
 // authentic says why a request is not genuine, or "". A Jira webhook signs

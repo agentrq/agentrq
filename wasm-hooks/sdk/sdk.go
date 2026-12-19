@@ -149,6 +149,32 @@ func Subject(s string) string {
 	return string([]rune(s)[:MaxSubjectLength-1]) + "…"
 }
 
+// MaxDedupKeyLength is the longest Out.DedupKey the server accepts, in bytes.
+const MaxDedupKeyLength = 255
+
+// DedupKey is an Out.DedupKey made of parts, joined by ":", or "" when a part
+// is empty, so the caller can fall back to another. One over
+// MaxDedupKeyLength bytes is its SHA-256 instead.
+//
+// Make it from the signed body when the provider signs one: a key from a
+// header the signature does not cover lets whoever holds the hook's URL and
+// one signed body send it again under a new key. Pick parts that a
+// provider's retry repeats and a new occurrence changes, such as an id and
+// the time it was updated.
+func DedupKey(parts ...string) string {
+	for _, p := range parts {
+		if p == "" {
+			return ""
+		}
+	}
+	key := strings.Join(parts, ":")
+	if len(key) > MaxDedupKeyLength {
+		sum := sha256.Sum256([]byte(key))
+		return "sha256:" + hex.EncodeToString(sum[:])
+	}
+	return key
+}
+
 // Result is the hook's answer.
 type Result struct {
 	Accept bool   `json:"accept"`

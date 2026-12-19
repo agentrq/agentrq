@@ -313,8 +313,8 @@ func TestAssigneesAndActorsAreRequired(t *testing.T) {
 func TestDedupKey(t *testing.T) {
 	in := webhook(`{"webhookEvent":"jira:issue_created",` + actor + `,"issue":` + issueJSON + `}`)
 	in.Request.Headers["x-atlassian-webhook-identifier"] = []string{strings.Repeat("x", 256)}
-	if e := one(t, handle(in)); e.DedupKey != "" {
-		t.Errorf("an over-long identifier was kept: %q", e.DedupKey)
+	if e := one(t, handle(in)); len(e.DedupKey) > sdk.MaxDedupKeyLength || !strings.HasPrefix(e.DedupKey, "sha256:") {
+		t.Errorf("an over-long identifier gave the key %q", e.DedupKey)
 	}
 }
 
@@ -504,11 +504,14 @@ func TestADoubleClickIsOneSend(t *testing.T) {
 	if k := key(1, strings.Repeat("K", 300)); len(k) > 255 {
 		t.Errorf("a long issue key makes a %d-byte key", len(k))
 	}
-	// A webhook's own identifier wins, and only a send gets a made-up key.
-	in := webhook(`{"webhookEvent":"jira:issue_created","timestamp":1,` + actor + `,"issue":` + issueJSON + `}`)
-	delete(in.Request.Headers, "x-atlassian-webhook-identifier")
-	if e := one(t, handle(in)); e.DedupKey != "" {
-		t.Errorf("a webhook without an identifier got the key %q", e.DedupKey)
+	// A webhook's key is its event, issue, comment and timestamp, whatever
+	// its identifier: the header is not signed.
+	for _, id := range []string{"w-1", "replayed", ""} {
+		in := webhook(`{"webhookEvent":"jira:issue_created","timestamp":1,` + actor + `,"issue":` + issueJSON + `}`)
+		in.Request.Headers["x-atlassian-webhook-identifier"] = []string{id}
+		if e := one(t, handle(in)); e.DedupKey != "jira:issue_created:ABC-7:-:1" {
+			t.Errorf("identifier %q gave the key %q", id, e.DedupKey)
+		}
 	}
 }
 
@@ -528,5 +531,33 @@ func TestParentAndAttachments(t *testing.T) {
 	e = one(t, handle(automation(`{`+actor+`,"issue":{"key":"ABC-2","fields":{`+mine+`,"parent":{"key":""}}}}`)))
 	if strings.Contains(e.Payload.(string), "Parent") || len(e.FAQ) != 2 {
 		t.Errorf("an empty parent = %+v", e)
+	}
+}
+
+// The dedup key comes from the signed body: a body sent again under another
+// identifier is a duplicate, and another change or comment is not.
+func TestTheDedupKeyComesFromTheSignedBody(t *testing.T) {
+	issue := `{"id":"10001","key":"ABC-7","fields":{` + mine + `}}`
+	key := func(body, identifier string) string {
+		in := webhook(body)
+		in.Request.Headers["x-atlassian-webhook-identifier"] = []string{identifier}
+		return one(t, handle(in)).DedupKey
+	}
+	updated := `{"webhookEvent":"jira:issue_updated","timestamp":1700000000000,` + actor + `,"issue":` + issue + `}`
+	if a, b := key(updated, "w-1"), key(updated, "w-2"); a != b || a != "jira:issue_updated:10001:-:1700000000000" {
+		t.Errorf("one update sent twice has the keys %q and %q", a, b)
+	}
+	if a, b := key(updated, "w-1"), key(strings.Replace(updated, "1700000000000", "1700000000001", 1), "w-1"); a == b {
+		t.Errorf("two updates share the key %q", a)
+	}
+	comment := func(id string) string {
+		return `{"webhookEvent":"comment_created","timestamp":5,"comment":{"id":"` + id + `","body":"hi","author":{"accountId":"c-1"}},"issue":` + issue + `}`
+	}
+	if a, b := key(comment("200"), "w-1"), key(comment("201"), "w-1"); a == b || a != "comment_created:10001:200:5" {
+		t.Errorf("two comments have the keys %q and %q", a, b)
+	}
+	// Without a timestamp, the identifier is all there is.
+	if k := key(`{"webhookEvent":"jira:issue_updated",`+actor+`,"issue":`+issue+`}`, "w-9"); k != "w-9" {
+		t.Errorf("no timestamp gave the key %q", k)
 	}
 }

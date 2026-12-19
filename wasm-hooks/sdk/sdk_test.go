@@ -158,3 +158,22 @@ func TestIconsAreDataURIs(t *testing.T) {
 		t.Errorf("PNGIcon = %q, want %q", got, want)
 	}
 }
+
+func TestDedupKey(t *testing.T) {
+	if got := DedupKey("issue", "42", "2026-12-19T05:00:00Z"); got != "issue:42:2026-12-19T05:00:00Z" {
+		t.Errorf("DedupKey = %q", got)
+	}
+	for _, parts := range [][]string{nil, {""}, {"issue", ""}, {"", "42"}} {
+		if got := DedupKey(parts...); got != "" {
+			t.Errorf("DedupKey(%q) = %q, want none", parts, got)
+		}
+	}
+	if got := DedupKey(strings.Repeat("k", MaxDedupKeyLength)); got != strings.Repeat("k", MaxDedupKeyLength) {
+		t.Errorf("a key that fits was changed: %q", got)
+	}
+	long := strings.Repeat("k", MaxDedupKeyLength) + ":"
+	a, b := DedupKey(long, "1"), DedupKey(long, "2")
+	if len(a) > MaxDedupKeyLength || !strings.HasPrefix(a, "sha256:") || a == b {
+		t.Errorf("long keys %q and %q", a, b)
+	}
+}

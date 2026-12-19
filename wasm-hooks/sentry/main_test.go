@@ -92,7 +92,7 @@ const issue = `{"action":"%s","actor":{"type":"application","id":"sentry","name"
 func TestIssues(t *testing.T) {
 	e := one(t, handle(delivery("issue", fmt.Sprintf(issue, "created", "null"))))
 	want := "Sentry issue PYTHON-Y created in python: ZeroDivisionError: division by zero\nCulprit: app.views in index\nLevel: fatal, 3 event(s), 2 user(s)\nhttps://acme.sentry.io/issues/1234567890/"
-	if e.Name != "issue.created" || e.Payload != want || e.DedupKey != "r-1" || len(e.FAQ) != 3 || e.FAQ[2].A != "1234567890" {
+	if e.Name != "issue.created" || e.Payload != want || e.DedupKey != "issue:1234567890:created" || len(e.FAQ) != 3 || e.FAQ[2].A != "1234567890" {
 		t.Errorf("event = %+v", e)
 	}
 	if want := "Sentry PYTHON-Y: ZeroDivisionError: division by zero"; e.Subject != want {
@@ -137,7 +137,7 @@ func TestErrors(t *testing.T) {
 	body := `{"action":"created","data":{"error":` + fmt.Sprintf(errorEvent, `"1170820242"`, eventURL) + `}}`
 	e := one(t, handle(delivery("error", body)))
 	want := "Sentry error in front-end: ReferenceError: blooopy is not defined\nCulprit: ?(runner)\nLevel: error\nhttps://sentry.io/organizations/acme/issues/1170820242/events/bb78c1407cea4519aa397afc059c793d/"
-	if e.Name != "error.created" || e.Payload != want || e.DedupKey != "r-1" || len(e.FAQ) != 4 || e.FAQ[2].A != "1170820242" || e.FAQ[3].A != "bb78c1407cea4519aa397afc059c793d" {
+	if e.Name != "error.created" || e.Payload != want || e.DedupKey != "error:bb78c1407cea4519aa397afc059c793d" || len(e.FAQ) != 4 || e.FAQ[2].A != "1170820242" || e.FAQ[3].A != "bb78c1407cea4519aa397afc059c793d" {
 		t.Errorf("event = %+v", e)
 	}
 	if want := "Sentry error: ReferenceError: blooopy is not defined"; e.Subject != want {
@@ -211,4 +211,32 @@ func TestComments(t *testing.T) {
 	none(t, handle(delivery("comment", fmt.Sprintf(comment, "updated"))))
 	none(t, handle(delivery("comment", fmt.Sprintf(comment, "created"), "web")))
 	none(t, handle(delivery("comment", `{"action":"created","data":{"issue_id":100}}`)))
+}
+
+// The dedup key comes from the signed body for what happens once, so a body
+// sent again under another Request-ID is a duplicate; an issue's later
+// changes and metric alerts carry no such mark and keep Request-ID.
+func TestTheDedupKeyComesFromTheSignedBody(t *testing.T) {
+	issue := `{"id":42,"shortId":"WEB-1","title":"T","project":{"slug":"web"}}`
+	for _, c := range []struct{ resource, body, want string }{
+		{"issue", `{"action":"created","data":{"issue":` + issue + `}}`, "issue:42:created"},
+		{"error", `{"action":"created","data":{"error":{"event_id":"e1","url":"https://sentry.io/api/0/projects/acme/web/events/e1/"}}}`, "error:e1"},
+		{"event_alert", `{"action":"triggered","data":{"triggered_rule":"Errors","event":{"event_id":"e2","url":"https://sentry.io/api/0/projects/acme/web/events/e2/"}}}`, "alert:e2:Errors"},
+		{"comment", `{"action":"created","data":{"comment":"hi","comment_id":77,"issue_id":42,"project_slug":"web"}}`, "comment:77"},
+		{"issue", `{"action":"resolved","data":{"issue":` + issue + `}}`, "r-1"},
+		{"metric_alert", `{"action":"critical","data":{"metric_alert":{"alert_rule":{"name":"p95","projects":["web"]}}}}`, "r-1"},
+		{"comment", `{"action":"created","data":{"comment":"hi","project_slug":"web"}}`, "r-1"},
+	} {
+		if e := one(t, handle(delivery(c.resource, c.body))); e.DedupKey != c.want {
+			t.Errorf("%s %s: key %q, want %q", c.resource, c.body[:20], e.DedupKey, c.want)
+		}
+		if c.want == "r-1" {
+			continue
+		}
+		in := delivery(c.resource, c.body)
+		in.Request.Headers["request-id"] = []string{"replayed"}
+		if e := one(t, handle(in)); e.DedupKey != c.want {
+			t.Errorf("%s sent again under another Request-ID: key %q, want %q", c.resource, e.DedupKey, c.want)
+		}
+	}
 }
