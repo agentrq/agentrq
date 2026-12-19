@@ -25,7 +25,7 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "linear",
-	Version:     "1.0.0",
+	Version:     "1.1.0",
 	Icon:        sdk.SVGIcon(icon),
 	Description: "Linear issues and comments, from a Linear webhook. Checks Linear-Signature.",
 	Inputs: []sdk.Input{
@@ -33,7 +33,7 @@ var manifest = sdk.Manifest{
 		{Name: "assignees", Label: "Assignees: Linear user ids; the issue must be assigned to one", Placeholder: "2f6e8a1c-4b3d-4e5f-9a7b-1c2d3e4f5a6b", Type: "array", Items: "string", Required: true},
 		{Name: "actors", Label: "Actors: Linear user ids; one must have changed the issue or commented", Placeholder: "2f6e8a1c-4b3d-4e5f-9a7b-1c2d3e4f5a6b", Type: "array", Items: "string", Required: true},
 		{Name: "teams", Label: "Team keys, such as ENG (empty is every team)", Placeholder: "ENG, OPS", Type: "array", Items: "string"},
-		{Name: "labels", Label: "Labels; the issue must have one (empty is any issue)", Placeholder: "agent, bug", Type: "array", Items: "string"},
+		{Name: "labels", Label: "Labels; the issue must have one, and a change to its labels must add one (empty is any issue)", Placeholder: "agent, bug", Type: "array", Items: "string"},
 		{Name: "ignore", Label: "Ignore: Linear user or app ids whose own changes and comments never fire, such as the agent's", Placeholder: "9c1d7e3a-6f2b-4a8c-b5d4-3e7f1a9c2b6d", Type: "array", Items: "string"},
 		{Name: "fields", Label: "Changed fields; an update must change one (empty is any change)", Placeholder: "status, assignee", Type: "array", Items: "string"},
 		{Name: "commentKeywords", Label: "Comment keywords; a comment must contain one (empty is any comment)", Placeholder: "/agent", Type: "array", Items: "string"},
@@ -64,6 +64,7 @@ type person struct {
 }
 
 type named struct {
+	ID   string `json:"id"`
 	Key  string `json:"key"`
 	Name string `json:"name"`
 }
@@ -90,10 +91,13 @@ type issue struct {
 // which names its issue.
 type data struct {
 	issue
-	Body   string  `json:"body"`
-	UserID string  `json:"userId"`
-	User   *person `json:"user"`
-	Issue  *issue  `json:"issue"`
+	// ID and UpdatedAt name the issue or comment and the change.
+	ID        string  `json:"id"`
+	UpdatedAt string  `json:"updatedAt"`
+	Body      string  `json:"body"`
+	UserID    string  `json:"userId"`
+	User      *person `json:"user"`
+	Issue     *issue  `json:"issue"`
 }
 
 type payload struct {
@@ -109,8 +113,8 @@ type payload struct {
 func handle(in sdk.In) sdk.Result {
 	// Linear also sends webhookTimestamp, to refuse an old request. The hook
 	// cannot use it: it runs when the server takes the request from its queue,
-	// which a retry or a replay puts hours later. Linear-Delivery is the
-	// dedup key instead.
+	// which a retry or a replay puts hours later. The dedup key, made from
+	// the signed body, stands in for it.
 	if !sdk.ValidHMACSHA256(in.String("webhookSecret"), in.Request.Body, in.Request.Header("Linear-Signature")) {
 		return sdk.Reject("Linear-Signature does not match the signing secret")
 	}
@@ -134,10 +138,24 @@ func handle(in sdk.In) sdk.Result {
 		return sdk.Accept()
 	}
 	ev := event(name, p, &d, is)
-	if id := in.Request.Header("Linear-Delivery"); id != "" && len(id) <= 255 {
-		ev.DedupKey = id
-	}
+	ev.DedupKey = dedupKey(in, p, &d)
 	return sdk.Accept(ev)
+}
+
+// dedupKey names the change a request is about, from its signed body: the
+// issue or comment, the action and when it was made. A Linear retry carries
+// the same, and so does a signed body sent again with a Linear-Delivery
+// header of its own, which the signature does not cover: either is a
+// duplicate. Only a body naming no change falls back to that header.
+func dedupKey(in sdk.In, p payload, d *data) string {
+	key := in.Request.Header("Linear-Delivery")
+	if d.ID != "" && d.UpdatedAt != "" {
+		key = cut(p.Type+":"+p.Action+":"+d.ID+":"+d.UpdatedAt, 255, "")
+	}
+	if len(key) > 255 {
+		return ""
+	}
+	return key
 }
 
 // subjectIssue is the issue an event is about: the data itself, or the
@@ -224,7 +242,7 @@ func wanted(in sdk.In, p payload, d *data, is *issue, name string) bool {
 	}
 	// A comment's request names its issue's id, title and team, not its labels.
 	if labels := in.Strings("labels"); len(labels) > 0 && !comment &&
-		!slices.ContainsFunc(is.Labels, func(l named) bool { return containsFold(labels, l.Name) }) {
+		!slices.ContainsFunc(is.Labels, func(l named) bool { return containsFold(labels, l.Name) && added(p, name, l) }) {
 		return false
 	}
 	if fields := in.Strings("fields"); len(fields) > 0 && name == "linear.issue.updated" &&
@@ -243,6 +261,19 @@ func wanted(in sdk.In, p payload, d *data, is *issue, name string) bool {
 		return false
 	}
 	return matches(in.Strings("actors"), acting...)
+}
+
+// added reports whether an update that changed the issue's labels added
+// this one, so that adding another label to an issue already labelled for the
+// agent starts no second task. Any other event, or labels it cannot tell
+// apart, counts as added.
+func added(p payload, name string, l named) bool {
+	raw, ok := p.UpdatedFrom["labelIds"]
+	var before []string
+	if name != "linear.issue.updated" || !ok || json.Unmarshal(raw, &before) != nil || l.ID == "" {
+		return true
+	}
+	return !slices.Contains(before, l.ID)
 }
 
 // author is who wrote a comment.

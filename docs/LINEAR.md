@@ -54,7 +54,7 @@ The hook matches people by user id only. A name can be shared by two people and 
    | **Assignees** (required) | your user id from step 2. The issue must be assigned to one of these people |
    | **Actors** (required) | your user id again. One of these people must be the one who made the change or wrote the comment, so a teammate's change to your issue starts nothing |
    | Team keys | optional, such as `ENG` |
-   | Labels | optional; the issue must have one, such as `agent`, in any case |
+   | Labels | optional; the issue must have one, such as `agent`, in any case. An update that changes its labels must add one, so adding another label to an issue already labelled `agent` starts nothing |
    | Ignore | optional; user or app ids whose own changes and comments never start a task. Put the agent's Linear user or app here if it works in Linear, so its own comment does not start another task |
    | Changed fields | optional; an update must change one, such as `labels`, `status` or `assignee`, so a change to its title or estimate starts nothing |
    | Comment keywords | optional; a comment must contain one, such as `/agent`, in any case, so only a comment meant for the agent starts a task |
@@ -86,7 +86,7 @@ A webhook sends to one Payload URL, which belongs to one person's registration. 
 
 ## Try it
 
-With **Labels** `agent` and **Changed fields** `labels` in the registration, and **linear.issue.updated** routed, add the label `agent` to an issue assigned to you. Within a few seconds, a task titled as in step 3 appears in the workspace. A status change on the same issue starts nothing; to start the agent when an issue moves to a status instead, set **Changed fields** to `status`.
+With **Labels** `agent` and **Changed fields** `labels` in the registration, and **linear.issue.updated** routed, add the label `agent` to an issue assigned to you. Within a few seconds, a task titled as in step 3 appears in the workspace. Adding another label, or a status change, on the same issue starts nothing; to start the agent when an issue moves to a status instead, set **Changed fields** to `status`.
 
 For comments, route **linear.comment.created** and set **Comment keywords** to `/agent`: a comment of yours containing `/agent`, on an issue assigned to you, starts a task.
 
@@ -110,7 +110,7 @@ If no task appears, open the registration in **Events → Hooks** and look at it
 | `linear.comment.created` | a comment was added to an issue |
 | `linear.comment.updated` | a comment's text was edited. Resolving its thread sends nothing |
 
-Each payload has the issue's identifier, title, link, team, status, priority, project, parent, assignee and labels, the description or the comment, and for an update the fields it changed. A delivery that comes again with the same `Linear-Delivery` header fires nothing the second time.
+Each payload has the issue's identifier, title, link, team, status, priority, project, parent, assignee and labels, the description or the comment, and for an update the fields it changed. A request that comes again for the same change, as Linear's retry does, fires nothing the second time.
 
 - A comment's request names the comment's issue, but not that issue's labels, and not always its assignee. **Labels** does not apply to comments, and when the request does not say who the issue is assigned to, **Actors** alone decides: only your own comments start a task. Use **Comment keywords** to start one only for a comment meant for the agent.
 - Route **linear.issue.deleted** to an event whose trigger tells the agent to stop, so it does not keep working on an issue that is gone.
