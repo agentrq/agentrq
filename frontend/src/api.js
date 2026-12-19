@@ -201,18 +201,20 @@ export async function createTask(workspaceId, title, body, assignee = 'agent', a
 
 /**
  * How long a message send may wait for its answer, plus a second for every
- * RESPOND_BYTES_PER_SECOND it uploads. A request the browser never sends, as
- * when every connection to a plain-HTTP server is held, waits forever and
- * says nothing: past this it fails, and the composer gets the message back.
+ * RESPOND_BYTES_PER_SECOND it uploads, a weak phone uplink. A request the
+ * browser never sends, as when every connection to a plain-HTTP server is
+ * held, waits forever and says nothing: past this it fails, and the composer
+ * gets the message back. A slow server may still have taken it, which the
+ * error says.
  */
 export const RESPOND_TIMEOUT_MS = 30000;
-export const RESPOND_BYTES_PER_SECOND = 25000;
-export const RESPOND_TIMED_OUT = 'the server did not answer in time';
+export const RESPOND_BYTES_PER_SECOND = 10000;
+export const RESPOND_TIMED_OUT = 'no answer from the server in time. It may not have arrived: check the thread before sending it again';
 
 export async function respondToTask(workspaceId, taskId, action, text = '', attachments = []) {
   const body = JSON.stringify({ response: { action, text, attachments } });
   const controller = new AbortController();
-  const limit = RESPOND_TIMEOUT_MS + Math.floor(body.length / RESPOND_BYTES_PER_SECOND) * 1000;
+  const limit = RESPOND_TIMEOUT_MS + Math.floor(new Blob([body]).size / RESPOND_BYTES_PER_SECOND) * 1000;
   const timer = setTimeout(() => controller.abort(), limit);
   try {
     const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/respond`, {

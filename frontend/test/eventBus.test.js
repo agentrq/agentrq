@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { createApp, defineComponent, h, ref } from 'vue'
+import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 
 import { RESUME_RECONNECT_MS, STALL_MS, useEventBus as realUseEventBus } from '../src/useEventBus'
 import { apiBreaker } from '../src/utils/circuitBreaker'
@@ -256,18 +256,45 @@ describe('useEventBus', () => {
       expect(href).not.toHaveBeenCalled()
     })
 
-    it('stays on the stream it joined when its workspace changes, until it reconnects', () => {
+    // A board reused from one workspace for the next kept the first one's
+    // stream, and its connection, for as long as the page stayed open.
+    it('moves to the new workspace\'s stream when its workspace changes', async () => {
       const id = ref('a')
       const bus = useEventBus(id)
       bus.connect()
 
       id.value = 'b'
-      bus.connect()
-      expect(FakeEventSource.instances).toHaveLength(1)
+      await nextTick()
 
+      const [old, fresh] = FakeEventSource.instances
+      expect(old.closed).toBe(true)
+      expect(fresh.url).toBe('/api/v1/workspaces/b/events')
+      expect(fresh.closed).toBe(false)
+    })
+
+    it('opens the new stream once when the page reconnects itself as well', async () => {
+      const id = ref('a')
+      const bus = useEventBus(id)
+      bus.connect()
+
+      id.value = 'b'
       bus.disconnect()
       bus.connect()
-      expect(FakeEventSource.last().url).toBe('/api/v1/workspaces/b/events')
+      await nextTick()
+
+      expect(FakeEventSource.instances.map((s) => s.url)).toEqual([
+        '/api/v1/workspaces/a/events', '/api/v1/workspaces/b/events',
+      ])
+    })
+
+    it('opens nothing when its workspace changes while it is disconnected', async () => {
+      const id = ref('a')
+      useEventBus(id)
+
+      id.value = 'b'
+      await nextTick()
+
+      expect(FakeEventSource.instances).toHaveLength(0)
     })
   })
 
@@ -899,6 +926,20 @@ describe('useEventBus', () => {
       await vi.advanceTimersByTimeAsync(STALL_MS - 1000)
 
       expect(streams('stall-failed')).toHaveLength(2)
+    })
+
+    // A page that moves to another task closes its stream and opens a fresh
+    // one: that one must be held to the ping from its start too.
+    it('holds a reopened page\'s fresh stream to the ping its server was heard to send', () => {
+      const bus = useEventBus('stall-reconnect')
+      bus.connect()
+      streams('stall-reconnect')[0].ping()
+      bus.disconnect()
+
+      bus.connect()
+      vi.advanceTimersByTime(STALL_MS)
+
+      expect(streams('stall-reconnect')).toHaveLength(3)
     })
 
     it('stops watching once disconnected', () => {

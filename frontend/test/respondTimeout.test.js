@@ -47,6 +47,20 @@ describe('respondToTask', () => {
     await expect(sent).rejects.toThrow(RESPOND_TIMED_OUT);
   });
 
+  // Counted in bytes, as they go up the wire: an accented letter is two.
+  it('counts the bytes it uploads, not the characters', async () => {
+    hang();
+    let settled = false;
+    const sent = respondToTask('w', 't', 'text', 'é'.repeat(RESPOND_BYTES_PER_SECOND));
+    sent.catch(() => { settled = true; });
+
+    await vi.advanceTimersByTimeAsync(RESPOND_TIMEOUT_MS + 1000);
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(sent).rejects.toThrow(RESPOND_TIMED_OUT);
+  });
+
   it('answers as before when the server does', async () => {
     const fetchMock = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: { id: 't' } }), { status: 200 })));
     vi.stubGlobal('fetch', fetchMock);

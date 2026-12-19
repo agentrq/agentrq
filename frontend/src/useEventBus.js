@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { ref, onUnmounted, unref, getCurrentInstance } from 'vue';
+import { ref, onUnmounted, unref, getCurrentInstance, watch } from 'vue';
 import { API_BASE_URL, apiFetch } from './api';
 import { apiBreaker } from './utils/circuitBreaker';
 
@@ -49,6 +49,10 @@ const STREAMED_ONLY = new Set(['agent.draft', 'toolCall.activity']);
  */
 const streams = new Map();
 
+// The URLs whose server has been heard to ping. Kept past a stream's close, so
+// the stream a page reopens is held to the ping from its start, as before.
+const pingingUrls = new Set();
+
 function streamUrl(wsId) {
   const cleanBase = (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
   return wsId ? `${cleanBase}/api/v1/workspaces/${wsId}/events` : `${cleanBase}/api/v1/events/stream`;
@@ -66,9 +70,6 @@ function createStream(url) {
   let reconnectTimer = null;
   let hiddenAt = 0;
   let stallTimer = null;
-  // Only a server that sends the ping can be held to it: an older one is
-  // silent between events, and would be reopened every STALL_MS.
-  let pinged = false;
 
   function setOpen(value) {
     open = value;
@@ -91,8 +92,10 @@ function createStream(url) {
   }
 
   // Anything heard proves the stream alive for another STALL_MS.
+  // Only a server that sends the ping can be held to it: an older one is
+  // silent between events, and would be reopened every STALL_MS.
   function heard() {
-    if (!pinged) return;
+    if (!pingingUrls.has(url)) return;
     clearTimeout(stallTimer);
     stallTimer = setTimeout(reopen, STALL_MS);
   }
@@ -127,7 +130,7 @@ function createStream(url) {
     heard();
 
     eventSource.addEventListener('ping', () => {
-      pinged = true;
+      pingingUrls.add(url);
       heard();
     });
 
@@ -214,7 +217,7 @@ function createStream(url) {
     }
   }
 
-  return { join, leave };
+  return { url, join, leave };
 }
 
 /**
@@ -299,6 +302,14 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
     stream.leave(sub);
     stream = null;
   }
+
+  // A page reused for another workspace moves to that workspace's stream,
+  // rather than holding the old one's connection with nobody reading it.
+  watch(() => streamUrl(unref(workspaceId)), (url) => {
+    if (!stream || stream.url === url) return;
+    disconnect();
+    connect();
+  });
 
   onUnmounted(() => {
     disconnect();
