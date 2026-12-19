@@ -475,3 +475,56 @@ func TestScalar(t *testing.T) {
 		t.Errorf("priorityName(0) = %q", got)
 	}
 }
+
+// The dedup key comes from the signed body, so a body sent again with a
+// Linear-Delivery header of its own is still a duplicate.
+func TestTheDedupKeyComesFromTheSignedBody(t *testing.T) {
+	body := `{"action":"update","type":"Issue",` + actor + `,"data":{"id":"i-1","updatedAt":"2026-12-19T05:00:00.000Z","identifier":"ENG-7",` + mine + `}}`
+	want := "Issue:update:i-1:2026-12-19T05:00:00.000Z"
+	for _, delivery := range []string{"d-1", "replayed", strings.Repeat("x", 300), ""} {
+		in := webhook(body)
+		in.Request.Headers["linear-delivery"] = []string{delivery}
+		if e := one(t, handle(in)); e.DedupKey != want {
+			t.Errorf("Linear-Delivery %.10q gave the key %q, want %q", delivery, e.DedupKey, want)
+		}
+	}
+	// Another change to the same issue is another key.
+	if e := one(t, handle(webhook(strings.Replace(body, "05:00:00", "05:00:01", 1)))); e.DedupKey == want {
+		t.Errorf("a later change shares the key %q", e.DedupKey)
+	}
+	// So is a comment's edit, and its action.
+	comment := `{"action":"update","type":"Comment","actor":{"id":"c-1"},"data":{"id":"cm-1","updatedAt":"u","body":"x","userId":"c-1","issue":{"identifier":"ENG-7"}}}`
+	if e := one(t, handle(webhook(comment))); e.DedupKey != "Comment:update:cm-1:u" {
+		t.Errorf("a comment's key = %q", e.DedupKey)
+	}
+	// A body naming no change falls back to the header.
+	if e := one(t, handle(webhook(`{"action":"create","type":"Issue",`+actor+`,"data":{"id":"i-1","identifier":"ENG-7",`+mine+`}}`))); e.DedupKey != "d-1" {
+		t.Errorf("no updatedAt gave the key %q", e.DedupKey)
+	}
+	long := strings.Replace(body, `"id":"i-1"`, `"id":"`+strings.Repeat("i", 300)+`"`, 1)
+	if e := one(t, handle(webhook(long))); len(e.DedupKey) != 255 {
+		t.Errorf("a long id made a %d-byte key", len(e.DedupKey))
+	}
+}
+
+// With Labels agent and Changed fields labels, as LINEAR.md sets them up, only
+// adding agent fires: another label added to an issue already labelled for
+// the agent starts no second task.
+func TestOnlyAddingALabelFires(t *testing.T) {
+	updated := func(before string, labels string) sdk.In {
+		in := webhook(`{"action":"update","type":"Issue",` + actor + `,"data":{"identifier":"ENG-7",` + mine + `,"labels":` + labels + `},"updatedFrom":{"labelIds":` + before + `}}`)
+		return with(with(in, "labels", "agent"), "fields", "labels")
+	}
+	both := `[{"id":"l-1","name":"agent"},{"id":"l-2","name":"bug"}]`
+	one(t, handle(updated(`["l-2"]`, both)))
+	one(t, handle(updated(`null`, both)))
+	none(t, handle(updated(`["l-1"]`, both)))                                  // bug added
+	none(t, handle(updated(`["l-1","l-2"]`, `[{"id":"l-1","name":"agent"}]`))) // bug removed
+	// Labels it cannot tell apart count as added.
+	one(t, handle(updated(`"l-1"`, both)))
+	one(t, handle(updated(`["l-1"]`, `[{"name":"agent"}]`)))
+	// A change to anything else, on an issue labelled agent, is not held back.
+	in := with(issueEvent("update", `,"updatedFrom":{"stateId":"s-1"}`), "labels", "agent")
+	one(t, handle(in))
+	one(t, handle(with(issueEvent("create", ""), "labels", "agent")))
+}
