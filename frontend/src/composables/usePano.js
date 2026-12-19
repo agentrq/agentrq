@@ -1153,3 +1153,46 @@ export function usePanoChatWidth({ storage = localStore() } = {}) {
 
   return { width, drawn, set, reset }
 }
+
+/** Where a doc page's enlarged view is remembered, per device. */
+export const PANO_ENLARGED_KEY = 'agentrq:pano-enlarged'
+
+/**
+ * Whether a doc takes the page's whole width, with what sits beside it moved
+ * below. Every doc opens as the last one was left; storage that is missing or
+ * refuses only means it is not remembered.
+ */
+export function usePanoEnlarged({ storage = localStore() } = {}) {
+  let saved = false
+  try {
+    saved = storage?.getItem(PANO_ENLARGED_KEY) === 'true'
+  } catch {
+    saved = false
+  }
+  const enlarged = ref(saved)
+
+  function toggle() {
+    enlarged.value = !enlarged.value
+    try {
+      if (enlarged.value) storage?.setItem(PANO_ENLARGED_KEY, 'true')
+      else storage?.removeItem(PANO_ENLARGED_KEY)
+    } catch {
+      // Not remembered, and nothing else lost.
+    }
+  }
+
+  // The page's classes for each: the side column beside the doc where the view
+  // has room; enlarged, below it as a row of sections above the comments.
+  // Narrower, both stack as they always did, as the button to undo it is gone.
+  const layout = computed(() => (enlarged.value ? '' : '@min-[64rem]:grid-cols-[minmax(0,1fr)_320px]'))
+  const side = computed(() => (enlarged.value
+    ? 'space-y-6 @min-[64rem]:space-y-0 @min-[64rem]:grid @min-[64rem]:grid-cols-3 @min-[64rem]:gap-x-10 @min-[64rem]:gap-y-6 @min-[64rem]:pt-6 @min-[64rem]:border-t border-gray-200 dark:border-zinc-800'
+    : 'space-y-6'))
+  const label = computed(() => (enlarged.value ? 'Shrink' : 'Enlarge'))
+  const icon = computed(() => (enlarged.value ? SHRINK_ICON : ENLARGE_ICON))
+
+  return { enlarged, toggle, layout, side, label, icon }
+}
+
+const ENLARGE_ICON = 'M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15'
+const SHRINK_ICON = 'M9 9V4.5M9 9H4.5M9 9 3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5 5.25 5.25'

@@ -12,6 +12,7 @@ import {
   PANO_CHAT_DEFAULT_WIDTH,
   PANO_CHAT_TITLE_MAX,
   PANO_CHAT_WIDTH_KEY,
+  PANO_ENLARGED_KEY,
   PANO_COLORS,
   PANO_MAX_FILE_BYTES,
   addFileLink,
@@ -36,6 +37,7 @@ import {
   panoSupervisor,
   usePanoChat,
   usePanoChatWidth,
+  usePanoEnlarged,
   panoAuthor,
   panoCheckable,
   panoCheckboxIndex,
@@ -1530,6 +1532,66 @@ describe('the chat column\'s width', () => {
       expect(usePanoChatWidth().width.value).toBeNull();
     } finally {
       Object.defineProperty(globalThis, 'localStorage', original);
+    }
+  });
+});
+
+describe('a doc\'s enlarged view', () => {
+  const store = (initial = {}) => {
+    const items = { ...initial };
+    return {
+      items,
+      getItem: (k) => (k in items ? items[k] : null),
+      setItem: (k, v) => { items[k] = v; },
+      removeItem: (k) => { delete items[k]; },
+    };
+  };
+
+  it('starts beside its side column, and remembers each toggle for the next doc', () => {
+    const storage = store();
+    const view = usePanoEnlarged({ storage });
+    expect(view.enlarged.value).toBe(false);
+    expect(view.layout.value).toBe('@min-[64rem]:grid-cols-[minmax(0,1fr)_320px]');
+    expect(view.side.value).toBe('space-y-6');
+    expect(view.label.value).toBe('Enlarge');
+    expect(view.icon.value).toMatch(/^M3\.75 3\.75/);
+    view.toggle();
+    expect(view.enlarged.value).toBe(true);
+    expect(view.layout.value).toBe('');
+    expect(view.side.value).toContain('@min-[64rem]:grid-cols-3');
+    expect(view.label.value).toBe('Shrink');
+    expect(view.icon.value).toMatch(/^M9 9V4\.5/);
+    expect(storage.items[PANO_ENLARGED_KEY]).toBe('true');
+    expect(usePanoEnlarged({ storage }).enlarged.value).toBe(true);
+    view.toggle();
+    expect(view.enlarged.value).toBe(false);
+    expect(storage.items[PANO_ENLARGED_KEY]).toBeUndefined();
+    expect(usePanoEnlarged({ storage }).enlarged.value).toBe(false);
+  });
+
+  it('still toggles when storage is missing or refuses', () => {
+    const refusing = {
+      getItem: () => { throw new Error('SecurityError: storage is blocked'); },
+      setItem: () => { throw new Error('QuotaExceededError: storage is full'); },
+      removeItem: () => { throw new Error('SecurityError: storage is blocked'); },
+    };
+    const view = usePanoEnlarged({ storage: refusing });
+    expect(view.enlarged.value).toBe(false);
+    view.toggle();
+    expect(view.enlarged.value).toBe(true);
+    view.toggle();
+    expect(view.enlarged.value).toBe(false);
+    const none = usePanoEnlarged({ storage: null });
+    none.toggle();
+    expect(none.enlarged.value).toBe(true);
+  });
+
+  it('reads the browser\'s storage by default', () => {
+    localStorage.setItem(PANO_ENLARGED_KEY, 'true');
+    try {
+      expect(usePanoEnlarged().enlarged.value).toBe(true);
+    } finally {
+      localStorage.removeItem(PANO_ENLARGED_KEY);
     }
   });
 });

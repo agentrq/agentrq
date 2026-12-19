@@ -13,6 +13,7 @@ import { describe, it, expect } from 'vitest'
 
 import doc from '../src/views/PanoDocView.vue?raw'
 import board from '../src/views/PanoView.vue?raw'
+import usePano from '../src/composables/usePano.js?raw'
 
 const template = (source) => source.slice(source.indexOf('<template>'))
 
@@ -22,7 +23,8 @@ describe('Pano layout', () => {
   })
 
   it('puts the note and its comments side by side only when the view has room', () => {
-    expect(template(doc)).toContain('class="grid gap-8 @min-[64rem]:grid-cols-[minmax(0,1fr)_320px] items-start"')
+    expect(template(doc)).toContain('class="grid gap-8 items-start" :class="layout"')
+    expect(usePano).toContain("'@min-[64rem]:grid-cols-[minmax(0,1fr)_320px]'")
     expect(template(doc)).toContain('class="grid @min-[64rem]:grid-cols-[minmax(0,1fr)_340px]"')
   })
 

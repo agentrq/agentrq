@@ -19,7 +19,7 @@ import * as api from '../api'
 import {
   usePanoDoc, panoAuthor, panoColor, panoDate, expiresLabel, linkPanoFiles, usePanoHtmlPreview, usePanoImageClick, panoImageButtons, formatFileSize, isOwnPanoDoc,
   panoCheckable, panoCheckboxIndex, formatMarkdown, panoAssignees, panoRelatedTasks, panoLinkedTasks, panoItemMenus, panoMentions,
-  mentionQuery, mentionMatches, taskMentionQuery, taskMentionMatches, insertMention, commentMentions, PANO_COLORS, PANO_TASK_STATUSES,
+  mentionQuery, mentionMatches, taskMentionQuery, taskMentionMatches, insertMention, commentMentions, usePanoEnlarged, PANO_COLORS, PANO_TASK_STATUSES,
 } from '../composables/usePano'
 import { taskRingClass } from '../composables/useTaskStatusStyle'
 import PanoTaskButton from '../components/PanoTaskButton.vue'
@@ -48,6 +48,8 @@ const { workspaces } = storeToRefs(useWorkspaceStore())
 const { teams } = storeToRefs(useTeamStore())
 const { notifySuccess, notifyError } = useToasts()
 const onImageClick = usePanoImageClick(api.serverOrigin)
+// Enlarged, the doc takes the page's width and its side column goes below it.
+const { enlarged, toggle: toggleEnlarged, layout, side, label: enlargeLabel, icon: enlargeIcon } = usePanoEnlarged()
 const { previewed, onFileClick } = usePanoHtmlPreview(() => [doc.value.files, doc.value.attachments].flatMap((list) => list ?? []))
 const previewedSrc = computed(() => (previewed.value ? api.getPanoFileUrl(id, previewed.value.id) : ''))
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
@@ -357,6 +359,11 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
     <div class="w-full px-4 py-2 mb-4 shrink-0 flex flex-row items-center justify-between gap-4">
       <router-link to="/pano" class="text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-100">← Pano</router-link>
       <div v-if="doc && !editing" class="flex shrink-0 items-center gap-2">
+        <!-- Only where the side column is beside the doc: narrower, it is below it already. -->
+        <button type="button" data-test="pano-enlarge" :title="enlargeLabel" :aria-label="enlargeLabel" :aria-pressed="enlarged"
+          :class="iconButton" class="!hidden @min-[64rem]:!flex" @click="toggleEnlarged">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="enlargeIcon" /></svg>
+        </button>
         <PanoTaskButton v-if="isOwnPanoDoc(doc)" :doc="doc" :button-class="`${iconButton} !rounded-lg`" />
         <button type="button" data-test="pano-edit" title="Edit" aria-label="Edit" :class="iconButton" @click="edit">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Z" /></svg>
@@ -478,7 +485,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
         </div>
       </form>
 
-      <div v-else-if="doc" class="grid gap-8 @min-[64rem]:grid-cols-[minmax(0,1fr)_320px] items-start">
+      <div v-else-if="doc" data-test="pano-doc-layout" :data-enlarged="enlarged" class="grid gap-8 items-start" :class="layout">
         <article :class="[paper, color.card, color.body]" :style="{ '--pano-ink': color.inkHex, '--pano-tag': color.tagHex, '--pano-tag-ink': color.tagInkHex }" class="mt-3 px-6 @min-[40rem]:px-10 pt-10 pb-8 min-w-0">
           <span aria-hidden="true" :class="color.tape" class="absolute -top-3 left-1/2 -translate-x-1/2 -rotate-2 w-24 h-6 rounded-[2px]"></span>
           <h1 data-test="pano-title" :class="color.title" class="text-2xl @min-[48rem]:text-3xl font-black leading-tight break-words">{{ doc.title }}</h1>
@@ -509,7 +516,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
           </div>
         </article>
 
-        <aside class="space-y-6 min-w-0">
+        <aside data-test="pano-side" class="min-w-0" :class="side">
           <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[12px]">
             <dt class="text-gray-400 dark:text-zinc-500">Id</dt><dd class="font-mono text-gray-700 dark:text-zinc-300 truncate">{{ doc.id }}</dd>
             <dt class="text-gray-400 dark:text-zinc-500">Expires</dt><dd class="text-gray-700 dark:text-zinc-300">{{ expiresLabel(doc.expiresAt) }}</dd>
@@ -559,7 +566,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
             </ul>
           </section>
 
-          <section class="space-y-3">
+          <section class="col-span-full space-y-3">
             <h3 :class="section">Comments</h3>
             <p v-if="!doc.comments?.length" class="text-[11px] text-gray-400 dark:text-zinc-500">No comments yet.</p>
             <ul v-else data-test="pano-comments" class="space-y-3">
