@@ -313,3 +313,40 @@ func TestReleaseTaskReachesEveryLink(t *testing.T) {
 		}
 	}
 }
+
+// A task a link already has a turn for is in the agent's hands before it is
+// ongoing: offered again, the agent ran it twice, the second time unseen by
+// the composer. It is not offered, and it holds its agent's lane.
+func TestPollOnceNeverOffersATaskALinkHolds(t *testing.T) {
+	ps := pushServer(t)
+	ps.agentIdentities = make(map[string]agentlink.ClientInfo)
+	ps.lastUpdateCheckAt = time.Now()
+	store := &fakeSessions{}
+	ps.SetAgentSessions(store)
+	codex := &fakeLink{id: "acp1:a", free: 0, holds: map[int64]bool{7: true}}
+	ps.AttachAgentLink(codex)
+	ps.HandleAgentIdentity(context.Background(), "acp1:a", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
+
+	// Claimed by Codex when it was handed over, as every push to a link is.
+	held := entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", ChosenAgentID: store.AgentID("codex")}
+	next := entity.Task{ID: 8, Status: "notstarted", Assignee: "agent"}
+	if got := ps.pollOnce(pendingTaskRepo(held, next)); got != 0 {
+		t.Errorf("one agent holding 7: offered %d, want nothing", got)
+	}
+	if tasks, _, _ := codex.recorded(); len(tasks) != 0 {
+		t.Errorf("the link was handed %q, want nothing", tasks)
+	}
+
+	// A second agent is free: it gets the next task, never the held one.
+	ps.AttachAgentLink(&fakeLink{id: "acp1:b", free: 1})
+	ps.HandleAgentIdentity(context.Background(), "acp1:b", agentlink.IdentityReport{Agent: "gemini", Name: "gemini-cli"})
+	if got := ps.pollOnce(pendingTaskRepo(held, next)); got != 8 {
+		t.Errorf("Codex holding 7, Gemini free: offered %d, want 8", got)
+	}
+
+	// Once the turn is over and the task still not started, it is offered.
+	codex.holds = nil
+	if got := ps.pollOnce(pendingTaskRepo(held)); got != 7 {
+		t.Errorf("no longer held: offered %d, want 7", got)
+	}
+}

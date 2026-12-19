@@ -28,6 +28,7 @@ type fakeLink struct {
 	owns    map[int64]bool
 	free    int
 	hasTask map[int64]bool
+	holds   map[int64]bool
 
 	mu       sync.Mutex
 	tasks    []string // fmtTask(taskID, content)
@@ -100,6 +101,8 @@ func (l *fakeLink) SetMode(_ context.Context, sessionID, modeID string) bool {
 }
 
 func (l *fakeLink) Dispatch(taskID int64) (bool, int) { return l.owns[taskID], l.free }
+
+func (l *fakeLink) Holds(taskID int64) bool { return l.holds[taskID] }
 
 func (l *fakeLink) Token() string { return l.token }
 

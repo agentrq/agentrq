@@ -448,3 +448,92 @@ func TestHandleAgentTelemetry_ThoughtCarriesNoReportedAt(t *testing.T) {
 		t.Errorf("a thought carried reportedAt %v", got)
 	}
 }
+
+func turnStart() agentlink.TelemetryReport {
+	return agentlink.TelemetryReport{SessionID: "sess-1", Kind: "turn"}
+}
+
+// A turn's start is marked on the footer, leaving what it says alone; the
+// turn's end clears the mark. A turn the person did not start with a message
+// is seen by the composer only through it.
+func TestHandleAgentTelemetry_TurnStartIsMarkedOnTheFooterAndClearedAtItsEnd(t *testing.T) {
+	rec := newTelemetryRecorder(t)
+	ctx := context.Background()
+	defer func(f func() time.Time) { nowFunc = f }(nowFunc)
+	nowFunc = func() time.Time { return time.Date(2026, 12, 19, 17, 0, 0, 0, time.UTC) }
+
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", usageText("Context 1"))
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", turnStart())
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", usageText("Context 2"))
+
+	if len(rec.posted) != 1 || len(rec.revisions) != 2 {
+		t.Fatalf("posted %d and revised %d, want one footer revised twice", len(rec.posted), len(rec.revisions))
+	}
+	start := rec.revisions[0]
+	if start.messageID != 701 || len(start.metadata) != 1 || start.metadata["turnStartedAt"] != "2026-12-19T17:00:00Z" {
+		t.Errorf("turn start revised %d with %v, want only turnStartedAt on the footer", start.messageID, start.metadata)
+	}
+	end := rec.revisions[1].metadata
+	if v, ok := end["turnStartedAt"]; !ok || v != nil {
+		t.Errorf("turn end wrote turnStartedAt %v (present %v), want it cleared to null", v, ok)
+	}
+	if end["reportedAt"] != "2026-12-19T17:00:00Z" || end["text"] != "Context 2" {
+		t.Errorf("turn end wrote %v, want the usage and when it was reported", end)
+	}
+}
+
+// A task with no footer this process knows of (its first turn, or the first
+// since a restart) gets one, empty, carrying the mark; the turn's end revises
+// it, and the session that wrote it owns it as it does a usage footer.
+func TestHandleAgentTelemetry_TurnStartWithNoFooterPostsOne(t *testing.T) {
+	rec := newTelemetryRecorder(t)
+	ctx := context.Background()
+
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", turnStart())
+	if len(rec.posted) != 1 {
+		t.Fatalf("posted %d messages, want the footer", len(rec.posted))
+	}
+	m := rec.posted[0]
+	if m.text != "" || m.metadata["type"] != MessageTypeAgentUsage || m.metadata["turnStartedAt"] == nil || m.metadata["reportedAt"] != nil {
+		t.Errorf("posted %q with %v, want an empty footer marked started and not yet reported", m.text, m.metadata)
+	}
+	if _, ok := rec.ps.agentUsageMessages["sess-1"][agentTelemetryMessageKey(42, agentTelemetryKindUsage)]; !ok {
+		t.Errorf("the session does not own the footer it wrote: %v", rec.ps.agentUsageMessages)
+	}
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", usageText("Context 1"))
+	if len(rec.posted) != 1 || len(rec.revisions) != 1 || rec.revisions[0].messageID != 701 {
+		t.Errorf("posted %d, revised %+v, want the turn's end to revise the footer its start wrote", len(rec.posted), rec.revisions)
+	}
+}
+
+// A footer that cannot be revised, or a server that cannot revise at all,
+// gets the mark on a new footer; one that cannot be posted is not remembered.
+func TestHandleAgentTelemetry_TurnStartThatCannotReviseThenPostsAFreshFooter(t *testing.T) {
+	ctx := context.Background()
+
+	rec := newTelemetryRecorder(t)
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", usageText("Context 1"))
+	rec.updateErr = errors.New("message not found")
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", turnStart())
+	if len(rec.posted) != 2 || rec.posted[1].metadata["turnStartedAt"] == nil {
+		t.Fatalf("posted %+v, want a fresh footer carrying the mark", rec.posted)
+	}
+	if got := rec.ps.agentTelemetryMessages[agentTelemetryMessageKey(42, agentTelemetryKindUsage)]; got != 702 {
+		t.Errorf("tracking message %d, want the fresh footer 702", got)
+	}
+
+	rec = newTelemetryRecorder(t)
+	rec.ps.updateMessageMetadata = nil
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", usageText("Context 1"))
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", turnStart())
+	if len(rec.posted) != 2 {
+		t.Fatalf("posted %d messages without in-place revisions, want two", len(rec.posted))
+	}
+
+	rec = newTelemetryRecorder(t)
+	rec.replyErr = errors.New("workspace is archived")
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", turnStart())
+	if len(rec.ps.agentTelemetryMessages) != 0 || len(rec.ps.agentUsageMessages) != 0 {
+		t.Errorf("a footer never written was remembered: %v / %v", rec.ps.agentTelemetryMessages, rec.ps.agentUsageMessages)
+	}
+}

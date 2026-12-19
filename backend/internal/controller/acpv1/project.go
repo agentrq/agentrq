@@ -412,6 +412,10 @@ func (e *engineV1) runTurn(d delivery) {
 	if !d.carryOn {
 		e.markTurn(d.taskID, true)
 	}
+	// Every turn's start is marked on the footer its end revises: one the
+	// person did not start with a message is otherwise invisible to the
+	// composer, which then posts into it instead of queuing.
+	e.ws.HandleAgentTelemetry(e.ctx, e.linkID, agentlink.TelemetryReport{TaskID: b62(d.taskID), SessionID: s.id, Kind: "turn"})
 	var resp promptResponse
 	turnCtx, stopTurn := context.WithCancel(e.ctx)
 	defer stopTurn()

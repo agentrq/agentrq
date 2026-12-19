@@ -276,6 +276,56 @@ describe('a first turn, where every agent ends its turns with a footer', () => {
   })
 })
 
+// The bug: a turn nobody sent a message for (the task handed over twice, a
+// status check, a cut turn carried on) left the composer idle. A message sent
+// then was posted, waited on the server behind that turn out of the agent's
+// sight, and only went once the turn ended. The engine marks the turn's
+// start on the footer.
+describe('a turn the footer marks as started, with no message to start it', () => {
+  const footer = (reportedAt, turnStartedAt) => ({
+    id: 'u1', sender: 'agent', text: '', createdAt: '2026-09-22T07:01:00Z',
+    metadata: { type: 'agent_usage', reportedAt, turnStartedAt },
+  })
+  const idle = () => [fromHuman('h1'), footer('2026-09-22T07:02:00Z', null)]
+  const marked = () => [fromHuman('h1'), footer('2026-09-22T07:02:00Z', '2026-09-22T07:03:00Z')]
+  const push = async (messages) => {
+    events.value = [...events.value, { type: 'task.updated', payload: { ...workingTask(), messages } }]
+    await settle()
+  }
+
+  it('queues a message instead of posting it into the turn', async () => {
+    workspace = { ...WORKSPACE, agentEndsTurns: true }
+    opening = marked()
+    const { send, queuedBubbles } = await mount()
+
+    await send('also do the other thing')
+
+    expect(respondToTask).not.toHaveBeenCalled()
+    expect(queuedBubbles()).toHaveLength(1)
+  })
+
+  // Held for the send delay when the turn starts: the countdown would post
+  // it into that turn, so it goes into the queue, and out at the turn's end.
+  it('takes a message held for the send delay into the queue, and sends it when the turn ends', async () => {
+    workspace = { ...WORKSPACE, agentEndsTurns: true, inputSendDelaySeconds: 5 }
+    opening = idle()
+    const { send, queuedBubbles, text } = await mount()
+
+    await send('one more thing')
+    expect(text()).toMatch(/Sending in/)
+
+    await push(marked())
+    expect(text()).not.toMatch(/Sending in/)
+    expect(queuedBubbles()).toHaveLength(1)
+    expect(respondToTask).not.toHaveBeenCalled()
+
+    await push([fromHuman('h1'), footer('2026-09-22T07:04:00Z', null)])
+    expect(respondToTask).toHaveBeenCalledTimes(1)
+    expect(respondToTask.mock.calls[0][3]).toBe('one more thing')
+    expect(queuedBubbles()).toHaveLength(0)
+  })
+})
+
 describe('changing a queued message', () => {
   it('rewrites it in place', async () => {
     const { el, send, click, text } = await mount()

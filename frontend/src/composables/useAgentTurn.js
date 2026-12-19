@@ -60,6 +60,16 @@
  * (`agentEndsTurns`), even before a task's first footer. Without that, a task's
  * first progress reply released the composer, and a message sent then waited
  * on the server behind the running turn, where a Stop skipped it.
+ *
+ * ## A turn nobody sent a message for
+ *
+ * Not every turn starts with a person's message: the task handed to the agent,
+ * a status check, a cut turn carried on after a reconnect. The native engine
+ * marks every turn's start on the footer (`turnStartedAt`), and the turn's end
+ * clears it, so a marked footer is a turn running whatever was said last.
+ * Without it the composer took such a turn for idle and posted into it: the
+ * message waited on the server, out of the agent's sight, until that turn
+ * ended.
  */
 
 import { agentTelemetryKind } from './useAgentTelemetry'
@@ -164,13 +174,35 @@ function lastSpokeAt(list) {
 }
 
 /**
- * Whether the latest turn has ended: a footer revised since a person last
- * spoke, wherever it sits; or a footer or a stop-reason note after their
- * message, or, with `repliesEnd`, a plain reply. A task that has been started
- * and has not said anything yet has not ended one: the agent has the task and
- * is working on it.
+ * When the turn marked on a footer started, or null: a footer the engine
+ * marked at a turn's start and has not yet revised at its end.
+ */
+function footerTurnStartedAt(message) {
+  const at = Date.parse(message.metadata.turnStartedAt ?? '')
+  if (!Number.isFinite(at)) return null
+  return at > (footerReportedAt(message) ?? -Infinity) ? at : null
+}
+
+/**
+ * When the running turn marked on the task's footer started, or null. The
+ * latest footer only: one left behind by a restart says nothing of now.
+ */
+function markedTurnAt(list) {
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (isUsageFooter(list[i])) return footerTurnStartedAt(list[i])
+  }
+  return null
+}
+
+/**
+ * Whether the latest turn has ended: not while the footer marks one running;
+ * else a footer revised since a person last spoke, wherever it sits; or a
+ * footer or a stop-reason note after their message, or, with `repliesEnd`, a
+ * plain reply. A task that has been started and has not said anything yet has
+ * not ended one: the agent has the task and is working on it.
  */
 function turnHasEnded(list, repliesEnd) {
+  if (markedTurnAt(list) !== null) return false
   const spokeAt = lastSpokeAt(list)
   if (spokeAt !== null && list.some((m) => (footerReportedAt(m) ?? -Infinity) > spokeAt)) return true
   for (let i = list.length - 1; i >= 0; i -= 1) {
@@ -213,13 +245,17 @@ export function agentIsBusy({ task, workspace, messages } = {}) {
   return !turnHasEnded(Array.isArray(messages) ? messages : [], false)
 }
 
-/** When the turn being worked on began: the last thing a person said, if any. */
+/**
+ * When the turn being worked on began: the start the footer marks, or the
+ * last thing a person said, whichever is later; null with neither.
+ */
 export function turnStartedAt(messages) {
   const list = Array.isArray(messages) ? messages : []
+  const marked = markedTurnAt(list)
   for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (isFromAPerson(list[i]) && list[i].createdAt) return new Date(list[i].createdAt).getTime()
+    if (isFromAPerson(list[i]) && list[i].createdAt) return Math.max(new Date(list[i].createdAt).getTime(), marked ?? -Infinity)
   }
-  return null
+  return marked
 }
 
 /** "7s", "1m 05s", "1h 02m": how long the agent has been at it. */

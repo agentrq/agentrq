@@ -24,6 +24,9 @@ const (
 	agentTelemetryKindPlan    = "plan"
 	agentTelemetryKindUsage   = "usage"
 	agentTelemetryKindNotice  = "notice"
+	// agentTelemetryKindTurn says a turn has started: marked on the footer,
+	// which the turn's end then revises.
+	agentTelemetryKindTurn = "turn"
 )
 
 // The message metadata types the frontend renders these as. A plan is not a
@@ -73,6 +76,8 @@ func (ps *WorkspaceServer) HandleAgentTelemetry(ctx context.Context, sessionID s
 		if msgID := ps.reviseAgentTelemetryMessage(ctx, taskID, p, MessageTypeAgentUsage); msgID != 0 {
 			ps.rememberUsageMessage(sessionID, taskID, msgID)
 		}
+	case agentTelemetryKindTurn:
+		ps.markTurnStarted(ctx, sessionID, taskID)
 	default:
 		zlog.Debug().Str("kind", p.Kind).Int64("task_id", taskID).
 			Msg("ignoring agent telemetry of an unrecognised kind")
@@ -97,8 +102,46 @@ func agentTelemetryMetadata(messageType string, p agentlink.TelemetryReport) map
 	}
 	if messageType == MessageTypeAgentUsage {
 		metadata[MessageMetadataReportedAt] = nowFunc().UTC().Format(time.RFC3339Nano)
+		// A footer's revisions are merged into it: the turn it marked as
+		// started is over.
+		metadata[MessageMetadataTurnStartedAt] = nil
 	}
 	return metadata
+}
+
+// MessageMetadataTurnStartedAt is when the turn running on a task started,
+// on its footer, and null once the footer says it ended. A turn the person did
+// not start with a message (the task handed over, a status check, a cut turn
+// carried on) is known to the composer only by this.
+const MessageMetadataTurnStartedAt = "turnStartedAt"
+
+// markTurnStarted marks the start of a turn on the task's footer, leaving
+// what it says alone, and writes the footer first when the task has none
+// this process knows of.
+func (ps *WorkspaceServer) markTurnStarted(ctx context.Context, sessionID string, taskID int64) {
+	key := agentTelemetryMessageKey(taskID, agentTelemetryKindUsage)
+	started := nowFunc().UTC().Format(time.RFC3339Nano)
+
+	ps.agentTelemetryMessagesMu.RLock()
+	msgID, known := ps.agentTelemetryMessages[key]
+	ps.agentTelemetryMessagesMu.RUnlock()
+	if known && ps.updateMessageMetadata != nil {
+		err := ps.updateMessageMetadata(ctx, taskID, msgID, map[string]any{MessageMetadataTurnStartedAt: started})
+		if err == nil {
+			return
+		}
+		zlog.Warn().Err(err).Int64("task_id", taskID).Int64("message_id", msgID).
+			Msg("could not mark the turn's start on the footer; posting a new one")
+	}
+
+	metadata := map[string]any{"type": MessageTypeAgentUsage, "text": "", MessageMetadataTurnStartedAt: started}
+	if msgID = ps.postAgentTelemetryMessage(ctx, taskID, "", metadata); msgID == 0 {
+		return
+	}
+	ps.agentTelemetryMessagesMu.Lock()
+	ps.agentTelemetryMessages[key] = msgID
+	ps.agentTelemetryMessagesMu.Unlock()
+	ps.rememberUsageMessage(sessionID, taskID, msgID)
 }
 
 // MessageMetadataReportedAt is when a usage footer was last written. The

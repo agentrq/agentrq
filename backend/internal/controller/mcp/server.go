@@ -1426,6 +1426,18 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	}
 	ps.reconcilePreparedTaskIDs(notStartedIDs)
 
+	// A task a link already has a turn for is in the agent's hands, though not
+	// ongoing until its session opens: offered again, the agent runs it twice,
+	// and the second turn has no message to show the person it is working.
+	// It holds its agent's lane as an ongoing task does.
+	pendingTasks = slices.DeleteFunc(pendingTasks, func(t entity.Task) bool {
+		if !ps.linkHolds(t.ID) {
+			return false
+		}
+		ongoing = append(ongoing, t)
+		return true
+	})
+
 	// A task waits for the agent it names rather than go to another, and for
 	// a free lane.
 	pendingTasks = slices.DeleteFunc(pendingTasks, func(t entity.Task) bool {

@@ -31,6 +31,16 @@ The server keeps one footer per task and revises it in place, so its place in
 the list is where it was first written. Its `reportedAt` is what says a
 revision came after the person's last message.
 
+**A turn can start with no message from the person** — the task handed over,
+a status check, a cut turn carried on — so the native engine also marks every
+turn's start on the footer (`turnStartedAt`), and the turn's end clears it.
+While the latest footer is marked, the agent is working whatever was said
+last; without the mark the composer took such a turn for idle and posted into
+it, and the message waited on the server, unseen by the agent, until the turn
+ended. A message held for the send delay when such a turn starts goes into the
+queue. The poller never offers a task a link already has a turn for: offered
+again before it went ongoing, the agent ran it twice.
+
 **Send Now on a queued message never posts it mid-turn.** It moves the message
 to the head and stops the turn, and the turn's end sends it. Posted at once, the
 engine chains it behind the cancelled turn, and that turn's end then sends the

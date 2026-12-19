@@ -15,6 +15,21 @@ const task = (overrides = {}) => ({
 })
 
 describe('mergeTaskUpdate', () => {
+  // A footer is revised at a turn's start (turnStartedAt) as well as at its
+  // end (reportedAt): whichever is later is the newer revision.
+  it('orders a footer\'s revisions by its turn start as well as its report', () => {
+    const footer = (reportedAt, turnStartedAt) => ({ id: 'u1', sender: 'agent', text: '', metadata: { type: 'agent_usage', reportedAt, turnStartedAt } })
+    const ended = { id: 't1', messages: [footer('2026-12-19T17:01:00Z', null)] }
+    const started = { id: 't1', messages: [footer('2026-12-19T17:01:00Z', '2026-12-19T17:02:00Z')] }
+    const endedAgain = { id: 't1', messages: [footer('2026-12-19T17:03:00Z', null)] }
+
+    expect(mergeTaskUpdate(ended, started).messages).toBe(started.messages)
+    expect(mergeTaskUpdate(started, ended).messages[0].metadata.turnStartedAt).toBe('2026-12-19T17:02:00Z')
+    expect(mergeTaskUpdate(started, endedAgain).messages).toBe(endedAgain.messages)
+    const firstStart = { id: 't1', messages: [footer(undefined, '2026-12-19T17:02:00Z')] }
+    expect(mergeTaskUpdate(firstStart, { id: 't1', messages: [footer(undefined, undefined)] }).messages[0].metadata.turnStartedAt).toBe('2026-12-19T17:02:00Z')
+  })
+
   // #1350: the answer to a send was built before the turn's footer was
   // revised and arrived after it; taken as given, the banner stayed on.
   it('keeps the later revision of a usage footer over a stale snapshot', () => {
