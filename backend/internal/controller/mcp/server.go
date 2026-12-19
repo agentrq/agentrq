@@ -930,6 +930,20 @@ func (ps *WorkspaceServer) SupportsStop() bool {
 	return ps.hasAgentLinks()
 }
 
+// EndsTurns reports whether every agent connected ends each turn with the
+// usage footer, so the dashboard never takes an agent's reply for a turn's
+// end: a native link always posts one, an MCP agent never does. A link's own
+// agent streaming for its tools is that link, not another agent.
+func (ps *WorkspaceServer) EndsTurns() bool {
+	if !ps.hasAgentLinks() {
+		return false
+	}
+	ps.streamingMu.RLock()
+	ids := slices.Collect(maps.Keys(ps.streaming))
+	ps.streamingMu.RUnlock()
+	return !slices.ContainsFunc(ids, ps.isStreaming)
+}
+
 // StopOutcome reports how much of a stop request could actually be carried out.
 type StopOutcome struct {
 	// Stopped is true when a connected agent was asked to stop its turn.

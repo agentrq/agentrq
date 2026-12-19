@@ -1133,6 +1133,7 @@ func (h *handler) createWorkspace() fiber.Handler {
 		}
 		rs.Workspace.AgentConnected = h.mcpManager.IsAgentConnected(rs.Workspace.ID)
 		rs.Workspace.AgentSupportsStop = h.mcpManager.SupportsStop(rs.Workspace.ID)
+		rs.Workspace.AgentEndsTurns = h.mcpManager.EndsTurns(rs.Workspace.ID)
 		rs.Workspace.AgentModels = agentModelsEntity(h.mcpManager.AgentModels(rs.Workspace.ID))
 		rs.Workspace.AgentEffort = agentEffortEntity(h.mcpManager.AgentEffort(rs.Workspace.ID))
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
@@ -1166,6 +1167,7 @@ func (h *handler) getWorkspace() fiber.Handler {
 		}
 		rs.Workspace.AgentConnected = h.mcpManager.IsAgentConnected(rs.Workspace.ID)
 		rs.Workspace.AgentSupportsStop = h.mcpManager.SupportsStop(rs.Workspace.ID)
+		rs.Workspace.AgentEndsTurns = h.mcpManager.EndsTurns(rs.Workspace.ID)
 		rs.Workspace.AgentModels = agentModelsEntity(h.mcpManager.AgentModels(rs.Workspace.ID))
 		rs.Workspace.AgentEffort = agentEffortEntity(h.mcpManager.AgentEffort(rs.Workspace.ID))
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
@@ -1222,6 +1224,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 		for i := range rs.Workspaces {
 			rs.Workspaces[i].AgentConnected = h.mcpManager.IsAgentConnected(rs.Workspaces[i].ID)
 			rs.Workspaces[i].AgentSupportsStop = h.mcpManager.SupportsStop(rs.Workspaces[i].ID)
+			rs.Workspaces[i].AgentEndsTurns = h.mcpManager.EndsTurns(rs.Workspaces[i].ID)
 			rs.Workspaces[i].AgentModels = agentModelsEntity(h.mcpManager.AgentModels(rs.Workspaces[i].ID))
 			rs.Workspaces[i].AgentEffort = agentEffortEntity(h.mcpManager.AgentEffort(rs.Workspaces[i].ID))
 			rs.Workspaces[i].AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspaces[i].ID))
@@ -1426,6 +1429,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 		}
 		rs.Workspace.AgentConnected = h.mcpManager.IsAgentConnected(rq.Workspace.ID)
 		rs.Workspace.AgentSupportsStop = h.mcpManager.SupportsStop(rq.Workspace.ID)
+		rs.Workspace.AgentEndsTurns = h.mcpManager.EndsTurns(rq.Workspace.ID)
 		rs.Workspace.AgentModels = agentModelsEntity(h.mcpManager.AgentModels(rq.Workspace.ID))
 		rs.Workspace.AgentEffort = agentEffortEntity(h.mcpManager.AgentEffort(rq.Workspace.ID))
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rq.Workspace.ID))

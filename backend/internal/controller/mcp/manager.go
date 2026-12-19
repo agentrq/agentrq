@@ -177,6 +177,18 @@ func (m *Manager) SupportsStop(workspaceID int64) bool {
 	return srv.SupportsStop()
 }
 
+// EndsTurns reports whether every agent connected to the workspace ends each
+// turn with the usage footer; false with no server running.
+func (m *Manager) EndsTurns(workspaceID int64) bool {
+	m.mu.RLock()
+	srv, ok := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if !ok || srv == nil {
+		return false
+	}
+	return srv.EndsTurns()
+}
+
 // AgentModels reports the models the workspace's connected agent offers, or nil
 // when there is no server running for it or nothing has reported any.
 func (m *Manager) AgentModels(workspaceID int64) *agentlink.ModelsSnapshot {

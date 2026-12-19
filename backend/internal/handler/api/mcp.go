@@ -45,6 +45,7 @@ type (
 		IsAgentConnected(workspaceID int64) bool
 		IsAgentConnectedAs(workspaceID int64, agent string) bool
 		SupportsStop(workspaceID int64) bool
+		EndsTurns(workspaceID int64) bool
 		AgentModels(workspaceID int64) *agentlink.ModelsSnapshot
 		AgentEffort(workspaceID int64) *agentlink.EffortSnapshot
 		AgentCommands(workspaceID int64) *agentlink.CommandsSnapshot

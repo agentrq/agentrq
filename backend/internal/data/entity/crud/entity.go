@@ -45,6 +45,7 @@ type (
 		// supervisor.
 		Agent                 *AgentState
 		AgentSupportsStop     bool
+		AgentEndsTurns        bool
 		AgentModels           *AgentModels
 		AgentEffort           *AgentEffort
 		AgentCommands         *AgentCommands

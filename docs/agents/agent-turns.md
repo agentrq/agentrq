@@ -39,8 +39,11 @@ next queued message into it.
 The classic gateway sends the footer only when the agent reported usage, and
 ends an early stop with a note instead, so its notes end a turn too
 (`STOP_REASON_NOTE`). For a task that has never seen a footer — and only then
-— a plain reply is taken as the end. The rule lives in `useAgentTurn.js`, with
-the cases as tests.
+— a plain reply is taken as the end. **Never where the workspace says
+`agentEndsTurns`** (only native links attached): there a first turn's progress
+reply released the composer, and the message sent then waited on the server
+behind the turn until a Stop dropped it. The rule lives in `useAgentTurn.js`,
+with the cases as tests.
 
 A queue also has no turn-end to wait for if the turn finished while the page
 was closed, so the task view sends its head once after loading too; that send

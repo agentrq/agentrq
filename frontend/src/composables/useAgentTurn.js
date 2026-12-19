@@ -55,7 +55,11 @@
  * good. For that case, and
  * only that case, a plain reply is taken as the end of a turn: worse, but the
  * old behaviour rather than a dead end. A task that has seen a usage footer has
- * an agent that publishes them, so its footers are the only marker used.
+ * an agent that publishes them, so its footers are the only marker used; and so
+ * does a workspace whose agents all end their turns with one
+ * (`agentEndsTurns`), even before a task's first footer. Without that, a task's
+ * first progress reply released the composer, and a message sent then waited
+ * on the server behind the running turn, where a Stop skipped it.
  */
 
 import { agentTelemetryKind } from './useAgentTelemetry'
@@ -134,7 +138,7 @@ export function agentIsWorking({ task, workspace, messages } = {}) {
   // Whether this agent publishes usage footers at all decides which marker is
   // trusted. One that does gets the accurate answer; one that does not gets the
   // old, loose one rather than a composer that never unlocks.
-  return !turnHasEnded(list, !list.some(isUsageFooter))
+  return !turnHasEnded(list, !workspace.agentEndsTurns && !list.some(isUsageFooter))
 }
 
 /**

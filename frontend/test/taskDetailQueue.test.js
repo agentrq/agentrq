@@ -55,6 +55,7 @@ vi.mock('../src/composables/useCachedTasks', () => ({
 }))
 
 const WORKSPACE = { id: 'ws1', name: 'Ops', agentConnected: true, agentSupportsStop: true }
+let workspace = WORKSPACE
 
 const fromHuman = (id) => ({ id, sender: 'human', text: 'do the thing', createdAt: '2026-09-22T07:00:00Z' })
 const usageFooter = (id) => ({
@@ -66,6 +67,8 @@ const usageFooter = (id) => ({
 })
 
 let toolCalls = []
+// What the task says before anybody types, when not the usual one message.
+let opening = null
 
 /** A task whose agent is mid-turn: somebody spoke, and no footer has landed. */
 const workingTask = () => ({
@@ -74,7 +77,7 @@ const workingTask = () => ({
   status: 'ongoing',
   assignee: 'agent',
   body: '',
-  messages: [fromHuman('h1')],
+  messages: opening ?? [fromHuman('h1')],
   toolCalls,
 })
 
@@ -83,7 +86,7 @@ const stopTask = vi.fn(() => Promise.resolve({ stopped: true }))
 
 const recordTelemetry = vi.fn(() => Promise.resolve())
 vi.mock('../src/api', () => ({
-  getWorkspace: () => Promise.resolve({ workspace: WORKSPACE }),
+  getWorkspace: () => Promise.resolve({ workspace }),
   getTask: () => Promise.resolve({ task: workingTask() }),
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
@@ -197,6 +200,8 @@ async function mount() {
 
 beforeEach(() => {
   toolCalls = []
+  opening = null
+  workspace = WORKSPACE
   while (mounted.length) mounted.pop().unmount()
   document.body.innerHTML = ''
   // The queue is kept on disk on purpose, so it outlives a test as readily as
@@ -252,6 +257,22 @@ describe('the composer while the agent is working', () => {
     await send('first thought')
     await send('second thought')
     expect(buttonsSaying('Edit')).toHaveLength(2)
+  })
+})
+
+// The bug: on a task's first turn no footer has landed yet, and the agent's
+// first progress reply was taken for the end of the turn. The message went to
+// the server, waited there behind the running turn, and a Stop dropped it.
+describe('a first turn, where every agent ends its turns with a footer', () => {
+  it('queues a message sent after the agent\'s first progress reply', async () => {
+    workspace = { ...WORKSPACE, agentEndsTurns: true }
+    opening = [{ id: 'a1', sender: 'agent', text: 'Started on it.', createdAt: '2026-09-22T07:00:30Z' }]
+    const { send, queuedBubbles } = await mount()
+
+    await send('also do the other thing')
+
+    expect(respondToTask).not.toHaveBeenCalled()
+    expect(queuedBubbles()).toHaveLength(1)
   })
 })
 

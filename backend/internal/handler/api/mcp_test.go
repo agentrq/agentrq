@@ -40,6 +40,7 @@ type fakeMCPManager struct {
 	agents      []agentlink.AgentState
 	connected   bool
 	supportStop bool
+	endsTurns   bool
 	connections map[string]int
 
 	removed []int64
@@ -49,6 +50,7 @@ func (f *fakeMCPManager) Get(workspaceID int64, userID string) workspaceServer {
 func (f *fakeMCPManager) Remove(workspaceID int64)                             { f.removed = append(f.removed, workspaceID) }
 func (f *fakeMCPManager) IsAgentConnected(workspaceID int64) bool              { return f.connected }
 func (f *fakeMCPManager) SupportsStop(workspaceID int64) bool                  { return f.supportStop }
+func (f *fakeMCPManager) EndsTurns(workspaceID int64) bool                     { return f.endsTurns }
 func (f *fakeMCPManager) IsAgentConnectedAs(_ int64, agent string) bool {
 	return slices.ContainsFunc(f.agents, func(a agentlink.AgentState) bool { return a.Agent == agent })
 }
