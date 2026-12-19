@@ -64,6 +64,9 @@ func SaveAttachment(svc Service, workspaceID, taskID int64, id, dataBase64, cont
 func LoadAttachment(svc Service, workspaceID, taskID int64, id string) ([]byte, error) {
 	data, err := svc.LoadRaw(AttachmentKey(workspaceID, taskID, id))
 	if err != nil {
+		if !legacyID(id) {
+			return nil, err
+		}
 		return svc.LoadRaw(id)
 	}
 	return data, nil
@@ -72,9 +75,27 @@ func LoadAttachment(svc Service, workspaceID, taskID int64, id string) ([]byte, 
 // DeleteAttachment removes an attachment of a task, wherever LoadAttachment
 // would find it.
 func DeleteAttachment(svc Service, workspaceID, taskID int64, id string) {
-	if svc.Delete(AttachmentKey(workspaceID, taskID, id)) != nil {
+	if svc.Delete(AttachmentKey(workspaceID, taskID, id)) != nil && legacyID(id) {
 		_ = svc.Delete(id)
 	}
+}
+
+// legacyID says whether id could name an attachment kept flat in the storage
+// directory: those were named by the server, in base62, or before that by a
+// slug, never with a dot. The flat store is the storage directory itself,
+// where the SQLite database lives by default, and an attachment kept without
+// data keeps the id its caller gave it: without this check, such an id as
+// agentrq.db would read or delete the database.
+func legacyID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 type service struct {

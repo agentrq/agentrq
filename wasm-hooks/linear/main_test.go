@@ -528,3 +528,16 @@ func TestOnlyAddingALabelFires(t *testing.T) {
 	one(t, handle(in))
 	one(t, handle(with(issueEvent("create", ""), "labels", "agent")))
 }
+
+// With Labels agent and Changed fields status, a move to another state that
+// also adds an unrelated label is still the change asked for: the label only
+// picks the issue. Bookkeeping beside a label change does not count.
+func TestALabelAddedWithAnotherChangeStillFires(t *testing.T) {
+	both := `[{"id":"l-1","name":"agent"},{"id":"l-2","name":"bug"}]`
+	updated := func(from string) sdk.In {
+		return webhook(`{"action":"update","type":"Issue",` + actor + `,"data":{"identifier":"ENG-7",` + mine + `,"labels":` + both + `},"updatedFrom":` + from + `}`)
+	}
+	one(t, handle(with(with(updated(`{"stateId":"s-1","labelIds":["l-1"]}`), "labels", "agent"), "fields", "status")))
+	one(t, handle(with(updated(`{"title":"old","labelIds":["l-1"]}`), "labels", "agent")))
+	none(t, handle(with(updated(`{"updatedAt":"2026-12-18T10:00:00.000Z","labelIds":["l-1"]}`), "labels", "agent")))
+}

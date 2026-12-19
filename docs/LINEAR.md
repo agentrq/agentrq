@@ -54,7 +54,7 @@ The hook matches people by user id only. A name can be shared by two people and 
    | **Assignees** (required) | your user id from step 2. The issue must be assigned to one of these people |
    | **Actors** (required) | your user id again. One of these people must be the one who made the change or wrote the comment, so a teammate's change to your issue starts nothing |
    | Team keys | optional, such as `ENG` |
-   | Labels | optional; the issue must have one, such as `agent`, in any case. An update that changes its labels must add one, so adding another label to an issue already labelled `agent` starts nothing |
+   | Labels | optional; the issue must have one, such as `agent`, in any case. An update that changes only its labels must add one, so adding another label to an issue already labelled `agent` starts nothing |
    | Ignore | optional; user or app ids whose own changes and comments never start a task. Put the agent's Linear user or app here if it works in Linear, so its own comment does not start another task |
    | Changed fields | optional; an update must change one, such as `labels`, `status` or `assignee`, so a change to its title or estimate starts nothing |
    | Comment keywords | optional; a comment must contain one, such as `/agent`, in any case, so only a comment meant for the agent starts a task |
