@@ -41,7 +41,7 @@ async function checkAuth() {
 const STREAMED_ONLY = new Set(['agent.draft', 'toolCall.activity']);
 
 /**
- * The page's open streams, one per URL, however many components subscribe.
+ * This tab's streams, one per URL, however many components subscribe.
  * A browser holds at most six connections to a host over HTTP/1.1, and every
  * stream keeps one for good: a task page used to open three (the account
  * stream and its workspace's twice), so two tabs on a plain-HTTP server left
@@ -53,32 +53,96 @@ const streams = new Map();
 // the stream a page reopens is held to the ping from its start, as before.
 const pingingUrls = new Set();
 
+function basePath() {
+  return (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
+}
+
 function streamUrl(wsId) {
-  const cleanBase = (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
+  const cleanBase = basePath();
   return wsId ? `${cleanBase}/api/v1/workspaces/${wsId}/events` : `${cleanBase}/api/v1/events/stream`;
 }
 
 /**
- * One EventSource and everything that keeps it alive, shared by every
- * subscriber to its URL. It closes when the last one leaves.
+ * One URL's subscribers in this tab, and what they have been told: whether
+ * the stream is open, and its events. The connection itself is the leader's
+ * (below), which may be another tab. It closes when the last one leaves.
  */
 function createStream(url) {
   const subscribers = new Set();
+  let open = false;
+  // While another tab leads: how long its silence is borne before this tab
+  // takes the lead, as a stream's own silence is borne before it is reopened.
+  let leaderTimer = null;
+
+  // A stream opening again is a new connection, which starts its events anew.
+  function setOpen(value) {
+    if (value && !open) for (const sub of subscribers) sub.events.value = [];
+    open = value;
+    for (const sub of subscribers) sub.isConnected.value = value;
+  }
+
+  function deliver(payload) {
+    for (const sub of subscribers) sub.deliver(payload);
+  }
+
+  function unauthorized() {
+    console.warn('Not authenticated. Stopping EventSource reconnection and redirecting to login.');
+    const loginPath = basePath() ? `${basePath()}/login` : '/login';
+    const isPublicPage = [...subscribers].some((sub) => sub.isPublicPage());
+    if (window.location.pathname !== loginPath && !isPublicPage) {
+      window.location.href = loginPath;
+    }
+  }
+
+  function watchLeader(armed) {
+    clearTimeout(leaderTimer);
+    leaderTimer = armed ? setTimeout(leaderStalled, STALL_MS) : null;
+  }
+
+  // Joining again is how a subscriber asks for the stream now: a failed one
+  // waiting out its backoff reconnects at once.
+  function join(sub) {
+    if (!subscribers.has(sub)) {
+      subscribers.add(sub);
+      sub.events.value = [];
+      sub.isConnected.value = open;
+    }
+    joined(url);
+  }
+
+  function leave(sub) {
+    subscribers.delete(sub);
+    sub.isConnected.value = false;
+    if (subscribers.size) return;
+    watchLeader(false);
+    streams.delete(url);
+    left();
+  }
+
+  return { url, join, leave, setOpen, deliver, unauthorized, watchLeader };
+}
+
+/**
+ * The EventSource for one URL and everything that keeps it alive. Only the
+ * leading tab holds connections, one for each URL any tab subscribes to, and
+ * tells `sink` all that happens on it.
+ */
+function createConnection(url, sink) {
   let eventSource = null;
   let open = false;
   let reconnectDelay = 1000;
   let reconnectTimer = null;
   let hiddenAt = 0;
   let stallTimer = null;
+  let closed = false;
 
   function setOpen(value) {
     open = value;
-    for (const sub of subscribers) sub.isConnected.value = value;
+    sink.open(value);
   }
 
   // A fresh stream, whose open is the reconnect every `isConnected` watcher
-  // already re-reads on. Reached only while subscribed: the last leave drops
-  // every listener and timer that calls it.
+  // already re-reads on.
   function reopen() {
     clearTimeout(stallTimer);
     stallTimer = null;
@@ -95,9 +159,10 @@ function createStream(url) {
   // Only a server that sends the ping can be held to it: an older one is
   // silent between events, and would be reopened every STALL_MS.
   function heard() {
-    if (!pingingUrls.has(url)) return;
+    if (!pingingUrls.has(url)) return false;
     clearTimeout(stallTimer);
     stallTimer = setTimeout(reopen, STALL_MS);
+    return true;
   }
 
   function onVisibilityChange() {
@@ -111,7 +176,6 @@ function createStream(url) {
   }
 
   function reconnectIn(ms) {
-    if (!subscribers.size) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       start();
@@ -124,14 +188,14 @@ function createStream(url) {
     reconnectTimer = null;
     if (eventSource) return;
 
-    for (const sub of subscribers) sub.events.value = [];
     eventSource = new EventSource(url);
     // Held to the ping from the start: a stream that never opens is as dead.
-    heard();
+    if (heard()) sink.alive();
 
     eventSource.addEventListener('ping', () => {
       pingingUrls.add(url);
       heard();
+      sink.alive();
     });
 
     eventSource.onopen = () => {
@@ -156,14 +220,10 @@ function createStream(url) {
       }
 
       const status = await checkAuth();
+      // Closed while it asked: another tab leads now, or nobody needs it.
+      if (closed) return;
       if (status === 401) {
-        console.warn('Not authenticated. Stopping EventSource reconnection and redirecting to login.');
-        const cleanBase = (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
-        const loginPath = cleanBase ? `${cleanBase}/login` : '/login';
-        const isPublicPage = [...subscribers].some((sub) => sub.isPublicPage());
-        if (window.location.pathname !== loginPath && !isPublicPage) {
-          window.location.href = loginPath;
-        }
+        sink.unauthorized();
         return;
       }
 
@@ -179,61 +239,293 @@ function createStream(url) {
         console.error('Error parsing SSE data', err, e.data);
         return;
       }
-      for (const sub of subscribers) sub.deliver(payload);
+      sink.event(payload);
     };
   }
 
-  // Joining again is how a subscriber asks for the stream now: a failed one
-  // waiting out its backoff reconnects at once.
-  function join(sub) {
-    if (!subscribers.size) {
-      document.addEventListener('visibilitychange', onVisibilityChange);
-      window.addEventListener('online', reopen);
-    }
-    if (!subscribers.has(sub)) {
-      subscribers.add(sub);
-      sub.events.value = [];
-      sub.isConnected.value = open;
-    }
-    start();
-  }
-
-  function leave(sub) {
-    subscribers.delete(sub);
-    sub.isConnected.value = false;
-    if (subscribers.size) return;
-    streams.delete(url);
+  function close() {
+    closed = true;
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('online', reopen);
-    hiddenAt = 0;
     clearTimeout(stallTimer);
-    stallTimer = null;
     clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-    if (eventSource) {
-      eventSource.close();
-      eventSource = null;
-      open = false;
-    }
+    if (eventSource) eventSource.close();
   }
 
-  return { url, join, leave, reopen };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('online', reopen);
+
+  return { start, reopen, close, isOpen: () => open };
+}
+
+/*
+ * Tabs share their streams. Every tab of the app would otherwise hold its own,
+ * and three tabs on one task fill the six connections, so no other request of
+ * theirs is ever sent. One tab leads, chosen by a Web Lock: it holds one
+ * connection for each URL any tab subscribes to, and passes all that happens
+ * on it to the others over a BroadcastChannel. When it goes, the lock passes
+ * to another tab, which says hello; every tab tells it the URLs it needs, and
+ * sees its streams close and open again, so each re-reads what the handover
+ * may have missed. A browser with neither leaves each tab leading its own.
+ *
+ * Every message names the leader's term, and a follower heeds only the leader
+ * whose hello it heard last: one whose lock was taken may still be sending.
+ */
+
+let sharing = null; // decided at the first connect
+let channel = null;
+let locks = null;
+let hubName = '';
+let ready = null; // settles once this tab holds its presence lock
+let leading = false;
+let term = null; // this tab's term while it leads
+let terms = 0;
+let leaderTerm = null; // the leader a follower heeds
+let queued = null; // aborts this tab's waiting request for the lead
+let hiddenAt = 0;
+const tabId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+const connections = new Map(); // the leader's, by URL
+const wants = new Map(); // the leader's: each other tab's URLs
+const watching = new Map(); // the leader's: an abort for each tab it waits on
+
+function initHub() {
+  sharing = typeof BroadcastChannel === 'function' && !!navigator.locks;
+  if (!sharing) {
+    leading = true;
+    return;
+  }
+  locks = navigator.locks;
+  hubName = `agentrq-events${basePath()}`;
+  channel = new BroadcastChannel(hubName);
+  channel.onmessage = (e) => receive(e.data);
+  document.addEventListener('visibilitychange', onTabVisibilityChange);
+  // Held until the tab goes, closed or crashed: the leader waits on it to
+  // forget the tab's URLs. Asked for first, so no leader can be waiting
+  // on it before it is held, and take this tab for gone.
+  ready = new Promise((granted) => {
+    locks.request(`${hubName}:tab:${tabId}`, () => {
+      granted();
+      return new Promise(() => {});
+    });
+  });
+  ready.then(() => campaign(false));
+}
+
+function post(message) {
+  channel?.postMessage({ ...message, from: term });
+}
+
+// Waits for the lead, or with `steal` takes it from a leader that has gone
+// quiet. A request may not both steal and be aborted, so only a waiting one
+// can be withdrawn, when this tab steals instead.
+function campaign(steal) {
+  queued?.abort();
+  queued = null;
+  const myTerm = `${tabId}.${++terms}`;
+  const options = {};
+  if (steal) {
+    options.steal = true;
+  } else {
+    queued = new AbortController();
+    options.signal = queued.signal;
+  }
+  locks.request(hubName, options, () => {
+    queued = null;
+    lead(myTerm);
+    return new Promise(() => {});
+  }).catch(() => {
+    // Withdrawn, or taken by a tab that stole it.
+    if (term === myTerm) stepDown();
+  });
+}
+
+function lead(myTerm) {
+  leading = true;
+  term = myTerm;
+  leaderTerm = null;
+  post({ t: 'hello' });
+  for (const stream of streams.values()) {
+    stream.watchLeader(false);
+    stream.setOpen(false);
+  }
+  sync();
+}
+
+function stepDown() {
+  leading = false;
+  term = null;
+  for (const connection of connections.values()) connection.close();
+  connections.clear();
+  for (const stop of watching.values()) stop.abort();
+  watching.clear();
+  wants.clear();
+  awaitLeader();
+  campaign(false);
+}
+
+// A follower's streams are closed until the leader says otherwise, and
+// the leader must say so within STALL_MS.
+function awaitLeader() {
+  for (const stream of streams.values()) {
+    stream.setOpen(false);
+    stream.watchLeader(true);
+  }
+}
+
+// Every stream waits on the same leader: the first to give up takes the lead
+// once, for all of them.
+function leaderStalled() {
+  for (const stream of streams.values()) stream.watchLeader(false);
+  campaign(true);
+}
+
+function announce(poke) {
+  ready.then(() => post({ t: 'want', tab: tabId, urls: [...streams.keys()], poke }));
+}
+
+// The leader's connections: one for each URL this tab or another subscribes to.
+function sync() {
+  const urls = new Set(streams.keys());
+  for (const set of wants.values()) for (const url of set) urls.add(url);
+  for (const [url, connection] of connections) {
+    if (urls.has(url)) continue;
+    connection.close();
+    connections.delete(url);
+  }
+  for (const url of urls) {
+    if (connections.has(url)) continue;
+    const connection = createConnection(url, sinkFor(url));
+    connections.set(url, connection);
+    connection.start();
+  }
+}
+
+function sinkFor(url) {
+  return {
+    open(value) {
+      streams.get(url)?.setOpen(value);
+      post({ t: 'open', url, open: value, pinging: pingingUrls.has(url) });
+    },
+    event(payload) {
+      streams.get(url)?.deliver(payload);
+      post({ t: 'event', url, payload });
+    },
+    alive() {
+      post({ t: 'alive', url });
+    },
+    unauthorized() {
+      streams.get(url)?.unauthorized();
+      post({ t: 'unauthorized', url });
+    },
+  };
+}
+
+function setWants(tab, urls) {
+  wants.set(tab, new Set(urls));
+  if (!watching.has(tab)) {
+    const stop = new AbortController();
+    watching.set(tab, stop);
+    // Granted once that tab has gone.
+    locks.request(`${hubName}:tab:${tab}`, { signal: stop.signal }, () => {
+      watching.delete(tab);
+      wants.delete(tab);
+      sync();
+    }).catch(() => {});
+  }
+  sync();
+}
+
+function receive(message) {
+  if (message.t === 'want') {
+    if (!leading) return;
+    setWants(message.tab, message.urls);
+    // The URL this tab asked for now, unless it has left it since.
+    if (message.poke) connections.get(message.poke)?.start();
+    for (const url of message.urls) {
+      post({ t: 'open', url, open: connections.get(url).isOpen(), pinging: pingingUrls.has(url) });
+    }
+    return;
+  }
+  if (message.t === 'reopen') {
+    if (leading) reopenConnections();
+    return;
+  }
+  if (message.t === 'hello') {
+    if (leading) stepDown();
+    leaderTerm = message.from;
+    awaitLeader();
+    announce();
+    return;
+  }
+  if (leading) return;
+  // A tab opened after the leader's hello heeds the first leader it hears.
+  leaderTerm ??= message.from;
+  if (message.from !== leaderTerm) return;
+  if (message.pinging || message.t === 'alive') pingingUrls.add(message.url);
+  const stream = streams.get(message.url);
+  if (!stream) return;
+  if (message.t === 'unauthorized') {
+    // The leader has stopped too, until a sign-in reopens it.
+    stream.watchLeader(false);
+    stream.unauthorized();
+    return;
+  }
+  stream.watchLeader(pingingUrls.has(message.url));
+  if (message.t === 'open') stream.setOpen(message.open);
+  else if (message.t === 'event') stream.deliver(message.payload);
+}
+
+// A tab back after a while takes the lead: its own stream would have been
+// reopened, and the leader may be a background tab the browser suspended.
+function onTabVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    hiddenAt = Date.now();
+    return;
+  }
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  hiddenAt = 0;
+  if (away >= RESUME_RECONNECT_MS && !leading && streams.size) campaign(true);
+}
+
+function joined(url) {
+  if (sharing === null) initHub();
+  if (leading) {
+    sync();
+    const connection = connections.get(url);
+    connection.start();
+    streams.get(url).setOpen(connection.isOpen());
+    return;
+  }
+  streams.get(url).watchLeader(true);
+  announce(url);
+}
+
+function left() {
+  if (leading) sync();
+  else announce();
+}
+
+function reopenConnections() {
+  for (const connection of connections.values()) connection.reopen();
 }
 
 /**
  * Reopen every stream the page holds. A stream carries the session it was
  * opened with, so a sign-out, or a sign-in without a reload, calls this:
  * without it the next person's views would join the last one's stream.
+ * Another tab leading reopens them for every tab.
  */
 export function reopenStreams() {
-  for (const stream of streams.values()) stream.reopen();
+  if (leading) reopenConnections();
+  else post({ t: 'reopen' });
 }
 
 /**
  * Subscribe to the server's event stream.
  *
- * Every subscriber to one URL shares the page's single connection to it; each
- * keeps its own handlers, buffer and `isConnected`.
+ * Every subscriber to one URL shares one connection to it, held by one tab for
+ * all of the browser's tabs; each keeps its own handlers, buffer and
+ * `isConnected`.
  *
  * Two ways to read it, and they are not interchangeable:
  *
