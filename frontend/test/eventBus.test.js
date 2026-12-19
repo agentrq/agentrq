@@ -77,6 +77,9 @@ const useEventBus = (...args) => {
 beforeEach(() => {
   FakeEventSource.instances = []
   vi.stubGlobal('EventSource', FakeEventSource)
+  // One tab alone, as in a browser without BroadcastChannel: tabs sharing
+  // their streams are eventBusTabs.test.js.
+  vi.stubGlobal('BroadcastChannel', undefined)
   fetchMock = vi.fn().mockResolvedValue({ status: 200 })
   vi.stubGlobal('fetch', fetchMock)
   delete window.__AGENTRQ_BASE_PATH__
