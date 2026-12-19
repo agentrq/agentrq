@@ -38,6 +38,9 @@ import { useStreamReconnect } from '../composables/useStreamReconnect'
 // It sits in the workspace's empty state, folded until asked for.
 const props = defineProps({
   workspace: { type: Object, default: null },
+  // A phone's page of its own: no card around the form, so the picker gets the
+  // screen's width, as the new-task picker does.
+  bare: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['started', 'availability', 'no-machine', 'offline-machine', 'open'])
@@ -203,7 +206,8 @@ async function start() {
          its parent's, says where. -->
     <div
       v-if="open"
-      class="border border-gray-100 dark:border-zinc-800 rounded-xl p-5 bg-white dark:bg-zinc-900 space-y-4 text-left animate-in fade-in slide-in-from-bottom-2 duration-300"
+      :class="bare ? '' : 'border border-gray-100 dark:border-zinc-800 rounded-xl p-5 bg-white dark:bg-zinc-900'"
+      class="space-y-4 text-left animate-in fade-in slide-in-from-bottom-2 duration-300"
       data-test="start-agent-form"
     >
       <div class="flex items-baseline gap-3">

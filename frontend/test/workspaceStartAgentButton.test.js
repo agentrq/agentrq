@@ -39,7 +39,9 @@ vi.mock('../src/api', async (importOriginal) => ({
 
 const stub = { render: () => null }
 vi.mock('../src/components/TaskFeed.vue', () => ({ default: { render: () => h('div', { 'data-test': 'feed' }) } }))
-vi.mock('../src/components/StartAgentPanel.vue', () => ({ default: { render: () => h('div', { 'data-test': 'start-panel' }) } }))
+vi.mock('../src/components/StartAgentPanel.vue', () => ({
+  default: { props: ['bare'], render() { return h('div', { 'data-test': 'start-panel', 'data-bare': String(this.bare) }) } },
+}))
 
 const { default: WorkspaceDetailView } = await import('../src/views/WorkspaceDetailView.vue')
 
@@ -104,6 +106,9 @@ describe('the header start-agent button', () => {
     await nextTick()
     expect(shown('feed')).toBe(false)
     expect(shown('start-panel')).toBe(true)
+    // A page of its own, as the new-task screen is: no dashed box, no card.
+    expect(q('workspace-empty-pane').className).not.toContain('border-dashed')
+    expect(q('start-panel').dataset.bare).toBe('true')
 
     q('start-agent-back').click()
     expect(state.push).toHaveBeenCalledWith({ path: '/workspaces/ws1', query: { filter: 'active' } })
@@ -115,5 +120,7 @@ describe('the header start-agent button', () => {
     expect(shown('feed')).toBe(true)
     expect(shown('start-panel')).toBe(true)
     expect(q('start-agent-back')).toBeNull()
+    expect(q('workspace-empty-pane').className).toContain('border-dashed')
+    expect(q('start-panel').dataset.bare).toBe('false')
   })
 })

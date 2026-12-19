@@ -339,6 +339,17 @@ describe('StartAgentPanel', () => {
     expect(several.el.firstElementChild.className).toContain('max-w-2xl')
   })
 
+  // A phone's page gives the picker the screen's width: no card around it.
+  it('draws its card only when not bare', async () => {
+    const card = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
+    expect(card.el.querySelector('[data-test=start-agent-form]').className).toContain('rounded-xl')
+    card.el.remove()
+    const bare = await mountOpen({ workspace: WORKSPACE, bare: true }, [ONLINE])
+    const form = bare.el.querySelector('[data-test=start-agent-form]').className
+    expect(form).not.toContain('rounded-xl')
+    expect(form).not.toContain('p-5')
+  })
+
   // Two hand-written copies of this form drifted apart once (#1425).
   it('draws the same picker as the machine page, through the same function', async () => {
     const { readFileSync } = await import('node:fs')
