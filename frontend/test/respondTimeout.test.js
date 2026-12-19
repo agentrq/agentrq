@@ -71,6 +71,25 @@ describe('respondToTask', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  // The server has the message once it answers: a long task's answer can take
+  // a while to read, and reporting that as a failure invites a resend.
+  it('stops the clock once the server answers, however long its body takes', async () => {
+    // As fetch does, an abort fails the body still being read.
+    vi.stubGlobal('fetch', vi.fn((url, init) => Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => new Promise((resolve, reject) => {
+        setTimeout(() => resolve({ task: { id: 't' } }), RESPOND_TIMEOUT_MS * 2);
+        init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      }),
+    })));
+
+    const sent = respondToTask('w', 't', 'text', 'hi');
+    await vi.advanceTimersByTimeAsync(RESPOND_TIMEOUT_MS * 2);
+
+    await expect(sent).resolves.toEqual({ task: { id: 't' } });
+  });
+
   it('keeps a refusal, or a network failure, as it was', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('{}', { status: 422 }))));
     await expect(respondToTask('w', 't', 'text', 'hi')).rejects.toThrow('Failed to respond to task');

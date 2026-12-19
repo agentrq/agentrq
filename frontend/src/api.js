@@ -223,6 +223,8 @@ export async function respondToTask(workspaceId, taskId, action, text = '', atta
       body,
       signal: controller.signal,
     });
+    // Answered: the server has the message, however long its body takes.
+    clearTimeout(timer);
     if (!res.ok) throw new Error('Failed to respond to task');
     return await res.json();
   } catch (err) {

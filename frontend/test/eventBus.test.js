@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 
-import { RESUME_RECONNECT_MS, STALL_MS, useEventBus as realUseEventBus } from '../src/useEventBus'
+import { RESUME_RECONNECT_MS, STALL_MS, reopenStreams, useEventBus as realUseEventBus } from '../src/useEventBus'
 import { apiBreaker } from '../src/utils/circuitBreaker'
 
 /**
@@ -295,6 +295,45 @@ describe('useEventBus', () => {
       await nextTick()
 
       expect(FakeEventSource.instances).toHaveLength(0)
+    })
+  })
+
+  // A stream carries the session it was opened with: after a sign-out, or a
+  // sign-in with no reload, the next person's views must not join it.
+  describe('reopenStreams', () => {
+    it('opens every stream the page holds anew', () => {
+      const shell = useEventBus()
+      const page = useEventBus('w')
+      shell.connect()
+      page.connect()
+      FakeEventSource.instances.forEach((s) => s.open())
+
+      reopenStreams()
+
+      expect(FakeEventSource.instances.slice(0, 2).every((s) => s.closed)).toBe(true)
+      expect(FakeEventSource.instances.slice(2).map((s) => s.url)).toEqual([
+        '/api/v1/events/stream', '/api/v1/workspaces/w/events',
+      ])
+      expect(shell.isConnected.value).toBe(false)
+      expect(page.isConnected.value).toBe(false)
+    })
+
+    // On the login page a signed-out stream stops retrying; the sign-in that
+    // leaves it starts it again.
+    it('starts a stream that stopped when its session was gone', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      fetchMock.mockResolvedValue({ status: 401 })
+      vi.stubGlobal('location', { pathname: '/login', set href(v) {} })
+      useEventBus().connect()
+      FakeEventSource.last().fail()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(FakeEventSource.instances).toHaveLength(1)
+
+      reopenStreams()
+
+      expect(FakeEventSource.instances).toHaveLength(2)
+      expect(FakeEventSource.last().closed).toBe(false)
     })
   })
 

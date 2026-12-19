@@ -217,7 +217,16 @@ function createStream(url) {
     }
   }
 
-  return { url, join, leave };
+  return { url, join, leave, reopen };
+}
+
+/**
+ * Reopen every stream the page holds. A stream carries the session it was
+ * opened with, so a sign-out, or a sign-in without a reload, calls this:
+ * without it the next person's views would join the last one's stream.
+ */
+export function reopenStreams() {
+  for (const stream of streams.values()) stream.reopen();
 }
 
 /**
