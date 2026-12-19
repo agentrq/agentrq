@@ -25,6 +25,9 @@ list a browser opening `/mcp` sees; `TestSetupPage_ListsEveryTool` checks it. An
 `TestAccountToolsMatchTheServer` (in acpv1) checks it.
 A new *action* on a tool goes in `SUPERVISOR_ACTIONS`
 beside it, and in `newerActions` (`action_tools_test.go`) with its telemetry name.
+It is also a command in agentrq-core, in
+[agentrq/agentrq-cli](https://github.com/agentrq/agentrq-cli), which no test
+here sees.
 
 **A new action must say whether it only reads** (`.ReadOnly()`, and
 `readActions`/`writeActions` in `read_only_test.go`). A read-only grant

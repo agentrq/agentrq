@@ -325,8 +325,9 @@ It reads that `.mcp.json`, so there is nothing to configure, and it covers every
 workspace tool: read and create tasks, reply, publish events, read and write the
 workspace memory, ask a human a question. Attachments are plain file paths in
 both directions — `--attach ./run.log` to send one, and a download writes the
-file and prints where it went. See
-[cli/agentrq-ws](cli/agentrq-ws/README.md).
+file and prints where it went. A supervisor workspace has the same for the
+whole account, `npx -y @agentrq/agentrq-core@latest`. See
+[agentrq-cli](https://github.com/agentrq/agentrq-cli).
 
 ### 🖥️ Your own machines
 
@@ -608,8 +609,6 @@ Test coverage of each tested component, measured on `main` in November 2026. Whe
 | Desktop (shared code in `desktop/`) | 100% | — | `cd desktop && npm run test:coverage` |
 | `agentrqd` daemon (Go) | 87.2% | — | `cd daemon && go test ./... -cover` |
 | WebAssembly hooks (Go) | 100% | — | `cd wasm-hooks && go test ./... -cover` |
-| `agentrq-ws` CLI (Rust) | 100% lines and functions | 100% lines and functions | `cd cli/agentrq-ws/rust && cargo llvm-cov` |
-| `agentrq-ws` npm launcher | 100% | 100% | `cd cli/agentrq-ws && npm run test:ci` |
 | Chrome extension | 100% | 100% | `cd plugins/chrome && npm run test:ci` |
 
 ## 🙌 Contributing
@@ -627,4 +626,4 @@ AgentRQ is dual-licensed:
 - **Open source:** [AGPL-3.0-only](LICENSE).
 - **Commercial:** a [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. It lets you modify the source for internal use while your subscription lasts, without changing its branding or licensing, though Contextual makes no warranty that updates will apply to modified code. Contact [hi@agentrq.com](mailto:hi@agentrq.com).
 
-The [`agentrqd`](daemon) machine daemon, the desktop and `agentrqd` [install scripts](installers), and the separately published packages — the [`agentrq-ws`](cli/agentrq-ws) command-line client and the plugins under [`plugins/`](plugins) — keep their own Apache-2.0 licence.
+The [`agentrqd`](daemon) machine daemon, the desktop and `agentrqd` [install scripts](installers), and the separately published packages — the plugins under [`plugins/`](plugins) — keep their own Apache-2.0 licence.

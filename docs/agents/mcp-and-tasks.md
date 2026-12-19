@@ -10,31 +10,16 @@
 
 The `mcp.AddTool(mcpSrv, …)` block in `server.go` is the source of truth for
 what a workspace offers — 7 tools as of 2026-10-13 (CoreMCP has 9). Every other list of them
-in this repository is a copy, and the copies are what go stale.
+is a copy, and the copies are what go stale.
 
-**`cli/agentrq-ws` is the one that is easiest to forget**, because it is a
-separate Rust crate, released on its own, and nothing in the backend mentions
-it. It is a command-line client over exactly these tools, with a verb per
-action, so **adding, renaming or removing a tool on the server is a change to
-the CLI too**: the `COMMANDS` of its modules under
-`cli/agentrq-ws/rust/src/commands/`, the command table in
-`cli/agentrq-ws/README.md`, and the sentence there that spells the tool count
-out in words. A renamed tool is worse than a missing one, because the verb
-stays in the help output and fails at the server instead of at the parser.
+**agentrq-ws is the one that is easiest to forget**, because it lives in
+another repository, [agentrq/agentrq-cli](https://github.com/agentrq/agentrq-cli),
+and nothing here mentions it. It has a command per action, so **adding, renaming
+or removing a tool or action here is a change there too**. A renamed one is
+worse than a missing one: the command stays and fails at the server. Its test
+keeps the tool names as a literal and never reads the Go, so it stays green.
 
-Skipping it is survivable and that is the trap: the `call` escape hatch means a
-tool added today is *reachable* today (`agentrq-ws call <tool> --args '{…}'`).
-But reachable is not covered — `call` asks the person to write the JSON
-envelope the CLI exists to spare them.
-
-**The test there is not the safety net it looks like.**
-`the_cli_covers_every_tool_the_workspace_server_offers` in
-`cli/agentrq-ws/rust/src/commands/mod.rs` keeps its list of tool names as a
-literal *in the test*; it never reads the Go source. Add a tool to the server
-and it stays green. It catches only the reverse — a CLI verb that stops calling a tool
-it used to.
-
-The one test that really compares the two is `plugin_docs_test.go`: it fails
+The one test here that really compares a copy with the server is `plugin_docs_test.go`: it fails
 when `plugins/{claude,cursor}/agentrq-workspace/README.md` or its `SKILL.md` lacks
 a row for a tool. The server also serves that `SKILL.md` over the MCP Skills
 extension as `skill://agentrq` (the name its frontmatter gives), from a copy in

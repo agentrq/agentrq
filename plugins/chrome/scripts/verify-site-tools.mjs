@@ -19,11 +19,12 @@
  *
  *   npm run verify:site-tools
  *
- * It also builds agentrq-ws, the agent's client, which needs cargo.
+ * The agent's client is agentrq-ws: AGENTRQ_WS_BIN at a prebuilt one, or
+ * AGENTRQ_CLI_DIR at a checkout of agentrq/agentrq-cli, which it builds with
+ * cargo.
  *
  * PLAYWRIGHT_DIR points at a directory whose node_modules holds playwright(-core),
- * CHROMIUM at a Chrome binary, AGENTRQ_SERVER_BIN at a prebuilt server, and
- * AGENTRQ_WS_BIN at a prebuilt agentrq-ws.
+ * CHROMIUM at a Chrome binary, and AGENTRQ_SERVER_BIN at a prebuilt server.
  */
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -144,16 +145,19 @@ async function buildServer(dir) {
   return out
 }
 
-/** agentrq-ws built from this checkout, never a release's: the client under test. */
+/** agentrq-ws given or built from a checkout, never a release's: the client under test. */
 async function buildClient() {
   if (process.env.AGENTRQ_WS_BIN) return process.env.AGENTRQ_WS_BIN
-  const crate = join(REPO, 'cli/agentrq-ws/rust')
+  const checkout = process.env.AGENTRQ_CLI_DIR
+  if (!checkout) {
+    throw new Error('set AGENTRQ_WS_BIN to an agentrq-ws binary, or AGENTRQ_CLI_DIR to a checkout of agentrq/agentrq-cli')
+  }
   await new Promise((resolve, reject) =>
-    execFile('cargo', ['build', '--release', '--locked'], { cwd: crate }, (err, _o, stderr) =>
+    execFile('cargo', ['build', '--release', '--locked', '-p', 'agentrq-ws'], { cwd: checkout }, (err, _o, stderr) =>
       err ? reject(new Error(`cargo build failed: ${stderr}`)) : resolve(),
     ),
   )
-  return join(crate, 'target/release', process.platform === 'win32' ? 'agentrq-ws.exe' : 'agentrq-ws')
+  return join(checkout, 'target/release', process.platform === 'win32' ? 'agentrq-ws.exe' : 'agentrq-ws')
 }
 
 let client

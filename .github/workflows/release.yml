@@ -89,13 +89,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Wait for the server, daemon and agentrq-ws uploads
+      - name: Wait for the server and daemon uploads
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           # The last file each release workflow uploads.
-          want="agentrq_${TAG#v}_checksums.txt agentrqd.json agentrq-ws.json"
+          want="agentrq_${TAG#v}_checksums.txt agentrqd.json"
           for i in $(seq 1 120); do
             have="$(gh release view "$TAG" --json assets -q '.assets[].name' --repo "$GITHUB_REPOSITORY" || true)"
             missing=""
@@ -108,6 +108,28 @@ jobs:
           done
           echo "::error::$TAG is still missing:$missing"
           exit 1
+
+      # agentrq-ws moved to agentrq/agentrq-cli, but the 0.27.x builds, and
+      # the 0.27.x npm launcher, still read the latest release here for their
+      # manifest. A copy of agentrq-cli's, unchanged, moves them there: it is
+      # signed with the same key, and its builds are agentrq-cli's. Without
+      # it, publishing this release would break every one of them.
+      - name: Copy agentrq-cli's agentrq-ws manifest in
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          TAG="${GITHUB_REF#refs/tags/}"
+          dir="$(mktemp -d)"
+          for i in $(seq 1 10); do
+            if gh release download --repo agentrq/agentrq-cli --pattern agentrq-ws.json --dir "$dir" --clobber; then break; fi
+            [ "$i" -lt 10 ] || { echo "::error::cannot download agentrq-ws.json from agentrq-cli's latest release"; exit 1; }
+            sleep 30
+          done
+          jq -e '(.version | type == "string") and (.signature | type == "string") and (.artifacts | length > 0)' "$dir/agentrq-ws.json" > /dev/null \
+            || { echo "::error::agentrq-cli's agentrq-ws.json is not a signed manifest"; exit 1; }
+          gh release upload "$TAG" --clobber "$dir/agentrq-ws.json" --repo "$GITHUB_REPOSITORY"
+          echo "agentrq-ws.json is agentrq-cli's $(jq -r .version "$dir/agentrq-ws.json")" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the draft release
         env:
