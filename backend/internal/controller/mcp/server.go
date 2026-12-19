@@ -330,7 +330,9 @@ type AttachmentParam struct {
 	TextContent string `json:"textContent,omitempty"`
 }
 
-func toEntityAttachments(in []AttachmentParam) []entity.Attachment {
+// ToEntityAttachments is the attachments a tool received, as crud stores
+// them; the account-wide server's task tool takes them too.
+func ToEntityAttachments(in []AttachmentParam) []entity.Attachment {
 	if len(in) == 0 {
 		return nil
 	}
@@ -1554,7 +1556,7 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 	// The attachments are filed under the task, so it needs its id first.
 	taskID := ps.idgen.NextID()
 
-	atts := toEntityAttachments(params.Attachments)
+	atts := ToEntityAttachments(params.Attachments)
 	if len(atts) > 0 {
 		crud.SaveAttachments(ps.storage, ps.idgen, ps.contentID(), taskID, atts)
 	}
@@ -1743,7 +1745,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 
 	// The files are saved first: a card's media names them by their stored
 	// links.
-	atts := toEntityAttachments(params.Attachments)
+	atts := ToEntityAttachments(params.Attachments)
 	unsave := ps.saveAttachments(taskID, atts)
 
 	var metadata any
