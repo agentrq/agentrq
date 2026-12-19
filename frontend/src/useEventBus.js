@@ -322,6 +322,13 @@ export const TAB_EXPIRY_MS = 100000;
 // How often, at most, a tab without Web Locks tells the leader again.
 const REANNOUNCE_MS = 20000;
 
+/**
+ * How often a tab in front, that does not lead, makes sure the leader still
+ * answers. The leader is usually a background tab, which the browser may
+ * freeze at any moment, and the pings it passes on take STALL_MS to miss.
+ */
+export const CHECK_MS = 15000;
+
 let sharing = null; // decided at the first connect
 let channel = null;
 let locks = null;
@@ -357,6 +364,7 @@ function initHub() {
   window.addEventListener('pagehide', onPageHide);
   window.addEventListener('pageshow', onPageShow);
   if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+  setTimeout(checkLeader, CHECK_MS);
   if (!locks) {
     ready = Promise.resolve();
     campaign(false);
@@ -651,8 +659,15 @@ function onTabVisibilityChange() {
   }
   const since = hiddenAt;
   hiddenAt = 0;
-  if (!since || Date.now() - since < RESUME_RECONNECT_MS) return;
-  if (!leading && lastHeardAt <= since) awaitLeader();
+  if (leading) return;
+  if (since && Date.now() - since >= RESUME_RECONNECT_MS && lastHeardAt <= since) awaitLeader();
+  // The leader may have been frozen meanwhile: it answers, or this tab leads.
+  else if (streams.size) askLeader();
+}
+
+function checkLeader() {
+  if (!leading && document.visibilityState === 'visible' && streams.size) askLeader();
+  setTimeout(checkLeader, CHECK_MS);
 }
 
 function joined(url) {

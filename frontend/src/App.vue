@@ -1413,14 +1413,17 @@ watch(() => route.fullPath, (fullPath) => {
   }
 })
 
-watch(isLoginPage, (val) => {
-  if (!val) {
-    loadUser()
-    loadWorkspaces()
-    // Signed in without a reload: the streams opened before carry no session,
-    // or the last person's.
-    reopenStreams()
-  }
+// The pages a sign-in happens on; the other public ones, such as the admin's,
+// sign nobody in.
+const SIGN_IN_PATHS = new Set(['/login', '/signup', '/invite', '/admin/login'])
+
+watch(() => [isLoginPage.value, route.path], ([val], [wasPublic, from]) => {
+  if (val || !wasPublic) return
+  loadUser()
+  loadWorkspaces()
+  // Signed in without a reload: the streams opened before carry no session,
+  // or the last person's. Every tab's are reopened, so only on a sign-in.
+  if (SIGN_IN_PATHS.has(from)) reopenStreams()
 })
 </script>
 

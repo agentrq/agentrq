@@ -6,7 +6,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-import { ANSWER_MS, CLAIM_MS, STALL_MS } from '../src/useEventBus'
+import { ANSWER_MS, CHECK_MS, CLAIM_MS, STALL_MS } from '../src/useEventBus'
 
 import { ACCOUNT, FakeEventSource, connectedEvent, flush, tabHarness, termAt, ws } from './fakeTabs'
 
@@ -274,6 +274,62 @@ describe('tabs sharing their streams', () => {
   })
 
   describe('a leader gone quiet', () => {
+    afterEach(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    })
+
+    it('is checked on by a tab in front, which takes the lead within CHECK_MS and ANSWER_MS', async () => {
+      const a = await openTab()
+      a.bus('w')
+      await flush()
+      const b = await openTab()
+      const bBus = b.bus('w')
+      await flush()
+      const old = FakeEventSource.live(ws('w'))[0]
+      old.open()
+      await flush()
+
+      // Still answering: nothing changes.
+      await vi.advanceTimersByTimeAsync(CHECK_MS + ANSWER_MS)
+      await flush()
+      expect(old.closed).toBe(false)
+      expect(bBus.isConnected.value).toBe(true)
+
+      // Frozen by the browser, as a background tab may be at any moment. The
+      // next check comes CHECK_MS after the last, and its ask goes unanswered.
+      // (Only to the steal: a fake frozen tab still runs its timers, and
+      // would ask in turn.)
+      a.freeze()
+      await vi.advanceTimersByTimeAsync(CHECK_MS)
+      await flush()
+
+      expect(tabs.locks.held.get('agentrq-events').owner).toBe(b.owner)
+      expect(FakeEventSource.live(ws('w'))).toHaveLength(1)
+      expect(FakeEventSource.live(ws('w'))[0]).not.toBe(old)
+    })
+
+    it('is asked as soon as a tab comes to the front', async () => {
+      const a = await openTab()
+      a.bus('w')
+      await flush()
+      const b = await openTab()
+      b.bus('w')
+      await flush()
+      FakeEventSource.live(ws('w'))[0].open()
+      await flush()
+
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      a.freeze()
+      await vi.advanceTimersByTimeAsync(1000)
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(ANSWER_MS)
+      await flush()
+
+      expect(tabs.locks.held.get('agentrq-events').owner).toBe(b.owner)
+    })
+
     it('asks a leader that stops passing on its pings, and takes the lead when it does not answer', async () => {
       const a = await openTab()
       a.bus('w')
@@ -289,7 +345,8 @@ describe('tabs sharing their streams', () => {
       expect(bBus.isConnected.value).toBe(true)
 
       // Frozen: it holds the lock and passes nothing on, though its stream
-      // still pings.
+      // still pings. b is in the background, so only the pings tell.
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
       a.freeze()
       for (let i = 0; i < 2; i++) {
         await vi.advanceTimersByTimeAsync(30000)

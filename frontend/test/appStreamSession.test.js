@@ -54,6 +54,7 @@ beforeEach(() => {
   reopenStreams.mockClear()
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
   nav.route.meta = {}
+  nav.route.path = '/'
 })
 
 afterEach(() => {
@@ -91,15 +92,44 @@ describe('the shell\'s streams and the session', () => {
     expect(nav.push).toHaveBeenCalledWith('/login')
   })
 
-  it('reopens every stream when a sign-in leaves the login page', async () => {
+  it.each(['/login', '/signup', '/invite', '/admin/login'])('reopens every stream when a sign-in leaves %s', async (path) => {
+    nav.route.path = path
     nav.route.meta = { public: true }
     await mount()
     expect(reopenStreams).not.toHaveBeenCalled()
 
+    nav.route.path = '/tasks'
     nav.route.meta = {}
     await nextTick()
 
     expect(reopenStreams).toHaveBeenCalledOnce()
+  })
+
+  it('leaves them alone on the way back from an admin page, which signs nobody in', async () => {
+    nav.route.path = '/admin/config'
+    nav.route.meta = { public: true }
+    await mount()
+    const { fetchUser } = await import('../src/api')
+    fetchUser.mockClear()
+
+    nav.route.path = '/tasks'
+    nav.route.meta = {}
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(reopenStreams).not.toHaveBeenCalled()
+    expect(fetchUser).toHaveBeenCalled()
+  })
+
+  it('leaves them alone moving between public pages', async () => {
+    nav.route.path = '/login'
+    nav.route.meta = { public: true }
+    await mount()
+
+    nav.route.path = '/signup'
+    await nextTick()
+
+    expect(reopenStreams).not.toHaveBeenCalled()
   })
 
   it('leaves them alone on the way to the login page', async () => {

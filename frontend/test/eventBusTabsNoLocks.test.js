@@ -120,13 +120,19 @@ describe('tabs without Web Locks', () => {
     account.ping()
     await flush()
 
-    // b crashes: no pagehide.
+    // b crashes: no pagehide. c is in the background, where it checks on
+    // nothing, and tells the leader again only on the pings it hears.
     b.crash()
-    for (let t = 0; t <= TAB_EXPIRY_MS; t += 30000) {
-      await vi.advanceTimersByTimeAsync(30000)
-      account.ping()
-      for (const es of FakeEventSource.live()) if (es !== account) es.ping()
-      await flush()
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    try {
+      for (let t = 0; t <= TAB_EXPIRY_MS; t += 30000) {
+        await vi.advanceTimersByTimeAsync(30000)
+        account.ping()
+        for (const es of FakeEventSource.live()) if (es !== account) es.ping()
+        await flush()
+      }
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
     }
 
     expect(FakeEventSource.live(ws('x'))).toHaveLength(0)

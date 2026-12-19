@@ -211,11 +211,13 @@ export function tabHarness(vi) {
         bus.connect()
         return bus
       },
-      // Gone without a word, as a closed or crashed tab: its locks are freed
-      // and its channel dies with it.
+      // Gone without a word, as a closed or crashed tab: its locks are freed,
+      // and its channel and streams die with it. (Its module lives on here:
+      // with no streams it asks for nothing, and says nothing.)
       crash() {
         h.locks.close(owner)
         for (const channel of h.channels) if (channel.owner === owner) channel.close()
+        for (const bus of buses) bus.disconnect()
       },
       // Frozen: it holds its locks, and says and hears nothing.
       freeze() {
