@@ -140,6 +140,11 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Skills:        addOnSkillRules(),
 		ImportSkills:  addOnSkillImport(func() skillImporter { return s.workspaces }),
 		AccountSkills: addOnAccountSkills(func() accountSkiller { return s.workspaces }, s.nextID),
+		GitSyncChanged: func(ctx context.Context, userID int64) {
+			if s.workspaces != nil {
+				s.workspaces.GitSyncChanged(ctx, userID)
+			}
+		},
 		Count:         func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
 		Caller:        modelmapper.AddOnCaller,
 		CreateTask: func(ctx context.Context, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {

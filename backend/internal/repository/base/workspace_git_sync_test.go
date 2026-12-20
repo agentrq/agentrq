@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -57,7 +58,7 @@ func TestWorkspaceGitSyncs(t *testing.T) {
 		t.Fatalf("after a new target: %+v, %v", got, err)
 	}
 
-	all, err := repo.ListWorkspaceGitSyncs(ctx, 1)
+	all, err := repo.ListWorkspaceGitSyncs(ctx, 1, nil)
 	if err != nil || len(all) != 1 || all[0].ID != 1 {
 		t.Fatalf("list: %+v, %v", all, err)
 	}
@@ -71,10 +72,15 @@ func TestWorkspaceGitSyncs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if all, err := repo.ListWorkspaceGitSyncs(ctx, 3); err != nil || len(all) != 1 || all[0].ID != 1 {
+	for user, want := range map[int64]string{3: "[10]", 1: "[10]", 4: "[]"} {
+		if ids, err := repo.ListTeamSharedWorkspaces(ctx, user); err != nil || fmt.Sprint(ids) != want {
+			t.Fatalf("workspaces shared with %d's teams: %v, %v; want %s", user, ids, err, want)
+		}
+	}
+	if all, err := repo.ListWorkspaceGitSyncs(ctx, 3, []int64{10}); err != nil || len(all) != 1 || all[0].ID != 1 {
 		t.Fatalf("a teammate's: %+v, %v", all, err)
 	}
-	if all, err := repo.ListWorkspaceGitSyncs(ctx, 4); err != nil || len(all) != 0 {
+	if all, err := repo.ListWorkspaceGitSyncs(ctx, 4, nil); err != nil || len(all) != 0 {
 		t.Fatalf("an outsider's: %+v, %v", all, err)
 	}
 
