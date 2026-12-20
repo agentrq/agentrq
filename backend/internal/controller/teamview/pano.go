@@ -44,25 +44,16 @@ func (c *controller) panoOwner(ctx context.Context, userID, teamID, docID int64)
 	return o, monoflake.ID(o.UserID).String(), err
 }
 
-func (c *controller) GetPanoDoc(ctx context.Context, userID, teamID, docID int64) (entity.TeamPanoDoc, error) {
-	o, owner, err := c.panoOwner(ctx, userID, teamID, docID)
+func (c *controller) GetPanoDoc(ctx context.Context, userID, teamID, docID int64) (entity.TeamPanoDocBody, error) {
+	o, _, err := c.panoOwner(ctx, userID, teamID, docID)
 	if err != nil {
-		return entity.TeamPanoDoc{}, err
+		return entity.TeamPanoDocBody{}, err
 	}
-	rs, err := c.owner.GetPanoDoc(ctx, entity.GetPanoDocRequest{UserID: owner, ID: docID, IncludeAttachments: true})
+	rs, err := c.reads.PanoDoc(ctx, o.UserID, docID)
 	if err != nil {
-		return entity.TeamPanoDoc{}, err
+		return entity.TeamPanoDocBody{}, fromHost(err)
 	}
-	d := rs.Doc
-	d.Tasks = nil
-	d.CreatedByWorkspaceID, d.UpdatedByWorkspaceID = 0, 0
-	for _, files := range [][]entity.PanoFile{d.Files, d.Attachments} {
-		for i := range files {
-			files[i].URL = TeamPanoFileURL(teamID, docID, files[i].ID)
-			files[i].WorkspaceID = 0
-		}
-	}
-	return entity.TeamPanoDoc{PanoDoc: d, OwnerID: o.UserID, OwnerName: o.Name, OwnerPicture: o.Picture}, nil
+	return entity.TeamPanoDocBody{Doc: rs, TeamID: teamID, OwnerID: o.UserID, OwnerName: o.Name, OwnerPicture: o.Picture}, nil
 }
 
 func (c *controller) GetSharedPanoDoc(ctx context.Context, userID, docID int64, attachments bool) (entity.PanoDoc, error) {
@@ -112,16 +103,13 @@ func (p agentPano) GetPanoDoc(ctx context.Context, req entity.GetPanoDocRequest)
 }
 
 func (c *controller) GetPanoFile(ctx context.Context, userID, teamID, docID, fileID int64) (*entity.GetAttachmentResponse, error) {
-	_, owner, err := c.panoOwner(ctx, userID, teamID, docID)
+	o, _, err := c.panoOwner(ctx, userID, teamID, docID)
 	if err != nil {
 		return nil, err
 	}
-	return c.owner.GetPanoFile(ctx, entity.GetPanoFileRequest{UserID: owner, DocID: docID, FileID: fileID})
-}
-
-// TeamPanoFileURL is the link a teammate reads a shared doc's file by. The
-// public link has no session, so it would outlive the share.
-func TeamPanoFileURL(teamID, docID, fileID int64) string {
-	return "/api/v1/teams/" + monoflake.ID(teamID).String() + "/pano/" + monoflake.ID(docID).String() +
-		"/files/" + monoflake.ID(fileID).String()
+	f, err := c.reads.PanoFile(ctx, o.UserID, docID, fileID)
+	if err != nil {
+		return nil, fromHost(err)
+	}
+	return &entity.GetAttachmentResponse{Filename: f.Filename, MimeType: f.MimeType, Data: f.Data}, nil
 }

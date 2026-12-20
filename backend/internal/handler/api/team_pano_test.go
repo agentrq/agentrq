@@ -50,6 +50,10 @@ func (m *teamMode) pano(t *testing.T) {
 		Files: []entity.PanoUpload{{Filename: "page.html", MimeType: "text/html", Data: b64("<script>alert(1)</script>")}}}); err != nil {
 		t.Fatal(err)
 	}
+	// A comment of hers, which her teammates never read.
+	if _, err := m.crud.AddPanoComment(ctx, entity.AddPanoCommentRequest{UserID: aliceID, ID: saved.Doc.ID, Body: "alice's private note"}); err != nil {
+		t.Fatal(err)
+	}
 	private, err := m.crud.SavePanoDoc(ctx, entity.SavePanoDocRequest{UserID: aliceID, Title: "Mine", Markdown: "![secret](secret.png)",
 		Files: []entity.PanoUpload{{Filename: "secret.png", MimeType: "image/png", Data: b64("secret bytes")}}})
 	if err != nil {

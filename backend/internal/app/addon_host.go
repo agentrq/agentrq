@@ -114,6 +114,8 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		TaskStats:  reads.TaskStats,
 		Memories:   reads.Memories,
 		Memory:     reads.Memory,
+		PanoDoc:    reads.PanoDoc,
+		PanoFile:   reads.PanoFile,
 		Email:      s.email,
 		Seal:       s.seal,
 		Open:       s.open,

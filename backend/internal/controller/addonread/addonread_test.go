@@ -63,6 +63,19 @@ func (o *owner) GetMemory(_ context.Context, rq entity.GetMemoryRequest) (*entit
 	return &entity.GetMemoryResponse{Memory: entity.Memory{ID: 3, WorkspaceID: rq.WorkspaceID, Name: rq.Name, Content: "notes"}}, o.err
 }
 
+func (o *owner) GetPanoDoc(_ context.Context, rq entity.GetPanoDocRequest) (*entity.GetPanoDocResponse, error) {
+	o.as = append(o.as, rq.UserID)
+	if !rq.IncludeComments || !rq.IncludeAttachments {
+		return nil, errors.New("read as the doc route reads it: with comments and attachments")
+	}
+	return &entity.GetPanoDocResponse{Doc: entity.PanoDoc{ID: rq.ID, Title: "Plan", Comments: []entity.PanoComment{{ID: 4, Body: "c"}}}}, o.err
+}
+
+func (o *owner) GetPanoFile(_ context.Context, rq entity.GetPanoFileRequest) (*entity.GetAttachmentResponse, error) {
+	o.as = append(o.as, rq.UserID)
+	return &entity.GetAttachmentResponse{Filename: "chart.png", MimeType: "image/png", Data: []byte("png")}, o.err
+}
+
 // workspaces has one owner for every workspace; 0 is a deleted one.
 type workspaces struct {
 	userID int64
@@ -165,5 +178,32 @@ func TestReadErrors(t *testing.T) {
 	ws.err = boom
 	if _, err := r.TaskPlan(ctx, 5, 9); !errors.Is(err, boom) {
 		t.Errorf("a failed workspace read: %v", err)
+	}
+}
+
+// A Pano doc is read as the account named, as its own doc route reads it;
+// what is not there is addon.ErrNotFound.
+func TestPanoReads(t *testing.T) {
+	ctx := context.Background()
+	o := &owner{}
+	r := New(func() Owner { return o }, &workspaces{})
+	as := monoflake.ID(7).String()
+	doc, err := r.PanoDoc(ctx, 7, 500)
+	if want := mapper.FromPanoDocEntityToHTTPResponse(entity.PanoDoc{ID: 500, Title: "Plan", Comments: []entity.PanoComment{{ID: 4, Body: "c"}}}); err != nil || string(doc) != string(want) {
+		t.Errorf("doc %s, %v", doc, err)
+	}
+	f, err := r.PanoFile(ctx, 7, 500, 600)
+	if err != nil || f.Filename != "chart.png" || f.MimeType != "image/png" || string(f.Data) != "png" {
+		t.Errorf("file %+v, %v", f, err)
+	}
+	if !slices.Equal(o.as, []string{as, as}) {
+		t.Errorf("read as %v, want %s", o.as, as)
+	}
+	o.err = entity.ErrNotFound
+	if _, err := r.PanoDoc(ctx, 7, 501); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a doc not there: %v", err)
+	}
+	if _, err := r.PanoFile(ctx, 7, 500, 601); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a file not there: %v", err)
 	}
 }

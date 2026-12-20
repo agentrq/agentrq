@@ -213,7 +213,7 @@ func (h *handler) getTeamPanoDoc() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		doc, err := h.teamView.GetPanoDoc(ctx, sessionUser(c), ids[0], ids[1])
-		return mapper.FromTeamPanoDocEntityToHTTPResponse(doc), err
+		return mapper.FromTeamPanoDocBodyToHTTPResponse(doc), err
 	})
 }
 
