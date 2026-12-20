@@ -170,6 +170,20 @@ func (f *fakeAddOnAccountSkills) WriteAccountSkill(s model.Skill, files []SkillC
 
 func (f *fakeAddOnAccountSkills) PurgeSkillBlobs(keys []string) { f.purged = append(f.purged, keys...) }
 
+// OwnSkillsOn reads which of uid's skills are on in scope, from its rows.
+func (f *fakeAddOnAccountSkills) OwnSkillsOn(_ context.Context, uid, scope int64) (map[string]bool, error) {
+	var names []string
+	if err := f.db.Model(&model.Skill{}).Joins("JOIN workspace_skills ON workspace_skills.skill_id = skills.id").
+		Where("skills.user_id = ? AND workspace_skills.workspace_id = ?", uid, scope).Pluck("skills.name", &names).Error; err != nil {
+		return nil, err
+	}
+	on := map[string]bool{}
+	for _, n := range names {
+		on[n] = true
+	}
+	return on, nil
+}
+
 // An add-on writes an account skill's files first, creates it in its own
 // transaction, turns it on, reads it back with its files, and deletes it,
 // with the files to purge after; a name the account has is refused.
@@ -216,6 +230,12 @@ func TestAddOnAccountSkills(t *testing.T) {
 	db.Model(&model.WorkspaceSkill{}).Where("skill_id = ? AND workspace_id = 70", w.ID).Count(&on)
 	if on != 1 || a.TurnOn(db, 7, w.ID, 70) != nil {
 		t.Errorf("on %d; turning it on again must pass", on)
+	}
+	if names, err := a.On(ctx, 7, 70); err != nil || !names["lint"] || len(names) != 1 {
+		t.Errorf("on in 70: %v, %v", names, err)
+	}
+	if names, err := a.On(ctx, 7, 71); err != nil || len(names) != 0 {
+		t.Errorf("on in 71: %v, %v", names, err)
 	}
 
 	again, _ := a.Write(ctx, 7, addon.NewAccountSkill{Name: "lint", Files: files})

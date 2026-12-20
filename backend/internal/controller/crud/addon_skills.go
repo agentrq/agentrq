@@ -104,6 +104,7 @@ func fromSkillImport(res *skillimport.Result) addon.SkillImport {
 type AddOnAccountSkiller interface {
 	AccountSkillStore
 	PurgeSkillBlobs(storageIDs []string)
+	OwnSkillsOn(ctx context.Context, uid, scope int64) (map[string]bool, error)
 }
 
 // writtenSkill is the server's own record of a skill an add-on's Write
@@ -119,6 +120,9 @@ type writtenSkill struct {
 // transaction. nextID gives a new row's id.
 func AddOnAccountSkills(skills func() AddOnAccountSkiller, nextID func() int64) addon.AccountSkills {
 	return addon.AccountSkills{
+		On: func(ctx context.Context, userID, workspaceID int64) (map[string]bool, error) {
+			return skills().OwnSkillsOn(ctx, userID, workspaceID)
+		},
 		Get: func(ctx context.Context, userID int64, name string) (addon.AccountSkill, error) {
 			s, files, contents, err := skills().AccountSkillFiles(ctx, userID, name)
 			var unread *SkillFileReadError

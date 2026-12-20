@@ -413,8 +413,8 @@ func TestTeamHooks(t *testing.T) {
 	if _, err := r.DeletePanoDoc(ctx, 10, 8); err != nil {
 		t.Fatal(err)
 	}
-	// The add-on hears the delete, then core's team code drops the doc's
-	// shares and tells every add-on it left every team.
+	// The add-ons hear the delete, core's team code dropping the doc's
+	// shares, then that it left every team.
 	if got := rec.took(); got != "PanoDocDeleted 8; PanoDocUnshared 0 8; after PanoDocDeleted; after PanoDocUnshared" {
 		t.Errorf("deleting a doc ran %q", got)
 	}
@@ -479,5 +479,54 @@ func TestTriggersIntoATarget(t *testing.T) {
 	got, err := repo.UpdateEventTrigger(ctx, 3, 10, model.EventTrigger{TargetKind: "box", TargetID: 8, Title: "moved"})
 	if err != nil || got.TargetKind != "box" || got.TargetID != 8 || got.WorkspaceID != 0 {
 		t.Errorf("updated %+v, %v", got, err)
+	}
+}
+
+// Hooks runs every add-on's hook of each kind in turn, as they are when it
+// runs, and stops at the first that fails.
+func TestHooksRunsEveryAddOns(t *testing.T) {
+	t.Cleanup(func() { SetHooks(nil) })
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(model.Migrated()...); err != nil {
+		t.Fatal(err)
+	}
+	all := Hooks()
+	first, second := &hookRec{}, &hookRec{}
+	SetHooks([]addon.Hooks{first.hooks(), {}, second.hooks()})
+	at := time.Unix(0, 0)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		for _, run := range []func() error{
+			func() error { return all.TaskChanged(tx, addon.Task{ID: 1}) },
+			func() error { return all.TaskMoved(tx, addon.Task{ID: 1}, 2) },
+			func() error { return all.TaskDeleting(tx, tx.Model(&model.Task{}), 3, at) },
+			func() error { return all.TasksDeleted(tx, []int64{}) },
+			func() error { return all.WorkspaceArchived(tx, 4, 3, at) },
+			func() error { return all.WorkspaceDeleting(tx, 4, 3, at) },
+			func() error { return all.WorkspaceDeleted(tx, 4) },
+			func() error { return all.WorkspaceIDReset(tx, 3, 4, 5) },
+			func() error { return all.TeamDeleting(tx, 6) },
+			func() error { return all.MemberLeaving(tx, 6, 3, 7, at) },
+			func() error { return all.WorkspaceUnshared(tx, 6, 4, 3, at) },
+			func() error { return all.PanoDocUnshared(tx, 6, 8) },
+			func() error { return all.PanoDocDeleted(tx, 8) },
+		} {
+			if err := run(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(first.calls) != 26 || len(second.calls) != 26 {
+		t.Errorf("the add-ons heard %d and %d calls, and what ran after; want 13 and 13 each", len(first.calls), len(second.calls))
+	}
+	first.calls, second.calls = nil, nil
+	first.fail = "TeamDeleting"
+	if err := all.TeamDeleting(db, 6); !errors.Is(err, errHook) || len(second.calls) != 0 {
+		t.Errorf("a refused hook: %v; the next add-on heard %v", err, second.calls)
 	}
 }
