@@ -9,11 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
@@ -2236,14 +2237,9 @@ func (r *repository) countUsers(ctx context.Context) (int64, error) {
 	return n, err
 }
 
-// InvitedEmails are the addresses, lowercase as invitations keep them, with
-// an open team invitation at now: the seats core's team invitations hold.
+// InvitedEmails forwards to teamrepo.
 func (r *repository) InvitedEmails(ctx context.Context, now time.Time) ([]string, error) {
-	var emails []string
-	err := r.conn(ctx).Model(&model.TeamInvitation{}).
-		Where("expires_at > ? AND "+pendingInvitation, now).
-		Distinct("email").Order("email").Pluck("email", &emails).Error
-	return emails, err
+	return r.teams.InvitedEmails(ctx, now)
 }
 
 // CountAccountsWithEmails counts the addresses among emails, lowercase,

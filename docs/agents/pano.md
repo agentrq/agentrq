@@ -52,7 +52,7 @@
   filters, in the browser.
 - **An agent reads a doc shared with its account's team by id, read-only**
   (`crud.WithPanoAccess`, for both MCP servers): only after its own Pano says
-  not found, through each add-on's `Parts.PanoAccess` (core's team parts ask
+  not found, through each add-on's `Parts.PanoAccess` (the Teams add-on's parts ask
   `SharedPanoDocOwner`), and with no comments, tasks or file links. A file's
   public link outlives the share; writes stay owner-only.
 - **Workspace 0 is the person.** Authors and commenters are a workspace id (the

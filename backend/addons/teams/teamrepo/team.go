@@ -107,9 +107,19 @@ type TeamWorkspacePeer struct {
 	OwnerPicture    string
 }
 
-// pendingInvitation is an invitation neither accepted nor revoked; it may
+// PendingInvitation is an invitation neither accepted nor revoked; it may
 // have expired.
 const PendingInvitation = "accepted_at IS NULL AND revoked_at IS NULL"
+
+// InvitedEmails are the addresses, lowercase as invitations keep them, with
+// an open team invitation at now: the seats team invitations hold.
+func (r *Repo) InvitedEmails(ctx context.Context, now time.Time) ([]string, error) {
+	var emails []string
+	err := r.conn(ctx).Model(&teammodel.TeamInvitation{}).
+		Where("expires_at > ? AND "+PendingInvitation, now).
+		Distinct("email").Order("email").Pluck("email", &emails).Error
+	return emails, err
+}
 
 // changeTeam moves the team from version to the next, as the first
 // statement of a team change, and returns the new version. The UPDATE holds

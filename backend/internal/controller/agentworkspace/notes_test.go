@@ -11,7 +11,7 @@ import (
 
 	"github.com/golang/mock/gomock"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"

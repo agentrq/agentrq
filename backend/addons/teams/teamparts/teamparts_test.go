@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 )
 
 type repo struct {
@@ -23,27 +23,27 @@ func (r repo) InvitedEmails(context.Context, time.Time) ([]string, error) {
 	return []string{"new@example.com"}, r.err
 }
 
-func (r repo) ListWorkspaceTeamNames(context.Context, int64) ([]base.WorkspaceTeamName, error) {
-	return []base.WorkspaceTeamName{{WorkspaceID: 1, TeamName: "Acme"}, {WorkspaceID: 2, TeamName: "Ops"}, {WorkspaceID: 1, TeamName: "Beta"}}, r.err
+func (r repo) ListWorkspaceTeamNames(context.Context, int64) ([]teamrepo.WorkspaceTeamName, error) {
+	return []teamrepo.WorkspaceTeamName{{WorkspaceID: 1, TeamName: "Acme"}, {WorkspaceID: 2, TeamName: "Ops"}, {WorkspaceID: 1, TeamName: "Beta"}}, r.err
 }
 
-func (r repo) SharedPanoDocOwner(_ context.Context, userID, docID int64) (base.PanoDocOwner, error) {
+func (r repo) SharedPanoDocOwner(_ context.Context, userID, docID int64) (teamrepo.PanoDocOwner, error) {
 	if r.err != nil {
-		return base.PanoDocOwner{}, r.err
+		return teamrepo.PanoDocOwner{}, r.err
 	}
 	if userID != 2 || docID != 500 {
-		return base.PanoDocOwner{}, base.ErrNotFound
+		return teamrepo.PanoDocOwner{}, addon.ErrNotFound
 	}
-	return base.PanoDocOwner{UserID: 1, Name: "Alice"}, nil
+	return teamrepo.PanoDocOwner{UserID: 1, Name: "Alice"}, nil
 }
 
 // A team workspace 8 of team 3: user 2's workspace 200, user 1's 100, and
 // user 5's 500, which user 2 left out of its index; 100's read is checked.
-func (r repo) ListTeamPeerWorkspaces(_ context.Context, workspaceID int64) ([]base.TeamWorkspacePeer, error) {
+func (r repo) ListTeamPeerWorkspaces(_ context.Context, workspaceID int64) ([]teamrepo.TeamWorkspacePeer, error) {
 	if workspaceID != 200 {
 		return nil, r.err
 	}
-	return []base.TeamWorkspacePeer{
+	return []teamrepo.TeamWorkspacePeer{
 		{TeamID: 3, TeamWorkspaceID: 8, WorkspaceID: 200, UserID: 2, OwnerName: "bob"},
 		{TeamID: 3, TeamWorkspaceID: 8, WorkspaceID: 100, UserID: 1, OwnerName: "Alice"},
 		{TeamID: 3, TeamWorkspaceID: 8, WorkspaceID: 500, UserID: 5, OwnerName: "Erin"},
@@ -58,11 +58,11 @@ func (r repo) CanReadWorkspaceInTeam(_ context.Context, userID, teamID, workspac
 	return userID == 2 && teamID == 3 && workspaceID == 100, nil
 }
 
-func (r repo) ListWorkspaceTeamTexts(_ context.Context, workspaceID int64) ([]base.TeamWorkspaceTexts, error) {
+func (r repo) ListWorkspaceTeamTexts(_ context.Context, workspaceID int64) ([]teamrepo.TeamWorkspaceTexts, error) {
 	if workspaceID != 7 {
 		return nil, errors.New("asked for another workspace")
 	}
-	return []base.TeamWorkspaceTexts{
+	return []teamrepo.TeamWorkspaceTexts{
 		{TeamWorkspaceID: 5, TeamID: 3, TeamName: "core", Name: "api", Mission: "m", SelfLearningLoopNote: "n", OwnMission: true, MissionInUse: true},
 		{TeamWorkspaceID: 6, TeamID: 4, TeamName: "web", Name: "site", SelfLearningLoopNoteInUse: true},
 	}, r.err
