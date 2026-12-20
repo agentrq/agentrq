@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -117,6 +118,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 			return createAddOnTask(ctx, s.workspaces, t, store)
 		},
 		AgentNames:   s.agentNames,
+		Emit:         s.Emit,
 		Live:         s.live,
 		Listening:    s.listening,
 		AnyListening: s.anyListening,
@@ -307,27 +309,12 @@ func (s addOnServices) toAddOnEvent(ctx context.Context, ev entity.CRUDEvent) (a
 	}
 	e := addon.Event{
 		Type: addOnEventType(ev), WorkspaceID: wsID, UserID: ev.UserID,
-		ResourceID: ev.ResourceID, Actor: actorName(ev.Actor), Origin: ev.Origin.String(),
+		ResourceID: ev.ResourceID, Actor: addonevent.ActorName(ev.Actor), Origin: ev.Origin.String(),
 	}
 	if ev.ResourceType != 0 {
 		e.Resource = ev.ResourceType.String()
 	}
 	return e, nil
-}
-
-// actorName is an actor as an add-on reads it.
-func actorName(a entity.Actor) string {
-	switch a {
-	case entity.ActorHuman:
-		return "human"
-	case entity.ActorAgent:
-		return "agent"
-	case entity.ActorExtension:
-		return "extension"
-	case entity.ActorHook:
-		return "hook"
-	}
-	return "system"
 }
 
 // actorOf is the actor an add-on names.

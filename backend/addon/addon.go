@@ -176,6 +176,11 @@ type Host struct {
 	// registered too, before its row is written. An id it does not know is
 	// left out.
 	AgentNames func(ctx context.Context, agentIDs []int64) (map[int64]string, error)
+	// Emit tells of a change the add-on made as the server tells of its own:
+	// to event triggers, hooks and every add-on's Events. e.Type is one of
+	// EmittableEventTypes, and Resource, Actor and Origin are named as
+	// Events names them; anything else is refused.
+	Emit func(ctx context.Context, e Event) error
 	// Live tells the user's open pages of a change, on this instance, as
 	// the server tells its own; Listening is whether any page of the user's
 	// is open, and AnyListening whether any page at all is, so that an

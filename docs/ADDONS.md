@@ -92,6 +92,10 @@ func init() {
   - `AgentNames`, the names of the agents changes are put down to, as the
     server names them: one that just connected too, before its row is
     written.
+  - `Emit`, a change the add-on made told as the server tells of its own:
+    to event triggers, hooks and every add-on's `Events`. Only
+    `addon.EmittableEventTypes` (`workspace.shared`), with the resource,
+    actor and origin named as `Events` names them.
   - `Live`, a change told to a user's open pages; `Listening` and
     `AnyListening` say whether anyone would hear it.
 - `License` and `LicenseURL` name the add-on's license when it is not the
