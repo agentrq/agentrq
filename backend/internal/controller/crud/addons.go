@@ -31,6 +31,9 @@ type AddOns struct {
 	// ReservedSeats are the addresses holding a seat with no account yet,
 	// as Parts.ReservedSeats answers them, from every add-on; nil, none.
 	ReservedSeats func(ctx context.Context, now time.Time) ([]string, error)
+	// ConsentLabels are what the add-ons write beside workspaces on the OAuth
+	// consent page, in the order they registered.
+	ConsentLabels []addon.ConsentLabels
 }
 
 // seatsTaken counts the seats a license's user limit holds apart from

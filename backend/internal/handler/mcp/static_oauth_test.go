@@ -39,9 +39,9 @@ type pickCrud struct {
 	listedFor string
 }
 
-func (c *pickCrud) ListConsentWorkspaces(_ context.Context, userID string) ([]entity.ConsentWorkspace, error) {
+func (c *pickCrud) ListConsentWorkspaces(_ context.Context, userID string) (entity.ConsentWorkspaces, error) {
 	c.listedFor = userID
-	return c.offered, c.listErr
+	return entity.ConsentWorkspaces{Workspaces: c.offered, Find: []string{"team"}}, c.listErr
 }
 
 func (c *pickCrud) CheckWorkspaceAccess(_ context.Context, id int64, _ string) (bool, error) {
@@ -50,7 +50,7 @@ func (c *pickCrud) CheckWorkspaceAccess(_ context.Context, id int64, _ string) (
 
 func newPickCrud() *pickCrud {
 	return &pickCrud{
-		offered: []entity.ConsentWorkspace{{ID: pickA, Name: "Docs", Teams: []string{"Acme"}}, {ID: pickB, Name: "Website"}},
+		offered: []entity.ConsentWorkspace{{ID: pickA, Name: "Docs", Labels: []entity.ConsentLabel{{Name: "Acme", Unnamed: "a team"}}}, {ID: pickB, Name: "Website"}},
 		access:  map[int64]bool{pickA: true, pickB: true},
 	}
 }
@@ -441,7 +441,7 @@ func TestStaticRefreshChecksAccess(t *testing.T) {
 
 func TestConsentWorkspacesShowsNamesThatTellThemApart(t *testing.T) {
 	got := consentWorkspaces([]entity.ConsentWorkspace{
-		{ID: pickA, Name: "Docs", Teams: []string{"Acme", "Beta\u202e"}},
+		{ID: pickA, Name: "Docs", Labels: []entity.ConsentLabel{{Name: "Acme", Unnamed: "a team"}, {Name: "Beta\u202e", Unnamed: "a team"}, {Name: "Board\nmain", Unnamed: "a board"}}},
 		{ID: pickB, Name: " docs "},
 		{ID: pickOther, Name: "Approved by\nyour admin"},
 		{ID: pickOther + 1},
@@ -450,7 +450,7 @@ func TestConsentWorkspacesShowsNamesThatTellThemApart(t *testing.T) {
 		{ID: pickOther + 4, Name: "evil\u202ename"},
 	})
 	want := []oauthconsent.Workspace{
-		{ID: b62(pickA), Name: "Docs", Teams: "Acme, a team", ShowID: true},
+		{ID: b62(pickA), Name: "Docs", Labels: "Acme, a team, a board", ShowID: true},
 		{ID: b62(pickB), Name: "docs", ShowID: true},
 		{ID: b62(pickOther), Name: "Workspace " + b62(pickOther)},
 		{ID: b62(pickOther + 1), Name: "Workspace " + b62(pickOther+1)},
