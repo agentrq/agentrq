@@ -58,24 +58,13 @@ var (
 // its team skill rows and the team hooks of every add-on registered, read as
 // each change runs.
 func teamRepo(conn func(ctx context.Context) *gorm.DB) *teamrepo.Repo {
+	all := Hooks()
 	return teamrepo.New(conn, teamrepo.Deps{
-		LockUser: LockUser,
-		TeamDeleting: func(tx *gorm.DB, teamID int64) error {
-			return runHooks(hooks.teamDeleting, func(f func(*gorm.DB, int64) error) error { return f(tx, teamID) })
-		},
-		MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
-			return runHooks(hooks.memberLeaving, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
-				return f(tx, teamID, callerID, userID, at)
-			})
-		},
-		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
-			return runHooks(hooks.panoDocUnshared, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) })
-		},
-		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
-			return runHooks(hooks.workspaceUnshared, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
-				return f(tx, teamID, workspaceID, userID, at)
-			})
-		},
+		LockUser:          LockUser,
+		TeamDeleting:      all.TeamDeleting,
+		MemberLeaving:     all.MemberLeaving,
+		PanoDocUnshared:   all.PanoDocUnshared,
+		WorkspaceUnshared: all.WorkspaceUnshared,
 	})
 }
 
