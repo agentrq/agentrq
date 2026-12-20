@@ -29,15 +29,16 @@ describe('SlashCommandMenu', () => {
     return root
   }
 
-  it('marks a team skill with the team icon, and only a team skill', () => {
+  it('marks a skill group\'s skill with its group\'s icon, such as a team skill, and only that skill', () => {
     const root = mount([
       { name: 'mine', description: 'Own skill', skill: true },
-      { name: 'theirs', description: 'Team skill', skill: true, team: true },
+      { name: 'theirs', description: 'Team skill', skill: true, icon: 'M1 1', iconLabel: 'Team skill' },
       { name: 'compact', description: 'Agent command' },
     ])
     const rows = [...root.querySelectorAll('[role=option]')]
-    expect(rows.map((r) => !!r.querySelector('[data-test=team-skill-icon]'))).toEqual([false, true, false])
-    expect(rows[1].querySelector('[data-test=team-skill-icon]').getAttribute('aria-label')).toBe('Team skill')
+    expect(rows.map((r) => !!r.querySelector('[data-test=skill-group-icon]'))).toEqual([false, true, false])
+    expect(rows[1].querySelector('[data-test=skill-group-icon]').getAttribute('aria-label')).toBe('Team skill')
+    expect(rows[1].querySelector('[data-test=skill-group-icon] path').getAttribute('d')).toBe('M1 1')
     expect(rows[1].textContent).toContain('skill')
   })
 
@@ -56,7 +57,7 @@ describe('SlashCommandMenu', () => {
   })
 
   it('highlights on hover, accepts on press, and scrolls the highlight into view', async () => {
-    const root = mount([{ name: 'a', skill: true }, { name: 'b', skill: true, team: true }])
+    const root = mount([{ name: 'a', skill: true }, { name: 'b', skill: true, icon: 'M1 1', iconLabel: 'Team skill' }])
     const rows = root.querySelectorAll('[role=option]')
     rows[1].scrollIntoView = vi.fn()
     rows[1].dispatchEvent(new Event('mouseenter'))

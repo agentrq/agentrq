@@ -47,6 +47,16 @@
  * - `workspaceTextNotices`: components drawn under a workspace's mission and
  *   self-learning strategy in its settings, given `workspace` and `field`
  *   (one of those keys); a `copy` event puts its text in the field.
+ * - `skillGroups`: `[{ name, load, shown, component, cardAction, commands,
+ *   events }]`, skills a workspace reaches besides its own, such as a
+ *   team's: `load(workspaceId)` reads the group (null when it cannot be);
+ *   `shown(group)` says whether the workspace's Skills tab draws it, as
+ *   `component` (given `workspaceId` and `group`; `update` replaces the
+ *   group, `changed` reads every list again) above "Your skills", with
+ *   `cardAction` (given `workspaceId`, `skill`, `group`; `changed` too) on
+ *   each of the workspace's own skills; `commands(group)` gives its
+ *   entries in the slash menu (`icon`, `iconLabel` mark one); a live event
+ *   whose type matches `events` reads every list again.
  * - `memorySources`: `[{ component, names, read }]`, whose memory a
  *   workspace's memory page reads besides its own, such as a teammate's:
  *   `component`, given `workspaceId` and `v-model:source` ('' for the
@@ -220,6 +230,16 @@ export function agentTextOf(addOns, workspace, key, answer = workspace) {
 /** Their notices under a workspace's mission and strategy. */
 export function workspaceTextNotices(addOns) {
   return addOns.flatMap((a) => a.workspaceTextNotices ?? [])
+}
+
+/** Their skill groups. */
+export function skillGroups(addOns) {
+  return addOns.flatMap((a) => a.skillGroups ?? [])
+}
+
+/** The skill groups of core's built-in add-ons and of the add-ons that are on. */
+export async function skillGroupsOn() {
+  return skillGroups([...builtInAddOns(), ...(await onAddOns())])
 }
 
 /** Their memory sources. */
