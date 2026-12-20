@@ -220,6 +220,13 @@ var (
 // and logs why, where any other error from Build stops the start.
 const ErrNotLicensed err = "not licensed"
 
+// ErrDependencyOff is what Build answers, wrapped with the reason, when an
+// add-on it needs is not on in this start: the server starts without it
+// and logs why, as for ErrNotLicensed. Its rows wait, and its Hooks still
+// run. Check must not refuse that case: it runs at every start, where a
+// refusal stops the server.
+const ErrDependencyOff err = "an add-on it needs is off"
+
 var (
 	namePattern      = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)
 	telemetryPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
