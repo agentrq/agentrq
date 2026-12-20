@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	crudctl "github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -93,14 +94,29 @@ func (h *handler) getTeamGitSync() fiber.Handler {
 	return teamRoute(teamPathTeamWS, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.GetTeamGitSync(ctx, crud.TeamGitSyncRequest{
+		rs, err := h.teamGit.GetTeamGitSync(ctx, crud.TeamGitSyncRequest{
 			UserID: sessionUser(c), TeamID: ids[0], TeamWorkspaceID: ids[1], Repositories: fiber.Query[bool](c, "repositories"),
 		})
 		if err != nil {
 			return nil, err
 		}
-		return mapper.FromGitSyncResponseEntityToHTTPResponse(rs), nil
+		return mapper.FromGitSyncResponseEntityToHTTPResponse(teamGitSync(rs)), nil
 	})
+}
+
+// teamGitSync is a team workspace's git sync as a workspace's is answered.
+func teamGitSync(t *teamentity.TeamGitSync) *crud.GitSyncResponse {
+	out := &crud.GitSyncResponse{
+		Version: t.Version, Enabled: t.Enabled, Provider: t.Provider, Repo: t.Repo, Branch: t.Branch,
+		LastSyncedAt: t.LastSyncedAt, LastCommit: t.LastCommit, LastURL: t.LastURL, LastError: t.LastError,
+	}
+	if t.Repositories != nil {
+		out.Repositories = make([]crud.GitRepository, len(t.Repositories))
+		for i, r := range t.Repositories {
+			out.Repositories[i] = crud.GitRepository(r)
+		}
+	}
+	return out
 }
 
 // saveTeamGitSync sets a team workspace's git sync from the team's version
@@ -117,11 +133,11 @@ func (h *handler) saveTeamGitSync() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.SaveTeamGitSync(ctx, mapper.FromSaveTeamGitSyncRequestViewToEntity(ch, ids[1], rq))
+		rs, err := h.teamGit.SaveTeamGitSync(ctx, mapper.FromSaveTeamGitSyncRequestViewToEntity(ch, ids[1], rq))
 		if err != nil {
 			return nil, err
 		}
-		return mapper.FromGitSyncResponseEntityToHTTPResponse(rs), nil
+		return mapper.FromGitSyncResponseEntityToHTTPResponse(teamGitSync(rs)), nil
 	})
 }
 
@@ -135,7 +151,7 @@ func (h *handler) deleteTeamGitSync() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		v, err := h.crud.DeleteTeamGitSync(ctx, crud.TeamGitSyncRequest{UserID: ch.UserID, TeamID: ch.TeamID, TeamWorkspaceID: ids[1], Version: ch.Version})
+		v, err := h.teamGit.DeleteTeamGitSync(ctx, crud.TeamGitSyncRequest{UserID: ch.UserID, TeamID: ch.TeamID, TeamWorkspaceID: ids[1], Version: ch.Version})
 		if err != nil {
 			return nil, err
 		}

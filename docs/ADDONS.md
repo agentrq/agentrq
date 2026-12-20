@@ -122,6 +122,11 @@ func init() {
   - `GitSyncChanged`, after the add-on changed what an account's syncs push:
     the server pushes again, soon, the synced workspaces and the add-ons' own
     syncs the account reaches, those whose content changed.
+  - `GitTarget`, a sync target checked as a workspace's is (GitHub or
+    GitLab, the repository's path, a branch a push can make, the server's
+    default when empty), answered as the server keeps it or refused with a
+    `*Refusal`; `GitRepositories`, the repositories an account's own
+    connections can push to, which a sync's page offers.
   - `WorkspaceIDResets`, the workspace id resets since a time, which the
     server logs: an add-on that was not there for a reset, so whose
     `WorkspaceIDReset` hook did not run, moves its rows by them.
