@@ -229,6 +229,10 @@ type Host struct {
 	// connection for a private repository. A refusal for the person is a
 	// *Refusal.
 	ImportSkills func(ctx context.Context, userID int64, r SkillImportRequest) (SkillImport, error)
+	// AccountSkills are accounts' own skills, read and written as the
+	// server's own skill code does, for an add-on that moves skills in and
+	// out of accounts.
+	AccountSkills AccountSkills
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)
