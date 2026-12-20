@@ -178,7 +178,7 @@ func newTeamMode(t *testing.T, db *gorm.DB) *teamMode {
 	must(err)
 	crudCtrl := crud.New(crud.Params{IDGen: ids, Repository: repo, Storage: atts, SkillStorage: skillFiles, PanoStorage: panoFiles})
 	teams := teamctrl.New(teamctrl.Params{Repository: repo, Accounts: addonread.New(nil, repo, nil), IDGen: ids, Skills: crudCtrl, BaseURL: "https://rq", MaxInvitesPerDay: 5})
-	tv := teamview.New(teamview.Params{Teams: teams, Owner: crudCtrl, Tasks: hostTasks{crudCtrl}, Reads: addonread.New(func() addonread.Owner { return crudCtrl }, repo, nil), Repository: repo})
+	tv := teamview.New(teamview.Params{Teams: teams, Tasks: hostTasks{crudCtrl}, Reads: addonread.New(func() addonread.Owner { return crudCtrl }, repo, nil), Repository: repo})
 
 	// Alice's task with a file, a message and a plan.
 	rs, err := crudCtrl.CreateTask(ctx, entity.CreateTaskRequest{UserID: aliceID, Task: entity.Task{

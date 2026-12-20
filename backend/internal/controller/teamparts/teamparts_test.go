@@ -27,6 +27,16 @@ func (r repo) ListWorkspaceTeamNames(context.Context, int64) ([]base.WorkspaceTe
 	return []base.WorkspaceTeamName{{WorkspaceID: 1, TeamName: "Acme"}, {WorkspaceID: 2, TeamName: "Ops"}, {WorkspaceID: 1, TeamName: "Beta"}}, r.err
 }
 
+func (r repo) SharedPanoDocOwner(_ context.Context, userID, docID int64) (base.PanoDocOwner, error) {
+	if r.err != nil {
+		return base.PanoDocOwner{}, r.err
+	}
+	if userID != 2 || docID != 500 {
+		return base.PanoDocOwner{}, base.ErrNotFound
+	}
+	return base.PanoDocOwner{UserID: 1, Name: "Alice"}, nil
+}
+
 func (r repo) ListWorkspaceTeamTexts(_ context.Context, workspaceID int64) ([]base.TeamWorkspaceTexts, error) {
 	if workspaceID != 7 {
 		return nil, errors.New("asked for another workspace")
@@ -57,8 +67,19 @@ func TestParts(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(names, map[int64][]string{1: {"Acme", "Beta"}, 2: {"Ops"}}) || p.ConsentLabels.Unnamed != "a team" || p.ConsentLabels.Find != "team" {
 		t.Errorf("labels %v, %v, %+v", names, err, p.ConsentLabels)
 	}
+	// A doc shared with one of the account's teams is read as its owner;
+	// any other is not the add-on's to give.
+	if owner, err := p.PanoAccess(ctx, 2, 500); err != nil || owner != 1 {
+		t.Errorf("a shared doc: owner %d, %v", owner, err)
+	}
+	if _, err := p.PanoAccess(ctx, 2, 501); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a doc not shared: %v", err)
+	}
 	boom := errors.New("boom")
 	p = Parts(repo{err: boom})
+	if _, err := p.PanoAccess(ctx, 2, 500); !errors.Is(err, boom) {
+		t.Errorf("a failed share read: %v", err)
+	}
 	if _, err := p.WorkspaceTexts(ctx, 7); !errors.Is(err, boom) {
 		t.Errorf("a failed texts read: %v", err)
 	}

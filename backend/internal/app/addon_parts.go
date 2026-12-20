@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -170,6 +171,30 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 // add-ons' until Teams is one.
 func coreTeamParts(repo teamparts.Repository) builtAddOn {
 	return builtAddOn{name: "teams", parts: teamparts.Parts(repo)}
+}
+
+// addOnPanoAccess finds who a Pano doc an account does not own may be read
+// as: the first add-on, in the order they registered, that gives access;
+// nil when none gives any.
+func addOnPanoAccess(built []builtAddOn) crud.PanoAccess {
+	var give []func(context.Context, int64, int64) (int64, error)
+	for _, b := range built {
+		if b.parts.PanoAccess != nil {
+			give = append(give, b.parts.PanoAccess)
+		}
+	}
+	if len(give) == 0 {
+		return nil
+	}
+	return func(ctx context.Context, userID, docID int64) (int64, error) {
+		for _, f := range give {
+			owner, err := f(ctx, userID, docID)
+			if !errors.Is(err, addon.ErrNotFound) {
+				return owner, err
+			}
+		}
+		return 0, addon.ErrNotFound
+	}
 }
 
 // addOnWorkspaceTexts are the missions and notes every add-on gives a

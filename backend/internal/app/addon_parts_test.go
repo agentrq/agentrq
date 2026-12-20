@@ -418,6 +418,41 @@ func TestAddOnWorkspaceTexts(t *testing.T) {
 	}
 }
 
+// A doc an account does not own is read as the owner the first add-on to
+// give access names; an add-on's failure is passed on, and with none to
+// give any there is no access.
+func TestAddOnPanoAccess(t *testing.T) {
+	ctx := context.Background()
+	give := func(docID, owner int64, err error) func(context.Context, int64, int64) (int64, error) {
+		return func(_ context.Context, _, id int64) (int64, error) {
+			if err != nil {
+				return 0, err
+			}
+			if id != docID {
+				return 0, addon.ErrNotFound
+			}
+			return owner, nil
+		}
+	}
+	if addOnPanoAccess([]builtAddOn{{name: "a"}}) != nil {
+		t.Error("access with no add-on to give it")
+	}
+	access := addOnPanoAccess([]builtAddOn{{name: "a", parts: addon.Parts{PanoAccess: give(1, 10, nil)}}, {name: "b"}, {name: "c", parts: addon.Parts{PanoAccess: give(2, 20, nil)}}})
+	for doc, want := range map[int64]int64{1: 10, 2: 20} {
+		if owner, err := access(ctx, 5, doc); err != nil || owner != want {
+			t.Errorf("doc %d: owner %d, %v; want %d", doc, owner, err, want)
+		}
+	}
+	if _, err := access(ctx, 5, 3); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a doc no add-on gives: %v", err)
+	}
+	boom := errors.New("boom")
+	failing := addOnPanoAccess([]builtAddOn{{name: "a", parts: addon.Parts{PanoAccess: give(0, 0, boom)}}, {name: "c", parts: addon.Parts{PanoAccess: give(2, 20, nil)}}})
+	if _, err := failing(ctx, 5, 2); !errors.Is(err, boom) {
+		t.Errorf("a failing add-on: %v", err)
+	}
+}
+
 func TestAddOnPartsOfEachServer(t *testing.T) {
 	var heard []string
 	hear := func(name string) func(context.Context, addon.Message) {
