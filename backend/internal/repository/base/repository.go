@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"slices"
 	"strings"
 	"time"
@@ -497,10 +498,14 @@ type Repository interface {
 
 type repository struct {
 	db dbconn.DBConn
+	// teams is the Teams add-on's store of the team rows.
+	teams *teamrepo.Repo
 }
 
 func New(db dbconn.DBConn) Repository {
-	return &repository{db: db}
+	r := &repository{db: db}
+	r.teams = teamRepo(r.conn)
+	return r
 }
 
 func (r *repository) conn(ctx context.Context) *gorm.DB {
