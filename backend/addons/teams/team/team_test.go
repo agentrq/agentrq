@@ -173,7 +173,8 @@ func (k *keeper) KeepTeamSkills(_ context.Context, sel base.TeamSkillsLeaving) (
 	return base.KeepStep(sel, copies), written, err
 }
 
-func (k *keeper) PurgeSkillBlobs(ids []string) { k.purged = append(k.purged, ids) }
+func (k *keeper) PurgeSkillBlobs(ids []string)     { k.purged = append(k.purged, ids) }
+func (k *keeper) PurgeTeamSkillBlobs(ids []string) { k.purged = append(k.purged, ids) }
 
 // setup is what a test sets besides the fixture's own.
 type setup struct {

@@ -77,6 +77,11 @@ func TestMigrateHandsTheTeamSkillsOver(t *testing.T) {
 	if got := fileList(files); got != "11:1:SKILL.md:5:s1:t-50/skill-1/a:3 12:1:notes.md:4:s2:t-50/skill-1/b:1" {
 		t.Errorf("team skill files %s", got)
 	}
+	var moves []string
+	db.Model(&teamSkillFileMove{}).Order("storage_id").Pluck("storage_id", &moves)
+	if strings.Join(moves, " ") != "t-50/skill-1/a t-50/skill-1/b" {
+		t.Errorf("files to move %v", moves)
+	}
 	var own []model.Skill
 	db.Order("id").Find(&own)
 	var ownFiles, on int64
@@ -108,12 +113,13 @@ func TestMigrateRefusesATeamSkillHandedOverTwice(t *testing.T) {
 	if err := handOverTeamSkills(db); err == nil || !strings.Contains(err.Error(), "hand the team skills over") {
 		t.Fatalf("handover = %v, want a refusal", err)
 	}
-	var left, leftFiles, moved int64
+	var left, leftFiles, moved, listed int64
 	db.Model(&model.Skill{}).Count(&left)
 	db.Model(&model.SkillFile{}).Count(&leftFiles)
 	db.Model(&teammodel.TeamSkillFile{}).Count(&moved)
-	if left != 1 || leftFiles != 1 || moved != 0 {
-		t.Errorf("a refused handover left %d skills, %d files, moved %d files", left, leftFiles, moved)
+	db.Model(&teamSkillFileMove{}).Count(&listed)
+	if left != 1 || leftFiles != 1 || moved != 0 || listed != 0 {
+		t.Errorf("a refused handover left %d skills, %d files, moved %d files, listed %d", left, leftFiles, moved, listed)
 	}
 }
 
@@ -178,4 +184,107 @@ func tableShape(t *testing.T, m any) string {
 	}
 	sort.Strings(lines[1:])
 	return strings.Join(lines, "\n")
+}
+
+// memFiles is a file store in memory; save fails a key it names.
+type memFiles struct {
+	files map[string][]byte
+	fail  map[string]bool
+}
+
+func newMemFiles(files map[string]string) *memFiles {
+	m := &memFiles{files: map[string][]byte{}, fail: map[string]bool{}}
+	for k, v := range files {
+		m.files[k] = []byte(v)
+	}
+	return m
+}
+
+func (m *memFiles) Save(key string, data []byte) error {
+	if m.fail[key] {
+		return errTestStore
+	}
+	m.files[key] = data
+	return nil
+}
+
+func (m *memFiles) Load(key string) ([]byte, error) {
+	b, ok := m.files[key]
+	if !ok {
+		return nil, errTestStore
+	}
+	return b, nil
+}
+
+func (m *memFiles) Delete(key string) error {
+	delete(m.files, key)
+	return nil
+}
+
+func (m *memFiles) keys() string {
+	var out []string
+	for k := range m.files {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return strings.Join(out, " ")
+}
+
+type testStoreErr string
+
+func (e testStoreErr) Error() string { return string(e) }
+
+const errTestStore testStoreErr = "the store refused"
+
+// The listed files move to the add-on's store under their keys and leave
+// the server's. One missing from both is dropped from the list, as is one
+// already moved; one the add-on's store refuses stays listed, and moves at
+// the next start. A server with no list does nothing.
+func TestMovingTheTeamSkillFiles(t *testing.T) {
+	db := handoverDB(t)
+	if err := moveTeamSkillFiles(db, newMemFiles(nil), newMemFiles(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&teamSkillFileMove{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"t-1/skill-1/a", "t-1/skill-1/b", "t-1/skill-1/gone", "t-1/skill-1/moved", "t-1/skill-1/refused"} {
+		db.Create(&teamSkillFileMove{StorageID: k})
+	}
+	from := newMemFiles(map[string]string{"t-1/skill-1/a": "A", "t-1/skill-1/b": "B", "t-1/skill-1/refused": "R", "u-2/skill-3/x": "own"})
+	to := newMemFiles(map[string]string{"t-1/skill-1/moved": "M"})
+	to.fail["t-1/skill-1/refused"] = true
+	if err := moveTeamSkillFiles(db, from, to); err != nil {
+		t.Fatal(err)
+	}
+	if got := to.keys(); got != "t-1/skill-1/a t-1/skill-1/b t-1/skill-1/moved" || string(to.files["t-1/skill-1/a"]) != "A" {
+		t.Errorf("the add-on's store holds %s", got)
+	}
+	if got := from.keys(); got != "t-1/skill-1/refused u-2/skill-3/x" {
+		t.Errorf("the server's store holds %s", got)
+	}
+	var left []string
+	db.Model(&teamSkillFileMove{}).Pluck("storage_id", &left)
+	if strings.Join(left, " ") != "t-1/skill-1/refused" {
+		t.Errorf("still to move %v", left)
+	}
+	delete(to.fail, "t-1/skill-1/refused")
+	if err := moveTeamSkillFiles(db, from, to); err != nil {
+		t.Fatal(err)
+	}
+	db.Model(&teamSkillFileMove{}).Pluck("storage_id", &left)
+	if string(to.files["t-1/skill-1/refused"]) != "R" || from.keys() != "u-2/skill-3/x" {
+		t.Errorf("the second start: the add-on's store %s, the server's %s, still to move %v", to.keys(), from.keys(), left)
+	}
+}
+
+// A list that cannot be read stops the start.
+func TestMovingTheTeamSkillFilesFails(t *testing.T) {
+	db := handoverDB(t)
+	if err := db.Exec("CREATE TABLE team_skill_file_moves (id integer)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := moveTeamSkillFiles(db, newMemFiles(nil), newMemFiles(nil)); err == nil || !strings.Contains(err.Error(), "list the team skill files") {
+		t.Errorf("moving = %v, want the list's error", err)
+	}
 }

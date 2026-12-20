@@ -65,14 +65,17 @@ func (c *controller) PlanKeep(ctx context.Context, sel teamrepo.SkillsLeaving) (
 	return p.out, p.written, nil
 }
 
-// PurgeSkillBlobs deletes skill files nothing points at any more: the
-// account copies a change did not keep, or a deleted team's files, kept in
-// the same store while team skills are rows of the server's skills.
+// PurgeSkillBlobs deletes the account copies' files a change did not keep,
+// from the server's skill store.
 func (c *controller) PurgeSkillBlobs(keys []string) {
 	if c.accounts.Purge != nil {
 		c.accounts.Purge(keys)
 	}
 }
+
+// PurgeTeamSkillBlobs deletes team skill files from the team skills' own
+// store.
+func (c *controller) PurgeTeamSkillBlobs(keys []string) { c.purge(keys) }
 
 func (c *controller) GitFiles(ctx context.Context, skillID int64) ([]addon.SkillFile, error) {
 	files, err := c.store.SkillFiles(ctx, skillID)
