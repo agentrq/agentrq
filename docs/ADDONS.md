@@ -126,7 +126,12 @@ func init() {
     server logs: an add-on that was not there for a reset, so whose
     `WorkspaceIDReset` hook did not run, moves its rows by them.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
-    `addon` action under `<name>.<action>`.
+    `addon` action under `<name>.<action>`, and stored under the id the
+    registry gives `addon.<name>.<action>`: every linked add-on's actions are
+    registered at start, on or off, and an id is never given again. A count
+    may carry an `Outcome`, one of its action's `Outcomes`, counted under
+    `<name>.<action>.<outcome>` and stored as the action; one marked
+    `NotStored` is counted on Prometheus only, as a failed push is.
   - `Caller`, who makes the change a context carries: its origin (`api`,
     `mcp`, …), and the workspace and agent when an agent makes it.
   - `CreateTask`, a task made as the new task form makes one, the add-on's

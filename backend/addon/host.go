@@ -196,6 +196,13 @@ type Count struct {
 	WorkspaceID int64
 	// Actor is who did it, as in Event; system when empty.
 	Actor string
+	// Outcome is how it went, one of the action's Outcomes: counted on
+	// Prometheus under <add-on>.<action>.<outcome>, and stored as the
+	// action alone. One the action does not list is counted as unknown.
+	Outcome string
+	// NotStored counts this one on Prometheus only, as a failed push is,
+	// so that a stored count is always one that happened.
+	NotStored bool
 }
 
 // TelemetryAction is an action an add-on counts with Host.Count.
@@ -206,4 +213,7 @@ type TelemetryAction struct {
 	// NotStored counts it on Prometheus only, never in the database: for an
 	// action so frequent that a row each would outgrow what it tells.
 	NotStored bool
+	// Outcomes are the outcomes a Count of it may carry, the same rules as
+	// Name; each is counted from 0 on Prometheus.
+	Outcomes []string
 }

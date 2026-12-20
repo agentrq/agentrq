@@ -32,7 +32,7 @@ func TestTelemetryController(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open database: %v", err)
 	}
-	db.AutoMigrate(&model.Telemetry{})
+	db.AutoMigrate(&model.Telemetry{}, &model.TelemetryAddOnAction{})
 
 	dbConn := &testDBConn{db: db}
 
@@ -259,7 +259,7 @@ func TestRecordMCP_PersistsSubActionID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open database: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Telemetry{}); err != nil {
+	if err := db.AutoMigrate(&model.Telemetry{}, &model.TelemetryAddOnAction{}); err != nil {
 		t.Fatalf("failed to migrate: %v", err)
 	}
 
@@ -356,7 +356,7 @@ func TestRecordMCP_SessionsAreTheirOwnActions(t *testing.T) {
 	if sqlDB, err := db.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(1)
 	}
-	if err := db.AutoMigrate(&model.Telemetry{}); err != nil {
+	if err := db.AutoMigrate(&model.Telemetry{}, &model.TelemetryAddOnAction{}); err != nil {
 		t.Fatalf("failed to migrate: %v", err)
 	}
 	ctrl := gomock.NewController(t)
@@ -398,7 +398,7 @@ func TestLocalAIActionsPersistScopedToUserAndWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open database: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Telemetry{}); err != nil {
+	if err := db.AutoMigrate(&model.Telemetry{}, &model.TelemetryAddOnAction{}); err != nil {
 		t.Fatalf("failed to migrate: %v", err)
 	}
 
@@ -482,7 +482,7 @@ func TestUIActionsPersistWithDistinctIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open database: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Telemetry{}); err != nil {
+	if err := db.AutoMigrate(&model.Telemetry{}, &model.TelemetryAddOnAction{}); err != nil {
 		t.Fatalf("failed to migrate: %v", err)
 	}
 
