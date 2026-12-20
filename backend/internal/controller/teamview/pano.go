@@ -6,14 +6,15 @@ package teamview
 
 import (
 	"context"
+	"github.com/agentrq/agentrq/backend/addon"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/mustafaturan/monoflake"
 )
 
-func (c *controller) ListPanoDocs(ctx context.Context, userID, teamID int64) ([]entity.TeamPanoDoc, error) {
+func (c *controller) ListPanoDocs(ctx context.Context, userID, teamID int64) ([]teamentity.TeamPanoDoc, error) {
 	if _, err := c.teams.GetTeam(ctx, userID, teamID); err != nil {
 		return nil, err
 	}
@@ -21,10 +22,10 @@ func (c *controller) ListPanoDocs(ctx context.Context, userID, teamID int64) ([]
 	if err != nil {
 		return nil, err
 	}
-	out := make([]entity.TeamPanoDoc, len(rows))
+	out := make([]teamentity.TeamPanoDoc, len(rows))
 	for i, d := range rows {
-		out[i] = entity.TeamPanoDoc{
-			PanoDoc: entity.TeamListedPanoDoc{
+		out[i] = teamentity.TeamPanoDoc{
+			PanoDoc: teamentity.PanoDoc{
 				ID: d.ID, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Title: d.Title, Excerpt: d.Excerpt,
 				TTLDays: d.TTLDays, ExpiresAt: d.ExpiresAt, Color: d.Color,
 				ChecklistDone: d.ChecklistDone, ChecklistTotal: d.ChecklistTotal, Version: d.Version,
@@ -37,31 +38,31 @@ func (c *controller) ListPanoDocs(ctx context.Context, userID, teamID int64) ([]
 
 // panoOwner is the owner of a doc the user reads in the team; every read
 // of a shared doc starts here.
-func (c *controller) panoOwner(ctx context.Context, userID, teamID, docID int64) (base.PanoDocOwner, string, error) {
+func (c *controller) panoOwner(ctx context.Context, userID, teamID, docID int64) (teamrepo.PanoDocOwner, string, error) {
 	o, err := c.repo.PanoDocOwnerInTeam(ctx, userID, teamID, docID)
 	return o, monoflake.ID(o.UserID).String(), err
 }
 
-func (c *controller) GetPanoDoc(ctx context.Context, userID, teamID, docID int64) (entity.TeamPanoDocBody, error) {
+func (c *controller) GetPanoDoc(ctx context.Context, userID, teamID, docID int64) (teamentity.TeamPanoDocBody, error) {
 	o, _, err := c.panoOwner(ctx, userID, teamID, docID)
 	if err != nil {
-		return entity.TeamPanoDocBody{}, err
+		return teamentity.TeamPanoDocBody{}, err
 	}
 	rs, err := c.reads.PanoDoc(ctx, o.UserID, docID)
 	if err != nil {
-		return entity.TeamPanoDocBody{}, fromHost(err)
+		return teamentity.TeamPanoDocBody{}, fromHost(err)
 	}
-	return entity.TeamPanoDocBody{Doc: rs, TeamID: teamID, OwnerID: o.UserID, OwnerName: o.Name, OwnerPicture: o.Picture}, nil
+	return teamentity.TeamPanoDocBody{Doc: rs, TeamID: teamID, OwnerID: o.UserID, OwnerName: o.Name, OwnerPicture: o.Picture}, nil
 }
 
-func (c *controller) GetPanoFile(ctx context.Context, userID, teamID, docID, fileID int64) (*entity.GetAttachmentResponse, error) {
+func (c *controller) GetPanoFile(ctx context.Context, userID, teamID, docID, fileID int64) (addon.File, error) {
 	o, _, err := c.panoOwner(ctx, userID, teamID, docID)
 	if err != nil {
-		return nil, err
+		return addon.File{}, err
 	}
 	f, err := c.reads.PanoFile(ctx, o.UserID, docID, fileID)
 	if err != nil {
-		return nil, fromHost(err)
+		return addon.File{}, fromHost(err)
 	}
-	return &entity.GetAttachmentResponse{Filename: f.Filename, MimeType: f.MimeType, Data: f.Data}, nil
+	return f, nil
 }

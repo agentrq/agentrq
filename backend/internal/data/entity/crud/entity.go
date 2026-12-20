@@ -3488,3 +3488,7 @@ func (s SessionLimitSource) String() string {
 	}
 	return ""
 }
+
+// CreatedTaskID is the task created: team mode's clone answers the response
+// as it is, naming its task by this.
+func (r *CreateTaskResponse) CreatedTaskID() int64 { return r.Task.ID }
