@@ -110,6 +110,15 @@ func EmittableEventTypes() []string { return slices.Clone(emittable) }
 // store it.
 func EventTypes() []EventType { return slices.Clone(eventTypes) }
 
+// Files is an add-on's own file store. A key is a slash-separated path of
+// letters, digits, '-', '_' and '.', each part neither empty nor a dot or
+// two. Save replaces what is there.
+type Files interface {
+	Save(key string, data []byte) error
+	Load(key string) ([]byte, error)
+	Delete(key string) error
+}
+
 // ErrMailOff is what Host.Mail answers when the server sends no email.
 const ErrMailOff err = "the server sends no email"
 
