@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/postgres"
@@ -86,9 +88,19 @@ func sharedIn() model.TeamWorkspace {
 // generator gives one.
 func testIDs() int64 { return 1_000_000 + actIDs.Add(1) }
 
+// withTeamHooks runs the Teams add-on's hooks for the test, as a server
+// that links it does: a deleted workspace or Pano doc takes its team rows,
+// and a reset moves them.
+func withTeamHooks(t *testing.T) {
+	t.Helper()
+	SetHooks([]addon.Hooks{teamrepo.Hooks()})
+	t.Cleanup(func() { SetHooks(nil) })
+}
+
 // forEachTeamDB runs fn on each database, against a repository seeded with
 // one team, 1 "core" at version 1, whose only member is user 10.
 func forEachTeamDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)) {
+	withTeamHooks(t)
 	for name, db := range teamDBs(t) {
 		t.Run(name, func(t *testing.T) {
 			r := New(&mockDB{db: db})

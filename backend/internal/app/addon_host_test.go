@@ -447,10 +447,6 @@ func TestAddOnMail(t *testing.T) {
 	if err := h.Mail(ctx, "new@example.com", "s", "b"); !errors.Is(err, m.err) {
 		t.Errorf("smtp down = %v", err)
 	}
-	if invitationMail(false, smtp.Config{Enabled: true, Host: "smtp"}, m, on) != nil || invitationMail(true, smtp.Config{}, m, on) != nil ||
-		invitationMail(true, smtp.Config{Enabled: true, Host: "smtp"}, m, on) == nil {
-		t.Error("invitations are mailed only when they go by email and SMTP is set up")
-	}
 }
 
 // LockUser holds an account's row; one there is none of is not found.

@@ -55,7 +55,8 @@ type pinEnv struct {
 // connects.
 func newPinEnv(t *testing.T, clientName string, setup ...func(*model.Workspace)) *pinEnv {
 	t.Helper()
-	a := newTestApp(t)
+	// With Teams on, whose skill groups the skills tool tells of.
+	a := newTestApp(t, teamsOn(t))
 	repo := base.New(a.db)
 	ctx := context.Background()
 	if _, err := repo.CreateUser(ctx, model.User{ID: pinUserID, Email: "pins@example.com", Name: "Pins"}); err != nil {
