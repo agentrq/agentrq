@@ -32,6 +32,10 @@ on `/admin/config`. Nothing is registered yet.
 - **An add-on its license does not cover answers `addon.ErrNotLicensed`**
   from Build: the server starts without it. Any other Build error stops the
   start, which an unlicensed add-on must never do.
+- **An add-on that needs another one, off in this start, answers
+  `addon.ErrDependencyOff`** from Build, wrapped with which: the server starts
+  without it and logs why. Its `Check` must not refuse that case, since a
+  refusal at start stops the server.
 - **`checkAddOns` runs at start as well as on every save.** A stored config
   was never checked against an add-on linked after it was saved.
 - **Build the server package, never `main.go` alone** (`go build ./cmd/server`):
