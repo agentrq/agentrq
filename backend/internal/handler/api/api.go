@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
@@ -306,7 +307,11 @@ func newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
 		if claims, ok := c.Locals("claims").(*auth.Claims); ok && claims != nil {
 			ctx = context.WithValue(ctx, auth.CtxKeyMCPClaims, claims)
 		}
-		return ctx
+		client, ok := audit.ClientFromContext(c.Context())
+		if !ok {
+			client = auditClient(c)
+		}
+		return audit.ContextWithClient(ctx, client)
 	}
 	deadline, ok := c.RequestCtx().Deadline()
 	if ok {
@@ -439,12 +444,20 @@ func (h *handler) issueSession(c fiber.Ctx, accessToken, userID string) {
 	h.setSession(c, _refreshCookie, refreshToken, now.Add(auth.RefreshTokenTTL), h.refreshCookiePath())
 }
 
-// signIn starts the session of a person who has just signed in, and counts
-// the sign-in. A refresh calls issueSession alone: renewing is no sign-in.
-func (h *handler) signIn(c fiber.Ctx, accessToken string, userID int64) {
-	h.issueSession(c, accessToken, monoflake.ID(userID).String())
+// signIn starts the session of a person who has just signed in, counts the
+// sign-in and audits it. method is how they signed in, and provider names an
+// OAuth2 provider, "" for the others. A refresh calls issueSession alone:
+// renewing is no sign-in.
+func (h *handler) signIn(c fiber.Ctx, accessToken string, userID int64, method, provider string) {
+	id := monoflake.ID(userID).String()
+	h.issueSession(c, accessToken, id)
 	h.rememberRegion(c)
 	h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: userID})
+	e := auditOK(c, audit.Login).Str("user_id", id).Str("method", method)
+	if provider != "" {
+		e = e.Str("provider", provider)
+	}
+	e.Msg("signed in")
 }
 
 // clearSession expires both halves. The refresh cookie has to be cleared at the
@@ -499,6 +512,7 @@ func (h *handler) logout() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		h.clearSession(c)
 		h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: sessionUser(c), SignOut: true})
+		auditOK(c, audit.Logout).Msg("signed out")
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }
@@ -586,6 +600,7 @@ func (h *handler) authMiddleware() fiber.Handler {
 		c.Locals("user_name", claims.Name)
 		c.Locals("user_picture", claims.Picture)
 		c.Locals("claims", claims)
+		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
 		return c.Next()
 	}
 }
@@ -611,6 +626,7 @@ func (h *handler) authConfig() fiber.Handler {
 func (h *handler) rootLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if !h.rootLoginEnabled {
+			signInFailed(c, _methodRoot, "", "disabled")
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "root login disabled"})
 		}
 
@@ -619,10 +635,12 @@ func (h *handler) rootLogin() fiber.Handler {
 		}
 		var req RootLoginRequest
 		if err := c.Bind().Body(&req); err != nil {
+			signInFailed(c, _methodRoot, "", "invalid_payload")
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
 		}
 
 		if h.rootToken == "" || !security.SecureCompare(req.RootToken, h.rootToken) {
+			signInFailed(c, _methodRoot, "", "invalid_token")
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid root token"})
 		}
 
@@ -633,6 +651,7 @@ func (h *handler) rootLogin() fiber.Handler {
 			Root:  true,
 		})
 		if err != nil {
+			signInFailed(c, _methodRoot, "", "user_sync_failed")
 			zlog.Error().Err(err).Msg("Failed to sync root user")
 			c.Set(_headerContentType, _mimeJSON)
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -644,6 +663,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		tokenString, err := h.tokenSvc.CreateToken(userID, "root@agentrq.local", "Root Administrator", "")
 		if err != nil {
+			signInFailed(c, _methodRoot, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign root token")
 			c.Set(_headerContentType, _mimeJSON)
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -651,7 +671,7 @@ func (h *handler) rootLogin() fiber.Handler {
 			return c.Send(e)
 		}
 
-		h.signIn(c, tokenString, dbUser.User.ID)
+		h.signIn(c, tokenString, dbUser.User.ID, _methodRoot, "")
 
 		return c.JSON(fiber.Map{"status": "ok"})
 	}
@@ -684,22 +704,23 @@ func (h *handler) googleCallback() fiber.Handler {
 		// Only a sign-in started in this browser.
 		started, err := h.startedSignIn(c, "google")
 		if err != nil {
+			signInFailed(c, _methodGoogle, "", "state_expired")
 			return h.refuseSignIn(c, "signInExpired")
 		}
 
 		user, err := h.auth.Exchange(ctx, code, h.callbackURL(c, "/api/v1/auth/google/callback"))
 		if errors.Is(err, auth.ErrEmailNotVerified) {
+			signInFailed(c, _methodGoogle, "", "email_unverified")
 			return h.refuseSignIn(c, "googleEmailUnverified")
 		}
 		if err != nil {
+			signInFailed(c, _methodGoogle, "", "exchange_failed")
 			zlog.Error().Err(err).Msg("OAuth exchange failed")
 			c.Set(_headerContentType, _mimeJSON)
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
 			return c.Send(e)
 		}
-
-		zlog.Info().Str("id", user.ID).Str("email", user.Email).Str("name", user.Name).Msg("OAuth code exchanged")
 
 		sub := user.ID
 		if sub == "" {
@@ -714,12 +735,15 @@ func (h *handler) googleCallback() fiber.Handler {
 			SignUpRegion: started.signUpRegion,
 		})
 		if errors.Is(err, entity.ErrNoAccountInRegion) {
+			signInFailed(c, _methodGoogle, "", "no_account_in_region")
 			return h.refuseNoAccount(c, started)
 		}
 		if errors.Is(err, entity.ErrLicenseUserLimit) {
+			signInFailed(c, _methodGoogle, "", "license_user_limit")
 			return h.refuseSignIn(c, "licenseUserLimit")
 		}
 		if err != nil {
+			signInFailed(c, _methodGoogle, "", "user_sync_failed")
 			zlog.Error().Err(err).Msg("Failed to sync user")
 			c.Set(_headerContentType, _mimeJSON)
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -733,6 +757,7 @@ func (h *handler) googleCallback() fiber.Handler {
 		// Create JWT using centralized logic
 		tokenString, err := h.tokenSvc.CreateToken(userID, user.Email, user.Name, dbUser.User.Picture)
 		if err != nil {
+			signInFailed(c, _methodGoogle, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign token")
 			c.Set(_headerContentType, _mimeJSON)
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -740,7 +765,7 @@ func (h *handler) googleCallback() fiber.Handler {
 			return c.Send(e)
 		}
 
-		h.signIn(c, tokenString, dbUser.User.ID)
+		h.signIn(c, tokenString, dbUser.User.ID, _methodGoogle, "")
 
 		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
 	}
@@ -773,22 +798,23 @@ func (h *handler) githubCallback() fiber.Handler {
 		// Only a sign-in started in this browser.
 		started, err := h.startedSignIn(c, "github")
 		if err != nil {
+			signInFailed(c, _methodGitHub, "", "state_expired")
 			return h.refuseSignIn(c, "signInExpired")
 		}
 
 		user, err := h.githubAuth.Exchange(ctx, code, h.callbackURL(c, "/api/v1/auth/github/callback"))
 		if errors.Is(err, auth.ErrEmailNotVerified) {
+			signInFailed(c, _methodGitHub, "", "email_unverified")
 			return h.refuseSignIn(c, "githubEmailUnverified")
 		}
 		if err != nil {
+			signInFailed(c, _methodGitHub, "", "exchange_failed")
 			zlog.Error().Err(err).Msg("GitHub OAuth exchange failed")
 			c.Set(_headerContentType, _mimeJSON)
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
 			return c.Send(e)
 		}
-
-		zlog.Info().Str("id", user.ID).Str("email", user.Email).Str("name", user.Name).Msg("GitHub OAuth code exchanged")
 
 		dbUser, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
 			Email:        user.Email,
@@ -797,12 +823,15 @@ func (h *handler) githubCallback() fiber.Handler {
 			SignUpRegion: started.signUpRegion,
 		})
 		if errors.Is(err, entity.ErrNoAccountInRegion) {
+			signInFailed(c, _methodGitHub, "", "no_account_in_region")
 			return h.refuseNoAccount(c, started)
 		}
 		if errors.Is(err, entity.ErrLicenseUserLimit) {
+			signInFailed(c, _methodGitHub, "", "license_user_limit")
 			return h.refuseSignIn(c, "licenseUserLimit")
 		}
 		if err != nil {
+			signInFailed(c, _methodGitHub, "", "user_sync_failed")
 			zlog.Error().Err(err).Msg("Failed to sync GitHub user")
 			c.Set(_headerContentType, _mimeJSON)
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -814,6 +843,7 @@ func (h *handler) githubCallback() fiber.Handler {
 
 		tokenString, err := h.tokenSvc.CreateToken(userID, user.Email, user.Name, dbUser.User.Picture)
 		if err != nil {
+			signInFailed(c, _methodGitHub, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign GitHub token")
 			c.Set(_headerContentType, _mimeJSON)
 			e, status := mapper.FromErrorToHTTPResponse(err)
@@ -821,7 +851,7 @@ func (h *handler) githubCallback() fiber.Handler {
 			return c.Send(e)
 		}
 
-		h.signIn(c, tokenString, dbUser.User.ID)
+		h.signIn(c, tokenString, dbUser.User.ID, _methodGitHub, "")
 
 		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
 	}
@@ -948,7 +978,7 @@ func (h *handler) setAgentModel() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		switch err := srv.SetAgentModel(c.RequestCtx(), strings.TrimSpace(rq.Agent), rq.ModelID); {
+		switch err := srv.SetAgentModel(c.Context(), strings.TrimSpace(rq.Agent), rq.ModelID); {
 		case errors.Is(err, mcpctrl.ErrModelSelectUnsupported):
 			// An agent that cannot switch itself may be Claude Code in a
 			// terminal, which switches when /model is typed into it.
@@ -1033,7 +1063,7 @@ func (h *handler) setAgentMode() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		switch err := srv.SetAgentMode(c.RequestCtx(), strings.TrimSpace(rq.Agent), rq.Mode); {
+		switch err := srv.SetAgentMode(c.Context(), strings.TrimSpace(rq.Agent), rq.Mode); {
 		case errors.Is(err, mcpctrl.ErrModeSetNotDelivered):
 			return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 		case errors.Is(err, mcpctrl.ErrModeNotOffered), errors.Is(err, mcpctrl.ErrModeSelectUnsupported):
@@ -1082,7 +1112,7 @@ func (h *handler) setAgentEffort() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		switch err := srv.SetAgentEffort(c.RequestCtx(), strings.TrimSpace(rq.Agent), rq.Effort); {
+		switch err := srv.SetAgentEffort(c.Context(), strings.TrimSpace(rq.Agent), rq.Effort); {
 		case errors.Is(err, mcpctrl.ErrEffortSelectUnsupported):
 			// Likewise Claude Code in a terminal, which takes /effort.
 			if answered, err := h.switchClaudeInTerminal(ctx, c, err, agentlaunch.ClaudeOptionRequest{
@@ -1257,6 +1287,7 @@ func (h *handler) deleteWorkspace() fiber.Handler {
 			return c.Send(e)
 		}
 		h.mcpManager.Remove(rq.ID)
+		auditOK(c, audit.WorkspaceDelete).Str("workspace_id", c.Params("id")).Msg("workspace deleted")
 		c.Status(http.StatusNoContent)
 		return c.Send([]byte(""))
 	}
@@ -1287,6 +1318,7 @@ func (h *handler) resetWorkspaceID() fiber.Handler {
 		for _, id := range rs.ForkIDs {
 			h.mcpManager.Remove(id)
 		}
+		auditOK(c, audit.WorkspaceIDReset).Str("workspace_id", c.Params("id")).Int("forks", len(rs.ForkIDs)).Msg("workspace id reset")
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromResetWorkspaceIDResponseEntityToHTTPResponse(rs))
 	}
@@ -1315,6 +1347,7 @@ func (h *handler) archiveWorkspace() fiber.Handler {
 			now := time.Now()
 			srv.UpdateArchivedAt(&now)
 		}
+		auditOK(c, audit.WorkspaceArchive).Str("workspace_id", c.Params("id")).Msg("workspace archived")
 		c.Status(http.StatusOK)
 		return c.JSON(fiber.Map{"status": "archived"})
 	}
@@ -1365,6 +1398,7 @@ func (h *handler) mergeFork() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
+		auditOK(c, audit.ForkMerge).Str("workspace_id", c.Params("id")).Msg("fork merged into its parent")
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromMergeForkResponseEntityToHTTPResponse(rs))
 	}
@@ -1392,6 +1426,7 @@ func (h *handler) unarchiveWorkspace() fiber.Handler {
 		if srv := h.mcpManager.Get(workspaceID, userID); srv != nil {
 			srv.UpdateArchivedAt(nil)
 		}
+		auditOK(c, audit.WorkspaceUnarchive).Str("workspace_id", c.Params("id")).Msg("workspace unarchived")
 		c.Status(http.StatusOK)
 		return c.JSON(fiber.Map{"status": "unarchived"})
 	}
@@ -1477,6 +1512,7 @@ func (h *handler) getWorkspaceToken() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
+		auditOK(c, audit.WorkspaceTokenIssue).Str("workspace_id", workspaceID).Msg("workspace MCP token issued")
 		return c.JSON(fiber.Map{"token": token})
 	}
 }

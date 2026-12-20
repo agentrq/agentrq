@@ -71,6 +71,7 @@ func TestKillSessionCountsTheStop(t *testing.T) {
 	reg := machinectrl.NewRegistry("pod-a")
 	reg.Add(11, &stubDaemonConn{})
 	c := &killCrud{session: runningSession()}
+	trail := captureAudit(t)
 
 	res, _ := killApp(c, reg).Test(
 		httptest.NewRequest(http.MethodDelete, "/sessions/"+monoflake.ID(500).String(), nil))
@@ -78,6 +79,8 @@ func TestKillSessionCountsTheStop(t *testing.T) {
 	if res.StatusCode != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202", res.StatusCode)
 	}
+	trail.one(map[string]any{"action": "session.kill", "outcome": "success", "actor": "user", "request_source": "api", "user_id": "user-1",
+		"session_id": monoflake.ID(500).String(), "workspace_id": monoflake.ID(70).String(), "machine_id": monoflake.ID(11).String()})
 	if len(c.kills) != 1 {
 		t.Fatalf("counted %d stops, want exactly 1", len(c.kills))
 	}

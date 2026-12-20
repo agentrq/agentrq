@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -23,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 	"gorm.io/gorm"
 )
 
@@ -247,6 +249,7 @@ func (c *controller) SetSkillEnabled(ctx context.Context, req entity.SetSkillEna
 			action = entity.ActionSkillDisable
 		}
 		c.emitSkillEvent(ctx, action, uid, req.WorkspaceID, s.ID)
+		auditSkill(ctx, audit.SkillEnabledUpdate, scope, s).Bool("enabled", req.Enabled).Msg("skill turned on or off")
 		c.GitSyncChanged(ctx, uid)
 	}
 	return &entity.SetSkillEnabledResponse{Skill: fromModelSkill(s, workspaces, scope)}, nil
@@ -411,6 +414,7 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 	if replaced != "" {
 		_ = c.skillStorage.Delete(replaced)
 	}
+	auditSkill(ctx, audit.SkillFileSave, scope, saved).Str("path", path).Bool("created", !exists).Msg("skill file saved")
 	c.GitSyncChanged(ctx, uid)
 	return &entity.SaveSkillFileResponse{
 		Skill: fromModelSkill(saved, workspaces, scope),
@@ -509,6 +513,8 @@ func (c *controller) DeleteSkill(ctx context.Context, req entity.DeleteSkillRequ
 			return err
 		}
 		if len(on[s.ID]) > 0 {
+			// Still on in another workspace: only this one lost it.
+			auditSkill(ctx, audit.SkillDelete, scope, s).Bool("whole", false).Msg("skill removed from a workspace")
 			c.GitSyncChanged(ctx, uid)
 			return nil
 		}
@@ -518,6 +524,7 @@ func (c *controller) DeleteSkill(ctx context.Context, req entity.DeleteSkillRequ
 		return err
 	}
 	c.purge(storageIDs)
+	auditSkill(ctx, audit.SkillDelete, scope, s).Bool("whole", true).Msg("skill deleted")
 	c.GitSyncChanged(ctx, uid)
 	return nil
 }
@@ -555,6 +562,7 @@ func (c *controller) DeleteSkillFile(ctx context.Context, req entity.DeleteSkill
 		return nil, err
 	}
 	c.purge([]string{storageID})
+	auditSkill(ctx, audit.SkillFileDelete, scope, s).Str("path", path).Msg("skill file deleted")
 	c.GitSyncChanged(ctx, uid)
 	return &entity.DeleteSkillFileResponse{Skill: fromModelSkill(saved, on[s.ID], scope)}, nil
 }
@@ -637,6 +645,7 @@ func (c *controller) ImportSkills(ctx context.Context, req entity.ImportSkillsRe
 		}
 		out.Imported = append(out.Imported, fromModelSkill(saved, withWorkspaces(on[saved.ID], workspaces), 0))
 		c.emitSkillEvent(ctx, entity.ActionSkillImport, uid, 0, saved.ID)
+		auditSkill(ctx, audit.SkillImport, 0, saved).Str("source_repo", res.Repo).Bool("replaced", taken).Msg("skill imported")
 	}
 	if len(out.Imported) > 0 {
 		c.GitSyncChanged(ctx, uid)
@@ -804,4 +813,15 @@ func fromModelSkill(s model.Skill, workspaceIDs []int64, scope int64) entity.Ski
 		WorkspaceIDs:     workspaceIDs,
 		WorkspaceEnabled: scope != 0 && slices.Contains(workspaceIDs, scope),
 	}
+}
+
+// auditSkill starts the audit line of a write to the account's skill s: its
+// id and name, which the API's URLs name it by, and the workspace scope
+// names, when one does. A file's content never goes in the trail.
+func auditSkill(ctx context.Context, action audit.Action, scope int64, s model.Skill) *zerolog.Event {
+	e := audit.SuccessFromContext(ctx, action).Str("skill_id", monoflake.ID(s.ID).String()).Str("skill_name", s.Name)
+	if scope != 0 {
+		e = e.Str("workspace_id", monoflake.ID(scope).String())
+	}
+	return e
 }

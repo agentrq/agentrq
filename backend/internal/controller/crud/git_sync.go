@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -195,6 +196,7 @@ func (c *controller) SaveGitSync(ctx context.Context, req entity.SaveGitSyncRequ
 	if err := c.repository.SaveWorkspaceGitSync(ctx, row); err != nil {
 		return nil, err
 	}
+	auditedFor(ctx, audit.GitSyncSave, uid).Str("workspace_id", monoflake.ID(scope).String()).Str("provider", row.Provider).Msg("git sync set")
 	c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionGitSyncSave, UserID: uid, WorkspaceID: scope, ResourceType: entity.ResourceWorkspace, ResourceID: scope, Actor: entity.ActorHuman})
 	c.GitSyncChanged(ctx, uid)
 	return gitSyncView(row), nil
@@ -226,7 +228,11 @@ func (c *controller) DeleteGitSync(ctx context.Context, req entity.GitSyncReques
 	if err != nil {
 		return err
 	}
-	return c.repository.DeleteWorkspaceGitSync(ctx, uid, scope)
+	if err := c.repository.DeleteWorkspaceGitSync(ctx, uid, scope); err != nil {
+		return err
+	}
+	auditedFor(ctx, audit.GitSyncDelete, uid).Str("workspace_id", monoflake.ID(scope).String()).Msg("git sync removed")
+	return nil
 }
 
 func (c *controller) GetTeamGitSync(ctx context.Context, req entity.TeamGitSyncRequest) (*entity.GitSyncResponse, error) {
@@ -262,6 +268,8 @@ func (c *controller) SaveTeamGitSync(ctx context.Context, req entity.SaveTeamGit
 	if err != nil {
 		return nil, teamChangeErr(err)
 	}
+	auditedFor(ctx, audit.TeamGitSyncSave, req.UserID).Str("team_id", monoflake.ID(req.TeamID).String()).
+		Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).Str("provider", row.Provider).Msg("team git sync set")
 	c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionTeamGitSyncSave, UserID: req.UserID, ResourceType: entity.ResourceTeam, ResourceID: req.TeamID, Actor: entity.ActorHuman})
 	c.GitSyncChanged(ctx, req.UserID)
 	out := gitSyncView(teamGitJob(row).WorkspaceGitSync)
@@ -272,7 +280,12 @@ func (c *controller) SaveTeamGitSync(ctx context.Context, req entity.SaveTeamGit
 func (c *controller) DeleteTeamGitSync(ctx context.Context, req entity.TeamGitSyncRequest) (int64, error) {
 	next, err := c.repository.DeleteTeamWorkspaceGitSync(ctx, req.UserID, req.TeamID, req.TeamWorkspaceID, req.Version,
 		model.TeamManagementActivity{ID: c.idgen.NextID(), CreatedAt: time.Now()})
-	return next, teamChangeErr(err)
+	if err != nil {
+		return next, teamChangeErr(err)
+	}
+	auditedFor(ctx, audit.TeamGitSyncDelete, req.UserID).Str("team_id", monoflake.ID(req.TeamID).String()).
+		Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).Msg("team git sync removed")
+	return next, nil
 }
 
 // teamChangeErr is a team change refused on the team's version answered

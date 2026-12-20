@@ -20,6 +20,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 type (
@@ -116,15 +118,19 @@ func (c *controller) processEvent(ctx context.Context, ev entity.EventPublishedP
 	}
 
 	for _, trigger := range triggers {
+		// Whatever the trigger makes is the server's work for its owner, set
+		// off by an event: the add-on's too, so its own lines say so.
+		tctx := audit.ContextWithClient(ctx, audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceEvent,
+			UserID: monoflake.ID(trigger.UserID).String()})
 		// Deliberately not carrying the workflow onto these tasks. A global
 		// subscriber is outside the workflow, so its own chain continues
 		// through global triggers; inheriting the workflow would drag an
 		// unrelated pipeline into a graph that never declared it.
 		if trigger.TargetKind != "" {
-			c.fireTarget(ctx, trigger, ev, faqText)
+			c.fireTarget(tctx, trigger, ev, faqText)
 			continue
 		}
-		c.createTriggeredTask(ctx, trigger, ev, faqText)
+		c.createTriggeredTask(tctx, trigger, ev, faqText)
 	}
 }
 
@@ -145,7 +151,9 @@ func (c *controller) processWorkflowEvent(ctx context.Context, ev entity.EventPu
 	}
 
 	for _, step := range steps {
-		c.createWorkflowTask(ctx, step, ev, faqText)
+		sctx := audit.ContextWithClient(ctx, audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceWorkflowStep,
+			UserID: monoflake.ID(step.UserID).String()})
+		c.createWorkflowTask(sctx, step, ev, faqText)
 	}
 }
 
@@ -204,6 +212,9 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 		zlog.Warn().Err(err).Int64("triggerID", trigger.ID).Msg("[event-consumer] failed to create task")
 		return
 	}
+	audit.SuccessFromContext(ctx, audit.EventTriggerFire).Str("event_trigger_id", monoflake.ID(trigger.ID).String()).
+		Str("event_id", monoflake.ID(ev.EventID).String()).Str("workspace_id", monoflake.ID(trigger.WorkspaceID).String()).
+		Str("task_id", monoflake.ID(created.ID).String()).Msg("event trigger fired")
 
 	c.pubsub.Publish(ctx, pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,
@@ -235,7 +246,11 @@ func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger,
 	t := addon.Trigger{ID: trigger.ID, UserID: trigger.UserID, EventID: trigger.EventID, TargetID: trigger.TargetID, Title: trigger.Title, Body: trigger.Body}
 	if err := c.targets[i].Fire(ctx, t, title, renderTemplate(trigger.Body, ev.Payload, faqText)); err != nil {
 		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Str("target", trigger.TargetKind).Msg("[event-consumer] nothing made, skipping")
+		return
 	}
+	audit.SuccessFromContext(ctx, audit.EventTriggerFire).Str("event_trigger_id", monoflake.ID(trigger.ID).String()).
+		Str("event_id", monoflake.ID(ev.EventID).String()).Str("target_kind", trigger.TargetKind).
+		Str("target_id", monoflake.ID(trigger.TargetID).String()).Msg("event trigger fired")
 }
 
 // targetWorkspace resolves the workspace a trigger or step creates its task in.
@@ -325,6 +340,10 @@ func (c *controller) createWorkflowTask(ctx context.Context, step model.Workflow
 		zlog.Warn().Err(err).Int64("stepID", step.ID).Msg("[event-consumer] failed to create task")
 		return
 	}
+	audit.SuccessFromContext(ctx, audit.WorkflowStepRun).Str("workflow_id", monoflake.ID(step.WorkflowID).String()).
+		Str("workflow_step_id", monoflake.ID(step.ID).String()).Str("event_id", monoflake.ID(ev.EventID).String()).
+		Str("workspace_id", monoflake.ID(step.WorkspaceID).String()).Str("task_id", monoflake.ID(created.ID).String()).
+		Msg("workflow step ran")
 
 	c.pubsub.Publish(ctx, pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,

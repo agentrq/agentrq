@@ -1,0 +1,35 @@
+# Audit logs
+
+> Read before writing to the database, logging a security event, or changing `backend/audit`.
+
+- **Every write is audited by a line of its own, never by its row.** The
+  trail must hold up without the database: a write with no line, or one
+  that leaves only `created_by`/history rows, is a gap an auditor finds.
+  Write it in the **controller**, after the write succeeds, so REST, both MCP
+  servers and add-ons share one line: `audit.SuccessFromContext(ctx, action)`.
+- **The entry point puts the client in ctx; nothing below it names one.**
+  REST (`authMiddleware`, `adminMiddleware`), the workspace MCP, CoreMCP,
+  Slack, the scheduler, the event consumer (`event` / `workflow_step`) each
+  call `audit.ContextWithClient`. A ctx with none writes as `system` /
+  `internal`: add the owner's `user_id` yourself there. A new entry point
+  that forgets it files every change it causes under the server. A Fiber
+  handler passes `c.Context()` or `newContext(c)`, never `c.RequestCtx()`,
+  which has no client.
+- **Every line starts at `audit`'s helpers**, which write `"audit":1`,
+  `action`, `outcome`, `actor` and `request_source`; never a plain zlog line
+  with a label of its own (`TestNoHandWrittenAuditLines` fails on one). A new
+  action is a constant in `actions.go` (security events in `audit.go`),
+  named `resource.verb`.
+- **A refusal with a client goes through `ClientFailure`**: past 30 a minute
+  from one address it writes one `audit.suppressed` line and then nothing,
+  so a flood cannot fill the log. Tests that refuse often call
+  `ResetRefusalLimits`.
+- **Built on zlog's global logger at each call**, never one copied at start:
+  `svclog.Setup` replaces it after `init`, and tests swap it. It allocates
+  nothing (`TestAnAuditLineAllocatesNothing`), nor does
+  `monoflake.ID(x).String()`, so ids go in as base62, as the API shows them.
+- **Ids only, never content**: no email, name, title, body, token, tool
+  argument or client-sent text; `reason` is a fixed code. A config change
+  logs settings before and after, `appconfig` masking secrets, addresses
+  (domain kept) and user names.
+- **Public, not `internal/`**, so agentrq-pro's add-ons log through it too.

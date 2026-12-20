@@ -9,7 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gorilla/websocket"
+	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -142,22 +144,22 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the contents of files. Recording them would build the most sensitive log
 	// in the system to answer a question nobody asked. That a person opened
 	// this session, and when they left, is the fact worth keeping.
-	log.Info().
-		Int64("user_id", at.UserID).
+	audit.RequestSuccess(r, audit.TerminalAttach, audit.ActorUser, audit.RequestSourceAPI).
+		Str("user_id", monoflake.ID(at.UserID).String()).
 		Uint64("session_id", sessionID).
-		Int64("machine_id", at.MachineID).
-		Msg("[audit] terminal attached")
+		Str("machine_id", monoflake.ID(at.MachineID).String()).
+		Msg("terminal attached")
 	if h.OnAttach != nil {
 		h.OnAttach(r, sessionID, at)
 	}
 	defer func() {
 		h.Relay.Detach(sessionID, conn)
 		_ = conn.Close()
-		log.Info().
-			Int64("user_id", at.UserID).
+		audit.RequestSuccess(r, audit.TerminalDetach, audit.ActorUser, audit.RequestSourceAPI).
+			Str("user_id", monoflake.ID(at.UserID).String()).
 			Uint64("session_id", sessionID).
-			Int64("machine_id", at.MachineID).
-			Msg("[audit] terminal detached")
+			Str("machine_id", monoflake.ID(at.MachineID).String()).
+			Msg("terminal detached")
 		// Counted in the same defer as the audit line, so the two cannot
 		// disagree about whether somebody left: every way out of this handler
 		// after the attach runs both or neither.

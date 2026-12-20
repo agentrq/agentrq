@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -164,6 +165,8 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 		}
 		if err := tokens.ValidateOAuthConsentToken(r.PostForm.Get("consent"), req.UserID, consent); err != nil {
 			zlog.Warn().Err(err).Msg("OAuth consent refused: the posted token is expired, forged or for another request")
+			audit.RequestFailure(r, audit.OAuthConsent, audit.ActorUser, via(req), "invalid_consent_token").
+				Str("user_id", req.UserID).Str("client_id", req.Client.ID).Msg("OAuth consent refused")
 			http.Error(w, "This approval has expired or does not match this request. Go back to the app and connect again.", http.StatusBadRequest)
 			return
 		}
@@ -190,11 +193,11 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 				return
 			}
 			http.Redirect(w, r, RedirectURL(redirectURI, url.Values{"code": {code}, "state": {req.State}}), http.StatusFound)
-			decided(req, true, choice)
+			decided(r, req, true, choice)
 		case DecisionDeny:
 			// RFC 6749 §4.1.2.1: the client learns the person said no.
 			http.Redirect(w, r, RedirectURL(redirectURI, url.Values{"error": {"access_denied"}, "state": {req.State}}), http.StatusFound)
-			decided(req, false, "")
+			decided(r, req, false, "")
 		default:
 			http.Error(w, "decision must be allow or deny", http.StatusBadRequest)
 		}
@@ -204,7 +207,20 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 	}
 }
 
-func decided(req Request, allowed bool, choice string) {
+// via is the server req asks access to, for its audit lines.
+func via(req Request) string {
+	if req.Resource == auth.SupervisorResource {
+		return audit.RequestSourceCoreMCP
+	}
+	return audit.RequestSourceMCP
+}
+
+// decided audits the person's choice and tells the caller of it. Denying is
+// an outcome the person chose, so it is a success with allowed false.
+func decided(r *http.Request, req Request, allowed bool, choice string) {
+	audit.RequestSuccess(r, audit.OAuthConsent, audit.ActorUser, via(req)).Str("user_id", req.UserID).
+		Str("client_id", req.Client.ID).Str("resource", req.Resource).Bool("allowed", allowed).
+		Str("access", choice).Msg("OAuth consent decided")
 	if req.Decided != nil {
 		req.Decided(allowed, choice)
 	}

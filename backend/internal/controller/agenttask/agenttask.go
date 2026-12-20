@@ -16,6 +16,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -78,6 +79,7 @@ func (c Controller) CreateTask(ctx context.Context, task entity.Task) (entity.Ta
 	row := c.withDefaults(ctx, modelMapper.FromTaskEntityToTaskModel(task))
 	res, err := c.Repo.CreateTask(ctx, row)
 	if err == nil {
+		c.audited(ctx, audit.TaskCreate, res.ID).Msg("task created")
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 			PubSubID: entity.PubSubTopicCRUD,
 			Event: entity.CRUDEvent{
@@ -170,6 +172,7 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 	if err != nil {
 		return updated, err
 	}
+	c.audited(ctx, audit.TaskStatusUpdate, updated.ID).Str("status", status).Msg("task status changed")
 	publish := func(action entity.Action) {
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 			PubSubID: entity.PubSubTopicCRUD,
@@ -208,6 +211,7 @@ func (c Controller) UpdateBody(ctx context.Context, taskID int64, body string) (
 	if err != nil {
 		return entity.Task{}, err
 	}
+	c.audited(ctx, audit.TaskBodyUpdate, updated.ID).Msg("task body changed")
 	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,
 		Event: entity.CRUDEvent{

@@ -69,6 +69,7 @@ func (h *handler) oauth2Callback() fiber.Handler {
 		}
 		started, err := h.startedSignIn(c, oauth2State(p.ID))
 		if err != nil {
+			signInFailed(c, _methodOAuth2, p.ID, "state_expired")
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid state"})
 		}
 		ctx, cancel := newContext(c)
@@ -76,9 +77,11 @@ func (h *handler) oauth2Callback() fiber.Handler {
 
 		user, err := p.Service.Exchange(ctx, c.Query("code"), h.callbackURL(c, oauth2CallbackPath(p.ID)))
 		if errors.Is(err, auth.ErrEmailNotVerified) {
+			signInFailed(c, _methodOAuth2, p.ID, "email_unverified")
 			return h.refuseSignIn(c, "oauth2EmailUnverified")
 		}
 		if err != nil {
+			signInFailed(c, _methodOAuth2, p.ID, "exchange_failed")
 			zlog.Error().Err(err).Str("provider", p.ID).Msg("OAuth2 exchange failed")
 			return sendError(c, err)
 		}
@@ -90,12 +93,15 @@ func (h *handler) oauth2Callback() fiber.Handler {
 			SignUpRegion: started.signUpRegion,
 		})
 		if errors.Is(err, entity.ErrNoAccountInRegion) {
+			signInFailed(c, _methodOAuth2, p.ID, "no_account_in_region")
 			return h.refuseNoAccount(c, started)
 		}
 		if errors.Is(err, entity.ErrLicenseUserLimit) {
+			signInFailed(c, _methodOAuth2, p.ID, "license_user_limit")
 			return h.refuseSignIn(c, "licenseUserLimit")
 		}
 		if err != nil {
+			signInFailed(c, _methodOAuth2, p.ID, "user_sync_failed")
 			zlog.Error().Err(err).Str("provider", p.ID).Msg("Failed to sync OAuth2 user")
 			return sendError(c, err)
 		}
@@ -103,11 +109,12 @@ func (h *handler) oauth2Callback() fiber.Handler {
 		userID := monoflake.ID(dbUser.User.ID).String()
 		tokenString, err := h.tokenSvc.CreateToken(userID, user.Email, user.Name, dbUser.User.Picture)
 		if err != nil {
+			signInFailed(c, _methodOAuth2, p.ID, "token_sign_failed")
 			zlog.Error().Err(err).Str("provider", p.ID).Msg("Failed to sign OAuth2 token")
 			return sendError(c, err)
 		}
 
-		h.signIn(c, tokenString, dbUser.User.ID)
+		h.signIn(c, tokenString, dbUser.User.ID, _methodOAuth2, p.ID)
 		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
 	}
 }

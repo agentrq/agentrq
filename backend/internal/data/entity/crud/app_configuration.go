@@ -11,6 +11,9 @@ import "encoding/json"
 type AppConfiguration struct {
 	Key   string
 	Value json.RawMessage
+	// Changes are the settings an update changed, before and after, with
+	// secrets masked: for the audit trail, never sent to the page.
+	Changes json.RawMessage
 	// Env is the block's settings set in env vars, to show and never to
 	// change; nil for most blocks.
 	Env map[string]any

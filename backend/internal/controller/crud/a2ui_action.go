@@ -23,7 +23,7 @@ const a2uiType = "a2ui"
 
 // SendA2uiAction posts a click on a card's Button as the person's reply, and
 // marks the card answered: a card is answered once.
-func (c *controller) SendA2uiAction(ctx context.Context, req entity.SendA2uiActionRequest) (*entity.SendA2uiActionResponse, error) {
+func (c *controller) sendA2uiAction(ctx context.Context, req entity.SendA2uiActionRequest) (*entity.SendA2uiActionResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
 		return nil, fmt.Errorf("rate limit exceeded")

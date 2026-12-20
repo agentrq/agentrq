@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
@@ -53,6 +54,7 @@ func (h *handler) createBuiltInHook() fiber.Handler {
 		if err != nil {
 			return hookError(c, err)
 		}
+		auditAs(c, audit.AdminHookCreate, audit.ActorAdmin).Str("hook_id", monoflake.ID(hook.ID).String()).Msg("built-in hook created")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusCreated).Send(mapper.FromHookEntityToHTTPResponse(hook))
 	}
@@ -71,6 +73,7 @@ func (h *handler) upgradeBuiltInHook() fiber.Handler {
 		if err != nil {
 			return hookError(c, err)
 		}
+		auditAs(c, audit.AdminHookUpgrade, audit.ActorAdmin).Str("hook_id", c.Params("id")).Msg("built-in hook upgraded")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromHookEntityToHTTPResponse(hook))
 	}
@@ -89,6 +92,7 @@ func (h *handler) setBuiltInHookEnabled() fiber.Handler {
 		if err != nil {
 			return hookError(c, err)
 		}
+		auditAs(c, audit.AdminHookEnable, audit.ActorAdmin).Str("hook_id", c.Params("id")).Bool("enabled", *req.Enabled).Msg("built-in hook turned on or off")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromHookEntityToHTTPResponse(hook))
 	}
@@ -105,6 +109,7 @@ func (h *handler) deleteBuiltInHook() fiber.Handler {
 		if err := h.hooks.DeleteBuiltIn(ctx, id); err != nil {
 			return hookError(c, err)
 		}
+		auditAs(c, audit.AdminHookDelete, audit.ActorAdmin).Str("hook_id", c.Params("id")).Msg("built-in hook deleted")
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }

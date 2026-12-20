@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -114,6 +115,22 @@ func teamRoute(names []string, fn func(c fiber.Ctx, ids []int64) ([]byte, error)
 	}
 }
 
+// auditedTeamRoute is teamRoute, auditing a when fn succeeds, with the
+// path's ids under fields, one for each of names in order.
+func auditedTeamRoute(a audit.Action, names, fields []string, fn func(c fiber.Ctx, ids []int64) ([]byte, error)) fiber.Handler {
+	return teamRoute(names, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+		b, err := fn(c, ids)
+		if err == nil {
+			e := auditOK(c, a)
+			for i, field := range fields {
+				e = e.Str(field, c.Params(names[i]))
+			}
+			e.Msg("team access changed")
+		}
+		return b, err
+	})
+}
+
 // body reads the request's JSON body into v; errBadRequest when it is not
 // JSON.
 func body(c fiber.Ctx, v any) error {
@@ -158,6 +175,16 @@ var (
 	teamPathTeamWS       = []string{"teamId", "teamWorkspaceId"}
 )
 
+// The audit fields a path's ids are written under, in the path's order.
+var (
+	auditTeam         = []string{"team_id"}
+	auditMember       = []string{"team_id", "target_user_id"}
+	auditInvitation   = []string{"team_id", "invitation_id"}
+	auditMyInvitation = []string{"invitation_id"}
+	auditWorkspace    = []string{"workspace_id", "team_id"}
+	auditPanoDoc      = []string{"pano_doc_id", "team_id"}
+)
+
 func (h *handler) listTeams() fiber.Handler {
 	return teamRoute(teamPathNone, func(c fiber.Ctx, _ []int64) ([]byte, error) {
 		ctx, cancel := newContext(c)
@@ -179,6 +206,7 @@ func (h *handler) createTeam() fiber.Handler {
 		if err != nil {
 			return teamError(c, err)
 		}
+		auditOK(c, audit.TeamCreate).Str("team_id", monoflake.ID(team.ID).String()).Msg("team access changed")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusCreated).Send(mapper.FromTeamEntityToHTTPResponse(team))
 	}
@@ -211,7 +239,7 @@ func (h *handler) renameTeam() fiber.Handler {
 }
 
 func (h *handler) deleteTeam() fiber.Handler {
-	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.TeamDelete, teamPathTeam, auditTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := queryChange(c, ids[0])
 		if err != nil {
 			return nil, err
@@ -234,7 +262,7 @@ func (h *handler) listTeamMembers() fiber.Handler {
 // removeTeamMember answers the team's version, or no content when the
 // caller removed themself: they no longer see the team.
 func (h *handler) removeTeamMember() fiber.Handler {
-	return teamRoute(teamPathMember, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.TeamMemberRemove, teamPathMember, auditMember, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := queryChange(c, ids[0])
 		if err != nil {
 			return nil, err
@@ -250,7 +278,7 @@ func (h *handler) removeTeamMember() fiber.Handler {
 }
 
 func (h *handler) leaveTeam() fiber.Handler {
-	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.TeamLeave, teamPathTeam, auditTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := bodyChange(c, ids[0])
 		if err != nil {
 			return nil, err
@@ -289,13 +317,15 @@ func (h *handler) createTeamInvitation() fiber.Handler {
 		if err != nil {
 			return teamError(c, err)
 		}
+		auditOK(c, audit.TeamInvitationCreate).Str("team_id", c.Params("teamId")).
+			Str("invitation_id", monoflake.ID(rs.Invitation.ID).String()).Msg("team access changed")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusCreated).Send(mapper.FromCreateTeamInvitationEntityToHTTPResponse(rs))
 	}
 }
 
 func (h *handler) revokeTeamInvitation() fiber.Handler {
-	return teamRoute(teamPathInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.TeamInvitationRevoke, teamPathInvitation, auditInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := queryChange(c, ids[0])
 		if err != nil {
 			return nil, err
@@ -356,12 +386,15 @@ func (h *handler) acceptInvitation() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		team, err := h.teams.AcceptInvitation(ctx, sessionUser(c), rq.Token)
+		if err == nil {
+			auditOK(c, audit.TeamInvitationAccept).Str("team_id", monoflake.ID(team.ID).String()).Msg("team access changed")
+		}
 		return mapper.FromTeamEntityToHTTPResponse(team), err
 	})
 }
 
 func (h *handler) acceptInvitationByID() fiber.Handler {
-	return teamRoute(teamPathMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.TeamInvitationAccept, teamPathMyInvitation, auditMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		team, err := h.teams.AcceptInvitationByID(ctx, sessionUser(c), ids[0])
@@ -370,7 +403,7 @@ func (h *handler) acceptInvitationByID() fiber.Handler {
 }
 
 func (h *handler) declineInvitation() fiber.Handler {
-	return teamRoute(teamPathMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.TeamInvitationDecline, teamPathMyInvitation, auditMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		return nil, h.teams.DeclineInvitation(ctx, sessionUser(c), ids[0])
@@ -387,7 +420,7 @@ func (h *handler) listWorkspaceShares() fiber.Handler {
 }
 
 func (h *handler) shareWorkspace() fiber.Handler {
-	return teamRoute(teamPathShare, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.WorkspaceShare, teamPathShare, auditWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		var rq view.ShareWorkspaceRequest
 		if err := body(c, &rq); err != nil {
 			return nil, err
@@ -434,7 +467,7 @@ func (h *handler) setTeamWorkspace() fiber.Handler {
 }
 
 func (h *handler) unshareWorkspace() fiber.Handler {
-	return teamRoute(teamPathShare, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.WorkspaceUnshare, teamPathShare, auditWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := queryChange(c, ids[1])
 		if err != nil {
 			return nil, err
@@ -456,7 +489,7 @@ func (h *handler) listPanoDocShares() fiber.Handler {
 }
 
 func (h *handler) sharePanoDoc() fiber.Handler {
-	return teamRoute(teamPathShare, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.PanoShare, teamPathShare, auditPanoDoc, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := bodyChange(c, ids[1])
 		if err != nil {
 			return nil, err
@@ -469,7 +502,7 @@ func (h *handler) sharePanoDoc() fiber.Handler {
 }
 
 func (h *handler) unsharePanoDoc() fiber.Handler {
-	return teamRoute(teamPathShare, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return auditedTeamRoute(audit.PanoUnshare, teamPathShare, auditPanoDoc, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := queryChange(c, ids[1])
 		if err != nil {
 			return nil, err

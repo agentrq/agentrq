@@ -10,6 +10,9 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
@@ -68,7 +71,22 @@ func (b Tools) AllowAlways(ctx context.Context, workspaceID, userID int64, origi
 	if slices.Contains(names, tool) {
 		return nil
 	}
-	return b.Repo.SetSiteShareAlwaysAllow(ctx, r.ID, append(names, tool))
+	if err := b.Repo.SetSiteShareAlwaysAllow(ctx, r.ID, append(names, tool)); err != nil {
+		return err
+	}
+	auditSite(ctx, audit.SiteToolAllowAlways, workspaceID, userID, tool).Msg("site tool allowed always")
+	return nil
+}
+
+// auditSite starts the audit line of a site tool's use: the workspace and the
+// tool's name. Never the site's address, nor what the tool was given or
+// answered. The account is named when ctx's client names none.
+func auditSite(ctx context.Context, a audit.Action, workspaceID, userID int64, tool string) *zerolog.Event {
+	e := audit.SuccessFromContext(ctx, a)
+	if client, ok := audit.ClientFromContext(ctx); !ok || client.UserID == "" {
+		e = e.Str("user_id", monoflake.ID(userID).String())
+	}
+	return e.Str("workspace_id", monoflake.ID(workspaceID).String()).Str("tool", tool)
 }
 
 // Call routes through this instance's hub. A browser whose socket another
@@ -81,6 +99,8 @@ func (b Tools) Call(ctx context.Context, userID int64, share entity.SiteShare, t
 	if err != nil {
 		return "", nil, err
 	}
+	// The page ran it: a tool that reported a failure was still called.
+	auditSite(ctx, audit.SiteToolCall, share.WorkspaceID, userID, tool).Bool("tool_failed", f.Error != "").Msg("site tool called")
 	if f.Error != "" {
 		return "", nil, &sitetools.ToolFailedError{Message: f.Error}
 	}

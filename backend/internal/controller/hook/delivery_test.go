@@ -99,9 +99,9 @@ func (r *repo) ListLatestHookDeliveries(ctx context.Context, userID int64) ([]mo
 	return r.Repository.ListLatestHookDeliveries(ctx, userID)
 }
 
-func (r *repo) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) error {
+func (r *repo) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) (int64, error) {
 	if err := r.err("DeleteHookDeliveriesBefore"); err != nil {
-		return err
+		return 0, err
 	}
 	return r.Repository.DeleteHookDeliveriesBefore(ctx, before)
 }

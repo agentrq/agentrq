@@ -917,6 +917,7 @@ func TestHandleSlackEventRepliesWithoutAttachmentsItCannotFetch(t *testing.T) {
 	var got entity.ReplyToTaskRequest
 	f.crud.replyToTaskFunc = func(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 		got = req
+		expectSlackClient(t, ctx, 100)
 		return &entity.ReplyToTaskResponse{}, nil
 	}
 	f.expectMentionThread(authorizedLink(t, 42), nil)
@@ -1140,6 +1141,7 @@ func TestHandleSlashCommandHoldsTheAgentWhileItIsBusy(t *testing.T) {
 				if entity.GetOrigin(ctx) != entity.OriginSlack {
 					t.Errorf("origin = %v, want slack", entity.GetOrigin(ctx))
 				}
+				expectSlackClient(t, ctx, 100)
 				return &entity.CreateTaskResponse{Task: entity.Task{ID: newID, Body: req.Task.Body, Attachments: []entity.Attachment{
 					{ID: "A1", Filename: "spec.md", MimeType: "text/markdown"},
 					{Filename: "unsaved.txt"},

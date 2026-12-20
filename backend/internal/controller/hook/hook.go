@@ -14,11 +14,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -98,7 +101,7 @@ type Repository interface {
 	ListHookDeliveries(ctx context.Context, registrationID, userID, beforeID int64, limit int) ([]model.HookDelivery, error)
 	ListLatestHookDeliveries(ctx context.Context, userID int64) ([]model.HookDelivery, error)
 	ReplayHookDelivery(ctx context.Context, id, registrationID, userID int64, now time.Time) error
-	DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) error
+	DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) (int64, error)
 }
 
 // Runner reads a module's manifest and runs it; hookrunner.Service is one.
@@ -216,21 +219,46 @@ func (c *controller) CreateOwn(ctx context.Context, userID int64, wasm []byte) (
 	if err := c.ownHooksAllowed(); err != nil {
 		return entity.Hook{}, err
 	}
-	return c.create(ctx, userID, wasm)
+	h, err := c.create(ctx, userID, wasm)
+	if err != nil {
+		return entity.Hook{}, err
+	}
+	auditOwn(ctx, audit.HookCreate, userID, h.ID).Str("sha256", h.SHA256).Msg("hook added")
+	return h, nil
 }
 
 func (c *controller) UpgradeOwn(ctx context.Context, userID, id int64, wasm []byte) (entity.Hook, error) {
 	if err := c.ownHooksAllowed(); err != nil {
 		return entity.Hook{}, err
 	}
-	return c.upgrade(ctx, userID, id, wasm)
+	h, err := c.upgrade(ctx, userID, id, wasm)
+	if err != nil {
+		return entity.Hook{}, err
+	}
+	auditOwn(ctx, audit.HookUpgrade, userID, h.ID).Str("sha256", h.SHA256).Msg("hook upgraded")
+	return h, nil
 }
 
 func (c *controller) DeleteOwn(ctx context.Context, userID, id int64) error {
 	if err := c.ownHooksAllowed(); err != nil {
 		return err
 	}
-	return c.delete(ctx, userID, id)
+	if err := c.delete(ctx, userID, id); err != nil {
+		return err
+	}
+	auditOwn(ctx, audit.HookDelete, userID, id).Msg("hook deleted")
+	return nil
+}
+
+// auditOwn starts the audit line of a change to an account's own hook: its
+// module is named by id and digest, never by what it says it is. The account
+// is named when ctx's client names none.
+func auditOwn(ctx context.Context, a audit.Action, userID, hookID int64) *zerolog.Event {
+	e := audit.SuccessFromContext(ctx, a)
+	if client, ok := audit.ClientFromContext(ctx); !ok || client.UserID == "" {
+		e = e.Str("user_id", monoflake.ID(userID).String())
+	}
+	return e.Str("hook_id", monoflake.ID(hookID).String())
 }
 
 func (c *controller) ownHooksAllowed() error {

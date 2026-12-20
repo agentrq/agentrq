@@ -17,6 +17,7 @@ import (
 	"github.com/robfig/cron/v3"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
@@ -115,6 +116,10 @@ func (s *service) RunOnce(ctx context.Context) error {
 	}
 
 	deleted += s.sweepAttachments(cutoff)
+	if deleted > 0 {
+		// One line a run: files are named by content, never written here.
+		audit.SuccessFromContext(ctx, audit.AttachmentCleanup).Int("deleted", deleted).Msg("old attachments deleted")
+	}
 
 	zlog.Info().
 		Int("deleted", deleted).

@@ -37,6 +37,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -44,6 +45,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
+	"github.com/mustafaturan/monoflake"
 )
 
 // maxName is the longest team name, in characters.
@@ -343,6 +345,7 @@ func (c *controller) RenameTeam(ctx context.Context, ch entity.TeamChange, name 
 	if err != nil {
 		return entity.Team{}, fromRepo(err)
 	}
+	audit.SuccessFromContext(ctx, audit.TeamRename).Str("team_id", monoflake.ID(ch.TeamID).String()).Msg("team renamed")
 	t, err := c.team(ctx, ch.TeamID)
 	if err != nil {
 		return entity.Team{}, err

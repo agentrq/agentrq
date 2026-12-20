@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
+	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 	"gorm.io/gorm"
 )
 
@@ -249,6 +252,8 @@ func (c *controller) SaveWorkspaceTeamSkillFile(ctx context.Context, req entity.
 	if created {
 		c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillCreate, uid, a.WorkspaceID, teamID, rs.Skill.ID)
 	}
+	auditTeamSkill(ctx, audit.TeamSkillFileSave, a.WorkspaceID, teamID, rs.Skill).Str("path", rs.File.Path).
+		Bool("created", created).Msg("team skill file saved")
 	c.GitSyncChanged(ctx, uid)
 	return rs, nil
 }
@@ -345,6 +350,7 @@ func (c *controller) DeleteWorkspaceTeamSkill(ctx context.Context, req entity.Wo
 	if gone {
 		c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillDelete, uid, a.WorkspaceID, teamID, t.ID)
 	}
+	auditTeamSkill(ctx, audit.TeamSkillDelete, a.WorkspaceID, teamID, t).Bool("whole", gone).Msg("team skill deleted for a workspace")
 	c.GitSyncChanged(ctx, uid)
 	return &entity.OptOutTeamSkillResponse{Deleted: gone}, nil
 }
@@ -377,6 +383,7 @@ func (c *controller) deleteTeamSkillFile(ctx context.Context, a base.TeamSkillAc
 		return nil, teamSkillErr(err, t.Name)
 	}
 	c.purge([]string{storageID})
+	auditTeamSkill(ctx, audit.TeamSkillFileDelete, a.WorkspaceID, t.TeamID, t).Str("path", path).Msg("team skill file deleted")
 	t.Skill = fromModelSkill(saved, nil, 0)
 	return &t, nil
 }
@@ -397,6 +404,9 @@ func (c *controller) SetWorkspaceTeamSkill(ctx context.Context, req entity.SetWo
 		action = entity.ActionTeamSkillOptOut
 	}
 	c.emitTeamSkillEvent(ctx, action, uid, a.WorkspaceID, teamID, req.SkillID)
+	audit.SuccessFromContext(ctx, audit.WorkspaceTeamSkillSet).Str("team_id", monoflake.ID(teamID).String()).
+		Str("skill_id", monoflake.ID(req.SkillID).String()).Str("workspace_id", monoflake.ID(a.WorkspaceID).String()).
+		Bool("on", req.On).Msg("team skill turned on or off for a workspace")
 	c.GitSyncChanged(ctx, uid)
 	rows, err := c.repository.ListWorkspaceTeamSkills(ctx, a.WorkspaceID, "", false)
 	if err != nil {
@@ -460,6 +470,9 @@ func (c *controller) GiveSkillToTeam(ctx context.Context, req entity.GiveSkillTo
 	}
 	c.purge(replaced)
 	c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillGive, uid, a.WorkspaceID, teamID, s.ID)
+	audit.SuccessFromContext(ctx, audit.SkillGiveToTeam).Str("skill_id", monoflake.ID(s.ID).String()).Str("skill_name", s.Name).
+		Str("team_id", monoflake.ID(teamID).String()).Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).
+		Str("workspace_id", monoflake.ID(a.WorkspaceID).String()).Msg("skill given to a team")
 	c.GitSyncChanged(ctx, uid)
 	r, err := c.repository.GetWorkspaceTeamSkill(ctx, a.WorkspaceID, name)
 	if err != nil {
@@ -542,6 +555,8 @@ func (c *controller) SaveTeamSkillFile(ctx context.Context, req entity.SaveTeamS
 	if created {
 		c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillCreate, req.UserID, 0, teamID, rs.Skill.ID)
 	}
+	auditTeamSkill(ctx, audit.TeamSkillFileSave, 0, teamID, rs.Skill).Str("path", rs.File.Path).
+		Bool("created", created).Msg("team skill file saved")
 	c.GitSyncChanged(ctx, req.UserID)
 	return rs, nil
 }
@@ -560,7 +575,8 @@ func (c *controller) DeleteTeamSkillFile(ctx context.Context, req entity.TeamSki
 
 // DeleteTeamSkill deletes one of the team's skills for every workspace.
 func (c *controller) DeleteTeamSkill(ctx context.Context, req entity.TeamSkillsRequest) error {
-	if _, err := c.teamSkill(ctx, req); err != nil {
+	t, err := c.teamSkill(ctx, req)
+	if err != nil {
 		return err
 	}
 	teamID, storageIDs, err := c.repository.DeleteTeamSkill(ctx, c.memberAccess(req), req.SkillID)
@@ -569,6 +585,7 @@ func (c *controller) DeleteTeamSkill(ctx context.Context, req entity.TeamSkillsR
 	}
 	c.purge(storageIDs)
 	c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillDelete, req.UserID, 0, teamID, req.SkillID)
+	auditTeamSkill(ctx, audit.TeamSkillDelete, 0, teamID, t).Bool("whole", true).Msg("team skill deleted")
 	c.GitSyncChanged(ctx, req.UserID)
 	return nil
 }
@@ -626,6 +643,8 @@ func (c *controller) ImportTeamSkills(ctx context.Context, req entity.ImportTeam
 			continue
 		}
 		out.Imported = append(out.Imported, saved)
+		auditTeamSkill(ctx, audit.TeamSkillImport, 0, saved.TeamID, saved).Str("source_repo", res.Repo).
+			Bool("replaced", taken).Msg("team skill imported")
 	}
 	if len(out.Imported) > 0 {
 		c.GitSyncChanged(ctx, req.UserID)
@@ -670,4 +689,17 @@ func (c *controller) importTeamSkill(ctx context.Context, a base.TeamSkillAccess
 		c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillCreate, a.UserID, 0, teamID, s.ID)
 	}
 	return entity.TeamSkill{Skill: fromModelSkill(s, nil, 0), TeamID: teamID, TeamWorkspaceID: teamWorkspaceID, TeamWorkspaceName: existing.TeamWorkspaceName, On: true}, nil
+}
+
+// auditTeamSkill starts the audit line of a write to team skill t: its id
+// and name, its team and team workspace, and the workspace whose agent or
+// owner wrote it, 0 from the team's page. A file's content never goes in
+// the trail.
+func auditTeamSkill(ctx context.Context, action audit.Action, workspaceID, teamID int64, t entity.TeamSkill) *zerolog.Event {
+	e := audit.SuccessFromContext(ctx, action).Str("skill_id", monoflake.ID(t.ID).String()).Str("skill_name", t.Name).
+		Str("team_id", monoflake.ID(teamID).String()).Str("team_workspace_id", monoflake.ID(t.TeamWorkspaceID).String())
+	if workspaceID != 0 {
+		e = e.Str("workspace_id", monoflake.ID(workspaceID).String())
+	}
+	return e
 }

@@ -41,7 +41,7 @@ type handOffDivider struct {
 // follow-up, forgets the session the task last ran on, and puts the task back
 // to notstarted, so the new agent is handed it as any task, and reads the
 // thread with task get. Handing back to an earlier agent starts afresh.
-func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequest) (*entity.HandOffTaskResponse, error) {
+func (c *controller) handOffTask(ctx context.Context, req entity.HandOffTaskRequest) (*entity.HandOffTaskResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
 		return nil, errRateLimited

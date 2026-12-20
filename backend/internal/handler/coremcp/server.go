@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -561,6 +562,8 @@ func (s *WorkspaceServer) handleMergeFork(ctx context.Context, req *mcp.CallTool
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
+	audit.Success(audit.ForkMerge, audit.ActorAgent, audit.RequestSourceCoreMCP).Str("user_id", getUserID(ctx)).
+		Str("workspace_id", args.WorkspaceID).Msg("fork merged into its parent")
 
 	return textResponse(string(apiMapper.FromMergeForkResponseEntityToHTTPResponse(res))), nil, nil
 }

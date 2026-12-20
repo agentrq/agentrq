@@ -14,12 +14,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -93,6 +95,13 @@ func throttled(format string, a ...any) error {
 	return &entity.HookError{Kind: entity.HookThrottled, Message: fmt.Sprintf(format, a...)}
 }
 
+// refusedRequest starts the audit line of a request to a hook URL refused for
+// reason. The client never learns the reason; the log does.
+func refusedRequest(in entity.HookIncoming, reason string) *zerolog.Event {
+	return audit.ClientFailure(in.Peer, audit.HookRequest, audit.ActorService, audit.RequestSourceWebhook, reason).
+		Str("registration_id", monoflake.ID(in.RegistrationID).String())
+}
+
 // Receive checks a request to a hook URL and queues it, returning the
 // delivery's id. An unknown or turned off registration and a wrong token are
 // all ErrNotFound, so a guessed id tells nothing.
@@ -102,6 +111,7 @@ func (c *controller) Receive(ctx context.Context, in entity.HookIncoming) (int64
 	}
 	now := c.now()
 	if c.q.failures.full(in.Peer, now) {
+		refusedRequest(in, "rate_limited").Msg("hook request refused")
 		return 0, throttled("too many requests with a wrong token")
 	}
 	reg, err := c.repo.GetHookRegistrationByID(ctx, in.RegistrationID)
@@ -112,10 +122,12 @@ func (c *controller) Receive(ctx context.Context, in entity.HookIncoming) (int64
 		// The compare a live id would cost, so the time tells nothing either.
 		_ = compareHash(dummyHash(), []byte(in.Token))
 		c.q.failures.add(in.Peer, now)
+		refusedRequest(in, "unknown_registration").Msg("hook request refused")
 		return 0, base.ErrNotFound
 	}
 	if !c.tokenMatches(reg.TokenHash, in.Token) {
 		c.q.failures.add(in.Peer, now)
+		refusedRequest(in, "invalid_token").Str("user_id", monoflake.ID(reg.UserID).String()).Msg("hook request refused")
 		return 0, base.ErrNotFound
 	}
 	if !c.q.requests.add(monoflake.ID(reg.ID).String(), now) {
@@ -137,6 +149,11 @@ func (c *controller) Receive(ctx context.Context, in entity.HookIncoming) (int64
 	if err := c.repo.CreateHookDelivery(ctx, d); err != nil {
 		return 0, err
 	}
+	// Accepted: a provider's request, which no session carries, so the owner
+	// is named here. Its body is the provider's content: only its digest is.
+	audit.Success(audit.HookRequest, audit.ActorService, audit.RequestSourceWebhook).Str("ip", in.Peer).
+		Str("user_id", monoflake.ID(reg.UserID).String()).Str("registration_id", monoflake.ID(reg.ID).String()).
+		Str("delivery_id", monoflake.ID(d.ID).String()).Msg("hook request accepted")
 	c.nudge()
 	return d.ID, nil
 }
@@ -210,6 +227,8 @@ func (c *controller) ReplayDelivery(ctx context.Context, userID, registrationID,
 	if err := c.repo.ReplayHookDelivery(ctx, id, registrationID, userID, c.now()); err != nil {
 		return err
 	}
+	auditOwn(ctx, audit.HookDeliveryReplay, userID, reg.HookID).Str("registration_id", monoflake.ID(registrationID).String()).
+		Str("delivery_id", monoflake.ID(id).String()).Msg("hook delivery replayed")
 	c.nudge()
 	return nil
 }
@@ -245,8 +264,13 @@ func (c *controller) Start(ctx context.Context) {
 }
 
 func (c *controller) sweep(ctx context.Context) {
-	if err := c.repo.DeleteHookDeliveriesBefore(ctx, c.now().Add(-c.retention)); err != nil {
+	n, err := c.repo.DeleteHookDeliveriesBefore(ctx, c.now().Add(-c.retention))
+	if err != nil {
 		zlog.Error().Err(err).Msg("hooks: delete old deliveries")
+	}
+	// The deliveries are gone even when their dedup keys were not.
+	if n > 0 {
+		audit.SuccessFromContext(ctx, audit.HookDeliverySweep).Int64("deleted", n).Msg("old hook deliveries deleted")
 	}
 }
 

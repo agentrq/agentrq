@@ -188,7 +188,7 @@ type Repository interface {
 	ListHookDeliveries(ctx context.Context, registrationID, userID, beforeID int64, limit int) ([]model.HookDelivery, error)
 	ListLatestHookDeliveries(ctx context.Context, userID int64) ([]model.HookDelivery, error)
 	ReplayHookDelivery(ctx context.Context, id, registrationID, userID int64, now time.Time) error
-	DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) error
+	DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) (int64, error)
 
 	// Teams: groups of accounts that read the workspaces their members share
 	// with them. controller/team checks who may do what, except the rules a

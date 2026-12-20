@@ -53,7 +53,7 @@ func (c *controller) ensureActiveWorkspace(ctx context.Context, id int64, userID
 	return w, nil
 }
 
-func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
+func (c *controller) createTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
 	return c.CreateTaskStoring(ctx, req, nil)
 }
 
@@ -535,7 +535,7 @@ func reopenedByMessage(m model.Task) bool {
 	return m.Status == "completed" && m.Assignee != "human"
 }
 
-func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+func (c *controller) respondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
 		return nil, fmt.Errorf("rate limit exceeded")
@@ -666,7 +666,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(latest), Reopened: reopened}, nil
 }
 
-func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
+func (c *controller) updateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
 	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
 		return nil, err
 	}
@@ -730,7 +730,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	return &entity.UpdateTaskStatusResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
-func (c *controller) UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskOrderRequest) (*entity.UpdateTaskOrderResponse, error) {
+func (c *controller) updateTaskOrder(ctx context.Context, req entity.UpdateTaskOrderRequest) (*entity.UpdateTaskOrderResponse, error) {
 	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
 		return nil, err
 	}
@@ -758,7 +758,7 @@ func (c *controller) UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskO
 	return &entity.UpdateTaskOrderResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
-func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTaskAssigneeRequest) (*entity.UpdateTaskAssigneeResponse, error) {
+func (c *controller) updateTaskAssignee(ctx context.Context, req entity.UpdateTaskAssigneeRequest) (*entity.UpdateTaskAssigneeResponse, error) {
 	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
 		return nil, err
 	}
@@ -794,7 +794,7 @@ func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTa
 
 // UpdateTaskTitle renames a task in any status, but only within
 // entity.TaskTitleEditWindow of its creation.
-func (c *controller) UpdateTaskTitle(ctx context.Context, req entity.UpdateTaskTitleRequest) (*entity.UpdateTaskTitleResponse, error) {
+func (c *controller) updateTaskTitle(ctx context.Context, req entity.UpdateTaskTitleRequest) (*entity.UpdateTaskTitleResponse, error) {
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
 		return nil, fmt.Errorf("title is required")
@@ -831,7 +831,7 @@ func (c *controller) UpdateTaskTitle(ctx context.Context, req entity.UpdateTaskT
 	return &entity.UpdateTaskTitleResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
-func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (*entity.MoveTaskResponse, error) {
+func (c *controller) moveTask(ctx context.Context, req entity.MoveTaskRequest) (*entity.MoveTaskResponse, error) {
 	if req.DestinationWorkspaceID == req.WorkspaceID {
 		return nil, fmt.Errorf("task is already in this workspace")
 	}
@@ -891,7 +891,7 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
-func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {
+func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {
 	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
 		return nil, err
 	}
@@ -922,7 +922,7 @@ func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.
 }
 
 // UpdateTaskBody replaces a not started task's body, for a supervisor.
-func (c *controller) UpdateTaskBody(ctx context.Context, req entity.UpdateTaskBodyRequest) (*entity.UpdateTaskBodyResponse, error) {
+func (c *controller) updateTaskBody(ctx context.Context, req entity.UpdateTaskBodyRequest) (*entity.UpdateTaskBodyResponse, error) {
 	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
 		return nil, err
 	}
@@ -953,7 +953,7 @@ func (c *controller) UpdateTaskBody(ctx context.Context, req entity.UpdateTaskBo
 	return &entity.UpdateTaskBodyResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
-func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
+func (c *controller) replyToTask(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	// A reply from Slack skips the per-person limit: Slack signs and caps its
 	// own events, and a reply refused after Slack's event was acknowledged is
@@ -1058,7 +1058,7 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 	return modelMapper.FromTaskModelToTaskEntity(latest), nil
 }
 
-func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error) {
+func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error) {
 	w, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID)
 	if err != nil {
 		return nil, err
@@ -1123,7 +1123,7 @@ func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskReques
 	return &entity.DeleteTaskResponse{}, nil
 }
 
-func (c *controller) UpdateMessageMetadata(ctx context.Context, req entity.UpdateMessageMetadataRequest) error {
+func (c *controller) updateMessageMetadata(ctx context.Context, req entity.UpdateMessageMetadataRequest) error {
 	// Let's verify task access
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	t, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
@@ -1222,7 +1222,7 @@ func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, task
 		}
 	}
 }
-func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateScheduledTaskRequest) (*entity.UpdateScheduledTaskResponse, error) {
+func (c *controller) updateScheduledTask(ctx context.Context, req entity.UpdateScheduledTaskRequest) (*entity.UpdateScheduledTaskResponse, error) {
 	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
 		return nil, err
 	}

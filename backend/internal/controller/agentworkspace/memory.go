@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -180,9 +182,18 @@ func (m Memory) Save(ctx context.Context, name string, content string, version i
 		Version:     version,
 	})
 	if err == nil {
+		m.audited(ctx, audit.MemorySave, rest).Int64("version", mem.Version).Msg("memory saved")
 		m.notify(ctx)
 	}
 	return mem.Version, err
+}
+
+// audited starts the audit line of a write to memory name: the workspace it
+// is the memory of, the one whose agent wrote it (a fork's, writing to its
+// parent's), and the name, its key. Its text never goes in the trail.
+func (m Memory) audited(ctx context.Context, action audit.Action, name string) *zerolog.Event {
+	return audit.SuccessFromContext(ctx, action).Str("workspace_id", monoflake.ID(m.c.contentID).String()).
+		Str("by_workspace_id", monoflake.ID(m.c.workspaceID).String()).Str("memory_name", name)
 }
 
 // notify tells Changed a memory of this workspace changed.
@@ -205,6 +216,7 @@ func (m Memory) Delete(ctx context.Context, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	m.audited(ctx, audit.MemoryDelete, rest).Msg("memory deleted")
 	m.notify(ctx)
 	return true, nil
 }

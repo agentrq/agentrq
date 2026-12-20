@@ -9,6 +9,8 @@ import (
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // invitationExpirySweep is how often expired team invitations are counted.
@@ -30,8 +32,13 @@ func startInvitationExpirySweep(ctx context.Context, c expiredInvitationCounter,
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if n, err := c.CountExpiredInvitations(ctx); err != nil {
+				n, err := c.CountExpiredInvitations(ctx)
+				if err != nil {
 					zlog.Warn().Err(err).Int("counted", n).Msg("team invitation expiry sweep failed")
+				}
+				// What was marked is marked, failed run or not.
+				if n > 0 {
+					audit.SuccessFromContext(ctx, audit.InvitationExpire).Int("expired", n).Msg("team invitations expired")
 				}
 			}
 		}

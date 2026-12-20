@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -169,6 +170,7 @@ func (c *controller) UpdateRegistration(ctx context.Context, userID, id int64, r
 		if err := c.repo.UpdateHookRegistration(ctx, reg); err != nil {
 			return entity.HookRegistration{}, err
 		}
+		auditRegistration(ctx, userID, reg)
 		return c.toRegistrationOf(ctx, reg, h, "")
 	}
 	if !h.Enabled {
@@ -192,7 +194,15 @@ func (c *controller) UpdateRegistration(ctx context.Context, userID, id int64, r
 	if err := c.repo.UpdateHookRegistration(ctx, reg); err != nil {
 		return entity.HookRegistration{}, err
 	}
+	auditRegistration(ctx, userID, reg)
 	return c.toRegistrationOf(ctx, reg, h, "")
+}
+
+// auditRegistration logs a registration's change: which one, and whether it
+// is on. Its name, inputs and routes are content and stay out.
+func auditRegistration(ctx context.Context, userID int64, reg model.HookRegistration) {
+	auditOwn(ctx, audit.HookRegistrationUpdate, userID, reg.HookID).Str("registration_id", monoflake.ID(reg.ID).String()).
+		Bool("enabled", reg.Enabled).Msg("hook registration changed")
 }
 
 func (c *controller) DeleteRegistration(ctx context.Context, userID, id int64) error {
