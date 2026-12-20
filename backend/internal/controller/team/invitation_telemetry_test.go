@@ -174,7 +174,7 @@ func TestTheRepositorySweepFailing(t *testing.T) {
 		// Reading the candidates fails.
 		broken := f.db.Session(&gorm.Session{NewDB: true})
 		if err := broken.Callback().Query().Before("gorm:query").Register("fail_query", func(tx *gorm.DB) {
-			if tx.Statement.Table == "team_invitations" {
+			if tx.Statement.Table == "addon_teams_invitations" {
 				_ = tx.AddError(errDB)
 			}
 		}); err != nil {
@@ -187,7 +187,7 @@ func TestTheRepositorySweepFailing(t *testing.T) {
 
 		// Marking one fails.
 		if err := f.db.Callback().Update().Before("gorm:update").Register("fail_update", func(tx *gorm.DB) {
-			if tx.Statement.Table == "team_invitations" {
+			if tx.Statement.Table == "addon_teams_invitations" {
 				_ = tx.AddError(errDB)
 			}
 		}); err != nil {
@@ -210,9 +210,9 @@ func TestASweepRacingAnotherCountsNothingTwice(t *testing.T) {
 		rs := must(f.c.CreateInvitation(f.ctx, f.ch(bob), "dave@example.com"))
 		late := f.now.Add(InvitationTTL)
 		if err := f.db.Callback().Update().Before("gorm:update").Register("race", func(tx *gorm.DB) {
-			if tx.Statement.Table == "team_invitations" {
+			if tx.Statement.Table == "addon_teams_invitations" {
 				// The other instance marks it between this one's read and update.
-				tx.Session(&gorm.Session{NewDB: true, SkipHooks: true}).Exec("UPDATE team_invitations SET expiry_counted_at = ? WHERE id = ?", late, rs.Invitation.ID)
+				tx.Session(&gorm.Session{NewDB: true, SkipHooks: true}).Exec("UPDATE addon_teams_invitations SET expiry_counted_at = ? WHERE id = ?", late, rs.Invitation.ID)
 			}
 		}); err != nil {
 			t.Fatal(err)

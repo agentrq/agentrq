@@ -107,7 +107,7 @@ func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 
 // teamGitSync is core's team part in Git Sync, as the server wires it.
 func (e *gitSyncEnv) teamGitSync() []GitSyncAddOn {
-	return []GitSyncAddOn{{Name: "teams", GitSync: teamparts.GitSync(e.c.repository, func(ctx context.Context, ev entity.CRUDEvent) { EmitEvent(ctx, e.c.pubsub, ev) })}}
+	return []GitSyncAddOn{{Name: "addon_teams_teams", GitSync: teamparts.GitSync(e.c.repository, func(ctx context.Context, ev entity.CRUDEvent) { EmitEvent(ctx, e.c.pubsub, ev) })}}
 }
 
 func (e *gitSyncEnv) install(t *testing.T, account string, id int64) {
@@ -197,7 +197,7 @@ func TestGitSync_PushesSkillsAndMemory(t *testing.T) {
 	}
 	snap := e.pusher.snap
 	// The team skill is listed as the teams' part, which is on.
-	if !slices.Contains(snap.Skills, gitsync.Entry{ID: "team-only", Path: team + "/team-only", By: "teams"}) || !slices.Equal(snap.Contributors, []string{"teams"}) {
+	if !slices.Contains(snap.Skills, gitsync.Entry{ID: "team-only", Path: team + "/team-only", By: "addon_teams_teams"}) || !slices.Equal(snap.Contributors, []string{"addon_teams_teams"}) {
 		t.Fatalf("the team skill and contributors: %+v, %v", snap.Skills, snap.Contributors)
 	}
 	if snap.ID != monoflake.ID(skWS).String() || len(snap.Skills) != 3 || !slices.Contains(snap.Skills, gitsync.Entry{ID: "deploy", Path: mine + "/deploy"}) ||
@@ -821,7 +821,7 @@ func TestGitSync_ClusterRetriesOnJoinOnly(t *testing.T) {
 
 	// A read that fails queues nothing, and says so; the next join reads
 	// again.
-	failTeamSQL(e.db, "query", "FROM `team_workspace_git_syncs`", 0)
+	failTeamSQL(e.db, "query", "FROM `addon_teams_workspace_git_syncs`", 0)
 	if queued, err := b.GitSyncJoined(ctx, skUser+1000); queued || err == nil {
 		t.Fatalf("a failed read: %v, %v", queued, err)
 	}

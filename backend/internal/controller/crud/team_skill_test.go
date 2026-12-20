@@ -617,7 +617,7 @@ func TestTeamSkills_Failures(t *testing.T) {
 			_, err := e.c.ListWorkspaceTeamSkills(e.ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: skForgn, UserID: skUserStr})
 			return err
 		}, notFound},
-		{"listing the team skills", func(e *teamSkillEnv) { failTeamSQL(e.db, "row", "team_skill_choices", 0) }, list, injected},
+		{"listing the team skills", func(e *teamSkillEnv) { failTeamSQL(e.db, "row", "addon_teams_skill_choices", 0) }, list, injected},
 		{"listing the account's own", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "workspace_skills", 0) }, list, injected},
 		{"listing the team workspaces", func(e *teamSkillEnv) { failTeamSQL(e.db, "row", "team_name", 0) }, list, injected},
 		{"reading through someone else's workspace", nil, getSkill(theirs), notFound},
@@ -636,7 +636,7 @@ func TestTeamSkills_Failures(t *testing.T) {
 			_, err := e.agentSave(skWS, skUserStr, "Bad Name", "", "x", nil)
 			return err
 		}, invalid},
-		{"finding the skill to save", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "team_skill_choices", 0) }, func(e *teamSkillEnv) error {
+		{"finding the skill to save", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "addon_teams_skill_choices", 0) }, func(e *teamSkillEnv) error {
 			_, err := e.agentSave(skWS, skUserStr, "deploy", "a.md", "x", nil)
 			return err
 		}, injected},
@@ -652,7 +652,7 @@ func TestTeamSkills_Failures(t *testing.T) {
 			_, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skUserStr, SkillID: e.deployID})
 			return err
 		}, notFound},
-		{"reading the choice back", func(e *teamSkillEnv) { failTeamSQL(e.db, "row", "team_skill_choices", 0) }, set, injected},
+		{"reading the choice back", func(e *teamSkillEnv) { failTeamSQL(e.db, "row", "addon_teams_skill_choices", 0) }, set, injected},
 		{"reading the account's own back", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "workspace_skills", 0) }, set, injected},
 		{"a skill deleted as it is set", func(e *teamSkillEnv) {
 			done := false
@@ -668,7 +668,7 @@ func TestTeamSkills_Failures(t *testing.T) {
 			return err
 		}, notFound},
 		{"listing the files given", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 0) }, give, injected},
-		{"reading the gift back", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "team_skill_choices", 0) }, give, injected},
+		{"reading the gift back", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "addon_teams_skill_choices", 0) }, give, injected},
 		{"listing a team skill's files", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 0) }, func(e *teamSkillEnv) error {
 			_, err := e.c.GetTeamSkill(e.ctx, member(e))
 			return err
