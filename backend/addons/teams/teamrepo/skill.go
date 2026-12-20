@@ -448,7 +448,7 @@ func (r *Repo) OptOutTeamSkill(ctx context.Context, a SkillAccess, c teammodel.T
 // workspace (the content workspace, for a fork) is shared into, keeping its
 // id: it belongs to no person from then on, and is on wherever the team
 // workspace's shares opt in. files are its files with their content copied
-// to the team workspace's keys. It is refused as addon.ErrNotFound for a skill
+// to the team workspace's keys, by path. It is refused as addon.ErrNotFound for a skill
 // not the account's own or a team workspace the workspace does not reach,
 // ErrSkillCap over maxSkills, and gorm.ErrDuplicatedKey when the team
 // workspace has a skill of its name. It returns the team id and the storage
@@ -478,10 +478,10 @@ func (r *Repo) GiveSkillToTeam(ctx context.Context, a SkillAccess, userID, skill
 		}
 		for _, f := range files {
 			var old []string
-			if err := tx.Model(&SkillFile{}).Where("id = ? AND skill_id = ?", f.ID, s.ID).Pluck("storage_id", &old).Error; err != nil {
+			if err := tx.Model(&SkillFile{}).Where("skill_id = ? AND path = ?", s.ID, f.Path).Pluck("storage_id", &old).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&SkillFile{}).Where("id = ? AND skill_id = ?", f.ID, s.ID).UpdateColumn("storage_id", f.StorageID).Error; err != nil {
+			if err := tx.Model(&SkillFile{}).Where("skill_id = ? AND path = ?", s.ID, f.Path).UpdateColumn("storage_id", f.StorageID).Error; err != nil {
 				return err
 			}
 			replaced = append(replaced, old...)

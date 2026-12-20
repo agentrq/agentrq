@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package crud
 
 import (
 	"context"
@@ -16,7 +16,6 @@ import (
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
@@ -28,9 +27,9 @@ import (
 // An add-on's skill rules are an account skill's: the same names, paths,
 // frontmatter and limits, the limits as skills.* set them at the call.
 func TestAddOnSkillRules(t *testing.T) {
-	r := addOnSkillRules()
-	if r.FileName != "SKILL.md" {
-		t.Errorf("file name %q", r.FileName)
+	r := AddOnSkillRules()
+	if r.FileName != "SKILL.md" || r.MaxNameLength != skill.MaxNameLength {
+		t.Errorf("file name %q, longest name %d", r.FileName, r.MaxNameLength)
 	}
 	if n, err := r.CanonicalName(" PR-Reviewer "); err != nil || n != "pr-reviewer" {
 		t.Errorf("name %q, %v", n, err)
@@ -69,7 +68,7 @@ func TestAddOnSkillRules(t *testing.T) {
 	}
 }
 
-type fakeImporter struct {
+type fakeAddOnImporter struct {
 	uid  int64
 	url  string
 	only []string
@@ -78,7 +77,7 @@ type fakeImporter struct {
 	err  error
 }
 
-func (f *fakeImporter) FetchSkillImport(_ context.Context, uid int64, rawURL string, only []string, list bool) (*skillimport.Result, error) {
+func (f *fakeAddOnImporter) FetchSkillImport(_ context.Context, uid int64, rawURL string, only []string, list bool) (*skillimport.Result, error) {
 	f.uid, f.url, f.only, f.list = uid, rawURL, only, list
 	return f.res, f.err
 }
@@ -86,13 +85,13 @@ func (f *fakeImporter) FetchSkillImport(_ context.Context, uid int64, rawURL str
 // An add-on's import is the account's: what it found, as addon's types,
 // and its refusals with the status the skill routes answer them with.
 func TestAddOnSkillImport(t *testing.T) {
-	imp := &fakeImporter{res: &skillimport.Result{
+	imp := &fakeAddOnImporter{res: &skillimport.Result{
 		Host: "github", Repo: "o/r", Ref: "main", Commit: "abc", TooLarge: true,
 		Skills:     []skillimport.Skill{{Name: "a", Description: "A.", Dir: "skills/a", Files: []skillimport.File{{Path: "SKILL.md", Content: []byte("x")}}}},
 		Skipped:    []skillimport.Skip{{Name: "b", Path: "skills/b", Reason: "too large"}},
 		Candidates: []skillimport.Candidate{{Name: "c", Path: "skills/c", SkillBytes: 9, Reason: "r"}},
 	}}
-	fetch := addOnSkillImport(func() skillImporter { return imp })
+	fetch := AddOnSkillImport(func() AddOnSkillImporter { return imp })
 	got, err := fetch(context.Background(), 7, addon.SkillImportRequest{URL: "https://github.com/o/r", Skills: []string{"skills/a"}, List: true})
 	if err != nil {
 		t.Fatal(err)
@@ -114,8 +113,8 @@ func TestAddOnSkillImport(t *testing.T) {
 		err    error
 		status int
 	}{
-		{&crud.SkillError{Kind: crud.SkillInvalid, Message: "not a repository"}, http.StatusUnprocessableEntity},
-		{&crud.SkillError{Kind: crud.SkillUpstream, Message: "GitHub is down"}, http.StatusBadGateway},
+		{&SkillError{Kind: SkillInvalid, Message: "not a repository"}, http.StatusUnprocessableEntity},
+		{&SkillError{Kind: SkillUpstream, Message: "GitHub is down"}, http.StatusBadGateway},
 		{errors.New("rate limit exceeded"), http.StatusTooManyRequests},
 	} {
 		imp.err = c.err
@@ -132,14 +131,14 @@ func TestAddOnSkillImport(t *testing.T) {
 	}
 }
 
-// fakeAccountSkills keeps files' contents by key, and reads skills from db.
-type fakeAccountSkills struct {
+// fakeAddOnAccountSkills keeps files' contents by key, and reads skills from db.
+type fakeAddOnAccountSkills struct {
 	db     *gorm.DB
 	blobs  map[string][]byte
 	purged []string
 }
 
-func (f *fakeAccountSkills) AccountSkillFiles(_ context.Context, uid int64, name string) (model.Skill, []model.SkillFile, [][]byte, error) {
+func (f *fakeAddOnAccountSkills) AccountSkillFiles(_ context.Context, uid int64, name string) (model.Skill, []model.SkillFile, [][]byte, error) {
 	var s model.Skill
 	if err := f.db.Where("user_id = ? AND workspace_id = 0 AND name = ?", uid, name).Take(&s).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.Skill{}, nil, nil, base.ErrNotFound
@@ -155,7 +154,7 @@ func (f *fakeAccountSkills) AccountSkillFiles(_ context.Context, uid int64, name
 	return s, files, contents, nil
 }
 
-func (f *fakeAccountSkills) WriteAccountSkill(s model.Skill, files []crud.SkillContent) (model.Skill, []model.SkillFile, []string, error) {
+func (f *fakeAddOnAccountSkills) WriteAccountSkill(s model.Skill, files []SkillContent) (model.Skill, []model.SkillFile, []string, error) {
 	var rows []model.SkillFile
 	var keys []string
 	for i, file := range files {
@@ -169,7 +168,7 @@ func (f *fakeAccountSkills) WriteAccountSkill(s model.Skill, files []crud.SkillC
 	return s, rows, keys, nil
 }
 
-func (f *fakeAccountSkills) PurgeSkillBlobs(keys []string) { f.purged = append(f.purged, keys...) }
+func (f *fakeAddOnAccountSkills) PurgeSkillBlobs(keys []string) { f.purged = append(f.purged, keys...) }
 
 // An add-on writes an account skill's files first, creates it in its own
 // transaction, turns it on, reads it back with its files, and deletes it,
@@ -182,9 +181,9 @@ func TestAddOnAccountSkills(t *testing.T) {
 	if err := db.AutoMigrate(&model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.TeamSkillChoice{}); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeAccountSkills{db: db, blobs: map[string][]byte{}}
+	f := &fakeAddOnAccountSkills{db: db, blobs: map[string][]byte{}}
 	id := int64(100)
-	a := addOnAccountSkills(func() accountSkiller { return f }, func() int64 { id++; return id })
+	a := AddOnAccountSkills(func() AddOnAccountSkiller { return f }, func() int64 { id++; return id })
 	ctx := context.Background()
 	files := []addon.SkillFile{{Path: "SKILL.md", Content: []byte("---\ndescription: d\n---\n")}, {Path: "a.md", Content: []byte("a")}}
 

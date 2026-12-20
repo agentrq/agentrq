@@ -51,3 +51,30 @@ func TeamCount(p Publisher) func(ctx context.Context, c addon.Count) {
 		}})
 	}
 }
+
+// TeamSkillChanged tells of a change to a team skill as the server's own
+// team skill code did: action, one of Teams' team skill counts, on the bus
+// about the skill and its team, by an agent when the request came over MCP
+// and else a human, from the request's origin. teamlive tells the team's
+// open pages from it, and telemetry counts it. An action it does not name
+// is not told.
+func TeamSkillChanged(p Publisher) func(ctx context.Context, action string, userID, workspaceID, teamID, skillID int64) {
+	return func(ctx context.Context, action string, userID, workspaceID, teamID, skillID int64) {
+		a, ok := teamActions[action]
+		if !ok {
+			return
+		}
+		actor := entity.ActorHuman
+		origin := entity.GetOrigin(ctx)
+		if origin == entity.OriginMCP {
+			actor = entity.ActorAgent
+		}
+		if origin == entity.OriginInvalid {
+			origin = entity.OriginAPI
+		}
+		_, _ = p.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
+			Action: a, UserID: userID, WorkspaceID: workspaceID, ResourceType: entity.ResourceTeamSkill,
+			ResourceID: skillID, Actor: actor, TeamID: teamID, Origin: origin,
+		}})
+	}
+}

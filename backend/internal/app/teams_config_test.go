@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 )
@@ -158,19 +158,19 @@ func TestTeamsSkillCapDefaultsToAHundred(t *testing.T) {
 	resetLimits(t)
 	var cfg Config
 	cfg.Teams = loadTeams(t, skillCapEnv, "")
-	if err := applyLimits(cfg); err != nil || cfg.Teams.MaxSkillsPerWorkspace != 100 || crud.TeamSkillsPerWorkspace != 100 {
-		t.Errorf("teams.maxSkillsPerWorkspace = %d with no env (%v), and the cap %d; want 100", cfg.Teams.MaxSkillsPerWorkspace, err, crud.TeamSkillsPerWorkspace)
+	if err := applyLimits(cfg); err != nil || cfg.Teams.MaxSkillsPerWorkspace != 100 || teamSkillsPerWorkspace != 100 {
+		t.Errorf("teams.maxSkillsPerWorkspace = %d with no env (%v), and the cap %d; want 100", cfg.Teams.MaxSkillsPerWorkspace, err, teamSkillsPerWorkspace)
 	}
 }
 
 func TestTeamsSkillCapComesFromTheEnv(t *testing.T) {
-	for env, want := range map[string]int{"7": 7, "0": crud.DefaultTeamSkillsPerWorkspace} {
+	for env, want := range map[string]int{"7": 7, "0": teamskill.DefaultSkillsPerWorkspace} {
 		t.Run(env, func(t *testing.T) {
 			resetLimits(t)
 			var cfg Config
 			cfg.Teams = loadTeams(t, skillCapEnv, env)
-			if err := applyLimits(cfg); err != nil || crud.TeamSkillsPerWorkspace != want {
-				t.Errorf("the team skill cap is %d with %q (%v), want %d", crud.TeamSkillsPerWorkspace, env, err, want)
+			if err := applyLimits(cfg); err != nil || teamSkillsPerWorkspace != want {
+				t.Errorf("the team skill cap is %d with %q (%v), want %d", teamSkillsPerWorkspace, env, err, want)
 			}
 		})
 	}

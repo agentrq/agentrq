@@ -50,8 +50,15 @@ type SkillController interface {
 	FetchSkillImport(ctx context.Context, uid int64, rawURL string, only []string, list bool) (*skillimport.Result, error)
 	MoveLegacySkills(ctx context.Context) error
 	ConvertSkillLinks(ctx context.Context) error
-	TeamSkillController
-	TeamSkillKeeper
+	// PurgeSkillBlobs deletes skill blobs nothing points at any more.
+	PurgeSkillBlobs(storageIDs []string)
+	// SkillOwner is a workspace's skill request's account and the
+	// workspace whose skills it uses, the parent for a fork; ErrNotFound
+	// for a workspace the caller does not own.
+	SkillOwner(ctx context.Context, workspaceID int64, userID string) (uid, scope int64, err error)
+	// OwnSkillsOn is the names of the account's own skills its agent sees
+	// in the workspace scope: on there, and on for the account.
+	OwnSkillsOn(ctx context.Context, uid, scope int64) (map[string]bool, error)
 	AccountSkillStore
 }
 
@@ -803,6 +810,29 @@ func (n *importCount) tell() {
 	if n.progress != nil {
 		n.progress(n.done, n.total)
 	}
+}
+
+// PurgeSkillBlobs deletes the blobs.
+func (c *controller) PurgeSkillBlobs(storageIDs []string) {
+	c.purge(storageIDs)
+}
+
+// SkillOwner is memoryOwner, for the team skills.
+func (c *controller) SkillOwner(ctx context.Context, workspaceID int64, userID string) (int64, int64, error) {
+	return c.memoryOwner(ctx, workspaceID, userID)
+}
+
+// OwnSkillsOn reads the names of the account's skills on in scope.
+func (c *controller) OwnSkillsOn(ctx context.Context, uid, scope int64) (map[string]bool, error) {
+	own, _, err := c.repository.SearchSkills(ctx, uid, "", base.SkillFilter{InWorkspace: scope, EnabledOnly: true}, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]bool, len(own))
+	for _, s := range own {
+		names[s.Name] = true
+	}
+	return names, nil
 }
 
 // purge deletes storage blobs whose rows are gone. Best effort: a blob left

@@ -8,12 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -142,9 +143,9 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		},
 		DataDir:           dir,
 		Files:             files,
-		Skills:            addOnSkillRules(),
-		ImportSkills:      addOnSkillImport(func() skillImporter { return s.workspaces }),
-		AccountSkills:     addOnAccountSkills(func() accountSkiller { return s.workspaces }, s.nextID),
+		Skills:            crud.AddOnSkillRules(),
+		ImportSkills:      crud.AddOnSkillImport(func() crud.AddOnSkillImporter { return s.workspaces }),
+		AccountSkills:     crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return s.workspaces }, s.nextID),
 		WorkspaceIDResets: s.workspaceIDResets,
 		GitSyncChanged: func(ctx context.Context, userID int64) {
 			if s.workspaces != nil {

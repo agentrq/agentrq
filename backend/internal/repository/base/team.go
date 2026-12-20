@@ -129,9 +129,7 @@ func (r *repository) RenameTeam(ctx context.Context, teamID, callerID, version i
 }
 
 func (r *repository) DeleteTeam(ctx context.Context, teamID, callerID, version int64, act model.TeamManagementActivity, keep TeamSkillCopies) ([]string, error) {
-	return r.teams.DeleteTeam(ctx, teamID, callerID, version, act, func(tx *gorm.DB, at time.Time) error {
-		return keepTeamSkills(tx, TeamSkillsLeaving{TeamID: teamID}, keep, at)
-	})
+	return r.teams.DeleteTeam(ctx, teamID, callerID, version, act, KeepStep(TeamSkillsLeaving{TeamID: teamID}, keep))
 }
 
 func (r *repository) GetTeamMember(ctx context.Context, teamID, userID int64) (model.TeamMember, error) {
@@ -143,9 +141,7 @@ func (r *repository) ListTeamMembers(ctx context.Context, teamID int64) ([]TeamM
 }
 
 func (r *repository) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act model.TeamManagementActivity, deletedID int64, keep TeamSkillCopies) (next int64, deleted bool, blobs []string, err error) {
-	return r.teams.RemoveTeamMember(ctx, teamID, callerID, userID, version, act, deletedID, func(tx *gorm.DB, at time.Time) error {
-		return keepTeamSkills(tx, TeamSkillsLeaving{TeamID: teamID, UserID: userID}, keep, at)
-	})
+	return r.teams.RemoveTeamMember(ctx, teamID, callerID, userID, version, act, deletedID, KeepStep(TeamSkillsLeaving{TeamID: teamID, UserID: userID}, keep))
 }
 
 func (r *repository) CreateTeamInvitation(ctx context.Context, inv model.TeamInvitation, version int64, since time.Time, teamLimit, userLimit int64, act model.TeamManagementActivity) (int64, error) {
@@ -197,9 +193,7 @@ func (r *repository) ListWorkspaceTeamNames(ctx context.Context, userID int64) (
 }
 
 func (r *repository) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act model.TeamManagementActivity, keep TeamSkillCopies) (int64, error) {
-	return r.teams.DeleteWorkspaceShare(ctx, workspaceID, teamID, userID, version, act, func(tx *gorm.DB, at time.Time) error {
-		return keepTeamSkills(tx, TeamSkillsLeaving{TeamID: teamID, WorkspaceID: workspaceID}, keep, at)
-	})
+	return r.teams.DeleteWorkspaceShare(ctx, workspaceID, teamID, userID, version, act, KeepStep(TeamSkillsLeaving{TeamID: teamID, WorkspaceID: workspaceID}, keep))
 }
 
 func (r *repository) ListTeamActivities(ctx context.Context, teamID int64, limit int, before int64) ([]TeamActivityRow, error) {

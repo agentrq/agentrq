@@ -413,7 +413,7 @@ func TestGivingASkillToTheTeam(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		files := []model.SkillFile{{ID: 8001, StorageID: "t-lint"}}
+		files := []model.SkillFile{{ID: 8001, Path: "SKILL.md", StorageID: "t-lint"}}
 		teamID, replaced, err := r.GiveSkillToTeam(ctx, fromWorkspace(100), tsAlice, 800, tsBackend, files, 3)
 		if err != nil || teamID != 1 || len(replaced) != 1 || replaced[0] != "u-lint" {
 			t.Fatalf("giving lint: %d %v %v", teamID, replaced, err)

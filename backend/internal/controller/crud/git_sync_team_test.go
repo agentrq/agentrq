@@ -130,7 +130,7 @@ func TestGitSync_TeamWorkspacesShareABranch(t *testing.T) {
 		ws, tw int64
 		about  string
 	}{{skWS, tkBackend, "Deploys the backend."}, {skWS2, tkDocs, "Deploys the docs."}} {
-		if _, err := e.c.SaveWorkspaceTeamSkillFile(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.SaveWorkspaceTeamSkillFileRequest{
+		if _, err := e.ts.SaveWorkspaceTeamSkillFile(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.SaveWorkspaceTeamSkillFileRequest{
 			WorkspaceID: s.ws, UserID: skUserStr, Name: "deploy", Content: md("deploy", s.about), TeamWorkspaceID: s.tw}); err != nil {
 			t.Fatalf("creating deploy in %d: %v", s.tw, err)
 		}
