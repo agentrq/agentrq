@@ -12,12 +12,20 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamapi"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
@@ -178,6 +186,21 @@ func coreTeamParts(repo teamparts.Repository, teams teamparts.GitRepository, ski
 	parts.WorkspaceSkills = teamparts.WorkspaceSkills(skills)
 	parts.GitSync = teamparts.GitSync(teams, addonevent.TeamGitSyncPushed(ps))
 	return builtAddOn{name: "teams", parts: parts}
+}
+
+// coreTeamRoutes are the team routes over core's team controllers, run as
+// an add-on's routes are: with what the add-on host gives them.
+func coreTeamRoutes(teams team.Controller, view teamview.Controller, skills teamskill.Controller, git teamgit.Controller) func(fiber.Router) {
+	return teamapi.Routes(teamapi.Params{
+		Teams: teams, View: view, Skills: skills, Git: git,
+		UserID:       signedInUserID,
+		Request:      handlerapi.RequestContext,
+		Audit:        handlerapi.AuditOK,
+		AuditRefused: handlerapi.AuditRefused,
+		SendFile: func(c fiber.Ctx, f addon.File) error {
+			return handlerapi.SendFile(c, f.MimeType, f.Filename, f.Data)
+		},
+	})
 }
 
 // addOnGitSync are the add-ons' parts in Git Sync, in the order they

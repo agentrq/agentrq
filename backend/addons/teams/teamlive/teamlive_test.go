@@ -29,7 +29,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
@@ -394,6 +393,18 @@ func TestTeamEventsReachTeammatesElsewhere(t *testing.T) {
 	}
 }
 
+// teamTaskJSON is each task's team JSON as the server's own API mapper gave
+// it when team mode was the server's.
+var teamTaskJSON = map[string]string{
+	"t1": `{"allowAllCommands":false,"assignee":"","attachments":[{"data":"","filename":"a.html","id":"f1","mimeType":"","url":"/api/v1/teams/0000000000A/tasks/t1/attachments/f1"},` +
+		`{"data":"","filename":"b.png","id":"f2","mimeType":"","url":"/api/v1/teams/0000000000A/tasks/t1/attachments/f2"}],"body":"","clearContext":false,` +
+		`"createdAt":"0001-01-01T00:00:00Z","createdBy":"","id":"t1","messages":[{"attachments":[{"data":"","filename":"","id":"f3","mimeType":"","url":"/api/v1/teams/0000000000A/tasks/t1/attachments/f3"}],` +
+		`"createdAt":"0001-01-01T00:00:00Z","id":"m1","sender":"","taskId":"","text":"see","userId":""},{"createdAt":"0001-01-01T00:00:00Z","id":"m2","sender":"","taskId":"","text":"no files","userId":""}],` +
+		`"owner":{"userId":"00000000007","name":"Alice","picture":"p.png"},"sharedName":"backend","sortOrder":0,"status":"ongoing","title":"ship","updatedAt":"0001-01-01T00:00:00Z","workspaceId":""}`,
+	"t2": `{"allowAllCommands":false,"assignee":"","body":"","clearContext":false,"createdAt":"0001-01-01T00:00:00Z","createdBy":"","id":"t2",` +
+		`"owner":{"userId":"00000000007","name":"Alice","picture":"p.png"},"sharedName":"backend","sortOrder":0,"status":"","title":"bare","updatedAt":"0001-01-01T00:00:00Z","workspaceId":""}`,
+}
+
 // A task's team JSON is the one the server's API mapper gave it, field for
 // field: its owner, its shared name and the team's file links.
 func TestTeamTaskIsTheMappersTeamTask(t *testing.T) {
@@ -412,8 +423,7 @@ func TestTeamTaskIsTheMappersTeamTask(t *testing.T) {
 			t.Fatal(err)
 		}
 		gotJSON, _ := json.Marshal(got)
-		wantJSON, _ := json.Marshal(mapper.FromTaskViewToTeamTaskView(tk, entity.TeamWorkspace{ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, SharedName: w.SharedName,
-			OwnerID: w.UserID, OwnerName: w.OwnerName, OwnerPicture: w.OwnerPicture}, 10))
+		wantJSON := []byte(teamTaskJSON[tk.ID])
 		var g, wnt any
 		_ = json.Unmarshal(gotJSON, &g)
 		_ = json.Unmarshal(wantJSON, &wnt)

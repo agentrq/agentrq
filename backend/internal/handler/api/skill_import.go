@@ -46,27 +46,6 @@ func (h *handler) importSkills() fiber.Handler {
 	}
 }
 
-// importTeamWorkspaceSkills imports skills into a team workspace, answered
-// as importSkills answers.
-func (h *handler) importTeamWorkspaceSkills() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		c.Set(_headerContentType, _mimeJSON)
-		rq := mapper.FromHTTPRequestToImportTeamSkillsRequestEntity(c)
-		if rq == nil {
-			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
-		}
-		rq.UserID = sessionUser(c)
-		return answerImport(c, func(ctx context.Context, progress entity.ImportProgress) ([]byte, int) {
-			rq.Progress = progress
-			rs, err := h.teamSkills.ImportTeamSkills(ctx, *rq)
-			if err != nil {
-				return teamErrorBody(err)
-			}
-			return mapper.FromImportTeamSkillsResponseEntityToHTTPResponse(rs), http.StatusOK
-		})
-	}
-}
-
 // answerImport answers an import as JSON or, when the request accepts an
 // event stream, as `progress` events, {"done", "total"} files stored, ending
 // in a `result` event, {"status", "body"}: the answer JSON would have given.
