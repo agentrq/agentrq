@@ -238,6 +238,10 @@ type Host struct {
 	// one of its own changes: those whose content changed since their last
 	// push.
 	GitSyncChanged func(ctx context.Context, userID int64)
+	// WorkspaceIDResets are the workspace id resets since since, oldest
+	// first, which the server logs: an add-on that was not there for one,
+	// whose WorkspaceIDReset hook did not run, moves its rows by them.
+	WorkspaceIDResets func(ctx context.Context, since time.Time) ([]WorkspaceIDReset, error)
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)

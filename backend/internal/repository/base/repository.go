@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -353,6 +352,7 @@ type Repository interface {
 	RecordForkFolder(ctx context.Context, workspaceID, machineID, userID int64) error
 	ForkFolderMachines(ctx context.Context, workspaceID, userID int64) ([]int64, error)
 	ListRevokedWorkspaceIDs(ctx context.Context, since time.Time) ([]int64, error)
+	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
 	WorkspaceNamesByID(ctx context.Context, ids []int64, userID int64) (map[int64]string, error)
 	UpdateSessionState(ctx context.Context, id, machineID int64, status string, exitCode *int, endedAt *time.Time, restored bool) error
 	RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error
@@ -825,15 +825,6 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.SiteShare{}).Error; err != nil {
 		return err
 	}
-	if err := tx.Where("workspace_id = ?", id).Delete(&model.WorkspaceShare{}).Error; err != nil {
-		return err
-	}
-	if err := tx.Where("workspace_id = ?", id).Delete(&model.MemoryExclusion{}).Error; err != nil {
-		return err
-	}
-	if err := tx.Where("workspace_id = ?", id).Delete(&model.TeamSkillChoice{}).Error; err != nil {
-		return err
-	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.ForkFolder{}).Error; err != nil {
 		return err
 	}
@@ -900,6 +891,14 @@ func (r *repository) ListRevokedWorkspaceIDs(ctx context.Context, since time.Tim
 	return ids, err
 }
 
+// ListWorkspaceIDResets lists the workspace id resets since since, oldest
+// first.
+func (r *repository) ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
+	out := []model.WorkspaceIDReset{}
+	err := r.conn(ctx).Where("reset_at >= ?", since).Order("reset_at asc, old_id asc").Find(&out).Error
+	return out, err
+}
+
 // workspaceIDTables are the tables whose workspace_id names the workspace,
 // which a reset moves to its new id. A test fails on a model left out.
 var workspaceIDTables = []any{
@@ -907,14 +906,15 @@ var workspaceIDTables = []any{
 	&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{},
 	&model.Memory{}, &model.Skill{}, &model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{},
 	&model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.Session{}, &model.ForkFolder{},
-	&model.SiteShare{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{}, &model.WorkspaceShare{},
-	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{},
+	&model.SiteShare{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{},
+	&model.Preset{}, &model.WorkspaceGitSync{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 }
 
 // ResetWorkspaceID gives a workspace a new id: its row, its forks' link to
 // it, every row naming it, and the attachment links kept under it, all in one
-// transaction. UpdateColumn leaves updated_at alone, so nothing reorders.
+// transaction, which the reset log records. UpdateColumn leaves updated_at
+// alone, so nothing reorders.
 func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) error {
 	return r.change(ctx, func(tx *gorm.DB) error {
 		if err := revokeSupervisorID(tx, oldID, userID); err != nil {
@@ -930,19 +930,15 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		if err := tx.Model(&model.Workspace{}).Where("fork_of_id = ?", oldID).UpdateColumn("fork_of_id", newID).Error; err != nil {
 			return err
 		}
+		if err := tx.Create(&model.WorkspaceIDReset{OldID: oldID, NewID: newID, UserID: userID, ResetAt: time.Now().UTC()}).Error; err != nil {
+			return err
+		}
 		for _, m := range workspaceIDTables {
-			// A fresh model each time: UpdateColumn writes the new id back
-			// into the model it is given, and on a table keyed by
-			// workspace_id the next reset would then match no rows.
-			fresh := reflect.New(reflect.TypeOf(m).Elem()).Interface()
-			if err := tx.Model(fresh).Where("workspace_id = ?", oldID).UpdateColumn("workspace_id", newID).Error; err != nil {
+			if err := tx.Model(freshModel(m)).Where("workspace_id = ?", oldID).UpdateColumn("workspace_id", newID).Error; err != nil {
 				return err
 			}
 		}
 		if err := tx.Model(&model.SkillShare{}).Where("target_workspace_id = ?", oldID).UpdateColumn("target_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.TeamManagementActivity{}).Where("target_workspace_id = ?", oldID).UpdateColumn("target_workspace_id", newID).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&model.PanoDoc{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
