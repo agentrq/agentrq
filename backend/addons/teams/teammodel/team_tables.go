@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package model
+package teammodel
 
 // The team tables carry the Teams add-on's prefix, addon_teams_, as every
 // add-on's tables do: the migration renames them from their old names
