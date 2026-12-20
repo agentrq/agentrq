@@ -47,6 +47,9 @@ func init() {
 - `Build` runs only when the add-on is on. `Parts` adds routes under the
   signed-in `/api/v1`, after the server's own, so a path the server already
   serves stays the server's; and work started and stopped with the server.
+  `Build` answering `addon.ErrNotLicensed`, or `addon.ErrDependencyOff` when
+  an add-on it needs is not on, wrapped with why, leaves the add-on off and
+  the server starting; any other error stops the start.
 - `Host` gives:
   - `Config`, `DB` and `NextID` (ids unique across instances).
   - `Origin`, the web app's address: start the add-on's links with it.
@@ -127,7 +130,7 @@ func init() {
     the triggers into a target it deletes, from `addon.TriggersTable`.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
-  (owned, shared with the user's team, or a fork of either), and a route
+  (the user owns it; a fork is its forker's own workspace), and a route
   answers its error as not found.
 
 The web app side is an object, `{ name, workspaceSettingsTabs }`, with each

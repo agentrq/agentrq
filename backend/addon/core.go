@@ -77,8 +77,8 @@ type Task struct {
 // the account's limits, the workspace's checks and defaults, then its
 // events.
 type NewTask struct {
-	// UserID is the account that creates it, in its own workspace or one
-	// shared with it, WorkspaceID.
+	// UserID is the account that creates it, in its own workspace,
+	// WorkspaceID.
 	UserID      int64
 	WorkspaceID int64
 	Title       string
