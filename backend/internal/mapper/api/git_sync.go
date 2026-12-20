@@ -41,12 +41,3 @@ func FromGitSyncResponseEntityToHTTPResponse(rs *entity.GitSyncResponse) []byte 
 	payload, _ := json.Marshal(out)
 	return payload
 }
-
-// FromSaveTeamGitSyncRequestViewToEntity is a member's change of a team
-// workspace's git sync.
-func FromSaveTeamGitSyncRequestViewToEntity(ch entity.TeamChange, teamWorkspaceID int64, rq view.SaveTeamGitSyncRequest) entity.SaveTeamGitSyncRequest {
-	return entity.SaveTeamGitSyncRequest{
-		TeamGitSyncRequest: entity.TeamGitSyncRequest{UserID: ch.UserID, TeamID: ch.TeamID, TeamWorkspaceID: teamWorkspaceID, Version: ch.Version},
-		Provider:           rq.Provider, Repo: rq.Repo, Branch: rq.Branch,
-	}
-}

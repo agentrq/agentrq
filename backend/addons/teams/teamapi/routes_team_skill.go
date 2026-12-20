@@ -2,24 +2,22 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package api
+package teamapi
 
-import (
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/gofiber/fiber/v3"
-)
+import "github.com/gofiber/fiber/v3"
 
 // registerTeamSkillRoutes serves team workspaces' skills: as one of the
 // account's workspaces reaches them, where its owner opts in and out and
 // gives a skill to the team, and on the team's page, where any member reads
 // and writes them. Every check is the controller's; a team or workspace the
 // caller is not in answers 404.
-func (h *handler) registerTeamSkillRoutes(workspaces fiber.Router) {
+func (h *handler) registerTeamSkillRoutes(router fiber.Router) {
+	workspaces := router.Group("/workspaces")
 	workspaces.Get("/:id/team-skills", h.listWorkspaceTeamSkills())
 	workspaces.Put("/:id/team-skills/:skillId", h.setWorkspaceTeamSkill())
 	workspaces.Post("/:id/skills/:name/give", h.giveSkillToTeam())
 
-	r := h.router.Group("/teams/:teamId/team-workspaces/:teamWorkspaceId/skills")
+	r := router.Group("/teams/:teamId/team-workspaces/:teamWorkspaceId/skills")
 	r.Get("", h.listTeamWorkspaceSkills())
 	r.Post("", h.createTeamWorkspaceSkill())
 	r.Post("/import", h.importTeamWorkspaceSkills())
@@ -50,103 +48,103 @@ func teamSkillRoute(fn func(c fiber.Ctx) ([]byte, bool, error)) fiber.Handler {
 
 func (h *handler) listWorkspaceTeamSkills() fiber.Handler {
 	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToWorkspaceTeamSkillsRequestEntity(c)
+		rq := FromHTTPRequestToWorkspaceTeamSkillsRequestEntity(c)
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = c.Locals("user_id").(string)
-		ctx, cancel := newContext(c)
+		rq.UserID = h.p.UserID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.teamSkills.ListWorkspaceTeamSkills(ctx, *rq)
+		rs, err := h.p.Skills.ListWorkspaceTeamSkills(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
-		return mapper.FromWorkspaceTeamSkillsResponseEntityToHTTPResponse(rs), true, nil
+		return FromWorkspaceTeamSkillsResponseEntityToHTTPResponse(rs), true, nil
 	})
 }
 
 func (h *handler) setWorkspaceTeamSkill() fiber.Handler {
 	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToSetWorkspaceTeamSkillRequestEntity(c)
+		rq := FromHTTPRequestToSetWorkspaceTeamSkillRequestEntity(c)
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = c.Locals("user_id").(string)
-		ctx, cancel := newContext(c)
+		rq.UserID = h.p.UserID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.teamSkills.SetWorkspaceTeamSkill(ctx, *rq)
+		rs, err := h.p.Skills.SetWorkspaceTeamSkill(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
-		return mapper.FromTeamSkillEntityToHTTPResponse(rs), true, nil
+		return FromTeamSkillEntityToHTTPResponse(rs), true, nil
 	})
 }
 
 func (h *handler) giveSkillToTeam() fiber.Handler {
 	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToGiveSkillToTeamRequestEntity(c)
+		rq := FromHTTPRequestToGiveSkillToTeamRequestEntity(c)
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = c.Locals("user_id").(string)
-		ctx, cancel := newContext(c)
+		rq.UserID = h.p.UserID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.teamSkills.GiveSkillToTeam(ctx, *rq)
+		rs, err := h.p.Skills.GiveSkillToTeam(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
-		return mapper.FromTeamSkillEntityToHTTPResponse(rs), true, nil
+		return FromTeamSkillEntityToHTTPResponse(rs), true, nil
 	})
 }
 
 func (h *handler) listTeamWorkspaceSkills() fiber.Handler {
 	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToTeamSkillsRequestEntity(c)
+		rq := FromHTTPRequestToTeamSkillsRequestEntity(c)
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = sessionUser(c)
-		ctx, cancel := newContext(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.teamSkills.ListTeamSkills(ctx, *rq)
+		rs, err := h.p.Skills.ListTeamSkills(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
-		return mapper.FromTeamSkillEntitiesToHTTPResponse(rs), true, nil
+		return FromTeamSkillEntitiesToHTTPResponse(rs), true, nil
 	})
 }
 
 func (h *handler) getTeamWorkspaceSkill() fiber.Handler {
 	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToTeamSkillsRequestEntity(c)
+		rq := FromHTTPRequestToTeamSkillsRequestEntity(c)
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = sessionUser(c)
-		ctx, cancel := newContext(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.teamSkills.GetTeamSkill(ctx, *rq)
+		rs, err := h.p.Skills.GetTeamSkill(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
-		return mapper.FromTeamSkillEntityToHTTPResponse(rs), true, nil
+		return FromTeamSkillEntityToHTTPResponse(rs), true, nil
 	})
 }
 
 func (h *handler) getTeamWorkspaceSkillFile() fiber.Handler {
 	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToTeamSkillsRequestEntity(c)
+		rq := FromHTTPRequestToTeamSkillsRequestEntity(c)
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = sessionUser(c)
-		ctx, cancel := newContext(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.teamSkills.GetTeamSkillFile(ctx, *rq)
+		rs, err := h.p.Skills.GetTeamSkillFile(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
-		return mapper.FromTeamSkillFileResponseEntityToHTTPResponse(rs), true, nil
+		return FromTeamSkillFileResponseEntityToHTTPResponse(rs), true, nil
 	})
 }
 
@@ -158,47 +156,47 @@ func (h *handler) createTeamWorkspaceSkill() fiber.Handler {
 
 func (h *handler) saveTeamWorkspaceSkillFile() fiber.Handler {
 	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToSaveTeamSkillFileRequestEntity(c)
+		rq := FromHTTPRequestToSaveTeamSkillFileRequestEntity(c)
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = sessionUser(c)
-		ctx, cancel := newContext(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.teamSkills.SaveTeamSkillFile(ctx, *rq)
+		rs, err := h.p.Skills.SaveTeamSkillFile(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
-		return mapper.FromTeamSkillFileResponseEntityToHTTPResponse(rs), true, nil
+		return FromTeamSkillFileResponseEntityToHTTPResponse(rs), true, nil
 	})
 }
 
 func (h *handler) deleteTeamWorkspaceSkillFile() fiber.Handler {
 	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToTeamSkillsRequestEntity(c)
+		rq := FromHTTPRequestToTeamSkillsRequestEntity(c)
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = sessionUser(c)
-		ctx, cancel := newContext(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.teamSkills.DeleteTeamSkillFile(ctx, *rq)
+		rs, err := h.p.Skills.DeleteTeamSkillFile(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
-		return mapper.FromTeamSkillEntityToHTTPResponse(rs), true, nil
+		return FromTeamSkillEntityToHTTPResponse(rs), true, nil
 	})
 }
 
 func (h *handler) deleteTeamWorkspaceSkill() fiber.Handler {
 	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToTeamSkillsRequestEntity(c)
+		rq := FromHTTPRequestToTeamSkillsRequestEntity(c)
 		if rq == nil {
 			return nil, false, nil
 		}
-		rq.UserID = sessionUser(c)
-		ctx, cancel := newContext(c)
+		rq.UserID = h.userID(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		return nil, true, h.teamSkills.DeleteTeamSkill(ctx, *rq)
+		return nil, true, h.p.Skills.DeleteTeamSkill(ctx, *rq)
 	})
 }

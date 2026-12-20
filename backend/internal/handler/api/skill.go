@@ -31,7 +31,6 @@ func (h *handler) registerSkillRoutes(workspaces fiber.Router) {
 	workspaces.Get("/:id/skills/:name", h.getSkill())
 	workspaces.Patch("/:id/skills/:name", h.setSkillEnabled())
 	workspaces.Get("/:id/skills/:name/files/*", h.getSkillFile())
-	h.registerTeamSkillRoutes(workspaces)
 	h.registerGitHubRoutes()
 	h.registerGitLabRoutes()
 }

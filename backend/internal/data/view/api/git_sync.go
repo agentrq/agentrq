@@ -15,18 +15,9 @@ type (
 		Branch   string `json:"branch"`
 	}
 
-	// SaveTeamGitSyncRequest is where a team workspace's skills are pushed,
-	// from the team's version.
-	SaveTeamGitSyncRequest struct {
-		Version  int64  `json:"version"`
-		Provider string `json:"provider"`
-		Repo     string `json:"repo"`
-		Branch   string `json:"branch"`
-	}
-
-	// GitSyncResponse is a workspace's or team workspace's git sync, and how
-	// its last push went; after a team workspace's is saved, the team's
-	// version.
+	// GitSyncResponse is a workspace's git sync, and how its last push
+	// went. The Teams add-on answers a team workspace's in its shape, with
+	// the team's version after one is saved.
 	GitSyncResponse struct {
 		Version      int64      `json:"version,omitempty"`
 		Enabled      bool       `json:"enabled"`

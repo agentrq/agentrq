@@ -246,49 +246,6 @@ func TestAdminSignInIsAudited(t *testing.T) {
 	trail.never("root-secret", "guess")
 }
 
-// A team route audits what it did only when it did it, naming the path's ids.
-func TestAuditedTeamRoute(t *testing.T) {
-	var err error
-	app := fiber.New()
-	app.Delete("/teams/:teamId/members/:userId", func(c fiber.Ctx) error {
-		c.Locals("user_id", "0000000000A")
-		return c.Next()
-	}, auditedTeamRoute(audit.TeamMemberRemove, teamPathMember, auditMember, func(fiber.Ctx, []int64) ([]byte, error) {
-		return nil, err
-	}))
-
-	trail := captureAudit(t)
-	errPathDo(t, app, http.MethodDelete, "/teams/00000000003/members/00000000004", "")
-	trail.one(map[string]any{"action": "team.member_remove", "outcome": "success", "user_id": "0000000000A", "team_id": "00000000003", "target_user_id": "00000000004"})
-
-	// A refused change is audited as refused: a non-member probing a team
-	// is answered 404 like a missing one, and the trail keeps it.
-	trail.buf.Reset()
-	err = entity.ErrNotFound
-	errPathDo(t, app, http.MethodDelete, "/teams/00000000003/members/00000000004", "")
-	trail.one(map[string]any{"action": "team.member_remove", "outcome": "failure", "reason": "not_found", "user_id": "0000000000A", "team_id": "00000000003"})
-
-	// A server error is no refusal.
-	trail.buf.Reset()
-	err = errors.New("database is down")
-	errPathDo(t, app, http.MethodDelete, "/teams/00000000003/members/00000000004", "")
-	if lines := trail.lines(); len(lines) != 0 {
-		t.Errorf("a server error was audited as a refusal: %v", lines)
-	}
-}
-
-// Every path an audited team route reads names each of its ids.
-func TestTeamAuditFieldsMatchTheirPaths(t *testing.T) {
-	for _, pair := range [][2][]string{
-		{teamPathTeam, auditTeam}, {teamPathMember, auditMember}, {teamPathInvitation, auditInvitation},
-		{teamPathShare, auditWorkspace}, {teamPathShare, auditPanoDoc},
-	} {
-		if len(pair[0]) != len(pair[1]) {
-			t.Errorf("path %v has %d ids, audited as %v", pair[0], len(pair[0]), pair[1])
-		}
-	}
-}
-
 // A configuration change names what changed, before and after, as the
 // controller gives it; the page is never sent it.
 func TestAdminConfigChangesAreAudited(t *testing.T) {

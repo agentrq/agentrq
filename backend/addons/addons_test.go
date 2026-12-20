@@ -42,10 +42,11 @@ func TestAddOnsImportNothingInternal(t *testing.T) {
 }
 
 // testsMayImportInternal is whether path is a test that may still build on
-// the server's internal packages: the team controllers' tests, which seed a
-// database and read accounts through core's own code until they are
-// rewritten on the add-on's store. Their code itself may not.
+// the server's internal packages: the team controllers' and routes' tests,
+// which seed a database and read accounts through core's own code, and run
+// the routes with the server's own host functions, until they are rewritten
+// on the add-on's store. Their code itself may not.
 func testsMayImportInternal(path string) bool {
 	dir := filepath.ToSlash(filepath.Dir(path))
-	return strings.HasSuffix(path, "_test.go") && (dir == "teams/team" || dir == "teams/teamview" || dir == "teams/teamlive")
+	return strings.HasSuffix(path, "_test.go") && (dir == "teams/team" || dir == "teams/teamview" || dir == "teams/teamlive" || dir == "teams/teamapi")
 }

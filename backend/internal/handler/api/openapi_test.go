@@ -14,6 +14,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"gopkg.in/yaml.v3"
+
+	"github.com/agentrq/agentrq/backend/addons/teams/teamapi"
 )
 
 // The specification drifted once already: it described an attachment route
@@ -73,9 +75,9 @@ func registeredRoutes(t *testing.T) map[string]bool {
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
 	h.registerHookRoutes()
-	h.registerTeamRoutes()
-	h.registerTeamViewRoutes()
 	h.registerPublicHookRoutes()
+	// The Teams add-on's, which the server serves too.
+	teamapi.Routes(teamapi.Params{})(h.router)
 
 	routes := map[string]bool{}
 	for _, r := range app.GetRoutes(true) {
