@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -21,10 +22,13 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
@@ -383,8 +387,46 @@ func TestTeamEventsReachTeammatesElsewhere(t *testing.T) {
 	deleted := addon.LiveTask{Type: "task.deleted", WorkspaceID: 100, Payload: []byte(`{"id":"x"}`)}
 	TaskChanged(context.Background(), repo, fixedLive(bus, deleted, nil, &reads), addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 1})
 	members := &fakeTeamMembers{members: []base.TeamMemberWithUser{{TeamMember: model.TeamMember{UserID: 4}}}}
-	SkillChanged(context.Background(), members, busLive(bus, nil), entity.CRUDEvent{Action: entity.ActionTeamSkillCreate, ResourceType: entity.ResourceTeamSkill, ResourceID: 50, TeamID: 11})
+	SkillChanged(context.Background(), members, busLive(bus, nil), teamentity.CountTeamSkillCreate, 11, 50)
 	if want := []string{monoflake.ID(2).String(), monoflake.ID(4).String()}; strings.Join(fwd.offered, ",") != strings.Join(want, ",") {
 		t.Errorf("offered %v, want %v", fwd.offered, want)
+	}
+}
+
+// A task's team JSON is the one the server's API mapper gave it, field for
+// field: its owner, its shared name and the team's file links.
+func TestTeamTaskIsTheMappersTeamTask(t *testing.T) {
+	task := view.Task{ID: "t1", Title: "ship", Status: "ongoing",
+		Attachments: []view.Attachment{{ID: "f1", Filename: "a.html", URL: "/storage/a"}, {ID: "f2", Filename: "b.png"}},
+		Messages:    []view.Message{{ID: "m1", Text: "see", Attachments: []view.Attachment{{ID: "f3", URL: "/storage/c"}}}, {ID: "m2", Text: "no files"}}}
+	w := teamrepo.TeamWorkspaceRow{ID: 100, Name: "fork", ForkOfID: 99, SharedName: "backend", UserID: 7, OwnerName: "Alice", OwnerPicture: "p.png"}
+	for _, tk := range []view.Task{task, {ID: "t2", Title: "bare"}} {
+		raw, _ := json.Marshal(tk)
+		var in map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &in); err != nil {
+			t.Fatal(err)
+		}
+		got, err := teamTask(in, w, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotJSON, _ := json.Marshal(got)
+		wantJSON, _ := json.Marshal(mapper.FromTaskViewToTeamTaskView(tk, entity.TeamWorkspace{ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, SharedName: w.SharedName,
+			OwnerID: w.UserID, OwnerName: w.OwnerName, OwnerPicture: w.OwnerPicture}, 10))
+		var g, wnt any
+		_ = json.Unmarshal(gotJSON, &g)
+		_ = json.Unmarshal(wantJSON, &wnt)
+		if !reflect.DeepEqual(g, wnt) {
+			t.Errorf("%s:\n got %s\nwant %s", tk.ID, gotJSON, wantJSON)
+		}
+	}
+	// The task the server sent is left as it was: one event goes to several
+	// teams.
+	raw, _ := json.Marshal(task)
+	var in map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &in)
+	before := string(in["attachments"])
+	if _, err := teamTask(in, w, 10); err != nil || string(in["attachments"]) != before || in["owner"] != nil {
+		t.Errorf("the server's task was changed: %s (%v)", in["attachments"], err)
 	}
 }

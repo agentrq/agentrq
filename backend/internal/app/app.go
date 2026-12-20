@@ -26,6 +26,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamlive"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
@@ -56,7 +57,6 @@ import (
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/controller/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamlive"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -801,15 +801,16 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("subscribe the SSE forwarder to pubsub (id:%d): %w", entity.PubSubTopicCRUD, err)
 	}
-	// Core's team code tells teammates' pages of their teams' changes on
-	// the add-on API, as Teams does once it is an add-on: subscribed here,
-	// before New returns, as the forwarder is.
+	// The Teams add-on's fan-out tells teammates' pages of their teams'
+	// changes on the add-on API: subscribed here, before New returns, as
+	// the forwarder is.
 	teamLive := teamlive.Live{Live: addOnSvc.live, Listening: addOnSvc.listening, AnyListening: addOnSvc.anyListening, LiveTask: addOnSvc.liveTask}
 	teamEvents, err := addOnSvc.events(appCtx)
 	if err != nil {
 		return nil, fmt.Errorf("subscribe the team fan-out to the add-on events: %w", err)
 	}
-	go teamlive.Run(appCtx, repo, teamLive, teamEvents)
+	teamStore := base.TeamStore(db)
+	go teamlive.Run(appCtx, teamStore, teamLive, teamEvents)
 	go func() {
 		zlog.Info().Msg("[app] started central SSE event forwarder")
 		for eventMsg := range forwarderSub.Events {
@@ -820,7 +821,9 @@ func New(cfg Config) (*App, error) {
 
 			// Forwarded in the background, so a slow read never holds up the topic.
 			go livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event)
-			go teamlive.SkillChanged(context.Background(), repo, teamLive, event)
+			if event.ResourceType == entity.ResourceTeamSkill {
+				go teamlive.SkillChanged(context.Background(), teamStore, teamLive, event.Action.String(), event.TeamID, event.ResourceID)
+			}
 			go livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event)
 			go livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event)
 			go allowWhenAllowAll(context.Background(), mcpManager, event)
