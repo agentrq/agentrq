@@ -3,7 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect } from 'vitest';
-import { agentText, teamTextInUse, teamWorkspacesOf } from '../src/composables/useTeamTexts';
+import { agentTextOf, memorySources, workspaceTextNotices } from '../src/addons';
+import teamAddOn from '../src/composables/teamAddOn';
+import { teamTextInUse, teamWorkspacesOf } from '../src/composables/useTeamTexts';
+
+// What the agent gets, read through core's team code as a built-in add-on,
+// after an add-on with no text of its own.
+const agentText = (ws, key, teamTexts) => agentTextOf([{ name: 'notes' }, teamAddOn], ws, key, teamTexts ? { teamTexts } : ws);
 
 const core = { teamName: 'core', name: 'api', mission: 'Team mission.', selfLearningLoopNote: 'Team note.', missionInUse: true, selfLearningLoopNoteInUse: false };
 const ops = { teamName: 'ops', name: 'api', mission: 'Ops mission.', selfLearningLoopNote: 'Ops note.', missionInUse: false, selfLearningLoopNoteInUse: true };
@@ -24,6 +30,11 @@ describe('team texts', () => {
     expect(agentText({}, 'selfLearningLoopNote', [ops])).toBe('Ops note.');
     expect(agentText(null, 'mission')).toBe('');
     expect(agentText({}, 'selfLearningLoopNote')).toBe('');
+  });
+
+  it('fills the add-on slots for the notices and the teammates\' memory', () => {
+    expect(workspaceTextNotices([{ name: 'notes' }, teamAddOn])).toEqual(teamAddOn.workspaceTextNotices);
+    expect(memorySources([{ name: 'notes' }, teamAddOn])).toEqual(teamAddOn.memorySources);
   });
 
   it('groups a team\'s shared workspaces by team workspace, forks no source of their own', () => {
