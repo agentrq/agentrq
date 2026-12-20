@@ -4,10 +4,22 @@
 
 import { fetchTeamTasks, getTeamTask, teamFileUrl } from '../api';
 import { useTeamStore } from '../stores/teamStore';
+import { defineComponent, h } from 'vue';
 import TeamEmptyList from '../components/TeamEmptyList.vue';
+import TeamModeBar from '../components/TeamModeBar.vue';
+import TeamSidebar from '../components/TeamSidebar.vue';
 import TeamPageActions from '../components/TeamPageActions.vue';
 import TeamTaskActions from '../components/TeamTaskActions.vue';
 import { inTeamFilter, lostTeam, mePath, sharedNameOf, teamEvent, teamIdOf, useTeamMode, withTeam } from './useTeamMode';
+
+// The team-mode bar, named for the team on screen.
+const TeamBar = defineComponent({
+  name: 'TeamBar',
+  setup() {
+    const { team } = useTeamMode();
+    return () => h(TeamModeBar, { name: team.value?.name || 'Team' });
+  },
+});
 
 const queryText = (query, name) => (typeof query?.[name] === 'string' ? query[name] : '');
 
@@ -50,7 +62,7 @@ export default {
   loadWorkspaces: (teamId) => useTeamStore().loadWorkspaces(teamId),
   // A card's workspace on the board: the team workspace's shared name.
   cardWorkspace: (teamId, t) => sharedNameOf(useTeamStore().workspacesOf(teamId).find((w) => String(w.id) === String(t.workspaceId))) || t.sharedName,
-  parts: { actions: TeamPageActions, empty: TeamEmptyList, taskActions: TeamTaskActions },
+  parts: { actions: TeamPageActions, empty: TeamEmptyList, taskActions: TeamTaskActions, sidebar: TeamSidebar, bar: TeamBar },
   copy: {
     board: 'Every shared workspace\'s tasks on one board.',
     gone: { title: 'No longer shared', text: 'Its owner stopped sharing this workspace with the team, or archived it.' },

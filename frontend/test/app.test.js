@@ -75,8 +75,9 @@ describe('routes', () => {
       '/teams/:teamId/settings',
       '/teams/:teamId/team-workspaces/:teamWorkspaceId/settings',
       '/invitations',
-      '/settings',
+      // The shell parts' pages end with the invitation link (shellParts.js).
       '/invite',
+      '/settings',
       '/sessions/:id',
       // GitHub's return from installing the GitHub App.
       '/github/callback',
