@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -164,20 +163,11 @@ func keptNow(tx *gorm.DB, sel TeamSkillsLeaving) (map[KeptTeamSkill]string, erro
 func namesNow(tx *gorm.DB, names map[OwnSkillName]string) (map[OwnSkillName]string, error) {
 	out := make(map[OwnSkillName]string, len(names))
 	for n := range names {
-		var s model.Skill
-		err := tx.Where("user_id = ? AND workspace_id = ? AND team_workspace_id = ? AND name = ?", n.UserID, accountSkill, 0, n.Name).Take(&s).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			out[n] = ""
-			continue
-		}
+		sums, err := AccountSkillSums(tx, n.UserID, n.Name)
 		if err != nil {
 			return nil, err
 		}
-		var files []model.SkillFile
-		if err := tx.Where("skill_id = ?", s.ID).Find(&files).Error; err != nil {
-			return nil, err
-		}
-		out[n] = OwnSkillSums(s, files)
+		out[n] = sums
 	}
 	return out, nil
 }
@@ -201,23 +191,13 @@ func keepTeamSkills(tx *gorm.DB, sel TeamSkillsLeaving, c TeamSkillCopies, at ti
 	if !maps.Equal(kept, c.Kept) || !maps.Equal(names, c.Names) {
 		return ErrTeamSkillsChanged
 	}
-	if len(c.Skills) > 0 {
-		if err := tx.Create(&c.Skills).Error; err != nil {
-			if errors.Is(err, gorm.ErrDuplicatedKey) {
-				return ErrTeamSkillsChanged
-			}
-			return err
+	if err := CreateAccountSkills(tx, c.Skills, c.Files); err != nil {
+		if errors.Is(err, ErrSkillNameTaken) {
+			return ErrTeamSkillsChanged
 		}
+		return err
 	}
-	if len(c.Files) > 0 {
-		if err := tx.Create(&c.Files).Error; err != nil {
-			return err
-		}
-	}
-	if len(c.On) > 0 {
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&c.On).Error
-	}
-	return nil
+	return TurnOnAccountSkills(tx, c.On)
 }
 
 // teamSkillsOfTeam selects the ids of the team's team workspaces' skills.

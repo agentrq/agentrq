@@ -52,6 +52,7 @@ type SkillController interface {
 	ConvertSkillLinks(ctx context.Context) error
 	TeamSkillController
 	TeamSkillKeeper
+	AccountSkillStore
 }
 
 const (

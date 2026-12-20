@@ -6,13 +6,20 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
+	"gorm.io/gorm"
 )
 
 // addOnSkillRules are the skill rules an account's skill is held to, for an
@@ -86,4 +93,90 @@ func fromSkillImport(res *skillimport.Result) addon.SkillImport {
 		out.Candidates = append(out.Candidates, addon.SkillImportCandidate{Name: cd.Name, Path: cd.Path, SkillBytes: cd.SkillBytes, Reason: cd.Reason})
 	}
 	return out
+}
+
+// accountSkiller is the part of the crud controller an add-on's account
+// skills go through.
+type accountSkiller interface {
+	crud.AccountSkillStore
+	PurgeSkillBlobs(storageIDs []string)
+}
+
+// writtenSkill is the server's own record of a skill an add-on's Write
+// wrote, for Create.
+type writtenSkill struct {
+	skill model.Skill
+	files []model.SkillFile
+}
+
+// addOnAccountSkills is Host.AccountSkills: the reads and writes of the
+// controller skills gives when one runs, which keeping team skills on
+// leaving makes too, and the repository's writes inside the add-on's
+// transaction. nextID gives a new row's id.
+func addOnAccountSkills(skills func() accountSkiller, nextID func() int64) addon.AccountSkills {
+	return addon.AccountSkills{
+		Get: func(ctx context.Context, userID int64, name string) (addon.AccountSkill, error) {
+			s, files, contents, err := skills().AccountSkillFiles(ctx, userID, name)
+			if errors.Is(err, base.ErrNotFound) {
+				return addon.AccountSkill{}, addon.ErrNotFound
+			}
+			if err != nil {
+				return addon.AccountSkill{}, err
+			}
+			out := addon.AccountSkill{ID: s.ID, Name: s.Name, Description: s.Description, Linked: s.LinkedSkillID != 0, Sums: base.OwnSkillSums(s, files),
+				Source: addon.SkillSource{Type: s.SourceType, Repo: s.SourceRepo, Ref: s.SourceRef, Commit: s.SourceCommit, Path: s.SourcePath, LocallyModified: s.LocallyModified}}
+			for i, f := range files {
+				out.Files = append(out.Files, addon.SkillFile{Path: f.Path, Content: contents[i]})
+			}
+			return out, nil
+		},
+		Write: func(_ context.Context, userID int64, n addon.NewAccountSkill) (addon.WrittenSkill, error) {
+			now := time.Now()
+			s := model.Skill{ID: nextID(), CreatedAt: now, UpdatedAt: now, UserID: userID, Name: n.Name, Description: n.Description,
+				SourceType: n.Source.Type, SourceRepo: n.Source.Repo, SourceRef: n.Source.Ref, SourceCommit: n.Source.Commit, SourcePath: n.Source.Path,
+				LocallyModified: n.Source.LocallyModified}
+			files := make([]crud.SkillContent, len(n.Files))
+			for i, f := range n.Files {
+				files[i] = crud.SkillContent{Path: f.Path, Content: f.Content}
+			}
+			s, rows, keys, err := skills().WriteAccountSkill(s, files)
+			if err != nil {
+				return addon.WrittenSkill{}, err
+			}
+			return addon.WrittenSkill{ID: s.ID, Keys: keys, Rows: writtenSkill{skill: s, files: rows}}, nil
+		},
+		Sums: func(tx *gorm.DB, userID int64, name string) (string, error) {
+			return base.AccountSkillSums(tx, userID, name)
+		},
+		FileSums: func(files []addon.SkillFile) string {
+			rows := make([]model.SkillFile, len(files))
+			for i, f := range files {
+				sum := sha256.Sum256(f.Content)
+				rows[i] = model.SkillFile{Path: f.Path, SHA256: hex.EncodeToString(sum[:])}
+			}
+			return base.OwnSkillSums(model.Skill{}, rows)
+		},
+		Create: func(tx *gorm.DB, w addon.WrittenSkill) error {
+			rows, ok := w.Rows.(writtenSkill)
+			if !ok || rows.skill.ID != w.ID {
+				return fmt.Errorf("skill %d was not written by AccountSkills.Write", w.ID)
+			}
+			err := base.CreateAccountSkills(tx, []model.Skill{rows.skill}, rows.files)
+			if errors.Is(err, base.ErrSkillNameTaken) {
+				return addon.ErrSkillNameTaken
+			}
+			return err
+		},
+		TurnOn: func(tx *gorm.DB, userID, skillID, workspaceID int64) error {
+			return base.TurnOnAccountSkills(tx, []model.WorkspaceSkill{{ID: nextID(), CreatedAt: time.Now(), UserID: userID, SkillID: skillID, WorkspaceID: workspaceID}})
+		},
+		Delete: func(tx *gorm.DB, userID, skillID int64) ([]string, error) {
+			keys, err := base.DeleteAccountSkill(tx, userID, skillID)
+			if errors.Is(err, base.ErrNotFound) {
+				return nil, addon.ErrNotFound
+			}
+			return keys, err
+		},
+		Purge: func(keys []string) { skills().PurgeSkillBlobs(keys) },
+	}
 }
