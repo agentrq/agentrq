@@ -16,7 +16,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
-	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -36,30 +35,29 @@ const (
 	tkInfra             = int64(60) // team 2's
 )
 
+// recordingPubSub is the controller's bus, and records the team skill
+// changes the Teams add-on hears of.
 type recordingPubSub struct {
 	pubsub.Service
-	events []entity.CRUDEvent
+	events []string
 }
 
-func (p *recordingPubSub) Publish(_ context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
-	if e, ok := req.Event.(entity.CRUDEvent); ok && e.ResourceType == entity.ResourceTeamSkill {
-		p.events = append(p.events, e)
-	}
+func (p *recordingPubSub) Publish(context.Context, pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
 	return nil, nil
 }
 
-// line is the events as "action actor team", in order.
-func (p *recordingPubSub) line() string {
-	out := make([]string, len(p.events))
-	for i, e := range p.events {
-		actor := "human"
-		if e.Actor == entity.ActorAgent {
-			actor = "agent"
-		}
-		out[i] = fmt.Sprintf("%s %s %d", e.Action, actor, e.TeamID)
+// changed records a team skill change as "action actor team": by an agent
+// when it came over MCP, as the Teams add-on tells it, else by a person.
+func (p *recordingPubSub) changed(ctx context.Context, action string, _, _, teamID, _ int64) {
+	actor := "human"
+	if entity.GetOrigin(ctx) == entity.OriginMCP {
+		actor = "agent"
 	}
-	return strings.Join(out, ", ")
+	p.events = append(p.events, fmt.Sprintf("%s %s %d", action, actor, teamID))
 }
+
+// line is the changes, in order.
+func (p *recordingPubSub) line() string { return strings.Join(p.events, ", ") }
 
 type teamSkillEnv struct {
 	*skillEnv
@@ -100,10 +98,7 @@ func newTeamSkillEnv(t *testing.T) *teamSkillEnv {
 		Store: base.TeamStore(&realDB{db: e.db}), NextID: e.c.idgen.NextID, Rules: AddOnSkillRules(), Files: controllerFiles{c: e.c},
 		ImportSkills: AddOnSkillImport(func() AddOnSkillImporter { return e.c }), Accounts: te.accounts,
 		GitSyncChanged: e.c.GitSyncChanged, Owner: e.c.SkillOwner, OwnOn: e.c.OwnSkillsOn,
-		// The bus the controller has at the call, as its own events do.
-		Changed: func(ctx context.Context, action string, userID, workspaceID, teamID, skillID int64) {
-			addonevent.TeamSkillChanged(e.c.pubsub)(ctx, action, userID, workspaceID, teamID, skillID)
-		},
+		Changed:   ps.changed,
 		MaxSkills: func() int { return te.maxSkills },
 	})
 	return te

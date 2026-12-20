@@ -17,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -26,14 +25,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/team"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamlive"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
-	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentworkspace"
@@ -220,21 +212,6 @@ type (
 			// hours; 0 is no cap.
 			MaxExportsPerDay int `yaml:"maxExportsPerDay"`
 		} `yaml:"account"`
-		Teams struct {
-			// How many invitations one team may create in any 24 hours; 0
-			// turns invitations off.
-			MaxInvitesPerDay int `yaml:"maxInvitesPerDay"`
-			// How many invitations one account may create in any 24 hours,
-			// across all its teams; 0 is no such cap.
-			MaxInvitesPerUserPerDay int `yaml:"maxInvitesPerUserPerDay"`
-			// How many teams one account may be in; 0 is no cap. Accounts
-			// already past it keep their teams.
-			MaxTeamsPerUser       int `yaml:"maxTeamsPerUser"`
-			MaxSkillsPerWorkspace int `yaml:"maxSkillsPerWorkspace"`
-			// Whether invitations are emailed when SMTP is set up; off, the
-			// inviter shares the link by hand.
-			EmailInvites bool `yaml:"emailInvites"`
-		} `yaml:"teams"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
 			OpenAIAppsChallenge string `yaml:"openaiAppsChallenge"`
@@ -546,13 +523,8 @@ func New(cfg Config) (*App, error) {
 	telemetryCtrl := telemetry.New(telemetryParams(cfg.Telemetry, db, pubsubSvc, metricsRegisterer, addOnToolLabels(addOns)))
 	startTelemetry(appCtx, telemetryCtrl)
 	base.SetHooks(addOnHooks(addon.Registered()))
-	// Core's own team code gives its parts beside the add-ons'.
-	// teamSkills is the controller, once it is made: core's team skills go
-	// through it.
-	var teamSkills teamparts.TeamSkills
-	withTeams := append(slices.Clip(addOns), coreTeamParts(repo, base.TeamStore(db), func() teamparts.TeamSkills { return teamSkills }, pubsubSvc))
-	sharedMemory := addOnWorkspaceMemory(withTeams)
-	workspaceSkills := addOnWorkspaceSkills(withTeams)
+	sharedMemory := addOnWorkspaceMemory(addOns)
+	workspaceSkills := addOnWorkspaceSkills(addOns)
 	crudCtrl := crud.New(crud.Params{
 		IDGen:            ids,
 		Repository:       repo,
@@ -574,32 +546,10 @@ func New(cfg Config) (*App, error) {
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		MemoryPeers:        memoryPeers(sharedMemory),
-		GitSyncAddOns:      addOnGitSync(withTeams),
-		AddOns:             addOnCrud(withTeams),
+		GitSyncAddOns:      addOnGitSync(addOns),
+		AddOns:             addOnCrud(addOns),
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
-	})
-	teamSkillCtrl := teamskill.New(teamskill.Params{
-		Store:          base.TeamStore(db),
-		NextID:         ids.NextID,
-		Rules:          crud.AddOnSkillRules(),
-		Files:          teamSkillFiles,
-		ImportSkills:   crud.AddOnSkillImport(func() crud.AddOnSkillImporter { return crudCtrl }),
-		Accounts:       crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return crudCtrl }, ids.NextID),
-		GitSyncChanged: crudCtrl.GitSyncChanged,
-		Owner:          crudCtrl.SkillOwner,
-		OwnOn:          crudCtrl.OwnSkillsOn,
-		Changed:        addonevent.TeamSkillChanged(pubsubSvc),
-		MaxSkills:      func() int { return teamSkillsPerWorkspace },
-	})
-	teamSkills = teamSkillCtrl
-	teamGitCtrl := teamgit.New(teamgit.Params{
-		Store:           base.TeamStore(db),
-		NextID:          ids.NextID,
-		GitTarget:       crud.AddOnGitTarget,
-		GitRepositories: crud.AddOnGitRepositories(func() crud.AddOnGitRepositoryLister { return crudCtrl }),
-		GitSyncChanged:  crudCtrl.GitSyncChanged,
-		Count:           addonevent.TeamCount(pubsubSvc),
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
@@ -622,33 +572,9 @@ func New(cfg Config) (*App, error) {
 		OnLabelRead:       clusterStats.HookLabelReads(),
 	})
 	hookCtrl.Start(appCtx)
-	teamCtrl := team.New(team.Params{
-		Repository:              base.TeamStore(db),
-		IDGen:                   ids,
-		Count:                   addonevent.TeamCount(pubsubSvc),
-		Emit:                    func(ctx context.Context, e addon.Event) error { return addonevent.Publish(ctx, pubsubSvc, e) },
-		Skills:                  teamSkillCtrl,
-		Accounts:                addOnSvc.taskReads(),
-		Mail:                    invitationMail(cfg.Teams.EmailInvites, cfg.SMTP, smtpSvc, addOnSvc),
-		BaseURL:                 cfg.App.BaseURL,
-		MaxInvitesPerDay:        cfg.Teams.MaxInvitesPerDay,
-		MaxInvitesPerUserPerDay: cfg.Teams.MaxInvitesPerUserPerDay,
-		MaxTeamsPerUser:         cfg.Teams.MaxTeamsPerUser,
-	})
-	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
-	teamViewCtrl := teamview.New(teamview.Params{
-		Teams:      teamCtrl,
-		Tasks:      addOnSvc,
-		Reads:      addOnSvc.taskReads(),
-		Repository: base.TeamStore(db),
-		Count:      addonevent.TeamCount(pubsubSvc),
-	})
-	// The team routes, now that their controllers are made: core's team
-	// parts are the last of withTeams.
-	withTeams[len(withTeams)-1].parts.Routes = coreTeamRoutes(teamCtrl, teamViewCtrl, teamSkillCtrl, teamGitCtrl)
 	// Agents read the docs add-ons let their account read too, by id: those
 	// shared with its teams.
-	agentPano := crud.WithPanoAccess(crudCtrl, addOnPanoAccess(withTeams))
+	agentPano := crud.WithPanoAccess(crudCtrl, addOnPanoAccess(addOns))
 	moveLegacySkills(context.Background(), crudCtrl)
 	startPanoSweep(appCtx, crudCtrl, panoSweepInterval, sweepJitter)
 	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
@@ -688,7 +614,7 @@ func New(cfg Config) (*App, error) {
 	addOnMessages := addOnCrud(addOns).Messages
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
-		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged, Texts: addOnWorkspaceTexts(withTeams), SharedMemory: sharedMemory}, workspaceID, contentID, workspaceOwner, workspace)
+		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged, Texts: addOnWorkspaceTexts(addOns), SharedMemory: sharedMemory}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()
 		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl, Messages: addOnMessages}, workspaceID, workspaceOwner, workspace)
 
@@ -825,16 +751,6 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("subscribe the SSE forwarder to pubsub (id:%d): %w", entity.PubSubTopicCRUD, err)
 	}
-	// The Teams add-on's fan-out tells teammates' pages of their teams'
-	// changes on the add-on API: subscribed here, before New returns, as
-	// the forwarder is.
-	teamLive := teamlive.Live{Live: addOnSvc.live, Listening: addOnSvc.listening, AnyListening: addOnSvc.anyListening, LiveTask: addOnSvc.liveTask}
-	teamEvents, err := addOnSvc.events(appCtx)
-	if err != nil {
-		return nil, fmt.Errorf("subscribe the team fan-out to the add-on events: %w", err)
-	}
-	teamStore := base.TeamStore(db)
-	go teamlive.Run(appCtx, teamStore, teamLive, teamEvents)
 	go func() {
 		zlog.Info().Msg("[app] started central SSE event forwarder")
 		for eventMsg := range forwarderSub.Events {
@@ -845,9 +761,6 @@ func New(cfg Config) (*App, error) {
 
 			// Forwarded in the background, so a slow read never holds up the topic.
 			go livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event)
-			if event.ResourceType == entity.ResourceTeamSkill {
-				go teamlive.SkillChanged(context.Background(), teamStore, teamLive, event.Action.String(), event.TeamID, event.ResourceID)
-			}
 			go livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event)
 			go livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event)
 			go allowWhenAllowAll(context.Background(), mcpManager, event)
@@ -976,7 +889,7 @@ func New(cfg Config) (*App, error) {
 		SlackCtrl:        slackCtrl,
 		PushCtrl:         pushCtrl,
 		Hooks:            hookCtrl,
-		AddOnRoutes:      addOnRoutes(withTeams),
+		AddOnRoutes:      addOnRoutes(addOns),
 		AddOns:           addOnNames(addOns),
 		AppConfig:        cfg.AppConfig,
 		License:          cfg.LicenseSvc,
@@ -1572,25 +1485,6 @@ func migratedModels() []any {
 	return append(model.Migrated(), addOnModels()...)
 }
 
-// teamMailer is the mailer team invitations are sent with; nil when email
-// invitations are off or SMTP is not set up, and the inviter is given the link
-// instead.
-func teamMailer(emailInvites bool, cfg smtp.Config, svc smtp.Service) smtp.Service {
-	if !emailInvites {
-		return nil
-	}
-	return smtpMailer(cfg, svc)
-}
-
-// invitationMail sends team invitations through the add-on host's mail;
-// nil when teamMailer has none, and the inviter is given the link instead.
-func invitationMail(emailInvites bool, cfg smtp.Config, svc smtp.Service, s *addOnServices) func(ctx context.Context, to, subject, body string) error {
-	if teamMailer(emailInvites, cfg, svc) == nil {
-		return nil
-	}
-	return s.mail
-}
-
 // smtpMailer is svc when SMTP is set up, else nil: the server sends no email.
 func smtpMailer(cfg smtp.Config, svc smtp.Service) smtp.Service {
 	if !cfg.Enabled || cfg.Host == "" {
@@ -1598,10 +1492,6 @@ func smtpMailer(cfg smtp.Config, svc smtp.Service) smtp.Service {
 	}
 	return svc
 }
-
-// teamSkillsPerWorkspace is the most skills one team workspace may hold, as
-// teams.maxSkillsPerWorkspace sets it at start.
-var teamSkillsPerWorkspace = teamskill.DefaultSkillsPerWorkspace
 
 // applyLimits sets the memory and skill limits from the config, refusing a
 // value the server could not honour rather than quietly using another.
@@ -1614,7 +1504,6 @@ func applyLimits(cfg Config) error {
 	skill.MaxFiles = cmp.Or(cfg.Skills.MaxFiles, skill.DefaultMaxFiles)
 	crud.PanoMaxTTLDays = cmp.Or(cfg.Pano.MaxTTLDays, crud.DefaultPanoMaxTTLDays)
 	crud.PanoDefaultTTLDays = cmp.Or(cfg.Pano.DefaultTTLDays, crud.PanoMaxTTLDays)
-	teamSkillsPerWorkspace = cmp.Or(cfg.Teams.MaxSkillsPerWorkspace, teamskill.DefaultSkillsPerWorkspace)
 	// Not cmp.Or: 0 is no cap here, not "unset".
 	crud.MachineMaxSessions = cfg.Machines.MaxSessions
 	crud.AccountMaxExportsPerDay = cfg.Account.MaxExportsPerDay
@@ -1638,14 +1527,6 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("machines.maxSessions: %d is negative", cfg.Machines.MaxSessions)
 	case cfg.Account.MaxExportsPerDay < 0:
 		return fmt.Errorf("account.maxExportsPerDay: %d is negative", cfg.Account.MaxExportsPerDay)
-	case cfg.Teams.MaxInvitesPerDay < 0:
-		return fmt.Errorf("teams.maxInvitesPerDay: %d is negative", cfg.Teams.MaxInvitesPerDay)
-	case cfg.Teams.MaxInvitesPerUserPerDay < 0:
-		return fmt.Errorf("teams.maxInvitesPerUserPerDay: %d is negative", cfg.Teams.MaxInvitesPerUserPerDay)
-	case cfg.Teams.MaxTeamsPerUser < 0:
-		return fmt.Errorf("teams.maxTeamsPerUser: %d is negative", cfg.Teams.MaxTeamsPerUser)
-	case cfg.Teams.MaxSkillsPerWorkspace < 0:
-		return fmt.Errorf("teams.maxSkillsPerWorkspace: %d is negative", cfg.Teams.MaxSkillsPerWorkspace)
 	}
 	return nil
 }

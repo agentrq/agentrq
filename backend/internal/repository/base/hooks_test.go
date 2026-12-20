@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -85,18 +88,19 @@ func (r *hookRec) hooks() addon.Hooks {
 	}
 }
 
-// hooked is a repository on every table, its add-on's hooks rec; a second
-// add-on with no hooks runs nothing.
+// hooked is a repository on every table, the Teams add-on's among them, its
+// add-on's hooks rec; a second add-on with no hooks runs nothing, and the
+// Teams add-on's run last, as it registers after them.
 func hooked(t *testing.T, rec *hookRec) (*gorm.DB, Repository) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "hooks.db")+"?_pragma=foreign_keys(1)"), &gorm.Config{TranslateError: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(model.Migrated()...); err != nil {
+	if err := db.AutoMigrate(append(model.Migrated(), teammodel.Models()...)...); err != nil {
 		t.Fatal(err)
 	}
-	SetHooks([]addon.Hooks{{}, rec.hooks()})
+	SetHooks([]addon.Hooks{{}, rec.hooks(), teamrepo.Hooks()})
 	t.Cleanup(func() { SetHooks(nil) })
 	for _, w := range []model.Workspace{{ID: 100, UserID: 10, Name: "api"}, {ID: 101, UserID: 10, Name: "web"}} {
 		if err := db.Create(&w).Error; err != nil {
@@ -121,12 +125,9 @@ func TestSetHooksLeavesOutWhatIsNil(t *testing.T) {
 		t.Errorf("hooks set: %+v", hooks)
 	}
 	SetHooks(nil)
-	if len(hooks.taskChanged) != 0 || len(hooks.teamDeleting) != 0 {
-		t.Error("SetHooks(nil) left hooks")
-	}
-	// Core's team code's stay, last.
-	if len(hooks.workspaceDeleted) != 1 || len(hooks.workspaceIDReset) != 1 || len(hooks.panoDocDeleted) != 1 {
-		t.Errorf("core's team hooks: %+v", hooks)
+	// None is left: the server's own code has no hooks of its own.
+	if !reflect.DeepEqual(hooks, hookSet{}) {
+		t.Errorf("SetHooks(nil) left hooks: %+v", hooks)
 	}
 }
 
@@ -413,7 +414,7 @@ func TestTeamHooks(t *testing.T) {
 	if _, err := r.DeletePanoDoc(ctx, 10, 8); err != nil {
 		t.Fatal(err)
 	}
-	// The add-ons hear the delete, core's team code dropping the doc's
+	// The add-ons hear the delete, the Teams add-on dropping the doc's
 	// shares, then that it left every team.
 	if got := rec.took(); got != "PanoDocDeleted 8; PanoDocUnshared 0 8; after PanoDocDeleted; after PanoDocUnshared" {
 		t.Errorf("deleting a doc ran %q", got)

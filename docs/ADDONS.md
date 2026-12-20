@@ -169,7 +169,7 @@ func init() {
     `Listening` and `AnyListening` say whether anyone would hear it.
     `LiveTask` is the change of a task an `Events` event stands for, as the
     owner's pages are told of it: an add-on that tells other users' pages
-    reads it there, after its own queue of events. Core's team code tells
+    reads it there, after its own queue of events. The Teams add-on tells
     teammates' pages this way.
 - `License` and `LicenseURL` name the add-on's license when it is not the
   server's: the admin config page warns of it on the add-on's block.
@@ -189,8 +189,10 @@ func init() {
   `Host` to tell through then, and should do nothing.
   `PanoDocDeleted` follows a deleted Pano doc, after its row is gone; then
   `PanoDocUnshared` hears, with team 0, that it left every team.
-  Core's own team code runs its hooks after every add-on's: it drops a
-  deleted workspace's or doc's team rows and moves them on an id reset.
+  Each add-on's hooks run in the order the add-ons registered. The Teams
+  add-on's drop a deleted workspace's or doc's team rows and move them on
+  an id reset; a server that ran without Teams linked moves them by the
+  reset log at Teams' next start (`Host.WorkspaceIDResets`).
 - `Parts` may also add:
   - `Messages`, each message saved on a task: a reply, an edit, or a card
     updated in place, which carries only the card.

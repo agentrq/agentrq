@@ -266,6 +266,7 @@ func TestDeleteTask_RollsBackWhenAChildDeleteFails(t *testing.T) {
 
 // The same guarantee for the workspace path, which clears the same children.
 func TestDeleteWorkspace_RollsBackWhenAChildDeleteFails(t *testing.T) {
+	withTeamHooks(t)
 	for _, drop := range []struct {
 		name  string
 		table any
