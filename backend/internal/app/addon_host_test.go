@@ -30,6 +30,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 
@@ -535,24 +536,40 @@ func (l *lateTasks) GetTask(_ context.Context, rq entity.GetTaskRequest) (*entit
 // Team mode's clone creates its task as the host does, through the
 // controller made after the hosts, with its files typed as ones a browser
 // cannot run.
-// A refused clone answers no task at all, not a nil one.
-func TestAddOnNewTaskRefused(t *testing.T) {
-	refused := errors.New("refused")
-	s := &addOnServices{workspaces: &lateTasks{refuse: refused}}
-	rs, err := s.NewTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it"})
-	if rs != nil || !errors.Is(err, refused) {
-		t.Errorf("a refused create answered %v, %v", rs, err)
+// A refused clone answers no task at all, its refusal as an add-on reads
+// it, and offers nothing.
+func TestAddOnPostTaskRefused(t *testing.T) {
+	offer := &offers{}
+	s := &addOnServices{workspaces: &lateTasks{refuse: &entity.TeamError{Kind: entity.TeamInvalid, Message: "no"}}, offer: offer}
+	rs, err := s.PostTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it"})
+	var rf *addon.Refusal
+	if rs.ID != 0 || rs.Body != nil || !errors.As(err, &rf) || rf.Status != http.StatusUnprocessableEntity || len(offer.tasks) != 0 {
+		t.Errorf("a refused create answered %+v, %v, offered %v", rs, err, offer.tasks)
 	}
 }
 
-func TestAddOnNewTask(t *testing.T) {
-	s := &addOnServices{}
+// offers keeps the tasks the handler is asked to offer.
+type offers struct{ tasks []string }
+
+func (o *offers) OfferTask(_ context.Context, userID string, t entity.Task) {
+	o.tasks = append(o.tasks, userID+"/"+monoflake.ID(t.ID).String())
+}
+
+func TestAddOnPostTask(t *testing.T) {
+	offer := &offers{}
+	s := &addOnServices{offer: offer}
 	late := &lateTasks{}
 	s.workspaces = late
-	rs, err := s.NewTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it", Assignee: "human",
+	rs, err := s.PostTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it", Assignee: "human",
 		Attachments: []addon.File{{Filename: "a.html", MimeType: "text/html", Data: []byte("x")}, {Filename: "p.png", MimeType: "image/png", Data: []byte("y")}}})
 	task := late.created.Task
-	if err != nil || rs.CreatedTaskID() != 9 || late.created.UserID != monoflake.ID(2).String() || task.WorkspaceID != 201 ||
+	if want := mapper.FromCreateTaskResponseEntityToHTTPResponse(&entity.CreateTaskResponse{Task: entity.Task{ID: 9}}); string(rs.Body) != string(want) {
+		t.Errorf("body %s, want the create route's %s", rs.Body, want)
+	}
+	if want := []string{monoflake.ID(2).String() + "/" + monoflake.ID(9).String()}; !slices.Equal(offer.tasks, want) {
+		t.Errorf("offered %v, want %v", offer.tasks, want)
+	}
+	if err != nil || rs.ID != 9 || late.created.UserID != monoflake.ID(2).String() || task.WorkspaceID != 201 ||
 		task.Status != "notstarted" || task.CreatedBy != "human" || task.Assignee != "human" || task.Title != "ship it" {
 		t.Errorf("created %+v, %v", late.created, err)
 	}

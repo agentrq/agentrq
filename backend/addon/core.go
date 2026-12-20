@@ -106,6 +106,13 @@ type NewTask struct {
 	Attachments []File
 }
 
+// PostedTask is a task Host.PostTask created: its id, and the body the REST
+// API's create route answers it with.
+type PostedTask struct {
+	ID   int64
+	Body json.RawMessage
+}
+
 // Message is a message saved on a task, as Parts.Messages hears it.
 type Message struct {
 	ID     int64

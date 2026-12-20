@@ -5,7 +5,6 @@
 package api
 
 import (
-	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -145,13 +144,8 @@ func (h *handler) cloneTeamTask() fiber.Handler {
 		if err != nil {
 			return teamError(c, err)
 		}
-		created, ok := rs.(*entity.CreateTaskResponse)
-		if !ok {
-			return teamError(c, fmt.Errorf("a clone answered %T, not the server's create response", rs))
-		}
-		h.offerHumanTask(ctx, monoflake.ID(userID).String(), created.Task)
 		c.Set(_headerContentType, _mimeJSON)
-		return c.Status(fiber.StatusCreated).Send(mapper.FromCreateTaskResponseEntityToHTTPResponse(created))
+		return c.Status(fiber.StatusCreated).Send(rs.Body)
 	}
 }
 
