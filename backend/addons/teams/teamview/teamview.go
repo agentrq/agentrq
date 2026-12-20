@@ -7,8 +7,8 @@
 // teammate's task into a workspace of your own, and adding a teammate's
 // skill to your account, as a link to it.
 //
-// Who may read what is decided in exactly two places, both in
-// controller/team:
+// Who may read what is decided in exactly two places, both in the team
+// package:
 //
 //   - A read of one task (its detail, an attachment, a clone) passes
 //     CanReadTasksInTeam for the task's own workspace first.

@@ -18,10 +18,10 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
