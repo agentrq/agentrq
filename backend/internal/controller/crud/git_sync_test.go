@@ -17,7 +17,6 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
-	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -75,6 +74,22 @@ func (p *gitEvents) Publish(_ context.Context, req pubsub.PublishRequest) (*pubs
 	return &pubsub.PublishResponse{}, nil
 }
 
+// teamCount records a count of the Teams add-on's under the server's team
+// action of its name, and a push's outcome.
+func (p *gitEvents) teamCount(_ context.Context, c addon.Count) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, a := range []entity.Action{entity.ActionTeamGitSyncSave, entity.ActionTeamGitSyncPush} {
+		if a.String() != c.Action {
+			continue
+		}
+		p.actions = append(p.actions, a)
+		if a == entity.ActionTeamGitSyncPush {
+			p.outcomes = append(p.outcomes, c.Outcome)
+		}
+	}
+}
+
 // pushOutcomes are the outcomes the pushes so far were counted under.
 func (p *gitEvents) pushOutcomes() []string {
 	p.mu.Lock()
@@ -104,24 +119,24 @@ func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 	p := &fakePusher{res: gitsync.Result{Changed: true, Commit: "c1", URL: "https://example/c1"}}
 	ev := &gitEvents{}
 	e.c.githubApp, e.c.gitlabApp, e.c.tokenKey, e.c.gitSync, e.c.pubsub = gh, gl, testTokenKey, p, ev
-	// Core's team code takes part as the server wires it.
+	// The Teams add-on takes part as the server wires it with Teams on.
 	g := &gitSyncEnv{teamSkillEnv: e, pusher: p, github: gh, gitlab: gl, events: ev}
 	e.c.gitSyncAddOns = gitSyncAddOns(g.teamGitSync())
 	g.tg = teamgit.New(teamgit.Params{
 		Store: base.TeamStore(&realDB{db: e.db}), NextID: e.c.idgen.NextID, GitTarget: AddOnGitTarget,
 		GitRepositories: AddOnGitRepositories(func() AddOnGitRepositoryLister { return e.c }), GitSyncChanged: e.c.GitSyncChanged,
-		// The bus the controller has at the call, as its own events do.
-		Count: func(ctx context.Context, c addon.Count) { addonevent.TeamCount(e.c.pubsub)(ctx, c) },
+		Count: ev.teamCount,
 	})
 	return g
 }
 
-// teamGitSync is core's team part in Git Sync, as the server wires it.
+// teamGitSync is the Teams add-on's part in Git Sync, as the server wires
+// it with Teams on.
 func (e *gitSyncEnv) teamGitSync() []GitSyncAddOn {
 	return []GitSyncAddOn{{Name: "addon_teams_teams", GitSync: teamparts.GitSync(base.TeamStore(&realDB{db: e.db}), func(ctx context.Context, skillID int64) ([]addon.SkillFile, error) {
 		return e.ts.GitFiles(ctx, skillID)
 	}, func(ctx context.Context, userID, teamID int64, outcome string) {
-		addonevent.TeamGitSyncPushed(e.c.pubsub)(ctx, userID, teamID, outcome)
+		e.events.teamCount(ctx, addon.Count{Action: entity.ActionTeamGitSyncPush.String(), UserID: userID, Outcome: outcome})
 	})}}
 }
 

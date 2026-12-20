@@ -96,6 +96,21 @@ func (e *events) Publish(_ context.Context, rq pubsub.PublishRequest) (*pubsub.P
 	return &pubsub.PublishResponse{}, nil
 }
 
+// count records a count of the team code's as the server's own team action
+// of its name, about a team, so that the tests read counts and the events
+// Emit tells alike.
+func (e *events) count(_ context.Context, c addon.Count) {
+	for a := entity.Action(1); a <= entity.Action(255); a++ {
+		if a.String() == c.Action {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.seen = append(e.seen, entity.CRUDEvent{Action: a, WorkspaceID: c.WorkspaceID, UserID: c.UserID, ResourceType: entity.ResourceTeam})
+			return
+		}
+	}
+	panic("no team action is named " + c.Action)
+}
+
 func (e *events) actions() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -219,7 +234,7 @@ func newFixture(t *testing.T, db *gorm.DB, opts ...option) *fixture {
 	f := &fixture{t: t, ctx: context.Background(), db: db, repo: base.TeamStore(testConn{db}), now: t0, events: &events{}, ids: &sequence{}, keeper: &keeper{}}
 	p := Params{
 		Repository: f.repo, IDGen: f.ids, Skills: f.keeper,
-		Count: addonevent.TeamCount(f.events),
+		Count: f.events.count,
 		Emit:  func(ctx context.Context, e addon.Event) error { return addonevent.Publish(ctx, f.events, e) }, BaseURL: "https://agentrq.example/",
 		MaxInvitesPerDay: 10, Now: func() time.Time { return f.now },
 	}

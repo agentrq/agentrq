@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -894,6 +895,13 @@ var workspaceIDTables = []any{
 	&model.SiteShare{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{},
 	&model.Preset{}, &model.WorkspaceGitSync{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
+}
+
+// freshModel is a new, empty model of m's type: UpdateColumn writes the new
+// id back into the model it is given, and on a table keyed by workspace_id
+// the next reset would then match no rows.
+func freshModel(m any) any {
+	return reflect.New(reflect.TypeOf(m).Elem()).Interface()
 }
 
 // ResetWorkspaceID gives a workspace a new id: its row, its forks' link to
