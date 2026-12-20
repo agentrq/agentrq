@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -198,8 +199,8 @@ func TestGitSync_TeamWorkspaceFailures(t *testing.T) {
 			t.Error("save")
 		}
 		// A push whose result cannot be stored still answers.
-		job := e.c.pushGitJob(e.ctx, teamGitJob(model.TeamWorkspaceGitSync{ID: 1, TeamID: tkTeam, TeamWorkspaceID: tkBackend, UserID: skUser, Provider: "github", Repo: "acme/skills", Branch: "agentrq"}))
-		if job.LastCommit != "c1" || job.teamRow().TeamWorkspaceID != tkBackend {
+		job := e.c.pushGitJob(e.ctx, addOnGitJob(e.c.gitSyncAddOns[0], addon.GitTarget{ID: 1, Group: tkTeam, Scope: tkBackend, UserID: skUser, Provider: "github", Repo: "acme/skills", Branch: "agentrq", Message: "m", ClaimID: "x"}))
+		if job.LastCommit != "c1" || job.target.Scope != tkBackend || job.target.LastCommit != "c1" {
 			t.Errorf("the push answered %+v", job)
 		}
 	})

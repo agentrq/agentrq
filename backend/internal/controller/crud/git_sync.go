@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -90,31 +91,39 @@ type gitBreaker struct {
 	wait  time.Duration
 }
 
-// gitSyncJob is a sync to push: a workspace's, or, with TeamWorkspaceID, a
-// team workspace's, whose WorkspaceID is then 0. The row is the target and
-// how its last push went.
-type gitSyncJob struct {
-	model.WorkspaceGitSync
-	TeamID          int64
-	TeamWorkspaceID int64
+// GitSyncAddOn is an add-on's part in Git Sync, under its name, which a
+// push's claim lists what it gave under.
+type GitSyncAddOn struct {
+	Name string
+	*addon.GitSync
 }
 
-func teamGitJob(t model.TeamWorkspaceGitSync) gitSyncJob {
+// gitSyncJob is a sync to push: a workspace's, or, with addOn, one of an
+// add-on's own, whose WorkspaceID is then 0. The row is the target and how
+// its last push went.
+type gitSyncJob struct {
+	model.WorkspaceGitSync
+	addOn  *GitSyncAddOn
+	target addon.GitTarget
+}
+
+// addOnGitJob is a push of an add-on's own target t.
+func addOnGitJob(a *GitSyncAddOn, t addon.GitTarget) gitSyncJob {
 	return gitSyncJob{
 		WorkspaceGitSync: model.WorkspaceGitSync{
-			ID: t.ID, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, UserID: t.UserID,
-			Provider: t.Provider, Repo: t.Repo, Branch: t.Branch, Digest: t.Digest,
+			ID: t.ID, UserID: t.UserID, Provider: t.Provider, Repo: t.Repo, Branch: t.Branch, Digest: t.Digest,
 			LastSyncedAt: t.LastSyncedAt, LastCommit: t.LastCommit, LastURL: t.LastURL, LastError: t.LastError,
 		},
-		TeamID: t.TeamID, TeamWorkspaceID: t.TeamWorkspaceID,
+		addOn: a, target: t,
 	}
 }
 
-func (j gitSyncJob) teamRow() model.TeamWorkspaceGitSync {
-	return model.TeamWorkspaceGitSync{
-		ID: j.ID, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt, TeamID: j.TeamID, TeamWorkspaceID: j.TeamWorkspaceID, UserID: j.UserID,
-		Provider: j.Provider, Repo: j.Repo, Branch: j.Branch, Digest: j.Digest,
-		LastSyncedAt: j.LastSyncedAt, LastCommit: j.LastCommit, LastURL: j.LastURL, LastError: j.LastError,
+// teamGitView is a team workspace's sync as its page reads it.
+func teamGitView(t model.TeamWorkspaceGitSync) model.WorkspaceGitSync {
+	return model.WorkspaceGitSync{
+		ID: t.ID, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, UserID: t.UserID,
+		Provider: t.Provider, Repo: t.Repo, Branch: t.Branch, Digest: t.Digest,
+		LastSyncedAt: t.LastSyncedAt, LastCommit: t.LastCommit, LastURL: t.LastURL, LastError: t.LastError,
 	}
 }
 
@@ -243,7 +252,7 @@ func (c *controller) GetTeamGitSync(ctx context.Context, req entity.TeamGitSyncR
 	}
 	out := &entity.GitSyncResponse{}
 	if row != nil {
-		out = gitSyncView(teamGitJob(*row).WorkspaceGitSync)
+		out = gitSyncView(teamGitView(*row))
 	}
 	// A member pushes with their own connection, so the list is theirs.
 	if req.Repositories {
@@ -273,7 +282,7 @@ func (c *controller) SaveTeamGitSync(ctx context.Context, req entity.SaveTeamGit
 		Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).Str("provider", row.Provider).Msg("team git sync set")
 	c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionTeamGitSyncSave, UserID: req.UserID, ResourceType: entity.ResourceTeam, ResourceID: req.TeamID, Actor: entity.ActorHuman})
 	c.GitSyncChanged(ctx, req.UserID)
-	out := gitSyncView(teamGitJob(row).WorkspaceGitSync)
+	out := gitSyncView(teamGitView(row))
 	out.Version = next
 	return out, nil
 }
@@ -314,10 +323,43 @@ func (c *controller) StartGitSync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	for _, a := range c.gitSyncAddOns {
+		if a.Failed == nil {
+			continue
+		}
+		more, err := a.Failed(ctx)
+		if err != nil {
+			return err
+		}
+		for _, id := range more {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.Sort(ids)
 	for _, id := range ids {
 		c.GitSyncChanged(ctx, id)
 	}
 	return nil
+}
+
+// hasFailedGitSync reports whether the account has a sync, its own or an
+// add-on's, whose last push failed.
+func (c *controller) hasFailedGitSync(ctx context.Context, userID int64) (bool, error) {
+	failed, err := c.repository.HasFailedGitSync(ctx, userID)
+	if err != nil || failed {
+		return failed, err
+	}
+	for _, a := range c.gitSyncAddOns {
+		if a.HasFailed == nil {
+			continue
+		}
+		if failed, err := a.HasFailed(ctx, userID); err != nil || failed {
+			return failed, err
+		}
+	}
+	return false, nil
 }
 
 func (c *controller) GitSyncJoined(ctx context.Context, userID int64) (bool, error) {
@@ -327,7 +369,7 @@ func (c *controller) GitSyncJoined(ctx context.Context, userID int64) (bool, err
 	if _, seen := c.gitSyncJoined.LoadOrStore(userID, struct{}{}); seen {
 		return false, nil
 	}
-	failed, err := c.repository.HasFailedGitSync(ctx, userID)
+	failed, err := c.hasFailedGitSync(ctx, userID)
 	if err != nil {
 		c.gitSyncJoined.Delete(userID)
 		return false, err
@@ -387,7 +429,7 @@ func (c *controller) runGitSync(ctx context.Context) {
 	}
 }
 
-// handleGitSync pushes every synced workspace, and team workspace, the
+// handleGitSync pushes every synced workspace, and add-on's sync, the
 // account reaches whose skills or memory changed since its last push.
 func (c *controller) handleGitSync(ctx context.Context, userID int64) error {
 	select {
@@ -395,19 +437,35 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) error {
 	case <-ctx.Done():
 	}
 	c.gitSyncPending.Delete(userID)
-	rows, err := c.repository.ListWorkspaceGitSyncs(ctx, userID)
+	var reached []int64
+	for _, a := range c.gitSyncAddOns {
+		if a.Workspaces == nil {
+			continue
+		}
+		ids, err := a.Workspaces(ctx, userID)
+		if err != nil {
+			return err
+		}
+		reached = append(reached, ids...)
+	}
+	rows, err := c.repository.ListWorkspaceGitSyncs(ctx, userID, reached)
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
 		c.pushGitSync(ctx, row)
 	}
-	teams, err := c.repository.ListTeamWorkspaceGitSyncs(ctx, userID)
-	if err != nil {
-		return err
-	}
-	for _, t := range teams {
-		c.pushGitJob(ctx, teamGitJob(t))
+	for _, a := range c.gitSyncAddOns {
+		if a.Targets == nil {
+			continue
+		}
+		targets, err := a.Targets(ctx, userID)
+		if err != nil {
+			return err
+		}
+		for _, t := range targets {
+			c.pushGitJob(ctx, addOnGitJob(a, t))
+		}
 	}
 	return nil
 }
@@ -419,16 +477,16 @@ func (c *controller) pushGitSync(ctx context.Context, row model.WorkspaceGitSync
 	return c.pushGitJob(ctx, gitSyncJob{WorkspaceGitSync: row}).WorkspaceGitSync
 }
 
-// pushGitJob pushes a workspace's sync, or a team workspace's, as
-// pushGitSync does.
+// pushGitJob pushes a workspace's sync, or an add-on's, as pushGitSync
+// does.
 func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob {
 	row := job.WorkspaceGitSync
 	snapshot, message := c.gitSnapshot, "Sync skills and memory from AgentRQ"
-	if job.TeamWorkspaceID != 0 {
+	if job.addOn != nil {
 		snapshot = func(ctx context.Context, _ model.WorkspaceGitSync, want func(string) bool) (gitsync.Snapshot, string, error) {
-			return c.gitTeamSnapshot(ctx, job, want)
+			return c.gitAddOnSnapshot(ctx, job, want)
 		}
-		message = "Sync team skills from AgentRQ"
+		message = job.target.Message
 	}
 	// A push the breaker holds back reads no content.
 	var held time.Time
@@ -460,7 +518,7 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob 
 	row.LastSyncedAt = &now
 	if err != nil {
 		row.LastError = gitSyncError(err)
-		zlog.Warn().Err(err).Int64("workspace", row.WorkspaceID).Int64("teamWorkspace", job.TeamWorkspaceID).Msg("[git sync] push")
+		zlog.Warn().Err(err).Int64("workspace", row.WorkspaceID).Int64("target", job.target.ID).Msg("[git sync] push")
 		c.emitGitSyncPush(ctx, job, entity.GitSyncPushFailed)
 	} else {
 		row.Digest, row.LastError = digest, ""
@@ -471,23 +529,32 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob 
 	}
 	job.WorkspaceGitSync = row
 	record := func() error { return c.repository.RecordWorkspaceGitSync(ctx, row) }
-	if job.TeamWorkspaceID != 0 {
-		record = func() error { return c.repository.RecordTeamWorkspaceGitSync(ctx, job.teamRow()) }
+	if job.addOn != nil {
+		t := job.target
+		t.Digest, t.LastSyncedAt, t.LastCommit, t.LastURL, t.LastError = row.Digest, row.LastSyncedAt, row.LastCommit, row.LastURL, row.LastError
+		job.target = t
+		record = func() error { return job.addOn.Record(ctx, t) }
 	}
 	if err := record(); err != nil {
-		zlog.Warn().Err(err).Int64("workspace", row.WorkspaceID).Int64("teamWorkspace", job.TeamWorkspaceID).Msg("[git sync] record a push")
+		zlog.Warn().Err(err).Int64("workspace", row.WorkspaceID).Int64("target", job.target.ID).Msg("[git sync] record a push")
 	}
 	return job
 }
 
-// emitGitSyncPush counts a push of job's workspace, or team workspace,
+// emitGitSyncPush counts a push of job's workspace, or an add-on's sync,
 // under its outcome.
 func (c *controller) emitGitSyncPush(ctx context.Context, job gitSyncJob, outcome string) {
-	ev := entity.CRUDEvent{Action: entity.ActionGitSyncPush, SubAction: outcome, UserID: job.UserID, WorkspaceID: job.WorkspaceID, ResourceType: entity.ResourceWorkspace, ResourceID: job.WorkspaceID, Actor: entity.ActorAgent}
-	if job.TeamWorkspaceID != 0 {
-		ev.Action, ev.ResourceType, ev.ResourceID = entity.ActionTeamGitSyncPush, entity.ResourceTeam, job.TeamID
+	if job.addOn != nil {
+		if job.addOn.Pushed != nil {
+			o := addon.GitPushSuccess
+			if outcome == entity.GitSyncPushFailed {
+				o = addon.GitPushFailed
+			}
+			job.addOn.Pushed(ctx, job.target, o)
+		}
+		return
 	}
-	c.emitEvent(ctx, ev)
+	c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionGitSyncPush, SubAction: outcome, UserID: job.UserID, WorkspaceID: job.WorkspaceID, ResourceType: entity.ResourceWorkspace, ResourceID: job.WorkspaceID, Actor: entity.ActorAgent})
 }
 
 // gitBreakerKey is the breaker an account's pushes to row's host share.
@@ -535,8 +602,12 @@ func (c *controller) closeGitBreaker(row model.WorkspaceGitSync) {
 func gitSyncError(err error) string {
 	msg := err.Error()
 	var se *SkillError
-	if errors.As(err, &se) {
+	var refused *addon.Refusal
+	switch {
+	case errors.As(err, &se):
 		msg = se.Message
+	case errors.As(err, &refused):
+		msg = refused.Message
 	}
 	return column.Fit(msg, maxGitSyncError)
 }
@@ -615,16 +686,19 @@ type gitMemory struct {
 type gitSkill struct {
 	dir string
 	model.Skill
+	// by is the add-on that gave it, and files reads its files; neither is
+	// set for the account's own.
+	by    string
+	files func(ctx context.Context) ([]addon.SkillFile, error)
 }
 
 // gitSnapshot is the files of row's workspace a push sends, and their
 // digest: the memory its agent reads, under memories/<user id>/<workspace
-// id>, its owner's
-// and, shared with a team, each member's the owner has not left out; and the
-// skills its agent sees, under skills/<user id> for the owner's on in it and
-// skills/<team workspace id> for the team skills it is opted into. The digest is made
-// from what the database says of them, so want can turn the push down, its files
-// then nil, before any content is read.
+// id>, its owner's and its memory peers' (a team workspace's members'); and
+// the skills its agent sees, under skills/<user id> for the owner's on in
+// it and skills/<folder> for those add-ons give (a team workspace's). The
+// digest is made from what the database says of them, so want can turn the
+// push down, its files then nil, before any content is read.
 func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync, want func(digest string) bool) (gitsync.Snapshot, string, error) {
 	var peers []addon.MemoryPeer
 	if c.memoryPeers != nil {
@@ -654,51 +728,50 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 	if err != nil {
 		return gitsync.Snapshot{}, "", err
 	}
-	team, err := c.repository.ListWorkspaceTeamSkills(ctx, row.WorkspaceID, "", true)
-	if err != nil {
-		return gitsync.Snapshot{}, "", err
-	}
-	skills := make([]gitSkill, 0, len(own)+len(team))
-	taken := map[string]bool{}
+	skills := make([]gitSkill, 0, len(own))
 	for _, s := range own {
 		skills = append(skills, gitSkill{dir: gitsync.Folder + "/skills/" + monoflake.ID(row.UserID).String() + "/" + s.Name, Skill: s})
 	}
-	for _, t := range team {
-		// Two team workspaces of one team with a skill of one name: the first.
-		key := monoflake.ID(t.TeamID).String() + "/" + t.Name
-		if !taken[key] {
-			taken[key] = true
-			skills = append(skills, gitSkill{dir: teamSkillDir(t.TeamWorkspaceID, t.Name), Skill: t.Skill})
+	var on []string
+	for _, a := range c.gitSyncAddOns {
+		on = append(on, a.Name)
+		if a.Skills == nil {
+			continue
 		}
+		more, err := a.Skills(ctx, row.UserID, row.WorkspaceID)
+		if err != nil {
+			return gitsync.Snapshot{}, "", err
+		}
+		skills = append(skills, addOnGitSkills(a.Name, more)...)
 	}
 	// The id, not the name: a rename would rename the plugin.
-	return c.gitFiles(ctx, row, monoflake.ID(row.WorkspaceID).String(), "Skills and memory of an AgentRQ workspace, pushed by its git sync.", mems, skills, want)
+	snap, digest, err := c.gitFiles(ctx, row, monoflake.ID(row.WorkspaceID).String(), "Skills and memory of an AgentRQ workspace, pushed by its git sync.", mems, skills, want)
+	snap.Contributors = on
+	return snap, digest, err
 }
 
-// teamSkillDir is the folder a push writes a team workspace's skill to: its
-// team workspace's, not its team's, since two team workspaces of one team can
-// each have a skill of one name, which would overwrite each other.
-func teamSkillDir(teamWorkspaceID int64, name string) string {
-	return gitsync.Folder + "/skills/" + monoflake.ID(teamWorkspaceID).String() + "/" + name
-}
-
-// gitTeamSnapshot is the files of job's team workspace a push sends, and
-// their digest, as gitSnapshot's: its skills, under skills/<team workspace
-// id>, the folder a member's workspace sync puts them in. It pushes as the
-// member who set it, so once they are not in the team it pushes nothing.
-func (c *controller) gitTeamSnapshot(ctx context.Context, job gitSyncJob, want func(digest string) bool) (gitsync.Snapshot, string, error) {
-	rows, err := c.repository.ListTeamWorkspaceSkills(ctx, job.UserID, job.TeamID, job.TeamWorkspaceID)
-	if errors.Is(err, base.ErrNotFound) {
-		return gitsync.Snapshot{}, "", skillErr(SkillInvalid, "the member who set this sync is no longer in the team: save it again to push with your own connection")
+// addOnGitSkills are an add-on's skills as a push writes them, each under
+// skills/<its folder>/<its name>.
+func addOnGitSkills(by string, skills []addon.GitSkill) []gitSkill {
+	out := make([]gitSkill, len(skills))
+	for i, s := range skills {
+		out[i] = gitSkill{dir: gitsync.Folder + "/skills/" + s.Folder + "/" + s.Name, by: by, files: s.Files,
+			Skill: model.Skill{ID: s.ID, Name: s.Name, UpdatedAt: s.UpdatedAt, FileCount: s.FileCount, TotalBytes: s.TotalBytes}}
 	}
+	return out
+}
+
+// gitAddOnSnapshot is the files of an add-on's sync a push sends, and their
+// digest, as gitSnapshot's: the skills the add-on gives it, under their
+// folders, which a workspace's sync puts them in too.
+func (c *controller) gitAddOnSnapshot(ctx context.Context, job gitSyncJob, want func(digest string) bool) (gitsync.Snapshot, string, error) {
+	skills, err := job.addOn.Snapshot(ctx, job.target)
 	if err != nil {
 		return gitsync.Snapshot{}, "", err
 	}
-	skills := make([]gitSkill, 0, len(rows))
-	for _, t := range rows {
-		skills = append(skills, gitSkill{dir: teamSkillDir(job.TeamWorkspaceID, t.Name), Skill: t.Skill})
-	}
-	return c.gitFiles(ctx, job.WorkspaceGitSync, monoflake.ID(job.TeamWorkspaceID).String(), "Skills of an AgentRQ team workspace, pushed by its git sync.", nil, skills, want)
+	snap, digest, err := c.gitFiles(ctx, job.WorkspaceGitSync, job.target.ClaimID, job.target.Description, nil, addOnGitSkills(job.addOn.Name, skills), want)
+	snap.Contributors = []string{job.addOn.Name}
+	return snap, digest, err
 }
 
 // gitFiles is the snapshot a push of mems and skills sends under row's
@@ -729,22 +802,42 @@ func (c *controller) gitFiles(ctx context.Context, row model.WorkspaceGitSync, i
 		snap.Memory = append(snap.Memory, gitsync.Entry{ID: strings.TrimPrefix(p, gitsync.Folder+"/memories/"), Path: p})
 	}
 	for _, s := range skills {
-		sf, err := c.repository.ListSkillFiles(ctx, s.ID)
+		files, err := c.gitSkillFiles(ctx, s)
 		if err != nil {
 			return gitsync.Snapshot{}, "", err
 		}
-		for _, f := range sf {
+		for _, f := range files {
 			clean, err := skill.CleanPath(f.Path)
 			if err != nil {
 				continue
 			}
-			content, err := c.skillStorage.LoadRaw(f.StorageID)
-			if err != nil {
-				return gitsync.Snapshot{}, "", fmt.Errorf("load %s of skill %s: %w", f.Path, s.Name, err)
-			}
-			snap.Files[path.Join(s.dir, clean)] = content
+			snap.Files[path.Join(s.dir, clean)] = f.Content
 		}
-		snap.Skills = append(snap.Skills, gitsync.Entry{ID: s.Name, Path: s.dir})
+		snap.Skills = append(snap.Skills, gitsync.Entry{ID: s.Name, Path: s.dir, By: s.by})
 	}
 	return snap, digest, nil
+}
+
+// gitSkillFiles are a skill's files a push writes: the add-on's that gave
+// it, or the account's own from storage.
+func (c *controller) gitSkillFiles(ctx context.Context, s gitSkill) ([]addon.SkillFile, error) {
+	if s.files != nil {
+		return s.files(ctx)
+	}
+	sf, err := c.repository.ListSkillFiles(ctx, s.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]addon.SkillFile, 0, len(sf))
+	for _, f := range sf {
+		if _, err := skill.CleanPath(f.Path); err != nil {
+			continue
+		}
+		content, err := c.skillStorage.LoadRaw(f.StorageID)
+		if err != nil {
+			return nil, fmt.Errorf("load %s of skill %s: %w", f.Path, s.Name, err)
+		}
+		out = append(out, addon.SkillFile{Path: f.Path, Content: content})
+	}
+	return out, nil
 }
