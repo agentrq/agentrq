@@ -49,6 +49,7 @@ var (
 	record              = teamrepo.Record
 	member              = teamrepo.Member
 	textDetails         = teamrepo.TextDetails
+	memberTeamWorkspace = teamrepo.MemberTeamWorkspace
 	TeamActivityDetails = teamrepo.TeamActivityDetails
 )
 
@@ -68,6 +69,9 @@ func teamRepo(conn func(ctx context.Context) *gorm.DB) *teamrepo.Repo {
 			return runHooks(hooks.memberLeaving, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
 				return f(tx, teamID, callerID, userID, at)
 			})
+		},
+		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
+			return runHooks(hooks.panoDocUnshared, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) })
 		},
 		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
 			return runHooks(hooks.workspaceUnshared, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
