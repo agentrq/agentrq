@@ -12,18 +12,17 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 )
 
 // GitRepository is what a team's part in Git Sync reads and records.
 type GitRepository interface {
 	ListTeamSharedWorkspaces(ctx context.Context, userID int64) ([]int64, error)
-	ListWorkspaceTeamSkills(ctx context.Context, workspaceID int64, q string, onlyOn bool) ([]base.TeamSkillRow, error)
-	ListTeamWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.TeamWorkspaceGitSync, error)
-	ListTeamWorkspaceSkills(ctx context.Context, userID, teamID, teamWorkspaceID int64) ([]base.TeamSkillRow, error)
-	RecordTeamWorkspaceGitSync(ctx context.Context, row model.TeamWorkspaceGitSync) error
+	ListWorkspaceTeamSkills(ctx context.Context, workspaceID int64, q string, onlyOn bool) ([]teamrepo.SkillRow, error)
+	ListTeamWorkspaceGitSyncs(ctx context.Context, userID int64) ([]teammodel.TeamWorkspaceGitSync, error)
+	ListTeamWorkspaceSkills(ctx context.Context, userID, teamID, teamWorkspaceID int64) ([]teamrepo.SkillRow, error)
+	RecordTeamWorkspaceGitSync(ctx context.Context, row teammodel.TeamWorkspaceGitSync) error
 	ListFailedTeamGitSyncAccounts(ctx context.Context) ([]int64, error)
 	HasFailedTeamGitSync(ctx context.Context, userID int64) (bool, error)
 }
@@ -39,8 +38,10 @@ const (
 // syncs of the workspaces shared with their teams too; a workspace's push
 // has the team skills it is opted into, under skills/<team workspace id>;
 // and a team workspace's own sync pushes its skills into that folder too,
-// as the member who set it. emit publishes its push counts.
-func GitSync(repo GitRepository, emit func(context.Context, entity.CRUDEvent)) *addon.GitSync {
+// as the member who set it. pushed tells of each push of a team
+// workspace's own sync, by the member who set it, and its outcome:
+// addon.GitPushSuccess or addon.GitPushFailed.
+func GitSync(repo GitRepository, pushed func(ctx context.Context, userID, teamID int64, outcome string)) *addon.GitSync {
 	return &addon.GitSync{
 		Workspaces: repo.ListTeamSharedWorkspaces,
 		Skills: func(ctx context.Context, _, workspaceID int64) ([]addon.GitSkill, error) {
@@ -78,7 +79,7 @@ func GitSync(repo GitRepository, emit func(context.Context, entity.CRUDEvent)) *
 		},
 		Snapshot: func(ctx context.Context, t addon.GitTarget) ([]addon.GitSkill, error) {
 			rows, err := repo.ListTeamWorkspaceSkills(ctx, t.UserID, t.Group, t.Scope)
-			if errors.Is(err, base.ErrNotFound) {
+			if errors.Is(err, addon.ErrNotFound) {
 				return nil, &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: gitNotMember}
 			}
 			if err != nil {
@@ -91,18 +92,14 @@ func GitSync(repo GitRepository, emit func(context.Context, entity.CRUDEvent)) *
 			return out, nil
 		},
 		Record: func(ctx context.Context, t addon.GitTarget) error {
-			return repo.RecordTeamWorkspaceGitSync(ctx, model.TeamWorkspaceGitSync{
+			return repo.RecordTeamWorkspaceGitSync(ctx, teammodel.TeamWorkspaceGitSync{
 				ID: t.ID, TeamID: t.Group, TeamWorkspaceID: t.Scope, UserID: t.UserID,
 				Provider: t.Provider, Repo: t.Repo, Branch: t.Branch, Digest: t.Digest,
 				LastSyncedAt: t.LastSyncedAt, LastCommit: t.LastCommit, LastURL: t.LastURL, LastError: t.LastError,
 			})
 		},
 		Pushed: func(ctx context.Context, t addon.GitTarget, outcome string) {
-			sub := entity.GitSyncPushSuccess
-			if outcome == addon.GitPushFailed {
-				sub = entity.GitSyncPushFailed
-			}
-			emit(ctx, entity.CRUDEvent{Action: entity.ActionTeamGitSyncPush, SubAction: sub, UserID: t.UserID, ResourceType: entity.ResourceTeam, ResourceID: t.Group, Actor: entity.ActorAgent})
+			pushed(ctx, t.UserID, t.Group, outcome)
 		},
 		Failed:    repo.ListFailedTeamGitSyncAccounts,
 		HasFailed: repo.HasFailedTeamGitSync,
@@ -113,7 +110,7 @@ func GitSync(repo GitRepository, emit func(context.Context, entity.CRUDEvent)) *
 // workspace's folder, not its team's, since two team workspaces of one
 // team can each have a skill of one name, which would overwrite each
 // other. Its files are the server's skill store's.
-func gitSkill(t base.TeamSkillRow) addon.GitSkill {
+func gitSkill(t teamrepo.SkillRow) addon.GitSkill {
 	return addon.GitSkill{
 		Folder: monoflake.ID(t.TeamWorkspaceID).String(), Name: t.Name,
 		ID: t.ID, UpdatedAt: t.UpdatedAt, FileCount: t.FileCount, TotalBytes: t.TotalBytes,
