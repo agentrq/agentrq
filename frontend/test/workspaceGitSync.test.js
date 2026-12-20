@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../src/api', () => api);
 
 const { default: WorkspaceGitSync } = await import('../src/components/WorkspaceGitSync.vue');
+const { default: TeamWorkspaceGitSync } = await import('../src/components/TeamWorkspaceGitSync.vue');
 const { GITHUB_RETURN_KEY } = await import('../src/utils/githubConnect');
 const { GITLAB_RETURN_KEY } = await import('../src/utils/gitlabConnect');
 const { toasts } = (await import('../src/composables/useToasts')).useToasts();
@@ -50,7 +51,8 @@ async function mount(props = { workspaceId: 'ws1' }) {
   document.body.append(el);
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:any(.*)*', component: { render: () => null } }] });
   await router.push('/workspaces/ws1/settings?tab=git');
-  const app = createApp({ render: () => h(WorkspaceGitSync, props) });
+  // A team workspace's through core's team code's target for it.
+  const app = createApp({ render: () => h(props.teamId ? TeamWorkspaceGitSync : WorkspaceGitSync, props) });
   const pinia = createPinia();
   setActivePinia(pinia);
   useTeamStore().upsert({ id: 'tm1', name: 'Core', version: 3 });
