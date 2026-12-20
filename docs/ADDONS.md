@@ -148,6 +148,10 @@ func init() {
     `Fire` makes the work when its event fires, and `Made` lists what it
     made under `Key` in the event's task listing (`made`). An add-on deletes
     the triggers into a target it deletes, from `addon.TriggersTable`.
+  - `ReservedSeats`, the addresses holding one of the license's seats with no
+    account yet, such as an open invitation's, so a stranger's sign-up does
+    not take it. Sign-up counts each address once, across add-ons, and none
+    with an account or signing up.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (the user owns it; a fork is its forker's own workspace), and a route
