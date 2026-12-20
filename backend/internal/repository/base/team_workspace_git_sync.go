@@ -99,6 +99,29 @@ func (r *repository) ListTeamWorkspaceGitSyncs(ctx context.Context, userID int64
 	return out, err
 }
 
+// ListTeamSharedWorkspaces are the workspaces shared with a team the
+// account is in, whose syncs push its memory and the team's skills too.
+func (r *repository) ListTeamSharedWorkspaces(ctx context.Context, userID int64) ([]int64, error) {
+	ids := []int64{}
+	err := r.conn(ctx).Table("workspace_shares").
+		Joins("JOIN team_members ON team_members.team_id = workspace_shares.team_id").
+		Where("team_members.user_id = ?", userID).Distinct().Order("workspace_shares.workspace_id").
+		Pluck("workspace_shares.workspace_id", &ids).Error
+	return ids, err
+}
+
+// ListFailedTeamGitSyncAccounts is the members a team workspace sync whose
+// last push failed, or was held back, pushes as.
+func (r *repository) ListFailedTeamGitSyncAccounts(ctx context.Context) ([]int64, error) {
+	return failedGitSyncAccounts(r.conn(ctx), &model.TeamWorkspaceGitSync{})
+}
+
+// HasFailedTeamGitSync reports whether a team workspace sync the account
+// pushes as last failed, or was held back.
+func (r *repository) HasFailedTeamGitSync(ctx context.Context, userID int64) (bool, error) {
+	return hasFailedGitSync(r.conn(ctx), &model.TeamWorkspaceGitSync{}, userID)
+}
+
 // RecordTeamWorkspaceGitSync stores how a push of the sync went, as
 // RecordWorkspaceGitSync does.
 func (r *repository) RecordTeamWorkspaceGitSync(ctx context.Context, row model.TeamWorkspaceGitSync) error {

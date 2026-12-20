@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
 
 // lowerName is a tool's or a trigger target's name: lower case letters.
@@ -169,10 +170,29 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 
 // coreTeamParts are the parts core's own team code gives, read beside the
 // add-ons' until Teams is one.
-func coreTeamParts(repo teamparts.Repository, skills func() teamparts.TeamSkills) builtAddOn {
+func coreTeamParts(repo teamRepository, skills func() teamparts.TeamSkills, ps pubsub.Service) builtAddOn {
 	parts := teamparts.Parts(repo)
 	parts.WorkspaceSkills = teamparts.WorkspaceSkills(skills)
+	parts.GitSync = teamparts.GitSync(repo, func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, ps, e) })
 	return builtAddOn{name: "teams", parts: parts}
+}
+
+// teamRepository is what core's team parts read.
+type teamRepository interface {
+	teamparts.Repository
+	teamparts.GitRepository
+}
+
+// addOnGitSync are the add-ons' parts in Git Sync, in the order they
+// registered: each one's that gives one.
+func addOnGitSync(built []builtAddOn) []crud.GitSyncAddOn {
+	var out []crud.GitSyncAddOn
+	for _, b := range built {
+		if b.parts.GitSync != nil {
+			out = append(out, crud.GitSyncAddOn{Name: b.name, GitSync: b.parts.GitSync})
+		}
+	}
+	return out
 }
 
 // addOnWorkspaceSkills are the skills a workspace's agent reaches besides

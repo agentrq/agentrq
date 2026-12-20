@@ -233,6 +233,11 @@ type Host struct {
 	// server's own skill code does, for an add-on that moves skills in and
 	// out of accounts.
 	AccountSkills AccountSkills
+	// GitSyncChanged pushes again, soon, the synced workspaces and the
+	// add-ons' own syncs userID's change reaches, as the server does after
+	// one of its own changes: those whose content changed since their last
+	// push.
+	GitSyncChanged func(ctx context.Context, userID int64)
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)
@@ -317,6 +322,9 @@ type Parts struct {
 	// account's, as a team workspace's are its members'. One add-on's
 	// alone: the first registered that gives some.
 	WorkspaceSkills *WorkspaceSkills
+	// GitSync is what the add-on adds to the server's Git Sync; every
+	// add-on's that gives one counts.
+	GitSync *GitSync
 }
 
 // WorkspaceMemory is how a workspace's agent reads other workspaces' memory
