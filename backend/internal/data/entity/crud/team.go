@@ -129,6 +129,16 @@ type TeamPanoDoc struct {
 	OwnerPicture string
 }
 
+// TeamPanoDocBody is a Pano doc shared with team TeamID, as its owner's doc
+// route answers it (Doc), with whose it is.
+type TeamPanoDocBody struct {
+	Doc          json.RawMessage
+	TeamID       int64
+	OwnerID      int64
+	OwnerName    string
+	OwnerPicture string
+}
+
 // TeamWorkspace is a workspace a team's members may read: one shared with
 // it, or a fork of one. TeamWorkspaceID is the team workspace its share (its
 // parent's, for a fork) is in, and SharedName that team workspace's name.

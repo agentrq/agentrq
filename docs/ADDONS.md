@@ -79,6 +79,8 @@ func init() {
     read only what the add-on's own check allowed.
   - `Memories` and `Memory`, a workspace's memories read the same way: the
     list without content, and one with it.
+  - `PanoDoc` and `PanoFile`, an account's Pano doc as its doc route answers
+    it (comments, files and attachments), and one of its files.
   - `Email`, a plain text email to an account, when the server sends email.
   - `Seal` and `Open`, for a secret the add-on must read back: the key stays
     in the server.

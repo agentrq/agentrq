@@ -6,10 +6,12 @@ package teamview
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -55,9 +57,17 @@ func (f *fake) GetPanoDoc(_ context.Context, req entity.GetPanoDocRequest) (*ent
 	}}, f.err("GetPanoDoc")
 }
 
-func (f *fake) GetPanoFile(_ context.Context, req entity.GetPanoFileRequest) (*entity.GetAttachmentResponse, error) {
-	f.panoReq = req.UserID
-	return &entity.GetAttachmentResponse{Data: []byte("png"), Filename: "chart.png", MimeType: "image/png"}, f.err("GetPanoFile")
+// panoBody is the owner's doc route's body the host's read answers.
+const panoBody = `{"doc":{"id":"x","title":"Plan","comments":[{"id":"c"}]}}`
+
+func (r hostReads) PanoDoc(_ context.Context, userID, _ int64) (json.RawMessage, error) {
+	r.f.panoReq = monoflake.ID(userID).String()
+	return json.RawMessage(panoBody), r.f.err("PanoDoc")
+}
+
+func (r hostReads) PanoFile(_ context.Context, userID, _, _ int64) (addon.File, error) {
+	r.f.panoReq = monoflake.ID(userID).String()
+	return addon.File{Data: []byte("png"), Filename: "chart.png", MimeType: "image/png"}, r.f.err("PanoFile")
 }
 
 func TestListPanoDocs(t *testing.T) {
@@ -79,34 +89,19 @@ func TestListPanoDocs(t *testing.T) {
 	}
 }
 
-// A shared doc is read as its owner, with every file on the team's route
-// and nothing that names the owner's workspaces.
+// A shared doc is read as its owner, through the host's read, and comes
+// with whose it is; the mapper renders it as the team reads it.
 func TestGetPanoDoc(t *testing.T) {
 	f, c := newFake()
 	d, err := c.GetPanoDoc(context.Background(), 2, 10, 500)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.panoReq != monoflake.ID(panoOwnerID).String() || !f.panoFiles {
-		t.Errorf("read as %q, attachments %v: want the owner's, with them", f.panoReq, f.panoFiles)
+	if f.panoReq != monoflake.ID(panoOwnerID).String() {
+		t.Errorf("read as %q, want the owner's", f.panoReq)
 	}
-	if d.OwnerID != panoOwnerID || d.OwnerName != "Alice" || d.OwnerPicture != "a.png" || d.Markdown != "![chart](chart.png)" {
+	if string(d.Doc) != panoBody || d.TeamID != 10 || d.OwnerID != panoOwnerID || d.OwnerName != "Alice" || d.OwnerPicture != "a.png" {
 		t.Errorf("doc = %+v", d)
-	}
-	if d.Tasks != nil || d.CreatedByWorkspaceID != 0 || d.UpdatedByWorkspaceID != 0 {
-		t.Errorf("the owner's workspaces leak: tasks %v, by %d/%d", d.Tasks, d.CreatedByWorkspaceID, d.UpdatedByWorkspaceID)
-	}
-	if got, want := d.Files[0].URL, TeamPanoFileURL(10, 500, 600); got != want {
-		t.Errorf("file url = %q, want %q", got, want)
-	}
-	if got, want := d.Attachments[0].URL, TeamPanoFileURL(10, 500, 601); got != want {
-		t.Errorf("attachment url = %q, want %q", got, want)
-	}
-	if d.Files[0].WorkspaceID != 0 || d.Attachments[0].WorkspaceID != 0 {
-		t.Error("a file names the owner's workspace")
-	}
-	if want := "/api/v1/teams/" + monoflake.ID(10).String() + "/pano/" + monoflake.ID(500).String() + "/files/" + monoflake.ID(600).String(); d.Files[0].URL != want {
-		t.Errorf("file url = %q, want %q", d.Files[0].URL, want)
 	}
 }
 
@@ -126,14 +121,15 @@ func TestGetPanoFile(t *testing.T) {
 func TestPanoNotShared(t *testing.T) {
 	ctx := context.Background()
 	f, c := newFake()
-	f.fail = "GetPanoDoc" // would surface if read
+	f.fail = "PanoDoc" // would surface if read
 	if _, err := c.GetPanoDoc(ctx, 2, 10, 501); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("GetPanoDoc: %v", err)
 	}
-	f.fail = "GetPanoFile"
+	f.fail = "PanoFile"
 	if _, err := c.GetPanoFile(ctx, 2, 10, 501, 600); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("GetPanoFile: %v", err)
 	}
+	f.fail = "GetPanoDoc"
 	if _, err := c.GetSharedPanoDoc(ctx, 2, 501, true); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("GetSharedPanoDoc: %v", err)
 	}
@@ -151,9 +147,9 @@ func TestPanoFailures(t *testing.T) {
 		{"GetTeam", func(c Controller) error { _, err := c.ListPanoDocs(ctx, 2, 10); return err }},
 		{"ListTeamPanoDocs", func(c Controller) error { _, err := c.ListPanoDocs(ctx, 2, 10); return err }},
 		{"PanoDocOwnerInTeam", func(c Controller) error { _, err := c.GetPanoDoc(ctx, 2, 10, 500); return err }},
-		{"GetPanoDoc", func(c Controller) error { _, err := c.GetPanoDoc(ctx, 2, 10, 500); return err }},
+		{"PanoDoc", func(c Controller) error { _, err := c.GetPanoDoc(ctx, 2, 10, 500); return err }},
 		{"PanoDocOwnerInTeam", func(c Controller) error { _, err := c.GetPanoFile(ctx, 2, 10, 500, 600); return err }},
-		{"GetPanoFile", func(c Controller) error { _, err := c.GetPanoFile(ctx, 2, 10, 500, 600); return err }},
+		{"PanoFile", func(c Controller) error { _, err := c.GetPanoFile(ctx, 2, 10, 500, 600); return err }},
 		{"PanoDocOwnerInTeam", func(c Controller) error { _, err := c.GetSharedPanoDoc(ctx, 2, 500, true); return err }},
 		{"GetPanoDoc", func(c Controller) error { _, err := c.GetSharedPanoDoc(ctx, 2, 500, true); return err }},
 	} {
