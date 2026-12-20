@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
@@ -738,13 +739,13 @@ func (m *teamMode) teammateMemoryRead(t *testing.T) {
 	}
 }
 
-// hostTasks creates a clone's task as the add-on host's NewTask does.
+// hostTasks creates a clone's task as the add-on host's PostTask does.
 type hostTasks struct{ crud crud.Controller }
 
-func (h hostTasks) NewTask(ctx context.Context, t addon.NewTask) (teamview.Created, error) {
+func (h hostTasks) PostTask(ctx context.Context, t addon.NewTask) (addon.PostedTask, error) {
 	rs, err := h.crud.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), nil)
 	if err != nil {
-		return nil, err
+		return addon.PostedTask{}, addonread.Error(err)
 	}
-	return rs, nil
+	return addon.PostedTask{ID: rs.Task.ID, Body: mapper.FromCreateTaskResponseEntityToHTTPResponse(rs)}, nil
 }

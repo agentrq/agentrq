@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // What an add-on's route is given of the server's own routes, through its
@@ -39,4 +40,16 @@ func AuditRefused(c fiber.Ctx, a audit.Action, reason string) *zerolog.Event {
 func SendFile(c fiber.Ctx, mimeType, filename string, data []byte) error {
 	c.Set(fiber.HeaderContentDisposition, contentDisposition(sandboxFile(c, mimeType), filename))
 	return c.Send(data)
+}
+
+// TaskOfferer offers a task a person just made to its workspace's agent, as
+// the REST API's create route does: the handler New returns is one.
+type TaskOfferer interface {
+	OfferTask(ctx context.Context, userID string, t entity.Task)
+}
+
+// OfferTask offers t, which userID just made, to its workspace's agent when
+// it is assigned to it and the agent has room.
+func (h *handler) OfferTask(ctx context.Context, userID string, t entity.Task) {
+	h.offerHumanTask(ctx, userID, t)
 }

@@ -930,7 +930,7 @@ func New(cfg Config) (*App, error) {
 
 	// API Handler
 	apiGroup := fiberApp.Group("/api/v1")
-	if _, err := handlerapi.New(handlerapi.Params{
+	apiHandler, err := handlerapi.New(handlerapi.Params{
 		ClusterStatus:    clusterState,
 		Crud:             crudCtrl,
 		Auth:             authSvc,
@@ -969,8 +969,14 @@ func New(cfg Config) (*App, error) {
 		Regions:          cfg.RegionCtrl,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		OAuth2Logins:     oauth2Logins,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("api handler: %w", err)
+	}
+	// A task an add-on posts for a person is offered to its agent as the
+	// handler offers the person's own.
+	if o, ok := apiHandler.(handlerapi.TaskOfferer); ok {
+		addOnSvc.offer = o
 	}
 
 	fiberApp.Get(a2ui.CatalogPath, a2uiCatalogHandler(a2ui.Catalog))
