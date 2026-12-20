@@ -68,9 +68,30 @@ func teamSkillErr(err error, name string) error {
 
 func fromTeamSkillRow(r base.TeamSkillRow, clash bool) entity.TeamSkill {
 	return entity.TeamSkill{
-		Skill:  fromModelSkill(r.Skill, nil, 0),
+		Skill:  teamSkillInfo(r.Skill),
 		TeamID: r.TeamID, TeamWorkspaceID: r.Skill.TeamWorkspaceID, TeamWorkspaceName: r.TeamWorkspaceName,
 		On: r.On, Clash: clash,
+	}
+}
+
+// teamSkillInfo is s as a team skill shows it: on, in no workspace of an
+// account.
+func teamSkillInfo(s model.Skill) entity.TeamSkillInfo {
+	return entity.TeamSkillInfo{
+		ID:              s.ID,
+		CreatedAt:       s.CreatedAt,
+		UpdatedAt:       s.UpdatedAt,
+		Name:            s.Name,
+		Description:     s.Description,
+		SourceType:      s.SourceType,
+		SourceRepo:      s.SourceRepo,
+		SourceRef:       s.SourceRef,
+		SourceCommit:    s.SourceCommit,
+		SourcePath:      s.SourcePath,
+		LocallyModified: s.LocallyModified,
+		FileCount:       s.FileCount,
+		TotalBytes:      s.TotalBytes,
+		Enabled:         !s.Disabled,
 	}
 }
 
@@ -80,9 +101,9 @@ func (c *controller) withFiles(ctx context.Context, t entity.TeamSkill) (entity.
 	if err != nil {
 		return entity.TeamSkill{}, err
 	}
-	t.Files = make([]entity.SkillFile, len(files))
+	t.Files = make([]entity.TeamSkillFile, len(files))
 	for i, f := range files {
-		t.Files[i] = entity.SkillFile{Path: f.Path, SizeBytes: f.SizeBytes, UpdatedAt: f.UpdatedAt, Version: f.Version}
+		t.Files[i] = entity.TeamSkillFile{Path: f.Path, SizeBytes: f.SizeBytes, UpdatedAt: f.UpdatedAt, Version: f.Version}
 	}
 	return t, nil
 }
@@ -104,7 +125,7 @@ func (c *controller) teamSkillFile(ctx context.Context, t entity.TeamSkill, path
 	if t, err = c.withFiles(ctx, t); err != nil {
 		return nil, err
 	}
-	return &entity.TeamSkillFileResponse{Skill: t, File: entity.SkillFile{
+	return &entity.TeamSkillFileResponse{Skill: t, File: entity.TeamSkillFile{
 		Path: f.Path, SizeBytes: f.SizeBytes, UpdatedAt: f.UpdatedAt, Content: string(content), Version: f.Version,
 	}}, nil
 }
@@ -309,8 +330,8 @@ func (c *controller) writeTeamSkillFile(ctx context.Context, a base.TeamSkillAcc
 			_ = c.skillStorage.Delete(f.StorageID)
 			return nil, 0, false, teamSkillErr(err, name)
 		}
-		t = entity.TeamSkill{Skill: fromModelSkill(saved, nil, 0), TeamID: teamID, TeamWorkspaceID: saved.TeamWorkspaceID, TeamWorkspaceName: t.TeamWorkspaceName, On: true}
-		return &entity.TeamSkillFileResponse{Skill: t, File: entity.SkillFile{Path: path, SizeBytes: len(content), UpdatedAt: now, Version: 1}}, teamID, true, nil
+		t = entity.TeamSkill{Skill: teamSkillInfo(saved), TeamID: teamID, TeamWorkspaceID: saved.TeamWorkspaceID, TeamWorkspaceName: t.TeamWorkspaceName, On: true}
+		return &entity.TeamSkillFileResponse{Skill: t, File: entity.TeamSkillFile{Path: path, SizeBytes: len(content), UpdatedAt: now, Version: 1}}, teamID, true, nil
 	}
 	expect := version
 	if expect == nil {
@@ -330,8 +351,8 @@ func (c *controller) writeTeamSkillFile(ctx context.Context, a base.TeamSkillAcc
 		return nil, 0, false, teamSkillErr(err, name)
 	}
 	c.purge([]string{replaced})
-	t.Skill = fromModelSkill(saved, nil, 0)
-	return &entity.TeamSkillFileResponse{Skill: t, File: entity.SkillFile{Path: path, SizeBytes: len(content), UpdatedAt: now, Version: stored.Version}}, t.TeamID, false, nil
+	t.Skill = teamSkillInfo(saved)
+	return &entity.TeamSkillFileResponse{Skill: t, File: entity.TeamSkillFile{Path: path, SizeBytes: len(content), UpdatedAt: now, Version: stored.Version}}, t.TeamID, false, nil
 }
 
 // DeleteWorkspaceTeamSkill is an agent deleting a team skill: its workspace
@@ -384,7 +405,7 @@ func (c *controller) deleteTeamSkillFile(ctx context.Context, a base.TeamSkillAc
 	}
 	c.purge([]string{storageID})
 	auditTeamSkill(ctx, audit.TeamSkillFileDelete, a.WorkspaceID, t.TeamID, t).Str("path", path).Msg("team skill file deleted")
-	t.Skill = fromModelSkill(saved, nil, 0)
+	t.Skill = teamSkillInfo(saved)
 	return &t, nil
 }
 
@@ -609,14 +630,14 @@ func (c *controller) ImportTeamSkills(ctx context.Context, req entity.ImportTeam
 		owned[r.Name] = r
 	}
 	out := &entity.ImportTeamSkillsResponse{
-		Imported: []entity.TeamSkill{}, Skipped: []entity.SkillImportSkip{},
+		Imported: []entity.TeamSkill{}, Skipped: []entity.TeamSkillImportSkip{},
 		SourceRepo: res.Repo, SourceRef: res.Ref, SourceCommit: res.Commit, TooLarge: res.TooLarge,
 	}
 	for _, sk := range res.Skipped {
-		out.Skipped = append(out.Skipped, entity.SkillImportSkip{Name: sk.Name, Path: sk.Path, Reason: sk.Reason})
+		out.Skipped = append(out.Skipped, entity.TeamSkillImportSkip{Name: sk.Name, Path: sk.Path, Reason: sk.Reason})
 	}
 	for _, cd := range res.Candidates {
-		out.Candidates = append(out.Candidates, entity.SkillImportCandidate{Name: cd.Name, Path: cd.Path, SkillBytes: cd.SkillBytes, Reason: cd.Reason})
+		out.Candidates = append(out.Candidates, entity.TeamSkillImportCandidate{Name: cd.Name, Path: cd.Path, SkillBytes: cd.SkillBytes, Reason: cd.Reason})
 	}
 	a := c.memberAccess(req.TeamSkillsRequest)
 	count := newImportCount(req.Progress, res.Skills, func(name string) bool {
@@ -626,12 +647,12 @@ func (c *controller) ImportTeamSkills(ctx context.Context, req entity.ImportTeam
 	for _, sk := range res.Skills {
 		existing, taken := owned[sk.Name]
 		if taken && !req.Overwrite {
-			out.Skipped = append(out.Skipped, entity.SkillImportSkip{Name: sk.Name, Path: sk.Dir, Reason: "the team workspace already has a skill with this name; import again with overwrite to replace it"})
+			out.Skipped = append(out.Skipped, entity.TeamSkillImportSkip{Name: sk.Name, Path: sk.Dir, Reason: "the team workspace already has a skill with this name; import again with overwrite to replace it"})
 			continue
 		}
 		saved, err := c.importTeamSkill(ctx, a, req.TeamWorkspaceID, existing, taken, sk, res, count.stored)
 		if err != nil {
-			out.Skipped = append(out.Skipped, entity.SkillImportSkip{Name: sk.Name, Path: sk.Dir, Reason: "could not be saved; try the import again: " + teamSkillErr(err, sk.Name).Error()})
+			out.Skipped = append(out.Skipped, entity.TeamSkillImportSkip{Name: sk.Name, Path: sk.Dir, Reason: "could not be saved; try the import again: " + teamSkillErr(err, sk.Name).Error()})
 			continue
 		}
 		out.Imported = append(out.Imported, saved)
@@ -680,7 +701,7 @@ func (c *controller) importTeamSkill(ctx context.Context, a base.TeamSkillAccess
 	if !taken {
 		c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillCreate, a.UserID, 0, teamID, s.ID)
 	}
-	return entity.TeamSkill{Skill: fromModelSkill(s, nil, 0), TeamID: teamID, TeamWorkspaceID: teamWorkspaceID, TeamWorkspaceName: existing.TeamWorkspaceName, On: true}, nil
+	return entity.TeamSkill{Skill: teamSkillInfo(s), TeamID: teamID, TeamWorkspaceID: teamWorkspaceID, TeamWorkspaceName: existing.TeamWorkspaceName, On: true}, nil
 }
 
 // auditTeamSkill starts the audit line of a write to team skill t: its id
