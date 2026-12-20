@@ -140,10 +140,8 @@ func TestRespondToElicitation_ACardsAnswerReachesTheAgent(t *testing.T) {
 		"/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(2).String()+"/elicitation",
 		bytes.NewBufferString(`{"requestId":"req-1","action":"accept","content":{"name":"release","context":{"branch":"main"},"dataModel":{"notes":"ship it"}}}`))
 	t.Cleanup(func() {
-		// The answer is audited by its action alone: never what it said.
-		lines := trail.lines()
-		if len(lines) != 1 || lines[0]["action"] != "elicitation.respond" || lines[0]["answer"] != "accept" || lines[0]["user_id"] != userID ||
-			lines[0]["task_id"] != monoflake.ID(2).String() || lines[0]["workspace_id"] != monoflake.ID(1).String() {
+		// The answer is the person's own decision: not audited.
+		if lines := trail.lines(); len(lines) != 0 {
 			t.Errorf("audit lines %v", lines)
 		}
 		if strings.Contains(trail.buf.String(), "ship it") {

@@ -247,7 +247,7 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 		return nil, err
 	}
 	auditOwnedWrite(ctx, audit.EventTriggerCreate, uid).Str("event_trigger_id", monoflake.ID(created.ID).String()).
-		Str("event_id", monoflake.ID(created.EventID).String()).Msg("event trigger created")
+		Str("event_id", monoflake.ID(created.EventID).String()).Bool("allow_all", created.AllowAllCommands).Msg("event trigger created")
 	return &entity.CreateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(created)}, nil
 }
 
@@ -325,7 +325,11 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 	if err != nil {
 		return nil, err
 	}
-	auditOwnedWrite(ctx, audit.EventTriggerUpdate, uid).Str("event_trigger_id", monoflake.ID(req.ID).String()).Msg("event trigger changed")
+	e := auditOwnedWrite(ctx, audit.EventTriggerUpdate, uid).Str("event_trigger_id", monoflake.ID(req.ID).String())
+	if updated.AllowAllCommands != prev.AllowAllCommands {
+		e = e.Bool("allow_all", updated.AllowAllCommands)
+	}
+	e.Msg("event trigger changed")
 	return &entity.UpdateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(updated)}, nil
 }
 

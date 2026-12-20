@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -67,7 +68,8 @@ func TestTheAgentsWritesAreAudited(t *testing.T) {
 	e.c.audited(context.Background(), audit.TaskStatusUpdate, 7).Msg("task status changed")
 	wantLine(t, lines(), map[string]any{"action": "task.status_update", "actor": "agent", "request_source": "internal", "user_id": owner})
 
-	// Through a write: a plan deleted, and a tool call answered.
+	// Through a write: a plan deleted. A tool call answered is not audited:
+	// an approval is the account's own control over its agent.
 	e.repo.EXPECT().DeleteTaskPlan(gomock.Any(), int64(101), memParent, memUser).Return(nil)
 	if err := e.c.Plans().Delete(mcp, 101); err != nil {
 		t.Fatal(err)
@@ -78,15 +80,24 @@ func TestTheAgentsWritesAreAudited(t *testing.T) {
 	if err := e.c.AnswerToolCall(mcp, 55, "allowed", "secret output"); err != nil {
 		t.Fatal(err)
 	}
-	got := lines()
-	wantLine(t, got, map[string]any{"action": "tool_call.record", "tool_call_id": monoflake.ID(55).String(), "status": "allowed"})
-	if b, _ := json.Marshal(got); bytes.Contains(b, []byte("secret output")) {
-		t.Errorf("the tool's output reached the line: %s", b)
-	}
-
-	e.repo.EXPECT().UpdateToolCallStatus(gomock.Any(), int64(56), "allowed", "").Return(model.ToolCall{}, errRepo)
-	_ = e.c.AnswerToolCall(mcp, 56, "allowed", "")
 	if l := lines(); len(l) != 0 {
-		t.Errorf("a failed write was audited: %v", l)
+		t.Errorf("an answered tool call was audited: %v", l)
 	}
+}
+
+// A task the agent creates says whether it runs commands without asking,
+// which it takes from the workspace when the agent does not say.
+func TestTheAgentsTaskNamesItsAllowAll(t *testing.T) {
+	lines := auditLines(t)
+	e := newEnv(t, model.Workspace{ID: memParent})
+	ctx := context.Background()
+	e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{ID: memParent, AllowAllCommands: true}, nil)
+	e.repo.EXPECT().CreateTask(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
+		m.ID = 101
+		return m, nil
+	})
+	if _, err := e.c.CreateTask(ctx, entity.Task{Assignee: "agent", Body: "Do it."}); err != nil {
+		t.Fatal(err)
+	}
+	wantLine(t, lines(), map[string]any{"action": "task.create", "task_id": monoflake.ID(101).String(), "allow_all": true})
 }

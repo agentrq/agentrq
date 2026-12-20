@@ -14,7 +14,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/golang/mock/gomock"
-	"github.com/mustafaturan/monoflake"
 )
 
 func elicitationMessage(id int64, askedAt time.Time, meta map[string]any) model.Message {
@@ -53,7 +52,9 @@ func TestCloseExpiredElicitation_ClosesAQuestionPastItsDeadline(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			checkAuditLine(t, lines(), map[string]any{"action": "elicitation.expire", "task_id": monoflake.ID(10).String()})
+			if got := lines(); len(got) != 0 {
+				t.Errorf("closing a question was audited: %v", got)
+			}
 			if !rs.Closed || rs.Task.ID != 10 {
 				t.Errorf("expected the question closed and the task returned, got %+v", rs)
 			}

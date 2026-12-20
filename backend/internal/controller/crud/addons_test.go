@@ -217,5 +217,5 @@ func TestCreateTaskStoring(t *testing.T) {
 		t.Errorf("created %+v, %v; stored %d", resp, err, stored)
 	}
 	checkAuditLine(t, lines(), map[string]any{"action": "task.create", "user_id": testUserIDStr,
-		"workspace_id": monoflake.ID(1).String(), "task_id": monoflake.ID(42).String()})
+		"workspace_id": monoflake.ID(1).String(), "task_id": monoflake.ID(42).String(), "allow_all": false})
 }

@@ -59,7 +59,8 @@ func (c *controller) ensureActiveWorkspace(ctx context.Context, id int64, userID
 func (c *controller) CreateTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error) {
 	rs, err := c.createTaskStoring(ctx, req, store)
 	if err == nil {
-		auditTask(ctx, audit.TaskCreate, req.UserID, rs.Task.WorkspaceID, rs.Task.ID).Msg("task created")
+		auditTask(ctx, audit.TaskCreate, req.UserID, rs.Task.WorkspaceID, rs.Task.ID).
+			Bool("allow_all", rs.Task.AllowAllCommands).Msg("task created")
 	}
 	return rs, err
 }

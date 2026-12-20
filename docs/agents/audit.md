@@ -2,11 +2,17 @@
 
 > Read before writing to the database, logging a security event, or changing `backend/audit`.
 
-- **Every write is audited by a line of its own, never by its row.** The
-  trail must hold up without the database: a write with no line, or one
-  that leaves only `created_by`/history rows, is a gap an auditor finds.
-  Write it in the **controller**, after the write succeeds, so REST, both MCP
-  servers and add-ons share one line: `audit.SuccessFromContext(ctx, action)`.
+- **Audit what changes how the system behaves, and what protects users**
+  (sign-ins and sign-outs, tokens, refusals). Never a user's personal
+  decision: answering a tool call's approval, an agent's question or its
+  card writes no line, nor does an agent asking. A change to what an agent
+  may do unattended is the system's behaviour, so it is audited: the
+  auto-allowed tools, and `allow_all` on a task, workspace or trigger (a
+  create always carries it, an update only when it changed).
+- **Such a change is audited by a line of its own, never by its row.** The
+  trail must hold up without the database. Write it in the **controller**,
+  after the write succeeds, so REST, both MCP servers and add-ons share one
+  line: `audit.SuccessFromContext(ctx, action)`.
 - **The entry point puts the client in ctx; nothing below it names one.**
   REST (`authMiddleware`, `adminMiddleware`), the workspace MCP, CoreMCP,
   Slack, the scheduler, the event consumer (`event` / `workflow_step`) each

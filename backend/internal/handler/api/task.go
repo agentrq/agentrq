@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/agentrq/agentrq/backend/audit"
 	"net/http"
 	"strings"
 	"time"
@@ -1164,11 +1163,8 @@ func (h *handler) respondToElicitation() fiber.Handler {
 			}
 			return c.Status(http.StatusGone).JSON(fiber.Map{"error": "This request has expired (the agent stopped waiting, or the server restarted). The agent must ask again."})
 		}
-		// The answer goes to the waiting tool call, not to a row: this line
-		// is its only record. Its action, never its content.
-		auditOK(c, audit.ElicitationRespond).Str("workspace_id", c.Params("id")).Str("task_id", c.Params("taskID")).
-			Str("answer", rq.Action).Msg("question answered")
-
+		// Not audited: the answer is the person's own decision, and changes
+		// nothing about how the system behaves.
 		return c.SendStatus(http.StatusOK)
 	}
 }
