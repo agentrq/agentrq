@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // lowerName is a tool's or a trigger target's name: lower case letters.
@@ -126,12 +128,29 @@ func addOnTriggers(built []builtAddOn) []*addon.TriggerTarget {
 // each message, in turn.
 func addOnCrud(built []builtAddOn) crud.AddOns {
 	var hear []func(context.Context, addon.Message)
+	var reserve []func(context.Context, time.Time) ([]string, error)
 	for _, b := range built {
 		if b.parts.Messages != nil {
 			hear = append(hear, b.parts.Messages)
 		}
+		if b.parts.ReservedSeats != nil {
+			reserve = append(reserve, b.parts.ReservedSeats)
+		}
 	}
 	out := crud.AddOns{Triggers: addOnTriggers(built)}
+	if len(reserve) > 0 {
+		out.ReservedSeats = func(ctx context.Context, now time.Time) ([]string, error) {
+			var all []string
+			for _, f := range reserve {
+				addrs, err := f(ctx, now)
+				if err != nil {
+					return nil, err
+				}
+				all = append(all, addrs...)
+			}
+			return all, nil
+		}
+	}
 	if len(hear) > 0 {
 		out.Messages = func(ctx context.Context, m addon.Message) {
 			for _, f := range hear {
@@ -140,6 +159,12 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 		}
 	}
 	return out
+}
+
+// coreTeamParts are the parts core's own team code gives, read beside the
+// add-ons' until Teams is one: its open invitations hold their seats.
+func coreTeamParts(repo base.Repository) builtAddOn {
+	return builtAddOn{name: "teams", parts: addon.Parts{ReservedSeats: repo.InvitedEmails}}
 }
 
 // addOnWorkspaceParts are the add-ons' parts of a workspace's server.

@@ -419,7 +419,8 @@ type Repository interface {
 	BackfillTaskLatency(ctx context.Context, hourCut, dayCut int64) (int, error)
 	FindUserByEmail(ctx context.Context, email string) (model.User, error)
 	CreateUser(ctx context.Context, u model.User) (model.User, error)
-	LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error)
+	InvitedEmails(ctx context.Context, now time.Time) ([]string, error)
+	CountAccountsWithEmails(ctx context.Context, emails []string) (int64, error)
 	SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error)
 	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
 	CountUsers(ctx context.Context) (int64, error)
@@ -2235,25 +2236,26 @@ func (r *repository) countUsers(ctx context.Context) (int64, error) {
 	return n, err
 }
 
-// LicenseSeats counts the seats a license's user limit holds apart from
-// email's own: the accounts, and the other addresses with an open invitation
-// and no account yet. Email, lowercase as invitations keep it, is left out,
-// so an account or invitation for it is room the same seat already holds.
-// It says too whether email has an account.
-func (r *repository) LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error) {
-	users, err := r.countUsers(ctx)
-	if err != nil {
-		return 0, false, err
+// InvitedEmails are the addresses, lowercase as invitations keep them, with
+// an open team invitation at now: the seats core's team invitations hold.
+func (r *repository) InvitedEmails(ctx context.Context, now time.Time) ([]string, error) {
+	var emails []string
+	err := r.conn(ctx).Model(&model.TeamInvitation{}).
+		Where("expires_at > ? AND "+pendingInvitation, now).
+		Distinct("email").Order("email").Pluck("email", &emails).Error
+	return emails, err
+}
+
+// CountAccountsWithEmails counts the addresses among emails, lowercase,
+// that an account has, ignoring case.
+func (r *repository) CountAccountsWithEmails(ctx context.Context, emails []string) (int64, error) {
+	if len(emails) == 0 {
+		return 0, nil
 	}
-	var known int64
-	if err := r.conn(ctx).Model(&model.User{}).Where("LOWER(email) = ?", email).Count(&known).Error; err != nil {
-		return 0, false, err
-	}
-	invited, err := r.InvitedSeats(ctx, email, now)
-	if err != nil {
-		return 0, false, err
-	}
-	return users + invited, known > 0, nil
+	var n int64
+	err := r.conn(ctx).Model(&model.User{}).Where("LOWER(email) IN ?", emails).
+		Distinct("LOWER(email)").Count(&n).Error
+	return n, err
 }
 
 func (r *repository) UpdateUser(ctx context.Context, u model.User) (model.User, error) {

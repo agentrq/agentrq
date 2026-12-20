@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"gopkg.in/yaml.v3"
@@ -263,6 +264,11 @@ type Parts struct {
 	SupervisorInstructions string
 	// Triggers let an event trigger make the add-on's work; nil makes none.
 	Triggers *TriggerTarget
+	// ReservedSeats are the addresses that hold one of the license's seats
+	// at now with no account yet, such as those with an open invitation, so
+	// a stranger's sign-up does not take it. Sign-up counts each address
+	// once, across add-ons, and none with an account or signing up.
+	ReservedSeats func(ctx context.Context, now time.Time) ([]string, error)
 }
 
 var (

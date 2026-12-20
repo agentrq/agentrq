@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 )
 
 // parts is an add-on with a part of every kind, which records what the
@@ -333,6 +335,38 @@ func TestCheckAddOnParts(t *testing.T) {
 	}
 }
 
+// Sign-up reads the seats every add-on reserves, core's team invitations
+// among them, at the time it asks; any failure stops it.
+func TestAddOnReservedSeats(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0)
+	boom := errors.New("boom")
+	reserve := func(addrs []string, err error) func(context.Context, time.Time) ([]string, error) {
+		return func(_ context.Context, at time.Time) ([]string, error) {
+			if !at.Equal(now) {
+				t.Errorf("asked at %v", at)
+			}
+			return addrs, err
+		}
+	}
+	c := addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{ReservedSeats: reserve([]string{"x@example.com"}, nil)}}, {name: "b"},
+		{name: "teams", parts: addon.Parts{ReservedSeats: reserve([]string{"y@example.com", "x@example.com"}, nil)}}})
+	if got, err := c.ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "x@example.com,y@example.com,x@example.com" {
+		t.Errorf("reserved %v, %v", got, err)
+	}
+	c = addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{ReservedSeats: reserve(nil, boom)}}, {name: "teams", parts: addon.Parts{ReservedSeats: reserve([]string{"y@example.com"}, nil)}}})
+	if _, err := c.ReservedSeats(ctx, now); !errors.Is(err, boom) {
+		t.Errorf("a failing add-on: %v", err)
+	}
+	// Core's team code reserves its open invitations' addresses.
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	repo.EXPECT().InvitedEmails(gomock.Any(), now).Return([]string{"z@example.com"}, nil)
+	if got, err := addOnCrud([]builtAddOn{coreTeamParts(repo)}).ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "z@example.com" {
+		t.Errorf("core's team invitations: %v, %v", got, err)
+	}
+}
+
 func TestAddOnPartsOfEachServer(t *testing.T) {
 	var heard []string
 	hear := func(name string) func(context.Context, addon.Message) {
@@ -355,7 +389,7 @@ func TestAddOnPartsOfEachServer(t *testing.T) {
 	if strings.Join(heard, ",") != "a,c" || len(c.Triggers) != 1 || c.Triggers[0] != box {
 		t.Errorf("heard by %v, triggers %v", heard, c.Triggers)
 	}
-	if c := addOnCrud(built[1:2]); c.Messages != nil || c.Triggers != nil {
+	if c := addOnCrud(built[1:2]); c.Messages != nil || c.Triggers != nil || c.ReservedSeats != nil {
 		t.Errorf("an add-on with neither: %+v", c)
 	}
 	tools, gets := addOnWorkspaceParts(built)
