@@ -156,7 +156,7 @@ func TestFailedGitSyncAccountsIncludeTeamWorkspaces(t *testing.T) {
 // leaves the team's version, the sync and the log as they were.
 func TestTeamWorkspaceGitSyncFailsWithItsStatements(t *testing.T) {
 	for _, c := range []struct{ kind, table string }{
-		{"create", "team_workspace_git_syncs"}, {"create", "team_management_activities"},
+		{"create", "addon_teams_workspace_git_syncs"}, {"create", "addon_teams_management_activities"},
 	} {
 		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 			seedTeamSkills(t, db)
@@ -170,7 +170,7 @@ func TestTeamWorkspaceGitSyncFailsWithItsStatements(t *testing.T) {
 		})
 	}
 	for _, c := range []struct{ kind, table string }{
-		{"delete", "team_workspace_git_syncs"}, {"create", "team_management_activities"},
+		{"delete", "addon_teams_workspace_git_syncs"}, {"create", "addon_teams_management_activities"},
 	} {
 		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 			seedTeamSkills(t, db)
@@ -188,15 +188,15 @@ func TestTeamWorkspaceGitSyncFailsWithItsStatements(t *testing.T) {
 		table string
 		read  func(r Repository) error
 	}{
-		{"team_workspace_git_syncs", func(r Repository) error {
+		{"addon_teams_workspace_git_syncs", func(r Repository) error {
 			_, err := r.GetTeamWorkspaceGitSync(context.Background(), tsAlice, 1, tsBackend)
 			return err
 		}},
-		{"team_workspace_git_syncs", func(r Repository) error {
+		{"addon_teams_workspace_git_syncs", func(r Repository) error {
 			_, err := r.ListFailedTeamGitSyncAccounts(context.Background())
 			return err
 		}},
-		{"team_workspace_git_syncs", func(r Repository) error {
+		{"addon_teams_workspace_git_syncs", func(r Repository) error {
 			_, err := r.HasFailedTeamGitSync(context.Background(), tsAlice)
 			return err
 		}},

@@ -38,14 +38,14 @@ type TeamWorkspaceTexts struct {
 // one for the note: the rule team skills of the same name follow.
 func (r *repository) ListWorkspaceTeamTexts(ctx context.Context, workspaceID int64) ([]TeamWorkspaceTexts, error) {
 	rows := []TeamWorkspaceTexts{}
-	err := r.conn(ctx).Table("workspace_shares AS sh").
-		Select("tw.id AS team_workspace_id, tw.team_id, teams.name AS team_name, tw.name, "+
+	err := r.conn(ctx).Table("addon_teams_workspace_shares AS sh").
+		Select("tw.id AS team_workspace_id, tw.team_id, addon_teams_teams.name AS team_name, tw.name, "+
 			"COALESCE(tw.mission, '') AS mission, COALESCE(tw.self_learning_loop_note, '') AS self_learning_loop_note, "+
 			"sh.own_mission, sh.own_self_learning_note").
 		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
-		Joins("JOIN team_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
-		Joins("JOIN team_workspaces AS tw ON tw.id = sh.team_workspace_id").
-		Joins("JOIN teams ON teams.id = tw.team_id").
+		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
+		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = sh.team_workspace_id").
+		Joins("JOIN addon_teams_teams ON addon_teams_teams.id = tw.team_id").
 		Where("sh.workspace_id = ?", workspaceID).
 		Order("tw.id ASC").
 		Scan(&rows).Error
@@ -134,7 +134,7 @@ func sharedInto(tx *gorm.DB, teamWorkspaceID, workspaceID int64) (copySource, er
 	return first[copySource](tx.Model(&model.Workspace{}).
 		Select("COALESCE(workspaces.description, '') AS description, COALESCE(workspaces.self_learning_loop_note, '') AS self_learning_loop_note, "+
 			"workspaces.user_id, sh.own_mission, sh.own_self_learning_note").
-		Joins("JOIN workspace_shares AS sh ON sh.workspace_id = workspaces.id AND sh.team_workspace_id = ?", teamWorkspaceID).
-		Joins("JOIN team_members AS m ON m.team_id = sh.team_id AND m.user_id = workspaces.user_id").
+		Joins("JOIN addon_teams_workspace_shares AS sh ON sh.workspace_id = workspaces.id AND sh.team_workspace_id = ?", teamWorkspaceID).
+		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = workspaces.user_id").
 		Where("workspaces.id = ? AND workspaces.archived_at IS NULL", workspaceID))
 }

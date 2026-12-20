@@ -6,6 +6,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,7 +28,7 @@ func TestMigratedModels(t *testing.T) {
 	if err := db.AutoMigrate(migratedModels()...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	for _, table := range []string{"task_latencies", "hourly_task_latencies", "daily_task_latencies", "monthly_task_latencies", "task_state_transitions", "pano_docs", "pano_files", "pano_comments", "hooks", "hook_registrations", "hook_deliveries", "hook_delivery_keys", "teams", "team_members", "team_invitations", "workspace_shares", "team_management_activities"} {
+	for _, table := range []string{"task_latencies", "hourly_task_latencies", "daily_task_latencies", "monthly_task_latencies", "task_state_transitions", "pano_docs", "pano_files", "pano_comments", "hooks", "hook_registrations", "hook_deliveries", "hook_delivery_keys", "addon_teams_teams", "addon_teams_members", "addon_teams_invitations", "addon_teams_workspace_shares", "addon_teams_management_activities"} {
 		if !db.Migrator().HasTable(table) {
 			t.Errorf("%s is not migrated", table)
 		}
@@ -206,7 +207,8 @@ func TestMigrateFailsWhenARoleCannotBeDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateSchema(db); err != nil {
+	// The members table under its old name, before the rename.
+	if err := db.Table("team_members").AutoMigrate(&model.TeamMember{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec("ALTER TABLE team_members ADD COLUMN role varchar(16) NOT NULL DEFAULT 'owner'").Error; err != nil {
@@ -228,20 +230,23 @@ func TestMigrateFailsWhenARoleCannotBeDropped(t *testing.T) {
 // Invitations already expired when the expiry sweep arrives are marked
 // counted, so its first run reports none of them; open ones are left to it,
 // and a later run marks nothing.
+// invitationBeforeExpiry is an invitation as stored before the expiry sweep.
+type invitationBeforeExpiry struct {
+	ID        int64 `gorm:"primaryKey;autoIncrement:false"`
+	TeamID    int64
+	Email     string
+	InvitedBy int64
+	TokenHash string
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+
 func TestMigrateMarksInvitationsAlreadyExpired(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	type before struct {
-		ID        int64 `gorm:"primaryKey;autoIncrement:false"`
-		TeamID    int64
-		Email     string
-		InvitedBy int64
-		TokenHash string
-		ExpiresAt time.Time
-		CreatedAt time.Time
-	}
+	type before = invitationBeforeExpiry
 	if err := db.Table("team_invitations").AutoMigrate(&before{}); err != nil {
 		t.Fatal(err)
 	}
@@ -276,6 +281,9 @@ func TestMigrateFailsWhenExpiredInvitationsCannotBeMarked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Table("team_invitations").AutoMigrate(&invitationBeforeExpiry{}); err != nil {
+		t.Fatal(err)
+	}
 	full := errors.New("disk full")
 	if err := db.Callback().Update().Before("gorm:update").Register("fail_mark", func(tx *gorm.DB) {
 		if tx.Statement.Table == "team_invitations" {
@@ -286,5 +294,109 @@ func TestMigrateFailsWhenExpiredInvitationsCannotBeMarked(t *testing.T) {
 	}
 	if err := migrateSchema(db); !errors.Is(err, full) {
 		t.Errorf("migrate = %v, want the failed mark", err)
+	}
+}
+
+// The team tables take the Teams add-on's names, keeping their rows; a second
+// start finds nothing to do.
+func TestMigrateRenamesTeamTables(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("teams").AutoMigrate(&model.Team{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("team_members").AutoMigrate(&model.TeamMember{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("teams").Create(&model.Team{ID: 7, Name: "core"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("team_members").Create(&model.TeamMember{ID: 1, TeamID: 7, UserID: 3}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrateSchema(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := db.Migrator()
+	for _, names := range model.TeamTableRenames {
+		if m.HasTable(names[0]) {
+			t.Errorf("%s is still there", names[0])
+		}
+		if !m.HasTable(names[1]) {
+			t.Errorf("%s is missing", names[1])
+		}
+	}
+	var team model.Team
+	if err := db.First(&team, 7).Error; err != nil || team.Name != "core" {
+		t.Errorf("the team = %+v, %v", team, err)
+	}
+	var n int64
+	if err := db.Model(&model.TeamMember{}).Where("team_id = 7").Count(&n).Error; err != nil || n != 1 {
+		t.Errorf("members = %d, %v", n, err)
+	}
+	// Its indexes came with it, under their own names.
+	if !m.HasIndex(&model.TeamMember{}, "uk_team_members_team_id_user_id") {
+		t.Error("the members table lost its unique index")
+	}
+}
+
+// Both names, as after a rollback and a second upgrade: the empty one goes
+// and the one with rows stays, under the new name; rows under both refuse the
+// start, dropping nothing.
+func TestMigrateTeamTablesUnderBothNames(t *testing.T) {
+	open := func(oldRow, newRow bool) *gorm.DB {
+		db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range []string{"teams", "addon_teams_teams"} {
+			if err := db.Table(table).AutoMigrate(&model.Team{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if oldRow {
+			db.Table("teams").Create(&model.Team{ID: 1, Name: "old"})
+		}
+		if newRow {
+			db.Table("addon_teams_teams").Create(&model.Team{ID: 2, Name: "new"})
+		}
+		return db
+	}
+	names := func(db *gorm.DB) []string {
+		var got []string
+		db.Model(&model.Team{}).Order("id").Pluck("name", &got)
+		return got
+	}
+	for _, c := range []struct {
+		name           string
+		oldRow, newRow bool
+		want           []string
+	}{
+		{"rows under the new name", false, true, []string{"new"}},
+		{"rows under the old name", true, false, []string{"old"}},
+		{"no rows", false, false, nil},
+	} {
+		db := open(c.oldRow, c.newRow)
+		if err := migrateSchema(db); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if db.Migrator().HasTable("teams") {
+			t.Errorf("%s: the old table is still there", c.name)
+		}
+		if got := names(db); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%s: teams = %v, want %v", c.name, got, c.want)
+		}
+	}
+	db := open(true, true)
+	var both errTeamTablesBoth
+	if err := migrateSchema(db); !errors.As(err, &both) || !strings.Contains(err.Error(), "teams and addon_teams_teams") {
+		t.Errorf("migrate = %v, want a refusal naming both tables", err)
+	}
+	if !db.Migrator().HasTable("teams") || len(names(db)) != 1 {
+		t.Error("a refused start dropped something")
 	}
 }

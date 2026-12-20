@@ -178,9 +178,9 @@ func TestKeepingTeamSkillsFailsWithItsStatements(t *testing.T) {
 		{"writing the copies", "create", "skills", 0, leave},
 		{"writing their files", "create", "skill_files", 0, leave},
 		{"turning them on", "create", "workspace_skills", 0, leave},
-		{"listing the shares that end", "query", "workspace_shares", 0, leave},
-		{"dropping the choices", "delete", "team_skill_choices", 0, leave},
-		{"dropping an unshared workspace's choices", "delete", "team_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository, _ TeamSkillCopies) error {
+		{"listing the shares that end", "query", "addon_teams_workspace_shares", 0, leave},
+		{"dropping the choices", "delete", "addon_teams_skill_choices", 0, leave},
+		{"dropping an unshared workspace's choices", "delete", "addon_teams_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository, _ TeamSkillCopies) error {
 			_, err := r.DeleteWorkspaceShare(ctx, 100, 1, tsAlice, teamVersion(db, 1), act(), TeamSkillCopies{Kept: keptOf(t, db, r, TeamSkillsLeaving{TeamID: 1, WorkspaceID: 100})})
 			return err
 		}},
@@ -190,7 +190,7 @@ func TestKeepingTeamSkillsFailsWithItsStatements(t *testing.T) {
 		}},
 		{"holding the team workspaces to delete", "raw", "", 1, deleteTeam},
 		{"listing the team's blobs", "query", "skill_files", 1, deleteTeam},
-		{"deleting the team's choices", "delete", "team_skill_choices", 0, deleteTeam},
+		{"deleting the team's choices", "delete", "addon_teams_skill_choices", 0, deleteTeam},
 		{"deleting the team's files", "delete", "skill_files", 0, deleteTeam},
 		{"deleting the team's skills", "delete", "skills", 0, deleteTeam},
 	} {
@@ -203,8 +203,8 @@ func TestKeepingTeamSkillsFailsWithItsStatements(t *testing.T) {
 				state := func() string {
 					var skills, shares, choices int64
 					db.Raw("SELECT COUNT(*) FROM skills").Scan(&skills)
-					db.Raw("SELECT COUNT(*) FROM workspace_shares").Scan(&shares)
-					db.Raw("SELECT COUNT(*) FROM team_skill_choices").Scan(&choices)
+					db.Raw("SELECT COUNT(*) FROM addon_teams_workspace_shares").Scan(&shares)
+					db.Raw("SELECT COUNT(*) FROM addon_teams_skill_choices").Scan(&choices)
 					return fmt.Sprintf("%d skills, %d shares, %d choices", skills, shares, choices)
 				}
 				before := state()

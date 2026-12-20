@@ -145,7 +145,7 @@ func TestSettingATeamWorkspacesTexts(t *testing.T) {
 // Each statement of a change failing fails the change, and leaves nothing.
 func TestSettingTeamTextsFailsWithItsStatements(t *testing.T) {
 	for _, c := range []struct{ kind, table string }{
-		{"update", "team_workspaces"}, {"create", "team_management_activities"},
+		{"update", "addon_teams_workspaces"}, {"create", "addon_teams_management_activities"},
 	} {
 		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 			seedTeamSkills(t, db)
@@ -277,7 +277,7 @@ func TestAWorkspaceUsesOneTeamsTexts(t *testing.T) {
 		for _, f := range []struct {
 			kind, table string
 			skip        int
-		}{{"row", "workspace_shares", 0}, {"raw", "", 1}} {
+		}{{"row", "addon_teams_workspace_shares", 0}, {"raw", "", 1}} {
 			failTeamStatement(t, db, f.kind, f.table, f.skip)
 			if _, _, err := r.SetWorkspaceShare(ctx, on, infra, testIDs, v+1, act()); !errors.Is(err, errTeamDB) {
 				t.Errorf("%s failing answered %v", f.kind, err)
