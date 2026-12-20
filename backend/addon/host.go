@@ -98,6 +98,13 @@ var eventTypes = []EventType{
 	{"session.ended", "An agent's session ended."},
 }
 
+// emittable are the events an add-on makes with Host.Emit: listed with the
+// server's own, so that triggers and hooks take them as they take those.
+var emittable = []string{"workspace.shared"}
+
+// EmittableEventTypes are the events an add-on may make with Host.Emit.
+func EmittableEventTypes() []string { return slices.Clone(emittable) }
+
 // EventTypes lists every event Host.Events sends, in the order a list of
 // them reads best. A name, once listed, keeps its meaning: an add-on may
 // store it.
