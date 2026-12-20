@@ -13,6 +13,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
+	"gorm.io/gorm"
 )
 
 // TeamSkillKeeper copies the team skills people are about to lose to their
@@ -173,3 +174,20 @@ func (p *keepPlan) become(r base.TeamSkillToKeep, files []model.SkillFile) (int6
 	p.out.Skills = append(p.out.Skills, target)
 	return target.ID, nil
 }
+
+// KeepingSteps is a keeper as the team code takes it: the copies it plans,
+// as the step that keeps them in the change that ends the shares.
+type KeepingSteps struct{ Keeper TeamSkillKeeper }
+
+// KeepTeamSkills plans the copies, as the step that stores them, with the
+// blobs it wrote.
+func (k KeepingSteps) KeepTeamSkills(ctx context.Context, sel base.TeamSkillsLeaving) (func(tx *gorm.DB, at time.Time) error, []string, error) {
+	copies, written, err := k.Keeper.KeepTeamSkills(ctx, sel)
+	if err != nil {
+		return nil, written, err
+	}
+	return base.KeepStep(sel, copies), written, nil
+}
+
+// PurgeSkillBlobs deletes skill blobs nothing points at any more.
+func (k KeepingSteps) PurgeSkillBlobs(storageIDs []string) { k.Keeper.PurgeSkillBlobs(storageIDs) }

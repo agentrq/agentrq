@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"strings"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -29,7 +30,7 @@ type fake struct {
 	fail      string
 	canRead   bool
 	visible   []entity.TeamWorkspace
-	task      model.Task
+	task      teamrepo.Task
 	tasks     []json.RawMessage // what a task list returns
 	listedIn  []int64           // the workspaces the last list read
 	published []entity.CRUDEvent
@@ -89,12 +90,12 @@ func (r hostReads) TaskStats(_ context.Context, q addon.StatsQuery) (json.RawMes
 
 // NewTask keeps the request the server would be sent, made as the host
 // makes it, so a clone is checked as what is stored.
-func (f *fake) NewTask(ctx context.Context, t addon.NewTask) (*entity.CreateTaskResponse, error) {
+func (f *fake) NewTask(ctx context.Context, t addon.NewTask) (Created, error) {
 	f.created = modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t)
 	return &entity.CreateTaskResponse{Task: entity.Task{ID: 9}}, f.err("CreateTask")
 }
-func (f *fake) SystemGetTask(context.Context, int64) (model.Task, error) {
-	return f.task, f.err("SystemGetTask")
+func (f *fake) GetTask(context.Context, int64) (teamrepo.Task, error) {
+	return f.task, f.err("GetTask")
 }
 func (f *fake) TeamWorkspaceInfo(_ context.Context, workspaceID int64) (base.TeamWorkspaceRow, error) {
 	return base.TeamWorkspaceRow{ID: workspaceID, UserID: 1, Name: "api fork", SharedName: "API", TeamWorkspaceID: 1, OwnerName: "Alice"}, f.err("TeamWorkspaceInfo")
@@ -108,9 +109,9 @@ func newFake() (*fake, Controller) {
 	f := &fake{
 		canRead: true,
 		visible: []entity.TeamWorkspace{{ID: 100, Tasks: true, OwnerID: 1, SharedName: "g", TeamWorkspaceID: 2}},
-		task:    model.Task{ID: 1000, WorkspaceID: 100, Attachments: []byte(`[{"id":"a","filename":"f.txt"}]`)},
+		task:    teamrepo.Task{ID: 1000, WorkspaceID: 100, Attachments: []byte(`[{"id":"a","filename":"f.txt"}]`)},
 	}
-	return f, New(Params{Teams: f, Tasks: f, Reads: f.reads(), Repository: f, PubSub: f})
+	return f, New(Params{Teams: f, Tasks: f, Reads: f.reads(), Repository: f, Count: addonevent.TeamCount(f)})
 }
 
 // Every read passes a failure on, as it is.
@@ -125,12 +126,12 @@ func TestFailures(t *testing.T) {
 			_, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
-		{"SystemGetTask", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
+		{"GetTask", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
 		{"CanReadTasksInTeam", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
 		{"TeamWorkspaceInfo", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
 		{"Task", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
 		{"TaskPlan", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
-		{"SystemGetTask", func(c Controller) error { _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); return err }},
+		{"GetTask", func(c Controller) error { _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); return err }},
 		{"ListTeamWorkspaces", func(c Controller) error {
 			_, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10})
 			return err
@@ -144,7 +145,7 @@ func TestFailures(t *testing.T) {
 			_, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
-		{"SystemGetTask", func(c Controller) error { _, err := c.CloneTask(ctx, clone); return err }},
+		{"GetTask", func(c Controller) error { _, err := c.CloneTask(ctx, clone); return err }},
 		{"GetTeam", func(c Controller) error { _, err := c.CloneTask(ctx, clone); return err }},
 		{"CreateTask", func(c Controller) error { _, err := c.CloneTask(ctx, clone); return err }},
 	} {
@@ -185,14 +186,14 @@ func TestTelemetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []entity.CRUDEvent{
-		{Action: entity.ActionTeamTaskClone, WorkspaceID: 201, UserID: 2, ResourceID: 9},
+		{Action: entity.ActionTeamTaskClone, WorkspaceID: 201, UserID: 2},
 	}
 	if len(f.published) != len(want) {
 		t.Fatalf("counted %v", f.published)
 	}
 	for i, w := range want {
 		g := f.published[i]
-		if g.Action != w.Action || g.WorkspaceID != w.WorkspaceID || g.UserID != w.UserID || g.ResourceID != w.ResourceID ||
+		if g.Action != w.Action || g.WorkspaceID != w.WorkspaceID || g.UserID != w.UserID ||
 			g.ResourceType != entity.ResourceTeam || g.Actor != entity.ActorHuman || g.Origin != entity.OriginAPI {
 			t.Errorf("event %d is %+v, want %+v", i, g, w)
 		}

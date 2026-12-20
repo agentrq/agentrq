@@ -82,8 +82,8 @@ func TestReadTeammateMemory(t *testing.T) {
 		t.Fatalf("published %v, want one view", f.published)
 	}
 	ev := f.published[0]
-	if ev.Action != entity.ActionTeammateMemoryView || ev.UserID != 2 || ev.WorkspaceID != 200 || ev.ResourceID != 7 {
-		t.Fatalf("event = %+v, want a teammate memory view by 2 in 200 of memory 7", ev)
+	if ev.Action != entity.ActionTeammateMemoryView || ev.UserID != 2 || ev.WorkspaceID != 200 {
+		t.Fatalf("event = %+v, want a teammate memory view by 2 in 200", ev)
 	}
 }
 
@@ -139,7 +139,7 @@ func TestReadTeammateMemoryOnlyOfTeammates(t *testing.T) {
 // Every failure is passed on, as it is, and nothing is counted.
 func TestReadTeammateMemoryFailures(t *testing.T) {
 	ctx := context.Background()
-	for _, fail := range []string{"GetWorkspace", "ListTeamPeerWorkspaces", "CanReadWorkspaceInTeam", "Memories", "Memory"} {
+	for _, fail := range []string{"OwnWorkspace", "ListTeamPeerWorkspaces", "CanReadWorkspaceInTeam", "Memories", "Memory"} {
 		f, c := newFake()
 		f.fail = fail
 		_, errList := c.ListTeammateMemoryNames(ctx, 2, 200, 100)

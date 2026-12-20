@@ -20,7 +20,7 @@
 // Past that, the owner's own read is reused, made as the owner, so a team
 // sees a task, a memory or a fork exactly as its owner does. A task's reads
 // go through addon.Host's (Reads), as an add-on's would. Anything the
-// team cannot see answers base.ErrNotFound, never "forbidden".
+// team cannot see answers addon.ErrNotFound, never "forbidden".
 package teamview
 
 import (
@@ -32,47 +32,46 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
 
 // Controller is team mode for the signed-in account, userID.
 type Controller interface {
-	ListTasks(ctx context.Context, req entity.ListTeamTasksRequest) ([]entity.TeamTask, error)
-	GetTask(ctx context.Context, userID, teamID, taskID int64) (entity.TeamTaskDetail, error)
-	GetAttachment(ctx context.Context, userID, teamID, taskID int64, attachmentID string) (*entity.GetAttachmentResponse, error)
+	ListTasks(ctx context.Context, req teamentity.ListTeamTasksRequest) ([]teamentity.TeamTask, error)
+	GetTask(ctx context.Context, userID, teamID, taskID int64) (teamentity.TeamTaskDetail, error)
+	GetAttachment(ctx context.Context, userID, teamID, taskID int64, attachmentID string) (addon.File, error)
 	// GetStats is a workspace's analytics summed over the team's workspaces,
 	// or over one team workspace's.
-	GetStats(ctx context.Context, req entity.GetTeamStatsRequest) (json.RawMessage, error)
+	GetStats(ctx context.Context, req teamentity.GetTeamStatsRequest) (json.RawMessage, error)
 	// CloneTask creates a copy of a teammate's task in one of the caller's
 	// workspaces, not started, through the normal task creation, noting
 	// where it came from.
-	CloneTask(ctx context.Context, req entity.CloneTeamTaskRequest) (*entity.CreateTaskResponse, error)
+	CloneTask(ctx context.Context, req teamentity.CloneTeamTaskRequest) (Created, error)
 
 	// ListPanoDocs is the Pano docs shared with the team, without their
 	// markdown. GetPanoDoc is one of them, read-only: its files' links are
 	// the team's route, and it carries no comments and no tasks, which name
 	// the owner's workspaces. GetPanoFile is one of its files.
-	ListPanoDocs(ctx context.Context, userID, teamID int64) ([]entity.TeamPanoDoc, error)
-	GetPanoDoc(ctx context.Context, userID, teamID, docID int64) (entity.TeamPanoDocBody, error)
-	GetPanoFile(ctx context.Context, userID, teamID, docID, fileID int64) (*entity.GetAttachmentResponse, error)
+	ListPanoDocs(ctx context.Context, userID, teamID int64) ([]teamentity.TeamPanoDoc, error)
+	GetPanoDoc(ctx context.Context, userID, teamID, docID int64) (teamentity.TeamPanoDocBody, error)
+	GetPanoFile(ctx context.Context, userID, teamID, docID, fileID int64) (addon.File, error)
 
 	// ListTeammateMemories is the teammates in the team workspace of one of
 	// the caller's own workspaces, and whether its agent's memory index
-	// includes each. base.ErrNotFound for a workspace not the caller's.
-	ListTeammateMemories(ctx context.Context, userID, workspaceID int64) ([]entity.TeammateMemory, error)
+	// includes each. addon.ErrNotFound for a workspace not the caller's.
+	ListTeammateMemories(ctx context.Context, userID, workspaceID int64) ([]teamentity.TeammateMemory, error)
 	// SetTeammateMemory includes a teammate in, or leaves them out of, that
-	// index. base.ErrNotFound for a workspace not the caller's, or someone
+	// index. addon.ErrNotFound for a workspace not the caller's, or someone
 	// not a teammate there.
-	SetTeammateMemory(ctx context.Context, userID, workspaceID, teammateID int64, included bool) (entity.TeammateMemory, error)
+	SetTeammateMemory(ctx context.Context, userID, workspaceID, teammateID int64, included bool) (teamentity.TeammateMemory, error)
 	// ListTeammateMemoryNames is the memories of one teammate's workspace in
 	// that team workspace, without their content; GetTeammateMemory is one
 	// of them. Read-only, as its owner reads them, whether or not the index
-	// includes them. base.ErrNotFound for a workspace not the caller's, or
+	// includes them. addon.ErrNotFound for a workspace not the caller's, or
 	// one not a teammate's there.
 	ListTeammateMemoryNames(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64) (json.RawMessage, error)
 	GetTeammateMemory(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64, name string) (json.RawMessage, error)
@@ -80,15 +79,21 @@ type Controller interface {
 
 // Teams is the team check, and the team a clone note names.
 type Teams interface {
-	GetTeam(ctx context.Context, userID, teamID int64) (entity.Team, error)
+	GetTeam(ctx context.Context, userID, teamID int64) (teamentity.Team, error)
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
-	ListTeamWorkspaces(ctx context.Context, userID, teamID int64) ([]entity.TeamWorkspace, error)
+	ListTeamWorkspaces(ctx context.Context, userID, teamID int64) ([]teamentity.TeamWorkspace, error)
 }
 
 // Tasks create a task in the caller's workspace as addon.Host's CreateTask
 // does, answering the server's own create response.
 type Tasks interface {
-	NewTask(ctx context.Context, t addon.NewTask) (*entity.CreateTaskResponse, error)
+	NewTask(ctx context.Context, t addon.NewTask) (Created, error)
+}
+
+// Created is a task Tasks created, as the server answers its creation: the
+// clone's route answers it as it is.
+type Created interface {
+	CreatedTaskID() int64
 }
 
 // Reads are addon.Host's reads, which a teammate's tasks, memories and
@@ -106,32 +111,27 @@ type Reads interface {
 }
 
 // fromHost is a host read's error as team mode answers it: what is not
-// there, base.ErrNotFound.
+// there, addon.ErrNotFound.
 func fromHost(err error) error {
 	if errors.Is(err, addon.ErrNotFound) {
-		return base.ErrNotFound
+		return addon.ErrNotFound
 	}
 	return err
 }
 
 // Repository is what team mode reads and writes itself.
 type Repository interface {
-	SystemGetTask(ctx context.Context, id int64) (model.Task, error)
-	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (base.TeamWorkspaceRow, error)
-	GetWorkspace(ctx context.Context, id int64, userID int64) (model.Workspace, error)
-	ListTeamPeerWorkspaces(ctx context.Context, workspaceID int64) ([]base.TeamWorkspacePeer, error)
+	GetTask(ctx context.Context, id int64) (teamrepo.Task, error)
+	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (teamrepo.TeamWorkspaceRow, error)
+	OwnWorkspace(ctx context.Context, id, userID int64) (teamrepo.Workspace, error)
+	ListTeamPeerWorkspaces(ctx context.Context, workspaceID int64) ([]teamrepo.TeamWorkspacePeer, error)
 	ListMemoryExclusions(ctx context.Context, userID, workspaceID int64) ([]int64, error)
 	CanReadWorkspaceInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
-	ExcludeTeammateMemory(ctx context.Context, e model.MemoryExclusion) error
+	ExcludeTeammateMemory(ctx context.Context, e teammodel.MemoryExclusion) error
 	IncludeTeammateMemory(ctx context.Context, userID, workspaceID, teammateID int64) error
 	MemoryUpdates(ctx context.Context, workspaceIDs []int64) (map[int64]time.Time, error)
-	ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time) ([]base.TeamPanoDocRow, error)
-	PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (base.PanoDocOwner, error)
-}
-
-// Publisher carries telemetry.
-type Publisher interface {
-	Publish(ctx context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error)
+	ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time) ([]teamrepo.TeamPanoDocRow, error)
+	PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (teamrepo.PanoDocOwner, error)
 }
 
 // Params are a controller's dependencies.
@@ -140,62 +140,62 @@ type Params struct {
 	Tasks      Tasks
 	Reads      Reads
 	Repository Repository
-	PubSub     Publisher
+	// Count counts one of the team telemetry actions, as addon.Host's
+	// Count does; nil counts nothing.
+	Count func(ctx context.Context, c addon.Count)
 }
 
 type controller struct {
-	teams  Teams
-	tasks  Tasks
-	reads  Reads
-	repo   Repository
-	pubsub Publisher
+	teams Teams
+	tasks Tasks
+	reads Reads
+	repo  Repository
+	count func(ctx context.Context, c addon.Count)
 }
 
 // New returns team mode over p.
 func New(p Params) Controller {
-	return &controller{teams: p.Teams, tasks: p.Tasks, reads: p.Reads, repo: p.Repository, pubsub: p.PubSub}
+	return &controller{teams: p.Teams, tasks: p.Tasks, reads: p.Reads, repo: p.Repository, count: p.Count}
 }
 
 func invalid(format string, args ...any) error {
-	return &entity.TeamError{Kind: entity.TeamInvalid, Message: fmt.Sprintf(format, args...)}
+	return &teamentity.TeamError{Kind: teamentity.TeamInvalid, Message: fmt.Sprintf(format, args...)}
 }
 
-func (c *controller) emit(ctx context.Context, action entity.Action, userID, workspaceID, resourceID int64) {
-	if c.pubsub == nil {
+// emit counts one of the team telemetry actions a person took.
+func (c *controller) emit(ctx context.Context, action string, userID, workspaceID int64) {
+	if c.count == nil {
 		return
 	}
-	_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
-		Action: action, WorkspaceID: workspaceID, UserID: userID, ResourceType: entity.ResourceTeam,
-		ResourceID: resourceID, Actor: entity.ActorHuman, Origin: entity.OriginAPI,
-	}})
+	c.count(ctx, addon.Count{Action: action, UserID: userID, WorkspaceID: workspaceID, Actor: "human"})
 }
 
 // readable is the workspace, with its owner and shared name, when the
-// user reads its tasks there; base.ErrNotFound when not. Every read of one
+// user reads its tasks there; addon.ErrNotFound when not. Every read of one
 // task starts here.
-func (c *controller) readable(ctx context.Context, userID, teamID, workspaceID int64) (entity.TeamWorkspace, error) {
+func (c *controller) readable(ctx context.Context, userID, teamID, workspaceID int64) (teamentity.TeamWorkspace, error) {
 	ok, err := c.teams.CanReadTasksInTeam(ctx, userID, teamID, workspaceID)
 	if err != nil {
-		return entity.TeamWorkspace{}, err
+		return teamentity.TeamWorkspace{}, err
 	}
 	if !ok {
-		return entity.TeamWorkspace{}, base.ErrNotFound
+		return teamentity.TeamWorkspace{}, addon.ErrNotFound
 	}
 	w, err := c.repo.TeamWorkspaceInfo(ctx, workspaceID)
 	if err != nil {
-		return entity.TeamWorkspace{}, err
+		return teamentity.TeamWorkspace{}, err
 	}
-	return entity.TeamWorkspace{
+	return teamentity.TeamWorkspace{
 		ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, SharedName: w.SharedName,
 		OwnerID: w.UserID, OwnerName: w.OwnerName, OwnerPicture: w.OwnerPicture,
 	}, nil
 }
 
 // readableTask is a task the user reads in the team, and its workspace.
-func (c *controller) readableTask(ctx context.Context, userID, teamID, taskID int64) (model.Task, entity.TeamWorkspace, error) {
-	t, err := c.repo.SystemGetTask(ctx, taskID)
+func (c *controller) readableTask(ctx context.Context, userID, teamID, taskID int64) (teamrepo.Task, teamentity.TeamWorkspace, error) {
+	t, err := c.repo.GetTask(ctx, taskID)
 	if err != nil {
-		return model.Task{}, entity.TeamWorkspace{}, err
+		return teamrepo.Task{}, teamentity.TeamWorkspace{}, err
 	}
 	w, err := c.readable(ctx, userID, teamID, t.WorkspaceID)
 	return t, w, err
@@ -211,9 +211,9 @@ func WorkspaceKey(name string) string {
 // workspace named name, as WorkspaceKey matches it; every one is when name
 // is empty. The name picks the team workspace, and its id decides: a
 // workspace renamed since it was shared stays in it.
-func inTeamWorkspace(visible []entity.TeamWorkspace, name string) func(entity.TeamWorkspace) bool {
+func inTeamWorkspace(visible []teamentity.TeamWorkspace, name string) func(teamentity.TeamWorkspace) bool {
 	if name == "" {
-		return func(entity.TeamWorkspace) bool { return true }
+		return func(teamentity.TeamWorkspace) bool { return true }
 	}
 	id := int64(-1)
 	for _, w := range visible {
@@ -222,15 +222,15 @@ func inTeamWorkspace(visible []entity.TeamWorkspace, name string) func(entity.Te
 			break
 		}
 	}
-	return func(w entity.TeamWorkspace) bool { return w.TeamWorkspaceID == id }
+	return func(w teamentity.TeamWorkspace) bool { return w.TeamWorkspaceID == id }
 }
 
-func (c *controller) ListTasks(ctx context.Context, req entity.ListTeamTasksRequest) ([]entity.TeamTask, error) {
+func (c *controller) ListTasks(ctx context.Context, req teamentity.ListTeamTasksRequest) ([]teamentity.TeamTask, error) {
 	visible, err := c.teams.ListTeamWorkspaces(ctx, req.UserID, req.TeamID)
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[int64]entity.TeamWorkspace, len(visible))
+	byID := make(map[int64]teamentity.TeamWorkspace, len(visible))
 	ids := make([]int64, 0, len(visible))
 	in := inTeamWorkspace(visible, req.Workspace)
 	for _, w := range visible {
@@ -243,7 +243,7 @@ func (c *controller) ListTasks(ctx context.Context, req entity.ListTeamTasksRequ
 		byID[w.ID] = w
 		ids = append(ids, w.ID)
 	}
-	out := []entity.TeamTask{}
+	out := []teamentity.TeamTask{}
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -258,12 +258,12 @@ func (c *controller) ListTasks(ctx context.Context, req entity.ListTeamTasksRequ
 		if err := json.Unmarshal(t, &in); err != nil {
 			return nil, err
 		}
-		out = append(out, entity.TeamTask{Task: t, Workspace: byID[monoflake.IDFromBase62(in.WorkspaceID).Int64()]})
+		out = append(out, teamentity.TeamTask{Task: t, Workspace: byID[monoflake.IDFromBase62(in.WorkspaceID).Int64()]})
 	}
 	return out, nil
 }
 
-func (c *controller) GetStats(ctx context.Context, req entity.GetTeamStatsRequest) (json.RawMessage, error) {
+func (c *controller) GetStats(ctx context.Context, req teamentity.GetTeamStatsRequest) (json.RawMessage, error) {
 	visible, err := c.teams.ListTeamWorkspaces(ctx, req.UserID, req.TeamID)
 	if err != nil {
 		return nil, err
@@ -279,50 +279,50 @@ func (c *controller) GetStats(ctx context.Context, req entity.GetTeamStatsReques
 	return rs, fromHost(err)
 }
 
-func (c *controller) GetTask(ctx context.Context, userID, teamID, taskID int64) (entity.TeamTaskDetail, error) {
+func (c *controller) GetTask(ctx context.Context, userID, teamID, taskID int64) (teamentity.TeamTaskDetail, error) {
 	t, w, err := c.readableTask(ctx, userID, teamID, taskID)
 	if err != nil {
-		return entity.TeamTaskDetail{}, err
+		return teamentity.TeamTaskDetail{}, err
 	}
 	rs, err := c.reads.Task(ctx, t.WorkspaceID, t.ID)
 	if err != nil {
-		return entity.TeamTaskDetail{}, fromHost(err)
+		return teamentity.TeamTaskDetail{}, fromHost(err)
 	}
 	// The owner's Pano is theirs alone: a teammate sees no doc of it.
 	var detail map[string]json.RawMessage
 	if err := json.Unmarshal(rs, &detail); err != nil {
-		return entity.TeamTaskDetail{}, err
+		return teamentity.TeamTaskDetail{}, err
 	}
 	delete(detail, "panoDocs")
 	if rs, err = json.Marshal(detail); err != nil {
-		return entity.TeamTaskDetail{}, err
+		return teamentity.TeamTaskDetail{}, err
 	}
-	out := entity.TeamTaskDetail{Detail: rs, Workspace: w}
+	out := teamentity.TeamTaskDetail{Detail: rs, Workspace: w}
 	switch p, err := c.reads.TaskPlan(ctx, t.WorkspaceID, t.ID); {
 	case err == nil:
 		out.Plan = p
 	case !errors.Is(err, addon.ErrNotFound):
-		return entity.TeamTaskDetail{}, err
+		return teamentity.TeamTaskDetail{}, err
 	}
 	return out, nil
 }
 
-func (c *controller) GetAttachment(ctx context.Context, userID, teamID, taskID int64, attachmentID string) (*entity.GetAttachmentResponse, error) {
+func (c *controller) GetAttachment(ctx context.Context, userID, teamID, taskID int64, attachmentID string) (addon.File, error) {
 	t, _, err := c.readableTask(ctx, userID, teamID, taskID)
 	if err != nil {
-		return nil, err
+		return addon.File{}, err
 	}
 	f, err := c.reads.Attachment(ctx, t.WorkspaceID, t.ID, attachmentID)
 	if err != nil {
-		return nil, fromHost(err)
+		return addon.File{}, fromHost(err)
 	}
-	return &entity.GetAttachmentResponse{Filename: f.Filename, MimeType: f.MimeType, Data: f.Data}, nil
+	return f, nil
 }
 
 // cloneAssignees are who a clone may be for; empty is a human.
 var cloneAssignees = map[string]bool{"human": true, "agent": true}
 
-func (c *controller) CloneTask(ctx context.Context, req entity.CloneTeamTaskRequest) (*entity.CreateTaskResponse, error) {
+func (c *controller) CloneTask(ctx context.Context, req teamentity.CloneTeamTaskRequest) (Created, error) {
 	t, w, err := c.readableTask(ctx, req.UserID, req.TeamID, req.TaskID)
 	if err != nil {
 		return nil, err
@@ -349,13 +349,13 @@ func (c *controller) CloneTask(ctx context.Context, req entity.CloneTeamTaskRequ
 	if err != nil {
 		return nil, err
 	}
-	c.emit(ctx, entity.ActionTeamTaskClone, req.UserID, req.WorkspaceID, rs.Task.ID)
+	c.emit(ctx, teamentity.CountTeamTaskClone, req.UserID, req.WorkspaceID)
 	return rs, nil
 }
 
 // cloneBody is the task's body, with a note of where the clone came from
 // that links back to the original in team mode.
-func cloneBody(t model.Task, w entity.TeamWorkspace, team entity.Team) string {
+func cloneBody(t teamrepo.Task, w teamentity.TeamWorkspace, team teamentity.Team) string {
 	link := "/teams/" + monoflake.ID(team.ID).String() + "/workspaces/" + monoflake.ID(t.WorkspaceID).String() +
 		"/tasks/" + monoflake.ID(t.ID).String()
 	note := fmt.Sprintf("Cloned from [%s / %s / %s](%s)", team.Name, w.OwnerName, w.Name, link)
@@ -368,8 +368,12 @@ func cloneBody(t model.Task, w entity.TeamWorkspace, team entity.Team) string {
 // cloneAttachments reads the files attached to the task itself, as its
 // owner, for the clone to store as its own. A file that can no longer be read — attachments are cleaned up after a
 // while — is left out rather than failing the clone, as a fork does.
-func (c *controller) cloneAttachments(ctx context.Context, t model.Task) []addon.File {
-	var atts []entity.Attachment
+func (c *controller) cloneAttachments(ctx context.Context, t teamrepo.Task) []addon.File {
+	var atts []struct {
+		ID       string `json:"id"`
+		Filename string `json:"filename"`
+		MimeType string `json:"mimeType"`
+	}
 	if len(t.Attachments) == 0 || json.Unmarshal(t.Attachments, &atts) != nil {
 		return nil
 	}

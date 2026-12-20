@@ -12,6 +12,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 )
 
 // The team rows are the Teams add-on's store's (backend/addons/teams/teamrepo);
@@ -131,8 +132,8 @@ func (r *repository) RenameTeam(ctx context.Context, teamID, callerID, version i
 }
 
 func (r *repository) DeleteTeam(ctx context.Context, teamID, callerID, version int64, act model.TeamManagementActivity, keep TeamSkillCopies) ([]string, error) {
-	return r.teams.DeleteTeam(ctx, teamID, callerID, version, act, func(tx *gorm.DB) error {
-		return keepTeamSkills(tx, TeamSkillsLeaving{TeamID: teamID}, keep, act.CreatedAt)
+	return r.teams.DeleteTeam(ctx, teamID, callerID, version, act, func(tx *gorm.DB, at time.Time) error {
+		return keepTeamSkills(tx, TeamSkillsLeaving{TeamID: teamID}, keep, at)
 	})
 }
 
@@ -145,8 +146,8 @@ func (r *repository) ListTeamMembers(ctx context.Context, teamID int64) ([]TeamM
 }
 
 func (r *repository) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act model.TeamManagementActivity, deletedID int64, keep TeamSkillCopies) (next int64, deleted bool, blobs []string, err error) {
-	return r.teams.RemoveTeamMember(ctx, teamID, callerID, userID, version, act, deletedID, func(tx *gorm.DB) error {
-		return keepTeamSkills(tx, TeamSkillsLeaving{TeamID: teamID, UserID: userID}, keep, act.CreatedAt)
+	return r.teams.RemoveTeamMember(ctx, teamID, callerID, userID, version, act, deletedID, func(tx *gorm.DB, at time.Time) error {
+		return keepTeamSkills(tx, TeamSkillsLeaving{TeamID: teamID, UserID: userID}, keep, at)
 	})
 }
 
@@ -199,8 +200,8 @@ func (r *repository) ListWorkspaceTeamNames(ctx context.Context, userID int64) (
 }
 
 func (r *repository) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act model.TeamManagementActivity, keep TeamSkillCopies) (int64, error) {
-	return r.teams.DeleteWorkspaceShare(ctx, workspaceID, teamID, userID, version, act, func(tx *gorm.DB) error {
-		return keepTeamSkills(tx, TeamSkillsLeaving{TeamID: teamID, WorkspaceID: workspaceID}, keep, act.CreatedAt)
+	return r.teams.DeleteWorkspaceShare(ctx, workspaceID, teamID, userID, version, act, func(tx *gorm.DB, at time.Time) error {
+		return keepTeamSkills(tx, TeamSkillsLeaving{TeamID: teamID, WorkspaceID: workspaceID}, keep, at)
 	})
 }
 
@@ -218,4 +219,10 @@ func (r *repository) CanReadTasksInTeam(ctx context.Context, userID, teamID, wor
 
 func (r *repository) ListTeamWorkspaces(ctx context.Context, teamID int64) ([]TeamWorkspaceRow, error) {
 	return r.teams.ListTeamWorkspaces(ctx, teamID)
+}
+
+// TeamStore is the Teams add-on's store of the team rows over db, as the
+// repository New makes forwards to.
+func TeamStore(db dbconn.DBConn) *teamrepo.Repo {
+	return teamRepo((&repository{db: db}).conn)
 }

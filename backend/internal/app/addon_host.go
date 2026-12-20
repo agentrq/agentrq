@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -232,8 +233,12 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 
 // NewTask creates t as Host.CreateTask does, answering the server's own
 // create response: team mode's clone creates its task with it.
-func (s *addOnServices) NewTask(ctx context.Context, t addon.NewTask) (*entity.CreateTaskResponse, error) {
-	return s.workspaces.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), nil)
+func (s *addOnServices) NewTask(ctx context.Context, t addon.NewTask) (teamview.Created, error) {
+	rs, err := s.workspaces.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), nil)
+	if err != nil {
+		return nil, err
+	}
+	return rs, nil
 }
 
 // taskReads are the host's task reads, over the controller as it is when

@@ -36,8 +36,8 @@ func (c teamConn) Close(context.Context)         {}
 // keepNothing keeps no team skills: these routes' tests share none.
 type keepNothing struct{}
 
-func (keepNothing) KeepTeamSkills(context.Context, base.TeamSkillsLeaving) (base.TeamSkillCopies, []string, error) {
-	return base.TeamSkillCopies{}, nil, nil
+func (keepNothing) KeepTeamSkills(_ context.Context, sel base.TeamSkillsLeaving) (teamctrl.Keep, []string, error) {
+	return base.KeepStep(sel, base.TeamSkillCopies{}), nil, nil
 }
 func (keepNothing) PurgeSkillBlobs([]string) {}
 
@@ -68,7 +68,7 @@ func teamServer(t *testing.T, maxInvites int) (*fiber.App, *gorm.DB) {
 	db.Create(&model.User{ID: 3, Name: "Dave", Email: "dave@example.com"})
 	db.Create(&model.Workspace{ID: 100, UserID: 1, Name: "backend"})
 	repo := base.New(teamConn{db})
-	ctrl := teamctrl.New(teamctrl.Params{Repository: repo, Accounts: addonread.New(nil, repo, nil), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: maxInvites})
+	ctrl := teamctrl.New(teamctrl.Params{Repository: base.TeamStore(teamConn{db}), Accounts: addonread.New(nil, repo, nil), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: maxInvites})
 	return teamApp(ctrl), db
 }
 
@@ -393,7 +393,7 @@ func TestATeamFailureAnswersAGenericError(t *testing.T) {
 func TestThePerUserInvitationCapAnswers429(t *testing.T) {
 	_, db := teamServer(t, 10)
 	repo := base.New(teamConn{db})
-	app := teamApp(teamctrl.New(teamctrl.Params{Repository: repo, Accounts: addonread.New(nil, repo, nil), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: 10, MaxInvitesPerUserPerDay: 1}))
+	app := teamApp(teamctrl.New(teamctrl.Params{Repository: base.TeamStore(teamConn{db}), Accounts: addonread.New(nil, repo, nil), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: 10, MaxInvitesPerUserPerDay: 1}))
 	teams := make([]string, 2)
 	for i, name := range []string{"core", "ops"} {
 		status, body := call(t, app, aliceID, http.MethodPost, "/teams", `{"name":"`+name+`"}`)

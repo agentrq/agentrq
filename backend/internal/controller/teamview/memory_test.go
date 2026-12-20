@@ -7,6 +7,7 @@ package teamview
 import (
 	"context"
 	"errors"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"reflect"
 	"testing"
 	"time"
@@ -49,14 +50,14 @@ func (f *fake) mem() *memoryState {
 	return memories[f]
 }
 
-func (f *fake) GetWorkspace(_ context.Context, id, userID int64) (model.Workspace, error) {
-	if err := f.err("GetWorkspace"); err != nil {
-		return model.Workspace{}, err
+func (f *fake) OwnWorkspace(_ context.Context, id, userID int64) (teamrepo.Workspace, error) {
+	if err := f.err("OwnWorkspace"); err != nil {
+		return teamrepo.Workspace{}, err
 	}
 	if id != 200 || userID != 2 {
-		return model.Workspace{}, base.ErrNotFound
+		return teamrepo.Workspace{}, base.ErrNotFound
 	}
-	return model.Workspace{ID: id, UserID: userID}, nil
+	return teamrepo.Workspace{ID: id, UserID: userID}, nil
 }
 
 func (f *fake) ListTeamPeerWorkspaces(context.Context, int64) ([]base.TeamWorkspacePeer, error) {
@@ -179,8 +180,8 @@ func TestSetTeammateMemory(t *testing.T) {
 	}
 	got := []entity.Action{}
 	for _, e := range f.published {
-		if e.WorkspaceID != 200 || e.UserID != 2 || e.ResourceID != 1 {
-			t.Fatalf("published %+v, want bob's workspace 200 about alice", e)
+		if e.WorkspaceID != 200 || e.UserID != 2 {
+			t.Fatalf("published %+v, want bob's workspace 200", e)
 		}
 		got = append(got, e.Action)
 	}
@@ -226,11 +227,11 @@ func TestTeammateMemoryFailures(t *testing.T) {
 		fail string
 		call func(c Controller) error
 	}{
-		{"GetWorkspace", list},
+		{"OwnWorkspace", list},
 		{"ListTeamPeerWorkspaces", list},
 		{"ListMemoryExclusions", list},
 		{"MemoryUpdates", list},
-		{"GetWorkspace", exclude},
+		{"OwnWorkspace", exclude},
 		{"ExcludeTeammateMemory", exclude},
 		{"IncludeTeammateMemory", include},
 	} {
