@@ -42,7 +42,7 @@ func Publish(ctx context.Context, p Publisher, e addon.Event) error {
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrNotEmittable, e.Type)
 	}
-	res, ok := resourceNamed(e.Resource)
+	res, ok := ResourceNamed(e.Resource)
 	if !ok {
 		return fmt.Errorf("%w: resource %q", ErrNotEmittable, e.Resource)
 	}
@@ -76,8 +76,8 @@ func ActorName(a entity.Actor) string {
 	return "system"
 }
 
-// resourceNamed is the resource type Host.Events names name; "" is none.
-func resourceNamed(name string) (entity.ResourceType, bool) {
+// ResourceNamed is the resource type Host.Events names name; "" is none.
+func ResourceNamed(name string) (entity.ResourceType, bool) {
 	if name == "" {
 		return 0, true
 	}
