@@ -195,7 +195,11 @@ func FromPanoDocShareEntitiesToHTTPResponse(es []entity.PanoDocShare) []byte {
 
 func fromTeamPanoDocEntity(e entity.TeamPanoDoc) view.TeamPanoDoc {
 	return view.TeamPanoDoc{
-		PanoDoc: fromEntityPanoDocToView(e.PanoDoc), OwnerID: id62(e.OwnerID), OwnerName: e.OwnerName, OwnerPicture: e.OwnerPicture,
+		PanoDoc: fromEntityPanoDocToView(entity.PanoDoc{
+			ID: e.ID, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt, Title: e.Title, Excerpt: e.Excerpt,
+			TTLDays: e.TTLDays, ExpiresAt: e.ExpiresAt, Color: entity.PanoColor(e.Color),
+			ChecklistDone: e.ChecklistDone, ChecklistTotal: e.ChecklistTotal, Version: e.Version,
+		}), OwnerID: id62(e.OwnerID), OwnerName: e.OwnerName, OwnerPicture: e.OwnerPicture,
 	}
 }
 

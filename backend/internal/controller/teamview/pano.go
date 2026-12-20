@@ -24,9 +24,9 @@ func (c *controller) ListPanoDocs(ctx context.Context, userID, teamID int64) ([]
 	out := make([]entity.TeamPanoDoc, len(rows))
 	for i, d := range rows {
 		out[i] = entity.TeamPanoDoc{
-			PanoDoc: entity.PanoDoc{
+			PanoDoc: entity.TeamListedPanoDoc{
 				ID: d.ID, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Title: d.Title, Excerpt: d.Excerpt,
-				TTLDays: d.TTLDays, ExpiresAt: d.ExpiresAt, Color: entity.PanoColor(d.Color),
+				TTLDays: d.TTLDays, ExpiresAt: d.ExpiresAt, Color: d.Color,
 				ChecklistDone: d.ChecklistDone, ChecklistTotal: d.ChecklistTotal, Version: d.Version,
 			},
 			OwnerID: d.UserID, OwnerName: d.OwnerName, OwnerPicture: d.OwnerPicture,
