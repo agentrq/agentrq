@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 )
@@ -53,6 +54,20 @@ type handedOverTeamSkillFile struct {
 
 func (handedOverTeamSkillFile) TableName() string { return "addon_teams_skill_files" }
 
+// teamsFiles is the Teams add-on's file store as it names it: kept like
+// the server's skills.
+var teamsFiles = addon.AddOn{Name: "teams", FilesLike: "skills"}
+
+// teamSkillFileMove is the content of a team skill file the handover moved,
+// still to be copied from the server's skill store to the Teams add-on's,
+// under its key: moveTeamSkillFiles copies it at start, when the stores
+// exist. The server's own table.
+type teamSkillFileMove struct {
+	StorageID string `gorm:"primaryKey;type:varchar(64)"`
+}
+
+func (teamSkillFileMove) TableName() string { return "team_skill_file_moves" }
+
 // The columns each table hands over, the same on both sides.
 const (
 	teamSkillColumnList = "id, created_at, updated_at, team_workspace_id, name, description, source_type, source_repo, " +
@@ -65,8 +80,9 @@ const (
 
 // handOverTeamSkills moves every team skill still in the server's skills
 // table, and its files, into the Teams add-on's tables, ids and versions
-// kept, so the choices still point at them; their content stays where it is,
-// under the same keys. It all moves in one transaction. A server with none
+// kept, so the choices still point at them. Their content's keys are listed
+// in team_skill_file_moves, for moveTeamSkillFiles to copy at start. It all
+// moves in one transaction. A server with none
 // to move, or no team_workspace_id column, does nothing; the column and its
 // index stay, unused. Ids already in the add-on's tables refuse the start,
 // moving nothing.
@@ -82,7 +98,7 @@ func handOverTeamSkills(conn *gorm.DB) error {
 	if n == 0 {
 		return nil
 	}
-	if err := conn.AutoMigrate(&handedOverTeamSkill{}, &handedOverTeamSkillFile{}); err != nil {
+	if err := conn.AutoMigrate(&handedOverTeamSkill{}, &handedOverTeamSkillFile{}, &teamSkillFileMove{}); err != nil {
 		return fmt.Errorf("make the team skill tables: %w", err)
 	}
 	zlog.Info().Int64("skills", n).Msg("migrate: handing the team skills over to the Teams add-on's tables")
@@ -90,6 +106,7 @@ func handOverTeamSkills(conn *gorm.DB) error {
 		for _, step := range []string{
 			"INSERT INTO addon_teams_skills (" + teamSkillColumnList + ") SELECT " + teamSkillColumnList + " FROM skills WHERE team_workspace_id <> 0",
 			"INSERT INTO addon_teams_skill_files (" + teamSkillFileColumnList + ") SELECT " + teamSkillFileColumnList + " FROM skill_files WHERE skill_id IN (" + teamSkillIDs + ")",
+			"INSERT INTO team_skill_file_moves (storage_id) SELECT DISTINCT storage_id FROM skill_files WHERE storage_id <> '' AND skill_id IN (" + teamSkillIDs + ")",
 			"DELETE FROM skill_files WHERE skill_id IN (" + teamSkillIDs + ")",
 			"DELETE FROM workspace_skills WHERE skill_id IN (" + teamSkillIDs + ")",
 			"DELETE FROM skills WHERE team_workspace_id <> 0",
@@ -102,6 +119,47 @@ func handOverTeamSkills(conn *gorm.DB) error {
 	})
 	if err != nil {
 		return fmt.Errorf("hand the team skills over: %w", err)
+	}
+	return nil
+}
+
+// moveTeamSkillFiles copies the content of each team skill file the
+// handover moved from the server's skill store, from, to the Teams add-on's,
+// to, under the same key, then deletes it from the server's and takes it off
+// the list. It runs at start, before anything reads the team skills. A file
+// missing from the server's store, and not already in the add-on's, is
+// logged and dropped from the list: it never stops the start. One the
+// add-on's store refuses stays on the list, for the next start.
+func moveTeamSkillFiles(conn *gorm.DB, from, to addon.Files) error {
+	if !conn.Migrator().HasTable(&teamSkillFileMove{}) {
+		return nil
+	}
+	var keys []string
+	if err := conn.Model(&teamSkillFileMove{}).Order("storage_id").Pluck("storage_id", &keys).Error; err != nil {
+		return fmt.Errorf("list the team skill files to move: %w", err)
+	}
+	if len(keys) > 0 {
+		zlog.Info().Int("files", len(keys)).Msg("moving the team skill files to the Teams add-on's store")
+	}
+	for _, key := range keys {
+		data, err := from.Load(key)
+		switch {
+		case err != nil:
+			if _, done := to.Load(key); done != nil {
+				zlog.Warn().Err(err).Str("key", key).Msg("a team skill file is missing from the skill store; its skill has lost its content")
+			}
+		default:
+			if err := to.Save(key, data); err != nil {
+				zlog.Error().Err(err).Str("key", key).Msg("a team skill file could not be moved; the next start tries again")
+				continue
+			}
+			if err := from.Delete(key); err != nil {
+				zlog.Warn().Err(err).Str("key", key).Msg("a moved team skill file stays in the skill store too")
+			}
+		}
+		if err := conn.Where("storage_id = ?", key).Delete(&teamSkillFileMove{}).Error; err != nil {
+			return fmt.Errorf("mark a team skill file moved: %w", err)
+		}
 	}
 	return nil
 }
