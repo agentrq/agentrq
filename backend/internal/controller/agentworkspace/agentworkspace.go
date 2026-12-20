@@ -31,6 +31,10 @@ type Deps struct {
 	// the workspace's own, by the workspace whose content it is; nil gives
 	// none.
 	Texts func(ctx context.Context, workspaceID int64) ([]addon.WorkspaceText, error)
+	// SharedMemory lets the agent read other workspaces' memory beside its
+	// own, as an add-on gives it, such as its team workspace's members';
+	// nil, none.
+	SharedMemory *addon.WorkspaceMemory
 }
 
 // Controller is one workspace's, as its agent reads and writes it.
