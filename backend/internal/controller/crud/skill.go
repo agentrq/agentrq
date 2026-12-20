@@ -44,6 +44,10 @@ type SkillController interface {
 	DeleteSkill(ctx context.Context, req entity.DeleteSkillRequest) error
 	DeleteSkillFile(ctx context.Context, req entity.DeleteSkillFileRequest) (*entity.DeleteSkillFileResponse, error)
 	ImportSkills(ctx context.Context, req entity.ImportSkillsRequest) (*entity.ImportSkillsResponse, error)
+	// FetchSkillImport reads what an import of rawURL finds for account
+	// uid, as an account's import does, storing nothing: only names the
+	// skills' directories wanted, and list offers them to choose from.
+	FetchSkillImport(ctx context.Context, uid int64, rawURL string, only []string, list bool) (*skillimport.Result, error)
 	MoveLegacySkills(ctx context.Context) error
 	ConvertSkillLinks(ctx context.Context) error
 	TeamSkillController
@@ -588,13 +592,9 @@ func (c *controller) ImportSkills(ctx context.Context, req entity.ImportSkillsRe
 	if err != nil {
 		return nil, err
 	}
-	if c.limiter != nil && !c.limiter.AllowSkillImport(uid) {
-		return nil, fmt.Errorf("rate limit exceeded")
-	}
-	token, gitlab := c.sourceToken(ctx, uid, req.URL)
-	res, err := c.fetchImport(ctx, req.URL, req.Skills, token, req.List)
+	res, err := c.FetchSkillImport(ctx, uid, req.URL, req.Skills, req.List)
 	if err != nil {
-		return nil, c.importFetchErr(err, token, gitlab)
+		return nil, err
 	}
 
 	own, _, err := c.repository.SearchSkills(ctx, uid, "", base.SkillFilter{}, 0, 0)
@@ -651,6 +651,29 @@ func (c *controller) ImportSkills(ctx context.Context, req entity.ImportSkillsRe
 		c.GitSyncChanged(ctx, uid)
 	}
 	return out, nil
+}
+
+// FetchSkillImport reads what an import of rawURL finds, after the checks
+// every import makes: the importer is there, no more than MaxSelected
+// skills are named, and the account's rate allows one more. It reads a
+// private repository through the account's GitHub App or GitLab connection,
+// and words a refusal for the person as a *SkillError.
+func (c *controller) FetchSkillImport(ctx context.Context, uid int64, rawURL string, only []string, list bool) (*skillimport.Result, error) {
+	if c.skillImport == nil {
+		return nil, skillErr(SkillUpstream, "importing skills is not available on this server")
+	}
+	if len(only) > skillimport.MaxSelected {
+		return nil, skillErr(SkillInvalid, "choose at most %d skills in one import", skillimport.MaxSelected)
+	}
+	if c.limiter != nil && !c.limiter.AllowSkillImport(uid) {
+		return nil, fmt.Errorf("rate limit exceeded")
+	}
+	token, gitlab := c.sourceToken(ctx, uid, rawURL)
+	res, err := c.fetchImport(ctx, rawURL, only, token, list)
+	if err != nil {
+		return nil, c.importFetchErr(err, token, gitlab)
+	}
+	return res, nil
 }
 
 // fetchImport reads what an import names or, with list, only offers its
