@@ -604,13 +604,9 @@ func (c *controller) ImportTeamSkills(ctx context.Context, req entity.ImportTeam
 	if err != nil {
 		return nil, err
 	}
-	if c.limiter != nil && !c.limiter.AllowSkillImport(req.UserID) {
-		return nil, fmt.Errorf("rate limit exceeded")
-	}
-	token, gitlab := c.sourceToken(ctx, req.UserID, req.URL)
-	res, err := c.fetchImport(ctx, req.URL, req.Skills, token, req.List)
+	res, err := c.FetchSkillImport(ctx, req.UserID, req.URL, req.Skills, req.List)
 	if err != nil {
-		return nil, c.importFetchErr(err, token, gitlab)
+		return nil, err
 	}
 	owned := make(map[string]base.TeamSkillRow, len(rows))
 	for _, r := range rows {

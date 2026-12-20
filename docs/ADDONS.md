@@ -93,6 +93,24 @@ func init() {
     machine (loopback or its own addresses) or link-local, nor a private
     network unless allowed, and follows no redirect. Make one and reuse it.
   - `DataDir`, a folder of the add-on's own that outlives a restart.
+  - `Files`, a file store of the add-on's own when its `FilesLike` names one of
+    the server's kinds of files (`artifacts`, `skills`, `pano` or `hooks`). It
+    is kept where that kind is: on S3 under the `addon-<name>` namespace, or
+    on disk under `<storage.dir>/addon-files/<name>/`, apart from `DataDir`.
+    It has no setting of its own, so the cluster check that wants that kind on
+    S3 covers it, and it is never served publicly or swept by the server's
+    cleanup. Keys are slash-separated paths of letters, digits, `-`, `_` and
+    `.`. A name that is not one of those kinds refuses to start.
+  - `Skills`, the server's rules for a skill: its name, its files' paths,
+    sizes and count under `skills.maxFileSize` and `skills.maxFiles`, and what
+    its `SKILL.md` must declare, with renaming and `skill://` URIs. A skill an
+    add-on keeps is held to them, so it never holds what an account's could
+    not.
+  - `ImportSkills`, the skills a GitHub or GitLab link names, read as an
+    account's own import reads them: under its rate limit, through its GitHub
+    App or GitLab connection for a private repository, each skill held to
+    `Skills`. It stores nothing; a refusal for the person is a `*Refusal`
+    with the status the skill routes answer it with.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`.
   - `Caller`, who makes the change a context carries: its origin (`api`,
