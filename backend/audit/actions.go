@@ -37,7 +37,6 @@ const (
 	MessageCreate          Action = "message.create"
 	MessageEdit            Action = "message.edit"
 	MessageMetadataUpdate  Action = "message.metadata_update"
-	ElicitationCreate      Action = "elicitation.create"
 	ElicitationRespond     Action = "elicitation.respond"
 	A2UIAction             Action = "a2ui.action"
 	ElicitationExpireClose Action = "elicitation.expire"

@@ -70,17 +70,23 @@ func TestRefusalsPerClientAreBounded(t *testing.T) {
 	}
 }
 
-// Refusals from more addresses than the limiter keeps write nothing more,
-// so a flood from many addresses can't fill the trail or the memory; once
-// their windows pass, there is room again.
-func TestTooManyClientsAreNotKept(t *testing.T) {
+// Refusals from more addresses than the limiter keeps are not written, so a
+// flood from many addresses can't fill the trail or the memory; one line a
+// window says so, so the trail never goes quiet unannounced. Once their
+// windows pass, there is room again.
+func TestTooManyClientsAreSaidOnce(t *testing.T) {
 	clock := freshLimits(t)
 	buf := capture(t)
 	for i := range maxRefusalPeers + 5 {
 		ClientFailure(fmt.Sprintf("10.0.%d.%d", i/256, i%256), HookRequest, ActorService, RequestSourceWebhook, "invalid_token").Msg("")
 	}
-	if n := len(lines(buf)); n != maxRefusalPeers {
-		t.Errorf("%d lines, want %d", n, maxRefusalPeers)
+	got := lines(buf)
+	if len(got) != maxRefusalPeers+1 {
+		t.Fatalf("%d lines, want %d", len(got), maxRefusalPeers+1)
+	}
+	if last := got[maxRefusalPeers]; last["action"] != "audit.suppressed" || last["reason"] != "too_many_clients" ||
+		last["refused_action"] != "hook.request" {
+		t.Errorf("the line past the limit = %v", last)
 	}
 	if len(refusals.peers) != maxRefusalPeers {
 		t.Errorf("kept %d clients", len(refusals.peers))
@@ -90,6 +96,48 @@ func TestTooManyClientsAreNotKept(t *testing.T) {
 	ClientFailure("192.0.2.1", HookRequest, ActorService, RequestSourceWebhook, "invalid_token").Msg("")
 	if len(lines(buf)) != 1 || len(refusals.peers) != 1 {
 		t.Errorf("after the window: %d lines, %d kept", len(lines(buf)), len(refusals.peers))
+	}
+}
+
+// The addresses of one IPv6 /64 are one client: rotating through them
+// neither escapes its limit nor fills the count.
+func TestAnIPv6NetworkIsOneClient(t *testing.T) {
+	freshLimits(t)
+	buf := capture(t)
+	for i := range maxRefusals + 1 {
+		ClientFailure(fmt.Sprintf("2001:db8:1:2::%x", i+1), AdminLogin, ActorAdmin, RequestSourceAPI, "invalid_token").Msg("")
+	}
+	got := lines(buf)
+	if len(got) != maxRefusals+1 || got[maxRefusals]["action"] != "audit.suppressed" || len(refusals.peers) != 1 {
+		t.Fatalf("%d lines, %d clients kept", len(got), len(refusals.peers))
+	}
+	for ip, key := range map[string]string{
+		"2001:db8:1:2::1": "2001:db8:1:2::/64", "203.0.113.7": "203.0.113.7",
+		"::ffff:203.0.113.7": "::ffff:203.0.113.7", "not an address": "not an address",
+	} {
+		if got := refusalKey(ip); got != key {
+			t.Errorf("refusalKey(%q) = %q, want %q", ip, got, key)
+		}
+	}
+}
+
+// A full count is swept at most once a second, not on every refusal of a
+// new address, which would hold the lock through a flood.
+func TestAFullCountIsSweptAtMostOnceASecond(t *testing.T) {
+	clock := freshLimits(t)
+	ResetRefusalLimits()
+	refusals.mu.Lock()
+	defer refusals.mu.Unlock()
+	refusals.peers["old"] = refusalCount{start: clock.Add(-refusalWindow)}
+	refusals.prune(*clock)
+	refusals.peers["old"] = refusalCount{start: clock.Add(-refusalWindow)}
+	refusals.prune(clock.Add(pruneEvery / 2))
+	if _, kept := refusals.peers["old"]; !kept {
+		t.Error("swept twice within a second")
+	}
+	refusals.prune(clock.Add(pruneEvery))
+	if _, kept := refusals.peers["old"]; kept {
+		t.Error("an ended window was kept")
 	}
 }
 

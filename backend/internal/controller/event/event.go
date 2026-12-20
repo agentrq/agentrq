@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
@@ -212,8 +213,7 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 		zlog.Warn().Err(err).Int64("triggerID", trigger.ID).Msg("[event-consumer] failed to create task")
 		return
 	}
-	audit.SuccessFromContext(ctx, audit.EventTriggerFire).Str("event_trigger_id", monoflake.ID(trigger.ID).String()).
-		Str("event_id", monoflake.ID(ev.EventID).String()).Str("workspace_id", monoflake.ID(trigger.WorkspaceID).String()).
+	fired(ctx, trigger, ev).Str("workspace_id", monoflake.ID(trigger.WorkspaceID).String()).
 		Str("task_id", monoflake.ID(created.ID).String()).Msg("event trigger fired")
 
 	c.pubsub.Publish(ctx, pubsub.PublishRequest{
@@ -248,9 +248,19 @@ func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger,
 		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Str("target", trigger.TargetKind).Msg("[event-consumer] nothing made, skipping")
 		return
 	}
-	audit.SuccessFromContext(ctx, audit.EventTriggerFire).Str("event_trigger_id", monoflake.ID(trigger.ID).String()).
-		Str("event_id", monoflake.ID(ev.EventID).String()).Str("target_kind", trigger.TargetKind).
+	fired(ctx, trigger, ev).Str("target_kind", trigger.TargetKind).
 		Str("target_id", monoflake.ID(trigger.TargetID).String()).Msg("event trigger fired")
+}
+
+// fired is the audit line of trigger fired by ev, naming the hook delivery
+// that published ev when one did.
+func fired(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload) *zerolog.Event {
+	e := audit.SuccessFromContext(ctx, audit.EventTriggerFire).Str("event_trigger_id", monoflake.ID(trigger.ID).String()).
+		Str("event_id", monoflake.ID(ev.EventID).String())
+	if ev.DeliveryID != 0 {
+		e = e.Str("delivery_id", monoflake.ID(ev.DeliveryID).String())
+	}
+	return e
 }
 
 // targetWorkspace resolves the workspace a trigger or step creates its task in.

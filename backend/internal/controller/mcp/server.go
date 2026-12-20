@@ -3001,7 +3001,17 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		}
 	}
 
-	if !ps.deliverVerdict(ctx, sessID, requestID, effectiveBehavior) {
+	delivered := ps.deliverVerdict(ctx, sessID, requestID, effectiveBehavior)
+	// Audited as it is decided, by whoever decided it, delivered or not: a
+	// verdict kept for a reconnecting agent is otherwise only seen replayed,
+	// under the agent's client, and the person and their address are lost.
+	e := ps.audited(ctx, audit.PermissionVerdict, taskID).Str("permission_request_id", requestID).
+		Str("verdict", behavior).Str("decided_by", verdictOriginNames[origin]).Bool("delivered", delivered)
+	if decidedBy != "" {
+		e = e.Str("extension", decidedBy)
+	}
+	e.Msg("permission answered")
+	if !delivered {
 		// The agent's connection went away between asking and being answered —
 		// a reconnection mints a new session id, and this verdict is addressed
 		// to the old one. Keep it: if the agent re-sends the same request on its
@@ -3010,12 +3020,6 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		ps.rememberUndeliveredVerdict(requestID, effectiveBehavior)
 		return fmt.Errorf("session %s not found", sessID)
 	}
-	e := ps.audited(ctx, audit.PermissionVerdict, taskID).Str("permission_request_id", requestID).
-		Str("verdict", behavior).Str("decided_by", verdictOriginNames[origin])
-	if decidedBy != "" {
-		e = e.Str("extension", decidedBy)
-	}
-	e.Msg("permission answered")
 
 	// Update the original permission request message metadata with the verdict
 	if okTask {

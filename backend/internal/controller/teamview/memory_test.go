@@ -119,7 +119,7 @@ func TestListTeammateMemories(t *testing.T) {
 	if !reflect.DeepEqual(ids, []int64{1, 3, 1}) || !reflect.DeepEqual(included, []bool{true, true, true}) {
 		t.Fatalf("teammates %v included %v, want alice, carol, alice's second, all included", ids, included)
 	}
-	want := entity.TeammateMemory{UserID: 1, Name: "Alice", Picture: "a.png", WorkspaceID: 100, UpdatedAt: &memoryAt, Included: true}
+	want := entity.TeammateMemory{TeamID: 10, UserID: 1, Name: "Alice", Picture: "a.png", WorkspaceID: 100, UpdatedAt: &memoryAt, Included: true}
 	if !reflect.DeepEqual(ms[0], want) {
 		t.Fatalf("alice = %+v, want %+v", ms[0], want)
 	}

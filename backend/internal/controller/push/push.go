@@ -416,7 +416,7 @@ func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, 
 				// push; the endpoint is a URL only its browser should know.
 				audit.Success(audit.PushUnsubscribe, audit.ActorSystem, audit.RequestSourceInternal).
 					Str("user_id", monoflake.ID(userID).String()).Str("push_subscription_id", monoflake.ID(sub.ID).String()).
-					Str("reason", "gone").Int("status", resp.StatusCode).Msg("dead push subscription deleted")
+					Str("cause", "gone").Int("status", resp.StatusCode).Msg("dead push subscription deleted")
 			}
 		case resp.StatusCode >= 300:
 			// Any other refusal is ours to fix, such as Apple's 403 BadJwtToken.

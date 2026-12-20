@@ -98,8 +98,8 @@ const (
 	MachineEnrolmentCodeCreate Action = "machine.enrolment_code_create"
 	MachineEnrol               Action = "machine.enrol"
 	MachineDelete              Action = "machine.delete"
-	// HookRequest is a request to a hook URL; only a refused one is logged,
-	// as an accepted one is a delivery, kept with its outcome.
+	// HookRequest is a request to a hook URL: accepted, with its delivery,
+	// or refused, with why.
 	HookRequest Action = "hook.request"
 )
 

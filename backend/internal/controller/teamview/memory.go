@@ -117,7 +117,7 @@ func (c *controller) teammateMemories(ctx context.Context, userID, workspaceID i
 			continue
 		}
 		m := entity.TeammateMemory{
-			UserID: p.UserID, Name: p.OwnerName, Picture: p.OwnerPicture,
+			TeamID: p.TeamID, UserID: p.UserID, Name: p.OwnerName, Picture: p.OwnerPicture,
 			WorkspaceID: p.WorkspaceID, Included: !excluded[p.UserID],
 		}
 		if at, ok := updates[p.WorkspaceID]; ok {
@@ -160,7 +160,8 @@ func (c *controller) SetTeammateMemory(ctx context.Context, userID, workspaceID,
 		return entity.TeammateMemory{}, err
 	}
 	c.emit(ctx, action, userID, workspaceID, teammateID)
-	audit.SuccessFromContext(ctx, audit.TeammateMemoryUpdate).Str("workspace_id", monoflake.ID(workspaceID).String()).
+	audit.SuccessFromContext(ctx, audit.TeammateMemoryUpdate).Str("team_id", monoflake.ID(found.TeamID).String()).
+		Str("workspace_id", monoflake.ID(workspaceID).String()).
 		Str("teammate_user_id", monoflake.ID(teammateID).String()).Str("teammate_workspace_id", monoflake.ID(found.WorkspaceID).String()).
 		Bool("included", included).Msg("teammate memory included or left out")
 	found.Included = included

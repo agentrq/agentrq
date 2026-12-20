@@ -16,6 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -359,6 +362,9 @@ func (c *controller) accept(ctx context.Context, userID int64, inv model.TeamInv
 		return entity.Team{}, c.teamCap(err)
 	}
 	c.emit(ctx, entity.ActionTeamJoin, userID, 0, inv.TeamID)
+	// Audited here, once the membership is in, so a failed read below cannot
+	// leave it unrecorded; by token or by id alike.
+	auditInvitation(ctx, audit.TeamInvitationAccept, inv)
 	return c.GetTeam(ctx, userID, inv.TeamID)
 }
 
@@ -380,7 +386,15 @@ func (c *controller) DeclineInvitation(ctx context.Context, userID, invitationID
 		return err
 	}
 	c.emit(ctx, entity.ActionTeamInviteDecline, userID, 0, inv.TeamID)
+	auditInvitation(ctx, audit.TeamInvitationDecline, inv)
 	return nil
+}
+
+// auditInvitation writes the audit line of the signed-in person's answer to
+// inv, naming the team it opens or keeps shut.
+func auditInvitation(ctx context.Context, a audit.Action, inv model.TeamInvitation) {
+	audit.SuccessFromContext(ctx, a).Str("team_id", monoflake.ID(inv.TeamID).String()).
+		Str("invitation_id", monoflake.ID(inv.ID).String()).Msg("team access changed")
 }
 
 // licenseRoom refuses an invitation to an address with no account when the

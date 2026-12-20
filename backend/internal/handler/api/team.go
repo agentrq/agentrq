@@ -127,8 +127,41 @@ func auditedTeamRoute(a audit.Action, names, fields []string, fn func(c fiber.Ct
 			}
 			e.Msg("team access changed")
 		}
+		auditTeamRefusal(c, a, err)
 		return b, err
 	})
+}
+
+// auditTeamRefusal writes the audit line of a change to who can reach a team
+// that was refused: a non-member probing a team answers 404 like any id that
+// is not there, and the trail keeps it. A server error is no refusal, and a
+// malformed request reaches no team.
+func auditTeamRefusal(c fiber.Ctx, a audit.Action, err error) {
+	if err == nil || err == errBadRequest {
+		return
+	}
+	_, status := teamErrorBody(err)
+	reason, refused := teamRefusalReasons[status]
+	if !refused {
+		return
+	}
+	e := auditFailed(c, a, reason)
+	if id := c.Params("teamId"); id != "" {
+		e = e.Str("team_id", id)
+	}
+	e.Msg("team access change refused")
+}
+
+// teamRefusalReasons are the reason codes of the statuses a team route
+// refuses with.
+var teamRefusalReasons = map[int]string{
+	fiber.StatusBadRequest:      "invalid",
+	fiber.StatusForbidden:       "forbidden",
+	fiber.StatusNotFound:        "not_found",
+	fiber.StatusConflict:        "conflict",
+	fiber.StatusGone:            "gone",
+	fiber.StatusTooManyRequests: "rate_limited",
+	fiber.StatusPaymentRequired: "limit_reached",
 }
 
 // body reads the request's JSON body into v; errBadRequest when it is not
@@ -177,12 +210,11 @@ var (
 
 // The audit fields a path's ids are written under, in the path's order.
 var (
-	auditTeam         = []string{"team_id"}
-	auditMember       = []string{"team_id", "target_user_id"}
-	auditInvitation   = []string{"team_id", "invitation_id"}
-	auditMyInvitation = []string{"invitation_id"}
-	auditWorkspace    = []string{"workspace_id", "team_id"}
-	auditPanoDoc      = []string{"pano_doc_id", "team_id"}
+	auditTeam       = []string{"team_id"}
+	auditMember     = []string{"team_id", "target_user_id"}
+	auditInvitation = []string{"team_id", "invitation_id"}
+	auditWorkspace  = []string{"workspace_id", "team_id"}
+	auditPanoDoc    = []string{"pano_doc_id", "team_id"}
 )
 
 func (h *handler) listTeams() fiber.Handler {
@@ -386,27 +418,30 @@ func (h *handler) acceptInvitation() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		team, err := h.teams.AcceptInvitation(ctx, sessionUser(c), rq.Token)
-		if err == nil {
-			auditOK(c, audit.TeamInvitationAccept).Str("team_id", monoflake.ID(team.ID).String()).Msg("team access changed")
-		}
+		auditTeamRefusal(c, audit.TeamInvitationAccept, err)
 		return mapper.FromTeamEntityToHTTPResponse(team), err
 	})
 }
 
 func (h *handler) acceptInvitationByID() fiber.Handler {
-	return auditedTeamRoute(audit.TeamInvitationAccept, teamPathMyInvitation, auditMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	// Its success line is the team controller's, which knows the team.
+	return teamRoute(teamPathMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		team, err := h.teams.AcceptInvitationByID(ctx, sessionUser(c), ids[0])
+		auditTeamRefusal(c, audit.TeamInvitationAccept, err)
 		return mapper.FromTeamEntityToHTTPResponse(team), err
 	})
 }
 
 func (h *handler) declineInvitation() fiber.Handler {
-	return auditedTeamRoute(audit.TeamInvitationDecline, teamPathMyInvitation, auditMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	// Its success line is the team controller's, which knows the team.
+	return teamRoute(teamPathMyInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
-		return nil, h.teams.DeclineInvitation(ctx, sessionUser(c), ids[0])
+		err := h.teams.DeclineInvitation(ctx, sessionUser(c), ids[0])
+		auditTeamRefusal(c, audit.TeamInvitationDecline, err)
+		return nil, err
 	})
 }
 

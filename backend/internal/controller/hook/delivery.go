@@ -449,7 +449,7 @@ func (c *controller) publish(ctx context.Context, id int64) {
 			faq[i] = entity.EventFAQ{Q: f.Q, A: f.A}
 		}
 		kept = append(kept, e)
-		payloads = append(payloads, entity.EventPublishedPayload{EventID: ev.ID, Name: ev.Name, Subject: e.Subject, Payload: e.Payload, FAQ: faq})
+		payloads = append(payloads, entity.EventPublishedPayload{EventID: ev.ID, Name: ev.Name, Subject: e.Subject, Payload: e.Payload, FAQ: faq, DeliveryID: d.ID})
 	}
 	for i, p := range payloads {
 		if _, err := c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicEvents, Event: p}); err != nil {
@@ -460,6 +460,9 @@ func (c *controller) publish(ctx context.Context, id int64) {
 			}
 			return
 		}
+		audit.Success(audit.EventPublish, audit.ActorService, audit.RequestSourceWebhook).Str("user_id", monoflake.ID(d.UserID).String()).
+			Str("registration_id", monoflake.ID(d.RegistrationID).String()).Str("delivery_id", monoflake.ID(d.ID).String()).
+			Str("event_id", monoflake.ID(p.EventID).String()).Msg("event published")
 	}
 	d.Status, d.Pending = model.HookDeliveryPublished, nil
 	if err := c.repo.UpdateHookDelivery(ctx, d); err != nil {

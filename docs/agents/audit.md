@@ -21,9 +21,14 @@
   action is a constant in `actions.go` (security events in `audit.go`),
   named `resource.verb`.
 - **A refusal with a client goes through `ClientFailure`**: past 30 a minute
-  from one address it writes one `audit.suppressed` line and then nothing,
-  so a flood cannot fill the log. Tests that refuse often call
-  `ResetRefusalLimits`.
+  from one client (an IPv6 /64 is one) it writes one `audit.suppressed` line
+  and then nothing, so a flood cannot fill the log. A full table says so
+  once a minute rather than going quiet, or rotating addresses would switch
+  the log off. Tests that refuse often call `ResetRefusalLimits`.
+- **A line names the ids that join it to the line before it.** A team's
+  resource carries `team_id`; what a hook set off carries `delivery_id`, and
+  an add-on's trigger-made row its `event_trigger_id`. Without them a
+  webhook cannot be followed to what it made by the log alone.
 - **Built on zlog's global logger at each call**, never one copied at start:
   `svclog.Setup` replaces it after `init`, and tests swap it. It allocates
   nothing (`TestAnAuditLineAllocatesNothing`), nor does

@@ -1636,6 +1636,10 @@ type EventPublishedPayload struct {
 	// Depth counts how many hops this run has already taken, so a cyclic graph
 	// exhausts a budget instead of spawning tasks forever.
 	Depth int
+	// DeliveryID is the hook delivery that published it, when one did: what
+	// it sets off names it, so an audit trail follows a request to the tasks
+	// and issues it made.
+	DeliveryID int64
 }
 
 const (
