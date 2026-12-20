@@ -11,15 +11,8 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 )
-
-type maxUsers int
-
-func (m maxUsers) Limits(context.Context) license.Limits { return license.Limits{MaxUsers: int(m)} }
-
-func withMaxUsers(n int) option { return func(s *setup) { s.license = maxUsers(n) } }
 
 func (f failing) InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error) {
 	if f.method == "InvitedSeats" {
@@ -30,8 +23,8 @@ func (f failing) InvitedSeats(ctx context.Context, email string, now time.Time) 
 
 func wantLicenseRefusal(t *testing.T, err error) {
 	t.Helper()
-	var te *entity.TeamError
-	if !errors.As(err, &te) || te.Kind != entity.TeamForbidden || !strings.Contains(te.Message, "license allows") {
+	var te *teamentity.TeamError
+	if !errors.As(err, &te) || te.Kind != teamentity.TeamForbidden || !strings.Contains(te.Message, "license allows") {
 		t.Fatalf("err = %v, want the license's refusal", err)
 	}
 }
@@ -48,8 +41,8 @@ func TestCreateInvitation_TheLicenseCountsAccountsAndOpenInvitations(t *testing.
 		// The invited address holds its seat already: inviting it again is
 		// no new one, and meets the pending invitation, not the license.
 		_, err = f.c.CreateInvitation(f.ctx, f.ch(alice), "New1@example.com")
-		var te *entity.TeamError
-		if !errors.As(err, &te) || te.Kind != entity.TeamConflict {
+		var te *teamentity.TeamError
+		if !errors.As(err, &te) || te.Kind != teamentity.TeamConflict {
 			t.Fatalf("inviting new1 again: err = %v, want the pending invitation's conflict", err)
 		}
 

@@ -89,7 +89,10 @@ func (h *handler) getTeamStats() fiber.Handler {
 		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		rs, err := h.p.View.GetStats(ctx, teamentity.GetTeamStatsRequest{
-			UserID: h.userID(c), TeamID: ids[0], Workspace: c.Query("workspace"), Range: c.Query("range", "7d"), From: from, To: to,
+			UserID: h.userID(c), TeamID: ids[0], From: from, To: to,
+			// Copied: the request's buffer is reused once it ends, and the
+			// host may keep what it is given.
+			Workspace: strings.Clone(c.Query("workspace")), Range: strings.Clone(c.Query("range", "7d")),
 		})
 		// The body is a workspace's analytics, so the same panels draw both.
 		return rs, err

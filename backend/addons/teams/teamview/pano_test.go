@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -20,21 +20,21 @@ import (
 // not shared with the team.
 const panoOwnerID int64 = 1
 
-func (f *fake) ListTeamPanoDocs(context.Context, int64, time.Time) ([]base.TeamPanoDocRow, error) {
-	return []base.TeamPanoDocRow{{
-		PanoDoc:   base.TeamPanoDoc{ID: 500, UserID: panoOwnerID, Title: "Plan", Excerpt: "steps", Color: 2, ChecklistDone: 1, ChecklistTotal: 3, Version: 4},
+func (f *fake) ListTeamPanoDocs(context.Context, int64, time.Time) ([]teamrepo.TeamPanoDocRow, error) {
+	return []teamrepo.TeamPanoDocRow{{
+		PanoDoc:   teamrepo.PanoDoc{ID: 500, UserID: panoOwnerID, Title: "Plan", Excerpt: "steps", Color: 2, ChecklistDone: 1, ChecklistTotal: 3, Version: 4},
 		OwnerName: "Alice", OwnerPicture: "a.png",
 	}}, f.err("ListTeamPanoDocs")
 }
 
-func (f *fake) PanoDocOwnerInTeam(_ context.Context, _, _, docID int64) (base.PanoDocOwner, error) {
+func (f *fake) PanoDocOwnerInTeam(_ context.Context, _, _, docID int64) (teamrepo.PanoDocOwner, error) {
 	if err := f.err("PanoDocOwnerInTeam"); err != nil {
-		return base.PanoDocOwner{}, err
+		return teamrepo.PanoDocOwner{}, err
 	}
 	if docID != 500 {
-		return base.PanoDocOwner{}, base.ErrNotFound
+		return teamrepo.PanoDocOwner{}, addon.ErrNotFound
 	}
-	return base.PanoDocOwner{UserID: panoOwnerID, Name: "Alice", Picture: "a.png"}, nil
+	return teamrepo.PanoDocOwner{UserID: panoOwnerID, Name: "Alice", Picture: "a.png"}, nil
 }
 
 // panoBody is the owner's doc route's body the host's read answers.
@@ -102,11 +102,11 @@ func TestPanoNotShared(t *testing.T) {
 	ctx := context.Background()
 	f, c := newFake()
 	f.fail = "PanoDoc" // would surface if read
-	if _, err := c.GetPanoDoc(ctx, 2, 10, 501); !errors.Is(err, base.ErrNotFound) {
+	if _, err := c.GetPanoDoc(ctx, 2, 10, 501); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("GetPanoDoc: %v", err)
 	}
 	f.fail = "PanoFile"
-	if _, err := c.GetPanoFile(ctx, 2, 10, 501, 600); !errors.Is(err, base.ErrNotFound) {
+	if _, err := c.GetPanoFile(ctx, 2, 10, 501, 600); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("GetPanoFile: %v", err)
 	}
 	if f.panoReq != "" {

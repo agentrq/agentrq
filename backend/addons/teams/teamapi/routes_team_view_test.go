@@ -6,66 +6,213 @@ package teamapi
 
 import (
 	"context"
-	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/addon"
-	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
-	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
-	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 )
 
-// teamModeDatabases is a SQLite file, and a database of its own on the
-// Postgres AGENTRQ_TEST_POSTGRES_DSN names, when it is set.
-func teamModeDatabases(t *testing.T) map[string]*gorm.DB {
-	t.Helper()
-	open := func(d gorm.Dialector) *gorm.DB {
-		db, err := gorm.Open(d, &gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if sqlDB, err := db.DB(); err == nil {
-				_ = sqlDB.Close()
-			}
-		})
-		return db
+// hostView is the host's reads of a workspace's tasks, memory and Pano, and
+// its task creation, as team mode takes them: each read made as the owner
+// and answered with the REST API's body, as far as team mode reads it. The
+// tasks are the database's, which the team store reads too; the rest is
+// held here. What the server itself answers for each is its own to test.
+type hostView struct {
+	db  *gorm.DB
+	ids *teamIDSequence
+	// messages are a task's messages, as JSON, by task.
+	messages map[int64]string
+	// plans are a task's plan's content, by task.
+	plans map[int64]string
+	// files are the tasks' files, by task and file id.
+	files map[string]addon.File
+	// done is how many tasks were completed, and messages written, in a
+	// workspace in the window asked.
+	done map[int64][2]int
+	// memories are a workspace's memories' content, by workspace and name.
+	memories map[int64]map[string]string
+	// docs are Pano docs, by id, and panoFiles their files, by doc and file.
+	docs      map[int64]hostDoc
+	panoFiles map[[2]int64]addon.File
+
+	// posted and stats are what PostTask and TaskStats were asked.
+	posted []addon.NewTask
+	stats  []addon.StatsQuery
+}
+
+// hostDoc is a Pano doc: its owner, and the body the owner's read answers.
+type hostDoc struct {
+	owner int64
+	body  string
+}
+
+// fileKey is the key of a task's file in hostView's files.
+func fileKey(taskID int64, fileID string) string { return id62(taskID) + "/" + fileID }
+
+// taskView is the task as the REST API renders it, as far as team mode
+// reads it: its files linked where the owner reads them.
+func (h *hostView) taskView(r taskRow) map[string]any {
+	v := map[string]any{
+		"id": id62(r.ID), "workspaceId": id62(r.WorkspaceID), "title": r.Title, "body": r.Body,
+		"status": r.Status, "assignee": r.Assignee, "updatedAt": r.UpdatedAt,
 	}
-	dbs := map[string]*gorm.DB{"sqlite": open(sqlite.Open("file:" + filepath.Join(t.TempDir(), "a.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"))}
-	if dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN"); dsn != "" {
-		admin := open(postgres.Open(dsn))
-		name := fmt.Sprintf("team_mode_%d", time.Now().UnixNano())
-		if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { admin.Exec("DROP DATABASE " + name + " WITH (FORCE)") })
-		dbs["postgres"] = open(postgres.Open(dsn + " dbname=" + name))
+	var atts []map[string]any
+	if r.Attachments != nil {
+		_ = json.Unmarshal([]byte(*r.Attachments), &atts)
 	}
-	return dbs
+	for _, a := range atts {
+		a["url"] = fmt.Sprintf("/storage/artifacts/w-%d/%s/%v", r.WorkspaceID, id62(r.ID), a["id"])
+	}
+	v["attachments"] = atts
+	if m, ok := h.messages[r.ID]; ok {
+		v["messages"] = json.RawMessage(m)
+	}
+	return v
+}
+
+func (h *hostView) taskIn(ctx context.Context, workspaceID, taskID int64) (taskRow, error) {
+	var rows []taskRow
+	if err := h.db.WithContext(ctx).Where("id = ? AND workspace_id = ?", taskID, workspaceID).Limit(1).Find(&rows).Error; err != nil {
+		return taskRow{}, err
+	}
+	if len(rows) == 0 {
+		return taskRow{}, addon.ErrNotFound
+	}
+	return rows[0], nil
+}
+
+func (h *hostView) Tasks(ctx context.Context, q addon.TaskQuery) ([]json.RawMessage, error) {
+	tx := h.db.WithContext(ctx).Where("workspace_id IN ?", q.WorkspaceIDs)
+	if len(q.Status) > 0 {
+		tx = tx.Where("status IN ?", q.Status)
+	}
+	var rows []taskRow
+	if err := tx.Order("updated_at DESC, id DESC").Limit(q.Limit).Offset(q.Offset).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := []json.RawMessage{}
+	for _, r := range rows {
+		b, _ := json.Marshal(h.taskView(r))
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+func (h *hostView) Task(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error) {
+	r, err := h.taskIn(ctx, workspaceID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	// The owner's page lists the owner's Pano docs about the task.
+	return json.Marshal(map[string]any{"task": h.taskView(r), "panoDocs": []map[string]string{{"id": "x", "title": "private"}}})
+}
+
+func (h *hostView) TaskPlan(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error) {
+	if _, err := h.taskIn(ctx, workspaceID, taskID); err != nil {
+		return nil, err
+	}
+	p, ok := h.plans[taskID]
+	if !ok {
+		return nil, addon.ErrNotFound
+	}
+	return json.Marshal(map[string]any{"plan": map[string]any{"content": p, "version": 1}})
+}
+
+func (h *hostView) Attachment(ctx context.Context, workspaceID, taskID int64, attachmentID string) (addon.File, error) {
+	if _, err := h.taskIn(ctx, workspaceID, taskID); err != nil {
+		return addon.File{}, err
+	}
+	f, ok := h.files[fileKey(taskID, attachmentID)]
+	if !ok {
+		return addon.File{}, addon.ErrNotFound
+	}
+	return f, nil
+}
+
+func (h *hostView) TaskStats(_ context.Context, q addon.StatsQuery) (json.RawMessage, error) {
+	// Kept past the request, whose buffer the route's strings may share.
+	q.Range = strings.Clone(q.Range)
+	h.stats = append(h.stats, q)
+	var completed, messages int
+	for _, id := range q.WorkspaceIDs {
+		completed += h.done[id][0]
+		messages += h.done[id][1]
+	}
+	return json.Marshal(map[string]any{"summary": map[string]int{"tasksCompleted": completed, "messages": messages}, "heatmap": map[string]any{}})
+}
+
+func (h *hostView) Memories(_ context.Context, workspaceID int64) (json.RawMessage, error) {
+	ms := []map[string]string{}
+	for name := range h.memories[workspaceID] {
+		ms = append(ms, map[string]string{"id": name, "name": name})
+	}
+	slices.SortFunc(ms, func(a, b map[string]string) int { return strings.Compare(a["name"], b["name"]) })
+	return json.Marshal(map[string]any{"memories": ms})
+}
+
+func (h *hostView) Memory(_ context.Context, workspaceID int64, name string) (json.RawMessage, error) {
+	content, ok := h.memories[workspaceID][name]
+	if !ok {
+		return nil, addon.ErrNotFound
+	}
+	return json.Marshal(map[string]any{"memory": map[string]string{"id": name, "name": name, "content": content}})
+}
+
+func (h *hostView) PanoDoc(_ context.Context, userID, docID int64) (json.RawMessage, error) {
+	d, ok := h.docs[docID]
+	if !ok || d.owner != userID {
+		return nil, addon.ErrNotFound
+	}
+	return json.RawMessage(d.body), nil
+}
+
+func (h *hostView) PanoFile(_ context.Context, userID, docID, fileID int64) (addon.File, error) {
+	f, ok := h.panoFiles[[2]int64{docID, fileID}]
+	if !ok || h.docs[docID].owner != userID {
+		return addon.File{}, addon.ErrNotFound
+	}
+	return f, nil
+}
+
+// PostTask creates the task as the host does in the account's own
+// workspace, not started; another's is not found.
+func (h *hostView) PostTask(ctx context.Context, t addon.NewTask) (addon.PostedTask, error) {
+	var n int64
+	if err := h.db.WithContext(ctx).Model(&workspaceRow{}).Where("id = ? AND user_id = ?", t.WorkspaceID, t.UserID).Count(&n).Error; err != nil {
+		return addon.PostedTask{}, err
+	}
+	if n == 0 {
+		return addon.PostedTask{}, addon.ErrNotFound
+	}
+	atts := []map[string]string{}
+	for i, f := range t.Attachments {
+		atts = append(atts, map[string]string{"id": fmt.Sprintf("c%d", i), "filename": f.Filename, "mimeType": f.MimeType})
+	}
+	b, _ := json.Marshal(atts)
+	stored := string(b)
+	now := time.Now().UTC()
+	r := taskRow{ID: h.ids.NextID(), UserID: t.UserID, WorkspaceID: t.WorkspaceID, CreatedBy: "human", Assignee: t.Assignee, Status: "notstarted",
+		Title: t.Title, Body: t.Body, Attachments: &stored, CreatedAt: now, UpdatedAt: now}
+	if err := h.db.WithContext(ctx).Create(&r).Error; err != nil {
+		return addon.PostedTask{}, err
+	}
+	h.posted = append(h.posted, t)
+	body, _ := json.Marshal(map[string]any{"task": h.taskView(r)})
+	return addon.PostedTask{ID: r.ID, Body: body}, nil
 }
 
 // teamMode is the cast: Alice and Bob in team 10, Dave outside it.
@@ -76,9 +223,9 @@ func teamModeDatabases(t *testing.T) map[string]*gorm.DB {
 //   - 202 "api", Bob's, shared: a team workspace of its own.
 //   - 201 "mine", Bob's, not shared: where he clones to.
 type teamMode struct {
-	crud       crud.Controller
 	app        *fiber.App
 	db         *gorm.DB
+	host       *hostView
 	attachTask string // Alice's task in 100 with a file
 	attachment string
 	html, svg  string // two more of its files, a browser would run
@@ -89,7 +236,6 @@ var (
 	ws100    = monoflake.ID(100).String()
 	ws101    = monoflake.ID(101).String()
 	ws102    = monoflake.ID(102).String()
-	ws103    = monoflake.ID(103).String()
 	ws200    = monoflake.ID(200).String()
 	ws201    = monoflake.ID(201).String()
 	ws202    = monoflake.ID(202).String()
@@ -100,153 +246,85 @@ var (
 	task2010 = monoflake.ID(2010).String() // Bob's, in 201, unshared
 )
 
+// attachTaskID is Alice's task in 100 with files, a message and a plan.
+const attachTaskID int64 = 1000
+
 func newTeamMode(t *testing.T, db *gorm.DB) *teamMode {
 	t.Helper()
-	ctx := context.Background()
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
-		&model.Telemetry{}, &model.Memory{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.TeamSkill{}, &model.TeamSkillFile{}, &model.WorkspaceSkill{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.PanoFile{}, &model.PanoComment{},
-		&model.Agent{}, &model.AgentModel{}, &model.TaskStateTransition{},
-		&model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.TeamWorkspaceGitSync{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now().UTC().Truncate(time.Second)
 	archived := now.Add(-time.Hour)
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, row := range []any{
-		&model.User{ID: 1, Name: "Alice", Email: "alice@example.com", Picture: "a.png"},
-		&model.User{ID: 2, Name: "Bob", Email: "bob@example.com"},
-		&model.User{ID: 3, Name: "Dave", Email: "dave@example.com"},
-		&model.Workspace{ID: 100, UserID: 1, Name: "backend"},
-		&model.Workspace{ID: 101, UserID: 1, Name: "backend fork", ForkOfID: 100},
-		&model.Workspace{ID: 102, UserID: 1, Name: "secret"},
-		&model.Workspace{ID: 103, UserID: 1, Name: "old", ArchivedAt: &archived},
-		&model.Workspace{ID: 200, UserID: 2, Name: "Backend "},
-		&model.Workspace{ID: 201, UserID: 2, Name: "mine"},
-		&model.Workspace{ID: 202, UserID: 2, Name: "api"},
-		&model.Team{ID: 10, Name: "core", Version: 1, CreatedAt: now, UpdatedAt: now},
-		&model.TeamMember{ID: 11, TeamID: 10, UserID: 1},
-		&model.TeamMember{ID: 12, TeamID: 10, UserID: 2},
-		&model.TeamWorkspace{ID: 41, TeamID: 10, Name: "backend", NameKey: "backend"},
-		&model.TeamWorkspace{ID: 42, TeamID: 10, Name: "old", NameKey: "old"},
-		&model.TeamWorkspace{ID: 43, TeamID: 10, Name: "api", NameKey: "api"},
-		&model.WorkspaceShare{ID: 21, TeamID: 10, WorkspaceID: 100, UserID: 1, TeamWorkspaceID: 41},
-		&model.WorkspaceShare{ID: 22, TeamID: 10, WorkspaceID: 103, UserID: 1, TeamWorkspaceID: 42},
-		&model.WorkspaceShare{ID: 23, TeamID: 10, WorkspaceID: 200, UserID: 2, TeamWorkspaceID: 41},
-		&model.WorkspaceShare{ID: 24, TeamID: 10, WorkspaceID: 202, UserID: 2, TeamWorkspaceID: 43},
+	files := `[{"id":"n1","filename":"notes.txt","mimeType":"text/plain"},{"id":"h1","filename":"page.html","mimeType":"text/html"},{"id":"s1","filename":"pic.svg","mimeType":"image/svg+xml"}]`
+	seed(t, db,
+		&userRow{ID: 1, Name: "Alice", Email: "alice@example.com", Picture: "a.png"},
+		&userRow{ID: 2, Name: "Bob", Email: "bob@example.com"},
+		&userRow{ID: 3, Name: "Dave", Email: "dave@example.com"},
+		&workspaceRow{ID: 100, UserID: 1, Name: "backend"},
+		&workspaceRow{ID: 101, UserID: 1, Name: "backend fork", ForkOfID: 100},
+		&workspaceRow{ID: 102, UserID: 1, Name: "secret"},
+		&workspaceRow{ID: 103, UserID: 1, Name: "old", ArchivedAt: &archived},
+		&workspaceRow{ID: 200, UserID: 2, Name: "Backend "},
+		&workspaceRow{ID: 201, UserID: 2, Name: "mine"},
+		&workspaceRow{ID: 202, UserID: 2, Name: "api"},
+		&teammodel.Team{ID: 10, Name: "core", Version: 1, CreatedAt: now, UpdatedAt: now},
+		&teammodel.TeamMember{ID: 11, TeamID: 10, UserID: 1},
+		&teammodel.TeamMember{ID: 12, TeamID: 10, UserID: 2},
+		&teammodel.TeamWorkspace{ID: 41, TeamID: 10, Name: "backend", NameKey: "backend"},
+		&teammodel.TeamWorkspace{ID: 42, TeamID: 10, Name: "old", NameKey: "old"},
+		&teammodel.TeamWorkspace{ID: 43, TeamID: 10, Name: "api", NameKey: "api"},
+		&teammodel.WorkspaceShare{ID: 21, TeamID: 10, WorkspaceID: 100, UserID: 1, TeamWorkspaceID: 41},
+		&teammodel.WorkspaceShare{ID: 22, TeamID: 10, WorkspaceID: 103, UserID: 1, TeamWorkspaceID: 42},
+		&teammodel.WorkspaceShare{ID: 23, TeamID: 10, WorkspaceID: 200, UserID: 2, TeamWorkspaceID: 41},
+		&teammodel.WorkspaceShare{ID: 24, TeamID: 10, WorkspaceID: 202, UserID: 2, TeamWorkspaceID: 43},
 		// Dave's own team, and what it shares, is no business of team 10.
-		&model.Workspace{ID: 300, UserID: 3, Name: "backend"},
-		&model.Team{ID: 30, Name: "other", Version: 1, CreatedAt: now, UpdatedAt: now},
-		&model.TeamMember{ID: 31, TeamID: 30, UserID: 3},
-		&model.TeamWorkspace{ID: 44, TeamID: 30, Name: "backend", NameKey: "backend"},
-		&model.WorkspaceShare{ID: 33, TeamID: 30, WorkspaceID: 300, UserID: 3, TeamWorkspaceID: 44},
-		&model.Task{ID: 3000, UserID: 3, WorkspaceID: 300, Title: "dave's", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
-		&model.Task{ID: 1010, UserID: 1, WorkspaceID: 101, Title: "in the fork", Status: "ongoing", CreatedAt: now, UpdatedAt: now.Add(-3 * time.Minute)},
-		&model.Task{ID: 1020, UserID: 1, WorkspaceID: 102, Title: "secret", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
-		&model.Task{ID: 1030, UserID: 1, WorkspaceID: 103, Title: "archived", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
-		&model.Task{ID: 2000, UserID: 2, WorkspaceID: 200, Title: "bob's", Status: "completed", CreatedAt: now, UpdatedAt: now.Add(-2 * time.Minute)},
-		&model.Task{ID: 2010, UserID: 2, WorkspaceID: 201, Title: "bob's own", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
-		&model.Memory{ID: 31, UserID: 1, WorkspaceID: 100, Name: "memory.md", Content: "alice's notes", CreatedAt: now, UpdatedAt: now},
-		&model.Memory{ID: 32, UserID: 1, WorkspaceID: 102, Name: "memory.md", Content: "secret notes", CreatedAt: now, UpdatedAt: now},
-		&model.Memory{ID: 33, UserID: 2, WorkspaceID: 200, Name: "memory.md", Content: "bob's notes", CreatedAt: now, UpdatedAt: now},
-		// Filed under the fork itself, which reads its parent's: its owner never sees it.
-		&model.Memory{ID: 34, UserID: 1, WorkspaceID: 101, Name: "stale.md", Content: "stale", CreatedAt: now, UpdatedAt: now},
-	} {
-		must(db.Create(row).Error)
-	}
-	at := now.Add(-time.Hour).Unix()
-	for _, tl := range []model.Telemetry{
-		{UserID: 1, WorkspaceID: 100, OccurredAt: at, Action: model.ActionIDTaskComplete},
-		{UserID: 1, WorkspaceID: 101, OccurredAt: at, Action: model.ActionIDTaskComplete},
-		{UserID: 2, WorkspaceID: 200, OccurredAt: at, Action: model.ActionIDTaskComplete},
-		{UserID: 2, WorkspaceID: 200, OccurredAt: at, Action: model.ActionIDMessageCreate},
-		{UserID: 1, WorkspaceID: 102, OccurredAt: at, Action: model.ActionIDTaskComplete},
-		{UserID: 1, WorkspaceID: 103, OccurredAt: at, Action: model.ActionIDTaskComplete},
-		{UserID: 2, WorkspaceID: 201, OccurredAt: at, Action: model.ActionIDTaskComplete},
-	} {
-		must(db.Create(&tl).Error)
-	}
+		&workspaceRow{ID: 300, UserID: 3, Name: "backend"},
+		&teammodel.Team{ID: 30, Name: "other", Version: 1, CreatedAt: now, UpdatedAt: now},
+		&teammodel.TeamMember{ID: 31, TeamID: 30, UserID: 3},
+		&teammodel.TeamWorkspace{ID: 44, TeamID: 30, Name: "backend", NameKey: "backend"},
+		&teammodel.WorkspaceShare{ID: 33, TeamID: 30, WorkspaceID: 300, UserID: 3, TeamWorkspaceID: 44},
+		&taskRow{ID: 3000, UserID: 3, WorkspaceID: 300, Title: "dave's", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
+		&taskRow{ID: attachTaskID, UserID: 1, WorkspaceID: 100, Title: "ship it", Body: "the body", Status: "notstarted", Assignee: "human", CreatedBy: "human",
+			Attachments: &files, CreatedAt: now, UpdatedAt: now},
+		&taskRow{ID: 1010, UserID: 1, WorkspaceID: 101, Title: "in the fork", Status: "ongoing", CreatedAt: now, UpdatedAt: now.Add(-3 * time.Minute)},
+		&taskRow{ID: 1020, UserID: 1, WorkspaceID: 102, Title: "secret", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
+		&taskRow{ID: 1030, UserID: 1, WorkspaceID: 103, Title: "archived", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
+		&taskRow{ID: 2000, UserID: 2, WorkspaceID: 200, Title: "bob's", Status: "completed", CreatedAt: now, UpdatedAt: now.Add(-2 * time.Minute)},
+		&taskRow{ID: 2010, UserID: 2, WorkspaceID: 201, Title: "bob's own", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
+		// A memory's last write, which a teammate's list tells.
+		&memoryRow{ID: 31, UserID: 1, WorkspaceID: 100, Name: "memory.md", Content: "alice's notes", CreatedAt: now, UpdatedAt: now},
+		&memoryRow{ID: 33, UserID: 2, WorkspaceID: 200, Name: "memory.md", Content: "bob's notes", CreatedAt: now, UpdatedAt: now},
+	)
 
-	repo := base.New(teamConn{db})
 	ids := &teamIDSequence{}
-	dir := t.TempDir()
-	atts, err := storage.NewNestedPublic(filepath.Join(dir, "artifacts"), "u")
-	must(err)
-	skillFiles, err := storage.NewNestedPublic(filepath.Join(dir, "skills"), "u")
-	must(err)
-	panoFiles, err := storage.NewNestedPublic(filepath.Join(dir, "pano"), "u")
-	must(err)
-	crudCtrl := crud.New(crud.Params{IDGen: ids, Repository: repo, Storage: atts, SkillStorage: skillFiles, PanoStorage: panoFiles})
-	keeper := teamskill.New(teamskill.Params{
-		Store: base.TeamStore(teamConn{db}), NextID: ids.NextID, Rules: crud.AddOnSkillRules(), Files: crud.AddOnSkillFiles(skillFiles),
-		Accounts: crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return crudCtrl }, ids.NextID),
-		Owner:    crudCtrl.SkillOwner, OwnOn: crudCtrl.OwnSkillsOn,
-	})
-	teams := teamctrl.New(teamctrl.Params{Repository: base.TeamStore(teamConn{db}), Accounts: addonread.New(nil, repo, nil), IDGen: ids, Skills: keeper, BaseURL: "https://rq", MaxInvitesPerDay: 5})
-	tv := teamview.New(teamview.Params{Teams: teams, Tasks: hostTasks{crudCtrl}, Reads: addonread.New(func() addonread.Owner { return crudCtrl }, repo, nil), Repository: base.TeamStore(teamConn{db})})
-
-	// Alice's task with a file, a message and a plan.
-	rs, err := crudCtrl.CreateTask(ctx, entity.CreateTaskRequest{UserID: aliceID, Task: entity.Task{
-		WorkspaceID: 100, Title: "ship it", Body: "the body", Status: "notstarted", Assignee: "human", CreatedBy: "human",
-		Attachments: []entity.Attachment{
-			{Filename: "notes.txt", MimeType: "text/plain", Data: base64.StdEncoding.EncodeToString([]byte("file bytes"))},
-			{Filename: "page.html", MimeType: "text/html", Data: base64.StdEncoding.EncodeToString([]byte("<script>alert(document.cookie)</script>"))},
-			{Filename: "pic.svg", MimeType: "image/svg+xml", Data: base64.StdEncoding.EncodeToString([]byte(`<svg onload="alert(1)"/>`))},
+	host := &hostView{
+		db: db, ids: ids,
+		messages: map[int64]string{attachTaskID: `[{"id":"` + id62(41) + `","sender":"agent","text":"on it",` +
+			`"attachments":[{"id":"m1","filename":"log.txt","mimeType":"text/plain","url":"/storage/artifacts/w-1/x/m1"}]}]`},
+		plans: map[int64]string{attachTaskID: "1. ship"},
+		files: map[string]addon.File{
+			fileKey(attachTaskID, "n1"): {Filename: "notes.txt", MimeType: "text/plain", Data: []byte("file bytes")},
+			fileKey(attachTaskID, "h1"): {Filename: "page.html", MimeType: "text/html", Data: []byte("<script>alert(document.cookie)</script>")},
+			fileKey(attachTaskID, "s1"): {Filename: "pic.svg", MimeType: "image/svg+xml", Data: []byte(`<svg onload="alert(1)"/>`)},
+			fileKey(attachTaskID, "m1"): {Filename: "log.txt", MimeType: "text/plain", Data: []byte("log")},
 		},
-	}})
-	must(err)
-	m := &teamMode{crud: crudCtrl, db: db, attachTask: monoflake.ID(rs.Task.ID).String(), attachment: rs.Task.Attachments[0].ID,
-		html: rs.Task.Attachments[1].ID, svg: rs.Task.Attachments[2].ID}
-	must(db.Create(&model.Message{ID: 41, TaskID: rs.Task.ID, UserID: 1, Sender: "agent", Text: "on it", CreatedAt: now,
-		Attachments: []byte(`[{"id":"m1","filename":"log.txt","mimeType":"text/plain","url":"/storage/artifacts/w-1/x/m1"}]`)}).Error)
-	must(db.Create(&model.TaskPlan{ID: rs.Task.ID, Content: "1. ship", Version: 1, CreatedAt: now, UpdatedAt: now}).Error)
-	// A doc of Alice's Pano about the task, which her teammates never see.
-	must(db.Create(&model.PanoDoc{ID: 51, UserID: 1, Title: "private", TTLDays: 30, CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(24 * time.Hour)}).Error)
-	must(db.Create(&model.PanoDocTask{ID: 52, UserID: 1, DocID: 51, TaskID: rs.Task.ID, WorkspaceID: 100, CreatedAt: now}).Error)
-
-	// deploy is on for both; alice-only in 100's fork, so in 100; hidden only
-	// in the unshared 102; off is switched off.
-	skills := []struct {
-		user string
-		ws   int64
-		name string
-	}{
-		{aliceID, 100, "deploy"}, {bobID, 200, "deploy"}, {aliceID, 101, "alice-only"}, {aliceID, 102, "hidden"}, {aliceID, 100, "off"},
+		done: map[int64][2]int{100: {1, 0}, 101: {1, 0}, 200: {1, 1}, 102: {1, 0}, 103: {1, 0}, 201: {1, 0}},
+		memories: map[int64]map[string]string{
+			100: {"memory.md": "alice's notes"}, 102: {"memory.md": "secret notes"}, 200: {"memory.md": "bob's notes"},
+		},
+		docs:      map[int64]hostDoc{},
+		panoFiles: map[[2]int64]addon.File{},
 	}
-	for _, s := range skills {
-		_, err := crudCtrl.SaveSkillFile(ctx, entity.SaveSkillFileRequest{WorkspaceID: s.ws, UserID: s.user, Name: s.name, Path: "SKILL.md",
-			Content: "---\nname: " + s.name + "\ndescription: " + s.name + " by " + s.user + "\n---\nsteps of " + s.user})
-		must(err)
-		time.Sleep(10 * time.Millisecond) // Bob's deploy is the later one
-	}
-	_, err = crudCtrl.SetSkillEnabled(ctx, entity.SetSkillEnabledRequest{UserID: aliceID, Name: "off", Enabled: false})
-	must(err)
+	store := teamStore(db)
+	teams := teamctrl.New(teamctrl.Params{Repository: store, Accounts: accounts{db}, IDGen: ids, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: 5})
+	tv := teamview.New(teamview.Params{Teams: teams, Tasks: host, Reads: host, Repository: store})
 
-	// The server's own routes, the owner's among them, and the team routes
-	// after them as an add-on's, signed in as X-Test-User names.
-	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
+	// The team routes, signed in as X-Test-User names.
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		if user := c.Get("X-Test-User"); user != "" {
-			session, err := tokens.CreateToken(user, "", "", "")
-			if err != nil {
-				return err
-			}
-			c.Request().Header.SetCookie("at", session)
-		}
+		c.Locals("user_id", c.Get("X-Test-User"))
 		return c.Next()
 	})
-	_, err = handlerapi.New(handlerapi.Params{
-		Crud: crudCtrl, TokenSvc: tokens, Router: app.Group("/api/v1"),
-		AddOnRoutes: []func(fiber.Router){Routes(withHost(Params{Teams: teams, View: tv}))},
-	})
-	must(err)
-	m.app = app
-	return m
+	Routes(withHost(Params{Teams: teams, View: tv}))(app.Group("/api/v1"))
+	return &teamMode{app: app, db: db, host: host, attachTask: id62(attachTaskID), attachment: "n1", html: "h1", svg: "s1"}
 }
 
 // get is a GET as user, decoded.
@@ -255,24 +333,8 @@ func (m *teamMode) get(t *testing.T, user, path string) (int, map[string]any) {
 	return call(t, m.app, user, http.MethodGet, path, "")
 }
 
-// idsOf is the ids of the objects under key in body, by field.
-func idsOf(body map[string]any, key, field string) []string {
-	items, _ := body[key].([]any)
-	out := []string{}
-	for _, it := range items {
-		o, _ := it.(map[string]any)
-		s, _ := o[field].(string)
-		out = append(out, s)
-	}
-	return out
-}
-
-func sameList(got []string, want ...string) bool {
-	return strings.Join(got, ",") == strings.Join(want, ",")
-}
-
 func TestTeamMode(t *testing.T) {
-	for name, db := range teamModeDatabases(t) {
+	for name, db := range databases(t) {
 		t.Run(name, func(t *testing.T) {
 			m := newTeamMode(t, db)
 			t.Run("workspaces", m.workspaces)
@@ -447,27 +509,20 @@ func (m *teamMode) raw(t *testing.T, user, path string) (int, http.Header, strin
 	return resp.StatusCode, resp.Header, string(b)
 }
 
+// attachmentRoute: a teammate's file is handed to the host's SendFile as
+// the owner's read gives it, which serves it sandboxed as the owner's own
+// route does; that it does is the server's to test.
 func (m *teamMode) attachmentRoute(t *testing.T) {
 	path := "/teams/" + teamTen + "/tasks/" + m.attachTask + "/attachments/" + m.attachment
 	status, hdr, body := m.raw(t, bobID, path)
 	if status != http.StatusOK || body != "file bytes" || hdr.Get("Content-Type") != "text/plain" || !strings.Contains(hdr.Get("Content-Disposition"), "notes.txt") {
 		t.Errorf("Bob reading Alice's file answered %d %v %q", status, hdr, body)
 	}
-	// A file a browser would run is served as one it cannot, on the team's
-	// route and the owner's alike, and a plain one is sandboxed too.
-	for _, f := range []struct{ user, path, disposition string }{
-		{bobID, path, "inline"},
-		{bobID, "/teams/" + teamTen + "/tasks/" + m.attachTask + "/attachments/" + m.html, "attachment"},
-		{bobID, "/teams/" + teamTen + "/tasks/" + m.attachTask + "/attachments/" + m.svg, "attachment"},
-		{aliceID, "/workspaces/" + ws100 + "/tasks/" + m.attachTask + "/attachments/" + m.attachment, "inline"},
-		{aliceID, "/workspaces/" + ws100 + "/tasks/" + m.attachTask + "/attachments/" + m.html, "attachment"},
-		{aliceID, "/workspaces/" + ws100 + "/tasks/" + m.attachTask + "/attachments/" + m.svg, "attachment"},
-	} {
-		status, hdr, _ := m.raw(t, f.user, f.path)
-		ct := map[string]string{"inline": "text/plain", "attachment": "application/octet-stream"}[f.disposition]
-		if status != http.StatusOK || hdr.Get("Content-Type") != ct || hdr.Get("X-Content-Type-Options") != "nosniff" ||
-			!strings.HasSuffix(hdr.Get("Content-Security-Policy"), "; sandbox") || !strings.HasPrefix(hdr.Get("Content-Disposition"), f.disposition+"; filename=") {
-			t.Errorf("%s answered %d %v, want %s as %s, nosniff, sandboxed", f.path, status, hdr, f.disposition, ct)
+	for _, id := range []string{m.html, m.svg} {
+		f := m.host.files[fileKey(attachTaskID, id)]
+		status, hdr, body := m.raw(t, bobID, "/teams/"+teamTen+"/tasks/"+m.attachTask+"/attachments/"+id)
+		if status != http.StatusOK || body != string(f.Data) || hdr.Get("Content-Type") != f.MimeType || !strings.Contains(hdr.Get("Content-Disposition"), f.Filename) {
+			t.Errorf("%s answered %d %v %q, want %s sent as it is", id, status, hdr, body, f.Filename)
 		}
 	}
 	status, _, _ = m.raw(t, daveID, path)
@@ -493,6 +548,7 @@ func (m *teamMode) attachmentRoute(t *testing.T) {
 func (m *teamMode) analytics(t *testing.T) {
 	path := "/teams/" + teamTen + "/analytics"
 	summary := func(body map[string]any) map[string]any { s, _ := body["summary"].(map[string]any); return s }
+	m.host.stats = nil
 	status, body := m.get(t, bobID, path+"?range=7d")
 	expectStatus(t, "Bob reading the team's analytics", status, http.StatusOK, body)
 	if s := summary(body); s["tasksCompleted"] != float64(3) || s["messages"] != float64(1) {
@@ -505,10 +561,14 @@ func (m *teamMode) analytics(t *testing.T) {
 	if s := summary(body); status != http.StatusOK || s["tasksCompleted"] != float64(0) {
 		t.Errorf("a team workspace with nothing done answered %d %v", status, body)
 	}
-	from := time.Now().Add(-2 * time.Hour).Unix()
-	status, body = m.get(t, aliceID, fmt.Sprintf("%s?range=custom&from=%d&to=%d&workspace=%%20BACKEND", path, from, time.Now().Unix()))
+	from, to := time.Now().Add(-2*time.Hour).Unix(), time.Now().Unix()
+	status, body = m.get(t, aliceID, fmt.Sprintf("%s?range=custom&from=%d&to=%d&workspace=%%20BACKEND", path, from, to))
 	if s := summary(body); status != http.StatusOK || s["tasksCompleted"] != float64(3) {
 		t.Errorf("one team workspace over a custom window answered %d %v", status, body)
+	}
+	// The window asked is the host's to sum over; 7 days unless one is asked.
+	if q := m.host.stats; len(q) != 3 || q[0].Range != "7d" || q[1].Range != "7d" || q[2].Range != "custom" || q[2].From != from || q[2].To != to {
+		t.Errorf("the host was asked %+v", q)
 	}
 	status, body = m.get(t, daveID, path)
 	expectStatus(t, "Dave, outside, reading analytics", status, http.StatusNotFound, body)
@@ -528,13 +588,17 @@ func (m *teamMode) removedRoutes(t *testing.T) {
 	}
 }
 
+// clone: the copy is made by the host's PostTask, as a person makes a
+// task, with the task's files as the owner's read gives them. That the
+// server stores them as files a browser cannot run is its own to test.
 func (m *teamMode) clone(t *testing.T) {
 	path := "/teams/" + teamTen + "/tasks/" + m.attachTask + "/clone"
+	m.host.posted = nil
 	status, body := call(t, m.app, bobID, http.MethodPost, path, `{"workspaceId":"`+ws201+`","assignee":"agent","status":"ongoing"}`)
 	expectStatus(t, "Bob cloning Alice's task into his workspace, for his agent", status, http.StatusCreated, body)
 	created, _ := body["task"].(map[string]any)
 	id, _ := created["id"].(string)
-	var clone model.Task
+	var clone taskRow
 	if err := m.db.First(&clone, monoflake.IDFromBase62(id).Int64()).Error; err != nil {
 		t.Fatalf("the clone %v: %v", body, err)
 	}
@@ -542,9 +606,15 @@ func (m *teamMode) clone(t *testing.T) {
 	if clone.WorkspaceID != 201 || clone.UserID != 2 || clone.Status != "notstarted" || clone.Title != "ship it" || clone.Body != note || clone.Assignee != "agent" {
 		t.Errorf("the clone is %+v: want it not started, whatever status was sent", clone)
 	}
-	if got := string(clone.Attachments); !strings.Contains(got, "notes.txt") || !strings.Contains(got, "page.html") ||
-		strings.Contains(got, "text/html") || strings.Contains(got, "image/svg") {
-		t.Errorf("the clone's files are %s: want all three, none typed as one a browser runs", got)
+	if len(m.host.posted) != 1 {
+		t.Fatalf("the host was asked to create %d tasks", len(m.host.posted))
+	}
+	var got []string
+	for _, f := range m.host.posted[0].Attachments {
+		got = append(got, f.Filename+" "+f.MimeType+" "+string(f.Data))
+	}
+	if want := []string{"notes.txt text/plain file bytes", "page.html text/html <script>alert(document.cookie)</script>", `pic.svg image/svg+xml <svg onload="alert(1)"/>`}; !slices.Equal(got, want) {
+		t.Errorf("the clone's files are %q, want all three as the owner's read gives them", got)
 	}
 
 	status, body = call(t, m.app, bobID, http.MethodPost, "/teams/"+teamTen+"/tasks/"+task2000+"/clone", `{"workspaceId":"`+ws201+`"}`)
@@ -577,8 +647,6 @@ func (m *teamMode) skills(t *testing.T) {
 	status, body := call(t, m.app, bobID, http.MethodPost, "/teams/"+teamTen+"/skills/alice-only/add", `{"workspaceIds":["`+ws201+`"]}`)
 	expectStatus(t, "the retired add", status, http.StatusNotFound, body)
 }
-
-func pathEscape(s string) string { return strings.ReplaceAll(s, " ", "%20") }
 
 // An unshared workspace and a removed member stop reading at once.
 func (m *teamMode) unshareAndRemove(t *testing.T) {
@@ -749,15 +817,4 @@ func (m *teamMode) teammateMemoryRead(t *testing.T) {
 	if status, body = call(t, m.app, aliceID, http.MethodPut, "/workspaces/"+ws100+"/teammate-memories/"+bobID, `{"included":true}`); status != http.StatusOK {
 		t.Errorf("alice takes bob back: %d %v", status, body)
 	}
-}
-
-// hostTasks creates a clone's task as the add-on host's PostTask does.
-type hostTasks struct{ crud crud.Controller }
-
-func (h hostTasks) PostTask(ctx context.Context, t addon.NewTask) (addon.PostedTask, error) {
-	rs, err := h.crud.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), nil)
-	if err != nil {
-		return addon.PostedTask{}, addonread.Error(err)
-	}
-	return addon.PostedTask{ID: rs.Task.ID, Body: mapper.FromCreateTaskResponseEntityToHTTPResponse(rs)}, nil
 }

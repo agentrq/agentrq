@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 )
 
 // teamSkillCrud answers the team skill calls with one skill, and records the
@@ -33,67 +33,67 @@ type teamSkillCrud struct {
 
 var tsAt = time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 
-func aTeamSkill() entity.TeamSkill {
-	return entity.TeamSkill{
-		Skill:  entity.TeamSkillInfo{ID: 9, Name: "deploy", Description: "Ship.", SourceType: "manual", FileCount: 1, CreatedAt: tsAt, UpdatedAt: tsAt, Files: []entity.TeamSkillFile{{Path: "SKILL.md", SizeBytes: 3, UpdatedAt: tsAt, Version: 4}}},
+func aTeamSkill() teamentity.TeamSkill {
+	return teamentity.TeamSkill{
+		Skill:  teamentity.Skill{ID: 9, Name: "deploy", Description: "Ship.", SourceType: "manual", FileCount: 1, CreatedAt: tsAt, UpdatedAt: tsAt, Files: []teamentity.SkillFile{{Path: "SKILL.md", SizeBytes: 3, UpdatedAt: tsAt, Version: 4}}},
 		TeamID: 1, TeamWorkspaceID: 50, TeamWorkspaceName: "backend", On: true, Clash: true,
 	}
 }
 
-func (s *teamSkillCrud) ListWorkspaceTeamSkills(_ context.Context, rq entity.WorkspaceTeamSkillsRequest) (*entity.WorkspaceTeamSkillsResponse, error) {
+func (s *teamSkillCrud) ListWorkspaceTeamSkills(_ context.Context, rq teamentity.WorkspaceTeamSkillsRequest) (*teamentity.WorkspaceTeamSkillsResponse, error) {
 	s.saw = rq
-	return &entity.WorkspaceTeamSkillsResponse{Skills: []entity.TeamSkill{aTeamSkill()}, TeamWorkspaces: []entity.TeamWorkspaceRef{{ID: 50, Name: "backend", TeamID: 1, TeamName: "core"}}}, s.err
+	return &teamentity.WorkspaceTeamSkillsResponse{Skills: []teamentity.TeamSkill{aTeamSkill()}, TeamWorkspaces: []teamentity.TeamWorkspaceRef{{ID: 50, Name: "backend", TeamID: 1, TeamName: "core"}}}, s.err
 }
 
-func (s *teamSkillCrud) SetWorkspaceTeamSkill(_ context.Context, rq entity.SetWorkspaceTeamSkillRequest) (*entity.TeamSkill, error) {
-	s.saw = rq
-	t := aTeamSkill()
-	return &t, s.err
-}
-
-func (s *teamSkillCrud) GiveSkillToTeam(_ context.Context, rq entity.GiveSkillToTeamRequest) (*entity.TeamSkill, error) {
+func (s *teamSkillCrud) SetWorkspaceTeamSkill(_ context.Context, rq teamentity.SetWorkspaceTeamSkillRequest) (*teamentity.TeamSkill, error) {
 	s.saw = rq
 	t := aTeamSkill()
 	return &t, s.err
 }
 
-func (s *teamSkillCrud) ListTeamSkills(_ context.Context, rq entity.TeamSkillsRequest) ([]entity.TeamSkill, error) {
-	s.saw = rq
-	return []entity.TeamSkill{aTeamSkill()}, s.err
-}
-
-func (s *teamSkillCrud) GetTeamSkill(_ context.Context, rq entity.TeamSkillsRequest) (*entity.TeamSkill, error) {
+func (s *teamSkillCrud) GiveSkillToTeam(_ context.Context, rq teamentity.GiveSkillToTeamRequest) (*teamentity.TeamSkill, error) {
 	s.saw = rq
 	t := aTeamSkill()
 	return &t, s.err
 }
 
-func (s *teamSkillCrud) GetTeamSkillFile(_ context.Context, rq entity.TeamSkillsRequest) (*entity.TeamSkillFileResponse, error) {
+func (s *teamSkillCrud) ListTeamSkills(_ context.Context, rq teamentity.TeamSkillsRequest) ([]teamentity.TeamSkill, error) {
 	s.saw = rq
-	return &entity.TeamSkillFileResponse{Skill: aTeamSkill(), File: entity.TeamSkillFile{Path: rq.Path, Content: "body", Version: 4, UpdatedAt: tsAt}}, s.err
+	return []teamentity.TeamSkill{aTeamSkill()}, s.err
 }
 
-func (s *teamSkillCrud) SaveTeamSkillFile(_ context.Context, rq entity.SaveTeamSkillFileRequest) (*entity.TeamSkillFileResponse, error) {
-	s.saw = rq
-	return &entity.TeamSkillFileResponse{Skill: aTeamSkill(), File: entity.TeamSkillFile{Path: "SKILL.md", Version: 5, UpdatedAt: tsAt}}, s.err
-}
-
-func (s *teamSkillCrud) DeleteTeamSkillFile(_ context.Context, rq entity.TeamSkillsRequest) (*entity.TeamSkill, error) {
+func (s *teamSkillCrud) GetTeamSkill(_ context.Context, rq teamentity.TeamSkillsRequest) (*teamentity.TeamSkill, error) {
 	s.saw = rq
 	t := aTeamSkill()
 	return &t, s.err
 }
 
-func (s *teamSkillCrud) DeleteTeamSkill(_ context.Context, rq entity.TeamSkillsRequest) error {
+func (s *teamSkillCrud) GetTeamSkillFile(_ context.Context, rq teamentity.TeamSkillsRequest) (*teamentity.TeamSkillFileResponse, error) {
+	s.saw = rq
+	return &teamentity.TeamSkillFileResponse{Skill: aTeamSkill(), File: teamentity.SkillFile{Path: rq.Path, Content: "body", Version: 4, UpdatedAt: tsAt}}, s.err
+}
+
+func (s *teamSkillCrud) SaveTeamSkillFile(_ context.Context, rq teamentity.SaveTeamSkillFileRequest) (*teamentity.TeamSkillFileResponse, error) {
+	s.saw = rq
+	return &teamentity.TeamSkillFileResponse{Skill: aTeamSkill(), File: teamentity.SkillFile{Path: "SKILL.md", Version: 5, UpdatedAt: tsAt}}, s.err
+}
+
+func (s *teamSkillCrud) DeleteTeamSkillFile(_ context.Context, rq teamentity.TeamSkillsRequest) (*teamentity.TeamSkill, error) {
+	s.saw = rq
+	t := aTeamSkill()
+	return &t, s.err
+}
+
+func (s *teamSkillCrud) DeleteTeamSkill(_ context.Context, rq teamentity.TeamSkillsRequest) error {
 	s.saw = rq
 	return s.err
 }
 
-func (s *teamSkillCrud) ImportTeamSkills(_ context.Context, rq entity.ImportTeamSkillsRequest) (*entity.ImportTeamSkillsResponse, error) {
+func (s *teamSkillCrud) ImportTeamSkills(_ context.Context, rq teamentity.ImportTeamSkillsRequest) (*teamentity.ImportTeamSkillsResponse, error) {
 	s.saw = rq
-	return &entity.ImportTeamSkillsResponse{
-		Imported: []entity.TeamSkill{aTeamSkill()}, Skipped: []entity.TeamSkillImportSkip{{Name: "big", Reason: "too big"}},
-		Candidates: []entity.TeamSkillImportCandidate{{Name: "ship", Path: "ship", SkillBytes: 7}}, SourceRepo: "o/r", SourceRef: "main",
+	return &teamentity.ImportTeamSkillsResponse{
+		Imported: []teamentity.TeamSkill{aTeamSkill()}, Skipped: []teamentity.SkillImportSkip{{Name: "big", Reason: "too big"}},
+		Candidates: []teamentity.SkillImportCandidate{{Name: "ship", Path: "ship", SkillBytes: 7}}, SourceRepo: "o/r", SourceRef: "main",
 		TooLarge: rq.List,
 	}, s.err
 }
@@ -129,7 +129,7 @@ func TestTeamSkillRoutes(t *testing.T) {
 	id := func(n int64) string { return monoflake.ID(n).String() }
 	ws := "/workspaces/" + id(4242)
 	tw := "/teams/" + id(1) + "/team-workspaces/" + id(50) + "/skills"
-	member := entity.TeamSkillsRequest{UserID: 77, TeamID: 1, TeamWorkspaceID: 50}
+	member := teamentity.TeamSkillsRequest{UserID: 77, TeamID: 1, TeamWorkspaceID: 50}
 	withSkill := member
 	withSkill.SkillID = 9
 	withFile := withSkill
@@ -144,27 +144,27 @@ func TestTeamSkillRoutes(t *testing.T) {
 		body200                  string
 	}{
 		{"a workspace's team skills", http.MethodGet, ws + "/team-skills?q=dep", "", 200,
-			entity.WorkspaceTeamSkillsRequest{WorkspaceID: 4242, UserID: tsUser, Query: "dep"},
+			teamentity.WorkspaceTeamSkillsRequest{WorkspaceID: 4242, UserID: tsUser, Query: "dep"},
 			`{"skills":[{` + skillJSON + `}],"teamWorkspaces":[{"id":"` + id(50) + `","name":"backend","teamId":"` + id(1) + `","teamName":"core"}]}`},
 		{"opting out", http.MethodPut, ws + "/team-skills/" + id(9), `{"on":false}`, 200,
-			entity.SetWorkspaceTeamSkillRequest{WorkspaceID: 4242, UserID: tsUser, SkillID: 9}, `{"skill":{` + skillJSON + `}}`},
+			teamentity.SetWorkspaceTeamSkillRequest{WorkspaceID: 4242, UserID: tsUser, SkillID: 9}, `{"skill":{` + skillJSON + `}}`},
 		{"giving a skill", http.MethodPost, ws + "/skills/lint/give", `{"teamWorkspaceId":"` + id(50) + `"}`, 200,
-			entity.GiveSkillToTeamRequest{WorkspaceID: 4242, UserID: tsUser, Name: "lint", TeamWorkspaceID: 50}, `{"skill":{` + skillJSON + `}}`},
+			teamentity.GiveSkillToTeamRequest{WorkspaceID: 4242, UserID: tsUser, Name: "lint", TeamWorkspaceID: 50}, `{"skill":{` + skillJSON + `}}`},
 		{"a team workspace's skills", http.MethodGet, tw, "", 200, member, `{"skills":[{` + skillJSON + `}]}`},
 		{"one team skill", http.MethodGet, tw + "/" + id(9), "", 200, withSkill, `{"skill":{` + skillJSON + `}}`},
 		{"one of its files", http.MethodGet, tw + "/" + id(9) + "/files/docs/a%20b.md", "", 200, withFile,
 			`{"skill":{` + skillJSON + `},"file":{"path":"docs/a b.md","sizeBytes":0,"updatedAt":"2026-11-15T12:00:00Z","content":"body","version":4}}`},
 		{"writing a file", http.MethodPut, tw + "/" + id(9) + "/files/docs/a%20b.md", `{"content":"x","version":4}`, 200,
-			entity.SaveTeamSkillFileRequest{TeamSkillsRequest: withFile, Content: "x", Version: &v}, `"file":{"path":"SKILL.md","sizeBytes":0,"updatedAt":"2026-11-15T12:00:00Z","version":5}`},
+			teamentity.SaveTeamSkillFileRequest{TeamSkillsRequest: withFile, Content: "x", Version: &v}, `"file":{"path":"SKILL.md","sizeBytes":0,"updatedAt":"2026-11-15T12:00:00Z","version":5}`},
 		{"creating a skill", http.MethodPost, tw, `{"content":"---"}`, 200,
-			entity.SaveTeamSkillFileRequest{TeamSkillsRequest: member, Content: "---"}, `"version":5`},
+			teamentity.SaveTeamSkillFileRequest{TeamSkillsRequest: member, Content: "---"}, `"version":5`},
 		{"deleting a file", http.MethodDelete, tw + "/" + id(9) + "/files/docs/a%20b.md", "", 200, withFile, `{"skill":{`},
 		{"deleting a skill", http.MethodDelete, tw + "/" + id(9), "", 204, withSkill, ""},
 		{"importing", http.MethodPost, tw + "/import", `{"url":"https://github.com/o/r","overwrite":true,"skills":["a"]}`, 200,
-			entity.ImportTeamSkillsRequest{TeamSkillsRequest: member, URL: "https://github.com/o/r", Overwrite: true, Skills: []string{"a"}},
+			teamentity.ImportTeamSkillsRequest{TeamSkillsRequest: member, URL: "https://github.com/o/r", Overwrite: true, Skills: []string{"a"}},
 			`"skipped":[{"name":"big","reason":"too big"}],"candidates":[{"name":"ship","path":"ship","sizeBytes":7}],"sourceRepo":"o/r","sourceRef":"main","sourceCommit":""}`},
 		{"listing", http.MethodPost, tw + "/import", `{"url":"https://github.com/o/r","list":true}`, 200,
-			entity.ImportTeamSkillsRequest{TeamSkillsRequest: member, URL: "https://github.com/o/r", List: true},
+			teamentity.ImportTeamSkillsRequest{TeamSkillsRequest: member, URL: "https://github.com/o/r", List: true},
 			`"candidates":[{"name":"ship","path":"ship","sizeBytes":7}],"tooLarge":true,"sourceRepo":"o/r"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -212,23 +212,23 @@ func TestTeamSkillRoutesRefuse(t *testing.T) {
 		}
 	}
 
-	// A skill refusal of the server's reaches the add-on as the server's
-	// skill routes would answer it.
-	refused := crud.AddOnSkillError(&crud.SkillError{Kind: crud.SkillConflict, Message: "taken"})
+	// A refusal the host answers, as it answers the server's own skill
+	// refusals, is answered with its status and message.
+	refused := &addon.Refusal{Status: http.StatusConflict, Message: "taken"}
 	for _, tc := range []struct {
 		name, method, path, body string
 		err                      error
 		status                   int
 	}{
-		{"listing", http.MethodGet, ws + "/team-skills", "", base.ErrNotFound, 404},
-		{"a choice", http.MethodPut, ws + "/team-skills/" + id(9), `{"on":true}`, base.ErrNotFound, 404},
+		{"listing", http.MethodGet, ws + "/team-skills", "", addon.ErrNotFound, 404},
+		{"a choice", http.MethodPut, ws + "/team-skills/" + id(9), `{"on":true}`, addon.ErrNotFound, 404},
 		{"a gift", http.MethodPost, ws + "/skills/lint/give", `{"teamWorkspaceId":"` + id(50) + `"}`, refused, 409},
-		{"the team's list", http.MethodGet, tw, "", base.ErrNotFound, 404},
-		{"one skill", http.MethodGet, tw + "/" + id(9), "", base.ErrNotFound, 404},
-		{"one file", http.MethodGet, tw + "/" + id(9) + "/files/a.md", "", base.ErrNotFound, 404},
+		{"the team's list", http.MethodGet, tw, "", addon.ErrNotFound, 404},
+		{"one skill", http.MethodGet, tw + "/" + id(9), "", addon.ErrNotFound, 404},
+		{"one file", http.MethodGet, tw + "/" + id(9) + "/files/a.md", "", addon.ErrNotFound, 404},
 		{"a save", http.MethodPut, tw + "/" + id(9) + "/files/a.md", `{"content":"x"}`, refused, 409},
-		{"a file deleted", http.MethodDelete, tw + "/" + id(9) + "/files/a.md", "", base.ErrNotFound, 404},
-		{"a skill deleted", http.MethodDelete, tw + "/" + id(9), "", base.ErrNotFound, 404},
+		{"a file deleted", http.MethodDelete, tw + "/" + id(9) + "/files/a.md", "", addon.ErrNotFound, 404},
+		{"a skill deleted", http.MethodDelete, tw + "/" + id(9), "", addon.ErrNotFound, 404},
 		{"an import", http.MethodPost, tw + "/import", `{"url":"u"}`, errors.New("boom"), 500},
 	} {
 		status, body := doTeamSkill(t, &teamSkillCrud{err: tc.err}, tc.method, tc.path, tc.body)

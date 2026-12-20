@@ -5,15 +5,15 @@
 package teamapi
 
 import (
-	"context"
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // must is a GET as user that must answer 200, decoded.
@@ -38,35 +38,32 @@ func (m *teamMode) teamVersion(t *testing.T) int {
 // its files on the team's route, until she unshares it; nobody else ever
 // does, and her other docs stay hers.
 func (m *teamMode) pano(t *testing.T) {
-	ctx := context.Background()
-	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
-	saved, err := m.crud.SavePanoDoc(ctx, entity.SavePanoDocRequest{UserID: aliceID, Title: "Plan", Markdown: "# Plan\n\n![chart](chart.png)",
-		Files: []entity.PanoUpload{{Filename: "chart.png", MimeType: "image/png", Data: b64("png bytes")}}})
-	if err != nil {
-		t.Fatal(err)
+	// Alice's Plan, with a chart, an HTML file, a comment of hers and a task
+	// it is about, none of which but the files a teammate reads; her own
+	// Mine; Dave's own doc, shared with his own team: no business of team 10.
+	now := time.Now().UTC()
+	const plan, private, daves int64 = 61, 62, 63
+	const chart, page, secret int64 = 611, 612, 621
+	for _, d := range []panoDocRow{
+		{ID: plan, UserID: 1, Title: "Plan", Markdown: "# Plan\n\n![chart](chart.png)"},
+		{ID: private, UserID: 1, Title: "Mine", Markdown: "![secret](secret.png)"},
+		{ID: daves, UserID: 3, Title: "Dave's", Markdown: "dave"},
+	} {
+		d.TTLDays, d.CreatedAt, d.UpdatedAt, d.ExpiresAt = 30, now, now, now.Add(24*time.Hour)
+		seed(t, m.db, &d)
 	}
-	doc := monoflake.ID(saved.Doc.ID).String()
-	if _, err := m.crud.AttachPanoFiles(ctx, entity.AttachPanoFilesRequest{UserID: aliceID, ID: saved.Doc.ID,
-		Files: []entity.PanoUpload{{Filename: "page.html", MimeType: "text/html", Data: b64("<script>alert(1)</script>")}}}); err != nil {
-		t.Fatal(err)
+	file := func(id int64, name, mime string) string {
+		return fmt.Sprintf(`{"id":%q,"filename":%q,"mimeType":%q,"url":"/storage/pano/%d","workspaceId":%q}`, id62(id), name, mime, id, ws100)
 	}
-	// A comment of hers, which her teammates never read.
-	if _, err := m.crud.AddPanoComment(ctx, entity.AddPanoCommentRequest{UserID: aliceID, ID: saved.Doc.ID, Body: "alice's private note"}); err != nil {
-		t.Fatal(err)
-	}
-	private, err := m.crud.SavePanoDoc(ctx, entity.SavePanoDocRequest{UserID: aliceID, Title: "Mine", Markdown: "![secret](secret.png)",
-		Files: []entity.PanoUpload{{Filename: "secret.png", MimeType: "image/png", Data: b64("secret bytes")}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mine := monoflake.ID(private.Doc.ID).String()
-	secretFile := monoflake.ID(private.Doc.Files[0].ID).String()
-	// Dave's own doc, shared with his own team: no business of team 10.
-	daves, err := m.crud.SavePanoDoc(ctx, entity.SavePanoDocRequest{UserID: daveID, Title: "Dave's", Markdown: "dave"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	daveDoc := monoflake.ID(daves.Doc.ID).String()
+	m.host.docs[plan] = hostDoc{owner: 1, body: `{"doc":{"id":"` + id62(plan) + `","title":"Plan","markdown":"# Plan\n\n![chart](chart.png)",` +
+		`"files":[` + file(chart, "chart.png", "image/png") + `],"attachments":[` + file(page, "page.html", "text/html") + `],` +
+		`"comments":[{"body":"alice's private note"}],"tasks":[{"id":"` + id62(attachTaskID) + `"}],"createdByWorkspaceId":"` + ws100 + `"}}`}
+	m.host.docs[private] = hostDoc{owner: 1, body: `{"doc":{"id":"` + id62(private) + `","title":"Mine","files":[` + file(secret, "secret.png", "image/png") + `]}}`}
+	m.host.docs[daves] = hostDoc{owner: 3, body: `{"doc":{"id":"` + id62(daves) + `","title":"Dave's","markdown":"dave"}}`}
+	m.host.panoFiles[[2]int64{plan, chart}] = addon.File{Filename: "chart.png", MimeType: "image/png", Data: []byte("png bytes")}
+	m.host.panoFiles[[2]int64{plan, page}] = addon.File{Filename: "page.html", MimeType: "text/html", Data: []byte("<script>alert(1)</script>")}
+	m.host.panoFiles[[2]int64{private, secret}] = addon.File{Filename: "secret.png", MimeType: "image/png", Data: []byte("secret bytes")}
+	doc, mine, daveDoc, secretFile := id62(plan), id62(private), id62(daves), id62(secret)
 	teamThirty := monoflake.ID(30).String()
 	_, body := m.get(t, daveID, "/teams/"+teamThirty)
 	status, body := call(t, m.app, daveID, http.MethodPut, "/pano/"+daveDoc+"/shares/"+teamThirty, fmt.Sprintf(`{"version":%d}`, int(body["version"].(float64))))
@@ -110,7 +107,8 @@ func (m *teamMode) pano(t *testing.T) {
 
 	status, body = m.get(t, bobID, "/teams/"+teamTen+"/pano/"+doc)
 	d, _ := body["doc"].(map[string]any)
-	if status != http.StatusOK || d["markdown"] != "# Plan\n\n![chart](chart.png)" || d["ownerId"] != aliceID || d["ownerName"] != "Alice" || d["ownerPicture"] != "a.png" || d["tasks"] != nil || d["comments"] != nil {
+	if status != http.StatusOK || d["markdown"] != "# Plan\n\n![chart](chart.png)" || d["ownerId"] != aliceID || d["ownerName"] != "Alice" || d["ownerPicture"] != "a.png" || d["tasks"] != nil || d["comments"] != nil ||
+		d["createdByWorkspaceId"] != nil {
 		t.Fatalf("Bob reading Plan answered %d %v", status, body)
 	}
 	files, _ := d["files"].([]any)
@@ -125,13 +123,18 @@ func (m *teamMode) pano(t *testing.T) {
 			t.Errorf("a file is linked by %q, not the team's route", u)
 		}
 	}
+	if f, _ := files[0].(map[string]any); f["workspaceId"] != nil {
+		t.Errorf("a file names the workspace that wrote it: %v", f)
+	}
 	status, hdr, raw := m.raw(t, bobID, strings.TrimPrefix(png, "/api/v1"))
 	if status != http.StatusOK || raw != "png bytes" || hdr.Get("Content-Type") != "image/png" || !strings.HasPrefix(hdr.Get("Content-Disposition"), "inline") {
 		t.Errorf("Bob reading the chart answered %d %v %q", status, hdr, raw)
 	}
-	status, hdr, _ = m.raw(t, bobID, strings.TrimPrefix(html, "/api/v1"))
-	if status != http.StatusOK || hdr.Get("Content-Type") != "application/octet-stream" || !strings.HasSuffix(hdr.Get("Content-Security-Policy"), "; sandbox") {
-		t.Errorf("an HTML file answered %d %v, want it served as one a browser cannot run", status, hdr)
+	// An HTML file is handed to the host's SendFile as it is, which serves
+	// it as one a browser cannot run: the server's to test.
+	status, hdr, raw = m.raw(t, bobID, strings.TrimPrefix(html, "/api/v1"))
+	if status != http.StatusOK || raw != "<script>alert(1)</script>" || hdr.Get("Content-Type") != "text/html" || !strings.Contains(hdr.Get("Content-Disposition"), "page.html") {
+		t.Errorf("an HTML file answered %d %v %q", status, hdr, raw)
 	}
 
 	for _, r := range []struct {

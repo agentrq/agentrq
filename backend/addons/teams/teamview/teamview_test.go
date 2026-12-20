@@ -12,14 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/mustafaturan/monoflake"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 )
 
 var errBoom = errors.New("database unavailable")
@@ -29,17 +26,17 @@ var errBoom = errors.New("database unavailable")
 type fake struct {
 	fail      string
 	canRead   bool
-	visible   []entity.TeamWorkspace
+	visible   []teamentity.TeamWorkspace
 	task      teamrepo.Task
 	tasks     []json.RawMessage // what a task list returns
 	listedIn  []int64           // the workspaces the last list read
 	counted   []addon.Count
-	missing   string                   // the attachment whose file is gone
-	created   entity.CreateTaskRequest // the last task created
-	statsReq  *addon.StatsQuery        // the last statistics asked for
-	noPlan    bool                     // whether the task has no plan
-	panoReq   string                   // the account the last Pano read was made as
-	panoFiles bool                     // whether the last Pano read asked for attachments
+	missing   string            // the attachment whose file is gone
+	created   addon.NewTask     // the last task created
+	statsReq  *addon.StatsQuery // the last statistics asked for
+	noPlan    bool              // whether the task has no plan
+	panoReq   string            // the account the last Pano read was made as
+	panoFiles bool              // whether the last Pano read asked for attachments
 }
 
 func (f *fake) err(name string) error {
@@ -49,13 +46,13 @@ func (f *fake) err(name string) error {
 	return nil
 }
 
-func (f *fake) GetTeam(_ context.Context, _, teamID int64) (entity.Team, error) {
-	return entity.Team{ID: teamID, Name: "core"}, f.err("GetTeam")
+func (f *fake) GetTeam(_ context.Context, _, teamID int64) (teamentity.Team, error) {
+	return teamentity.Team{ID: teamID, Name: "core"}, f.err("GetTeam")
 }
 func (f *fake) CanReadTasksInTeam(context.Context, int64, int64, int64) (bool, error) {
 	return f.canRead, f.err("CanReadTasksInTeam")
 }
-func (f *fake) ListTeamWorkspaces(context.Context, int64, int64) ([]entity.TeamWorkspace, error) {
+func (f *fake) ListTeamWorkspaces(context.Context, int64, int64) ([]teamentity.TeamWorkspace, error) {
 	return f.visible, f.err("ListTeamWorkspaces")
 }
 
@@ -88,24 +85,25 @@ func (r hostReads) TaskStats(_ context.Context, q addon.StatsQuery) (json.RawMes
 	return json.RawMessage(`{"summary":{"tasksCompleted":3}}`), r.f.err("TaskStats")
 }
 
-// PostTask keeps the request the server would be sent, made as the host
-// makes it, so a clone is checked as what is stored.
-func (f *fake) PostTask(ctx context.Context, t addon.NewTask) (addon.PostedTask, error) {
-	f.created = modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t)
+// PostTask keeps the task the host is asked to create. How the host stores
+// it, not started and its files typed as none a browser runs, is the
+// server's to test.
+func (f *fake) PostTask(_ context.Context, t addon.NewTask) (addon.PostedTask, error) {
+	f.created = t
 	return addon.PostedTask{ID: 9, Body: json.RawMessage(`{"task":{"id":"9"}}`)}, f.err("CreateTask")
 }
 func (f *fake) GetTask(context.Context, int64) (teamrepo.Task, error) {
 	return f.task, f.err("GetTask")
 }
-func (f *fake) TeamWorkspaceInfo(_ context.Context, workspaceID int64) (base.TeamWorkspaceRow, error) {
-	return base.TeamWorkspaceRow{ID: workspaceID, UserID: 1, Name: "api fork", SharedName: "API", TeamWorkspaceID: 1, OwnerName: "Alice"}, f.err("TeamWorkspaceInfo")
+func (f *fake) TeamWorkspaceInfo(_ context.Context, workspaceID int64) (teamrepo.TeamWorkspaceRow, error) {
+	return teamrepo.TeamWorkspaceRow{ID: workspaceID, UserID: 1, Name: "api fork", SharedName: "API", TeamWorkspaceID: 1, OwnerName: "Alice"}, f.err("TeamWorkspaceInfo")
 }
 func (f *fake) count(_ context.Context, c addon.Count) { f.counted = append(f.counted, c) }
 
 func newFake() (*fake, Controller) {
 	f := &fake{
 		canRead: true,
-		visible: []entity.TeamWorkspace{{ID: 100, Tasks: true, OwnerID: 1, SharedName: "g", TeamWorkspaceID: 2}},
+		visible: []teamentity.TeamWorkspace{{ID: 100, Tasks: true, OwnerID: 1, SharedName: "g", TeamWorkspaceID: 2}},
 		task:    teamrepo.Task{ID: 1000, WorkspaceID: 100, Attachments: []byte(`[{"id":"a","filename":"f.txt"}]`)},
 	}
 	return f, New(Params{Teams: f, Tasks: f, Reads: f.reads(), Repository: f, Count: f.count})
@@ -114,13 +112,13 @@ func newFake() (*fake, Controller) {
 // Every read passes a failure on, as it is.
 func TestFailures(t *testing.T) {
 	ctx := context.Background()
-	clone := entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}
+	clone := teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}
 	for _, tc := range []struct {
 		fail string
 		call func(c Controller) error
 	}{
 		{"Tasks", func(c Controller) error {
-			_, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10})
+			_, err := c.ListTasks(ctx, teamentity.ListTeamTasksRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
 		{"GetTask", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
@@ -130,16 +128,16 @@ func TestFailures(t *testing.T) {
 		{"TaskPlan", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
 		{"GetTask", func(c Controller) error { _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); return err }},
 		{"ListTeamWorkspaces", func(c Controller) error {
-			_, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10})
+			_, err := c.ListTasks(ctx, teamentity.ListTeamTasksRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
 		{"Attachment", func(c Controller) error { _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); return err }},
 		{"ListTeamWorkspaces", func(c Controller) error {
-			_, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10})
+			_, err := c.GetStats(ctx, teamentity.GetTeamStatsRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
 		{"TaskStats", func(c Controller) error {
-			_, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10})
+			_, err := c.GetStats(ctx, teamentity.GetTeamStatsRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
 		{"GetTask", func(c Controller) error { _, err := c.CloneTask(ctx, clone); return err }},
@@ -164,13 +162,13 @@ func TestNotReadable(t *testing.T) {
 	f, c := newFake()
 	f.canRead = false
 	f.fail = "TeamWorkspaceInfo" // would surface if read
-	if _, err := c.GetTask(ctx, 2, 10, 1000); !errors.Is(err, base.ErrNotFound) {
+	if _, err := c.GetTask(ctx, 2, 10, 1000); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("GetTask: %v", err)
 	}
-	if _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); !errors.Is(err, base.ErrNotFound) {
+	if _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("GetAttachment: %v", err)
 	}
-	if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); !errors.Is(err, base.ErrNotFound) {
+	if _, err := c.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("CloneTask: %v", err)
 	}
 }
@@ -179,7 +177,7 @@ func TestNotReadable(t *testing.T) {
 func TestTelemetry(t *testing.T) {
 	ctx := context.Background()
 	f, c := newFake()
-	if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
+	if _, err := c.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
 	want := []addon.Count{
@@ -196,7 +194,7 @@ func TestTelemetry(t *testing.T) {
 
 	// With no Count nothing is counted, and nothing fails.
 	quiet := New(Params{Teams: f, Tasks: f, Reads: f.reads(), Repository: f})
-	if _, err := quiet.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
+	if _, err := quiet.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -213,26 +211,27 @@ func TestOptionalReads(t *testing.T) {
 	}
 
 	f.task.Attachments = []byte(`not json`)
-	if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil || f.created.Task.Attachments != nil {
-		t.Errorf("a clone of a task whose attachments are not JSON: %v, files %+v", err, f.created.Task.Attachments)
+	if _, err := c.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil || f.created.Attachments != nil {
+		t.Errorf("a clone of a task whose attachments are not JSON: %v, files %+v", err, f.created.Attachments)
 	}
 }
 
-// A clone carries no file a browser could run as a page, and leaves out a
-// file that is gone rather than failing.
+// A clone carries the task's own files as they are typed, for the host to
+// store as it stores any add-on's (none a browser could run as a page), and
+// leaves out a file that is gone rather than failing.
 func TestCloneFiles(t *testing.T) {
 	f, c := newFake()
 	f.task.Attachments = []byte(`[{"id":"a","filename":"a.html","mimeType":"text/html"},{"id":"gone","filename":"g.txt","mimeType":"text/plain"},` +
 		`{"id":"s","filename":"s.svg","mimeType":"image/svg+xml"},{"id":"p","filename":"p.png","mimeType":"image/png"}]`)
 	f.missing = "gone"
-	if _, err := c.CloneTask(context.Background(), entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
+	if _, err := c.CloneTask(context.Background(), teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatalf("a clone with a file gone: %v", err)
 	}
 	var got []string
-	for _, a := range f.created.Task.Attachments {
-		got = append(got, a.Filename+" "+a.MimeType+" "+a.Data)
+	for _, a := range f.created.Attachments {
+		got = append(got, a.Filename+" "+a.MimeType+" "+string(a.Data))
 	}
-	want := []string{"a.html application/octet-stream eA==", "s.svg application/octet-stream eA==", "p.png image/png eA=="}
+	want := []string{"a.html text/html x", "s.svg image/svg+xml x", "p.png image/png x"}
 	if strings.Join(got, ", ") != strings.Join(want, ", ") {
 		t.Errorf("the clone's files are %q, want %q", got, want)
 	}
@@ -252,37 +251,38 @@ func TestGetTaskAndAttachment(t *testing.T) {
 	if err != nil || string(a.Data) != "x" {
 		t.Errorf("GetAttachment: %+v, %v", a, err)
 	}
-	// What is not there is base.ErrNotFound, as every read here answers it.
+	// What is not there is addon.ErrNotFound, as every read here answers it.
 	f.missing = "a"
-	if _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); !errors.Is(err, base.ErrNotFound) {
+	if _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("a file that is gone: %v", err)
 	}
 }
 
-// A clone is not started and for a human unless an agent is asked for; any
-// other assignee is refused before anything is created.
+// A clone is made by the member, for a human unless an agent is asked for;
+// any other assignee is refused before anything is created. The host makes
+// it as a person makes a task, not started.
 func TestCloneAssignee(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct{ in, want string }{{"", "human"}, {"human", "human"}, {"agent", "agent"}} {
 		f, c := newFake()
-		if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201, Assignee: tc.in}); err != nil {
+		if _, err := c.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201, Assignee: tc.in}); err != nil {
 			t.Fatalf("assignee %q: %v", tc.in, err)
 		}
-		task := f.created.Task
-		if task.Assignee != tc.want || task.Status != "notstarted" || task.WorkspaceID != 201 || task.CreatedBy != "human" {
-			t.Errorf("assignee %q: the clone is %+v, want %s, not started", tc.in, task, tc.want)
+		task := f.created
+		if task.Assignee != tc.want || task.WorkspaceID != 201 || task.UserID != 2 || task.BySupervisor {
+			t.Errorf("assignee %q: the clone is %+v, want %s, by the member", tc.in, task, tc.want)
 		}
 		if !strings.Contains(task.Body, "Cloned from [core / Alice / api fork]") {
 			t.Errorf("the clone's body is %q", task.Body)
 		}
 	}
 	f, c := newFake()
-	_, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201, Assignee: "robot"})
-	var te *entity.TeamError
-	if !errors.As(err, &te) || te.Kind != entity.TeamInvalid || te.Message != `a clone is for a human or an agent, not "robot"` {
+	_, err := c.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201, Assignee: "robot"})
+	var te *teamentity.TeamError
+	if !errors.As(err, &te) || te.Kind != teamentity.TeamInvalid || te.Message != `a clone is for a human or an agent, not "robot"` {
 		t.Errorf("an assignee robot: %v", err)
 	}
-	if f.created.Task.Title != "" || len(f.counted) != 0 {
+	if f.created.Title != "" || len(f.counted) != 0 {
 		t.Errorf("a refused clone created %+v", f.created)
 	}
 }
@@ -293,28 +293,28 @@ func TestCloneAssignee(t *testing.T) {
 func TestListTasksFilters(t *testing.T) {
 	ctx := context.Background()
 	f, c := newFake()
-	f.visible = []entity.TeamWorkspace{
+	f.visible = []teamentity.TeamWorkspace{
 		{ID: 1, Tasks: true, SharedName: "API", TeamWorkspaceID: 1, OwnerID: 7},
 		{ID: 2, Tasks: true, SharedName: " api ", TeamWorkspaceID: 1, OwnerID: 8},
 		{ID: 3, Tasks: true, SharedName: "docs", TeamWorkspaceID: 3, OwnerID: 7},
 	}
 	task := json.RawMessage(`{"id":"` + monoflake.ID(50).String() + `","workspaceId":"` + monoflake.ID(2).String() + `"}`)
 	f.tasks = []json.RawMessage{task}
-	got, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10, Workspace: "Api"})
+	got, err := c.ListTasks(ctx, teamentity.ListTeamTasksRequest{UserID: 2, TeamID: 10, Workspace: "Api"})
 	if err != nil || len(f.listedIn) != 2 || f.listedIn[0] != 1 || f.listedIn[1] != 2 {
 		t.Fatalf("by workspace: read %v, %v", f.listedIn, err)
 	}
 	if len(got) != 1 || string(got[0].Task) != string(task) || got[0].Workspace.ID != 2 || got[0].Workspace.OwnerID != 8 {
 		t.Errorf("by workspace: %+v", got)
 	}
-	if _, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10, Workspace: "api", Member: 7}); err != nil || len(f.listedIn) != 1 || f.listedIn[0] != 1 {
+	if _, err := c.ListTasks(ctx, teamentity.ListTeamTasksRequest{UserID: 2, TeamID: 10, Workspace: "api", Member: 7}); err != nil || len(f.listedIn) != 1 || f.listedIn[0] != 1 {
 		t.Errorf("by workspace and member: read %v, %v", f.listedIn, err)
 	}
-	if _, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10}); err != nil || len(f.listedIn) != 3 {
+	if _, err := c.ListTasks(ctx, teamentity.ListTeamTasksRequest{UserID: 2, TeamID: 10}); err != nil || len(f.listedIn) != 3 {
 		t.Errorf("unfiltered: read %v, %v", f.listedIn, err)
 	}
 	f.listedIn = nil
-	got, err = c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10, Workspace: "none"})
+	got, err = c.ListTasks(ctx, teamentity.ListTeamTasksRequest{UserID: 2, TeamID: 10, Workspace: "none"})
 	if err != nil || got == nil || len(got) != 0 || f.listedIn != nil {
 		t.Errorf("no workspace left: %v, %v, read %v", got, err, f.listedIn)
 	}
@@ -325,22 +325,22 @@ func TestListTasksFilters(t *testing.T) {
 func TestGetStatsScope(t *testing.T) {
 	ctx := context.Background()
 	f, c := newFake()
-	f.visible = []entity.TeamWorkspace{
+	f.visible = []teamentity.TeamWorkspace{
 		{ID: 1, Tasks: true, SharedName: "API", TeamWorkspaceID: 1, OwnerID: 7},
 		{ID: 2, Tasks: true, SharedName: " api ", TeamWorkspaceID: 1, OwnerID: 8},
 		{ID: 3, Tasks: true, SharedName: "docs", TeamWorkspaceID: 3, OwnerID: 7},
 	}
-	rs, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10, Workspace: "Api", Range: "custom", From: 5, To: 9})
+	rs, err := c.GetStats(ctx, teamentity.GetTeamStatsRequest{UserID: 2, TeamID: 10, Workspace: "Api", Range: "custom", From: 5, To: 9})
 	if err != nil || string(rs) != `{"summary":{"tasksCompleted":3}}` {
 		t.Fatalf("by workspace: %s, %v", rs, err)
 	}
 	if got := *f.statsReq; len(got.WorkspaceIDs) != 2 || got.WorkspaceIDs[0] != 1 || got.WorkspaceIDs[1] != 2 || got.Range != "custom" || got.From != 5 || got.To != 9 {
 		t.Errorf("by workspace: asked for %+v", got)
 	}
-	if _, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10}); err != nil || len(f.statsReq.WorkspaceIDs) != 3 {
+	if _, err := c.GetStats(ctx, teamentity.GetTeamStatsRequest{UserID: 2, TeamID: 10}); err != nil || len(f.statsReq.WorkspaceIDs) != 3 {
 		t.Errorf("whole team: asked for %+v, %v", f.statsReq, err)
 	}
-	if _, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10, Workspace: "none"}); err != nil || f.statsReq.WorkspaceIDs == nil || len(f.statsReq.WorkspaceIDs) != 0 {
+	if _, err := c.GetStats(ctx, teamentity.GetTeamStatsRequest{UserID: 2, TeamID: 10, Workspace: "none"}); err != nil || f.statsReq.WorkspaceIDs == nil || len(f.statsReq.WorkspaceIDs) != 0 {
 		t.Errorf("no workspace left: asked for %+v, %v", f.statsReq, err)
 	}
 }
@@ -350,14 +350,14 @@ func TestGetStatsScope(t *testing.T) {
 func TestSharePartsLeaveWorkspacesOut(t *testing.T) {
 	ctx := context.Background()
 	f, c := newFake()
-	f.visible = []entity.TeamWorkspace{
+	f.visible = []teamentity.TeamWorkspace{
 		{ID: 1, SharedName: "api", TeamWorkspaceID: 1, OwnerID: 7, Tasks: true},
 		{ID: 2, SharedName: "api", TeamWorkspaceID: 1, OwnerID: 8},
 	}
-	if _, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10}); err != nil || fmt.Sprint(f.listedIn) != "[1]" {
+	if _, err := c.ListTasks(ctx, teamentity.ListTeamTasksRequest{UserID: 2, TeamID: 10}); err != nil || fmt.Sprint(f.listedIn) != "[1]" {
 		t.Errorf("tasks read in %v, %v; want 1 alone", f.listedIn, err)
 	}
-	if _, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10}); err != nil || fmt.Sprint(f.statsReq.WorkspaceIDs) != "[1]" {
+	if _, err := c.GetStats(ctx, teamentity.GetTeamStatsRequest{UserID: 2, TeamID: 10}); err != nil || fmt.Sprint(f.statsReq.WorkspaceIDs) != "[1]" {
 		t.Errorf("statistics of %v, %v; want 1 alone", f.statsReq.WorkspaceIDs, err)
 	}
 }
@@ -372,17 +372,17 @@ func TestWorkspaceKey(t *testing.T) {
 func TestCloneNote(t *testing.T) {
 	ctx := context.Background()
 	f, c := newFake()
-	if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
+	if _, err := c.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
-	if body := f.created.Task.Body; !strings.HasPrefix(body, "Cloned from [core / Alice / api fork](/teams/0000000000A/workspaces/") || strings.Contains(body, "---") {
+	if body := f.created.Body; !strings.HasPrefix(body, "Cloned from [core / Alice / api fork](/teams/0000000000A/workspaces/") || strings.Contains(body, "---") {
 		t.Errorf("a clone of a task with no body reads %q", body)
 	}
 	f.task.Body = "Ship it."
-	if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
+	if _, err := c.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
-	if body := f.created.Task.Body; !strings.HasPrefix(body, "Ship it.\n\n---\nCloned from [core / Alice / api fork]") {
+	if body := f.created.Body; !strings.HasPrefix(body, "Ship it.\n\n---\nCloned from [core / Alice / api fork]") {
 		t.Errorf("a clone of a task with a body reads %q", body)
 	}
 }
