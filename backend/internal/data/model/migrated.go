@@ -56,6 +56,7 @@ func Migrated() []any {
 		&Session{},
 		&ForkFolder{},
 		&RevokedWorkspace{},
+		&WorkspaceIDReset{},
 		&HourlyTelemetry{},
 		&DailyTelemetry{},
 		&MonthlyTelemetry{},

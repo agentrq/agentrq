@@ -51,6 +51,7 @@ type addOnRepo interface {
 	SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error)
 	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
 	CountUsers(ctx context.Context) (int64, error)
+	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
 }
 
 // addOnPubSub is the event bus an add-on's host reads and counts on.
@@ -135,11 +136,12 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		HTTPClient: func(o addon.HTTPOptions) *http.Client {
 			return egress.GuardedClient(o.Timeout, o.AllowPrivateNetworks)
 		},
-		DataDir:       dir,
-		Files:         files,
-		Skills:        addOnSkillRules(),
-		ImportSkills:  addOnSkillImport(func() skillImporter { return s.workspaces }),
-		AccountSkills: addOnAccountSkills(func() accountSkiller { return s.workspaces }, s.nextID),
+		DataDir:           dir,
+		Files:             files,
+		Skills:            addOnSkillRules(),
+		ImportSkills:      addOnSkillImport(func() skillImporter { return s.workspaces }),
+		AccountSkills:     addOnAccountSkills(func() accountSkiller { return s.workspaces }, s.nextID),
+		WorkspaceIDResets: s.workspaceIDResets,
 		GitSyncChanged: func(ctx context.Context, userID int64) {
 			if s.workspaces != nil {
 				s.workspaces.GitSyncChanged(ctx, userID)
@@ -516,4 +518,17 @@ func licenseEdition(l license.Service) string {
 		return ""
 	}
 	return string(l.State(context.Background()).Edition)
+}
+
+// workspaceIDResets is Host.WorkspaceIDResets.
+func (s *addOnServices) workspaceIDResets(ctx context.Context, since time.Time) ([]addon.WorkspaceIDReset, error) {
+	rows, err := s.repo.ListWorkspaceIDResets(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]addon.WorkspaceIDReset, len(rows))
+	for i, r := range rows {
+		out[i] = addon.WorkspaceIDReset{OldID: r.OldID, NewID: r.NewID, UserID: r.UserID, At: r.ResetAt}
+	}
+	return out, nil
 }
