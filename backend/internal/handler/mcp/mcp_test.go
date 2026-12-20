@@ -127,8 +127,8 @@ func (m *mockCrud) RecordOAuthConsent(ctx context.Context, req entity.RecordOAut
 	m.consents = append(m.consents, req)
 }
 
-func (m *mockCrud) ListConsentWorkspaces(context.Context, string) ([]entity.ConsentWorkspace, error) {
-	return []entity.ConsentWorkspace{{ID: monoflake.IDFromBase62(mockWorkspace).Int64(), Name: "Release notes"}}, nil
+func (m *mockCrud) ListConsentWorkspaces(context.Context, string) (entity.ConsentWorkspaces, error) {
+	return entity.ConsentWorkspaces{Workspaces: []entity.ConsentWorkspace{{ID: monoflake.IDFromBase62(mockWorkspace).Int64(), Name: "Release notes"}}}, nil
 }
 
 func (m *mockCrud) CheckWorkspaceAccess(ctx context.Context, id int64, userID string) (bool, error) {

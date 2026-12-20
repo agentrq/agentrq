@@ -68,7 +68,7 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 			return
 		}
 
-		workspaces, err := h.crud.ListConsentWorkspaces(r.Context(), req.UserID)
+		consent, err := h.crud.ListConsentWorkspaces(r.Context(), req.UserID)
 		if err != nil {
 			zlog.Error().Err(err).Msg("could not list the workspaces for the OAuth consent page")
 			http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -78,7 +78,8 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 		req.Resource = staticResource
 		req.Access = consentAccess("the workspace you choose")
 		req.PickWorkspace = true
-		req.Workspaces = consentWorkspaces(workspaces)
+		req.Workspaces = consentWorkspaces(consent.Workspaces)
+		req.Find = consent.Find
 		req.Issue = func(workspaceID string) (string, error) {
 			allowed, err := h.crud.CheckWorkspaceAccess(r.Context(), monoflake.IDFromBase62(workspaceID).Int64(), req.UserID)
 			if err != nil {
@@ -101,7 +102,7 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 }
 
 // consentWorkspaces is how the picker shows each workspace: by its name and
-// the teams it is shared with, and by its ID too when that is all that tells
+// the labels add-ons write beside it, and by its ID too when that is all that tells
 // two of them apart. A name that could mislead is replaced: a supervisor agent
 // can name workspaces.
 func consentWorkspaces(workspaces []entity.ConsentWorkspace) []oauthconsent.Workspace {
@@ -110,9 +111,9 @@ func consentWorkspaces(workspaces []entity.ConsentWorkspace) []oauthconsent.Work
 	for i, ws := range workspaces {
 		id := monoflake.ID(ws.ID).String()
 		shown[i] = oauthconsent.Workspace{
-			ID:    id,
-			Name:  displayName(ws.Name, "Workspace "+id),
-			Teams: teamNames(ws.Teams),
+			ID:     id,
+			Name:   displayName(ws.Name, "Workspace "+id),
+			Labels: labelNames(ws.Labels),
 		}
 		named[strings.ToLower(shown[i].Name)]++
 	}
@@ -122,10 +123,10 @@ func consentWorkspaces(workspaces []entity.ConsentWorkspace) []oauthconsent.Work
 	return shown
 }
 
-func teamNames(names []string) string {
-	shown := make([]string, len(names))
-	for i, name := range names {
-		shown[i] = displayName(name, "a team")
+func labelNames(labels []entity.ConsentLabel) string {
+	shown := make([]string, len(labels))
+	for i, l := range labels {
+		shown[i] = displayName(l.Name, l.Unnamed)
 	}
 	return strings.Join(shown, ", ")
 }

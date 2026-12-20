@@ -138,6 +138,11 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 		}
 	}
 	out := crud.AddOns{Triggers: addOnTriggers(built)}
+	for _, b := range built {
+		if l := b.parts.ConsentLabels; l != nil && l.Labels != nil {
+			out.ConsentLabels = append(out.ConsentLabels, *l)
+		}
+	}
 	if len(reserve) > 0 {
 		out.ReservedSeats = func(ctx context.Context, now time.Time) ([]string, error) {
 			var all []string
@@ -162,9 +167,29 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 }
 
 // coreTeamParts are the parts core's own team code gives, read beside the
-// add-ons' until Teams is one: its open invitations hold their seats.
+// add-ons' until Teams is one: its open invitations hold their seats, and
+// the consent page names the teams each workspace is shared with.
 func coreTeamParts(repo base.Repository) builtAddOn {
-	return builtAddOn{name: "teams", parts: addon.Parts{ReservedSeats: repo.InvitedEmails}}
+	return builtAddOn{name: "teams", parts: addon.Parts{
+		ReservedSeats: repo.InvitedEmails,
+		ConsentLabels: &addon.ConsentLabels{Labels: teamNamesOf(repo), Unnamed: "a team", Find: "team"},
+	}}
+}
+
+// teamNamesOf names the teams each of an account's workspaces is shared
+// with, by workspace id.
+func teamNamesOf(repo base.Repository) func(context.Context, int64) (map[int64][]string, error) {
+	return func(ctx context.Context, userID int64) (map[int64][]string, error) {
+		shares, err := repo.ListWorkspaceTeamNames(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		names := make(map[int64][]string, len(shares))
+		for _, s := range shares {
+			names[s.WorkspaceID] = append(names[s.WorkspaceID], s.TeamName)
+		}
+		return names, nil
+	}
 }
 
 // addOnWorkspaceParts are the add-ons' parts of a workspace's server.

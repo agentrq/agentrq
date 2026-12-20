@@ -563,7 +563,7 @@ func TestAllowRefusesALevelNotOffered(t *testing.T) {
 func withWorkspaces(req Request, issuedFor *string, n int) Request {
 	req.PickWorkspace = true
 	for _, ws := range []Workspace{
-		{ID: "ws-a", Name: "Docs", Teams: "Acme"}, {ID: "ws-b", Name: "Docs", ShowID: true}, {ID: "ws-c", Name: "<b>Site</b>"},
+		{ID: "ws-a", Name: "Docs", Labels: "Acme"}, {ID: "ws-b", Name: "Docs", ShowID: true}, {ID: "ws-c", Name: "<b>Site</b>"},
 		{ID: "ws-d", Name: "D"}, {ID: "ws-e", Name: "E"}, {ID: "ws-f", Name: "F"},
 	}[:n] {
 		req.Workspaces = append(req.Workspaces, ws)
@@ -606,7 +606,7 @@ func TestConsentPageShowsTheIDBeforeTheTeams(t *testing.T) {
 	var o outcome
 	req := newRequest(&o)
 	req.PickWorkspace = true
-	req.Workspaces = []Workspace{{ID: "ws-a", Name: "Docs", Teams: "Acme", ShowID: true}}
+	req.Workspaces = []Workspace{{ID: "ws-a", Name: "Docs", Labels: "Acme", ShowID: true}}
 	body := showPage(t, newTokens(), req).Body.String()
 	for _, want := range []string{`<small>ws-a · Acme</small>`, `title="Docs · ws-a · Acme"`} {
 		if !strings.Contains(body, want) {
@@ -618,8 +618,27 @@ func TestConsentPageShowsTheIDBeforeTheTeams(t *testing.T) {
 func TestConsentPageSearchesALongList(t *testing.T) {
 	var o outcome
 	var issued string
-	if body := showPage(t, newTokens(), withWorkspaces(newRequest(&o), &issued, 6)).Body.String(); !strings.Contains(body, "consent-find") {
-		t.Error("a long list has no search field")
+	req := withWorkspaces(newRequest(&o), &issued, 6)
+	req.Find = []string{"team"}
+	if body := showPage(t, newTokens(), req).Body.String(); !strings.Contains(body, "consent-find") ||
+		!strings.Contains(body, `placeholder="Find a workspace or team" aria-label="Find a workspace or team"`) {
+		t.Error("a long list has no search field for workspaces and teams")
+	}
+}
+
+// The search names what the workspaces' labels name, each add-on's.
+func TestFindText(t *testing.T) {
+	for _, tc := range []struct {
+		find []string
+		want string
+	}{
+		{nil, "Find a workspace"},
+		{[]string{"team"}, "Find a workspace or team"},
+		{[]string{"team", "project", "board"}, "Find a workspace, team, project or board"},
+	} {
+		if got := findText(tc.find); got != tc.want {
+			t.Errorf("findText(%q) = %q, want %q", tc.find, got, tc.want)
+		}
 	}
 }
 
