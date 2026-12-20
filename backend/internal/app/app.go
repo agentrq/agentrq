@@ -532,6 +532,8 @@ func New(cfg Config) (*App, error) {
 	telemetryCtrl := telemetry.New(telemetryParams(cfg.Telemetry, db, pubsubSvc, metricsRegisterer, addOnToolLabels(addOns)))
 	startTelemetry(appCtx, telemetryCtrl)
 	base.SetHooks(addOnHooks(addon.Registered()))
+	// Core's own team code gives its parts beside the add-ons'.
+	withTeams := append(slices.Clip(addOns), coreTeamParts(repo))
 	crudCtrl := crud.New(crud.Params{
 		IDGen:            ids,
 		Repository:       repo,
@@ -554,7 +556,7 @@ func New(cfg Config) (*App, error) {
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		MemoryPeers:        teamview.MemoryPeersFor(repo),
-		AddOns:             addOnCrud(append(slices.Clip(addOns), coreTeamParts(repo))),
+		AddOns:             addOnCrud(withTeams),
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
 	})
@@ -641,7 +643,7 @@ func New(cfg Config) (*App, error) {
 	addOnMessages := addOnCrud(addOns).Messages
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
-		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged}, workspaceID, contentID, workspaceOwner, workspace)
+		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged, Texts: addOnWorkspaceTexts(withTeams)}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()
 		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl, Messages: addOnMessages}, workspaceID, workspaceOwner, workspace)
 
