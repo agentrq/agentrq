@@ -178,6 +178,22 @@ type Host struct {
 	// email and the account has an address; otherwise it does nothing. It
 	// returns once the mail server took it.
 	Email func(ctx context.Context, userID int64, subject, body string) error
+	// Mail sends a plain text email to any address, and returns once the
+	// mail server took it: nil when it went, ErrMailOff when the server
+	// sends no email. MailOn says whether it does.
+	Mail   func(ctx context.Context, to, subject, body string) error
+	MailOn func() bool
+	// Users reads accounts by id; one that is not there is left out.
+	// UserByEmail finds the account with an address, ignoring case;
+	// ErrNotFound when there is none.
+	Users       func(ctx context.Context, ids []int64) (map[int64]User, error)
+	UserByEmail func(ctx context.Context, email string) (User, error)
+	// LockUser holds an account's row until tx ends, so two transactions
+	// counting what belongs to the account run one after the other;
+	// ErrNotFound when there is none.
+	LockUser func(tx *gorm.DB, userID int64) error
+	// Seats are the accounts the server's license allows, and those taken.
+	Seats func(ctx context.Context) (Seats, error)
 	// Seal encrypts a secret the add-on stores and must read back, with the
 	// server's key, which never leaves the server; Open decrypts it.
 	Seal func(plain string) (string, error)

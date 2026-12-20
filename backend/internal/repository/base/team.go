@@ -151,10 +151,11 @@ func bumpTeam(tx *gorm.DB, teamID int64, at time.Time) error {
 	return nil
 }
 
-// lockUser holds the account's row until the transaction ends, as
+// LockUser holds the account's row until the transaction ends, as
 // changeTeam does a team's, so two requests counting the account's
-// invitations across teams run one after the other.
-func lockUser(tx *gorm.DB, userID int64) error {
+// invitations across teams run one after the other. An add-on's host
+// locks an account with it too.
+func LockUser(tx *gorm.DB, userID int64) error {
 	res := tx.Exec("UPDATE users SET id = id WHERE id = ?", userID)
 	if res.Error != nil {
 		return res.Error
@@ -172,7 +173,7 @@ func roomForTeam(tx *gorm.DB, userID, maxTeams int64) error {
 	if maxTeams <= 0 {
 		return nil
 	}
-	if err := lockUser(tx, userID); err != nil {
+	if err := LockUser(tx, userID); err != nil {
 		return err
 	}
 	var n int64
@@ -489,7 +490,7 @@ func (r *repository) CreateTeamInvitation(ctx context.Context, inv model.TeamInv
 			return ErrInvitationCapReached
 		}
 		if userLimit > 0 {
-			if err := lockUser(tx, inv.InvitedBy); err != nil {
+			if err := LockUser(tx, inv.InvitedBy); err != nil {
 				return err
 			}
 			if err := tx.Model(&model.TeamInvitation{}).Where("invited_by = ? AND created_at > ?", inv.InvitedBy, since).Count(&n).Error; err != nil {

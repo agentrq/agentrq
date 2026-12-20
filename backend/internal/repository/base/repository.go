@@ -426,6 +426,10 @@ type Repository interface {
 	FindUserByEmail(ctx context.Context, email string) (model.User, error)
 	CreateUser(ctx context.Context, u model.User) (model.User, error)
 	LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error)
+	SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error)
+	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
+	CountUsers(ctx context.Context) (int64, error)
+	InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error)
 	UpdateUser(ctx context.Context, u model.User) (model.User, error)
 	GetNextTask(ctx context.Context, workspaceID int64, userID int64) (model.Task, error)
 	GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error)
@@ -2192,6 +2196,44 @@ func (r *repository) CreateUser(ctx context.Context, u model.User) (model.User, 
 	return u, nil
 }
 
+// SystemListUsers reads the accounts with these ids, in no order; an id
+// with none is left out.
+func (r *repository) SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error) {
+	var us []model.User
+	if len(ids) == 0 {
+		return us, nil
+	}
+	err := r.conn(ctx).Where("id IN ?", ids).Find(&us).Error
+	return us, err
+}
+
+// FindUserByEmailFold is the account with email, ignoring case;
+// ErrNotFound when there is none.
+func (r *repository) FindUserByEmailFold(ctx context.Context, email string) (model.User, error) {
+	var u model.User
+	err := r.conn(ctx).Where("LOWER(email) = ?", strings.ToLower(email)).First(&u).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.User{}, ErrNotFound
+	}
+	return u, err
+}
+
+// CountUsers counts the server's accounts.
+func (r *repository) CountUsers(ctx context.Context) (int64, error) {
+	return r.countUsers(ctx)
+}
+
+// InvitedSeats counts the addresses other than email, lowercase as
+// invitations keep it, with an open invitation and no account yet: the
+// seats invitations hold.
+func (r *repository) InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error) {
+	var invited int64
+	err := r.conn(ctx).Model(&model.TeamInvitation{}).
+		Where("expires_at > ? AND email <> ? AND "+pendingInvitation+" AND email NOT IN (SELECT LOWER(email) FROM users WHERE email IS NOT NULL)", now, email).
+		Distinct("email").Count(&invited).Error
+	return invited, err
+}
+
 // countUsers counts the server's accounts.
 func (r *repository) countUsers(ctx context.Context) (int64, error) {
 	var n int64
@@ -2213,10 +2255,7 @@ func (r *repository) LicenseSeats(ctx context.Context, email string, now time.Ti
 	if err := r.conn(ctx).Model(&model.User{}).Where("LOWER(email) = ?", email).Count(&known).Error; err != nil {
 		return 0, false, err
 	}
-	var invited int64
-	err = r.conn(ctx).Model(&model.TeamInvitation{}).
-		Where("expires_at > ? AND email <> ? AND "+pendingInvitation+" AND email NOT IN (SELECT LOWER(email) FROM users WHERE email IS NOT NULL)", now, email).
-		Distinct("email").Count(&invited).Error
+	invited, err := r.InvitedSeats(ctx, email, now)
 	if err != nil {
 		return 0, false, err
 	}
