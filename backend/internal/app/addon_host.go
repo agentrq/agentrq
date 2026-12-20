@@ -137,6 +137,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		},
 		DataDir: dir,
 		Files:   files,
+		Skills:  addOnSkillRules(),
 		Count:   func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
 		Caller:  modelmapper.AddOnCaller,
 		CreateTask: func(ctx context.Context, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {

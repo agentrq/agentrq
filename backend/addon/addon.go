@@ -219,6 +219,10 @@ type Host struct {
 	// Files is the add-on's own file store, as AddOn.FilesLike places it;
 	// nil when it names none.
 	Files Files
+	// Skills are the server's rules for a skill, under its skills.*
+	// settings, so a skill an add-on keeps never holds what an account's
+	// could not.
+	Skills SkillRules
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)

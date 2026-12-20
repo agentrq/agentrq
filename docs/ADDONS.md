@@ -101,6 +101,11 @@ func init() {
     S3 covers it, and it is never served publicly or swept by the server's
     cleanup. Keys are slash-separated paths of letters, digits, `-`, `_` and
     `.`. A name that is not one of those kinds refuses to start.
+  - `Skills`, the server's rules for a skill: its name, its files' paths,
+    sizes and count under `skills.maxFileSize` and `skills.maxFiles`, and what
+    its `SKILL.md` must declare, with renaming and `skill://` URIs. A skill an
+    add-on keeps is held to them, so it never holds what an account's could
+    not.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`.
   - `Caller`, who makes the change a context carries: its origin (`api`,
