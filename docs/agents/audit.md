@@ -14,10 +14,6 @@
   task's or a doc's deletion is, and so is memory, which every later run
   of the workspace's agents starts from. "Every write gets a line"
   buried the trail; `TestNoActionOutOfScope` lists what was taken out.
-- **A run is a debug line, not an audit one**: `event published`,
-  `event trigger fired` and `workflow step ran` keep their ids
-  (`delivery_id`, `task_id`) so a webhook can still be followed when
-  debugging; its configuration is what the trail keeps.
 - **An audited change gets a line of its own, never its row.** Write it in
   the **controller**, after the write succeeds, so REST, both MCP servers
   and add-ons share one line: `audit.SuccessFromContext(ctx, action)`.
