@@ -69,6 +69,9 @@ type (
 		// reads, such as its team workspace's members'. Nil pushes only the
 		// workspace's own.
 		MemoryPeers MemoryPeers
+		// GitSyncAddOns are the add-ons' parts in Git Sync, in the order
+		// they registered.
+		GitSyncAddOns []GitSyncAddOn
 		// TaskAgents names the agents in a task's history. Nil leaves them
 		// unnamed.
 		TaskAgents TaskAgentNames
@@ -158,6 +161,7 @@ type (
 		gitBreakerMu   sync.Mutex
 		gitBreakers    map[string]gitBreaker
 		memoryPeers    MemoryPeers
+		gitSyncAddOns  []*GitSyncAddOn
 		addOns         AddOns
 	}
 
@@ -199,6 +203,7 @@ func New(p Params) Controller {
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     gitSyncDelay,
 		memoryPeers:      p.MemoryPeers,
+		gitSyncAddOns:    gitSyncAddOns(p.GitSyncAddOns),
 		addOns:           p.AddOns,
 		license:          p.License,
 		region:           p.Region,
@@ -206,7 +211,13 @@ func New(p Params) Controller {
 }
 
 func (c *controller) emitEvent(ctx context.Context, e entity.CRUDEvent) {
-	if c.pubsub == nil {
+	EmitEvent(ctx, c.pubsub, e)
+}
+
+// EmitEvent publishes a change on the CRUD topic, as the controller does,
+// its origin the context's when it names none; nil ps publishes nothing.
+func EmitEvent(ctx context.Context, ps pubsub.Service, e entity.CRUDEvent) {
+	if ps == nil {
 		return
 	}
 	if e.Origin == entity.OriginInvalid {
@@ -215,10 +226,21 @@ func (c *controller) emitEvent(ctx context.Context, e entity.CRUDEvent) {
 			e.Origin = entity.OriginAPI
 		}
 	}
-	_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{
+	_, _ = ps.Publish(ctx, pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,
 		Event:    e,
 	})
+}
+
+// gitSyncAddOns are the add-ons that take part in Git Sync.
+func gitSyncAddOns(in []GitSyncAddOn) []*GitSyncAddOn {
+	var out []*GitSyncAddOn
+	for i := range in {
+		if in[i].GitSync != nil {
+			out = append(out, &in[i])
+		}
+	}
+	return out
 }
 
 // WorkspaceController defines workspace operations.

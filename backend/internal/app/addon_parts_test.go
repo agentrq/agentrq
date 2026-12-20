@@ -363,7 +363,7 @@ func TestAddOnReservedSeats(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
 	repo.EXPECT().InvitedEmails(gomock.Any(), now).Return([]string{"z@example.com"}, nil)
-	if got, err := addOnCrud([]builtAddOn{coreTeamParts(repo, nil)}).ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "z@example.com" {
+	if got, err := addOnCrud([]builtAddOn{coreTeamParts(repo, nil, nil)}).ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "z@example.com" {
 		t.Errorf("core's team invitations: %v, %v", got, err)
 	}
 }
@@ -381,7 +381,7 @@ func TestAddOnConsentLabels(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
 	repo.EXPECT().ListWorkspaceTeamNames(gomock.Any(), int64(42)).Return([]base.WorkspaceTeamName{{WorkspaceID: 1, TeamName: "Acme"}, {WorkspaceID: 2, TeamName: "Ops"}, {WorkspaceID: 1, TeamName: "Beta"}}, nil)
-	team := coreTeamParts(repo, nil).parts.ConsentLabels
+	team := coreTeamParts(repo, nil, nil).parts.ConsentLabels
 	names, err := team.Labels(ctx, 42)
 	if err != nil || team.Unnamed != "a team" || team.Find != "team" || strings.Join(names[1], ",") != "Acme,Beta" || strings.Join(names[2], ",") != "Ops" {
 		t.Errorf("team labels %v, %v, %+v", names, err, team)
@@ -604,5 +604,18 @@ func TestAddOnWorkspaceSkills(t *testing.T) {
 	}
 	if team := teamparts.WorkspaceSkills(nil); team == nil || len(team.SaveFields) != 2 || team.SaveFields[0].Name != "team" || !team.SaveFields[0].Bool || team.SaveFields[1].Name != "teamWorkspace" {
 		t.Errorf("core's team skills %+v", team)
+	}
+}
+
+// Every add-on that takes part in Git Sync does, in the order they
+// registered, under its name; core's team code is one.
+func TestAddOnGitSync(t *testing.T) {
+	kit := &addon.GitSync{}
+	got := addOnGitSync([]builtAddOn{{name: "a"}, {name: "kit", parts: addon.Parts{GitSync: kit}}, coreTeamParts(mock_repository.NewMockRepository(gomock.NewController(t)), nil, nil)})
+	if len(got) != 2 || got[0].Name != "kit" || got[0].GitSync != kit || got[1].Name != "teams" || got[1].Workspaces == nil || got[1].Failed == nil {
+		t.Fatalf("git sync parts %+v", got)
+	}
+	if addOnGitSync(nil) != nil {
+		t.Fatal("no add-on gave parts")
 	}
 }

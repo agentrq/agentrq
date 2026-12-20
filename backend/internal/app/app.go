@@ -534,7 +534,7 @@ func New(cfg Config) (*App, error) {
 	// teamSkills is the controller, once it is made: core's team skills go
 	// through it.
 	var teamSkills teamparts.TeamSkills
-	withTeams := append(slices.Clip(addOns), coreTeamParts(repo, func() teamparts.TeamSkills { return teamSkills }))
+	withTeams := append(slices.Clip(addOns), coreTeamParts(repo, func() teamparts.TeamSkills { return teamSkills }, pubsubSvc))
 	sharedMemory := addOnWorkspaceMemory(withTeams)
 	workspaceSkills := addOnWorkspaceSkills(withTeams)
 	crudCtrl := crud.New(crud.Params{
@@ -558,6 +558,7 @@ func New(cfg Config) (*App, error) {
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		MemoryPeers:        memoryPeers(sharedMemory),
+		GitSyncAddOns:      addOnGitSync(withTeams),
 		AddOns:             addOnCrud(withTeams),
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
