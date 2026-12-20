@@ -106,6 +106,11 @@ func init() {
     its `SKILL.md` must declare, with renaming and `skill://` URIs. A skill an
     add-on keeps is held to them, so it never holds what an account's could
     not.
+  - `ImportSkills`, the skills a GitHub or GitLab link names, read as an
+    account's own import reads them: under its rate limit, through its GitHub
+    App or GitLab connection for a private repository, each skill held to
+    `Skills`. It stores nothing; a refusal for the person is a `*Refusal`
+    with the status the skill routes answer it with.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`.
   - `Caller`, who makes the change a context carries: its origin (`api`,

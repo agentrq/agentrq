@@ -41,3 +41,62 @@ type SkillFrontmatter struct {
 	Name        string
 	Description string
 }
+
+// SkillImportRequest is an import of skills from a GitHub or GitLab link.
+type SkillImportRequest struct {
+	URL string
+	// Skills, when not empty, are the directories of the skills wanted,
+	// as Candidates name them.
+	Skills []string
+	// List offers the skills to choose from, as Candidates, and reads them
+	// no further.
+	List bool
+}
+
+// SkillImport is what an import found, each skill already held to the
+// server's SkillRules, nothing of it stored.
+type SkillImport struct {
+	// Host is "github" or "gitlab".
+	Host       string
+	Repo       string
+	Ref        string
+	Commit     string
+	Skills     []ImportedSkill
+	Skipped    []SkillImportSkip
+	Candidates []SkillImportCandidate
+	// TooLarge says the repository cannot be imported whole: an import of
+	// it must name its skills.
+	TooLarge bool
+}
+
+// ImportedSkill is a skill an import found, with its files' paths relative
+// to Dir, its directory in the repository.
+type ImportedSkill struct {
+	Name        string
+	Description string
+	Dir         string
+	Files       []SkillFile
+}
+
+// SkillFile is a file of a skill.
+type SkillFile struct {
+	Path    string
+	Content []byte
+}
+
+// SkillImportSkip is something an import left out, and why.
+type SkillImportSkip struct {
+	Name   string
+	Path   string
+	Reason string
+}
+
+// SkillImportCandidate is a skill a repository offers, found before its
+// files are read; Reason says why it cannot be imported, when that is
+// already known.
+type SkillImportCandidate struct {
+	Name       string
+	Path       string
+	SkillBytes int64
+	Reason     string
+}

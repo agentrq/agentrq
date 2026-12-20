@@ -223,6 +223,12 @@ type Host struct {
 	// settings, so a skill an add-on keeps never holds what an account's
 	// could not.
 	Skills SkillRules
+	// ImportSkills reads the skills a GitHub or GitLab link names for
+	// userID, as the account's own import does, and stores nothing: under
+	// the same rate limit, through the account's GitHub App or GitLab
+	// connection for a private repository. A refusal for the person is a
+	// *Refusal.
+	ImportSkills func(ctx context.Context, userID int64, r SkillImportRequest) (SkillImport, error)
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)
