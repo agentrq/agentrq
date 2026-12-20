@@ -13,8 +13,8 @@ import (
 )
 
 // TeamReadController is what a team's reads need beyond the owner-checked
-// methods. The System ones check nothing: controller/teamview calls them only
-// with workspaces and accounts its team check allowed.
+// methods. The System ones check nothing: the Teams add-on's teamview calls
+// them only with workspaces and accounts its team check allowed.
 type TeamReadController interface {
 	// SystemListTasksInWorkspaces is ListTasks over the given workspaces,
 	// whoever owns them, newest activity first.

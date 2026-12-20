@@ -16,8 +16,8 @@ import (
 	"strings"
 	"testing"
 
+	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
-	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"

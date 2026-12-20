@@ -1,4 +1,4 @@
-# Teams (`controller/team`, `repository/base/team.go`)
+# Teams (`addons/teams/team`, `addons/teams/teamrepo`)
 
 - **A team, invitation or member the caller cannot see answers 404, never 403 or 409.** A 403 tells a stranger the id exists; so would a version conflict, which is why `changeTeam` reads the membership before it reports one.
 - **Every member is equal: there are no roles.** Who may do what is decided outside AgentRQ, so no check here may grow one back. The last member leaving deletes the team.
@@ -15,7 +15,7 @@
 - **A team workspace is a `addon_teams_workspaces` row, and a share belongs to it by `team_workspace_id`, never by name.** A new share joins the one whose `name_key` (`teamview.WorkspaceKey`, computed in Go: SQLite's `LOWER` folds ASCII only) matches its name, or creates it under the team lock, so a rename later moves nothing. The row outlives its last share, so what it owns survives; it goes with the team.
 - **A workspace takes its agent's mission and self-learning note from one team at most** (`oneTeamText`, under a lock on the workspace row). A new share into a second team starts on its own text (`own_*`, stored negated: opt-in by default), and turning it on there is refused. The agent reads them only through `workspaceTexts` in `app`, so MCP clients need no new tool.
 
-## Team mode (`controller/teamview`, `handler/api/team_view.go`)
+## Team mode (`addons/teams/teamview`, `handler/api/team_view.go`)
 
 - **A read of one row passes `CanReadWorkspaceInTeam` on the row's own workspace; a read across the team takes its workspaces from `ListTeamWorkspaces` and nothing else.** Never select by a workspace id the client sent. `TeamWorkspaceInfo` after the check filters nothing on purpose: a second filter would hide a broken check from the mutation tests.
 - **After the check, read as the owner through the owner's own crud method** (`GetTask`, `GetMemory`, `GetAttachment`…). That is how a fork, an archive or storage behaves as it does for the owner. The `System*` crud methods check nothing: call them only with ids a check allowed.
@@ -28,4 +28,4 @@
 - **A file's link in team mode is the team's route** (`/api/v1/teams/:teamId/tasks/:taskId/attachments/:id`), in every response and event. The public `/storage` link has no session, so a teammate would keep the file after the share ends.
 - **Team task events go on the account stream as `team.<type>` with `teamId`.** The plain type would land in the Me pages, which list and cache the account's own tasks. Readers are queried at every event, never cached, so an unshare, a removal or an archive stops them at once. They are the readers of the task's current workspace: an event for a task that has moved since goes to no team.
 - **A team workspace's skills write activity only for create, delete, give and opt changes**: each writes a management activity and a `team.skill.*` event; a file save writes neither, or an agent's edits flood both. See [skills.md](skills.md).
-- **Every change that ends shares goes through `keeping` in `controller/team`** with the copies `crud.KeepTeamSkills` planned; a new path that ends a share without it drops the person's team skills. The team's own skills are deleted with the team, blobs purged after the commit.
+- **Every change that ends shares goes through `keeping` in `addons/teams/team`** with the copies `crud.KeepTeamSkills` planned; a new path that ends a share without it drops the person's team skills. The team's own skills are deleted with the team, blobs purged after the commit.
