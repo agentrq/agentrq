@@ -6,13 +6,13 @@
 // and records each change. The rules:
 //
 //   - A team is seen only by its members. To anyone else it does not exist:
-//     base.ErrNotFound, as for an id nobody has.
+//     addon.ErrNotFound, as for an id nobody has.
 //   - Every member is equal: any member renames the team, invites, revokes
 //     an invitation, removes a member and deletes the team. Who may do what
 //     is left to a system outside AgentRQ. The last member to leave deletes
 //     the team.
 //   - Every change names the team version it was made from, and is refused
-//     with entity.TeamVersionError when another change landed first. An
+//     with teamentity.TeamVersionError when another change landed first. An
 //     invitee accepting or declining names none: they never loaded the team.
 //   - Leaving or being removed unshares that member's workspaces from the
 //     team.
@@ -38,13 +38,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/audit"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/idgen"
-	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/gorm"
 )
 
 // maxName is the longest team name, in characters.
@@ -53,47 +52,47 @@ const maxName = 128
 // Controller runs teams for the signed-in account, userID. A change returns
 // the team's version after it.
 type Controller interface {
-	ListTeams(ctx context.Context, userID int64) ([]entity.Team, error)
-	CreateTeam(ctx context.Context, userID int64, name string) (entity.Team, error)
-	GetTeam(ctx context.Context, userID, teamID int64) (entity.Team, error)
-	RenameTeam(ctx context.Context, ch entity.TeamChange, name string) (entity.Team, error)
-	DeleteTeam(ctx context.Context, ch entity.TeamChange) error
+	ListTeams(ctx context.Context, userID int64) ([]teamentity.Team, error)
+	CreateTeam(ctx context.Context, userID int64, name string) (teamentity.Team, error)
+	GetTeam(ctx context.Context, userID, teamID int64) (teamentity.Team, error)
+	RenameTeam(ctx context.Context, ch teamentity.TeamChange, name string) (teamentity.Team, error)
+	DeleteTeam(ctx context.Context, ch teamentity.TeamChange) error
 
-	ListMembers(ctx context.Context, userID, teamID int64) (entity.TeamMembers, error)
+	ListMembers(ctx context.Context, userID, teamID int64) (teamentity.TeamMembers, error)
 	// RemoveMember removes a member; removing yourself is leaving.
-	RemoveMember(ctx context.Context, ch entity.TeamChange, memberID int64) (int64, error)
-	LeaveTeam(ctx context.Context, ch entity.TeamChange) error
+	RemoveMember(ctx context.Context, ch teamentity.TeamChange, memberID int64) (int64, error)
+	LeaveTeam(ctx context.Context, ch teamentity.TeamChange) error
 
-	ListTeamInvitations(ctx context.Context, userID, teamID int64) (entity.TeamInvitations, error)
-	CreateInvitation(ctx context.Context, ch entity.TeamChange, email string) (entity.CreateTeamInvitationResponse, error)
-	RevokeInvitation(ctx context.Context, ch entity.TeamChange, invitationID int64) (int64, error)
+	ListTeamInvitations(ctx context.Context, userID, teamID int64) (teamentity.TeamInvitations, error)
+	CreateInvitation(ctx context.Context, ch teamentity.TeamChange, email string) (teamentity.CreateTeamInvitationResponse, error)
+	RevokeInvitation(ctx context.Context, ch teamentity.TeamChange, invitationID int64) (int64, error)
 	// ListMyInvitations is the invitations waiting for the account's email.
-	ListMyInvitations(ctx context.Context, userID int64) ([]entity.TeamInvitation, error)
-	PreviewInvitation(ctx context.Context, userID int64, token string) (entity.TeamInvitationPreview, error)
+	ListMyInvitations(ctx context.Context, userID int64) ([]teamentity.TeamInvitation, error)
+	PreviewInvitation(ctx context.Context, userID int64, token string) (teamentity.TeamInvitationPreview, error)
 	// AcceptInvitation accepts by the link's token; AcceptInvitationByID from
 	// the account's own list. Either way the email must be the account's.
-	AcceptInvitation(ctx context.Context, userID int64, token string) (entity.Team, error)
-	AcceptInvitationByID(ctx context.Context, userID, invitationID int64) (entity.Team, error)
+	AcceptInvitation(ctx context.Context, userID int64, token string) (teamentity.Team, error)
+	AcceptInvitationByID(ctx context.Context, userID, invitationID int64) (teamentity.Team, error)
 	DeclineInvitation(ctx context.Context, userID, invitationID int64) error
 	// CountExpiredInvitations records each invitation that expired since the
 	// last sweep, once; it returns how many it counted.
 	CountExpiredInvitations(ctx context.Context) (int, error)
 
 	// ListActivities is a page of the team's changes, newest first.
-	ListActivities(ctx context.Context, req entity.ListTeamActivitiesRequest) (entity.TeamActivities, error)
+	ListActivities(ctx context.Context, req teamentity.ListTeamActivitiesRequest) (teamentity.TeamActivities, error)
 
-	ListShares(ctx context.Context, userID, workspaceID int64) ([]entity.WorkspaceShare, error)
-	ShareWorkspace(ctx context.Context, ch entity.TeamChange, workspaceID int64, parts entity.SharedParts) (entity.WorkspaceShare, error)
-	UnshareWorkspace(ctx context.Context, ch entity.TeamChange, workspaceID int64) (int64, error)
+	ListShares(ctx context.Context, userID, workspaceID int64) ([]teamentity.WorkspaceShare, error)
+	ShareWorkspace(ctx context.Context, ch teamentity.TeamChange, workspaceID int64, parts teamentity.SharedParts) (teamentity.WorkspaceShare, error)
+	UnshareWorkspace(ctx context.Context, ch teamentity.TeamChange, workspaceID int64) (int64, error)
 	// GetTeamWorkspaceTexts and SetTeamWorkspaceTexts are a team workspace's
 	// mission and self-learning note, for a member of its team.
-	GetTeamWorkspaceTexts(ctx context.Context, userID, teamID, teamWorkspaceID int64) (entity.TeamWorkspaceTexts, error)
-	SetTeamWorkspaceTexts(ctx context.Context, ch entity.TeamChange, rq entity.SetTeamWorkspaceTexts) (entity.TeamWorkspaceTexts, error)
+	GetTeamWorkspaceTexts(ctx context.Context, userID, teamID, teamWorkspaceID int64) (teamentity.TeamWorkspaceTexts, error)
+	SetTeamWorkspaceTexts(ctx context.Context, ch teamentity.TeamChange, rq teamentity.SetTeamWorkspaceTexts) (teamentity.TeamWorkspaceTexts, error)
 	// ListPanoShares, SharePanoDoc and UnsharePanoDoc are the account's own
 	// Pano doc's shares, as for a workspace's.
-	ListPanoShares(ctx context.Context, userID, docID int64) ([]entity.PanoDocShare, error)
-	SharePanoDoc(ctx context.Context, ch entity.TeamChange, docID int64) (entity.PanoDocShare, error)
-	UnsharePanoDoc(ctx context.Context, ch entity.TeamChange, docID int64) (int64, error)
+	ListPanoShares(ctx context.Context, userID, docID int64) ([]teamentity.PanoDocShare, error)
+	SharePanoDoc(ctx context.Context, ch teamentity.TeamChange, docID int64) (teamentity.PanoDocShare, error)
+	UnsharePanoDoc(ctx context.Context, ch teamentity.TeamChange, docID int64) (int64, error)
 
 	// CanReadTasksInTeam is the one check behind every read of a task in
 	// the team: the account is in the team, and the workspace, or the parent
@@ -102,57 +101,63 @@ type Controller interface {
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
 	// ListTeamWorkspaces is the workspaces shared with the team, and their
 	// forks, by shared name, each with the parts its share lets the team
-	// read; base.ErrNotFound unless the account is in it.
-	ListTeamWorkspaces(ctx context.Context, userID, teamID int64) ([]entity.TeamWorkspace, error)
+	// read; addon.ErrNotFound unless the account is in it.
+	ListTeamWorkspaces(ctx context.Context, userID, teamID int64) ([]teamentity.TeamWorkspace, error)
 }
 
 // Repository is what the controller reads and writes.
 type Repository interface {
 	InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error)
-	GetWorkspace(ctx context.Context, id int64, userID int64) (model.Workspace, error)
+	OwnWorkspace(ctx context.Context, id, userID int64) (teamrepo.Workspace, error)
 
-	CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, maxTeams int64, act model.TeamManagementActivity) error
-	GetTeam(ctx context.Context, id int64) (model.Team, error)
-	ListTeamsForUser(ctx context.Context, userID int64) ([]base.TeamWithCount, error)
+	CreateTeam(ctx context.Context, team teammodel.Team, first teammodel.TeamMember, maxTeams int64, act teammodel.TeamManagementActivity) error
+	GetTeam(ctx context.Context, id int64) (teammodel.Team, error)
+	ListTeamsForUser(ctx context.Context, userID int64) ([]teamrepo.TeamWithCount, error)
 	CountTeamMembers(ctx context.Context, teamID int64) (int64, error)
-	RenameTeam(ctx context.Context, teamID, callerID, version int64, name string, act model.TeamManagementActivity) (int64, error)
-	DeleteTeam(ctx context.Context, teamID, callerID, version int64, act model.TeamManagementActivity, keep base.TeamSkillCopies) ([]string, error)
-	GetTeamMember(ctx context.Context, teamID, userID int64) (model.TeamMember, error)
-	ListTeamMembers(ctx context.Context, teamID int64) ([]base.TeamMemberWithUser, error)
-	RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act model.TeamManagementActivity, deletedID int64, keep base.TeamSkillCopies) (int64, bool, []string, error)
-	CreateTeamInvitation(ctx context.Context, inv model.TeamInvitation, version int64, since time.Time, teamLimit, userLimit int64, act model.TeamManagementActivity) (int64, error)
-	ListTeamInvitations(ctx context.Context, teamID int64, now time.Time) ([]model.TeamInvitation, error)
-	ListInvitationsForEmail(ctx context.Context, email string, now time.Time) ([]model.TeamInvitation, error)
-	GetTeamInvitation(ctx context.Context, id int64) (model.TeamInvitation, error)
-	GetTeamInvitationByTokenHash(ctx context.Context, tokenHash string) (model.TeamInvitation, error)
-	RevokeTeamInvitation(ctx context.Context, teamID, callerID, version, id int64, act model.TeamManagementActivity) (int64, error)
-	DeclineTeamInvitation(ctx context.Context, teamID, id int64, act model.TeamManagementActivity) error
-	AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, maxTeams int64, act model.TeamManagementActivity) error
-	MarkExpiredTeamInvitations(ctx context.Context, now time.Time, limit int) ([]model.TeamInvitation, error)
-	SetWorkspaceShare(ctx context.Context, s model.WorkspaceShare, tw model.TeamWorkspace, ids func() int64, version int64, act model.TeamManagementActivity) (base.WorkspaceShareWithTeam, int64, error)
-	ListWorkspaceShares(ctx context.Context, workspaceID, userID int64) ([]base.WorkspaceShareWithTeam, error)
-	DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act model.TeamManagementActivity, keep base.TeamSkillCopies) (int64, error)
-	GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspaceID int64) (model.TeamWorkspace, error)
-	SetTeamWorkspaceTexts(ctx context.Context, tw model.TeamWorkspace, userID, version, fromWorkspaceID int64, act model.TeamManagementActivity) (model.TeamWorkspace, int64, error)
-	GetPanoDoc(ctx context.Context, userID, id int64, now time.Time) (model.PanoDoc, error)
-	SetPanoDocShare(ctx context.Context, s model.PanoDocShare, version int64, act model.TeamManagementActivity) (base.PanoDocShareWithTeam, int64, error)
-	ListPanoDocShares(ctx context.Context, docID, userID int64) ([]base.PanoDocShareWithTeam, error)
-	DeletePanoDocShare(ctx context.Context, docID, teamID, userID, version int64, act model.TeamManagementActivity) (int64, error)
-	ListTeamActivities(ctx context.Context, teamID int64, limit int, before int64) ([]base.TeamActivityRow, error)
+	RenameTeam(ctx context.Context, teamID, callerID, version int64, name string, act teammodel.TeamManagementActivity) (int64, error)
+	DeleteTeam(ctx context.Context, teamID, callerID, version int64, act teammodel.TeamManagementActivity, keep Keep) ([]string, error)
+	GetTeamMember(ctx context.Context, teamID, userID int64) (teammodel.TeamMember, error)
+	ListTeamMembers(ctx context.Context, teamID int64) ([]teamrepo.TeamMemberWithUser, error)
+	RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act teammodel.TeamManagementActivity, deletedID int64, keep Keep) (int64, bool, []string, error)
+	CreateTeamInvitation(ctx context.Context, inv teammodel.TeamInvitation, version int64, since time.Time, teamLimit, userLimit int64, act teammodel.TeamManagementActivity) (int64, error)
+	ListTeamInvitations(ctx context.Context, teamID int64, now time.Time) ([]teammodel.TeamInvitation, error)
+	ListInvitationsForEmail(ctx context.Context, email string, now time.Time) ([]teammodel.TeamInvitation, error)
+	GetTeamInvitation(ctx context.Context, id int64) (teammodel.TeamInvitation, error)
+	GetTeamInvitationByTokenHash(ctx context.Context, tokenHash string) (teammodel.TeamInvitation, error)
+	RevokeTeamInvitation(ctx context.Context, teamID, callerID, version, id int64, act teammodel.TeamManagementActivity) (int64, error)
+	DeclineTeamInvitation(ctx context.Context, teamID, id int64, act teammodel.TeamManagementActivity) error
+	AcceptTeamInvitation(ctx context.Context, id int64, member teammodel.TeamMember, now time.Time, maxTeams int64, act teammodel.TeamManagementActivity) error
+	MarkExpiredTeamInvitations(ctx context.Context, now time.Time, limit int) ([]teammodel.TeamInvitation, error)
+	SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare, tw teammodel.TeamWorkspace, ids func() int64, version int64, act teammodel.TeamManagementActivity) (teamrepo.WorkspaceShareWithTeam, int64, error)
+	ListWorkspaceShares(ctx context.Context, workspaceID, userID int64) ([]teamrepo.WorkspaceShareWithTeam, error)
+	DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act teammodel.TeamManagementActivity, keep Keep) (int64, error)
+	GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspaceID int64) (teammodel.TeamWorkspace, error)
+	SetTeamWorkspaceTexts(ctx context.Context, tw teammodel.TeamWorkspace, userID, version, fromWorkspaceID int64, act teammodel.TeamManagementActivity) (teammodel.TeamWorkspace, int64, error)
+	OwnPanoDoc(ctx context.Context, userID, docID int64, now time.Time) (teamrepo.PanoDoc, error)
+	SetPanoDocShare(ctx context.Context, s teammodel.PanoDocShare, version int64, act teammodel.TeamManagementActivity) (teamrepo.PanoDocShareWithTeam, int64, error)
+	ListPanoDocShares(ctx context.Context, docID, userID int64) ([]teamrepo.PanoDocShareWithTeam, error)
+	DeletePanoDocShare(ctx context.Context, docID, teamID, userID, version int64, act teammodel.TeamManagementActivity) (int64, error)
+	ListTeamActivities(ctx context.Context, teamID int64, limit int, before int64) ([]teamrepo.TeamActivityRow, error)
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
-	ListTeamWorkspaces(ctx context.Context, teamID int64) ([]base.TeamWorkspaceRow, error)
+	ListTeamWorkspaces(ctx context.Context, teamID int64) ([]teamrepo.TeamWorkspaceRow, error)
 }
 
+// Keep is the step of a change that ends shares which keeps the copies of
+// the team skills their owners lose: it runs in the change's transaction, at
+// the change's time.
+type Keep = func(tx *gorm.DB, at time.Time) error
+
 // SkillKeeper copies the team skills people are about to lose to their
-// accounts (crud.TeamSkillKeeper).
+// accounts: it writes the copies' files and plans the step that stores
+// them, which is teamrepo.ErrSkillsChanged when the skills changed since.
 type SkillKeeper interface {
-	KeepTeamSkills(ctx context.Context, sel base.TeamSkillsLeaving) (base.TeamSkillCopies, []string, error)
+	KeepTeamSkills(ctx context.Context, sel teamrepo.SkillsLeaving) (keep Keep, written []string, err error)
 	PurgeSkillBlobs(storageIDs []string)
 }
 
-// Publisher carries telemetry.
-type Publisher interface {
-	Publish(ctx context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error)
+// IDs makes ids, as addon.Host's NextID does.
+type IDs interface {
+	NextID() int64
 }
 
 // Accounts are addon.Host's reads of accounts and seats, which team code
@@ -166,8 +171,13 @@ type Accounts interface {
 // Params are a controller's dependencies.
 type Params struct {
 	Repository Repository
-	IDGen      idgen.Service
-	PubSub     Publisher
+	IDGen      IDs
+	// Count counts one of the team telemetry actions, as addon.Host's
+	// Count does; nil counts nothing.
+	Count func(ctx context.Context, c addon.Count)
+	// Emit tells of a change as addon.Host's Emit does: workspace.shared.
+	// nil tells of nothing.
+	Emit func(ctx context.Context, e addon.Event) error
 	// Skills keeps the team skills of whoever loses them.
 	Skills SkillKeeper
 	// Accounts reads accounts and the license's seats, as addon.Host does.
@@ -192,8 +202,9 @@ type Params struct {
 
 type controller struct {
 	repo      Repository
-	ids       idgen.Service
-	pubsub    Publisher
+	ids       IDs
+	count     func(ctx context.Context, c addon.Count)
+	emitEvent func(ctx context.Context, e addon.Event) error
 	skills    SkillKeeper
 	accounts  Accounts
 	mail      func(ctx context.Context, to, subject, body string) error
@@ -207,7 +218,7 @@ type controller struct {
 // New returns a teams controller.
 func New(p Params) Controller {
 	c := &controller{
-		repo: p.Repository, ids: p.IDGen, pubsub: p.PubSub, skills: p.Skills, accounts: p.Accounts, mail: p.Mail,
+		repo: p.Repository, ids: p.IDGen, count: p.Count, emitEvent: p.Emit, skills: p.Skills, accounts: p.Accounts, mail: p.Mail,
 		baseURL: strings.TrimRight(p.BaseURL, "/"), maxInvite: p.MaxInvitesPerDay,
 		maxByUser: p.MaxInvitesPerUserPerDay, maxTeams: p.MaxTeamsPerUser, now: p.Now,
 	}
@@ -217,24 +228,24 @@ func New(p Params) Controller {
 	return c
 }
 
-func teamErr(kind entity.TeamErrorKind, format string, a ...any) error {
-	return &entity.TeamError{Kind: kind, Message: fmt.Sprintf(format, a...)}
+func teamErr(kind teamentity.TeamErrorKind, format string, a ...any) error {
+	return &teamentity.TeamError{Kind: kind, Message: fmt.Sprintf(format, a...)}
 }
 
 // fromRepo turns a version conflict into the person's error, carrying the
 // team's version now.
 func fromRepo(err error) error {
-	var vc *base.TeamVersionConflict
+	var vc *teamrepo.TeamVersionConflict
 	if errors.As(err, &vc) {
-		return &entity.TeamVersionError{Version: vc.Current}
+		return &teamentity.TeamVersionError{Version: vc.Current}
 	}
-	var ti *base.TeamTextInUse
+	var ti *teamrepo.TeamTextInUse
 	if errors.As(err, &ti) {
 		what := "mission"
 		if ti.Note {
 			what = "self-learning strategy"
 		}
-		return teamErr(entity.TeamInvalid, "this workspace already uses the team %s of %s: turn it off there first", what, ti.TeamName)
+		return teamErr(teamentity.TeamInvalid, "this workspace already uses the team %s of %s: turn it off there first", what, ti.TeamName)
 	}
 	return err
 }
@@ -244,98 +255,96 @@ func fromRepo(err error) error {
 func cleanName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > maxName {
-		return "", teamErr(entity.TeamInvalid, "a team name is 1 to %d characters", maxName)
+		return "", teamErr(teamentity.TeamInvalid, "a team name is 1 to %d characters", maxName)
 	}
 	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return "", teamErr(entity.TeamInvalid, "a team name is one line of text")
+		return "", teamErr(teamentity.TeamInvalid, "a team name is one line of text")
 	}
 	return name, nil
 }
 
 // activity is a new activity row, made now; the repository fills in what
 // the change was.
-func (c *controller) activity() model.TeamManagementActivity {
-	return model.TeamManagementActivity{ID: c.ids.NextID(), CreatedAt: c.now()}
+func (c *controller) activity() teammodel.TeamManagementActivity {
+	return teammodel.TeamManagementActivity{ID: c.ids.NextID(), CreatedAt: c.now()}
 }
 
-func (c *controller) emit(ctx context.Context, action entity.Action, userID, workspaceID, resourceID int64) {
-	if c.pubsub == nil {
+// emit counts one of the team telemetry actions a person took.
+func (c *controller) emit(ctx context.Context, action string, userID, workspaceID int64) {
+	if c.count == nil {
 		return
 	}
-	_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
-		Action: action, WorkspaceID: workspaceID, UserID: userID, ResourceType: entity.ResourceTeam,
-		ResourceID: resourceID, Actor: entity.ActorHuman, Origin: entity.OriginAPI,
-	}})
+	c.count(ctx, addon.Count{Action: action, UserID: userID, WorkspaceID: workspaceID, Actor: "human"})
 }
 
-func (c *controller) ListTeams(ctx context.Context, userID int64) ([]entity.Team, error) {
+func (c *controller) ListTeams(ctx context.Context, userID int64) ([]teamentity.Team, error) {
 	rows, err := c.repo.ListTeamsForUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]entity.Team, len(rows))
+	out := make([]teamentity.Team, len(rows))
 	for i, t := range rows {
-		out[i] = entity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: t.MemberCount, CreatedAt: t.CreatedAt}
+		out[i] = teamentity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: t.MemberCount, CreatedAt: t.CreatedAt}
 	}
 	return out, nil
 }
 
-func (c *controller) CreateTeam(ctx context.Context, userID int64, name string) (entity.Team, error) {
+func (c *controller) CreateTeam(ctx context.Context, userID int64, name string) (teamentity.Team, error) {
 	name, err := cleanName(name)
 	if err != nil {
-		return entity.Team{}, err
+		return teamentity.Team{}, err
 	}
 	now := c.now()
-	team := model.Team{ID: c.ids.NextID(), Name: name, CreatedAt: now, UpdatedAt: now}
-	first := model.TeamMember{ID: c.ids.NextID(), TeamID: team.ID, UserID: userID, CreatedAt: now, UpdatedAt: now}
+	team := teammodel.Team{ID: c.ids.NextID(), Name: name, CreatedAt: now, UpdatedAt: now}
+	first := teammodel.TeamMember{ID: c.ids.NextID(), TeamID: team.ID, UserID: userID, CreatedAt: now, UpdatedAt: now}
 	act := c.activity()
 	act.ActorUserID = userID
 	if err := c.repo.CreateTeam(ctx, team, first, int64(c.maxTeams), act); err != nil {
-		return entity.Team{}, c.teamCap(err)
+		return teamentity.Team{}, c.teamCap(err)
 	}
-	c.emit(ctx, entity.ActionTeamCreate, userID, 0, team.ID)
-	return entity.Team{ID: team.ID, Name: name, Version: 1, MemberCount: 1, CreatedAt: now}, nil
+	c.emit(ctx, teamentity.CountTeamCreate, userID, 0)
+	return teamentity.Team{ID: team.ID, Name: name, Version: 1, MemberCount: 1, CreatedAt: now}, nil
 }
 
-// teamCap turns the repository's base.ErrTeamCapReached into the person's
+// teamCap turns the repository's teamrepo.ErrTeamCapReached into the person's
 // error, and returns any other as it is.
 func (c *controller) teamCap(err error) error {
-	if errors.Is(err, base.ErrTeamCapReached) {
-		return &entity.TeamError{
-			Kind: entity.TeamForbidden, Reason: entity.TeamLimitReason,
+	if errors.Is(err, teamrepo.ErrTeamCapReached) {
+		return &teamentity.TeamError{
+			Kind: teamentity.TeamForbidden, Reason: teamentity.TeamLimitReason,
 			Message: fmt.Sprintf("you are in the most teams this server allows (%d): leave one first", c.maxTeams),
 		}
 	}
 	return err
 }
 
-// member is base.ErrNotFound unless the account is in the team.
+// member is addon.ErrNotFound unless the account is in the team.
 func (c *controller) member(ctx context.Context, userID, teamID int64) error {
 	_, err := c.repo.GetTeamMember(ctx, teamID, userID)
 	return err
 }
 
 // team is the team as its members see it.
-func (c *controller) team(ctx context.Context, teamID int64) (entity.Team, error) {
+func (c *controller) team(ctx context.Context, teamID int64) (teamentity.Team, error) {
 	t, err := c.repo.GetTeam(ctx, teamID)
 	if err != nil {
-		return entity.Team{}, err
+		return teamentity.Team{}, err
 	}
 	n, err := c.repo.CountTeamMembers(ctx, teamID)
 	if err != nil {
-		return entity.Team{}, err
+		return teamentity.Team{}, err
 	}
-	return entity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: n, CreatedAt: t.CreatedAt}, nil
+	return teamentity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: n, CreatedAt: t.CreatedAt}, nil
 }
 
-func (c *controller) GetTeam(ctx context.Context, userID, teamID int64) (entity.Team, error) {
+func (c *controller) GetTeam(ctx context.Context, userID, teamID int64) (teamentity.Team, error) {
 	if err := c.member(ctx, userID, teamID); err != nil {
-		return entity.Team{}, err
+		return teamentity.Team{}, err
 	}
 	return c.team(ctx, teamID)
 }
 
-// version is the team's version now; base.ErrNotFound when it is gone.
+// version is the team's version now; addon.ErrNotFound when it is gone.
 func (c *controller) version(ctx context.Context, teamID int64) (int64, error) {
 	t, err := c.repo.GetTeam(ctx, teamID)
 	return t.Version, err
@@ -343,26 +352,26 @@ func (c *controller) version(ctx context.Context, teamID int64) (int64, error) {
 
 // RenameTeam answers the team at the version the rename made, which a
 // change landing right after must not move.
-func (c *controller) RenameTeam(ctx context.Context, ch entity.TeamChange, name string) (entity.Team, error) {
+func (c *controller) RenameTeam(ctx context.Context, ch teamentity.TeamChange, name string) (teamentity.Team, error) {
 	name, err := cleanName(name)
 	if err != nil {
-		return entity.Team{}, err
+		return teamentity.Team{}, err
 	}
 	next, err := c.repo.RenameTeam(ctx, ch.TeamID, ch.UserID, ch.Version, name, c.activity())
 	if err != nil {
-		return entity.Team{}, fromRepo(err)
+		return teamentity.Team{}, fromRepo(err)
 	}
 	audit.SuccessFromContext(ctx, audit.TeamRename).Str("team_id", monoflake.ID(ch.TeamID).String()).Msg("team renamed")
 	t, err := c.team(ctx, ch.TeamID)
 	if err != nil {
-		return entity.Team{}, err
+		return teamentity.Team{}, err
 	}
 	t.Name, t.Version = name, next
 	return t, nil
 }
 
-func (c *controller) DeleteTeam(ctx context.Context, ch entity.TeamChange) error {
-	return c.keeping(ctx, base.TeamSkillsLeaving{TeamID: ch.TeamID}, func(keep base.TeamSkillCopies) ([]string, error) {
+func (c *controller) DeleteTeam(ctx context.Context, ch teamentity.TeamChange) error {
+	return c.keeping(ctx, teamrepo.SkillsLeaving{TeamID: ch.TeamID}, func(keep Keep) ([]string, error) {
 		return c.repo.DeleteTeam(ctx, ch.TeamID, ch.UserID, ch.Version, c.activity(), keep)
 	})
 }
@@ -375,7 +384,7 @@ const keepTries = 3
 // the team skills their owners keep, and purges the blobs it returns once it
 // has committed. The copies are planned and written first, and dropped if
 // the change fails; planned again if the skills changed meanwhile.
-func (c *controller) keeping(ctx context.Context, sel base.TeamSkillsLeaving, change func(base.TeamSkillCopies) ([]string, error)) error {
+func (c *controller) keeping(ctx context.Context, sel teamrepo.SkillsLeaving, change func(Keep) ([]string, error)) error {
 	for try := 1; ; try++ {
 		keep, written, err := c.skills.KeepTeamSkills(ctx, sel)
 		if err != nil {
@@ -384,11 +393,11 @@ func (c *controller) keeping(ctx context.Context, sel base.TeamSkillsLeaving, ch
 		purge, err := change(keep)
 		if err != nil {
 			c.skills.PurgeSkillBlobs(written)
-			if errors.Is(err, base.ErrTeamSkillsChanged) {
+			if errors.Is(err, teamrepo.ErrSkillsChanged) {
 				if try < keepTries {
 					continue
 				}
-				return teamErr(entity.TeamConflict, "the team's skills kept changing while their copies were made: try again")
+				return teamErr(teamentity.TeamConflict, "the team's skills kept changing while their copies were made: try again")
 			}
 			return fromRepo(err)
 		}
@@ -397,30 +406,30 @@ func (c *controller) keeping(ctx context.Context, sel base.TeamSkillsLeaving, ch
 	}
 }
 
-func (c *controller) ListMembers(ctx context.Context, userID, teamID int64) (entity.TeamMembers, error) {
+func (c *controller) ListMembers(ctx context.Context, userID, teamID int64) (teamentity.TeamMembers, error) {
 	if err := c.member(ctx, userID, teamID); err != nil {
-		return entity.TeamMembers{}, err
+		return teamentity.TeamMembers{}, err
 	}
 	rows, err := c.repo.ListTeamMembers(ctx, teamID)
 	if err != nil {
-		return entity.TeamMembers{}, err
+		return teamentity.TeamMembers{}, err
 	}
 	v, err := c.version(ctx, teamID)
 	if err != nil {
-		return entity.TeamMembers{}, err
+		return teamentity.TeamMembers{}, err
 	}
-	out := entity.TeamMembers{Members: make([]entity.TeamMember, len(rows)), Version: v}
+	out := teamentity.TeamMembers{Members: make([]teamentity.TeamMember, len(rows)), Version: v}
 	for i, m := range rows {
-		out.Members[i] = entity.TeamMember{UserID: m.UserID, Name: m.Name, Email: m.Email, Picture: m.Picture, JoinedAt: m.CreatedAt}
+		out.Members[i] = teamentity.TeamMember{UserID: m.UserID, Name: m.Name, Email: m.Email, Picture: m.Picture, JoinedAt: m.CreatedAt}
 	}
 	return out, nil
 }
 
 // RemoveMember leaves the membership checks to the repository, which reads
 // them under the team's lock.
-func (c *controller) RemoveMember(ctx context.Context, ch entity.TeamChange, memberID int64) (int64, error) {
+func (c *controller) RemoveMember(ctx context.Context, ch teamentity.TeamChange, memberID int64) (int64, error) {
 	var next int64
-	err := c.keeping(ctx, base.TeamSkillsLeaving{TeamID: ch.TeamID, UserID: memberID}, func(keep base.TeamSkillCopies) ([]string, error) {
+	err := c.keeping(ctx, teamrepo.SkillsLeaving{TeamID: ch.TeamID, UserID: memberID}, func(keep Keep) ([]string, error) {
 		n, _, purge, err := c.repo.RemoveTeamMember(ctx, ch.TeamID, ch.UserID, memberID, ch.Version, c.activity(), c.ids.NextID(), keep)
 		next = n
 		return purge, err
@@ -428,7 +437,7 @@ func (c *controller) RemoveMember(ctx context.Context, ch entity.TeamChange, mem
 	return next, err
 }
 
-func (c *controller) LeaveTeam(ctx context.Context, ch entity.TeamChange) error {
+func (c *controller) LeaveTeam(ctx context.Context, ch teamentity.TeamChange) error {
 	_, err := c.RemoveMember(ctx, ch, ch.UserID)
 	return err
 }
@@ -440,9 +449,9 @@ const (
 	defaultActivities = 20
 )
 
-func (c *controller) ListActivities(ctx context.Context, req entity.ListTeamActivitiesRequest) (entity.TeamActivities, error) {
+func (c *controller) ListActivities(ctx context.Context, req teamentity.ListTeamActivitiesRequest) (teamentity.TeamActivities, error) {
 	if err := c.member(ctx, req.UserID, req.TeamID); err != nil {
-		return entity.TeamActivities{}, err
+		return teamentity.TeamActivities{}, err
 	}
 	limit := req.Limit
 	if limit <= 0 {
@@ -450,21 +459,21 @@ func (c *controller) ListActivities(ctx context.Context, req entity.ListTeamActi
 	}
 	rows, err := c.repo.ListTeamActivities(ctx, req.TeamID, min(limit, maxActivities), req.Before)
 	if err != nil {
-		return entity.TeamActivities{}, err
+		return teamentity.TeamActivities{}, err
 	}
 	v, err := c.version(ctx, req.TeamID)
 	if err != nil {
-		return entity.TeamActivities{}, err
+		return teamentity.TeamActivities{}, err
 	}
-	out := entity.TeamActivities{Activities: make([]entity.TeamActivity, len(rows)), Version: v}
+	out := teamentity.TeamActivities{Activities: make([]teamentity.TeamActivity, len(rows)), Version: v}
 	for i, r := range rows {
-		a := entity.TeamActivity{
+		a := teamentity.TeamActivity{
 			ID: r.ID, Action: r.Action, CreatedAt: r.CreatedAt,
-			Actor:   entity.TeamOwner{UserID: r.ActorUserID, Name: r.ActorName, Picture: r.ActorPicture},
+			Actor:   teamentity.TeamOwner{UserID: r.ActorUserID, Name: r.ActorName, Picture: r.ActorPicture},
 			Details: map[string]string{},
 		}
 		if r.TargetUserID != nil {
-			a.Target = entity.TeamOwner{UserID: *r.TargetUserID, Name: r.TargetName, Picture: r.TargetPicture}
+			a.Target = teamentity.TeamOwner{UserID: *r.TargetUserID, Name: r.TargetName, Picture: r.TargetPicture}
 		}
 		if r.TargetEmail != nil {
 			a.TargetEmail = *r.TargetEmail

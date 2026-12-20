@@ -26,6 +26,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentworkspace"
@@ -587,10 +588,11 @@ func New(cfg Config) (*App, error) {
 	})
 	hookCtrl.Start(appCtx)
 	teamCtrl := team.New(team.Params{
-		Repository:              repo,
+		Repository:              base.TeamStore(db),
 		IDGen:                   ids,
-		PubSub:                  pubsubSvc,
-		Skills:                  crudCtrl,
+		Count:                   addonevent.TeamCount(pubsubSvc),
+		Emit:                    func(ctx context.Context, e addon.Event) error { return addonevent.Publish(ctx, pubsubSvc, e) },
+		Skills:                  crud.KeepingSteps{Keeper: crudCtrl},
 		Accounts:                addOnSvc.taskReads(),
 		Mail:                    invitationMail(cfg.Teams.EmailInvites, cfg.SMTP, smtpSvc, addOnSvc),
 		BaseURL:                 cfg.App.BaseURL,
@@ -603,8 +605,8 @@ func New(cfg Config) (*App, error) {
 		Teams:      teamCtrl,
 		Tasks:      addOnSvc,
 		Reads:      addOnSvc.taskReads(),
-		Repository: repo,
-		PubSub:     pubsubSvc,
+		Repository: base.TeamStore(db),
+		Count:      addonevent.TeamCount(pubsubSvc),
 	})
 	// Agents read the docs add-ons let their account read too, by id: those
 	// shared with its teams.

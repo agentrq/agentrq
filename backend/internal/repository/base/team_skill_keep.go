@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"errors"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"maps"
 	"sort"
 	"strings"
@@ -19,14 +20,16 @@ import (
 
 // ErrTeamSkillsChanged is a copy of the team skills a person is losing that
 // no longer matches them, or their own skills' names: plan it again.
-const ErrTeamSkillsChanged err = "the team skills to keep changed"
+const ErrTeamSkillsChanged = teamrepo.ErrSkillsChanged
 
 // TeamSkillsLeaving names the shares about to end: every one of a team's,
 // with UserID one member's, with WorkspaceID one workspace's.
-type TeamSkillsLeaving struct {
-	TeamID      int64
-	UserID      int64
-	WorkspaceID int64
+type TeamSkillsLeaving = teamrepo.SkillsLeaving
+
+// KeepStep is the step of a change that ends the shares sel names which
+// keeps copies, run in the change's transaction at the change's time.
+func KeepStep(sel TeamSkillsLeaving, copies TeamSkillCopies) func(tx *gorm.DB, at time.Time) error {
+	return func(tx *gorm.DB, at time.Time) error { return keepTeamSkills(tx, sel, copies, at) }
 }
 
 // TeamSkillToKeep is a team skill a workspace whose share is ending is opted

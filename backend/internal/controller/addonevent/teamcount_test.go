@@ -1,0 +1,49 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package addonevent
+
+import (
+	"context"
+	"reflect"
+	"testing"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+)
+
+// Every team telemetry action Teams counts is one of the server's team
+// actions, under the same name, and the other way round.
+func TestTeamCountNamesEveryTeamAction(t *testing.T) {
+	if len(teamActions) != len(teamentity.Telemetry) {
+		t.Fatalf("the server has %d team actions, Teams counts %d", len(teamActions), len(teamentity.Telemetry))
+	}
+	for _, name := range teamentity.Telemetry {
+		a, ok := teamActions[name]
+		if !ok || a.String() != name {
+			t.Errorf("Teams counts %s, which the server names %v", name, a)
+		}
+	}
+}
+
+// A count is published as the server's own team action was: about a team,
+// on a REST request, by the actor counted.
+func TestTeamCountPublishesTheTeamAction(t *testing.T) {
+	b := &bus{}
+	count := TeamCount(b)
+	count(context.Background(), addon.Count{Action: teamentity.CountTeamCreate, UserID: 1, Actor: "human"})
+	count(context.Background(), addon.Count{Action: teamentity.CountTeammateMemoryView, UserID: 2, WorkspaceID: 3, Actor: "human"})
+	count(context.Background(), addon.Count{Action: teamentity.CountTeamGitSyncPush, UserID: 4, Actor: "agent"})
+	count(context.Background(), addon.Count{Action: "team_unknown", UserID: 5, Actor: "human"})
+	count(context.Background(), addon.Count{Action: teamentity.CountTeamCreate, UserID: 6, Actor: "robot"})
+	want := []entity.CRUDEvent{
+		{Action: entity.ActionTeamCreate, UserID: 1, ResourceType: entity.ResourceTeam, Actor: entity.ActorHuman, Origin: entity.OriginAPI},
+		{Action: entity.ActionTeammateMemoryView, UserID: 2, WorkspaceID: 3, ResourceType: entity.ResourceTeam, Actor: entity.ActorHuman, Origin: entity.OriginAPI},
+		{Action: entity.ActionTeamGitSyncPush, UserID: 4, ResourceType: entity.ResourceTeam, Actor: entity.ActorAgent, Origin: entity.OriginAPI},
+	}
+	if !reflect.DeepEqual(b.seen, want) {
+		t.Errorf("published %+v, want %+v", b.seen, want)
+	}
+}

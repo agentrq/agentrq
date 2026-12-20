@@ -122,7 +122,7 @@ func TestASharedPanoDocIsReadOnlyWhileShared(t *testing.T) {
 			t.Errorf("Bob's doc is still shared after his removal: %+v", shares)
 		}
 
-		if _, err := f.repo.DeletePanoDoc(f.ctx, alice, 500); err != nil {
+		if _, err := base.New(testConn{f.db}).DeletePanoDoc(f.ctx, alice, 500); err != nil {
 			t.Fatal(err)
 		}
 		var n int64

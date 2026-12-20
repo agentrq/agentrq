@@ -8,6 +8,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -141,7 +144,7 @@ type fixture struct {
 	t      *testing.T
 	ctx    context.Context
 	db     *gorm.DB
-	repo   base.Repository
+	repo   *teamrepo.Repo
 	c      Controller
 	now    time.Time
 	mail   *mailbox
@@ -159,14 +162,15 @@ type keeper struct {
 	purged [][]string
 }
 
-func (k *keeper) KeepTeamSkills(_ context.Context, sel base.TeamSkillsLeaving) (base.TeamSkillCopies, []string, error) {
+func (k *keeper) KeepTeamSkills(_ context.Context, sel base.TeamSkillsLeaving) (Keep, []string, error) {
 	k.asked = append(k.asked, sel)
 	if len(k.plans) == 0 {
-		return base.TeamSkillCopies{}, nil, nil
+		return base.KeepStep(sel, base.TeamSkillCopies{}), nil, nil
 	}
 	plan := k.plans[0]
 	k.plans = k.plans[1:]
-	return plan()
+	copies, written, err := plan()
+	return base.KeepStep(sel, copies), written, err
 }
 
 func (k *keeper) PurgeSkillBlobs(ids []string) { k.purged = append(k.purged, ids) }
@@ -211,9 +215,11 @@ func newFixture(t *testing.T, db *gorm.DB, opts ...option) *fixture {
 			t.Fatal(err)
 		}
 	}
-	f := &fixture{t: t, ctx: context.Background(), db: db, repo: base.New(testConn{db}), now: t0, events: &events{}, ids: &sequence{}, keeper: &keeper{}}
+	f := &fixture{t: t, ctx: context.Background(), db: db, repo: base.TeamStore(testConn{db}), now: t0, events: &events{}, ids: &sequence{}, keeper: &keeper{}}
 	p := Params{
-		Repository: f.repo, IDGen: f.ids, PubSub: f.events, Skills: f.keeper, BaseURL: "https://agentrq.example/",
+		Repository: f.repo, IDGen: f.ids, Skills: f.keeper,
+		Count: addonevent.TeamCount(f.events),
+		Emit:  func(ctx context.Context, e addon.Event) error { return addonevent.Publish(ctx, f.events, e) }, BaseURL: "https://agentrq.example/",
 		MaxInvitesPerDay: 10, Now: func() time.Time { return f.now },
 	}
 	s := setup{Params: &p}
@@ -221,7 +227,7 @@ func newFixture(t *testing.T, db *gorm.DB, opts ...option) *fixture {
 		o(&s)
 	}
 	// Accounts and seats are read as the add-on host reads them.
-	p.Accounts = addonread.New(nil, f.repo, s.license)
+	p.Accounts = addonread.New(nil, base.New(testConn{db}), s.license)
 	if s.mail != nil {
 		p.Mail, f.mail = s.mail.mail, s.mail
 	}

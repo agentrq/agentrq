@@ -16,14 +16,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// sent is the events of action, as "user team".
+// sent is the events of action, as "user".
 func (e *events) sent(action entity.Action) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := []string{}
 	for _, ev := range e.seen {
 		if ev.Action == action {
-			out = append(out, fmt.Sprintf("%d %d", ev.UserID, ev.ResourceID))
+			out = append(out, fmt.Sprint(ev.UserID))
 			if ev.WorkspaceID != 0 || ev.ResourceType != entity.ResourceTeam {
 				panic(fmt.Sprintf("%s carries workspace %d, resource %s", action, ev.WorkspaceID, ev.ResourceType))
 			}
@@ -47,13 +47,13 @@ func TestAnInvitationEmailIsCountedSentOrFailed(t *testing.T) {
 	each(t, func(f *fixture) {
 		m.err = nil
 		// The fixture's own invitations were emailed, by Alice.
-		expectSent(t, f, entity.ActionTeamInviteEmailSent, fmt.Sprintf("%d %d", alice, f.team), fmt.Sprintf("%d %d", alice, f.team))
+		expectSent(t, f, entity.ActionTeamInviteEmailSent, fmt.Sprint(alice), fmt.Sprint(alice))
 		must(f.c.CreateInvitation(f.ctx, f.ch(bob), "dave@example.com"))
 		m.err = errors.New("network unreachable")
 		must(f.c.CreateInvitation(f.ctx, f.ch(carol), "eve@example.com"))
 		m.err = nil
-		expectSent(t, f, entity.ActionTeamInviteEmailSent, fmt.Sprintf("%d %d", alice, f.team), fmt.Sprintf("%d %d", alice, f.team), fmt.Sprintf("%d %d", bob, f.team))
-		expectSent(t, f, entity.ActionTeamInviteEmailFailed, fmt.Sprintf("%d %d", carol, f.team))
+		expectSent(t, f, entity.ActionTeamInviteEmailSent, fmt.Sprint(alice), fmt.Sprint(alice), fmt.Sprint(bob))
+		expectSent(t, f, entity.ActionTeamInviteEmailFailed, fmt.Sprint(carol))
 	}, withMailer(m))
 }
 
@@ -73,7 +73,7 @@ func TestARevokeIsCountedOnceDone(t *testing.T) {
 		expectSent(t, f, entity.ActionTeamInviteRevoke)
 		must(f.c.RevokeInvitation(f.ctx, f.ch(carol), rs.Invitation.ID))
 		_, _ = f.c.RevokeInvitation(f.ctx, f.ch(carol), rs.Invitation.ID)
-		expectSent(t, f, entity.ActionTeamInviteRevoke, fmt.Sprintf("%d %d", carol, f.team))
+		expectSent(t, f, entity.ActionTeamInviteRevoke, fmt.Sprint(carol))
 	})
 }
 
@@ -84,7 +84,7 @@ func TestADeclineIsCountedOnceDone(t *testing.T) {
 		expectSent(t, f, entity.ActionTeamInviteDecline)
 		expectOK(t, "Dave declining", f.c.DeclineInvitation(f.ctx, dave, rs.Invitation.ID))
 		_ = f.c.DeclineInvitation(f.ctx, dave, rs.Invitation.ID)
-		expectSent(t, f, entity.ActionTeamInviteDecline, fmt.Sprintf("%d %d", dave, f.team))
+		expectSent(t, f, entity.ActionTeamInviteDecline, fmt.Sprint(dave))
 
 		// The repository failing is no decline.
 		rs = must(f.c.CreateInvitation(f.ctx, f.ch(bob), "eve@example.com"))
@@ -92,7 +92,7 @@ func TestADeclineIsCountedOnceDone(t *testing.T) {
 		if err := f.c.DeclineInvitation(f.ctx, eve, rs.Invitation.ID); !errors.Is(err, errDB) {
 			t.Errorf("declining with the database down returned %v", err)
 		}
-		expectSent(t, f, entity.ActionTeamInviteDecline, fmt.Sprintf("%d %d", dave, f.team))
+		expectSent(t, f, entity.ActionTeamInviteDecline, fmt.Sprint(dave))
 	})
 }
 
@@ -120,7 +120,7 @@ func TestTheSweepCountsEachExpiredInvitationOnce(t *testing.T) {
 			t.Errorf("the sweep at the expiry counted %d, want Dave's, the re-invited and the late declined", n)
 		}
 		expectSent(t, f, entity.ActionTeamInviteExpire,
-			fmt.Sprintf("%d %d", bob, f.team), fmt.Sprintf("%d %d", carol, f.team), fmt.Sprintf("%d %d", alice, f.team))
+			fmt.Sprint(bob), fmt.Sprint(carol), fmt.Sprint(alice))
 		if n := must(f.c.CountExpiredInvitations(f.ctx)); n != 0 {
 			t.Errorf("sweeping again counted %d", n)
 		}

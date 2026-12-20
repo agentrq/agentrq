@@ -7,6 +7,7 @@ package team
 import (
 	"context"
 	"errors"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func (f failing) RenameTeam(ctx context.Context, teamID, callerID, version int64
 	return f.Repository.RenameTeam(ctx, teamID, callerID, version, name, act)
 }
 
-func (f failing) DeleteTeam(ctx context.Context, teamID, callerID, version int64, act model.TeamManagementActivity, keep base.TeamSkillCopies) ([]string, error) {
+func (f failing) DeleteTeam(ctx context.Context, teamID, callerID, version int64, act model.TeamManagementActivity, keep Keep) ([]string, error) {
 	if f.method == "DeleteTeam" {
 		return nil, errDB
 	}
@@ -70,7 +71,7 @@ func (f failing) ListTeamMembers(ctx context.Context, teamID int64) ([]base.Team
 	return f.Repository.ListTeamMembers(ctx, teamID)
 }
 
-func (f failing) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act model.TeamManagementActivity, deletedID int64, keep base.TeamSkillCopies) (int64, bool, []string, error) {
+func (f failing) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act model.TeamManagementActivity, deletedID int64, keep Keep) (int64, bool, []string, error) {
 	if f.method == "RemoveTeamMember" {
 		return 0, false, nil, errDB
 	}
@@ -140,18 +141,18 @@ func (f failing) SetWorkspaceShare(ctx context.Context, s model.WorkspaceShare, 
 	return f.Repository.SetWorkspaceShare(ctx, s, tw, ids, version, act)
 }
 
-func (f failing) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act model.TeamManagementActivity, keep base.TeamSkillCopies) (int64, error) {
+func (f failing) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act model.TeamManagementActivity, keep Keep) (int64, error) {
 	if f.method == "DeleteWorkspaceShare" {
 		return 0, errDB
 	}
 	return f.Repository.DeleteWorkspaceShare(ctx, workspaceID, teamID, userID, version, act, keep)
 }
 
-func (f failing) GetPanoDoc(ctx context.Context, userID, id int64, now time.Time) (model.PanoDoc, error) {
-	if f.method == "GetPanoDoc" {
-		return model.PanoDoc{}, errDB
+func (f failing) OwnPanoDoc(ctx context.Context, userID, id int64, now time.Time) (teamrepo.PanoDoc, error) {
+	if f.method == "OwnPanoDoc" {
+		return teamrepo.PanoDoc{}, errDB
 	}
-	return f.Repository.GetPanoDoc(ctx, userID, id, now)
+	return f.Repository.OwnPanoDoc(ctx, userID, id, now)
 }
 
 func (f failing) ListPanoDocShares(ctx context.Context, docID, userID int64) ([]base.PanoDocShareWithTeam, error) {
@@ -189,11 +190,11 @@ func (f failing) GetTeamMember(ctx context.Context, teamID, userID int64) (model
 	return f.Repository.GetTeamMember(ctx, teamID, userID)
 }
 
-func (f failing) GetWorkspace(ctx context.Context, id, userID int64) (model.Workspace, error) {
-	if f.method == "GetWorkspace" {
-		return model.Workspace{}, errDB
+func (f failing) OwnWorkspace(ctx context.Context, id, userID int64) (teamrepo.Workspace, error) {
+	if f.method == "OwnWorkspace" {
+		return teamrepo.Workspace{}, errDB
 	}
-	return f.Repository.GetWorkspace(ctx, id, userID)
+	return f.Repository.OwnWorkspace(ctx, id, userID)
 }
 
 func (f failing) CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error) {
@@ -340,11 +341,11 @@ func TestRepositoryFailuresReachTheCaller(t *testing.T) {
 			workspace(f)
 			return errOf(f.c.ListShares(f.ctx, alice, 100))
 		}},
-		{"reading a workspace to list its shares", "GetWorkspace", func(f *fixture) error {
+		{"reading a workspace to list its shares", "OwnWorkspace", func(f *fixture) error {
 			workspace(f)
 			return errOf(f.c.ListShares(f.ctx, alice, 100))
 		}},
-		{"reading a workspace to share", "GetWorkspace", func(f *fixture) error {
+		{"reading a workspace to share", "OwnWorkspace", func(f *fixture) error {
 			workspace(f)
 			return errOf(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, allParts))
 		}},
@@ -355,7 +356,7 @@ func TestRepositoryFailuresReachTheCaller(t *testing.T) {
 		{"reading a workspace to unshare", "", func(f *fixture) error {
 			workspace(f)
 			must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, allParts))
-			f.c.(*controller).repo = failing{f.repo, "GetWorkspace"}
+			f.c.(*controller).repo = failing{f.repo, "OwnWorkspace"}
 			return errOf(f.c.UnshareWorkspace(f.ctx, f.ch(alice), 100))
 		}},
 		{"deleting a share", "", func(f *fixture) error {
@@ -367,7 +368,7 @@ func TestRepositoryFailuresReachTheCaller(t *testing.T) {
 		{"checking a team read", "CanReadTasksInTeam", func(f *fixture) error {
 			return errOf(f.c.CanReadTasksInTeam(f.ctx, alice, f.team, 100))
 		}},
-		{"reading a doc to list its shares", "GetPanoDoc", func(f *fixture) error {
+		{"reading a doc to list its shares", "OwnPanoDoc", func(f *fixture) error {
 			f.panoDoc(500, alice, "Plan")
 			return errOf(f.c.ListPanoShares(f.ctx, alice, 500))
 		}},
@@ -375,7 +376,7 @@ func TestRepositoryFailuresReachTheCaller(t *testing.T) {
 			f.panoDoc(500, alice, "Plan")
 			return errOf(f.c.ListPanoShares(f.ctx, alice, 500))
 		}},
-		{"reading a doc to share", "GetPanoDoc", func(f *fixture) error {
+		{"reading a doc to share", "OwnPanoDoc", func(f *fixture) error {
 			f.panoDoc(500, alice, "Plan")
 			return errOf(f.c.SharePanoDoc(f.ctx, f.ch(alice), 500))
 		}},
@@ -386,7 +387,7 @@ func TestRepositoryFailuresReachTheCaller(t *testing.T) {
 		{"reading a doc to unshare", "", func(f *fixture) error {
 			f.panoDoc(500, alice, "Plan")
 			must(f.c.SharePanoDoc(f.ctx, f.ch(alice), 500))
-			f.c.(*controller).repo = failing{f.repo, "GetPanoDoc"}
+			f.c.(*controller).repo = failing{f.repo, "OwnPanoDoc"}
 			return errOf(f.c.UnsharePanoDoc(f.ctx, f.ch(alice), 500))
 		}},
 		{"deleting a doc's share", "", func(f *fixture) error {
@@ -444,7 +445,8 @@ func TestNewDefaultsTheClockAndNeedsNoPublisher(t *testing.T) {
 	if c.now == nil || time.Since(c.now()) > time.Minute || c.now().Location() != time.UTC {
 		t.Error("New left the clock unset, or it is not the wall clock in UTC")
 	}
-	c.emit(context.Background(), 0, alice, 0, 1) // no publisher: nothing to do, no panic
+	c.emit(context.Background(), "team_create", alice, 0) // no Count: nothing to do, no panic
+	c.emitShared(context.Background(), alice, 1, 1)       // no Emit either
 }
 
 func (f failing) MarkExpiredTeamInvitations(ctx context.Context, now time.Time, limit int) ([]model.TeamInvitation, error) {
