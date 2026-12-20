@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package api
+package teamapi
 
 import (
 	"context"
@@ -25,9 +25,11 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
@@ -224,15 +226,25 @@ func newTeamMode(t *testing.T, db *gorm.DB) *teamMode {
 	_, err = crudCtrl.SetSkillEnabled(ctx, entity.SetSkillEnabledRequest{UserID: aliceID, Name: "off", Enabled: false})
 	must(err)
 
+	// The server's own routes, the owner's among them, and the team routes
+	// after them as an add-on's, signed in as X-Test-User names.
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", c.Get("X-Test-User"))
+		if user := c.Get("X-Test-User"); user != "" {
+			session, err := tokens.CreateToken(user, "", "", "")
+			if err != nil {
+				return err
+			}
+			c.Request().Header.SetCookie("at", session)
+		}
 		return c.Next()
 	})
-	h := &handler{router: app.Group("/api/v1"), teams: teams, teamView: tv, crud: crudCtrl, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{}}}
-	h.registerTeamRoutes()
-	h.registerTeamViewRoutes()
-	must(h.registerTaskRoutes())
+	_, err = handlerapi.New(handlerapi.Params{
+		Crud: crudCtrl, TokenSvc: tokens, Router: app.Group("/api/v1"),
+		AddOnRoutes: []func(fiber.Router){Routes(withHost(Params{Teams: teams, View: tv}))},
+	})
+	must(err)
 	m.app = app
 	return m
 }
@@ -243,8 +255,8 @@ func (m *teamMode) get(t *testing.T, user, path string) (int, map[string]any) {
 	return call(t, m.app, user, http.MethodGet, path, "")
 }
 
-// list is the ids of the objects under key in body, by field.
-func list(body map[string]any, key, field string) []string {
+// idsOf is the ids of the objects under key in body, by field.
+func idsOf(body map[string]any, key, field string) []string {
 	items, _ := body[key].([]any)
 	out := []string{}
 	for _, it := range items {
@@ -283,10 +295,10 @@ func TestTeamMode(t *testing.T) {
 func (m *teamMode) workspaces(t *testing.T) {
 	status, body := m.get(t, bobID, "/teams/"+teamTen+"/workspaces")
 	expectStatus(t, "Bob listing the team's workspaces", status, http.StatusOK, body)
-	if got := list(body, "workspaces", "id"); !sameList(got, ws202, ws200, ws100, ws101) {
+	if got := idsOf(body, "workspaces", "id"); !sameList(got, ws202, ws200, ws100, ws101) {
 		t.Errorf("Bob sees %v, want 202, then 200, 100 and its fork by team workspace and name: never the unshared 102 or the archived 103", got)
 	}
-	if got := list(body, "workspaces", "sharedName"); !sameList(got, "api", "backend", "backend", "backend") {
+	if got := idsOf(body, "workspaces", "sharedName"); !sameList(got, "api", "backend", "backend", "backend") {
 		t.Errorf("the shared names are %v: the team workspace's, a fork's its parent's", got)
 	}
 	ws, _ := body["workspaces"].([]any)
@@ -307,7 +319,7 @@ func (m *teamMode) tasks(t *testing.T) {
 	base := "/teams/" + teamTen + "/tasks"
 	status, body := m.get(t, bobID, base)
 	expectStatus(t, "Bob listing the team's tasks", status, http.StatusOK, body)
-	if got := list(body, "tasks", "id"); !sameList(got, m.attachTask, task2000, task1010) {
+	if got := idsOf(body, "tasks", "id"); !sameList(got, m.attachTask, task2000, task1010) {
 		t.Errorf("Bob lists %v, newest activity first, with nothing from 102, 103 or 201", got)
 	}
 	if ts, _ := body["tasks"].([]any); len(ts) > 0 {
@@ -334,7 +346,7 @@ func (m *teamMode) tasks(t *testing.T) {
 		"?member=" + aliceID + "&limit=100": {m.attachTask, task1010},
 	} {
 		status, body := m.get(t, bobID, base+q)
-		if got := list(body, "tasks", "id"); status != http.StatusOK || !sameList(got, want...) {
+		if got := idsOf(body, "tasks", "id"); status != http.StatusOK || !sameList(got, want...) {
 			t.Errorf("%s answered %d %v, want %v", q, status, got, want)
 		}
 	}
@@ -579,7 +591,7 @@ func (m *teamMode) unshareAndRemove(t *testing.T) {
 	status, body = m.get(t, aliceID, "/teams/"+teamTen+"/tasks/"+task2000)
 	expectStatus(t, "a task of a workspace just unshared", status, http.StatusNotFound, body)
 	status, body = m.get(t, aliceID, "/teams/"+teamTen+"/tasks")
-	if got := list(body, "tasks", "id"); status != http.StatusOK || sameList(got) || strings.Contains(strings.Join(got, ","), task2000) {
+	if got := idsOf(body, "tasks", "id"); status != http.StatusOK || sameList(got) || strings.Contains(strings.Join(got, ","), task2000) {
 		t.Errorf("after the unshare Alice lists %d %v", status, got)
 	}
 
@@ -614,11 +626,11 @@ func (m *teamMode) flow(t *testing.T) {
 		t.Fatalf("Dave sharing answered %d %v", status, body)
 	}
 	status, body = m.get(t, aliceID, "/teams/"+team+"/workspaces")
-	if got := list(body, "workspaces", "sharedName"); status != http.StatusOK || !sameList(got, "backend") {
+	if got := idsOf(body, "workspaces", "sharedName"); status != http.StatusOK || !sameList(got, "backend") {
 		t.Errorf("the new team's workspaces answered %d %v", status, got)
 	}
 	status, body = m.get(t, aliceID, "/teams/"+team+"/activities")
-	if got := list(body, "activities", "action"); status != http.StatusOK || body["version"] != float64(4) ||
+	if got := idsOf(body, "activities", "action"); status != http.StatusOK || body["version"] != float64(4) ||
 		!sameList(got, "workspace.shared", "teamWorkspace.created", "invitation.accepted", "member.invited", "team.created") {
 		t.Errorf("the activity answered %d %v at %v", status, got, body["version"])
 	}
@@ -637,14 +649,14 @@ func (m *teamMode) flow(t *testing.T) {
 func (m *teamMode) teammateMemories(t *testing.T) {
 	path := func(ws string) string { return "/workspaces/" + ws + "/teammate-memories" }
 	status, body := m.get(t, aliceID, path(ws100))
-	if status != http.StatusOK || !sameList(list(body, "teammates", "userId"), bobID) || !sameList(list(body, "teammates", "workspaceId"), ws200) {
+	if status != http.StatusOK || !sameList(idsOf(body, "teammates", "userId"), bobID) || !sameList(idsOf(body, "teammates", "workspaceId"), ws200) {
 		t.Fatalf("alice's teammates in backend: %d %v", status, body)
 	}
 	bob := body["teammates"].([]any)[0].(map[string]any)
 	if bob["name"] != "Bob" || bob["included"] != true || bob["updatedAt"] == nil {
 		t.Errorf("bob, as alice sees him: %v", bob)
 	}
-	if status, body = m.get(t, bobID, path(ws202)); status != http.StatusOK || len(list(body, "teammates", "userId")) != 0 {
+	if status, body = m.get(t, bobID, path(ws202)); status != http.StatusOK || len(idsOf(body, "teammates", "userId")) != 0 {
 		t.Errorf("a team workspace of bob's alone: %d %v", status, body)
 	}
 	for _, ws := range []string{ws100, ws102, monoflake.ID(999).String()} {
@@ -662,7 +674,7 @@ func (m *teamMode) teammateMemories(t *testing.T) {
 	if _, body = m.get(t, aliceID, path(ws100)); body["teammates"].([]any)[0].(map[string]any)["included"] != false {
 		t.Errorf("bob is still included for alice: %v", body)
 	}
-	if _, body = m.get(t, bobID, path(ws200)); !sameList(list(body, "teammates", "userId"), aliceID) || body["teammates"].([]any)[0].(map[string]any)["included"] != true {
+	if _, body = m.get(t, bobID, path(ws200)); !sameList(idsOf(body, "teammates", "userId"), aliceID) || body["teammates"].([]any)[0].(map[string]any)["included"] != true {
 		t.Errorf("alice's choice changed bob's: %v", body)
 	}
 	for _, tc := range []struct{ user, ws, who, payload string }{
@@ -696,7 +708,7 @@ func (m *teamMode) teammateMemoryRead(t *testing.T) {
 		t.Fatalf("alice leaves bob out: %d %v", status, body)
 	}
 	status, body := m.get(t, aliceID, path(ws100, ws200))
-	if status != http.StatusOK || !sameList(list(body, "memories", "name"), "memory.md") {
+	if status != http.StatusOK || !sameList(idsOf(body, "memories", "name"), "memory.md") {
 		t.Fatalf("bob's memories, as alice reads them: %d %v", status, body)
 	}
 	status, body = m.get(t, aliceID, path(ws100, ws200)+"/memory.md")
