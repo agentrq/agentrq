@@ -14,6 +14,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 )
 
 func elicitationMessage(id int64, askedAt time.Time, meta map[string]any) model.Message {
@@ -47,10 +48,12 @@ func TestCloseExpiredElicitation_ClosesAQuestionPastItsDeadline(t *testing.T) {
 					return json.Unmarshal(metadata, &written)
 				})
 
+			lines := auditLines(t)
 			rs, err := e.controller.CloseExpiredElicitation(context.Background(), closeRequest())
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
+			checkAuditLine(t, lines(), map[string]any{"action": "elicitation.expire", "task_id": monoflake.ID(10).String()})
 			if !rs.Closed || rs.Task.ID != 10 {
 				t.Errorf("expected the question closed and the task returned, got %+v", rs)
 			}
@@ -76,12 +79,17 @@ func TestCloseExpiredElicitation_LeavesOtherQuestionsAlone(t *testing.T) {
 			e := newTestController(t)
 			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, Messages: []model.Message{msg}}, nil)
 
+			lines := auditLines(t)
 			rs, err := e.controller.CloseExpiredElicitation(context.Background(), closeRequest())
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if rs.Closed {
 				t.Error("expected the question left as it is")
+			}
+			// Nothing closed, so nothing to audit.
+			if l := lines(); len(l) != 0 {
+				t.Errorf("a question left open was audited as closed: %v", l)
 			}
 		})
 	}

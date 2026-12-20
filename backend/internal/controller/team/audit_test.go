@@ -39,3 +39,42 @@ func TestAudit_TeamRenameAndTexts(t *testing.T) {
 		}))
 	})
 }
+
+// An answer to an invitation names the team, whichever way it was answered.
+func TestAudit_InvitationAnswersNameTheTeam(t *testing.T) {
+	each(t, func(f *fixture) {
+		daveID := monoflake.ID(dave).String()
+		team := monoflake.ID(f.team).String()
+
+		byLink := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com"))
+		l := auditCapture(t)
+		f.ctx = auditCtx(audit.ActorUser, audit.RequestSourceAPI, daveID)
+		if _, err := f.c.AcceptInvitation(f.ctx, dave, token(byLink.Link)); err != nil {
+			t.Fatal(err)
+		}
+		l.only(t, audit.TeamInvitationAccept, auditBy(audit.ActorUser, audit.RequestSourceAPI, daveID, map[string]any{
+			"team_id": team, "invitation_id": monoflake.ID(byLink.Invitation.ID).String(),
+		}))
+
+		if err := f.c.LeaveTeam(f.ctx, f.ch(dave)); err != nil {
+			t.Fatal(err)
+		}
+		declined := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com"))
+		l.buf.Reset()
+		if err := f.c.DeclineInvitation(f.ctx, dave, declined.Invitation.ID); err != nil {
+			t.Fatal(err)
+		}
+		l.only(t, audit.TeamInvitationDecline, auditBy(audit.ActorUser, audit.RequestSourceAPI, daveID, map[string]any{
+			"team_id": team, "invitation_id": monoflake.ID(declined.Invitation.ID).String(),
+		}))
+
+		byID := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com"))
+		l.buf.Reset()
+		if _, err := f.c.AcceptInvitationByID(f.ctx, dave, byID.Invitation.ID); err != nil {
+			t.Fatal(err)
+		}
+		l.only(t, audit.TeamInvitationAccept, auditBy(audit.ActorUser, audit.RequestSourceAPI, daveID, map[string]any{
+			"team_id": team, "invitation_id": monoflake.ID(byID.Invitation.ID).String(),
+		}))
+	})
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -199,8 +200,10 @@ func TestUpdateMessageMetadata_HeardWhenACard(t *testing.T) {
 	e.controller.(*controller).heardMessage(context.Background(), model.Task{}, model.Message{})
 }
 
-// A task created with a store is written by the repository with it.
+// A task created with a store is written by the repository with it, and
+// audited there: an add-on creates its tasks this way, past CreateTask.
 func TestCreateTaskStoring(t *testing.T) {
+	lines := auditLines(t)
 	e := newTestController(t)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.idgen.EXPECT().NextID().Return(int64(42))
@@ -213,4 +216,6 @@ func TestCreateTaskStoring(t *testing.T) {
 	if err != nil || resp.Task.ID != 42 || stored != 42 {
 		t.Errorf("created %+v, %v; stored %d", resp, err, stored)
 	}
+	checkAuditLine(t, lines(), map[string]any{"action": "task.create", "user_id": testUserIDStr,
+		"workspace_id": monoflake.ID(1).String(), "task_id": monoflake.ID(42).String()})
 }

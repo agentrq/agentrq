@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentrq/agentrq/backend/audit"
 	"slices"
 	"sort"
 	"strings"
@@ -53,11 +54,17 @@ func (c *controller) ensureActiveWorkspace(ctx context.Context, id int64, userID
 	return w, nil
 }
 
-func (c *controller) createTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
-	return c.CreateTaskStoring(ctx, req, nil)
+// CreateTaskStoring is where every task is created, by CreateTask or an
+// add-on, so its audit line is written here: once, whichever way it came.
+func (c *controller) CreateTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error) {
+	rs, err := c.createTaskStoring(ctx, req, store)
+	if err == nil {
+		auditTask(ctx, audit.TaskCreate, req.UserID, rs.Task.WorkspaceID, rs.Task.ID).Msg("task created")
+	}
+	return rs, err
 }
 
-func (c *controller) CreateTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error) {
+func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error) {
 	// Refused before the limiter, so a malformed request costs no quota.
 	if !validAssignee(req.Task.Assignee) {
 		return nil, entity.ErrInvalidAssignee

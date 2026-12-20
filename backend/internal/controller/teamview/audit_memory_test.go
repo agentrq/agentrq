@@ -53,7 +53,7 @@ func TestSetTeammateMemoryIsAudited(t *testing.T) {
 	for i, included := range []bool{false, true} {
 		want := map[string]any{
 			"action": string(audit.TeammateMemoryUpdate), "outcome": "success", "actor": audit.ActorUser, "request_source": audit.RequestSourceAPI,
-			"user_id": user, "workspace_id": monoflake.ID(200).String(), "teammate_user_id": monoflake.ID(1).String(),
+			"user_id": user, "team_id": monoflake.ID(10).String(), "workspace_id": monoflake.ID(200).String(), "teammate_user_id": monoflake.ID(1).String(),
 			"teammate_workspace_id": monoflake.ID(100).String(), "included": included,
 		}
 		for k, v := range want {

@@ -29,12 +29,9 @@ func auditTask(ctx context.Context, a audit.Action, userID string, workspaceID, 
 	return e.Str("workspace_id", monoflake.ID(workspaceID).String()).Str("task_id", monoflake.ID(taskID).String())
 }
 
+// CreateTask's line is CreateTaskStoring's, where add-ons create theirs too.
 func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
-	rs, err := c.createTask(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskCreate, req.UserID, rs.Task.WorkspaceID, rs.Task.ID).Msg("task created")
-	}
-	return rs, err
+	return c.CreateTaskStoring(ctx, req, nil)
 }
 
 func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
@@ -162,7 +159,7 @@ func (c *controller) SendA2uiAction(ctx context.Context, req entity.SendA2uiActi
 
 func (c *controller) CloseExpiredElicitation(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
 	rs, err := c.closeExpiredElicitation(ctx, req)
-	if err == nil {
+	if err == nil && rs.Closed {
 		auditTask(ctx, audit.ElicitationExpireClose, req.UserID, req.WorkspaceID, req.TaskID).Msg("expired question closed")
 	}
 	return rs, err

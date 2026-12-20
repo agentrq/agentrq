@@ -304,6 +304,9 @@ type TeamOwner struct {
 // the account's own, and whether that workspace's agent reads its memory.
 // UpdatedAt is when a memory there was last written; nil when none was.
 type TeammateMemory struct {
+	// TeamID is the team the two workspaces are shared in, for the audit
+	// line of a change; the page is not sent it.
+	TeamID      int64
 	UserID      int64
 	Name        string
 	Picture     string

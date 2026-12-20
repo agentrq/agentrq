@@ -96,7 +96,7 @@ func TestFiringIsAudited(t *testing.T) {
 	checkLine(t, got[0], map[string]any{"action": "workflow_step.run", "outcome": "success", "actor": "system", "request_source": "workflow_step",
 		"user_id": owner, "workflow_id": b62(7), "workflow_step_id": b62(1), "event_id": b62(42), "workspace_id": b62(10), "task_id": b62(111)})
 	checkLine(t, got[1], map[string]any{"action": "event_trigger.fire", "outcome": "success", "actor": "system", "request_source": "event",
-		"user_id": owner, "event_trigger_id": b62(2), "event_id": b62(42), "workspace_id": b62(20), "task_id": b62(222)})
+		"user_id": owner, "event_trigger_id": b62(2), "event_id": b62(42), "workspace_id": b62(20), "task_id": b62(222), "delivery_id": nil})
 	for _, l := range got {
 		for _, v := range l {
 			if v == "secret payload" {
@@ -145,7 +145,8 @@ func TestFiringATargetIsAudited(t *testing.T) {
 		{ID: 2, EventID: 42, UserID: 5, TargetKind: "box", TargetID: 8, Title: "refused"},
 	}, nil)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42})
+	// Published by a hook's delivery, which the line names.
+	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42, DeliveryID: 9})
 
 	want := audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceEvent, UserID: b62(5)}
 	if len(clients) != 2 || clients[0] != want || clients[1] != want {
@@ -156,5 +157,5 @@ func TestFiringATargetIsAudited(t *testing.T) {
 		t.Fatalf("lines %v", got)
 	}
 	checkLine(t, got[0], map[string]any{"action": "event_trigger.fire", "actor": "system", "request_source": "event", "user_id": b62(5),
-		"event_trigger_id": b62(1), "event_id": b62(42), "target_kind": "box", "target_id": b62(7)})
+		"event_trigger_id": b62(1), "event_id": b62(42), "target_kind": "box", "target_id": b62(7), "delivery_id": b62(9)})
 }

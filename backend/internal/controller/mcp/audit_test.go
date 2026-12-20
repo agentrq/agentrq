@@ -117,7 +117,9 @@ func TestAVerdictIsAudited(t *testing.T) {
 		l.want(t, audit.PermissionVerdict, map[string]any{"actor": "system", "request_source": "internal", "user_id": "0owner", "decided_by": "rule"})
 	})
 
-	t.Run("not one that was never delivered", func(t *testing.T) {
+	// The person's decision is on record as theirs even when the agent is
+	// reconnecting: its replay later is the agent's, which names neither.
+	t.Run("one not delivered yet, as the person's", func(t *testing.T) {
 		l := captureAudit(t)
 		replies := 0
 		ps := permissionServer(t, &replies)
@@ -125,9 +127,8 @@ func TestAVerdictIsAudited(t *testing.T) {
 		if err := ps.SendPermissionVerdict(ctx, 42, "req-gone", "allow"); err == nil {
 			t.Fatal("a verdict for a session that left was delivered")
 		}
-		if got := l.lines(audit.PermissionVerdict); len(got) != 0 {
-			t.Errorf("an undelivered verdict was audited: %v", got)
-		}
+		l.want(t, audit.PermissionVerdict, map[string]any{"actor": "user", "request_source": "api", "decided_by": "human",
+			"verdict": "allow", "delivered": false, "permission_request_id": "req-gone"})
 	})
 }
 
