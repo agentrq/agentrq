@@ -64,3 +64,17 @@ func TestTeamSkillChangedPublishesTheSkillEvent(t *testing.T) {
 		t.Errorf("published %+v, want %+v", b.seen, want)
 	}
 }
+
+func TestTeamGitSyncPushedPublishesThePushEvent(t *testing.T) {
+	b := &bus{}
+	pushed := TeamGitSyncPushed(b)
+	pushed(context.Background(), 1, 2, addon.GitPushSuccess)
+	pushed(entity.WithOrigin(context.Background(), entity.OriginMCP), 3, 4, addon.GitPushFailed)
+	want := []entity.CRUDEvent{
+		{Action: entity.ActionTeamGitSyncPush, SubAction: entity.GitSyncPushSuccess, UserID: 1, ResourceType: entity.ResourceTeam, ResourceID: 2, Actor: entity.ActorAgent, Origin: entity.OriginAPI},
+		{Action: entity.ActionTeamGitSyncPush, SubAction: entity.GitSyncPushFailed, UserID: 3, ResourceType: entity.ResourceTeam, ResourceID: 4, Actor: entity.ActorAgent, Origin: entity.OriginMCP},
+	}
+	if !reflect.DeepEqual(b.seen, want) {
+		t.Errorf("published %+v, want %+v", b.seen, want)
+	}
+}

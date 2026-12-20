@@ -2,13 +2,13 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package teamparts is the add-on parts core's own team code gives, read
-// beside the add-ons' until Teams is one.
+// Package teamparts is the parts the Teams add-on gives the server: seats
+// open invitations hold, the consent page's team names, team workspace
+// texts, team memory, shared Pano docs, Git Sync and workspace skills.
 package teamparts
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -18,22 +18,21 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // Repository is what team parts read.
 type Repository interface {
 	InvitedEmails(ctx context.Context, now time.Time) ([]string, error)
-	ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]base.WorkspaceTeamName, error)
-	ListWorkspaceTeamTexts(ctx context.Context, workspaceID int64) ([]base.TeamWorkspaceTexts, error)
-	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (base.PanoDocOwner, error)
+	ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]teamrepo.WorkspaceTeamName, error)
+	ListWorkspaceTeamTexts(ctx context.Context, workspaceID int64) ([]teamrepo.TeamWorkspaceTexts, error)
+	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (teamrepo.PanoDocOwner, error)
 	teamview.Peers
 	CanReadWorkspaceInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
 }
 
-// Parts are core's team parts: open invitations hold their seats, the
+// Parts are the Teams add-on's parts: open invitations hold their seats, the
 // consent page names the teams each workspace is shared with, and a
 // workspace's agent may read its team workspace's mission and note, and an
 // account may read a Pano doc shared with a team it is in, and a team
@@ -50,6 +49,8 @@ func Parts(repo Repository) addon.Parts {
 
 // The words an agent reads of its team workspace's memory.
 const (
+	// memoryName is a workspace's memory index, as the server names it.
+	memoryName = "memory.md"
 	// IndexHeader starts a team workspace's memory index.
 	IndexHeader = "This is a shared team memory for this workspace, each user's agent built its own memory:"
 	notTeammate = "no team this workspace is shared with has that workspace: load memory.md for the ones it has"
@@ -86,7 +87,7 @@ func teamMemory(repo Repository) *addon.WorkspaceMemory {
 	}
 }
 
-func memoryPeer(p base.TeamWorkspacePeer) addon.MemoryPeer {
+func memoryPeer(p teamrepo.TeamWorkspacePeer) addon.MemoryPeer {
 	return addon.MemoryPeer{WorkspaceID: p.WorkspaceID, UserID: p.UserID, OwnerName: p.OwnerName}
 }
 
@@ -133,7 +134,7 @@ func teamIndex(peers []addon.MemoryPeer, own int64) string {
 		if owner == "" {
 			owner = "A member"
 		}
-		fmt.Fprintf(&b, "\n%s: %s/%s", owner, monoflake.ID(p.WorkspaceID).String(), entity.DefaultMemoryName)
+		fmt.Fprintf(&b, "\n%s: %s/%s", owner, monoflake.ID(p.WorkspaceID).String(), memoryName)
 		if p.WorkspaceID == own {
 			b.WriteString(" (your actual memory that you can update)")
 		}
@@ -146,9 +147,6 @@ func teamIndex(peers []addon.MemoryPeer, own int64) string {
 func sharedPanoOwner(repo Repository) func(context.Context, int64, int64) (int64, error) {
 	return func(ctx context.Context, userID, docID int64) (int64, error) {
 		o, err := repo.SharedPanoDocOwner(ctx, userID, docID)
-		if errors.Is(err, base.ErrNotFound) {
-			return 0, addon.ErrNotFound
-		}
 		return o.UserID, err
 	}
 }
