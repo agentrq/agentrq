@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -64,8 +65,8 @@ type (
 		// last push failed out of StartGitSync: each is queued by
 		// GitSyncJoined on the one instance it is routed to instead.
 		GitSyncRetryOnJoin bool
-		// MemoryPeers is the members' workspaces whose memory a workspace's
-		// agent reads (teamview.MemoryPeers). Nil pushes only the
+		// MemoryPeers is the workspaces whose memory a workspace's agent
+		// reads, such as its team workspace's members'. Nil pushes only the
 		// workspace's own.
 		MemoryPeers MemoryPeers
 		// TaskAgents names the agents in a task's history. Nil leaves them
@@ -160,10 +161,10 @@ type (
 		addOns         AddOns
 	}
 
-	// MemoryPeers lists the members' workspaces whose memory userID's
-	// workspace reads, itself among them; none when it is shared with no
-	// team.
-	MemoryPeers func(ctx context.Context, userID, workspaceID int64) ([]base.TeamWorkspacePeer, error)
+	// MemoryPeers lists the workspaces whose memory userID's workspace
+	// reads, itself among them, as addon.WorkspaceMemory's Peers answers
+	// them; none when no add-on gives any.
+	MemoryPeers func(ctx context.Context, userID, workspaceID int64) ([]addon.MemoryPeer, error)
 )
 
 func New(p Params) Controller {

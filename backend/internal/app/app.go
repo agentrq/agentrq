@@ -531,6 +531,7 @@ func New(cfg Config) (*App, error) {
 	base.SetHooks(addOnHooks(addon.Registered()))
 	// Core's own team code gives its parts beside the add-ons'.
 	withTeams := append(slices.Clip(addOns), coreTeamParts(repo))
+	sharedMemory := addOnWorkspaceMemory(withTeams)
 	crudCtrl := crud.New(crud.Params{
 		IDGen:            ids,
 		Repository:       repo,
@@ -551,7 +552,7 @@ func New(cfg Config) (*App, error) {
 		GitQueue:         gitQueue,
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
-		MemoryPeers:        teamview.MemoryPeersFor(repo),
+		MemoryPeers:        memoryPeers(sharedMemory),
 		AddOns:             addOnCrud(withTeams),
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
@@ -639,7 +640,7 @@ func New(cfg Config) (*App, error) {
 	addOnMessages := addOnCrud(addOns).Messages
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
-		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged, Texts: addOnWorkspaceTexts(withTeams)}, workspaceID, contentID, workspaceOwner, workspace)
+		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged, Texts: addOnWorkspaceTexts(withTeams), SharedMemory: sharedMemory}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()
 		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl, Messages: addOnMessages}, workspaceID, workspaceOwner, workspace)
 
@@ -700,6 +701,9 @@ func New(cfg Config) (*App, error) {
 		)
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
+		if sharedMemory != nil {
+			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
+		}
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.Extend(addOnTools, addOnGets)

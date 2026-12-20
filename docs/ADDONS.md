@@ -164,6 +164,11 @@ func init() {
     owning it, such as one shared with its team, or `ErrNotFound`. Both MCP
     servers' pano tools then read it as that owner, without its comments,
     tasks, the workspaces that wrote it, or its file links.
+  - `WorkspaceMemory`, other workspaces' memory a workspace's agent reads
+    beside its own, as a team workspace's members do: its `Peers`, an `Index`
+    that memory.md loads as, `Readable` for `<workspaceId>/<name>`, the
+    refusals, and what the memory tool's help adds. Git Sync pushes each
+    peer's memory too. One add-on's alone: the first registered that gives one.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (the user owns it; a fork is its forker's own workspace), and a route

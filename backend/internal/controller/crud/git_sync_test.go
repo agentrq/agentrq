@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -242,11 +243,11 @@ func TestGitSync_TeamMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e.c.memoryPeers = func(_ context.Context, userID, workspaceID int64) ([]base.TeamWorkspacePeer, error) {
+	e.c.memoryPeers = func(_ context.Context, userID, workspaceID int64) ([]addon.MemoryPeer, error) {
 		if userID != skUser || workspaceID != skWS {
 			t.Errorf("peers of %d in %d", userID, workspaceID)
 		}
-		return []base.TeamWorkspacePeer{{UserID: skUser, WorkspaceID: skWS2}, {UserID: skOther, WorkspaceID: skForgn}, {UserID: skUser, WorkspaceID: skWS}}, nil
+		return []addon.MemoryPeer{{UserID: skUser, WorkspaceID: skWS2}, {UserID: skOther, WorkspaceID: skForgn}, {UserID: skUser, WorkspaceID: skWS}}, nil
 	}
 	e.saveGitHub(t)
 	at := func(user, ws int64) string {
@@ -265,7 +266,7 @@ func TestGitSync_TeamMemory(t *testing.T) {
 		t.Fatalf("a teammate's change: %v, %d pushes", err, e.pusher.count())
 	}
 
-	e.c.memoryPeers = func(context.Context, int64, int64) ([]base.TeamWorkspacePeer, error) {
+	e.c.memoryPeers = func(context.Context, int64, int64) ([]addon.MemoryPeer, error) {
 		return nil, errors.New("peers unread")
 	}
 	if rs, _ := e.pushNow(); rs.LastError != "peers unread" {

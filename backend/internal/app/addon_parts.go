@@ -197,6 +197,27 @@ func addOnPanoAccess(built []builtAddOn) crud.PanoAccess {
 	}
 }
 
+// addOnWorkspaceMemory is how a workspace's agent reads other workspaces'
+// memory beside its own: the first add-on's, in the order they registered,
+// that gives one; nil when none does.
+func addOnWorkspaceMemory(built []builtAddOn) *addon.WorkspaceMemory {
+	for _, b := range built {
+		if b.parts.WorkspaceMemory != nil {
+			return b.parts.WorkspaceMemory
+		}
+	}
+	return nil
+}
+
+// memoryPeers are the workspaces whose memory Git Sync pushes with a
+// workspace's, as m gives them; nil when m is.
+func memoryPeers(m *addon.WorkspaceMemory) crud.MemoryPeers {
+	if m == nil {
+		return nil
+	}
+	return m.Peers
+}
+
 // addOnWorkspaceTexts are the missions and notes every add-on gives a
 // workspace's agent, in the order they registered; nil when none gives any.
 func addOnWorkspaceTexts(built []builtAddOn) func(context.Context, int64) ([]addon.WorkspaceText, error) {
