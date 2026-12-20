@@ -29,6 +29,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -116,6 +117,12 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		UserID:         signedInUserID,
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
+		},
+		Request:      handlerapi.RequestContext,
+		Audit:        handlerapi.AuditOK,
+		AuditRefused: handlerapi.AuditRefused,
+		SendFile: func(c fiber.Ctx, f addon.File) error {
+			return handlerapi.SendFile(c, f.MimeType, f.Filename, f.Data)
 		},
 		Events:      s.events,
 		Snapshot:    s.snapshot,
