@@ -14,13 +14,6 @@ export function teamTextInUse(teamTexts, key) {
   return (teamTexts || []).find((t) => t[`${key}InUse`]) || null;
 }
 
-/** The mission or self-learning note the workspace's agent gets: the team's in use, else its own. */
-export function agentText(workspace, key, teamTexts = workspace?.teamTexts) {
-  const team = teamTextInUse(teamTexts, key);
-  if (team) return team[key];
-  return (key === 'mission' ? workspace?.description : workspace?.[key]) || '';
-}
-
 /**
  * The team workspaces of a team, from its shared workspaces (readTeams
  * workspaces), by name: each with the members' workspaces shared into it to

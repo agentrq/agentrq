@@ -1119,7 +1119,7 @@ import { taskDotClass, taskStatusTone } from '../composables/useTaskStatusStyle'
 import { taskListPath, taskPagePath } from '../composables/taskListPath';
 import { forkNotice, forkedTaskPath } from '../composables/useTaskFork';
 import { useTaskRename } from '../composables/useTaskRename';
-import { agentText } from '../composables/useTeamTexts';
+import { agentTextOf, builtInAddOns, useAddOns } from '../addons';
 import { usePageMode } from '../composables/usePageMode';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import { elicitOutcome, elicitRows, isElicitExpired } from '../composables/useElicitAnswer';
@@ -1212,11 +1212,15 @@ const task = ref(null);
 // stored with the task (#1211): the ones it was last handed, as recorded, or,
 // before its first hand-off, the ones it is about to be. A task handed over
 // before notes were recorded shows none, and a body stored with them shows them once.
+// The add-ons, core's team code's built in, that may give the agent a text in
+// place of the workspace's own, such as a team workspace's.
+const addOns = useAddOns();
+const textAddOns = computed(() => [...builtInAddOns(), ...addOns.value]);
 const agentNote = computed(() => {
   const t = task.value;
   if (!t || t.assignee !== 'agent') return null;
   const sent = t.agentNote != null;
-  const text = sent ? t.agentNote : (t.status === 'notstarted' ? agentText(workspace.value, 'selfLearningLoopNote', localWorkspace.value?.teamTexts) : '');
+  const text = sent ? t.agentNote : (t.status === 'notstarted' ? agentTextOf(textAddOns.value, workspace.value, 'selfLearningLoopNote', localWorkspace.value) : '');
   if (!text || (t.body || '').includes(text)) return null;
   return { text, sent };
 });
