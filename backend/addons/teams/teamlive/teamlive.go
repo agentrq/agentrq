@@ -17,6 +17,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamapi"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 )
@@ -99,7 +100,7 @@ func TaskChanged(ctx context.Context, repo Repository, live Live, e addon.Event)
 	for _, rd := range listening {
 		var payload any = lt.Payload
 		if task != nil {
-			tt, err := teamTask(task, shown, rd.TeamID)
+			tt, err := teamapi.FromTaskViewToTeamTaskView(task, teamWorkspace(shown), rd.TeamID)
 			if err != nil {
 				zlog.Warn().Err(err).Int64("workspace", e.WorkspaceID).Msg("[teams] failed to read a shared task")
 				return
@@ -140,5 +141,13 @@ func SkillChanged(ctx context.Context, repo Repository, live Live, action string
 		if live.Listening(m.UserID) {
 			live.Live(m.UserID, e)
 		}
+	}
+}
+
+// teamWorkspace is w, a shared workspace's row, as a team's pages show it.
+func teamWorkspace(w teamrepo.TeamWorkspaceRow) teamentity.TeamWorkspace {
+	return teamentity.TeamWorkspace{
+		ID: w.ID, Name: w.Name, ForkOfID: w.ForkOfID, TeamWorkspaceID: w.TeamWorkspaceID, SharedName: w.SharedName,
+		OwnerID: w.UserID, OwnerName: w.OwnerName, OwnerPicture: w.OwnerPicture, Tasks: !w.HideTasks,
 	}
 }

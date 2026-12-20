@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamapi"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
@@ -406,7 +407,7 @@ func TestTeamTaskIsTheMappersTeamTask(t *testing.T) {
 		if err := json.Unmarshal(raw, &in); err != nil {
 			t.Fatal(err)
 		}
-		got, err := teamTask(in, w, 10)
+		got, err := teamapi.FromTaskViewToTeamTaskView(in, teamWorkspace(w), 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -426,7 +427,7 @@ func TestTeamTaskIsTheMappersTeamTask(t *testing.T) {
 	var in map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &in)
 	before := string(in["attachments"])
-	if _, err := teamTask(in, w, 10); err != nil || string(in["attachments"]) != before || in["owner"] != nil {
+	if _, err := teamapi.FromTaskViewToTeamTaskView(in, teamWorkspace(w), 10); err != nil || string(in["attachments"]) != before || in["owner"] != nil {
 		t.Errorf("the server's task was changed: %s (%v)", in["attachments"], err)
 	}
 }
