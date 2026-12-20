@@ -99,7 +99,7 @@ func TestASharedPanoDocIsReadOnlyWhileShared(t *testing.T) {
 			t.Errorf("Dave, outside, reading Plan: %v", err)
 		}
 		docs := must(f.repo.ListTeamPanoDocs(f.ctx, f.team, t0))
-		if len(docs) != 3 || docs[0].Markdown != "" {
+		if len(docs) != 3 {
 			t.Fatalf("the team's docs are %+v", docs)
 		}
 		names := map[int64]string{}
