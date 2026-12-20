@@ -155,14 +155,6 @@ func (r *repository) GetTeamSkill(ctx context.Context, userID, teamID, skillID i
 		Where("skills.id = ?", skillID))
 }
 
-// memberTeamWorkspace is the team's team workspace, while userID is in the
-// team.
-func memberTeamWorkspace(tx *gorm.DB, userID, teamID, teamWorkspaceID int64) (model.TeamWorkspace, error) {
-	return first[model.TeamWorkspace](tx.Model(&model.TeamWorkspace{}).
-		Joins("JOIN addon_teams_members AS m ON m.team_id = addon_teams_workspaces.team_id AND m.user_id = ?", userID).
-		Where("addon_teams_workspaces.id = ? AND addon_teams_workspaces.team_id = ?", teamWorkspaceID, teamID))
-}
-
 // teamSkillTarget is the team workspace a write lands in and who makes it,
 // checked inside the write's transaction.
 type teamSkillTarget struct {
