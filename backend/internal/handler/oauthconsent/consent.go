@@ -73,6 +73,9 @@ type Request struct {
 	// there is nothing to allow, and the page says so.
 	PickWorkspace bool
 	Workspaces    []Workspace
+	// Find is what the workspaces' labels name, for the picker's search,
+	// such as "team".
+	Find []string
 	// Issue mints the authorization code once the person allows the app, for
 	// what they chose: the level, or the workspace's ID; "" when the page
 	// offers neither.
@@ -87,8 +90,9 @@ type Workspace struct {
 	// ID is the base62 workspace ID, and what the form posts as workspace.
 	ID   string
 	Name string
-	// Teams names the teams it is shared with; "" when it is not.
-	Teams string
+	// Labels are the names add-ons write beside it, such as the teams it is
+	// shared with; "" when there are none.
+	Labels string
 	// ShowID is for a workspace whose name alone does not tell it apart.
 	ShowID bool
 }
@@ -252,10 +256,12 @@ type page struct {
 	Destination string
 	Access      string
 	Levels      []pageLevel
-	// Pick shows the workspace picker, and Filter its search field.
+	// Pick shows the workspace picker, and Filter its search field, which
+	// FindText names.
 	Pick       bool
 	Workspaces []pageWorkspace
 	Filter     bool
+	FindText   string
 	AppURL     string
 	Email      string
 	Token      string
@@ -278,6 +284,18 @@ type pageWorkspace struct {
 // field: more than its list shows without scrolling.
 const filterFrom = 6
 
+// findText names the picker's search: a workspace, or what its labels name.
+func findText(find []string) string {
+	switch n := len(find); n {
+	case 0:
+		return "Find a workspace"
+	case 1:
+		return "Find a workspace or " + find[0]
+	default:
+		return "Find a workspace, " + strings.Join(find[:n-1], ", ") + " or " + find[n-1]
+	}
+}
+
 func newPage(req Request, token string) page {
 	p := page{
 		ClientName:  req.Client.Name,
@@ -290,6 +308,7 @@ func newPage(req Request, token string) page {
 	}
 	if req.PickWorkspace {
 		p.Pick, p.Filter, p.AppURL = true, len(req.Workspaces) >= filterFrom, req.BaseURL
+		p.FindText = findText(req.Find)
 		for _, ws := range req.Workspaces {
 			// Only a choice of one is made for the person: an app let into
 			// the wrong workspace reads all of it.
