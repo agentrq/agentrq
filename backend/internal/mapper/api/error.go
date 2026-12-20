@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -63,6 +64,15 @@ func FromErrorToStatus(err error) (int, string) {
 	var triggerErr *entity.TriggerError
 	if errors.Is(err, entity.ErrLicenseUserLimit) {
 		return http.StatusForbidden, err.Error()
+	}
+	// An add-on host's read answers as the REST API would have: not found,
+	// or the status and message the server's own error had.
+	if errors.Is(err, addon.ErrNotFound) {
+		return http.StatusNotFound, "not found"
+	}
+	var refusal *addon.Refusal
+	if errors.As(err, &refusal) {
+		return refusal.Status, refusal.Message
 	}
 	if errors.Is(err, entity.ErrNotFound) {
 		code = http.StatusNotFound

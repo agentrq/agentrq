@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -90,6 +91,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return addon.Host{}, err
 	}
+	reads := s.taskReads()
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
 		Origin:         s.deployment.AppURL(),
@@ -102,12 +104,17 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
 		},
-		Events:    s.events,
-		Snapshot:  s.snapshot,
-		Workspace: s.workspace,
-		Email:     s.email,
-		Seal:      s.seal,
-		Open:      s.open,
+		Events:     s.events,
+		Snapshot:   s.snapshot,
+		Workspace:  s.workspace,
+		Tasks:      reads.Tasks,
+		Task:       reads.Task,
+		TaskPlan:   reads.TaskPlan,
+		Attachment: reads.Attachment,
+		TaskStats:  reads.TaskStats,
+		Email:      s.email,
+		Seal:       s.seal,
+		Open:       s.open,
 		HTTPClient: func(o addon.HTTPOptions) *http.Client {
 			return egress.GuardedClient(o.Timeout, o.AllowPrivateNetworks)
 		},
@@ -211,19 +218,16 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 		Status: res.Task.Status, CreatedAt: res.Task.CreatedAt, UpdatedAt: res.Task.UpdatedAt}, nil
 }
 
+// taskReads are the host's task reads, over the controller as it is when
+// one runs: it is made after the hosts. Team mode reads through them too.
+func (s *addOnServices) taskReads() addonread.Reads {
+	return addonread.New(func() addonread.Owner { return s.workspaces }, s.repo)
+}
+
 // addOnError is a server's error as an add-on reads it: not found as
 // addon.ErrNotFound, a refusal the REST API words for a person as an
 // *addon.Refusal with its status and message, any other as it is.
-func addOnError(err error) error {
-	code, msg := mapper.FromErrorToStatus(err)
-	switch code {
-	case http.StatusInternalServerError:
-		return err
-	case http.StatusNotFound:
-		return addon.ErrNotFound
-	}
-	return &addon.Refusal{Status: code, Message: msg}
-}
+func addOnError(err error) error { return addonread.Error(err) }
 
 // signedInUserID is the id the signed-in middleware leaves on the request.
 func signedInUserID(c fiber.Ctx) string {

@@ -19,6 +19,7 @@ package addon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/mail"
@@ -140,6 +141,28 @@ type Host struct {
 	// Workspace reads a workspace, whoever owns it; ErrNotFound when there
 	// is none, or it was deleted.
 	Workspace func(ctx context.Context, id int64) (Workspace, error)
+
+	// The task reads below read as the workspace's owner and check nothing
+	// more: an add-on reads only what its own check allowed. Each answers as
+	// the owner's REST API does, and ErrNotFound for a workspace, task, plan
+	// or file that is not there.
+	//
+	// Tasks reads the tasks of the workspaces q names, whoever owns them,
+	// each as the REST task list returns one, with its messages: newest
+	// activity first.
+	Tasks func(ctx context.Context, q TaskQuery) ([]json.RawMessage, error)
+	// Task reads a task in a workspace as its task page does, the body of
+	// GET /workspaces/:id/tasks/:taskId: with its messages, state changes,
+	// timing and the owner's Pano docs.
+	Task func(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error)
+	// TaskPlan reads a task's plan, the body of its plan route;
+	// ErrNotFound when it has none.
+	TaskPlan func(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error)
+	// Attachment reads a file of a task, its own or a message's.
+	Attachment func(ctx context.Context, workspaceID, taskID int64, attachmentID string) (File, error)
+	// TaskStats sums the task analytics of the workspaces q names, whoever
+	// owns them, in the shape of one workspace's analytics.
+	TaskStats func(ctx context.Context, q StatsQuery) (json.RawMessage, error)
 	// Email sends a plain text email to an account, when the server sends
 	// email and the account has an address; otherwise it does nothing. It
 	// returns once the mail server took it.

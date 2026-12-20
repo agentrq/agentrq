@@ -92,10 +92,8 @@ func (h *handler) getTeamStats() fiber.Handler {
 		rs, err := h.teamView.GetStats(ctx, entity.GetTeamStatsRequest{
 			UserID: sessionUser(c), TeamID: ids[0], Workspace: c.Query("workspace"), Range: c.Query("range", "7d"), From: from, To: to,
 		})
-		if err != nil {
-			return nil, err
-		}
-		return mapper.FromTeamStatsEntityToHTTPResponse(rs), nil
+		// The body is a workspace's analytics, so the same panels draw both.
+		return rs, err
 	})
 }
 

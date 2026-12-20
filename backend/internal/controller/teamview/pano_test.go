@@ -221,7 +221,7 @@ func TestAgentPano(t *testing.T) {
 	ctx := context.Background()
 	user := monoflake.ID(2).String()
 	read := func(own *ownPano, f *fake, id int64) (*entity.GetPanoDocResponse, error) {
-		return AgentPano(own, New(Params{Teams: f, Owner: f, Repository: f, PubSub: f})).
+		return AgentPano(own, New(Params{Teams: f, Owner: f, Reads: f.reads(), Repository: f, PubSub: f})).
 			GetPanoDoc(ctx, entity.GetPanoDocRequest{UserID: user, ID: id, IncludeComments: true, IncludeAttachments: true})
 	}
 
@@ -252,7 +252,7 @@ func TestAgentPano(t *testing.T) {
 	}
 
 	own := &ownPano{}
-	if err := AgentPano(own, New(Params{Teams: f, Owner: f, Repository: f, PubSub: f})).DeletePanoDoc(ctx, entity.DeletePanoDocRequest{UserID: user, ID: 500}); !errors.Is(err, base.ErrNotFound) || own.deleted != 500 {
+	if err := AgentPano(own, New(Params{Teams: f, Owner: f, Reads: f.reads(), Repository: f, PubSub: f})).DeletePanoDoc(ctx, entity.DeletePanoDocRequest{UserID: user, ID: 500}); !errors.Is(err, base.ErrNotFound) || own.deleted != 500 {
 		t.Errorf("a delete went to %d with %v, want the account's own Pano, which refuses it", own.deleted, err)
 	}
 }

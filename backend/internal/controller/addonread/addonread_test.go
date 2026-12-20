@@ -1,0 +1,145 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package addonread
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/mustafaturan/monoflake"
+)
+
+// owner answers the owner's reads, and records whom each was made as.
+type owner struct {
+	err    error
+	as     []string
+	listed []int64
+	list   entity.ListTasksRequest
+	stats  entity.GetStatsOfWorkspacesRequest
+}
+
+func (o *owner) GetTask(_ context.Context, rq entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
+	o.as = append(o.as, rq.UserID)
+	return &entity.GetTaskResponse{Task: entity.Task{ID: rq.TaskID, WorkspaceID: rq.WorkspaceID, Title: "t"}}, o.err
+}
+
+func (o *owner) GetTaskPlan(_ context.Context, rq entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error) {
+	o.as = append(o.as, rq.UserID)
+	return &entity.GetTaskPlanResponse{Plan: &entity.TaskPlan{ID: 8, Content: "# Plan"}}, o.err
+}
+
+func (o *owner) GetAttachment(_ context.Context, rq entity.GetAttachmentRequest) (*entity.GetAttachmentResponse, error) {
+	o.as = append(o.as, rq.UserID)
+	return &entity.GetAttachmentResponse{Filename: rq.AttachmentID + ".txt", MimeType: "text/plain", Data: []byte("x")}, o.err
+}
+
+func (o *owner) SystemListTasksInWorkspaces(_ context.Context, rq entity.ListTasksRequest, ids []int64) (*entity.ListTasksResponse, error) {
+	o.list, o.listed = rq, ids
+	return &entity.ListTasksResponse{Tasks: []entity.Task{{ID: 1, WorkspaceID: ids[0]}, {ID: 2, WorkspaceID: ids[0]}}}, o.err
+}
+
+func (o *owner) SystemGetDetailedStatsOfWorkspaces(_ context.Context, rq entity.GetStatsOfWorkspacesRequest) (*entity.GetDetailedWorkspaceStatsResponse, error) {
+	o.stats = rq
+	return &entity.GetDetailedWorkspaceStatsResponse{Summary: entity.WorkspaceStatsSummary{TasksCompleted: 3}}, o.err
+}
+
+// workspaces has one owner for every workspace; 0 is a deleted one.
+type workspaces struct {
+	userID int64
+	err    error
+}
+
+func (w *workspaces) SystemGetWorkspace(_ context.Context, id int64) (model.Workspace, error) {
+	return model.Workspace{ID: id, UserID: w.userID}, w.err
+}
+
+// The reads read as the workspace's owner and answer the REST API's bodies.
+func TestReads(t *testing.T) {
+	ctx := context.Background()
+	o := &owner{}
+	r := New(func() Owner { return o }, &workspaces{userID: 7})
+	as := monoflake.ID(7).String()
+
+	ts, err := r.Tasks(ctx, addon.TaskQuery{WorkspaceIDs: []int64{5, 6}, Status: []string{"ongoing"}, Limit: 20, Offset: 40})
+	want, _ := json.Marshal(mapper.FromEntityTaskToView(entity.Task{ID: 1, WorkspaceID: 5}))
+	if err != nil || len(ts) != 2 || string(ts[0]) != string(want) || !slices.Equal(o.listed, []int64{5, 6}) ||
+		!slices.Equal(o.list.Status, []string{"ongoing"}) || o.list.Limit != 20 || o.list.Offset != 40 || !o.list.PreloadMessages || !o.list.PreloadAgents {
+		t.Errorf("tasks %s, %v; asked %+v in %v", ts, err, o.list, o.listed)
+	}
+	o.listed = nil
+	if ts, err := r.Tasks(ctx, addon.TaskQuery{}); err != nil || ts == nil || len(ts) != 0 || o.listed != nil {
+		t.Errorf("no workspace: %v, %v, read %v", ts, err, o.listed)
+	}
+
+	task, err := r.Task(ctx, 5, 9)
+	if want := mapper.FromGetTaskResponseEntityToHTTPResponse(&entity.GetTaskResponse{Task: entity.Task{ID: 9, WorkspaceID: 5, Title: "t"}}); err != nil || string(task) != string(want) {
+		t.Errorf("task %s, %v", task, err)
+	}
+	plan, err := r.TaskPlan(ctx, 5, 9)
+	if want := mapper.FromGetTaskPlanResponseEntityToHTTPResponse(&entity.GetTaskPlanResponse{Plan: &entity.TaskPlan{ID: 8, Content: "# Plan"}}); err != nil || string(plan) != string(want) {
+		t.Errorf("plan %s, %v", plan, err)
+	}
+	f, err := r.Attachment(ctx, 5, 9, "a")
+	if err != nil || f.Filename != "a.txt" || f.MimeType != "text/plain" || string(f.Data) != "x" {
+		t.Errorf("attachment %+v, %v", f, err)
+	}
+	if !slices.Equal(o.as, []string{as, as, as}) {
+		t.Errorf("read as %v, want the owner %s", o.as, as)
+	}
+
+	stats, err := r.TaskStats(ctx, addon.StatsQuery{WorkspaceIDs: []int64{5}, Range: "custom", From: 1, To: 2})
+	var got entity.GetDetailedWorkspaceStatsResponse
+	if err != nil || json.Unmarshal(stats, &got) != nil || got.Summary.TasksCompleted != 3 ||
+		o.stats.Range != "custom" || o.stats.From != 1 || o.stats.To != 2 || !slices.Equal(o.stats.WorkspaceIDs, []int64{5}) {
+		t.Errorf("stats %s, %v; asked %+v", stats, err, o.stats)
+	}
+}
+
+// What is not there is addon.ErrNotFound; a refusal keeps the REST API's
+// status and message; a workspace that is gone is read no further.
+func TestReadErrors(t *testing.T) {
+	ctx := context.Background()
+	o := &owner{err: entity.ErrNotFound}
+	ws := &workspaces{userID: 7}
+	r := New(func() Owner { return o }, ws)
+	if _, err := r.Task(ctx, 5, 9); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a task not there: %v", err)
+	}
+	if _, err := r.TaskPlan(ctx, 5, 9); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("no plan: %v", err)
+	}
+	o.err = entity.ErrStatsWindow
+	var refusal *addon.Refusal
+	if _, err := r.TaskStats(ctx, addon.StatsQuery{}); !errors.As(err, &refusal) || refusal.Status != http.StatusUnprocessableEntity || refusal.Message != entity.ErrStatsWindow.Error() {
+		t.Errorf("a window refused: %v", err)
+	}
+	boom := errors.New("database unavailable")
+	o.err = boom
+	if _, err := r.Tasks(ctx, addon.TaskQuery{WorkspaceIDs: []int64{5}}); !errors.Is(err, boom) {
+		t.Errorf("a failure: %v", err)
+	}
+
+	o.err, o.as = nil, nil
+	ws.userID = 0
+	if _, err := r.Attachment(ctx, 5, 9, "a"); !errors.Is(err, addon.ErrNotFound) || o.as != nil {
+		t.Errorf("a deleted workspace: %v, read as %v", err, o.as)
+	}
+	ws.err = entity.ErrNotFound
+	if _, err := r.Task(ctx, 5, 9); !errors.Is(err, addon.ErrNotFound) || o.as != nil {
+		t.Errorf("no workspace: %v, read as %v", err, o.as)
+	}
+	ws.err = boom
+	if _, err := r.TaskPlan(ctx, 5, 9); !errors.Is(err, boom) {
+		t.Errorf("a failed workspace read: %v", err)
+	}
+}

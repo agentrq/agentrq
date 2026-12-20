@@ -83,7 +83,11 @@ func teamFileLinks(as []view.Attachment, base string) []view.Attachment {
 func FromTeamTaskEntitiesToHTTPResponse(ts []entity.TeamTask, teamID int64) []byte {
 	out := make([]view.TeamTask, len(ts))
 	for i, t := range ts {
-		out[i] = FromTaskViewToTeamTaskView(FromEntityTaskToView(t.Task), t.Workspace, teamID)
+		// The owner's own body, read back: it decodes into the view it was
+		// encoded from.
+		var v view.Task
+		_ = json.Unmarshal(t.Task, &v)
+		out[i] = FromTaskViewToTeamTaskView(v, t.Workspace, teamID)
 	}
 	b, _ := json.Marshal(view.ListTeamTasksResponse{Tasks: out})
 	return b
@@ -93,22 +97,19 @@ func FromTeamTaskEntitiesToHTTPResponse(ts []entity.TeamTask, teamID int64) []by
 // teamID reads it.
 func FromTeamTaskDetailEntityToHTTPResponse(d entity.TeamTaskDetail, teamID int64) []byte {
 	v := view.GetTeamTaskResponse{
-		GetTaskResponse: fromGetTaskResponseEntityToView(&d.Detail),
-		Workspace:       FromTeamWorkspaceEntityToView(d.Workspace),
-		Owner:           FromTeamWorkspaceEntityToOwnerView(d.Workspace),
+		Workspace: FromTeamWorkspaceEntityToView(d.Workspace),
+		Owner:     FromTeamWorkspaceEntityToOwnerView(d.Workspace),
 	}
+	// The owner's own bodies, read back into the views they were encoded
+	// from; none decodes to nothing.
+	_ = json.Unmarshal(d.Detail, &v.GetTaskResponse)
 	v.Task = teamTaskFiles(v.Task, teamID)
-	if p := d.Plan; p != nil {
-		v.Plan = &view.TaskPlan{ID: id62(p.ID), Content: p.Content, Version: p.Version, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+	if d.Plan != nil {
+		var p view.GetTaskPlanResponse
+		_ = json.Unmarshal(d.Plan, &p)
+		v.Plan = p.Plan
 	}
 	b, _ := json.Marshal(v)
-	return b
-}
-
-// FromTeamStatsEntityToHTTPResponse renders a team's statistics in the shape
-// of one workspace's, so the same panels draw both.
-func FromTeamStatsEntityToHTTPResponse(rs *entity.GetDetailedWorkspaceStatsResponse) []byte {
-	b, _ := json.Marshal(rs)
 	return b
 }
 
