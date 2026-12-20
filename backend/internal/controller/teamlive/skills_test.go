@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package livestream
+package teamlive
 
 import (
 	"context"
@@ -30,15 +30,25 @@ func (f *fakeTeamMembers) ListTeamMembers(_ context.Context, teamID int64) ([]ba
 	return f.members, f.err
 }
 
+func (f *fakeTeamMembers) ListTeamReaders(context.Context, int64) ([]base.TeamReader, error) {
+	return nil, nil
+}
+
+func (f *fakeTeamMembers) TeamWorkspaceInfo(context.Context, int64) (base.TeamWorkspaceRow, error) {
+	return base.TeamWorkspaceRow{}, nil
+}
+
 // A change to a team skill reaches every member of the team with their
 // stream open, tagged with the team, and nobody else; any other event is
-// left to the rest of the forwarding.
-func TestPublishTeamSkillChange(t *testing.T) {
+// left alone.
+func TestSkillChanged(t *testing.T) {
 	const team, alice, bob, eve = int64(11), int64(1), int64(2), int64(3)
 	repo := &fakeTeamMembers{members: []base.TeamMemberWithUser{{TeamMember: model.TeamMember{UserID: alice}}, {TeamMember: model.TeamMember{UserID: bob}}}}
 	bus := eventbus.New()
-	if !publishTeamSkillChange(context.Background(), repo, bus, entity.CRUDEvent{ResourceType: entity.ResourceTeamSkill, TeamID: team}) || len(repo.asked) != 0 {
-		t.Errorf("with no stream open the change was not handled, or the team was read (%v)", repo.asked)
+	live := busLive(bus, nil)
+	SkillChanged(context.Background(), repo, live, entity.CRUDEvent{ResourceType: entity.ResourceTeamSkill, TeamID: team})
+	if len(repo.asked) != 0 {
+		t.Errorf("with no stream open the team was read (%v)", repo.asked)
 	}
 	a := bus.Subscribe(0, monoflake.ID(alice).String())
 	e := bus.Subscribe(0, monoflake.ID(eve).String())
@@ -47,9 +57,7 @@ func TestPublishTeamSkillChange(t *testing.T) {
 		entity.ActionTeamSkillGive: "team.skill.given", entity.ActionTeamSkillOptIn: "team.skill.optedIn",
 		entity.ActionTeamSkillOptOut: "team.skill.optedOut",
 	} {
-		if !publishTeamSkillChange(context.Background(), repo, bus, entity.CRUDEvent{Action: action, ResourceType: entity.ResourceTeamSkill, ResourceID: 50, TeamID: team}) {
-			t.Fatalf("%v was not handled", action)
-		}
+		SkillChanged(context.Background(), repo, live, entity.CRUDEvent{Action: action, ResourceType: entity.ResourceTeamSkill, ResourceID: 50, TeamID: team})
 		var got struct {
 			Type    string            `json:"type"`
 			TeamID  string            `json:"teamId"`
@@ -69,10 +77,17 @@ func TestPublishTeamSkillChange(t *testing.T) {
 	default:
 	}
 	repo.err = errors.New("db down")
-	if !publishTeamSkillChange(context.Background(), repo, bus, entity.CRUDEvent{ResourceType: entity.ResourceTeamSkill, TeamID: team}) {
-		t.Error("a failed member list was not handled")
+	SkillChanged(context.Background(), repo, live, entity.CRUDEvent{ResourceType: entity.ResourceTeamSkill, TeamID: team})
+	if got := len(repo.asked); got != 6 {
+		t.Errorf("the team was read %d times, want 6", got)
 	}
-	if publishTeamSkillChange(context.Background(), repo, bus, entity.CRUDEvent{ResourceType: entity.ResourceSkill}) {
+	select {
+	case line := <-a:
+		t.Errorf("a failed member list sent %s", line)
+	default:
+	}
+	SkillChanged(context.Background(), repo, live, entity.CRUDEvent{ResourceType: entity.ResourceSkill})
+	if got := len(repo.asked); got != 6 {
 		t.Error("an account skill's event was taken for a team skill's")
 	}
 }

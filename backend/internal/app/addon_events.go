@@ -77,3 +77,17 @@ func addOnEventType(e entity.CRUDEvent) string {
 func (s addOnServices) Emit(ctx context.Context, e addon.Event) error {
 	return addonevent.Publish(ctx, s.pubsub, e)
 }
+
+// addOnEventAction is the action an event's name stands for: the one
+// addOnEvents names it, or the Git Sync push.
+func addOnEventAction(name string) (entity.Action, bool) {
+	if name == gitSyncPushed {
+		return entity.ActionGitSyncPush, true
+	}
+	for a, n := range addOnEvents {
+		if n == name {
+			return a, true
+		}
+	}
+	return 0, false
+}

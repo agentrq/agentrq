@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -51,6 +53,7 @@ type addOnRepo interface {
 	SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error)
 	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
 	CountUsers(ctx context.Context) (int64, error)
+	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
 }
 
@@ -157,6 +160,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Live:         s.live,
 		Listening:    s.listening,
 		AnyListening: s.anyListening,
+		LiveTask:     s.liveTask,
 	}, nil
 }
 
@@ -181,11 +185,11 @@ type addOnBus interface {
 // live tells the user's open pages of an add-on's change, on their account
 // stream.
 func (s *addOnServices) live(userID int64, e addon.LiveEvent) {
-	team := ""
-	if e.TeamID != 0 {
-		team = monoflake.ID(e.TeamID).String()
+	scope := ""
+	if e.Scope != 0 {
+		scope = monoflake.ID(e.Scope).String()
 	}
-	s.bus.Publish(0, monoflake.ID(userID).String(), eventbus.Event{Type: e.Type, TeamID: team, Payload: e.Payload})
+	s.bus.Publish(0, monoflake.ID(userID).String(), eventbus.Event{Type: e.Type, Scope: scope, Payload: e.Payload})
 }
 
 // listening is whether any page of the user's is open: in cluster mode, on
@@ -531,4 +535,32 @@ func (s *addOnServices) workspaceIDResets(ctx context.Context, since time.Time) 
 		out[i] = addon.WorkspaceIDReset{OldID: r.OldID, NewID: r.NewID, UserID: r.UserID, At: r.ResetAt}
 	}
 	return out, nil
+}
+
+// liveTask is Host.LiveTask: e's change of a task as the owner's open pages
+// are told of it, which the server's own stream sends them.
+func (s *addOnServices) liveTask(ctx context.Context, e addon.Event) (addon.LiveTask, error) {
+	action, ok := addOnEventAction(e.Type)
+	res, known := addonevent.ResourceNamed(e.Resource)
+	if !ok || !known {
+		return addon.LiveTask{}, nil
+	}
+	var agents livestream.LastTaskAgents
+	if s.workspaces != nil {
+		agents = s.workspaces
+	}
+	evt, ws, err := livestream.TaskEvent(ctx, s.repo, agents, entity.CRUDEvent{
+		Action: action, WorkspaceID: e.WorkspaceID, UserID: e.UserID, ResourceType: res, ResourceID: e.ResourceID,
+	})
+	if errors.Is(err, base.ErrNotFound) || errors.Is(err, entity.ErrNotFound) {
+		return addon.LiveTask{}, addon.ErrNotFound
+	}
+	if err != nil || evt.Type == "" {
+		return addon.LiveTask{}, err
+	}
+	payload, err := json.Marshal(evt.Payload)
+	if err != nil {
+		return addon.LiveTask{}, err
+	}
+	return addon.LiveTask{Type: evt.Type, WorkspaceID: ws, Payload: payload}, nil
 }
