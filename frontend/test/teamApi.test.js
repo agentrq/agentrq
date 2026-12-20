@@ -131,7 +131,7 @@ describe('the team API', () => {
       json: async () => ({ error: { code: 'cycle', message: "B-3 already follows B-9, so B-9 can't follow B-3", path: ['B-3', 'B-9'] } }),
     });
     // Any team call reads it; an add-on's call is what sends one.
-    const err = await api.teamCall('/teams/tm1/boards/b9/order', 'Failed', { method: 'POST', body: {} }).catch((e) => e);
+    const err = await api.apiCall('/teams/tm1/boards/b9/order', 'Failed', { method: 'POST', body: {} }).catch((e) => e);
     expect(err.message).toBe("B-3 already follows B-9, so B-9 can't follow B-3");
     expect(err.status).toBe(422);
     expect(err.path).toEqual(['B-3', 'B-9']);

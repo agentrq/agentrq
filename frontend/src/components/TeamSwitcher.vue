@@ -94,7 +94,8 @@ import { ALERT_BADGE } from '../utils/formStyles';
 import { storeToRefs } from 'pinia';
 import { useRouter } from 'vue-router';
 import { useTeamStore, rememberTeam, rememberedTeam } from '../stores/teamStore';
-import { TEAM_ICON, teamSettings, useTeamMode } from '../composables/useTeamMode';
+import { teamSettings, useTeamMode } from '../composables/useTeamMode';
+import { TEAM_ICON } from '../utils/icons';
 import TeamNameEditor from './TeamNameEditor.vue';
 
 defineProps({ collapsed: { type: Boolean, default: false } });
