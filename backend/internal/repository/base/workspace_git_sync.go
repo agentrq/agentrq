@@ -6,9 +6,9 @@ package base
 
 import (
 	"context"
-	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -36,52 +36,45 @@ func (r *repository) SaveWorkspaceGitSync(ctx context.Context, row model.Workspa
 }
 
 // ListWorkspaceGitSyncs returns the git syncs a change of the account's can
-// reach: its own, and those of the workspaces shared with a team it is in,
-// which push its memory and the team's skills too.
-func (r *repository) ListWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.WorkspaceGitSync, error) {
+// reach: its own, and those of the workspaces also lists, which an add-on
+// says the change reaches too.
+func (r *repository) ListWorkspaceGitSyncs(ctx context.Context, userID int64, also []int64) ([]model.WorkspaceGitSync, error) {
 	out := []model.WorkspaceGitSync{}
-	shared := r.conn(ctx).Table("workspace_shares").Select("workspace_shares.workspace_id").
-		Joins("JOIN team_members ON team_members.team_id = workspace_shares.team_id").
-		Where("team_members.user_id = ?", userID)
-	err := r.conn(ctx).Where("user_id = ?", userID).Or("workspace_id IN (?)", shared).Order("id asc").Find(&out).Error
+	query := r.conn(ctx).Where("user_id = ?", userID)
+	if len(also) > 0 {
+		query = query.Or("workspace_id IN ?", also)
+	}
+	err := query.Order("id asc").Find(&out).Error
 	return out, err
 }
 
-// ListFailedGitSyncAccounts is the accounts with a sync whose last push
-// failed, or was held back, so that a restart tries them again: a team
-// workspace's by the member it pushes as.
+// ListFailedGitSyncAccounts is the accounts with a workspace sync whose last
+// push failed, or was held back, so that a restart tries them again.
 func (r *repository) ListFailedGitSyncAccounts(ctx context.Context) ([]int64, error) {
-	ids := []int64{}
-	if err := r.conn(ctx).Model(&model.WorkspaceGitSync{}).Where("last_error <> ?", "").Distinct().Order("user_id").Pluck("user_id", &ids).Error; err != nil {
-		return nil, err
-	}
-	team := []int64{}
-	if err := r.conn(ctx).Model(&model.TeamWorkspaceGitSync{}).Where("last_error <> ?", "").Distinct().Order("user_id").Pluck("user_id", &team).Error; err != nil {
-		return nil, err
-	}
-	for _, id := range team {
-		if !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	return ids, nil
+	return failedGitSyncAccounts(r.conn(ctx), &model.WorkspaceGitSync{})
 }
 
-// HasFailedGitSync reports whether the account has a sync whose last push
-// failed, or was held back, as ListFailedGitSyncAccounts counts them: what a
-// cluster instance asks when the account is routed to it.
+// HasFailedGitSync reports whether the account has a workspace sync whose
+// last push failed, or was held back, as ListFailedGitSyncAccounts counts
+// them: what a cluster instance asks when the account is routed to it.
 func (r *repository) HasFailedGitSync(ctx context.Context, userID int64) (bool, error) {
-	for _, m := range []any{&model.WorkspaceGitSync{}, &model.TeamWorkspaceGitSync{}} {
-		var ids []int64
-		if err := r.conn(ctx).Model(m).Where("user_id = ? AND last_error <> ?", userID, "").Limit(1).Pluck("id", &ids).Error; err != nil {
-			return false, err
-		}
-		if len(ids) > 0 {
-			return true, nil
-		}
+	return hasFailedGitSync(r.conn(ctx), &model.WorkspaceGitSync{}, userID)
+}
+
+// failedGitSyncAccounts are the accounts of the syncs in m's table whose
+// last push failed, sorted.
+func failedGitSyncAccounts(db *gorm.DB, m any) ([]int64, error) {
+	ids := []int64{}
+	err := db.Model(m).Where("last_error <> ?", "").Distinct().Order("user_id").Pluck("user_id", &ids).Error
+	return ids, err
+}
+
+func hasFailedGitSync(db *gorm.DB, m any, userID int64) (bool, error) {
+	var ids []int64
+	if err := db.Model(m).Where("user_id = ? AND last_error <> ?", userID, "").Limit(1).Pluck("id", &ids).Error; err != nil {
+		return false, err
 	}
-	return false, nil
+	return len(ids) > 0, nil
 }
 
 // RecordWorkspaceGitSync stores how a push of the sync went: its digest,

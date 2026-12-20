@@ -134,14 +134,19 @@ func TestFailedGitSyncAccountsIncludeTeamWorkspaces(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if ids, err := r.ListFailedGitSyncAccounts(ctx); err != nil || fmt.Sprint(ids) != "[10 20 30]" {
-			t.Errorf("failed accounts: %v (%v), want [10 20 30]", ids, err)
+		if ids, err := r.ListFailedGitSyncAccounts(ctx); err != nil || fmt.Sprint(ids) != "[20 30]" {
+			t.Errorf("failed accounts: %v (%v), want [20 30]", ids, err)
+		}
+		if ids, err := r.ListFailedTeamGitSyncAccounts(ctx); err != nil || fmt.Sprint(ids) != "[10 20]" {
+			t.Errorf("failed team accounts: %v (%v), want [10 20]", ids, err)
 		}
 		// One account at a time, as a cluster instance asks when it is
 		// routed there: by its own sync, a team workspace's, or none.
-		for account, want := range map[int64]bool{30: true, 10: true, 20: true, 40: false, 50: false, 60: false} {
-			if failed, err := r.HasFailedGitSync(ctx, account); err != nil || failed != want {
-				t.Errorf("account %d failed: %v (%v), want %v", account, failed, err, want)
+		for account, want := range map[int64][2]bool{30: {true, false}, 10: {false, true}, 20: {true, true}, 40: {}, 50: {}, 60: {}} {
+			own, err := r.HasFailedGitSync(ctx, account)
+			team, terr := r.HasFailedTeamGitSync(ctx, account)
+			if err != nil || terr != nil || [2]bool{own, team} != want {
+				t.Errorf("account %d failed: %v %v (%v, %v), want %v", account, own, team, err, terr, want)
 			}
 		}
 	})
@@ -188,18 +193,18 @@ func TestTeamWorkspaceGitSyncFailsWithItsStatements(t *testing.T) {
 			return err
 		}},
 		{"team_workspace_git_syncs", func(r Repository) error {
-			_, err := r.ListFailedGitSyncAccounts(context.Background())
-			return err
-		}},
-		{"workspace_git_syncs", func(r Repository) error {
-			_, err := r.ListFailedGitSyncAccounts(context.Background())
-			return err
-		}},
-		{"workspace_git_syncs", func(r Repository) error {
-			_, err := r.HasFailedGitSync(context.Background(), tsAlice)
+			_, err := r.ListFailedTeamGitSyncAccounts(context.Background())
 			return err
 		}},
 		{"team_workspace_git_syncs", func(r Repository) error {
+			_, err := r.HasFailedTeamGitSync(context.Background(), tsAlice)
+			return err
+		}},
+		{"workspace_git_syncs", func(r Repository) error {
+			_, err := r.ListFailedGitSyncAccounts(context.Background())
+			return err
+		}},
+		{"workspace_git_syncs", func(r Repository) error {
 			_, err := r.HasFailedGitSync(context.Background(), tsAlice)
 			return err
 		}},

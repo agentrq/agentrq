@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -98,7 +99,15 @@ func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 	p := &fakePusher{res: gitsync.Result{Changed: true, Commit: "c1", URL: "https://example/c1"}}
 	ev := &gitEvents{}
 	e.c.githubApp, e.c.gitlabApp, e.c.tokenKey, e.c.gitSync, e.c.pubsub = gh, gl, testTokenKey, p, ev
-	return &gitSyncEnv{teamSkillEnv: e, pusher: p, github: gh, gitlab: gl, events: ev}
+	// Core's team code takes part as the server wires it.
+	g := &gitSyncEnv{teamSkillEnv: e, pusher: p, github: gh, gitlab: gl, events: ev}
+	e.c.gitSyncAddOns = gitSyncAddOns(g.teamGitSync())
+	return g
+}
+
+// teamGitSync is core's team part in Git Sync, as the server wires it.
+func (e *gitSyncEnv) teamGitSync() []GitSyncAddOn {
+	return []GitSyncAddOn{{Name: "teams", GitSync: teamparts.GitSync(e.c.repository, func(ctx context.Context, ev entity.CRUDEvent) { EmitEvent(ctx, e.c.pubsub, ev) })}}
 }
 
 func (e *gitSyncEnv) install(t *testing.T, account string, id int64) {
@@ -187,6 +196,10 @@ func TestGitSync_PushesSkillsAndMemory(t *testing.T) {
 		t.Fatalf("files %v", keys(files))
 	}
 	snap := e.pusher.snap
+	// The team skill is listed as the teams' part, which is on.
+	if !slices.Contains(snap.Skills, gitsync.Entry{ID: "team-only", Path: team + "/team-only", By: "teams"}) || !slices.Equal(snap.Contributors, []string{"teams"}) {
+		t.Fatalf("the team skill and contributors: %+v, %v", snap.Skills, snap.Contributors)
+	}
 	if snap.ID != monoflake.ID(skWS).String() || len(snap.Skills) != 3 || !slices.Contains(snap.Skills, gitsync.Entry{ID: "deploy", Path: mine + "/deploy"}) ||
 		len(snap.Memory) != 2 || snap.Memory[1] != (gitsync.Entry{ID: strings.TrimPrefix(memories, ".agentrq/memories/") + "/memory.md", Path: memories + "/memory.md"}) {
 		t.Fatalf("snapshot %+v", snap)
@@ -765,7 +778,7 @@ func TestGitSync_ClusterRetriesOnJoinOnly(t *testing.T) {
 	t.Cleanup(stop)
 	node := func() (Controller, *fakeFQ) {
 		q := &fakeFQ{}
-		return New(Params{Repository: e.c.repository, GitSync: e.pusher, GitQueue: q, GitSyncRetryOnJoin: true}), q
+		return New(Params{Repository: e.c.repository, GitSync: e.pusher, GitQueue: q, GitSyncRetryOnJoin: true, GitSyncAddOns: e.teamGitSync()}), q
 	}
 	a, qa := node()
 	b, qb := node()
@@ -817,5 +830,50 @@ func TestGitSync_ClusterRetriesOnJoinOnly(t *testing.T) {
 	}
 	if queued, err := b.GitSyncJoined(ctx, skUser+1000); !queued || err != nil {
 		t.Fatalf("a join after a failed read: %v, %v", queued, err)
+	}
+}
+
+// An add-on's skills with their own files are pushed under their folders,
+// listed as its; with no add-on, a push names no contributor, so what one
+// gave before is carried over.
+func TestGitSync_AnAddOnsSkills(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "acme", 9)
+	at := time.Unix(1700000000, 0)
+	var reads int
+	e.c.gitSyncAddOns = gitSyncAddOns([]GitSyncAddOn{{Name: "kit", GitSync: &addon.GitSync{
+		Skills: func(_ context.Context, userID, workspaceID int64) ([]addon.GitSkill, error) {
+			if userID != skUser || workspaceID != skWS {
+				t.Errorf("skills of %d in %d", userID, workspaceID)
+			}
+			return []addon.GitSkill{{Folder: "kit", Name: "lint", ID: 1, UpdatedAt: at, FileCount: 1, TotalBytes: 4, Files: func(context.Context) ([]addon.SkillFile, error) {
+				reads++
+				return []addon.SkillFile{{Path: "SKILL.md", Content: []byte("lint")}, {Path: "../out", Content: []byte("no")}}, nil
+			}}}, nil
+		},
+	}}})
+	e.saveGitHub(t)
+	snap := e.pusher.snap
+	if string(snap.Files[".agentrq/skills/kit/lint/SKILL.md"]) != "lint" || !slices.Contains(snap.Skills, gitsync.Entry{ID: "lint", Path: ".agentrq/skills/kit/lint", By: "kit"}) || !slices.Equal(snap.Contributors, []string{"kit"}) || reads != 1 {
+		t.Fatalf("snapshot %v %+v %v, %d reads", keys(snap.Files), snap.Skills, snap.Contributors, reads)
+	}
+	for p := range snap.Files {
+		if strings.Contains(p, "out") {
+			t.Fatalf("a path outside the skill was pushed: %s", p)
+		}
+	}
+	// Unchanged, the add-on's files are not read again.
+	e.c.GitSyncChanged(e.ctx, skUser)
+	if err := e.c.handleGitSync(e.ctx, skUser); err != nil || reads != 1 {
+		t.Fatalf("a push with nothing changed: %v, %d reads", err, reads)
+	}
+
+	e.c.gitSyncAddOns = nil
+	e.remember(t, "new.md", "changed", 0)
+	if err := e.c.handleGitSync(e.ctx, skUser); err != nil {
+		t.Fatal(err)
+	}
+	if snap := e.pusher.snap; len(snap.Contributors) != 0 || snap.Files[".agentrq/skills/kit/lint/SKILL.md"] != nil {
+		t.Fatalf("with no add-on: %v %v", keys(snap.Files), snap.Contributors)
 	}
 }

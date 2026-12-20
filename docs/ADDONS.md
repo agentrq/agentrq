@@ -119,6 +119,9 @@ func init() {
     fails, it purges what `Write` wrote; after it commits, the keys `Delete`
     answered, with `Purge`. Keeping team skills on leaving goes through the
     same functions.
+  - `GitSyncChanged`, after the add-on changed what an account's syncs push:
+    the server pushes again, soon, the synced workspaces and the add-ons' own
+    syncs the account reaches, those whose content changed.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`.
   - `Caller`, who makes the change a context carries: its origin (`api`,
@@ -203,6 +206,17 @@ func init() {
     `SaveFields` it adds to `skills save`. Its `Texts` are what the tool says
     of a skill in a group. One add-on's alone: the first registered that
     gives some.
+  - `GitSync`, the add-on's part in Git Sync. `Workspaces` are the synced
+    workspaces an account's change reaches besides its own; `Skills` are
+    skills a workspace's push writes besides its owner's, each under
+    `.agentrq/skills/<Folder>/<Name>`, read only when its `ID`, `UpdatedAt`,
+    `FileCount` or `TotalBytes` changed (without `Files`, from the server's
+    skill store). `Targets`, `Snapshot`, `Record` and `Pushed` are syncs of
+    its own, such as a team workspace's, which `Failed` and `HasFailed` let
+    a start or a cluster join push again. A push's claim lists what the
+    add-on gave under its name; while the add-on is off, a workspace's push
+    keeps what it gave last, files and all. Every add-on's that gives one
+    counts.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (the user owns it; a fork is its forker's own workspace), and a route

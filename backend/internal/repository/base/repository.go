@@ -143,7 +143,7 @@ type Repository interface {
 	DeleteGitLabConnection(ctx context.Context, userID int64) error
 	GetWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) (model.WorkspaceGitSync, error)
 	SaveWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
-	ListWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.WorkspaceGitSync, error)
+	ListWorkspaceGitSyncs(ctx context.Context, userID int64, also []int64) ([]model.WorkspaceGitSync, error)
 	ListFailedGitSyncAccounts(ctx context.Context) ([]int64, error)
 	HasFailedGitSync(ctx context.Context, userID int64) (bool, error)
 	RecordWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
@@ -152,6 +152,9 @@ type Repository interface {
 	SaveTeamWorkspaceGitSync(ctx context.Context, row model.TeamWorkspaceGitSync, version int64, act model.TeamManagementActivity) (int64, error)
 	DeleteTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID, version int64, act model.TeamManagementActivity) (int64, error)
 	ListTeamWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.TeamWorkspaceGitSync, error)
+	ListTeamSharedWorkspaces(ctx context.Context, userID int64) ([]int64, error)
+	ListFailedTeamGitSyncAccounts(ctx context.Context) ([]int64, error)
+	HasFailedTeamGitSync(ctx context.Context, userID int64) (bool, error)
 	RecordTeamWorkspaceGitSync(ctx context.Context, row model.TeamWorkspaceGitSync) error
 	DeleteMemory(ctx context.Context, userID, workspaceID int64, name string) error
 
