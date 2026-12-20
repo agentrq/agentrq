@@ -116,3 +116,22 @@ func TestOpenDBReportsAnUnreachableServer(t *testing.T) {
 		t.Error("a closed port opened")
 	}
 }
+
+// A DSN the driver cannot read stops startup at once, without retrying.
+func TestNewRefusesAnUnreadableDSN(t *testing.T) {
+	for name, dsn := range map[string]string{
+		"unknown sslmode":     "host=db sslmode=always",
+		"missing sslrootcert": "host=db sslmode=verify-full sslrootcert='/no/such/ca.pem'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			attempts, waits := fakeDB(t, 0)
+			_, err := New(Params{Config: mockConfig(t, postgresConfig{Enabled: true, DSN: dsn}, nil)})
+			if err == nil || !strings.Contains(err.Error(), "postgres.dsn: ") {
+				t.Fatalf("got %v, want a postgres.dsn error", err)
+			}
+			if *attempts != 0 || len(*waits) != 0 {
+				t.Errorf("connected %d times, waited %v", *attempts, *waits)
+			}
+		})
+	}
+}

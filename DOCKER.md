@@ -74,6 +74,8 @@ SQLite is used by default (zero config). Switch to PostgreSQL for production wor
 | `AGENTRQ_POSTGRES_USER` | — | PostgreSQL user |
 | `AGENTRQ_POSTGRES_PASSWORD` | — | PostgreSQL password |
 | `AGENTRQ_POSTGRES_DBNAME` | `agentrq` | PostgreSQL database name |
+| `AGENTRQ_POSTGRES_SSL_MODE` | `disable` | TLS to PostgreSQL: `disable`, `require` (TLS, any certificate), `verify-ca` or `verify-full` (TLS, and the certificate checked; `verify-full` also checks the host name). A bad value stops startup |
+| `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | — | CA file to check the server's certificate with; empty uses the system's CAs |
 
 ### Optional — SMTP
 

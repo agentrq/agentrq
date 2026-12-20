@@ -61,7 +61,11 @@ sqlite:
 
 postgres:
   enabled: ${AGENTRQ_POSTGRES_ENABLED:false}
-  dsn: "host=${AGENTRQ_POSTGRES_HOST:localhost} user=${AGENTRQ_POSTGRES_USER:postgres} password=${AGENTRQ_POSTGRES_PASSWORD:postgres} dbname=${AGENTRQ_POSTGRES_DBNAME:agentrq} port=${AGENTRQ_POSTGRES_PORT:5432} sslmode=disable TimeZone=UTC"
+  # AGENTRQ_POSTGRES_SSL_MODE: disable (the default), require (TLS, any
+  # certificate), verify-ca or verify-full (TLS, and the certificate checked
+  # against the CA file AGENTRQ_POSTGRES_SSL_ROOT_CERT, or the system's CAs
+  # when it is empty).
+  dsn: "host=${AGENTRQ_POSTGRES_HOST:localhost} user=${AGENTRQ_POSTGRES_USER:postgres} password=${AGENTRQ_POSTGRES_PASSWORD:postgres} dbname=${AGENTRQ_POSTGRES_DBNAME:agentrq} port=${AGENTRQ_POSTGRES_PORT:5432} sslmode=${AGENTRQ_POSTGRES_SSL_MODE:disable} sslrootcert='${AGENTRQ_POSTGRES_SSL_ROOT_CERT:}' TimeZone=UTC"
   maxIdleConns: 10
   maxOpenConns: 100
   maxConnLifetime: 1h

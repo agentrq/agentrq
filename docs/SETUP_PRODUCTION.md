@@ -59,6 +59,15 @@ AGENTRQ_POSTGRES_PASSWORD=<strong-password>
 AGENTRQ_POSTGRES_DBNAME=agentrq
 ```
 
+For a database reached over a network, connect only over TLS and check its
+certificate. `AGENTRQ_POSTGRES_SSL_MODE` takes `disable` (the default),
+`require`, `verify-ca` or `verify-full`; the CA file is optional, and empty
+uses the system's CAs:
+```env
+AGENTRQ_POSTGRES_SSL_MODE=verify-full
+AGENTRQ_POSTGRES_SSL_ROOT_CERT=/path/to/ca.pem  # e.g. your provider's CA bundle
+```
+
 To use the included PostgreSQL service:
 ```bash
 docker compose --profile postgres up -d
