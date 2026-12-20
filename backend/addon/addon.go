@@ -269,6 +269,22 @@ type Parts struct {
 	// a stranger's sign-up does not take it. Sign-up counts each address
 	// once, across add-ons, and none with an account or signing up.
 	ReservedSeats func(ctx context.Context, now time.Time) ([]string, error)
+	// ConsentLabels are what the OAuth consent page writes beside an
+	// account's workspaces; nil writes none.
+	ConsentLabels *ConsentLabels
+}
+
+// ConsentLabels are what the OAuth consent page writes beside each of an
+// account's workspaces, such as the teams it is shared with.
+type ConsentLabels struct {
+	// Labels are the names written beside each workspace of userID that has
+	// any, by workspace id. The page shows a name that could mislead as
+	// Unnamed, such as "a team".
+	Labels  func(ctx context.Context, userID int64) (map[int64][]string, error)
+	Unnamed string
+	// Find is what the labels name, for the picker's search: with "team" it
+	// reads "Find a workspace or team".
+	Find string
 }
 
 var (

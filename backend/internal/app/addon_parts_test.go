@@ -367,6 +367,31 @@ func TestAddOnReservedSeats(t *testing.T) {
 	}
 }
 
+// The consent page reads every add-on's labels, core's team names among
+// them, by workspace, in the order the teams are listed.
+func TestAddOnConsentLabels(t *testing.T) {
+	ctx := context.Background()
+	none := func(context.Context, int64) (map[int64][]string, error) { return nil, nil }
+	c := addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{ConsentLabels: &addon.ConsentLabels{Labels: none, Find: "board"}}}, {name: "b"},
+		{name: "c", parts: addon.Parts{ConsentLabels: &addon.ConsentLabels{Find: "nothing"}}}})
+	if len(c.ConsentLabels) != 1 || c.ConsentLabels[0].Find != "board" {
+		t.Errorf("labels %+v", c.ConsentLabels)
+	}
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	repo.EXPECT().ListWorkspaceTeamNames(gomock.Any(), int64(42)).Return([]base.WorkspaceTeamName{{WorkspaceID: 1, TeamName: "Acme"}, {WorkspaceID: 2, TeamName: "Ops"}, {WorkspaceID: 1, TeamName: "Beta"}}, nil)
+	team := coreTeamParts(repo).parts.ConsentLabels
+	names, err := team.Labels(ctx, 42)
+	if err != nil || team.Unnamed != "a team" || team.Find != "team" || strings.Join(names[1], ",") != "Acme,Beta" || strings.Join(names[2], ",") != "Ops" {
+		t.Errorf("team labels %v, %v, %+v", names, err, team)
+	}
+	boom := errors.New("boom")
+	repo.EXPECT().ListWorkspaceTeamNames(gomock.Any(), int64(42)).Return(nil, boom)
+	if _, err := team.Labels(ctx, 42); !errors.Is(err, boom) {
+		t.Errorf("a failed read: %v", err)
+	}
+}
+
 func TestAddOnPartsOfEachServer(t *testing.T) {
 	var heard []string
 	hear := func(name string) func(context.Context, addon.Message) {
