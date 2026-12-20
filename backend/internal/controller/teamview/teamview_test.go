@@ -6,15 +6,18 @@ package teamview
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/mustafaturan/monoflake"
 )
 
 var errBoom = errors.New("database unavailable")
@@ -26,14 +29,15 @@ type fake struct {
 	canRead   bool
 	visible   []entity.TeamWorkspace
 	task      model.Task
-	tasks     []entity.Task // what a task list returns
-	listedIn  []int64       // the workspaces the last list read
+	tasks     []json.RawMessage // what a task list returns
+	listedIn  []int64           // the workspaces the last list read
 	published []entity.CRUDEvent
-	missing   string                              // the attachment whose file is gone
-	created   entity.CreateTaskRequest            // the last task created
-	statsReq  *entity.GetStatsOfWorkspacesRequest // the last statistics asked for
-	panoReq   string                              // the account the last Pano read was made as
-	panoFiles bool                                // whether the last Pano read asked for attachments
+	missing   string                   // the attachment whose file is gone
+	created   entity.CreateTaskRequest // the last task created
+	statsReq  *addon.StatsQuery        // the last statistics asked for
+	noPlan    bool                     // whether the task has no plan
+	panoReq   string                   // the account the last Pano read was made as
+	panoFiles bool                     // whether the last Pano read asked for attachments
 }
 
 func (f *fake) err(name string) error {
@@ -53,29 +57,38 @@ func (f *fake) ListTeamWorkspaces(context.Context, int64, int64) ([]entity.TeamW
 	return f.visible, f.err("ListTeamWorkspaces")
 }
 
-func (f *fake) GetTask(context.Context, entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
-	return &entity.GetTaskResponse{}, f.err("GetTask")
+// hostReads are the host's task reads, over a fake.
+type hostReads struct{ f *fake }
+
+func (f *fake) reads() Reads { return hostReads{f} }
+
+func (r hostReads) Tasks(_ context.Context, q addon.TaskQuery) ([]json.RawMessage, error) {
+	r.f.listedIn = q.WorkspaceIDs
+	return r.f.tasks, r.f.err("Tasks")
 }
-func (f *fake) GetTaskPlan(context.Context, entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error) {
-	return &entity.GetTaskPlanResponse{Plan: &entity.TaskPlan{}}, f.err("GetTaskPlan")
+func (r hostReads) Task(context.Context, int64, int64) (json.RawMessage, error) {
+	return json.RawMessage(`{"task":{"id":"t"},"panoDocs":[{"id":"p"}]}`), r.f.err("Task")
 }
-func (f *fake) GetAttachment(_ context.Context, req entity.GetAttachmentRequest) (*entity.GetAttachmentResponse, error) {
-	if req.AttachmentID == f.missing {
-		return nil, base.ErrNotFound
+func (r hostReads) TaskPlan(context.Context, int64, int64) (json.RawMessage, error) {
+	if r.f.noPlan {
+		return nil, addon.ErrNotFound
 	}
-	return &entity.GetAttachmentResponse{Data: []byte("x")}, f.err("GetAttachment")
+	return json.RawMessage(`{"plan":{"id":"p"}}`), r.f.err("TaskPlan")
 }
+func (r hostReads) Attachment(_ context.Context, _, _ int64, id string) (addon.File, error) {
+	if id == r.f.missing {
+		return addon.File{}, addon.ErrNotFound
+	}
+	return addon.File{Data: []byte("x")}, r.f.err("Attachment")
+}
+func (r hostReads) TaskStats(_ context.Context, q addon.StatsQuery) (json.RawMessage, error) {
+	r.f.statsReq = &q
+	return json.RawMessage(`{"summary":{"tasksCompleted":3}}`), r.f.err("TaskStats")
+}
+
 func (f *fake) CreateTask(_ context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
 	f.created = req
 	return &entity.CreateTaskResponse{Task: entity.Task{ID: 9}}, f.err("CreateTask")
-}
-func (f *fake) SystemListTasksInWorkspaces(_ context.Context, _ entity.ListTasksRequest, ids []int64) (*entity.ListTasksResponse, error) {
-	f.listedIn = ids
-	return &entity.ListTasksResponse{Tasks: f.tasks}, f.err("SystemListTasksInWorkspaces")
-}
-func (f *fake) SystemGetDetailedStatsOfWorkspaces(_ context.Context, req entity.GetStatsOfWorkspacesRequest) (*entity.GetDetailedWorkspaceStatsResponse, error) {
-	f.statsReq = &req
-	return &entity.GetDetailedWorkspaceStatsResponse{Summary: entity.WorkspaceStatsSummary{TasksCompleted: 3}}, f.err("SystemGetDetailedStatsOfWorkspaces")
 }
 func (f *fake) SystemGetTask(context.Context, int64) (model.Task, error) {
 	return f.task, f.err("SystemGetTask")
@@ -94,7 +107,7 @@ func newFake() (*fake, Controller) {
 		visible: []entity.TeamWorkspace{{ID: 100, Tasks: true, OwnerID: 1, SharedName: "g", TeamWorkspaceID: 2}},
 		task:    model.Task{ID: 1000, WorkspaceID: 100, Attachments: []byte(`[{"id":"a","filename":"f.txt"}]`)},
 	}
-	return f, New(Params{Teams: f, Owner: f, Repository: f, PubSub: f})
+	return f, New(Params{Teams: f, Owner: f, Reads: f.reads(), Repository: f, PubSub: f})
 }
 
 // Every read passes a failure on, as it is.
@@ -105,26 +118,26 @@ func TestFailures(t *testing.T) {
 		fail string
 		call func(c Controller) error
 	}{
-		{"SystemListTasksInWorkspaces", func(c Controller) error {
+		{"Tasks", func(c Controller) error {
 			_, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
 		{"SystemGetTask", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
 		{"CanReadTasksInTeam", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
 		{"TeamWorkspaceInfo", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
-		{"GetTask", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
-		{"GetTaskPlan", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
+		{"Task", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
+		{"TaskPlan", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
 		{"SystemGetTask", func(c Controller) error { _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); return err }},
 		{"ListTeamWorkspaces", func(c Controller) error {
 			_, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
-		{"GetAttachment", func(c Controller) error { _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); return err }},
+		{"Attachment", func(c Controller) error { _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); return err }},
 		{"ListTeamWorkspaces", func(c Controller) error {
 			_, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
-		{"SystemGetDetailedStatsOfWorkspaces", func(c Controller) error {
+		{"TaskStats", func(c Controller) error {
 			_, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10})
 			return err
 		}},
@@ -183,7 +196,7 @@ func TestTelemetry(t *testing.T) {
 	}
 
 	// With no publisher nothing is counted, and nothing fails.
-	quiet := New(Params{Teams: f, Owner: f, Repository: f})
+	quiet := New(Params{Teams: f, Owner: f, Reads: f.reads(), Repository: f})
 	if _, err := quiet.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
@@ -195,8 +208,7 @@ func TestOptionalReads(t *testing.T) {
 	ctx := context.Background()
 	f, c := newFake()
 
-	notFound := &planNotFound{fake: f}
-	c = New(Params{Teams: f, Owner: notFound, Repository: f})
+	f.noPlan = true
 	if d, err := c.GetTask(ctx, 2, 10, 1000); err != nil || d.Plan != nil {
 		t.Errorf("a task with no plan: %+v, %v", d.Plan, err)
 	}
@@ -227,26 +239,25 @@ func TestCloneFiles(t *testing.T) {
 	}
 }
 
-type planNotFound struct{ *fake }
-
-func (p *planNotFound) GetTaskPlan(context.Context, entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error) {
-	return nil, base.ErrNotFound
-}
-
 // A task is read as its owner reads it, with its workspace's shared name,
 // its plan when it has one, and no Pano docs; a file is served likewise.
 func TestGetTaskAndAttachment(t *testing.T) {
 	ctx := context.Background()
 	f, c := newFake()
 	d, err := c.GetTask(ctx, 2, 10, 1000)
-	if err != nil || d.Plan == nil || d.Workspace.SharedName != "API" || d.Workspace.Name != "api fork" || d.Workspace.OwnerName != "Alice" || d.Detail.PanoDocs != nil {
+	if err != nil || d.Plan == nil || d.Workspace.SharedName != "API" || d.Workspace.Name != "api fork" || d.Workspace.OwnerName != "Alice" ||
+		string(d.Detail) != `{"task":{"id":"t"}}` || string(d.Plan) != `{"plan":{"id":"p"}}` {
 		t.Errorf("GetTask: %+v, %v", d, err)
 	}
 	a, err := c.GetAttachment(ctx, 2, 10, 1000, "a")
 	if err != nil || string(a.Data) != "x" {
 		t.Errorf("GetAttachment: %+v, %v", a, err)
 	}
-	_ = f
+	// What is not there is base.ErrNotFound, as every read here answers it.
+	f.missing = "a"
+	if _, err := c.GetAttachment(ctx, 2, 10, 1000, "a"); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("a file that is gone: %v", err)
+	}
 }
 
 // A clone is not started and for a human unless an agent is asked for; any
@@ -288,12 +299,13 @@ func TestListTasksFilters(t *testing.T) {
 		{ID: 2, Tasks: true, SharedName: " api ", TeamWorkspaceID: 1, OwnerID: 8},
 		{ID: 3, Tasks: true, SharedName: "docs", TeamWorkspaceID: 3, OwnerID: 7},
 	}
-	f.tasks = []entity.Task{{ID: 50, WorkspaceID: 2}}
+	task := json.RawMessage(`{"id":"` + monoflake.ID(50).String() + `","workspaceId":"` + monoflake.ID(2).String() + `"}`)
+	f.tasks = []json.RawMessage{task}
 	got, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10, Workspace: "Api"})
 	if err != nil || len(f.listedIn) != 2 || f.listedIn[0] != 1 || f.listedIn[1] != 2 {
 		t.Fatalf("by workspace: read %v, %v", f.listedIn, err)
 	}
-	if len(got) != 1 || got[0].Task.ID != 50 || got[0].Workspace.ID != 2 || got[0].Workspace.OwnerID != 8 {
+	if len(got) != 1 || string(got[0].Task) != string(task) || got[0].Workspace.ID != 2 || got[0].Workspace.OwnerID != 8 {
 		t.Errorf("by workspace: %+v", got)
 	}
 	if _, err := c.ListTasks(ctx, entity.ListTeamTasksRequest{UserID: 2, TeamID: 10, Workspace: "api", Member: 7}); err != nil || len(f.listedIn) != 1 || f.listedIn[0] != 1 {
@@ -320,8 +332,8 @@ func TestGetStatsScope(t *testing.T) {
 		{ID: 3, Tasks: true, SharedName: "docs", TeamWorkspaceID: 3, OwnerID: 7},
 	}
 	rs, err := c.GetStats(ctx, entity.GetTeamStatsRequest{UserID: 2, TeamID: 10, Workspace: "Api", Range: "custom", From: 5, To: 9})
-	if err != nil || rs.Summary.TasksCompleted != 3 {
-		t.Fatalf("by workspace: %+v, %v", rs, err)
+	if err != nil || string(rs) != `{"summary":{"tasksCompleted":3}}` {
+		t.Fatalf("by workspace: %s, %v", rs, err)
 	}
 	if got := *f.statsReq; len(got.WorkspaceIDs) != 2 || got.WorkspaceIDs[0] != 1 || got.WorkspaceIDs[1] != 2 || got.Range != "custom" || got.From != 5 || got.To != 9 {
 		t.Errorf("by workspace: asked for %+v", got)

@@ -110,6 +110,34 @@ func EmittableEventTypes() []string { return slices.Clone(emittable) }
 // store it.
 func EventTypes() []EventType { return slices.Clone(eventTypes) }
 
+// TaskQuery is which tasks Host.Tasks reads.
+type TaskQuery struct {
+	// WorkspaceIDs are the workspaces read, whoever owns them; none reads
+	// none.
+	WorkspaceIDs []int64
+	// Status keeps the tasks in any of these statuses; none keeps them all.
+	Status []string
+	// Limit and Offset page them, as the REST task list's do.
+	Limit, Offset int
+}
+
+// StatsQuery is whose task analytics Host.TaskStats sums, and over when.
+type StatsQuery struct {
+	// WorkspaceIDs are the workspaces summed, whoever owns them.
+	WorkspaceIDs []int64
+	// Range, From and To are the window, as the analytics route's range,
+	// from and to name it.
+	Range    string
+	From, To int64
+}
+
+// File is a file a task holds.
+type File struct {
+	Filename string
+	MimeType string
+	Data     []byte
+}
+
 // Workspace is a workspace as an add-on reads it.
 type Workspace struct {
 	ID int64

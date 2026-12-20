@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -51,8 +52,8 @@ func TestTeamTaskFilesLinkThroughTheTeam(t *testing.T) {
 	var detail struct {
 		Task view.Task `json:"task"`
 	}
-	if err := json.Unmarshal(FromTeamTaskDetailEntityToHTTPResponse(entity.TeamTaskDetail{Detail: entity.GetTaskResponse{Task: entity.Task{ID: 1,
-		Attachments: []entity.Attachment{{ID: "a", URL: "/storage/artifacts/a"}}}}}, 10), &detail); err != nil {
+	if err := json.Unmarshal(FromTeamTaskDetailEntityToHTTPResponse(entity.TeamTaskDetail{Detail: FromGetTaskResponseEntityToHTTPResponse(&entity.GetTaskResponse{Task: entity.Task{ID: 1,
+		Attachments: []entity.Attachment{{ID: "a", URL: "/storage/artifacts/a"}}}})}, 10), &detail); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := links(detail.Task), "/api/v1/teams/"+id62(10)+"/tasks/"+id62(1)+"/attachments/a"; got != want {
@@ -60,8 +61,8 @@ func TestTeamTaskFilesLinkThroughTheTeam(t *testing.T) {
 	}
 
 	var list view.ListTeamTasksResponse
-	if err := json.Unmarshal(FromTeamTaskEntitiesToHTTPResponse([]entity.TeamTask{{Task: entity.Task{ID: 1,
-		Attachments: []entity.Attachment{{ID: "a"}}}}}, 10), &list); err != nil || len(list.Tasks) != 1 {
+	listed, _ := json.Marshal(FromEntityTaskToView(entity.Task{ID: 1, Attachments: []entity.Attachment{{ID: "a"}}}))
+	if err := json.Unmarshal(FromTeamTaskEntitiesToHTTPResponse([]entity.TeamTask{{Task: listed}}, 10), &list); err != nil || len(list.Tasks) != 1 {
 		t.Fatalf("the list: %v %+v", err, list)
 	}
 	if got, want := links(list.Tasks[0].Task), "/api/v1/teams/"+id62(10)+"/tasks/"+id62(1)+"/attachments/a"; got != want {
@@ -85,5 +86,77 @@ func TestTeamWorkspaceCarriesItsSharedName(t *testing.T) {
 	if err := json.Unmarshal(FromTeamTaskDetailEntityToHTTPResponse(entity.TeamTaskDetail{Workspace: w}, 10), &detail); err != nil ||
 		detail.Workspace.SharedName != "api" || detail.Owner.Name != "Bob" {
 		t.Errorf("the task page is %+v (%v)", detail, err)
+	}
+}
+
+// richTask is a task with every kind of field a page shows: files, messages
+// with metadata as stored (nested, numbers, markup), tool calls, a timing in
+// another zone.
+func richTask() entity.Task {
+	at := time.Date(2026, 12, 20, 10, 11, 12, 345678900, time.FixedZone("x", 3*3600))
+	var meta any
+	_ = json.Unmarshal([]byte(`{"type":"a2ui","z":[1,2.5,{"b":"<i>","a":null}],"big":12345678901234567,"a":true}`), &meta)
+	note := "Ship it."
+	return entity.Task{
+		ID: 11, CreatedAt: at, UpdatedAt: at.Add(time.Minute), UserID: 3, WorkspaceID: 4, CreatedBy: "human", Assignee: "agent",
+		Status: "ongoing", Title: "Title & <b>", Body: "Body \u2028 é", Response: "r", ReplyText: "rt",
+		Attachments: []entity.Attachment{{ID: "a", Filename: "a.png", MimeType: "image/png", URL: "/storage/a"}},
+		Messages: []entity.Message{
+			{ID: 21, CreatedAt: at, TaskID: 11, Sender: "agent", Text: "hi", Metadata: meta,
+				Attachments: []entity.Attachment{{ID: "m", Filename: "m.txt", MimeType: "text/plain"}}},
+			{ID: 22, CreatedAt: at, TaskID: 11, Sender: "human", Text: "yo"},
+		},
+		ToolCallCount: 2, CronSchedule: "0 * * * *", ParentID: 5, SortOrder: 1.25, AllowAllCommands: true, EventID: 6,
+		CreatedByWorkspaceID: 7, AgentNote: &note, ChosenAgent: "claude", ChosenModel: "m", ChosenEffort: "high", ChosenMode: "plan",
+	}
+}
+
+// A teammate's task renders, byte for byte, as it did when team mode read
+// the owner's entities itself: decoding the owner's REST body back loses
+// nothing.
+func TestTeamTaskFromTheOwnersBodyIsUnchanged(t *testing.T) {
+	w := entity.TeamWorkspace{ID: 4, Name: "api", SharedName: "API", OwnerID: 3, OwnerName: "Bob", TeamWorkspaceID: 9}
+	task := richTask()
+
+	listed, err := json.Marshal(FromEntityTaskToView(task))
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, _ := json.Marshal(view.ListTeamTasksResponse{Tasks: []view.TeamTask{FromTaskViewToTeamTaskView(FromEntityTaskToView(task), w, 10)}})
+	if got := FromTeamTaskEntitiesToHTTPResponse([]entity.TeamTask{{Task: listed, Workspace: w}}, 10); string(got) != string(was) {
+		t.Errorf("the list renders\n %s\nwas\n %s", got, was)
+	}
+
+	secs := int64(90)
+	detail := &entity.GetTaskResponse{
+		Task:             task,
+		StateTransitions: []entity.TaskStateTransition{{FromState: "notstarted", ToState: "ongoing", CreatedAt: task.CreatedAt}},
+		Timing:           entity.TaskTiming{StartedAt: &task.CreatedAt, StartToCloseSeconds: &secs, WorkedSeconds: 90},
+		AgentDraft:       &entity.AgentDraft{Turn: 2, Text: "draft"},
+	}
+	plan := &entity.TaskPlan{ID: 31, Content: "# Plan", Version: 2, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt}
+	// Before: the owner's entities, without their Pano docs.
+	v := view.GetTeamTaskResponse{
+		GetTaskResponse: fromGetTaskResponseEntityToView(detail),
+		Workspace:       FromTeamWorkspaceEntityToView(w),
+		Owner:           FromTeamWorkspaceEntityToOwnerView(w),
+	}
+	v.Task = teamTaskFiles(v.Task, 10)
+	v.Plan = &view.TaskPlan{ID: id62(plan.ID), Content: plan.Content, Version: plan.Version, CreatedAt: plan.CreatedAt, UpdatedAt: plan.UpdatedAt}
+	was, _ = json.Marshal(v)
+	// Now: the owner's bodies, with the Pano docs taken out as team mode
+	// takes them out.
+	detail.PanoDocs = []entity.PanoDoc{{ID: 41, Title: "doc"}}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(FromGetTaskResponseEntityToHTTPResponse(detail), &body); err != nil || body["panoDocs"] == nil {
+		t.Fatalf("the owner's body: %v %v", body, err)
+	}
+	delete(body, "panoDocs")
+	stripped, _ := json.Marshal(body)
+	got := FromTeamTaskDetailEntityToHTTPResponse(entity.TeamTaskDetail{
+		Detail: stripped, Plan: FromGetTaskPlanResponseEntityToHTTPResponse(&entity.GetTaskPlanResponse{Plan: plan}), Workspace: w,
+	}, 10)
+	if string(got) != string(was) {
+		t.Errorf("the task page renders\n %s\nwas\n %s", got, was)
 	}
 }
