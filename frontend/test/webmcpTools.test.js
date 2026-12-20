@@ -234,8 +234,11 @@ describe('parity with the interface', () => {
   const NOT_TOOLS = {
     // Instrumentation the app records about itself, not an action a person takes.
     recordTelemetry: 'internal telemetry, not a UI capability',
-    // The fetch every team call goes through, exported for the add-ons' calls.
-    teamCall: 'the fetch the team calls go through, not an action',
+    // The JSON call every team call goes through, exported for the add-ons' calls.
+    apiCall: 'the fetch the team calls go through, not an action',
+    // A path's encoding and the import call, exported for the add-ons' calls.
+    encodePath: 'encodes a path for a URL, not an action',
+    postImport: 'the call the imports go through, not an action',
     // Takes the one-time code GitHub hands the person's browser on its way
     // back from installing the app; there is nothing an agent could pass it.
     connectGitHub: 'finishes a GitHub install in the person\'s browser, with GitHub\'s one-time code',

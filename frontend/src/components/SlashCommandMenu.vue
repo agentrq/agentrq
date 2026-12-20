@@ -12,7 +12,7 @@
  * view as the arrow keys move it.
  */
 import { nextTick, ref, watch } from 'vue'
-import { ACCOUNT_ICON, TEAM_ICON, WORKSPACE_ICON } from '../composables/useTeamMode'
+import { ACCOUNT_ICON, TEAM_ICON, WORKSPACE_ICON } from '../utils/icons'
 
 const props = defineProps({
   menu: { type: Object, required: true },
