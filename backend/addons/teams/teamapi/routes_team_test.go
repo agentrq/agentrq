@@ -6,141 +6,15 @@ package teamapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/addon"
 	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
-	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/glebarez/sqlite"
-	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 )
-
-type teamConn struct{ db *gorm.DB }
-
-func (c teamConn) Conn(context.Context) *gorm.DB { return c.db }
-func (c teamConn) Close(context.Context)         {}
-
-// keepNothing keeps no team skills: these routes' tests share none.
-type keepNothing struct{}
-
-func (keepNothing) KeepTeamSkills(_ context.Context, sel base.TeamSkillsLeaving) (teamctrl.Keep, []string, error) {
-	return base.KeepStep(sel, base.TeamSkillCopies{}), nil, nil
-}
-func (keepNothing) PurgeSkillBlobs([]string)     {}
-func (keepNothing) PurgeTeamSkillBlobs([]string) {}
-
-type teamIDSequence struct{ n int64 }
-
-func (s *teamIDSequence) NextID() int64 { s.n++; return 5000 + s.n }
-
-// teamServer is the REST routes over the real controller and a SQLite
-// database, signed in as the account the X-Test-User header names. Accounts
-// 1 (Alice), 2 (Bob) and 3 (Dave) exist; Alice owns workspace 100.
-func teamServer(t *testing.T, maxInvites int) (*fiber.App, *gorm.DB) {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"),
-		&gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	})
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.TeamWorkspaceGitSync{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.TeamSkill{}, &model.TeamSkillFile{}, &model.WorkspaceSkill{}); err != nil {
-		t.Fatal(err)
-	}
-	db.Create(&model.User{ID: 1, Name: "Alice", Email: "alice@example.com"})
-	db.Create(&model.User{ID: 2, Name: "Bob", Email: "bob@example.com"})
-	db.Create(&model.User{ID: 3, Name: "Dave", Email: "dave@example.com"})
-	db.Create(&model.Workspace{ID: 100, UserID: 1, Name: "backend"})
-	repo := base.New(teamConn{db})
-	ctrl := teamctrl.New(teamctrl.Params{Repository: base.TeamStore(teamConn{db}), Accounts: addonread.New(nil, repo, nil), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: maxInvites})
-	return teamApp(ctrl), db
-}
-
-func teamApp(ctrl teamctrl.Controller) *fiber.App {
-	app := fiber.New()
-	app.Use(func(c fiber.Ctx) error {
-		c.Locals("user_id", c.Get("X-Test-User"))
-		return c.Next()
-	})
-	Routes(withHost(Params{Teams: ctrl}))(app.Group("/api/v1"))
-	return app
-}
-
-// withHost is p with the functions the server's addon.Host gives the
-// routes: the server's own.
-func withHost(p Params) Params {
-	p.UserID = func(c fiber.Ctx) string {
-		id, _ := c.Locals("user_id").(string)
-		return id
-	}
-	p.Request = handlerapi.RequestContext
-	p.Audit = handlerapi.AuditOK
-	p.AuditRefused = handlerapi.AuditRefused
-	p.SendFile = func(c fiber.Ctx, f addon.File) error { return handlerapi.SendFile(c, f.MimeType, f.Filename, f.Data) }
-	return p
-}
-
-var (
-	aliceID = monoflake.ID(1).String()
-	bobID   = monoflake.ID(2).String()
-	daveID  = monoflake.ID(3).String()
-	wsID    = monoflake.ID(100).String()
-)
-
-// call sends a request as user and returns the status and the decoded body.
-func call(t *testing.T, app *fiber.App, user, method, path, body string) (int, map[string]any) {
-	t.Helper()
-	var rd io.Reader
-	if body != "" {
-		rd = strings.NewReader(body)
-	}
-	req := httptest.NewRequest(method, "/api/v1"+path, rd)
-	req.Header.Set("X-Test-User", user)
-	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := app.Test(req, fiber.TestConfig{Timeout: 0, FailOnTimeout: false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	out := map[string]any{}
-	_ = json.Unmarshal(raw, &out)
-	return resp.StatusCode, out
-}
-
-func expectStatus(t *testing.T, what string, got, want int, body map[string]any) {
-	t.Helper()
-	if got != want {
-		t.Errorf("%s answered %d (%v), want %d", what, got, body, want)
-	}
-}
-
-func errorMessage(body map[string]any) string {
-	e, _ := body["error"].(map[string]any)
-	s, _ := e["message"].(string)
-	return s
-}
 
 func TestTeamRoutes(t *testing.T) {
 	app, _ := teamServer(t, 2)
@@ -393,7 +267,7 @@ func TestInvitationsTurnedOffAnswerForbidden(t *testing.T) {
 // failingTeams is a controller that cannot reach its database.
 type failingTeams struct{ teamctrl.Controller }
 
-func (failingTeams) ListTeams(context.Context, int64) ([]entity.Team, error) {
+func (failingTeams) ListTeams(context.Context, int64) ([]teamentity.Team, error) {
 	return nil, errors.New("database unavailable")
 }
 
@@ -408,17 +282,16 @@ func TestATeamFailureAnswersAGenericError(t *testing.T) {
 // words that say which cap it is.
 func TestThePerUserInvitationCapAnswers429(t *testing.T) {
 	_, db := teamServer(t, 10)
-	repo := base.New(teamConn{db})
-	app := teamApp(teamctrl.New(teamctrl.Params{Repository: base.TeamStore(teamConn{db}), Accounts: addonread.New(nil, repo, nil), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: 10, MaxInvitesPerUserPerDay: 1}))
-	teams := make([]string, 2)
+	app := teamApp(teams(db, teamctrl.Params{MaxInvitesPerDay: 10, MaxInvitesPerUserPerDay: 1}))
+	made := make([]string, 2)
 	for i, name := range []string{"core", "ops"} {
 		status, body := call(t, app, aliceID, http.MethodPost, "/teams", `{"name":"`+name+`"}`)
 		expectStatus(t, "creating "+name, status, http.StatusCreated, body)
-		teams[i], _ = body["id"].(string)
+		made[i], _ = body["id"].(string)
 	}
-	status, body := call(t, app, aliceID, http.MethodPost, "/teams/"+teams[0]+"/invitations", `{"email":"bob@example.com","version":1}`)
+	status, body := call(t, app, aliceID, http.MethodPost, "/teams/"+made[0]+"/invitations", `{"email":"bob@example.com","version":1}`)
 	expectStatus(t, "Alice's 1st invitation", status, http.StatusCreated, body)
-	status, body = call(t, app, aliceID, http.MethodPost, "/teams/"+teams[1]+"/invitations", `{"email":"dave@example.com","version":1}`)
+	status, body = call(t, app, aliceID, http.MethodPost, "/teams/"+made[1]+"/invitations", `{"email":"dave@example.com","version":1}`)
 	expectStatus(t, "Alice's 2nd, to another team, with a cap of 1", status, http.StatusTooManyRequests, body)
 	if msg := errorMessage(body); msg != "you have reached your limit of 1 invitations per day across all your teams" {
 		t.Errorf("the cap's message is %q", msg)

@@ -18,8 +18,6 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // gitSyncCrud answers the team git sync calls with one sync, and records the
@@ -82,9 +80,7 @@ func doGitSync(t *testing.T, c teamgit.Controller, method, path, body string) (i
 	return res.StatusCode, b.String()
 }
 
-func base_ErrNotFound() error { return base.ErrNotFound }
-
-func (g *gitSyncCrud) GetTeamGitSync(_ context.Context, rq entity.TeamGitSyncRequest) (*teamentity.TeamGitSync, error) {
+func (g *gitSyncCrud) GetTeamGitSync(_ context.Context, rq teamentity.TeamGitSyncRequest) (*teamentity.TeamGitSync, error) {
 	g.saw, g.via = rq, "team get"
 	if g.err != nil {
 		return nil, g.err
@@ -92,7 +88,7 @@ func (g *gitSyncCrud) GetTeamGitSync(_ context.Context, rq entity.TeamGitSyncReq
 	return withRepositories(gitSyncState(), rq.Repositories), nil
 }
 
-func (g *gitSyncCrud) SaveTeamGitSync(_ context.Context, rq entity.SaveTeamGitSyncRequest) (*teamentity.TeamGitSync, error) {
+func (g *gitSyncCrud) SaveTeamGitSync(_ context.Context, rq teamentity.SaveTeamGitSyncRequest) (*teamentity.TeamGitSync, error) {
 	g.saw, g.via = rq, "team save"
 	if g.err != nil {
 		return nil, g.err
@@ -102,7 +98,7 @@ func (g *gitSyncCrud) SaveTeamGitSync(_ context.Context, rq entity.SaveTeamGitSy
 	return rs, nil
 }
 
-func (g *gitSyncCrud) DeleteTeamGitSync(_ context.Context, rq entity.TeamGitSyncRequest) (int64, error) {
+func (g *gitSyncCrud) DeleteTeamGitSync(_ context.Context, rq teamentity.TeamGitSyncRequest) (int64, error) {
 	g.saw, g.via = rq, "team delete"
 	return rq.Version + 1, g.err
 }
@@ -111,8 +107,8 @@ func TestTeamGitSyncRoutes(t *testing.T) {
 	team, tw := monoflake.ID(7).String(), monoflake.ID(8).String()
 	path := "/teams/" + team + "/team-workspaces/" + tw + "/git-sync"
 	user := monoflake.IDFromBase62("user-1").Int64()
-	req := entity.TeamGitSyncRequest{UserID: user, TeamID: 7, TeamWorkspaceID: 8}
-	saved := entity.SaveTeamGitSyncRequest{TeamGitSyncRequest: entity.TeamGitSyncRequest{UserID: user, TeamID: 7, TeamWorkspaceID: 8, Version: 3}, Provider: "github", Repo: "acme/skills", Branch: "b"}
+	req := teamentity.TeamGitSyncRequest{UserID: user, TeamID: 7, TeamWorkspaceID: 8}
+	saved := teamentity.SaveTeamGitSyncRequest{TeamGitSyncRequest: teamentity.TeamGitSyncRequest{UserID: user, TeamID: 7, TeamWorkspaceID: 8, Version: 3}, Provider: "github", Repo: "acme/skills", Branch: "b"}
 	stopped := req
 	stopped.Version = 3
 	listed := req
@@ -154,10 +150,10 @@ func TestTeamGitSyncRoutes_Errors(t *testing.T) {
 		status             int
 		contains           string
 	}{
-		{http.MethodGet, path, "", base_ErrNotFound(), 404, ""},
+		{http.MethodGet, path, "", addon.ErrNotFound, 404, ""},
 		{http.MethodPut, path, `{"version":1,"provider":"x"}`, &addon.Refusal{Status: 422, Message: "choose GitHub or GitLab"}, 422, "choose GitHub or GitLab"},
-		{http.MethodPut, path, `{"version":1,"provider":"github","repo":"a/b"}`, &entity.TeamVersionError{Version: 5}, 409, `"version":5`},
-		{http.MethodDelete, path + "?version=1", "", base_ErrNotFound(), 404, ""},
+		{http.MethodPut, path, `{"version":1,"provider":"github","repo":"a/b"}`, &teamentity.TeamVersionError{Version: 5}, 409, `"version":5`},
+		{http.MethodDelete, path + "?version=1", "", addon.ErrNotFound, 404, ""},
 	} {
 		status, body := doGitSync(t, &gitSyncCrud{err: tc.err}, tc.method, tc.path, tc.body)
 		if status != tc.status || !strings.Contains(body, tc.contains) {

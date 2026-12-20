@@ -8,365 +8,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/license"
-	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
-	"github.com/agentrq/agentrq/backend/internal/service/smtp"
-	"github.com/glebarez/sqlite"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 )
-
-// The cast: Alice, Bob and Carol are in the "core" team, which Alice made.
-// Every member is equal. Dave and Eve are in no team; Nobody has no account
-// at all.
-const (
-	alice  int64 = 1
-	bob    int64 = 2
-	carol  int64 = 3
-	dave   int64 = 4
-	eve    int64 = 5
-	nobody int64 = 99
-)
-
-var t0 = time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
-
-var errDB = errors.New("database unavailable")
-
-// allParts shares a workspace's tasks and memory.
-var allParts = entity.SharedParts{Tasks: true, Memory: true}
-
-type testConn struct{ db *gorm.DB }
-
-func (c testConn) Conn(context.Context) *gorm.DB { return c.db }
-func (c testConn) Close(context.Context)         {}
-
-type sequence struct{ n atomic.Int64 }
-
-func (s *sequence) NextID() int64 { return 1000 + s.n.Add(1) }
-
-// mailbox is an SMTP stand-in.
-type mailbox struct {
-	mu   sync.Mutex
-	err  error
-	sent []smtp.SendRequest
-}
-
-// mail sends as the add-on host's Mail does.
-func (m *mailbox) mail(ctx context.Context, to, subject, body string) error {
-	return m.Send(ctx, smtp.SendRequest{To: []string{to}, Subject: subject, Body: body})
-}
-
-func (m *mailbox) Send(_ context.Context, rq smtp.SendRequest) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.err != nil {
-		return m.err
-	}
-	m.sent = append(m.sent, rq)
-	return nil
-}
-
-// events records what was published.
-type events struct {
-	mu   sync.Mutex
-	seen []entity.CRUDEvent
-}
-
-func (e *events) Publish(_ context.Context, rq pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.seen = append(e.seen, rq.Event.(entity.CRUDEvent))
-	return &pubsub.PublishResponse{}, nil
-}
-
-// count records a count of the team code's as the server's own team action
-// of its name, about a team, so that the tests read counts and the events
-// Emit tells alike.
-func (e *events) count(_ context.Context, c addon.Count) {
-	for a := entity.Action(1); a <= entity.Action(255); a++ {
-		if a.String() == c.Action {
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			e.seen = append(e.seen, entity.CRUDEvent{Action: a, WorkspaceID: c.WorkspaceID, UserID: c.UserID, ResourceType: entity.ResourceTeam})
-			return
-		}
-	}
-	panic("no team action is named " + c.Action)
-}
-
-func (e *events) actions() []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := []string{}
-	for _, ev := range e.seen {
-		out = append(out, fmt.Sprintf("%s:%d", ev.Action, ev.WorkspaceID))
-	}
-	return out
-}
-
-func openDB(t *testing.T, d gorm.Dialector) *gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(d, &gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatalf("open database: %v", err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	})
-	return db
-}
-
-// databases is a SQLite file opened as the app opens it, and a database of
-// its own on the Postgres AGENTRQ_TEST_POSTGRES_DSN names, when it is set.
-func databases(t *testing.T) map[string]*gorm.DB {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "agentrq.db")
-	dbs := map[string]*gorm.DB{"sqlite": openDB(t, sqlite.Open("file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"))}
-	if dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN"); dsn != "" {
-		admin := openDB(t, postgres.Open(dsn))
-		name := fmt.Sprintf("teams_ctrl_%d", time.Now().UnixNano())
-		if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { admin.Exec("DROP DATABASE " + name + " WITH (FORCE)") })
-		dbs["postgres"] = openDB(t, postgres.Open(dsn+" dbname="+name))
-	}
-	return dbs
-}
-
-// fixture is the cast's database, the controller over it, and a clock tests
-// move.
-type fixture struct {
-	t      *testing.T
-	ctx    context.Context
-	db     *gorm.DB
-	repo   *teamrepo.Repo
-	c      Controller
-	now    time.Time
-	mail   *mailbox
-	events *events
-	team   int64
-	ids    *sequence
-	keeper *keeper
-}
-
-// keeper plans what plans says, in turn, and nothing once they run out;
-// it records what it was asked and what it purged.
-type keeper struct {
-	plans  []func() (base.TeamSkillCopies, []string, error)
-	asked  []base.TeamSkillsLeaving
-	purged [][]string
-}
-
-func (k *keeper) KeepTeamSkills(_ context.Context, sel base.TeamSkillsLeaving) (Keep, []string, error) {
-	k.asked = append(k.asked, sel)
-	if len(k.plans) == 0 {
-		return base.KeepStep(sel, base.TeamSkillCopies{}), nil, nil
-	}
-	plan := k.plans[0]
-	k.plans = k.plans[1:]
-	copies, written, err := plan()
-	return base.KeepStep(sel, copies), written, err
-}
-
-func (k *keeper) PurgeSkillBlobs(ids []string)     { k.purged = append(k.purged, ids) }
-func (k *keeper) PurgeTeamSkillBlobs(ids []string) { k.purged = append(k.purged, ids) }
-
-// setup is what a test sets besides the fixture's own.
-type setup struct {
-	*Params
-	mail    *mailbox
-	license license.Limiter
-}
-
-type option func(*setup)
-
-func withMailer(m *mailbox) option { return func(s *setup) { s.mail = m } }
-func withCap(n int) option         { return func(s *setup) { s.MaxInvitesPerDay = n } }
-func withUserCap(n int) option     { return func(s *setup) { s.MaxInvitesPerUserPerDay = n } }
-func withTeamCap(n int) option     { return func(s *setup) { s.MaxTeamsPerUser = n } }
-
-// each runs fn once per database, on a fresh cast.
-func each(t *testing.T, fn func(f *fixture), opts ...option) {
-	t.Helper()
-	for name, db := range databases(t) {
-		t.Run(name, func(t *testing.T) {
-			fn(newFixture(t, db, opts...))
-		})
-	}
-}
-
-func newFixture(t *testing.T, db *gorm.DB, opts ...option) *fixture {
-	t.Helper()
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.TeamWorkspaceGitSync{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.TeamSkill{}, &model.TeamSkillFile{}); err != nil {
-		t.Fatal(err)
-	}
-	for _, u := range []model.User{
-		{ID: alice, Name: "Alice", Email: "alice@example.com", Picture: "https://img/alice"},
-		{ID: bob, Name: "Bob", Email: "bob@example.com"},
-		{ID: carol, Name: "Carol", Email: "Carol@Example.com"},
-		{ID: dave, Name: "Dave", Email: "dave@example.com"},
-		{ID: eve, Name: "Eve", Email: "eve@example.com"},
-	} {
-		if err := db.Create(&u).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	f := &fixture{t: t, ctx: context.Background(), db: db, repo: base.TeamStore(testConn{db}), now: t0, events: &events{}, ids: &sequence{}, keeper: &keeper{}}
-	p := Params{
-		Repository: f.repo, IDGen: f.ids, Skills: f.keeper,
-		Count: f.events.count,
-		Emit:  func(ctx context.Context, e addon.Event) error { return addonevent.Publish(ctx, f.events, e) }, BaseURL: "https://agentrq.example/",
-		MaxInvitesPerDay: 10, Now: func() time.Time { return f.now },
-	}
-	s := setup{Params: &p}
-	for _, o := range opts {
-		o(&s)
-	}
-	// Accounts and seats are read as the add-on host reads them.
-	p.Accounts = addonread.New(nil, base.New(testConn{db}), s.license)
-	if s.mail != nil {
-		p.Mail, f.mail = s.mail.mail, s.mail
-	}
-	f.c = New(p)
-	f.team = must(f.c.CreateTeam(f.ctx, alice, "  core  ")).ID
-	f.join(bob, "bob@example.com")
-	f.join(carol, "carol@example.com")
-	return f
-}
-
-func must[T any](v T, err error) T {
-	if err != nil {
-		panic(err)
-	}
-	return v
-}
-
-// join invites the account and accepts as it, through the link, or the inbox
-// when the invitation was emailed.
-func (f *fixture) join(userID int64, email string) {
-	f.t.Helper()
-	rs, err := f.c.CreateInvitation(f.ctx, f.ch(alice), email)
-	if err != nil {
-		f.t.Fatalf("invite %s: %v", email, err)
-	}
-	accept := func() (entity.Team, error) { return f.c.AcceptInvitation(f.ctx, userID, token(rs.Link)) }
-	if rs.EmailSent { // emailed: accepted from the inbox
-		accept = func() (entity.Team, error) { return f.c.AcceptInvitationByID(f.ctx, userID, rs.Invitation.ID) }
-	}
-	if _, err := accept(); err != nil {
-		f.t.Fatalf("accept as %d: %v", userID, err)
-	}
-}
-
-// version is the team's version in the database now; 0 when it is gone.
-func (f *fixture) version(teamID int64) int64 {
-	var t model.Team
-	f.db.Where("id = ?", teamID).Limit(1).Find(&t)
-	return t.Version
-}
-
-// ch is a change to the cast's team by userID, from its version now.
-func (f *fixture) ch(userID int64) entity.TeamChange { return f.chOf(userID, f.team) }
-
-// chOf is a change to teamID by userID, from its version now.
-func (f *fixture) chOf(userID, teamID int64) entity.TeamChange {
-	return entity.TeamChange{UserID: userID, TeamID: teamID, Version: f.version(teamID)}
-}
-
-// stale is ch from the version before the one now.
-func (f *fixture) stale(userID int64) entity.TeamChange {
-	c := f.ch(userID)
-	c.Version--
-	return c
-}
-
-// activities are the team's activities, newest first, as "action actor
-// target", the target its user, email or workspace.
-func (f *fixture) activities(teamID int64) []string {
-	f.t.Helper()
-	var rows []model.TeamManagementActivity
-	f.db.Where("team_id = ?", teamID).Order("created_at DESC, id DESC").Find(&rows)
-	out := []string{}
-	for _, r := range rows {
-		s := fmt.Sprintf("%s %d", r.Action, r.ActorUserID)
-		switch {
-		case r.TargetUserID != nil:
-			s += fmt.Sprintf(" %d", *r.TargetUserID)
-		case r.TargetEmail != nil:
-			s += " " + *r.TargetEmail
-		case r.TargetWorkspaceID != nil:
-			s += fmt.Sprintf(" ws%d", *r.TargetWorkspaceID)
-		}
-		out = append(out, s)
-	}
-	return out
-}
-
-func token(link string) string {
-	_, tok, _ := strings.Cut(link, "#")
-	return tok
-}
-
-// kind is err's TeamError kind, or -1 when it is not one.
-func kind(err error) entity.TeamErrorKind {
-	var te *entity.TeamError
-	if errors.As(err, &te) {
-		return te.Kind
-	}
-	return -1
-}
-
-func expectKind(t *testing.T, what string, err error, want entity.TeamErrorKind) {
-	t.Helper()
-	if kind(err) != want {
-		t.Errorf("%s returned %v, want a team error of kind %d", what, err, want)
-	}
-}
-
-func expectNotFound(t *testing.T, what string, err error) {
-	t.Helper()
-	if !errors.Is(err, base.ErrNotFound) {
-		t.Errorf("%s returned %v, want not found", what, err)
-	}
-}
-
-func expectOK(t *testing.T, what string, err error) {
-	t.Helper()
-	if err != nil {
-		t.Errorf("%s returned %v, want success", what, err)
-	}
-}
-
-// expectConflict is err a version conflict that names the version now.
-func expectConflict(t *testing.T, what string, err error, now int64) {
-	t.Helper()
-	var ve *entity.TeamVersionError
-	if !errors.As(err, &ve) || ve.Version != now {
-		t.Errorf("%s returned %v, want a version conflict at %d", what, err, now)
-	}
-}
-
-func errOf[T any](_ T, err error) error { return err }
 
 func TestTeamsAreSeenOnlyByTheirMembers(t *testing.T) {
 	each(t, func(f *fixture) {
@@ -390,7 +42,7 @@ func TestTeamsAreSeenOnlyByTheirMembers(t *testing.T) {
 		expectNotFound(t, "Dave listing a team's members", err)
 		_, err = f.c.ListTeamInvitations(f.ctx, dave, f.team)
 		expectNotFound(t, "Dave listing a team's invitations", err)
-		_, err = f.c.ListActivities(f.ctx, entity.ListTeamActivitiesRequest{UserID: dave, TeamID: f.team})
+		_, err = f.c.ListActivities(f.ctx, teamentity.ListTeamActivitiesRequest{UserID: dave, TeamID: f.team})
 		expectNotFound(t, "Dave listing a team's activity", err)
 	})
 }
@@ -409,7 +61,7 @@ func TestCreatingATeam(t *testing.T) {
 		}
 		for _, name := range []string{"", "   ", strings.Repeat("é", 129), "ops\r\nBcc: x@example.com", "ops\tteam", "ops\x00"} {
 			_, err := f.c.CreateTeam(f.ctx, dave, name)
-			expectKind(t, fmt.Sprintf("creating a team named %q", name), err, entity.TeamInvalid)
+			expectKind(t, fmt.Sprintf("creating a team named %q", name), err, teamentity.TeamInvalid)
 		}
 		if _, err := f.c.CreateTeam(f.ctx, dave, strings.Repeat("é", 128)); err != nil {
 			t.Errorf("a 128-character name returned %v", err)
@@ -429,16 +81,16 @@ func TestAnyMemberRenames(t *testing.T) {
 		expectConflict(t, "Bob renaming from the version before", errOf(f.c.RenameTeam(f.ctx, f.stale(bob), "x")), 6)
 		expectNotFound(t, "Dave, outside, renaming from the right version", errOf(f.c.RenameTeam(f.ctx, f.ch(dave), "x")))
 		expectNotFound(t, "Dave, outside, renaming from a stale one", errOf(f.c.RenameTeam(f.ctx, f.stale(dave), "x")))
-		expectKind(t, "renaming to nothing", errOf(f.c.RenameTeam(f.ctx, f.ch(alice), " ")), entity.TeamInvalid)
+		expectKind(t, "renaming to nothing", errOf(f.c.RenameTeam(f.ctx, f.ch(alice), " ")), teamentity.TeamInvalid)
 		if v := f.version(f.team); v != 6 {
 			t.Errorf("after refused renames the team is at %d, want 6", v)
 		}
-		as := must(f.c.ListActivities(f.ctx, entity.ListTeamActivitiesRequest{UserID: alice, TeamID: f.team, Limit: 1}))
+		as := must(f.c.ListActivities(f.ctx, teamentity.ListTeamActivitiesRequest{UserID: alice, TeamID: f.team, Limit: 1}))
 		if len(as.Activities) != 1 || as.Version != 6 {
 			t.Fatalf("the latest activity is %+v", as)
 		}
 		a := as.Activities[0]
-		if a.Action != model.TeamActivityTeamRenamed || a.Actor.UserID != carol || a.Actor.Name != "Carol" ||
+		if a.Action != teammodel.TeamActivityTeamRenamed || a.Actor.UserID != carol || a.Actor.Name != "Carol" ||
 			a.Details["from"] != "core" || a.Details["to"] != "platform" || a.Target.UserID != 0 || a.TargetEmail != "" || a.TargetWorkspaceID != 0 {
 			t.Errorf("the rename is recorded as %+v", a)
 		}
@@ -545,7 +197,7 @@ func TestTheLastMemberLeavingDeletesTheTeam(t *testing.T) {
 		expectNotFound(t, "Carol, gone, leaving again", f.c.LeaveTeam(f.ctx, f.ch(carol)))
 		expectConflict(t, "Alice leaving from the version before", f.c.LeaveTeam(f.ctx, f.stale(alice)), 7)
 		expectOK(t, "Alice, the last, leaving", f.c.LeaveTeam(f.ctx, f.ch(alice)))
-		if _, err := f.repo.GetTeam(f.ctx, f.team); !errors.Is(err, base.ErrNotFound) {
+		if _, err := f.repo.GetTeam(f.ctx, f.team); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("the team is still there: %v", err)
 		}
 		acts := f.activities(f.team)
@@ -553,7 +205,7 @@ func TestTheLastMemberLeavingDeletesTheTeam(t *testing.T) {
 			t.Errorf("the activity is %v, want Alice leaving, then the team deleted", acts)
 		}
 		var ids []int64
-		f.db.Model(&model.TeamManagementActivity{}).Where("team_id = ?", f.team).Pluck("id", &ids)
+		f.db.Model(&teammodel.TeamManagementActivity{}).Where("team_id = ?", f.team).Pluck("id", &ids)
 		seen := map[int64]bool{}
 		for _, id := range ids {
 			if seen[id] {
@@ -566,8 +218,8 @@ func TestTheLastMemberLeavingDeletesTheTeam(t *testing.T) {
 
 func TestLeavingAndRemovalUnshare(t *testing.T) {
 	each(t, func(f *fixture) {
-		f.db.Create(&model.Workspace{ID: 300, UserID: carol, Name: "carol-ws"})
-		f.db.Create(&model.Workspace{ID: 200, UserID: bob, Name: "bob-ws"})
+		f.db.Create(&workspaceRow{ID: 300, UserID: carol, Name: "carol-ws"})
+		f.db.Create(&workspaceRow{ID: 200, UserID: bob, Name: "bob-ws"})
 		must(f.c.ShareWorkspace(f.ctx, f.ch(carol), 300, allParts))
 		must(f.c.ShareWorkspace(f.ctx, f.ch(bob), 200, allParts))
 		expectNotFound(t, "Dave, outside, leaving", f.c.LeaveTeam(f.ctx, f.ch(dave)))
@@ -588,9 +240,9 @@ func TestAnyMemberInvites(t *testing.T) {
 		// An outsider learns nothing of who is in the team.
 		expectNotFound(t, "Dave, outside, inviting Carol", errOf(f.c.CreateInvitation(f.ctx, f.ch(dave), "carol@example.com")))
 		for _, bad := range []string{"", "not an address", "Name <x@example.com>", strings.Repeat("a", 250) + "@example.com"} {
-			expectKind(t, fmt.Sprintf("inviting %q", bad), errOf(f.c.CreateInvitation(f.ctx, f.ch(carol), bad)), entity.TeamInvalid)
+			expectKind(t, fmt.Sprintf("inviting %q", bad), errOf(f.c.CreateInvitation(f.ctx, f.ch(carol), bad)), teamentity.TeamInvalid)
 		}
-		expectKind(t, "inviting Bob, already in, by another case", errOf(f.c.CreateInvitation(f.ctx, f.ch(carol), "BOB@example.com")), entity.TeamConflict)
+		expectKind(t, "inviting Bob, already in, by another case", errOf(f.c.CreateInvitation(f.ctx, f.ch(carol), "BOB@example.com")), teamentity.TeamConflict)
 		expectConflict(t, "Carol inviting from the version before", errOf(f.c.CreateInvitation(f.ctx, f.stale(carol), "dave@example.com")), 5)
 
 		rs, err := f.c.CreateInvitation(f.ctx, f.ch(carol), " Dave@Example.com ")
@@ -605,12 +257,12 @@ func TestAnyMemberInvites(t *testing.T) {
 		if !strings.HasPrefix(rs.Link, "https://agentrq.example/invite#") || len(token(rs.Link)) != 43 {
 			t.Errorf("the link is %q, want https://agentrq.example/invite#<43 base64url characters>", rs.Link)
 		}
-		var stored model.TeamInvitation
+		var stored teammodel.TeamInvitation
 		f.db.First(&stored, inv.ID)
 		if stored.TokenHash != HashToken(token(rs.Link)) || strings.Contains(stored.TokenHash, token(rs.Link)) {
 			t.Errorf("the stored token is %q, want only the token's SHA-256", stored.TokenHash)
 		}
-		expectKind(t, "inviting Dave again", errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com")), entity.TeamConflict)
+		expectKind(t, "inviting Dave again", errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com")), teamentity.TeamConflict)
 		expectOK(t, "Bob inviting Eve", errOf(f.c.CreateInvitation(f.ctx, f.ch(bob), "eve@example.com")))
 
 		list := must(f.c.ListTeamInvitations(f.ctx, carol, f.team))
@@ -650,7 +302,7 @@ func TestInvitationsAreEmailedWhenSMTPIsSetUp(t *testing.T) {
 			t.Errorf("the email's link is not the one shared: %q", m.sent[0].Body)
 		}
 		mail := m.sent[0]
-		if mail.To[0] != "dave@example.com" || mail.Subject != "Bob invited you to the core team on AgentRQ" ||
+		if mail.To != "dave@example.com" || mail.Subject != "Bob invited you to the core team on AgentRQ" ||
 			!strings.Contains(mail.Body, "https://agentrq.example/invite#") || !strings.Contains(mail.Body, "expires in 7 days") {
 			t.Errorf("the email is %+v", mail)
 		}
@@ -692,7 +344,7 @@ func TestAcceptingByLink(t *testing.T) {
 			t.Errorf("Dave previews %+v, want it to match his email", p)
 		}
 		_, err := f.c.AcceptInvitation(f.ctx, eve, tok)
-		expectKind(t, "Eve accepting Dave's invitation", err, entity.TeamForbidden)
+		expectKind(t, "Eve accepting Dave's invitation", err, teamentity.TeamForbidden)
 		if err == nil || err.Error() != "this invitation is for d***@example.com: sign in with that account" {
 			t.Errorf("Eve is told %q", err)
 		}
@@ -705,8 +357,8 @@ func TestAcceptingByLink(t *testing.T) {
 		if got.ID != f.team || got.MemberCount != 4 || got.Version != 7 {
 			t.Errorf("Dave accepting got %+v, want core of 4 at version 7", got)
 		}
-		expectKind(t, "accepting a used link", errOf(f.c.AcceptInvitation(f.ctx, dave, tok)), entity.TeamGone)
-		expectKind(t, "previewing a used link", errOf(f.c.PreviewInvitation(f.ctx, dave, tok)), entity.TeamGone)
+		expectKind(t, "accepting a used link", errOf(f.c.AcceptInvitation(f.ctx, dave, tok)), teamentity.TeamGone)
+		expectKind(t, "previewing a used link", errOf(f.c.PreviewInvitation(f.ctx, dave, tok)), teamentity.TeamGone)
 		if acts := strings.Join(f.events.actions(), " "); !strings.Contains(acts, "team_join:0") {
 			t.Errorf("events are %s, want a team_join", acts)
 		}
@@ -715,7 +367,7 @@ func TestAcceptingByLink(t *testing.T) {
 		}
 
 		// The account's email in another case still matches.
-		f.db.Model(&model.User{}).Where("id = ?", eve).Update("email", "EVE@example.com")
+		f.db.Model(&userRow{}).Where("id = ?", eve).Update("email", "EVE@example.com")
 		rs = must(f.c.CreateInvitation(f.ctx, f.ch(alice), "eve@example.com"))
 		expectOK(t, "Eve accepting with her email in capitals", errOf(f.c.AcceptInvitation(f.ctx, eve, token(rs.Link))))
 	})
@@ -731,7 +383,7 @@ func TestRevokedAndExpiredInvitationsAreRefused(t *testing.T) {
 			t.Errorf("Carol revoking returned %d, %v; want version 7", v, err)
 		}
 		expectNotFound(t, "revoking it twice", errOf(f.c.RevokeInvitation(f.ctx, f.ch(carol), revoked.Invitation.ID)))
-		expectKind(t, "accepting a revoked invitation", errOf(f.c.AcceptInvitation(f.ctx, dave, token(revoked.Link))), entity.TeamGone)
+		expectKind(t, "accepting a revoked invitation", errOf(f.c.AcceptInvitation(f.ctx, dave, token(revoked.Link))), teamentity.TeamGone)
 		if list := must(f.c.ListTeamInvitations(f.ctx, alice, f.team)); len(list.Invitations) != 0 {
 			t.Errorf("a revoked invitation is still listed: %+v", list)
 		}
@@ -741,8 +393,8 @@ func TestRevokedAndExpiredInvitationsAreRefused(t *testing.T) {
 
 		expired := must(f.c.CreateInvitation(f.ctx, f.ch(bob), "eve@example.com"))
 		f.now = t0.Add(InvitationTTL)
-		expectKind(t, "accepting at the very moment it expires", errOf(f.c.AcceptInvitation(f.ctx, eve, token(expired.Link))), entity.TeamGone)
-		expectKind(t, "accepting an expired invitation by id", errOf(f.c.AcceptInvitationByID(f.ctx, eve, expired.Invitation.ID)), entity.TeamGone)
+		expectKind(t, "accepting at the very moment it expires", errOf(f.c.AcceptInvitation(f.ctx, eve, token(expired.Link))), teamentity.TeamGone)
+		expectKind(t, "accepting an expired invitation by id", errOf(f.c.AcceptInvitationByID(f.ctx, eve, expired.Invitation.ID)), teamentity.TeamGone)
 		f.now = t0.Add(InvitationTTL - time.Second)
 		expectOK(t, "accepting a second before it expires", errOf(f.c.AcceptInvitation(f.ctx, eve, token(expired.Link))))
 	})
@@ -771,7 +423,7 @@ func TestTheInboxAcceptsAndDeclines(t *testing.T) {
 		if got.ID != f.team || got.MemberCount != 4 {
 			t.Errorf("Dave accepting from his inbox got %+v", got)
 		}
-		expectKind(t, "declining an accepted invitation", f.c.DeclineInvitation(f.ctx, dave, first.Invitation.ID), entity.TeamGone)
+		expectKind(t, "declining an accepted invitation", f.c.DeclineInvitation(f.ctx, dave, first.Invitation.ID), teamentity.TeamGone)
 		before := f.version(other.ID)
 		expectOK(t, "Dave declining ops", f.c.DeclineInvitation(f.ctx, dave, second.Invitation.ID))
 		if v := f.version(other.ID); v != before+1 {
@@ -780,8 +432,8 @@ func TestTheInboxAcceptsAndDeclines(t *testing.T) {
 		if acts := f.activities(other.ID); acts[0] != "invitation.declined 4 dave@example.com" {
 			t.Errorf("ops' activity is %v, want Dave declining", acts)
 		}
-		expectKind(t, "declining twice", f.c.DeclineInvitation(f.ctx, dave, second.Invitation.ID), entity.TeamGone)
-		expectKind(t, "accepting a declined invitation", errOf(f.c.AcceptInvitationByID(f.ctx, dave, second.Invitation.ID)), entity.TeamGone)
+		expectKind(t, "declining twice", f.c.DeclineInvitation(f.ctx, dave, second.Invitation.ID), teamentity.TeamGone)
+		expectKind(t, "accepting a declined invitation", errOf(f.c.AcceptInvitationByID(f.ctx, dave, second.Invitation.ID)), teamentity.TeamGone)
 		if inbox := must(f.c.ListMyInvitations(f.ctx, dave)); len(inbox) != 0 {
 			t.Errorf("Dave's inbox after answering both is %+v", inbox)
 		}
@@ -790,7 +442,7 @@ func TestTheInboxAcceptsAndDeclines(t *testing.T) {
 		f.now = t0.Add(InvitationTTL + time.Hour)
 		expectOK(t, "Carol declining an expired invitation", f.c.DeclineInvitation(f.ctx, carol, late.Invitation.ID))
 		// An account with no email has no inbox.
-		f.db.Model(&model.User{}).Where("id = ?", eve).Update("email", "")
+		f.db.Model(&userRow{}).Where("id = ?", eve).Update("email", "")
 		if inbox := must(f.c.ListMyInvitations(f.ctx, eve)); len(inbox) != 0 {
 			t.Errorf("an account with no email lists %+v", inbox)
 		}
@@ -802,7 +454,7 @@ func TestTheDailyInvitationCap(t *testing.T) {
 		// The cast's two invitations count: one more fits under 3.
 		expectOK(t, "the 3rd invitation of 3", errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "u3@example.com")))
 		_, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "u4@example.com")
-		expectKind(t, "the 4th invitation of 3", err, entity.TeamThrottled)
+		expectKind(t, "the 4th invitation of 3", err, teamentity.TeamThrottled)
 		if err == nil || err.Error() != "this team has reached its limit of 3 invitations per day" {
 			t.Errorf("the refusal says %q", err)
 		}
@@ -813,10 +465,10 @@ func TestTheDailyInvitationCap(t *testing.T) {
 		// Revoking gives none back.
 		list := must(f.c.ListTeamInvitations(f.ctx, alice, f.team))
 		expectOK(t, "revoking", errOf(f.c.RevokeInvitation(f.ctx, f.ch(alice), list.Invitations[0].ID)))
-		expectKind(t, "inviting after a revoke", errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "u4@example.com")), entity.TeamThrottled)
+		expectKind(t, "inviting after a revoke", errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "u4@example.com")), teamentity.TeamThrottled)
 		// The window rolls: the cast's two were made at t0.
 		f.now = t0.Add(24*time.Hour - time.Second)
-		expectKind(t, "inviting a second before the window rolls", errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "u4@example.com")), entity.TeamThrottled)
+		expectKind(t, "inviting a second before the window rolls", errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "u4@example.com")), teamentity.TeamThrottled)
 		f.now = t0.Add(24 * time.Hour)
 		expectOK(t, "inviting once the window rolls", errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "u4@example.com")))
 		// Another team has its own cap.
@@ -831,7 +483,7 @@ func TestACapOfZeroTurnsInvitationsOff(t *testing.T) {
 			f := newFixture(t, db) // the cast joins under the default cap
 			f.c.(*controller).maxInvite = 0
 			_, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com")
-			expectKind(t, "inviting with a cap of 0", err, entity.TeamForbidden)
+			expectKind(t, "inviting with a cap of 0", err, teamentity.TeamForbidden)
 			if err == nil || err.Error() != "invitations are turned off on this server" {
 				t.Errorf("the refusal says %q", err)
 			}
@@ -845,7 +497,7 @@ func TestACapOfZeroTurnsInvitationsOff(t *testing.T) {
 func (f *fixture) invite(userID, teamID int64, email string) error {
 	for {
 		_, err := f.c.CreateInvitation(f.ctx, f.chOf(userID, teamID), email)
-		var ve *entity.TeamVersionError
+		var ve *teamentity.TeamVersionError
 		if !errors.As(err, &ve) {
 			return err
 		}
@@ -872,7 +524,7 @@ func TestTheCapHoldsUnderParallelRequests(t *testing.T) {
 			switch {
 			case err == nil:
 				ok++
-			case kind(err) == entity.TeamThrottled:
+			case kind(err) == teamentity.TeamThrottled:
 				throttled++
 			default:
 				t.Errorf("a request failed with %v, want success or the cap", err)
@@ -892,14 +544,14 @@ func TestThePerUserInvitationCapSpansTeams(t *testing.T) {
 		expectOK(t, "the 3rd of 4, in another team", errOf(f.c.CreateInvitation(f.ctx, f.chOf(alice, ops), "u3@example.com")))
 		expectOK(t, "the 4th of 4", errOf(f.c.CreateInvitation(f.ctx, f.ch(alice), "u4@example.com")))
 		_, err := f.c.CreateInvitation(f.ctx, f.chOf(alice, ops), "u5@example.com")
-		expectKind(t, "the 5th of 4", err, entity.TeamThrottled)
+		expectKind(t, "the 5th of 4", err, teamentity.TeamThrottled)
 		if err == nil || err.Error() != "you have reached your limit of 4 invitations per day across all your teams" {
 			t.Errorf("the refusal says %q", err)
 		}
 		// Revoking gives none back; a resend is a new invitation, so it counts.
 		list := must(f.c.ListTeamInvitations(f.ctx, alice, ops))
 		expectOK(t, "revoking", errOf(f.c.RevokeInvitation(f.ctx, f.chOf(alice, ops), list.Invitations[0].ID)))
-		expectKind(t, "resending after a revoke", errOf(f.c.CreateInvitation(f.ctx, f.chOf(alice, ops), "u3@example.com")), entity.TeamThrottled)
+		expectKind(t, "resending after a revoke", errOf(f.c.CreateInvitation(f.ctx, f.chOf(alice, ops), "u3@example.com")), teamentity.TeamThrottled)
 		// Bob, in the same team, has his own cap.
 		expectOK(t, "another inviter", errOf(f.c.CreateInvitation(f.ctx, f.ch(bob), "u6@example.com")))
 		// The window rolls.
@@ -914,21 +566,21 @@ func TestAnAccountAtItsTeamCapCreatesAndJoinsNoOther(t *testing.T) {
 	each(t, func(f *fixture) {
 		const refusal = "you are in the most teams this server allows (1): leave one first"
 		_, err := f.c.CreateTeam(f.ctx, alice, "ops")
-		expectKind(t, "Alice creating a 2nd team", err, entity.TeamForbidden)
+		expectKind(t, "Alice creating a 2nd team", err, teamentity.TeamForbidden)
 		if err == nil || err.Error() != refusal {
 			t.Errorf("the refusal says %q", err)
 		}
-		if te, ok := err.(*entity.TeamError); !ok || te.Reason != entity.TeamLimitReason {
-			t.Errorf("the refusal is %#v, want reason %q", err, entity.TeamLimitReason)
+		if te, ok := err.(*teamentity.TeamError); !ok || te.Reason != teamentity.TeamLimitReason {
+			t.Errorf("the refusal is %#v, want reason %q", err, teamentity.TeamLimitReason)
 		}
 		must(f.c.CreateTeam(f.ctx, dave, "ops"))
 		rs := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com"))
 		_, err = f.c.AcceptInvitation(f.ctx, dave, token(rs.Link))
-		expectKind(t, "Dave joining a 2nd team by the link", err, entity.TeamForbidden)
+		expectKind(t, "Dave joining a 2nd team by the link", err, teamentity.TeamForbidden)
 		if err == nil || err.Error() != refusal {
 			t.Errorf("the refusal says %q", err)
 		}
-		expectKind(t, "Dave joining a 2nd team from the inbox", errOf(f.c.AcceptInvitationByID(f.ctx, dave, rs.Invitation.ID)), entity.TeamForbidden)
+		expectKind(t, "Dave joining a 2nd team from the inbox", errOf(f.c.AcceptInvitationByID(f.ctx, dave, rs.Invitation.ID)), teamentity.TeamForbidden)
 		if teams := must(f.c.ListTeams(f.ctx, dave)); len(teams) != 1 || teams[0].Name != "ops" {
 			t.Errorf("Dave is in %+v, want ops only", teams)
 		}
@@ -985,7 +637,7 @@ func TestThePerUserCapHoldsUnderParallelRequests(t *testing.T) {
 			switch {
 			case err == nil:
 				ok++
-			case kind(err) == entity.TeamThrottled && err.Error() == "you have reached your limit of 7 invitations per day across all your teams":
+			case kind(err) == teamentity.TeamThrottled && err.Error() == "you have reached your limit of 7 invitations per day across all your teams":
 				throttled++
 			default:
 				t.Errorf("a request failed with %v, want success or the per-user cap", err)
@@ -1001,9 +653,9 @@ func TestThePerUserCapHoldsUnderParallelRequests(t *testing.T) {
 func TestSharingAWorkspace(t *testing.T) {
 	each(t, func(f *fixture) {
 		archived := t0
-		f.db.Create(&model.Workspace{ID: 100, UserID: alice, Name: "backend"})
-		f.db.Create(&model.Workspace{ID: 101, UserID: alice, Name: "fork", ForkOfID: 100})
-		f.db.Create(&model.Workspace{ID: 102, UserID: alice, Name: "old", ArchivedAt: &archived})
+		f.db.Create(&workspaceRow{ID: 100, UserID: alice, Name: "backend"})
+		f.db.Create(&workspaceRow{ID: 101, UserID: alice, Name: "fork", ForkOfID: 100})
+		f.db.Create(&workspaceRow{ID: 102, UserID: alice, Name: "old", ArchivedAt: &archived})
 		other := must(f.c.CreateTeam(f.ctx, dave, "ops"))
 
 		s := must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, allParts))
@@ -1018,33 +670,32 @@ func TestSharingAWorkspace(t *testing.T) {
 		expectNotFound(t, "Carol sharing Alice's workspace", errOf(f.c.ShareWorkspace(f.ctx, f.ch(carol), 100, allParts)))
 		expectNotFound(t, "Alice sharing with a team she is not in", errOf(f.c.ShareWorkspace(f.ctx, f.chOf(alice, other.ID), 100, allParts)))
 		expectNotFound(t, "sharing an unknown workspace", errOf(f.c.ShareWorkspace(f.ctx, f.ch(alice), 424242, allParts)))
-		expectNotFound(t, "sharing with an unknown team", errOf(f.c.ShareWorkspace(f.ctx, entity.TeamChange{UserID: alice, TeamID: 424242, Version: 1}, 100, allParts)))
-		expectKind(t, "sharing a fork", errOf(f.c.ShareWorkspace(f.ctx, f.ch(alice), 101, allParts)), entity.TeamInvalid)
-		expectKind(t, "sharing an archived workspace", errOf(f.c.ShareWorkspace(f.ctx, f.ch(alice), 102, allParts)), entity.TeamInvalid)
+		expectNotFound(t, "sharing with an unknown team", errOf(f.c.ShareWorkspace(f.ctx, teamentity.TeamChange{UserID: alice, TeamID: 424242, Version: 1}, 100, allParts)))
+		expectKind(t, "sharing a fork", errOf(f.c.ShareWorkspace(f.ctx, f.ch(alice), 101, allParts)), teamentity.TeamInvalid)
+		expectKind(t, "sharing an archived workspace", errOf(f.c.ShareWorkspace(f.ctx, f.ch(alice), 102, allParts)), teamentity.TeamInvalid)
 
 		shares := must(f.c.ListShares(f.ctx, alice, 100))
 		if len(shares) != 1 || shares[0].TeamName != "core" || shares[0].Version != 0 {
 			t.Errorf("Alice's shares of backend are %+v", shares)
 		}
 		expectNotFound(t, "Carol listing Alice's shares", errOf(f.c.ListShares(f.ctx, carol, 100)))
-		if acts := strings.Join(f.events.actions(), " "); !strings.Contains(acts, "workspace_share:100") {
-			t.Errorf("events are %s, want a workspace_share of workspace 100", acts)
+		// The share is told of through Host.Emit, as workspace.shared, which
+		// the server publishes as its own workspace_share.
+		shared := f.events.emitted("workspace.shared")
+		if len(shared) == 0 {
+			t.Errorf("events are %v, want a workspace.shared of workspace 100", f.events.actions())
 		}
-		// The share is told of exactly as before it went through Host.Emit's path.
-		for _, ev := range f.events.seen {
-			if ev.Action == entity.ActionWorkspaceShare {
-				want := entity.CRUDEvent{Action: entity.ActionWorkspaceShare, WorkspaceID: 100, UserID: alice, ResourceType: entity.ResourceTeam,
-					ResourceID: f.team, Actor: entity.ActorHuman, Origin: entity.OriginAPI}
-				if !reflect.DeepEqual(ev, want) {
-					t.Errorf("the share published %+v, want %+v", ev, want)
-				}
+		want := addon.Event{Type: "workspace.shared", WorkspaceID: 100, UserID: alice, Resource: "team", ResourceID: f.team, Actor: "human", Origin: "api"}
+		for _, ev := range shared {
+			if !reflect.DeepEqual(ev, want) {
+				t.Errorf("the share emitted %+v, want %+v", ev, want)
 			}
 		}
 
 		expectNotFound(t, "Carol unsharing Alice's workspace", errOf(f.c.UnshareWorkspace(f.ctx, f.ch(carol), 100)))
 		expectNotFound(t, "unsharing from a team she is not in", errOf(f.c.UnshareWorkspace(f.ctx, f.chOf(alice, other.ID), 100)))
 		expectConflict(t, "unsharing from the version before", errOf(f.c.UnshareWorkspace(f.ctx, f.stale(alice), 100)), 7)
-		f.db.Model(&model.Workspace{}).Where("id = ?", 100).Update("name", "backend v2")
+		f.db.Model(&workspaceRow{}).Where("id = ?", 100).Update("name", "backend v2")
 		if v, err := f.c.UnshareWorkspace(f.ctx, f.ch(alice), 100); err != nil || v != 8 {
 			t.Errorf("Alice unsharing returned %d, %v; want version 8", v, err)
 		}
@@ -1052,13 +703,13 @@ func TestSharingAWorkspace(t *testing.T) {
 		if shares := must(f.c.ListShares(f.ctx, alice, 100)); len(shares) != 0 {
 			t.Errorf("shares after unsharing are %+v", shares)
 		}
-		as := must(f.c.ListActivities(f.ctx, entity.ListTeamActivitiesRequest{UserID: bob, TeamID: f.team, Limit: 2}))
+		as := must(f.c.ListActivities(f.ctx, teamentity.ListTeamActivitiesRequest{UserID: bob, TeamID: f.team, Limit: 2}))
 		if len(as.Activities) != 2 {
 			t.Fatalf("the activity is %+v", as)
 		}
 		un, sh := as.Activities[0], as.Activities[1]
-		if un.Action != model.TeamActivityWorkspaceUnshared || un.TargetWorkspaceID != 100 || un.Details["workspaceName"] != "backend v2" || un.Actor.UserID != alice ||
-			sh.Action != model.TeamActivityWorkspaceShared || sh.TargetWorkspaceID != 100 || sh.Details["workspaceName"] != "backend" {
+		if un.Action != teammodel.TeamActivityWorkspaceUnshared || un.TargetWorkspaceID != 100 || un.Details["workspaceName"] != "backend v2" || un.Actor.UserID != alice ||
+			sh.Action != teammodel.TeamActivityWorkspaceShared || sh.TargetWorkspaceID != 100 || sh.Details["workspaceName"] != "backend" {
 			t.Errorf("the share and unshare are recorded as %+v and %+v", sh, un)
 		}
 	})
@@ -1068,10 +719,10 @@ func TestSharingAWorkspace(t *testing.T) {
 // the list, the team's workspaces and the record say which.
 func TestSharingParts(t *testing.T) {
 	each(t, func(f *fixture) {
-		f.db.Create(&model.Workspace{ID: 100, UserID: alice, Name: "backend"})
-		f.db.Create(&model.Workspace{ID: 101, UserID: alice, Name: "fork", ForkOfID: 100})
-		s := must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, entity.SharedParts{Memory: true}))
-		if s.SharedParts != (entity.SharedParts{Memory: true}) {
+		f.db.Create(&workspaceRow{ID: 100, UserID: alice, Name: "backend"})
+		f.db.Create(&workspaceRow{ID: 101, UserID: alice, Name: "fork", ForkOfID: 100})
+		s := must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, teamentity.SharedParts{Memory: true}))
+		if s.SharedParts != (teamentity.SharedParts{Memory: true}) {
 			t.Errorf("sharing memory alone gave %+v", s.SharedParts)
 		}
 		if must(f.c.CanReadTasksInTeam(f.ctx, bob, f.team, 101)) {
@@ -1081,17 +732,17 @@ func TestSharingParts(t *testing.T) {
 		if len(list) != 2 || list[0].Tasks || list[1].Tasks {
 			t.Errorf("the team's workspaces are %+v, want tasks held back, the fork's too", list)
 		}
-		s = must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, entity.SharedParts{Tasks: true, Memory: true}))
-		if s.SharedParts != (entity.SharedParts{Tasks: true, Memory: true}) {
+		s = must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, teamentity.SharedParts{Tasks: true, Memory: true}))
+		if s.SharedParts != (teamentity.SharedParts{Tasks: true, Memory: true}) {
 			t.Errorf("setting tasks and memory gave %+v", s.SharedParts)
 		}
-		if shares := must(f.c.ListShares(f.ctx, alice, 100)); len(shares) != 1 || shares[0].SharedParts != (entity.SharedParts{Tasks: true, Memory: true}) {
+		if shares := must(f.c.ListShares(f.ctx, alice, 100)); len(shares) != 1 || shares[0].SharedParts != (teamentity.SharedParts{Tasks: true, Memory: true}) {
 			t.Errorf("Alice's shares are %+v", shares)
 		}
-		as := must(f.c.ListActivities(f.ctx, entity.ListTeamActivitiesRequest{UserID: bob, TeamID: f.team, Limit: 2}))
+		as := must(f.c.ListActivities(f.ctx, teamentity.ListTeamActivitiesRequest{UserID: bob, TeamID: f.team, Limit: 2}))
 		ch, sh := as.Activities[0], as.Activities[1]
-		if ch.Action != model.TeamActivityShareChanged || fmt.Sprint(ch.Details) != "map[autoOptInSkills:off memory:on tasks:on teamMission:off teamSelfLearningNote:off workspaceName:backend]" ||
-			sh.Action != model.TeamActivityWorkspaceShared || fmt.Sprint(sh.Details) != "map[autoOptInSkills:off memory:on tasks:off teamMission:off teamSelfLearningNote:off workspaceName:backend]" {
+		if ch.Action != teammodel.TeamActivityShareChanged || fmt.Sprint(ch.Details) != "map[autoOptInSkills:off memory:on tasks:on teamMission:off teamSelfLearningNote:off workspaceName:backend]" ||
+			sh.Action != teammodel.TeamActivityWorkspaceShared || fmt.Sprint(sh.Details) != "map[autoOptInSkills:off memory:on tasks:off teamMission:off teamSelfLearningNote:off workspaceName:backend]" {
 			t.Errorf("the share and its change are recorded as %+v and %+v", sh, ch)
 		}
 	})
@@ -1099,10 +750,10 @@ func TestSharingParts(t *testing.T) {
 
 func TestTheTeamReadCheck(t *testing.T) {
 	each(t, func(f *fixture) {
-		f.db.Create(&model.Workspace{ID: 100, UserID: alice, Name: "Backend"})
-		f.db.Create(&model.Workspace{ID: 101, UserID: alice, Name: "fork", ForkOfID: 100})
-		f.db.Create(&model.Workspace{ID: 103, UserID: alice, Name: "private"})
-		f.db.Create(&model.Workspace{ID: 200, UserID: carol, Name: "docs"})
+		f.db.Create(&workspaceRow{ID: 100, UserID: alice, Name: "Backend"})
+		f.db.Create(&workspaceRow{ID: 101, UserID: alice, Name: "fork", ForkOfID: 100})
+		f.db.Create(&workspaceRow{ID: 103, UserID: alice, Name: "private"})
+		f.db.Create(&workspaceRow{ID: 200, UserID: carol, Name: "docs"})
 		must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, allParts))
 		must(f.c.ShareWorkspace(f.ctx, f.ch(carol), 200, allParts))
 		can := func(user, ws int64) bool { return must(f.c.CanReadTasksInTeam(f.ctx, user, f.team, ws)) }
@@ -1143,7 +794,7 @@ func TestAnInvitationNeedsAnInviterStillInTheTeam(t *testing.T) {
 			"accepting it by link":                     errOf(f.c.AcceptInvitation(f.ctx, eve, token(toEve.Link))),
 			"accepting it from the inbox":              errOf(f.c.AcceptInvitationByID(f.ctx, eve, toEve.Invitation.ID)),
 		} {
-			expectKind(t, name, err, entity.TeamGone)
+			expectKind(t, name, err, teamentity.TeamGone)
 		}
 	})
 }
@@ -1157,22 +808,22 @@ func TestTheActivityIsPaged(t *testing.T) {
 			must(f.c.RenameTeam(f.ctx, f.ch([]int64{alice, bob, carol}[i%3]), fmt.Sprintf("core %d", i)))
 		}
 		// 5 from the cast and 20 renames.
-		page := must(f.c.ListActivities(f.ctx, entity.ListTeamActivitiesRequest{UserID: carol, TeamID: f.team}))
+		page := must(f.c.ListActivities(f.ctx, teamentity.ListTeamActivitiesRequest{UserID: carol, TeamID: f.team}))
 		if len(page.Activities) != 20 || page.Version != 25 || page.Activities[0].Details["to"] != "core 19" {
 			t.Fatalf("the first page has %d at %d, starting %+v", len(page.Activities), page.Version, page.Activities[0])
 		}
-		rest := must(f.c.ListActivities(f.ctx, entity.ListTeamActivitiesRequest{UserID: carol, TeamID: f.team, Before: page.Activities[19].ID, Limit: 100}))
-		if len(rest.Activities) != 5 || rest.Activities[4].Action != model.TeamActivityTeamCreated || rest.Activities[4].Actor.Name != "Alice" {
+		rest := must(f.c.ListActivities(f.ctx, teamentity.ListTeamActivitiesRequest{UserID: carol, TeamID: f.team, Before: page.Activities[19].ID, Limit: 100}))
+		if len(rest.Activities) != 5 || rest.Activities[4].Action != teammodel.TeamActivityTeamCreated || rest.Activities[4].Actor.Name != "Alice" {
 			t.Errorf("the second page is %+v", rest.Activities)
 		}
 		accepted := rest.Activities[0]
-		if accepted.Action != model.TeamActivityInvitationAccepted || accepted.Actor.UserID != carol || accepted.TargetEmail != "carol@example.com" {
+		if accepted.Action != teammodel.TeamActivityInvitationAccepted || accepted.Actor.UserID != carol || accepted.TargetEmail != "carol@example.com" {
 			t.Errorf("Carol's accept is recorded as %+v", accepted)
 		}
 		spy := &limits{Repository: f.repo}
 		f.c.(*controller).repo = spy
 		for _, limit := range []int{0, -3, 1, 100, 101, 5000} {
-			must(f.c.ListActivities(f.ctx, entity.ListTeamActivitiesRequest{UserID: carol, TeamID: f.team, Limit: limit}))
+			must(f.c.ListActivities(f.ctx, teamentity.ListTeamActivitiesRequest{UserID: carol, TeamID: f.team, Limit: limit}))
 		}
 		if fmt.Sprint(spy.asked) != "[20 20 1 100 100 100]" {
 			t.Errorf("the limits asked for are %v", spy.asked)
@@ -1180,8 +831,8 @@ func TestTheActivityIsPaged(t *testing.T) {
 		// A removal names its target.
 		f.c.(*controller).repo = f.repo
 		must(f.c.RemoveMember(f.ctx, f.ch(alice), bob))
-		a := must(f.c.ListActivities(f.ctx, entity.ListTeamActivitiesRequest{UserID: carol, TeamID: f.team, Limit: 1})).Activities[0]
-		if a.Action != model.TeamActivityMemberRemoved || a.Target.UserID != bob || a.Target.Name != "Bob" || a.Actor.UserID != alice {
+		a := must(f.c.ListActivities(f.ctx, teamentity.ListTeamActivitiesRequest{UserID: carol, TeamID: f.team, Limit: 1})).Activities[0]
+		if a.Action != teammodel.TeamActivityMemberRemoved || a.Target.UserID != bob || a.Target.Name != "Bob" || a.Actor.UserID != alice {
 			t.Errorf("the removal is recorded as %+v", a)
 		}
 	})
@@ -1193,7 +844,7 @@ type limits struct {
 	asked []int
 }
 
-func (l *limits) ListTeamActivities(ctx context.Context, teamID int64, limit int, before int64) ([]base.TeamActivityRow, error) {
+func (l *limits) ListTeamActivities(ctx context.Context, teamID int64, limit int, before int64) ([]teamrepo.TeamActivityRow, error) {
 	l.asked = append(l.asked, limit)
 	return l.Repository.ListTeamActivities(ctx, teamID, limit, before)
 }

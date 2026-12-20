@@ -17,8 +17,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // auditTrail captures zlog for the test and reads back its audit lines.
@@ -96,7 +96,7 @@ func TestAuditedTeamRoute(t *testing.T) {
 	// A refused change is audited as refused: a non-member probing a team
 	// is answered 404 like a missing one, and the trail keeps it.
 	trail.buf.Reset()
-	err = entity.ErrNotFound
+	err = addon.ErrNotFound
 	do(t, app, http.MethodDelete, "/teams/00000000003/members/00000000004")
 	trail.one(map[string]any{"action": "team.member.remove", "outcome": "failure", "reason": "not_found", "user_id": "0000000000A", "team_id": "00000000003"})
 

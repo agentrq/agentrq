@@ -6,36 +6,33 @@ package teamlive
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 )
 
 type fakeTeamMembers struct {
-	members []base.TeamMemberWithUser
+	members []teamrepo.TeamMemberWithUser
 	err     error
 	asked   []int64
 }
 
-func (f *fakeTeamMembers) ListTeamMembers(_ context.Context, teamID int64) ([]base.TeamMemberWithUser, error) {
+func (f *fakeTeamMembers) ListTeamMembers(_ context.Context, teamID int64) ([]teamrepo.TeamMemberWithUser, error) {
 	f.asked = append(f.asked, teamID)
 	return f.members, f.err
 }
 
-func (f *fakeTeamMembers) ListTeamReaders(context.Context, int64) ([]base.TeamReader, error) {
+func (f *fakeTeamMembers) ListTeamReaders(context.Context, int64) ([]teamrepo.TeamReader, error) {
 	return nil, nil
 }
 
-func (f *fakeTeamMembers) TeamWorkspaceInfo(context.Context, int64) (base.TeamWorkspaceRow, error) {
-	return base.TeamWorkspaceRow{}, nil
+func (f *fakeTeamMembers) TeamWorkspaceInfo(context.Context, int64) (teamrepo.TeamWorkspaceRow, error) {
+	return teamrepo.TeamWorkspaceRow{}, nil
 }
 
 // A change to a team skill reaches every member of the team with their
@@ -43,48 +40,35 @@ func (f *fakeTeamMembers) TeamWorkspaceInfo(context.Context, int64) (base.TeamWo
 // left alone.
 func TestSkillChanged(t *testing.T) {
 	const team, alice, bob, eve = int64(11), int64(1), int64(2), int64(3)
-	repo := &fakeTeamMembers{members: []base.TeamMemberWithUser{{TeamMember: model.TeamMember{UserID: alice}}, {TeamMember: model.TeamMember{UserID: bob}}}}
-	bus := eventbus.New()
-	live := busLive(bus, nil)
+	repo := &fakeTeamMembers{members: []teamrepo.TeamMemberWithUser{{TeamMember: teammodel.TeamMember{UserID: alice}}, {TeamMember: teammodel.TeamMember{UserID: bob}}}}
+	p := newPages()
+	live := p.live(nil)
 	SkillChanged(context.Background(), repo, live, teamentity.CountTeamSkillCreate, team, 50)
 	if len(repo.asked) != 0 {
 		t.Errorf("with no stream open the team was read (%v)", repo.asked)
 	}
-	a := bus.Subscribe(0, monoflake.ID(alice).String())
-	e := bus.Subscribe(0, monoflake.ID(eve).String())
+	p.opens(alice, eve)
 	for action, want := range map[string]string{
 		teamentity.CountTeamSkillCreate: "team.skill.created", teamentity.CountTeamSkillDelete: "team.skill.deleted",
 		teamentity.CountTeamSkillGive: "team.skill.given", teamentity.CountTeamSkillOptIn: "team.skill.optedIn",
 		teamentity.CountTeamSkillOptOut: "team.skill.optedOut",
 	} {
 		SkillChanged(context.Background(), repo, live, action, team, 50)
-		var got struct {
-			Type    string            `json:"type"`
-			TeamID  string            `json:"teamId"`
-			Payload map[string]string `json:"payload"`
-		}
-		line := <-a
-		if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(string(line), "data: "))), &got); err != nil {
-			t.Fatal(err)
-		}
-		if got.Type != want || got.TeamID != monoflake.ID(team).String() || got.Payload["id"] != monoflake.ID(50).String() {
+		got := p.drain(t, alice)
+		if len(got) != 1 || got[0].Type != want || got[0].TeamID != monoflake.ID(team).String() || got[0].Payload["id"] != monoflake.ID(50).String() {
 			t.Errorf("%v was sent as %+v, want %s for team %d", action, got, want, team)
 		}
 	}
-	select {
-	case line := <-e:
-		t.Errorf("someone outside the team was sent %s", line)
-	default:
+	if got := p.drain(t, eve); len(got) != 0 {
+		t.Errorf("someone outside the team was sent %v", got)
 	}
 	repo.err = errors.New("db down")
 	SkillChanged(context.Background(), repo, live, teamentity.CountTeamSkillCreate, team, 50)
 	if got := len(repo.asked); got != 6 {
 		t.Errorf("the team was read %d times, want 6", got)
 	}
-	select {
-	case line := <-a:
-		t.Errorf("a failed member list sent %s", line)
-	default:
+	if got := p.drain(t, alice); len(got) != 0 {
+		t.Errorf("a failed member list sent %v", got)
 	}
 	SkillChanged(context.Background(), repo, live, teamentity.CountTeamSkillAdd, team, 50)
 	if got := len(repo.asked); got != 6 {

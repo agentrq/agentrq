@@ -8,17 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 )
 
 // teamErrors are the errors the team controllers answer with, and the
 // status and body the server answered each with when the team routes were
-// its own.
+// its own. That the server answers its own errors the same way is the
+// server's to test.
 var teamErrors = []struct {
 	name   string
 	err    error
@@ -32,7 +30,6 @@ var teamErrors = []struct {
 	{"a replaced version", &teamentity.TeamVersionError{Version: 7}, 409,
 		`{"error":{"message":"someone changed this team: reload it and try again","code":409},"conflict":true,"version":7}`},
 	{"not found", addon.ErrNotFound, 404, `{"error":{"message":"not found","code":404}}`},
-	{"the server's not found", entity.ErrNotFound, 404, `{"error":{"message":"not found","code":404}}`},
 	{"a wrapped not found", fmt.Errorf("team: %w", addon.ErrNotFound), 404, `{"error":{"message":"not found","code":404}}`},
 	{"an invalid value", &teamentity.TeamError{Kind: teamentity.TeamInvalid, Message: "name the team"}, 422,
 		`{"error":{"message":"name the team","code":422}}`},
@@ -57,50 +54,6 @@ func TestTeamErrorsAreAnsweredAsTheServerAnswered(t *testing.T) {
 		b, status := teamErrorBody(tc.err)
 		if status != tc.status || string(b) != tc.body {
 			t.Errorf("%s: %d %s, want %d %s", tc.name, status, b, tc.status, tc.body)
-		}
-	}
-}
-
-// Every error but a replaced version, which the team routes alone answer,
-// is answered as the server answers it today: a refusal with its message,
-// and anything else as the server's own errors are.
-func TestTeamErrorsMatchTheServersRendering(t *testing.T) {
-	for _, tc := range teamErrors {
-		var ve *teamentity.TeamVersionError
-		if errors.As(tc.err, &ve) {
-			continue
-		}
-		var want []byte
-		var status int
-		var rf *addon.Refusal
-		if errors.As(tc.err, &rf) {
-			want, status = mapper.FromMessageToHTTPResponse(rf.Message, rf.Status), rf.Status
-		} else {
-			want, status = mapper.FromErrorToHTTPResponse(tc.err)
-		}
-		if got, gotStatus := teamErrorBody(tc.err); gotStatus != status || string(got) != string(want) {
-			t.Errorf("%s: %d %s, the server's %d %s", tc.name, gotStatus, got, status, want)
-		}
-	}
-}
-
-// A team workspace's git sync is answered byte for byte as the server
-// answers a workspace's.
-func TestTeamGitSyncMatchesTheServersRendering(t *testing.T) {
-	at := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
-	for _, s := range []teamentity.TeamGitSync{
-		{},
-		{Repositories: []addon.GitRepository{}},
-		{Version: 4, Enabled: true, Provider: "gitlab", Repo: "g/p", Branch: "b", LastSyncedAt: &at, LastCommit: "c1", LastURL: "https://x/c1", LastError: "no",
-			Repositories: []addon.GitRepository{{Provider: "github", Repo: "o/r"}, {Provider: "gitlab", Repo: "g/sub/p"}}},
-	} {
-		core := &entity.GitSyncResponse{Version: s.Version, Enabled: s.Enabled, Provider: s.Provider, Repo: s.Repo, Branch: s.Branch,
-			LastSyncedAt: s.LastSyncedAt, LastCommit: s.LastCommit, LastURL: s.LastURL, LastError: s.LastError}
-		for _, r := range s.Repositories {
-			core.Repositories = append(core.Repositories, entity.GitRepository(r))
-		}
-		if got, want := string(FromTeamGitSyncEntityToHTTPResponse(&s)), string(mapper.FromGitSyncResponseEntityToHTTPResponse(core)); got != want {
-			t.Errorf("got  %s\nwant %s", got, want)
 		}
 	}
 }
