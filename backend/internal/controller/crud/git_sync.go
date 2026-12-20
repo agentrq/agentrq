@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -625,7 +626,7 @@ type gitSkill struct {
 // from what the database says of them, so want can turn the push down, its files
 // then nil, before any content is read.
 func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync, want func(digest string) bool) (gitsync.Snapshot, string, error) {
-	var peers []base.TeamWorkspacePeer
+	var peers []addon.MemoryPeer
 	if c.memoryPeers != nil {
 		var err error
 		if peers, err = c.memoryPeers(ctx, row.UserID, row.WorkspaceID); err != nil {
@@ -633,7 +634,7 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 		}
 	}
 	if len(peers) == 0 {
-		peers = []base.TeamWorkspacePeer{{UserID: row.UserID, WorkspaceID: row.WorkspaceID}}
+		peers = []addon.MemoryPeer{{UserID: row.UserID, WorkspaceID: row.WorkspaceID}}
 	}
 	mems := []gitMemory{}
 	for _, p := range peers {

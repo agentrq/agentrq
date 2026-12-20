@@ -17,6 +17,8 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -41,6 +43,13 @@ const (
 
 var errRepo = errors.New("database unavailable")
 
+// What the agent of a team workspace reads, as core's team parts word it.
+const (
+	errTeammateMemoryReadOnly err = "a teammate's memory is read-only: save to your own memory instead"
+	errNotTeammate            err = "no team this workspace is shared with has that workspace: load memory.md for the ones it has"
+	teamIndexHeader               = "This is a shared team memory for this workspace, each user's agent built its own memory:"
+)
+
 // memoryOf is ws's memory as the app builds it: under the workspace's owner,
 // and its parent's for a fork.
 func memoryOf(t *testing.T, repo base.Repository, ids *countingIDs, ws int64) Memory {
@@ -49,7 +58,7 @@ func memoryOf(t *testing.T, repo base.Repository, ids *countingIDs, ws int64) Me
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(Deps{Repo: repo, IDs: ids}, ws, w.ContentID(), monoflake.ID(w.UserID).String(), w).Memory()
+	return New(Deps{Repo: repo, IDs: ids, SharedMemory: teamparts.Parts(repo).WorkspaceMemory}, ws, w.ContentID(), monoflake.ID(w.UserID).String(), w).Memory()
 }
 
 // A fork's agent reads its parent's memory.md, and what it saves is the
@@ -116,7 +125,7 @@ func TestAForksMemoryIsItsParents(t *testing.T) {
 func TestWorkspaceMemoryReportsStorageFailures(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
-	m := New(Deps{Repo: repo, IDs: &countingIDs{}}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
+	m := New(Deps{Repo: repo, IDs: &countingIDs{}, SharedMemory: teamparts.Parts(repo).WorkspaceMemory}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
 
 	repo.EXPECT().GetMemory(gomock.Any(), memUser, memParent, "MEMORY.md").Return(model.Memory{}, errRepo)
@@ -289,7 +298,7 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 func TestATeamWorkspacesMemoryReportsStorageFailures(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
-	m := New(Deps{Repo: repo, IDs: &countingIDs{}}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
+	m := New(Deps{Repo: repo, IDs: &countingIDs{}, SharedMemory: teamparts.Parts(repo).WorkspaceMemory}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
 	other := monoflake.ID(31).String() + "/memory.md"
 
@@ -325,8 +334,8 @@ func TestATeamWorkspacesMemoryReportsStorageFailures(t *testing.T) {
 // One owner with two shared workspaces of the name is two lines, by
 // workspace.
 func TestATeamMemoryIndexOrdersOneOwnersWorkspaces(t *testing.T) {
-	m := New(Deps{}, memParent, memParent, "", model.Workspace{}).Memory()
-	got := m.teamIndex([]base.TeamWorkspacePeer{{WorkspaceID: 41, OwnerName: "Ann"}, {WorkspaceID: 40, OwnerName: "ann"}})
+	index := teamparts.Parts(mock_repository.NewMockRepository(gomock.NewController(t))).WorkspaceMemory.Index
+	got := index([]addon.MemoryPeer{{WorkspaceID: 41, OwnerName: "Ann"}, {WorkspaceID: 40, OwnerName: "ann"}}, memParent)
 	want := teamIndexHeader + "\nann: " + monoflake.ID(40).String() + "/memory.md\nAnn: " + monoflake.ID(41).String() + "/memory.md\n"
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -386,5 +395,28 @@ func TestResolveTakesAForkToItsParent(t *testing.T) {
 	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memFork).Return(model.Workspace{}, errRepo)
 	if _, gotOwner, content := Resolve(context.Background(), repo, memFork, "someone"); gotOwner != "someone" || content != memFork {
 		t.Errorf("unreadable: %s, %d; want the caller and itself", gotOwner, content)
+	}
+}
+
+// With no add-on's shared memory, another workspace's memory is neither
+// read nor written, and memory.md is the workspace's own.
+func TestWorkspaceMemoryWithNoSharedMemory(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	m := New(Deps{Repo: repo, IDs: &countingIDs{}}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
+	ctx := context.Background()
+	other := monoflake.ID(31).String() + "/memory.md"
+	if _, _, _, err := m.Load(ctx, other); err != errOtherMemory {
+		t.Errorf("load another's: %v", err)
+	}
+	if _, err := m.Save(ctx, other, "x", 0); err != errOtherMemoryReadOnly {
+		t.Errorf("save another's: %v", err)
+	}
+	if _, err := m.Delete(ctx, other); err != errOtherMemoryReadOnly {
+		t.Errorf("delete another's: %v", err)
+	}
+	repo.EXPECT().GetMemory(gomock.Any(), memUser, memParent, "memory.md").Return(model.Memory{Content: "own", Version: 2}, nil)
+	if content, version, found, err := m.Load(ctx, "memory.md"); err != nil || !found || content != "own" || version != 2 {
+		t.Errorf("own index: %q %d %v %v", content, version, found, err)
 	}
 }

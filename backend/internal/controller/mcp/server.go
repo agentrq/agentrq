@@ -122,6 +122,7 @@ type WorkspaceServer struct {
 	getTask            GetTaskFunc
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
+	memoryHelp         MemoryHelp
 	// a2ui validates cards; nil uses sharedA2UI.
 	a2ui                  a2ui.Service
 	recordAgentNote       AgentNoteRecorder
