@@ -87,6 +87,10 @@ func init() {
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures; `LockUser`, an account's row held until a transaction ends;
     `Seats`, the license's user limit and the accounts taken.
+  - `Hooks`, every registered add-on's hooks, each kind running theirs in
+    turn until one fails, as the server's own changes run them: an add-on's
+    change the others must hear of, such as a team it deletes, runs the hook
+    in its own transaction.
   - `Seal` and `Open`, for a secret the add-on must read back: the key stays
     in the server.
   - `HTTPClient`, for URLs an account chose: it never reaches the server's own
@@ -118,7 +122,8 @@ func init() {
     it check that what it planned from has not changed. When the transaction
     fails, it purges what `Write` wrote; after it commits, the keys `Delete`
     answered, with `Purge`. Keeping team skills on leaving goes through the
-    same functions.
+    same functions. `On` names an account's skills on in one of its
+    workspaces, which its agent sees.
   - `GitSyncChanged`, after the add-on changed what an account's syncs push:
     the server pushes again, soon, the synced workspaces and the add-ons' own
     syncs the account reaches, those whose content changed.
@@ -182,10 +187,10 @@ func init() {
   use `addon.AfterCommit(tx, f)`: `f` runs once the change commits, never if
   it rolls back. With the add-on off, `Build` has not run: `f` has no
   `Host` to tell through then, and should do nothing.
-  `PanoDocDeleted` follows a deleted Pano doc, after its row is gone.
+  `PanoDocDeleted` follows a deleted Pano doc, after its row is gone; then
+  `PanoDocUnshared` hears, with team 0, that it left every team.
   Core's own team code runs its hooks after every add-on's: it drops a
-  deleted workspace's or doc's team rows and moves them on an id reset, and
-  tells `PanoDocUnshared` with team 0 when a shared doc is deleted.
+  deleted workspace's or doc's team rows and moves them on an id reset.
 - `Parts` may also add:
   - `Messages`, each message saved on a task: a reply, an edit, or a card
     updated in place, which carries only the card.

@@ -209,6 +209,9 @@ type AccountSkills struct {
 	Delete func(tx *gorm.DB, userID, skillID int64) ([]string, error)
 	// Purge deletes the files of keys, which nothing points at any more.
 	Purge func(keys []string)
+	// On is the names of userID's own skills on in their workspace
+	// workspaceID, which its agent sees.
+	On func(ctx context.Context, userID, workspaceID int64) (map[string]bool, error)
 }
 
 // ErrSkillNameTaken is what AccountSkills.Create answers for a skill whose
