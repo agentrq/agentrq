@@ -13,6 +13,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // WorkflowTextController exposes the workflow graph as an editable document.
@@ -157,6 +159,8 @@ func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.Rep
 	if err != nil {
 		return nil, err
 	}
+	auditOwnedWrite(ctx, audit.WorkflowReplace, uid).Str("workflow_id", monoflake.ID(req.ID).String()).
+		Int("steps", len(steps)).Msg("workflow replaced from text")
 
 	return &entity.ReplaceWorkflowFromTextResponse{
 		Workflow:  modelMapper.FromWorkflowModelToWorkflowEntity(updated),

@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -374,7 +375,11 @@ func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWork
 	link.SlackChannelID = req.ChannelID
 	link.SlackChannelName = req.ChannelName
 	link.AutoCreated = req.AutoCreated
-	return c.repo.UpsertSlackWorkspaceLink(ctx, link)
+	if err := c.repo.UpsertSlackWorkspaceLink(ctx, link); err != nil {
+		return err
+	}
+	audit.SuccessFromContext(ctx, audit.SlackChannelSet).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel set")
+	return nil
 }
 
 func (c *controller) RemoveWorkspaceChannel(ctx context.Context, req entity.RemoveWorkspaceSlackChannelRequest) error {
@@ -397,7 +402,11 @@ func (c *controller) RemoveWorkspaceChannel(ctx context.Context, req entity.Remo
 		}
 	}
 
-	return c.repo.DeleteSlackWorkspaceLink(ctx, req.WorkspaceID)
+	if err := c.repo.DeleteSlackWorkspaceLink(ctx, req.WorkspaceID); err != nil {
+		return err
+	}
+	audit.SuccessFromContext(ctx, audit.SlackChannelRemove).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel removed")
+	return nil
 }
 
 func (c *controller) GetWorkspaceSlackConfig(ctx context.Context, workspaceID int64) (*entity.SlackConfig, error) {
@@ -495,6 +504,12 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 	if err := c.repo.UpsertSlackWorkspaceLink(ctx, link); err != nil {
 		return fmt.Errorf("slack: failed to save workspace link: %w", err)
 	}
+	// The callback carries no session: the workspace's owner is named here.
+	e := audit.SuccessFromContext(ctx, audit.SlackConnect)
+	if client, ok := audit.ClientFromContext(ctx); !ok || client.UserID == "" {
+		e = e.Str("user_id", monoflake.ID(ws.UserID).String())
+	}
+	e.Str("workspace_id", monoflake.ID(workspaceID).String()).Str("slack_team_id", teamID).Msg("slack connected")
 
 	zlog.Info().Int64("workspaceID", workspaceID).Str("channel", link.SlackChannelName).Msg("[slack] successfully completed dynamic multi-tenant installation")
 	return nil
@@ -570,7 +585,7 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	}
 	ownerID := monoflake.ID(ws.UserID).String()
 
-	ctx = entity.WithOrigin(ctx, entity.OriginSlack)
+	ctx = fromSlack(ctx, ownerID)
 	resp, err := c.crud.ReplyToTask(ctx, entity.ReplyToTaskRequest{
 		WorkspaceID: thread.WorkspaceID,
 		TaskID:      thread.TaskID,
@@ -645,7 +660,7 @@ func (c *controller) HandleSlashCommand(ctx context.Context, channelID string, t
 		title = string(r[:60]) + "..."
 	}
 
-	ctx = entity.WithOrigin(ctx, entity.OriginSlack)
+	ctx = fromSlack(ctx, ownerID)
 	resp, err := c.crud.CreateTask(ctx, entity.CreateTaskRequest{
 		UserID: ownerID,
 		Task: entity.Task{
@@ -726,7 +741,7 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 		return err
 	}
 
-	ctx = entity.WithOrigin(ctx, entity.OriginSlack)
+	ctx = fromSlack(ctx, ownerID)
 	if _, err := c.crud.RespondToTask(ctx, entity.RespondToTaskRequest{
 		WorkspaceID: workspaceID,
 		TaskID:      taskID,

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/gofiber/fiber/v3"
@@ -93,6 +94,8 @@ func (h *handler) adminMiddleware() fiber.Handler {
 		if !h.isAdmin(c) {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "admin session required"})
 		}
+		c.Locals(_localAuditActor, audit.ActorAdmin)
+		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
 		return c.Next()
 	}
 }
@@ -148,20 +151,24 @@ func (h *handler) adminLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if ok, wait := h.adminLogins.allow(clientIP(c), time.Now(), _adminLoginWindow); !ok {
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(wait.Seconds())+1))
+			auditFailedAs(c, audit.AdminLogin, audit.ActorAdmin, "rate_limited").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "too many attempts"})
 		}
 		var req struct {
 			RootToken string `json:"rootToken"`
 		}
 		if err := c.Bind().Body(&req); err != nil {
+			auditFailedAs(c, audit.AdminLogin, audit.ActorAdmin, "invalid_payload").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
 		}
 		if h.rootToken == "" || !security.SecureCompare(req.RootToken, h.rootToken) {
+			auditFailedAs(c, audit.AdminLogin, audit.ActorAdmin, "invalid_token").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid root token"})
 		}
 		expiresAt := time.Now().Add(_adminSessionTTL)
 		token := h.adminToken(expiresAt)
 		h.setSession(c, _adminCookie, token, expiresAt, h.adminCookiePath())
+		auditAs(c, audit.AdminLogin, audit.ActorAdmin).Msg("admin signed in")
 		return c.JSON(fiber.Map{"token": token})
 	}
 }
@@ -169,6 +176,11 @@ func (h *handler) adminLogin() fiber.Handler {
 // adminLogout ends the admin session in this browser.
 func (h *handler) adminLogout() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		// Only a session that was there ends: the route is public, so anyone
+		// could otherwise write admin sign-outs into the trail.
+		if h.isAdmin(c) {
+			auditAs(c, audit.AdminLogout, audit.ActorAdmin).Msg("admin signed out")
+		}
 		h.setSession(c, _adminCookie, "", time.Now().Add(-time.Hour), h.adminCookiePath())
 		return c.JSON(fiber.Map{"status": "ok"})
 	}

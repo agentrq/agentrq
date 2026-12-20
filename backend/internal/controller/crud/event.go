@@ -17,6 +17,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // EventController defines event operations.
@@ -74,6 +76,7 @@ func (c *controller) CreateEvent(ctx context.Context, req entity.CreateEventRequ
 		}
 		return nil, err
 	}
+	auditOwnedWrite(ctx, audit.EventCreate, uid).Str("event_id", monoflake.ID(created.ID).String()).Msg("event created")
 	return &entity.CreateEventResponse{Event: modelMapper.FromEventModelToEventEntity(created)}, nil
 }
 
@@ -154,12 +157,17 @@ func (c *controller) UpdateEvent(ctx context.Context, req entity.UpdateEventRequ
 	if err != nil {
 		return nil, err
 	}
+	auditOwnedWrite(ctx, audit.EventUpdate, uid).Str("event_id", monoflake.ID(req.ID).String()).Msg("event changed")
 	return &entity.UpdateEventResponse{Event: modelMapper.FromEventModelToEventEntity(updated)}, nil
 }
 
 func (c *controller) DeleteEvent(ctx context.Context, req entity.DeleteEventRequest) error {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	return c.repository.DeleteEvent(ctx, req.ID, uid)
+	if err := c.repository.DeleteEvent(ctx, req.ID, uid); err != nil {
+		return err
+	}
+	auditOwnedWrite(ctx, audit.EventDelete, uid).Str("event_id", monoflake.ID(req.ID).String()).Msg("event deleted")
+	return nil
 }
 
 // ── EventTriggers ─────────────────────────────────────────────────────────────
@@ -238,6 +246,8 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 	if err != nil {
 		return nil, err
 	}
+	auditOwnedWrite(ctx, audit.EventTriggerCreate, uid).Str("event_trigger_id", monoflake.ID(created.ID).String()).
+		Str("event_id", monoflake.ID(created.EventID).String()).Msg("event trigger created")
 	return &entity.CreateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(created)}, nil
 }
 
@@ -315,12 +325,17 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 	if err != nil {
 		return nil, err
 	}
+	auditOwnedWrite(ctx, audit.EventTriggerUpdate, uid).Str("event_trigger_id", monoflake.ID(req.ID).String()).Msg("event trigger changed")
 	return &entity.UpdateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(updated)}, nil
 }
 
 func (c *controller) DeleteEventTrigger(ctx context.Context, req entity.DeleteEventTriggerRequest) error {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	return c.repository.DeleteEventTrigger(ctx, req.ID, uid)
+	if err := c.repository.DeleteEventTrigger(ctx, req.ID, uid); err != nil {
+		return err
+	}
+	auditOwnedWrite(ctx, audit.EventTriggerDelete, uid).Str("event_trigger_id", monoflake.ID(req.ID).String()).Msg("event trigger deleted")
+	return nil
 }
 
 func (c *controller) ListTasksFromEvent(ctx context.Context, req entity.ListTasksFromEventRequest) (*entity.ListTasksFromEventResponse, error) {

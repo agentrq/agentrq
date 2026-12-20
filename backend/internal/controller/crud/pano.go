@@ -20,7 +20,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -272,6 +274,11 @@ func (c *controller) GetPanoFile(ctx context.Context, req entity.GetPanoFileRequ
 // markdown no longer names is dropped: a Pano file is always reachable from
 // its doc.
 func (c *controller) SavePanoDoc(ctx context.Context, req entity.SavePanoDocRequest) (*entity.SavePanoDocResponse, error) {
+	return c.savePanoDoc(ctx, req, audit.PanoSave)
+}
+
+// savePanoDoc is SavePanoDoc, audited as action: a save, or an edit.
+func (c *controller) savePanoDoc(ctx context.Context, req entity.SavePanoDocRequest, action audit.Action) (*entity.SavePanoDocResponse, error) {
 	uid, err := c.panoAuthor(ctx, req.UserID, req.WorkspaceID)
 	if err != nil {
 		return nil, err
@@ -414,11 +421,12 @@ func (c *controller) SavePanoDoc(ctx context.Context, req entity.SavePanoDocRequ
 	}
 	c.purgePano(dropped)
 
-	action := entity.ActionPanoUpdate
+	event := entity.ActionPanoUpdate
 	if create {
-		action = entity.ActionPanoCreate
+		event = entity.ActionPanoCreate
 	}
-	c.emitPanoEvent(ctx, action, uid, req.WorkspaceID, d.ID)
+	c.emitPanoEvent(ctx, event, uid, req.WorkspaceID, d.ID)
+	auditPano(ctx, action, req.WorkspaceID, d.ID).Bool("created", create).Msg("Pano doc saved")
 	c.linkPanoDocToAgentTask(ctx, uid, d.ID, now)
 	doc := fromModelPanoDoc(d)
 	doc.Markdown = markdown
@@ -484,7 +492,18 @@ func (c *controller) EditPanoDoc(ctx context.Context, req entity.EditPanoDocRequ
 			return nil, panoRefuse("op %d: op must be append, replace or replaceSection", i+1)
 		}
 	}
-	return c.SavePanoDoc(ctx, entity.SavePanoDocRequest{UserID: req.UserID, WorkspaceID: req.WorkspaceID, ID: req.ID, Version: req.Version, Title: d.Title, Markdown: markdown})
+	return c.savePanoDoc(ctx, entity.SavePanoDocRequest{UserID: req.UserID, WorkspaceID: req.WorkspaceID, ID: req.ID, Version: req.Version, Title: d.Title, Markdown: markdown}, audit.PanoEdit)
+}
+
+// auditPano starts the audit line of a write to a doc, with its ids, and the
+// workspace whose agent wrote it (none for a person): a doc's title, text
+// and comments never go in the trail.
+func auditPano(ctx context.Context, action audit.Action, workspaceID, docID int64) *zerolog.Event {
+	e := audit.SuccessFromContext(ctx, action).Str("pano_doc_id", monoflake.ID(docID).String())
+	if workspaceID != 0 {
+		e = e.Str("workspace_id", monoflake.ID(workspaceID).String())
+	}
+	return e
 }
 
 // panoTaskLink is a link to a task, titled or not.
@@ -605,6 +624,7 @@ func (c *controller) DeletePanoDoc(ctx context.Context, req entity.DeletePanoDoc
 	}
 	c.purgePano(storageIDs)
 	c.emitPanoEvent(ctx, entity.ActionPanoDelete, uid, req.WorkspaceID, req.ID)
+	auditPano(ctx, audit.PanoDelete, req.WorkspaceID, req.ID).Msg("Pano doc deleted")
 	return nil
 }
 
@@ -627,6 +647,7 @@ func (c *controller) AddPanoComment(ctx context.Context, req entity.AddPanoComme
 		return nil, err
 	}
 	c.emitPanoEvent(ctx, entity.ActionPanoComment, uid, req.WorkspaceID, req.ID)
+	auditPano(ctx, audit.PanoComment, req.WorkspaceID, req.ID).Str("comment_id", monoflake.ID(cm.ID).String()).Msg("Pano comment added")
 	return &entity.AddPanoCommentResponse{Comment: entity.PanoComment{ID: cm.ID, CreatedAt: cm.CreatedAt, WorkspaceID: cm.WorkspaceID, Body: cm.Body}}, nil
 }
 
@@ -668,6 +689,7 @@ func (c *controller) AttachPanoFiles(ctx context.Context, req entity.AttachPanoF
 		return nil, err
 	}
 	c.emitPanoEvent(ctx, entity.ActionPanoAttach, uid, req.WorkspaceID, req.ID)
+	auditPano(ctx, audit.PanoAttach, req.WorkspaceID, req.ID).Int("files", len(add)).Msg("Pano files attached")
 	out := make([]entity.PanoFile, len(add))
 	for i, f := range add {
 		out[i] = c.fromModelPanoFile(f)
@@ -694,6 +716,8 @@ func (c *controller) DeleteExpiredPanoDocs(ctx context.Context) (int, error) {
 				return deleted, err
 			}
 			c.purgePano(storageIDs)
+			// The server's own sweep: the doc's owner is named, as no one acts.
+			auditPano(ctx, audit.PanoExpire, 0, d.ID).Str("user_id", monoflake.ID(d.UserID).String()).Msg("Pano doc expired")
 			deleted++
 		}
 		if len(docs) < panoSweepBatch {

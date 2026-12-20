@@ -112,6 +112,10 @@ Each line says what the note will stop you getting wrong.
   target, why the owned-accounts recorder wraps outside `clientip`, why
   only the live list's lock session writes it and every time is the database's,
   and why an instance that loses its node lease exits.
+- **[Audit logs](docs/agents/audit.md)** — read before adding *any* write:
+  each one gets a zlog line labelled `"audit":1`, from its controller, never
+  left to its row. Why the entry point, not the controller, names the
+  client, and what must never be in a line.
 - **[Telemetry](docs/agents/telemetry.md)** — a new action is four places or it
   reads as zero, and the machine actions carry no workspace on purpose.
 - **[Events](docs/agents/events.md)** — experimental. Named signals that let one

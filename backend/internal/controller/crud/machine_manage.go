@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/mustafaturan/monoflake"
 
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -464,6 +465,13 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 	if err != nil {
 		return nil, err
 	}
+	// Whether it may run agents, and how many; a new name is content.
+	e := auditedFor(ctx, audit.MachineSettingsUpdate, uid).Str("machine_id", monoflake.ID(updated.ID).String()).
+		Bool("enabled", updated.Enabled).Bool("renamed", req.Name != nil)
+	if updated.MaxSessions != nil {
+		e = e.Int("max_sessions", *updated.MaxSessions)
+	}
+	e.Msg("machine settings changed")
 	// A rename is not counted — it says nothing about whether machines are
 	// being used. The kill switch is, in both directions.
 	if wasEnabled != updated.Enabled {

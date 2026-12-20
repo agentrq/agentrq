@@ -130,6 +130,7 @@ func TestRespondToElicitation_ACardsAnswerReachesTheAgent(t *testing.T) {
 	crudCtrl.checkWorkspaceAccessFunc = func(context.Context, int64, string) (bool, error) { return true, nil }
 	srv := &fakeWorkspaceServer{}
 	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: srv}, bus: eventbus.New()}
+	trail := captureAudit(t)
 	app := fiber.New()
 	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
 		c.Locals("user_id", userID)
@@ -138,6 +139,17 @@ func TestRespondToElicitation_ACardsAnswerReachesTheAgent(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost,
 		"/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(2).String()+"/elicitation",
 		bytes.NewBufferString(`{"requestId":"req-1","action":"accept","content":{"name":"release","context":{"branch":"main"},"dataModel":{"notes":"ship it"}}}`))
+	t.Cleanup(func() {
+		// The answer is audited by its action alone: never what it said.
+		lines := trail.lines()
+		if len(lines) != 1 || lines[0]["action"] != "elicitation.respond" || lines[0]["answer"] != "accept" || lines[0]["user_id"] != userID ||
+			lines[0]["task_id"] != monoflake.ID(2).String() || lines[0]["workspace_id"] != monoflake.ID(1).String() {
+			t.Errorf("audit lines %v", lines)
+		}
+		if strings.Contains(trail.buf.String(), "ship it") {
+			t.Error("the answer's content was logged")
+		}
+	})
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
 	if err != nil || resp.StatusCode != http.StatusOK {

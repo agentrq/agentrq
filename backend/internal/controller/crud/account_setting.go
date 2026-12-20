@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/mustafaturan/monoflake"
@@ -96,6 +97,9 @@ func (c *controller) UpdateAccountSettings(ctx context.Context, req entity.Updat
 		saved = true
 	}
 	if saved {
+		// The groups, a fixed vocabulary; their values are choices from fixed
+		// lists too, but the trail keeps to what changed.
+		auditedFor(ctx, audit.AccountSettingsUpdate, uid).Strs("groups", groups).Msg("account settings changed")
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionAccountSettingsUpdate,
 			UserID:       uid,

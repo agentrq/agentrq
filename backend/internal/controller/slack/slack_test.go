@@ -958,6 +958,7 @@ func TestHandleTaskApproval_Success_Allow(t *testing.T) {
 		respondToTaskFunc: func(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
 			capturedReq = req
 			capturedOrigin = entity.GetOrigin(ctx)
+			expectSlackClient(t, ctx, 100)
 			return &entity.RespondToTaskResponse{}, nil
 		},
 	}

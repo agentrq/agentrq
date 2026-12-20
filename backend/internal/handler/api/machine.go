@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -120,10 +121,9 @@ func (h *handler) restartDaemon() fiber.Handler {
 		}
 
 		// Audited like an update: it stops work somebody may be in the middle of.
-		zlog.Info().
-			Str("user_id", c.Locals("user_id").(string)).
-			Int64("machine_id", m.MachineID).
-			Msg("[audit] agentrqd restart requested")
+		auditOK(c, audit.MachineRestart).
+			Str("machine_id", monoflake.ID(m.MachineID).String()).
+			Msg("agentrqd restart requested")
 		h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{
 			UserID:    c.Locals("user_id").(string),
 			MachineID: m.MachineID,
@@ -162,11 +162,10 @@ func (h *handler) updateDaemon(c fiber.Ctx, version string) error {
 
 	// Audited, because this destroys work that somebody else may be in the
 	// middle of. Who approved it, for which machine, to which version.
-	zlog.Info().
-		Str("user_id", c.Locals("user_id").(string)).
-		Int64("machine_id", approved.MachineID).
+	auditOK(c, audit.MachineUpdate).
+		Str("machine_id", monoflake.ID(approved.MachineID).String()).
 		Str("version", approved.Version).
-		Msg("[audit] agentrqd update approved")
+		Msg("agentrqd update approved")
 	h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{
 		UserID:    c.Locals("user_id").(string),
 		MachineID: approved.MachineID,
@@ -329,6 +328,7 @@ func (h *handler) deleteMachine() fiber.Handler {
 		// unusable, but a daemon already connected would keep running until it
 		// next tried to authenticate.
 		h.dropMachineSocket(id)
+		auditOK(c, audit.MachineDelete).Str("machine_id", id).Msg("machine removed")
 
 		c.Status(http.StatusNoContent)
 		return nil
@@ -384,6 +384,7 @@ func (h *handler) createEnrolmentCode() fiber.Handler {
 			return c.Send(e)
 		}
 
+		auditOK(c, audit.MachineEnrolmentCodeCreate).Msg("machine enrolment code created")
 		// The code is in this response and nowhere else — only its hash is
 		// stored, so this is the single moment it can be shown.
 		c.Status(http.StatusCreated)
@@ -413,6 +414,7 @@ func (h *handler) enrolMachine() fiber.Handler {
 				// lets someone holding a stolen code learn whether it was ever
 				// real. The person who just typed it fetches a new code in all
 				// three cases.
+				auditFailedAs(c, audit.MachineEnrol, audit.ActorMachine, "code_rejected").Msg("machine enrolment refused")
 				c.Status(http.StatusUnauthorized)
 				return c.Send(mapper.FromMessageToHTTPResponse(
 					"enrolment code rejected — fetch a new one from Machines → Add machine",
@@ -423,6 +425,8 @@ func (h *handler) enrolMachine() fiber.Handler {
 			return c.Send(e)
 		}
 
+		auditAs(c, audit.MachineEnrol, audit.ActorMachine).Str("user_id", rs.UserID).
+			Str("machine_id", rs.MachineID).Msg("machine enrolled")
 		c.Status(http.StatusCreated)
 		return c.JSON(rs)
 	}

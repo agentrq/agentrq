@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -99,6 +100,8 @@ func (s *WorkspaceServer) handleCreateEnrolmentCode(ctx context.Context, req *mc
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
+	audit.Success(audit.MachineEnrolmentCodeCreate, audit.ActorAgent, audit.RequestSourceCoreMCP).Str("user_id", userID).
+		Msg("machine enrolment code created")
 
 	return jsonResponse(map[string]any{
 		"code":         res.Code,

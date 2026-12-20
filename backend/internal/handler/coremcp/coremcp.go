@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -486,6 +487,8 @@ func (h *handler) streamableHandler() http.Handler {
 		userID := claims.Subject
 		ctx := context.WithValue(r.Context(), "user_id", userID)
 		ctx = context.WithValue(ctx, auth.CtxKeyMCPClaims, claims)
+		// Every write a tool makes is audited as the supervisor's agent's.
+		ctx = audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceCoreMCP, userID))
 		if resource == resourceSupervisorReadOnly {
 			ctx = mcpevent.WithReadOnly(ctx)
 		}
@@ -680,17 +683,29 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		case "refresh_token":
 			tokenStr = r.Form.Get("refresh_token")
 		default:
+			audit.RequestFailure(r, audit.OAuthToken, audit.ActorAgent, audit.RequestSourceCoreMCP, "unsupported_grant_type").Msg("OAuth token refused")
 			http.Error(w, `{"error": "unsupported_grant_type"}`, http.StatusBadRequest)
 			return
+		}
+		// refused audits a refusal; the grant type is one of the two above,
+		// never the client's own text.
+		refused := func(reason, userID string) {
+			e := audit.RequestFailure(r, audit.OAuthToken, audit.ActorAgent, audit.RequestSourceCoreMCP, reason).Str("grant_type", grantType).Str("resource", resourceSupervisor)
+			if userID != "" {
+				e = e.Str("user_id", userID)
+			}
+			e.Msg("OAuth token refused")
 		}
 
 		claims, err := h.tokenSvc.ValidateToken(tokenStr)
 		if errors.Is(err, auth.ErrOtherRegion) {
+			refused("other_region", "")
 			w.WriteHeader(http.StatusUnauthorized)
 			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": err.Error()})
 			return
 		}
 		if err != nil || claims == nil {
+			refused("invalid_token", "")
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return
 		}
@@ -699,6 +714,7 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		// same resource, so a refresh never turns read-only into read-write.
 		resource := supervisorResource(claims.Audience)
 		if resource == "" {
+			refused("wrong_audience", claims.Subject)
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return
 		}
@@ -712,10 +728,12 @@ func (h *handler) oauthTokenHandler() http.Handler {
 				}
 			}
 			if !hasAuthCode {
+				refused("wrong_audience", claims.Subject)
 				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 				return
 			}
 			if !oauthconsent.CodeVerifierMatches(claims.CodeChallenge, r.Form.Get("code_verifier")) {
+				refused("pkce_mismatch", claims.Subject)
 				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 				return
 			}
@@ -730,6 +748,7 @@ func (h *handler) oauthTokenHandler() http.Handler {
 				}
 			}
 			if !hasRefresh || outlivesTTL(claims, auth.SupervisorRefreshTokenTTL) {
+				refused("wrong_audience", claims.Subject)
 				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 				return
 			}
@@ -746,6 +765,7 @@ func (h *handler) oauthTokenHandler() http.Handler {
 				return
 			}
 			if !first {
+				refused("code_reused", userID)
 				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 				return
 			}
@@ -758,6 +778,9 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		}
 
 		refreshToken, err := h.tokenSvc.CreateSupervisorToken(userID, resource, "refresh")
+
+		audit.RequestSuccess(r, audit.OAuthToken, audit.ActorAgent, audit.RequestSourceCoreMCP).Str("grant_type", grantType).
+			Str("user_id", userID).Str("resource", resource).Msg("OAuth token issued")
 
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"access_token":  accessToken,

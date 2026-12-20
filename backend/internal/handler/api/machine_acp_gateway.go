@@ -9,8 +9,9 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
-	zlog "github.com/rs/zerolog/log"
+	"github.com/mustafaturan/monoflake"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -98,8 +99,8 @@ func (h *handler) setMachineAcpGateway() fiber.Handler {
 		h.acpLookups.ForgetMachine(machineID)
 		userID := c.Locals("user_id").(string)
 		// Audited: the program is one this machine will run.
-		zlog.Info().Str("user_id", userID).Int64("machine_id", machineID).Str("program", got.Program).
-			Msg("[audit] acp-gateway program changed")
+		auditOK(c, audit.ACPGatewayChange).Str("machine_id", monoflake.ID(machineID).String()).Str("program", got.Program).
+			Msg("acp-gateway program changed")
 		ctx, cancel := newContext(c)
 		defer cancel()
 		h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{UserID: userID, MachineID: machineID, Action: entity.ActionMachineAcpGatewaySet})

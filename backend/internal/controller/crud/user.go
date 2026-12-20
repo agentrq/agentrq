@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -200,6 +201,8 @@ func (c *controller) createSupervisorWorkspace(ctx context.Context, userID int64
 	if err != nil {
 		return model.Workspace{}, fmt.Errorf("create supervisor workspace: %w", err)
 	}
+	auditedFor(ctx, audit.SupervisorWorkspaceCreate, created.UserID).Str("workspace_id", monoflake.ID(created.ID).String()).
+		Msg("supervisor workspace created")
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionWorkspaceCreate,
 		WorkspaceID:  created.ID,

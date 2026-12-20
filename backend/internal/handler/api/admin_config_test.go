@@ -21,8 +21,9 @@ import (
 // fakeAppConfig records the update that reaches it and answers with err.
 type fakeAppConfig struct {
 	appconfig.Controller
-	err error
-	rq  entity.UpdateAppConfigurationRequest
+	err     error
+	rq      entity.UpdateAppConfigurationRequest
+	changes json.RawMessage
 }
 
 func (f *fakeAppConfig) List(context.Context) ([]entity.AppConfiguration, error) {
@@ -34,7 +35,7 @@ func (f *fakeAppConfig) Update(_ context.Context, rq entity.UpdateAppConfigurati
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &entity.AppConfiguration{Key: rq.Key, Value: rq.Value}, nil
+	return &entity.AppConfiguration{Key: rq.Key, Value: rq.Value, Changes: f.changes}, nil
 }
 
 func adminConfigApp(cfg appconfig.Controller) (*fiber.App, map[string]string) {

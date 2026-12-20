@@ -72,7 +72,8 @@ func postTicket(t *testing.T, app *fiber.App, sessionID string) *http.Response {
 func TestTerminalTicketIsValidForThatSession(t *testing.T) {
 	tokens := ticketTokens(t)
 	id := monoflake.ID(500).String()
-	c := &ticketCrud{session: entity.SessionView{ID: id, MachineID: monoflake.ID(11).String()}}
+	c := &ticketCrud{session: entity.SessionView{ID: id, MachineID: monoflake.ID(11).String(), WorkspaceID: monoflake.ID(70).String()}}
+	trail := captureAudit(t)
 
 	res := postTicket(t, ticketApp(c, tokens), id)
 	if res.StatusCode != http.StatusOK {
@@ -111,6 +112,9 @@ func TestTerminalTicketIsValidForThatSession(t *testing.T) {
 	if c.asked[0].UserID != "user-1" || c.asked[0].SessionID != id {
 		t.Errorf("read with scope %+v", c.asked[0])
 	}
+	trail.one(map[string]any{"action": "terminal.ticket_issue", "outcome": "success", "actor": "user", "request_source": "api",
+		"user_id": "user-1", "session_id": id, "workspace_id": monoflake.ID(70).String()})
+	trail.never(body.Ticket)
 }
 
 // A session the caller cannot see mints nothing. The read answers "not found"

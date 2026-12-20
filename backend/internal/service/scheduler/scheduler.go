@@ -22,6 +22,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
 	"github.com/robfig/cron/v3"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 type Service interface {
@@ -90,6 +92,10 @@ func (s *scheduler) tick(ctx context.Context) {
 // instance ticks that minute, so both ways of starting it let exactly one
 // instance through and leave the others with nothing to do or announce.
 func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) {
+	// A run is the server's work for the schedule's owner, and so is every
+	// write it causes.
+	ctx = audit.ContextWithClient(ctx, audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceScheduler,
+		UserID: monoflake.ID(parent.UserID).String()})
 	// Check if ANY active task with ParentID exists (notstarted OR ongoing)
 	// This prevents double-spawning if the first one was already picked up by an agent.
 	exists, err := s.repo.SystemCheckTaskExists(ctx, parent.WorkspaceID, parent.ID, "notstarted")
@@ -165,6 +171,9 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 		return
 	}
 
+	audit.SuccessFromContext(ctx, audit.TaskScheduledRun).Str("task_id", monoflake.ID(parent.ID).String()).
+		Str("run_task_id", monoflake.ID(child.ID).String()).Str("workspace_id", monoflake.ID(parent.WorkspaceID).String()).
+		Msg("scheduled task ran")
 	s.publishRun(ctx, child)
 	zlog.Info().Int64("task_id", child.ID).Int64("cron_id", parent.ID).Msg("scheduler: spawned task")
 	s.bus.Publish(parent.WorkspaceID, monoflake.ID(parent.UserID).String(), eventbus.Event{
@@ -193,6 +202,10 @@ func (s *scheduler) startOneTime(ctx context.Context, t model.Task, at time.Time
 		return
 	}
 
+	// A one-time schedule runs as the task itself: the run is the task.
+	audit.SuccessFromContext(ctx, audit.TaskScheduledRun).Str("task_id", monoflake.ID(t.ID).String()).
+		Str("run_task_id", monoflake.ID(t.ID).String()).Str("workspace_id", monoflake.ID(t.WorkspaceID).String()).
+		Msg("scheduled task ran")
 	s.publishRun(ctx, t)
 	zlog.Info().Int64("task_id", t.ID).Msg("scheduler: started one-time task")
 	s.bus.Publish(t.WorkspaceID, monoflake.ID(t.UserID).String(), eventbus.Event{

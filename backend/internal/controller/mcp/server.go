@@ -7,7 +7,6 @@ package mcp
 import (
 	"cmp"
 	"context"
-
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -26,6 +25,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
@@ -983,12 +983,16 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 		zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("approvals_denied", denied).
 			Msg("nothing connected can stop a task; refused what it was waiting on instead")
 		idle := denied == 0 && ps.hasAgentLinks() && ps.agentConnections.Load() == 0
+		if denied > 0 {
+			ps.audited(ctx, audit.TaskStop, taskID).Int("approvals_denied", denied).Msg("task stopped at its approvals")
+		}
 		return StopOutcome{ApprovalsDenied: denied, NothingRunning: idle}
 	}
 	zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("sessions", sent).
 		Msg("asked connected agents to stop a task")
 
 	ps.closeOutstandingRequests(ctx, taskID)
+	ps.audited(ctx, audit.TaskStop, taskID).Int("sessions", sent).Msg("task stopped")
 	return StopOutcome{Stopped: true}
 }
 
@@ -2598,6 +2602,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 				msgID, _ := ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, metadata)
 				if msgID != 0 {
+					ps.auditPermissionRequest(ctx, taskID, msgID, p.RequestID, p.ToolName)
 					ps.permissionResponsesMu.Lock()
 					ps.permissionResponses[p.RequestID] = msgID
 					ps.permissionResponsesMu.Unlock()
@@ -2943,8 +2948,9 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 			}
 			if !exists {
 				ps.autoAllowedTools = append(ps.autoAllowedTools, rule)
-				if ps.updateAutoAllowed != nil {
-					_ = ps.updateAutoAllowed(ctx, ps.autoAllowedTools)
+				if ps.updateAutoAllowed != nil && ps.updateAutoAllowed(ctx, ps.autoAllowedTools) == nil {
+					ps.audited(ctx, audit.AutoAllowedToolsSet, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
+						Msg("tool allowed always")
 				}
 			}
 			ps.autoAllowedToolsMu.Unlock()
@@ -3004,6 +3010,12 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		ps.rememberUndeliveredVerdict(requestID, effectiveBehavior)
 		return fmt.Errorf("session %s not found", sessID)
 	}
+	e := ps.audited(ctx, audit.PermissionVerdict, taskID).Str("permission_request_id", requestID).
+		Str("verdict", behavior).Str("decided_by", verdictOriginNames[origin])
+	if decidedBy != "" {
+		e = e.Str("extension", decidedBy)
+	}
+	e.Msg("permission answered")
 
 	// Update the original permission request message metadata with the verdict
 	if okTask {
@@ -3390,6 +3402,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 
 		msgID, _ := ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, metadata)
 		if msgID != 0 {
+			ps.auditPermissionRequest(ctx, taskID, msgID, p.RequestID, p.ToolName)
 			ps.permissionResponsesMu.Lock()
 			ps.permissionResponses[p.RequestID] = msgID
 			ps.permissionResponsesMu.Unlock()

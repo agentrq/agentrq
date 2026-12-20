@@ -10,6 +10,8 @@ import (
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // machineSweepInterval is how often the agents of machines away too long are
@@ -54,19 +56,31 @@ func sweepWait(every, jitter time.Duration) time.Duration {
 }
 
 func sweepMachines(ctx context.Context, m machineSweeper) {
-	if n, err := m.MarkStaleSessionsAway(ctx); err != nil {
+	marked, err := m.MarkStaleSessionsAway(ctx)
+	if err != nil {
 		zlog.Error().Err(err).Msg("machines: marking the sessions of stale machines away failed; retried at the next sweep")
-	} else if n > 0 {
-		zlog.Info().Int64("marked", n).Msg("machines: marked the sessions of stale machines away")
+		marked = 0
+	} else if marked > 0 {
+		zlog.Info().Int64("marked", marked).Msg("machines: marked the sessions of stale machines away")
 	}
-	if n, err := m.DeleteExpiredAwaySessions(ctx); err != nil {
+	expired, err := m.DeleteExpiredAwaySessions(ctx)
+	if err != nil {
 		zlog.Error().Err(err).Msg("machines: removing expired away sessions failed; retried at the next sweep")
-	} else if n > 0 {
-		zlog.Info().Int64("deleted", n).Msg("machines: removed expired away sessions")
+		expired = 0
+	} else if expired > 0 {
+		zlog.Info().Int64("deleted", expired).Msg("machines: removed expired away sessions")
 	}
-	if n, err := m.DeleteFinishedSessions(ctx); err != nil {
+	finished, err := m.DeleteFinishedSessions(ctx)
+	if err != nil {
 		zlog.Error().Err(err).Msg("machines: removing finished sessions failed; retried at the next sweep")
-	} else if n > 0 {
-		zlog.Info().Int64("deleted", n).Msg("machines: removed finished sessions")
+		finished = 0
+	} else if finished > 0 {
+		zlog.Info().Int64("deleted", finished).Msg("machines: removed finished sessions")
+	}
+	// One line for the sweep, never one a session: a failed step counts none.
+	if marked > 0 || expired > 0 || finished > 0 {
+		audit.SuccessFromContext(ctx, audit.SessionExpire).Int64("marked_away", marked).
+			Int64("expired_deleted", expired).Int64("finished_deleted", finished).
+			Msg("machine sessions swept")
 	}
 }

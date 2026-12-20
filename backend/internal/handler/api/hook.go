@@ -5,6 +5,7 @@
 package api
 
 import (
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/gofiber/fiber/v3"
@@ -188,6 +189,10 @@ func (h *handler) createHookRegistration() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		reg, err := h.hooks.CreateRegistration(ctx, sessionUser(c), *rq)
+		if err == nil {
+			auditOK(c, audit.HookRegistrationCreate).Str("registration_id", monoflake.ID(reg.ID).String()).
+				Str("hook_id", monoflake.ID(reg.HookID).String()).Msg("hook registration created")
+		}
 		return sendRegistration(c, fiber.StatusCreated, reg, err)
 	}
 }
@@ -217,7 +222,11 @@ func (h *handler) rotateHookToken() fiber.Handler {
 	return h.registrationByID(func(c fiber.Ctx, id int64) (entity.HookRegistration, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
-		return h.hooks.RotateToken(ctx, sessionUser(c), id)
+		reg, err := h.hooks.RotateToken(ctx, sessionUser(c), id)
+		if err == nil {
+			auditOK(c, audit.HookTokenRotate).Str("registration_id", c.Params("id")).Msg("hook token rotated")
+		}
+		return reg, err
 	})
 }
 
@@ -232,6 +241,7 @@ func (h *handler) deleteHookRegistration() fiber.Handler {
 		if err := h.hooks.DeleteRegistration(ctx, sessionUser(c), id); err != nil {
 			return hookError(c, err)
 		}
+		auditOK(c, audit.HookRegistrationDelete).Str("registration_id", c.Params("id")).Msg("hook registration deleted")
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }

@@ -5,12 +5,18 @@
 package agentworkspace
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/audit"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -43,5 +49,62 @@ func TestPublishEvent(t *testing.T) {
 	err := c.PublishEvent(ctx, "nope", "", nil, entity.WorkflowRun{})
 	if want := `event "nope" not found`; err == nil || !reflect.DeepEqual(err.Error(), want) {
 		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+// Publishing is audited as the agent's, with the event, the workspace and,
+// in a workflow, its run; with no client, the owner is named.
+func TestPublishingAnEventIsAudited(t *testing.T) {
+	old := log.Logger
+	t.Cleanup(func() { log.Logger = old })
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	ps := mock_pubsub.NewMockService(ctrl)
+	c := New(Deps{Repo: repo, PubSub: ps}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{})
+	repo.EXPECT().GetEventByName(gomock.Any(), "build.done", memUser).Return(model.Event{ID: 9, Name: "build.done"}, nil).Times(2)
+	ps.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).Times(2)
+
+	for name, tc := range map[string]struct {
+		ctx      context.Context
+		run      entity.WorkflowRun
+		want     map[string]any
+		noFields []string
+	}{
+		"by the workspace's agent, in a workflow": {
+			ctx: audit.ContextWithClient(context.Background(), audit.Client{Actor: audit.ActorAgent, RequestSource: audit.RequestSourceMCP, UserID: "0agentuser"}),
+			run: entity.WorkflowRun{WorkflowID: 4},
+			want: map[string]any{"action": "event.publish", "actor": "agent", "request_source": "mcp", "user_id": "0agentuser",
+				"event_id": monoflake.ID(9).String(), "workspace_id": monoflake.ID(memParent).String(), "workflow_id": monoflake.ID(4).String()},
+		},
+		"with no client": {
+			ctx:      context.Background(),
+			want:     map[string]any{"action": "event.publish", "actor": "system", "user_id": monoflake.ID(memUser).String()},
+			noFields: []string{"workflow_id", "payload"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			log.Logger = zerolog.New(&buf)
+			if err := c.PublishEvent(tc.ctx, "build.done", "secret payload", nil, tc.run); err != nil {
+				t.Fatal(err)
+			}
+			var line map[string]any
+			if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+				t.Fatalf("%q: %v", buf.String(), err)
+			}
+			for k, v := range tc.want {
+				if line[k] != v {
+					t.Errorf("%s = %v, want %v", k, line[k], v)
+				}
+			}
+			for _, k := range tc.noFields {
+				if _, ok := line[k]; ok {
+					t.Errorf("line has %s: %s", k, buf.String())
+				}
+			}
+			if bytes.Contains(buf.Bytes(), []byte("secret payload")) {
+				t.Error("the payload reached the log")
+			}
+		})
 	}
 }

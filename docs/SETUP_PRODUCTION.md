@@ -437,6 +437,27 @@ docker compose logs --tail 100 agentrq
 docker compose logs agentrq | grep ERROR
 ```
 
+### Audit Log
+
+Security events are logged as JSON lines carrying `"audit":1`, so one filter splits them from the rest:
+
+```bash
+docker compose logs --no-log-prefix agentrq | grep '"audit":1'
+```
+
+Each line has:
+
+- `action`, such as `auth.login`, `admin.config_update` or `team.member_remove`, and `outcome`: `success`, or `failure` with a `reason`
+- `actor`: `user`, `admin` (the root-token admin session), `agent` (an app or agent working for the user in `user_id`), `machine` (an agentrqd enrolling), `service` (an outside service calling a hook URL) or `system`
+- `request_source`: `api`, `mcp` (a workspace's MCP server), `coremcp` (the supervisor's), `webhook` (a hook URL), `event` (an event firing a trigger), `workflow_step` (a workflow's step), `scheduler` (a scheduled task's run), `slack`, or `internal` for the server's own work
+- `user_id`, the account's id as the app shows it, with the `ip` and `user_agent` of the request, and the ids of what was changed
+
+Every change is logged, whichever way it came: sign-ins and sign-outs, admin sign-ins, apps allowed into a workspace and the tokens they are issued, changes to who can reach a team, workspace or doc, tasks, messages, memory, skills, Pano docs, events and workflows, machines and agents, hooks, integrations, admin configuration (each setting before and after, with secrets, addresses and user names shown only as set or by domain), account exports and destroyed workspaces. Lines carry ids, never what was written: no emails, names, titles, tokens or secrets.
+
+A client refused more than 30 times in a minute gets one `audit.suppressed` line, and no more until the minute ends.
+
+The server only writes these lines. Keeping them is the log pipeline's job: for an audit (SOC 2 Type II, for example), ship the `audit` lines to storage that cannot be edited and keep them for the whole audit period, a year or more.
+
 ### Health Probes
 
 Every instance answers two unauthenticated probes on its own port, whatever

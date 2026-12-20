@@ -18,6 +18,9 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // Prefix is where every internal route lives.
@@ -163,5 +166,10 @@ func (h *Handler) Release(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).Send(mapper.FromClusterErrorToHTTPResponse(ErrorAccountMismatch))
 	}
 	links, servers := h.release(c.Context(), account)
+	// The proxy, which signed the call, moved the account: a service's
+	// action, from the address it called from.
+	audit.Success(audit.ClusterAccountRelease, audit.ActorService, audit.RequestSourceInternal).
+		IPAddr("ip", c.RequestCtx().RemoteIP()).Str("user_id", monoflake.ID(account).String()).
+		Int("acp_links", links).Int("mcp_servers", servers).Msg("account released")
 	return c.Send(mapper.FromClusterReleaseToHTTPResponse(account, links, servers))
 }

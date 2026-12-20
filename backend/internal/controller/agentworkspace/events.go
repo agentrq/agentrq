@@ -10,6 +10,9 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // PublishEvent fires the owner's event of that name. run scopes the
@@ -36,5 +39,14 @@ func (c Controller) PublishEvent(ctx context.Context, eventName string, payload 
 			Depth:      run.Depth,
 		},
 	})
+	e := audit.SuccessFromContext(ctx, audit.EventPublish)
+	if client, ok := audit.ClientFromContext(ctx); !ok || client.UserID == "" {
+		e = e.Str("user_id", c.owner)
+	}
+	e = e.Str("event_id", monoflake.ID(ev.ID).String()).Str("workspace_id", monoflake.ID(c.workspaceID).String())
+	if run.WorkflowID != 0 {
+		e = e.Str("workflow_id", monoflake.ID(run.WorkflowID).String())
+	}
+	e.Msg("event published")
 	return nil
 }

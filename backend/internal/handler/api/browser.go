@@ -5,6 +5,7 @@
 package api
 
 import (
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -30,6 +31,8 @@ func (h *handler) browserTicket() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
+		// A credential for the browser socket: who got one, never the ticket.
+		auditOK(c, audit.BrowserTicketIssue).Msg("browser ticket issued")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromBrowserTicketToHTTPResponse(ticket, int(auth.BrowserTicketTTL.Seconds())))
 	}

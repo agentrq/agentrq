@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/gofiber/fiber/v3"
@@ -52,6 +53,7 @@ func (h *handler) exportAccountData() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
+		auditOK(c, audit.AccountExport).Msg("account data exported")
 		var file bytes.Buffer
 		zw := gzip.NewWriter(&file)
 		_, _ = zw.Write(mapper.FromAccountExportResponseEntityToHTTPResponse(rs))

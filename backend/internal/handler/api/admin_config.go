@@ -7,6 +7,7 @@ package api
 import (
 	"errors"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/gofiber/fiber/v3"
@@ -43,6 +44,7 @@ func (h *handler) uploadLoginIcon() fiber.Handler {
 		if err != nil {
 			return appConfigError(c, err)
 		}
+		auditAs(c, audit.AdminLoginIconUpload, audit.ActorAdmin).Msg("login icon uploaded")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusCreated).Send(mapper.FromUploadLoginIconResponseEntityToHTTPResponse(rs))
 	}
@@ -84,6 +86,12 @@ func (h *handler) updateAppConfiguration() fiber.Handler {
 		if err != nil {
 			return appConfigError(c, err)
 		}
+		// Its secrets masked: the controller shows only whether one is set.
+		e := auditAs(c, audit.AdminConfigUpdate, audit.ActorAdmin).Str("key", rq.Key)
+		if len(block.Changes) > 0 {
+			e = e.RawJSON("changes", block.Changes)
+		}
+		e.Msg("configuration changed")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromAppConfigurationEntityToHTTPResponse(block))
 	}

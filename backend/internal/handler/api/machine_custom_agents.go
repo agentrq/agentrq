@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
-	zlog "github.com/rs/zerolog/log"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -133,8 +133,8 @@ func (h *handler) changeCustomAgents(c fiber.Ctx, machineID int64, ask wire.Cont
 	)
 	userID := c.Locals("user_id").(string)
 	// Audited: the agent is a program this machine will run.
-	zlog.Info().Str("user_id", userID).Int64("machine_id", machineID).Str("agent", agentID).
-		Str("action", action.String()).Msg("[audit] custom ACP agent changed")
+	auditOK(c, audit.CustomAgentChange).Str("machine_id", monoflake.ID(machineID).String()).Str("agent", agentID).
+		Str("change", action.String()).Msg("custom ACP agent changed")
 	ctx, cancel := newContext(c)
 	defer cancel()
 	h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{UserID: userID, MachineID: machineID, Action: action})

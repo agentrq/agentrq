@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -233,7 +234,10 @@ func oauthCallbackHandler(svc slacksvc.Service, ctrl slackctrl.Controller, token
 		}
 
 		redirectURI := fmt.Sprintf("%s/slack/oauth/callback", baseURL)
-		err = ctrl.HandleOAuthCallback(r.Context(), workspaceID62, code, redirectURI)
+		// The person's browser, back from Slack: the state token stands for
+		// their session, and the controller names the workspace's owner.
+		ctx := audit.ContextWithClient(r.Context(), audit.ClientFromRequest(r, audit.ActorUser, audit.RequestSourceAPI, ""))
+		err = ctrl.HandleOAuthCallback(ctx, workspaceID62, code, redirectURI)
 		if err != nil {
 			zlog.Error().Err(err).Msg("[slack/oauth] HandleOAuthCallback error")
 			// Redirect back with a generic error query param to prevent information leakage

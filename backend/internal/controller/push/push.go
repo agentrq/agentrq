@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -20,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -109,15 +111,38 @@ func (c *controller) SaveSubscription(ctx context.Context, req entity.SavePushSu
 		UserAgent:   column.Fit(req.UserAgent, 255),
 		Types:       strings.Join(req.Types, ","),
 	}
-	return c.repo.SavePushSubscription(ctx, sub)
+	if err := c.repo.SavePushSubscription(ctx, sub); err != nil {
+		return err
+	}
+	// The endpoint and keys are the browser's credentials: never logged.
+	auditPush(ctx, audit.PushSubscribe, req.WorkspaceID).Str("subscription_id", monoflake.ID(sub.ID).String()).Msg("push subscribed")
+	return nil
 }
 
 func (c *controller) DeleteSubscription(ctx context.Context, req entity.DeletePushSubscriptionRequest) error {
-	return c.repo.DeletePushSubscription(ctx, req.UserID, req.Endpoint)
+	if err := c.repo.DeletePushSubscription(ctx, req.UserID, req.Endpoint); err != nil {
+		return err
+	}
+	auditPush(ctx, audit.PushUnsubscribe, 0).Msg("push unsubscribed")
+	return nil
 }
 
 func (c *controller) DeleteSubscriptionByWorkspace(ctx context.Context, req entity.DeletePushSubscriptionByWorkspaceRequest) error {
-	return c.repo.DeletePushSubscriptionByWorkspace(ctx, req.UserID, req.WorkspaceID, req.Endpoint)
+	if err := c.repo.DeletePushSubscriptionByWorkspace(ctx, req.UserID, req.WorkspaceID, req.Endpoint); err != nil {
+		return err
+	}
+	auditPush(ctx, audit.PushUnsubscribe, req.WorkspaceID).Msg("push unsubscribed")
+	return nil
+}
+
+// auditPush starts the audit line of a push subscription change, for a
+// workspace or, at 0, every workspace.
+func auditPush(ctx context.Context, a audit.Action, workspaceID int64) *zerolog.Event {
+	e := audit.SuccessFromContext(ctx, a)
+	if workspaceID != 0 {
+		e = e.Str("workspace_id", monoflake.ID(workspaceID).String())
+	}
+	return e
 }
 
 func (c *controller) CheckSubscription(ctx context.Context, req entity.CheckPushSubscriptionRequest) (bool, error) {
@@ -386,7 +411,13 @@ func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, 
 		// delivery to a dead endpoint.
 		switch {
 		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
-			_ = c.repo.DeletePushSubscription(ctx, userID, sub.Endpoint)
+			if c.repo.DeletePushSubscription(ctx, userID, sub.Endpoint) == nil {
+				// The server's own work for the owner, whoever's write sent the
+				// push; the endpoint is a URL only its browser should know.
+				audit.Success(audit.PushUnsubscribe, audit.ActorSystem, audit.RequestSourceInternal).
+					Str("user_id", monoflake.ID(userID).String()).Str("push_subscription_id", monoflake.ID(sub.ID).String()).
+					Str("reason", "gone").Int("status", resp.StatusCode).Msg("dead push subscription deleted")
+			}
 		case resp.StatusCode >= 300:
 			// Any other refusal is ours to fix, such as Apple's 403 BadJwtToken.
 			zlog.Warn().Int("status", resp.StatusCode).Str("reason", string(reason)).

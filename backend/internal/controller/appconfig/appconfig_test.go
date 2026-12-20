@@ -396,6 +396,10 @@ func TestListAndUpdate(t *testing.T) {
 	if want := `{"jwtSecret":"••••••••","n":12345678901234567890}`; string(got.Value) != want {
 		t.Fatalf("Update = %s, want %s", got.Value, want)
 	}
+	// For the audit trail: what changed, the secret only as set.
+	if want := `[{"field":"jwtSecret","before":"••••••••","after":"••••••••"},{"field":"n","before":null,"after":12345678901234567890}]`; string(got.Changes) != want {
+		t.Fatalf("Changes = %s, want %s", got.Changes, want)
+	}
 	if rows := plainRows(t, db); rows["auth"] != `{"jwtSecret":"new","n":12345678901234567890}` {
 		t.Fatalf("stored auth = %s", rows["auth"])
 	}

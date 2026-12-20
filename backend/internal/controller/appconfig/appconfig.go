@@ -214,6 +214,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 		c.saved(rq.Key, next)
 	}
 	shown := c.shown(rq.Key, val, next)
+	shown.Changes = changes(old, block)
 	return &shown, nil
 }
 

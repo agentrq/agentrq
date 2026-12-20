@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -95,6 +96,7 @@ func (c *controller) CreateWorkspace(ctx context.Context, req entity.CreateWorks
 	if err != nil {
 		return nil, fmt.Errorf("create workspace: %w", err)
 	}
+	auditedFor(ctx, audit.WorkspaceCreate, created.UserID).Str("workspace_id", monoflake.ID(created.ID).String()).Msg("workspace created")
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionWorkspaceCreate,
 		WorkspaceID:  created.ID,
@@ -439,6 +441,7 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	if err != nil {
 		return nil, err
 	}
+	auditedFor(ctx, audit.WorkspaceUpdate, updated.UserID).Str("workspace_id", monoflake.ID(updated.ID).String()).Msg("workspace changed")
 	var forkIDs []int64
 	if updated.ForkOfID == 0 {
 		// Best effort: the forks have the settings already, and this only

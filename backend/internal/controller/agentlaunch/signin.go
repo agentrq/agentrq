@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -105,8 +106,8 @@ func (l *Launcher) SaveAgentKey(ctx context.Context, rq SaveAgentKeyRequest) (*e
 	}
 	// Audited without the key: what changed is how this machine signs an
 	// agent in.
-	zlog.Info().Str("user_id", rq.UserID).Int64("machine_id", machineID).Str("agent", rq.Agent).
-		Str("way", rq.Way).Bool("removed", rq.Key == "").Msg("[audit] agent key changed")
+	audit.Success(audit.AgentKeyChange, audit.ActorUser, audit.RequestSourceAPI).Str("user_id", rq.UserID).Str("machine_id", monoflake.ID(machineID).String()).Str("agent", rq.Agent).
+		Str("way", rq.Way).Bool("removed", rq.Key == "").Msg("agent key changed")
 	return out, nil
 }
 
@@ -160,6 +161,8 @@ func (l *Launcher) SignIn(ctx context.Context, rq SignInRequest) (*entity.Create
 		zlog.Error().Err(err).Interface("start", start.Redacted()).Msg("[launch] could not reach the machine to sign in")
 		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
 	}
+	auditedFor(ctx, audit.AgentSignIn, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("machine_id", monoflake.ID(machineID).String()).
+		Str("session_id", session.Session.ID).Str("agent", rq.Agent).Msg("agent sign-in started")
 	return session, nil
 }
 

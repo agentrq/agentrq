@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentrq/agentrq/backend/audit"
 	"net/http"
 	"strings"
 	"time"
@@ -1045,7 +1046,7 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 			}
 		}
 
-		if err := srv.SendPermissionVerdictFrom(c.RequestCtx(), taskID, rq.RequestID, rq.Behavior, rq.DecidedBy); err != nil {
+		if err := srv.SendPermissionVerdictFrom(c.Context(), taskID, rq.RequestID, rq.Behavior, rq.DecidedBy); err != nil {
 			if strings.Contains(err.Error(), "(expired)") {
 				return c.Status(http.StatusGone).JSON(fiber.Map{"error": "This action request has expired (server was likely restarted). The agent must re-request this action."})
 			}
@@ -1105,7 +1106,7 @@ func (h *handler) stopTask() fiber.Handler {
 		// the human is told which it was: reporting a plain success for an
 		// agent that never stopped would leave them believing a task had
 		// ended while it is still running.
-		outcome := srv.SendCancelNotification(c.RequestCtx(), taskID)
+		outcome := srv.SendCancelNotification(c.Context(), taskID)
 		if !outcome.Acted() {
 			// An agent that can stop but had nothing to: the dashboard was
 			// wrong to think it was working, and says so (#1347).
@@ -1163,6 +1164,10 @@ func (h *handler) respondToElicitation() fiber.Handler {
 			}
 			return c.Status(http.StatusGone).JSON(fiber.Map{"error": "This request has expired (the agent stopped waiting, or the server restarted). The agent must ask again."})
 		}
+		// The answer goes to the waiting tool call, not to a row: this line
+		// is its only record. Its action, never its content.
+		auditOK(c, audit.ElicitationRespond).Str("workspace_id", c.Params("id")).Str("task_id", c.Params("taskID")).
+			Str("answer", rq.Action).Msg("question answered")
 
 		return c.SendStatus(http.StatusOK)
 	}

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
@@ -54,6 +55,7 @@ type stubController struct {
 
 	oauthErr  error
 	oauthArgs []string
+	oauthCtx  context.Context
 
 	slashMsg       string
 	slashEphemeral bool
@@ -86,6 +88,7 @@ func (c *stubController) HandleMCPPermission(ctx context.Context, action slackct
 
 func (c *stubController) HandleOAuthCallback(ctx context.Context, workspaceID62, code, redirectURI string) error {
 	c.oauthArgs = []string{workspaceID62, code, redirectURI}
+	c.oauthCtx = ctx
 	return c.oauthErr
 }
 
@@ -428,6 +431,10 @@ func TestOAuthCallbackCompletesAndReturnsToSettings(t *testing.T) {
 	want := []string{"W62", "the-code", baseURL + "/slack/oauth/callback"}
 	if strings.Join(f.ctrl.oauthArgs, " ") != strings.Join(want, " ") {
 		t.Errorf("controller args = %v, want %v", f.ctrl.oauthArgs, want)
+	}
+	// Audited as the person's, from their address.
+	if c, ok := audit.ClientFromContext(f.ctrl.oauthCtx); !ok || c.Actor != audit.ActorUser || c.RequestSource != audit.RequestSourceAPI || c.IP == "" {
+		t.Errorf("the controller's context carries the client %+v (%v), want the person's, with an address", c, ok)
 	}
 }
 

@@ -8,10 +8,12 @@ import (
 	"context"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/mustafaturan/monoflake"
 )
 
 func shareEntity(s base.WorkspaceShareWithTeam) entity.WorkspaceShare {
@@ -164,6 +166,8 @@ func (c *controller) SetTeamWorkspaceTexts(ctx context.Context, ch entity.TeamCh
 	if err != nil {
 		return entity.TeamWorkspaceTexts{}, fromRepo(err)
 	}
+	audit.SuccessFromContext(ctx, audit.TeamWorkspaceUpdate).Str("team_id", monoflake.ID(ch.TeamID).String()).
+		Str("team_workspace_id", monoflake.ID(rq.TeamWorkspaceID).String()).Msg("team workspace texts changed")
 	c.emit(ctx, entity.ActionTeamWorkspaceTextsSave, ch.UserID, 0, ch.TeamID)
 	out := teamWorkspaceTexts(tw)
 	out.Version = next

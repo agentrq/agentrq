@@ -196,10 +196,12 @@ func (r *repository) ReplayHookDelivery(ctx context.Context, id, registrationID,
 }
 
 // DeleteHookDeliveriesBefore removes the deliveries received, and the dedup
-// keys made, before the retention's start.
-func (r *repository) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) error {
-	if err := r.conn(ctx).Where("received_at < ?", before).Delete(&model.HookDelivery{}).Error; err != nil {
-		return err
+// keys made, before the retention's start, and returns how many deliveries
+// went.
+func (r *repository) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) (int64, error) {
+	res := r.conn(ctx).Where("received_at < ?", before).Delete(&model.HookDelivery{})
+	if res.Error != nil {
+		return 0, res.Error
 	}
-	return r.conn(ctx).Where("created_at < ?", before).Delete(&model.HookDeliveryKey{}).Error
+	return res.RowsAffected, r.conn(ctx).Where("created_at < ?", before).Delete(&model.HookDeliveryKey{}).Error
 }

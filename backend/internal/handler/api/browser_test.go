@@ -30,6 +30,7 @@ func browserTicketApp(tokens auth.TokenService) *fiber.App {
 
 func TestBrowserTicketOpensTheBrowserSocket(t *testing.T) {
 	tokens := ticketTokens(t)
+	trail := captureAudit(t)
 	res, err := browserTicketApp(tokens).Test(httptest.NewRequest(http.MethodPost, "/browser/ticket", nil))
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +54,9 @@ func TestBrowserTicketOpensTheBrowserSocket(t *testing.T) {
 	if claims.Subject != "user-1" {
 		t.Errorf("subject = %q, want the caller", claims.Subject)
 	}
+	// Who got a credential; never the credential.
+	trail.one(map[string]any{"action": "browser.ticket_issue", "outcome": "success", "actor": "user", "request_source": "api", "user_id": "user-1"})
+	trail.never(ticket)
 }
 
 type failingBrowserTickets struct{ auth.TokenService }
@@ -62,11 +66,15 @@ func (failingBrowserTickets) CreateBrowserTicket(string) (string, error) {
 }
 
 func TestBrowserTicketMintFailure(t *testing.T) {
+	trail := captureAudit(t)
 	res, err := browserTicketApp(failingBrowserTickets{}).Test(httptest.NewRequest(http.MethodPost, "/browser/ticket", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.StatusCode < 500 {
 		t.Fatalf("status = %d, want a server error", res.StatusCode)
+	}
+	if lines := trail.lines(); len(lines) != 0 {
+		t.Errorf("a ticket never minted was audited: %v", lines)
 	}
 }

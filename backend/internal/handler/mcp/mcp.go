@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
@@ -343,6 +344,8 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	srv := h.mcpManager.Get(workspaceID, userID)
 	zlog.Debug().Int64("workspace_id", workspaceID).Str("user_id", userID).Str("method", r.Method).Msg("MCP streamable handler")
 	ctx := context.WithValue(r.Context(), auth.CtxKeyMCPClaims, claims)
+	// Every write a tool makes is audited as this agent's, for the token's user.
+	ctx = audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceMCP, userID))
 
 	if r.Method == http.MethodPost {
 		body, _ := io.ReadAll(r.Body)
@@ -518,17 +521,29 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		case "refresh_token":
 			tokenStr = r.Form.Get("refresh_token")
 		default:
+			audit.RequestFailure(r, audit.OAuthToken, audit.ActorAgent, audit.RequestSourceMCP, "unsupported_grant_type").Msg("OAuth token refused")
 			http.Error(w, `{"error": "unsupported_grant_type"}`, http.StatusBadRequest)
 			return
+		}
+		// refused audits a refusal; the grant type is one of the two above,
+		// never the client's own text.
+		refused := func(reason, userID string) {
+			e := audit.RequestFailure(r, audit.OAuthToken, audit.ActorAgent, audit.RequestSourceMCP, reason).Str("grant_type", grantType)
+			if userID != "" {
+				e = e.Str("user_id", userID)
+			}
+			e.Msg("OAuth token refused")
 		}
 
 		claims, err := h.tokenSvc.ValidateToken(tokenStr)
 		if errors.Is(err, auth.ErrOtherRegion) {
+			refused("other_region", "")
 			w.WriteHeader(http.StatusUnauthorized)
 			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": err.Error()})
 			return
 		}
 		if err != nil || claims == nil {
+			refused("invalid_token", "")
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return
 		}
@@ -542,10 +557,12 @@ func (h *handler) oauthTokenHandler() http.Handler {
 				}
 			}
 			if !hasAuthCode {
+				refused("wrong_audience", claims.Subject)
 				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 				return
 			}
 			if !oauthconsent.CodeVerifierMatches(claims.CodeChallenge, r.Form.Get("code_verifier")) {
+				refused("pkce_mismatch", claims.Subject)
 				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 				return
 			}
@@ -560,6 +577,7 @@ func (h *handler) oauthTokenHandler() http.Handler {
 				}
 			}
 			if !hasRefresh {
+				refused("wrong_audience", claims.Subject)
 				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 				return
 			}
@@ -569,6 +587,7 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		userID := claims.Subject
 		workspaceIDBase62, err := auth.WorkspaceOf(claims)
 		if err != nil {
+			refused("no_workspace", userID)
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return
 		}
@@ -581,6 +600,7 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			return
 		}
 		if !allowed {
+			refused("workspace_access_revoked", userID)
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return
 		}
@@ -594,6 +614,7 @@ func (h *handler) oauthTokenHandler() http.Handler {
 				return
 			}
 			if !first {
+				refused("code_reused", userID)
 				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 				return
 			}
@@ -607,6 +628,9 @@ func (h *handler) oauthTokenHandler() http.Handler {
 
 		// The refresh token can just be the same token format for our stateless needs
 		refreshToken, err := h.tokenSvc.CreateMCPToken(userID, workspaceIDBase62, "refresh")
+
+		audit.RequestSuccess(r, audit.OAuthToken, audit.ActorAgent, audit.RequestSourceMCP).Str("grant_type", grantType).
+			Str("user_id", userID).Str("workspace_id", workspaceIDBase62).Msg("OAuth token issued")
 
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"access_token":  accessToken,

@@ -41,7 +41,7 @@ func IsFollowUp(m entity.Message) bool {
 // FollowUpTask posts text to an agent's task as a follow-up and hands the
 // task back to the agent: notstarted, so the poller offers it again with the
 // follow-up before its body, unless the agent is on it, ongoing.
-func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRequest) (*entity.FollowUpTaskResponse, error) {
+func (c *controller) followUpTask(ctx context.Context, req entity.FollowUpTaskRequest) (*entity.FollowUpTaskResponse, error) {
 	if strings.TrimSpace(req.Text) == "" {
 		return nil, errFollowUpText
 	}

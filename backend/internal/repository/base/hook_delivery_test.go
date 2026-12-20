@@ -429,8 +429,8 @@ func TestDeleteHookDeliveriesBefore(t *testing.T) {
 	db.Create(&model.HookDeliveryKey{RegistrationID: 1, DedupKey: "old", CreatedAt: t0.Add(-48 * time.Hour)})
 	db.Create(&model.HookDeliveryKey{RegistrationID: 1, DedupKey: "new", CreatedAt: t0})
 
-	if err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(-24*time.Hour)); err != nil {
-		t.Fatal(err)
+	if n, err := r.DeleteHookDeliveriesBefore(ctx, t0.Add(-24*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("deleted %d, %v; want 1", n, err)
 	}
 	var deliveries, keys int64
 	db.Model(&model.HookDelivery{}).Count(&deliveries)
@@ -442,13 +442,13 @@ func TestDeleteHookDeliveriesBefore(t *testing.T) {
 	if err := db.Migrator().DropTable("hook_delivery_keys"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.DeleteHookDeliveriesBefore(ctx, t0); err == nil {
+	if _, err := r.DeleteHookDeliveriesBefore(ctx, t0); err == nil {
 		t.Error("without the keys table: no error")
 	}
 	if err := db.Migrator().DropTable("hook_deliveries"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.DeleteHookDeliveriesBefore(ctx, t0); err == nil {
+	if _, err := r.DeleteHookDeliveriesBefore(ctx, t0); err == nil {
 		t.Error("without the deliveries table: no error")
 	}
 }
