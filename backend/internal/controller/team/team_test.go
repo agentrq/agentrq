@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -989,6 +990,16 @@ func TestSharingAWorkspace(t *testing.T) {
 		expectNotFound(t, "Carol listing Alice's shares", errOf(f.c.ListShares(f.ctx, carol, 100)))
 		if acts := strings.Join(f.events.actions(), " "); !strings.Contains(acts, "workspace_share:100") {
 			t.Errorf("events are %s, want a workspace_share of workspace 100", acts)
+		}
+		// The share is told of exactly as before it went through Host.Emit's path.
+		for _, ev := range f.events.seen {
+			if ev.Action == entity.ActionWorkspaceShare {
+				want := entity.CRUDEvent{Action: entity.ActionWorkspaceShare, WorkspaceID: 100, UserID: alice, ResourceType: entity.ResourceTeam,
+					ResourceID: f.team, Actor: entity.ActorHuman, Origin: entity.OriginAPI}
+				if !reflect.DeepEqual(ev, want) {
+					t.Errorf("the share published %+v, want %+v", ev, want)
+				}
+			}
 		}
 
 		expectNotFound(t, "Carol unsharing Alice's workspace", errOf(f.c.UnshareWorkspace(f.ctx, f.ch(carol), 100)))

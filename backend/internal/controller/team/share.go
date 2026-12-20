@@ -8,7 +8,9 @@ import (
 	"context"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -96,7 +98,7 @@ func (c *controller) ShareWorkspace(ctx context.Context, ch entity.TeamChange, w
 	if err != nil {
 		return entity.WorkspaceShare{}, fromRepo(err)
 	}
-	c.emit(ctx, entity.ActionWorkspaceShare, ch.UserID, workspaceID, ch.TeamID)
+	c.emitShared(ctx, ch.UserID, workspaceID, ch.TeamID)
 	out := shareEntity(s)
 	out.Version = next
 	return out, nil
@@ -172,4 +174,17 @@ func (c *controller) SetTeamWorkspaceTexts(ctx context.Context, ch entity.TeamCh
 	out := teamWorkspaceTexts(tw)
 	out.Version = next
 	return out, nil
+}
+
+// emitShared tells of a workspace shared with a team as an add-on tells of
+// it, through Host.Emit's path: the event consumer, hooks and add-ons take
+// the same workspace.shared either way.
+func (c *controller) emitShared(ctx context.Context, userID, workspaceID, teamID int64) {
+	if c.pubsub == nil {
+		return
+	}
+	_ = addonevent.Publish(ctx, c.pubsub, addon.Event{
+		Type: "workspace.shared", WorkspaceID: workspaceID, UserID: userID,
+		Resource: "team", ResourceID: teamID, Actor: "human", Origin: "api",
+	})
 }
