@@ -5,7 +5,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -193,10 +192,6 @@ type addOnTaskCreator interface {
 // as an agent does when an agent makes the change, store saving the
 // add-on's rows with it.
 func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {
-	createdBy := "human"
-	if t.BySupervisor || entity.GetOrigin(ctx) == entity.OriginMCP {
-		createdBy = "agent"
-	}
 	var saved crud.TaskStore
 	var storeErr error
 	if store != nil {
@@ -205,23 +200,7 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 			return storeErr
 		}
 	}
-	res, err := tasks.CreateTaskStoring(ctx, entity.CreateTaskRequest{
-		UserID: monoflake.ID(t.UserID).String(),
-		Task: entity.Task{
-			WorkspaceID:      t.WorkspaceID,
-			CreatedBy:        createdBy,
-			Assignee:         cmp.Or(t.Assignee, "agent"),
-			Title:            t.Title,
-			Body:             t.Body,
-			Status:           "notstarted",
-			AllowAllCommands: t.AllowAllCommands,
-			ClearContext:     t.ClearContext,
-			ChosenAgent:      t.ChosenAgent,
-			ChosenModel:      t.ChosenModel,
-			ChosenEffort:     t.ChosenEffort,
-		},
-		BySupervisor: t.BySupervisor,
-	}, saved)
+	res, err := tasks.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), saved)
 	if storeErr != nil && errors.Is(err, storeErr) {
 		return addon.Task{}, err
 	}
@@ -230,6 +209,12 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 	}
 	return addon.Task{ID: res.Task.ID, UserID: res.Task.UserID, WorkspaceID: res.Task.WorkspaceID, Title: res.Task.Title,
 		Status: res.Task.Status, CreatedAt: res.Task.CreatedAt, UpdatedAt: res.Task.UpdatedAt}, nil
+}
+
+// NewTask creates t as Host.CreateTask does, answering the server's own
+// create response: team mode's clone creates its task with it.
+func (s *addOnServices) NewTask(ctx context.Context, t addon.NewTask) (*entity.CreateTaskResponse, error) {
+	return s.workspaces.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), nil)
 }
 
 // taskReads are the host's task reads, over the controller as it is when

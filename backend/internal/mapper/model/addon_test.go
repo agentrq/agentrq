@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -58,5 +60,28 @@ func TestAddOnCaller(t *testing.T) {
 	}
 	if got := AddOnCaller(context.Background()); got != (addon.Caller{Origin: "invalid"}) {
 		t.Errorf("no one: %+v", got)
+	}
+}
+
+// An add-on's task is the server's create request: not started, for an
+// agent unless it says otherwise, by an agent when the supervisor or an MCP
+// call makes it, its files typed as ones a browser cannot run.
+func TestFromAddOnNewTaskToCreateTaskRequest(t *testing.T) {
+	ctx := context.Background()
+	rq := FromAddOnNewTaskToCreateTaskRequest(ctx, addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "t", Body: "b", ChosenModel: "m",
+		Attachments: []addon.File{{Filename: "s.svg", MimeType: "image/svg+xml", Data: []byte("x")}}})
+	want := entity.Task{WorkspaceID: 201, CreatedBy: "human", Assignee: "agent", Title: "t", Body: "b", Status: "notstarted", ChosenModel: "m",
+		Attachments: []entity.Attachment{{Filename: "s.svg", MimeType: "application/octet-stream", Data: "eA=="}}}
+	if rq.UserID != monoflake.ID(2).String() || rq.BySupervisor || !reflect.DeepEqual(rq.Task, want) {
+		t.Errorf("request %+v", rq)
+	}
+	if rq := FromAddOnNewTaskToCreateTaskRequest(ctx, addon.NewTask{}); rq.Task.Attachments != nil {
+		t.Errorf("no files: %+v", rq.Task.Attachments)
+	}
+	if rq := FromAddOnNewTaskToCreateTaskRequest(ctx, addon.NewTask{BySupervisor: true}); rq.Task.CreatedBy != "agent" || !rq.BySupervisor {
+		t.Errorf("by the supervisor: %+v", rq)
+	}
+	if rq := FromAddOnNewTaskToCreateTaskRequest(entity.WithOrigin(ctx, entity.OriginMCP), addon.NewTask{Assignee: "human"}); rq.Task.CreatedBy != "agent" || rq.Task.Assignee != "human" {
+		t.Errorf("over MCP: %+v", rq)
 	}
 }
