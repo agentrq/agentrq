@@ -8,6 +8,7 @@ package teamparts
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -19,16 +20,31 @@ type Repository interface {
 	InvitedEmails(ctx context.Context, now time.Time) ([]string, error)
 	ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]base.WorkspaceTeamName, error)
 	ListWorkspaceTeamTexts(ctx context.Context, workspaceID int64) ([]base.TeamWorkspaceTexts, error)
+	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (base.PanoDocOwner, error)
 }
 
 // Parts are core's team parts: open invitations hold their seats, the
 // consent page names the teams each workspace is shared with, and a
-// workspace's agent may read its team workspace's mission and note.
+// workspace's agent may read its team workspace's mission and note, and an
+// account may read a Pano doc shared with a team it is in.
 func Parts(repo Repository) addon.Parts {
 	return addon.Parts{
 		ReservedSeats:  repo.InvitedEmails,
 		ConsentLabels:  &addon.ConsentLabels{Labels: teamNames(repo), Unnamed: "a team", Find: "team"},
 		WorkspaceTexts: teamTexts(repo),
+		PanoAccess:     sharedPanoOwner(repo),
+	}
+}
+
+// sharedPanoOwner is the owner of a Pano doc shared with a team the account
+// is in; addon.ErrNotFound when it is not.
+func sharedPanoOwner(repo Repository) func(context.Context, int64, int64) (int64, error) {
+	return func(ctx context.Context, userID, docID int64) (int64, error) {
+		o, err := repo.SharedPanoDocOwner(ctx, userID, docID)
+		if errors.Is(err, base.ErrNotFound) {
+			return 0, addon.ErrNotFound
+		}
+		return o.UserID, err
 	}
 }
 

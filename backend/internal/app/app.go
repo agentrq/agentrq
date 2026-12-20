@@ -592,14 +592,14 @@ func New(cfg Config) (*App, error) {
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
 	teamViewCtrl := teamview.New(teamview.Params{
 		Teams:      teamCtrl,
-		Owner:      crudCtrl,
 		Tasks:      addOnSvc,
 		Reads:      addOnSvc.taskReads(),
 		Repository: repo,
 		PubSub:     pubsubSvc,
 	})
-	// Agents read the docs shared with their account's teams too, by id.
-	agentPano := teamview.AgentPano(crudCtrl, teamViewCtrl)
+	// Agents read the docs add-ons let their account read too, by id: those
+	// shared with its teams.
+	agentPano := crud.WithPanoAccess(crudCtrl, addOnPanoAccess(withTeams))
 	moveLegacySkills(context.Background(), crudCtrl)
 	startPanoSweep(appCtx, crudCtrl, panoSweepInterval, sweepJitter)
 	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
