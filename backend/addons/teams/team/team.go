@@ -152,7 +152,12 @@ type Keep = func(tx *gorm.DB, at time.Time) error
 // them, which is teamrepo.ErrSkillsChanged when the skills changed since.
 type SkillKeeper interface {
 	KeepTeamSkills(ctx context.Context, sel teamrepo.SkillsLeaving) (keep Keep, written []string, err error)
+	// PurgeSkillBlobs deletes the copies' files KeepTeamSkills wrote, when
+	// the change does not commit.
 	PurgeSkillBlobs(storageIDs []string)
+	// PurgeTeamSkillBlobs deletes the files of team skills the change
+	// deleted, once it has committed.
+	PurgeTeamSkillBlobs(storageIDs []string)
 }
 
 // IDs makes ids, as addon.Host's NextID does.
@@ -401,7 +406,7 @@ func (c *controller) keeping(ctx context.Context, sel teamrepo.SkillsLeaving, ch
 			}
 			return fromRepo(err)
 		}
-		c.skills.PurgeSkillBlobs(purge)
+		c.skills.PurgeTeamSkillBlobs(purge)
 		return nil
 	}
 }
