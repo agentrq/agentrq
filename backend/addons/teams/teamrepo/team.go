@@ -295,7 +295,7 @@ func (r *Repo) deleteTeamRows(tx *gorm.DB, teamID int64, act teammodel.TeamManag
 	if err := tx.Model(&teammodel.TeamMember{}).Where("team_id = ?", teamID).Pluck("user_id", &members).Error; err != nil {
 		return nil, err
 	}
-	blobs, err := r.deps.DeleteTeamSkills(tx, teamID)
+	blobs, err := deleteTeamSkills(tx, teamID)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +405,7 @@ func (r *Repo) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, v
 		if err := tx.Model(&teammodel.WorkspaceShare{}).Where("team_id = ? AND user_id = ?", teamID, userID).Pluck("workspace_id", &shared).Error; err != nil {
 			return err
 		}
-		if err := r.deps.DropSkillChoices(tx, teamID, shared); err != nil {
+		if err := dropTeamSkillChoices(tx, teamID, shared); err != nil {
 			return err
 		}
 		if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&teammodel.WorkspaceShare{}).Error; err != nil {
@@ -744,7 +744,7 @@ func (r *Repo) SetWorkspaceShare(ctx context.Context, s teammodel.WorkspaceShare
 			}
 		case s.ManualTeamSkills && !old.ManualTeamSkills:
 			// Auto opt-in turned off: what its agent uses now stays on.
-			if err := r.deps.OptInSkillsOnNow(tx, old, ids, s.UpdatedAt); err != nil {
+			if err := optInTeamSkillsOnNow(tx, old, ids, s.UpdatedAt); err != nil {
 				return err
 			}
 		}
@@ -906,7 +906,7 @@ func (r *Repo) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, us
 		if res.RowsAffected == 0 {
 			return addon.ErrNotFound
 		}
-		if err := r.deps.DropSkillChoices(tx, teamID, []int64{workspaceID}); err != nil {
+		if err := dropTeamSkillChoices(tx, teamID, []int64{workspaceID}); err != nil {
 			return err
 		}
 		if err := r.deps.WorkspaceUnshared(tx, teamID, workspaceID, userID, act.CreatedAt); err != nil {

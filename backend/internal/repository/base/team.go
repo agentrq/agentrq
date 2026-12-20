@@ -59,10 +59,7 @@ var (
 // each change runs.
 func teamRepo(conn func(ctx context.Context) *gorm.DB) *teamrepo.Repo {
 	return teamrepo.New(conn, teamrepo.Deps{
-		LockUser:         LockUser,
-		DeleteTeamSkills: deleteTeamSkills,
-		DropSkillChoices: dropTeamSkillChoices,
-		OptInSkillsOnNow: optInTeamSkillsOnNow,
+		LockUser: LockUser,
 		TeamDeleting: func(tx *gorm.DB, teamID int64) error {
 			return runHooks(hooks.teamDeleting, func(f func(*gorm.DB, int64) error) error { return f(tx, teamID) })
 		},
