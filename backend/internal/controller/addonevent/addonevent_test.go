@@ -63,7 +63,7 @@ func TestPublishRefuses(t *testing.T) {
 // Every name Host.Events gives maps back to what it was read from.
 func TestNamesRoundTrip(t *testing.T) {
 	for r := entity.ResourceUser; r <= entity.ResourceAddOn; r++ {
-		if got, ok := resourceNamed(r.String()); !ok || got != r {
+		if got, ok := ResourceNamed(r.String()); !ok || got != r {
 			t.Errorf("resource %q is %d, %v", r.String(), got, ok)
 		}
 	}
