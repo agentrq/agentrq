@@ -122,6 +122,9 @@ func init() {
   - `GitSyncChanged`, after the add-on changed what an account's syncs push:
     the server pushes again, soon, the synced workspaces and the add-ons' own
     syncs the account reaches, those whose content changed.
+  - `WorkspaceIDResets`, the workspace id resets since a time, which the
+    server logs: an add-on that was not there for a reset, so whose
+    `WorkspaceIDReset` hook did not run, moves its rows by them.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`.
   - `Caller`, who makes the change a context carries: its origin (`api`,
@@ -159,6 +162,10 @@ func init() {
   use `addon.AfterCommit(tx, f)`: `f` runs once the change commits, never if
   it rolls back. With the add-on off, `Build` has not run: `f` has no
   `Host` to tell through then, and should do nothing.
+  `PanoDocDeleted` follows a deleted Pano doc, after its row is gone.
+  Core's own team code runs its hooks after every add-on's: it drops a
+  deleted workspace's or doc's team rows and moves them on an id reset, and
+  tells `PanoDocUnshared` with team 0 when a shared doc is deleted.
 - `Parts` may also add:
   - `Messages`, each message saved on a task: a reply, an edit, or a card
     updated in place, which carries only the card.

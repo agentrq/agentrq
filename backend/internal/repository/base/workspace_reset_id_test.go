@@ -37,7 +37,7 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}}, workspaceIDTables...)
+	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}, &model.WorkspaceIDReset{}}, resetTables()...)
 	if err := db.AutoMigrate(tables...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -52,7 +52,7 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 		}
 	}
 	// One row naming the workspace in each table, the task row 1 among them.
-	for i, m := range workspaceIDTables {
+	for i, m := range resetTables() {
 		row := reflect.New(reflect.TypeOf(m).Elem())
 		row.Elem().FieldByName("WorkspaceID").SetInt(rsOld)
 		if id := row.Elem().FieldByName("ID"); id.IsValid() && id.Kind() == reflect.Int64 {
@@ -145,13 +145,20 @@ func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
 	if fork.ForkOfID != rsNew {
 		t.Errorf("the fork is a fork of %d, want the new id %d", fork.ForkOfID, rsNew)
 	}
-	for _, m := range workspaceIDTables {
+	for _, m := range resetTables() {
 		if c := countIn(t, db, m, rsNew); c != 1 {
 			t.Errorf("%d rows of %T name the new id, want 1", c, m)
 		}
 		if c := countIn(t, db, m, rsOld); c != 0 {
 			t.Errorf("%d rows of %T still name the old id, want 0", c, m)
 		}
+	}
+	// The log records it, for an add-on that was not there.
+	if log, err := repo.ListWorkspaceIDResets(context.Background(), time.Now().Add(-time.Minute)); err != nil || len(log) != 1 || log[0].OldID != rsOld || log[0].NewID != rsNew || log[0].UserID != rsUser {
+		t.Errorf("the reset log %+v, %v", log, err)
+	}
+	if log, err := repo.ListWorkspaceIDResets(context.Background(), time.Now().Add(time.Minute)); err != nil || len(log) != 0 {
+		t.Errorf("the reset log after now %+v, %v", log, err)
 	}
 	var share model.SkillShare
 	db.First(&share, 1)
@@ -279,7 +286,7 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 		"TaskStateTransition.ByWorkspaceID":        true,
 		"TeamManagementActivity.TargetWorkspaceID": true,
 	}
-	for _, m := range workspaceIDTables {
+	for _, m := range resetTables() {
 		covered[reflect.TypeOf(m).Elem().Name()+".WorkspaceID"] = true
 	}
 	var missing []string
@@ -312,4 +319,10 @@ func TestResetWorkspaceID_ASecondResetMovesEveryRowToo(t *testing.T) {
 			}
 		}
 	}
+}
+
+// resetTables are the tables a reset moves by workspace_id: the server's,
+// and core's team code's, which its hook moves.
+func resetTables() []any {
+	return append(append([]any{}, workspaceIDTables...), teamWorkspaceRows...)
 }
