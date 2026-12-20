@@ -41,6 +41,18 @@
  *   team, `landing` is where another team's section opens, `editable` drops
  *   the team bar's "read-only", and `nav: { label, to, icon, grid? }` is its
  *   row in the team sidebar (`grid`: the icon's viewBox side, 24 if unset).
+ * - `agentText(answer, key)`: the text a workspace's agent gets for `key`
+ *   ('mission' or 'selfLearningLoopNote') in place of its own, read from the
+ *   workspace's answer, or null; see `agentTextOf`.
+ * - `workspaceTextNotices`: components drawn under a workspace's mission and
+ *   self-learning strategy in its settings, given `workspace` and `field`
+ *   (one of those keys); a `copy` event puts its text in the field.
+ * - `memorySources`: `[{ component, names, read }]`, whose memory a
+ *   workspace's memory page reads besides its own, such as a teammate's:
+ *   `component`, given `workspaceId` and `v-model:source` ('' for the
+ *   workspace's own), picks one; `names(workspaceId, source)` lists its
+ *   memories and `read(workspaceId, source, name)` reads one, as the
+ *   workspace's own are.
  * - `panoDocParts`: components drawn on a Pano doc's page, below its
  *   details, given `doc`.
  * - `teamSettingsParts`: components drawn under a team's name on its
@@ -190,6 +202,29 @@ export async function addOnIsOn(name) {
 /** Their team sections. */
 export function teamSections(addOns) {
   return addOns.flatMap((a) => a.teamSections ?? [])
+}
+
+/**
+ * What a workspace's agent gets for `key` ('mission' or 'selfLearningLoopNote'):
+ * the first add-on's text in place of its own, read from the workspace's
+ * answer, else its own.
+ */
+export function agentTextOf(addOns, workspace, key, answer = workspace) {
+  for (const a of addOns) {
+    const text = a.agentText?.(answer, key)
+    if (text != null) return text
+  }
+  return (key === 'mission' ? workspace?.description : workspace?.[key]) || ''
+}
+
+/** Their notices under a workspace's mission and strategy. */
+export function workspaceTextNotices(addOns) {
+  return addOns.flatMap((a) => a.workspaceTextNotices ?? [])
+}
+
+/** Their memory sources. */
+export function memorySources(addOns) {
+  return addOns.flatMap((a) => a.memorySources ?? [])
 }
 
 /** Their parts of a Pano doc's page. */

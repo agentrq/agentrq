@@ -67,17 +67,13 @@
 
                   <MissionStrategyFields v-model:mission="form.description" v-model:strategy="form.selfLearningLoopNote"
                                          mission-id="workspaceMission" strategy-id="selfLearningNote" :strategy-disabled="isFork">
+                    <!-- What its agent gets in place of these, by an add-on or
+                         core's team code, such as a team workspace's. -->
                     <template #mission-help>
-                      <p v-if="teamMission" data-test="team-mission-in-use" :class="HELP">
-                        Its agent gets the mission of {{ teamMission.name }} in {{ teamMission.teamName }} instead.
-                        <button type="button" data-test="copy-team-mission" class="font-semibold underline" @click="form.description = teamMission.mission">Copy it here</button>
-                      </p>
+                      <component :is="notice" v-for="(notice, i) in textNotices" :key="i" :workspace="workspace" field="mission" @copy="form.description = $event" />
                     </template>
                     <template #strategy-help>
-                      <p v-if="teamNote" data-test="team-note-in-use" :class="HELP">
-                        Its agent gets the self-learning strategy of {{ teamNote.name }} in {{ teamNote.teamName }} instead.
-                        <button type="button" data-test="copy-team-note" class="font-semibold underline" @click="form.selfLearningLoopNote = teamNote.selfLearningLoopNote">Copy it here</button>
-                      </p>
+                      <component :is="notice" v-for="(notice, i) in textNotices" :key="i" :workspace="workspace" field="selfLearningLoopNote" @copy="form.selfLearningLoopNote = $event" />
                     </template>
                   </MissionStrategyFields>
                 </div>
@@ -636,7 +632,7 @@ import { ref, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { builtInAddOns, useAddOns, workspaceSettingsTabs } from '../addons';
+import { builtInAddOns, useAddOns, workspaceSettingsTabs, workspaceTextNotices } from '../addons';
 import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { usePushNotifications } from '../composables/usePushNotifications';
@@ -654,7 +650,6 @@ import { isFork as isForkWorkspace, mergeBlockedReason, parentName, useForkActio
 import DeleteModal from '../components/DeleteModal.vue';
 import WorkspaceMemoryPage from '../components/WorkspaceMemoryPage.vue';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
-import { teamTextInUse } from '../composables/useTeamTexts';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import ToastSilence from '../components/ToastSilence.vue';
@@ -710,8 +705,6 @@ const activeTab = ref('general');
 const isFork = computed(() => isForkWorkspace(workspace.value));
 // The team workspace whose mission or self-learning strategy its agent gets
 // in place of this one's, if any.
-const teamMission = computed(() => teamTextInUse(workspace.value?.teamTexts, 'mission'));
-const teamNote = computed(() => teamTextInUse(workspace.value?.teamTexts, 'selfLearningLoopNote'));
 // Settings › Sharing's teammates, read again when a share changes who they are.
 const forkListEntry = computed(() => workspaceStore.getWorkspace(workspaceId.value) ?? workspace.value);
 const forkParentName = computed(() => parentName(forkListEntry.value, workspaceStore.workspaces));
@@ -916,6 +909,7 @@ gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
 // every built-in one.
 const addOns = useAddOns();
 const addOnTabs = computed(() => workspaceSettingsTabs([...builtInAddOns(), ...addOns.value]));
+const textNotices = computed(() => workspaceTextNotices([...builtInAddOns(), ...addOns.value]));
 const tabEntry = ({ id, label, icon }) => ({ id, label, icon });
 const sidebarTabs = computed(() => [
   ...navItems
