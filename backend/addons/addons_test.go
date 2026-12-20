@@ -47,5 +47,5 @@ func TestAddOnsImportNothingInternal(t *testing.T) {
 // rewritten on the add-on's store. Their code itself may not.
 func testsMayImportInternal(path string) bool {
 	dir := filepath.ToSlash(filepath.Dir(path))
-	return strings.HasSuffix(path, "_test.go") && (dir == "teams/team" || dir == "teams/teamview")
+	return strings.HasSuffix(path, "_test.go") && (dir == "teams/team" || dir == "teams/teamview" || dir == "teams/teamlive")
 }
