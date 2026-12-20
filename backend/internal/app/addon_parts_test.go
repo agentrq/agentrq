@@ -210,7 +210,7 @@ func TestAnAddOnsPartsAreServed(t *testing.T) {
 	if !p.host.Listening(pinUserID) || !p.host.AnyListening() {
 		t.Error("not listening with a page open")
 	}
-	p.host.Live(pinUserID, addon.LiveEvent{Type: "parts.updated", TeamID: 5, Payload: map[string]int{"n": 1}})
+	p.host.Live(pinUserID, addon.LiveEvent{Type: "parts.updated", Scope: 5, Payload: map[string]int{"n": 1}})
 	// The task events of before may come first.
 	deadline := time.After(5 * time.Second)
 	for told := false; !told; {
@@ -220,7 +220,7 @@ func TestAnAddOnsPartsAreServed(t *testing.T) {
 			data, _ := strings.CutPrefix(strings.TrimSpace(string(got)), "data: ")
 			if json.Unmarshal([]byte(data), &e) == nil && e.Type == "parts.updated" {
 				told = true
-				if e.TeamID != monoflake.ID(5).String() {
+				if e.Scope != monoflake.ID(5).String() {
 					t.Errorf("a page was told %s", got)
 				}
 			}

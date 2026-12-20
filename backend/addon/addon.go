@@ -273,6 +273,11 @@ type Host struct {
 	Live         func(userID int64, e LiveEvent)
 	Listening    func(userID int64) bool
 	AnyListening func() bool
+	// LiveTask is the change of a task e stands for, as the owner's open
+	// pages are told of it, for an add-on that tells other users' pages
+	// too: a zero LiveTask when e is no change of a task's an open page
+	// shows, ErrNotFound when the task is gone.
+	LiveTask func(ctx context.Context, e Event) (LiveTask, error)
 }
 
 // Parts are what an add-on adds to the server. Their zero value adds

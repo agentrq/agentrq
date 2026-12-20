@@ -113,7 +113,7 @@ func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
 	}
 	ws := bus.Subscribe(7, "")
 	defer bus.Unsubscribe(7, "", ws)
-	bus.Publish(7, "u1", Event{Type: "task.updated", Payload: map[string]int{"n": 1}, TeamID: "t"})
+	bus.Publish(7, "u1", Event{Type: "task.updated", Payload: map[string]int{"n": 1}, Scope: "t"})
 	bus.PublishTransient(7, "u1", Event{Type: "agent.draft"})
 	bus.Publish(7, "", Event{Type: "workspace.only"})
 	user := bus.Subscribe(0, "u2")

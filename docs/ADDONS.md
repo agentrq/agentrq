@@ -144,8 +144,13 @@ func init() {
     to event triggers, hooks and every add-on's `Events`. Only
     `addon.EmittableEventTypes` (`workspace.shared`), with the resource,
     actor and origin named as `Events` names them.
-  - `Live`, a change told to a user's open pages; `Listening` and
-    `AnyListening` say whether anyone would hear it.
+  - `Live`, a change told to a user's open pages, its `Scope` the group a
+    page shows it in, such as a team (pages read it as `teamId`);
+    `Listening` and `AnyListening` say whether anyone would hear it.
+    `LiveTask` is the change of a task an `Events` event stands for, as the
+    owner's pages are told of it: an add-on that tells other users' pages
+    reads it there, after its own queue of events. Core's team code tells
+    teammates' pages this way.
 - `License` and `LicenseURL` name the add-on's license when it is not the
   server's: the admin config page warns of it on the add-on's block.
   `LicenseEmail`, a bare address, and `LicenseSubject` say whom to ask for
