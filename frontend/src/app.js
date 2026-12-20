@@ -27,6 +27,7 @@ import { firstMachineLanding } from './composables/useFirstMachine'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
 import { startSentry } from './utils/sentry'
 import { teamPageRoutes } from './addons'
+import { pageModeRoutes } from './pageModes'
 
 // The pages opened most, which the web app also fetches ahead once it is idle
 // (main.js), so the first click on one does not wait for its file.
@@ -157,21 +158,11 @@ export const routes = [
   { path: LOCKED_PATH, component: () => import('./views/LicenseLockedView.vue'), meta: { public: true } }
 ]
 
-// The pages a team shows too, under /teams/<teamId>: the same page, of the
-// team's shared work. Of a workspace's pages only its task, which the team's
-// board opens.
-const TEAM_PAGES = ['/tasks/:filter', '/workspaces/:id', '/kanban', '/kanban/chat/:workspaceId/:taskId']
-// A team workspace's skills. Only a team has a Skills page: your own skills
-// are reached from each workspace, on its Skills tab.
-const TEAM_ONLY_PAGES = [
-  { path: '/skills', component: () => import('./views/SkillsView.vue') },
-  { path: '/skills/:name', component: () => import('./views/SkillsView.vue'), meta: { remount: true } },
-]
-routes.push(...[...routes.filter((r) => TEAM_PAGES.includes(r.path)), ...TEAM_ONLY_PAGES].map((r) => ({
-  ...r,
-  path: `/teams/:teamId${r.path}`,
-  ...(r.path === '/workspaces/:id' && { children: r.children.filter((c) => c.path === 'tasks/:taskId') }),
-})))
+// The pages a page mode shows too, under its prefix: the same page, of its
+// work, such as a team's shared work under /teams/<teamId>. Of a workspace's
+// pages only its task, which the mode's board opens. Then the mode's own
+// pages, such as a team's Skills.
+routes.push(...pageModeRoutes(routes))
 // The add-ons' team pages, each of any add-on the bundle holds: one that is
 // off draws nothing there, as an unknown path.
 routes.push(...teamPageRoutes())

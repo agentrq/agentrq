@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { teamIdOf, withTeam } from './useTeamMode';
+import { pageModeAt } from '../pageModes';
 
 /**
  * Where the task page's back arrow goes: the list the task was opened from,
@@ -11,8 +11,8 @@ import { teamIdOf, withTeam } from './useTeamMode';
  * @param {{ path: string, params: Record<string, string>, query?: object }} route
  */
 export function taskListPath(route) {
-  const team = teamIdOf(route);
-  return team ? withTeam(listPath(route), team) : listPath(route);
+  const { mode, key } = pageModeAt(route.path);
+  return mode ? mode.to(listPath(route), key) : listPath(route);
 }
 
 function listPath(route) {
@@ -35,6 +35,6 @@ export function taskPagePath(route) {
   if (!/\/chat\//.test(route.path)) return null;
   const { params } = route;
   const path = `/workspaces/${params.workspaceId || params.id}/tasks/${params.taskId}`;
-  const team = teamIdOf(route);
-  return team ? withTeam(path, team) : { path };
+  const { mode, key } = pageModeAt(route.path);
+  return mode ? mode.to(path, key) : { path };
 }
