@@ -26,6 +26,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamlive"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
@@ -580,6 +581,14 @@ func New(cfg Config) (*App, error) {
 		MaxSkills:      func() int { return teamSkillsPerWorkspace },
 	})
 	teamSkills = teamSkillCtrl
+	teamGitCtrl := teamgit.New(teamgit.Params{
+		Store:           base.TeamStore(db),
+		NextID:          ids.NextID,
+		GitTarget:       crud.AddOnGitTarget,
+		GitRepositories: crud.AddOnGitRepositories(func() crud.AddOnGitRepositoryLister { return crudCtrl }),
+		GitSyncChanged:  crudCtrl.GitSyncChanged,
+		Count:           addonevent.TeamCount(pubsubSvc),
+	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
@@ -955,6 +964,7 @@ func New(cfg Config) (*App, error) {
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
 		TeamSkills:       teamSkillCtrl,
+		TeamGit:          teamGitCtrl,
 		AddOnRoutes:      addOnRoutes(addOns),
 		AddOns:           addOnNames(addOns),
 		AppConfig:        cfg.AppConfig,
