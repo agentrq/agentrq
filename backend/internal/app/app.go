@@ -26,6 +26,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
@@ -56,7 +57,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamlive"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -537,7 +537,7 @@ func New(cfg Config) (*App, error) {
 	// teamSkills is the controller, once it is made: core's team skills go
 	// through it.
 	var teamSkills teamparts.TeamSkills
-	withTeams := append(slices.Clip(addOns), coreTeamParts(repo, func() teamparts.TeamSkills { return teamSkills }, pubsubSvc))
+	withTeams := append(slices.Clip(addOns), coreTeamParts(repo, base.TeamStore(db), func() teamparts.TeamSkills { return teamSkills }, pubsubSvc))
 	sharedMemory := addOnWorkspaceMemory(withTeams)
 	workspaceSkills := addOnWorkspaceSkills(withTeams)
 	crudCtrl := crud.New(crud.Params{

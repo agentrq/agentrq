@@ -13,9 +13,10 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -168,19 +169,15 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 	return out
 }
 
-// coreTeamParts are the parts core's own team code gives, read beside the
-// add-ons' until Teams is one.
-func coreTeamParts(repo teamRepository, skills func() teamparts.TeamSkills, ps pubsub.Service) builtAddOn {
+// coreTeamParts are the parts the Teams add-on's code gives, read beside
+// the add-ons' until Teams registers as one. repo is the server's
+// repository, for the seats open invitations hold, and teams the Teams
+// add-on's store.
+func coreTeamParts(repo teamparts.Repository, teams teamparts.GitRepository, skills func() teamparts.TeamSkills, ps pubsub.Service) builtAddOn {
 	parts := teamparts.Parts(repo)
 	parts.WorkspaceSkills = teamparts.WorkspaceSkills(skills)
-	parts.GitSync = teamparts.GitSync(repo, func(ctx context.Context, e entity.CRUDEvent) { crud.EmitEvent(ctx, ps, e) })
+	parts.GitSync = teamparts.GitSync(teams, addonevent.TeamGitSyncPushed(ps))
 	return builtAddOn{name: "teams", parts: parts}
-}
-
-// teamRepository is what core's team parts read.
-type teamRepository interface {
-	teamparts.Repository
-	teamparts.GitRepository
 }
 
 // addOnGitSync are the add-ons' parts in Git Sync, in the order they

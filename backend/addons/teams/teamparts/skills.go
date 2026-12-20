@@ -11,12 +11,11 @@ import (
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	entity "github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 )
 
-// TeamSkills is the part of the crud controller a workspace's team skills
-// go through.
+// TeamSkills is the part of the team skill controller a workspace's team
+// skills go through.
 type TeamSkills interface {
 	ListWorkspaceTeamSkills(ctx context.Context, req entity.WorkspaceTeamSkillsRequest) (*entity.WorkspaceTeamSkillsResponse, error)
 	GetWorkspaceTeamSkill(ctx context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.TeamSkill, error)
@@ -131,7 +130,7 @@ func groupSkill(t entity.TeamSkill) addon.GroupSkill {
 
 // notFound is err with a miss as addon.ErrNotFound.
 func notFound(err error) error {
-	if errors.Is(err, base.ErrNotFound) {
+	if errors.Is(err, addon.ErrNotFound) {
 		return addon.ErrNotFound
 	}
 	return err
