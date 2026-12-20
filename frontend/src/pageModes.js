@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { registeredAddOns } from './addons';
 import teamPageMode from './composables/teamPageMode';
 
 /**
@@ -36,7 +37,10 @@ import teamPageMode from './composables/teamPageMode';
  *   parts                   components the pages show: actions (in place of
  *                           the list's and board's own controls), empty
  *                           (the list with nothing to show yet, or null),
- *                           taskActions (in place of the task's status menu)
+ *                           taskActions (in place of the task's status menu),
+ *                           sidebar (in place of the sidebar's own links,
+ *                           given expanded, showTooltip and hideTooltip), bar
+ *                           (below every page of the mode)
  *   copy                    its words: board (the board's subtitle), gone
  *                           ({ title, text }: a task it no longer shows)
  */
@@ -49,12 +53,22 @@ export function addPageModes(list) {
   }
 }
 
-/** The page modes. */
-export const pageModes = () => modes;
+// The bundled add-ons' modes, read once they are first asked for: an add-on's
+// own modules may import this one.
+let addOnModesRead = false;
+
+/** The page modes: core's own, then the bundled add-ons'. */
+export function pageModes() {
+  if (!addOnModesRead) {
+    addOnModesRead = true;
+    addPageModes(registeredAddOns().flatMap((a) => a.pageModes ?? []));
+  }
+  return modes;
+}
 
 /** The mode a path is in and its key: { mode: null, key: '' } out of every mode. */
 export function pageModeAt(path = '') {
-  for (const mode of modes) {
+  for (const mode of pageModes()) {
     const key = mode.keyOf(path);
     if (key) return { mode, key };
   }
@@ -72,7 +86,7 @@ export const MODE_PAGES = ['/tasks/:filter', '/workspaces/:id', '/kanban', '/kan
 
 /** Every mode's routes: core's MODE_PAGES of `routes` under its prefix, then its own pages. */
 export function pageModeRoutes(routes) {
-  return modes.flatMap((mode) => [...routes.filter((r) => MODE_PAGES.includes(r.path)), ...(mode.routes || [])].map((r) => ({
+  return pageModes().flatMap((mode) => [...routes.filter((r) => MODE_PAGES.includes(r.path)), ...(mode.routes || [])].map((r) => ({
     ...r,
     path: `${mode.prefix}${r.path}`,
     ...(r.path === '/workspaces/:id' && { children: r.children.filter((c) => c.path === 'tasks/:taskId') }),
