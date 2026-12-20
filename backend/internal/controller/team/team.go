@@ -37,14 +37,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
-	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
-	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -109,8 +108,7 @@ type Controller interface {
 
 // Repository is what the controller reads and writes.
 type Repository interface {
-	SystemGetUser(ctx context.Context, id int64) (model.User, error)
-	LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error)
+	InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error)
 	GetWorkspace(ctx context.Context, id int64, userID int64) (model.Workspace, error)
 
 	CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, maxTeams int64, act model.TeamManagementActivity) error
@@ -157,6 +155,14 @@ type Publisher interface {
 	Publish(ctx context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error)
 }
 
+// Accounts are addon.Host's reads of accounts and seats, which team code
+// reads them through, as an add-on would.
+type Accounts interface {
+	Users(ctx context.Context, ids []int64) (map[int64]addon.User, error)
+	UserByEmail(ctx context.Context, email string) (addon.User, error)
+	Seats(ctx context.Context) (addon.Seats, error)
+}
+
 // Params are a controller's dependencies.
 type Params struct {
 	Repository Repository
@@ -164,9 +170,12 @@ type Params struct {
 	PubSub     Publisher
 	// Skills keeps the team skills of whoever loses them.
 	Skills SkillKeeper
-	// Mailer sends invitations; nil when no SMTP is configured, and the
-	// inviter is then given the link to send.
-	Mailer smtp.Service
+	// Accounts reads accounts and the license's seats, as addon.Host does.
+	Accounts Accounts
+	// Mail sends invitations, as addon.Host's Mail does; nil when the server
+	// sends none or invitations go by link, and the inviter is then given
+	// the link to send.
+	Mail func(ctx context.Context, to, subject, body string) error
 	// BaseURL is the web app's, which invitation links start with.
 	BaseURL string
 	// MaxInvitesPerDay is how many invitations a team may create in any 24
@@ -177,8 +186,6 @@ type Params struct {
 	MaxInvitesPerUserPerDay int
 	// MaxTeamsPerUser is how many teams one account may be in; 0 is no cap.
 	MaxTeamsPerUser int
-	// License limits the accounts invitations may bring; nil, none.
-	License license.Limiter
 	// Now is the clock; nil is time.Now in UTC.
 	Now func() time.Time
 }
@@ -188,21 +195,21 @@ type controller struct {
 	ids       idgen.Service
 	pubsub    Publisher
 	skills    SkillKeeper
-	mailer    smtp.Service
+	accounts  Accounts
+	mail      func(ctx context.Context, to, subject, body string) error
 	baseURL   string
 	maxInvite int
 	maxByUser int
 	maxTeams  int
-	license   license.Limiter
 	now       func() time.Time
 }
 
 // New returns a teams controller.
 func New(p Params) Controller {
 	c := &controller{
-		repo: p.Repository, ids: p.IDGen, pubsub: p.PubSub, skills: p.Skills, mailer: p.Mailer,
+		repo: p.Repository, ids: p.IDGen, pubsub: p.PubSub, skills: p.Skills, accounts: p.Accounts, mail: p.Mail,
 		baseURL: strings.TrimRight(p.BaseURL, "/"), maxInvite: p.MaxInvitesPerDay,
-		maxByUser: p.MaxInvitesPerUserPerDay, maxTeams: p.MaxTeamsPerUser, license: p.License, now: p.Now,
+		maxByUser: p.MaxInvitesPerUserPerDay, maxTeams: p.MaxTeamsPerUser, now: p.Now,
 	}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }

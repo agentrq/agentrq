@@ -82,6 +82,11 @@ func init() {
   - `PanoDoc` and `PanoFile`, an account's Pano doc as its doc route answers
     it (comments, files and attachments), and one of its files.
   - `Email`, a plain text email to an account, when the server sends email.
+  - `Mail`, a plain text email to any address, which says whether it went
+    (`ErrMailOff` when the server sends none); `MailOn` says whether it does.
+  - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
+    pictures; `LockUser`, an account's row held until a transaction ends;
+    `Seats`, the license's user limit and the accounts taken.
   - `Seal` and `Open`, for a secret the add-on must read back: the key stays
     in the server.
   - `HTTPClient`, for URLs an account chose: it never reaches the server's own

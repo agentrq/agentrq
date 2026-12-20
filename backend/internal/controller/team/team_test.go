@@ -17,9 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 	"github.com/glebarez/sqlite"
@@ -61,6 +63,11 @@ type mailbox struct {
 	mu   sync.Mutex
 	err  error
 	sent []smtp.SendRequest
+}
+
+// mail sends as the add-on host's Mail does.
+func (m *mailbox) mail(ctx context.Context, to, subject, body string) error {
+	return m.Send(ctx, smtp.SendRequest{To: []string{to}, Subject: subject, Body: body})
 }
 
 func (m *mailbox) Send(_ context.Context, rq smtp.SendRequest) error {
@@ -164,12 +171,19 @@ func (k *keeper) KeepTeamSkills(_ context.Context, sel base.TeamSkillsLeaving) (
 
 func (k *keeper) PurgeSkillBlobs(ids []string) { k.purged = append(k.purged, ids) }
 
-type option func(*Params)
+// setup is what a test sets besides the fixture's own.
+type setup struct {
+	*Params
+	mail    *mailbox
+	license license.Limiter
+}
 
-func withMailer(m *mailbox) option { return func(p *Params) { p.Mailer = m } }
-func withCap(n int) option         { return func(p *Params) { p.MaxInvitesPerDay = n } }
-func withUserCap(n int) option     { return func(p *Params) { p.MaxInvitesPerUserPerDay = n } }
-func withTeamCap(n int) option     { return func(p *Params) { p.MaxTeamsPerUser = n } }
+type option func(*setup)
+
+func withMailer(m *mailbox) option { return func(s *setup) { s.mail = m } }
+func withCap(n int) option         { return func(s *setup) { s.MaxInvitesPerDay = n } }
+func withUserCap(n int) option     { return func(s *setup) { s.MaxInvitesPerUserPerDay = n } }
+func withTeamCap(n int) option     { return func(s *setup) { s.MaxTeamsPerUser = n } }
 
 // each runs fn once per database, on a fresh cast.
 func each(t *testing.T, fn func(f *fixture), opts ...option) {
@@ -202,11 +216,14 @@ func newFixture(t *testing.T, db *gorm.DB, opts ...option) *fixture {
 		Repository: f.repo, IDGen: f.ids, PubSub: f.events, Skills: f.keeper, BaseURL: "https://agentrq.example/",
 		MaxInvitesPerDay: 10, Now: func() time.Time { return f.now },
 	}
+	s := setup{Params: &p}
 	for _, o := range opts {
-		o(&p)
+		o(&s)
 	}
-	if m, ok := p.Mailer.(*mailbox); ok {
-		f.mail = m
+	// Accounts and seats are read as the add-on host reads them.
+	p.Accounts = addonread.New(nil, f.repo, s.license)
+	if s.mail != nil {
+		p.Mail, f.mail = s.mail.mail, s.mail
 	}
 	f.c = New(p)
 	f.team = must(f.c.CreateTeam(f.ctx, alice, "  core  ")).ID

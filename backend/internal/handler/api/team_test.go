@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -66,7 +67,8 @@ func teamServer(t *testing.T, maxInvites int) (*fiber.App, *gorm.DB) {
 	db.Create(&model.User{ID: 2, Name: "Bob", Email: "bob@example.com"})
 	db.Create(&model.User{ID: 3, Name: "Dave", Email: "dave@example.com"})
 	db.Create(&model.Workspace{ID: 100, UserID: 1, Name: "backend"})
-	ctrl := teamctrl.New(teamctrl.Params{Repository: base.New(teamConn{db}), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: maxInvites})
+	repo := base.New(teamConn{db})
+	ctrl := teamctrl.New(teamctrl.Params{Repository: repo, Accounts: addonread.New(nil, repo, nil), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: maxInvites})
 	return teamApp(ctrl), db
 }
 
@@ -390,7 +392,8 @@ func TestATeamFailureAnswersAGenericError(t *testing.T) {
 // words that say which cap it is.
 func TestThePerUserInvitationCapAnswers429(t *testing.T) {
 	_, db := teamServer(t, 10)
-	app := teamApp(teamctrl.New(teamctrl.Params{Repository: base.New(teamConn{db}), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: 10, MaxInvitesPerUserPerDay: 1}))
+	repo := base.New(teamConn{db})
+	app := teamApp(teamctrl.New(teamctrl.Params{Repository: repo, Accounts: addonread.New(nil, repo, nil), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: 10, MaxInvitesPerUserPerDay: 1}))
 	teams := make([]string, 2)
 	for i, name := range []string{"core", "ops"} {
 		status, body := call(t, app, aliceID, http.MethodPost, "/teams", `{"name":"`+name+`"}`)
