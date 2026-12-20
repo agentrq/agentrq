@@ -868,6 +868,41 @@ describe('a doc', () => {
       expect(toggle.getAttribute('aria-checked')).toBe('true');
     });
 
+    it('enlarges to the page\'s width with its side column below, and opens the next doc the same way', async () => {
+      try {
+        let { el } = await mount('/pano/d1');
+        const button = $(el, 'pano-enlarge');
+        expect(button.getAttribute('aria-label')).toBe('Enlarge');
+        expect(button.getAttribute('aria-pressed')).toBe('false');
+        expect($(el, 'pano-doc-layout').className).toContain('@min-[64rem]:grid-cols-[minmax(0,1fr)_320px]');
+        expect($(el, 'pano-side').classList.contains('space-y-6')).toBe(true);
+
+        await click(button);
+        expect(button.getAttribute('aria-label')).toBe('Shrink');
+        expect(button.getAttribute('aria-pressed')).toBe('true');
+        expect($(el, 'pano-doc-layout').dataset.enlarged).toBe('true');
+        expect($(el, 'pano-doc-layout').className).not.toContain('grid-cols-');
+        expect($(el, 'pano-side').className).toContain('@min-[64rem]:grid-cols-3');
+        // The comments take the whole row under the other sections.
+        expect($(el, 'pano-comments').closest('section').classList.contains('col-span-full')).toBe(true);
+
+        apps.pop().unmount();
+        ({ el } = await mount('/pano/d1'));
+        expect($(el, 'pano-doc-layout').dataset.enlarged).toBe('true');
+        await click($(el, 'pano-enlarge'));
+        expect($(el, 'pano-doc-layout').dataset.enlarged).toBe('false');
+        expect(localStorage.getItem('agentrq:pano-enlarged')).toBeNull();
+      } finally {
+        localStorage.removeItem('agentrq:pano-enlarged');
+      }
+    });
+
+    it('offers no enlarging in the editor', async () => {
+      const { el } = await mount('/pano/d1');
+      await click($(el, 'pano-edit'));
+      expect($(el, 'pano-enlarge')).toBeNull();
+    });
+
     it('shows that it is loading, then the note, its files, attachments and comments', async () => {
       const got = deferred();
       api.getPanoDoc.mockReturnValueOnce(got.promise);

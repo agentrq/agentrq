@@ -270,6 +270,19 @@ describe('a doc shared with the team', () => {
     }
   });
 
+  it('enlarges to the page\'s width with its files below, as your own doc does', async () => {
+    api.getTeamPanoDoc.mockResolvedValue({ doc: DOC });
+    await mount(TeamPanoDocView, { path: '/teams/tm1/pano/d1' });
+    const button = $('[data-test=team-pano-enlarge]');
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect($('[data-test=team-pano-side]').classList.contains('space-y-6')).toBe(true);
+    await click(button);
+    expect(button.getAttribute('aria-label')).toBe('Shrink');
+    expect($('[data-test=team-pano-layout]').dataset.enlarged).toBe('true');
+    expect($('[data-test=team-pano-side]').className).toContain('@min-[64rem]:grid-cols-3');
+    expect(localStorage.getItem('agentrq:pano-enlarged')).toBe('true');
+  });
+
   it('opens an image of the note in a new window, at its team link on the server', async () => {
     api.getTeamPanoDoc.mockResolvedValue({ doc: DOC });
     await mount(TeamPanoDocView, { path: '/teams/tm1/pano/d1' });

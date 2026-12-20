@@ -9,15 +9,20 @@
      stay the owner's. -->
 <template>
   <div class="@container flex flex-col h-full w-full overflow-y-auto custom-scrollbar">
-    <div class="w-full px-4 py-2 mb-4 shrink-0">
+    <div class="w-full px-4 py-2 mb-4 shrink-0 flex flex-row items-center justify-between gap-4">
       <router-link :to="link('/pano')" data-test="team-pano-back" class="text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-100">← Pano</router-link>
+      <!-- As on your own doc: only where the side column is beside it. -->
+      <button v-if="doc" type="button" data-test="team-pano-enlarge" :title="enlargeLabel" :aria-label="enlargeLabel" :aria-pressed="enlarged"
+        class="hidden @min-[64rem]:flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 hover:text-black dark:hover:text-white hover:bg-gray-50 dark:hover:bg-zinc-700 transition-colors" @click="toggleEnlarged">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="enlargeIcon" /></svg>
+      </button>
     </div>
 
     <div class="px-4 pb-10 min-w-0">
       <p v-if="error && !doc" data-test="team-pano-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ error }}</p>
       <p v-else-if="!doc" class="text-[11px] text-gray-400 dark:text-zinc-500">Loading…</p>
 
-      <div v-else class="grid gap-8 @min-[64rem]:grid-cols-[minmax(0,1fr)_320px] items-start">
+      <div v-else data-test="team-pano-layout" :data-enlarged="enlarged" class="grid gap-8 items-start" :class="layout">
         <article :class="[paper, color.card, color.body]" :style="{ '--pano-ink': color.inkHex, '--pano-tag': color.tagHex, '--pano-tag-ink': color.tagInkHex }" class="mt-3 px-6 @min-[40rem]:px-10 pt-10 pb-8 min-w-0">
           <span aria-hidden="true" :class="color.tape" class="absolute -top-3 left-1/2 -translate-x-1/2 -rotate-2 w-24 h-6 rounded-[2px]"></span>
           <h1 data-test="team-pano-title" :class="color.title" class="text-2xl @min-[48rem]:text-3xl font-black leading-tight break-words">{{ doc.title }}</h1>
@@ -30,7 +35,7 @@
           <div ref="bodyEl" data-test="team-pano-body" class="md-body text-[14px] break-words [&_img]:max-w-full [&_img]:rounded [&_img]:cursor-zoom-in [&_a_img]:cursor-pointer" v-html="body" @click="onFileClick($event) || onImageClick($event)"></div>
         </article>
 
-        <aside class="space-y-6 min-w-0">
+        <aside data-test="team-pano-side" class="min-w-0" :class="side">
           <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[12px]">
             <dt class="text-gray-400 dark:text-zinc-500">Id</dt><dd class="font-mono text-gray-700 dark:text-zinc-300 truncate">{{ doc.id }}</dd>
             <dt class="text-gray-400 dark:text-zinc-500">Expires</dt><dd class="text-gray-700 dark:text-zinc-300">{{ expiresLabel(doc.expiresAt) }}</dd>
@@ -56,7 +61,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getTeamPanoDoc, serverOrigin, teamFileUrl } from '../api';
-import { usePanoHtmlPreview, usePanoImageClick, expiresLabel, formatFileSize, linkPanoFiles, panoImageButtons, panoAssignees, panoColor, panoDate } from '../composables/usePano';
+import { usePanoEnlarged, usePanoHtmlPreview, usePanoImageClick, expiresLabel, formatFileSize, linkPanoFiles, panoImageButtons, panoAssignees, panoColor, panoDate } from '../composables/usePano';
 import { renderMarkdown } from '../utils/markdown';
 import { usePanoA2ui } from '../composables/usePanoA2ui';
 import { lostTeam, useTeamMode } from '../composables/useTeamMode';
@@ -71,6 +76,7 @@ const router = useRouter();
 const { teamId, link } = useTeamMode();
 const { notifyInfo } = useToasts();
 const onImageClick = usePanoImageClick(serverOrigin);
+const { enlarged, toggle: toggleEnlarged, layout, side, label: enlargeLabel, icon: enlargeIcon } = usePanoEnlarged();
 
 const docId = String(route.params.docId);
 const doc = ref(null);
