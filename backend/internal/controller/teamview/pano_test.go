@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
 )
@@ -61,7 +60,7 @@ func TestListPanoDocs(t *testing.T) {
 		t.Fatalf("docs = %+v", docs)
 	}
 	d := docs[0]
-	if d.ID != 500 || d.Title != "Plan" || d.Excerpt != "steps" || d.Color != entity.PanoColor(2) ||
+	if d.ID != 500 || d.Title != "Plan" || d.Excerpt != "steps" || d.Color != 2 ||
 		d.ChecklistDone != 1 || d.ChecklistTotal != 3 || d.Version != 4 {
 		t.Errorf("doc = %+v", d.PanoDoc)
 	}
