@@ -185,7 +185,7 @@ func TestGitSync_TeamWorkspaceFailures(t *testing.T) {
 	})
 	t.Run("reads and writes of the sync", func(t *testing.T) {
 		e := setup(t)
-		failTeamSQL(e.db, "query", "FROM `team_workspace_git_syncs`", 0)
+		failTeamSQL(e.db, "query", "FROM `addon_teams_workspace_git_syncs`", 0)
 		if _, err := e.c.GetTeamGitSync(e.ctx, teamSyncReq(skUser, 0)); err == nil {
 			t.Error("get")
 		}

@@ -587,15 +587,15 @@ func TestTeamSkillChangesFailWithTheirStatements(t *testing.T) {
 			_, _, err := r.DeleteTeamSkill(ctx, asMember(tsAlice, 1), tsDeploy)
 			return err
 		}},
-		{"storing a choice", "create", "team_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
+		{"storing a choice", "create", "addon_teams_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
 			_, err := r.SetTeamSkillChoice(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
 			return err
 		}},
-		{"opting out", "create", "team_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
+		{"opting out", "create", "addon_teams_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
 			_, _, _, err := r.OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
 			return err
 		}},
-		{"recording the opt-out", "create", "team_management_activities", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
+		{"recording the opt-out", "create", "addon_teams_management_activities", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
 			_, _, _, err := r.OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
 			return err
 		}},
@@ -611,7 +611,7 @@ func TestTeamSkillChangesFailWithTheirStatements(t *testing.T) {
 		{"moving the files given", "update", "skill_files", 0, give},
 		{"taking the skill off the account's workspaces", "delete", "workspace_skills", 0, give},
 		{"listing the skills on now", "query", "skills", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return manual(r) }},
-		{"keeping the skills on now", "create", "team_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return manual(r) }},
+		{"keeping the skills on now", "create", "addon_teams_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return manual(r) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
@@ -621,7 +621,7 @@ func TestTeamSkillChangesFailWithTheirStatements(t *testing.T) {
 				state := func() string {
 					var n, choices int64
 					db.Raw("SELECT COUNT(*) FROM skills WHERE team_workspace_id <> 0").Scan(&n)
-					db.Raw("SELECT COUNT(*) FROM team_skill_choices WHERE off = ?", true).Scan(&choices)
+					db.Raw("SELECT COUNT(*) FROM addon_teams_skill_choices WHERE off = ?", true).Scan(&choices)
 					return fmt.Sprintf("%d team skills, %d opted out", n, choices)
 				}
 				before := state()
@@ -653,7 +653,7 @@ func TestDeletingAWorkspaceFailsWithItsChoices(t *testing.T) {
 			&model.SlackTaskThread{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Agent{}, &model.AgentModel{}); err != nil {
 			t.Fatal(err)
 		}
-		failTeamStatement(t, db, "delete", "team_skill_choices", 0)
+		failTeamStatement(t, db, "delete", "addon_teams_skill_choices", 0)
 		if err := r.DeleteWorkspace(context.Background(), 200, tsBob); !errors.Is(err, errTeamDB) {
 			t.Errorf("deleting 200 with its choices failing: %v", err)
 		}

@@ -333,7 +333,7 @@ func TestTeamChangesCheckTheVersion(t *testing.T) {
 // the same version, nothing recorded.
 func TestAFailedChangeLeavesTheVersion(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		failTeamStatement(t, db, "create", "team_management_activities", 0)
+		failTeamStatement(t, db, "create", "addon_teams_management_activities", 0)
 		if _, err := r.RenameTeam(context.Background(), 1, 10, 1, "x", act()); !errors.Is(err, errTeamDB) {
 			t.Fatalf("a rename whose record failed returned %v, want %v", err, errTeamDB)
 		}
@@ -1010,7 +1010,7 @@ func TestUserInvitationCapFailures(t *testing.T) {
 	t.Run("counting the inviter's invitations", func(t *testing.T) {
 		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 			inviter(t, db)
-			failTeamStatement(t, db, "query", "team_invitations", 1)
+			failTeamStatement(t, db, "query", "addon_teams_invitations", 1)
 			if _, err := r.CreateTeamInvitation(context.Background(), invitation(1, "a@x.io", teamT0), 1, since, 10, 5, act()); !errors.Is(err, errTeamDB) {
 				t.Errorf("a failed count returned %v, want %v", err, errTeamDB)
 			}
@@ -1422,7 +1422,7 @@ func TestTeamActivitiesPaging(t *testing.T) {
 		if len(rows) != 1 || rows[0].TargetWorkspaceID == nil || *rows[0].TargetWorkspaceID != 100 || rows[0].Details != `{"workspaceName":"api"}` {
 			t.Errorf("the newest activity is %+v", rows)
 		}
-		failTeamStatement(t, db, "query", "team_management_activities", 0)
+		failTeamStatement(t, db, "query", "addon_teams_management_activities", 0)
 		if _, err := r.ListTeamActivities(ctx, 1, 10, 21); !errors.Is(err, errTeamDB) {
 			t.Errorf("a failed read of the cursor returned %v, want %v", err, errTeamDB)
 		}
@@ -1451,167 +1451,167 @@ func TestTeamStatementFailures(t *testing.T) {
 		setup       func(r Repository)
 		call        func(r Repository) error
 	}{
-		{"creating a team", "create", "teams", 0, nil, func(r Repository) error {
+		{"creating a team", "create", "addon_teams_teams", 0, nil, func(r Repository) error {
 			return r.CreateTeam(ctx, model.Team{ID: 2, Name: "x"}, model.TeamMember{ID: 3, TeamID: 2, UserID: 10}, 0, act())
 		}},
-		{"creating a team's first member", "create", "team_members", 0, nil, func(r Repository) error {
+		{"creating a team's first member", "create", "addon_teams_members", 0, nil, func(r Repository) error {
 			return r.CreateTeam(ctx, model.Team{ID: 2, Name: "x"}, model.TeamMember{ID: 3, TeamID: 2, UserID: 10}, 0, act())
 		}},
-		{"recording a team's creation", "create", "team_management_activities", 0, nil, func(r Repository) error {
+		{"recording a team's creation", "create", "addon_teams_management_activities", 0, nil, func(r Repository) error {
 			return r.CreateTeam(ctx, model.Team{ID: 2, Name: "x"}, model.TeamMember{ID: 3, TeamID: 2, UserID: 10}, 0, act())
 		}},
-		{"listing teams", "row", "teams", 0, nil, func(r Repository) error { _, err := r.ListTeamsForUser(ctx, 10); return err }},
-		{"reading a team", "query", "teams", 0, nil, func(r Repository) error { _, err := r.GetTeam(ctx, 1); return err }},
-		{"counting members", "query", "team_members", 0, nil, func(r Repository) error { _, err := r.CountTeamMembers(ctx, 1); return err }},
+		{"listing teams", "row", "addon_teams_teams", 0, nil, func(r Repository) error { _, err := r.ListTeamsForUser(ctx, 10); return err }},
+		{"reading a team", "query", "addon_teams_teams", 0, nil, func(r Repository) error { _, err := r.GetTeam(ctx, 1); return err }},
+		{"counting members", "query", "addon_teams_members", 0, nil, func(r Repository) error { _, err := r.CountTeamMembers(ctx, 1); return err }},
 		{"moving the version", "raw", "", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 1, "y", act()); return err }},
-		{"reading the caller's membership", "query", "team_members", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 1, "y", act()); return err }},
-		{"reading the version on a conflict", "query", "teams", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 7, "y", act()); return err }},
-		{"reading the name before a rename", "query", "teams", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 1, "y", act()); return err }},
-		{"renaming a team", "update", "teams", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 1, "y", act()); return err }},
-		{"recording a rename", "create", "team_management_activities", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 1, "y", act()); return err }},
-		{"reading the team to delete", "query", "teams", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
-		{"reading a deleted team's members", "query", "team_members", 1, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
-		{"deleting a team's members", "delete", "team_members", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
-		{"dropping a deleted team's exclusions", "delete", "memory_exclusions", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
-		{"deleting a team's invitations", "delete", "team_invitations", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
-		{"deleting a team's shares", "delete", "workspace_shares", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
-		{"deleting a team", "delete", "teams", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
-		{"recording a deletion", "create", "team_management_activities", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
-		{"listing members", "row", "team_members", 0, nil, func(r Repository) error { _, err := r.ListTeamMembers(ctx, 1); return err }},
-		{"checking whether the invitee is already a member", "query", "team_members", 1, nil, func(r Repository) error {
+		{"reading the caller's membership", "query", "addon_teams_members", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 1, "y", act()); return err }},
+		{"reading the version on a conflict", "query", "addon_teams_teams", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 7, "y", act()); return err }},
+		{"reading the name before a rename", "query", "addon_teams_teams", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 1, "y", act()); return err }},
+		{"renaming a team", "update", "addon_teams_teams", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 1, "y", act()); return err }},
+		{"recording a rename", "create", "addon_teams_management_activities", 0, nil, func(r Repository) error { _, err := r.RenameTeam(ctx, 1, 10, 1, "y", act()); return err }},
+		{"reading the team to delete", "query", "addon_teams_teams", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
+		{"reading a deleted team's members", "query", "addon_teams_members", 1, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
+		{"deleting a team's members", "delete", "addon_teams_members", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
+		{"dropping a deleted team's exclusions", "delete", "addon_teams_memory_exclusions", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
+		{"deleting a team's invitations", "delete", "addon_teams_invitations", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
+		{"deleting a team's shares", "delete", "addon_teams_workspace_shares", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
+		{"deleting a team", "delete", "addon_teams_teams", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
+		{"recording a deletion", "create", "addon_teams_management_activities", 0, nil, func(r Repository) error { return dropBlobs(r.DeleteTeam(ctx, 1, 10, 1, act(), TeamSkillCopies{})) }},
+		{"listing members", "row", "addon_teams_members", 0, nil, func(r Repository) error { _, err := r.ListTeamMembers(ctx, 1); return err }},
+		{"checking whether the invitee is already a member", "query", "addon_teams_members", 1, nil, func(r Repository) error {
 			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
 			return err
 		}},
-		{"reading the member to remove", "query", "team_members", 1, nil, func(r Repository) error {
+		{"reading the member to remove", "query", "addon_teams_members", 1, nil, func(r Repository) error {
 			_, _, _, err := r.RemoveTeamMember(ctx, 1, 10, 11, 1, act(), 0, TeamSkillCopies{})
 			return err
 		}},
-		{"removing a member", "delete", "team_members", 0, nil, func(r Repository) error {
+		{"removing a member", "delete", "addon_teams_members", 0, nil, func(r Repository) error {
 			_, _, _, err := r.RemoveTeamMember(ctx, 1, 10, 11, 1, act(), 0, TeamSkillCopies{})
 			return err
 		}},
-		{"removing a member's shares", "delete", "workspace_shares", 0, nil, func(r Repository) error {
+		{"removing a member's shares", "delete", "addon_teams_workspace_shares", 0, nil, func(r Repository) error {
 			_, _, _, err := r.RemoveTeamMember(ctx, 1, 10, 11, 1, act(), 0, TeamSkillCopies{})
 			return err
 		}},
-		{"removing a member's doc shares", "delete", "pano_doc_shares", 0, nil, func(r Repository) error {
+		{"removing a member's doc shares", "delete", "addon_teams_pano_doc_shares", 0, nil, func(r Repository) error {
 			_, _, _, err := r.RemoveTeamMember(ctx, 1, 10, 11, 1, act(), 0, TeamSkillCopies{})
 			return err
 		}},
-		{"dropping a removed member's exclusions", "delete", "memory_exclusions", 0, nil, func(r Repository) error {
+		{"dropping a removed member's exclusions", "delete", "addon_teams_memory_exclusions", 0, nil, func(r Repository) error {
 			_, _, _, err := r.RemoveTeamMember(ctx, 1, 10, 11, 1, act(), 0, TeamSkillCopies{})
 			return err
 		}},
-		{"recording a removal", "create", "team_management_activities", 0, nil, func(r Repository) error {
+		{"recording a removal", "create", "addon_teams_management_activities", 0, nil, func(r Repository) error {
 			_, _, _, err := r.RemoveTeamMember(ctx, 1, 10, 11, 1, act(), 0, TeamSkillCopies{})
 			return err
 		}},
-		{"counting the members left", "query", "team_members", 2, nil, func(r Repository) error {
+		{"counting the members left", "query", "addon_teams_members", 2, nil, func(r Repository) error {
 			_, _, _, err := r.RemoveTeamMember(ctx, 1, 10, 11, 1, act(), 0, TeamSkillCopies{})
 			return err
 		}},
-		{"deleting the team the last member left", "delete", "teams", 0, func(r Repository) {
+		{"deleting the team the last member left", "delete", "addon_teams_teams", 0, func(r Repository) {
 			_, _, _, _ = r.RemoveTeamMember(ctx, 1, 11, 11, 1, act(), 0, TeamSkillCopies{})
 		}, func(r Repository) error {
 			_, _, _, err := r.RemoveTeamMember(ctx, 1, 10, 10, 2, act(), 0, TeamSkillCopies{})
 			return err
 		}},
-		{"counting invitations", "query", "team_invitations", 0, nil, func(r Repository) error {
+		{"counting invitations", "query", "addon_teams_invitations", 0, nil, func(r Repository) error {
 			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
 			return err
 		}},
-		{"revoking an expired invitation", "update", "team_invitations", 0, nil, func(r Repository) error {
+		{"revoking an expired invitation", "update", "addon_teams_invitations", 0, nil, func(r Repository) error {
 			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
 			return err
 		}},
-		{"storing an invitation", "create", "team_invitations", 0, nil, func(r Repository) error {
+		{"storing an invitation", "create", "addon_teams_invitations", 0, nil, func(r Repository) error {
 			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
 			return err
 		}},
-		{"recording an invitation", "create", "team_management_activities", 0, nil, func(r Repository) error {
+		{"recording an invitation", "create", "addon_teams_management_activities", 0, nil, func(r Repository) error {
 			_, err := r.CreateTeamInvitation(ctx, invitation(1, "a@x.io", teamT0), 1, since, 10, 0, act())
 			return err
 		}},
-		{"reading the invitation to revoke", "query", "team_invitations", 0, invite, func(r Repository) error {
+		{"reading the invitation to revoke", "query", "addon_teams_invitations", 0, invite, func(r Repository) error {
 			_, err := r.RevokeTeamInvitation(ctx, 1, 10, 2, 1, act())
 			return err
 		}},
-		{"revoking an invitation", "update", "team_invitations", 0, invite, func(r Repository) error {
+		{"revoking an invitation", "update", "addon_teams_invitations", 0, invite, func(r Repository) error {
 			_, err := r.RevokeTeamInvitation(ctx, 1, 10, 2, 1, act())
 			return err
 		}},
-		{"recording a revocation", "create", "team_management_activities", 0, invite, func(r Repository) error {
+		{"recording a revocation", "create", "addon_teams_management_activities", 0, invite, func(r Repository) error {
 			_, err := r.RevokeTeamInvitation(ctx, 1, 10, 2, 1, act())
 			return err
 		}},
 		{"moving the version to decline", "raw", "", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
-		{"reading the invitation to decline", "query", "team_invitations", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
-		{"declining an invitation", "update", "team_invitations", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
-		{"recording a decline", "create", "team_management_activities", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
+		{"reading the invitation to decline", "query", "addon_teams_invitations", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
+		{"declining an invitation", "update", "addon_teams_invitations", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
+		{"recording a decline", "create", "addon_teams_management_activities", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
 		{"moving the version to accept", "raw", "", 0, nil, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
-		{"reading the invitation to accept", "query", "team_invitations", 0, invite, func(r Repository) error {
+		{"reading the invitation to accept", "query", "addon_teams_invitations", 0, invite, func(r Repository) error {
 			return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act())
 		}},
-		{"reading the inviter", "query", "team_members", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
-		{"marking an invitation accepted", "update", "team_invitations", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
-		{"adding the accepted member", "create", "team_members", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
-		{"recording an accept", "create", "team_management_activities", 0, invite, func(r Repository) error {
+		{"reading the inviter", "query", "addon_teams_members", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
+		{"marking an invitation accepted", "update", "addon_teams_invitations", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
+		{"adding the accepted member", "create", "addon_teams_members", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
+		{"recording an accept", "create", "addon_teams_management_activities", 0, invite, func(r Repository) error {
 			return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act())
 		}},
 		{"moving the version to share", "raw", "", 0, nil, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
-		{"counting the workspace's shares", "query", "workspace_shares", 0, nil, func(r Repository) error {
+		{"counting the workspace's shares", "query", "addon_teams_workspace_shares", 0, nil, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
-		{"finding the team workspace", "query", "team_workspaces", 0, nil, func(r Repository) error {
+		{"finding the team workspace", "query", "addon_teams_workspaces", 0, nil, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
-		{"storing a team workspace", "create", "team_workspaces", 0, nil, func(r Repository) error {
+		{"storing a team workspace", "create", "addon_teams_workspaces", 0, nil, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
-		{"recording a team workspace", "create", "team_management_activities", 0, nil, func(r Repository) error {
+		{"recording a team workspace", "create", "addon_teams_management_activities", 0, nil, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
-		{"storing a share", "create", "workspace_shares", 0, nil, func(r Repository) error {
+		{"storing a share", "create", "addon_teams_workspace_shares", 0, nil, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
-		{"recording a share", "create", "team_management_activities", 1, nil, func(r Repository) error {
+		{"recording a share", "create", "addon_teams_management_activities", 1, nil, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
-		{"reading the share back", "query", "workspace_shares", 1, nil, func(r Repository) error {
+		{"reading the share back", "query", "addon_teams_workspace_shares", 1, nil, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
 			return err
 		}},
-		{"changing what a share holds back", "update", "workspace_shares", 0, shareOnce, func(r Repository) error {
+		{"changing what a share holds back", "update", "addon_teams_workspace_shares", 0, shareOnce, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, holdTasks, sharedIn(), testIDs, 2, act())
 			return err
 		}},
-		{"recording a share change", "create", "team_management_activities", 0, shareOnce, func(r Repository) error {
+		{"recording a share change", "create", "addon_teams_management_activities", 0, shareOnce, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, holdTasks, sharedIn(), testIDs, 2, act())
 			return err
 		}},
-		{"deleting a share", "delete", "workspace_shares", 0, nil, func(r Repository) error {
+		{"deleting a share", "delete", "addon_teams_workspace_shares", 0, nil, func(r Repository) error {
 			_, err := r.DeleteWorkspaceShare(ctx, 5, 1, 11, 1, act(), TeamSkillCopies{})
 			return err
 		}},
-		{"recording an unshare", "create", "team_management_activities", 0, nil, func(r Repository) error {
+		{"recording an unshare", "create", "addon_teams_management_activities", 0, nil, func(r Repository) error {
 			_, err := r.DeleteWorkspaceShare(ctx, 5, 1, 11, 1, act(), TeamSkillCopies{})
 			return err
 		}},
 		{"reading the doc to share", "query", "pano_docs", 0, nil, func(r Repository) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
-		{"storing a doc share", "create", "pano_doc_shares", 0, nil, func(r Repository) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
-		{"recording a doc share", "create", "team_management_activities", 0, nil, func(r Repository) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
-		{"reading the doc share back", "query", "pano_doc_shares", 0, nil, func(r Repository) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
-		{"deleting a doc share", "delete", "pano_doc_shares", 0, nil, func(r Repository) error { _, err := r.DeletePanoDocShare(ctx, 8, 1, 10, 1, act()); return err }},
-		{"recording a doc unshare", "create", "team_management_activities", 0, nil, func(r Repository) error { _, err := r.DeletePanoDocShare(ctx, 8, 1, 10, 1, act()); return err }},
+		{"storing a doc share", "create", "addon_teams_pano_doc_shares", 0, nil, func(r Repository) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
+		{"recording a doc share", "create", "addon_teams_management_activities", 0, nil, func(r Repository) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
+		{"reading the doc share back", "query", "addon_teams_pano_doc_shares", 0, nil, func(r Repository) error { _, _, err := r.SetPanoDocShare(ctx, panoShare, 1, act()); return err }},
+		{"deleting a doc share", "delete", "addon_teams_pano_doc_shares", 0, nil, func(r Repository) error { _, err := r.DeletePanoDocShare(ctx, 8, 1, 10, 1, act()); return err }},
+		{"recording a doc unshare", "create", "addon_teams_management_activities", 0, nil, func(r Repository) error { _, err := r.DeletePanoDocShare(ctx, 8, 1, 10, 1, act()); return err }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1629,7 +1629,7 @@ func TestTeamStatementFailures(t *testing.T) {
 				if err := c.call(r); !errors.Is(err, errTeamDB) {
 					t.Errorf("returned %v, want %v", err, errTeamDB)
 				}
-				if c.kind != "query" || c.table != "teams" {
+				if c.kind != "query" || c.table != "addon_teams_teams" {
 					if teamVersion(db, 1) != before || len(activities(db, 1)) != logged {
 						t.Errorf("a failed change left version %d and %d activities, want %d and %d", teamVersion(db, 1), len(activities(db, 1)), before, logged)
 					}

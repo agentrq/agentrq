@@ -21,7 +21,7 @@ func TestMigrate(t *testing.T) {
 	if err := Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"tasks", "teams", "event_triggers"} {
+	for _, table := range []string{"tasks", "addon_teams_teams", "event_triggers"} {
 		if !db.Migrator().HasTable(table) {
 			t.Errorf("no %s table", table)
 		}

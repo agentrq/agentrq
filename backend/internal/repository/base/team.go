@@ -119,7 +119,7 @@ const pendingInvitation = "accepted_at IS NULL AND revoked_at IS NULL"
 // the version: a stranger learns nothing. *TeamVersionConflict when another
 // change landed first.
 func changeTeam(tx *gorm.DB, teamID, callerID, version int64, at time.Time) (int64, error) {
-	res := tx.Exec("UPDATE teams SET version = version + 1, updated_at = ? WHERE id = ? AND version = ?", at, teamID, version)
+	res := tx.Exec("UPDATE addon_teams_teams SET version = version + 1, updated_at = ? WHERE id = ? AND version = ?", at, teamID, version)
 	if res.Error != nil {
 		return 0, res.Error
 	}
@@ -141,7 +141,7 @@ func changeTeam(tx *gorm.DB, teamID, callerID, version int64, at time.Time) (int
 // declining. It holds the team's row as changeTeam does. ErrNotFound when
 // the team is gone.
 func bumpTeam(tx *gorm.DB, teamID int64, at time.Time) error {
-	res := tx.Exec("UPDATE teams SET version = version + 1, updated_at = ? WHERE id = ?", at, teamID)
+	res := tx.Exec("UPDATE addon_teams_teams SET version = version + 1, updated_at = ? WHERE id = ?", at, teamID)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -245,11 +245,11 @@ func (r *repository) GetTeam(ctx context.Context, id int64) (model.Team, error) 
 func (r *repository) ListTeamsForUser(ctx context.Context, userID int64) ([]TeamWithCount, error) {
 	rows := []TeamWithCount{}
 	err := r.conn(ctx).Model(&model.Team{}).
-		Select("teams.id, teams.created_at, teams.updated_at, teams.name, teams.version, "+
-			"(SELECT COUNT(*) FROM team_members AS all_members WHERE all_members.team_id = teams.id) AS member_count").
-		Joins("JOIN team_members ON team_members.team_id = teams.id").
-		Where("team_members.user_id = ?", userID).
-		Order("teams.name ASC, teams.id ASC").
+		Select("addon_teams_teams.id, addon_teams_teams.created_at, addon_teams_teams.updated_at, addon_teams_teams.name, addon_teams_teams.version, "+
+			"(SELECT COUNT(*) FROM addon_teams_members AS all_members WHERE all_members.team_id = addon_teams_teams.id) AS member_count").
+		Joins("JOIN addon_teams_members ON addon_teams_members.team_id = addon_teams_teams.id").
+		Where("addon_teams_members.user_id = ?", userID).
+		Order("addon_teams_teams.name ASC, addon_teams_teams.id ASC").
 		Scan(&rows).Error
 	return rows, err
 }
@@ -291,8 +291,8 @@ func dropStaleExclusions(tx *gorm.DB, userIDs []int64) error {
 		return nil
 	}
 	return tx.Where("(user_id IN ? OR excluded_user_id IN ?) AND NOT EXISTS ("+
-		"SELECT 1 FROM team_members AS a JOIN team_members AS b ON b.team_id = a.team_id "+
-		"WHERE a.user_id = memory_exclusions.user_id AND b.user_id = memory_exclusions.excluded_user_id)", userIDs, userIDs).
+		"SELECT 1 FROM addon_teams_members AS a JOIN addon_teams_members AS b ON b.team_id = a.team_id "+
+		"WHERE a.user_id = addon_teams_memory_exclusions.user_id AND b.user_id = addon_teams_memory_exclusions.excluded_user_id)", userIDs, userIDs).
 		Delete(&model.MemoryExclusion{}).Error
 }
 
@@ -364,11 +364,11 @@ func (r *repository) GetTeamMember(ctx context.Context, teamID, userID int64) (m
 func (r *repository) ListTeamMembers(ctx context.Context, teamID int64) ([]TeamMemberWithUser, error) {
 	rows := []TeamMemberWithUser{}
 	err := r.conn(ctx).Model(&model.TeamMember{}).
-		Select("team_members.id, team_members.created_at, team_members.updated_at, team_members.team_id, "+
-			"team_members.user_id, users.name, users.email, users.picture").
-		Joins("LEFT JOIN users ON users.id = team_members.user_id").
-		Where("team_members.team_id = ?", teamID).
-		Order("team_members.created_at ASC, team_members.id ASC").
+		Select("addon_teams_members.id, addon_teams_members.created_at, addon_teams_members.updated_at, addon_teams_members.team_id, "+
+			"addon_teams_members.user_id, users.name, users.email, users.picture").
+		Joins("LEFT JOIN users ON users.id = addon_teams_members.user_id").
+		Where("addon_teams_members.team_id = ?", teamID).
+		Order("addon_teams_members.created_at ASC, addon_teams_members.id ASC").
 		Scan(&rows).Error
 	return rows, err
 }
@@ -378,8 +378,8 @@ func (r *repository) ListTeamMembers(ctx context.Context, teamID int64) ([]TeamM
 func teamHasMemberWithEmail(tx *gorm.DB, teamID int64, email string) (bool, error) {
 	var n int64
 	err := tx.Model(&model.TeamMember{}).
-		Joins("JOIN users ON users.id = team_members.user_id").
-		Where("team_members.team_id = ? AND lower(users.email) = ?", teamID, strings.ToLower(email)).
+		Joins("JOIN users ON users.id = addon_teams_members.user_id").
+		Where("addon_teams_members.team_id = ? AND lower(users.email) = ?", teamID, strings.ToLower(email)).
 		Count(&n).Error
 	return n > 0, err
 }
@@ -681,11 +681,11 @@ func (r *repository) MarkExpiredTeamInvitations(ctx context.Context, now time.Ti
 // sharesWithTeams selects shares with their team's name.
 func sharesWithTeams(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&model.WorkspaceShare{}).
-		Select("workspace_shares.id, workspace_shares.created_at, workspace_shares.updated_at, workspace_shares.team_id, " +
-			"workspace_shares.workspace_id, workspace_shares.user_id, workspace_shares.hide_tasks, " +
-			"workspace_shares.hide_memory, workspace_shares.team_workspace_id, workspace_shares.manual_team_skills, " +
-			"workspace_shares.own_mission, workspace_shares.own_self_learning_note, teams.name AS team_name").
-		Joins("JOIN teams ON teams.id = workspace_shares.team_id")
+		Select("addon_teams_workspace_shares.id, addon_teams_workspace_shares.created_at, addon_teams_workspace_shares.updated_at, addon_teams_workspace_shares.team_id, " +
+			"addon_teams_workspace_shares.workspace_id, addon_teams_workspace_shares.user_id, addon_teams_workspace_shares.hide_tasks, " +
+			"addon_teams_workspace_shares.hide_memory, addon_teams_workspace_shares.team_workspace_id, addon_teams_workspace_shares.manual_team_skills, " +
+			"addon_teams_workspace_shares.own_mission, addon_teams_workspace_shares.own_self_learning_note, addon_teams_teams.name AS team_name").
+		Joins("JOIN addon_teams_teams ON addon_teams_teams.id = addon_teams_workspace_shares.team_id")
 }
 
 // teamWorkspaceFor is the id of the team's team workspace of tw's name, which
@@ -796,7 +796,7 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 				return err
 			}
 		}
-		out, err = first[WorkspaceShareWithTeam](sharesWithTeams(tx).Where("workspace_shares.team_id = ? AND workspace_shares.workspace_id = ?", s.TeamID, s.WorkspaceID))
+		out, err = first[WorkspaceShareWithTeam](sharesWithTeams(tx).Where("addon_teams_workspace_shares.team_id = ? AND addon_teams_workspace_shares.workspace_id = ?", s.TeamID, s.WorkspaceID))
 		return err
 	})
 	return out, next, err
@@ -852,8 +852,8 @@ func oneTeamText(tx *gorm.DB, s *model.WorkspaceShare, old model.WorkspaceShare,
 		return err
 	}
 	others := []WorkspaceShareWithTeam{}
-	if err := sharesWithTeams(tx).Where("workspace_shares.workspace_id = ? AND workspace_shares.team_id <> ?", s.WorkspaceID, s.TeamID).
-		Order("teams.name ASC").Scan(&others).Error; err != nil {
+	if err := sharesWithTeams(tx).Where("addon_teams_workspace_shares.workspace_id = ? AND addon_teams_workspace_shares.team_id <> ?", s.WorkspaceID, s.TeamID).
+		Order("addon_teams_teams.name ASC").Scan(&others).Error; err != nil {
 		return err
 	}
 	for _, o := range others {
@@ -877,8 +877,8 @@ func oneTeamText(tx *gorm.DB, s *model.WorkspaceShare, old model.WorkspaceShare,
 func (r *repository) ListWorkspaceShares(ctx context.Context, workspaceID, userID int64) ([]WorkspaceShareWithTeam, error) {
 	rows := []WorkspaceShareWithTeam{}
 	err := sharesWithTeams(r.conn(ctx)).
-		Where("workspace_shares.workspace_id = ? AND workspace_shares.user_id = ?", workspaceID, userID).
-		Order("teams.name ASC, teams.id ASC").
+		Where("addon_teams_workspace_shares.workspace_id = ? AND addon_teams_workspace_shares.user_id = ?", workspaceID, userID).
+		Order("addon_teams_teams.name ASC, addon_teams_teams.id ASC").
 		Scan(&rows).Error
 	return rows, err
 }
@@ -895,9 +895,9 @@ type WorkspaceTeamName struct {
 func (r *repository) ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]WorkspaceTeamName, error) {
 	rows := []WorkspaceTeamName{}
 	err := r.conn(ctx).Model(&model.Workspace{}).
-		Distinct("workspaces.id AS workspace_id, teams.id AS team_id, teams.name AS team_name").
+		Distinct("workspaces.id AS workspace_id, addon_teams_teams.id AS team_id, addon_teams_teams.name AS team_name").
 		Joins(sharedWorkspace).
-		Joins("JOIN teams ON teams.id = workspace_shares.team_id").
+		Joins("JOIN addon_teams_teams ON addon_teams_teams.id = addon_teams_workspace_shares.team_id").
 		Where("workspaces.user_id = ? AND workspaces.archived_at IS NULL", userID).
 		Order("team_name ASC, team_id ASC").
 		Scan(&rows).Error
@@ -944,12 +944,12 @@ func (r *repository) DeleteWorkspaceShare(ctx context.Context, workspaceID, team
 func (r *repository) ListTeamActivities(ctx context.Context, teamID int64, limit int, before int64) ([]TeamActivityRow, error) {
 	rows := []TeamActivityRow{}
 	q := r.conn(ctx).Model(&model.TeamManagementActivity{}).
-		Select("team_management_activities.*, "+
+		Select("addon_teams_management_activities.*, "+
 			"COALESCE(actors.name, '') AS actor_name, COALESCE(actors.picture, '') AS actor_picture, "+
 			"COALESCE(targets.name, '') AS target_name, COALESCE(targets.picture, '') AS target_picture").
-		Joins("LEFT JOIN users AS actors ON actors.id = team_management_activities.actor_user_id").
-		Joins("LEFT JOIN users AS targets ON targets.id = team_management_activities.target_user_id").
-		Where("team_management_activities.team_id = ?", teamID)
+		Joins("LEFT JOIN users AS actors ON actors.id = addon_teams_management_activities.actor_user_id").
+		Joins("LEFT JOIN users AS targets ON targets.id = addon_teams_management_activities.target_user_id").
+		Where("addon_teams_management_activities.team_id = ?", teamID)
 	if before != 0 {
 		b, err := first[model.TeamManagementActivity](r.conn(ctx).Where("id = ? AND team_id = ?", before, teamID))
 		if errors.Is(err, ErrNotFound) {
@@ -959,19 +959,19 @@ func (r *repository) ListTeamActivities(ctx context.Context, teamID int64, limit
 		if err != nil {
 			return nil, err
 		}
-		q = q.Where("(team_management_activities.created_at < ? OR (team_management_activities.created_at = ? AND team_management_activities.id < ?))",
+		q = q.Where("(addon_teams_management_activities.created_at < ? OR (addon_teams_management_activities.created_at = ? AND addon_teams_management_activities.id < ?))",
 			b.CreatedAt, b.CreatedAt, b.ID)
 	}
-	err := q.Order("team_management_activities.created_at DESC, team_management_activities.id DESC").Limit(limit).Scan(&rows).Error
+	err := q.Order("addon_teams_management_activities.created_at DESC, addon_teams_management_activities.id DESC").Limit(limit).Scan(&rows).Error
 	return rows, err
 }
 
 // sharedWorkspace joins a workspace to its shares with teams: its own, or
 // its parent's for a fork, and only while the shared workspace is not
 // archived. A team's reads add workspace_shares.team_id = ?.
-const sharedWorkspace = "JOIN workspace_shares ON " +
-	"(workspace_shares.workspace_id = workspaces.id OR workspace_shares.workspace_id = workspaces.fork_of_id) " +
-	"JOIN workspaces AS shared ON shared.id = workspace_shares.workspace_id AND shared.archived_at IS NULL"
+const sharedWorkspace = "JOIN addon_teams_workspace_shares ON " +
+	"(addon_teams_workspace_shares.workspace_id = workspaces.id OR addon_teams_workspace_shares.workspace_id = workspaces.fork_of_id) " +
+	"JOIN workspaces AS shared ON shared.id = addon_teams_workspace_shares.workspace_id AND shared.archived_at IS NULL"
 
 // CanReadWorkspaceInTeam reports whether the user is in the team and the
 // workspace, not archived, is shared with it, itself or as a fork of a
@@ -990,11 +990,11 @@ func (r *repository) canReadInTeam(ctx context.Context, userID, teamID, workspac
 	var n int64
 	q := r.conn(ctx).Model(&model.Workspace{}).
 		Joins(sharedWorkspace).
-		Where("workspace_shares.team_id = ?", teamID).
-		Joins("JOIN team_members ON team_members.team_id = workspace_shares.team_id AND team_members.user_id = ?", userID).
+		Where("addon_teams_workspace_shares.team_id = ?", teamID).
+		Joins("JOIN addon_teams_members ON addon_teams_members.team_id = addon_teams_workspace_shares.team_id AND addon_teams_members.user_id = ?", userID).
 		Where("workspaces.id = ? AND workspaces.archived_at IS NULL", workspaceID)
 	if tasks {
-		q = q.Where("workspace_shares.hide_tasks = ?", false)
+		q = q.Where("addon_teams_workspace_shares.hide_tasks = ?", false)
 	}
 	err := q.Count(&n).Error
 	return n > 0, err
@@ -1007,14 +1007,14 @@ func (r *repository) ListTeamWorkspaces(ctx context.Context, teamID int64) ([]Te
 	rows := []TeamWorkspaceRow{}
 	err := r.conn(ctx).Model(&model.Workspace{}).
 		Select("workspaces.id, workspaces.name, workspaces.fork_of_id, workspaces.user_id, "+
-			"workspace_shares.team_workspace_id, team_workspaces.name AS shared_name, "+
-			"users.name AS owner_name, users.picture AS owner_picture, workspace_shares.hide_tasks").
+			"addon_teams_workspace_shares.team_workspace_id, addon_teams_workspaces.name AS shared_name, "+
+			"users.name AS owner_name, users.picture AS owner_picture, addon_teams_workspace_shares.hide_tasks").
 		Joins(sharedWorkspace).
-		Where("workspace_shares.team_id = ?", teamID).
-		Joins("JOIN team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id").
+		Where("addon_teams_workspace_shares.team_id = ?", teamID).
+		Joins("JOIN addon_teams_workspaces ON addon_teams_workspaces.id = addon_teams_workspace_shares.team_workspace_id").
 		Joins("LEFT JOIN users ON users.id = workspaces.user_id").
 		Where("workspaces.archived_at IS NULL").
-		Order("team_workspaces.name_key ASC, workspaces.name ASC, workspaces.id ASC").
+		Order("addon_teams_workspaces.name_key ASC, workspaces.name ASC, workspaces.id ASC").
 		Scan(&rows).Error
 	return rows, err
 }
