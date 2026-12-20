@@ -28,6 +28,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
@@ -48,6 +49,9 @@ type addOnRepo interface {
 	GetPanoDoc(ctx context.Context, userID, id int64, now time.Time) (model.PanoDoc, error)
 	PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error)
 	GetSession(ctx context.Context, id, userID int64) (model.Session, error)
+	SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error)
+	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
+	CountUsers(ctx context.Context) (int64, error)
 }
 
 // addOnPubSub is the event bus an add-on's host reads and counts on.
@@ -104,21 +108,27 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
 		},
-		Events:     s.events,
-		Snapshot:   s.snapshot,
-		Workspace:  s.workspace,
-		Tasks:      reads.Tasks,
-		Task:       reads.Task,
-		TaskPlan:   reads.TaskPlan,
-		Attachment: reads.Attachment,
-		TaskStats:  reads.TaskStats,
-		Memories:   reads.Memories,
-		Memory:     reads.Memory,
-		PanoDoc:    reads.PanoDoc,
-		PanoFile:   reads.PanoFile,
-		Email:      s.email,
-		Seal:       s.seal,
-		Open:       s.open,
+		Events:      s.events,
+		Snapshot:    s.snapshot,
+		Workspace:   s.workspace,
+		Tasks:       reads.Tasks,
+		Task:        reads.Task,
+		TaskPlan:    reads.TaskPlan,
+		Attachment:  reads.Attachment,
+		TaskStats:   reads.TaskStats,
+		Memories:    reads.Memories,
+		Memory:      reads.Memory,
+		PanoDoc:     reads.PanoDoc,
+		PanoFile:    reads.PanoFile,
+		Email:       s.email,
+		Mail:        s.mail,
+		MailOn:      func() bool { return s.mailer != nil },
+		Users:       reads.Users,
+		UserByEmail: reads.UserByEmail,
+		LockUser:    lockUser,
+		Seats:       reads.Seats,
+		Seal:        s.seal,
+		Open:        s.open,
 		HTTPClient: func(o addon.HTTPOptions) *http.Client {
 			return egress.GuardedClient(o.Timeout, o.AllowPrivateNetworks)
 		},
@@ -225,7 +235,7 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 // taskReads are the host's task reads, over the controller as it is when
 // one runs: it is made after the hosts. Team mode reads through them too.
 func (s *addOnServices) taskReads() addonread.Reads {
-	return addonread.New(func() addonread.Owner { return s.workspaces }, s.repo)
+	return addonread.New(func() addonread.Owner { return s.workspaces }, s.repo, s.cfg.LicenseSvc)
 }
 
 // addOnError is a server's error as an add-on reads it: not found as
@@ -422,6 +432,24 @@ func (s addOnServices) email(ctx context.Context, userID int64, subject, body st
 		return nil
 	}
 	return s.mailer.Send(ctx, smtp.SendRequest{To: []string{u.Email}, Subject: subject, Body: body})
+}
+
+// mail sends a plain text email to any address; addon.ErrMailOff when the
+// server sends none.
+func (s *addOnServices) mail(ctx context.Context, to, subject, body string) error {
+	if s.mailer == nil {
+		return addon.ErrMailOff
+	}
+	return s.mailer.Send(ctx, smtp.SendRequest{To: []string{to}, Subject: subject, Body: body})
+}
+
+// lockUser holds an account's row until tx ends, as team code locks one.
+func lockUser(tx *gorm.DB, userID int64) error {
+	err := base.LockUser(tx, userID)
+	if errors.Is(err, base.ErrNotFound) {
+		return addon.ErrNotFound
+	}
+	return err
 }
 
 // seal encrypts a secret with the server's key, its nonce in front.

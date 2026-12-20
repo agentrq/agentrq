@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Package addonread makes addon.Host's reads of a workspace's tasks and
-// memories, and of an account's Pano docs. Each reads as the
+// memories, of an account's Pano docs, and of the accounts themselves. Each reads as the
 // workspace's owner, through the controller the REST API calls, and answers
 // the body that API answers. They check no access: an add-on reads only what
 // its own check allowed. Team mode reads a teammate's tasks, memories and
@@ -20,6 +20,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -36,21 +37,26 @@ type Owner interface {
 	GetPanoFile(ctx context.Context, req entity.GetPanoFileRequest) (*entity.GetAttachmentResponse, error)
 }
 
-// Workspaces finds a workspace's owner.
-type Workspaces interface {
+// Repository finds a workspace's owner, and reads accounts.
+type Repository interface {
 	SystemGetWorkspace(ctx context.Context, id int64) (model.Workspace, error)
+	SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error)
+	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
+	CountUsers(ctx context.Context) (int64, error)
 }
 
-// Reads are the task reads over the owner's controller, which owner returns
+// Reads are the reads over the owner's controller, which owner returns
 // when a read runs: the server makes it after the add-ons' hosts.
 type Reads struct {
-	owner      func() Owner
-	workspaces Workspaces
+	owner   func() Owner
+	repo    Repository
+	license license.Limiter
 }
 
-// New returns the reads over the controller owner returns.
-func New(owner func() Owner, workspaces Workspaces) Reads {
-	return Reads{owner: owner, workspaces: workspaces}
+// New returns the reads over the controller owner returns, the repository
+// and the server's license; a nil license limits nothing.
+func New(owner func() Owner, repo Repository, l license.Limiter) Reads {
+	return Reads{owner: owner, repo: repo, license: l}
 }
 
 // Error is a server's error as an add-on reads it: not found as
@@ -70,7 +76,7 @@ func Error(err error) error {
 // ownerOf is the id the owner's reads take, of the account that owns the
 // workspace; addon.ErrNotFound when there is none, or it was deleted.
 func (r Reads) ownerOf(ctx context.Context, workspaceID int64) (string, error) {
-	w, err := r.workspaces.SystemGetWorkspace(ctx, workspaceID)
+	w, err := r.repo.SystemGetWorkspace(ctx, workspaceID)
 	if errors.Is(err, entity.ErrNotFound) || err == nil && w.UserID == 0 {
 		return "", addon.ErrNotFound
 	}
@@ -196,4 +202,48 @@ func (r Reads) PanoFile(ctx context.Context, userID, docID, fileID int64) (addon
 		return addon.File{}, Error(err)
 	}
 	return addon.File{Filename: rs.Filename, MimeType: rs.MimeType, Data: rs.Data}, nil
+}
+
+func userOf(u model.User) addon.User {
+	return addon.User{ID: u.ID, Name: u.Name, Email: u.Email, Picture: u.Picture}
+}
+
+// Users is Host.Users.
+func (r Reads) Users(ctx context.Context, ids []int64) (map[int64]addon.User, error) {
+	us, err := r.repo.SystemListUsers(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]addon.User, len(us))
+	for _, u := range us {
+		out[u.ID] = userOf(u)
+	}
+	return out, nil
+}
+
+// UserByEmail is Host.UserByEmail.
+func (r Reads) UserByEmail(ctx context.Context, email string) (addon.User, error) {
+	u, err := r.repo.FindUserByEmailFold(ctx, email)
+	if errors.Is(err, entity.ErrNotFound) {
+		return addon.User{}, addon.ErrNotFound
+	}
+	if err != nil {
+		return addon.User{}, err
+	}
+	return userOf(u), nil
+}
+
+// Seats is Host.Seats: the license's user limit as it stands for ctx, and
+// the accounts, counted only when there is a limit.
+func (r Reads) Seats(ctx context.Context) (addon.Seats, error) {
+	s := addon.Seats{Max: license.LimitsOf(ctx, r.license).MaxUsers}
+	if s.Max <= 0 {
+		return s, nil
+	}
+	n, err := r.repo.CountUsers(ctx)
+	if err != nil {
+		return addon.Seats{}, err
+	}
+	s.Taken = n
+	return s, nil
 }
