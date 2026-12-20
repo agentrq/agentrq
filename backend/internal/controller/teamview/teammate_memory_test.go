@@ -6,8 +6,10 @@ package teamview
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -28,32 +30,33 @@ func (f *fake) CanReadWorkspaceInTeam(_ context.Context, userID, teamID, workspa
 	return userID == 2 && !unreadable[f][[2]int64{teamID, workspaceID}], nil
 }
 
-func (f *fake) ListMemories(_ context.Context, req entity.ListMemoriesRequest) (*entity.ListMemoriesResponse, error) {
-	memoryReads[f] = append(memoryReads[f], req.UserID+"/"+monoflake.ID(req.WorkspaceID).String())
-	if err := f.err("ListMemories"); err != nil {
+func (r hostReads) Memories(_ context.Context, workspaceID int64) (json.RawMessage, error) {
+	memoryReads[r.f] = append(memoryReads[r.f], read(workspaceID))
+	if err := r.f.err("Memories"); err != nil {
 		return nil, err
 	}
-	return &entity.ListMemoriesResponse{Memories: []entity.Memory{{ID: 7, WorkspaceID: req.WorkspaceID, Name: "memory.md", SizeBytes: 5}}}, nil
+	return json.RawMessage(`{"memories":[{"id":"` + monoflake.ID(7).String() + `","name":"memory.md","sizeBytes":5}]}`), nil
 }
 
-func (f *fake) GetMemory(_ context.Context, req entity.GetMemoryRequest) (*entity.GetMemoryResponse, error) {
-	memoryReads[f] = append(memoryReads[f], req.UserID+"/"+monoflake.ID(req.WorkspaceID).String()+"/"+req.Name)
-	if err := f.err("GetMemory"); err != nil {
+func (r hostReads) Memory(_ context.Context, workspaceID int64, name string) (json.RawMessage, error) {
+	memoryReads[r.f] = append(memoryReads[r.f], read(workspaceID, name))
+	if err := r.f.err("Memory"); err != nil {
 		return nil, err
 	}
-	return &entity.GetMemoryResponse{Memory: entity.Memory{ID: 7, WorkspaceID: req.WorkspaceID, Name: req.Name, Content: "notes"}}, nil
+	return json.RawMessage(`{"memory":{"id":"` + monoflake.ID(7).String() + `","name":"` + name + `","content":"notes"}}`), nil
 }
 
-func owner(userID, workspaceID int64, name ...string) string {
-	s := monoflake.ID(userID).String() + "/" + monoflake.ID(workspaceID).String()
+// read is a read of a workspace's memories, or of one of them.
+func read(workspaceID int64, name ...string) string {
+	s := monoflake.ID(workspaceID).String()
 	for _, n := range name {
 		s += "/" + n
 	}
 	return s
 }
 
-// A teammate's memories are read as their owner reads them, from the
-// teammate's own workspace, and a read of one is counted.
+// A teammate's memories are read from the teammate's own workspace, as its
+// owner reads them, and a read of one is counted.
 func TestReadTeammateMemory(t *testing.T) {
 	f, c := newFake()
 	ctx := context.Background()
@@ -61,17 +64,17 @@ func TestReadTeammateMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Memories) != 1 || list.Memories[0].Name != "memory.md" {
-		t.Fatalf("list = %+v, want alice's memory.md", list.Memories)
+	if !strings.Contains(string(list), `"name":"memory.md"`) {
+		t.Fatalf("list = %s, want alice's memory.md", list)
 	}
 	got, err := c.GetTeammateMemory(ctx, 2, 200, 100, "memory.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Memory.Content != "notes" {
-		t.Fatalf("memory = %+v, want alice's notes", got.Memory)
+	if !strings.Contains(string(got), `"content":"notes"`) {
+		t.Fatalf("memory = %s, want alice's notes", got)
 	}
-	want := []string{owner(1, 100), owner(1, 100, "memory.md")}
+	want := []string{read(100), read(100, "memory.md")}
 	if !reflect.DeepEqual(memoryReads[f], want) {
 		t.Fatalf("owner reads %v, want %v", memoryReads[f], want)
 	}
@@ -136,15 +139,15 @@ func TestReadTeammateMemoryOnlyOfTeammates(t *testing.T) {
 // Every failure is passed on, as it is, and nothing is counted.
 func TestReadTeammateMemoryFailures(t *testing.T) {
 	ctx := context.Background()
-	for _, fail := range []string{"GetWorkspace", "ListTeamPeerWorkspaces", "CanReadWorkspaceInTeam", "ListMemories", "GetMemory"} {
+	for _, fail := range []string{"GetWorkspace", "ListTeamPeerWorkspaces", "CanReadWorkspaceInTeam", "Memories", "Memory"} {
 		f, c := newFake()
 		f.fail = fail
 		_, errList := c.ListTeammateMemoryNames(ctx, 2, 200, 100)
 		_, errGet := c.GetTeammateMemory(ctx, 2, 200, 100, "memory.md")
-		if fail != "GetMemory" && !errors.Is(errList, errBoom) {
+		if fail != "Memory" && !errors.Is(errList, errBoom) {
 			t.Errorf("list, %s: %v, want %v", fail, errList, errBoom)
 		}
-		if fail != "ListMemories" && !errors.Is(errGet, errBoom) {
+		if fail != "Memories" && !errors.Is(errGet, errBoom) {
 			t.Errorf("get, %s: %v, want %v", fail, errGet, errBoom)
 		}
 		if errGet != nil && len(f.published) != 0 {

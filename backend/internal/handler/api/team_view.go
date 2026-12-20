@@ -182,11 +182,8 @@ func (h *handler) listTeammateMemoryNames() fiber.Handler {
 	return teamRoute(teamPathTeammateWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.teamView.ListTeammateMemoryNames(ctx, sessionUser(c), ids[0], ids[1])
-		if err != nil {
-			return nil, err
-		}
-		return mapper.FromListMemoriesResponseEntityToHTTPResponse(rs), nil
+		// The body is the owner's memory list, as their own route answers it.
+		return h.teamView.ListTeammateMemoryNames(ctx, sessionUser(c), ids[0], ids[1])
 	})
 }
 
@@ -198,11 +195,7 @@ func (h *handler) getTeammateMemory() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.teamView.GetTeammateMemory(ctx, sessionUser(c), ids[0], ids[1], name)
-		if err != nil {
-			return nil, err
-		}
-		return mapper.FromGetMemoryResponseEntityToHTTPResponse(rs), nil
+		return h.teamView.GetTeammateMemory(ctx, sessionUser(c), ids[0], ids[1], name)
 	})
 }
 

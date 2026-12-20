@@ -77,6 +77,8 @@ func init() {
     workspace's tasks read as its owner reads them, each the body the REST
     API answers (`ErrNotFound` for what is not there). They check no access:
     read only what the add-on's own check allowed.
+  - `Memories` and `Memory`, a workspace's memories read the same way: the
+    list without content, and one with it.
   - `Email`, a plain text email to an account, when the server sends email.
   - `Seal` and `Open`, for a secret the add-on must read back: the key stays
     in the server.
