@@ -211,11 +211,39 @@ func FromTeamPanoDocEntitiesToHTTPResponse(es []entity.TeamPanoDoc) []byte {
 	return b
 }
 
-// FromTeamPanoDocEntityToHTTPResponse renders one Pano doc shared with a
-// team.
-func FromTeamPanoDocEntityToHTTPResponse(e entity.TeamPanoDoc) []byte {
-	b, _ := json.Marshal(view.TeamPanoDocResponse{Doc: fromTeamPanoDocEntity(e)})
+// FromTeamPanoDocBodyToHTTPResponse renders one Pano doc shared with a
+// team, from its owner's body, as the team reads it: without its comments,
+// linked tasks or the workspaces that wrote it, and with each file linked
+// through the team's route.
+func FromTeamPanoDocBodyToHTTPResponse(e entity.TeamPanoDocBody) []byte {
+	// The owner's own body, read back into the view it was encoded from.
+	var rs view.PanoDocResponse
+	_ = json.Unmarshal(e.Doc, &rs)
+	d := rs.Doc
+	d.Comments, d.Tasks = nil, nil
+	d.CreatedByWorkspaceID, d.UpdatedByWorkspaceID = "", ""
+	d.Files = teamPanoFiles(d.Files, e.TeamID, d.ID)
+	d.Attachments = teamPanoFiles(d.Attachments, e.TeamID, d.ID)
+	b, _ := json.Marshal(view.TeamPanoDocResponse{Doc: view.TeamPanoDoc{
+		PanoDoc: d, OwnerID: id62(e.OwnerID), OwnerName: e.OwnerName, OwnerPicture: e.OwnerPicture,
+	}})
 	return b
+}
+
+// teamPanoFiles are a shared doc's files, each linked by team teamID's route
+// to it and naming no workspace. The public link has no session, so it
+// would outlive the share.
+func teamPanoFiles(fs []view.PanoFile, teamID int64, docID string) []view.PanoFile {
+	if len(fs) == 0 {
+		return fs
+	}
+	out := make([]view.PanoFile, len(fs))
+	for i, f := range fs {
+		f.URL = "/api/v1/teams/" + id62(teamID) + "/pano/" + docID + "/files/" + f.ID
+		f.WorkspaceID = ""
+		out[i] = f
+	}
+	return out
 }
 
 // FromSetTeamWorkspaceRequestViewToEntity is what a request sets on the team
