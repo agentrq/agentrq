@@ -392,6 +392,32 @@ func TestAddOnConsentLabels(t *testing.T) {
 	}
 }
 
+// A workspace's agent reads every add-on's texts, in the order they
+// registered; any failure stops the read, and with none there is no reader.
+func TestAddOnWorkspaceTexts(t *testing.T) {
+	ctx := context.Background()
+	give := func(name string, err error) func(context.Context, int64) ([]addon.WorkspaceText, error) {
+		return func(_ context.Context, workspaceID int64) ([]addon.WorkspaceText, error) {
+			return []addon.WorkspaceText{{SourceName: name, SourceID: workspaceID}}, err
+		}
+	}
+	if addOnWorkspaceTexts([]builtAddOn{{name: "a"}}) != nil {
+		t.Error("a reader with no add-on texts")
+	}
+	read := addOnWorkspaceTexts([]builtAddOn{{name: "a", parts: addon.Parts{WorkspaceTexts: give("a", nil)}}, {name: "b"}, {name: "c", parts: addon.Parts{WorkspaceTexts: give("c", nil)}}})
+	texts, err := read(ctx, 7)
+	if err != nil || len(texts) != 2 || texts[0].SourceName != "a" || texts[1].SourceName != "c" || texts[1].SourceID != 7 {
+		t.Errorf("texts %+v, %v", texts, err)
+	}
+	boom := errors.New("boom")
+	if _, err := addOnWorkspaceTexts([]builtAddOn{{name: "a", parts: addon.Parts{WorkspaceTexts: give("a", boom)}}})(ctx, 7); !errors.Is(err, boom) {
+		t.Errorf("a failing add-on: %v", err)
+	}
+	if addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{WorkspaceTexts: give("a", nil)}}}).WorkspaceTexts == nil {
+		t.Error("crud reads no add-on texts")
+	}
+}
+
 func TestAddOnPartsOfEachServer(t *testing.T) {
 	var heard []string
 	hear := func(name string) func(context.Context, addon.Message) {

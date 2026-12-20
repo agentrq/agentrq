@@ -34,6 +34,9 @@ type AddOns struct {
 	// ConsentLabels are what the add-ons write beside workspaces on the OAuth
 	// consent page, in the order they registered.
 	ConsentLabels []addon.ConsentLabels
+	// WorkspaceTexts are the missions and notes the add-ons give a
+	// workspace's agent, as Parts.WorkspaceTexts answers them; nil, none.
+	WorkspaceTexts func(ctx context.Context, workspaceID int64) ([]addon.WorkspaceText, error)
 }
 
 // seatsTaken counts the seats a license's user limit holds apart from

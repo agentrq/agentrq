@@ -272,6 +272,29 @@ type Parts struct {
 	// ConsentLabels are what the OAuth consent page writes beside an
 	// account's workspaces; nil writes none.
 	ConsentLabels *ConsentLabels
+	// WorkspaceTexts are the missions and self-learning notes a workspace's
+	// agent may read in place of the workspace's own, such as those of the
+	// team workspaces it is shared into; workspaceID is the workspace whose
+	// content it is, a fork's parent. The workspace page shows them all; its
+	// agent reads the last in use of each.
+	WorkspaceTexts func(ctx context.Context, workspaceID int64) ([]WorkspaceText, error)
+}
+
+// WorkspaceText is a mission and self-learning note a workspace's agent may
+// read in place of the workspace's own, with where they come from as the
+// workspace page names it: a source, such as a team workspace, in a group,
+// such as its team.
+type WorkspaceText struct {
+	GroupID              int64
+	GroupName            string
+	SourceID             int64
+	SourceName           string
+	Mission              string
+	SelfLearningLoopNote string
+	// MissionInUse and SelfLearningLoopNoteInUse are what the agent reads
+	// in place of the workspace's own.
+	MissionInUse              bool
+	SelfLearningLoopNoteInUse bool
 }
 
 // ConsentLabels are what the OAuth consent page writes beside each of an

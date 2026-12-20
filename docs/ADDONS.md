@@ -156,6 +156,10 @@ func init() {
     account's workspaces (`Labels`, by workspace id), the word shown for one
     that could mislead (`Unnamed`), and what they name for its search
     (`Find`: "team" reads "Find a workspace or team").
+  - `WorkspaceTexts`, missions and self-learning notes a workspace's agent
+    may read in place of the workspace's own, such as its team workspace's,
+    each named by where it comes from. The workspace page shows them all;
+    the agent reads the last one in use of each.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (the user owns it; a fork is its forker's own workspace), and a route
