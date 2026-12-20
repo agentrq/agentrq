@@ -11,7 +11,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
 
 import LaunchTargetInput from '../src/components/LaunchTargetInput.vue'
-import { MACHINE_ICON, WORKSPACE_ICON } from '../src/composables/useTeamMode'
+import { MACHINE_ICON, WORKSPACE_ICON } from '../src/utils/icons'
 
 const WORKSPACES = [
   { id: 'w1', name: 'ops', ready: true, note: '/srv/ops' },
