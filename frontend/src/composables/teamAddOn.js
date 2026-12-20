@@ -13,6 +13,7 @@ import TeamPanoShare from '../components/TeamPanoShare.vue';
 import TeamSharingTab from '../components/TeamSharingTab.vue';
 import TeamTextNotice from '../components/TeamTextNotice.vue';
 import teamSkillGroup from './teamSkillGroup';
+import { TEAM_ID, teamWebMCP } from '../webmcp/teamTools';
 import { teamTextInUse } from './useTeamTexts';
 
 const SHARING_ICON = 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z';
@@ -28,6 +29,10 @@ export default {
   // workspace's teamTexts.
   agentText: (answer, key) => teamTextInUse(answer?.teamTexts, key)?.[key] ?? null,
   workspaceTextNotices: [TeamTextNotice],
+  // The team tools of the WebMCP catalogue, and the team ID field every
+  // add-on's tools name a team with.
+  webmcp: teamWebMCP,
+  webmcpKit: { TEAM_ID },
   // The team skills a workspace reaches, and giving yours to the team.
   skillGroups: [teamSkillGroup],
   // A teammate's memory, in a team workspace, read on a workspace's memory page.

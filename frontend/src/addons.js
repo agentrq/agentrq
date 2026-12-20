@@ -85,6 +85,8 @@
  *   src/utils/textLinks.js. Installed once the add-ons on are known.
  * - `webmcp(kit)`: what it adds to the WebMCP catalogue, given its building
  *   blocks, see `addOnWebMCP` below.
+ * - `webmcpKit`: building blocks it gives every add-on's `webmcp(kit)`, such
+ *   as core's team code's `TEAM_ID`.
  */
 import { computed, ref } from 'vue'
 
@@ -310,6 +312,16 @@ export function triggerTargets(addOns) {
 // The WebMCP additions when there are none: nothing to add, and the words that
 // end the sentences an add-on would go on with.
 const NO_WEBMCP = {
+  gitReads: () => ({}),
+  gitReadsText: '',
+  gitReadFields: {},
+  gitWrites: () => ({}),
+  gitWritesText: '',
+  gitWriteFields: {},
+  gitWritePage: () => null,
+  navigateTabsText: '',
+  navigatePagesText: '',
+  navigateText: '',
   teamPages: [],
   teamReads: () => ({}),
   teamReadsText: '',
@@ -327,15 +339,35 @@ const NO_WEBMCP = {
 
 /**
  * What the add-ons that are on add to the WebMCP catalogue, each given its
- * building blocks `kit`: their tools, their actions on readTeams and
- * manageTeam, and the words and fields that name them, joined in order.
+ * building blocks `kit` and the blocks the add-ons give it (`webmcpKit`):
+ * their tools, their actions on readTeams and manageTeam, and the words and
+ * fields that name them, joined in order. Core's built-in ones (`builtIn`)
+ * come first, and are given in `kit.addOns` what the others add: core's team
+ * code holds readTeams and manageTeam (src/webmcp/teamTools.js).
  */
-export function addOnWebMCP(addOns, kit) {
-  const parts = addOns.filter((a) => a.webmcp).map((a) => ({ ...NO_WEBMCP, ...a.webmcp(kit) }))
+export function addOnWebMCP(addOns, kit, builtIn = []) {
+  const blocks = { ...kit, ...Object.assign({}, ...[...builtIn, ...addOns].map((a) => a.webmcpKit)) }
+  const partsOf = (list, k) => list.filter((a) => a.webmcp).map((a) => ({ ...NO_WEBMCP, ...a.webmcp(k) }))
+  const own = partsOf(addOns, blocks)
+  return joinWebMCP([...partsOf(builtIn, { ...blocks, addOns: joinWebMCP(own) }), ...own])
+}
+
+function joinWebMCP(parts) {
   const text = (key) => parts.map((p) => p[key]).join('')
   const fields = (key) => Object.assign({}, ...parts.map((p) => p[key]))
   const calls = (key) => (api) => Object.assign({}, ...parts.map((p) => p[key](api)))
   return {
+    gitReads: calls('gitReads'),
+    gitReadsText: text('gitReadsText'),
+    gitReadFields: fields('gitReadFields'),
+    gitWrites: calls('gitWrites'),
+    gitWritesText: text('gitWritesText'),
+    gitWriteFields: fields('gitWriteFields'),
+    // The first part's page for the action, else none.
+    gitWritePage: (input) => parts.reduce((page, p) => page ?? p.gitWritePage(input), null),
+    navigateTabsText: text('navigateTabsText'),
+    navigatePagesText: text('navigatePagesText'),
+    navigateText: text('navigateText'),
     teamPages: parts.flatMap((p) => p.teamPages),
     teamReads: calls('teamReads'),
     teamReadsText: text('teamReadsText'),
