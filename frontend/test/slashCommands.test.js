@@ -11,10 +11,14 @@ import {
   matchCommands,
   mergeCommands,
   skillCommands,
-  teamSkillCommands,
   useSkillCommands,
   useSlashCommands,
 } from '../src/composables/useSlashCommands'
+import teamSkillGroup, { teamSkillCommands } from '../src/composables/teamSkillGroup'
+import { TEAM_ICON } from '../src/utils/icons'
+
+// The team skill group, read through `loadTeam`.
+const teamGroup = (loadTeam) => [{ ...teamSkillGroup, load: loadTeam }]
 
 const COMMANDS = [
   { name: 'compact', description: 'Shorten the context' },
@@ -323,7 +327,7 @@ describe('skills in the menu', () => {
     const id = ref('ws1')
     const resolvers = {}
     const load = (ws) => new Promise((r) => { resolvers[ws] = r })
-    const commands = useSkillCommands(id, { load, loadTeam: () => ({ skills: [] }) })
+    const commands = useSkillCommands(id, { load, groups: () => teamGroup(() => ({ skills: [] })) })
     id.value = 'ws2'
     await nextTick()
     // The older answer arrives last and must not replace the newer one.
@@ -337,10 +341,10 @@ describe('skills in the menu', () => {
   it('has no skills without a workspace, or when the load fails', async () => {
     const load = vi.fn().mockRejectedValue(new Error('down'))
     const loadTeam = vi.fn().mockResolvedValue({ skills: [TEAM[0]] })
-    expect(useSkillCommands(ref(''), { load, loadTeam }).value).toEqual([])
+    expect(useSkillCommands(ref(''), { load, groups: () => teamGroup(loadTeam) }).value).toEqual([])
     expect(load).not.toHaveBeenCalled()
     expect(loadTeam).not.toHaveBeenCalled()
-    const failed = useSkillCommands('ws1', { load, loadTeam })
+    const failed = useSkillCommands('ws1', { load, groups: () => teamGroup(loadTeam) })
     await new Promise((r) => setTimeout(r))
     expect(failed.value).toEqual([])
   })
@@ -359,31 +363,35 @@ describe('skills in the menu', () => {
   })
 
   it('offers the team skills the workspace is opted into, not those it is out of or that clash', () => {
-    expect(teamSkillCommands(TEAM)).toEqual([
-      { name: 'deploy', description: 'Ship it', skill: true, team: true },
-      { name: 'bare', description: '', skill: true, team: true },
+    expect(teamSkillCommands({ skills: TEAM })).toEqual([
+      { name: 'deploy', description: 'Ship it', skill: true, icon: TEAM_ICON, iconLabel: 'Team skill' },
+      { name: 'bare', description: '', skill: true, icon: TEAM_ICON, iconLabel: 'Team skill' },
     ])
     expect(teamSkillCommands(undefined)).toEqual([])
+    expect(teamSkillCommands({})).toEqual([])
   })
 
   it('adds the team skills after the workspace\'s own, the own one winning a shared name', async () => {
     const load = vi.fn().mockResolvedValue({ skills: [{ name: 'bare', description: 'mine', workspaceEnabled: true }] })
     const loadTeam = vi.fn().mockResolvedValue({ skills: TEAM })
-    const commands = useSkillCommands('ws1', { load, loadTeam })
+    const commands = useSkillCommands('ws1', { load, groups: () => teamGroup(loadTeam) })
     await new Promise((r) => setTimeout(r))
     expect(loadTeam).toHaveBeenCalledWith('ws1')
     expect(commands.value).toEqual([
       { name: 'bare', description: 'mine', skill: true },
-      { name: 'deploy', description: 'Ship it', skill: true, team: true },
+      { name: 'deploy', description: 'Ship it', skill: true, icon: TEAM_ICON, iconLabel: 'Team skill' },
     ])
   })
 
   it('keeps the own skills when the team skills cannot be read', async () => {
     const load = vi.fn().mockResolvedValue({ skills: [{ name: 'x', workspaceEnabled: true }] })
-    const rejected = useSkillCommands('ws1', { load, loadTeam: vi.fn().mockRejectedValue(new Error('down')) })
-    const thrown = useSkillCommands('ws1', { load, loadTeam: () => { throw new Error('no team') } })
+    const rejected = useSkillCommands('ws1', { load, groups: () => teamGroup(vi.fn().mockRejectedValue(new Error('down'))) })
+    const thrown = useSkillCommands('ws1', { load, groups: () => teamGroup(() => { throw new Error('no team') }) })
+    // Nor when the groups themselves cannot be read.
+    const noGroups = useSkillCommands('ws1', { load, groups: () => { throw new Error('no add-ons') } })
     await new Promise((r) => setTimeout(r))
     expect(rejected.value.map((c) => c.name)).toEqual(['x'])
     expect(thrown.value.map((c) => c.name)).toEqual(['x'])
+    expect(noGroups.value.map((c) => c.name)).toEqual(['x'])
   })
 })

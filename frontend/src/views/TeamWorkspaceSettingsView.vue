@@ -38,7 +38,7 @@
               </div>
               <TeamWorkspaceSkills :team-workspace-id="teamWorkspaceId" />
             </section>
-            <WorkspaceGitSync v-else-if="tab === 'git'" :team-id="teamId" :team-workspace-id="teamWorkspaceId" />
+            <TeamWorkspaceGitSync v-else-if="tab === 'git'" :team-id="teamId" :team-workspace-id="teamWorkspaceId" />
           </div>
         </div>
       </div>
@@ -56,7 +56,7 @@ import { gitHosts } from '../composables/useGitHosts';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import TeamWorkspaceSkills from '../components/TeamWorkspaceSkills.vue';
 import TeamWorkspaceTexts from '../components/TeamWorkspaceTexts.vue';
-import WorkspaceGitSync from '../components/WorkspaceGitSync.vue';
+import TeamWorkspaceGitSync from '../components/TeamWorkspaceGitSync.vue';
 
 const GENERAL = { id: 'general', label: 'General', icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z' };
 const SKILLS = { id: 'skills', label: 'Skills', icon: 'M12 11.5v9M12 11.5c-2-1.3-4.5-2-7.5-2V19c3 0 5.5.7 7.5 2M12 11.5c2-1.3 4.5-2 7.5-2V19c-3 0-5.5.7-7.5 2M15.5 1.5c.3 1.6 1.4 2.7 3 3-1.6.3-2.7 1.4-3 3-.3-1.6-1.4-2.7-3-3 1.6-.3 2.7-1.4 3-3zM8 3.5c.2.9.6 1.3 1.5 1.5-.9.2-1.3.6-1.5 1.5-.2-.9-.6-1.3-1.5-1.5.9-.2 1.3-.6 1.5-1.5z' };
