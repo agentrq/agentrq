@@ -20,7 +20,7 @@ import (
 )
 
 func teamSkill(on bool) *entity.TeamSkill {
-	return &entity.TeamSkill{Skill: entity.Skill{ID: 50, Name: "tdd", Files: []entity.SkillFile{{Path: "SKILL.md"}, {Path: "b.md"}}},
+	return &entity.TeamSkill{Skill: entity.TeamSkillInfo{ID: 50, Name: "tdd", Files: []entity.TeamSkillFile{{Path: "SKILL.md"}, {Path: "b.md"}}},
 		TeamWorkspaceID: 40, TeamWorkspaceName: "Backend", On: on}
 }
 
@@ -46,8 +46,8 @@ func TestSkillStore_SearchMergesTheTeamsSkills(t *testing.T) {
 	f := &fakeSkillCrud{
 		skills: []entity.Skill{{Name: "review", Description: "own review"}, {Name: "tdd", Description: "own tdd"}},
 		teamSkills: []entity.TeamSkill{
-			{Skill: entity.Skill{Name: "tdd", Description: "team tdd"}, TeamWorkspaceName: "Backend"},
-			{Skill: entity.Skill{Name: "deploy", Description: "team deploy"}, TeamWorkspaceName: "Backend"},
+			{Skill: entity.TeamSkillInfo{Name: "tdd", Description: "team tdd"}, TeamWorkspaceName: "Backend"},
+			{Skill: entity.TeamSkillInfo{Name: "deploy", Description: "team deploy"}, TeamWorkspaceName: "Backend"},
 		},
 	}
 	got, total, err := newSkillStore(f).SearchSkills(ctx, " de ", 0, 0)
@@ -71,7 +71,7 @@ func TestSkillStore_SearchMergesTheTeamsSkills(t *testing.T) {
 	if got, total, _ := newSkillStore(f).SearchSkills(ctx, "", 500, 0); len(got) != crud.MaxSkillSearchLimit || total != crud.MaxSkillSearchLimit+7 {
 		t.Errorf("a limit over the most gave %d of %d, want %d", len(got), total, crud.MaxSkillSearchLimit)
 	}
-	g := &fakeSkillCrud{teamSkills: []entity.TeamSkill{{Skill: entity.Skill{Name: "x"}}}}
+	g := &fakeSkillCrud{teamSkills: []entity.TeamSkill{{Skill: entity.TeamSkillInfo{Name: "x"}}}}
 	calls := 0
 	failing := &secondSearchFails{fakeSkillCrud: g, calls: &calls}
 	if _, _, err := (&skillStore{crud: failing, workspaceID: 7, userID: "owner", groups: teamparts.WorkspaceSkills(func() teamparts.TeamSkills { return failing })}).SearchSkills(ctx, "", 0, 0); refusalText(err) != "second" {
