@@ -284,6 +284,48 @@ type Parts struct {
 	// as that owner, less what only the owner sees: its tasks, the
 	// workspaces that wrote it, its comments and its file links.
 	PanoAccess func(ctx context.Context, userID, docID int64) (ownerID int64, err error)
+	// WorkspaceMemory lets a workspace's agent read other workspaces'
+	// memory beside its own, as a team workspace's members read each
+	// other's. One add-on's alone: the first registered that gives one.
+	WorkspaceMemory *WorkspaceMemory
+}
+
+// WorkspaceMemory is how a workspace's agent reads other workspaces' memory
+// beside its own, through its memory tool and its Git Sync.
+type WorkspaceMemory struct {
+	// Peers are the workspaces whose memory the agent of userID's workspace
+	// reads, its own among them; workspaceID is the workspace whose content
+	// it is, a fork's parent. With none, its memory is its own alone. With
+	// some, memory.md loads as Index builds it and cannot be saved, and Git
+	// Sync pushes each peer's memory with the workspace's.
+	Peers func(ctx context.Context, userID, workspaceID int64) ([]MemoryPeer, error)
+	// Index is memory.md built from peers; own is the agent's own workspace.
+	Index func(peers []MemoryPeer, own int64) string
+	// Readable is the peer, by its workspace id, whose memory the agent of
+	// userID's workspace may read now as "<workspaceId>/<name>";
+	// ErrNotFound when it may not.
+	Readable func(ctx context.Context, userID, workspaceID, peerID int64) (MemoryPeer, error)
+	// NotPeer refuses a read Readable refuses, and ReadOnly a write to
+	// another workspace's memory. IndexBuilt refuses a save of memory.md
+	// where Index builds it, given the agent's own index's name,
+	// "<workspaceId>/memory.md".
+	NotPeer    string
+	ReadOnly   string
+	IndexBuilt func(own string) string
+	// LoadName and SaveName end the help of the memory tool's name field,
+	// for load and save; SaveDetails is a sentence save's help adds about
+	// memory.md.
+	LoadName    string
+	SaveName    string
+	SaveDetails string
+}
+
+// MemoryPeer is a workspace whose memory another workspace's agent reads,
+// with its owner.
+type MemoryPeer struct {
+	WorkspaceID int64
+	UserID      int64
+	OwnerName   string
 }
 
 // WorkspaceText is a mission and self-learning note a workspace's agent may

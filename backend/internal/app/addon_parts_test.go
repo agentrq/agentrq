@@ -453,6 +453,24 @@ func TestAddOnPanoAccess(t *testing.T) {
 	}
 }
 
+// One add-on's shared memory, the first registered that gives one; Git
+// Sync pushes its peers, and none when no add-on gives any.
+func TestAddOnWorkspaceMemory(t *testing.T) {
+	first, second := &addon.WorkspaceMemory{NotPeer: "first"}, &addon.WorkspaceMemory{NotPeer: "second"}
+	if got := addOnWorkspaceMemory([]builtAddOn{{name: "a"}, {name: "b", parts: addon.Parts{WorkspaceMemory: first}}, {name: "c", parts: addon.Parts{WorkspaceMemory: second}}}); got != first {
+		t.Errorf("memory %+v", got)
+	}
+	if addOnWorkspaceMemory([]builtAddOn{{name: "a"}}) != nil || memoryPeers(nil) != nil {
+		t.Error("shared memory with no add-on to give it")
+	}
+	first.Peers = func(context.Context, int64, int64) ([]addon.MemoryPeer, error) {
+		return []addon.MemoryPeer{{WorkspaceID: 9}}, nil
+	}
+	if peers, err := memoryPeers(first)(context.Background(), 1, 2); err != nil || len(peers) != 1 || peers[0].WorkspaceID != 9 {
+		t.Errorf("peers %v, %v", peers, err)
+	}
+}
+
 func TestAddOnPartsOfEachServer(t *testing.T) {
 	var heard []string
 	hear := func(name string) func(context.Context, addon.Message) {

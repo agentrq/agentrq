@@ -38,7 +38,9 @@ type ToolAction struct {
 	payload reflect.Type
 	// alias is the one other name the payload takes for a field; see WithAlias.
 	alias, aliasOf string
-	run            func(ctx context.Context, req *mcp.CallToolRequest, a ToolAction, payload map[string]any) (*mcp.CallToolResult, any, error)
+	// notes end a field's description in help, by field; see WithFieldNote.
+	notes map[string]string
+	run   func(ctx context.Context, req *mcp.CallToolRequest, a ToolAction, payload map[string]any) (*mcp.CallToolResult, any, error)
 }
 
 // NewToolAction is an action whose payload decodes into T, the parameter type of
@@ -110,6 +112,20 @@ func (a ToolAction) unalias(payload map[string]any) (map[string]any, error) {
 // WithExample is the action with an example payload, as JSON.
 func (a ToolAction) WithExample(payload string) ToolAction {
 	a.Example = payload
+	return a
+}
+
+// WithFieldNote is the action with note ending field's description in its
+// help, as an add-on adds to it; an empty note adds nothing.
+func (a ToolAction) WithFieldNote(field, note string) ToolAction {
+	if note == "" {
+		return a
+	}
+	a.notes = maps.Clone(a.notes)
+	if a.notes == nil {
+		a.notes = map[string]string{}
+	}
+	a.notes[field] = note
 	return a
 }
 
@@ -287,6 +303,11 @@ func ActionHelp(tool string, actions []ToolAction, topic string) *mcp.CallToolRe
 		var fields []payloadField
 		if a.payload != nil {
 			fields = payloadFields(a.payload)
+		}
+		for i, f := range fields {
+			if note := a.notes[f.name]; note != "" {
+				fields[i].desc = f.desc + " " + note
+			}
 		}
 		var usage []string
 		for _, f := range fields {
