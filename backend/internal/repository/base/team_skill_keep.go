@@ -202,36 +202,3 @@ func keepTeamSkills(tx *gorm.DB, sel TeamSkillsLeaving, c TeamSkillCopies, at ti
 	}
 	return TurnOnAccountSkills(tx, c.On)
 }
-
-// teamSkillsOfTeam selects the ids of the team's team workspaces' skills.
-func teamSkillsOfTeam(tx *gorm.DB, teamID int64) *gorm.DB {
-	return tx.Model(&model.Skill{}).Select("id").
-		Where("team_workspace_id IN (?)", tx.Model(&model.TeamWorkspace{}).Select("id").Where("team_id = ?", teamID))
-}
-
-// dropTeamSkillChoices deletes the workspaces' choices of the team's skills,
-// once their shares into it are gone.
-func dropTeamSkillChoices(tx *gorm.DB, teamID int64, workspaceIDs []int64) error {
-	if len(workspaceIDs) == 0 {
-		return nil
-	}
-	return tx.Where("workspace_id IN ? AND skill_id IN (?)", workspaceIDs, teamSkillsOfTeam(tx, teamID)).
-		Delete(&model.TeamSkillChoice{}).Error
-}
-
-// deleteTeamSkills deletes the team's skills, their files and choices, and
-// returns the blobs to purge once the change commits.
-func deleteTeamSkills(tx *gorm.DB, teamID int64) ([]string, error) {
-	var blobs []string
-	if err := tx.Model(&model.SkillFile{}).Where("skill_id IN (?)", teamSkillsOfTeam(tx, teamID)).Pluck("storage_id", &blobs).Error; err != nil {
-		return nil, err
-	}
-	for _, m := range []any{&model.TeamSkillChoice{}, &model.SkillFile{}} {
-		if err := tx.Where("skill_id IN (?)", teamSkillsOfTeam(tx, teamID)).Delete(m).Error; err != nil {
-			return nil, err
-		}
-	}
-	err := tx.Where("team_workspace_id IN (?)", tx.Model(&model.TeamWorkspace{}).Select("id").Where("team_id = ?", teamID)).
-		Delete(&model.Skill{}).Error
-	return blobs, err
-}

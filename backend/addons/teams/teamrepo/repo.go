@@ -15,23 +15,13 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // Deps is what the team rows' changes need of the server: a lock on an
-// account, the team skills' rows, and the team hooks, which every add-on
-// registered hears.
+// account, and the team hooks, which every add-on registered hears.
 type Deps struct {
 	// LockUser holds an account's row until the transaction ends.
 	LockUser func(tx *gorm.DB, userID int64) error
-	// DeleteTeamSkills deletes a team's skills, giving back their files' blob
-	// keys, deleted once the change commits.
-	DeleteTeamSkills func(tx *gorm.DB, teamID int64) ([]string, error)
-	// DropSkillChoices deletes the workspaces' team skill choices in a team.
-	DropSkillChoices func(tx *gorm.DB, teamID int64, workspaceIDs []int64) error
-	// OptInSkillsOnNow opts a share's workspace into the team skills its
-	// agent uses now, as its auto opt-in turns off.
-	OptInSkillsOnNow func(tx *gorm.DB, s teammodel.WorkspaceShare, newID func() int64, at time.Time) error
 	// TeamDeleting runs the TeamDeleting hooks.
 	TeamDeleting func(tx *gorm.DB, teamID int64) error
 	// MemberLeaving runs the MemberLeaving hooks.
