@@ -510,10 +510,14 @@ type lateTasks struct {
 	crud.Controller
 	read    int64
 	created entity.CreateTaskRequest
+	refuse  error
 }
 
 func (l *lateTasks) CreateTaskStoring(ctx context.Context, rq entity.CreateTaskRequest, store crud.TaskStore) (*entity.CreateTaskResponse, error) {
 	l.created = rq
+	if l.refuse != nil {
+		return nil, l.refuse
+	}
 	return &entity.CreateTaskResponse{Task: entity.Task{ID: 9}}, nil
 }
 
@@ -525,6 +529,16 @@ func (l *lateTasks) GetTask(_ context.Context, rq entity.GetTaskRequest) (*entit
 // Team mode's clone creates its task as the host does, through the
 // controller made after the hosts, with its files typed as ones a browser
 // cannot run.
+// A refused clone answers no task at all, not a nil one.
+func TestAddOnNewTaskRefused(t *testing.T) {
+	refused := errors.New("refused")
+	s := &addOnServices{workspaces: &lateTasks{refuse: refused}}
+	rs, err := s.NewTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it"})
+	if rs != nil || !errors.Is(err, refused) {
+		t.Errorf("a refused create answered %v, %v", rs, err)
+	}
+}
+
 func TestAddOnNewTask(t *testing.T) {
 	s := &addOnServices{}
 	late := &lateTasks{}
@@ -532,7 +546,7 @@ func TestAddOnNewTask(t *testing.T) {
 	rs, err := s.NewTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it", Assignee: "human",
 		Attachments: []addon.File{{Filename: "a.html", MimeType: "text/html", Data: []byte("x")}, {Filename: "p.png", MimeType: "image/png", Data: []byte("y")}}})
 	task := late.created.Task
-	if err != nil || rs.Task.ID != 9 || late.created.UserID != monoflake.ID(2).String() || task.WorkspaceID != 201 ||
+	if err != nil || rs.CreatedTaskID() != 9 || late.created.UserID != monoflake.ID(2).String() || task.WorkspaceID != 201 ||
 		task.Status != "notstarted" || task.CreatedBy != "human" || task.Assignee != "human" || task.Title != "ship it" {
 		t.Errorf("created %+v, %v", late.created, err)
 	}

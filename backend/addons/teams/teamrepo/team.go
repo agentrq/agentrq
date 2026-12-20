@@ -322,13 +322,13 @@ func (r *Repo) deleteTeamRows(tx *gorm.DB, teamID int64, act teammodel.TeamManag
 // invitations, shares and skills, once every member has keep's copies of
 // the team skills their workspaces are opted into. It returns the team
 // skills' blobs, to purge once it has committed.
-func (r *Repo) DeleteTeam(ctx context.Context, teamID, callerID, version int64, act teammodel.TeamManagementActivity, keep func(tx *gorm.DB) error) ([]string, error) {
+func (r *Repo) DeleteTeam(ctx context.Context, teamID, callerID, version int64, act teammodel.TeamManagementActivity, keep func(tx *gorm.DB, at time.Time) error) ([]string, error) {
 	var blobs []string
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		if _, err := ChangeTeam(tx, teamID, callerID, version, act.CreatedAt); err != nil {
 			return err
 		}
-		if err := keep(tx); err != nil {
+		if err := keep(tx, act.CreatedAt); err != nil {
 			return err
 		}
 		act.ActorUserID = callerID
@@ -382,7 +382,7 @@ func Member(tx *gorm.DB, teamID, userID int64) (teammodel.TeamMember, error) {
 // they no longer share a team with. The last member to go deletes the team (deleted), recorded as
 // activity deletedID. addon.ErrNotFound when the caller or the member is not in
 // the team.
-func (r *Repo) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act teammodel.TeamManagementActivity, deletedID int64, keep func(tx *gorm.DB) error) (next int64, deleted bool, blobs []string, err error) {
+func (r *Repo) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act teammodel.TeamManagementActivity, deletedID int64, keep func(tx *gorm.DB, at time.Time) error) (next int64, deleted bool, blobs []string, err error) {
 	err = r.change(ctx, func(tx *gorm.DB) error {
 		var err error
 		if next, err = ChangeTeam(tx, teamID, callerID, version, act.CreatedAt); err != nil {
@@ -392,7 +392,7 @@ func (r *Repo) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, v
 		if err != nil {
 			return err
 		}
-		if err := keep(tx); err != nil {
+		if err := keep(tx, act.CreatedAt); err != nil {
 			return err
 		}
 		if err := tx.Where("id = ?", m.ID).Delete(&teammodel.TeamMember{}).Error; err != nil {
@@ -889,14 +889,14 @@ func (r *Repo) ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]Work
 // DeleteWorkspaceShare unshares the owner's workspace from a team, from
 // version, and returns the new version; addon.ErrNotFound when the owner is not
 // in the team or it was not shared there.
-func (r *Repo) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act teammodel.TeamManagementActivity, keep func(tx *gorm.DB) error) (int64, error) {
+func (r *Repo) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act teammodel.TeamManagementActivity, keep func(tx *gorm.DB, at time.Time) error) (int64, error) {
 	var next int64
 	err := r.change(ctx, func(tx *gorm.DB) error {
 		var err error
 		if next, err = ChangeTeam(tx, teamID, userID, version, act.CreatedAt); err != nil {
 			return err
 		}
-		if err := keep(tx); err != nil {
+		if err := keep(tx, act.CreatedAt); err != nil {
 			return err
 		}
 		res := tx.Where("workspace_id = ? AND team_id = ? AND user_id = ?", workspaceID, teamID, userID).Delete(&teammodel.WorkspaceShare{})
@@ -1005,4 +1005,71 @@ func MemberTeamWorkspace(tx *gorm.DB, userID, teamID, teamWorkspaceID int64) (te
 	return first[teammodel.TeamWorkspace](tx.Model(&teammodel.TeamWorkspace{}).
 		Joins("JOIN addon_teams_members AS m ON m.team_id = addon_teams_workspaces.team_id AND m.user_id = ?", userID).
 		Where("addon_teams_workspaces.id = ? AND addon_teams_workspaces.team_id = ?", teamWorkspaceID, teamID))
+}
+
+// InvitedSeats counts the addresses other than email, none of them an
+// account's, that an open invitation holds a seat for at now.
+func (r *Repo) InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error) {
+	var invited int64
+	err := r.conn(ctx).Model(&teammodel.TeamInvitation{}).
+		Where("expires_at > ? AND email <> ? AND "+PendingInvitation+" AND email NOT IN (SELECT LOWER(email) FROM users WHERE email IS NOT NULL)", now, email).
+		Distinct("email").Count(&invited).Error
+	return invited, err
+}
+
+// OwnPanoDoc is the user's own Pano doc, while it has not expired by now;
+// addon.ErrNotFound when not.
+func (r *Repo) OwnPanoDoc(ctx context.Context, userID, docID int64, now time.Time) (PanoDoc, error) {
+	return first[PanoDoc](r.conn(ctx).Where("id = ? AND user_id = ? AND expires_at > ?", docID, userID, now))
+}
+
+// Task is a server task, as a teammate's clone copies it.
+type Task struct {
+	ID          int64
+	WorkspaceID int64
+	Title       string
+	Body        string
+	// Attachments are the task's own files, as the server stores them: a
+	// JSON list of objects with id, filename and mimeType. Bytes rather
+	// than json.RawMessage, which a database driver cannot scan into.
+	Attachments []byte
+}
+
+func (Task) TableName() string { return "tasks" }
+
+// GetTask is a task, whoever owns it; addon.ErrNotFound when there is none.
+func (r *Repo) GetTask(ctx context.Context, id int64) (Task, error) {
+	return first[Task](r.conn(ctx).Select("id, workspace_id, title, body, attachments").Where("id = ?", id))
+}
+
+// Workspace is a server workspace, as team code checks and copies it.
+type Workspace struct {
+	ID         int64
+	UserID     int64
+	Name       string
+	ForkOfID   int64
+	ArchivedAt *time.Time
+	// Description is the workspace's mission.
+	Description          string
+	SelfLearningLoopNote string
+}
+
+func (Workspace) TableName() string { return "workspaces" }
+
+// OwnWorkspace is the user's own workspace; addon.ErrNotFound when there is
+// none, or it is someone else's.
+func (r *Repo) OwnWorkspace(ctx context.Context, id, userID int64) (Workspace, error) {
+	return first[Workspace](r.conn(ctx).Where("id = ? AND user_id = ?", id, userID))
+}
+
+// ErrSkillsChanged is a copy of the team skills a person is losing that no
+// longer matches them, or their own skills' names: plan it again.
+const ErrSkillsChanged err = "the team skills to keep changed"
+
+// SkillsLeaving names the shares about to end: every one of a team's, with
+// UserID one member's, with WorkspaceID one workspace's.
+type SkillsLeaving struct {
+	TeamID      int64
+	UserID      int64
+	WorkspaceID int64
 }
