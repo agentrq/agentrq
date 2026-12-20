@@ -7,27 +7,22 @@
 <!-- Where a workspace's skills and memory are pushed: a branch of a GitHub
      repository or GitLab project, written with the account's own connection.
      Each change is one commit to the branch's .agentrq folder, so its history
-     is the diff of what the agents learned. Given a teamId, a team
-     workspace's skills instead: any member sets it, from the team's version,
-     and it pushes with their connection. Only the hosts an admin set up are
+     is the diff of what the agents learned. Given a target, another's
+     instead, such as a team workspace's skills (TeamWorkspaceGitSync.vue),
+     with its own words in the intro slot. Only the hosts an admin set up are
      offered. -->
 <template>
   <div class="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300" data-test="git-sync">
     <div class="space-y-1">
       <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Git Sync</h3>
-      <p v-if="teamId" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium ml-1">
-        Push this team workspace's skills to a branch of a repository, with your own connection. Any member can change it, and it
-        stops pushing if the member who set it leaves the team. Every change to the skills is committed to its
-        <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">.agentrq/</code>
-        folder within seconds, with a <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">plugin.json</code>
-        that skill import reads.
-      </p>
-      <p v-else class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium ml-1">
+      <slot name="intro">
+      <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium ml-1">
         Push this workspace's skills and memory to a branch of your own repository. Every change is committed to its
         <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">.agentrq/</code>
         folder within seconds, with a <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">plugin.json</code>
         that skill import reads, so the history shows what changed and the branch can be imported again.
       </p>
+      </slot>
     </div>
 
     <!-- What to do, in order, until a sync is set. -->
@@ -115,10 +110,8 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 
 import {
-  deleteGitSync, deleteTeamGitSync, getGitHubConnection, getGitLabConnection, getGitSync, getTeamGitSync, saveGitSync, saveTeamGitSync,
+  deleteGitSync, getGitHubConnection, getGitLabConnection, getGitSync, saveGitSync,
 } from '../api';
-import { useTeamStore } from '../stores/teamStore';
-import { useTeamMode } from '../composables/useTeamMode';
 import { useToasts } from '../composables/useToasts';
 import { withClock } from '../composables/useTimeFormat';
 import { ACTIONS, CARD_FOOT, FIELD, PRIMARY_BUTTON, QUIET_DANGER_BUTTON } from '../utils/formStyles';
@@ -131,15 +124,14 @@ import LoadingState from './LoadingState.vue';
 
 const props = defineProps({
   workspaceId: { type: [String, Number], default: '' },
-  // A team workspace's, by its team and id, in place of a workspace.
-  teamId: { type: String, default: '' },
-  teamWorkspaceId: { type: String, default: '' },
+  // Another sync in place of the workspace's, such as a team workspace's:
+  // { read(...opts), save(form), stop(), saved: the toast once saved,
+  //   failed?(error): true to read the sync again, else it is reported }.
+  target: { type: Object, default: null },
 });
 
 const route = useRoute();
 const { notifySuccess, notifyError } = useToasts();
-const teamStore = useTeamStore();
-const { changeFailed } = useTeamMode();
 const HOSTS = ['github', 'gitlab'];
 
 const loading = ref(true);
@@ -178,27 +170,17 @@ function fill(s) {
   if (s?.enabled) form.value = { repo: s.repo, branch: s.branch === 'agentrq' ? '' : s.branch };
 }
 
-// The sync's calls, for a workspace or a team workspace; a team's change
-// sends the team's version and keeps the one it answers.
-const team = () => props.teamId;
-const version = () => teamStore.getTeam(props.teamId)?.version;
-const read = (...opts) => (team() ? getTeamGitSync(props.teamId, props.teamWorkspaceId, ...opts) : getGitSync(props.workspaceId, ...opts));
-async function write(f) {
-  if (!team()) return saveGitSync(props.workspaceId, f);
-  const res = await saveTeamGitSync(props.teamId, props.teamWorkspaceId, version(), f);
-  teamStore.setVersion(props.teamId, res?.version);
-  return res;
-}
-async function remove() {
-  if (!team()) return deleteGitSync(props.workspaceId);
-  const res = await deleteTeamGitSync(props.teamId, props.teamWorkspaceId, version());
-  teamStore.setVersion(props.teamId, res?.version);
-  return res;
-}
-// A team's change made over someone else's reads the sync again.
+// The sync's calls: the workspace's, or the target's in its place.
+const sides = computed(() => props.target || {
+  read: (...opts) => getGitSync(props.workspaceId, ...opts),
+  save: (f) => saveGitSync(props.workspaceId, f),
+  stop: () => deleteGitSync(props.workspaceId),
+  saved: 'Saved. Skills and memory are pushed within seconds.',
+});
+const read = (...opts) => sides.value.read(...opts);
 async function failed(e) {
-  if (!team()) return notifyError(e.message);
-  if (await changeFailed(e, props.teamId) === 'conflict') await load();
+  if (!sides.value.failed) return notifyError(e.message);
+  if (await sides.value.failed(e)) await load();
 }
 
 async function load() {
@@ -285,8 +267,8 @@ function rememberReturn(host) {
 async function save() {
   busy.value = 'save';
   try {
-    fill(await write({ provider: provider.value, ...form.value }));
-    notifySuccess(team() ? 'Saved. The team\'s skills are pushed within seconds.' : 'Saved. Skills and memory are pushed within seconds.');
+    fill(await sides.value.save({ provider: provider.value, ...form.value }));
+    notifySuccess(sides.value.saved);
   } catch (e) {
     await failed(e);
   } finally {
@@ -298,7 +280,7 @@ async function stop() {
   confirming.value = false;
   busy.value = 'stop';
   try {
-    await remove();
+    await sides.value.stop();
     sync.value = { enabled: false };
     notifySuccess('Stopped syncing.');
   } catch (e) {
@@ -317,5 +299,5 @@ function start() {
 }
 
 onMounted(start);
-watch(() => [props.workspaceId, props.teamId, props.teamWorkspaceId], start);
+watch(() => [props.workspaceId, props.target], start);
 </script>
