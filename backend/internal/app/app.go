@@ -52,6 +52,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/team"
+	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
@@ -530,8 +531,12 @@ func New(cfg Config) (*App, error) {
 	startTelemetry(appCtx, telemetryCtrl)
 	base.SetHooks(addOnHooks(addon.Registered()))
 	// Core's own team code gives its parts beside the add-ons'.
-	withTeams := append(slices.Clip(addOns), coreTeamParts(repo))
+	// teamSkills is the controller, once it is made: core's team skills go
+	// through it.
+	var teamSkills teamparts.TeamSkills
+	withTeams := append(slices.Clip(addOns), coreTeamParts(repo, func() teamparts.TeamSkills { return teamSkills }))
 	sharedMemory := addOnWorkspaceMemory(withTeams)
+	workspaceSkills := addOnWorkspaceSkills(withTeams)
 	crudCtrl := crud.New(crud.Params{
 		IDGen:            ids,
 		Repository:       repo,
@@ -557,6 +562,7 @@ func New(cfg Config) (*App, error) {
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
 	})
+	teamSkills = crudCtrl
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
@@ -676,7 +682,7 @@ func New(cfg Config) (*App, error) {
 			memory.Load,
 			memory.Save,
 			memory.Delete,
-			&skillStore{crud: crudCtrl, workspaceID: workspaceID, userID: workspaceOwner},
+			&skillStore{crud: crudCtrl, workspaceID: workspaceID, userID: workspaceOwner, groups: workspaceSkills},
 			agentPano,
 			siteshare.Tools{Repo: repo, Hub: siteHub},
 			tasks.RecordToolCall,
@@ -703,6 +709,9 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		if sharedMemory != nil {
 			srv.SetMemoryHelp(mcp.MemoryHelp{LoadName: sharedMemory.LoadName, SaveName: sharedMemory.SaveName, SaveDetails: sharedMemory.SaveDetails})
+		}
+		if workspaceSkills != nil {
+			srv.SetSkillGroups(*workspaceSkills)
 		}
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetTaskBodies(tasks.UpdateBody)
