@@ -596,7 +596,10 @@ describe('the team-mode bar', () => {
   // Menu pill's, so there it is the first thing in the card.
   it('follows the page as a sticky footer, and leads it on a phone', async () => {
     const app = readFileSync(resolve(__dirname, '../src/App.vue'), 'utf-8');
-    expect(app.indexOf('<TeamModeBar')).toBeGreaterThan(app.indexOf('data-terminal-launch-area class'));
+    // The page mode's bar (team mode's is this one), below the page.
+    expect(app.indexOf(':is="pageMode.parts.bar"')).toBeGreaterThan(app.indexOf('data-terminal-launch-area class'));
+    const { default: teamPageMode } = await import('../src/composables/teamPageMode');
+    expect(teamPageMode.parts.bar).toBeTruthy();
     await mount(TeamModeBar, { path: '/teams/tm1/kanban?joined=1' });
     const bar = $('[data-test=team-mode-bar]');
     expect(bar.className.split(' ')).toEqual(expect.arrayContaining(['order-first', 'md:order-none', 'md:sticky', 'md:bottom-0', 'page-surface']));
