@@ -12,14 +12,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -34,7 +33,7 @@ type fake struct {
 	task      teamrepo.Task
 	tasks     []json.RawMessage // what a task list returns
 	listedIn  []int64           // the workspaces the last list read
-	published []entity.CRUDEvent
+	counted   []addon.Count
 	missing   string                   // the attachment whose file is gone
 	created   entity.CreateTaskRequest // the last task created
 	statsReq  *addon.StatsQuery        // the last statistics asked for
@@ -101,10 +100,7 @@ func (f *fake) GetTask(context.Context, int64) (teamrepo.Task, error) {
 func (f *fake) TeamWorkspaceInfo(_ context.Context, workspaceID int64) (base.TeamWorkspaceRow, error) {
 	return base.TeamWorkspaceRow{ID: workspaceID, UserID: 1, Name: "api fork", SharedName: "API", TeamWorkspaceID: 1, OwnerName: "Alice"}, f.err("TeamWorkspaceInfo")
 }
-func (f *fake) Publish(_ context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
-	f.published = append(f.published, req.Event.(entity.CRUDEvent))
-	return &pubsub.PublishResponse{}, nil
-}
+func (f *fake) count(_ context.Context, c addon.Count) { f.counted = append(f.counted, c) }
 
 func newFake() (*fake, Controller) {
 	f := &fake{
@@ -112,7 +108,7 @@ func newFake() (*fake, Controller) {
 		visible: []entity.TeamWorkspace{{ID: 100, Tasks: true, OwnerID: 1, SharedName: "g", TeamWorkspaceID: 2}},
 		task:    teamrepo.Task{ID: 1000, WorkspaceID: 100, Attachments: []byte(`[{"id":"a","filename":"f.txt"}]`)},
 	}
-	return f, New(Params{Teams: f, Tasks: f, Reads: f.reads(), Repository: f, Count: addonevent.TeamCount(f)})
+	return f, New(Params{Teams: f, Tasks: f, Reads: f.reads(), Repository: f, Count: f.count})
 }
 
 // Every read passes a failure on, as it is.
@@ -155,8 +151,8 @@ func TestFailures(t *testing.T) {
 		if err := tc.call(c); !errors.Is(err, errBoom) {
 			t.Errorf("with %s failing: err = %v, want it passed on", tc.fail, err)
 		}
-		if len(f.published) != 0 {
-			t.Errorf("with %s failing, %d events were counted", tc.fail, len(f.published))
+		if len(f.counted) != 0 {
+			t.Errorf("with %s failing, %d events were counted", tc.fail, len(f.counted))
 		}
 	}
 }
@@ -186,21 +182,19 @@ func TestTelemetry(t *testing.T) {
 	if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
-	want := []entity.CRUDEvent{
-		{Action: entity.ActionTeamTaskClone, WorkspaceID: 201, UserID: 2},
+	want := []addon.Count{
+		{Action: teamentity.CountTeamTaskClone, WorkspaceID: 201, UserID: 2, Actor: "human"},
 	}
-	if len(f.published) != len(want) {
-		t.Fatalf("counted %v", f.published)
+	if len(f.counted) != len(want) {
+		t.Fatalf("counted %v", f.counted)
 	}
 	for i, w := range want {
-		g := f.published[i]
-		if g.Action != w.Action || g.WorkspaceID != w.WorkspaceID || g.UserID != w.UserID ||
-			g.ResourceType != entity.ResourceTeam || g.Actor != entity.ActorHuman || g.Origin != entity.OriginAPI {
-			t.Errorf("event %d is %+v, want %+v", i, g, w)
+		if g := f.counted[i]; g != w {
+			t.Errorf("count %d is %+v, want %+v", i, g, w)
 		}
 	}
 
-	// With no publisher nothing is counted, and nothing fails.
+	// With no Count nothing is counted, and nothing fails.
 	quiet := New(Params{Teams: f, Tasks: f, Reads: f.reads(), Repository: f})
 	if _, err := quiet.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
@@ -288,7 +282,7 @@ func TestCloneAssignee(t *testing.T) {
 	if !errors.As(err, &te) || te.Kind != entity.TeamInvalid || te.Message != `a clone is for a human or an agent, not "robot"` {
 		t.Errorf("an assignee robot: %v", err)
 	}
-	if f.created.Task.Title != "" || len(f.published) != 0 {
+	if f.created.Task.Title != "" || len(f.counted) != 0 {
 		t.Errorf("a refused clone created %+v", f.created)
 	}
 }

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/glebarez/sqlite"
@@ -30,9 +32,12 @@ const (
 )
 
 // resetDB is a database with every table a reset touches, holding a
-// workspace with one row in each of them, a fork, and another workspace.
+// workspace with one row in each of them, a fork, and another workspace. The
+// Teams add-on's hooks run, as on a server that links it.
 func resetDB(t *testing.T) (*gorm.DB, Repository) {
 	t.Helper()
+	SetHooks([]addon.Hooks{teamrepo.Hooks()})
+	t.Cleanup(func() { SetHooks(nil) })
 	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -322,7 +327,7 @@ func TestResetWorkspaceID_ASecondResetMovesEveryRowToo(t *testing.T) {
 }
 
 // resetTables are the tables a reset moves by workspace_id: the server's,
-// and core's team code's, which its hook moves.
+// and the Teams add-on's, which its hook moves.
 func resetTables() []any {
-	return append(append([]any{}, workspaceIDTables...), teamWorkspaceRows...)
+	return append(append([]any{}, workspaceIDTables...), teamrepo.WorkspaceRows...)
 }

@@ -37,7 +37,7 @@ func coreBlocks(cfg *Config) map[string]any {
 	return map[string]any{
 		"app": &cfg.App, "auth": &cfg.Auth, "smtp": &cfg.SMTP, "ssl": &cfg.SSL, "slack": &cfg.Slack, "githubApp": &cfg.GitHubApp, "gitlabApp": &cfg.GitLabApp,
 		"license": &cfg.License, "webPush": &cfg.WebPush, "network": &cfg.Network, "storage": &cfg.Storage, "memory": &cfg.Memory,
-		"skills": &cfg.Skills, "pano": &cfg.Pano, "hooks": &cfg.Hooks, "machines": &cfg.Machines, "account": &cfg.Account, "regions": &cfg.Regions, "teams": &cfg.Teams, "mcp": &cfg.MCP,
+		"skills": &cfg.Skills, "pano": &cfg.Pano, "hooks": &cfg.Hooks, "machines": &cfg.Machines, "account": &cfg.Account, "regions": &cfg.Regions, "mcp": &cfg.MCP,
 		"idgen": &cfg.Idgen, "ddos": &cfg.Ddos, "ratelimit": &cfg.Ratelimit, "sentry": &cfg.Sentry,
 		"sentryFrontend": &cfg.SentryFrontend,
 		"prometheus":     &cfg.Prometheus, "telemetry": &cfg.Telemetry, "cluster": &cfg.Cluster,

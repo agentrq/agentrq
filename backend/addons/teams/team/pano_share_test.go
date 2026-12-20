@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -122,6 +124,9 @@ func TestASharedPanoDocIsReadOnlyWhileShared(t *testing.T) {
 			t.Errorf("Bob's doc is still shared after his removal: %+v", shares)
 		}
 
+		// The server deletes the doc, running the Teams add-on's hooks.
+		base.SetHooks([]addon.Hooks{teamrepo.Hooks()})
+		t.Cleanup(func() { base.SetHooks(nil) })
 		if _, err := base.New(testConn{f.db}).DeletePanoDoc(f.ctx, alice, 500); err != nil {
 			t.Fatal(err)
 		}

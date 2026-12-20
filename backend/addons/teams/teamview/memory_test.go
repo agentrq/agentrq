@@ -7,10 +7,12 @@ package teamview
 import (
 	"context"
 	"errors"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -151,8 +153,8 @@ func TestSetTeammateMemoryOnlyForTeammates(t *testing.T) {
 			t.Fatalf("set user %d: %v, want not found", who, err)
 		}
 	}
-	if len(f.mem().excluded) != 0 || len(f.published) != 0 {
-		t.Fatalf("a refused toggle wrote %v and published %v", f.mem().excluded, f.published)
+	if len(f.mem().excluded) != 0 || len(f.counted) != 0 {
+		t.Fatalf("a refused toggle wrote %v and published %v", f.mem().excluded, f.counted)
 	}
 }
 
@@ -178,14 +180,14 @@ func TestSetTeammateMemory(t *testing.T) {
 	if len(f.mem().excluded) != 0 {
 		t.Fatalf("exclusions after including alice again: %v", f.mem().excluded)
 	}
-	got := []entity.Action{}
-	for _, e := range f.published {
+	got := []string{}
+	for _, e := range f.counted {
 		if e.WorkspaceID != 200 || e.UserID != 2 {
 			t.Fatalf("published %+v, want bob's workspace 200", e)
 		}
 		got = append(got, e.Action)
 	}
-	if want := []entity.Action{entity.ActionTeammateMemoryExclude, entity.ActionTeammateMemoryInclude}; !reflect.DeepEqual(got, want) {
+	if want := []string{teamentity.CountTeammateMemoryExclude, teamentity.CountTeammateMemoryInclude}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("published %v, want %v", got, want)
 	}
 }
@@ -240,8 +242,8 @@ func TestTeammateMemoryFailures(t *testing.T) {
 		if err := tc.call(c); !errors.Is(err, errBoom) {
 			t.Errorf("%s: %v, want %v", tc.fail, err, errBoom)
 		}
-		if len(f.published) != 0 {
-			t.Errorf("%s: published %v after a failure", tc.fail, f.published)
+		if len(f.counted) != 0 {
+			t.Errorf("%s: published %v after a failure", tc.fail, f.counted)
 		}
 	}
 	f, _ := newFake()

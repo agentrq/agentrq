@@ -53,7 +53,7 @@ type contractClient struct {
 
 func newContractClient(t *testing.T) *contractClient {
 	t.Helper()
-	a := newTestApp(t)
+	a := newTestApp(t, teamsOn(t))
 	// newTestApp works from cmd/server.
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromFile("../../openapi.yaml")

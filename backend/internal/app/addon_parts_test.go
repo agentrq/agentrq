@@ -336,7 +336,7 @@ func TestCheckAddOnParts(t *testing.T) {
 	}
 }
 
-// Sign-up reads the seats every add-on reserves, core's team invitations
+// Sign-up reads the seats every add-on reserves, the Teams add-on's invitations
 // among them, at the time it asks; any failure stops it.
 func TestAddOnReservedSeats(t *testing.T) {
 	ctx := context.Background()
@@ -359,16 +359,16 @@ func TestAddOnReservedSeats(t *testing.T) {
 	if _, err := c.ReservedSeats(ctx, now); !errors.Is(err, boom) {
 		t.Errorf("a failing add-on: %v", err)
 	}
-	// Core's team code reserves its open invitations' addresses.
+	// The Teams add-on reserves its open invitations' addresses.
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
 	repo.EXPECT().InvitedEmails(gomock.Any(), now).Return([]string{"z@example.com"}, nil)
-	if got, err := addOnCrud([]builtAddOn{coreTeamParts(repo, base.TeamStore(nil), nil, nil)}).ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "z@example.com" {
-		t.Errorf("core's team invitations: %v, %v", got, err)
+	if got, err := addOnCrud([]builtAddOn{{name: "teams", parts: teamparts.Parts(repo)}}).ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "z@example.com" {
+		t.Errorf("the team invitations: %v, %v", got, err)
 	}
 }
 
-// The consent page reads every add-on's labels, core's team names among
+// The consent page reads every add-on's labels, the Teams add-on's team names among
 // them, by workspace, in the order the teams are listed.
 func TestAddOnConsentLabels(t *testing.T) {
 	ctx := context.Background()
@@ -381,7 +381,7 @@ func TestAddOnConsentLabels(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
 	repo.EXPECT().ListWorkspaceTeamNames(gomock.Any(), int64(42)).Return([]base.WorkspaceTeamName{{WorkspaceID: 1, TeamName: "Acme"}, {WorkspaceID: 2, TeamName: "Ops"}, {WorkspaceID: 1, TeamName: "Beta"}}, nil)
-	team := coreTeamParts(repo, base.TeamStore(nil), nil, nil).parts.ConsentLabels
+	team := teamparts.Parts(repo).ConsentLabels
 	names, err := team.Labels(ctx, 42)
 	if err != nil || team.Unnamed != "a team" || team.Find != "team" || strings.Join(names[1], ",") != "Acme,Beta" || strings.Join(names[2], ",") != "Ops" {
 		t.Errorf("team labels %v, %v, %+v", names, err, team)
@@ -592,7 +592,7 @@ func TestCreateAddOnTask(t *testing.T) {
 	}
 }
 
-// One add-on's workspace skills, the first registered that gives some; core's
+// One add-on's workspace skills, the first registered that gives some; the
 // team parts give the team workspaces' skills.
 func TestAddOnWorkspaceSkills(t *testing.T) {
 	first, second := &addon.WorkspaceSkills{SaveFields: []addon.SkillField{{Name: "a"}}}, &addon.WorkspaceSkills{}
@@ -603,15 +603,15 @@ func TestAddOnWorkspaceSkills(t *testing.T) {
 		t.Error("workspace skills with no add-on to give them")
 	}
 	if team := teamparts.WorkspaceSkills(nil); team == nil || len(team.SaveFields) != 2 || team.SaveFields[0].Name != "team" || !team.SaveFields[0].Bool || team.SaveFields[1].Name != "teamWorkspace" {
-		t.Errorf("core's team skills %+v", team)
+		t.Errorf("the team skills %+v", team)
 	}
 }
 
 // Every add-on that takes part in Git Sync does, in the order they
-// registered, under its name; core's team code is one.
+// registered, under its name; Teams is one.
 func TestAddOnGitSync(t *testing.T) {
 	kit := &addon.GitSync{}
-	got := addOnGitSync([]builtAddOn{{name: "a"}, {name: "kit", parts: addon.Parts{GitSync: kit}}, coreTeamParts(mock_repository.NewMockRepository(gomock.NewController(t)), base.TeamStore(nil), nil, nil)})
+	got := addOnGitSync([]builtAddOn{{name: "a"}, {name: "kit", parts: addon.Parts{GitSync: kit}}, {name: "teams", parts: addon.Parts{GitSync: teamparts.GitSync(base.TeamStore(nil), nil, nil)}}})
 	if len(got) != 2 || got[0].Name != "kit" || got[0].GitSync != kit || got[1].Name != "teams" || got[1].Workspaces == nil || got[1].Failed == nil {
 		t.Fatalf("git sync parts %+v", got)
 	}
