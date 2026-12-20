@@ -115,7 +115,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 	// sign-ins at once may both pass; the limit is for the paying customer,
 	// who gains nothing by racing it.
 	if max := license.LimitsOf(ctx, c.license).MaxUsers; max > 0 && !req.Root {
-		n, _, err := c.repository.LicenseSeats(ctx, strings.ToLower(strings.TrimSpace(req.Email)), time.Now())
+		n, err := c.seatsTaken(ctx, strings.ToLower(strings.TrimSpace(req.Email)), time.Now())
 		if err != nil {
 			return nil, err
 		}
