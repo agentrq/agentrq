@@ -66,6 +66,57 @@ func hookSetOf(all []addon.Hooks) hookSet {
 	return s
 }
 
+// Hooks are the hooks of every add-on registered, as Host.Hooks gives
+// them: each runs theirs in turn, as the hooks are when it runs, until one
+// fails.
+func Hooks() addon.Hooks {
+	return addon.Hooks{
+		TaskChanged: func(tx *gorm.DB, t addon.Task) error {
+			return runHooks(hooks.taskChanged, func(f func(*gorm.DB, addon.Task) error) error { return f(tx, t) })
+		},
+		TaskMoved: func(tx *gorm.DB, t addon.Task, from int64) error {
+			return runHooks(hooks.taskMoved, func(f func(*gorm.DB, addon.Task, int64) error) error { return f(tx, t, from) })
+		},
+		TaskDeleting: func(tx *gorm.DB, tasks *gorm.DB, userID int64, at time.Time) error {
+			return runHooks(hooks.taskDeleting, func(f func(*gorm.DB, *gorm.DB, int64, time.Time) error) error { return f(tx, tasks, userID, at) })
+		},
+		TasksDeleted: func(tx *gorm.DB, taskIDs any) error {
+			return runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, taskIDs) })
+		},
+		WorkspaceArchived: func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error {
+			return runHooks(hooks.workspaceArchived, func(f func(*gorm.DB, int64, int64, time.Time) error) error { return f(tx, workspaceID, userID, at) })
+		},
+		WorkspaceDeleting: func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error {
+			return runHooks(hooks.workspaceDeleting, func(f func(*gorm.DB, int64, int64, time.Time) error) error { return f(tx, workspaceID, userID, at) })
+		},
+		WorkspaceDeleted: func(tx *gorm.DB, workspaceID int64) error {
+			return runHooks(hooks.workspaceDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, workspaceID) })
+		},
+		WorkspaceIDReset: func(tx *gorm.DB, userID, oldID, newID int64) error {
+			return runHooks(hooks.workspaceIDReset, func(f func(*gorm.DB, int64, int64, int64) error) error { return f(tx, userID, oldID, newID) })
+		},
+		TeamDeleting: func(tx *gorm.DB, teamID int64) error {
+			return runHooks(hooks.teamDeleting, func(f func(*gorm.DB, int64) error) error { return f(tx, teamID) })
+		},
+		MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
+			return runHooks(hooks.memberLeaving, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
+				return f(tx, teamID, callerID, userID, at)
+			})
+		},
+		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
+			return runHooks(hooks.workspaceUnshared, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
+				return f(tx, teamID, workspaceID, userID, at)
+			})
+		},
+		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
+			return runHooks(hooks.panoDocUnshared, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) })
+		},
+		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {
+			return runHooks(hooks.panoDocDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, docID) })
+		},
+	}
+}
+
 // withHook is fs with f, unless f is nil.
 func withHook[F any](fs []F, f F) []F {
 	if reflect.ValueOf(f).IsNil() {

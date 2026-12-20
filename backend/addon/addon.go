@@ -223,6 +223,11 @@ type Host struct {
 	// counting what belongs to the account run one after the other;
 	// ErrNotFound when there is none.
 	LockUser func(tx *gorm.DB, userID int64) error
+	// Hooks are every registered add-on's hooks, on or off: each runs
+	// theirs in turn, in the order they registered, until one fails, as the
+	// server's own changes run them. An add-on's change the others must
+	// hear of, such as a team it deletes, runs the hook in its transaction.
+	Hooks Hooks
 	// Seats are the accounts the server's license allows, and those taken.
 	Seats func(ctx context.Context) (Seats, error)
 	// Seal encrypts a secret the add-on stores and must read back, with the
