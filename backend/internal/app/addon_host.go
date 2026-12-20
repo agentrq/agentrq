@@ -94,6 +94,10 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return addon.Host{}, err
 	}
+	files, err := s.files(a)
+	if err != nil {
+		return addon.Host{}, err
+	}
 	reads := s.taskReads()
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
@@ -131,9 +135,12 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		HTTPClient: func(o addon.HTTPOptions) *http.Client {
 			return egress.GuardedClient(o.Timeout, o.AllowPrivateNetworks)
 		},
-		DataDir: dir,
-		Count:   func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
-		Caller:  modelmapper.AddOnCaller,
+		DataDir:      dir,
+		Files:        files,
+		Skills:       addOnSkillRules(),
+		ImportSkills: addOnSkillImport(func() skillImporter { return s.workspaces }),
+		Count:        func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
+		Caller:       modelmapper.AddOnCaller,
 		CreateTask: func(ctx context.Context, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {
 			return createAddOnTask(ctx, s.workspaces, t, store)
 		},

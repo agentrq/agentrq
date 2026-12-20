@@ -91,6 +91,9 @@ func checkAddOns(c config.Service) error {
 		if _, err := addon.Enabled(c, a); err != nil {
 			return err
 		}
+		if err := checkFilesLike(a); err != nil {
+			return err
+		}
 		if a.Check != nil {
 			if err := a.Check(c); err != nil {
 				return err
