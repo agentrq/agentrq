@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -24,7 +25,7 @@ func resetLimits(t *testing.T) {
 		skill.MaxFiles = skill.DefaultMaxFiles
 		crud.PanoMaxTTLDays = crud.DefaultPanoMaxTTLDays
 		crud.PanoDefaultTTLDays = crud.DefaultPanoMaxTTLDays
-		crud.TeamSkillsPerWorkspace = crud.DefaultTeamSkillsPerWorkspace
+		teamSkillsPerWorkspace = teamskill.DefaultSkillsPerWorkspace
 		crud.MachineMaxSessions = crud.DefaultMachineMaxSessions
 		crud.AccountMaxExportsPerDay = crud.DefaultAccountMaxExportsPerDay
 	})

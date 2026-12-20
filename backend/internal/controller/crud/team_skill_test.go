@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -62,6 +65,11 @@ type teamSkillEnv struct {
 	*skillEnv
 	events   *recordingPubSub
 	deployID int64
+	// ts is the Teams add-on's team skills over this controller, as the
+	// server builds them; maxSkills is their cap per team workspace.
+	ts        teamskill.Controller
+	maxSkills int
+	accounts  addon.AccountSkills
 }
 
 func newTeamSkillEnv(t *testing.T) *teamSkillEnv {
@@ -86,8 +94,19 @@ func newTeamSkillEnv(t *testing.T) *teamSkillEnv {
 	}
 	ps := &recordingPubSub{}
 	e.c.pubsub = ps
-	t.Cleanup(func() { TeamSkillsPerWorkspace = DefaultTeamSkillsPerWorkspace })
-	return &teamSkillEnv{skillEnv: e, events: ps}
+	te := &teamSkillEnv{skillEnv: e, events: ps, maxSkills: teamskill.DefaultSkillsPerWorkspace}
+	te.accounts = AddOnAccountSkills(func() AddOnAccountSkiller { return e.c }, e.c.idgen.NextID)
+	te.ts = teamskill.New(teamskill.Params{
+		Store: base.TeamStore(&realDB{db: e.db}), NextID: e.c.idgen.NextID, Rules: AddOnSkillRules(), Files: controllerFiles{c: e.c},
+		ImportSkills: AddOnSkillImport(func() AddOnSkillImporter { return e.c }), Accounts: te.accounts,
+		GitSyncChanged: e.c.GitSyncChanged, Owner: e.c.SkillOwner, OwnOn: e.c.OwnSkillsOn,
+		// The bus the controller has at the call, as its own events do.
+		Changed: func(ctx context.Context, action string, userID, workspaceID, teamID, skillID int64) {
+			addonevent.TeamSkillChanged(e.c.pubsub)(ctx, action, userID, workspaceID, teamID, skillID)
+		},
+		MaxSkills: func() int { return te.maxSkills },
+	})
+	return te
 }
 
 func (e *teamSkillEnv) member(user int64) entity.TeamSkillsRequest {
@@ -96,7 +115,7 @@ func (e *teamSkillEnv) member(user int64) entity.TeamSkillsRequest {
 
 // agentSave saves a file from a workspace, as its agent's skills tool does.
 func (e *teamSkillEnv) agentSave(ws int64, user, name, path, content string, version *int64) (*entity.TeamSkillFileResponse, error) {
-	return e.c.SaveWorkspaceTeamSkillFile(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.SaveWorkspaceTeamSkillFileRequest{
+	return e.ts.SaveWorkspaceTeamSkillFile(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.SaveWorkspaceTeamSkillFileRequest{
 		WorkspaceID: ws, UserID: user, Name: name, Path: path, Content: content, Version: version, TeamWorkspaceID: tkBackend})
 }
 
@@ -125,6 +144,46 @@ func (e *teamSkillEnv) teamBlobs(t *testing.T) []string {
 
 func ptr(v int64) *int64 { return &v }
 
+// skillRefusal is the kind and message of a skill refusal: the server's
+// *SkillError, or the Teams add-on's *addon.Refusal of the status the REST
+// API answers a kind with.
+func skillRefusal(err error) (SkillErrorKind, string, bool) {
+	var se *SkillError
+	if errors.As(err, &se) {
+		return se.Kind, se.Message, true
+	}
+	var rf *addon.Refusal
+	if errors.As(err, &rf) {
+		for kind, status := range skillRefusalStatus {
+			if status == rf.Status {
+				return kind, rf.Message, true
+			}
+		}
+	}
+	return 0, "", false
+}
+
+func isSkillRefusal(err error) bool {
+	_, _, ok := skillRefusal(err)
+	return ok
+}
+
+// controllerFiles is the controller's skill storage at each call, as the
+// Teams add-on's file store: a test swaps the storage for a failing one.
+type controllerFiles struct{ c *controller }
+
+func (f controllerFiles) Save(key string, data []byte) error {
+	return AddOnSkillFiles(f.c.skillStorage).Save(key, data)
+}
+
+func (f controllerFiles) Load(key string) ([]byte, error) {
+	return AddOnSkillFiles(f.c.skillStorage).Load(key)
+}
+
+func (f controllerFiles) Delete(key string) error {
+	return AddOnSkillFiles(f.c.skillStorage).Delete(key)
+}
+
 // An agent's save of a new skill in a shared workspace makes it the team's:
 // every workspace shared into the team workspace has it, it has no public
 // links, and the change is sent to the team as the agent's.
@@ -146,22 +205,22 @@ func TestTeamSkills_AnAgentMakesOne(t *testing.T) {
 		ws   int64
 		user string
 	}{{skWS, skUserStr}, {skForgn, skOtherStr}} {
-		got, err := e.c.ListWorkspaceTeamSkills(e.ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: c.ws, UserID: c.user})
+		got, err := e.ts.ListWorkspaceTeamSkills(e.ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: c.ws, UserID: c.user})
 		if err != nil || len(got.Skills) != 1 || !got.Skills[0].On || got.Skills[0].Clash || got.Skills[0].TeamWorkspaceName != "backend" ||
 			len(got.TeamWorkspaces) != 1 || got.TeamWorkspaces[0] != (entity.TeamWorkspaceRef{ID: tkBackend, Name: "backend", TeamID: tkTeam, TeamName: "core"}) {
 			t.Errorf("%d lists %+v (%v)", c.ws, got, err)
 		}
 	}
-	f, err := e.c.GetWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skOtherStr, Name: "deploy"})
+	f, err := e.ts.GetWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skOtherStr, Name: "deploy"})
 	if err != nil || f.File.Content != md("deploy", "About deploy.") || f.File.Version != 1 || len(f.Skill.Files) != 1 || f.Skill.Files[0].URL != "" {
 		t.Errorf("Bob reads %+v (%v)", f, err)
 	}
-	if got, err := e.c.GetWorkspaceTeamSkill(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skOtherStr, Name: "deploy"}); err != nil || len(got.Files) != 1 {
+	if got, err := e.ts.GetWorkspaceTeamSkill(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skOtherStr, Name: "deploy"}); err != nil || len(got.Files) != 1 {
 		t.Errorf("Bob reads the skill as %+v (%v)", got, err)
 	}
 	// One of the account's own of the name, on here, wins it.
 	e.save(t, skWS, "deploy", skill.FileName, md("deploy", "Mine."))
-	got, _ := e.c.ListWorkspaceTeamSkills(e.ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: skWS, UserID: skUserStr})
+	got, _ := e.ts.ListWorkspaceTeamSkills(e.ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: skWS, UserID: skUserStr})
 	if !got.Skills[0].Clash {
 		t.Error("an own skill of the same name is not flagged")
 	}
@@ -205,8 +264,7 @@ func TestTeamSkills_WritesAndTheirRefusals(t *testing.T) {
 		"a file of a skill not yet made": {skWS, skUserStr, "fresh", "a.md", "x", SkillInvalid, `skill "fresh" does not exist yet; save its SKILL.md first`},
 	} {
 		_, err := e.agentSave(c.ws, c.user, c.skill, c.path, c.content, nil)
-		var se *SkillError
-		if !errors.As(err, &se) || se.Kind != c.kind || !strings.Contains(se.Message, c.want) {
+		if kind, msg, ok := skillRefusal(err); !ok || kind != c.kind || !strings.Contains(msg, c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
@@ -231,12 +289,12 @@ func TestTeamSkills_WritesAndTheirRefusals(t *testing.T) {
 // workspace has is a conflict.
 func TestTeamSkills_TheCapAndTheName(t *testing.T) {
 	e := newTeamSkillEnv(t)
-	TeamSkillsPerWorkspace = 1
+	e.maxSkills = 1
 	e.mustCreate(t, "deploy")
 	_, err := e.agentSave(skWS, skUserStr, "lint", "", md("lint", "d"), nil)
 	wantSkillErr(t, err, SkillInvalid, "already holds 1 skills, its limit: improve an existing skill instead of adding \"lint\", or ask the human to make room")
-	TeamSkillsPerWorkspace = 0
-	_, err = e.c.SaveTeamSkillFile(e.ctx, entity.SaveTeamSkillFileRequest{TeamSkillsRequest: e.member(skOther), Content: md("deploy", "again")})
+	e.maxSkills = 0
+	_, err = e.ts.SaveTeamSkillFile(e.ctx, entity.SaveTeamSkillFileRequest{TeamSkillsRequest: e.member(skOther), Content: md("deploy", "again")})
 	wantSkillErr(t, err, SkillConflict, `the team workspace already has a skill named "deploy"`)
 	if n := len(e.teamBlobs(t)); n != 1 {
 		t.Errorf("refused creates left %d blobs, want deploy's alone", n)
@@ -250,44 +308,44 @@ func TestTeamSkills_OptingOutAndAgentsDeleting(t *testing.T) {
 	id := e.mustCreate(t, "deploy").Skill.ID
 	e.agentSave(skWS, skUserStr, "deploy", "notes.md", "n", nil)
 
-	off, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: id})
+	off, err := e.ts.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: id})
 	if err != nil || off.On || off.Name != "deploy" {
 		t.Fatalf("opting alpha out: %+v %v", off, err)
 	}
 	_, err = e.agentSave(skWS, skUserStr, "deploy", "notes.md", "x", ptr(1))
 	wantSkillErr(t, err, SkillInvalid, `skill "deploy" is the team's, and this workspace is opted out of it`)
-	_, err = e.c.DeleteWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: "notes.md"})
+	_, err = e.ts.DeleteWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: "notes.md"})
 	wantSkillErr(t, err, SkillInvalid, "opted out")
-	_, err = e.c.DeleteWorkspaceTeamSkill(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"})
+	_, err = e.ts.DeleteWorkspaceTeamSkill(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"})
 	wantSkillErr(t, err, SkillInvalid, "opted out")
-	on, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: id, On: true})
+	on, err := e.ts.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: id, On: true})
 	if err != nil || !on.On {
 		t.Fatalf("opting back in: %+v %v", on, err)
 	}
-	if _, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS2, UserID: skUserStr, SkillID: id, On: true}); !errors.Is(err, base.ErrNotFound) {
+	if _, err := e.ts.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS2, UserID: skUserStr, SkillID: id, On: true}); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("opting beta into backend's skill: %v", err)
 	}
 
-	if ts, err := e.c.DeleteWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: "notes.md"}); err != nil || ts.FileCount != 1 {
+	if ts, err := e.ts.DeleteWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: "notes.md"}); err != nil || ts.FileCount != 1 {
 		t.Errorf("deleting notes.md: %+v %v", ts, err)
 	}
-	_, err = e.c.DeleteWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: skill.FileName})
+	_, err = e.ts.DeleteWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: skill.FileName})
 	wantSkillErr(t, err, SkillInvalid, "a skill cannot lose its SKILL.md")
-	_, err = e.c.DeleteWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: "../x"})
+	_, err = e.ts.DeleteWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: "../x"})
 	wantSkillErr(t, err, SkillInvalid, "path")
 
-	rs, err := e.c.DeleteWorkspaceTeamSkill(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"})
+	rs, err := e.ts.DeleteWorkspaceTeamSkill(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"})
 	if err != nil || rs.Deleted {
 		t.Fatalf("Alice's agent deleting deploy, with Bob opted in: %+v %v", rs, err)
 	}
-	rs, err = e.c.DeleteWorkspaceTeamSkill(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skOtherStr, Name: "deploy"})
+	rs, err = e.ts.DeleteWorkspaceTeamSkill(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skOtherStr, Name: "deploy"})
 	if err != nil || !rs.Deleted || len(e.teamBlobs(t)) != 0 {
 		t.Errorf("Bob's agent deleting deploy last: %+v %v, blobs %v", rs, err, e.teamBlobs(t))
 	}
 	if want := "team_skill_create agent 1, team_skill_opt_out human 1, team_skill_opt_in human 1, team_skill_opt_out agent 1, team_skill_opt_out agent 1, team_skill_delete agent 1"; e.events.line() != want {
 		t.Errorf("events\n %s\nwant\n %s", e.events.line(), want)
 	}
-	if _, err := e.c.DeleteWorkspaceTeamSkill(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"}); !errors.Is(err, base.ErrNotFound) {
+	if _, err := e.ts.DeleteWorkspaceTeamSkill(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"}); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("deleting it again: %v", err)
 	}
 }
@@ -298,7 +356,7 @@ func TestTeamSkills_GivingOne(t *testing.T) {
 	e := newTeamSkillEnv(t)
 	own := e.save(t, skWS, "lint", skill.FileName, md("lint", "Lint it.")).Skill
 	e.save(t, skWS, "lint", "rules.md", "no tabs")
-	ts, err := e.c.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend})
+	ts, err := e.ts.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend})
 	if err != nil || ts.ID != own.ID || ts.TeamWorkspaceID != tkBackend || !ts.On {
 		t.Fatalf("giving lint: %+v %v", ts, err)
 	}
@@ -306,7 +364,7 @@ func TestTeamSkills_GivingOne(t *testing.T) {
 	if len(blobs) != 2 || !strings.HasPrefix(blobs[0], "t-") || !strings.HasPrefix(blobs[1], "t-") {
 		t.Errorf("after the gift the blobs are %v, want lint's two under t-", blobs)
 	}
-	f, err := e.c.GetWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skOtherStr, Name: "lint", Path: "rules.md"})
+	f, err := e.ts.GetWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skOtherStr, Name: "lint", Path: "rules.md"})
 	if err != nil || f.File.Content != "no tabs" {
 		t.Errorf("Bob reads the gift's rules as %+v (%v)", f, err)
 	}
@@ -329,24 +387,23 @@ func TestTeamSkills_GivingOne(t *testing.T) {
 		"a name the team workspace has": {"build", tkBackend, 0, SkillConflict, `already has a skill named "build"`},
 		"over the cap":                  {"deploy", tkBackend, 2, SkillInvalid, "already holds 2 skills"},
 	} {
-		TeamSkillsPerWorkspace = c.cap
-		_, err := e.c.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: c.skill, TeamWorkspaceID: c.tw})
-		var se *SkillError
-		if !errors.As(err, &se) || se.Kind != c.kind || !strings.Contains(se.Message, c.want) {
+		e.maxSkills = c.cap
+		_, err := e.ts.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: c.skill, TeamWorkspaceID: c.tw})
+		if kind, msg, ok := skillRefusal(err); !ok || kind != c.kind || !strings.Contains(msg, c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
-	TeamSkillsPerWorkspace = 0
+	e.maxSkills = 0
 	for name, req := range map[string]entity.GiveSkillToTeamRequest{
 		"no such skill":                          {WorkspaceID: skWS, UserID: skUserStr, Name: "nope", TeamWorkspaceID: tkBackend},
 		"a team workspace it is not shared into": {WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", TeamWorkspaceID: tkDocs},
 		"someone else's workspace":               {WorkspaceID: skForgn, UserID: skUserStr, Name: "deploy", TeamWorkspaceID: tkBackend},
 	} {
-		if _, err := e.c.GiveSkillToTeam(e.ctx, req); err == nil {
+		if _, err := e.ts.GiveSkillToTeam(e.ctx, req); err == nil {
 			t.Errorf("%s was given", name)
 		}
 	}
-	if _, err := e.c.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "Bad Name", TeamWorkspaceID: tkBackend}); err == nil {
+	if _, err := e.ts.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "Bad Name", TeamWorkspaceID: tkBackend}); err == nil {
 		t.Error("a bad name was given")
 	}
 	// Refused gifts leave no copies behind: deploy's and build's own blobs,
@@ -361,35 +418,35 @@ func TestTeamSkills_GivingOne(t *testing.T) {
 // workspace's path, reaches them.
 func TestTeamSkills_TheTeamsPage(t *testing.T) {
 	e := newTeamSkillEnv(t)
-	created, err := e.c.SaveTeamSkillFile(e.ctx, entity.SaveTeamSkillFileRequest{TeamSkillsRequest: e.member(skOther), Content: md("deploy", "Ship.")})
+	created, err := e.ts.SaveTeamSkillFile(e.ctx, entity.SaveTeamSkillFileRequest{TeamSkillsRequest: e.member(skOther), Content: md("deploy", "Ship.")})
 	if err != nil || created.Skill.Name != "deploy" || created.Skill.TeamID != tkTeam {
 		t.Fatalf("Bob creating deploy: %+v %v", created, err)
 	}
 	id := created.Skill.ID
 	at := e.member(skUser)
 	at.SkillID = id
-	list, err := e.c.ListTeamSkills(e.ctx, e.member(skUser))
+	list, err := e.ts.ListTeamSkills(e.ctx, e.member(skUser))
 	if err != nil || len(list) != 1 || list[0].ID != id || !list[0].On {
 		t.Errorf("Alice lists %+v (%v)", list, err)
 	}
 	at.Path = "guide.md"
-	if rs, err := e.c.SaveTeamSkillFile(e.ctx, entity.SaveTeamSkillFileRequest{TeamSkillsRequest: at, Content: "g"}); err != nil || rs.File.Version != 1 {
+	if rs, err := e.ts.SaveTeamSkillFile(e.ctx, entity.SaveTeamSkillFileRequest{TeamSkillsRequest: at, Content: "g"}); err != nil || rs.File.Version != 1 {
 		t.Fatalf("Alice adding guide.md: %+v %v", rs, err)
 	}
-	got, err := e.c.GetTeamSkill(e.ctx, at)
+	got, err := e.ts.GetTeamSkill(e.ctx, at)
 	if err != nil || len(got.Files) != 2 || got.Files[1].Version != 1 {
 		t.Errorf("Alice reads %+v (%v)", got, err)
 	}
-	f, err := e.c.GetTeamSkillFile(e.ctx, at)
+	f, err := e.ts.GetTeamSkillFile(e.ctx, at)
 	if err != nil || f.File.Content != "g" {
 		t.Errorf("Alice reads guide.md as %+v (%v)", f, err)
 	}
 	at.Path = ""
-	if f, err := e.c.GetTeamSkillFile(e.ctx, at); err != nil || f.File.Path != skill.FileName {
+	if f, err := e.ts.GetTeamSkillFile(e.ctx, at); err != nil || f.File.Path != skill.FileName {
 		t.Errorf("no path reads %+v (%v), want SKILL.md", f, err)
 	}
 	at.Path = "guide.md"
-	if ts, err := e.c.DeleteTeamSkillFile(e.ctx, at); err != nil || ts.FileCount != 1 {
+	if ts, err := e.ts.DeleteTeamSkillFile(e.ctx, at); err != nil || ts.FileCount != 1 {
 		t.Errorf("deleting guide.md: %+v %v", ts, err)
 	}
 
@@ -397,7 +454,7 @@ func TestTeamSkills_TheTeamsPage(t *testing.T) {
 		"a new skill from another file":   {TeamSkillsRequest: entity.TeamSkillsRequest{UserID: skUser, TeamID: tkTeam, TeamWorkspaceID: tkBackend, Path: "a.md"}, Content: "x"},
 		"a new skill with no frontmatter": {TeamSkillsRequest: e.member(skUser), Content: "x"},
 	} {
-		if _, err := e.c.SaveTeamSkillFile(e.ctx, req); err == nil || !errors.As(err, new(*SkillError)) {
+		if _, err := e.ts.SaveTeamSkillFile(e.ctx, req); err == nil || !isSkillRefusal(err) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -407,27 +464,27 @@ func TestTeamSkills_TheTeamsPage(t *testing.T) {
 	wrongTW := at
 	wrongTW.TeamWorkspaceID = tkDocs
 	for name, req := range map[string]entity.TeamSkillsRequest{"someone outside the team": outsider, "another team workspace's path": wrongTW} {
-		if _, err := e.c.GetTeamSkill(e.ctx, req); !errors.Is(err, base.ErrNotFound) {
+		if _, err := e.ts.GetTeamSkill(e.ctx, req); !errors.Is(err, base.ErrNotFound) {
 			t.Errorf("%s reads it: %v", name, err)
 		}
-		if _, err := e.c.GetTeamSkillFile(e.ctx, req); !errors.Is(err, base.ErrNotFound) {
+		if _, err := e.ts.GetTeamSkillFile(e.ctx, req); !errors.Is(err, base.ErrNotFound) {
 			t.Errorf("%s reads a file: %v", name, err)
 		}
-		if _, err := e.c.SaveTeamSkillFile(e.ctx, entity.SaveTeamSkillFileRequest{TeamSkillsRequest: req, Content: "x"}); !errors.Is(err, base.ErrNotFound) {
+		if _, err := e.ts.SaveTeamSkillFile(e.ctx, entity.SaveTeamSkillFileRequest{TeamSkillsRequest: req, Content: "x"}); !errors.Is(err, base.ErrNotFound) {
 			t.Errorf("%s writes a file: %v", name, err)
 		}
-		if _, err := e.c.DeleteTeamSkillFile(e.ctx, req); !errors.Is(err, base.ErrNotFound) {
+		if _, err := e.ts.DeleteTeamSkillFile(e.ctx, req); !errors.Is(err, base.ErrNotFound) {
 			t.Errorf("%s deletes a file: %v", name, err)
 		}
-		if err := e.c.DeleteTeamSkill(e.ctx, req); !errors.Is(err, base.ErrNotFound) {
+		if err := e.ts.DeleteTeamSkill(e.ctx, req); !errors.Is(err, base.ErrNotFound) {
 			t.Errorf("%s deletes it: %v", name, err)
 		}
 	}
-	if _, err := e.c.ListTeamSkills(e.ctx, outsider); !errors.Is(err, base.ErrNotFound) {
+	if _, err := e.ts.ListTeamSkills(e.ctx, outsider); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("an outsider lists them: %v", err)
 	}
 
-	if err := e.c.DeleteTeamSkill(e.ctx, at); err != nil || e.blobs(t) != 0 {
+	if err := e.ts.DeleteTeamSkill(e.ctx, at); err != nil || e.blobs(t) != 0 {
 		t.Errorf("Alice deleting deploy: %v, %d blobs left", err, e.blobs(t))
 	}
 	if want := "team_skill_create human 1, team_skill_delete human 1"; e.events.line() != want {
@@ -440,7 +497,7 @@ func TestTeamSkills_TheTeamsPage(t *testing.T) {
 func TestTeamSkills_ImportList(t *testing.T) {
 	e := newTeamSkillEnv(t)
 	e.importer.res = &skillimport.Result{Repo: "obra/superpowers", TooLarge: true, Candidates: []skillimport.Candidate{{Name: "big", Path: "skills/big"}}}
-	rs, err := e.c.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skOther), URL: "u", List: true})
+	rs, err := e.ts.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skOther), URL: "u", List: true})
 	if err != nil || !e.importer.listed || len(rs.Imported) != 0 || len(rs.Candidates) != 1 || !rs.TooLarge {
 		t.Fatalf("the listing gave %+v (%v)", rs, err)
 	}
@@ -455,17 +512,17 @@ func TestTeamSkills_Import(t *testing.T) {
 	res.Candidates = []skillimport.Candidate{{Name: "big", Path: "skills/big", SkillBytes: 9}}
 	e.importer.res = res
 	req := entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skOther), URL: "https://github.com/obra/superpowers"}
-	rs, err := e.c.ImportTeamSkills(e.ctx, req)
+	rs, err := e.ts.ImportTeamSkills(e.ctx, req)
 	if err != nil || len(rs.Imported) != 1 || rs.Imported[0].Name != "review" || rs.Imported[0].TeamWorkspaceID != tkBackend || rs.Imported[0].FileCount != 2 ||
 		len(rs.Skipped) != 2 || !strings.Contains(rs.Skipped[1].Reason, "already has a skill with this name") || len(rs.Candidates) != 1 || rs.SourceRepo != "obra/superpowers" {
 		t.Fatalf("the import gave %+v (%v)", rs, err)
 	}
 	req.Overwrite = true
-	rs, err = e.c.ImportTeamSkills(e.ctx, req)
+	rs, err = e.ts.ImportTeamSkills(e.ctx, req)
 	if err != nil || len(rs.Imported) != 2 {
 		t.Fatalf("the overwrite gave %+v (%v)", rs, err)
 	}
-	f, _ := e.c.GetWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"})
+	f, _ := e.ts.GetWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"})
 	if f.Skill.SourceType != skillSourceGitHub || f.File.Content != md("deploy", "Imported deploy.") {
 		t.Errorf("the overwritten deploy reads %+v", f)
 	}
@@ -474,10 +531,10 @@ func TestTeamSkills_Import(t *testing.T) {
 	}
 
 	// One that cannot be saved is reported; the rest go on.
-	TeamSkillsPerWorkspace = 2
+	e.maxSkills = 2
 	e.importer.res = githubResult(importedSkill("lint", "Lint."))
 	req.Overwrite = false
-	rs, err = e.c.ImportTeamSkills(e.ctx, req)
+	rs, err = e.ts.ImportTeamSkills(e.ctx, req)
 	if err != nil || len(rs.Imported) != 0 || !strings.Contains(rs.Skipped[len(rs.Skipped)-1].Reason, "could not be saved; try the import again: the team workspace already holds 2 skills") {
 		t.Errorf("an import over the cap gave %+v (%v)", rs, err)
 	}
@@ -489,20 +546,20 @@ func TestTeamSkills_Import(t *testing.T) {
 		check func(error) bool
 	}{
 		{"too many chosen", func() {}, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "u", Skills: make([]string, skillimport.MaxSelected+1)},
-			func(err error) bool { return errors.As(err, new(*SkillError)) }},
+			func(err error) bool { return isSkillRefusal(err) }},
 		{"someone outside the team", func() {}, entity.ImportTeamSkillsRequest{TeamSkillsRequest: entity.TeamSkillsRequest{UserID: 7, TeamID: tkTeam, TeamWorkspaceID: tkBackend}, URL: "u"},
 			func(err error) bool { return errors.Is(err, base.ErrNotFound) }},
 		{"a link that is not a repository", func() { e.importer.err = skillimport.ErrInvalidURL }, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "u"},
-			func(err error) bool { var se *SkillError; return errors.As(err, &se) && se.Kind == SkillInvalid }},
+			func(err error) bool { kind, _, ok := skillRefusal(err); return ok && kind == SkillInvalid }},
 		{"GitHub down", func() { e.importer.err = errors.New("timeout") }, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "u"},
-			func(err error) bool { var se *SkillError; return errors.As(err, &se) && se.Kind == SkillUpstream }},
+			func(err error) bool { kind, _, ok := skillRefusal(err); return ok && kind == SkillUpstream }},
 		{"rate limited", func() { e.importer.err = nil; e.c.limiter = &stubLimiter{} }, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "u"},
 			func(err error) bool { return err != nil && err.Error() == "rate limit exceeded" }},
 		{"no importer", func() { e.c.skillImport = nil }, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "u"},
-			func(err error) bool { var se *SkillError; return errors.As(err, &se) && se.Kind == SkillUpstream }},
+			func(err error) bool { kind, _, ok := skillRefusal(err); return ok && kind == SkillUpstream }},
 	} {
 		c.setup()
-		if _, err := e.c.ImportTeamSkills(e.ctx, c.req); !c.check(err) {
+		if _, err := e.ts.ImportTeamSkills(e.ctx, c.req); !c.check(err) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -522,12 +579,12 @@ func TestTeamSkills_StorageFailures(t *testing.T) {
 	if _, err := e.agentSave(skWS, skUserStr, "deploy", "a.md", "x", nil); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Errorf("adding a file with storage failing: %v", err)
 	}
-	if _, err := e.c.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend}); err == nil || !strings.Contains(err.Error(), "disk full") {
+	if _, err := e.ts.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend}); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Errorf("giving with storage failing: %v", err)
 	}
 	e.importer.res = githubResult(importedSkill("review", "R.", skillimport.File{Path: "b.md", Content: []byte("b")}))
 	e.c.skillStorage = &failingStorage{Service: e.c.skillStorage.(*failingStorage).Service, failAfter: 1}
-	if rs, err := e.c.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "u"}); err != nil || len(rs.Imported) != 0 {
+	if rs, err := e.ts.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "u"}); err != nil || len(rs.Imported) != 0 {
 		t.Errorf("importing with storage failing on the second file: %+v %v", rs, err)
 	}
 	if n := e.blobs(t); n != before {
@@ -541,13 +598,13 @@ func TestTeamSkills_StorageFailures(t *testing.T) {
 	if err := e.c.skillStorage.Delete(f.StorageID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.c.GetWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"}); err == nil {
+	if _, err := e.ts.GetWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"}); err == nil {
 		t.Error("a file with no blob was read")
 	}
 	f = model.SkillFile{}
 	e.db.Where("skill_files.path = ?", skill.FileName).Joins("JOIN skills ON skills.id = skill_files.skill_id AND skills.name = ?", "lint").First(&f)
 	_ = e.c.skillStorage.Delete(f.StorageID)
-	if _, err := e.c.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend}); err == nil || !strings.Contains(err.Error(), "copy skill file") {
+	if _, err := e.ts.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend}); err == nil || !strings.Contains(err.Error(), "copy skill file") {
 		t.Errorf("giving a skill with a blob gone: %v", err)
 	}
 }
@@ -580,21 +637,21 @@ func TestTeamSkills_Failures(t *testing.T) {
 	}
 	theirs := entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skUserStr, Name: "deploy"}
 	list := func(e *teamSkillEnv) error {
-		_, err := e.c.ListWorkspaceTeamSkills(e.ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: skWS, UserID: skUserStr})
+		_, err := e.ts.ListWorkspaceTeamSkills(e.ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: skWS, UserID: skUserStr})
 		return err
 	}
 	getSkill := func(req entity.WorkspaceTeamSkillRequest) call {
-		return func(e *teamSkillEnv) error { _, err := e.c.GetWorkspaceTeamSkill(e.ctx, req); return err }
+		return func(e *teamSkillEnv) error { _, err := e.ts.GetWorkspaceTeamSkill(e.ctx, req); return err }
 	}
 	getFile := func(req entity.WorkspaceTeamSkillRequest) call {
-		return func(e *teamSkillEnv) error { _, err := e.c.GetWorkspaceTeamSkillFile(e.ctx, req); return err }
+		return func(e *teamSkillEnv) error { _, err := e.ts.GetWorkspaceTeamSkillFile(e.ctx, req); return err }
 	}
 	set := func(e *teamSkillEnv) error {
-		_, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: e.deployID, On: true})
+		_, err := e.ts.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: e.deployID, On: true})
 		return err
 	}
 	give := func(e *teamSkillEnv) error {
-		_, err := e.c.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend})
+		_, err := e.ts.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend})
 		return err
 	}
 	member := func(e *teamSkillEnv) entity.TeamSkillsRequest {
@@ -606,7 +663,7 @@ func TestTeamSkills_Failures(t *testing.T) {
 	notFound := func(err error) bool {
 		return errors.Is(err, base.ErrNotFound) || (err != nil && strings.Contains(err.Error(), "not found"))
 	}
-	invalid := func(err error) bool { var se *SkillError; return errors.As(err, &se) && se.Kind == SkillInvalid }
+	invalid := func(err error) bool { kind, _, ok := skillRefusal(err); return ok && kind == SkillInvalid }
 	for _, c := range []struct {
 		name   string
 		fail   func(e *teamSkillEnv)
@@ -614,7 +671,7 @@ func TestTeamSkills_Failures(t *testing.T) {
 		expect func(error) bool
 	}{
 		{"listing from someone else's workspace", nil, func(e *teamSkillEnv) error {
-			_, err := e.c.ListWorkspaceTeamSkills(e.ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: skForgn, UserID: skUserStr})
+			_, err := e.ts.ListWorkspaceTeamSkills(e.ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: skForgn, UserID: skUserStr})
 			return err
 		}, notFound},
 		{"listing the team skills", func(e *teamSkillEnv) { failTeamSQL(e.db, "row", "addon_teams_skill_choices", 0) }, list, injected},
@@ -645,11 +702,11 @@ func TestTeamSkills_Failures(t *testing.T) {
 			return err
 		}, injected},
 		{"deleting a file of no such skill", nil, func(e *teamSkillEnv) error {
-			_, err := e.c.DeleteWorkspaceTeamSkillFile(e.ctx, alpha("nope", "a.md"))
+			_, err := e.ts.DeleteWorkspaceTeamSkillFile(e.ctx, alpha("nope", "a.md"))
 			return err
 		}, notFound},
 		{"setting a choice in someone else's workspace", nil, func(e *teamSkillEnv) error {
-			_, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skUserStr, SkillID: e.deployID})
+			_, err := e.ts.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skUserStr, SkillID: e.deployID})
 			return err
 		}, notFound},
 		{"reading the choice back", func(e *teamSkillEnv) { failTeamSQL(e.db, "row", "addon_teams_skill_choices", 0) }, set, injected},
@@ -664,17 +721,17 @@ func TestTeamSkills_Failures(t *testing.T) {
 			})
 		}, set, notFound},
 		{"giving from someone else's workspace", nil, func(e *teamSkillEnv) error {
-			_, err := e.c.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skForgn, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend})
+			_, err := e.ts.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skForgn, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend})
 			return err
 		}, notFound},
 		{"listing the files given", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 0) }, give, injected},
 		{"reading the gift back", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "addon_teams_skill_choices", 0) }, give, injected},
 		{"listing a team skill's files", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 0) }, func(e *teamSkillEnv) error {
-			_, err := e.c.GetTeamSkill(e.ctx, member(e))
+			_, err := e.ts.GetTeamSkill(e.ctx, member(e))
 			return err
 		}, injected},
 		{"deleting a team skill", func(e *teamSkillEnv) { failOn(e.db, "delete", "skill_files") }, func(e *teamSkillEnv) error {
-			return e.c.DeleteTeamSkill(e.ctx, member(e))
+			return e.ts.DeleteTeamSkill(e.ctx, member(e))
 		}, injected},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -695,7 +752,7 @@ func TestTeamSkills_Failures(t *testing.T) {
 func TestTeamSkills_AChangedImportIsMarked(t *testing.T) {
 	e := newTeamSkillEnv(t)
 	e.importer.res = githubResult(importedSkill("review", "Review it."))
-	if _, err := e.c.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "u"}); err != nil {
+	if _, err := e.ts.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "u"}); err != nil {
 		t.Fatal(err)
 	}
 	rs, err := e.agentSave(skWS, skUserStr, "review", "notes.md", "n", nil)

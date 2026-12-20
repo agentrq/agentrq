@@ -58,7 +58,7 @@ func (h *handler) importTeamWorkspaceSkills() fiber.Handler {
 		rq.UserID = sessionUser(c)
 		return answerImport(c, func(ctx context.Context, progress entity.ImportProgress) ([]byte, int) {
 			rq.Progress = progress
-			rs, err := h.crud.ImportTeamSkills(ctx, *rq)
+			rs, err := h.teamSkills.ImportTeamSkills(ctx, *rq)
 			if err != nil {
 				return teamErrorBody(err)
 			}

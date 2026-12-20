@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/gofiber/fiber/v3"
@@ -46,10 +47,16 @@ func (p *progressCrud) ImportSkills(ctx context.Context, rq entity.ImportSkillsR
 	return (&skillCrud{err: p.err}).ImportSkills(ctx, rq)
 }
 
-func (p *progressCrud) ImportTeamSkills(ctx context.Context, rq entity.ImportTeamSkillsRequest) (*entity.ImportTeamSkillsResponse, error) {
-	p.tell(rq.Progress)
+// progressTeamSkills is progressCrud for the team skills' import.
+type progressTeamSkills struct {
+	teamskill.Controller
+	p *progressCrud
+}
+
+func (p progressTeamSkills) ImportTeamSkills(ctx context.Context, rq entity.ImportTeamSkillsRequest) (*entity.ImportTeamSkillsResponse, error) {
+	p.p.tell(rq.Progress)
 	rq.Progress = nil
-	return (&teamSkillCrud{err: p.err}).ImportTeamSkills(ctx, rq)
+	return (&teamSkillCrud{err: p.p.err}).ImportTeamSkills(ctx, rq)
 }
 
 // streamed posts an import asking for its progress, and returns the content
@@ -70,13 +77,13 @@ func streamed(t *testing.T, app *fiber.App, path, body string) (string, string) 
 	return res.Header.Get("Content-Type"), string(b)
 }
 
-func teamSkillApp(c crud.Controller) *fiber.App {
+func teamSkillApp(c teamskill.Controller) *fiber.App {
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
 		ctx.Locals("user_id", tsUser)
 		return ctx.Next()
 	})
-	h := &handler{crud: c, router: app}
+	h := &handler{teamSkills: c, router: app}
 	h.registerTeamSkillRoutes(app.Group("/workspaces"))
 	return app
 }
@@ -103,7 +110,7 @@ func TestImportSkills_StreamsItsProgress(t *testing.T) {
 
 func TestImportTeamSkills_StreamsItsProgress(t *testing.T) {
 	path := "/teams/" + monoflake.ID(1).String() + "/team-workspaces/" + monoflake.ID(50).String() + "/skills/import"
-	_, got := streamed(t, teamSkillApp(&progressCrud{total: 1}), path, `{"url":"https://github.com/o/r"}`)
+	_, got := streamed(t, teamSkillApp(progressTeamSkills{p: &progressCrud{total: 1}}), path, `{"url":"https://github.com/o/r"}`)
 	if !strings.HasPrefix(got, "event: progress\ndata: {\"done\":0,\"total\":1}\n\nevent: progress\ndata: {\"done\":1,\"total\":1}\n\nevent: result\ndata: {\"status\":200,\"body\":{\"imported\":") {
 		t.Errorf("stream: %s", got)
 	}
@@ -115,14 +122,14 @@ func TestImportTeamSkills_StreamsItsProgress(t *testing.T) {
 		{&entity.TeamVersionError{}, `"status":409`},
 		{errors.New("boom"), `"status":500`},
 	} {
-		_, got := streamed(t, teamSkillApp(&progressCrud{err: c.err}), path, `{"url":"u"}`)
+		_, got := streamed(t, teamSkillApp(progressTeamSkills{p: &progressCrud{err: c.err}}), path, `{"url":"u"}`)
 		if !strings.Contains(got, "event: result\ndata: {"+c.want+",\"body\":{") {
 			t.Errorf("%v streams %s, want %s", c.err, got, c.want)
 		}
 	}
 
 	// Without asking for the stream, the answer is JSON as before.
-	code, body := doTeamSkill(t, &progressCrud{total: 2}, http.MethodPost, path, `{"url":"u"}`)
+	code, body := doTeamSkill(t, progressTeamSkills{p: &progressCrud{total: 2}}, http.MethodPost, path, `{"url":"u"}`)
 	if code != http.StatusOK || !strings.HasPrefix(body, `{"imported":`) {
 		t.Errorf("a plain import answered %d %s", code, body)
 	}
