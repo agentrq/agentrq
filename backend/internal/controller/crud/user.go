@@ -201,7 +201,7 @@ func (c *controller) createSupervisorWorkspace(ctx context.Context, userID int64
 	if err != nil {
 		return model.Workspace{}, fmt.Errorf("create supervisor workspace: %w", err)
 	}
-	auditedFor(ctx, audit.SupervisorWorkspaceCreate, created.UserID).Str("workspace_id", monoflake.ID(created.ID).String()).
+	auditedFor(ctx, audit.WorkspaceSupervisorCreate, created.UserID).Str("workspace_id", monoflake.ID(created.ID).String()).
 		Msg("supervisor workspace created")
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionWorkspaceCreate,

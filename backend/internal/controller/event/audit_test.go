@@ -27,6 +27,20 @@ import (
 // captureAudit sends zlog to a buffer and reads back its audit lines.
 func captureAudit(t *testing.T) func() []map[string]any {
 	t.Helper()
+	return captureLines(t, func(l map[string]any) bool { return l["audit"] == float64(1) })
+}
+
+// captureRuns reads back the lines a run writes: a step run, a trigger fired.
+// They are ordinary lines, not audit ones.
+func captureRuns(t *testing.T) func() []map[string]any {
+	t.Helper()
+	return captureLines(t, func(l map[string]any) bool {
+		return l["message"] == "[event-consumer] workflow step ran" || l["message"] == "[event-consumer] event trigger fired"
+	})
+}
+
+func captureLines(t *testing.T, keep func(map[string]any) bool) func() []map[string]any {
+	t.Helper()
 	old := zlog.Logger
 	t.Cleanup(func() { zlog.Logger = old })
 	var buf bytes.Buffer
@@ -36,7 +50,7 @@ func captureAudit(t *testing.T) func() []map[string]any {
 		sc := bufio.NewScanner(bytes.NewReader(buf.Bytes()))
 		for sc.Scan() {
 			var l map[string]any
-			if json.Unmarshal(sc.Bytes(), &l) == nil && l["audit"] == float64(1) {
+			if json.Unmarshal(sc.Bytes(), &l) == nil && keep(l) {
 				out = append(out, l)
 			}
 		}
@@ -59,9 +73,10 @@ func checkLine(t *testing.T, l map[string]any, want map[string]any) {
 // A trigger firing and a workflow step running are the server's work for the
 // owner, set off by an event: each writes one line naming the trigger or step,
 // the event and the task it made, and the task's own writes are attributed
-// the same way. Nothing of the event's payload reaches the log.
-func TestFiringIsAudited(t *testing.T) {
-	lines := captureAudit(t)
+// the same way. A run is not audited: each is an ordinary line, so a delivery
+// can be followed. Nothing of the event's payload reaches the log.
+func TestFiringIsLogged(t *testing.T) {
+	lines := captureRuns(t)
 	c, repo, ps, ids := newTestController(t)
 	repo.EXPECT().SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).Return([]model.WorkflowStep{
 		{ID: 1, WorkflowID: 7, EventID: 42, UserID: 100, WorkspaceID: 10, Title: "step", Assignee: "agent"},
@@ -93,9 +108,9 @@ func TestFiringIsAudited(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("lines %v", got)
 	}
-	checkLine(t, got[0], map[string]any{"action": "workflow_step.run", "outcome": "success", "actor": "system", "request_source": "workflow_step",
+	checkLine(t, got[0], map[string]any{"audit": nil, "level": "debug",
 		"user_id": owner, "workflow_id": b62(7), "workflow_step_id": b62(1), "event_id": b62(42), "workspace_id": b62(10), "task_id": b62(111)})
-	checkLine(t, got[1], map[string]any{"action": "event_trigger.fire", "outcome": "success", "actor": "system", "request_source": "event",
+	checkLine(t, got[1], map[string]any{"audit": nil, "level": "debug",
 		"user_id": owner, "event_trigger_id": b62(2), "event_id": b62(42), "workspace_id": b62(20), "task_id": b62(222), "delivery_id": nil})
 	for _, l := range got {
 		for _, v := range l {
@@ -127,9 +142,9 @@ func TestAFailedFiringIsNotAudited(t *testing.T) {
 }
 
 // An add-on's target fires as the trigger's owner, from an event, so what the
-// add-on writes is attributed; the firing is audited when it made something.
-func TestFiringATargetIsAudited(t *testing.T) {
-	lines := captureAudit(t)
+// add-on writes is attributed; the firing is logged when it made something.
+func TestFiringATargetIsLogged(t *testing.T) {
+	lines := captureRuns(t)
 	c, repo, _, _ := newTestController(t)
 	var clients []audit.Client
 	c.targets = []*addon.TriggerTarget{{Kind: "box", Fire: func(ctx context.Context, tr addon.Trigger, _, _ string) error {
@@ -156,6 +171,6 @@ func TestFiringATargetIsAudited(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("lines %v", got)
 	}
-	checkLine(t, got[0], map[string]any{"action": "event_trigger.fire", "actor": "system", "request_source": "event", "user_id": b62(5),
+	checkLine(t, got[0], map[string]any{"audit": nil, "user_id": b62(5),
 		"event_trigger_id": b62(1), "event_id": b62(42), "target_kind": "box", "target_id": b62(7), "delivery_id": b62(9)})
 }

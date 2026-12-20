@@ -74,7 +74,7 @@ func (b Tools) AllowAlways(ctx context.Context, workspaceID, userID int64, origi
 	if err := b.Repo.SetSiteShareAlwaysAllow(ctx, r.ID, append(names, tool)); err != nil {
 		return err
 	}
-	auditSite(ctx, audit.SiteToolAllowAlways, workspaceID, userID, tool).Msg("site tool allowed always")
+	auditSite(ctx, audit.SiteToolAlwaysAllow, workspaceID, userID, tool).Msg("site tool allowed always")
 	return nil
 }
 
@@ -100,7 +100,6 @@ func (b Tools) Call(ctx context.Context, userID int64, share entity.SiteShare, t
 		return "", nil, err
 	}
 	// The page ran it: a tool that reported a failure was still called.
-	auditSite(ctx, audit.SiteToolCall, share.WorkspaceID, userID, tool).Bool("tool_failed", f.Error != "").Msg("site tool called")
 	if f.Error != "" {
 		return "", nil, &sitetools.ToolFailedError{Message: f.Error}
 	}

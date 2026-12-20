@@ -57,6 +57,15 @@ func (l *auditLog) only(t *testing.T, a audit.Action, want map[string]any) {
 	}
 }
 
+// none checks that no audit line was written since the last check.
+func (l *auditLog) none(t *testing.T) {
+	t.Helper()
+	if bytes.Contains(l.buf.Bytes(), []byte(`"audit":1`)) {
+		t.Errorf("wrote an audit line: %s", l.buf.String())
+	}
+	l.buf.Reset()
+}
+
 // auditCtx is a request by actor from source, for the account userID.
 func auditCtx(actor, source, userID string) context.Context {
 	return audit.ContextWithClient(context.Background(), audit.Client{Actor: actor, RequestSource: source, UserID: userID, IP: "203.0.113.7"})

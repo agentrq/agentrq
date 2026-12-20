@@ -297,7 +297,7 @@ func TestTheAttachIsAuditedAndTheKeystrokesAreNot(t *testing.T) {
 		return strings.Contains(out, "terminal detached")
 	}, "the detach was never audited")
 
-	for _, want := range []string{"terminal attached", "terminal detached", `"action":"terminal.attach"`, `"action":"terminal.detach"`,
+	for _, want := range []string{"terminal attached", "terminal detached", `"action":"machine.terminal_attach"`, `"action":"machine.terminal_detach"`,
 		`"audit":1`, `"user_id":"00000000003"`, `"session_id":7`, `"machine_id":"0000000000B"`, `"ip":"127.0.0.1"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the audit record does not mention %s:\n%s", want, out)

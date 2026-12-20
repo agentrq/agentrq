@@ -74,7 +74,7 @@ func TestTheTokenEndpointIsAudited(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			line := tokenAudit(t, mux, tc.form)
-			if line["action"] != "oauth.token" || line["actor"] != "agent" || line["request_source"] != "mcp" {
+			if line["action"] != "oauth.token_issue" || line["actor"] != "agent" || line["request_source"] != "mcp" {
 				t.Errorf("line %v, want an oauth.token by an agent via mcp", line)
 			}
 			for k, v := range tc.want {

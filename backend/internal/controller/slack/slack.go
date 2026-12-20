@@ -378,7 +378,7 @@ func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWork
 	if err := c.repo.UpsertSlackWorkspaceLink(ctx, link); err != nil {
 		return err
 	}
-	audit.SuccessFromContext(ctx, audit.SlackChannelSet).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel set")
+	audit.SuccessFromContext(ctx, audit.SlackChannelUpdate).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel set")
 	return nil
 }
 
@@ -405,7 +405,7 @@ func (c *controller) RemoveWorkspaceChannel(ctx context.Context, req entity.Remo
 	if err := c.repo.DeleteSlackWorkspaceLink(ctx, req.WorkspaceID); err != nil {
 		return err
 	}
-	audit.SuccessFromContext(ctx, audit.SlackChannelRemove).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel removed")
+	audit.SuccessFromContext(ctx, audit.SlackDisconnect).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel removed")
 	return nil
 }
 

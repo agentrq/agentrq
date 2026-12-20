@@ -27,7 +27,7 @@ const forkTitlePrefix = "Fork: "
 
 // ForkTask copies a task, and its conversation up to and including one
 // message, into a new task in the same workspace.
-func (c *controller) forkTask(ctx context.Context, req entity.ForkTaskRequest) (*entity.ForkTaskResponse, error) {
+func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (*entity.ForkTaskResponse, error) {
 	userID := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowTask(userID) {
 		return nil, fmt.Errorf("rate limit exceeded")

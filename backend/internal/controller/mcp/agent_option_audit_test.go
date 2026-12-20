@@ -5,20 +5,17 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"testing"
-
-	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
 
-// A switch asked of a connected agent is audited once delivered: the session
-// and the option's id, and the person who asked, or the workspace's account
-// when ctx names nobody.
-func TestAudit_AgentOptions(t *testing.T) {
-	ws := monoflake.ID(100).String()
+// A switch asked of a connected agent, its model, its effort or its mode, is
+// a person's choice for their own work: not audited.
+func TestAudit_AgentOptionsAreNotAudited(t *testing.T) {
 	ctx := auditCtx(audit.ActorUser, audit.RequestSourceAPI, "user-9")
 	l := auditCapture(t)
 
@@ -29,22 +26,17 @@ func TestAudit_AgentOptions(t *testing.T) {
 	})
 	ps.HandleAgentEffort(context.Background(), "acp1:a", settableEffort)
 	ps.HandleAgentMode(context.Background(), "acp1:a", cursorModes)
-	l.buf.Reset()
 
 	if err := ps.SetAgentModel(ctx, "", "m2"); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.AgentModelSet, auditBy(audit.ActorUser, audit.RequestSourceAPI, "user-9", map[string]any{
-		"workspace_id": ws, "session_id": "acp1:a", "model": "m2",
-	}))
 	if err := ps.SetAgentEffort(ctx, "", "low"); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.AgentEffortSet, auditBy(audit.ActorUser, audit.RequestSourceAPI, "user-9", map[string]any{
-		"workspace_id": ws, "session_id": "acp1:a", "effort": "low",
-	}))
-	if err := ps.SetAgentMode(context.Background(), "", "plan"); err != nil {
+	if err := ps.SetAgentMode(ctx, "", "plan"); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.AgentModeSet, map[string]any{"user_id": "user-1", "workspace_id": ws, "session_id": "acp1:a", "mode": "plan"})
+	if bytes.Contains(l.buf.Bytes(), []byte(`"audit":1`)) {
+		t.Errorf("an agent option switch was audited: %s", l.buf.String())
+	}
 }

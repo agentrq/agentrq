@@ -11,13 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/mustafaturan/monoflake"
-	"github.com/rs/zerolog"
 )
 
 const (
@@ -89,7 +87,6 @@ func (c *controller) CreatePreset(ctx context.Context, req entity.CreatePresetRe
 	if err != nil {
 		return nil, err
 	}
-	auditPreset(ctx, audit.PresetCreate, req.WorkspaceID, uid, saved.ID).Msg("preset created")
 	c.emitPresetEvent(ctx, entity.ActionPresetCreate, req.WorkspaceID, uid)
 	return &entity.CreatePresetResponse{Preset: fromModelPreset(saved)}, nil
 }
@@ -116,7 +113,6 @@ func (c *controller) UpdatePreset(ctx context.Context, req entity.UpdatePresetRe
 	if err != nil {
 		return nil, err
 	}
-	auditPreset(ctx, audit.PresetUpdate, req.WorkspaceID, uid, saved.ID).Msg("preset changed")
 	c.emitPresetEvent(ctx, entity.ActionPresetUpdate, req.WorkspaceID, uid)
 	return &entity.UpdatePresetResponse{Preset: fromModelPreset(saved)}, nil
 }
@@ -160,23 +156,8 @@ func (c *controller) DeletePreset(ctx context.Context, req entity.DeletePresetRe
 	if err := c.repository.DeletePreset(ctx, uid, workspaceID, req.Name); err != nil {
 		return err
 	}
-	auditPreset(ctx, audit.PresetDelete, req.WorkspaceID, uid, 0).Msg("preset deleted")
 	c.emitPresetEvent(ctx, entity.ActionPresetDelete, req.WorkspaceID, uid)
 	return nil
-}
-
-// auditPreset starts the audit line of a preset change: a workspace's, or the
-// account's own when workspaceID is 0. presetID is 0 for a delete, which
-// names the preset by its name alone, and the trail keeps no names.
-func auditPreset(ctx context.Context, a audit.Action, workspaceID, userID, presetID int64) *zerolog.Event {
-	e := auditedFor(ctx, a, userID)
-	if workspaceID != 0 {
-		e = e.Str("workspace_id", monoflake.ID(workspaceID).String())
-	}
-	if presetID != 0 {
-		e = e.Str("preset_id", monoflake.ID(presetID).String())
-	}
-	return e
 }
 
 // emitPresetEvent counts a preset change against the workspace it was made

@@ -360,8 +360,8 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 			Msg("[launch] could not reach the machine")
 		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
 	}
-	auditedFor(ctx, audit.AgentLaunch, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("machine_id", rq.MachineID).
-		Str("session_id", session.Session.ID).Str("kind", rq.Kind).Msg("agent launched")
+	auditedFor(ctx, audit.MachineTerminalStart, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("machine_id", rq.MachineID).
+		Str("session_id", session.Session.ID).Str("kind", rq.Kind).Msg("terminal started")
 
 	// Counted on the frame actually being sent, not on the request coming
 	// in: a launch refused above never reached a machine, and a launch that
@@ -509,8 +509,8 @@ func (l *Launcher) stopSession(ctx context.Context, userID string, session *enti
 		return entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
 	}
 
-	auditedFor(ctx, audit.AgentStop, userID).Str("workspace_id", session.WorkspaceID).Str("machine_id", session.MachineID).
-		Str("session_id", session.ID).Msg("agent stopped")
+	auditedFor(ctx, audit.MachineTerminalStop, userID).Str("workspace_id", session.WorkspaceID).Str("machine_id", session.MachineID).
+		Str("session_id", session.ID).Msg("terminal stopped")
 	// Counted only once the request is on its way, as the web's stop is.
 	l.Crud.RecordSessionKill(ctx, entity.RecordSessionKillRequest{
 		UserID:      userID,
@@ -609,12 +609,6 @@ func (l *Launcher) SetClaudeOption(ctx context.Context, rq ClaudeOptionRequest) 
 	} else {
 		session.Effort = rq.Effort
 	}
-	a := audit.AgentModelSet
-	if rq.Effort != "" {
-		a = audit.AgentEffortSet
-	}
-	auditedFor(ctx, a, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("session_id", session.ID).
-		Str("model", rq.Model).Str("effort", rq.Effort).Msg("Claude Code's model or effort switched")
 	return session, nil
 }
 

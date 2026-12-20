@@ -16,6 +16,8 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 // Behind agentrq-rp, an audit line names the client the proxy names in
@@ -71,7 +73,7 @@ func TestAnAuditLineNamesTheClientBehindTheProxy(t *testing.T) {
 // reaches the controller that writes, so the line names neither the server
 // nor nobody.
 func TestAnMCPWriteIsAuditedAsTheAgents(t *testing.T) {
-	env := newPinEnv(t, "claude-code")
+	env := newPinEnv(t, "claude-code", func(w *model.Workspace) { w.AllowAllCommands = true })
 	old := zlog.Logger
 	t.Cleanup(func() { zlog.Logger = old })
 	var buf bytes.Buffer
@@ -83,7 +85,7 @@ func TestAnMCPWriteIsAuditedAsTheAgents(t *testing.T) {
 	sc := bufio.NewScanner(&buf)
 	for sc.Scan() {
 		var l map[string]any
-		if json.Unmarshal(sc.Bytes(), &l) != nil || l["audit"] != float64(1) || l["action"] != "task.create" {
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l["audit"] != float64(1) || l["action"] != "task.allow_all_update" {
 			continue
 		}
 		found = true
@@ -93,7 +95,7 @@ func TestAnMCPWriteIsAuditedAsTheAgents(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("no task.create audit line in:\n%s", buf.String())
+		t.Fatalf("no task.allow_all_update audit line in:\n%s", buf.String())
 	}
 	if strings.Contains(buf.String(), "a body nobody logs") {
 		t.Error("the task's body was logged")

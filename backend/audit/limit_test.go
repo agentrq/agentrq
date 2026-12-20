@@ -49,7 +49,7 @@ func TestRefusalsPerClientAreBounded(t *testing.T) {
 	if len(got) != maxRefusals+1 {
 		t.Fatalf("%d lines, want %d", len(got), maxRefusals+1)
 	}
-	if last := got[maxRefusals]; last["action"] != "audit.suppressed" || last["refused_action"] != "admin.login" || last["ip"] != "203.0.113.7" {
+	if last := got[maxRefusals]; last["action"] != "audit.suppress" || last["refused_action"] != "admin.login" || last["ip"] != "203.0.113.7" {
 		t.Errorf("the line past the limit = %v", last)
 	}
 	if got[0]["ip"] != "203.0.113.7" || got[0]["reason"] != "invalid_token" {
@@ -78,14 +78,14 @@ func TestTooManyClientsAreSaidOnce(t *testing.T) {
 	clock := freshLimits(t)
 	buf := capture(t)
 	for i := range maxRefusalPeers + 5 {
-		ClientFailure(fmt.Sprintf("10.0.%d.%d", i/256, i%256), HookRequest, ActorService, RequestSourceWebhook, "invalid_token").Msg("")
+		ClientFailure(fmt.Sprintf("10.0.%d.%d", i/256, i%256), HookRequestReceive, ActorService, RequestSourceWebhook, "invalid_token").Msg("")
 	}
 	got := lines(buf)
 	if len(got) != maxRefusalPeers+1 {
 		t.Fatalf("%d lines, want %d", len(got), maxRefusalPeers+1)
 	}
-	if last := got[maxRefusalPeers]; last["action"] != "audit.suppressed" || last["reason"] != "too_many_clients" ||
-		last["refused_action"] != "hook.request" {
+	if last := got[maxRefusalPeers]; last["action"] != "audit.suppress" || last["reason"] != "too_many_clients" ||
+		last["refused_action"] != "hook.request_receive" {
 		t.Errorf("the line past the limit = %v", last)
 	}
 	if len(refusals.peers) != maxRefusalPeers {
@@ -93,7 +93,7 @@ func TestTooManyClientsAreSaidOnce(t *testing.T) {
 	}
 	buf.Reset()
 	*clock = clock.Add(refusalWindow)
-	ClientFailure("192.0.2.1", HookRequest, ActorService, RequestSourceWebhook, "invalid_token").Msg("")
+	ClientFailure("192.0.2.1", HookRequestReceive, ActorService, RequestSourceWebhook, "invalid_token").Msg("")
 	if len(lines(buf)) != 1 || len(refusals.peers) != 1 {
 		t.Errorf("after the window: %d lines, %d kept", len(lines(buf)), len(refusals.peers))
 	}
@@ -108,7 +108,7 @@ func TestAnIPv6NetworkIsOneClient(t *testing.T) {
 		ClientFailure(fmt.Sprintf("2001:db8:1:2::%x", i+1), AdminLogin, ActorAdmin, RequestSourceAPI, "invalid_token").Msg("")
 	}
 	got := lines(buf)
-	if len(got) != maxRefusals+1 || got[maxRefusals]["action"] != "audit.suppressed" || len(refusals.peers) != 1 {
+	if len(got) != maxRefusals+1 || got[maxRefusals]["action"] != "audit.suppress" || len(refusals.peers) != 1 {
 		t.Fatalf("%d lines, %d clients kept", len(got), len(refusals.peers))
 	}
 	for ip, key := range map[string]string{
@@ -148,12 +148,12 @@ func TestEveryRefusalWithAClientIsBounded(t *testing.T) {
 	r := httpRequest("203.0.113.9:1", strings.Repeat("A", 4000))
 	ctx := ContextWithClient(t.Context(), ClientFromRequest(r, ActorUser, RequestSourceAPI, "0u"))
 	for range maxRefusals {
-		RequestFailure(r, OAuthToken, ActorAgent, RequestSourceMCP, "invalid_token").Msg("")
+		RequestFailure(r, OAuthTokenIssue, ActorAgent, RequestSourceMCP, "invalid_token").Msg("")
 	}
-	FailureFromContext(ctx, TaskCreate, "limit_reached").Msg("")
-	RequestFailure(r, OAuthToken, ActorAgent, RequestSourceMCP, "invalid_token").Msg("")
+	FailureFromContext(ctx, WorkspaceCreate, "limit_reached").Msg("")
+	RequestFailure(r, OAuthTokenIssue, ActorAgent, RequestSourceMCP, "invalid_token").Msg("")
 	got := lines(buf)
-	if len(got) != maxRefusals+1 || got[maxRefusals]["action"] != "audit.suppressed" {
+	if len(got) != maxRefusals+1 || got[maxRefusals]["action"] != "audit.suppress" {
 		t.Fatalf("%d lines; last %v", len(got), got[len(got)-1])
 	}
 	if ua, _ := got[0]["user_agent"].(string); len(ua) != maxUserAgent {
@@ -162,7 +162,7 @@ func TestEveryRefusalWithAClientIsBounded(t *testing.T) {
 	// With no client, the server's own refusal is always written.
 	buf.Reset()
 	for range maxRefusals + 2 {
-		FailureFromContext(t.Context(), TaskDelete, "not_found").Msg("")
+		FailureFromContext(t.Context(), WorkspaceDelete, "not_found").Msg("")
 	}
 	if n := len(lines(buf)); n != maxRefusals+2 {
 		t.Errorf("%d system refusals written, want all %d", n, maxRefusals+2)

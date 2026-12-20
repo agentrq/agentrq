@@ -15,11 +15,11 @@ import (
 // A refusal is written by a client nobody has authenticated, so a client
 // could otherwise fill the trail, which operators keep for a year or more.
 // Each address gets maxRefusals refusal lines a window; the first one past
-// that writes a single AuditSuppressed line, and the rest of the window
+// that writes a single AuditSuppress line, and the rest of the window
 // writes nothing. Enough lines stay to show a brute-force attempt. An IPv6
 // client is its /64, which a network hands out whole: rotating through it
 // neither escapes the limit nor fills the count. A count full of clients
-// writes one AuditSuppressed line a window, so the trail says it went quiet.
+// writes one AuditSuppress line a window, so the trail says it went quiet.
 const (
 	maxRefusals     = 30
 	refusalWindow   = time.Minute
@@ -32,9 +32,9 @@ const (
 	maxUserAgent = 256
 )
 
-// AuditSuppressed is the line saying an address's refusals stop being
+// AuditSuppress is the line saying an address's refusals stop being
 // written for the rest of the window.
-const AuditSuppressed Action = "audit.suppressed"
+const AuditSuppress Action = "audit.suppress"
 
 type refusalCount struct {
 	start time.Time
@@ -121,10 +121,10 @@ func ClientFailure(ip string, a Action, actor, source, reason string) *zerolog.E
 	write, suppressed := refusals.allow(refusalKey(ip), now())
 	switch suppressed {
 	case tooManyRefusals:
-		Failure(AuditSuppressed, actor, source, suppressed).Str("ip", ip).Str("refused_action", string(a)).
+		Failure(AuditSuppress, actor, source, suppressed).Str("ip", ip).Str("refused_action", string(a)).
 			Msg("refusals from this address are not written for the rest of the minute")
 	case tooManyClients:
-		Failure(AuditSuppressed, actor, source, suppressed).Str("ip", ip).Str("refused_action", string(a)).
+		Failure(AuditSuppress, actor, source, suppressed).Str("ip", ip).Str("refused_action", string(a)).
 			Msg("refusals from new addresses are not written for the rest of the minute")
 	}
 	if !write {

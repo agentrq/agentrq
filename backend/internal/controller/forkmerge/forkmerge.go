@@ -17,8 +17,20 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
+
+// audited starts the line of what a merge did on a machine, as whoever asked
+// for the merge; the fork's owner when ctx names nobody.
+func audited(ctx context.Context, a audit.Action, rq entity.MergeForkRequest) *zerolog.Event {
+	if c, ok := audit.ClientFromContext(ctx); ok && c.UserID != "" {
+		return audit.SuccessFromContext(ctx, a)
+	}
+	return audit.SuccessFromContext(ctx, a).Str("user_id", rq.UserID)
+}
 
 // How long a merge waits, by default, for the daemon to report the fork's
 // agent dead, and how often it looks.
@@ -80,7 +92,10 @@ func (m *Merger) Merge(ctx context.Context, rq entity.MergeForkRequest) (*entity
 		// folder, which the machine page can still show.
 		if err := machinectrl.RemoveForkDir(m.Machines, id, rq.WorkspaceID); err != nil {
 			zlog.Warn().Err(err).Int64("machine", id).Msg("[fork] the folder was not removed")
+			continue
 		}
+		audited(ctx, audit.MachineForkFolderDelete, rq).Str("machine_id", monoflake.ID(id).String()).
+			Str("workspace_id", monoflake.ID(rq.WorkspaceID).String()).Msg("fork folder removed")
 	}
 
 	// Each task leaves the fork and appears in the parent, as a move does.
@@ -157,6 +172,8 @@ func (m *Merger) stopSession(ctx context.Context, rq entity.MergeForkRequest, s 
 		return entity.NewForkError(entity.ErrForkAgentRunning, "the fork's agent is on "+machine+
 			", which is offline — stop it from the machine page or bring the machine back")
 	}
+	audited(ctx, audit.MachineTerminalStop, rq).Str("workspace_id", s.WorkspaceID).Str("machine_id", s.MachineID).
+		Str("session_id", s.ID).Str("cause", "fork_merge").Msg("terminal stopped")
 
 	wait, poll := m.StopWait, m.StopPoll
 	if wait == 0 {

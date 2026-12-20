@@ -98,7 +98,7 @@ func throttled(format string, a ...any) error {
 // refusedRequest starts the audit line of a request to a hook URL refused for
 // reason. The client never learns the reason; the log does.
 func refusedRequest(in entity.HookIncoming, reason string) *zerolog.Event {
-	return audit.ClientFailure(in.Peer, audit.HookRequest, audit.ActorService, audit.RequestSourceWebhook, reason).
+	return audit.ClientFailure(in.Peer, audit.HookRequestReceive, audit.ActorService, audit.RequestSourceWebhook, reason).
 		Str("registration_id", monoflake.ID(in.RegistrationID).String())
 }
 
@@ -151,7 +151,7 @@ func (c *controller) Receive(ctx context.Context, in entity.HookIncoming) (int64
 	}
 	// Accepted: a provider's request, which no session carries, so the owner
 	// is named here. Its body is the provider's content: only its digest is.
-	audit.Success(audit.HookRequest, audit.ActorService, audit.RequestSourceWebhook).Str("ip", in.Peer).
+	audit.Success(audit.HookRequestReceive, audit.ActorService, audit.RequestSourceWebhook).Str("ip", in.Peer).
 		Str("user_id", monoflake.ID(reg.UserID).String()).Str("registration_id", monoflake.ID(reg.ID).String()).
 		Str("delivery_id", monoflake.ID(d.ID).String()).Msg("hook request accepted")
 	c.nudge()
@@ -227,8 +227,6 @@ func (c *controller) ReplayDelivery(ctx context.Context, userID, registrationID,
 	if err := c.repo.ReplayHookDelivery(ctx, id, registrationID, userID, c.now()); err != nil {
 		return err
 	}
-	auditOwn(ctx, audit.HookDeliveryReplay, userID, reg.HookID).Str("registration_id", monoflake.ID(registrationID).String()).
-		Str("delivery_id", monoflake.ID(id).String()).Msg("hook delivery replayed")
 	c.nudge()
 	return nil
 }
@@ -460,9 +458,11 @@ func (c *controller) publish(ctx context.Context, id int64) {
 			}
 			return
 		}
-		audit.Success(audit.EventPublish, audit.ActorService, audit.RequestSourceWebhook).Str("user_id", monoflake.ID(d.UserID).String()).
+		// A run, not audited (the request that brought it is): logged with
+		// the delivery's id, which the trigger it fires carries too.
+		zlog.Debug().Str("user_id", monoflake.ID(d.UserID).String()).
 			Str("registration_id", monoflake.ID(d.RegistrationID).String()).Str("delivery_id", monoflake.ID(d.ID).String()).
-			Str("event_id", monoflake.ID(p.EventID).String()).Msg("event published")
+			Str("event_id", monoflake.ID(p.EventID).String()).Msg("hooks: event published")
 	}
 	d.Status, d.Pending = model.HookDeliveryPublished, nil
 	if err := c.repo.UpdateHookDelivery(ctx, d); err != nil {

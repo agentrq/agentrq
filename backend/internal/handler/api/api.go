@@ -453,7 +453,7 @@ func (h *handler) signIn(c fiber.Ctx, accessToken string, userID int64, method, 
 	h.issueSession(c, accessToken, id)
 	h.rememberRegion(c)
 	h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: userID})
-	e := auditOK(c, audit.Login).Str("user_id", id).Str("method", method)
+	e := auditOK(c, audit.AuthLogin).Str("user_id", id).Str("method", method)
 	if provider != "" {
 		e = e.Str("provider", provider)
 	}
@@ -512,7 +512,7 @@ func (h *handler) logout() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		h.clearSession(c)
 		h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: sessionUser(c), SignOut: true})
-		auditOK(c, audit.Logout).Msg("signed out")
+		auditOK(c, audit.AuthLogout).Msg("signed out")
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }
@@ -1398,7 +1398,6 @@ func (h *handler) mergeFork() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
-		auditOK(c, audit.ForkMerge).Str("workspace_id", c.Params("id")).Msg("fork merged into its parent")
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromMergeForkResponseEntityToHTTPResponse(rs))
 	}

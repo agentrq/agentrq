@@ -88,7 +88,7 @@ func (h *handler) terminalTicket() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
-		auditOK(c, audit.TerminalTicketIssue).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
+		auditOK(c, audit.MachineTerminalTicketIssue).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
 			Msg("terminal ticket issued")
 
 		return c.JSON(entity.TerminalTicketResponse{
@@ -199,11 +199,10 @@ func (h *handler) killSession() fiber.Handler {
 			SessionID:   rs.Session.ID,
 			Kind:        rs.Session.Kind,
 		})
-		// Here and not in RecordSessionKill, which an agent's stop calls too
-		// and audits as agent.stop: one line for each kill.
-		auditOK(c, audit.SessionKill).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
-			Str("machine_id", rs.Session.MachineID).Msg("session killed")
-
+		// The same line as a stop asked through CoreMCP, which goes through
+		// agentlaunch and writes its own: one line for each stop.
+		auditOK(c, audit.MachineTerminalStop).Str("session_id", rs.Session.ID).Str("workspace_id", rs.Session.WorkspaceID).
+			Str("machine_id", rs.Session.MachineID).Msg("terminal stopped")
 		c.Status(http.StatusAccepted)
 		return nil
 	}

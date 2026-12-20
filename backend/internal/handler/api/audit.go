@@ -64,7 +64,7 @@ func withUser(c fiber.Ctx, e *zerolog.Event) *zerolog.Event {
 // signInFailed writes the audit line of a sign-in that started no session.
 // provider names an OAuth2 provider, "" for the others.
 func signInFailed(c fiber.Ctx, method, provider, reason string) {
-	e := auditFailed(c, audit.Login, reason).Str("method", method)
+	e := auditFailed(c, audit.AuthLogin, reason).Str("method", method)
 	if provider != "" {
 		e = e.Str("provider", provider)
 	}

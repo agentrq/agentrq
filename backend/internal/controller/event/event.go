@@ -213,8 +213,8 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 		zlog.Warn().Err(err).Int64("triggerID", trigger.ID).Msg("[event-consumer] failed to create task")
 		return
 	}
-	fired(ctx, trigger, ev).Str("workspace_id", monoflake.ID(trigger.WorkspaceID).String()).
-		Str("task_id", monoflake.ID(created.ID).String()).Msg("event trigger fired")
+	fired(trigger, ev).Str("workspace_id", monoflake.ID(trigger.WorkspaceID).String()).
+		Str("task_id", monoflake.ID(created.ID).String()).Msg("[event-consumer] event trigger fired")
 
 	c.pubsub.Publish(ctx, pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,
@@ -248,14 +248,15 @@ func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger,
 		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Str("target", trigger.TargetKind).Msg("[event-consumer] nothing made, skipping")
 		return
 	}
-	fired(ctx, trigger, ev).Str("target_kind", trigger.TargetKind).
-		Str("target_id", monoflake.ID(trigger.TargetID).String()).Msg("event trigger fired")
+	fired(trigger, ev).Str("target_kind", trigger.TargetKind).
+		Str("target_id", monoflake.ID(trigger.TargetID).String()).Msg("[event-consumer] event trigger fired")
 }
 
-// fired is the audit line of trigger fired by ev, naming the hook delivery
-// that published ev when one did.
-func fired(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload) *zerolog.Event {
-	e := audit.SuccessFromContext(ctx, audit.EventTriggerFire).Str("event_trigger_id", monoflake.ID(trigger.ID).String()).
+// fired is the log line of trigger fired by ev, naming the hook delivery
+// that published ev when one did. A run is not audited (its trigger is),
+// but its ids let a delivery be followed to the task it made.
+func fired(trigger model.EventTrigger, ev entity.EventPublishedPayload) *zerolog.Event {
+	e := zlog.Debug().Str("user_id", monoflake.ID(trigger.UserID).String()).Str("event_trigger_id", monoflake.ID(trigger.ID).String()).
 		Str("event_id", monoflake.ID(ev.EventID).String())
 	if ev.DeliveryID != 0 {
 		e = e.Str("delivery_id", monoflake.ID(ev.DeliveryID).String())
@@ -350,10 +351,10 @@ func (c *controller) createWorkflowTask(ctx context.Context, step model.Workflow
 		zlog.Warn().Err(err).Int64("stepID", step.ID).Msg("[event-consumer] failed to create task")
 		return
 	}
-	audit.SuccessFromContext(ctx, audit.WorkflowStepRun).Str("workflow_id", monoflake.ID(step.WorkflowID).String()).
+	zlog.Debug().Str("user_id", monoflake.ID(step.UserID).String()).Str("workflow_id", monoflake.ID(step.WorkflowID).String()).
 		Str("workflow_step_id", monoflake.ID(step.ID).String()).Str("event_id", monoflake.ID(ev.EventID).String()).
 		Str("workspace_id", monoflake.ID(step.WorkspaceID).String()).Str("task_id", monoflake.ID(created.ID).String()).
-		Msg("workflow step ran")
+		Msg("[event-consumer] workflow step ran")
 
 	c.pubsub.Publish(ctx, pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,

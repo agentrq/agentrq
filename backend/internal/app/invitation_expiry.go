@@ -38,7 +38,7 @@ func startInvitationExpirySweep(ctx context.Context, c expiredInvitationCounter,
 				}
 				// What was marked is marked, failed run or not.
 				if n > 0 {
-					audit.SuccessFromContext(ctx, audit.InvitationExpire).Int("expired", n).Msg("team invitations expired")
+					audit.SuccessFromContext(ctx, audit.TeamInvitationExpire).Int("expired", n).Msg("team invitations expired")
 				}
 			}
 		}

@@ -71,12 +71,11 @@ func TestAudit_RegistrationUpdateAndReplay(t *testing.T) {
 	reg["enabled"], reg["actor"], reg["request_source"] = true, audit.ActorUser, audit.RequestSourceAPI
 	l.only(t, audit.HookRegistrationUpdate, reg)
 
+	// A replay runs a delivery again: a run, not audited.
 	if err := f.c.ReplayDelivery(ctx, user, f.reg.ID, id); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.HookDeliveryReplay, auditBy(audit.ActorUser, audit.RequestSourceAPI, owner, map[string]any{
-		"hook_id": reg["hook_id"], "registration_id": reg["registration_id"], "delivery_id": monoflake.ID(id).String(),
-	}))
+	l.none(t)
 }
 
 // An accepted request is the provider's, on no session: audited as the
@@ -86,7 +85,7 @@ func TestAudit_AcceptedHookRequest(t *testing.T) {
 	f := qSetup(t)
 	l := auditCapture(t)
 	id := f.receive(t)
-	l.only(t, audit.HookRequest, map[string]any{
+	l.only(t, audit.HookRequestReceive, map[string]any{
 		"actor": audit.ActorService, "request_source": audit.RequestSourceWebhook, "ip": "203.0.113.9",
 		"user_id": monoflake.ID(user).String(), "registration_id": monoflake.ID(f.reg.ID).String(), "delivery_id": monoflake.ID(id).String(),
 		"token": nil, "body": nil,

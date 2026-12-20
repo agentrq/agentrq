@@ -56,13 +56,13 @@ func checkAuditLine(t *testing.T, got []map[string]any, want map[string]any) {
 	}
 }
 
-// A task write names the client its entry point put in ctx, and the task by
+// A task's line names the client its entry point put in ctx, and the task by
 // its ids; a ctx with no client is the server's, which names the account.
-func TestATaskWriteIsAudited(t *testing.T) {
+func TestATaskLineNamesItsClient(t *testing.T) {
 	lines := auditLines(t)
 	client := audit.Client{Actor: audit.ActorAgent, RequestSource: audit.RequestSourceCoreMCP, UserID: "0caller", IP: "203.0.113.4"}
-	auditTask(audit.ContextWithClient(context.Background(), client), audit.TaskBodyUpdate, testUserIDStr, 1, 10).Msg("task body changed")
-	checkAuditLine(t, lines(), map[string]any{"action": "task.body_update", "actor": "agent", "request_source": "coremcp",
+	auditTask(audit.ContextWithClient(context.Background(), client), audit.TaskDelete, testUserIDStr, 1, 10).Msg("task deleted")
+	checkAuditLine(t, lines(), map[string]any{"action": "task.delete", "actor": "agent", "request_source": "coremcp",
 		"user_id": "0caller", "ip": "203.0.113.4", "workspace_id": monoflake.ID(1).String(), "task_id": monoflake.ID(10).String()})
 
 	auditTask(context.Background(), audit.TaskDelete, testUserIDStr, 1, 10).Msg("task deleted")
@@ -74,9 +74,8 @@ func TestATaskWriteIsAudited(t *testing.T) {
 	}
 }
 
-// Through the controller: a write that went through is audited once, with
-// what it changed to where that is no one's text; a refused one is not.
-func TestTaskWritesAreAuditedOnlyWhenTheyGoThrough(t *testing.T) {
+// A task's work is not audited, whether it went through or was refused.
+func TestTaskWorkIsNotAudited(t *testing.T) {
 	lines := auditLines(t)
 	ctx := audit.ContextWithClient(context.Background(), audit.Client{Actor: audit.ActorUser, RequestSource: audit.RequestSourceAPI, UserID: testUserIDStr})
 
@@ -87,8 +86,9 @@ func TestTaskWritesAreAuditedOnlyWhenTheyGoThrough(t *testing.T) {
 	if _, err := e.controller.UpdateTaskOrder(ctx, entity.UpdateTaskOrderRequest{WorkspaceID: 1, TaskID: 10, SortOrder: 2.5, UserID: testUserIDStr}); err != nil {
 		t.Fatal(err)
 	}
-	checkAuditLine(t, lines(), map[string]any{"action": "task.order_update", "actor": "user", "request_source": "api",
-		"user_id": testUserIDStr, "task_id": monoflake.ID(10).String()})
+	if l := lines(); len(l) != 0 {
+		t.Errorf("a task moved in its list was audited: %v", l)
+	}
 
 	e = newTestController(t)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
@@ -102,8 +102,8 @@ func TestTaskWritesAreAuditedOnlyWhenTheyGoThrough(t *testing.T) {
 	}
 }
 
-// A message changed by the person is audited by its id, never its metadata.
-func TestAMessageWriteIsAudited(t *testing.T) {
+// A message changed by the person is work: not audited.
+func TestAMessageWriteIsNotAudited(t *testing.T) {
 	lines := auditLines(t)
 	ctx := audit.ContextWithClient(context.Background(), audit.Client{Actor: audit.ActorUser, RequestSource: audit.RequestSourceAPI, UserID: testUserIDStr})
 
@@ -115,10 +115,7 @@ func TestAMessageWriteIsAudited(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := lines()
-	checkAuditLine(t, got, map[string]any{"action": "message.metadata_update", "actor": "user", "workspace_id": monoflake.ID(1).String(),
-		"task_id": monoflake.ID(10).String(), "message_id": monoflake.ID(500).String()})
-	if b, _ := json.Marshal(got); bytes.Contains(b, []byte("private")) {
-		t.Errorf("the metadata reached the log: %s", b)
+	if l := lines(); len(l) != 0 {
+		t.Errorf("a message change was audited: %v", l)
 	}
 }

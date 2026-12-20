@@ -28,7 +28,7 @@ func TestAudit_SlackChannel(t *testing.T) {
 	if err := f.controller().SetWorkspaceChannel(ctx, entity.SetWorkspaceSlackChannelRequest{WorkspaceID: 42, ChannelID: "C9", ChannelName: "ops", UserID: "u"}); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.SlackChannelSet, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u", ws))
+	l.only(t, audit.SlackChannelUpdate, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u", ws))
 
 	f = newFlowFixture(t)
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(model.SlackWorkspaceLink{}, errNotFound)
@@ -36,7 +36,7 @@ func TestAudit_SlackChannel(t *testing.T) {
 	if err := f.controller().RemoveWorkspaceChannel(ctx, entity.RemoveWorkspaceSlackChannelRequest{WorkspaceID: 42, UserID: "u"}); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.SlackChannelRemove, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u", ws))
+	l.only(t, audit.SlackDisconnect, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u", ws))
 }
 
 // Slack's redirect back may come with the person's session or with none:

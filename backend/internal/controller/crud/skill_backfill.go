@@ -10,11 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
-	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -60,9 +58,6 @@ func (c *controller) MoveLegacySkills(ctx context.Context) error {
 			zlog.Error().Err(err).Str("skill", s.Name).Int64("skillId", s.ID).Msg("skills: could not move a workspace skill to its account; the next start tries again")
 			continue
 		}
-		// At start, the server's own work: the line names the skill's owner.
-		auditSkill(ctx, audit.LegacySkillsMove, s.WorkspaceID, s).Str("user_id", monoflake.ID(s.UserID).String()).
-			Bool("merged", name == "").Msg("workspace skill moved to its account")
 		if name != "" {
 			s.Name, s.WorkspaceID = name, 0
 			taken[name] = s

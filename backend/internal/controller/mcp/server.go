@@ -983,16 +983,12 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 		zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("approvals_denied", denied).
 			Msg("nothing connected can stop a task; refused what it was waiting on instead")
 		idle := denied == 0 && ps.hasAgentLinks() && ps.agentConnections.Load() == 0
-		if denied > 0 {
-			ps.audited(ctx, audit.TaskStop, taskID).Int("approvals_denied", denied).Msg("task stopped at its approvals")
-		}
 		return StopOutcome{ApprovalsDenied: denied, NothingRunning: idle}
 	}
 	zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("sessions", sent).
 		Msg("asked connected agents to stop a task")
 
 	ps.closeOutstandingRequests(ctx, taskID)
-	ps.audited(ctx, audit.TaskStop, taskID).Int("sessions", sent).Msg("task stopped")
 	return StopOutcome{Stopped: true}
 }
 
@@ -2948,7 +2944,7 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 			if !exists {
 				ps.autoAllowedTools = append(ps.autoAllowedTools, rule)
 				if ps.updateAutoAllowed != nil && ps.updateAutoAllowed(ctx, ps.autoAllowedTools) == nil {
-					ps.audited(ctx, audit.AutoAllowedToolsSet, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
+					ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
 						Msg("tool allowed always")
 				}
 			}

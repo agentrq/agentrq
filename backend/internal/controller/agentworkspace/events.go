@@ -12,7 +12,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
 
-	"github.com/agentrq/agentrq/backend/audit"
+	zlog "github.com/rs/zerolog/log"
 )
 
 // PublishEvent fires the owner's event of that name. run scopes the
@@ -39,14 +39,12 @@ func (c Controller) PublishEvent(ctx context.Context, eventName string, payload 
 			Depth:      run.Depth,
 		},
 	})
-	e := audit.SuccessFromContext(ctx, audit.EventPublish)
-	if client, ok := audit.ClientFromContext(ctx); !ok || client.UserID == "" {
-		e = e.Str("user_id", c.owner)
-	}
-	e = e.Str("event_id", monoflake.ID(ev.ID).String()).Str("workspace_id", monoflake.ID(c.workspaceID).String())
+	// A run, not audited (the event and its triggers are); logged so a
+	// workflow can be followed.
+	e := zlog.Debug().Str("user_id", c.owner).Str("event_id", monoflake.ID(ev.ID).String()).Str("workspace_id", monoflake.ID(c.workspaceID).String())
 	if run.WorkflowID != 0 {
 		e = e.Str("workflow_id", monoflake.ID(run.WorkflowID).String())
 	}
-	e.Msg("event published")
+	e.Msg("[events] event published")
 	return nil
 }

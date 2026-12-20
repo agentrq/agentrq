@@ -404,7 +404,7 @@ func (c *controller) SetWorkspaceTeamSkill(ctx context.Context, req entity.SetWo
 		action = entity.ActionTeamSkillOptOut
 	}
 	c.emitTeamSkillEvent(ctx, action, uid, a.WorkspaceID, teamID, req.SkillID)
-	audit.SuccessFromContext(ctx, audit.WorkspaceTeamSkillSet).Str("team_id", monoflake.ID(teamID).String()).
+	audit.SuccessFromContext(ctx, audit.TeamWorkspaceSkillUpdate).Str("team_id", monoflake.ID(teamID).String()).
 		Str("skill_id", monoflake.ID(req.SkillID).String()).Str("workspace_id", monoflake.ID(a.WorkspaceID).String()).
 		Bool("on", req.On).Msg("team skill turned on or off for a workspace")
 	c.GitSyncChanged(ctx, uid)
@@ -470,7 +470,7 @@ func (c *controller) GiveSkillToTeam(ctx context.Context, req entity.GiveSkillTo
 	}
 	c.purge(replaced)
 	c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillGive, uid, a.WorkspaceID, teamID, s.ID)
-	audit.SuccessFromContext(ctx, audit.SkillGiveToTeam).Str("skill_id", monoflake.ID(s.ID).String()).Str("skill_name", s.Name).
+	audit.SuccessFromContext(ctx, audit.TeamSkillGive).Str("skill_id", monoflake.ID(s.ID).String()).Str("skill_name", s.Name).
 		Str("team_id", monoflake.ID(teamID).String()).Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).
 		Str("workspace_id", monoflake.ID(a.WorkspaceID).String()).Msg("skill given to a team")
 	c.GitSyncChanged(ctx, uid)

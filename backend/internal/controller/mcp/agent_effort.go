@@ -8,7 +8,6 @@ import (
 	"context"
 	"slices"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
@@ -134,7 +133,6 @@ func (ps *WorkspaceServer) SetAgentEffort(ctx context.Context, agent, effortID s
 	if !ok || !link.SetEffort(ctx, snapshot.SessionID, snapshot.ConfigID, effortID) {
 		return ErrEffortSetNotDelivered
 	}
-	ps.auditAgentOption(ctx, audit.AgentEffortSet, sessID).Str("effort", effortID).Msg("agent reasoning level switched")
 	zlog.Info().
 		Int64("workspace_id", ps.workspaceID).
 		Str("session_id", sessID).

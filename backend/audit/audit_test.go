@@ -43,7 +43,7 @@ func decode(t *testing.T, buf *bytes.Buffer) map[string]any {
 
 func TestSuccessIsLabelledAtInfo(t *testing.T) {
 	buf := capture(t)
-	Success(Login, ActorUser, RequestSourceAPI).Str("user_id", "0abc").Msg("signed in")
+	Success(AuthLogin, ActorUser, RequestSourceAPI).Str("user_id", "0abc").Msg("signed in")
 
 	got := decode(t, buf)
 	want := map[string]any{"level": "info", "audit": float64(1), "action": "auth.login", "outcome": "success", "user_id": "0abc", "actor": "user", "request_source": "api", "message": "signed in"}
@@ -73,7 +73,7 @@ func TestFailureIsLabelledAtWarnWithItsReason(t *testing.T) {
 // The label is written once, by the helper: a caller never adds it.
 func TestTheLabelIsWrittenOnce(t *testing.T) {
 	buf := capture(t)
-	Success(Logout, ActorUser, RequestSourceAPI).Msg("")
+	Success(AuthLogout, ActorUser, RequestSourceAPI).Msg("")
 	if n := bytes.Count(buf.Bytes(), []byte(`"audit":1`)); n != 1 {
 		t.Errorf("label written %d times: %s", n, buf.String())
 	}
@@ -94,10 +94,10 @@ func TestItFollowsTheGlobalLogger(t *testing.T) {
 func TestADisabledLoggerWritesNothing(t *testing.T) {
 	buf := capture(t)
 	log.Logger = zerolog.New(buf).Level(zerolog.Disabled)
-	Success(Login, ActorUser, RequestSourceAPI).Str("user_id", "x").Msg("")
-	Failure(Login, ActorUser, RequestSourceAPI, "r").Msg("")
-	RequestSuccess(&http.Request{}, Login, ActorUser, RequestSourceAPI).Msg("")
-	RequestFailure(&http.Request{}, Login, ActorUser, RequestSourceAPI, "r").Msg("")
+	Success(AuthLogin, ActorUser, RequestSourceAPI).Str("user_id", "x").Msg("")
+	Failure(AuthLogin, ActorUser, RequestSourceAPI, "r").Msg("")
+	RequestSuccess(&http.Request{}, AuthLogin, ActorUser, RequestSourceAPI).Msg("")
+	RequestFailure(&http.Request{}, AuthLogin, ActorUser, RequestSourceAPI, "r").Msg("")
 	if buf.Len() != 0 {
 		t.Errorf("a disabled logger wrote %q", buf.String())
 	}
@@ -109,7 +109,7 @@ func TestAnAuditLineAllocatesNothing(t *testing.T) {
 	log.Logger = zerolog.New(io.Discard)
 	r := &http.Request{RemoteAddr: "203.0.113.7:51234", Header: http.Header{"User-Agent": {"curl/8.5.0"}}}
 	allocs := testing.AllocsPerRun(1000, func() {
-		RequestSuccess(r, Login, ActorUser, RequestSourceAPI).Str("user_id", "0nuZI1O4JlV").Str("method", "google").Msg("signed in")
+		RequestSuccess(r, AuthLogin, ActorUser, RequestSourceAPI).Str("user_id", "0nuZI1O4JlV").Str("method", "google").Msg("signed in")
 		RequestFailure(r, AdminLogin, ActorAdmin, RequestSourceAPI, "rate_limited").Msg("admin sign-in refused")
 		// A base62 id from an int64 costs nothing either: String is inlined
 		// and its text never leaves the call, so no helper is needed for it.
@@ -131,8 +131,10 @@ func TestRequestLinesNameTheClient(t *testing.T) {
 	} {
 		r := &http.Request{RemoteAddr: addr, Header: http.Header{"User-Agent": {"curl/8.5.0"}}}
 		for _, write := range []func(){
-			func() { RequestSuccess(r, OAuthToken, ActorAgent, RequestSourceWebhook).Msg("") },
-			func() { RequestFailure(r, HookRequest, ActorAgent, RequestSourceWebhook, "invalid_token").Msg("") },
+			func() { RequestSuccess(r, OAuthTokenIssue, ActorAgent, RequestSourceWebhook).Msg("") },
+			func() {
+				RequestFailure(r, HookRequestReceive, ActorAgent, RequestSourceWebhook, "invalid_token").Msg("")
+			},
 		} {
 			buf := capture(t)
 			write()
@@ -150,7 +152,7 @@ func BenchmarkSuccess(b *testing.B) {
 	log.Logger = zerolog.New(io.Discard)
 	b.ReportAllocs()
 	for b.Loop() {
-		Success(Login, ActorUser, RequestSourceAPI).Str("user_id", "0nuZI1O4JlV").Str("method", "google").Msg("signed in")
+		Success(AuthLogin, ActorUser, RequestSourceAPI).Str("user_id", "0nuZI1O4JlV").Str("method", "google").Msg("signed in")
 	}
 }
 

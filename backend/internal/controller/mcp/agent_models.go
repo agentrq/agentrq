@@ -8,7 +8,6 @@ import (
 	"context"
 	"slices"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
@@ -290,7 +289,6 @@ func (ps *WorkspaceServer) SetAgentModel(ctx context.Context, agent, modelID str
 	if !ps.setSessionModel(ctx, sessID, snapshot.SessionID, snapshot.ConfigID, modelID) {
 		return ErrModelSetNotDelivered
 	}
-	ps.auditAgentOption(ctx, audit.AgentModelSet, sessID).Str("model", modelID).Msg("agent model switched")
 
 	// Deliberately not recorded as the new current model here. The agent
 	// answers with a models notification once the switch has actually happened,

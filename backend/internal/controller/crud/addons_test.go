@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/golang/mock/gomock"
-	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -216,6 +215,8 @@ func TestCreateTaskStoring(t *testing.T) {
 	if err != nil || resp.Task.ID != 42 || stored != 42 {
 		t.Errorf("created %+v, %v; stored %d", resp, err, stored)
 	}
-	checkAuditLine(t, lines(), map[string]any{"action": "task.create", "user_id": testUserIDStr,
-		"workspace_id": monoflake.ID(1).String(), "task_id": monoflake.ID(42).String(), "allow_all": false})
+	// A task is work: created without allow-all, it writes no audit line.
+	if l := lines(); len(l) != 0 {
+		t.Errorf("a task's creation was audited: %v", l)
+	}
 }

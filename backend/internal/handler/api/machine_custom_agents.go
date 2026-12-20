@@ -133,8 +133,11 @@ func (h *handler) changeCustomAgents(c fiber.Ctx, machineID int64, ask wire.Cont
 	)
 	userID := c.Locals("user_id").(string)
 	// Audited: the agent is a program this machine will run.
-	auditOK(c, audit.CustomAgentChange).Str("machine_id", monoflake.ID(machineID).String()).Str("agent", agentID).
-		Str("change", action.String()).Msg("custom ACP agent changed")
+	audited, msg := audit.MachineCustomAgentSave, "custom ACP agent saved"
+	if action == entity.ActionMachineCustomAgentRemove {
+		audited, msg = audit.MachineCustomAgentDelete, "custom ACP agent deleted"
+	}
+	auditOK(c, audited).Str("machine_id", monoflake.ID(machineID).String()).Str("agent", agentID).Msg(msg)
 	ctx, cancel := newContext(c)
 	defer cancel()
 	h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{UserID: userID, MachineID: machineID, Action: action})

@@ -121,7 +121,7 @@ func (h *handler) restartDaemon() fiber.Handler {
 		}
 
 		// Audited like an update: it stops work somebody may be in the middle of.
-		auditOK(c, audit.MachineRestart).
+		auditOK(c, audit.MachineDaemonRestart).
 			Str("machine_id", monoflake.ID(m.MachineID).String()).
 			Msg("agentrqd restart requested")
 		h.crud.RecordMachineCommand(ctx, entity.RecordMachineCommandRequest{
@@ -162,7 +162,7 @@ func (h *handler) updateDaemon(c fiber.Ctx, version string) error {
 
 	// Audited, because this destroys work that somebody else may be in the
 	// middle of. Who approved it, for which machine, to which version.
-	auditOK(c, audit.MachineUpdate).
+	auditOK(c, audit.MachineDaemonUpdate).
 		Str("machine_id", monoflake.ID(approved.MachineID).String()).
 		Str("version", approved.Version).
 		Msg("agentrqd update approved")

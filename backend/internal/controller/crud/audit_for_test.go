@@ -35,6 +35,15 @@ func captureAudit(t *testing.T) *auditLog {
 
 // only is the one audit line written, which must be of action a and carry
 // every field of want.
+// none checks that no audit line was written since the last check.
+func (l *auditLog) none(t *testing.T) {
+	t.Helper()
+	if bytes.Contains(l.buf.Bytes(), []byte(`"audit":1`)) {
+		t.Errorf("wrote an audit line: %s", l.buf.String())
+	}
+	l.buf.Reset()
+}
+
 func (l *auditLog) only(t *testing.T, a audit.Action, want map[string]any) {
 	t.Helper()
 	var lines []map[string]any
@@ -120,6 +129,8 @@ func TestAudit_Workspaces(t *testing.T) {
 		l.only(t, audit.WorkspaceUpdate, byUser(testUserIDStr, map[string]any{"workspace_id": b62(1), "allow_all": true}))
 	})
 
+	// A fork is a copy of one's own workspace: work, not audited. Merging it
+	// back changes the parent, and is.
 	t.Run("fork", func(t *testing.T) {
 		l := captureAudit(t)
 		e := newMachineTelemetryEnv(t)
@@ -129,7 +140,7 @@ func TestAudit_Workspaces(t *testing.T) {
 		if _, err := e.controller.ForkWorkspace(userCtx(testUserIDStr), entity.ForkWorkspaceRequest{UserID: testUserIDStr, WorkspaceID: 1}); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.WorkspaceFork, byUser(testUserIDStr, map[string]any{"workspace_id": b62(78), "parent_workspace_id": b62(1)}))
+		l.none(t)
 	})
 
 	// No client: made at signup, or for the Pano's chat by the server itself.
@@ -143,11 +154,12 @@ func TestAudit_Workspaces(t *testing.T) {
 		if _, err := e.controller.EnsureSupervisorWorkspace(context.Background(), entity.EnsureSupervisorWorkspaceRequest{UserID: testUserIDStr}); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.SupervisorWorkspaceCreate, map[string]any{"user_id": b62(testUserID), "workspace_id": b62(79)})
+		l.only(t, audit.WorkspaceSupervisorCreate, map[string]any{"user_id": b62(testUserID), "workspace_id": b62(79)})
 	})
 }
 
-func TestAudit_Presets(t *testing.T) {
+// A preset is a saved message: work, not audited.
+func TestAudit_PresetsAreNotAudited(t *testing.T) {
 	t.Run("create, in a fork", func(t *testing.T) {
 		l := captureAudit(t)
 		e := newMachineTelemetryEnv(t)
@@ -160,7 +172,7 @@ func TestAudit_Presets(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.PresetCreate, byUser(testUserIDStr, map[string]any{"workspace_id": b62(presetFork), "preset_id": b62(900), "name": nil}))
+		l.none(t)
 	})
 
 	t.Run("create, the account's own", func(t *testing.T) {
@@ -172,7 +184,7 @@ func TestAudit_Presets(t *testing.T) {
 		if _, err := e.controller.CreatePreset(userCtx(testUserIDStr), entity.CreatePresetRequest{UserID: testUserIDStr, Name: "deploy", Body: "the body"}); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.PresetCreate, byUser(testUserIDStr, map[string]any{"workspace_id": nil, "preset_id": b62(901)}))
+		l.none(t)
 	})
 
 	t.Run("update", func(t *testing.T) {
@@ -185,7 +197,7 @@ func TestAudit_Presets(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.PresetUpdate, byUser(testUserIDStr, map[string]any{"workspace_id": b62(presetWorkspace), "preset_id": b62(900)}))
+		l.none(t)
 	})
 
 	t.Run("delete", func(t *testing.T) {
@@ -196,7 +208,7 @@ func TestAudit_Presets(t *testing.T) {
 		if err := e.controller.DeletePreset(userCtx(testUserIDStr), entity.DeletePresetRequest{WorkspaceID: presetWorkspace, UserID: testUserIDStr, Name: "deploy"}); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.PresetDelete, byUser(testUserIDStr, map[string]any{"workspace_id": b62(presetWorkspace), "preset_id": nil}))
+		l.none(t)
 	})
 }
 

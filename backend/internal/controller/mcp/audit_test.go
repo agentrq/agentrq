@@ -104,7 +104,7 @@ func TestAnApprovalIsNotAudited(t *testing.T) {
 		if err := ps.SendPermissionVerdict(ctx, 42, "req-a", "allow_always"); err != nil {
 			t.Fatal(err)
 		}
-		l.want(t, audit.AutoAllowedToolsSet, map[string]any{"actor": "user", "task_id": task42, "permission_request_id": "req-a", "tool": "Bash"})
+		l.want(t, audit.WorkspaceAutoAllowedToolsUpdate, map[string]any{"actor": "user", "task_id": task42, "permission_request_id": "req-a", "tool": "Bash"})
 		if n := bytes.Count(l.buf.Bytes(), []byte(`"audit":1`)); n != 1 {
 			t.Errorf("%d audit lines, want the rule's alone: %s", n, l.buf)
 		}
@@ -126,9 +126,9 @@ func TestAnApprovalIsNotAudited(t *testing.T) {
 	})
 }
 
-// A stop is audited when it did something: an agent asked to stop, or the
-// approvals it waits on refused.
-func TestAStopIsAudited(t *testing.T) {
+// Stopping a task is work, not a change to how the system behaves: not
+// audited, whether an agent was asked to stop or its approvals refused.
+func TestAStopIsNotAudited(t *testing.T) {
 	ctx := audit.ContextWithClient(context.Background(), auditUser)
 
 	t.Run("an agent asked", func(t *testing.T) {
@@ -137,7 +137,7 @@ func TestAStopIsAudited(t *testing.T) {
 		ps := permissionServer(t, &replies)
 		ps.AttachAgentLink(&fakeLink{id: "acp1:a", hasTask: map[int64]bool{42: true}})
 		ps.SendCancelNotification(ctx, 42)
-		l.want(t, audit.TaskStop, map[string]any{"actor": "user", "request_source": "api", "task_id": task42, "sessions": float64(1)})
+		l.none(t)
 	})
 
 	t.Run("its approvals refused", func(t *testing.T) {
@@ -148,7 +148,7 @@ func TestAStopIsAudited(t *testing.T) {
 		ps.permissionRequests["req-1"] = sessID
 		ps.requestTaskIDs["req-1"] = 42
 		ps.SendCancelNotification(ctx, 42)
-		l.want(t, audit.TaskStop, map[string]any{"task_id": task42, "approvals_denied": float64(1)})
+		l.none(t)
 	})
 
 	t.Run("nothing to stop", func(t *testing.T) {
@@ -156,9 +156,7 @@ func TestAStopIsAudited(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		ps.SendCancelNotification(ctx, 42)
-		if got := l.lines(audit.TaskStop); len(got) != 0 {
-			t.Errorf("a stop that did nothing was audited: %v", got)
-		}
+		l.none(t)
 	})
 }
 
