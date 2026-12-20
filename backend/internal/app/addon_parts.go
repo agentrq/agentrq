@@ -14,9 +14,9 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // lowerName is a tool's or a trigger target's name: lower case letters.
@@ -137,7 +137,7 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 			reserve = append(reserve, b.parts.ReservedSeats)
 		}
 	}
-	out := crud.AddOns{Triggers: addOnTriggers(built)}
+	out := crud.AddOns{Triggers: addOnTriggers(built), WorkspaceTexts: addOnWorkspaceTexts(built)}
 	for _, b := range built {
 		if l := b.parts.ConsentLabels; l != nil && l.Labels != nil {
 			out.ConsentLabels = append(out.ConsentLabels, *l)
@@ -167,28 +167,33 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 }
 
 // coreTeamParts are the parts core's own team code gives, read beside the
-// add-ons' until Teams is one: its open invitations hold their seats, and
-// the consent page names the teams each workspace is shared with.
-func coreTeamParts(repo base.Repository) builtAddOn {
-	return builtAddOn{name: "teams", parts: addon.Parts{
-		ReservedSeats: repo.InvitedEmails,
-		ConsentLabels: &addon.ConsentLabels{Labels: teamNamesOf(repo), Unnamed: "a team", Find: "team"},
-	}}
+// add-ons' until Teams is one.
+func coreTeamParts(repo teamparts.Repository) builtAddOn {
+	return builtAddOn{name: "teams", parts: teamparts.Parts(repo)}
 }
 
-// teamNamesOf names the teams each of an account's workspaces is shared
-// with, by workspace id.
-func teamNamesOf(repo base.Repository) func(context.Context, int64) (map[int64][]string, error) {
-	return func(ctx context.Context, userID int64) (map[int64][]string, error) {
-		shares, err := repo.ListWorkspaceTeamNames(ctx, userID)
-		if err != nil {
-			return nil, err
+// addOnWorkspaceTexts are the missions and notes every add-on gives a
+// workspace's agent, in the order they registered; nil when none gives any.
+func addOnWorkspaceTexts(built []builtAddOn) func(context.Context, int64) ([]addon.WorkspaceText, error) {
+	var give []func(context.Context, int64) ([]addon.WorkspaceText, error)
+	for _, b := range built {
+		if b.parts.WorkspaceTexts != nil {
+			give = append(give, b.parts.WorkspaceTexts)
 		}
-		names := make(map[int64][]string, len(shares))
-		for _, s := range shares {
-			names[s.WorkspaceID] = append(names[s.WorkspaceID], s.TeamName)
+	}
+	if len(give) == 0 {
+		return nil
+	}
+	return func(ctx context.Context, workspaceID int64) ([]addon.WorkspaceText, error) {
+		var all []addon.WorkspaceText
+		for _, f := range give {
+			texts, err := f(ctx, workspaceID)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, texts...)
 		}
-		return names, nil
+		return all, nil
 	}
 }
 
