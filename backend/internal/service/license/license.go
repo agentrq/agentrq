@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -261,6 +262,9 @@ func New(c Config, names []string, now func() time.Time) Service {
 	if qaBuild {
 		zlog.Warn().Msg("[license] a QA build (-tags agentrq_qa): license keys are verified with the published QA key, so anyone can sign one. Never run it for real use")
 	}
+	// Once, at start: the key this build verifies license keys with. A
+	// cracked build verifies with another, which this line shows.
+	zlog.Info().Str("public_key", base64.StdEncoding.EncodeToString(verifyKey)).Msg("[license] license keys are verified with this public key")
 	s := &service{names: names, now: now}
 	s.cfg.Store(&c)
 	return s
