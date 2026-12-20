@@ -123,6 +123,7 @@ type WorkspaceServer struct {
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
 	memoryHelp         MemoryHelp
+	skillGroups        addon.WorkspaceSkills
 	// a2ui validates cards; nil uses sharedA2UI.
 	a2ui                  a2ui.Service
 	recordAgentNote       AgentNoteRecorder

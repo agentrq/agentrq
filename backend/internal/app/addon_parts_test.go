@@ -23,6 +23,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -362,7 +363,7 @@ func TestAddOnReservedSeats(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
 	repo.EXPECT().InvitedEmails(gomock.Any(), now).Return([]string{"z@example.com"}, nil)
-	if got, err := addOnCrud([]builtAddOn{coreTeamParts(repo)}).ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "z@example.com" {
+	if got, err := addOnCrud([]builtAddOn{coreTeamParts(repo, nil)}).ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "z@example.com" {
 		t.Errorf("core's team invitations: %v, %v", got, err)
 	}
 }
@@ -380,7 +381,7 @@ func TestAddOnConsentLabels(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
 	repo.EXPECT().ListWorkspaceTeamNames(gomock.Any(), int64(42)).Return([]base.WorkspaceTeamName{{WorkspaceID: 1, TeamName: "Acme"}, {WorkspaceID: 2, TeamName: "Ops"}, {WorkspaceID: 1, TeamName: "Beta"}}, nil)
-	team := coreTeamParts(repo).parts.ConsentLabels
+	team := coreTeamParts(repo, nil).parts.ConsentLabels
 	names, err := team.Labels(ctx, 42)
 	if err != nil || team.Unnamed != "a team" || team.Find != "team" || strings.Join(names[1], ",") != "Acme,Beta" || strings.Join(names[2], ",") != "Ops" {
 		t.Errorf("team labels %v, %v, %+v", names, err, team)
@@ -588,5 +589,20 @@ func TestCreateAddOnTask(t *testing.T) {
 	c.err = unknown
 	if _, err := createAddOnTask(context.Background(), c, addon.NewTask{}, nil); err != unknown {
 		t.Errorf("a task that failed: %v", err)
+	}
+}
+
+// One add-on's workspace skills, the first registered that gives some; core's
+// team parts give the team workspaces' skills.
+func TestAddOnWorkspaceSkills(t *testing.T) {
+	first, second := &addon.WorkspaceSkills{SaveFields: []addon.SkillField{{Name: "a"}}}, &addon.WorkspaceSkills{}
+	if got := addOnWorkspaceSkills([]builtAddOn{{name: "a"}, {name: "b", parts: addon.Parts{WorkspaceSkills: first}}, {name: "c", parts: addon.Parts{WorkspaceSkills: second}}}); got != first {
+		t.Errorf("skills %+v", got)
+	}
+	if addOnWorkspaceSkills([]builtAddOn{{name: "a"}}) != nil {
+		t.Error("workspace skills with no add-on to give them")
+	}
+	if team := teamparts.WorkspaceSkills(nil); team == nil || len(team.SaveFields) != 2 || team.SaveFields[0].Name != "team" || !team.SaveFields[0].Bool || team.SaveFields[1].Name != "teamWorkspace" {
+		t.Errorf("core's team skills %+v", team)
 	}
 }
