@@ -31,15 +31,24 @@ type hookSet struct {
 	memberLeaving     []func(*gorm.DB, int64, int64, int64, time.Time) error
 	workspaceUnshared []func(*gorm.DB, int64, int64, int64, time.Time) error
 	panoDocUnshared   []func(*gorm.DB, int64, int64) error
+	panoDocDeleted    []func(*gorm.DB, int64) error
 }
 
 var hooks hookSet
 
+// hooks start with core's team code's alone, as with no add-on registered.
+func init() { hooks = hookSetOf(nil) }
+
 // SetHooks sets the hooks of every add-on registered, in the order they
-// registered, once at start, before the repository changes anything.
+// registered, once at start, before the repository changes anything. Core's
+// team code's run last, as an add-on registered after every other would.
 func SetHooks(all []addon.Hooks) {
+	hooks = hookSetOf(all)
+}
+
+func hookSetOf(all []addon.Hooks) hookSet {
 	var s hookSet
-	for _, h := range all {
+	for _, h := range append(append([]addon.Hooks{}, all...), teamHooks()) {
 		s.taskChanged = withHook(s.taskChanged, h.TaskChanged)
 		s.taskMoved = withHook(s.taskMoved, h.TaskMoved)
 		s.taskDeleting = withHook(s.taskDeleting, h.TaskDeleting)
@@ -52,8 +61,9 @@ func SetHooks(all []addon.Hooks) {
 		s.memberLeaving = withHook(s.memberLeaving, h.MemberLeaving)
 		s.workspaceUnshared = withHook(s.workspaceUnshared, h.WorkspaceUnshared)
 		s.panoDocUnshared = withHook(s.panoDocUnshared, h.PanoDocUnshared)
+		s.panoDocDeleted = withHook(s.panoDocDeleted, h.PanoDocDeleted)
 	}
-	hooks = s
+	return s
 }
 
 // withHook is fs with f, unless f is nil.

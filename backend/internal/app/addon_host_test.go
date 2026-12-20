@@ -55,6 +55,11 @@ func (f *fakeAddOnRepo) FindUserByEmailFold(_ context.Context, email string) (mo
 
 func (f *fakeAddOnRepo) CountUsers(context.Context) (int64, error) { return 1, f.err }
 
+func (f *fakeAddOnRepo) ListWorkspaceIDResets(_ context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
+	f.reads = append(f.reads, "resets since "+since.UTC().Format(time.RFC3339))
+	return []model.WorkspaceIDReset{{OldID: 1, NewID: 2, UserID: 3, ResetAt: since}}, f.err
+}
+
 func (f *fakeAddOnRepo) SystemGetUser(_ context.Context, id int64) (model.User, error) {
 	return model.User{ID: id, Email: f.userEmail}, f.err
 }
@@ -666,5 +671,20 @@ func TestAddOnAgentNames(t *testing.T) {
 	s.names = fakeAgentNames{err: failing}
 	if _, err := h.AgentNames(context.Background(), []int64{7}); !errors.Is(err, failing) {
 		t.Errorf("the failure is %v", err)
+	}
+}
+
+// An add-on reads the reset log, to move its rows by a reset it missed.
+func TestAddOnWorkspaceIDResets(t *testing.T) {
+	repo := &fakeAddOnRepo{}
+	s := addOnServices{repo: repo}
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	got, err := s.workspaceIDResets(context.Background(), since)
+	if err != nil || len(got) != 1 || got[0] != (addon.WorkspaceIDReset{OldID: 1, NewID: 2, UserID: 3, At: since}) {
+		t.Fatalf("resets %+v, %v", got, err)
+	}
+	repo.err = errors.New("boom")
+	if _, err := s.workspaceIDResets(context.Background(), since); err == nil {
+		t.Fatal("a failed read answered no error")
 	}
 }

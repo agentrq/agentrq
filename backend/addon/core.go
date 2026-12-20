@@ -57,6 +57,9 @@ type Hooks struct {
 	// PanoDocUnshared runs when a Pano doc leaves a team, or every team, as
 	// it is deleted, when teamID is 0.
 	PanoDocUnshared func(tx *gorm.DB, teamID, docID int64) error
+	// PanoDocDeleted follows a Pano doc deleted, after its row is gone,
+	// whose lock an add-on's link to it may wait on.
+	PanoDocDeleted func(tx *gorm.DB, docID int64) error
 }
 
 // Task is a task as a hook and Host.CreateTask give it.
@@ -144,4 +147,13 @@ type LiveEvent struct {
 	TeamID int64
 	// Payload is sent as JSON.
 	Payload any
+}
+
+// WorkspaceIDReset is a workspace of UserID's that got NewID in place of
+// OldID at At.
+type WorkspaceIDReset struct {
+	OldID  int64
+	NewID  int64
+	UserID int64
+	At     time.Time
 }
