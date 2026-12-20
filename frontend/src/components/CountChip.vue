@@ -14,7 +14,7 @@
  */
 import { computed } from 'vue'
 import { plural } from '../utils/hooks'
-import { WORKSPACE_ICON } from '../composables/useTeamMode'
+import { WORKSPACE_ICON } from '../utils/icons'
 
 const props = defineProps({
   count: { type: Number, required: true },
