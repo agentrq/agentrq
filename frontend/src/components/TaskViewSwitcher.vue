@@ -30,7 +30,8 @@
 <script setup>
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { mePath, useTeamMode } from '../composables/useTeamMode';
+import { stripMode } from '../pageModes';
+import { usePageMode } from '../composables/usePageMode';
 import { useTaskView } from '../composables/useTaskView';
 import { useTooltipStore } from '../stores/tooltipStore';
 
@@ -41,7 +42,7 @@ const emit = defineEmits(['navigate']);
 
 const route = useRoute();
 const router = useRouter();
-const { isTeamMode, link } = useTeamMode();
+const { mode, link } = usePageMode();
 const tooltipStore = useTooltipStore();
 const { rememberBoard } = useTaskView();
 
@@ -54,11 +55,12 @@ const VIEWS = [
   { id: 'kanban', label: 'Kanban board', path: '/kanban', largeOnly: true, icon: 'M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z' },
 ];
 
-// "Pending on Me" is about you, so a team has no such list.
-const views = computed(() => (isTeamMode.value ? VIEWS.filter((v) => v.id !== 'pending') : VIEWS));
+// A page mode shows the views it has: "Pending on Me" is about you, so a
+// team has no such list.
+const views = computed(() => VIEWS.filter((v) => !mode.value?.hiddenViews?.includes(v.id)));
 
 const current = computed(() => {
-  const path = mePath(route.path);
+  const path = stripMode(route.path);
   if (props.workspaceId) return /\/board(\/chat\/[^/]+)?$/.test(path) ? 'kanban' : route.query.filter || 'active';
   if (path.startsWith('/kanban')) return 'kanban';
   return path.match(/^\/tasks\/([^/]+)/)?.[1] ?? '';

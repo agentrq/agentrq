@@ -254,7 +254,7 @@ import { shortcutHint, usesCommandKey } from '../composables/useKeyboardShortcut
 import { usePlatformStore } from '../stores/platformStore';
 import { useExtensionPages } from '../composables/useExtensionPages';
 import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
-import { teamIdOf, withTeam } from '../composables/useTeamMode';
+import { usePageMode } from '../composables/usePageMode';
 import { skillsTabPath } from '../composables/useSkills';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import TaskFeed from '../components/TaskFeed.vue';
@@ -365,15 +365,17 @@ const startFormOpen = ref(false);
 const startAgentShown = computed(() => route.query.start === 'agent' && !isAgentConnected.value);
 // A phone showing the start pane instead of the list.
 const startPage = computed(() => startAgentShown.value && isMobile.value);
+// In the page mode on screen, as a team's workspace page is.
+const { link } = usePageMode();
 function openStartAgent() {
-  router.push(withTeam({
+  router.push(link({
     path: `/workspaces/${workspaceId.value}`,
     query: { ...route.query, start: 'agent' },
-  }, teamIdOf(route)));
+  }));
 }
 function closeStartAgent() {
   const { start: _start, ...query } = route.query;
-  router.push(withTeam({ path: `/workspaces/${workspaceId.value}`, query }, teamIdOf(route)));
+  router.push(link({ path: `/workspaces/${workspaceId.value}`, query }));
 }
 
 /**
