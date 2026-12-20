@@ -18,8 +18,8 @@ import (
 )
 
 // The notes the agent is handed are the workspace's as they are now, so an
-// edit reaches tasks already queued. Core's team parts give the team texts,
-// as the server wires them.
+// edit reaches tasks already queued. The Teams add-on's parts give the team
+// texts, as the server wires them with it on.
 func TestWorkspaceNotesReadTheWorkspaceFresh(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()

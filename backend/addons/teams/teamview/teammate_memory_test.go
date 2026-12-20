@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
 )
@@ -78,11 +78,11 @@ func TestReadTeammateMemory(t *testing.T) {
 	if !reflect.DeepEqual(memoryReads[f], want) {
 		t.Fatalf("owner reads %v, want %v", memoryReads[f], want)
 	}
-	if len(f.published) != 1 {
-		t.Fatalf("published %v, want one view", f.published)
+	if len(f.counted) != 1 {
+		t.Fatalf("published %v, want one view", f.counted)
 	}
-	ev := f.published[0]
-	if ev.Action != entity.ActionTeammateMemoryView || ev.UserID != 2 || ev.WorkspaceID != 200 {
+	ev := f.counted[0]
+	if ev.Action != teamentity.CountTeammateMemoryView || ev.UserID != 2 || ev.WorkspaceID != 200 {
 		t.Fatalf("event = %+v, want a teammate memory view by 2 in 200", ev)
 	}
 }
@@ -131,8 +131,8 @@ func TestReadTeammateMemoryOnlyOfTeammates(t *testing.T) {
 			t.Errorf("get, %s: %v, want not found", tc.name, err)
 		}
 	}
-	if len(memoryReads[f]) != 0 || len(f.published) != 0 {
-		t.Fatalf("read %v and published %v for no teammate", memoryReads[f], f.published)
+	if len(memoryReads[f]) != 0 || len(f.counted) != 0 {
+		t.Fatalf("read %v and published %v for no teammate", memoryReads[f], f.counted)
 	}
 }
 
@@ -150,8 +150,8 @@ func TestReadTeammateMemoryFailures(t *testing.T) {
 		if fail != "Memories" && !errors.Is(errGet, errBoom) {
 			t.Errorf("get, %s: %v, want %v", fail, errGet, errBoom)
 		}
-		if errGet != nil && len(f.published) != 0 {
-			t.Errorf("%s: published %v after a failure", fail, f.published)
+		if errGet != nil && len(f.counted) != 0 {
+			t.Errorf("%s: published %v after a failure", fail, f.counted)
 		}
 	}
 }

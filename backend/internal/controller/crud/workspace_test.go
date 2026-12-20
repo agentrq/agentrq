@@ -226,7 +226,8 @@ func TestGetWorkspace_Success(t *testing.T) {
 // them leaves them out.
 func TestGetWorkspace_TeamTexts(t *testing.T) {
 	e := newTestController(t)
-	// Core's team parts give the team texts, as the server wires them.
+	// The Teams add-on's parts give the team texts, as the server wires them
+	// with it on.
 	e.controller.(*controller).addOns.WorkspaceTexts = teamparts.Parts(e.repo).WorkspaceTexts
 	ws := model.Workspace{ID: 1, UserID: testUserID, Name: "Fork", ForkOfID: 7}
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil).Times(2)

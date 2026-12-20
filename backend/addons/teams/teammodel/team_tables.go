@@ -33,3 +33,23 @@ func (PanoDocShare) TableName() string           { return "addon_teams_pano_doc_
 func (MemoryExclusion) TableName() string        { return "addon_teams_memory_exclusions" }
 func (TeamManagementActivity) TableName() string { return "addon_teams_management_activities" }
 func (TeamWorkspaceGitSync) TableName() string   { return "addon_teams_workspace_git_syncs" }
+
+// Models are every table of the Teams add-on's, which the server migrates
+// with its own whether Teams is on or not.
+func Models() []any {
+	return []any{
+		&TeamWorkspaceGitSync{},
+		&Team{},
+		&TeamMember{},
+		&TeamInvitation{},
+		&WorkspaceShare{},
+		&TeamWorkspace{},
+		&TeamSkillChoice{},
+		&TeamSkill{},
+		&TeamSkillFile{},
+		&PanoDocShare{},
+		&TeamManagementActivity{},
+		&MemoryExclusion{},
+		&Start{},
+	}
+}

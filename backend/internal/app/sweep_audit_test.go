@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
-	"time"
 )
 
 // auditLinesIn reads the audit lines out of what zlog wrote to buf.
@@ -68,61 +67,6 @@ func TestTheMachineSweepIsAudited(t *testing.T) {
 				t.Fatalf("lines %v", got)
 			}
 			expectSystemLine(t, got[0], "session.expire", tc.want)
-		})
-	}
-}
-
-// expiringCounter marks n on its first run, and on every later one waits for
-// the sweep's end, so the test reads the log while nothing writes to it.
-type expiringCounter struct {
-	n    int
-	err  error
-	runs int
-	held chan struct{}
-}
-
-func (c *expiringCounter) CountExpiredInvitations(ctx context.Context) (int, error) {
-	c.runs++
-	if c.runs == 1 {
-		return c.n, c.err
-	}
-	if c.runs == 2 {
-		close(c.held)
-	}
-	<-ctx.Done()
-	return 0, nil
-}
-
-// A run that marked invitations expired writes one line with how many, failed
-// part way or not; one that marked none writes nothing.
-func TestTheInvitationExpirySweepIsAudited(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		c    *expiringCounter
-		want bool
-	}{
-		{"some", &expiringCounter{n: 3}, true},
-		{"some, then a failure", &expiringCounter{n: 3, err: errors.New("database unavailable")}, true},
-		{"none", &expiringCounter{}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			buf := captureLog(t)
-			tc.c.held = make(chan struct{})
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			startInvitationExpirySweep(ctx, tc.c, time.Millisecond)
-			<-tc.c.held
-			got := auditLinesIn(buf)
-			if !tc.want {
-				if len(got) != 0 {
-					t.Errorf("lines %v", got)
-				}
-				return
-			}
-			if len(got) != 1 {
-				t.Fatalf("lines %v", got)
-			}
-			expectSystemLine(t, got[0], "team.invitation_expire", map[string]float64{"expired": 3})
 		})
 	}
 }

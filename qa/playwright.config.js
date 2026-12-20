@@ -75,6 +75,8 @@ export default defineConfig({
         // Chosen, so the admin pages open without the setup step;
         // license.spec.js clears it to walk that step.
         AGENTRQ_LICENSE_EDITION: 'agplv3',
+        // Teams is an add-on, off by default; the team specs need it on.
+        AGENTRQ_TEAMS_ENABLED: 'true',
         // Low, so teams.spec.js reaches a team's daily invitation cap.
         AGENTRQ_TEAMS_MAX_INVITES_PER_DAY: '2',
         // The admin sign-in allows one try per client every ten minutes; each
