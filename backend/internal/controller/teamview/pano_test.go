@@ -13,7 +13,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
 )
@@ -24,7 +23,7 @@ const panoOwnerID int64 = 1
 
 func (f *fake) ListTeamPanoDocs(context.Context, int64, time.Time) ([]base.TeamPanoDocRow, error) {
 	return []base.TeamPanoDocRow{{
-		PanoDoc:   model.PanoDoc{ID: 500, UserID: panoOwnerID, Title: "Plan", Excerpt: "steps", Color: 2, ChecklistDone: 1, ChecklistTotal: 3, Version: 4},
+		PanoDoc:   base.TeamPanoDoc{ID: 500, UserID: panoOwnerID, Title: "Plan", Excerpt: "steps", Color: 2, ChecklistDone: 1, ChecklistTotal: 3, Version: 4},
 		OwnerName: "Alice", OwnerPicture: "a.png",
 	}}, f.err("ListTeamPanoDocs")
 }

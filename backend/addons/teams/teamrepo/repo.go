@@ -38,6 +38,8 @@ type Deps struct {
 	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
 	// WorkspaceUnshared runs the WorkspaceUnshared hooks.
 	WorkspaceUnshared func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error
+	// PanoDocUnshared runs the PanoDocUnshared hooks.
+	PanoDocUnshared func(tx *gorm.DB, teamID, docID int64) error
 }
 
 // Repo is the team rows' store.
@@ -68,6 +70,67 @@ func (r *Repo) change(ctx context.Context, fn func(tx *gorm.DB) error) error {
 type workspaceRow struct{}
 
 func (workspaceRow) TableName() string { return "workspaces" }
+
+// memoryRow is when a server memory of a workspace was last written.
+type memoryRow struct {
+	WorkspaceID int64
+	UpdatedAt   time.Time
+}
+
+func (memoryRow) TableName() string { return "memories" }
+
+// PanoDoc is a server Pano doc as a team lists it: every column but its
+// markdown.
+type PanoDoc struct {
+	ID                   int64
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	UserID               int64
+	Title                string
+	Excerpt              string
+	SizeBytes            int
+	CreatedByWorkspaceID int64
+	UpdatedByWorkspaceID int64
+	TTLDays              int
+	ExpiresAt            time.Time
+	Color                uint8
+	ChecklistDone        int
+	ChecklistTotal       int
+	Version              int64
+}
+
+func (PanoDoc) TableName() string { return "pano_docs" }
+
+// panoDocExists is addon.ErrNotFound unless the user owns the doc and it
+// has not expired by now.
+func panoDocExists(tx *gorm.DB, userID, docID int64, now time.Time) error {
+	var n int64
+	if err := tx.Model(&PanoDoc{}).Where("id = ? AND user_id = ? AND expires_at > ?", docID, userID, now).Count(&n).Error; err != nil {
+		return err
+	}
+	if n == 0 {
+		return addon.ErrNotFound
+	}
+	return nil
+}
+
+// failedGitSyncAccounts are the accounts with a sync in m whose last push
+// failed.
+func failedGitSyncAccounts(db *gorm.DB, m any) ([]int64, error) {
+	ids := []int64{}
+	err := db.Model(m).Where("last_error <> ?", "").Distinct().Order("user_id").Pluck("user_id", &ids).Error
+	return ids, err
+}
+
+// hasFailedGitSync is whether the account has a sync in m whose last push
+// failed.
+func hasFailedGitSync(db *gorm.DB, m any, userID int64) (bool, error) {
+	var ids []int64
+	if err := db.Model(m).Where("user_id = ? AND last_error <> ?", userID, "").Limit(1).Pluck("id", &ids).Error; err != nil {
+		return false, err
+	}
+	return len(ids) > 0, nil
+}
 
 type err string
 
