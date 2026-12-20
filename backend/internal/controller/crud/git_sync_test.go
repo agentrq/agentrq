@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -87,6 +88,9 @@ type gitSyncEnv struct {
 	github *fakeGitHubApp
 	gitlab *fakeGitLabApp
 	events *gitEvents
+	// tg is the Teams add-on's team workspace git sync, over the
+	// controller's adapters as the server wires it.
+	tg teamgit.Controller
 }
 
 func newGitSyncEnv(t *testing.T) *gitSyncEnv {
@@ -103,6 +107,12 @@ func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 	// Core's team code takes part as the server wires it.
 	g := &gitSyncEnv{teamSkillEnv: e, pusher: p, github: gh, gitlab: gl, events: ev}
 	e.c.gitSyncAddOns = gitSyncAddOns(g.teamGitSync())
+	g.tg = teamgit.New(teamgit.Params{
+		Store: base.TeamStore(&realDB{db: e.db}), NextID: e.c.idgen.NextID, GitTarget: AddOnGitTarget,
+		GitRepositories: AddOnGitRepositories(func() AddOnGitRepositoryLister { return e.c }), GitSyncChanged: e.c.GitSyncChanged,
+		// The bus the controller has at the call, as its own events do.
+		Count: func(ctx context.Context, c addon.Count) { addonevent.TeamCount(e.c.pubsub)(ctx, c) },
+	})
 	return g
 }
 
