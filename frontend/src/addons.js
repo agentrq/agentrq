@@ -133,13 +133,17 @@ export function teamPageRoutes(all = registeredAddOns(), isOn = addOnIsOn) {
  * known to have its add-on on, but a public one, which renders signed out.
  */
 export function pageRoutes(all = registeredAddOns(), isOn = addOnIsOn) {
-  return all.flatMap((a) => (a.pages ?? []).map((page) => ({
-    ...page,
-    ...(page.component && !page.meta?.public && {
-      component: async () => ((await isOn(a.name)) ? pageComponent(page.component) : OFF_PAGE),
-    }),
-    meta: { ...page.meta, addOn: a.name },
-  })))
+  return all.flatMap((a) => (a.pages ?? []).map((page) => {
+    const route = {
+      ...page,
+      meta: { ...page.meta, addOn: a.name },
+    }
+    // A public page, or a redirect, stays as it is.
+    if (page.component && !page.meta?.public) {
+      route.component = async () => ((await isOn(a.name)) ? pageComponent(page.component) : OFF_PAGE)
+    }
+    return route
+  }))
 }
 
 /**

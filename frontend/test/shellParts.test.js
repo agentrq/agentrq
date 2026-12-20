@@ -141,6 +141,21 @@ describe('the shell part registry', () => {
   })
 })
 
+describe('an add-on\'s part, read from its slots', () => {
+  it('is its pages alone when it has no shell, a redirect kept as it is', async () => {
+    const { addOnShellParts } = await import('../src/addons')
+    const [part] = addOnShellParts([{ name: 'bare', pages: [{ path: '/bare', redirect: '/' }] }], async () => true)
+    expect(part).toEqual({ name: 'addon-bare', addOn: 'bare', pages: [{ path: '/bare', redirect: '/', meta: { addOn: 'bare' } }], landing: undefined, visited: undefined })
+  })
+
+  it('is its shell alone when it has no pages', async () => {
+    const { addOnShellParts } = await import('../src/addons')
+    const signedIn = () => {}
+    const [part] = addOnShellParts([{ name: 'quiet', shell: { signedIn } }], async () => true)
+    expect(part).toMatchObject({ name: 'addon-quiet', addOn: 'quiet', pages: [], signedIn })
+  })
+})
+
 describe('the shell with an add-on\'s part', () => {
   it('shows its switch beside the team\'s and reads it at sign-in, while it is on', async () => {
     await mountAt('/kanban')
