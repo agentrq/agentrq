@@ -230,7 +230,7 @@ func signedInUserID(c fiber.Ctx) string {
 }
 
 // workspaceOpener checks access to a workspace as the server's own routes
-// do: owned, shared with the user's team, or a fork of either.
+// do: the user owns it. A fork is its forker's own workspace.
 func workspaceOpener(workspaces crud.Controller) func(context.Context, string, int64) error {
 	return func(ctx context.Context, userID string, workspaceID int64) error {
 		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: userID})

@@ -292,6 +292,14 @@ func TestBuildAddOns(t *testing.T) {
 	if built, err := buildAddOns(svc, noHost); err != nil || len(built) != 1 || built[0].name != "on" {
 		t.Errorf("an unlicensed add-on: built %v, %v", built, err)
 	}
+	// So does one that needs another add-on which is off.
+	needsOther := func(addon.Host) (addon.Parts, error) {
+		return addon.Parts{}, fmt.Errorf("it needs teams on: %w", addon.ErrDependencyOff)
+	}
+	withAddOns(t, addon.AddOn{Name: "broken", Block: "broken", Build: needsOther}, addon.AddOn{Name: "on", Block: "on", Build: probeBuild})
+	if built, err := buildAddOns(svc, noHost); err != nil || len(built) != 1 || built[0].name != "on" {
+		t.Errorf("an add-on whose dependency is off: built %v, %v", built, err)
+	}
 	withAddOns(t, addon.AddOn{Name: "listy", Block: "listy", Build: probeBuild})
 	if _, err := buildAddOns(svc, noHost); err == nil {
 		t.Error("an enabled that is not a bool was built")
