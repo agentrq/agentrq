@@ -593,17 +593,17 @@ func TestTeamSkills_StorageFailures(t *testing.T) {
 
 	// A file whose blob is gone fails its read, and its gift.
 	e.c.skillStorage = e.c.skillStorage.(*failingStorage).Service
-	var f model.SkillFile
-	e.db.Where("path = ?", skill.FileName).Joins("JOIN skills ON skills.id = skill_files.skill_id AND skills.name = ?", "deploy").First(&f)
+	var f model.TeamSkillFile
+	e.db.Where("path = ?", skill.FileName).Joins("JOIN addon_teams_skills ON addon_teams_skills.id = addon_teams_skill_files.skill_id AND addon_teams_skills.name = ?", "deploy").First(&f)
 	if err := e.c.skillStorage.Delete(f.StorageID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.ts.GetWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"}); err == nil {
 		t.Error("a file with no blob was read")
 	}
-	f = model.SkillFile{}
-	e.db.Where("skill_files.path = ?", skill.FileName).Joins("JOIN skills ON skills.id = skill_files.skill_id AND skills.name = ?", "lint").First(&f)
-	_ = e.c.skillStorage.Delete(f.StorageID)
+	var own model.SkillFile
+	e.db.Where("skill_files.path = ?", skill.FileName).Joins("JOIN skills ON skills.id = skill_files.skill_id AND skills.name = ?", "lint").First(&own)
+	_ = e.c.skillStorage.Delete(own.StorageID)
 	if _, err := e.ts.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend}); err == nil || !strings.Contains(err.Error(), "copy skill file") {
 		t.Errorf("giving a skill with a blob gone: %v", err)
 	}
@@ -697,7 +697,7 @@ func TestTeamSkills_Failures(t *testing.T) {
 			_, err := e.agentSave(skWS, skUserStr, "deploy", "a.md", "x", nil)
 			return err
 		}, injected},
-		{"finding the file to save", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 0) }, func(e *teamSkillEnv) error {
+		{"finding the file to save", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "addon_teams_skill_files", 0) }, func(e *teamSkillEnv) error {
 			_, err := e.agentSave(skWS, skUserStr, "deploy", "a.md", "x", nil)
 			return err
 		}, injected},
@@ -714,9 +714,9 @@ func TestTeamSkills_Failures(t *testing.T) {
 		{"a skill deleted as it is set", func(e *teamSkillEnv) {
 			done := false
 			_ = e.db.Callback().Row().Before("gorm:row").Register("test:team-race", func(tx *gorm.DB) {
-				if !done && tx.Statement.Table == "skills" {
+				if !done && tx.Statement.Table == "addon_teams_skills" {
 					done = true
-					e.db.Exec("DELETE FROM skills WHERE id = ?", e.deployID)
+					e.db.Exec("DELETE FROM addon_teams_skills WHERE id = ?", e.deployID)
 				}
 			})
 		}, set, notFound},
@@ -726,11 +726,11 @@ func TestTeamSkills_Failures(t *testing.T) {
 		}, notFound},
 		{"listing the files given", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 0) }, give, injected},
 		{"reading the gift back", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "addon_teams_skill_choices", 0) }, give, injected},
-		{"listing a team skill's files", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 0) }, func(e *teamSkillEnv) error {
+		{"listing a team skill's files", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "addon_teams_skill_files", 0) }, func(e *teamSkillEnv) error {
 			_, err := e.ts.GetTeamSkill(e.ctx, member(e))
 			return err
 		}, injected},
-		{"deleting a team skill", func(e *teamSkillEnv) { failOn(e.db, "delete", "skill_files") }, func(e *teamSkillEnv) error {
+		{"deleting a team skill", func(e *teamSkillEnv) { failOn(e.db, "delete", "addon_teams_skill_files") }, func(e *teamSkillEnv) error {
 			return e.ts.DeleteTeamSkill(e.ctx, member(e))
 		}, injected},
 	} {

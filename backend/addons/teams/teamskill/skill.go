@@ -60,7 +60,7 @@ func teamSkillInfo(s teamrepo.Skill) entity.Skill {
 		LocallyModified: s.LocallyModified,
 		FileCount:       s.FileCount,
 		TotalBytes:      s.TotalBytes,
-		Enabled:         !s.Disabled,
+		Enabled:         true,
 	}
 }
 
@@ -415,7 +415,7 @@ func (c *controller) GiveSkillToTeam(ctx context.Context, req entity.GiveSkillTo
 		}
 		written = append(written, files[i].StorageID)
 	}
-	teamID, replaced, err := c.store.GiveSkillToTeam(ctx, a, uid, s.ID, req.TeamWorkspaceID, files, c.maxSkills())
+	teamID, replaced, err := c.store.GiveSkillToTeam(ctx, a, c.accounts.Delete, uid, s.ID, req.TeamWorkspaceID, files, c.maxSkills())
 	if err != nil {
 		c.purge(written)
 		return nil, c.teamSkillErr(err, name)
