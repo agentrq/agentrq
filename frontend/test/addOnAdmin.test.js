@@ -64,7 +64,10 @@ describe('an add-on\'s config block', () => {
   const boards = { enabled: true, maxFuture: 1, maxPerTeam: 10, maxCardsPerBoard: 500, maxListsPerBoard: 20 }
 
   it('reads its help first', () => {
-    expect(Object.keys(CONFIG_HELP)[0]).toBe('boards')
+    // Before core's own, as core's team code's is (an add-on's too, built in).
+    const keys = Object.keys(CONFIG_HELP)
+    expect(keys.indexOf('boards')).toBeLessThan(keys.indexOf('license'))
+    expect(keys.indexOf('teams')).toBeLessThan(keys.indexOf('license'))
     expect(CONFIG_HELP['boards.maxPerTeam']).toBe('The most boards one team may have. 0 is no cap.')
   })
 
