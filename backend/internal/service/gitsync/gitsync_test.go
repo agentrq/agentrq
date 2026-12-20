@@ -1019,3 +1019,64 @@ func TestPushWhenItsClaimCannotBeRead(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// An add-on's entries name it in the sync's claim, never in the branch's
+// whole list. While it is off, the sync's pushes carry its last entries
+// over, files and all; once it is on again, what it no longer lists goes.
+func TestPushCarriesOverAnAddOnThatIsOff(t *testing.T) {
+	f := newFakeGitHub()
+	s := githubService(t, f)
+	ctx := context.Background()
+	branch := func() map[string][]byte { return f.commits[f.branches["agentrq"]] }
+	push := func(snap Snapshot) {
+		t.Helper()
+		if _, err := s.Push(ctx, ghTarget, snap, "m"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := func(on bool, team ...string) Snapshot {
+		sn := sharedSnap("w1", []string{"own"})
+		for _, name := range team {
+			p := Folder + "/skills/t/" + name
+			sn.Files[p+"/SKILL.md"] = []byte(name)
+			sn.Skills = append(sn.Skills, Entry{ID: name, Path: p, By: "teams"})
+		}
+		if on {
+			sn.Contributors = []string{"teams"}
+		}
+		return sn
+	}
+	push(snap(true, "deploy", "lint"))
+	var claim, all Manifest
+	if err := json.Unmarshal(branch()[claimDir+"w1.json"], &claim); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(branch()[ManifestPath], &all); err != nil {
+		t.Fatal(err)
+	}
+	if len(claim.Capabilities.Skills) != 3 || claim.Capabilities.Skills[1].By != "teams" || strings.Contains(string(branch()[ManifestPath]), `"by"`) {
+		t.Fatalf("claim %+v; whole list %s", claim, branch()[ManifestPath])
+	}
+
+	// Teams is off: its skills stay, and stay listed.
+	push(snap(false))
+	for _, p := range []string{"skills/t/deploy/SKILL.md", "skills/t/lint/SKILL.md", "skills/u/own/SKILL.md"} {
+		if branch()[Folder+"/"+p] == nil {
+			t.Fatalf("%s gone while its add-on is off", p)
+		}
+	}
+	if err := json.Unmarshal(branch()[ManifestPath], &all); err != nil || len(all.Capabilities.Skills) != 3 {
+		t.Fatalf("whole list %+v: %v", all, err)
+	}
+
+	// On again, with lint deleted: it goes, deploy stays.
+	push(snap(true, "deploy"))
+	if branch()[Folder+"/skills/t/lint/SKILL.md"] != nil || branch()[Folder+"/skills/t/deploy/SKILL.md"] == nil {
+		t.Fatalf("branch %v", branch())
+	}
+	// On, contributing nothing: its last entries go.
+	push(snap(true))
+	if branch()[Folder+"/skills/t/deploy/SKILL.md"] != nil {
+		t.Fatal("an add-on that is on and lists nothing kept its skill")
+	}
+}
