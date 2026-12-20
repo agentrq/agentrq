@@ -9,10 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"strings"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -88,11 +89,11 @@ func (r hostReads) TaskStats(_ context.Context, q addon.StatsQuery) (json.RawMes
 	return json.RawMessage(`{"summary":{"tasksCompleted":3}}`), r.f.err("TaskStats")
 }
 
-// NewTask keeps the request the server would be sent, made as the host
+// PostTask keeps the request the server would be sent, made as the host
 // makes it, so a clone is checked as what is stored.
-func (f *fake) NewTask(ctx context.Context, t addon.NewTask) (Created, error) {
+func (f *fake) PostTask(ctx context.Context, t addon.NewTask) (addon.PostedTask, error) {
 	f.created = modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t)
-	return &entity.CreateTaskResponse{Task: entity.Task{ID: 9}}, f.err("CreateTask")
+	return addon.PostedTask{ID: 9, Body: json.RawMessage(`{"task":{"id":"9"}}`)}, f.err("CreateTask")
 }
 func (f *fake) GetTask(context.Context, int64) (teamrepo.Task, error) {
 	return f.task, f.err("GetTask")

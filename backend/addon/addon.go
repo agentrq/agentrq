@@ -289,6 +289,13 @@ type Host struct {
 	// it commits. The server's refusal is a *Refusal, a workspace the user
 	// may not open ErrNotFound.
 	CreateTask func(ctx context.Context, t NewTask, store func(tx *gorm.DB, t Task) error) (Task, error)
+	// PostTask creates a task as a person does with the REST API's create
+	// route, for a route of the add-on's that a person calls to make one: it
+	// is offered to the workspace's agent at once when assigned to it and
+	// the agent has room, and answered with that route's body, which the
+	// add-on's route answers with 201. The server's refusal is a *Refusal,
+	// a workspace the user may not open ErrNotFound.
+	PostTask func(ctx context.Context, t NewTask) (PostedTask, error)
 	// AgentNames names the agents a change was put down to (Caller's
 	// AgentID, Message's), by id, as the server names them: one just
 	// registered too, before its row is written. An id it does not know is
