@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -402,6 +403,32 @@ func TestAddOnSealAndOpen(t *testing.T) {
 	if _, err := (addOnServices{tokenKey: "short"}).seal("x"); err == nil {
 		t.Error("sealed with a key too short")
 	}
+}
+
+// The host's task reads read the controller as it is when they run: it is
+// made after the host.
+func TestAddOnTaskReadsReadTheLateController(t *testing.T) {
+	s := &addOnServices{repo: &fakeAddOnRepo{ws: model.Workspace{UserID: 7}}, storageDir: t.TempDir()}
+	h, err := s.host(addon.AddOn{Name: "teams"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := &lateTasks{}
+	s.workspaces = late
+	if _, err := h.Task(context.Background(), 5, 9); !errors.Is(err, addon.ErrNotFound) || late.read != 9 {
+		t.Errorf("task %d: %v", late.read, err)
+	}
+}
+
+// lateTasks is a controller made after the host; it has no task.
+type lateTasks struct {
+	crud.Controller
+	read int64
+}
+
+func (l *lateTasks) GetTask(_ context.Context, rq entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
+	l.read = rq.TaskID
+	return nil, entity.ErrNotFound
 }
 
 // An add-on's event goes on the bus as the server's own, and Events reads
