@@ -16,8 +16,7 @@ import (
 // teamHooks are core's team code's part in the server's own changes, as an
 // add-on's hooks are: a deleted workspace's shares, memory exclusions and
 // team skill choices go, after its row; a reset id moves them and the team
-// log's targets; a deleted Pano doc's shares go, after its row, and the
-// PanoDocUnshared hooks hear it left every team.
+// log's targets; a deleted Pano doc's shares go, after its row.
 func teamHooks() addon.Hooks {
 	return addon.Hooks{
 		WorkspaceDeleted: func(tx *gorm.DB, workspaceID int64) error {
@@ -38,10 +37,7 @@ func teamHooks() addon.Hooks {
 			return tx.Model(&model.TeamManagementActivity{}).Where("target_workspace_id = ?", oldID).UpdateColumn("target_workspace_id", newID).Error
 		},
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {
-			if err := tx.Where("doc_id = ?", docID).Delete(&model.PanoDocShare{}).Error; err != nil {
-				return err
-			}
-			return runHooks(hooks.panoDocUnshared, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, 0, docID) })
+			return tx.Where("doc_id = ?", docID).Delete(&model.PanoDocShare{}).Error
 		},
 	}
 }

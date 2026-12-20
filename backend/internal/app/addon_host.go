@@ -144,6 +144,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Users:       reads.Users,
 		UserByEmail: reads.UserByEmail,
 		LockUser:    lockUser,
+		Hooks:       base.Hooks(),
 		Seats:       reads.Seats,
 		Seal:        s.seal,
 		Open:        s.open,
