@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
@@ -424,3 +425,5 @@ func TestMoveLegacySkills_LogsAFailureAndCarriesOn(t *testing.T) {
 		}
 	}
 }
+
+func (f *fakeSkillCrud) GitFiles(context.Context, int64) ([]addon.SkillFile, error) { return nil, nil }

@@ -14,21 +14,22 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 // keptOf is TeamSkillCopies.Kept as the rows are now.
 func keptOf(t *testing.T, db *gorm.DB, r Repository, sel TeamSkillsLeaving) map[KeptTeamSkill]string {
 	t.Helper()
-	rows, err := r.ListTeamSkillsToKeep(context.Background(), sel)
+	rows, err := teamSkills(r).ListSkillsToKeep(context.Background(), sel)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := map[KeptTeamSkill]string{}
 	for _, s := range rows {
-		var files []model.SkillFile
+		var files []teamrepo.SkillFile
 		db.Where("skill_id = ?", s.ID).Find(&files)
-		out[KeptTeamSkill{WorkspaceID: s.KeepWorkspaceID, SkillID: s.ID}] = SkillFileSums(files)
+		out[KeptTeamSkill{WorkspaceID: s.KeepWorkspaceID, SkillID: s.ID}] = teamrepo.SkillFileSums(files)
 	}
 	return out
 }
@@ -45,7 +46,7 @@ func alicesCopy(t *testing.T, db *gorm.DB, r Repository, sel TeamSkillsLeaving) 
 	}
 }
 
-func keepNames(rows []TeamSkillToKeep) string {
+func keepNames(rows []teamrepo.SkillToKeep) string {
 	out := make([]string, len(rows))
 	for i, s := range rows {
 		out[i] = fmt.Sprintf("%s@%d/%d", s.Name, s.KeepWorkspaceID, s.KeepUserID)
@@ -71,7 +72,7 @@ func TestKeepingTeamSkills(t *testing.T) {
 			{TeamSkillsLeaving{TeamID: 1}, "deploy@100/10 review@100/10 deploy@200/11 style@201/11"},
 			{TeamSkillsLeaving{TeamID: 2, UserID: tsAlice}, ""},
 		} {
-			rows, err := r.ListTeamSkillsToKeep(ctx, c.sel)
+			rows, err := teamSkills(r).ListSkillsToKeep(ctx, c.sel)
 			if got := keepNames(rows); err != nil || got != c.want {
 				t.Errorf("keeping %+v: %q %v, want %q", c.sel, got, err, c.want)
 			}
@@ -131,7 +132,7 @@ func TestKeepingTeamSkills(t *testing.T) {
 			t.Errorf("the team's blobs to purge are %v", blobs)
 		}
 		var left []int64
-		db.Model(&model.Skill{}).Where("team_workspace_id <> 0").Pluck("id", &left)
+		db.Model(&teamrepo.Skill{}).Pluck("id", &left)
 		if !slices.Equal(left, []int64{tsOps}) || choices(db) != "" {
 			t.Errorf("after the team went, team skills %v and choices %q stay", left, choices(db))
 		}
@@ -168,9 +169,9 @@ func TestKeepingTeamSkillsFailsWithItsStatements(t *testing.T) {
 	}{
 		{"holding the team workspaces", "raw", "", 1, leave},
 		{"listing what is kept", "row", "sh", 0, leave},
-		{"reading the kept files", "query", "skill_files", 0, leave},
+		{"reading the kept files", "query", "addon_teams_skill_files", 0, leave},
 		{"reading a name", "query", "skills", 0, leave},
-		{"reading an own skill's files", "query", "skill_files", 1, func(t *testing.T, db *gorm.DB, r Repository, plan TeamSkillCopies) error {
+		{"reading an own skill's files", "query", "skill_files", 0, func(t *testing.T, db *gorm.DB, r Repository, plan TeamSkillCopies) error {
 			db.Create(&model.Skill{ID: 950, UserID: tsAlice, Name: "deploy", SourceType: "manual"})
 			plan.Names[OwnSkillName{UserID: tsAlice, Name: "deploy"}] = "+"
 			return leave(t, db, r, plan)
@@ -189,10 +190,10 @@ func TestKeepingTeamSkillsFailsWithItsStatements(t *testing.T) {
 			return err
 		}},
 		{"holding the team workspaces to delete", "raw", "", 1, deleteTeam},
-		{"listing the team's blobs", "query", "skill_files", 1, deleteTeam},
+		{"listing the team's blobs", "query", "addon_teams_skill_files", 1, deleteTeam},
 		{"deleting the team's choices", "delete", "addon_teams_skill_choices", 0, deleteTeam},
-		{"deleting the team's files", "delete", "skill_files", 0, deleteTeam},
-		{"deleting the team's skills", "delete", "skills", 0, deleteTeam},
+		{"deleting the team's files", "delete", "addon_teams_skill_files", 0, deleteTeam},
+		{"deleting the team's skills", "delete", "addon_teams_skills", 0, deleteTeam},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
@@ -201,11 +202,12 @@ func TestKeepingTeamSkillsFailsWithItsStatements(t *testing.T) {
 				db.Create(&model.TeamSkillChoice{ID: 98, SkillID: tsReview, WorkspaceID: 100, UserID: tsAlice})
 				plan := alicesCopy(t, db, r, TeamSkillsLeaving{TeamID: 1, UserID: tsAlice})
 				state := func() string {
-					var skills, shares, choices int64
+					var skills, teamSkills, shares, choices int64
 					db.Raw("SELECT COUNT(*) FROM skills").Scan(&skills)
+					db.Raw("SELECT COUNT(*) FROM addon_teams_skills").Scan(&teamSkills)
 					db.Raw("SELECT COUNT(*) FROM addon_teams_workspace_shares").Scan(&shares)
 					db.Raw("SELECT COUNT(*) FROM addon_teams_skill_choices").Scan(&choices)
-					return fmt.Sprintf("%d skills, %d shares, %d choices", skills, shares, choices)
+					return fmt.Sprintf("%d skills, %d team skills, %d shares, %d choices", skills, teamSkills, shares, choices)
 				}
 				before := state()
 				failTeamStatement(t, db, c.kind, c.table, c.skip)

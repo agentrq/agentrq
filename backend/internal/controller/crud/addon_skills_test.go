@@ -178,7 +178,7 @@ func TestAddOnAccountSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.TeamSkillChoice{}); err != nil {
+	if err := db.AutoMigrate(&model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.TeamSkillChoice{}, &model.TeamSkill{}, &model.TeamSkillFile{}); err != nil {
 		t.Fatal(err)
 	}
 	f := &fakeAddOnAccountSkills{db: db, blobs: map[string][]byte{}}

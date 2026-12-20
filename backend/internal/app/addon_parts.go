@@ -184,7 +184,9 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 func coreTeamParts(repo teamparts.Repository, teams teamparts.GitRepository, skills func() teamparts.TeamSkills, ps pubsub.Service) builtAddOn {
 	parts := teamparts.Parts(repo)
 	parts.WorkspaceSkills = teamparts.WorkspaceSkills(skills)
-	parts.GitSync = teamparts.GitSync(teams, addonevent.TeamGitSyncPushed(ps))
+	parts.GitSync = teamparts.GitSync(teams, func(ctx context.Context, skillID int64) ([]addon.SkillFile, error) {
+		return skills().GitFiles(ctx, skillID)
+	}, addonevent.TeamGitSyncPushed(ps))
 	return builtAddOn{name: "teams", parts: parts}
 }
 

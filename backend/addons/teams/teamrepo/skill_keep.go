@@ -79,12 +79,12 @@ func SkillFileSums(files []SkillFile) string {
 // into, each with the workspace and owner that keep it.
 func teamSkillsLeaving(db *gorm.DB, sel SkillsLeaving) *gorm.DB {
 	q := db.Table("addon_teams_workspace_shares AS sh").
-		Select("skills.*, tw.name AS team_workspace_name, sh.workspace_id AS keep_workspace_id, w.user_id AS keep_user_id").
+		Select("addon_teams_skills.*, tw.name AS team_workspace_name, sh.workspace_id AS keep_workspace_id, w.user_id AS keep_user_id").
 		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
 		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
 		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = sh.team_workspace_id").
-		Joins("JOIN skills ON skills.team_workspace_id = sh.team_workspace_id").
-		Joins("LEFT JOIN addon_teams_skill_choices AS choice ON choice.skill_id = skills.id AND choice.workspace_id = sh.workspace_id").
+		Joins("JOIN addon_teams_skills ON addon_teams_skills.team_workspace_id = sh.team_workspace_id").
+		Joins("LEFT JOIN addon_teams_skill_choices AS choice ON choice.skill_id = addon_teams_skills.id AND choice.workspace_id = sh.workspace_id").
 		Where("sh.team_id = ?", sel.TeamID).
 		Where(teamSkillOn, false, false)
 	if sel.UserID != 0 {
@@ -93,7 +93,7 @@ func teamSkillsLeaving(db *gorm.DB, sel SkillsLeaving) *gorm.DB {
 	if sel.WorkspaceID != 0 {
 		q = q.Where("sh.workspace_id = ?", sel.WorkspaceID)
 	}
-	return q.Order("w.user_id ASC, skills.name ASC, tw.id ASC, sh.workspace_id ASC")
+	return q.Order("w.user_id ASC, addon_teams_skills.name ASC, tw.id ASC, sh.workspace_id ASC")
 }
 
 // ListSkillsToKeep is the team skills the shares sel names are opted into,
@@ -122,7 +122,7 @@ func (r *Repo) SkillFile(ctx context.Context, skillID int64, path string) (Skill
 func (r *Repo) OwnSkill(ctx context.Context, userID int64, name string, sums func(tx *gorm.DB, userID int64, name string) (string, error)) (int64, string, error) {
 	db := r.conn(ctx)
 	var ids []int64
-	if err := db.Model(&Skill{}).Where("user_id = ? AND workspace_id = ? AND team_workspace_id = ? AND name = ?", userID, accountSkill, 0, name).
+	if err := ownSkill(db, userID).Where("name = ?", name).
 		Limit(1).Pluck("id", &ids).Error; err != nil {
 		return 0, "", err
 	}
