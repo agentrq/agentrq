@@ -37,6 +37,27 @@ func (r repo) SharedPanoDocOwner(_ context.Context, userID, docID int64) (base.P
 	return base.PanoDocOwner{UserID: 1, Name: "Alice"}, nil
 }
 
+// A team workspace 8 of team 3: user 2's workspace 200, user 1's 100, and
+// user 5's 500, which user 2 left out of its index; 100's read is checked.
+func (r repo) ListTeamPeerWorkspaces(_ context.Context, workspaceID int64) ([]base.TeamWorkspacePeer, error) {
+	if workspaceID != 200 {
+		return nil, r.err
+	}
+	return []base.TeamWorkspacePeer{
+		{TeamID: 3, TeamWorkspaceID: 8, WorkspaceID: 200, UserID: 2, OwnerName: "bob"},
+		{TeamID: 3, TeamWorkspaceID: 8, WorkspaceID: 100, UserID: 1, OwnerName: "Alice"},
+		{TeamID: 3, TeamWorkspaceID: 8, WorkspaceID: 500, UserID: 5, OwnerName: "Erin"},
+	}, r.err
+}
+
+func (r repo) ListMemoryExclusions(context.Context, int64, int64) ([]int64, error) {
+	return []int64{5}, nil
+}
+
+func (r repo) CanReadWorkspaceInTeam(_ context.Context, userID, teamID, workspaceID int64) (bool, error) {
+	return userID == 2 && teamID == 3 && workspaceID == 100, nil
+}
+
 func (r repo) ListWorkspaceTeamTexts(_ context.Context, workspaceID int64) ([]base.TeamWorkspaceTexts, error) {
 	if workspaceID != 7 {
 		return nil, errors.New("asked for another workspace")
@@ -75,8 +96,36 @@ func TestParts(t *testing.T) {
 	if _, err := p.PanoAccess(ctx, 2, 501); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("a doc not shared: %v", err)
 	}
+	// A team workspace's memory: the members' workspaces less those left
+	// out, an index of them by owner with the agent's own marked, and a
+	// read of one the owner may read.
+	mem := p.WorkspaceMemory
+	peers, err := mem.Peers(ctx, 2, 200)
+	if err != nil || !reflect.DeepEqual(peers, []addon.MemoryPeer{{WorkspaceID: 200, UserID: 2, OwnerName: "bob"}, {WorkspaceID: 100, UserID: 1, OwnerName: "Alice"}}) {
+		t.Errorf("peers %+v, %v", peers, err)
+	}
+	if got := mem.Index(peers, 200); got != IndexHeader+"\nAlice: 0000000001c/memory.md\nbob: 0000000003E/memory.md (your actual memory that you can update)\n" {
+		t.Errorf("index %q", got)
+	}
+	if p, err := mem.Readable(ctx, 2, 200, 100); err != nil || p.UserID != 1 {
+		t.Errorf("a teammate's: %+v, %v", p, err)
+	}
+	for _, other := range []int64{500, 999} {
+		if _, err := mem.Readable(ctx, 2, 200, other); !errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("workspace %d: %v", other, err)
+		}
+	}
+	if got := mem.IndexBuilt("x/memory.md"); got != "memory.md here is the team's index, built at each load: load x/memory.md, your own, and save under that name with the version it shows" {
+		t.Errorf("index refusal %q", got)
+	}
 	boom := errors.New("boom")
 	p = Parts(repo{err: boom})
+	if _, err := p.WorkspaceMemory.Peers(ctx, 2, 200); !errors.Is(err, boom) {
+		t.Errorf("a failed peers read: %v", err)
+	}
+	if _, err := p.WorkspaceMemory.Readable(ctx, 2, 200, 100); !errors.Is(err, boom) {
+		t.Errorf("a failed readable check: %v", err)
+	}
 	if _, err := p.PanoAccess(ctx, 2, 500); !errors.Is(err, boom) {
 		t.Errorf("a failed share read: %v", err)
 	}
