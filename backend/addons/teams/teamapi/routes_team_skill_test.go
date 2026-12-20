@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package api
+package teamapi
 
 import (
 	"context"
@@ -107,8 +107,7 @@ func doTeamSkill(t *testing.T, c teamskill.Controller, method, path, body string
 		ctx.Locals("user_id", tsUser)
 		return ctx.Next()
 	})
-	h := &handler{teamSkills: c, router: app}
-	h.registerTeamSkillRoutes(app.Group("/workspaces"))
+	Routes(withHost(Params{Skills: c}))(app)
 	var r io.Reader
 	if body != "" {
 		r = strings.NewReader(body)
@@ -213,7 +212,9 @@ func TestTeamSkillRoutesRefuse(t *testing.T) {
 		}
 	}
 
-	refused := &crud.SkillError{Kind: crud.SkillConflict, Message: "taken"}
+	// A skill refusal of the server's reaches the add-on as the server's
+	// skill routes would answer it.
+	refused := crud.AddOnSkillError(&crud.SkillError{Kind: crud.SkillConflict, Message: "taken"})
 	for _, tc := range []struct {
 		name, method, path, body string
 		err                      error

@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package api
+package teamapi
 
 import (
 	"context"
@@ -73,11 +73,11 @@ func (m *teamMode) pano(t *testing.T) {
 	expectStatus(t, "Dave sharing his doc with his own team", status, http.StatusOK, body)
 
 	status, body = m.get(t, bobID, "/teams/"+teamTen+"/pano")
-	if status != http.StatusOK || len(list(body, "docs", "id")) != 0 {
+	if status != http.StatusOK || len(idsOf(body, "docs", "id")) != 0 {
 		t.Errorf("before any share, Bob's team Pano answered %d %v", status, body)
 	}
 	status, body = m.get(t, aliceID, "/pano/"+doc+"/shares")
-	if shares := list(body, "shares", "teamId"); status != http.StatusOK || len(shares) != 0 {
+	if shares := idsOf(body, "shares", "teamId"); status != http.StatusOK || len(shares) != 0 {
 		t.Errorf("Plan's shares before sharing: %d %v", status, body)
 	}
 
@@ -91,7 +91,7 @@ func (m *teamMode) pano(t *testing.T) {
 	status, body = call(t, m.app, aliceID, http.MethodPut, "/pano/"+doc+"/shares/"+teamTen, `{"version":0}`)
 	expectStatus(t, "sharing with no version", status, http.StatusBadRequest, body)
 	status, body = m.get(t, aliceID, "/pano/"+doc+"/shares")
-	if shares := list(body, "shares", "teamName"); status != http.StatusOK || !sameList(shares, "core") {
+	if shares := idsOf(body, "shares", "teamName"); status != http.StatusOK || !sameList(shares, "core") {
 		t.Errorf("Plan's shares: %d %v", status, body)
 	}
 	status, body = m.get(t, bobID, "/pano/"+doc+"/shares")
@@ -158,10 +158,10 @@ func (m *teamMode) pano(t *testing.T) {
 		}
 	}
 
-	if docs := list(m.must(t, bobID, "/teams/"+teamTen+"/pano"), "docs", "id"); !sameList(docs, doc) {
+	if docs := idsOf(m.must(t, bobID, "/teams/"+teamTen+"/pano"), "docs", "id"); !sameList(docs, doc) {
 		t.Errorf("Bob's team Pano lists %v, want only Plan: never Dave's, shared with another team", docs)
 	}
-	if docs := list(m.must(t, daveID, "/teams/"+teamThirty+"/pano"), "docs", "id"); !sameList(docs, daveDoc) {
+	if docs := idsOf(m.must(t, daveID, "/teams/"+teamThirty+"/pano"), "docs", "id"); !sameList(docs, daveDoc) {
 		t.Errorf("Dave's team Pano lists %v, want only his own doc", docs)
 	}
 
@@ -179,7 +179,7 @@ func (m *teamMode) pano(t *testing.T) {
 		t.Errorf("Bob reading the chart after the unshare answered %d", status)
 	}
 	_, body = m.get(t, aliceID, "/teams/"+teamTen+"/activities")
-	acts := list(body, "activities", "action")
+	acts := idsOf(body, "activities", "action")
 	if len(acts) < 2 || acts[0] != "pano.unshared" || acts[1] != "pano.shared" {
 		t.Errorf("the team's activity is %v, want the share and the unshare", acts)
 	}

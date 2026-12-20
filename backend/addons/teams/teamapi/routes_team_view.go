@@ -2,25 +2,24 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package api
+package teamapi
 
 import (
 	"net/url"
 	"strconv"
 	"strings"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 )
 
 // registerTeamViewRoutes adds team mode: a team's shared work, read-only,
 // and the two writes it allows. Each answers 404 to anyone not in the
 // team, and for anything in a workspace the team no longer reads.
-func (h *handler) registerTeamViewRoutes() {
-	r := h.router.Group("/teams/:teamId")
+func (h *handler) registerTeamViewRoutes(router fiber.Router) {
+	r := router.Group("/teams/:teamId")
 	r.Get("/workspaces", h.listTeamWorkspaces())
 	r.Get("/tasks", h.listTeamTasks())
 	r.Get("/analytics", h.getTeamStats())
@@ -30,10 +29,10 @@ func (h *handler) registerTeamViewRoutes() {
 	r.Get("/pano", h.listTeamPanoDocs())
 	r.Get("/pano/:docId", h.getTeamPanoDoc())
 	r.Get("/pano/:docId/files/:fileId", h.getTeamPanoFile())
-	h.router.Get("/workspaces/:id/teammate-memories", h.listTeammateMemories())
-	h.router.Put("/workspaces/:id/teammate-memories/:userId", h.setTeammateMemory())
-	h.router.Get("/workspaces/:id/teammate-memories/:teammateWorkspaceId/memories", h.listTeammateMemoryNames())
-	h.router.Get("/workspaces/:id/teammate-memories/:teammateWorkspaceId/memories/:name", h.getTeammateMemory())
+	router.Get("/workspaces/:id/teammate-memories", h.listTeammateMemories())
+	router.Put("/workspaces/:id/teammate-memories/:userId", h.setTeammateMemory())
+	router.Get("/workspaces/:id/teammate-memories/:teammateWorkspaceId/memories", h.listTeammateMemoryNames())
+	router.Get("/workspaces/:id/teammate-memories/:teammateWorkspaceId/memories/:name", h.getTeammateMemory())
 }
 
 var (
@@ -44,10 +43,10 @@ var (
 
 func (h *handler) listTeamWorkspaces() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		ws, err := h.teams.ListTeamWorkspaces(ctx, sessionUser(c), ids[0])
-		return mapper.FromTeamWorkspaceEntitiesToHTTPResponse(ws), err
+		ws, err := h.p.Teams.ListTeamWorkspaces(ctx, h.userID(c), ids[0])
+		return FromTeamWorkspaceEntitiesToHTTPResponse(ws), err
 	})
 }
 
@@ -64,7 +63,7 @@ func teamTasksPage(c fiber.Ctx) (limit, offset int) {
 
 func (h *handler) listTeamTasks() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		rq := entity.ListTeamTasksRequest{UserID: sessionUser(c), TeamID: ids[0], Workspace: c.Query("workspace")}
+		rq := teamentity.ListTeamTasksRequest{UserID: h.userID(c), TeamID: ids[0], Workspace: c.Query("workspace")}
 		if s := c.Query("status"); s != "" {
 			rq.Status = strings.Split(s, ",")
 		}
@@ -74,10 +73,10 @@ func (h *handler) listTeamTasks() fiber.Handler {
 			}
 		}
 		rq.Limit, rq.Offset = teamTasksPage(c)
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		tasks, err := h.teamView.ListTasks(ctx, rq)
-		return mapper.FromTeamTaskEntitiesToHTTPResponse(tasks, ids[0]), err
+		tasks, err := h.p.View.ListTasks(ctx, rq)
+		return FromTeamTaskEntitiesToHTTPResponse(tasks, ids[0]), err
 	})
 }
 
@@ -87,10 +86,10 @@ func (h *handler) getTeamStats() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		from, _ := strconv.ParseInt(c.Query("from"), 10, 64)
 		to, _ := strconv.ParseInt(c.Query("to"), 10, 64)
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		rs, err := h.teamView.GetStats(ctx, entity.GetTeamStatsRequest{
-			UserID: sessionUser(c), TeamID: ids[0], Workspace: c.Query("workspace"), Range: c.Query("range", "7d"), From: from, To: to,
+		rs, err := h.p.View.GetStats(ctx, teamentity.GetTeamStatsRequest{
+			UserID: h.userID(c), TeamID: ids[0], Workspace: c.Query("workspace"), Range: c.Query("range", "7d"), From: from, To: to,
 		})
 		// The body is a workspace's analytics, so the same panels draw both.
 		return rs, err
@@ -99,10 +98,10 @@ func (h *handler) getTeamStats() fiber.Handler {
 
 func (h *handler) getTeamTask() fiber.Handler {
 	return teamRoute(teamPathTask, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		d, err := h.teamView.GetTask(ctx, sessionUser(c), ids[0], ids[1])
-		return mapper.FromTeamTaskDetailEntityToHTTPResponse(d, ids[0]), err
+		d, err := h.p.View.GetTask(ctx, h.userID(c), ids[0], ids[1])
+		return FromTeamTaskDetailEntityToHTTPResponse(d, ids[0]), err
 	})
 }
 
@@ -114,20 +113,20 @@ func (h *handler) getTeamAttachment() fiber.Handler {
 		if !ok || c.Params("attachmentId") == "" {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		res, err := h.teamView.GetAttachment(ctx, sessionUser(c), ids[0], ids[1], c.Params("attachmentId"))
+		res, err := h.p.View.GetAttachment(ctx, h.userID(c), ids[0], ids[1], c.Params("attachmentId"))
 		if err != nil {
 			return teamError(c, err)
 		}
-		return SendFile(c, res.MimeType, res.Filename, res.Data)
+		return h.p.SendFile(c, res)
 	}
 }
 
 func (h *handler) cloneTeamTask() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		ids, ok := pathIDs(c, teamPathTask...)
-		var rq view.CloneTeamTaskRequest
+		var rq CloneTeamTaskRequest
 		if !ok || body(c, &rq) != nil {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
@@ -135,10 +134,10 @@ func (h *handler) cloneTeamTask() fiber.Handler {
 		if workspaceID == 0 {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		userID := sessionUser(c)
-		rs, err := h.teamView.CloneTask(ctx, entity.CloneTeamTaskRequest{
+		userID := h.userID(c)
+		rs, err := h.p.View.CloneTask(ctx, teamentity.CloneTeamTaskRequest{
 			UserID: userID, TeamID: ids[0], TaskID: ids[1], WorkspaceID: workspaceID, Assignee: rq.Assignee,
 		})
 		if err != nil {
@@ -156,32 +155,32 @@ var (
 
 func (h *handler) listTeammateMemories() fiber.Handler {
 	return teamRoute(teamPathWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		ms, err := h.teamView.ListTeammateMemories(ctx, sessionUser(c), ids[0])
-		return mapper.FromTeammateMemoryEntitiesToHTTPResponse(ms), err
+		ms, err := h.p.View.ListTeammateMemories(ctx, h.userID(c), ids[0])
+		return FromTeammateMemoryEntitiesToHTTPResponse(ms), err
 	})
 }
 
 func (h *handler) setTeammateMemory() fiber.Handler {
 	return teamRoute(teamPathTeammate, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		var rq view.SetTeammateMemoryRequest
+		var rq SetTeammateMemoryRequest
 		if err := body(c, &rq); err != nil || rq.Included == nil {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		m, err := h.teamView.SetTeammateMemory(ctx, sessionUser(c), ids[0], ids[1], *rq.Included)
-		return mapper.FromTeammateMemoryEntityToHTTPResponse(m), err
+		m, err := h.p.View.SetTeammateMemory(ctx, h.userID(c), ids[0], ids[1], *rq.Included)
+		return FromTeammateMemoryEntityToHTTPResponse(m), err
 	})
 }
 
 func (h *handler) listTeammateMemoryNames() fiber.Handler {
 	return teamRoute(teamPathTeammateWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		// The body is the owner's memory list, as their own route answers it.
-		return h.teamView.ListTeammateMemoryNames(ctx, sessionUser(c), ids[0], ids[1])
+		return h.p.View.ListTeammateMemoryNames(ctx, h.userID(c), ids[0], ids[1])
 	})
 }
 
@@ -191,27 +190,27 @@ func (h *handler) getTeammateMemory() fiber.Handler {
 		if err != nil {
 			return nil, errBadRequest
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		return h.teamView.GetTeammateMemory(ctx, sessionUser(c), ids[0], ids[1], name)
+		return h.p.View.GetTeammateMemory(ctx, h.userID(c), ids[0], ids[1], name)
 	})
 }
 
 func (h *handler) listTeamPanoDocs() fiber.Handler {
 	return teamRoute(teamPathTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		docs, err := h.teamView.ListPanoDocs(ctx, sessionUser(c), ids[0])
-		return mapper.FromTeamPanoDocEntitiesToHTTPResponse(docs), err
+		docs, err := h.p.View.ListPanoDocs(ctx, h.userID(c), ids[0])
+		return FromTeamPanoDocEntitiesToHTTPResponse(docs), err
 	})
 }
 
 func (h *handler) getTeamPanoDoc() fiber.Handler {
 	return teamRoute(teamPathPanoDoc, func(c fiber.Ctx, ids []int64) ([]byte, error) {
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		doc, err := h.teamView.GetPanoDoc(ctx, sessionUser(c), ids[0], ids[1])
-		return mapper.FromTeamPanoDocBodyToHTTPResponse(doc), err
+		doc, err := h.p.View.GetPanoDoc(ctx, h.userID(c), ids[0], ids[1])
+		return FromTeamPanoDocBodyToHTTPResponse(doc), err
 	})
 }
 
@@ -223,12 +222,12 @@ func (h *handler) getTeamPanoFile() fiber.Handler {
 		if !ok {
 			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
 		}
-		ctx, cancel := newContext(c)
+		ctx, cancel := h.p.Request(c)
 		defer cancel()
-		res, err := h.teamView.GetPanoFile(ctx, sessionUser(c), ids[0], ids[1], ids[2])
+		res, err := h.p.View.GetPanoFile(ctx, h.userID(c), ids[0], ids[1], ids[2])
 		if err != nil {
 			return teamError(c, err)
 		}
-		return SendFile(c, res.MimeType, res.Filename, res.Data)
+		return h.p.SendFile(c, res)
 	}
 }

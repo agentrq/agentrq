@@ -21,10 +21,6 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
-	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpregistry"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -95,13 +91,6 @@ type (
 		SlackCtrl slackctrl.Controller // optional; nil = Slack disabled
 		PushCtrl  pushctrl.Controller  // optional; nil = push disabled
 		Hooks     hookctrl.Controller
-		Teams     teamctrl.Controller
-		// TeamView is team mode: a team's shared work, read-only.
-		TeamView teamview.Controller
-		// TeamSkills are the team workspaces' skills.
-		TeamSkills teamskill.Controller
-		// TeamGit is a team workspace's git sync.
-		TeamGit teamgit.Controller
 		// AddOns are the add-ons that are on, which the web app shows.
 		AddOns []string
 		// AddOnRoutes are their routes, added after every core route so
@@ -179,10 +168,6 @@ type (
 		slackCtrl        slackctrl.Controller
 		pushCtrl         pushctrl.Controller
 		hooks            hookctrl.Controller
-		teams            teamctrl.Controller
-		teamView         teamview.Controller
-		teamSkills       teamskill.Controller
-		teamGit          teamgit.Controller
 		addOns           []string
 		appConfig        appconfig.Controller
 		license          license.Service
@@ -240,10 +225,6 @@ func New(p Params) (Handler, error) {
 		slackCtrl:        p.SlackCtrl,
 		pushCtrl:         p.PushCtrl,
 		hooks:            p.Hooks,
-		teams:            p.Teams,
-		teamView:         p.TeamView,
-		teamSkills:       p.TeamSkills,
-		teamGit:          p.TeamGit,
 		addOns:           p.AddOns,
 		appConfig:        p.AppConfig,
 		license:          p.License,
@@ -287,8 +268,6 @@ func New(p Params) (Handler, error) {
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
 	h.registerHookRoutes()
-	h.registerTeamRoutes()
-	h.registerTeamViewRoutes()
 	h.registerSessionRoutes()
 	h.registerAgentLaunchRoutes()
 	h.registerAgentSignInRoutes()

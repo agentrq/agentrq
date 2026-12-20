@@ -635,6 +635,9 @@ func New(cfg Config) (*App, error) {
 		Repository: base.TeamStore(db),
 		Count:      addonevent.TeamCount(pubsubSvc),
 	})
+	// The team routes, now that their controllers are made: core's team
+	// parts are the last of withTeams.
+	withTeams[len(withTeams)-1].parts.Routes = coreTeamRoutes(teamCtrl, teamViewCtrl, teamSkillCtrl, teamGitCtrl)
 	// Agents read the docs add-ons let their account read too, by id: those
 	// shared with its teams.
 	agentPano := crud.WithPanoAccess(crudCtrl, addOnPanoAccess(withTeams))
@@ -958,11 +961,7 @@ func New(cfg Config) (*App, error) {
 		SlackCtrl:        slackCtrl,
 		PushCtrl:         pushCtrl,
 		Hooks:            hookCtrl,
-		Teams:            teamCtrl,
-		TeamView:         teamViewCtrl,
-		TeamSkills:       teamSkillCtrl,
-		TeamGit:          teamGitCtrl,
-		AddOnRoutes:      addOnRoutes(addOns),
+		AddOnRoutes:      addOnRoutes(withTeams),
 		AddOns:           addOnNames(addOns),
 		AppConfig:        cfg.AppConfig,
 		License:          cfg.LicenseSvc,

@@ -234,7 +234,7 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 	}
 	for _, t := range p.TeamTexts {
 		v.TeamTexts = append(v.TeamTexts, view.WorkspaceTeamText{
-			TeamID: id62(t.TeamID), TeamName: t.TeamName, TeamWorkspaceID: id62(t.TeamWorkspaceID), Name: t.Name,
+			TeamID: monoflake.ID(t.TeamID).String(), TeamName: t.TeamName, TeamWorkspaceID: monoflake.ID(t.TeamWorkspaceID).String(), Name: t.Name,
 			Mission: t.Mission, SelfLearningLoopNote: t.SelfLearningLoopNote,
 			MissionInUse: t.MissionInUse, SelfLearningLoopNoteInUse: t.SelfLearningLoopNoteInUse,
 		})
