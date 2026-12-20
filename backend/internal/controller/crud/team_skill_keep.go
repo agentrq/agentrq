@@ -150,8 +150,9 @@ func (p *keepPlan) become(r base.TeamSkillToKeep, files []model.SkillFile) (int6
 	target := r.Skill
 	target.ID, target.CreatedAt, target.UpdatedAt = p.c.idgen.NextID(), p.now, p.now
 	target.UserID, target.WorkspaceID, target.TeamWorkspaceID = r.KeepUserID, 0, 0
-	target.Name, target.LinkedSkillID, target.Disabled, target.TotalBytes = name, 0, false, 0
-	for _, f := range files {
+	target.Name, target.LinkedSkillID, target.Disabled = name, 0, false
+	contents := make([]SkillContent, len(files))
+	for i, f := range files {
 		content, err := p.c.skillStorage.LoadRaw(f.StorageID)
 		if err != nil {
 			return 0, fmt.Errorf("read %s: %w", f.Path, err)
@@ -161,14 +162,14 @@ func (p *keepPlan) become(r base.TeamSkillToKeep, files []model.SkillFile) (int6
 				return 0, err
 			}
 		}
-		copied := model.SkillFile{ID: p.c.idgen.NextID(), CreatedAt: p.now, UpdatedAt: p.now, SkillID: target.ID, Path: f.Path, Version: 1}
-		if err := p.c.storeSkillBlob(target, &copied, content); err != nil {
-			return 0, err
-		}
-		p.written = append(p.written, copied.StorageID)
-		target.TotalBytes += copied.SizeBytes
-		p.out.Files = append(p.out.Files, copied)
+		contents[i] = SkillContent{Path: f.Path, Content: content}
 	}
+	target, rows, written, err := p.c.WriteAccountSkill(target, contents)
+	if err != nil {
+		return 0, err
+	}
+	p.written = append(p.written, written...)
+	p.out.Files = append(p.out.Files, rows...)
 	p.out.Skills = append(p.out.Skills, target)
 	return target.ID, nil
 }

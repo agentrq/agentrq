@@ -6,7 +6,10 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -14,8 +17,12 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 )
 
 // An add-on's skill rules are an account skill's: the same names, paths,
@@ -122,5 +129,118 @@ func TestAddOnSkillImport(t *testing.T) {
 	imp.err = boom
 	if _, err := fetch(context.Background(), 7, addon.SkillImportRequest{URL: "u"}); !errors.Is(err, boom) {
 		t.Errorf("a server error: %v", err)
+	}
+}
+
+// fakeAccountSkills keeps files' contents by key, and reads skills from db.
+type fakeAccountSkills struct {
+	db     *gorm.DB
+	blobs  map[string][]byte
+	purged []string
+}
+
+func (f *fakeAccountSkills) AccountSkillFiles(_ context.Context, uid int64, name string) (model.Skill, []model.SkillFile, [][]byte, error) {
+	var s model.Skill
+	if err := f.db.Where("user_id = ? AND workspace_id = 0 AND name = ?", uid, name).Take(&s).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.Skill{}, nil, nil, base.ErrNotFound
+	} else if err != nil {
+		return model.Skill{}, nil, nil, err
+	}
+	var files []model.SkillFile
+	f.db.Where("skill_id = ?", s.ID).Order("path").Find(&files)
+	contents := make([][]byte, len(files))
+	for i, file := range files {
+		contents[i] = f.blobs[file.StorageID]
+	}
+	return s, files, contents, nil
+}
+
+func (f *fakeAccountSkills) WriteAccountSkill(s model.Skill, files []crud.SkillContent) (model.Skill, []model.SkillFile, []string, error) {
+	var rows []model.SkillFile
+	var keys []string
+	for i, file := range files {
+		key := fmt.Sprintf("u/%d/%d", s.ID, i)
+		f.blobs[key] = file.Content
+		sum := sha256.Sum256(file.Content)
+		rows = append(rows, model.SkillFile{ID: s.ID*10 + int64(i), SkillID: s.ID, Path: file.Path, StorageID: key, SHA256: hex.EncodeToString(sum[:]), SizeBytes: len(file.Content), Version: 1})
+		keys = append(keys, key)
+	}
+	s.FileCount = len(files)
+	return s, rows, keys, nil
+}
+
+func (f *fakeAccountSkills) PurgeSkillBlobs(keys []string) { f.purged = append(f.purged, keys...) }
+
+// An add-on writes an account skill's files first, creates it in its own
+// transaction, turns it on, reads it back with its files, and deletes it,
+// with the files to purge after; a name the account has is refused.
+func TestAddOnAccountSkills(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{TranslateError: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.TeamSkillChoice{}); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeAccountSkills{db: db, blobs: map[string][]byte{}}
+	id := int64(100)
+	a := addOnAccountSkills(func() accountSkiller { return f }, func() int64 { id++; return id })
+	ctx := context.Background()
+	files := []addon.SkillFile{{Path: "SKILL.md", Content: []byte("---\ndescription: d\n---\n")}, {Path: "a.md", Content: []byte("a")}}
+
+	w, err := a.Write(ctx, 7, addon.NewAccountSkill{Name: "lint", Description: "d", Source: addon.SkillSource{Type: "github", Repo: "o/r"}, Files: files})
+	if err != nil || len(w.Keys) != 2 {
+		t.Fatalf("write %+v, %v", w, err)
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if sums, err := a.Sums(tx, 7, "lint"); err != nil || sums != "" {
+			t.Errorf("sums before %q, %v", sums, err)
+		}
+		if err := a.Create(tx, w); err != nil {
+			return err
+		}
+		return a.TurnOn(tx, 7, w.ID, 70)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := a.Get(ctx, 7, "lint")
+	if err != nil || got.ID != w.ID || got.Description != "d" || got.Source.Repo != "o/r" || got.Linked || len(got.Files) != 2 || string(got.Files[1].Content) != "a" {
+		t.Fatalf("get %+v, %v", got, err)
+	}
+	if got.Sums != a.FileSums(files) {
+		t.Errorf("sums %q, want those of its files %q", got.Sums, a.FileSums(files))
+	}
+	if sums, err := a.Sums(db, 7, "lint"); err != nil || sums != got.Sums {
+		t.Errorf("sums in a transaction %q, %v", sums, err)
+	}
+	var on int64
+	db.Model(&model.WorkspaceSkill{}).Where("skill_id = ? AND workspace_id = 70", w.ID).Count(&on)
+	if on != 1 || a.TurnOn(db, 7, w.ID, 70) != nil {
+		t.Errorf("on %d; turning it on again must pass", on)
+	}
+
+	again, _ := a.Write(ctx, 7, addon.NewAccountSkill{Name: "lint", Files: files})
+	if err := a.Create(db, again); !errors.Is(err, addon.ErrSkillNameTaken) {
+		t.Errorf("a name taken: %v", err)
+	}
+	if err := a.Create(db, addon.WrittenSkill{ID: 1}); err == nil {
+		t.Error("a skill Write did not write was created")
+	}
+	if _, err := a.Get(ctx, 8, "lint"); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("another account's: %v", err)
+	}
+	if _, err := a.Delete(db, 8, w.ID); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("another account deleted it: %v", err)
+	}
+	keys, err := a.Delete(db, 7, w.ID)
+	if err != nil || len(keys) != 2 {
+		t.Fatalf("delete %v, %v", keys, err)
+	}
+	if _, err := a.Get(ctx, 7, "lint"); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a deleted skill: %v", err)
+	}
+	a.Purge(keys)
+	if len(f.purged) != 2 {
+		t.Errorf("purged %v", f.purged)
 	}
 }
