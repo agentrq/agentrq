@@ -998,3 +998,11 @@ func (r *Repo) ListTeamWorkspaces(ctx context.Context, teamID int64) ([]TeamWork
 		Scan(&rows).Error
 	return rows, err
 }
+
+// MemberTeamWorkspace is a team workspace of the team, read while the user
+// is in it; addon.ErrNotFound when not.
+func MemberTeamWorkspace(tx *gorm.DB, userID, teamID, teamWorkspaceID int64) (teammodel.TeamWorkspace, error) {
+	return first[teammodel.TeamWorkspace](tx.Model(&teammodel.TeamWorkspace{}).
+		Joins("JOIN addon_teams_members AS m ON m.team_id = addon_teams_workspaces.team_id AND m.user_id = ?", userID).
+		Where("addon_teams_workspaces.id = ? AND addon_teams_workspaces.team_id = ?", teamWorkspaceID, teamID))
+}
