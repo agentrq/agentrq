@@ -78,3 +78,25 @@ func TeamSkillChanged(p Publisher) func(ctx context.Context, action string, user
 		}})
 	}
 }
+
+// TeamGitSyncPushed tells of a push of a team workspace's own Git Sync as
+// the server's team code did: on the bus about the team, by the member who
+// set the sync, as an agent, its outcome addon.GitPushSuccess or
+// addon.GitPushFailed the sub-action, from the request's origin, or the
+// REST API's off a request. Telemetry counts it.
+func TeamGitSyncPushed(p Publisher) func(ctx context.Context, userID, teamID int64, outcome string) {
+	return func(ctx context.Context, userID, teamID int64, outcome string) {
+		sub := entity.GitSyncPushSuccess
+		if outcome == addon.GitPushFailed {
+			sub = entity.GitSyncPushFailed
+		}
+		origin := entity.GetOrigin(ctx)
+		if origin == entity.OriginInvalid {
+			origin = entity.OriginAPI
+		}
+		_, _ = p.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
+			Action: entity.ActionTeamGitSyncPush, SubAction: sub, UserID: userID, ResourceType: entity.ResourceTeam,
+			ResourceID: teamID, Actor: entity.ActorAgent, Origin: origin,
+		}})
+	}
+}

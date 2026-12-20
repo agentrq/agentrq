@@ -18,7 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -43,7 +43,7 @@ const (
 
 var errRepo = errors.New("database unavailable")
 
-// What the agent of a team workspace reads, as core's team parts word it.
+// What the agent of a team workspace reads, as the Teams add-on's parts word it.
 const (
 	errTeammateMemoryReadOnly err = "a teammate's memory is read-only: save to your own memory instead"
 	errNotTeammate            err = "no team this workspace is shared with has that workspace: load memory.md for the ones it has"

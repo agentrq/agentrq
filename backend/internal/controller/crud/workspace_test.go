@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"

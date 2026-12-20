@@ -15,7 +15,8 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -107,7 +108,9 @@ func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 
 // teamGitSync is core's team part in Git Sync, as the server wires it.
 func (e *gitSyncEnv) teamGitSync() []GitSyncAddOn {
-	return []GitSyncAddOn{{Name: "addon_teams_teams", GitSync: teamparts.GitSync(e.c.repository, func(ctx context.Context, ev entity.CRUDEvent) { EmitEvent(ctx, e.c.pubsub, ev) })}}
+	return []GitSyncAddOn{{Name: "addon_teams_teams", GitSync: teamparts.GitSync(base.TeamStore(&realDB{db: e.db}), func(ctx context.Context, userID, teamID int64, outcome string) {
+		addonevent.TeamGitSyncPushed(e.c.pubsub)(ctx, userID, teamID, outcome)
+	})}}
 }
 
 func (e *gitSyncEnv) install(t *testing.T, account string, id int64) {
