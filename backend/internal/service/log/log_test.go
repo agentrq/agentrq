@@ -40,13 +40,18 @@ func TestSetupStampsEveryLine(t *testing.T) {
 	stdlog.Print("http: TLS handshake error")
 
 	line := strings.TrimSpace(buf.String())
-	for _, field := range []string{`"name":"agentrq"`, `"version":"v0.13.2"`, `"env":"production"`} {
+	for _, field := range []string{`"service":{"name":"agentrq","version":"v0.13.2"}`, `"deployment":{"environment":{"name":"production"}}`} {
 		if strings.Count(line, field) != 1 {
 			t.Errorf("log %s should carry %s once", line, field)
 		}
 	}
-	if strings.Contains(line, "pro_version") {
-		t.Errorf("log %s should carry no pro_version outside agentrq-pro", line)
+	// A line's own name or version is its own: the service's are nested.
+	buf.Reset()
+	log.Info().Str("name", "queue").Int64("version", 3).Msg("saved")
+	var own map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &own); err != nil || own["name"] != "queue" || own["version"] != float64(3) ||
+		own["service"].(map[string]any)["version"] != "v0.13.2" {
+		t.Errorf("a line's own fields collide with the service's: %s (%v)", buf.String(), err)
 	}
 	var entry struct{ Time string }
 	if err := json.Unmarshal([]byte(line), &entry); err != nil {
@@ -57,17 +62,27 @@ func TestSetupStampsEveryLine(t *testing.T) {
 	}
 
 	config.ProVersion = "v0.3.5"
-	t.Cleanup(func() { config.ProVersion = "" })
-	for licensed, want := range map[bool]int{true: 1, false: 0} {
-		Setup(cfg, licensed)
+	t.Cleanup(func() { config.ProVersion, config.Commit = "", "" })
+	// service.version is pro's release when licensed under it, agentrq's
+	// version and its commit, each left out when there is none.
+	for _, tc := range []struct {
+		licensed bool
+		commit   string
+		want     string
+	}{
+		{true, "", "v0.3.5-0.13.2"},
+		{false, "", "v0.13.2"},
+		{true, "1a2b3c4d5e6f7a8b9c0d", "v0.3.5-0.13.2-1a2b3c4"},
+		{false, "1a2b3c4d5e6f7a8b9c0d", "v0.13.2-1a2b3c4"},
+		{false, "1a2b", "v0.13.2-1a2b"},
+	} {
+		config.Commit = tc.commit
+		Setup(cfg, tc.licensed)
 		buf.Reset()
 		log.Logger = log.Logger.Output(&buf)
 		log.Info().Msg("started")
-		if got := strings.Count(buf.String(), `"pro_version":"v0.3.5"`); got != want {
-			t.Errorf("licensed %v: log %s carries pro_version %d times, want %d", licensed, buf.String(), got, want)
-		}
-		if strings.Count(buf.String(), `"version":"v0.13.2"`) != 1 {
-			t.Errorf("licensed %v: log %s should carry agentrq's version once", licensed, buf.String())
+		if want := `"service":{"name":"agentrq","version":"` + tc.want + `"}`; strings.Count(buf.String(), want) != 1 || strings.Contains(buf.String(), "pro_version") {
+			t.Errorf("licensed %v, commit %q: log %s, want %s once and no pro_version", tc.licensed, tc.commit, buf.String(), want)
 		}
 	}
 }

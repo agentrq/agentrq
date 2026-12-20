@@ -32,6 +32,11 @@ const (
 // here alone.
 var ProVersion string
 
+// Commit is the agentrq commit this server was built from, set like
+// ProVersion with -ldflags -X: by this repository's Dockerfile, and by
+// agentrq-pro's from its agentrq submodule. Empty in a build given none.
+var Commit string
+
 type (
 	// Service is a config service
 	Service interface {

@@ -77,9 +77,14 @@ ENV GOARCH=${TARGETARCH}
 # Using CGO_ENABLED=0 since we are using the pure Go SQLite driver
 ENV CGO_ENABLED=0
 
+# The commit this image is built from, which the logs' service.version ends
+# with: the build context has no .git to read it from. A build given none
+# logs the version alone.
+ARG AGENTRQ_COMMIT=
+
 # Compile statically so we can safely use the scratch image. The package, not
 # main.go: its other files register the add-ons.
-RUN go build -v -ldflags="-w -s" -o agentrq ./cmd/server
+RUN go build -v -ldflags="-w -s -X github.com/agentrq/agentrq/backend/internal/service/config.Commit=${AGENTRQ_COMMIT}" -o agentrq ./cmd/server
 
 # Create a "nobody" non-root user
 RUN echo "nobody:x:65534:65534:Nobody:/:" > /etc_passwd
