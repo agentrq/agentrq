@@ -9,16 +9,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -755,5 +761,43 @@ func TestAddOnLiveTask(t *testing.T) {
 	repo.err = errors.New("boom")
 	if _, err := s.liveTask(ctx, addon.Event{Type: "task.updated", WorkspaceID: 5, Resource: "task", ResourceID: 3}); err == nil || errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("a failed read: %v", err)
+	}
+}
+
+// An add-on's route runs as the server's own: in a context with the
+// request's audit client, writing audit lines, and answering a file as an
+// attachment is answered.
+func TestAddOnRoutesRunAsTheServersOwn(t *testing.T) {
+	h, err := (&addOnServices{storageDir: t.TempDir()}).host(addon.AddOn{Name: "notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals("user_id", "u7")
+		return c.Next()
+	})
+	var client audit.Client
+	var audited, refused bool
+	app.Get("/file", func(c fiber.Ctx) error {
+		ctx, cancel := h.Request(c)
+		defer cancel()
+		client, _ = audit.ClientFromContext(ctx)
+		audited = h.Audit(c, audit.TeamCreate) != nil
+		refused = h.AuditRefused(c, audit.TeamCreate, "not_found") != nil
+		return h.SendFile(c, addon.File{Filename: "page.html", MimeType: "text/html", Data: []byte("<p>")})
+	})
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/file", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if client.UserID != "u7" || client.RequestSource != audit.RequestSourceAPI || !audited || !refused {
+		t.Errorf("audit client %+v, audited %v, refused %v", client, audited, refused)
+	}
+	if string(body) != "<p>" || res.Header.Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(res.Header.Get("Content-Security-Policy"), "sandbox") ||
+		!strings.Contains(res.Header.Get("Content-Disposition"), `filename="page.html"`) {
+		t.Errorf("file answered %q with %v", body, res.Header)
 	}
 }
