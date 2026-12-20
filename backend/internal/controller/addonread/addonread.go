@@ -2,11 +2,12 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package addonread makes addon.Host's task reads. Each reads as the
+// Package addonread makes addon.Host's reads of a workspace's tasks and
+// memories. Each reads as the
 // workspace's owner, through the controller the REST API calls, and answers
 // the body that API answers. They check no access: an add-on reads only what
-// its own check allowed. Team mode reads a teammate's tasks through them
-// too, as an add-on would.
+// its own check allowed. Team mode reads a teammate's tasks and memories
+// through them too, as an add-on would.
 package addonread
 
 import (
@@ -29,6 +30,8 @@ type Owner interface {
 	GetAttachment(ctx context.Context, req entity.GetAttachmentRequest) (*entity.GetAttachmentResponse, error)
 	SystemListTasksInWorkspaces(ctx context.Context, req entity.ListTasksRequest, workspaceIDs []int64) (*entity.ListTasksResponse, error)
 	SystemGetDetailedStatsOfWorkspaces(ctx context.Context, req entity.GetStatsOfWorkspacesRequest) (*entity.GetDetailedWorkspaceStatsResponse, error)
+	ListMemories(ctx context.Context, req entity.ListMemoriesRequest) (*entity.ListMemoriesResponse, error)
+	GetMemory(ctx context.Context, req entity.GetMemoryRequest) (*entity.GetMemoryResponse, error)
 }
 
 // Workspaces finds a workspace's owner.
@@ -145,4 +148,30 @@ func (r Reads) TaskStats(ctx context.Context, q addon.StatsQuery) (json.RawMessa
 		return nil, Error(err)
 	}
 	return json.Marshal(rs)
+}
+
+// Memories is Host.Memories.
+func (r Reads) Memories(ctx context.Context, workspaceID int64) (json.RawMessage, error) {
+	owner, err := r.ownerOf(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	rs, err := r.owner().ListMemories(ctx, entity.ListMemoriesRequest{WorkspaceID: workspaceID, UserID: owner})
+	if err != nil {
+		return nil, Error(err)
+	}
+	return mapper.FromListMemoriesResponseEntityToHTTPResponse(rs), nil
+}
+
+// Memory is Host.Memory.
+func (r Reads) Memory(ctx context.Context, workspaceID int64, name string) (json.RawMessage, error) {
+	owner, err := r.ownerOf(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	rs, err := r.owner().GetMemory(ctx, entity.GetMemoryRequest{WorkspaceID: workspaceID, UserID: owner, Name: name})
+	if err != nil {
+		return nil, Error(err)
+	}
+	return mapper.FromGetMemoryResponseEntityToHTTPResponse(rs), nil
 }
