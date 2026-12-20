@@ -67,15 +67,14 @@ const teamSkillOn = "(CASE WHEN choice.id IS NULL THEN sh.manual_team_skills = ?
 // choice row, if any.
 func teamSkillsIn(db *gorm.DB, workspaceID int64) *gorm.DB {
 	return db.Model(&Skill{}).
-		Joins("JOIN addon_teams_workspace_shares AS sh ON sh.team_workspace_id = skills.team_workspace_id AND sh.workspace_id = ?", workspaceID).
+		Joins("JOIN addon_teams_workspace_shares AS sh ON sh.team_workspace_id = addon_teams_skills.team_workspace_id AND sh.workspace_id = ?", workspaceID).
 		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
 		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
-		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = skills.team_workspace_id").
-		Joins("LEFT JOIN addon_teams_skill_choices AS choice ON choice.skill_id = skills.id AND choice.workspace_id = sh.workspace_id").
-		Where("skills.team_workspace_id <> ?", 0)
+		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = addon_teams_skills.team_workspace_id").
+		Joins("LEFT JOIN addon_teams_skill_choices AS choice ON choice.skill_id = addon_teams_skills.id AND choice.workspace_id = sh.workspace_id")
 }
 
-const teamSkillColumns = "skills.*, tw.team_id, tw.name AS team_workspace_name"
+const teamSkillColumns = "addon_teams_skills.*, tw.team_id, tw.name AS team_workspace_name"
 
 // memberSkillOn is opted_in for a member's read, always true: a literal
 // rather than a bound true, which Postgres cannot type in a select list.
@@ -85,7 +84,7 @@ const memberSkillOn = "(1 = 1) AS opted_in"
 // userID is in the team.
 func teamSkillsOfMember(db *gorm.DB, userID, teamID int64) *gorm.DB {
 	return db.Model(&Skill{}).
-		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = skills.team_workspace_id AND tw.team_id = ?", teamID).
+		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = addon_teams_skills.team_workspace_id AND tw.team_id = ?", teamID).
 		Joins("JOIN addon_teams_members AS m ON m.team_id = tw.team_id AND m.user_id = ?", userID)
 }
 
@@ -100,10 +99,10 @@ func (r *Repo) ListWorkspaceTeamSkills(ctx context.Context, workspaceID int64, q
 	}
 	if q != "" {
 		pattern := "%" + likeEscaper.Replace(strings.ToLower(q)) + "%"
-		query = query.Where(`(LOWER(skills.name) LIKE ? ESCAPE '\' OR LOWER(skills.description) LIKE ? ESCAPE '\')`, pattern, pattern)
+		query = query.Where(`(LOWER(addon_teams_skills.name) LIKE ? ESCAPE '\' OR LOWER(addon_teams_skills.description) LIKE ? ESCAPE '\')`, pattern, pattern)
 	}
 	rows := []SkillRow{}
-	err := query.Order("skills.name ASC, tw.name ASC, skills.id ASC").Scan(&rows).Error
+	err := query.Order("addon_teams_skills.name ASC, tw.name ASC, addon_teams_skills.id ASC").Scan(&rows).Error
 	return rows, err
 }
 
@@ -113,7 +112,7 @@ func (r *Repo) ListWorkspaceTeamSkills(ctx context.Context, workspaceID int64, q
 func (r *Repo) GetWorkspaceTeamSkill(ctx context.Context, workspaceID int64, name string) (SkillRow, error) {
 	return first[SkillRow](teamSkillsIn(r.conn(ctx), workspaceID).
 		Select(teamSkillColumns+", "+teamSkillOn+" AS opted_in", false, false).
-		Where("skills.name = ?", name).
+		Where("addon_teams_skills.name = ?", name).
 		Order("tw.id ASC"))
 }
 
@@ -143,8 +142,8 @@ func (r *Repo) ListTeamWorkspaceSkills(ctx context.Context, userID, teamID, team
 	rows := []SkillRow{}
 	err := teamSkillsOfMember(r.conn(ctx), userID, teamID).
 		Select(teamSkillColumns+", "+memberSkillOn).
-		Where("skills.team_workspace_id = ?", teamWorkspaceID).
-		Order("skills.name ASC").
+		Where("addon_teams_skills.team_workspace_id = ?", teamWorkspaceID).
+		Order("addon_teams_skills.name ASC").
 		Scan(&rows).Error
 	return rows, err
 }
@@ -153,7 +152,7 @@ func (r *Repo) ListTeamWorkspaceSkills(ctx context.Context, userID, teamID, team
 func (r *Repo) GetTeamSkill(ctx context.Context, userID, teamID, skillID int64) (SkillRow, error) {
 	return first[SkillRow](teamSkillsOfMember(r.conn(ctx), userID, teamID).
 		Select(teamSkillColumns+", "+memberSkillOn).
-		Where("skills.id = ?", skillID))
+		Where("addon_teams_skills.id = ?", skillID))
 }
 
 // teamSkillTarget is the team workspace a write lands in and who makes it,
@@ -194,7 +193,7 @@ func reachTeamWorkspace(tx *gorm.DB, a SkillAccess, teamWorkspaceID int64) (team
 // it with its target: from a workspace, only while it is opted in
 // (ErrSkillOff when it reaches it but is not).
 func reachTeamSkill(tx *gorm.DB, a SkillAccess, skillID int64) (Skill, teamSkillTarget, error) {
-	s, err := first[Skill](tx.Where("id = ? AND team_workspace_id <> ?", skillID, 0))
+	s, err := first[Skill](tx.Where("id = ?", skillID))
 	if err != nil {
 		return Skill{}, teamSkillTarget{}, err
 	}
@@ -204,7 +203,7 @@ func reachTeamSkill(tx *gorm.DB, a SkillAccess, skillID int64) (Skill, teamSkill
 	}
 	if a.WorkspaceID != 0 {
 		var n int64
-		if err := teamSkillsIn(tx, a.WorkspaceID).Where("skills.id = ?", skillID).Where(teamSkillOn, false, false).Count(&n).Error; err != nil {
+		if err := teamSkillsIn(tx, a.WorkspaceID).Where("addon_teams_skills.id = ?", skillID).Where(teamSkillOn, false, false).Count(&n).Error; err != nil {
 			return Skill{}, teamSkillTarget{}, err
 		}
 		if n == 0 {
@@ -297,7 +296,7 @@ func (r *Repo) ReplaceTeamSkill(ctx context.Context, a SkillAccess, s Skill, fil
 		if err != nil {
 			return err
 		}
-		s.UserID, s.WorkspaceID, s.TeamWorkspaceID, s.CreatedAt = 0, 0, cur.TeamWorkspaceID, cur.CreatedAt
+		s.TeamWorkspaceID, s.CreatedAt = cur.TeamWorkspaceID, cur.CreatedAt
 		dropped, err = replaceSkill(tx, &s, files)
 		return err
 	})
@@ -317,7 +316,7 @@ func (r *Repo) UpsertTeamSkillFile(ctx context.Context, a SkillAccess, s Skill, 
 		if err != nil {
 			return err
 		}
-		s.UserID, s.WorkspaceID, s.TeamWorkspaceID = 0, 0, cur.TeamWorkspaceID
+		s.TeamWorkspaceID = cur.TeamWorkspaceID
 		replaced, err = upsertSkillFile(tx, &s, &f, expect)
 		return err
 	})
@@ -335,7 +334,7 @@ func (r *Repo) DeleteTeamSkillFile(ctx context.Context, a SkillAccess, s Skill, 
 		if err != nil {
 			return err
 		}
-		s.UserID, s.WorkspaceID, s.TeamWorkspaceID = 0, 0, cur.TeamWorkspaceID
+		s.TeamWorkspaceID = cur.TeamWorkspaceID
 		storageID, err = deleteSkillFile(tx, &s, path)
 		return err
 	})
@@ -378,7 +377,7 @@ func setChoice(tx *gorm.DB, c teammodel.TeamSkillChoice) error {
 func (r *Repo) SetTeamSkillChoice(ctx context.Context, a SkillAccess, c teammodel.TeamSkillChoice) (int64, error) {
 	var teamID int64
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		s, err := first[Skill](tx.Where("id = ? AND team_workspace_id <> ?", c.SkillID, 0))
+		s, err := first[Skill](tx.Where("id = ?", c.SkillID))
 		if err != nil {
 			return err
 		}
@@ -446,14 +445,18 @@ func (r *Repo) OptOutTeamSkill(ctx context.Context, a SkillAccess, c teammodel.T
 
 // GiveSkillToTeam moves userID's own skill into a team workspace its
 // workspace (the content workspace, for a fork) is shared into, keeping its
-// id: it belongs to no person from then on, and is on wherever the team
+// id: the account's skill is deleted with deleteOwn (addon.AccountSkills'
+// Delete) and the team workspace's made of it, in one transaction. It
+// belongs to no person from then on, and is on wherever the team
 // workspace's shares opt in. files are its files with their content copied
-// to the team workspace's keys, by path. It is refused as addon.ErrNotFound for a skill
-// not the account's own or a team workspace the workspace does not reach,
-// ErrSkillCap over maxSkills, and gorm.ErrDuplicatedKey when the team
-// workspace has a skill of its name. It returns the team id and the storage
-// ids the copies replaced, to purge after the commit.
-func (r *Repo) GiveSkillToTeam(ctx context.Context, a SkillAccess, userID, skillID, teamWorkspaceID int64, files []SkillFile, maxSkills int) (int64, []string, error) {
+// to the team workspace's keys, by path. It is refused as addon.ErrNotFound
+// for a skill not the account's own or a team workspace the workspace does
+// not reach, ErrSkillCap over maxSkills, gorm.ErrDuplicatedKey when the team
+// workspace has a skill of its name, and addon.ErrVersionConflict when the
+// skill's files are no longer those of files. It returns the team id and the
+// storage ids of the account skill's files, to purge after the commit.
+func (r *Repo) GiveSkillToTeam(ctx context.Context, a SkillAccess, deleteOwn func(tx *gorm.DB, userID, skillID int64) ([]string, error),
+	userID, skillID, teamWorkspaceID int64, files []SkillFile, maxSkills int) (int64, []string, error) {
 	var teamID int64
 	var replaced []string
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
@@ -467,26 +470,29 @@ func (r *Repo) GiveSkillToTeam(ctx context.Context, a SkillAccess, userID, skill
 		if err := underTeamSkillCap(tx, teamWorkspaceID, maxSkills); err != nil {
 			return err
 		}
-		s, err := first[Skill](tx.Where("id = ? AND user_id = ? AND workspace_id = ? AND team_workspace_id = ? AND linked_skill_id = ?",
-			skillID, userID, accountSkill, 0, 0))
+		own, err := first[accountSkillRow](ownSkill(tx, userID).Where("id = ? AND linked_skill_id = ?", skillID, 0))
 		if err != nil {
 			return err
 		}
-		if err := tx.Model(&Skill{}).Where("id = ?", s.ID).
-			Updates(map[string]any{"user_id": 0, "team_workspace_id": teamWorkspaceID, "disabled": false}).Error; err != nil {
+		copies, err := givenFiles(tx, own.ID, files)
+		if err != nil {
 			return err
 		}
-		for _, f := range files {
-			var old []string
-			if err := tx.Model(&SkillFile{}).Where("skill_id = ? AND path = ?", s.ID, f.Path).Pluck("storage_id", &old).Error; err != nil {
-				return err
-			}
-			if err := tx.Model(&SkillFile{}).Where("skill_id = ? AND path = ?", s.ID, f.Path).UpdateColumn("storage_id", f.StorageID).Error; err != nil {
-				return err
-			}
-			replaced = append(replaced, old...)
+		if replaced, err = deleteOwn(tx, userID, own.ID); err != nil {
+			return err
 		}
-		if err := tx.Where("skill_id = ?", s.ID).Delete(&workspaceSkillRow{}).Error; err != nil {
+		s := Skill{ID: own.ID, CreatedAt: own.CreatedAt, UpdatedAt: own.UpdatedAt, TeamWorkspaceID: teamWorkspaceID, Name: own.Name,
+			Description: own.Description, SourceType: own.SourceType, SourceRepo: own.SourceRepo, SourceRef: own.SourceRef,
+			SourceCommit: own.SourceCommit, SourcePath: own.SourcePath, LocallyModified: own.LocallyModified}
+		if err := tx.Create(&s).Error; err != nil {
+			return err
+		}
+		if len(copies) > 0 {
+			if err := tx.Create(&copies).Error; err != nil {
+				return err
+			}
+		}
+		if err := recount(tx, &s); err != nil {
 			return err
 		}
 		teamID = t.TeamWorkspace.TeamID
@@ -498,6 +504,34 @@ func (r *Repo) GiveSkillToTeam(ctx context.Context, a SkillAccess, userID, skill
 	return teamID, replaced, nil
 }
 
+// givenFiles are the files of the account's skill skillID as the team
+// workspace's, ids and versions kept, each with its content at the key
+// files gives its path; addon.ErrVersionConflict when the skill's files are
+// not those of files, as when one was added or deleted since they were read.
+func givenFiles(tx *gorm.DB, skillID int64, files []SkillFile) ([]SkillFile, error) {
+	keys := make(map[string]string, len(files))
+	for _, f := range files {
+		keys[f.Path] = f.StorageID
+	}
+	var own []accountSkillFileRow
+	if err := tx.Where("skill_id = ?", skillID).Order("path ASC").Find(&own).Error; err != nil {
+		return nil, err
+	}
+	if len(own) != len(keys) {
+		return nil, addon.ErrVersionConflict
+	}
+	copies := make([]SkillFile, len(own))
+	for i, f := range own {
+		key, ok := keys[f.Path]
+		if !ok {
+			return nil, addon.ErrVersionConflict
+		}
+		copies[i] = SkillFile(f)
+		copies[i].StorageID = key
+	}
+	return copies, nil
+}
+
 // optInTeamSkillsOnNow keeps a workspace's team skills on when its share's
 // auto opt-in is turned off: every skill of the team workspace it is on for
 // with no choice gets one, on, so only later skills start off.
@@ -505,7 +539,7 @@ func optInTeamSkillsOnNow(tx *gorm.DB, s teammodel.WorkspaceShare, newID func() 
 	var ids []int64
 	if err := tx.Model(&Skill{}).
 		Where("team_workspace_id = ?", s.TeamWorkspaceID).
-		Where("NOT EXISTS (SELECT 1 FROM addon_teams_skill_choices AS choice WHERE choice.skill_id = skills.id AND choice.workspace_id = ?)", s.WorkspaceID).
+		Where("NOT EXISTS (SELECT 1 FROM addon_teams_skill_choices AS choice WHERE choice.skill_id = addon_teams_skills.id AND choice.workspace_id = ?)", s.WorkspaceID).
 		Order("id ASC").Pluck("id", &ids).Error; err != nil {
 		return err
 	}

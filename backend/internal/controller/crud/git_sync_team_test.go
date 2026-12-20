@@ -172,7 +172,7 @@ func TestGitSync_TeamWorkspaceFailures(t *testing.T) {
 	}
 	t.Run("the team's skills unread", func(t *testing.T) {
 		e := setup(t)
-		if err := e.db.Migrator().DropTable(&model.Skill{}); err != nil {
+		if err := e.db.Migrator().DropTable(&model.TeamSkill{}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.c.handleGitSync(e.ctx, skUser); err != nil {

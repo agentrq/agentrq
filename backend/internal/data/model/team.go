@@ -16,6 +16,8 @@ type (
 	TeamManagementActivity = teammodel.TeamManagementActivity
 	TeamMember             = teammodel.TeamMember
 	TeamSkillChoice        = teammodel.TeamSkillChoice
+	TeamSkill              = teammodel.TeamSkill
+	TeamSkillFile          = teammodel.TeamSkillFile
 	TeamWorkspace          = teammodel.TeamWorkspace
 	TeamWorkspaceGitSync   = teammodel.TeamWorkspaceGitSync
 	WorkspaceShare         = teammodel.WorkspaceShare
