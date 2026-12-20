@@ -118,7 +118,9 @@ func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 
 // teamGitSync is core's team part in Git Sync, as the server wires it.
 func (e *gitSyncEnv) teamGitSync() []GitSyncAddOn {
-	return []GitSyncAddOn{{Name: "addon_teams_teams", GitSync: teamparts.GitSync(base.TeamStore(&realDB{db: e.db}), func(ctx context.Context, userID, teamID int64, outcome string) {
+	return []GitSyncAddOn{{Name: "addon_teams_teams", GitSync: teamparts.GitSync(base.TeamStore(&realDB{db: e.db}), func(ctx context.Context, skillID int64) ([]addon.SkillFile, error) {
+		return e.ts.GitFiles(ctx, skillID)
+	}, func(ctx context.Context, userID, teamID int64, outcome string) {
 		addonevent.TeamGitSyncPushed(e.c.pubsub)(ctx, userID, teamID, outcome)
 	})}}
 }
