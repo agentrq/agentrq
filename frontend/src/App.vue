@@ -23,8 +23,8 @@
                      :path="route.fullPath" :version="appVersion" :copy-text="copyText"
                      :side-panel-open="sidePanel.state.open"
                      :tabs="isLoginPage ? [] : titleBarTabs" :overview="taskOverview" :inset="isCollapsed ? 64 : 256"
-                     :forkable="!isTeamMode"
-                     @open-workspace="router.push(teamLink(`/workspaces/${$event}`))"
+                     :forkable="!modeReadOnly"
+                     @open-workspace="router.push(modeLink(`/workspaces/${$event}`))"
                      @fork-workspace="titleBarForks.startFork($event)"
                      @switch="switchToProfile" @remove="removeProfile" @add="addProfile"
                      @toggle-side-panel="sidePanel.toggle()" />
@@ -139,11 +139,13 @@
           </button>
         </div>
 
-        <!-- Me | Team. Team mode is the route's /teams/<id>; see useTeamMode. -->
-        <TeamSwitcher class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
+        <!-- The shell parts' switches, such as Me | Team; see shellParts.js. -->
+        <component :is="part.switcher" v-for="part in switchers" :key="part.name"
+                   class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
 
         <div class="space-y-0.5 overflow-y-auto custom-scrollbar flex-1 min-h-0 px-2" :class="{ 'mt-6': isCollapsed && !isMobileMenuOpen }">
-          <TeamSidebar v-if="isTeamMode" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
+          <!-- A page mode's own sidebar, such as a team's, in place of yours. -->
+          <component :is="pageMode.parts.sidebar" v-if="pageMode?.parts?.sidebar" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
           <template v-else>
           <div v-if="!isCollapsed || isMobileMenuOpen" class="p-2 border-gray-200/50 dark:border-zinc-600/50">
             <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Overview</span>
@@ -490,7 +492,7 @@
             <component :is="Component" :key="pageKey(page)" class="grow flex flex-col min-h-0 min-w-0" />
           </router-view>
         </div>
-        <TeamModeBar v-if="isTeamMode" :name="currentTeam?.name || 'Team'" />
+        <component :is="pageMode.parts.bar" v-if="pageMode?.parts?.bar" />
       </div>
     </main>
 
@@ -584,11 +586,9 @@ import { createHiddenTabNotifier, pageUnattended, showSystemNotification } from 
 import Toast from './components/Toast.vue'
 import DeleteModal from './components/DeleteModal.vue'
 import SidebarWorkspaces from './components/SidebarWorkspaces.vue'
-import TeamSwitcher from './components/TeamSwitcher.vue'
-import TeamSidebar from './components/TeamSidebar.vue'
-import TeamModeBar from './components/TeamModeBar.vue'
-import { useTeamStore } from './stores/teamStore'
-import { useTeamMode, mePath } from './composables/useTeamMode'
+import { usePageMode } from './composables/usePageMode'
+import { stripMode } from './pageModes'
+import { shellPartsOn, shellSignInPaths } from './shellParts'
 import { MACHINE_ICON, WORKSPACE_ICON } from './utils/icons'
 import { useTasksPage } from './composables/useTaskView'
 import { coalesce, indexOverview } from './composables/useWorkspaceOverview'
@@ -869,11 +869,12 @@ watch(() => workspaces.value.map((w) => w.id).join(), (ids) => { if (ids) loadTa
 
 const currentWorkspaceId = computed(() => routeWorkspaceId(route))
 const titleBarForks = useForkActions({ router, store: workspaceStore, toasts: useToasts() })
-// On a team page, the team's copy of the workspace and its shared forks: a team
-// workspace page then joins its tab as a Me one does, and starts at the same height.
+// In a page mode, its copy of the workspace and its forks, such as a team's
+// shared ones: a team workspace page then joins its tab as a Me one does, and
+// starts at the same height.
 const titleBarTabs = computed(() => {
   if (!isMacDesktop.value) return []
-  const list = isTeamMode.value ? teamStore.workspacesOf(teamId.value) : workspaces.value
+  const list = inMode.value ? modeWorkspaces() : workspaces.value
   return workspaceTabs(list, currentWorkspaceId.value)
 })
 
@@ -1311,12 +1312,15 @@ async function logout() {
 
 const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
 
-// Teams: the switch's list and badge, and the team on screen.
-const teamStore = useTeamStore()
-const { teamId, isTeamMode, team: currentTeam, link: teamLink } = useTeamMode()
+// The page mode on screen (pageModes.js), such as a team's, and the shell
+// parts (shellParts.js) of the add-ons that are on and of core's own code.
+const { mode: pageMode, inMode, readOnly: modeReadOnly, link: modeLink, workspaces: modeWorkspaces } = usePageMode()
+const partsOn = computed(() => shellPartsOn((user.value?.addons) || []))
+const switchers = computed(() => partsOn.value.filter((p) => p.switcher))
 const { tasksPage } = useTasksPage()
-// A browser agent's team change (createTeam, manageTeam) re-reads the list.
-onWebMCPChange(() => teamStore.load())
+// A browser agent's change, such as a team's (createTeam, manageTeam),
+// re-reads what the parts read at sign-in.
+onWebMCPChange(() => partsOn.value.forEach((p) => p.signedIn?.()))
 // The sidebar and every view read this one list, so a browser agent creating,
 // renaming or archiving a workspace shows up everywhere once it is re-read.
 onWebMCPChange(loadWorkspaces)
@@ -1331,7 +1335,7 @@ const loadUser = async () => {
     // before we know who that is. Failing to open one is not an error worth
     // showing: the app reads from the network either way.
     if (user.value?.id) {
-      teamStore.load()
+      partsOn.value.forEach((p) => p.signedIn?.())
       loadTimeFormat()
       // Bare text the add-ons that are on recognise, such as an issue key, links to its page.
       setTextLinks(textLinks(addOnsOn(user.value)))
@@ -1392,7 +1396,7 @@ watch(() => route.fullPath, (fullPath) => {
   isUserMenuOpen.value = false
   hideTooltip()
   
-  const path = mePath(route.path);
+  const path = stripMode(route.path);
   if (path === '/') document.title = 'Workspaces | AgentRQ';
   else if (path === '/login') document.title = 'Login | AgentRQ';
   else if (path === '/signup') document.title = 'Sign up | AgentRQ';
@@ -1415,7 +1419,8 @@ watch(() => route.fullPath, (fullPath) => {
 
 // The pages a sign-in happens on; the other public ones, such as the admin's,
 // sign nobody in.
-const SIGN_IN_PATHS = new Set(['/login', '/signup', '/invite', '/admin/login'])
+// A shell part's, such as the invitation link, too.
+const SIGN_IN_PATHS = new Set(['/login', '/signup', '/admin/login', ...shellSignInPaths()])
 
 watch(() => [isLoginPage.value, route.path], ([val], [wasPublic, from]) => {
   if (val || !wasPublic) return

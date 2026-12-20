@@ -17,6 +17,18 @@
  * - `api`: `{ name: fn }`, the REST calls its WebMCP tools make; WebMCP gets
  *   them beside src/api.js's, and its tools mirror them as core's mirror
  *   api.js (test/webmcpTools.test.js).
+ * - `pages`: top-level route records, such as `/team/new`. Registered for
+ *   every add-on the bundle holds: while the add-on is off, a page of it
+ *   shows what an unknown path does, nothing. One with `meta.public` renders
+ *   signed out, without asking whether the add-on is on, so the page tells an
+ *   add-on that is off by its own reads, such as an invitation's preview
+ *   answering 404.
+ * - `shell`: `{ switcher, landing, visited, signedIn, signInPaths }`, its part
+ *   of the app's shell, see src/shellParts.js: shown, and its guards run,
+ *   only while it is on.
+ * - `pageModes`: the page modes it brings, see src/pageModes.js. Registered
+ *   for every add-on the bundle holds: while it is off, its mode's reads
+ *   answer that its key is lost.
  * - `teamPages`: route records under `/teams/:teamId`, without it. Registered
  *   for every add-on the bundle holds; while the add-on is off, a page of it
  *   shows what an unknown path does: nothing.
@@ -114,6 +126,45 @@ export function teamPageRoutes(all = registeredAddOns(), isOn = addOnIsOn) {
     component: async () => ((await isOn(a.name)) ? pageComponent(page.component) : OFF_PAGE),
     meta: { ...page.meta, addOn: a.name },
   })))
+}
+
+/**
+ * Every bundled add-on's top-level pages, each loaded once the server is
+ * known to have its add-on on, but a public one, which renders signed out.
+ */
+export function pageRoutes(all = registeredAddOns(), isOn = addOnIsOn) {
+  return all.flatMap((a) => (a.pages ?? []).map((page) => {
+    const route = {
+      ...page,
+      meta: { ...page.meta, addOn: a.name },
+    }
+    // A public page, or a redirect, stays as it is.
+    if (page.component && !page.meta?.public) {
+      route.component = async () => ((await isOn(a.name)) ? pageComponent(page.component) : OFF_PAGE)
+    }
+    return route
+  }))
+}
+
+/**
+ * Every bundled add-on's shell part (src/shellParts.js), its pages with it:
+ * shown only while it is on, and its guards run only then, never on a
+ * public page, which may be opened signed out.
+ */
+export function addOnShellParts(all = registeredAddOns(), isOn = addOnIsOn) {
+  return all.filter((a) => a.shell || a.pages).map((a) => {
+    const shell = a.shell ?? {}
+    return {
+      ...shell,
+      name: `addon-${a.name}`,
+      addOn: a.name,
+      pages: pageRoutes([a], isOn),
+      landing: shell.landing && (async (to, from) => (!to.meta?.public && await isOn(a.name) ? shell.landing(to, from) : undefined)),
+      visited: shell.visited && ((to) => {
+        if (!to.meta?.public) isOn(a.name).then((on) => on && shell.visited(to))
+      }),
+    }
+  })
 }
 
 /** Whether the signed-in user's server has add-on `name` on; false if that cannot be read. */
@@ -230,6 +281,10 @@ export function addOnWebMCP(addOns, kit) {
 // that read them rather than read from here: an add-on's own modules import
 // those, and an import of this file from one would run before the add-on is.
 // A page of an add-on that is off draws nothing, so its keys and its section
-// are never reached; the help sheet and the sidebar show only those on.
+// are never reached; the help sheet and the sidebar show only those on. The
+// shell parts and page modes are read from here instead, once asked for
+// (src/shellParts.js, src/pageModes.js): core's own are of modules that
+// import this one.
 addShortcutGroups(shortcutGroups(registeredAddOns()))
 addTeamSections(teamSections(registeredAddOns()))
+
