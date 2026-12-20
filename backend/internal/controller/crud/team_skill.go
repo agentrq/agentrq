@@ -438,26 +438,22 @@ func (c *controller) GiveSkillToTeam(ctx context.Context, req entity.GiveSkillTo
 	if err != nil {
 		return nil, err
 	}
-	s, err := c.repository.GetSkill(ctx, uid, name)
+	s, files, contents, err := c.AccountSkillFiles(ctx, uid, name)
+	var unread *SkillFileReadError
+	if errors.As(err, &unread) {
+		return nil, fmt.Errorf("copy skill file %s: %w", unread.Path, unread.Err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if s.LinkedSkillID != 0 {
 		return nil, skillErr(SkillInvalid, "skill %q is a teammate's, linked into your account; only a skill of your own can be given to a team", name)
 	}
-	files, err := c.repository.ListSkillFiles(ctx, s.ID)
-	if err != nil {
-		return nil, err
-	}
 	team := s
 	team.TeamWorkspaceID = req.TeamWorkspaceID
 	var written []string
 	for i, f := range files {
-		content, err := c.skillStorage.LoadRaw(f.StorageID)
-		if err == nil {
-			err = c.storeSkillBlob(team, &files[i], content)
-		}
-		if err != nil {
+		if err := c.storeSkillBlob(team, &files[i], contents[i]); err != nil {
 			c.purge(written)
 			return nil, fmt.Errorf("copy skill file %s: %w", f.Path, err)
 		}

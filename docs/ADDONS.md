@@ -111,6 +111,14 @@ func init() {
     App or GitLab connection for a private repository, each skill held to
     `Skills`. It stores nothing; a refusal for the person is a `*Refusal`
     with the status the skill routes answer it with.
+  - `AccountSkills`, accounts' own skills for an add-on that moves skills in
+    and out of them. `Get` reads one with its files; `Write` writes a new
+    one's files outside any lock. Then, in the add-on's own transaction,
+    `Create`, `TurnOn` or `Delete` writes the rows; `Sums` and `FileSums` let
+    it check that what it planned from has not changed. When the transaction
+    fails, it purges what `Write` wrote; after it commits, the keys `Delete`
+    answered, with `Purge`. Keeping team skills on leaving goes through the
+    same functions.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`.
   - `Caller`, who makes the change a context carries: its origin (`api`,
