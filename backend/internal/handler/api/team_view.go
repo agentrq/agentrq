@@ -121,8 +121,7 @@ func (h *handler) getTeamAttachment() fiber.Handler {
 		if err != nil {
 			return teamError(c, err)
 		}
-		c.Set(fiber.HeaderContentDisposition, contentDisposition(sandboxFile(c, res.MimeType), res.Filename))
-		return c.Send(res.Data)
+		return SendFile(c, res.MimeType, res.Filename, res.Data)
 	}
 }
 
@@ -236,7 +235,6 @@ func (h *handler) getTeamPanoFile() fiber.Handler {
 		if err != nil {
 			return teamError(c, err)
 		}
-		c.Set(fiber.HeaderContentDisposition, contentDisposition(sandboxFile(c, res.MimeType), res.Filename))
-		return c.Send(res.Data)
+		return SendFile(c, res.MimeType, res.Filename, res.Data)
 	}
 }
