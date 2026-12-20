@@ -2232,11 +2232,7 @@ func (r *repository) CountUsers(ctx context.Context) (int64, error) {
 // invitations keep it, with an open invitation and no account yet: the
 // seats invitations hold.
 func (r *repository) InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error) {
-	var invited int64
-	err := r.conn(ctx).Model(&model.TeamInvitation{}).
-		Where("expires_at > ? AND email <> ? AND "+pendingInvitation+" AND email NOT IN (SELECT LOWER(email) FROM users WHERE email IS NOT NULL)", now, email).
-		Distinct("email").Count(&invited).Error
-	return invited, err
+	return r.teams.InvitedSeats(ctx, email, now)
 }
 
 // countUsers counts the server's accounts.
