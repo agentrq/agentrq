@@ -160,3 +160,45 @@ func TestTeamTaskFromTheOwnersBodyIsUnchanged(t *testing.T) {
 		t.Errorf("the task page renders\n %s\nwas\n %s", got, was)
 	}
 }
+
+// A shared Pano doc renders, byte for byte, as it did when team mode read
+// the owner's entity itself, though the owner's body now carries comments:
+// no comment, linked task or writing workspace reaches the team, and every
+// file is linked through the team's route.
+func TestTeamPanoDocFromTheOwnersBodyIsUnchanged(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 11, 12, 345678900, time.FixedZone("x", -5*3600))
+	doc := entity.PanoDoc{
+		ID: 500, CreatedAt: at, UpdatedAt: at.Add(time.Hour), Title: "Plan <b>", Excerpt: "steps", Markdown: "![chart](chart.png)",
+		CreatedByWorkspaceID: 7, UpdatedByWorkspaceID: 8, TTLDays: 30, ExpiresAt: at.Add(30 * 24 * time.Hour), Color: entity.PanoColor(2),
+		ChecklistDone: 1, ChecklistTotal: 3, Version: 4,
+		Files:       []entity.PanoFile{{ID: 600, CreatedAt: at, WorkspaceID: 7, Filename: "chart.png", MimeType: "image/png", SizeBytes: 3, URL: "/storage/public"}},
+		Attachments: []entity.PanoFile{{ID: 601, CreatedAt: at, WorkspaceID: 7, Filename: "notes.txt", MimeType: "text/plain", URL: "/storage/public2"}},
+		Tasks:       []entity.PanoDocTask{{TaskID: 9, WorkspaceID: 7, Status: "ongoing"}},
+	}
+	// Before: the owner's entity, read without comments, its writers and
+	// tasks cleared and its files linked through the team.
+	old := doc
+	old.Tasks = nil
+	old.CreatedByWorkspaceID, old.UpdatedByWorkspaceID = 0, 0
+	old.Files = []entity.PanoFile{doc.Files[0]}
+	old.Attachments = []entity.PanoFile{doc.Attachments[0]}
+	for _, files := range [][]entity.PanoFile{old.Files, old.Attachments} {
+		for i := range files {
+			files[i].URL = "/api/v1/teams/" + id62(10) + "/pano/" + id62(500) + "/files/" + id62(files[i].ID)
+			files[i].WorkspaceID = 0
+		}
+	}
+	was, _ := json.Marshal(view.TeamPanoDocResponse{Doc: fromTeamPanoDocEntity(entity.TeamPanoDoc{PanoDoc: old, OwnerID: 1, OwnerName: "Alice", OwnerPicture: "a.png"})})
+
+	// Now: the owner's body, comments and all.
+	doc.Comments = []entity.PanoComment{{ID: 700, CreatedAt: at, WorkspaceID: 7, Body: "private"}}
+	got := FromTeamPanoDocBodyToHTTPResponse(entity.TeamPanoDocBody{
+		Doc: FromPanoDocEntityToHTTPResponse(doc), TeamID: 10, OwnerID: 1, OwnerName: "Alice", OwnerPicture: "a.png",
+	})
+	if string(got) != string(was) {
+		t.Errorf("the doc renders\n %s\nwas\n %s", got, was)
+	}
+	if strings.Contains(string(got), "private") || strings.Contains(string(got), "/storage/") {
+		t.Errorf("the team reads %s", got)
+	}
+}

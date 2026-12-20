@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Package addonread makes addon.Host's reads of a workspace's tasks and
-// memories. Each reads as the
+// memories, and of an account's Pano docs. Each reads as the
 // workspace's owner, through the controller the REST API calls, and answers
 // the body that API answers. They check no access: an add-on reads only what
-// its own check allowed. Team mode reads a teammate's tasks and memories
-// through them too, as an add-on would.
+// its own check allowed. Team mode reads a teammate's tasks, memories and
+// Pano docs through them too, as an add-on would.
 package addonread
 
 import (
@@ -32,6 +32,8 @@ type Owner interface {
 	SystemGetDetailedStatsOfWorkspaces(ctx context.Context, req entity.GetStatsOfWorkspacesRequest) (*entity.GetDetailedWorkspaceStatsResponse, error)
 	ListMemories(ctx context.Context, req entity.ListMemoriesRequest) (*entity.ListMemoriesResponse, error)
 	GetMemory(ctx context.Context, req entity.GetMemoryRequest) (*entity.GetMemoryResponse, error)
+	GetPanoDoc(ctx context.Context, req entity.GetPanoDocRequest) (*entity.GetPanoDocResponse, error)
+	GetPanoFile(ctx context.Context, req entity.GetPanoFileRequest) (*entity.GetAttachmentResponse, error)
 }
 
 // Workspaces finds a workspace's owner.
@@ -174,4 +176,24 @@ func (r Reads) Memory(ctx context.Context, workspaceID int64, name string) (json
 		return nil, Error(err)
 	}
 	return mapper.FromGetMemoryResponseEntityToHTTPResponse(rs), nil
+}
+
+// PanoDoc is Host.PanoDoc.
+func (r Reads) PanoDoc(ctx context.Context, userID, docID int64) (json.RawMessage, error) {
+	rs, err := r.owner().GetPanoDoc(ctx, entity.GetPanoDocRequest{
+		UserID: monoflake.ID(userID).String(), ID: docID, IncludeComments: true, IncludeAttachments: true,
+	})
+	if err != nil {
+		return nil, Error(err)
+	}
+	return mapper.FromPanoDocEntityToHTTPResponse(rs.Doc), nil
+}
+
+// PanoFile is Host.PanoFile.
+func (r Reads) PanoFile(ctx context.Context, userID, docID, fileID int64) (addon.File, error) {
+	rs, err := r.owner().GetPanoFile(ctx, entity.GetPanoFileRequest{UserID: monoflake.ID(userID).String(), DocID: docID, FileID: fileID})
+	if err != nil {
+		return addon.File{}, Error(err)
+	}
+	return addon.File{Filename: rs.Filename, MimeType: rs.MimeType, Data: rs.Data}, nil
 }

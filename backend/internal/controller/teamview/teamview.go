@@ -61,7 +61,7 @@ type Controller interface {
 	// the team's route, and it carries no comments and no tasks, which name
 	// the owner's workspaces. GetPanoFile is one of its files.
 	ListPanoDocs(ctx context.Context, userID, teamID int64) ([]entity.TeamPanoDoc, error)
-	GetPanoDoc(ctx context.Context, userID, teamID, docID int64) (entity.TeamPanoDoc, error)
+	GetPanoDoc(ctx context.Context, userID, teamID, docID int64) (entity.TeamPanoDocBody, error)
 	GetPanoFile(ctx context.Context, userID, teamID, docID, fileID int64) (*entity.GetAttachmentResponse, error)
 	// GetSharedPanoDoc is a doc shared with any team the user is in, as
 	// their agents read it: GetPanoDoc's, with no file links, since the
@@ -93,16 +93,15 @@ type Teams interface {
 	ListTeamWorkspaces(ctx context.Context, userID, teamID int64) ([]entity.TeamWorkspace, error)
 }
 
-// Owner is the owner's own reads of Pano, made here as the owner, and the
-// creation of a task in the caller's workspace.
+// Owner is the owner's own read of a Pano doc an agent reads, made here as
+// the owner, and the creation of a task in the caller's workspace.
 type Owner interface {
 	CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error)
 	GetPanoDoc(ctx context.Context, req entity.GetPanoDocRequest) (*entity.GetPanoDocResponse, error)
-	GetPanoFile(ctx context.Context, req entity.GetPanoFileRequest) (*entity.GetAttachmentResponse, error)
 }
 
-// Reads are addon.Host's reads, which a teammate's tasks and memories are
-// read through: as the owner, each answering the REST API's body.
+// Reads are addon.Host's reads, which a teammate's tasks, memories and
+// Pano docs are read through: as the owner, each answering the REST API's body.
 type Reads interface {
 	Tasks(ctx context.Context, q addon.TaskQuery) ([]json.RawMessage, error)
 	Task(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error)
@@ -111,6 +110,8 @@ type Reads interface {
 	TaskStats(ctx context.Context, q addon.StatsQuery) (json.RawMessage, error)
 	Memories(ctx context.Context, workspaceID int64) (json.RawMessage, error)
 	Memory(ctx context.Context, workspaceID int64, name string) (json.RawMessage, error)
+	PanoDoc(ctx context.Context, userID, docID int64) (json.RawMessage, error)
+	PanoFile(ctx context.Context, userID, docID, fileID int64) (addon.File, error)
 }
 
 // fromHost is a host read's error as team mode answers it: what is not
