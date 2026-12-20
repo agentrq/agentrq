@@ -309,6 +309,10 @@ type Parts struct {
 	// memory beside its own, as a team workspace's members read each
 	// other's. One add-on's alone: the first registered that gives one.
 	WorkspaceMemory *WorkspaceMemory
+	// WorkspaceSkills are skills a workspace's agent reaches besides the
+	// account's, as a team workspace's are its members'. One add-on's
+	// alone: the first registered that gives some.
+	WorkspaceSkills *WorkspaceSkills
 }
 
 // WorkspaceMemory is how a workspace's agent reads other workspaces' memory

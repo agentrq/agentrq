@@ -187,6 +187,14 @@ func init() {
     that memory.md loads as, `Readable` for `<workspaceId>/<name>`, the
     refusals, and what the memory tool's help adds. Git Sync pushes each
     peer's memory too. One add-on's alone: the first registered that gives one.
+  - `WorkspaceSkills`, skills a workspace's agent reaches besides the
+    account's, each in a group, as a team workspace's skills are its members'.
+    The skills tool's search lists them with the account's skills, and an
+    account skill of the same name wins. Load, save and delete go to the
+    add-on, and so does a new skill when its `Home` says so, from the
+    `SaveFields` it adds to `skills save`. Its `Texts` are what the tool says
+    of a skill in a group. One add-on's alone: the first registered that
+    gives some.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (the user owns it; a fork is its forker's own workspace), and a route
