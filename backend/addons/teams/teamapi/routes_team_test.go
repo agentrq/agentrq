@@ -41,7 +41,8 @@ type keepNothing struct{}
 func (keepNothing) KeepTeamSkills(_ context.Context, sel base.TeamSkillsLeaving) (teamctrl.Keep, []string, error) {
 	return base.KeepStep(sel, base.TeamSkillCopies{}), nil, nil
 }
-func (keepNothing) PurgeSkillBlobs([]string) {}
+func (keepNothing) PurgeSkillBlobs([]string)     {}
+func (keepNothing) PurgeTeamSkillBlobs([]string) {}
 
 type teamIDSequence struct{ n int64 }
 

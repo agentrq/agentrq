@@ -23,6 +23,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/team"
@@ -530,6 +531,17 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The team skills' files are kept in the Teams add-on's own store; those
+	// the migration handed over are moved there first.
+	teamSkillFiles, err := addOnSvc.files(teamsFiles)
+	if err != nil {
+		return nil, err
+	}
+	if err := withMigrationLock(db.Conn(context.Background()), func(conn *gorm.DB) error {
+		return moveTeamSkillFiles(conn, crud.AddOnSkillFiles(skillStorageSvc), teamSkillFiles)
+	}); err != nil {
+		return nil, err
+	}
 	// After the add-ons, whose tools' series it primes.
 	telemetryCtrl := telemetry.New(telemetryParams(cfg.Telemetry, db, pubsubSvc, metricsRegisterer, addOnToolLabels(addOns)))
 	startTelemetry(appCtx, telemetryCtrl)
@@ -571,7 +583,7 @@ func New(cfg Config) (*App, error) {
 		Store:          base.TeamStore(db),
 		NextID:         ids.NextID,
 		Rules:          crud.AddOnSkillRules(),
-		Files:          crud.AddOnSkillFiles(skillStorageSvc),
+		Files:          teamSkillFiles,
 		ImportSkills:   crud.AddOnSkillImport(func() crud.AddOnSkillImporter { return crudCtrl }),
 		Accounts:       crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return crudCtrl }, ids.NextID),
 		GitSyncChanged: crudCtrl.GitSyncChanged,
