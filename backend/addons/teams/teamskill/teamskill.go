@@ -56,8 +56,13 @@ type Controller interface {
 	// PlanKeep is KeepTeamSkills' plan, before it is a step:
 	// teamrepo.KeepStep stores it.
 	PlanKeep(ctx context.Context, sel teamrepo.SkillsLeaving) (plan teamrepo.SkillCopies, written []string, err error)
-	// PurgeSkillBlobs deletes skill files nothing points at any more.
+	// PurgeSkillBlobs deletes account skill files nothing points at any
+	// more, as the copies KeepTeamSkills wrote for a change that did not
+	// commit.
 	PurgeSkillBlobs(keys []string)
+	// PurgeTeamSkillBlobs deletes team skill files nothing points at any
+	// more, as those of the skills a deleted team held.
+	PurgeTeamSkillBlobs(keys []string)
 	// GitFiles are a team skill's files as a Git Sync push writes them:
 	// those whose paths a skill may hold, with their content.
 	GitFiles(ctx context.Context, skillID int64) ([]addon.SkillFile, error)

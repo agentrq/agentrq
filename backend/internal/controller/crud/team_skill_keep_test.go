@@ -153,7 +153,7 @@ func TestKeepTeamSkills_LeavingAndTheLastMember(t *testing.T) {
 	if left != 0 || len(blobs) != 5 {
 		t.Errorf("%d team skills stay, and %d blobs are to purge; want none and the five team files", left, len(blobs))
 	}
-	e.c.PurgeSkillBlobs(blobs)
+	e.ts.PurgeTeamSkillBlobs(blobs)
 	for _, b := range blobs {
 		if _, err := e.c.skillStorage.LoadRaw(b); err == nil {
 			t.Errorf("team blob %s was not purged", b)
