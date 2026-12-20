@@ -2,11 +2,12 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package crud
 
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -14,20 +15,22 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"gorm.io/gorm"
 )
 
-// addOnSkillRules are the skill rules an account's skill is held to, for an
+// AddOnSkillRules are the skill rules an account's skill is held to, for an
 // add-on: the skill package's own checks, read at each call so the limits
 // are those skills.* set at start.
-func addOnSkillRules() addon.SkillRules {
+func AddOnSkillRules() addon.SkillRules {
 	return addon.SkillRules{
 		FileName:      skill.FileName,
+		MaxNameLength: skill.MaxNameLength,
 		MaxFiles:      func() int { return skill.MaxFiles },
 		CanonicalName: skill.CanonicalName,
 		CleanPath:     skill.CleanPath,
@@ -42,18 +45,18 @@ func addOnSkillRules() addon.SkillRules {
 	}
 }
 
-// skillImporter is the part of the crud controller an add-on's import runs.
-type skillImporter interface {
+// AddOnSkillImporter is the part of the crud controller an add-on's import runs.
+type AddOnSkillImporter interface {
 	FetchSkillImport(ctx context.Context, uid int64, rawURL string, only []string, list bool) (*skillimport.Result, error)
 }
 
-// addOnSkillImport is Host.ImportSkills over the importer imp gives when
+// AddOnSkillImport is Host.ImportSkills over the importer imp gives when
 // it runs: the controller is made after the hosts.
-func addOnSkillImport(imp func() skillImporter) func(context.Context, int64, addon.SkillImportRequest) (addon.SkillImport, error) {
+func AddOnSkillImport(imp func() AddOnSkillImporter) func(context.Context, int64, addon.SkillImportRequest) (addon.SkillImport, error) {
 	return func(ctx context.Context, userID int64, r addon.SkillImportRequest) (addon.SkillImport, error) {
 		res, err := imp().FetchSkillImport(ctx, userID, r.URL, r.Skills, r.List)
 		if err != nil {
-			return addon.SkillImport{}, addOnSkillError(err)
+			return addon.SkillImport{}, AddOnSkillError(err)
 		}
 		return fromSkillImport(res), nil
 	}
@@ -61,20 +64,20 @@ func addOnSkillImport(imp func() skillImporter) func(context.Context, int64, add
 
 // skillRefusalStatus is the status the REST API answers a skill refusal
 // with, as its skill routes do.
-var skillRefusalStatus = map[crud.SkillErrorKind]int{
-	crud.SkillInvalid:  http.StatusUnprocessableEntity,
-	crud.SkillConflict: http.StatusConflict,
-	crud.SkillUpstream: http.StatusBadGateway,
+var skillRefusalStatus = map[SkillErrorKind]int{
+	SkillInvalid:  http.StatusUnprocessableEntity,
+	SkillConflict: http.StatusConflict,
+	SkillUpstream: http.StatusBadGateway,
 }
 
-// addOnSkillError is a skill refusal as an *addon.Refusal with the skill
+// AddOnSkillError is a skill refusal as an *addon.Refusal with the skill
 // routes' status, and any other error as addOnError has it.
-func addOnSkillError(err error) error {
-	var se *crud.SkillError
+func AddOnSkillError(err error) error {
+	var se *SkillError
 	if errors.As(err, &se) {
 		return &addon.Refusal{Status: skillRefusalStatus[se.Kind], Message: se.Message}
 	}
-	return addOnError(err)
+	return addonread.Error(err)
 }
 
 func fromSkillImport(res *skillimport.Result) addon.SkillImport {
@@ -95,10 +98,10 @@ func fromSkillImport(res *skillimport.Result) addon.SkillImport {
 	return out
 }
 
-// accountSkiller is the part of the crud controller an add-on's account
+// AddOnAccountSkiller is the part of the crud controller an add-on's account
 // skills go through.
-type accountSkiller interface {
-	crud.AccountSkillStore
+type AddOnAccountSkiller interface {
+	AccountSkillStore
 	PurgeSkillBlobs(storageIDs []string)
 }
 
@@ -109,14 +112,19 @@ type writtenSkill struct {
 	files []model.SkillFile
 }
 
-// addOnAccountSkills is Host.AccountSkills: the reads and writes of the
+// AddOnAccountSkills is Host.AccountSkills: the reads and writes of the
 // controller skills gives when one runs, which keeping team skills on
 // leaving makes too, and the repository's writes inside the add-on's
 // transaction. nextID gives a new row's id.
-func addOnAccountSkills(skills func() accountSkiller, nextID func() int64) addon.AccountSkills {
+func AddOnAccountSkills(skills func() AddOnAccountSkiller, nextID func() int64) addon.AccountSkills {
 	return addon.AccountSkills{
 		Get: func(ctx context.Context, userID int64, name string) (addon.AccountSkill, error) {
 			s, files, contents, err := skills().AccountSkillFiles(ctx, userID, name)
+			var unread *SkillFileReadError
+			if errors.As(err, &unread) {
+				// A file of the skill, not the skill, is missing.
+				return addon.AccountSkill{}, err
+			}
 			if errors.Is(err, base.ErrNotFound) {
 				return addon.AccountSkill{}, addon.ErrNotFound
 			}
@@ -135,9 +143,9 @@ func addOnAccountSkills(skills func() accountSkiller, nextID func() int64) addon
 			s := model.Skill{ID: nextID(), CreatedAt: now, UpdatedAt: now, UserID: userID, Name: n.Name, Description: n.Description,
 				SourceType: n.Source.Type, SourceRepo: n.Source.Repo, SourceRef: n.Source.Ref, SourceCommit: n.Source.Commit, SourcePath: n.Source.Path,
 				LocallyModified: n.Source.LocallyModified}
-			files := make([]crud.SkillContent, len(n.Files))
+			files := make([]SkillContent, len(n.Files))
 			for i, f := range n.Files {
-				files[i] = crud.SkillContent{Path: f.Path, Content: f.Content}
+				files[i] = SkillContent{Path: f.Path, Content: f.Content}
 			}
 			s, rows, keys, err := skills().WriteAccountSkill(s, files)
 			if err != nil {
@@ -180,3 +188,20 @@ func addOnAccountSkills(skills func() accountSkiller, nextID func() int64) addon
 		Purge: func(keys []string) { skills().PurgeSkillBlobs(keys) },
 	}
 }
+
+// addOnSkillFiles is addon.Files over the server's skill storage.
+type addOnSkillFiles struct{ st storage.Service }
+
+// AddOnSkillFiles is the server's skill storage as addon.Files, where the Teams
+// add-on keeps its team skills' files while they are rows of the server's
+// skills: written as the server writes a skill's.
+func AddOnSkillFiles(st storage.Service) addon.Files { return addOnSkillFiles{st: st} }
+
+func (f addOnSkillFiles) Save(key string, data []byte) error {
+	_, err := storage.SaveBlob(f.st, key, base64.StdEncoding.EncodeToString(data), skillContentType)
+	return err
+}
+
+func (f addOnSkillFiles) Load(key string) ([]byte, error) { return f.st.LoadRaw(key) }
+
+func (f addOnSkillFiles) Delete(key string) error { return f.st.Delete(key) }

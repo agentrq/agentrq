@@ -22,6 +22,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpregistry"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
@@ -99,6 +100,8 @@ type (
 		Teams     teamctrl.Controller
 		// TeamView is team mode: a team's shared work, read-only.
 		TeamView teamview.Controller
+		// TeamSkills are the team workspaces' skills.
+		TeamSkills teamskill.Controller
 		// AddOns are the add-ons that are on, which the web app shows.
 		AddOns []string
 		// AddOnRoutes are their routes, added after every core route so
@@ -179,6 +182,7 @@ type (
 		hooks            hookctrl.Controller
 		teams            teamctrl.Controller
 		teamView         teamview.Controller
+		teamSkills       teamskill.Controller
 		addOns           []string
 		appConfig        appconfig.Controller
 		license          license.Service
@@ -239,6 +243,7 @@ func New(p Params) (Handler, error) {
 		hooks:            p.Hooks,
 		teams:            p.Teams,
 		teamView:         p.TeamView,
+		teamSkills:       p.TeamSkills,
 		addOns:           p.AddOns,
 		appConfig:        p.AppConfig,
 		license:          p.License,
