@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect } from 'vitest';
-import { agentTextOf, memorySources, workspaceTextNotices } from '../src/addons';
+import { agentTextOf, memorySources, skillGroups, workspaceTextNotices } from '../src/addons';
 import teamAddOn from '../src/composables/teamAddOn';
 import { teamTextInUse, teamWorkspacesOf } from '../src/composables/useTeamTexts';
 
@@ -32,9 +32,10 @@ describe('team texts', () => {
     expect(agentText({}, 'selfLearningLoopNote')).toBe('');
   });
 
-  it('fills the add-on slots for the notices and the teammates\' memory', () => {
+  it('fills the add-on slots for the notices, the teammates\' memory and the team skills', () => {
     expect(workspaceTextNotices([{ name: 'notes' }, teamAddOn])).toEqual(teamAddOn.workspaceTextNotices);
     expect(memorySources([{ name: 'notes' }, teamAddOn])).toEqual(teamAddOn.memorySources);
+    expect(skillGroups([{ name: 'notes' }, teamAddOn])).toEqual(teamAddOn.skillGroups);
   });
 
   it('groups a team\'s shared workspaces by team workspace, forks no source of their own', () => {

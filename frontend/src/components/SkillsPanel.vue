@@ -33,10 +33,12 @@
       </template>
     </SkillImportForm>
 
-    <!-- The team workspaces' own skills, once the workspace is shared into one. -->
-    <WorkspaceTeamSkills v-if="workspaceId && teamWorkspaces.length" :workspace-id="workspaceId" :skills="teamSkills"
-                         @update="updateTeamSkill" @changed="reloadAll" />
-    <h3 v-if="workspaceId && teamWorkspaces.length" class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Your skills</h3>
+    <!-- The skill groups the workspace reaches besides its own skills, an
+         add-on's or core's team code's, such as a team workspace's once the
+         workspace is shared into one. -->
+    <component :is="g.component" v-for="g in shownGroups" :key="g.name" :workspace-id="workspaceId" :group="groups[g.name]"
+               @update="groups = { ...groups, [g.name]: $event }" @changed="reloadAll" />
+    <h3 v-if="shownGroups.length" class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Your skills</h3>
 
     <p v-if="view === SkillsState.Loading" class="text-[11px] text-gray-400 dark:text-zinc-500 ml-1">Loading skills…</p>
 
@@ -59,7 +61,7 @@
     <div v-else data-test="skill-grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 sm:gap-2 divide-y sm:divide-y-0 divide-gray-100 dark:divide-zinc-800 border-y sm:border-y-0 border-gray-100 dark:border-zinc-800">
       <SkillCard v-for="s in orderedSkills" :key="s.name" :to="skillPagePath(workspaceId, s.name)"
                  :name="s.name" :description="s.description" :muted="!skillSeenByAgents(s, workspaceId)"
-                 :enabled="skillSwitchOn(s, workspaceId)" :action-width="canGive ? 'pr-28' : 'pr-12'">
+                 :enabled="skillSwitchOn(s, workspaceId)" :action-width="cardActions.length ? 'pr-28' : 'pr-12'">
         <template #meta>
           <span class="shrink-0">{{ formatSkillSize(s.totalBytes) }}</span>
           <!-- In a workspace the switch is its own, so the account-wide one
@@ -78,20 +80,15 @@
         </template>
         <template #action>
           <span class="flex items-center gap-2">
-          <!-- Moves it into a team workspace this one is shared into. -->
-          <button v-if="canGive" type="button" data-test="skill-card-give" :aria-label="`Give ${s.name} to the team`"
-                  @click="startGive(s)"
-                  class="block px-2 py-1 rounded-lg border border-gray-300 dark:border-zinc-600 text-[8px] font-black uppercase tracking-widest text-gray-600 dark:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800">
-            Give to team
-          </button>
+          <!-- A skill group's action on your skill, such as giving it to a
+               team workspace this one is shared into. -->
+          <component :is="g.cardAction" v-for="g in cardActions" :key="g.name" :workspace-id="workspaceId" :skill="s"
+                     :group="groups[g.name]" @changed="reloadAll" />
           <ToggleSwitch data-test="skill-card-enabled" :model-value="skillSwitchOn(s, workspaceId)" :aria-label="`${workspaceId ? 'On in this workspace' : 'Available to agents'}: ${s.name}`" :title="switchTitle(s)" :disabled="pendingEnabled.has(s.name)" @update:model-value="toggleEnabled(s)" />
           </span>
         </template>
       </SkillCard>
     </div>
-
-    <GiveSkillModal :show="!!giving" :name="giving?.name || ''" :team-workspaces="teamWorkspaces"
-                    :busy="givingBusy" :error="giveError" @close="giving = null" @confirm="give" />
   </div>
 </template>
 
@@ -99,10 +96,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import ToggleSwitch from './ToggleSwitch.vue';
 
+import { builtInAddOns, skillGroups, useAddOns } from '../addons';
 import {
-  giveSkillToTeam,
   importSkills,
-  listWorkspaceTeamSkills,
   searchSkills,
   searchWorkspaceSkills,
   setSkillEnabled,
@@ -130,11 +126,9 @@ import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useEventBus } from '../useEventBus';
 import { useStreamReconnect } from '../composables/useStreamReconnect';
-import GiveSkillModal from './GiveSkillModal.vue';
 import SkillCard from './SkillCard.vue';
 import SkillImportForm from './SkillImportForm.vue';
 import SkillWorkspaceChoices from './SkillWorkspaceChoices.vue';
-import WorkspaceTeamSkills from './WorkspaceTeamSkills.vue';
 
 // With no workspace, the account's view: the Skills page.
 const props = defineProps({ workspaceId: { type: String, default: '' } });
@@ -167,75 +161,37 @@ async function loadSkills({ quiet = false } = {}) {
   }
 }
 
-// ── Team skills ─────────────────────────────────────────────────────────────
-// In a workspace, the team skills it reaches and the team workspaces it is
-// shared into. None until read, and none when they cannot be: the group then
-// stays hidden, and your own skills are drawn as ever.
-const teamSkills = ref([]);
-const teamWorkspaces = ref([]);
-let teamSeq = 0;
+// ── Skill groups ────────────────────────────────────────────────────────────
+// In a workspace, the skill groups it reaches besides its own skills: an
+// add-on's, or core's team code's, such as the team skills of the team
+// workspaces it is shared into. Each none until read, and none when it cannot
+// be: the group then stays hidden, and your own skills are drawn as ever.
+const addOns = useAddOns();
+const groupDefs = computed(() => skillGroups([...builtInAddOns(), ...addOns.value]));
+const groups = ref({});
+const shownGroups = computed(() => (props.workspaceId ? groupDefs.value.filter((g) => groups.value[g.name] && g.shown(groups.value[g.name])) : []));
+const cardActions = computed(() => shownGroups.value.filter((g) => g.cardAction));
+let groupSeq = 0;
 
-async function loadTeamSkills() {
-  const mine = ++teamSeq;
+async function loadGroups() {
+  const mine = ++groupSeq;
+  const defs = groupDefs.value;
   if (!props.workspaceId) {
-    teamSkills.value = [];
-    teamWorkspaces.value = [];
+    groups.value = {};
     return;
   }
-  try {
-    const res = await listWorkspaceTeamSkills(props.workspaceId);
-    if (mine !== teamSeq) return;
-    teamSkills.value = res?.skills || [];
-    teamWorkspaces.value = res?.teamWorkspaces || [];
-  } catch {
-    if (mine !== teamSeq) return;
-    teamSkills.value = [];
-    teamWorkspaces.value = [];
-  }
-}
-
-function updateTeamSkill(skill) {
-  teamSkills.value = teamSkills.value.map((x) => (x.id === skill.id ? skill : x));
+  const answers = await Promise.all(defs.map((g) => Promise.resolve().then(() => g.load(props.workspaceId)).catch(() => null)));
+  if (mine === groupSeq) groups.value = Object.fromEntries(defs.map((g, i) => [g.name, answers[i]]));
 }
 
 function reloadAll() {
-  return Promise.all([loadSkills({ quiet: true }), loadTeamSkills()]);
+  return Promise.all([loadSkills({ quiet: true }), loadGroups()]);
 }
 
-// "Give to team": the own skill being given, while the confirm is open.
-const canGive = computed(() => !!props.workspaceId && teamWorkspaces.value.length > 0);
-const giving = ref(null);
-const givingBusy = ref(false);
-const giveError = ref('');
-
-function startGive(s) {
-  giveError.value = '';
-  giving.value = s;
-}
-
-async function give(teamWorkspaceId) {
-  const s = giving.value;
-  if (!s) return;
-  givingBusy.value = true;
-  giveError.value = '';
-  try {
-    await giveSkillToTeam(props.workspaceId, s.name, teamWorkspaceId);
-    const to = teamWorkspaces.value.find((t) => t.id === teamWorkspaceId);
-    notifySuccess(`Gave ${s.name} to ${to?.name || 'the team'}`);
-    giving.value = null;
-    await reloadAll();
-  } catch (err) {
-    giveError.value = err.message;
-  } finally {
-    givingBusy.value = false;
-  }
-}
-
-// A teammate's change to a team skill, or another tab's, reads both again:
-// a skill given away leaves your list as it joins the team's.
+// A change to a group's skills, a teammate's or another tab's, reads every
+// list again: a skill given away leaves your list as it joins the team's.
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false });
 useStreamReconnect(isConnected, reloadAll);
-const TEAM_SKILL_EVENT = /^team\.skill\./;
 
 // ── Turning a skill on or off ───────────────────────────────────────────────
 // Skills whose switch was just flipped and whose answer is still out.
@@ -284,9 +240,9 @@ onMounted(() => {
   loadSkills();
   if (!workspaceStore.workspaces.length) workspaceStore.fetchWorkspaces();
   if (props.workspaceId) {
-    loadTeamSkills();
+    loadGroups();
     onEvent((event) => {
-      if (TEAM_SKILL_EVENT.test(event?.type || '')) reloadAll();
+      if (groupDefs.value.some((g) => g.events?.test(event?.type || ''))) reloadAll();
     });
     connect();
   }
@@ -295,6 +251,8 @@ onUnmounted(() => disconnect());
 onWebMCPChange(() => reloadAll());
 watch(() => props.workspaceId, () => {
   loadSkills();
-  loadTeamSkills();
+  loadGroups();
 });
+// An add-on's groups, once the server says which add-ons are on.
+watch(() => groupDefs.value.map((g) => g.name).join(), loadGroups);
 </script>

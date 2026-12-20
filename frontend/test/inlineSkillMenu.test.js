@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import teamSkillGroup from '../src/composables/teamSkillGroup'
 import { createApp, h, nextTick, ref } from 'vue'
 
 import { applyInlineSkill, skillTokenAt, useInlineSkillMenu } from '../src/composables/useSlashCommands'
@@ -85,7 +86,7 @@ describe('useInlineSkillMenu', () => {
     document.body.appendChild(root)
     app = createApp({
       setup() {
-        menu = useInlineSkillMenu({ text, workspaceId: 'ws1', el, load, loadTeam, leading })
+        menu = useInlineSkillMenu({ text, workspaceId: 'ws1', el, load, groups: () => [{ ...teamSkillGroup, load: loadTeam }], leading })
         return () => (show.value ? h('textarea', { ref: el, value: text.value, onInput: (e) => { text.value = e.target.value } }) : null)
       },
     })
