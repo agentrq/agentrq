@@ -6,6 +6,7 @@ package teamview
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -194,27 +195,32 @@ func (c *controller) teammateWorkspace(ctx context.Context, userID, workspaceID,
 	return base.TeamWorkspacePeer{}, base.ErrNotFound
 }
 
-func (c *controller) ListTeammateMemoryNames(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64) (*entity.ListMemoriesResponse, error) {
+func (c *controller) ListTeammateMemoryNames(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64) (json.RawMessage, error) {
 	p, err := c.teammateWorkspace(ctx, userID, workspaceID, teammateWorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	return c.owner.ListMemories(ctx, entity.ListMemoriesRequest{
-		WorkspaceID: p.WorkspaceID, UserID: monoflake.ID(p.UserID).String(),
-	})
+	rs, err := c.reads.Memories(ctx, p.WorkspaceID)
+	return rs, fromHost(err)
 }
 
-func (c *controller) GetTeammateMemory(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64, name string) (*entity.GetMemoryResponse, error) {
+func (c *controller) GetTeammateMemory(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64, name string) (json.RawMessage, error) {
 	p, err := c.teammateWorkspace(ctx, userID, workspaceID, teammateWorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	rs, err := c.owner.GetMemory(ctx, entity.GetMemoryRequest{
-		WorkspaceID: p.WorkspaceID, UserID: monoflake.ID(p.UserID).String(), Name: name,
-	})
+	rs, err := c.reads.Memory(ctx, p.WorkspaceID, name)
 	if err != nil {
+		return nil, fromHost(err)
+	}
+	var read struct {
+		Memory struct {
+			ID string `json:"id"`
+		} `json:"memory"`
+	}
+	if err := json.Unmarshal(rs, &read); err != nil {
 		return nil, err
 	}
-	c.emit(ctx, entity.ActionTeammateMemoryView, userID, workspaceID, rs.Memory.ID)
+	c.emit(ctx, entity.ActionTeammateMemoryView, userID, workspaceID, monoflake.IDFromBase62(read.Memory.ID).Int64())
 	return rs, nil
 }
