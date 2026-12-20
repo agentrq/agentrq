@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/mustafaturan/monoflake"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -34,7 +33,6 @@ func (c Controller) RecordToolCall(ctx context.Context, tc entity.ToolCall) (ent
 	if err != nil {
 		return entity.ToolCall{}, err
 	}
-	c.audited(ctx, audit.ToolCallRecord, created.TaskID).Str("tool_call_id", monoflake.ID(created.ID).String()).Msg("tool call recorded")
 	c.publishToolCall(created)
 	return modelMapper.FromToolCallModelToToolCallEntity(created), nil
 }
@@ -46,7 +44,6 @@ func (c Controller) AnswerToolCall(ctx context.Context, id int64, status, output
 	if err != nil {
 		return err
 	}
-	c.audited(ctx, audit.ToolCallRecord, updated.TaskID).Str("tool_call_id", monoflake.ID(id).String()).Str("status", status).Msg("tool call answered")
 	c.publishToolCall(updated)
 	return nil
 }

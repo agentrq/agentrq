@@ -45,6 +45,14 @@ func (l auditLog) lines(action audit.Action) []map[string]any {
 	return out
 }
 
+// none checks that nothing wrote an audit line.
+func (l auditLog) none(t *testing.T) {
+	t.Helper()
+	if bytes.Contains(l.buf.Bytes(), []byte(`"audit":1`)) {
+		t.Errorf("wrote an audit line: %s", l.buf)
+	}
+}
+
 func (l auditLog) want(t *testing.T, action audit.Action, want map[string]any) {
 	t.Helper()
 	got := l.lines(action)
@@ -64,10 +72,11 @@ var (
 	ws100     = monoflake.ID(100).String()
 )
 
-// A verdict names who gave it, the person, a rule or an extension; and
-// "always" records the workspace's new rule by the tool's name, never the
-// rule itself, which carries the command.
-func TestAVerdictIsAudited(t *testing.T) {
+// Answering a tool call is not audited, whoever answers: an approval is the
+// account's own control over its agent, not a security event of the
+// service's. Only "always" writes a line, for the workspace's new rule, by
+// the tool's name, never the rule itself, which carries the command.
+func TestAnApprovalIsNotAudited(t *testing.T) {
 	ctx := audit.ContextWithClient(context.Background(), auditUser)
 
 	t.Run("an extension's", func(t *testing.T) {
@@ -80,12 +89,10 @@ func TestAVerdictIsAudited(t *testing.T) {
 		if err := ps.SendPermissionVerdictFrom(ctx, 42, "req-x", "deny", "guardrail"); err != nil {
 			t.Fatal(err)
 		}
-		l.want(t, audit.PermissionVerdict, map[string]any{"actor": "user", "request_source": "api", "user_id": "0owner",
-			"workspace_id": ws100, "task_id": task42, "permission_request_id": "req-x", "verdict": "deny",
-			"decided_by": "extension", "extension": "guardrail"})
+		l.none(t)
 	})
 
-	t.Run("a person's, always", func(t *testing.T) {
+	t.Run("a person's, always: only the rule", func(t *testing.T) {
 		l := captureAudit(t)
 		replies := 0
 		ps := permissionServer(t, &replies)
@@ -98,37 +105,24 @@ func TestAVerdictIsAudited(t *testing.T) {
 			t.Fatal(err)
 		}
 		l.want(t, audit.AutoAllowedToolsSet, map[string]any{"actor": "user", "task_id": task42, "permission_request_id": "req-a", "tool": "Bash"})
-		l.want(t, audit.PermissionVerdict, map[string]any{"verdict": "allow_always", "decided_by": "human", "extension": nil})
+		if n := bytes.Count(l.buf.Bytes(), []byte(`"audit":1`)); n != 1 {
+			t.Errorf("%d audit lines, want the rule's alone: %s", n, l.buf)
+		}
 		if bytes.Contains(l.buf.Bytes(), []byte("go test")) {
 			t.Errorf("the command reached the log: %s", l.buf)
 		}
 	})
 
-	t.Run("a rule's, with no client, for the owner", func(t *testing.T) {
+	t.Run("a rule's", func(t *testing.T) {
 		l := captureAudit(t)
 		replies := 0
 		ps := permissionServer(t, &replies)
-		ps.userID = "0owner"
 		ss := namedSession(t, ps, "session-rule")
 		ps.permissionRequests["req-r"] = ss.ID()
 		if err := ps.sendVerdict(context.Background(), 42, "req-r", "allow", verdictAutomatic, ""); err != nil {
 			t.Fatal(err)
 		}
-		l.want(t, audit.PermissionVerdict, map[string]any{"actor": "system", "request_source": "internal", "user_id": "0owner", "decided_by": "rule"})
-	})
-
-	// The person's decision is on record as theirs even when the agent is
-	// reconnecting: its replay later is the agent's, which names neither.
-	t.Run("one not delivered yet, as the person's", func(t *testing.T) {
-		l := captureAudit(t)
-		replies := 0
-		ps := permissionServer(t, &replies)
-		ps.permissionRequests["req-gone"] = "session-gone"
-		if err := ps.SendPermissionVerdict(ctx, 42, "req-gone", "allow"); err == nil {
-			t.Fatal("a verdict for a session that left was delivered")
-		}
-		l.want(t, audit.PermissionVerdict, map[string]any{"actor": "user", "request_source": "api", "decided_by": "human",
-			"verdict": "allow", "delivered": false, "permission_request_id": "req-gone"})
+		l.none(t)
 	})
 }
 
@@ -168,9 +162,9 @@ func TestAStopIsAudited(t *testing.T) {
 	})
 }
 
-// An agent asking for a tool is audited by the tool's name and the card's
-// id, from a gateway's notification and from a native link alike.
-func TestAPermissionRequestIsAudited(t *testing.T) {
+// An agent asking for a tool is not audited, from a gateway's notification
+// or a native link: it is the agent's work, and the card keeps it.
+func TestAPermissionRequestIsNotAudited(t *testing.T) {
 	agentCtx := audit.ContextWithClient(context.Background(), audit.Client{Actor: audit.ActorAgent, RequestSource: audit.RequestSourceMCP, UserID: "0owner"})
 
 	t.Run("a gateway's", func(t *testing.T) {
@@ -192,11 +186,7 @@ func TestAPermissionRequestIsAudited(t *testing.T) {
 		if _, err := ps.notificationMiddleware(next)(agentCtx, "notifications/claude/channel/permission_request", req); err != nil {
 			t.Fatal(err)
 		}
-		l.want(t, audit.PermissionRequest, map[string]any{"actor": "agent", "request_source": "mcp", "task_id": task42,
-			"message_id": monoflake.ID(701).String(), "permission_request_id": "req-mw", "tool": "Bash"})
-		if bytes.Contains(l.buf.Bytes(), []byte("rm -rf")) {
-			t.Errorf("the tool's arguments reached the log: %s", l.buf)
-		}
+		l.none(t)
 	})
 
 	t.Run("a native link's", func(t *testing.T) {
@@ -207,7 +197,6 @@ func TestAPermissionRequestIsAudited(t *testing.T) {
 		ps.HandlePermissionRequest(context.Background(), "acp1:a", agentlink.PermissionRequest{
 			RequestID: "acp1:a:s1:t1", TaskID: task42, ToolName: "Bash", Description: "Bash", InputPreview: "{}",
 		})
-		l.want(t, audit.PermissionRequest, map[string]any{"actor": "system", "user_id": "0owner", "task_id": task42,
-			"permission_request_id": "acp1:a:s1:t1", "tool": "Bash"})
+		l.none(t)
 	})
 }

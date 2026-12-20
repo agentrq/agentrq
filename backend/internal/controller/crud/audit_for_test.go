@@ -102,7 +102,22 @@ func TestAudit_Workspaces(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.WorkspaceUpdate, byUser(testUserIDStr, map[string]any{"workspace_id": b62(1)}))
+		l.only(t, audit.WorkspaceUpdate, byUser(testUserIDStr, map[string]any{"workspace_id": b62(1), "allow_all": nil}))
+	})
+
+	// Its default for running commands without asking, when it changed.
+	t.Run("update, allow-all switched on", func(t *testing.T) {
+		l := captureAudit(t)
+		e := newMachineTelemetryEnv(t)
+		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+		e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(returnIt)
+		e.repo.EXPECT().ListForks(gomock.Any(), int64(1), testUserID).Return(nil, nil)
+		if _, err := e.controller.UpdateWorkspace(userCtx(testUserIDStr), entity.UpdateWorkspaceRequest{
+			UserID: testUserIDStr, Workspace: entity.Workspace{ID: 1, Name: "ws", AllowAllCommands: true},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		l.only(t, audit.WorkspaceUpdate, byUser(testUserIDStr, map[string]any{"workspace_id": b62(1), "allow_all": true}))
 	})
 
 	t.Run("fork", func(t *testing.T) {

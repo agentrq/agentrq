@@ -25,7 +25,9 @@ const elicitationMaxWait = time.Hour
 //
 // Only the deadline makes that safe: the agent may be waiting on another
 // instance, so nobody waiting here proves nothing before it.
-func (c *controller) closeExpiredElicitation(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
+//
+// Not audited, as answering the question is not.
+func (c *controller) CloseExpiredElicitation(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	t, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {

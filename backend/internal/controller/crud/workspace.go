@@ -441,7 +441,11 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	if err != nil {
 		return nil, err
 	}
-	auditedFor(ctx, audit.WorkspaceUpdate, updated.UserID).Str("workspace_id", monoflake.ID(updated.ID).String()).Msg("workspace changed")
+	e := auditedFor(ctx, audit.WorkspaceUpdate, updated.UserID).Str("workspace_id", monoflake.ID(updated.ID).String())
+	if updated.AllowAllCommands != before.AllowAllCommands {
+		e = e.Bool("allow_all", updated.AllowAllCommands)
+	}
+	e.Msg("workspace changed")
 	var forkIDs []int64
 	if updated.ForkOfID == 0 {
 		// Best effort: the forks have the settings already, and this only

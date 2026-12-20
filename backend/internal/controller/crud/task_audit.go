@@ -148,23 +148,6 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	return rs, err
 }
 
-func (c *controller) SendA2uiAction(ctx context.Context, req entity.SendA2uiActionRequest) (*entity.SendA2uiActionResponse, error) {
-	rs, err := c.sendA2uiAction(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.A2UIAction, req.UserID, req.WorkspaceID, req.TaskID).
-			Str("card_message_id", monoflake.ID(req.MessageID).String()).Str("message_id", monoflake.ID(rs.MessageID).String()).Msg("card answered")
-	}
-	return rs, err
-}
-
-func (c *controller) CloseExpiredElicitation(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
-	rs, err := c.closeExpiredElicitation(ctx, req)
-	if err == nil && rs.Closed {
-		auditTask(ctx, audit.ElicitationExpireClose, req.UserID, req.WorkspaceID, req.TaskID).Msg("expired question closed")
-	}
-	return rs, err
-}
-
 func (c *controller) UpdateMessageMetadata(ctx context.Context, req entity.UpdateMessageMetadataRequest) error {
 	err := c.updateMessageMetadata(ctx, req)
 	if err == nil {

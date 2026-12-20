@@ -24,9 +24,6 @@ const (
 	TaskStop            Action = "task.stop"
 	TaskClone           Action = "task.clone"
 	TaskScheduledRun    Action = "task.scheduled_run"
-	PermissionVerdict   Action = "permission.verdict"
-	PermissionRequest   Action = "permission.request"
-	ToolCallRecord      Action = "tool_call.record"
 	PlanSave            Action = "plan.save"
 	PlanDelete          Action = "plan.delete"
 	AutoAllowedToolsSet Action = "workspace.auto_allowed_tools_update"
@@ -34,12 +31,9 @@ const (
 
 // Messages.
 const (
-	MessageCreate          Action = "message.create"
-	MessageEdit            Action = "message.edit"
-	MessageMetadataUpdate  Action = "message.metadata_update"
-	ElicitationRespond     Action = "elicitation.respond"
-	A2UIAction             Action = "a2ui.action"
-	ElicitationExpireClose Action = "elicitation.expire"
+	MessageCreate         Action = "message.create"
+	MessageEdit           Action = "message.edit"
+	MessageMetadataUpdate Action = "message.metadata_update"
 )
 
 // Memory.

@@ -2602,7 +2602,6 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 				msgID, _ := ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, metadata)
 				if msgID != 0 {
-					ps.auditPermissionRequest(ctx, taskID, msgID, p.RequestID, p.ToolName)
 					ps.permissionResponsesMu.Lock()
 					ps.permissionResponses[p.RequestID] = msgID
 					ps.permissionResponsesMu.Unlock()
@@ -3001,17 +3000,7 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		}
 	}
 
-	delivered := ps.deliverVerdict(ctx, sessID, requestID, effectiveBehavior)
-	// Audited as it is decided, by whoever decided it, delivered or not: a
-	// verdict kept for a reconnecting agent is otherwise only seen replayed,
-	// under the agent's client, and the person and their address are lost.
-	e := ps.audited(ctx, audit.PermissionVerdict, taskID).Str("permission_request_id", requestID).
-		Str("verdict", behavior).Str("decided_by", verdictOriginNames[origin]).Bool("delivered", delivered)
-	if decidedBy != "" {
-		e = e.Str("extension", decidedBy)
-	}
-	e.Msg("permission answered")
-	if !delivered {
+	if !ps.deliverVerdict(ctx, sessID, requestID, effectiveBehavior) {
 		// The agent's connection went away between asking and being answered —
 		// a reconnection mints a new session id, and this verdict is addressed
 		// to the old one. Keep it: if the agent re-sends the same request on its
@@ -3406,7 +3395,6 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 
 		msgID, _ := ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, metadata)
 		if msgID != 0 {
-			ps.auditPermissionRequest(ctx, taskID, msgID, p.RequestID, p.ToolName)
 			ps.permissionResponsesMu.Lock()
 			ps.permissionResponses[p.RequestID] = msgID
 			ps.permissionResponsesMu.Unlock()
