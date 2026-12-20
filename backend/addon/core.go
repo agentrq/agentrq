@@ -96,6 +96,10 @@ type NewTask struct {
 	ChosenAgent  string
 	ChosenModel  string
 	ChosenEffort string
+	// Attachments are files the task stores as its own, each typed as one a
+	// browser cannot run: a copy of those on a task the add-on read, with
+	// Host.Attachment.
+	Attachments []File
 }
 
 // Message is a message saved on a task, as Parts.Messages hears it.

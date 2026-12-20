@@ -498,12 +498,38 @@ func TestAddOnTaskReadsReadTheLateController(t *testing.T) {
 // lateTasks is a controller made after the host; it has no task.
 type lateTasks struct {
 	crud.Controller
-	read int64
+	read    int64
+	created entity.CreateTaskRequest
+}
+
+func (l *lateTasks) CreateTaskStoring(ctx context.Context, rq entity.CreateTaskRequest, store crud.TaskStore) (*entity.CreateTaskResponse, error) {
+	l.created = rq
+	return &entity.CreateTaskResponse{Task: entity.Task{ID: 9}}, nil
 }
 
 func (l *lateTasks) GetTask(_ context.Context, rq entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
 	l.read = rq.TaskID
 	return nil, entity.ErrNotFound
+}
+
+// Team mode's clone creates its task as the host does, through the
+// controller made after the hosts, with its files typed as ones a browser
+// cannot run.
+func TestAddOnNewTask(t *testing.T) {
+	s := &addOnServices{}
+	late := &lateTasks{}
+	s.workspaces = late
+	rs, err := s.NewTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it", Assignee: "human",
+		Attachments: []addon.File{{Filename: "a.html", MimeType: "text/html", Data: []byte("x")}, {Filename: "p.png", MimeType: "image/png", Data: []byte("y")}}})
+	task := late.created.Task
+	if err != nil || rs.Task.ID != 9 || late.created.UserID != monoflake.ID(2).String() || task.WorkspaceID != 201 ||
+		task.Status != "notstarted" || task.CreatedBy != "human" || task.Assignee != "human" || task.Title != "ship it" {
+		t.Errorf("created %+v, %v", late.created, err)
+	}
+	if len(task.Attachments) != 2 || task.Attachments[0] != (entity.Attachment{Filename: "a.html", MimeType: "application/octet-stream", Data: "eA=="}) ||
+		task.Attachments[1] != (entity.Attachment{Filename: "p.png", MimeType: "image/png", Data: "eQ=="}) {
+		t.Errorf("files %+v", task.Attachments)
+	}
 }
 
 // An add-on's event goes on the bus as the server's own, and Events reads

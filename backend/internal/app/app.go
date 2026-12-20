@@ -594,6 +594,7 @@ func New(cfg Config) (*App, error) {
 	teamViewCtrl := teamview.New(teamview.Params{
 		Teams:      teamCtrl,
 		Owner:      crudCtrl,
+		Tasks:      addOnSvc,
 		Reads:      addOnSvc.taskReads(),
 		Repository: repo,
 		PubSub:     pubsubSvc,

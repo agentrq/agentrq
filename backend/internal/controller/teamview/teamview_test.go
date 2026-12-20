@@ -15,6 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
@@ -86,8 +87,10 @@ func (r hostReads) TaskStats(_ context.Context, q addon.StatsQuery) (json.RawMes
 	return json.RawMessage(`{"summary":{"tasksCompleted":3}}`), r.f.err("TaskStats")
 }
 
-func (f *fake) CreateTask(_ context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
-	f.created = req
+// NewTask keeps the request the server would be sent, made as the host
+// makes it, so a clone is checked as what is stored.
+func (f *fake) NewTask(ctx context.Context, t addon.NewTask) (*entity.CreateTaskResponse, error) {
+	f.created = modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t)
 	return &entity.CreateTaskResponse{Task: entity.Task{ID: 9}}, f.err("CreateTask")
 }
 func (f *fake) SystemGetTask(context.Context, int64) (model.Task, error) {
@@ -107,7 +110,7 @@ func newFake() (*fake, Controller) {
 		visible: []entity.TeamWorkspace{{ID: 100, Tasks: true, OwnerID: 1, SharedName: "g", TeamWorkspaceID: 2}},
 		task:    model.Task{ID: 1000, WorkspaceID: 100, Attachments: []byte(`[{"id":"a","filename":"f.txt"}]`)},
 	}
-	return f, New(Params{Teams: f, Owner: f, Reads: f.reads(), Repository: f, PubSub: f})
+	return f, New(Params{Teams: f, Owner: f, Tasks: f, Reads: f.reads(), Repository: f, PubSub: f})
 }
 
 // Every read passes a failure on, as it is.
@@ -196,7 +199,7 @@ func TestTelemetry(t *testing.T) {
 	}
 
 	// With no publisher nothing is counted, and nothing fails.
-	quiet := New(Params{Teams: f, Owner: f, Reads: f.reads(), Repository: f})
+	quiet := New(Params{Teams: f, Owner: f, Tasks: f, Reads: f.reads(), Repository: f})
 	if _, err := quiet.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}

@@ -17,12 +17,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/glebarez/sqlite"
@@ -176,7 +178,7 @@ func newTeamMode(t *testing.T, db *gorm.DB) *teamMode {
 	must(err)
 	crudCtrl := crud.New(crud.Params{IDGen: ids, Repository: repo, Storage: atts, SkillStorage: skillFiles, PanoStorage: panoFiles})
 	teams := teamctrl.New(teamctrl.Params{Repository: repo, Accounts: addonread.New(nil, repo, nil), IDGen: ids, Skills: crudCtrl, BaseURL: "https://rq", MaxInvitesPerDay: 5})
-	tv := teamview.New(teamview.Params{Teams: teams, Owner: crudCtrl, Reads: addonread.New(func() addonread.Owner { return crudCtrl }, repo, nil), Repository: repo})
+	tv := teamview.New(teamview.Params{Teams: teams, Owner: crudCtrl, Tasks: hostTasks{crudCtrl}, Reads: addonread.New(func() addonread.Owner { return crudCtrl }, repo, nil), Repository: repo})
 
 	// Alice's task with a file, a message and a plan.
 	rs, err := crudCtrl.CreateTask(ctx, entity.CreateTaskRequest{UserID: aliceID, Task: entity.Task{
@@ -728,4 +730,11 @@ func (m *teamMode) teammateMemoryRead(t *testing.T) {
 	if status, body = call(t, m.app, aliceID, http.MethodPut, "/workspaces/"+ws100+"/teammate-memories/"+bobID, `{"included":true}`); status != http.StatusOK {
 		t.Errorf("alice takes bob back: %d %v", status, body)
 	}
+}
+
+// hostTasks creates a clone's task as the add-on host's NewTask does.
+type hostTasks struct{ crud crud.Controller }
+
+func (h hostTasks) NewTask(ctx context.Context, t addon.NewTask) (*entity.CreateTaskResponse, error) {
+	return h.crud.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), nil)
 }
