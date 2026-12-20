@@ -25,7 +25,6 @@ package teamview
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,7 +36,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -93,10 +91,15 @@ type Teams interface {
 }
 
 // Owner is the owner's own read of a Pano doc an agent reads, made here as
-// the owner, and the creation of a task in the caller's workspace.
+// the owner.
 type Owner interface {
-	CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error)
 	GetPanoDoc(ctx context.Context, req entity.GetPanoDocRequest) (*entity.GetPanoDocResponse, error)
+}
+
+// Tasks create a task in the caller's workspace as addon.Host's CreateTask
+// does, answering the server's own create response.
+type Tasks interface {
+	NewTask(ctx context.Context, t addon.NewTask) (*entity.CreateTaskResponse, error)
 }
 
 // Reads are addon.Host's reads, which a teammate's tasks, memories and
@@ -147,6 +150,7 @@ type Publisher interface {
 type Params struct {
 	Teams      Teams
 	Owner      Owner
+	Tasks      Tasks
 	Reads      Reads
 	Repository Repository
 	PubSub     Publisher
@@ -155,6 +159,7 @@ type Params struct {
 type controller struct {
 	teams  Teams
 	owner  Owner
+	tasks  Tasks
 	reads  Reads
 	repo   Repository
 	pubsub Publisher
@@ -162,7 +167,7 @@ type controller struct {
 
 // New returns team mode over p.
 func New(p Params) Controller {
-	return &controller{teams: p.Teams, owner: p.Owner, reads: p.Reads, repo: p.Repository, pubsub: p.PubSub}
+	return &controller{teams: p.Teams, owner: p.Owner, tasks: p.Tasks, reads: p.Reads, repo: p.Repository, pubsub: p.PubSub}
 }
 
 func invalid(format string, args ...any) error {
@@ -347,17 +352,13 @@ func (c *controller) CloneTask(ctx context.Context, req entity.CloneTeamTaskRequ
 	if err != nil {
 		return nil, err
 	}
-	rs, err := c.owner.CreateTask(ctx, entity.CreateTaskRequest{
-		UserID: monoflake.ID(req.UserID).String(),
-		Task: entity.Task{
-			WorkspaceID: req.WorkspaceID,
-			Title:       t.Title,
-			Body:        cloneBody(t, w, team),
-			Status:      "notstarted",
-			Assignee:    assignee,
-			CreatedBy:   "human",
-			Attachments: c.cloneAttachments(ctx, t),
-		},
+	rs, err := c.tasks.NewTask(ctx, addon.NewTask{
+		UserID:      req.UserID,
+		WorkspaceID: req.WorkspaceID,
+		Title:       t.Title,
+		Body:        cloneBody(t, w, team),
+		Assignee:    assignee,
+		Attachments: c.cloneAttachments(ctx, t),
 	})
 	if err != nil {
 		return nil, err
@@ -379,22 +380,21 @@ func cloneBody(t model.Task, w entity.TeamWorkspace, team entity.Team) string {
 }
 
 // cloneAttachments reads the files attached to the task itself, as its
-// owner, for the clone to store as its own, each typed as one a browser cannot
-// run. A file that can no longer be read — attachments are cleaned up after a
+// owner, for the clone to store as its own. A file that can no longer be read — attachments are cleaned up after a
 // while — is left out rather than failing the clone, as a fork does.
-func (c *controller) cloneAttachments(ctx context.Context, t model.Task) []entity.Attachment {
+func (c *controller) cloneAttachments(ctx context.Context, t model.Task) []addon.File {
 	var atts []entity.Attachment
 	if len(t.Attachments) == 0 || json.Unmarshal(t.Attachments, &atts) != nil {
 		return nil
 	}
-	out := make([]entity.Attachment, 0, len(atts))
+	out := make([]addon.File, 0, len(atts))
 	for _, a := range atts {
 		f, err := c.reads.Attachment(ctx, t.WorkspaceID, t.ID, a.ID)
 		if err != nil {
 			zlog.Warn().Err(err).Str("attachmentID", a.ID).Msg("[teams] clone: attachment file missing, skipped")
 			continue
 		}
-		out = append(out, entity.Attachment{Filename: a.Filename, MimeType: storage.SafeContentType(a.MimeType), Data: base64.StdEncoding.EncodeToString(f.Data)})
+		out = append(out, addon.File{Filename: a.Filename, MimeType: a.MimeType, Data: f.Data})
 	}
 	return out
 }

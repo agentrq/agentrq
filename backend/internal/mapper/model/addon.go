@@ -5,13 +5,18 @@
 package model
 
 import (
+	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+
+	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 // FromMessageModelToAddOnMessage is message m, saved on task t, as an add-on
@@ -49,4 +54,36 @@ func FromTaskModelToAddOnTask(t model.Task) addon.Task {
 // AddOnCaller is who makes the change ctx carries, as an add-on reads it.
 func AddOnCaller(ctx context.Context) addon.Caller {
 	return addon.Caller{Origin: entity.GetOrigin(ctx).String(), WorkspaceID: attribution.Workspace(ctx), AgentID: attribution.AgentOf(ctx).ID}
+}
+
+// FromAddOnNewTaskToCreateTaskRequest is the server's request to create an add-on's task: by
+// an agent when the supervisor or an MCP call makes it, the files typed as
+// ones a browser cannot run.
+func FromAddOnNewTaskToCreateTaskRequest(ctx context.Context, t addon.NewTask) entity.CreateTaskRequest {
+	createdBy := "human"
+	if t.BySupervisor || entity.GetOrigin(ctx) == entity.OriginMCP {
+		createdBy = "agent"
+	}
+	var atts []entity.Attachment
+	for _, f := range t.Attachments {
+		atts = append(atts, entity.Attachment{Filename: f.Filename, MimeType: storage.SafeContentType(f.MimeType), Data: base64.StdEncoding.EncodeToString(f.Data)})
+	}
+	return entity.CreateTaskRequest{
+		UserID: monoflake.ID(t.UserID).String(),
+		Task: entity.Task{
+			WorkspaceID:      t.WorkspaceID,
+			CreatedBy:        createdBy,
+			Assignee:         cmp.Or(t.Assignee, "agent"),
+			Title:            t.Title,
+			Body:             t.Body,
+			Status:           "notstarted",
+			AllowAllCommands: t.AllowAllCommands,
+			ClearContext:     t.ClearContext,
+			ChosenAgent:      t.ChosenAgent,
+			ChosenModel:      t.ChosenModel,
+			ChosenEffort:     t.ChosenEffort,
+			Attachments:      atts,
+		},
+		BySupervisor: t.BySupervisor,
+	}
 }
