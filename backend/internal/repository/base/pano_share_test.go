@@ -75,7 +75,7 @@ func TestPanoDocShares(t *testing.T) {
 			t.Errorf("an agent still reads an unshared doc: %v", err)
 		}
 
-		failTeamStatement(t, db, "row", "pano_doc_shares", 0)
+		failTeamStatement(t, db, "row", "addon_teams_pano_doc_shares", 0)
 		if _, err := r.PanoDocOwnerInTeam(ctx, 11, 1, 7); !errors.Is(err, errTeamDB) {
 			t.Errorf("a failed read: %v", err)
 		}

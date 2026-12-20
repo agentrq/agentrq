@@ -180,7 +180,7 @@ func TestTeamCapFailures(t *testing.T) {
 	t.Run("counting the account's teams", func(t *testing.T) {
 		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 			joiner(t, db, 0)
-			failTeamStatement(t, db, "query", "team_members", 0)
+			failTeamStatement(t, db, "query", "addon_teams_members", 0)
 			team, first := newTeam(10)
 			if err := r.CreateTeam(ctx, team, first, 2, act()); !errors.Is(err, errTeamDB) {
 				t.Errorf("a failed count returned %v, want %v", err, errTeamDB)
@@ -191,7 +191,7 @@ func TestTeamCapFailures(t *testing.T) {
 		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 			joiner(t, db, 0)
 			invite(t, r)
-			failTeamStatement(t, db, "query", "team_members", 1)
+			failTeamStatement(t, db, "query", "addon_teams_members", 1)
 			if err := accept(r); !errors.Is(err, errTeamDB) {
 				t.Errorf("a failed membership read returned %v, want %v", err, errTeamDB)
 			}
@@ -201,7 +201,7 @@ func TestTeamCapFailures(t *testing.T) {
 		forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 			joiner(t, db, 0)
 			invite(t, r)
-			failTeamStatement(t, db, "query", "team_members", 2)
+			failTeamStatement(t, db, "query", "addon_teams_members", 2)
 			if err := accept(r); !errors.Is(err, errTeamDB) {
 				t.Errorf("a failed count returned %v, want %v", err, errTeamDB)
 			}

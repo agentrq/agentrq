@@ -46,8 +46,8 @@ func readableSkills(db *gorm.DB, userID int64) *gorm.DB {
 	return db.Model(&model.WorkspaceSkill{}).Select("workspace_skills.skill_id").
 		Joins("JOIN skills AS src ON src.id = workspace_skills.skill_id AND src.linked_skill_id = 0 AND (src.disabled IS NULL OR src.disabled = ?)", false).
 		Joins("JOIN workspaces AS owned ON owned.id = workspace_skills.workspace_id AND owned.user_id = src.user_id AND owned.archived_at IS NULL").
-		Joins("JOIN workspace_shares AS share ON share.workspace_id = owned.id AND share.hide_skills = ?", false).
-		Joins("JOIN team_members AS member ON member.team_id = share.team_id AND member.user_id = ?", userID)
+		Joins("JOIN addon_teams_workspace_shares AS share ON share.workspace_id = owned.id AND share.hide_skills = ?", false).
+		Joins("JOIN addon_teams_members AS member ON member.team_id = share.team_id AND member.user_id = ?", userID)
 }
 
 // CanReadLinkedSkill reports whether a link of userID's to skillID still

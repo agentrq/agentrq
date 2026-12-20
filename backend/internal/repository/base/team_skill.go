@@ -66,11 +66,11 @@ const teamSkillOn = "(CASE WHEN choice.id IS NULL THEN sh.manual_team_skills = ?
 // choice row, if any.
 func teamSkillsIn(db *gorm.DB, workspaceID int64) *gorm.DB {
 	return db.Model(&model.Skill{}).
-		Joins("JOIN workspace_shares AS sh ON sh.team_workspace_id = skills.team_workspace_id AND sh.workspace_id = ?", workspaceID).
+		Joins("JOIN addon_teams_workspace_shares AS sh ON sh.team_workspace_id = skills.team_workspace_id AND sh.workspace_id = ?", workspaceID).
 		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
-		Joins("JOIN team_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
-		Joins("JOIN team_workspaces AS tw ON tw.id = skills.team_workspace_id").
-		Joins("LEFT JOIN team_skill_choices AS choice ON choice.skill_id = skills.id AND choice.workspace_id = sh.workspace_id").
+		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
+		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = skills.team_workspace_id").
+		Joins("LEFT JOIN addon_teams_skill_choices AS choice ON choice.skill_id = skills.id AND choice.workspace_id = sh.workspace_id").
 		Where("skills.team_workspace_id <> ?", 0)
 }
 
@@ -84,8 +84,8 @@ const memberSkillOn = "(1 = 1) AS opted_in"
 // userID is in the team.
 func teamSkillsOfMember(db *gorm.DB, userID, teamID int64) *gorm.DB {
 	return db.Model(&model.Skill{}).
-		Joins("JOIN team_workspaces AS tw ON tw.id = skills.team_workspace_id AND tw.team_id = ?", teamID).
-		Joins("JOIN team_members AS m ON m.team_id = tw.team_id AND m.user_id = ?", userID)
+		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = skills.team_workspace_id AND tw.team_id = ?", teamID).
+		Joins("JOIN addon_teams_members AS m ON m.team_id = tw.team_id AND m.user_id = ?", userID)
 }
 
 // ListWorkspaceTeamSkills lists the team skills a workspace reaches, by
@@ -120,12 +120,12 @@ func (r *repository) GetWorkspaceTeamSkill(ctx context.Context, workspaceID int6
 // into while its owner is in their team and it is not archived, by name.
 func (r *repository) ListWorkspaceTeamWorkspaces(ctx context.Context, workspaceID int64) ([]WorkspaceTeamWorkspace, error) {
 	rows := []WorkspaceTeamWorkspace{}
-	err := r.conn(ctx).Table("workspace_shares AS sh").
-		Select("tw.id, tw.name, tw.team_id, teams.name AS team_name").
+	err := r.conn(ctx).Table("addon_teams_workspace_shares AS sh").
+		Select("tw.id, tw.name, tw.team_id, addon_teams_teams.name AS team_name").
 		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
-		Joins("JOIN team_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
-		Joins("JOIN team_workspaces AS tw ON tw.id = sh.team_workspace_id").
-		Joins("JOIN teams ON teams.id = tw.team_id").
+		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
+		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = sh.team_workspace_id").
+		Joins("JOIN addon_teams_teams ON addon_teams_teams.id = tw.team_id").
 		Where("sh.workspace_id = ?", workspaceID).
 		Order("tw.name ASC, tw.id ASC").
 		Scan(&rows).Error
@@ -159,8 +159,8 @@ func (r *repository) GetTeamSkill(ctx context.Context, userID, teamID, skillID i
 // team.
 func memberTeamWorkspace(tx *gorm.DB, userID, teamID, teamWorkspaceID int64) (model.TeamWorkspace, error) {
 	return first[model.TeamWorkspace](tx.Model(&model.TeamWorkspace{}).
-		Joins("JOIN team_members AS m ON m.team_id = team_workspaces.team_id AND m.user_id = ?", userID).
-		Where("team_workspaces.id = ? AND team_workspaces.team_id = ?", teamWorkspaceID, teamID))
+		Joins("JOIN addon_teams_members AS m ON m.team_id = addon_teams_workspaces.team_id AND m.user_id = ?", userID).
+		Where("addon_teams_workspaces.id = ? AND addon_teams_workspaces.team_id = ?", teamWorkspaceID, teamID))
 }
 
 // teamSkillTarget is the team workspace a write lands in and who makes it,
@@ -181,11 +181,11 @@ func reachTeamWorkspace(tx *gorm.DB, a TeamSkillAccess, teamWorkspaceID int64) (
 		model.TeamWorkspace `gorm:"embedded"`
 		OwnerID             int64
 	}
-	err := tx.Table("workspace_shares AS sh").
+	err := tx.Table("addon_teams_workspace_shares AS sh").
 		Select("tw.*, w.user_id AS owner_id").
 		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
-		Joins("JOIN team_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
-		Joins("JOIN team_workspaces AS tw ON tw.id = sh.team_workspace_id").
+		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
+		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = sh.team_workspace_id").
 		Where("sh.workspace_id = ? AND sh.team_workspace_id = ?", a.WorkspaceID, teamWorkspaceID).
 		Limit(1).Scan(&row).Error
 	if err != nil {
@@ -224,7 +224,7 @@ func reachTeamSkill(tx *gorm.DB, a TeamSkillAccess, skillID int64) (model.Skill,
 // lockTeamWorkspace holds the team workspace's row until the transaction
 // ends, so two new skills counted against its cap run one after the other.
 func lockTeamWorkspace(tx *gorm.DB, id int64, at time.Time) error {
-	res := tx.Exec("UPDATE team_workspaces SET version = version + 1, updated_at = ? WHERE id = ?", at, id)
+	res := tx.Exec("UPDATE addon_teams_workspaces SET version = version + 1, updated_at = ? WHERE id = ?", at, id)
 	if res.Error != nil {
 		return res.Error
 	}
@@ -430,10 +430,10 @@ func (r *repository) OptOutTeamSkill(ctx context.Context, a TeamSkillAccess, c m
 			return err
 		}
 		var n int64
-		if err := tx.Table("workspace_shares AS sh").
+		if err := tx.Table("addon_teams_workspace_shares AS sh").
 			Joins("JOIN workspaces AS w ON w.id = sh.workspace_id").
-			Joins("JOIN team_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
-			Joins("LEFT JOIN team_skill_choices AS choice ON choice.skill_id = ? AND choice.workspace_id = sh.workspace_id", s.ID).
+			Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
+			Joins("LEFT JOIN addon_teams_skill_choices AS choice ON choice.skill_id = ? AND choice.workspace_id = sh.workspace_id", s.ID).
 			Where("sh.team_workspace_id = ?", s.TeamWorkspaceID).
 			Where(teamSkillOn, false, false).
 			Count(&n).Error; err != nil {
@@ -512,7 +512,7 @@ func optInTeamSkillsOnNow(tx *gorm.DB, s model.WorkspaceShare, newID func() int6
 	var ids []int64
 	if err := tx.Model(&model.Skill{}).
 		Where("team_workspace_id = ?", s.TeamWorkspaceID).
-		Where("NOT EXISTS (SELECT 1 FROM team_skill_choices AS choice WHERE choice.skill_id = skills.id AND choice.workspace_id = ?)", s.WorkspaceID).
+		Where("NOT EXISTS (SELECT 1 FROM addon_teams_skill_choices AS choice WHERE choice.skill_id = skills.id AND choice.workspace_id = ?)", s.WorkspaceID).
 		Order("id ASC").Pluck("id", &ids).Error; err != nil {
 		return err
 	}

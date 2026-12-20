@@ -43,11 +43,11 @@ func (r *repository) TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (
 // back from the team is left out, but for the workspace itself.
 func (r *repository) ListTeamPeerWorkspaces(ctx context.Context, workspaceID int64) ([]TeamWorkspacePeer, error) {
 	rows := []TeamWorkspacePeer{}
-	err := r.conn(ctx).Table("workspace_shares AS mine").
+	err := r.conn(ctx).Table("addon_teams_workspace_shares AS mine").
 		Select("peer_shares.team_id, peer_shares.team_workspace_id, peers.id AS workspace_id, peers.user_id, peers.name, "+
 			"COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture").
 		Joins("JOIN workspaces AS me ON me.id = mine.workspace_id AND me.archived_at IS NULL").
-		Joins("JOIN workspace_shares AS peer_shares ON peer_shares.team_id = mine.team_id").
+		Joins("JOIN addon_teams_workspace_shares AS peer_shares ON peer_shares.team_id = mine.team_id").
 		Joins("JOIN workspaces AS peers ON peers.id = peer_shares.workspace_id AND peers.archived_at IS NULL").
 		Joins("LEFT JOIN users ON users.id = peers.user_id").
 		Where("mine.workspace_id = ?", workspaceID).
@@ -62,12 +62,12 @@ func (r *repository) ListTeamPeerWorkspaces(ctx context.Context, workspaceID int
 func (r *repository) ListTeamReaders(ctx context.Context, workspaceID int64) ([]TeamReader, error) {
 	rows := []TeamReader{}
 	err := r.conn(ctx).Model(&model.Workspace{}).
-		Distinct("workspace_shares.team_id", "team_members.user_id").
+		Distinct("addon_teams_workspace_shares.team_id", "addon_teams_members.user_id").
 		Joins(sharedWorkspace).
-		Joins("JOIN team_members ON team_members.team_id = workspace_shares.team_id").
+		Joins("JOIN addon_teams_members ON addon_teams_members.team_id = addon_teams_workspace_shares.team_id").
 		Where("workspaces.id = ? AND workspaces.archived_at IS NULL", workspaceID).
-		Where("workspace_shares.hide_tasks = ?", false).
-		Order("workspace_shares.team_id ASC, team_members.user_id ASC").
+		Where("addon_teams_workspace_shares.hide_tasks = ?", false).
+		Order("addon_teams_workspace_shares.team_id ASC, addon_teams_members.user_id ASC").
 		Scan(&rows).Error
 	return rows, err
 }
