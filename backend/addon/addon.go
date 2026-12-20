@@ -169,6 +169,11 @@ type Host struct {
 	// task reads above do.
 	Memories func(ctx context.Context, workspaceID int64) (json.RawMessage, error)
 	Memory   func(ctx context.Context, workspaceID int64, name string) (json.RawMessage, error)
+	// PanoDoc reads a Pano doc of userID's as they read it, the body of
+	// GET /pano/:id: with its comments, files and attachments. PanoFile
+	// reads one of its files, linked or attached.
+	PanoDoc  func(ctx context.Context, userID, docID int64) (json.RawMessage, error)
+	PanoFile func(ctx context.Context, userID, docID, fileID int64) (File, error)
 	// Email sends a plain text email to an account, when the server sends
 	// email and the account has an address; otherwise it does nothing. It
 	// returns once the mail server took it.
