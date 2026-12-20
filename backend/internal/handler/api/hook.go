@@ -190,7 +190,7 @@ func (h *handler) createHookRegistration() fiber.Handler {
 		defer cancel()
 		reg, err := h.hooks.CreateRegistration(ctx, sessionUser(c), *rq)
 		if err == nil {
-			auditOK(c, audit.HookRegistrationCreate).Str("registration_id", monoflake.ID(reg.ID).String()).
+			auditOK(c, audit.AccountHookRegistrationCreate).Str("registration_id", monoflake.ID(reg.ID).String()).
 				Str("hook_id", monoflake.ID(reg.HookID).String()).Msg("hook registration created")
 		}
 		return sendRegistration(c, fiber.StatusCreated, reg, err)
@@ -224,7 +224,7 @@ func (h *handler) rotateHookToken() fiber.Handler {
 		defer cancel()
 		reg, err := h.hooks.RotateToken(ctx, sessionUser(c), id)
 		if err == nil {
-			auditOK(c, audit.HookTokenRotate).Str("registration_id", c.Params("id")).Msg("hook token rotated")
+			auditOK(c, audit.AccountHookTokenRotate).Str("registration_id", c.Params("id")).Msg("hook token rotated")
 		}
 		return reg, err
 	})
@@ -241,7 +241,7 @@ func (h *handler) deleteHookRegistration() fiber.Handler {
 		if err := h.hooks.DeleteRegistration(ctx, sessionUser(c), id); err != nil {
 			return hookError(c, err)
 		}
-		auditOK(c, audit.HookRegistrationDelete).Str("registration_id", c.Params("id")).Msg("hook registration deleted")
+		auditOK(c, audit.AccountHookRegistrationDelete).Str("registration_id", c.Params("id")).Msg("hook registration deleted")
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }

@@ -67,7 +67,7 @@ func TestTheMachineSweepIsAudited(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("lines %v", got)
 			}
-			expectSystemLine(t, got[0], "machine.terminal_sweep", tc.want)
+			expectSystemLine(t, got[0], "machine.terminal.sweep", tc.want)
 		})
 	}
 }
@@ -122,7 +122,7 @@ func TestTheInvitationExpirySweepIsAudited(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("lines %v", got)
 			}
-			expectSystemLine(t, got[0], "team.invitation_expire", map[string]float64{"expired": 3})
+			expectSystemLine(t, got[0], "team.invitation.expire", map[string]float64{"expired": 3})
 		})
 	}
 }

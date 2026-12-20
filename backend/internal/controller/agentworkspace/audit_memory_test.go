@@ -76,7 +76,7 @@ func TestMemoryWritesAreAudited(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("%d audit lines, want a save and a delete: %v", len(lines), lines)
 	}
-	for i, action := range []audit.Action{audit.MemorySave, audit.MemoryDelete} {
+	for i, action := range []audit.Action{audit.WorkspaceMemorySave, audit.WorkspaceMemoryDelete} {
 		want := map[string]any{
 			"action": string(action), "outcome": "success", "actor": audit.ActorAgent, "request_source": audit.RequestSourceMCP, "user_id": user,
 			"workspace_id": monoflake.ID(memParent).String(), "by_workspace_id": monoflake.ID(memFork).String(), "memory_name": "deploys.md",

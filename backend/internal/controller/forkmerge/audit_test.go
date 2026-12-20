@@ -66,7 +66,7 @@ func TestMerge_TheStopIsAudited(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("lines %v", got)
 	}
-	checkLine(t, got[0], map[string]any{"action": "machine.terminal_stop", "actor": "agent", "request_source": "coremcp", "user_id": userID,
+	checkLine(t, got[0], map[string]any{"action": "machine.terminal.stop", "actor": "agent", "request_source": "coremcp", "user_id": userID,
 		"cause": "fork_merge", "session_id": monoflake.ID(sessionID).String(), "machine_id": monoflake.ID(machineID).String(),
 		"workspace_id": monoflake.ID(forkID).String()})
 }
@@ -96,7 +96,7 @@ func TestMerge_TheFolderRemovalIsAudited(t *testing.T) {
 		if len(got) != 1 {
 			t.Fatalf("lines %v", got)
 		}
-		checkLine(t, got[0], map[string]any{"action": "machine.fork_folder_delete", "actor": "system", "user_id": userID,
+		checkLine(t, got[0], map[string]any{"action": "machine.fork_folder.delete", "actor": "system", "user_id": userID,
 			"machine_id": monoflake.ID(machineID).String(), "workspace_id": monoflake.ID(forkID).String()})
 	}
 }

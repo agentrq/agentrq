@@ -85,7 +85,7 @@ func TestAnMCPWriteIsAuditedAsTheAgents(t *testing.T) {
 	sc := bufio.NewScanner(&buf)
 	for sc.Scan() {
 		var l map[string]any
-		if json.Unmarshal(sc.Bytes(), &l) != nil || l["audit"] != float64(1) || l["action"] != "task.allow_all_update" {
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l["audit"] != float64(1) || l["action"] != "workspace.task.allow_all.update" {
 			continue
 		}
 		found = true

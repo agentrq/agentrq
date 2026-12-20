@@ -158,7 +158,7 @@ func TestAudit_PanoTextIsNotAuditedItsDeletionIs(t *testing.T) {
 	if err := e.c.DeletePanoDoc(e.ctx, entity.DeletePanoDocRequest{UserID: skUserStr, ID: doc.ID}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.PanoDelete, with(byContentUser, map[string]any{"pano_doc_id": b62(doc.ID)}))
+	log.want(t, audit.AccountPanoDelete, with(byContentUser, map[string]any{"pano_doc_id": b62(doc.ID)}))
 	log.never(t, "Secret plan", "the body text", "a comment", "file text")
 }
 
@@ -178,7 +178,7 @@ func TestAudit_PanoExpire(t *testing.T) {
 		t.Fatalf("DeleteExpiredPanoDocs returned %d, %v, want the 2 expired docs", n, err)
 	}
 	got := map[string]string{}
-	for _, l := range log.lines(t, audit.PanoExpire) {
+	for _, l := range log.lines(t, audit.AccountPanoExpire) {
 		if l["actor"] != audit.ActorSystem || l["request_source"] != audit.RequestSourceInternal || l["outcome"] != "success" {
 			t.Errorf("an expiry line is %v, want the system's, internal", l)
 		}
@@ -195,36 +195,36 @@ func TestAudit_SkillWrites(t *testing.T) {
 	e.ctx = asUser(context.Background())
 
 	s := e.save(t, skWS, "deploy", "SKILL.md", md("deploy", "Ship it.")).Skill
-	log.want(t, audit.SkillFileSave, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "skill_name": "deploy", "path": "SKILL.md", "workspace_id": b62(skWS), "created": true}))
+	log.want(t, audit.AccountSkillFileSave, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "skill_name": "deploy", "path": "SKILL.md", "workspace_id": b62(skWS), "created": true}))
 	e.save(t, skWS, "deploy", "steps.md", "step one")
-	log.want(t, audit.SkillFileSave, map[string]any{"path": "steps.md", "created": false}, 1)
+	log.want(t, audit.AccountSkillFileSave, map[string]any{"path": "steps.md", "created": false}, 1)
 
 	if _, err := e.c.SetSkillEnabled(e.ctx, entity.SetSkillEnabledRequest{WorkspaceID: skWS2, UserID: skUserStr, Name: "deploy", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.SkillEnabledUpdate, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "skill_name": "deploy", "workspace_id": b62(skWS2), "enabled": true}))
+	log.want(t, audit.WorkspaceSkillEnabledUpdate, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "skill_name": "deploy", "workspace_id": b62(skWS2), "enabled": true}))
 	// A switch that does not move writes nothing.
 	if _, err := e.c.SetSkillEnabled(e.ctx, entity.SetSkillEnabledRequest{WorkspaceID: skWS2, UserID: skUserStr, Name: "deploy", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(log.lines(t, audit.SkillEnabledUpdate)); n != 1 {
+	if n := len(log.lines(t, audit.WorkspaceSkillEnabledUpdate)); n != 1 {
 		t.Errorf("%d skill.enabled_update lines, want 1: the second switch changed nothing", n)
 	}
 
 	if _, err := e.c.DeleteSkillFile(e.ctx, entity.DeleteSkillFileRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: "steps.md"}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.SkillFileDelete, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "skill_name": "deploy", "path": "steps.md", "workspace_id": b62(skWS)}))
+	log.want(t, audit.AccountSkillFileDelete, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "skill_name": "deploy", "path": "steps.md", "workspace_id": b62(skWS)}))
 
 	// Deleted in alpha, it is still on in beta; deleted there, it is gone.
 	if err := e.c.DeleteSkill(e.ctx, entity.DeleteSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.SkillDelete, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "workspace_id": b62(skWS), "whole": false}), 0)
+	log.want(t, audit.WorkspaceSkillRemove, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "workspace_id": b62(skWS), "whole": false}), 0)
 	if err := e.c.DeleteSkill(e.ctx, entity.DeleteSkillRequest{WorkspaceID: skWS2, UserID: skUserStr, Name: "deploy"}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.SkillDelete, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "workspace_id": b62(skWS2), "whole": true}), 1)
+	log.want(t, audit.AccountSkillDelete, with(byContentUser, map[string]any{"skill_id": b62(s.ID), "workspace_id": b62(skWS2), "whole": true}), 0)
 
 	e.save(t, 0, "review", "SKILL.md", md("review", "Mine."))
 	e.importer.res = githubResult(importedSkill("review", "Theirs."), importedSkill("lint", "Lint it.", skillimport.File{Path: "rules.md", Content: []byte("no tabs")}))
@@ -233,7 +233,7 @@ func TestAudit_SkillWrites(t *testing.T) {
 		t.Fatalf("the import gave %+v, %v", rs, err)
 	}
 	for i, sk := range rs.Imported {
-		log.want(t, audit.SkillImport, with(byContentUser, map[string]any{"skill_id": b62(sk.ID), "skill_name": sk.Name, "source_repo": "obra/superpowers",
+		log.want(t, audit.AccountSkillImport, with(byContentUser, map[string]any{"skill_id": b62(sk.ID), "skill_name": sk.Name, "source_repo": "obra/superpowers",
 			"replaced": sk.Name == "review", "workspace_id": nil}), i)
 	}
 	log.never(t, "Ship it.", "step one", "no tabs", "Theirs.")
@@ -261,25 +261,25 @@ func TestAudit_TeamSkillWrites(t *testing.T) {
 	byAgent := with(team, map[string]any{"actor": audit.ActorAgent, "request_source": audit.RequestSourceMCP, "user_id": skUserStr, "workspace_id": b62(skWS)})
 
 	id := e.mustCreate(t, "deploy").Skill.ID
-	log.want(t, audit.TeamSkillFileSave, with(byAgent, map[string]any{"skill_id": b62(id), "skill_name": "deploy", "path": "SKILL.md", "created": true}), 0)
+	log.want(t, audit.TeamWorkspaceSkillFileSave, with(byAgent, map[string]any{"skill_id": b62(id), "skill_name": "deploy", "path": "SKILL.md", "created": true}), 0)
 	if _, err := e.agentSave(skWS, skUserStr, "deploy", "notes.md", "the notes", nil); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamSkillFileSave, with(byAgent, map[string]any{"path": "notes.md", "created": false}), 1)
+	log.want(t, audit.TeamWorkspaceSkillFileSave, with(byAgent, map[string]any{"path": "notes.md", "created": false}), 1)
 	if _, err := e.c.DeleteWorkspaceTeamSkillFile(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy", Path: "notes.md"}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamSkillFileDelete, with(byAgent, map[string]any{"skill_id": b62(id), "path": "notes.md"}), 0)
+	log.want(t, audit.TeamWorkspaceSkillFileDelete, with(byAgent, map[string]any{"skill_id": b62(id), "path": "notes.md"}), 0)
 
 	e.ctx = asUser(context.Background())
 	if _, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: id}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamWorkspaceSkillUpdate, with(byContentUser, map[string]any{"team_id": b62(tkTeam), "skill_id": b62(id), "workspace_id": b62(skWS), "on": false}))
+	log.want(t, audit.WorkspaceTeamSkillUpdate, with(byContentUser, map[string]any{"team_id": b62(tkTeam), "skill_id": b62(id), "workspace_id": b62(skWS), "on": false}))
 	if _, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: id, On: true}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamWorkspaceSkillUpdate, map[string]any{"on": true}, 1)
+	log.want(t, audit.WorkspaceTeamSkillUpdate, map[string]any{"on": true}, 1)
 
 	// From the team's page, no workspace acts.
 	page := e.member(skUser)
@@ -287,11 +287,11 @@ func TestAudit_TeamSkillWrites(t *testing.T) {
 	if _, err := e.c.SaveTeamSkillFile(e.ctx, entity.SaveTeamSkillFileRequest{TeamSkillsRequest: page, Content: "page text"}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamSkillFileSave, with(byContentUser, with(team, map[string]any{"skill_id": b62(id), "path": "more.md", "created": false, "workspace_id": nil})), 2)
+	log.want(t, audit.TeamWorkspaceSkillFileSave, with(byContentUser, with(team, map[string]any{"skill_id": b62(id), "path": "more.md", "created": false, "workspace_id": nil})), 2)
 	if _, err := e.c.DeleteTeamSkillFile(e.ctx, page); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamSkillFileDelete, with(byContentUser, with(team, map[string]any{"skill_id": b62(id), "path": "more.md", "workspace_id": nil})), 1)
+	log.want(t, audit.TeamWorkspaceSkillFileDelete, with(byContentUser, with(team, map[string]any{"skill_id": b62(id), "path": "more.md", "workspace_id": nil})), 1)
 
 	e.importer.res = githubResult(importedSkill("review", "Review it."))
 	rs, err := e.c.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "https://github.com/obra/superpowers"})
@@ -299,31 +299,31 @@ func TestAudit_TeamSkillWrites(t *testing.T) {
 		t.Fatalf("the import gave %+v, %v", rs, err)
 	}
 	review := rs.Imported[0].ID
-	log.want(t, audit.TeamSkillImport, with(byContentUser, with(team, map[string]any{"skill_id": b62(review), "skill_name": "review", "source_repo": "obra/superpowers", "replaced": false})))
+	log.want(t, audit.TeamWorkspaceSkillImport, with(byContentUser, with(team, map[string]any{"skill_id": b62(review), "skill_name": "review", "source_repo": "obra/superpowers", "replaced": false})))
 	del := e.member(skUser)
 	del.SkillID = review
 	if err := e.c.DeleteTeamSkill(e.ctx, del); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamSkillDelete, with(byContentUser, with(team, map[string]any{"skill_id": b62(review), "skill_name": "review", "whole": true, "workspace_id": nil})), 0)
+	log.want(t, audit.TeamWorkspaceSkillDelete, with(byContentUser, with(team, map[string]any{"skill_id": b62(review), "skill_name": "review", "whole": true, "workspace_id": nil})), 0)
 
 	// An agent deleting it opts its workspace out; the last one deletes it.
 	e.ctx = asAgent(context.Background())
 	if _, err := e.c.DeleteWorkspaceTeamSkill(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "deploy"}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamSkillDelete, with(byAgent, map[string]any{"skill_id": b62(id), "whole": false}), 1)
+	log.want(t, audit.TeamWorkspaceSkillDelete, with(byAgent, map[string]any{"skill_id": b62(id), "whole": false}), 1)
 	if _, err := e.c.DeleteWorkspaceTeamSkill(e.ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: skForgn, UserID: skOtherStr, Name: "deploy"}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamSkillDelete, map[string]any{"skill_id": b62(id), "workspace_id": b62(skForgn), "whole": true}, 2)
+	log.want(t, audit.TeamWorkspaceSkillDelete, map[string]any{"skill_id": b62(id), "workspace_id": b62(skForgn), "whole": true}, 2)
 
 	e.ctx = asUser(context.Background())
 	own := e.save(t, skWS, "lint", "SKILL.md", md("lint", "Lint it.")).Skill
 	if _, err := e.c.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.TeamSkillGive, with(byContentUser, with(team, map[string]any{"skill_id": b62(own.ID), "skill_name": "lint", "workspace_id": b62(skWS)})))
+	log.want(t, audit.TeamWorkspaceSkillGive, with(byContentUser, with(team, map[string]any{"skill_id": b62(own.ID), "skill_name": "lint", "workspace_id": b62(skWS)})))
 	log.never(t, "the notes", "page text", "Review it.", "Lint it.")
 	if strings.Contains(log.buf.String(), `"content"`) {
 		t.Error("a line has a content field")

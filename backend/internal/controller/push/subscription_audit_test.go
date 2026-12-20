@@ -32,19 +32,19 @@ func TestAudit_PushSubscriptions(t *testing.T) {
 	if err := c.SaveSubscription(ctx, entity.SavePushSubscriptionRequest{UserID: 5, WorkspaceID: 10, Endpoint: "https://push.example/s", P256dh: "k", Auth: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.PushSubscribe, by(map[string]any{"workspace_id": monoflake.ID(10).String(), "subscription_id": monoflake.ID(31).String()}))
+	l.only(t, audit.WorkspacePushSubscribe, by(map[string]any{"workspace_id": monoflake.ID(10).String(), "subscription_id": monoflake.ID(31).String()}))
 
 	repo.EXPECT().DeletePushSubscription(gomock.Any(), int64(5), "https://push.example/s").Return(nil)
 	if err := c.DeleteSubscription(ctx, entity.DeletePushSubscriptionRequest{UserID: 5, Endpoint: "https://push.example/s"}); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.PushUnsubscribe, by(map[string]any{"workspace_id": nil}))
+	l.only(t, audit.WorkspacePushUnsubscribe, by(map[string]any{"workspace_id": nil}))
 
 	repo.EXPECT().DeletePushSubscriptionByWorkspace(gomock.Any(), int64(5), int64(10), "https://push.example/s").Return(nil)
 	if err := c.DeleteSubscriptionByWorkspace(ctx, entity.DeletePushSubscriptionByWorkspaceRequest{UserID: 5, WorkspaceID: 10, Endpoint: "https://push.example/s"}); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.PushUnsubscribe, by(map[string]any{"workspace_id": monoflake.ID(10).String()}))
+	l.only(t, audit.WorkspacePushUnsubscribe, by(map[string]any{"workspace_id": monoflake.ID(10).String()}))
 }
 
 // A delete that fails is answered with its error, and nothing is audited.

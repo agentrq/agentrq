@@ -80,7 +80,7 @@ func (c Controller) CreateTask(ctx context.Context, task entity.Task) (entity.Ta
 	res, err := c.Repo.CreateTask(ctx, row)
 	if err == nil {
 		if res.AllowAllCommands {
-			c.audited(ctx, audit.TaskAllowAllUpdate, res.ID).Bool("allow_all", true).Msg("task created with allow-all")
+			c.audited(ctx, audit.WorkspaceTaskAllowAllUpdate, res.ID).Bool("allow_all", true).Msg("task created with allow-all")
 		}
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 			PubSubID: entity.PubSubTopicCRUD,

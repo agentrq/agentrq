@@ -51,18 +51,18 @@ func TestEventAndWorkflowWritesAreAudited(t *testing.T) {
 		action audit.Action
 		ids    []string
 	}{
-		{"event create", TestCreateEvent_Success, audit.EventCreate, []string{"event_id"}},
-		{"event update", TestUpdateEvent, audit.EventUpdate, []string{"event_id"}},
-		{"event delete", TestDeleteEvent_Success, audit.EventDelete, []string{"event_id"}},
-		{"trigger create", TestCreateEventTrigger_Success, audit.EventTriggerCreate, []string{"event_trigger_id", "event_id"}},
-		{"trigger update", TestUpdateEventTrigger_Success, audit.EventTriggerUpdate, []string{"event_trigger_id"}},
-		{"trigger delete", TestDeleteEventTrigger_Success, audit.EventTriggerDelete, []string{"event_trigger_id"}},
-		{"workflow create", TestCreateWorkflow_Success, audit.WorkflowCreate, []string{"workflow_id"}},
-		{"workflow update", TestUpdateWorkflow_AllFields, audit.WorkflowUpdate, []string{"workflow_id"}},
-		{"workflow delete", deleteWorkflowSucceeds, audit.WorkflowDelete, []string{"workflow_id"}},
-		{"step create", TestCreateWorkflowStep_Success, audit.WorkflowStepCreate, []string{"workflow_step_id", "workflow_id"}},
-		{"step delete", TestDeleteWorkflowStep, audit.WorkflowStepDelete, []string{"workflow_step_id"}},
-		{"workflow replace", TestReplaceWorkflowFromText_ReplacesStepsAndRenames, audit.WorkflowReplace, []string{"workflow_id"}},
+		{"event create", TestCreateEvent_Success, audit.AccountEventCreate, []string{"event_id"}},
+		{"event update", TestUpdateEvent, audit.AccountEventUpdate, []string{"event_id"}},
+		{"event delete", TestDeleteEvent_Success, audit.AccountEventDelete, []string{"event_id"}},
+		{"trigger create", TestCreateEventTrigger_Success, audit.WorkspaceEventTriggerCreate, []string{"event_trigger_id", "event_id"}},
+		{"trigger update", TestUpdateEventTrigger_Success, audit.WorkspaceEventTriggerUpdate, []string{"event_trigger_id"}},
+		{"trigger delete", TestDeleteEventTrigger_Success, audit.WorkspaceEventTriggerDelete, []string{"event_trigger_id"}},
+		{"workflow create", TestCreateWorkflow_Success, audit.AccountWorkflowCreate, []string{"workflow_id"}},
+		{"workflow update", TestUpdateWorkflow_AllFields, audit.AccountWorkflowUpdate, []string{"workflow_id"}},
+		{"workflow delete", deleteWorkflowSucceeds, audit.AccountWorkflowDelete, []string{"workflow_id"}},
+		{"step create", TestCreateWorkflowStep_Success, audit.AccountWorkflowStepCreate, []string{"workflow_step_id", "workflow_id"}},
+		{"step delete", TestDeleteWorkflowStep, audit.AccountWorkflowStepDelete, []string{"workflow_step_id"}},
+		{"workflow replace", TestReplaceWorkflowFromText_ReplacesStepsAndRenames, audit.AccountWorkflowReplace, []string{"workflow_id"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := captureEventAudit(t)

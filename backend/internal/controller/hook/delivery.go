@@ -98,7 +98,7 @@ func throttled(format string, a ...any) error {
 // refusedRequest starts the audit line of a request to a hook URL refused for
 // reason. The client never learns the reason; the log does.
 func refusedRequest(in entity.HookIncoming, reason string) *zerolog.Event {
-	return audit.ClientFailure(in.Peer, audit.HookRequestReceive, audit.ActorService, audit.RequestSourceWebhook, reason).
+	return audit.ClientFailure(in.Peer, audit.AccountHookRequestReceive, audit.ActorService, audit.RequestSourceWebhook, reason).
 		Str("registration_id", monoflake.ID(in.RegistrationID).String())
 }
 
@@ -151,7 +151,7 @@ func (c *controller) Receive(ctx context.Context, in entity.HookIncoming) (int64
 	}
 	// Accepted: a provider's request, which no session carries, so the owner
 	// is named here. Its body is the provider's content: only its digest is.
-	audit.Success(audit.HookRequestReceive, audit.ActorService, audit.RequestSourceWebhook).Str("ip", in.Peer).
+	audit.Success(audit.AccountHookRequestReceive, audit.ActorService, audit.RequestSourceWebhook).Str("ip", in.Peer).
 		Str("user_id", monoflake.ID(reg.UserID).String()).Str("registration_id", monoflake.ID(reg.ID).String()).
 		Str("delivery_id", monoflake.ID(d.ID).String()).Msg("hook request accepted")
 	c.nudge()
@@ -268,7 +268,7 @@ func (c *controller) sweep(ctx context.Context) {
 	}
 	// The deliveries are gone even when their dedup keys were not.
 	if n > 0 {
-		audit.SuccessFromContext(ctx, audit.HookDeliverySweep).Int64("deleted", n).Msg("old hook deliveries deleted")
+		audit.SuccessFromContext(ctx, audit.AccountHookDeliverySweep).Int64("deleted", n).Msg("old hook deliveries deleted")
 	}
 }
 

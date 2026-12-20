@@ -182,7 +182,7 @@ func (m Memory) Save(ctx context.Context, name string, content string, version i
 		Version:     version,
 	})
 	if err == nil {
-		m.audited(ctx, audit.MemorySave, rest).Int64("version", mem.Version).Msg("memory saved")
+		m.audited(ctx, audit.WorkspaceMemorySave, rest).Int64("version", mem.Version).Msg("memory saved")
 		m.notify(ctx)
 	}
 	return mem.Version, err
@@ -218,7 +218,7 @@ func (m Memory) Delete(ctx context.Context, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	m.audited(ctx, audit.MemoryDelete, rest).Msg("memory deleted")
+	m.audited(ctx, audit.WorkspaceMemoryDelete, rest).Msg("memory deleted")
 	m.notify(ctx)
 	return true, nil
 }

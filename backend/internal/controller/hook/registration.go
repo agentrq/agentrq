@@ -201,7 +201,7 @@ func (c *controller) UpdateRegistration(ctx context.Context, userID, id int64, r
 // auditRegistration logs a registration's change: which one, and whether it
 // is on. Its name, inputs and routes are content and stay out.
 func auditRegistration(ctx context.Context, userID int64, reg model.HookRegistration) {
-	auditOwn(ctx, audit.HookRegistrationUpdate, userID, reg.HookID).Str("registration_id", monoflake.ID(reg.ID).String()).
+	auditOwn(ctx, audit.AccountHookRegistrationUpdate, userID, reg.HookID).Str("registration_id", monoflake.ID(reg.ID).String()).
 		Bool("enabled", reg.Enabled).Msg("hook registration changed")
 }
 

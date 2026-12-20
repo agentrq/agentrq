@@ -32,7 +32,7 @@ func (h *handler) browserTicket() fiber.Handler {
 			return c.Send(e)
 		}
 		// A credential for the browser socket: who got one, never the ticket.
-		auditOK(c, audit.BrowserTicketIssue).Msg("browser ticket issued")
+		auditOK(c, audit.AccountBrowserTicketIssue).Msg("browser ticket issued")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromBrowserTicketToHTTPResponse(ticket, int(auth.BrowserTicketTTL.Seconds())))
 	}

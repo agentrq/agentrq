@@ -61,14 +61,14 @@ func checkAuditLine(t *testing.T, got []map[string]any, want map[string]any) {
 func TestATaskLineNamesItsClient(t *testing.T) {
 	lines := auditLines(t)
 	client := audit.Client{Actor: audit.ActorAgent, RequestSource: audit.RequestSourceCoreMCP, UserID: "0caller", IP: "203.0.113.4"}
-	auditTask(audit.ContextWithClient(context.Background(), client), audit.TaskDelete, testUserIDStr, 1, 10).Msg("task deleted")
-	checkAuditLine(t, lines(), map[string]any{"action": "task.delete", "actor": "agent", "request_source": "coremcp",
+	auditTask(audit.ContextWithClient(context.Background(), client), audit.WorkspaceTaskDelete, testUserIDStr, 1, 10).Msg("task deleted")
+	checkAuditLine(t, lines(), map[string]any{"action": "workspace.task.delete", "actor": "agent", "request_source": "coremcp",
 		"user_id": "0caller", "ip": "203.0.113.4", "workspace_id": monoflake.ID(1).String(), "task_id": monoflake.ID(10).String()})
 
-	auditTask(context.Background(), audit.TaskDelete, testUserIDStr, 1, 10).Msg("task deleted")
-	checkAuditLine(t, lines(), map[string]any{"action": "task.delete", "actor": "system", "request_source": "internal", "user_id": testUserIDStr})
+	auditTask(context.Background(), audit.WorkspaceTaskDelete, testUserIDStr, 1, 10).Msg("task deleted")
+	checkAuditLine(t, lines(), map[string]any{"action": "workspace.task.delete", "actor": "system", "request_source": "internal", "user_id": testUserIDStr})
 
-	auditTask(context.Background(), audit.TaskDelete, "", 1, 10).Msg("task deleted")
+	auditTask(context.Background(), audit.WorkspaceTaskDelete, "", 1, 10).Msg("task deleted")
 	if l := lines(); len(l) != 1 || l[0]["user_id"] != nil {
 		t.Errorf("a line with no account named one: %v", l)
 	}

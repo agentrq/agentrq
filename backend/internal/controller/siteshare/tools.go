@@ -74,7 +74,7 @@ func (b Tools) AllowAlways(ctx context.Context, workspaceID, userID int64, origi
 	if err := b.Repo.SetSiteShareAlwaysAllow(ctx, r.ID, append(names, tool)); err != nil {
 		return err
 	}
-	auditSite(ctx, audit.SiteToolAlwaysAllow, workspaceID, userID, tool).Msg("site tool allowed always")
+	auditSite(ctx, audit.WorkspaceSiteToolAlwaysAllow, workspaceID, userID, tool).Msg("site tool allowed always")
 	return nil
 }
 

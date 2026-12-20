@@ -456,14 +456,14 @@ docker compose logs --no-log-prefix agentrq | grep '"audit":1'
 
 Each line has:
 
-- `action`, such as `auth.login`, `admin.config_update` or `team.member_remove`, and `outcome`: `success`, or `failure` with a `reason`
+- `action`, such as `auth.login`, `admin.config.update` or `team.member.remove` (the domain that owns what changed, each level below it, then the verb), and `outcome`: `success`, or `failure` with a `reason`
 - `actor`: `user`, `admin` (the root-token admin session), `agent` (an app or agent working for the user in `user_id`), `machine` (an agentrqd enrolling), `service` (an outside service calling a hook URL) or `system`
 - `request_source`: `api`, `mcp` (a workspace's MCP server), `coremcp` (the supervisor's), `webhook` (a hook URL), `event` (an event firing a trigger), `workflow_step` (a workflow's step), `scheduler` (a scheduled task's run), `slack`, or `internal` for the server's own work
 - `user_id`, the account's id as the app shows it, with the `ip` and `user_agent` of the request, and the ids of what was changed
 
 Every line the server writes, audit or not, names it with OpenTelemetry's attributes, nested: `"service":{"name":"agentrq","version":"…"}` and `"deployment":{"environment":{"name":"…"}}`. CloudWatch Logs Insights and OpenSearch show them as `service.name` and so on, a CloudWatch filter selects them as `$.service.name`, and Loki's `| json` parser names them `service_name`. `service.version` says exactly what is running in one field: the agentrq-pro release when the server runs licensed under one, AgentRQ's version, and the AgentRQ commit it was built from, such as `v0.3.5-0.27.13-1a2b3c4` (or `v0.27.13-1a2b3c4` without agentrq-pro), each left out when there is none. The reverse proxy, agentrq-rp, writes `"service":{"name":"agentrq-rp"}`.
 
-Every change is logged, whichever way it came: sign-ins and sign-outs, admin sign-ins, apps allowed into a workspace and the tokens they are issued, changes to who can reach a team, workspace or doc, tasks, messages, memory, skills, Pano docs, events and workflows, machines and agents, hooks, integrations, admin configuration (each setting before and after, with secrets, addresses and user names shown only as set or by domain), account exports and destroyed workspaces. Lines carry ids, never what was written: no emails, names, titles, tokens or secrets.
+Whichever way it came, a change is logged when it changes how the system behaves or protects users: sign-ins and sign-outs, admin sign-ins, apps allowed into a workspace and the tokens they are issued, who can reach a team, what agents may run unattended, workspace memory and skills, events, workflows and hooks, machines and their connections, integrations, admin configuration (each setting before and after, with secrets, addresses and user names shown only as set or by domain), deletions, account exports and destroyed workspaces. A person's own work and choices are not: tasks, messages, plans and Pano text. Lines carry ids, never what was written: no emails, names, titles, tokens or secrets.
 
 A client refused more than 30 times in a minute gets one `audit.suppress` line, and no more until the minute ends.
 

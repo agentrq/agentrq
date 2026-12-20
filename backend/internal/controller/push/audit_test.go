@@ -63,7 +63,7 @@ func TestPruningADeadSubscriptionIsAudited(t *testing.T) {
 				}
 				return
 			}
-			want := map[string]any{"action": "push.unsubscribe", "outcome": "success", "actor": "system", "request_source": "internal",
+			want := map[string]any{"action": "workspace.push.unsubscribe", "outcome": "success", "actor": "system", "request_source": "internal",
 				"user_id": monoflake.ID(7).String(), "push_subscription_id": monoflake.ID(11).String(), "cause": "gone", "status": float64(410)}
 			if len(lines) != 1 {
 				t.Fatalf("lines %v", lines)

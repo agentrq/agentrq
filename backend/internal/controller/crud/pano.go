@@ -618,7 +618,7 @@ func (c *controller) DeletePanoDoc(ctx context.Context, req entity.DeletePanoDoc
 	}
 	c.purgePano(storageIDs)
 	c.emitPanoEvent(ctx, entity.ActionPanoDelete, uid, req.WorkspaceID, req.ID)
-	auditPano(ctx, audit.PanoDelete, req.WorkspaceID, req.ID).Msg("Pano doc deleted")
+	auditPano(ctx, audit.AccountPanoDelete, req.WorkspaceID, req.ID).Msg("Pano doc deleted")
 	return nil
 }
 
@@ -709,7 +709,7 @@ func (c *controller) DeleteExpiredPanoDocs(ctx context.Context) (int, error) {
 			}
 			c.purgePano(storageIDs)
 			// The server's own sweep: the doc's owner is named, as no one acts.
-			auditPano(ctx, audit.PanoExpire, 0, d.ID).Str("user_id", monoflake.ID(d.UserID).String()).Msg("Pano doc expired")
+			auditPano(ctx, audit.AccountPanoExpire, 0, d.ID).Str("user_id", monoflake.ID(d.UserID).String()).Msg("Pano doc expired")
 			deleted++
 		}
 		if len(docs) < panoSweepBatch {

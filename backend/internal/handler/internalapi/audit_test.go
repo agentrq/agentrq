@@ -51,7 +51,7 @@ func TestAReleaseIsAudited(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("lines %v", got)
 	}
-	want := map[string]any{"action": "cluster.account_release", "outcome": "success", "actor": "service", "request_source": "internal",
+	want := map[string]any{"action": "cluster.account.release", "outcome": "success", "actor": "service", "request_source": "internal",
 		"user_id": monoflake.ID(482467435371298817).String(), "acp_links": float64(2), "mcp_servers": float64(1)}
 	for k, v := range want {
 		if got[0][k] != v {
