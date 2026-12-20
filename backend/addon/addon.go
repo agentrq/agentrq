@@ -518,6 +518,13 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s counts %s twice", a.Name, t.Name)
 		}
 		seen[t.Name] = true
+		outcomes := map[string]bool{}
+		for _, o := range t.Outcomes {
+			if !telemetryPattern.MatchString(o) || outcomes[o] {
+				return fmt.Errorf("%s's telemetry action %s has an outcome %q that is not a name, or twice", a.Name, t.Name, o)
+			}
+			outcomes[o] = true
+		}
 	}
 	prefix := TablePrefix(a.Name)
 	cache := &sync.Map{}

@@ -481,18 +481,23 @@ func (s addOnServices) count(ctx context.Context, name string, c addon.Count) {
 	if origin == entity.OriginInvalid {
 		origin = entity.OriginAPI
 	}
+	label := name + "." + c.Action
+	if c.Outcome != "" {
+		label += "." + c.Outcome
+	}
 	_, _ = s.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
-		Action: entity.ActionAddOn, SubAction: name + "." + c.Action, UserID: c.UserID, WorkspaceID: c.WorkspaceID,
-		ResourceType: entity.ResourceAddOn, Actor: actorOf(c.Actor), Origin: origin,
+		Action: entity.ActionAddOn, SubAction: label, UserID: c.UserID, WorkspaceID: c.WorkspaceID,
+		ResourceType: entity.ResourceAddOn, Actor: actorOf(c.Actor), Origin: origin, NotStored: c.NotStored,
 	}})
 }
 
-// addOnTelemetry are the add-ons' telemetry actions, under their labels.
+// addOnTelemetry are the add-ons' telemetry actions, under their labels:
+// every linked add-on's, on or off, so the stored names keep their ids.
 func addOnTelemetry() []telemetry.AddOnAction {
 	var out []telemetry.AddOnAction
 	for _, a := range addon.Registered() {
 		for _, t := range a.Telemetry {
-			out = append(out, telemetry.AddOnAction{Label: a.Name + "." + t.Name, NotStored: t.NotStored})
+			out = append(out, telemetry.AddOnAction{Label: a.Name + "." + t.Name, NotStored: t.NotStored, Outcomes: t.Outcomes})
 		}
 	}
 	return out

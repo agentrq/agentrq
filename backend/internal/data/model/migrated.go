@@ -60,6 +60,7 @@ func Migrated() []any {
 		&HourlyTelemetry{},
 		&DailyTelemetry{},
 		&MonthlyTelemetry{},
+		&TelemetryAddOnAction{},
 		&TelemetryAggregation{},
 		&TaskLatency{},
 		&HourlyTaskLatency{},
