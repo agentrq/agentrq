@@ -441,3 +441,31 @@ func TestPrometheus_AddOnTools(t *testing.T) {
 		t.Fatalf("queued %+v", rows)
 	}
 }
+
+// A count with an outcome is counted under <label>.<outcome>, each outcome
+// starting at 0, and one the action does not list as unknown; a count the
+// add-on marks not stored is never stored, its outcome or not.
+func TestPrometheus_AddOnOutcomes(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	c := New(Params{Registerer: reg, AddOnActions: []AddOnAction{
+		{Label: "teams.push", Outcomes: []string{"success", "failed"}},
+	}}).(*controller)
+	for _, l := range []string{"teams.push", "teams.push.success", "teams.push.failed"} {
+		if got := countOf(c, "addon", l); got != 0 {
+			t.Fatalf("%s primed at %v, want 0", l, got)
+		}
+	}
+	c.addOnIDs = map[string]uint8{"teams.push": 7}
+	c.recordCRUD(entity.CRUDEvent{Action: entity.ActionAddOn, SubAction: "teams.push.success", ResourceType: entity.ResourceAddOn})
+	c.recordCRUD(entity.CRUDEvent{Action: entity.ActionAddOn, SubAction: "teams.push.failed", ResourceType: entity.ResourceAddOn, NotStored: true})
+	c.recordCRUD(entity.CRUDEvent{Action: entity.ActionAddOn, SubAction: "teams.push.lost", ResourceType: entity.ResourceAddOn})
+	for l, want := range map[string]float64{"teams.push.success": 1, "teams.push.failed": 1, "unknown": 1, "teams.push": 0} {
+		if got := countOf(c, "addon", l); got != want {
+			t.Errorf("%s counted %v, want %v", l, got, want)
+		}
+	}
+	rows := queued(c)
+	if len(rows) != 2 || rows[0].SubActionID != 7 || rows[1].SubActionID != model.SubActionIDUnknown {
+		t.Fatalf("queued %+v, want the success under 7 and the unknown one", rows)
+	}
+}
