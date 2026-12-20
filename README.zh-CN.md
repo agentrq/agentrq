@@ -23,6 +23,19 @@ AgentRQ 是一个面向“人类操作者 + AI Agent”的协作平台。它不�
   <img src="docs/assets/readme/task-board.svg" width="1200" alt="AgentRQ 任务看板：你添加五个任务，claude、codex、agy、hermes 和 openclaw 五个 Agent 各自领取自己的任务。卡片从 Not Started 移到 Ongoing；codex 提出问题，卡片变为 Blocked，直到你点击 Allow；最后所有卡片进入 Done，Agent 们一起庆祝。" />
 </p>
 
+**看它实际运行。** 一段不到两分钟的真实应用录屏：你只向 supervisor 提一次需求，Claude Code、Codex、Cursor 和 Antigravity 就在四个工作区里完成同一个功能。一个 Agent 把学到的东西存成记忆和技能，供其他 Agent 使用；开启 YOLO 模式后，Agent 运行命令无需再询问。
+
+<p align="center">
+  <a href="https://youtu.be/aZtxnBi1u3U">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/supervisor-film.dark.webp" />
+      <img src="docs/assets/readme/supervisor-film.light.webp" width="1200" alt="软件工厂，协调者-执行者模式：AgentRQ 的真实录屏，supervisor 把一个需求交给 Claude Code、Codex、Cursor 和 Antigravity，并显示分布式记忆、分布式技能和 YOLO 模式的通知。点击在 YouTube 上观看。" />
+    </picture>
+  </a>
+  <br />
+  <a href="https://youtu.be/aZtxnBi1u3U">▶ 在 YouTube 上观看</a> · 1:43，英文旁白
+</p>
+
 AI Agent 通过 MCP 连接到工作区：读取任务、更新状态、回复消息、下载附件或创建新任务；人类则通过 Web UI 观察进度、补充信息或处理需要批准的操作。
 
 官方 README 没有说明 “RQ” 的展开含义，本文不做额外定义。可以把它理解为围绕任务队列或请求队列组织 Agent 工作流的产品名。

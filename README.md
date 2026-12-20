@@ -21,6 +21,19 @@ Because agents "see" the workspace state via MCP, they can autonomously pull the
   <img src="docs/assets/readme/task-board.svg" width="1200" alt="AgentRQ task board: you add five tasks and five agents, claude, codex, agy, hermes and openclaw, each pick up their own. Cards move from Not Started to Ongoing; codex asks a question and its card turns Blocked until you click Allow; then every card lands in Done and the agents celebrate." />
 </p>
 
+**See it run.** A recording of the real app, under two minutes: you ask the supervisor once, and Claude Code, Codex, Cursor and Antigravity build one feature across four workspaces. One agent saves what it learned as memory and a skill for the others, and with YOLO mode on, an agent runs its commands without asking.
+
+<p align="center">
+  <a href="https://youtu.be/aZtxnBi1u3U">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/supervisor-film.dark.webp" />
+      <img src="docs/assets/readme/supervisor-film.light.webp" width="1200" alt="Software factory, the coordinator-worker pattern: a recording of AgentRQ in which the supervisor hands one request to Claude Code, Codex, Cursor and Antigravity, with notifications for distributed memory, distributed skills and YOLO mode. Click to watch it on YouTube." />
+    </picture>
+  </a>
+  <br />
+  <a href="https://youtu.be/aZtxnBi1u3U">▶ Watch it on YouTube</a> · 1:43, with voice
+</p>
+
 ## ✨ Features
 
 Animated sketches of the main features.
