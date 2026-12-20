@@ -47,3 +47,20 @@ func TestTeamCountPublishesTheTeamAction(t *testing.T) {
 		t.Errorf("published %+v, want %+v", b.seen, want)
 	}
 }
+
+// A team skill change is published as the server's team skill code did:
+// about the skill and its team, by an agent over MCP, else a human.
+func TestTeamSkillChangedPublishesTheSkillEvent(t *testing.T) {
+	b := &bus{}
+	changed := TeamSkillChanged(b)
+	changed(context.Background(), teamentity.CountTeamSkillCreate, 1, 2, 3, 4)
+	changed(entity.WithOrigin(context.Background(), entity.OriginMCP), teamentity.CountTeamSkillOptOut, 5, 6, 7, 8)
+	changed(context.Background(), "team_unknown", 9, 0, 0, 0)
+	want := []entity.CRUDEvent{
+		{Action: entity.ActionTeamSkillCreate, UserID: 1, WorkspaceID: 2, ResourceType: entity.ResourceTeamSkill, ResourceID: 4, Actor: entity.ActorHuman, TeamID: 3, Origin: entity.OriginAPI},
+		{Action: entity.ActionTeamSkillOptOut, UserID: 5, WorkspaceID: 6, ResourceType: entity.ResourceTeamSkill, ResourceID: 8, Actor: entity.ActorAgent, TeamID: 7, Origin: entity.OriginMCP},
+	}
+	if !reflect.DeepEqual(b.seen, want) {
+		t.Errorf("published %+v, want %+v", b.seen, want)
+	}
+}

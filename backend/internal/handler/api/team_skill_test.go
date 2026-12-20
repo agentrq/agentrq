@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -25,7 +26,7 @@ import (
 // teamSkillCrud answers the team skill calls with one skill, and records the
 // request each was given.
 type teamSkillCrud struct {
-	crud.Controller
+	teamskill.Controller
 	saw any
 	err error
 }
@@ -99,14 +100,14 @@ func (s *teamSkillCrud) ImportTeamSkills(_ context.Context, rq entity.ImportTeam
 
 var tsUser = monoflake.ID(77).String()
 
-func doTeamSkill(t *testing.T, c crud.Controller, method, path, body string) (int, string) {
+func doTeamSkill(t *testing.T, c teamskill.Controller, method, path, body string) (int, string) {
 	t.Helper()
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
 		ctx.Locals("user_id", tsUser)
 		return ctx.Next()
 	})
-	h := &handler{crud: c, router: app}
+	h := &handler{teamSkills: c, router: app}
 	h.registerTeamSkillRoutes(app.Group("/workspaces"))
 	var r io.Reader
 	if body != "" {

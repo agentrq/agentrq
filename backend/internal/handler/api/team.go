@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -66,7 +67,8 @@ func teamError(c fiber.Ctx, err error) error {
 // teamErrorBody is the body and status a team error is answered with.
 func teamErrorBody(err error) ([]byte, int) {
 	var se *crud.SkillError
-	if errors.As(err, &se) {
+	var rf *addon.Refusal
+	if errors.As(err, &se) || errors.As(err, &rf) {
 		return skillErrorBody(err)
 	}
 	var ve *entity.TeamVersionError

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/gofiber/fiber/v3"
@@ -54,6 +55,11 @@ func skillErrorBody(err error) ([]byte, int) {
 	var se *crud.SkillError
 	if errors.As(err, &se) {
 		return mapper.FromMessageToHTTPResponse(se.Message, skillStatus[se.Kind]), skillStatus[se.Kind]
+	}
+	// The Teams add-on's skill refusals, and an import's.
+	var rf *addon.Refusal
+	if errors.As(err, &rf) {
+		return mapper.FromMessageToHTTPResponse(rf.Message, rf.Status), rf.Status
 	}
 	return mapper.FromErrorToHTTPResponse(err)
 }

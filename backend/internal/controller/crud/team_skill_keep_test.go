@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -31,13 +32,13 @@ func keepEnv(t *testing.T) (*teamSkillEnv, map[string]int64) {
 	for _, name := range []string{"deploy", "lint", "fresh", "gone"} {
 		ids[name] = e.mustCreate(t, name).Skill.ID
 	}
-	notes, err := e.c.SaveWorkspaceTeamSkillFile(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.SaveWorkspaceTeamSkillFileRequest{
+	notes, err := e.ts.SaveWorkspaceTeamSkillFile(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.SaveWorkspaceTeamSkillFileRequest{
 		WorkspaceID: skWS2, UserID: skUserStr, Name: "notes", Content: md("notes", "About notes."), TeamWorkspaceID: tkDocs})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ids["notes"] = notes.Skill.ID
-	if _, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: ids["gone"]}); err != nil {
+	if _, err := e.ts.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: ids["gone"]}); err != nil {
 		t.Fatal(err)
 	}
 	ids["own deploy"] = e.save(t, skWS3, "deploy", skill.FileName, md("deploy", "About deploy.")).Skill.ID
@@ -45,11 +46,25 @@ func keepEnv(t *testing.T) (*teamSkillEnv, map[string]int64) {
 	return e, ids
 }
 
-func (e *teamSkillEnv) leave(user int64, keep base.TeamSkillCopies) ([]string, error) {
+func (e *teamSkillEnv) leave(user int64, keep teamrepo.SkillCopies) ([]string, error) {
 	var version int64
 	e.db.Model(&model.Team{}).Where("id = ?", tkTeam).Pluck("version", &version)
-	_, _, blobs, err := e.c.repository.RemoveTeamMember(e.ctx, tkTeam, user, user, version, model.TeamManagementActivity{ID: e.c.idgen.NextID(), CreatedAt: time.Now()}, e.c.idgen.NextID(), keep)
+	step := teamrepo.KeepStep(teamrepo.SkillsLeaving{TeamID: tkTeam, UserID: user}, keep, e.accounts)
+	_, _, blobs, err := base.TeamStore(&realDB{db: e.db}).RemoveTeamMember(e.ctx, tkTeam, user, user, version, model.TeamManagementActivity{ID: e.c.idgen.NextID(), CreatedAt: time.Now()}, e.c.idgen.NextID(), step)
 	return blobs, err
+}
+
+// copyNames is the names of a plan's new account skills, sorted, and how
+// many files they have.
+func copyNames(keep teamrepo.SkillCopies) ([]string, int) {
+	var names []string
+	files := 0
+	for _, w := range keep.Skills {
+		rows := w.Rows.(writtenSkill)
+		names, files = append(names, rows.skill.Name), files+len(rows.files)
+	}
+	slices.Sort(names)
+	return names, files
 }
 
 // accountSkills is the user's own skills, by name, with the workspaces each
@@ -88,17 +103,13 @@ func (e *teamSkillEnv) accountFile(t *testing.T, user int64, name string) string
 // name otherwise. The last member's copies come before the team's skills go.
 func TestKeepTeamSkills_LeavingAndTheLastMember(t *testing.T) {
 	e, ids := keepEnv(t)
-	keep, written, err := e.c.KeepTeamSkills(e.ctx, base.TeamSkillsLeaving{TeamID: tkTeam, UserID: skUser})
+	keep, written, err := e.ts.PlanKeep(e.ctx, teamrepo.SkillsLeaving{TeamID: tkTeam, UserID: skUser})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, s := range keep.Skills {
-		names = append(names, s.Name)
-	}
-	slices.Sort(names)
-	if !slices.Equal(names, []string{"fresh", "lint-backend", "notes"}) || len(written) != 3 || len(keep.Files) != 3 {
-		t.Fatalf("the copies are %v, %d blobs, %d files; want fresh, lint-backend and notes", names, len(written), len(keep.Files))
+	names, files := copyNames(keep)
+	if !slices.Equal(names, []string{"fresh", "lint-backend", "notes"}) || len(written) != 3 || files != 3 {
+		t.Fatalf("the copies are %v, %d blobs, %d files; want fresh, lint-backend and notes", names, len(written), files)
 	}
 	if len(keep.Kept) != 4 || len(keep.On) != 4 {
 		t.Errorf("kept %v, on %v; want four of Alice's workspaces' skills", keep.Kept, keep.On)
@@ -126,7 +137,7 @@ func TestKeepTeamSkills_LeavingAndTheLastMember(t *testing.T) {
 	}
 
 	// Bob, the last, keeps all four; the team's skills go with the team.
-	keep, _, err = e.c.KeepTeamSkills(e.ctx, base.TeamSkillsLeaving{TeamID: tkTeam, UserID: skOther})
+	keep, _, err = e.ts.PlanKeep(e.ctx, teamrepo.SkillsLeaving{TeamID: tkTeam, UserID: skOther})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,8 +170,8 @@ func TestKeepTeamSkills_LeavingAndTheLastMember(t *testing.T) {
 // copy already took, is never free.
 func TestKeepTeamSkills_ChangesAndNames(t *testing.T) {
 	e, ids := keepEnv(t)
-	sel := base.TeamSkillsLeaving{TeamID: tkTeam, UserID: skUser}
-	keep, _, err := e.c.KeepTeamSkills(e.ctx, sel)
+	sel := teamrepo.SkillsLeaving{TeamID: tkTeam, UserID: skUser}
+	keep, _, err := e.ts.PlanKeep(e.ctx, sel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +181,7 @@ func TestKeepTeamSkills_ChangesAndNames(t *testing.T) {
 	if _, err := e.leave(skUser, keep); !errors.Is(err, base.ErrTeamSkillsChanged) {
 		t.Errorf("leaving on a plan from before a team skill changed: %v", err)
 	}
-	keep, _, _ = e.c.KeepTeamSkills(e.ctx, sel)
+	keep, _, _ = e.ts.PlanKeep(e.ctx, sel)
 	e.save(t, skWS3, "fresh", skill.FileName, md("fresh", "Mine now."))
 	if _, err := e.leave(skUser, keep); !errors.Is(err, base.ErrTeamSkillsChanged) {
 		t.Errorf("leaving on a plan from before a name was taken: %v", err)
@@ -182,16 +193,11 @@ func TestKeepTeamSkills_ChangesAndNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.save(t, skWS3, "lint-backend", skill.FileName, md("lint-backend", "Taken."))
-	keep, _, err = e.c.KeepTeamSkills(e.ctx, sel)
+	keep, _, err = e.ts.PlanKeep(e.ctx, sel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, s := range keep.Skills {
-		names = append(names, s.Name)
-	}
-	slices.Sort(names)
-	if !slices.Equal(names, []string{"fresh-backend", "lint-backend-2", "notes-docs"}) {
+	if names, _ := copyNames(keep); !slices.Equal(names, []string{"fresh-backend", "lint-backend-2", "notes-docs"}) {
 		t.Errorf("the copies are %v", names)
 	}
 	if _, err := e.leave(skUser, keep); err != nil {
@@ -199,7 +205,7 @@ func TestKeepTeamSkills_ChangesAndNames(t *testing.T) {
 	}
 
 	// Nothing to keep is an empty plan.
-	keep, written, err := e.c.KeepTeamSkills(e.ctx, sel)
+	keep, written, err := e.ts.PlanKeep(e.ctx, sel)
 	if err != nil || len(keep.Kept)+len(keep.Skills)+len(written) != 0 {
 		t.Errorf("a plan for nobody: %+v %v %v", keep, written, err)
 	}
@@ -207,7 +213,7 @@ func TestKeepTeamSkills_ChangesAndNames(t *testing.T) {
 
 // A plan that fails leaves no blob behind.
 func TestKeepTeamSkills_Failures(t *testing.T) {
-	sel := base.TeamSkillsLeaving{TeamID: tkTeam, UserID: skUser}
+	sel := teamrepo.SkillsLeaving{TeamID: tkTeam, UserID: skUser}
 	for _, tc := range []struct {
 		name   string
 		break_ func(e *teamSkillEnv)
@@ -232,7 +238,7 @@ func TestKeepTeamSkills_Failures(t *testing.T) {
 			e, _ := keepEnv(t)
 			before := e.blobs(t)
 			tc.break_(e)
-			if _, _, err := e.c.KeepTeamSkills(e.ctx, sel); err == nil {
+			if _, _, err := e.ts.PlanKeep(e.ctx, sel); err == nil {
 				t.Error("the plan did not fail")
 			}
 			if fs, ok := e.c.skillStorage.(*failingStorage); ok {
