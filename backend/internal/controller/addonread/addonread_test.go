@@ -8,14 +8,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -86,11 +89,73 @@ func (w *workspaces) SystemGetWorkspace(_ context.Context, id int64) (model.Work
 	return model.Workspace{ID: id, UserID: w.userID}, w.err
 }
 
+// The accounts: 1 and 2 only, and as many accounts as counted.
+func (w *workspaces) SystemListUsers(_ context.Context, ids []int64) ([]model.User, error) {
+	var out []model.User
+	for _, id := range ids {
+		if id == 1 || id == 2 {
+			out = append(out, model.User{ID: id, Name: fmt.Sprint("user ", id), Email: fmt.Sprintf("U%d@example.com", id), Picture: "p"})
+		}
+	}
+	return out, w.err
+}
+
+func (w *workspaces) FindUserByEmailFold(_ context.Context, email string) (model.User, error) {
+	if w.err != nil {
+		return model.User{}, w.err
+	}
+	if strings.EqualFold(email, "u1@example.com") {
+		return model.User{ID: 1, Name: "user 1", Email: "U1@example.com"}, nil
+	}
+	return model.User{}, entity.ErrNotFound
+}
+
+func (w *workspaces) CountUsers(context.Context) (int64, error) { return 3, w.err }
+
+type maxUsers int
+
+func (m maxUsers) Limits(context.Context) license.Limits { return license.Limits{MaxUsers: int(m)} }
+
+// Accounts read as the host reads them; seats are counted only under a
+// limit.
+func TestAccounts(t *testing.T) {
+	ctx := context.Background()
+	ws := &workspaces{}
+	r := New(nil, ws, nil)
+	us, err := r.Users(ctx, []int64{1, 2, 9})
+	if err != nil || len(us) != 2 || us[1] != (addon.User{ID: 1, Name: "user 1", Email: "U1@example.com", Picture: "p"}) || us[2].Name != "user 2" {
+		t.Errorf("users %+v, %v", us, err)
+	}
+	if u, err := r.UserByEmail(ctx, "u1@EXAMPLE.com"); err != nil || u.ID != 1 {
+		t.Errorf("by email %+v, %v", u, err)
+	}
+	if _, err := r.UserByEmail(ctx, "nobody@example.com"); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("no account: %v", err)
+	}
+	if s, err := r.Seats(ctx); err != nil || s != (addon.Seats{}) {
+		t.Errorf("no limit: %+v, %v", s, err)
+	}
+	if s, err := New(nil, ws, maxUsers(5)).Seats(ctx); err != nil || s != (addon.Seats{Max: 5, Taken: 3}) {
+		t.Errorf("a limit of 5: %+v, %v", s, err)
+	}
+	boom := errors.New("database unavailable")
+	ws.err = boom
+	if _, err := New(nil, ws, maxUsers(5)).Seats(ctx); !errors.Is(err, boom) {
+		t.Errorf("a failed count: %v", err)
+	}
+	if _, err := r.UserByEmail(ctx, "u1@example.com"); !errors.Is(err, boom) {
+		t.Errorf("a failed find: %v", err)
+	}
+	if _, err := r.Users(ctx, []int64{1}); !errors.Is(err, boom) {
+		t.Errorf("a failed read: %v", err)
+	}
+}
+
 // The reads read as the workspace's owner and answer the REST API's bodies.
 func TestReads(t *testing.T) {
 	ctx := context.Background()
 	o := &owner{}
-	r := New(func() Owner { return o }, &workspaces{userID: 7})
+	r := New(func() Owner { return o }, &workspaces{userID: 7}, nil)
 	as := monoflake.ID(7).String()
 
 	ts, err := r.Tasks(ctx, addon.TaskQuery{WorkspaceIDs: []int64{5, 6}, Status: []string{"ongoing"}, Limit: 20, Offset: 40})
@@ -142,7 +207,7 @@ func TestReadErrors(t *testing.T) {
 	ctx := context.Background()
 	o := &owner{err: entity.ErrNotFound}
 	ws := &workspaces{userID: 7}
-	r := New(func() Owner { return o }, ws)
+	r := New(func() Owner { return o }, ws, nil)
 	if _, err := r.Task(ctx, 5, 9); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("a task not there: %v", err)
 	}
@@ -186,7 +251,7 @@ func TestReadErrors(t *testing.T) {
 func TestPanoReads(t *testing.T) {
 	ctx := context.Background()
 	o := &owner{}
-	r := New(func() Owner { return o }, &workspaces{})
+	r := New(func() Owner { return o }, &workspaces{}, nil)
 	as := monoflake.ID(7).String()
 	doc, err := r.PanoDoc(ctx, 7, 500)
 	if want := mapper.FromPanoDocEntityToHTTPResponse(entity.PanoDoc{ID: 500, Title: "Plan", Comments: []entity.PanoComment{{ID: 4, Body: "c"}}}); err != nil || string(doc) != string(want) {

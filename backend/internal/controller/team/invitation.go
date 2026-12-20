@@ -18,12 +18,11 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/license"
-	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -82,11 +81,11 @@ func (c *controller) link(token string) string {
 
 // userName is the account's name, or "" when it cannot be read.
 func (c *controller) userName(ctx context.Context, userID int64) string {
-	u, err := c.repo.SystemGetUser(ctx, userID)
+	us, err := c.accounts.Users(ctx, []int64{userID})
 	if err != nil {
 		return ""
 	}
-	return u.Name
+	return us[userID].Name
 }
 
 // CreateInvitation leaves the caller's membership and the invitee check to
@@ -127,8 +126,8 @@ func (c *controller) CreateInvitation(ctx context.Context, ch entity.TeamChange,
 	c.emit(ctx, entity.ActionTeamInvite, ch.UserID, 0, ch.TeamID)
 	inviter := c.userName(ctx, ch.UserID)
 	rs := entity.CreateTeamInvitationResponse{Invitation: invitationEntity(inv, team.Name, inviter), Link: c.link(token), Version: next}
-	if c.mailer != nil {
-		err := c.mailer.Send(ctx, smtp.SendRequest{To: []string{email}, Subject: inviteSubject(inviter, team.Name), Body: c.inviteBody(team.Name, token)})
+	if c.mail != nil {
+		err := c.mail(ctx, email, inviteSubject(inviter, team.Name), c.inviteBody(team.Name, token))
 		if err == nil {
 			rs.EmailSent = true
 			c.emit(ctx, entity.ActionTeamInviteEmailSent, ch.UserID, 0, ch.TeamID)
@@ -232,9 +231,13 @@ func (c *controller) CountExpiredInvitations(ctx context.Context) (int, error) {
 
 // myEmail is the account's email, lowercased.
 func (c *controller) myEmail(ctx context.Context, userID int64) (string, error) {
-	me, err := c.repo.SystemGetUser(ctx, userID)
+	us, err := c.accounts.Users(ctx, []int64{userID})
 	if err != nil {
 		return "", err
+	}
+	me, ok := us[userID]
+	if !ok {
+		return "", base.ErrNotFound
 	}
 	return strings.ToLower(me.Email), nil
 }
@@ -401,16 +404,25 @@ func auditInvitation(ctx context.Context, a audit.Action, inv model.TeamInvitati
 // license's accounts are all taken, or held by open invitations: an
 // invitation is an account to be, and accepting it must not fail later.
 func (c *controller) licenseRoom(ctx context.Context, email string) error {
-	max := license.LimitsOf(ctx, c.license).MaxUsers
-	if max <= 0 {
+	seats, err := c.accounts.Seats(ctx)
+	if err != nil {
+		return err
+	}
+	if seats.Max <= 0 {
 		return nil
 	}
-	seats, known, err := c.repo.LicenseSeats(ctx, email, c.now())
+	switch _, err := c.accounts.UserByEmail(ctx, email); {
+	case err == nil:
+		return nil // an account already holds its seat
+	case !errors.Is(err, addon.ErrNotFound):
+		return err
+	}
+	invited, err := c.repo.InvitedSeats(ctx, email, c.now())
 	if err != nil {
 		return fromRepo(err)
 	}
-	if !known && seats >= int64(max) {
-		return teamErr(entity.TeamForbidden, "this server's license allows %d accounts, and every one is taken or invited", max)
+	if seats.Taken+invited >= int64(seats.Max) {
+		return teamErr(entity.TeamForbidden, "this server's license allows %d accounts, and every one is taken or invited", seats.Max)
 	}
 	return nil
 }

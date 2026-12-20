@@ -19,13 +19,13 @@ type maxUsers int
 
 func (m maxUsers) Limits(context.Context) license.Limits { return license.Limits{MaxUsers: int(m)} }
 
-func withMaxUsers(n int) option { return func(p *Params) { p.License = maxUsers(n) } }
+func withMaxUsers(n int) option { return func(s *setup) { s.license = maxUsers(n) } }
 
-func (f failing) LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error) {
-	if f.method == "LicenseSeats" {
-		return 0, false, errDB
+func (f failing) InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error) {
+	if f.method == "InvitedSeats" {
+		return 0, errDB
 	}
-	return f.Repository.LicenseSeats(ctx, email, now)
+	return f.Repository.InvitedSeats(ctx, email, now)
 }
 
 func wantLicenseRefusal(t *testing.T, err error) {
@@ -71,7 +71,7 @@ func TestCreateInvitation_AFullLicenseRefusesANewAddress(t *testing.T) {
 		_, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "new@example.com")
 		wantLicenseRefusal(t, err)
 
-		f.c.(*controller).repo = failing{f.repo, "LicenseSeats"}
+		f.c.(*controller).repo = failing{f.repo, "InvitedSeats"}
 		if _, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "new@example.com"); err == nil {
 			t.Fatal("a failing count let the invitation through")
 		}
