@@ -18,7 +18,8 @@
 //     those whose share lets it read skills.
 //
 // Past that, the owner's own read is reused, made as the owner, so a team
-// sees a task, a memory or a fork exactly as its owner does. Anything the
+// sees a task, a memory or a fork exactly as its owner does. A task's reads
+// go through addon.Host's (Reads), as an add-on's would. Anything the
 // team cannot see answers base.ErrNotFound, never "forbidden".
 package teamview
 
@@ -31,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -48,7 +50,7 @@ type Controller interface {
 	GetAttachment(ctx context.Context, userID, teamID, taskID int64, attachmentID string) (*entity.GetAttachmentResponse, error)
 	// GetStats is a workspace's analytics summed over the team's workspaces,
 	// or over one team workspace's.
-	GetStats(ctx context.Context, req entity.GetTeamStatsRequest) (*entity.GetDetailedWorkspaceStatsResponse, error)
+	GetStats(ctx context.Context, req entity.GetTeamStatsRequest) (json.RawMessage, error)
 	// CloneTask creates a copy of a teammate's task in one of the caller's
 	// workspaces, not started, through the normal task creation, noting
 	// where it came from.
@@ -91,19 +93,33 @@ type Teams interface {
 	ListTeamWorkspaces(ctx context.Context, userID, teamID int64) ([]entity.TeamWorkspace, error)
 }
 
-// Owner is the owner's own reads, made here as the owner, and the creation
-// of a task in the caller's workspace.
+// Owner is the owner's own reads of Pano and memory, made here as the
+// owner, and the creation of a task in the caller's workspace.
 type Owner interface {
-	GetTask(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error)
-	GetTaskPlan(ctx context.Context, req entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error)
-	GetAttachment(ctx context.Context, req entity.GetAttachmentRequest) (*entity.GetAttachmentResponse, error)
 	CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error)
-	SystemListTasksInWorkspaces(ctx context.Context, req entity.ListTasksRequest, workspaceIDs []int64) (*entity.ListTasksResponse, error)
-	SystemGetDetailedStatsOfWorkspaces(ctx context.Context, req entity.GetStatsOfWorkspacesRequest) (*entity.GetDetailedWorkspaceStatsResponse, error)
 	GetPanoDoc(ctx context.Context, req entity.GetPanoDocRequest) (*entity.GetPanoDocResponse, error)
 	GetPanoFile(ctx context.Context, req entity.GetPanoFileRequest) (*entity.GetAttachmentResponse, error)
 	ListMemories(ctx context.Context, req entity.ListMemoriesRequest) (*entity.ListMemoriesResponse, error)
 	GetMemory(ctx context.Context, req entity.GetMemoryRequest) (*entity.GetMemoryResponse, error)
+}
+
+// Reads are addon.Host's task reads, which a teammate's tasks are read
+// through: as the owner, each answering the REST API's body.
+type Reads interface {
+	Tasks(ctx context.Context, q addon.TaskQuery) ([]json.RawMessage, error)
+	Task(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error)
+	TaskPlan(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error)
+	Attachment(ctx context.Context, workspaceID, taskID int64, attachmentID string) (addon.File, error)
+	TaskStats(ctx context.Context, q addon.StatsQuery) (json.RawMessage, error)
+}
+
+// fromHost is a host read's error as team mode answers it: what is not
+// there, base.ErrNotFound.
+func fromHost(err error) error {
+	if errors.Is(err, addon.ErrNotFound) {
+		return base.ErrNotFound
+	}
+	return err
 }
 
 // Repository is what team mode reads and writes itself.
@@ -131,6 +147,7 @@ type Publisher interface {
 type Params struct {
 	Teams      Teams
 	Owner      Owner
+	Reads      Reads
 	Repository Repository
 	PubSub     Publisher
 }
@@ -138,13 +155,14 @@ type Params struct {
 type controller struct {
 	teams  Teams
 	owner  Owner
+	reads  Reads
 	repo   Repository
 	pubsub Publisher
 }
 
 // New returns team mode over p.
 func New(p Params) Controller {
-	return &controller{teams: p.Teams, owner: p.Owner, repo: p.Repository, pubsub: p.PubSub}
+	return &controller{teams: p.Teams, owner: p.Owner, reads: p.Reads, repo: p.Repository, pubsub: p.PubSub}
 }
 
 func invalid(format string, args ...any) error {
@@ -216,11 +234,6 @@ func inTeamWorkspace(visible []entity.TeamWorkspace, name string) func(entity.Te
 	return func(w entity.TeamWorkspace) bool { return w.TeamWorkspaceID == id }
 }
 
-// ownerID is the owner's id as the owner's own reads take it.
-func ownerID(w entity.TeamWorkspace) string {
-	return monoflake.ID(w.OwnerID).String()
-}
-
 func (c *controller) ListTasks(ctx context.Context, req entity.ListTeamTasksRequest) ([]entity.TeamTask, error) {
 	visible, err := c.teams.ListTeamWorkspaces(ctx, req.UserID, req.TeamID)
 	if err != nil {
@@ -243,19 +256,23 @@ func (c *controller) ListTasks(ctx context.Context, req entity.ListTeamTasksRequ
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rs, err := c.owner.SystemListTasksInWorkspaces(ctx, entity.ListTasksRequest{
-		Status: req.Status, Limit: req.Limit, Offset: req.Offset, PreloadMessages: true, PreloadAgents: true,
-	}, ids)
+	ts, err := c.reads.Tasks(ctx, addon.TaskQuery{WorkspaceIDs: ids, Status: req.Status, Limit: req.Limit, Offset: req.Offset})
 	if err != nil {
-		return nil, err
+		return nil, fromHost(err)
 	}
-	for _, t := range rs.Tasks {
-		out = append(out, entity.TeamTask{Task: t, Workspace: byID[t.WorkspaceID]})
+	for _, t := range ts {
+		var in struct {
+			WorkspaceID string `json:"workspaceId"`
+		}
+		if err := json.Unmarshal(t, &in); err != nil {
+			return nil, err
+		}
+		out = append(out, entity.TeamTask{Task: t, Workspace: byID[monoflake.IDFromBase62(in.WorkspaceID).Int64()]})
 	}
 	return out, nil
 }
 
-func (c *controller) GetStats(ctx context.Context, req entity.GetTeamStatsRequest) (*entity.GetDetailedWorkspaceStatsResponse, error) {
+func (c *controller) GetStats(ctx context.Context, req entity.GetTeamStatsRequest) (json.RawMessage, error) {
 	visible, err := c.teams.ListTeamWorkspaces(ctx, req.UserID, req.TeamID)
 	if err != nil {
 		return nil, err
@@ -267,9 +284,8 @@ func (c *controller) GetStats(ctx context.Context, req entity.GetTeamStatsReques
 			ids = append(ids, w.ID)
 		}
 	}
-	return c.owner.SystemGetDetailedStatsOfWorkspaces(ctx, entity.GetStatsOfWorkspacesRequest{
-		WorkspaceIDs: ids, Range: req.Range, From: req.From, To: req.To,
-	})
+	rs, err := c.reads.TaskStats(ctx, addon.StatsQuery{WorkspaceIDs: ids, Range: req.Range, From: req.From, To: req.To})
+	return rs, fromHost(err)
 }
 
 func (c *controller) GetTask(ctx context.Context, userID, teamID, taskID int64) (entity.TeamTaskDetail, error) {
@@ -277,28 +293,39 @@ func (c *controller) GetTask(ctx context.Context, userID, teamID, taskID int64) 
 	if err != nil {
 		return entity.TeamTaskDetail{}, err
 	}
-	rs, err := c.owner.GetTask(ctx, entity.GetTaskRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, UserID: ownerID(w)})
+	rs, err := c.reads.Task(ctx, t.WorkspaceID, t.ID)
 	if err != nil {
-		return entity.TeamTaskDetail{}, err
+		return entity.TeamTaskDetail{}, fromHost(err)
 	}
 	// The owner's Pano is theirs alone: a teammate sees no doc of it.
-	rs.PanoDocs = nil
-	out := entity.TeamTaskDetail{Detail: *rs, Workspace: w}
-	switch p, err := c.owner.GetTaskPlan(ctx, entity.GetTaskPlanRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, UserID: ownerID(w)}); {
+	var detail map[string]json.RawMessage
+	if err := json.Unmarshal(rs, &detail); err != nil {
+		return entity.TeamTaskDetail{}, err
+	}
+	delete(detail, "panoDocs")
+	if rs, err = json.Marshal(detail); err != nil {
+		return entity.TeamTaskDetail{}, err
+	}
+	out := entity.TeamTaskDetail{Detail: rs, Workspace: w}
+	switch p, err := c.reads.TaskPlan(ctx, t.WorkspaceID, t.ID); {
 	case err == nil:
-		out.Plan = p.Plan
-	case !errors.Is(err, base.ErrNotFound):
+		out.Plan = p
+	case !errors.Is(err, addon.ErrNotFound):
 		return entity.TeamTaskDetail{}, err
 	}
 	return out, nil
 }
 
 func (c *controller) GetAttachment(ctx context.Context, userID, teamID, taskID int64, attachmentID string) (*entity.GetAttachmentResponse, error) {
-	t, w, err := c.readableTask(ctx, userID, teamID, taskID)
+	t, _, err := c.readableTask(ctx, userID, teamID, taskID)
 	if err != nil {
 		return nil, err
 	}
-	return c.owner.GetAttachment(ctx, entity.GetAttachmentRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, AttachmentID: attachmentID, UserID: ownerID(w)})
+	f, err := c.reads.Attachment(ctx, t.WorkspaceID, t.ID, attachmentID)
+	if err != nil {
+		return nil, fromHost(err)
+	}
+	return &entity.GetAttachmentResponse{Filename: f.Filename, MimeType: f.MimeType, Data: f.Data}, nil
 }
 
 // cloneAssignees are who a clone may be for; empty is a human.
@@ -329,7 +356,7 @@ func (c *controller) CloneTask(ctx context.Context, req entity.CloneTeamTaskRequ
 			Status:      "notstarted",
 			Assignee:    assignee,
 			CreatedBy:   "human",
-			Attachments: c.cloneAttachments(ctx, t, w),
+			Attachments: c.cloneAttachments(ctx, t),
 		},
 	})
 	if err != nil {
@@ -360,14 +387,14 @@ func cloneBody(t model.Task, w entity.TeamWorkspace, team entity.Team) string {
 // owner, for the clone to store as its own, each typed as one a browser cannot
 // run. A file that can no longer be read — attachments are cleaned up after a
 // while — is left out rather than failing the clone, as a fork does.
-func (c *controller) cloneAttachments(ctx context.Context, t model.Task, w entity.TeamWorkspace) []entity.Attachment {
+func (c *controller) cloneAttachments(ctx context.Context, t model.Task) []entity.Attachment {
 	var atts []entity.Attachment
 	if len(t.Attachments) == 0 || json.Unmarshal(t.Attachments, &atts) != nil {
 		return nil
 	}
 	out := make([]entity.Attachment, 0, len(atts))
 	for _, a := range atts {
-		f, err := c.owner.GetAttachment(ctx, entity.GetAttachmentRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, AttachmentID: a.ID, UserID: ownerID(w)})
+		f, err := c.reads.Attachment(ctx, t.WorkspaceID, t.ID, a.ID)
 		if err != nil {
 			zlog.Warn().Err(err).Str("attachmentID", a.ID).Msg("[teams] clone: attachment file missing, skipped")
 			continue

@@ -4,7 +4,10 @@
 
 package crud
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Team is a team as one of its members sees it, at Version.
 type Team struct {
@@ -245,7 +248,8 @@ type GetStatsOfWorkspacesRequest struct {
 // TeamTask is a task as a team sees it: in which of the team's workspaces,
 // and whose that is.
 type TeamTask struct {
-	Task      Task
+	// Task is the task as its owner's REST task list returns it.
+	Task      json.RawMessage
 	Workspace TeamWorkspace
 }
 
@@ -266,8 +270,10 @@ type ListTeamTasksRequest struct {
 // TeamTaskDetail is a teammate's task as its owner's task page reads it, and
 // its plan when it has one.
 type TeamTaskDetail struct {
-	Detail    GetTaskResponse
-	Plan      *TaskPlan
+	// Detail is the body of the owner's task route, without its Pano docs.
+	Detail json.RawMessage
+	// Plan is the body of its plan route; nil when it has none.
+	Plan      json.RawMessage
 	Workspace TeamWorkspace
 }
 
