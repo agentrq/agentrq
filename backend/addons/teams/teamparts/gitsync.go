@@ -40,8 +40,10 @@ const (
 // and a team workspace's own sync pushes its skills into that folder too,
 // as the member who set it. pushed tells of each push of a team
 // workspace's own sync, by the member who set it, and its outcome:
-// addon.GitPushSuccess or addon.GitPushFailed.
-func GitSync(repo GitRepository, pushed func(ctx context.Context, userID, teamID int64, outcome string)) *addon.GitSync {
+// addon.GitPushSuccess or addon.GitPushFailed. files are a team skill's
+// files as a push writes them.
+func GitSync(repo GitRepository, files func(ctx context.Context, skillID int64) ([]addon.SkillFile, error),
+	pushed func(ctx context.Context, userID, teamID int64, outcome string)) *addon.GitSync {
 	return &addon.GitSync{
 		Workspaces: repo.ListTeamSharedWorkspaces,
 		Skills: func(ctx context.Context, _, workspaceID int64) ([]addon.GitSkill, error) {
@@ -56,7 +58,7 @@ func GitSync(repo GitRepository, pushed func(ctx context.Context, userID, teamID
 				key := monoflake.ID(t.TeamID).String() + "/" + t.Name
 				if !taken[key] {
 					taken[key] = true
-					out = append(out, gitSkill(t))
+					out = append(out, gitSkill(t, files))
 				}
 			}
 			return out, nil
@@ -87,7 +89,7 @@ func GitSync(repo GitRepository, pushed func(ctx context.Context, userID, teamID
 			}
 			out := make([]addon.GitSkill, len(rows))
 			for i, r := range rows {
-				out[i] = gitSkill(r)
+				out[i] = gitSkill(r, files)
 			}
 			return out, nil
 		},
@@ -109,10 +111,12 @@ func GitSync(repo GitRepository, pushed func(ctx context.Context, userID, teamID
 // gitSkill is a team workspace's skill as a push writes it: in its team
 // workspace's folder, not its team's, since two team workspaces of one
 // team can each have a skill of one name, which would overwrite each
-// other. Its files are the server's skill store's.
-func gitSkill(t teamrepo.SkillRow) addon.GitSkill {
+// other. Its files are the team's, read by files.
+func gitSkill(t teamrepo.SkillRow, files func(ctx context.Context, skillID int64) ([]addon.SkillFile, error)) addon.GitSkill {
+	id := t.ID
 	return addon.GitSkill{
 		Folder: monoflake.ID(t.TeamWorkspaceID).String(), Name: t.Name,
-		ID: t.ID, UpdatedAt: t.UpdatedAt, FileCount: t.FileCount, TotalBytes: t.TotalBytes,
+		ID: id, UpdatedAt: t.UpdatedAt, FileCount: t.FileCount, TotalBytes: t.TotalBytes,
+		Files: func(ctx context.Context) ([]addon.SkillFile, error) { return files(ctx, id) },
 	}
 }

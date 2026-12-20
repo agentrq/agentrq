@@ -58,6 +58,9 @@ type Controller interface {
 	PlanKeep(ctx context.Context, sel teamrepo.SkillsLeaving) (plan teamrepo.SkillCopies, written []string, err error)
 	// PurgeSkillBlobs deletes skill files nothing points at any more.
 	PurgeSkillBlobs(keys []string)
+	// GitFiles are a team skill's files as a Git Sync push writes them:
+	// those whose paths a skill may hold, with their content.
+	GitFiles(ctx context.Context, skillID int64) ([]addon.SkillFile, error)
 }
 
 // DefaultSkillsPerWorkspace is teams.maxSkillsPerWorkspace when it is not

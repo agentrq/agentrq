@@ -91,6 +91,9 @@ func migrateSchema(conn *gorm.DB) error {
 	if err := conn.AutoMigrate(migratedModels()...); err != nil {
 		return err
 	}
+	if err := handOverTeamSkills(conn); err != nil {
+		return err
+	}
 	// hook_registrations.token held the plain token before it was hashed, and
 	// is NOT NULL: left in place, every new registration would fail to insert.
 	// No release had it, so nothing in it is worth keeping.

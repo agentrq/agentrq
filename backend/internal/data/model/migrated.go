@@ -76,6 +76,8 @@ func Migrated() []any {
 		&WorkspaceShare{},
 		&TeamWorkspace{},
 		&TeamSkillChoice{},
+		&TeamSkill{},
+		&TeamSkillFile{},
 		&PanoDocShare{},
 		&TeamManagementActivity{},
 		&MemoryExclusion{},

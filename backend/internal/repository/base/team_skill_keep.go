@@ -5,7 +5,6 @@
 package base
 
 import (
-	"context"
 	"errors"
 	"sort"
 	"strings"
@@ -32,15 +31,6 @@ type (
 	// OwnSkillName is one of an account's skill names.
 	OwnSkillName = teamrepo.OwnSkillName
 )
-
-// TeamSkillToKeep is a team skill a workspace whose share is ending is opted
-// into: its owner keeps a copy, on in that workspace.
-type TeamSkillToKeep struct {
-	model.Skill       `gorm:"embedded"`
-	TeamWorkspaceName string
-	KeepWorkspaceID   int64
-	KeepUserID        int64
-}
 
 // TeamSkillCopies is what the people losing team skills keep, and what it
 // was planned from, which the change checks again under the team's lock,
@@ -121,17 +111,4 @@ func OwnSkillSums(s model.Skill, files []model.SkillFile) string {
 		return "link"
 	}
 	return "+" + SkillFileSums(files)
-}
-
-// ListTeamSkillsToKeep forwards to teamrepo.
-func (r *repository) ListTeamSkillsToKeep(ctx context.Context, sel TeamSkillsLeaving) ([]TeamSkillToKeep, error) {
-	rows, err := r.teams.ListSkillsToKeep(ctx, sel)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]TeamSkillToKeep, len(rows))
-	for i, row := range rows {
-		out[i] = TeamSkillToKeep{Skill: model.Skill(row.Skill), TeamWorkspaceName: row.TeamWorkspaceName, KeepWorkspaceID: row.KeepWorkspaceID, KeepUserID: row.KeepUserID}
-	}
-	return out, nil
 }

@@ -149,7 +149,7 @@ func TestKeepTeamSkills_LeavingAndTheLastMember(t *testing.T) {
 		t.Errorf("Bob kept %v, want deploy, lint, fresh and gone", got)
 	}
 	var left int64
-	e.db.Model(&model.Skill{}).Where("team_workspace_id <> 0").Count(&left)
+	e.db.Model(&model.TeamSkill{}).Count(&left)
 	if left != 0 || len(blobs) != 5 {
 		t.Errorf("%d team skills stay, and %d blobs are to purge; want none and the five team files", left, len(blobs))
 	}
@@ -219,17 +219,17 @@ func TestKeepTeamSkills_Failures(t *testing.T) {
 		break_ func(e *teamSkillEnv)
 	}{
 		{"listing the skills", func(e *teamSkillEnv) { failTeamSQL(e.db, "row", "keep_workspace_id", 0) }},
-		{"listing a team skill's files", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 0) }},
+		{"listing a team skill's files", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "addon_teams_skill_files", 0) }},
 		{"reading an own name", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "`skills`", 0) }},
 		{"listing an own skill's files", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 2) }},
 		{"reading a blob", func(e *teamSkillEnv) {
-			var f model.SkillFile
-			e.db.Joins("JOIN skills ON skills.id = skill_files.skill_id AND skills.name = ? AND skills.team_workspace_id <> 0", "notes").First(&f)
+			var f model.TeamSkillFile
+			e.db.Joins("JOIN addon_teams_skills ON addon_teams_skills.id = addon_teams_skill_files.skill_id AND addon_teams_skills.name = ?", "notes").First(&f)
 			_ = e.c.skillStorage.Delete(f.StorageID)
 		}},
 		{"renaming a copy", func(e *teamSkillEnv) {
-			var f model.SkillFile
-			e.db.Joins("JOIN skills ON skills.id = skill_files.skill_id AND skills.name = ? AND skills.team_workspace_id <> 0", "lint").First(&f)
+			var f model.TeamSkillFile
+			e.db.Joins("JOIN addon_teams_skills ON addon_teams_skills.id = addon_teams_skill_files.skill_id AND addon_teams_skills.name = ?", "lint").First(&f)
 			_ = e.c.skillStorage.Save(f.StorageID, "bm8gZnJvbnRtYXR0ZXI=") // "no frontmatter"
 		}},
 		{"writing a blob", func(e *teamSkillEnv) { e.c.skillStorage = &failingStorage{Service: e.c.skillStorage, failAfter: 1} }},

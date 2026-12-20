@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -59,8 +60,8 @@ func seedTeamSkills(t *testing.T, db *gorm.DB) {
 		{tsStyle, tsDocs, "style", "House style."}, {tsOps, tsInfra, "ops", "Run it."},
 	} {
 		rows = append(rows,
-			&model.Skill{ID: s.id, Name: s.name, Description: s.about, TeamWorkspaceID: s.tw, SourceType: "manual", CreatedAt: teamT0, UpdatedAt: teamT0, FileCount: 1},
-			&model.SkillFile{ID: s.id*10 + 1, SkillID: s.id, Path: "SKILL.md", StorageID: fmt.Sprintf("t-%d-skill", s.id), Version: 1, CreatedAt: teamT0, UpdatedAt: teamT0})
+			&teamrepo.Skill{ID: s.id, Name: s.name, Description: s.about, TeamWorkspaceID: s.tw, SourceType: "manual", CreatedAt: teamT0, UpdatedAt: teamT0, FileCount: 1},
+			&teamrepo.SkillFile{ID: s.id*10 + 1, SkillID: s.id, Path: "SKILL.md", StorageID: fmt.Sprintf("t-%d-skill", s.id), Version: 1, CreatedAt: teamT0, UpdatedAt: teamT0})
 	}
 	for _, row := range rows {
 		if err := db.Create(row).Error; err != nil {
@@ -78,7 +79,7 @@ func asMember(userID, teamID int64) TeamSkillAccess {
 }
 
 // teamSkillNames is the rows as "name:on", in order.
-func teamSkillNames(rows []TeamSkillRow) string {
+func teamSkillNames(rows []teamrepo.SkillRow) string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = fmt.Sprintf("%s:%v", r.Name, r.On)
@@ -96,10 +97,13 @@ func choices(db *gorm.DB) string {
 	return strings.Join(out, " ")
 }
 
+// skillExists is whether a skill of id is there, the team's or an
+// account's.
 func skillExists(db *gorm.DB, id int64) bool {
-	var n int64
-	db.Model(&model.Skill{}).Where("id = ?", id).Count(&n)
-	return n == 1
+	var team, own int64
+	db.Model(&teamrepo.Skill{}).Where("id = ?", id).Count(&team)
+	db.Model(&model.Skill{}).Where("id = ?", id).Count(&own)
+	return team+own == 1
 }
 
 // A workspace reaches the skills of the team workspaces it is shared into,
@@ -110,7 +114,7 @@ func TestAWorkspaceReachesItsTeamWorkspacesSkills(t *testing.T) {
 		seedTeamSkills(t, db)
 		ctx := context.Background()
 		list := func(ws int64, q string, onlyOn bool) string {
-			rows, err := r.ListWorkspaceTeamSkills(ctx, ws, q, onlyOn)
+			rows, err := teamSkills(r).ListWorkspaceTeamSkills(ctx, ws, q, onlyOn)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,11 +150,11 @@ func TestAWorkspaceReachesItsTeamWorkspacesSkills(t *testing.T) {
 			t.Errorf("opted into style, 201's agent sees %q", got)
 		}
 
-		row, err := r.GetWorkspaceTeamSkill(ctx, 100, "review")
+		row, err := teamSkills(r).GetWorkspaceTeamSkill(ctx, 100, "review")
 		if err != nil || row.ID != tsReview || row.On || row.TeamID != 1 || row.TeamWorkspaceName != "backend" {
 			t.Errorf("review from 100 reads %+v (%v)", row, err)
 		}
-		if _, err := r.GetWorkspaceTeamSkill(ctx, 100, "style"); !errors.Is(err, ErrNotFound) {
+		if _, err := teamSkills(r).GetWorkspaceTeamSkill(ctx, 100, "style"); !errors.Is(err, ErrNotFound) {
 			t.Errorf("another team workspace's skill read %v, want not found", err)
 		}
 
@@ -167,11 +171,11 @@ func TestTheTeamWorkspacesAWorkspaceIsSharedInto(t *testing.T) {
 		seedTeamSkills(t, db)
 		db.Create(&model.WorkspaceShare{ID: 6, TeamID: 1, WorkspaceID: 200, UserID: tsBob, TeamWorkspaceID: tsDocs})
 		db.Model(&model.WorkspaceShare{}).Where("id = 6").Update("team_id", 3)
-		got, err := r.ListWorkspaceTeamWorkspaces(context.Background(), 200)
+		got, err := teamSkills(r).ListWorkspaceTeamWorkspaces(context.Background(), 200)
 		if err != nil || len(got) != 1 || got[0] != (WorkspaceTeamWorkspace{ID: tsBackend, Name: "backend", TeamID: 1, TeamName: "core"}) {
 			t.Errorf("200 is shared into %+v (%v), want backend in core alone: Bob is in no team 3", got, err)
 		}
-		if got, _ := r.ListWorkspaceTeamWorkspaces(context.Background(), 104); len(got) != 0 {
+		if got, _ := teamSkills(r).ListWorkspaceTeamWorkspaces(context.Background(), 104); len(got) != 0 {
 			t.Errorf("an archived workspace is shared into %+v", got)
 		}
 	})
@@ -183,7 +187,7 @@ func TestAMemberReadsTheTeamsSkills(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		seedTeamSkills(t, db)
 		ctx := context.Background()
-		rows, err := r.ListTeamWorkspaceSkills(ctx, tsBob, 1, tsBackend)
+		rows, err := teamSkills(r).ListTeamWorkspaceSkills(ctx, tsBob, 1, tsBackend)
 		if err != nil || teamSkillNames(rows) != "deploy:true review:true" {
 			t.Errorf("Bob lists %q (%v)", teamSkillNames(rows), err)
 		}
@@ -192,23 +196,23 @@ func TestAMemberReadsTheTeamsSkills(t *testing.T) {
 			"another team's team workspace":   {tsBob, 1, tsInfra},
 			"a team workspace not the team's": {tsCarol, 2, tsBackend},
 		} {
-			if _, err := r.ListTeamWorkspaceSkills(ctx, c.user, c.team, c.tw); !errors.Is(err, ErrNotFound) {
+			if _, err := teamSkills(r).ListTeamWorkspaceSkills(ctx, c.user, c.team, c.tw); !errors.Is(err, ErrNotFound) {
 				t.Errorf("%s: %v, want not found", name, err)
 			}
 		}
-		row, err := r.GetTeamSkill(ctx, tsBob, 1, tsDeploy)
+		row, err := teamSkills(r).GetTeamSkill(ctx, tsBob, 1, tsDeploy)
 		if err != nil || row.Name != "deploy" || !row.On || row.TeamWorkspaceName != "backend" {
 			t.Errorf("Bob reads deploy as %+v (%v)", row, err)
 		}
-		if _, err := r.GetTeamSkill(ctx, tsCarol, 1, tsDeploy); !errors.Is(err, ErrNotFound) {
+		if _, err := teamSkills(r).GetTeamSkill(ctx, tsCarol, 1, tsDeploy); !errors.Is(err, ErrNotFound) {
 			t.Errorf("Carol reads deploy: %v", err)
 		}
 	})
 }
 
-func newTeamSkill(id, tw int64, name string) (model.Skill, []model.SkillFile) {
-	return model.Skill{ID: id, Name: name, Description: "d", TeamWorkspaceID: tw, SourceType: "manual", CreatedAt: teamT0, UpdatedAt: teamT0},
-		[]model.SkillFile{{ID: id*10 + 1, Path: "SKILL.md", StorageID: fmt.Sprintf("t-%d", id), SizeBytes: 5, Version: 1, CreatedAt: teamT0, UpdatedAt: teamT0}}
+func newTeamSkill(id, tw int64, name string) (teamrepo.Skill, []teamrepo.SkillFile) {
+	return teamrepo.Skill{ID: id, Name: name, Description: "d", TeamWorkspaceID: tw, SourceType: "manual", CreatedAt: teamT0, UpdatedAt: teamT0},
+		[]teamrepo.SkillFile{{ID: id*10 + 1, Path: "SKILL.md", StorageID: fmt.Sprintf("t-%d", id), SizeBytes: 5, Version: 1, CreatedAt: teamT0, UpdatedAt: teamT0}}
 }
 
 // A new team skill is made from a workspace shared into its team workspace
@@ -218,7 +222,7 @@ func TestCreatingATeamSkill(t *testing.T) {
 		seedTeamSkills(t, db)
 		ctx := context.Background()
 		s, files := newTeamSkill(700, tsBackend, "lint")
-		got, teamID, err := r.CreateTeamSkill(ctx, fromWorkspace(200), s, files, 3)
+		got, teamID, err := teamSkills(r).CreateTeamSkill(ctx, fromWorkspace(200), s, files, 3)
 		if err != nil || teamID != 1 || got.FileCount != 1 || got.TotalBytes != 5 {
 			t.Fatalf("Bob's agent made %+v in team %d (%v)", got, teamID, err)
 		}
@@ -232,17 +236,17 @@ func TestCreatingATeamSkill(t *testing.T) {
 		}
 
 		s, files = newTeamSkill(701, tsBackend, "fmt")
-		if _, _, err := r.CreateTeamSkill(ctx, asMember(tsAlice, 1), s, files, 3); !errors.Is(err, ErrTeamSkillCap) {
+		if _, _, err := teamSkills(r).CreateTeamSkill(ctx, asMember(tsAlice, 1), s, files, 3); !errors.Is(err, ErrTeamSkillCap) {
 			t.Errorf("a fourth skill under a cap of 3: %v", err)
 		}
-		if _, _, err := r.CreateTeamSkill(ctx, asMember(tsAlice, 1), s, files, 0); err != nil {
+		if _, _, err := teamSkills(r).CreateTeamSkill(ctx, asMember(tsAlice, 1), s, files, 0); err != nil {
 			t.Errorf("no cap refused a skill: %v", err)
 		}
 		if want := `teamSkill.created 10 {"skill":"fmt","teamWorkspace":"backend"}`; lastActivity(db, 1) != want {
 			t.Errorf("a member's create recorded %q", lastActivity(db, 1))
 		}
 		s, files = newTeamSkill(702, tsBackend, "deploy")
-		if _, _, err := r.CreateTeamSkill(ctx, asMember(tsAlice, 1), s, files, 0); !errors.Is(err, gorm.ErrDuplicatedKey) {
+		if _, _, err := teamSkills(r).CreateTeamSkill(ctx, asMember(tsAlice, 1), s, files, 0); !errors.Is(err, gorm.ErrDuplicatedKey) {
 			t.Errorf("a second deploy: %v", err)
 		}
 		for name, c := range map[string]struct {
@@ -255,7 +259,7 @@ func TestCreatingATeamSkill(t *testing.T) {
 			"a team workspace not there":   {asMember(tsAlice, 1), 999},
 		} {
 			s, files = newTeamSkill(703, c.tw, "new")
-			if _, _, err := r.CreateTeamSkill(ctx, c.a, s, files, 0); !errors.Is(err, ErrNotFound) {
+			if _, _, err := teamSkills(r).CreateTeamSkill(ctx, c.a, s, files, 0); !errors.Is(err, ErrNotFound) {
 				t.Errorf("%s: %v, want not found", name, err)
 			}
 		}
@@ -271,47 +275,47 @@ func TestWritingATeamSkillsFiles(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		seedTeamSkills(t, db)
 		ctx := context.Background()
-		s := model.Skill{ID: tsDeploy, Name: "deploy", Description: "Ship it, carefully.", SourceType: "manual", UpdatedAt: teamT0}
-		f := model.SkillFile{ID: 9001, Path: "SKILL.md", StorageID: "t-new", SizeBytes: 9, UpdatedAt: teamT0}
+		s := teamrepo.Skill{ID: tsDeploy, Name: "deploy", Description: "Ship it, carefully.", SourceType: "manual", UpdatedAt: teamT0}
+		f := teamrepo.SkillFile{ID: 9001, Path: "SKILL.md", StorageID: "t-new", SizeBytes: 9, UpdatedAt: teamT0}
 		one := int64(1)
-		saved, stored, replaced, err := r.UpsertTeamSkillFile(ctx, fromWorkspace(200), s, f, &one)
+		saved, stored, replaced, err := teamSkills(r).UpsertTeamSkillFile(ctx, fromWorkspace(200), s, f, &one)
 		if err != nil || stored.Version != 2 || replaced != fmt.Sprintf("t-%d-skill", tsDeploy) || saved.TeamWorkspaceID != tsBackend || saved.Description != "Ship it, carefully." {
 			t.Fatalf("Bob's agent wrote %+v %+v, replacing %q (%v)", saved, stored, replaced, err)
 		}
-		if _, _, _, err := r.UpsertTeamSkillFile(ctx, asMember(tsAlice, 1), s, f, &one); !errors.Is(err, ErrVersionConflict) {
+		if _, _, _, err := teamSkills(r).UpsertTeamSkillFile(ctx, asMember(tsAlice, 1), s, f, &one); !errors.Is(err, ErrVersionConflict) {
 			t.Errorf("a write on a stale version: %v", err)
 		}
-		g := model.SkillFile{ID: 9002, Path: "notes.md", StorageID: "t-notes", SizeBytes: 3, UpdatedAt: teamT0}
-		if _, stored, _, err := r.UpsertTeamSkillFile(ctx, asMember(tsAlice, 1), s, g, nil); err != nil || stored.Version != 1 {
+		g := teamrepo.SkillFile{ID: 9002, Path: "notes.md", StorageID: "t-notes", SizeBytes: 3, UpdatedAt: teamT0}
+		if _, stored, _, err := teamSkills(r).UpsertTeamSkillFile(ctx, asMember(tsAlice, 1), s, g, nil); err != nil || stored.Version != 1 {
 			t.Errorf("a member adding a file: %+v %v", stored, err)
 		}
-		saved, storageID, err := r.DeleteTeamSkillFile(ctx, fromWorkspace(100), s, "notes.md")
+		saved, storageID, err := teamSkills(r).DeleteTeamSkillFile(ctx, fromWorkspace(100), s, "notes.md")
 		if err != nil || storageID != "t-notes" || saved.FileCount != 1 {
 			t.Errorf("deleting notes.md gave %+v %q (%v)", saved, storageID, err)
 		}
 
 		db.Create(&model.TeamSkillChoice{ID: 1, SkillID: tsDeploy, WorkspaceID: 100, UserID: tsAlice, Off: true})
-		if _, _, _, err := r.UpsertTeamSkillFile(ctx, fromWorkspace(100), s, g, nil); !errors.Is(err, ErrTeamSkillOff) {
+		if _, _, _, err := teamSkills(r).UpsertTeamSkillFile(ctx, fromWorkspace(100), s, g, nil); !errors.Is(err, ErrTeamSkillOff) {
 			t.Errorf("a write from a workspace opted out: %v", err)
 		}
-		if _, _, err := r.DeleteTeamSkillFile(ctx, fromWorkspace(100), s, "SKILL.md"); !errors.Is(err, ErrTeamSkillOff) {
+		if _, _, err := teamSkills(r).DeleteTeamSkillFile(ctx, fromWorkspace(100), s, "SKILL.md"); !errors.Is(err, ErrTeamSkillOff) {
 			t.Errorf("a delete from a workspace opted out: %v", err)
 		}
-		if _, _, err := r.DeleteTeamSkillFile(ctx, fromWorkspace(201), s, "SKILL.md"); !errors.Is(err, ErrNotFound) {
+		if _, _, err := teamSkills(r).DeleteTeamSkillFile(ctx, fromWorkspace(201), s, "SKILL.md"); !errors.Is(err, ErrNotFound) {
 			t.Errorf("a delete from a workspace in another team workspace: %v", err)
 		}
-		if _, _, _, err := r.UpsertTeamSkillFile(ctx, asMember(tsAlice, 1), model.Skill{ID: 4242}, g, nil); !errors.Is(err, ErrNotFound) {
+		if _, _, _, err := teamSkills(r).UpsertTeamSkillFile(ctx, asMember(tsAlice, 1), teamrepo.Skill{ID: 4242}, g, nil); !errors.Is(err, ErrNotFound) {
 			t.Errorf("a write to no skill: %v", err)
 		}
 
 		// A re-import replaces every file, keeping where the skill is.
-		files := []model.SkillFile{{ID: 9003, Path: "SKILL.md", StorageID: "t-imported", SizeBytes: 4, CreatedAt: teamT0, UpdatedAt: teamT0}}
-		re := model.Skill{ID: tsReview, Name: "review", Description: "Imported.", SourceType: "github", UpdatedAt: teamT0}
-		got, dropped, err := r.ReplaceTeamSkill(ctx, asMember(tsBob, 1), re, files)
+		files := []teamrepo.SkillFile{{ID: 9003, Path: "SKILL.md", StorageID: "t-imported", SizeBytes: 4, CreatedAt: teamT0, UpdatedAt: teamT0}}
+		re := teamrepo.Skill{ID: tsReview, Name: "review", Description: "Imported.", SourceType: "github", UpdatedAt: teamT0}
+		got, dropped, err := teamSkills(r).ReplaceTeamSkill(ctx, asMember(tsBob, 1), re, files)
 		if err != nil || got.TeamWorkspaceID != tsBackend || got.CreatedAt.IsZero() || len(dropped) != 1 || dropped[0] != fmt.Sprintf("t-%d-skill", tsReview) {
 			t.Errorf("a re-import gave %+v, dropping %v (%v)", got, dropped, err)
 		}
-		if _, _, err := r.ReplaceTeamSkill(ctx, asMember(tsCarol, 1), re, files); !errors.Is(err, ErrNotFound) {
+		if _, _, err := teamSkills(r).ReplaceTeamSkill(ctx, asMember(tsCarol, 1), re, files); !errors.Is(err, ErrNotFound) {
 			t.Errorf("a re-import by someone outside the team: %v", err)
 		}
 	})
@@ -323,14 +327,14 @@ func TestOptingInAndOutAndDeleting(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		seedTeamSkills(t, db)
 		ctx := context.Background()
-		teamID, err := r.SetTeamSkillChoice(ctx, fromWorkspace(201), model.TeamSkillChoice{ID: 1, SkillID: tsStyle, UserID: tsBob})
+		teamID, err := teamSkills(r).SetTeamSkillChoice(ctx, fromWorkspace(201), model.TeamSkillChoice{ID: 1, SkillID: tsStyle, UserID: tsBob})
 		if err != nil || teamID != 1 || choices(db) != "520@201:true" {
 			t.Fatalf("opting 201 into style: %d %v, choices %q", teamID, err, choices(db))
 		}
 		if want := `teamSkill.optedIn 11 ws:201 {"skill":"style","teamWorkspace":"docs"}`; lastActivity(db, 1) != want {
 			t.Errorf("recorded %q", lastActivity(db, 1))
 		}
-		if _, err := r.SetTeamSkillChoice(ctx, fromWorkspace(201), model.TeamSkillChoice{ID: 2, SkillID: tsStyle, UserID: tsBob, Off: true}); err != nil || choices(db) != "520@201:false" {
+		if _, err := teamSkills(r).SetTeamSkillChoice(ctx, fromWorkspace(201), model.TeamSkillChoice{ID: 2, SkillID: tsStyle, UserID: tsBob, Off: true}); err != nil || choices(db) != "520@201:false" {
 			t.Errorf("opting back out: %v, choices %q", err, choices(db))
 		}
 		if !strings.HasPrefix(lastActivity(db, 1), "teamSkill.optedOut 11 ws:201") {
@@ -342,19 +346,19 @@ func TestOptingInAndOutAndDeleting(t *testing.T) {
 			"a skill of a team workspace it is not shared into": {200, tsStyle},
 			"an account's skill": {200, 4242},
 		} {
-			if _, err := r.SetTeamSkillChoice(ctx, fromWorkspace(c.ws), model.TeamSkillChoice{ID: 3, SkillID: c.skill}); !errors.Is(err, ErrNotFound) {
+			if _, err := teamSkills(r).SetTeamSkillChoice(ctx, fromWorkspace(c.ws), model.TeamSkillChoice{ID: 3, SkillID: c.skill}); !errors.Is(err, ErrNotFound) {
 				t.Errorf("%s: %v", name, err)
 			}
 		}
 
-		teamID, storageIDs, err := r.DeleteTeamSkill(ctx, asMember(tsBob, 1), tsStyle)
+		teamID, storageIDs, err := teamSkills(r).DeleteTeamSkill(ctx, asMember(tsBob, 1), tsStyle)
 		if err != nil || teamID != 1 || len(storageIDs) != 1 || skillExists(db, tsStyle) || choices(db) != "" {
 			t.Errorf("Bob deleting style: %d %v %v; still there %v, choices %q", teamID, storageIDs, err, skillExists(db, tsStyle), choices(db))
 		}
 		if want := `teamSkill.deleted 11 {"skill":"style","teamWorkspace":"docs"}`; lastActivity(db, 1) != want {
 			t.Errorf("recorded %q", lastActivity(db, 1))
 		}
-		if _, _, err := r.DeleteTeamSkill(ctx, asMember(tsCarol, 1), tsDeploy); !errors.Is(err, ErrNotFound) {
+		if _, _, err := teamSkills(r).DeleteTeamSkill(ctx, asMember(tsCarol, 1), tsDeploy); !errors.Is(err, ErrNotFound) {
 			t.Errorf("Carol deleting deploy: %v", err)
 		}
 	})
@@ -368,7 +372,7 @@ func TestAnAgentsDeleteOptsOut(t *testing.T) {
 		ctx := context.Background()
 		optOut := func(ws, user int64) (bool, []string) {
 			t.Helper()
-			teamID, gone, ids, err := r.OptOutTeamSkill(ctx, fromWorkspace(ws), model.TeamSkillChoice{ID: testIDs(), SkillID: tsDeploy, UserID: user})
+			teamID, gone, ids, err := teamSkills(r).OptOutTeamSkill(ctx, fromWorkspace(ws), model.TeamSkillChoice{ID: testIDs(), SkillID: tsDeploy, UserID: user})
 			if err != nil || teamID != 1 {
 				t.Fatalf("%d opting out: %d %v", ws, teamID, err)
 			}
@@ -380,7 +384,7 @@ func TestAnAgentsDeleteOptsOut(t *testing.T) {
 		if gone, _ := optOut(200, tsBob); gone {
 			t.Error("deploy went while the archived 104 is still opted in")
 		}
-		if _, _, _, err := r.OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: testIDs(), SkillID: tsDeploy}); !errors.Is(err, ErrTeamSkillOff) {
+		if _, _, _, err := teamSkills(r).OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: testIDs(), SkillID: tsDeploy}); !errors.Is(err, ErrTeamSkillOff) {
 			t.Errorf("opting out twice: %v", err)
 		}
 		db.Model(&model.WorkspaceShare{}).Where("id = 4").Update("manual_team_skills", true)
@@ -413,19 +417,22 @@ func TestGivingASkillToTheTeam(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		files := []model.SkillFile{{ID: 8001, Path: "SKILL.md", StorageID: "t-lint"}}
-		teamID, replaced, err := r.GiveSkillToTeam(ctx, fromWorkspace(100), tsAlice, 800, tsBackend, files, 3)
+		files := []teamrepo.SkillFile{{ID: 8001, Path: "SKILL.md", StorageID: "t-lint"}}
+		teamID, replaced, err := teamSkills(r).GiveSkillToTeam(ctx, fromWorkspace(100), DeleteAccountSkill, tsAlice, 800, tsBackend, files, 3)
 		if err != nil || teamID != 1 || len(replaced) != 1 || replaced[0] != "u-lint" {
 			t.Fatalf("giving lint: %d %v %v", teamID, replaced, err)
 		}
-		var s model.Skill
+		var s teamrepo.Skill
 		db.First(&s, 800)
-		var f model.SkillFile
+		var f teamrepo.SkillFile
 		db.First(&f, 8001)
-		var on int64
+		var on, own, ownFiles int64
 		db.Model(&model.WorkspaceSkill{}).Where("skill_id = 800").Count(&on)
-		if s.UserID != 0 || s.TeamWorkspaceID != tsBackend || s.Disabled || f.StorageID != "t-lint" || f.Version != 3 || on != 0 {
-			t.Errorf("lint is now %+v, its file %+v, on in %d workspaces", s, f, on)
+		db.Model(&model.Skill{}).Where("id = 800").Count(&own)
+		db.Model(&model.SkillFile{}).Where("skill_id = 800").Count(&ownFiles)
+		if s.TeamWorkspaceID != tsBackend || s.Name != "lint" || !s.CreatedAt.Equal(teamT0) || s.FileCount != 1 ||
+			f.StorageID != "t-lint" || f.Version != 3 || f.Path != "SKILL.md" || on != 0 || own != 0 || ownFiles != 0 {
+			t.Errorf("lint is now %+v, its file %+v, on in %d workspaces, %d account rows, %d account files", s, f, on, own, ownFiles)
 		}
 		if want := `teamSkill.given 10 ws:100 {"skill":"lint","teamWorkspace":"backend"}`; lastActivity(db, 1) != want {
 			t.Errorf("recorded %q", lastActivity(db, 1))
@@ -442,9 +449,21 @@ func TestGivingASkillToTheTeam(t *testing.T) {
 			"a team workspace it is not shared into": {801, tsDocs, 0, ErrNotFound},
 			"no team workspace":                      {801, 999, 0, ErrNotFound},
 		} {
-			if _, _, err := r.GiveSkillToTeam(ctx, fromWorkspace(100), tsAlice, c.skill, c.tw, nil, c.cap); !errors.Is(err, c.want) {
+			if _, _, err := teamSkills(r).GiveSkillToTeam(ctx, fromWorkspace(100), DeleteAccountSkill, tsAlice, c.skill, c.tw, nil, c.cap); !errors.Is(err, c.want) {
 				t.Errorf("%s: %v, want %v", name, err, c.want)
 			}
+		}
+		// Files that are no longer the skill's, as when one was added since
+		// they were read, move nothing.
+		db.Create(&model.Skill{ID: 803, UserID: tsAlice, Name: "fmt", SourceType: "manual"})
+		db.Create(&model.SkillFile{ID: 8031, SkillID: 803, Path: "SKILL.md", StorageID: "u-fmt"})
+		for _, files := range [][]teamrepo.SkillFile{nil, {{Path: "README.md", StorageID: "t-fmt"}}, {{Path: "SKILL.md"}, {Path: "README.md"}}} {
+			if _, _, err := teamSkills(r).GiveSkillToTeam(ctx, fromWorkspace(100), DeleteAccountSkill, tsAlice, 803, tsBackend, files, 0); !errors.Is(err, ErrVersionConflict) {
+				t.Errorf("giving fmt with %+v: %v, want a version conflict", files, err)
+			}
+		}
+		if !skillExists(db, 803) {
+			t.Error("a refused give moved fmt")
 		}
 	})
 }
@@ -462,15 +481,15 @@ func TestTurningAutoOptInOffKeepsTodaysSkillsOn(t *testing.T) {
 		if err != nil || choices(db) != "500@100:true 501@100:false" {
 			t.Fatalf("auto opt-in off: %v, choices %q", err, choices(db))
 		}
-		rows, _ := r.ListWorkspaceTeamSkills(ctx, 100, "", false)
+		rows, _ := teamSkills(r).ListWorkspaceTeamSkills(ctx, 100, "", false)
 		if teamSkillNames(rows) != "deploy:true review:false" {
 			t.Errorf("after turning auto opt-in off, 100 reads %q", teamSkillNames(rows))
 		}
 		s, files := newTeamSkill(700, tsBackend, "lint")
-		if _, _, err := r.CreateTeamSkill(ctx, asMember(tsBob, 1), s, files, 0); err != nil {
+		if _, _, err := teamSkills(r).CreateTeamSkill(ctx, asMember(tsBob, 1), s, files, 0); err != nil {
 			t.Fatal(err)
 		}
-		rows, _ = r.ListWorkspaceTeamSkills(ctx, 100, "", false)
+		rows, _ = teamSkills(r).ListWorkspaceTeamSkills(ctx, 100, "", false)
 		if teamSkillNames(rows) != "deploy:true lint:false review:false" {
 			t.Errorf("a later skill reads %q from 100, want it off", teamSkillNames(rows))
 		}
@@ -478,7 +497,7 @@ func TestTurningAutoOptInOffKeepsTodaysSkillsOn(t *testing.T) {
 		if _, _, err := r.SetWorkspaceShare(ctx, share, tw, testIDs, v, act()); err != nil || choices(db) != "500@100:true 501@100:false" {
 			t.Errorf("auto opt-in back on: %v, choices %q", err, choices(db))
 		}
-		rows, _ = r.ListWorkspaceTeamSkills(ctx, 100, "", false)
+		rows, _ = teamSkills(r).ListWorkspaceTeamSkills(ctx, 100, "", false)
 		if teamSkillNames(rows) != "deploy:true lint:true review:false" {
 			t.Errorf("auto opt-in back on reads %q", teamSkillNames(rows))
 		}
@@ -506,7 +525,7 @@ func TestChoicesGoWithTheirWorkspaceAndSkill(t *testing.T) {
 		if choices(db) != "500@100:true 501@100:true" {
 			t.Errorf("after deleting 200, choices are %q", choices(db))
 		}
-		if _, err := r.DeleteSkill(context.Background(), tsDeploy); err != nil || choices(db) != "501@100:true" {
+		if _, _, err := teamSkills(r).DeleteTeamSkill(context.Background(), asMember(tsAlice, 1), tsDeploy); err != nil || choices(db) != "501@100:true" {
 			t.Errorf("after deleting deploy (%v), choices are %q", err, choices(db))
 		}
 	})
@@ -521,9 +540,9 @@ func TestTheCapHoldsUnderParallelCreates(t *testing.T) {
 		for i := range 8 {
 			go func() {
 				s, files := newTeamSkill(int64(900+i), tsBackend, fmt.Sprintf("s%d", i))
-				_, _, err := r.CreateTeamSkill(context.Background(), asMember(tsAlice, 1), s, files, 3)
+				_, _, err := teamSkills(r).CreateTeamSkill(context.Background(), asMember(tsAlice, 1), s, files, 3)
 				for err != nil && !errors.Is(err, ErrTeamSkillCap) && strings.Contains(strings.ToLower(err.Error()), "lock") {
-					_, _, err = r.CreateTeamSkill(context.Background(), asMember(tsAlice, 1), s, files, 3)
+					_, _, err = teamSkills(r).CreateTeamSkill(context.Background(), asMember(tsAlice, 1), s, files, 3)
 				}
 				errs <- err
 			}()
@@ -540,7 +559,7 @@ func TestTheCapHoldsUnderParallelCreates(t *testing.T) {
 			}
 		}
 		var n int64
-		db.Model(&model.Skill{}).Where("team_workspace_id = ?", tsBackend).Count(&n)
+		db.Model(&teamrepo.Skill{}).Where("team_workspace_id = ?", tsBackend).Count(&n)
 		sort.Strings(made)
 		if len(made) != 1 || n != 3 {
 			t.Errorf("%d creates won and the team workspace holds %d skills, want 1 and 3", len(made), n)
@@ -552,17 +571,15 @@ func TestTheCapHoldsUnderParallelCreates(t *testing.T) {
 // leaves nothing of it behind.
 func TestTeamSkillChangesFailWithTheirStatements(t *testing.T) {
 	ctx := context.Background()
-	deploy := model.Skill{ID: tsDeploy, Name: "deploy", SourceType: "manual", UpdatedAt: teamT0}
-	newFile := model.SkillFile{ID: 9002, Path: "notes.md", StorageID: "t-notes", UpdatedAt: teamT0}
+	deploy := teamrepo.Skill{ID: tsDeploy, Name: "deploy", SourceType: "manual", UpdatedAt: teamT0}
+	newFile := teamrepo.SkillFile{ID: 9002, Path: "notes.md", StorageID: "t-notes", UpdatedAt: teamT0}
 	create := func(r Repository, a TeamSkillAccess, maxSkills int) error {
 		s, files := newTeamSkill(700, tsBackend, "lint")
-		_, _, err := r.CreateTeamSkill(ctx, a, s, files, maxSkills)
+		_, _, err := teamSkills(r).CreateTeamSkill(ctx, a, s, files, maxSkills)
 		return err
 	}
 	give := func(t *testing.T, db *gorm.DB, r Repository) error {
-		db.Create(&model.Skill{ID: 800, UserID: tsAlice, Name: "lint", SourceType: "manual"})
-		db.Create(&model.SkillFile{ID: 8001, SkillID: 800, Path: "SKILL.md", StorageID: "u-lint"})
-		_, _, err := r.GiveSkillToTeam(ctx, fromWorkspace(100), tsAlice, 800, tsBackend, []model.SkillFile{{ID: 8001, StorageID: "t-lint"}}, 0)
+		_, _, err := teamSkills(r).GiveSkillToTeam(ctx, fromWorkspace(100), DeleteAccountSkill, tsAlice, 800, tsBackend, []teamrepo.SkillFile{{ID: 8001, Path: "SKILL.md", StorageID: "t-lint"}}, 0)
 		return err
 	}
 	manual := func(r Repository) error {
@@ -577,52 +594,58 @@ func TestTeamSkillChangesFailWithTheirStatements(t *testing.T) {
 	}{
 		{"locking the team workspace", "raw", "", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return create(r, fromWorkspace(200), 0) }},
 		{"reaching the team workspace", "row", "sh", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return create(r, fromWorkspace(200), 0) }},
-		{"counting against the cap", "query", "skills", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return create(r, asMember(tsAlice, 1), 9) }},
-		{"storing the first files", "create", "skill_files", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return create(r, asMember(tsAlice, 1), 0) }},
-		{"checking the workspace is opted in", "query", "skills", 1, func(t *testing.T, db *gorm.DB, r Repository) error {
-			_, _, _, err := r.UpsertTeamSkillFile(ctx, fromWorkspace(200), deploy, newFile, nil)
+		{"counting against the cap", "query", "addon_teams_skills", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return create(r, asMember(tsAlice, 1), 9) }},
+		{"storing the first files", "create", "addon_teams_skill_files", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return create(r, asMember(tsAlice, 1), 0) }},
+		{"checking the workspace is opted in", "query", "addon_teams_skills", 1, func(t *testing.T, db *gorm.DB, r Repository) error {
+			_, _, _, err := teamSkills(r).UpsertTeamSkillFile(ctx, fromWorkspace(200), deploy, newFile, nil)
 			return err
 		}},
-		{"deleting the skill", "delete", "skill_files", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
-			_, _, err := r.DeleteTeamSkill(ctx, asMember(tsAlice, 1), tsDeploy)
+		{"deleting the skill", "delete", "addon_teams_skill_files", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
+			_, _, err := teamSkills(r).DeleteTeamSkill(ctx, asMember(tsAlice, 1), tsDeploy)
 			return err
 		}},
 		{"storing a choice", "create", "addon_teams_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
-			_, err := r.SetTeamSkillChoice(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
+			_, err := teamSkills(r).SetTeamSkillChoice(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
 			return err
 		}},
 		{"opting out", "create", "addon_teams_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
-			_, _, _, err := r.OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
+			_, _, _, err := teamSkills(r).OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
 			return err
 		}},
 		{"recording the opt-out", "create", "addon_teams_management_activities", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
-			_, _, _, err := r.OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
+			_, _, _, err := teamSkills(r).OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
 			return err
 		}},
 		{"counting who is still opted in", "query", "sh", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
-			_, _, _, err := r.OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
+			_, _, _, err := teamSkills(r).OptOutTeamSkill(ctx, fromWorkspace(100), model.TeamSkillChoice{ID: 1, SkillID: tsDeploy})
 			return err
 		}},
-		{"deleting the skill nobody uses", "delete", "skill_files", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
-			_, _, _, err := r.OptOutTeamSkill(ctx, fromWorkspace(201), model.TeamSkillChoice{ID: 2, SkillID: tsStyle})
+		{"deleting the skill nobody uses", "delete", "addon_teams_skill_files", 0, func(t *testing.T, db *gorm.DB, r Repository) error {
+			_, _, _, err := teamSkills(r).OptOutTeamSkill(ctx, fromWorkspace(201), model.TeamSkillChoice{ID: 2, SkillID: tsStyle})
 			return err
 		}},
 		{"reading the files given", "query", "skill_files", 0, give},
-		{"moving the files given", "update", "skill_files", 0, give},
 		{"taking the skill off the account's workspaces", "delete", "workspace_skills", 0, give},
-		{"listing the skills on now", "query", "skills", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return manual(r) }},
+		{"deleting the account's skill", "delete", "skills", 0, give},
+		{"making the team's skill", "create", "addon_teams_skills", 0, give},
+		{"making the team's files", "create", "addon_teams_skill_files", 0, give},
+		{"listing the skills on now", "query", "addon_teams_skills", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return manual(r) }},
 		{"keeping the skills on now", "create", "addon_teams_skill_choices", 0, func(t *testing.T, db *gorm.DB, r Repository) error { return manual(r) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 				seedTeamSkills(t, db)
 				db.Create(&model.TeamSkillChoice{ID: 99, SkillID: tsStyle, WorkspaceID: 201, UserID: tsBob})
+				// Alice's own lint, for give.
+				db.Create(&model.Skill{ID: 800, UserID: tsAlice, Name: "lint", SourceType: "manual"})
+				db.Create(&model.SkillFile{ID: 8001, SkillID: 800, Path: "SKILL.md", StorageID: "u-lint"})
 				// Read past the failing statements, which raw SQL is not.
 				state := func() string {
-					var n, choices int64
-					db.Raw("SELECT COUNT(*) FROM skills WHERE team_workspace_id <> 0").Scan(&n)
+					var n, own, choices int64
+					db.Raw("SELECT COUNT(*) FROM addon_teams_skills").Scan(&n)
+					db.Raw("SELECT COUNT(*) FROM skills").Scan(&own)
 					db.Raw("SELECT COUNT(*) FROM addon_teams_skill_choices WHERE off = ?", true).Scan(&choices)
-					return fmt.Sprintf("%d team skills, %d opted out", n, choices)
+					return fmt.Sprintf("%d team skills, %d account skills, %d opted out", n, own, choices)
 				}
 				before := state()
 				failTeamStatement(t, db, c.kind, c.table, c.skip)
@@ -640,7 +663,7 @@ func TestTeamSkillChangesFailWithTheirStatements(t *testing.T) {
 func TestDeletingAMissingTeamSkillFile(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		seedTeamSkills(t, db)
-		if _, _, err := r.DeleteTeamSkillFile(context.Background(), asMember(tsAlice, 1), model.Skill{ID: tsDeploy}, "nope.md"); !errors.Is(err, ErrNotFound) {
+		if _, _, err := teamSkills(r).DeleteTeamSkillFile(context.Background(), asMember(tsAlice, 1), teamrepo.Skill{ID: tsDeploy}, "nope.md"); !errors.Is(err, ErrNotFound) {
 			t.Errorf("deleting a file not there: %v", err)
 		}
 	})
@@ -659,3 +682,6 @@ func TestDeletingAWorkspaceFailsWithItsChoices(t *testing.T) {
 		}
 	})
 }
+
+// teamSkills is r's team skill store, the Teams add-on's.
+func teamSkills(r Repository) *teamrepo.Repo { return r.(*repository).teams }

@@ -23,6 +23,7 @@ type TeamSkills interface {
 	SaveWorkspaceTeamSkillFile(ctx context.Context, req entity.SaveWorkspaceTeamSkillFileRequest) (*entity.TeamSkillFileResponse, error)
 	DeleteWorkspaceTeamSkill(ctx context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.OptOutTeamSkillResponse, error)
 	DeleteWorkspaceTeamSkillFile(ctx context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.TeamSkill, error)
+	GitFiles(ctx context.Context, skillID int64) ([]addon.SkillFile, error)
 }
 
 // The skills tool's save fields that place a new skill in a team workspace.

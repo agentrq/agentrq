@@ -15,16 +15,12 @@ import (
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
-// Skill is a team workspace's skill, a row of the server's skills table:
-// the same columns, field for field, so a server's own skill row converts
-// to it. UserID and WorkspaceID are 0, TeamWorkspaceID its team workspace.
+// Skill is a team workspace's skill, a row of teammodel.TeamSkill's table.
 type Skill struct {
 	ID              int64 `gorm:"primaryKey;autoIncrement:false"`
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
-	UserID          int64
-	WorkspaceID     int64
-	TeamWorkspaceID int64 `gorm:"not null;default:0"`
+	TeamWorkspaceID int64 `gorm:"not null"`
 	Name            string
 	Description     string
 	SourceType      string
@@ -35,15 +31,14 @@ type Skill struct {
 	LocallyModified bool
 	FileCount       int
 	TotalBytes      int
-	Disabled        bool
-	LinkedSkillID   int64 `gorm:"not null;default:0"`
 }
 
-// TableName is the server's skills table.
-func (Skill) TableName() string { return "skills" }
+// TableName is teammodel.TeamSkill's.
+func (Skill) TableName() string { return "addon_teams_skills" }
 
-// SkillFile is a file of a skill, a row of the server's skill_files table,
-// field for field.
+// SkillFile is a file of a team skill, a row of teammodel.TeamSkillFile's
+// table; field for field the server's own skill files', so one of those
+// converts to it.
 type SkillFile struct {
 	ID        int64 `gorm:"primaryKey;autoIncrement:false"`
 	CreatedAt time.Time
@@ -56,18 +51,42 @@ type SkillFile struct {
 	Version   int64 `gorm:"not null;default:1"`
 }
 
-// TableName is the server's skill_files table.
-func (SkillFile) TableName() string { return "skill_files" }
+// TableName is teammodel.TeamSkillFile's.
+func (SkillFile) TableName() string { return "addon_teams_skill_files" }
 
-// workspaceSkillRow is a skill turned on in a workspace, as the server
-// stores it: a team skill has none, but an account skill given to a team
-// leaves its own behind, deleted as it moves.
-type workspaceSkillRow struct{}
+// accountSkillRow is an account's own skill, as the server's skills table
+// holds it: WorkspaceID and TeamWorkspaceID 0, and LinkedSkillID 0 but on
+// a link from before team workspaces owned skills.
+type accountSkillRow struct {
+	ID              int64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	UserID          int64
+	WorkspaceID     int64
+	TeamWorkspaceID int64
+	Name            string
+	Description     string
+	SourceType      string
+	SourceRepo      string
+	SourceRef       string
+	SourceCommit    string
+	SourcePath      string
+	LocallyModified bool
+	LinkedSkillID   int64
+}
 
-func (workspaceSkillRow) TableName() string { return "workspace_skills" }
+func (accountSkillRow) TableName() string { return "skills" }
 
-// accountSkill is the workspace_id every skill of an account carries.
-const accountSkill = 0
+// accountSkillFileRow is a file of an account's skill, as the server's
+// skill_files table holds it: SkillFile's columns.
+type accountSkillFileRow SkillFile
+
+func (accountSkillFileRow) TableName() string { return "skill_files" }
+
+// ownSkill selects userID's own skill of that name, or of that id.
+func ownSkill(tx *gorm.DB, userID int64) *gorm.DB {
+	return tx.Model(&accountSkillRow{}).Where("user_id = ? AND workspace_id = ? AND team_workspace_id = ?", userID, 0, 0)
+}
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 
@@ -162,15 +181,15 @@ func deleteSkillFile(tx *gorm.DB, s *Skill, path string) (string, error) {
 	return f.StorageID, recount(tx, s)
 }
 
-// deleteSkill removes a skill inside tx, with its files, the workspaces it
-// is on in and its choices, and returns the storage ids of the files'
+// deleteSkill removes a skill inside tx, with its files and its choices,
+// and returns the storage ids of the files'
 // content.
 func deleteSkill(tx *gorm.DB, skillID int64) ([]string, error) {
 	var storageIDs []string
 	if err := tx.Model(&SkillFile{}).Where("skill_id = ?", skillID).Pluck("storage_id", &storageIDs).Error; err != nil {
 		return nil, err
 	}
-	for _, m := range []any{&SkillFile{}, &workspaceSkillRow{}, &teammodel.TeamSkillChoice{}} {
+	for _, m := range []any{&SkillFile{}, &teammodel.TeamSkillChoice{}} {
 		if err := tx.Where("skill_id = ?", skillID).Delete(m).Error; err != nil {
 			return nil, err
 		}
@@ -185,8 +204,7 @@ func deleteSkill(tx *gorm.DB, skillID int64) ([]string, error) {
 	return storageIDs, nil
 }
 
-// recount keeps a skill's file count and size in step with its files, and
-// the links to it in step with it.
+// recount keeps a skill's file count and size in step with its files.
 func recount(tx *gorm.DB, s *Skill) error {
 	var agg struct {
 		N     int
@@ -199,11 +217,6 @@ func recount(tx *gorm.DB, s *Skill) error {
 		return err
 	}
 	s.FileCount, s.TotalBytes = agg.N, agg.Bytes
-	if err := tx.Model(&Skill{}).Where("id = ?", s.ID).
-		Updates(map[string]any{"file_count": agg.N, "total_bytes": agg.Bytes}).Error; err != nil {
-		return err
-	}
-	// A link shows what it links to, so a search finds it by the same words.
-	return tx.Model(&Skill{}).Where("linked_skill_id = ?", s.ID).
-		Updates(map[string]any{"description": s.Description, "file_count": agg.N, "total_bytes": agg.Bytes, "updated_at": s.UpdatedAt}).Error
+	return tx.Model(&Skill{}).Where("id = ?", s.ID).
+		Updates(map[string]any{"file_count": agg.N, "total_bytes": agg.Bytes}).Error
 }

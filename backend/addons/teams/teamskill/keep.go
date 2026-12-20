@@ -74,6 +74,25 @@ func (c *controller) PurgeSkillBlobs(keys []string) {
 	}
 }
 
+func (c *controller) GitFiles(ctx context.Context, skillID int64) ([]addon.SkillFile, error) {
+	files, err := c.store.SkillFiles(ctx, skillID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]addon.SkillFile, 0, len(files))
+	for _, f := range files {
+		if _, err := c.rules.CleanPath(f.Path); err != nil {
+			continue
+		}
+		content, err := c.files.Load(f.StorageID)
+		if err != nil {
+			return nil, fmt.Errorf("load %s of team skill %d: %w", f.Path, skillID, err)
+		}
+		out = append(out, addon.SkillFile{Path: f.Path, Content: content})
+	}
+	return out, nil
+}
+
 // keep plans one workspace's team skill.
 func (p *keepPlan) keep(r teamrepo.SkillToKeep) error {
 	files, ok := p.files[r.ID]
