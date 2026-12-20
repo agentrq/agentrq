@@ -8,9 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 )
@@ -21,50 +24,50 @@ import (
 // because loading every skill up front would spend the context on the ones
 // the task does not need.
 
-// SkillSummary is one skill as searchSkills shows it. TeamWorkspace names
-// the team workspace of a team skill; it is empty for the account's own.
+// SkillSummary is one skill as searchSkills shows it. Group names the group
+// of a skill an add-on gives, such as its team workspace; it is empty for
+// the account's own.
 type SkillSummary struct {
-	Name          string
-	Description   string
-	TeamWorkspace string
+	Name        string
+	Description string
+	Group       string
 }
 
 // SkillFile is a file as loadSkill reads it: for a SKILL.md, the paths of
 // every file in its skill too. Version is set when others write the skill.
 type SkillFile struct {
-	Content       string
-	Files         []string
-	Version       int64
-	TeamWorkspace string
+	Content string
+	Files   []string
+	Version int64
+	Group   string
 }
 
-// SkillTarget is where the agent asked a new skill to go: Team false keeps
-// it the account's, and TeamWorkspace names one of the team workspaces this
-// workspace is shared into. Neither applies to a skill that exists.
+// SkillTarget is where the agent asked a new skill to go: the save fields
+// an add-on's WorkspaceSkills adds, by name, as the agent sent them. They
+// do not apply to a skill that exists.
 type SkillTarget struct {
-	Team          *bool
-	TeamWorkspace string
+	Fields map[string]any
 }
 
-// SkillSaved is a file written: its new version, and the team workspace of
-// its skill when the skill is the team's.
+// SkillSaved is a file written: its new version, and the group of its skill
+// when an add-on gives the skill.
 type SkillSaved struct {
-	Version       int64
-	TeamWorkspace string
+	Version int64
+	Group   string
 }
 
-// SkillDeleted is a skill deleted. For a team skill, TeamWorkspace names its
-// team workspace: this workspace was opted out of it, and Gone says the
-// skill was deleted, no workspace being opted in any more.
+// SkillDeleted is a skill deleted. For a skill in a group, Group names it:
+// this workspace was taken out of it, and Gone says the skill was deleted,
+// no workspace being on for it any more.
 type SkillDeleted struct {
-	Deleted       bool
-	TeamWorkspace string
-	Gone          bool
+	Deleted bool
+	Group   string
+	Gone    bool
 }
 
-// SkillStore is the account's skills on in this workspace, and the team
-// skills this workspace is opted into; of two with one name, the account's
-// wins. It is bound to one workspace and its
+// SkillStore is the account's skills on in this workspace, and the skills
+// in groups an add-on gives that this workspace is on for; of two with one
+// name, the account's wins. It is bound to one workspace and its
 // owner when the server is built, so no tool can name another workspace.
 //
 // A miss is reported as found or deleted being false, not as an error. A
@@ -75,8 +78,8 @@ type SkillStore interface {
 	// all, and a limit of 0 returns every match. total counts all matches.
 	SearchSkills(ctx context.Context, q string, limit, offset int) (skills []SkillSummary, total int, err error)
 	// LoadSkillFile returns a file's content and the paths of every file in
-	// its skill, and its version when others write the skill too (a team
-	// skill, a link to a teammate's skill, or one a teammate links to).
+	// its skill, and its version when others write the skill too, as they do
+	// a skill in a group.
 	LoadSkillFile(ctx context.Context, name, path string) (file SkillFile, found bool, err error)
 	// SaveSkillFile writes a file on the version the writer read, 0 for
 	// none; a new skill goes where to says.
@@ -109,10 +112,6 @@ type SaveSkillParams struct {
 	URI     string `json:"uri" jsonschema:"The file to write, as skill://<name>/<path>. skill://<name> alone writes its SKILL.md."`
 	Content string `json:"content" jsonschema:"The full new content of the file. This replaces it entirely — there is no append."`
 	Version int64  `json:"version,omitempty" jsonschema:"The version skills load showed for this file. Needed to replace a file of a skill shared with your team, so nobody's change is lost; leave it out to add a new file."`
-	// Team and TeamWorkspace place a new skill; they are ignored for one
-	// that exists, which stays where it is.
-	Team          *bool  `json:"team,omitempty" jsonschema:"For a new skill only. A new skill in a workspace shared into a team workspace is the team's, for every teammate's agent to use and improve; false keeps it this account's."`
-	TeamWorkspace string `json:"teamWorkspace,omitempty" jsonschema:"For a new skill only: the team workspace it belongs to, by name. Needed when this workspace is shared into more than one."`
 }
 
 // DeleteSkillParams is the input to the deleteSkill tool.
@@ -168,11 +167,11 @@ func (ps *WorkspaceServer) handleSearchSkills(ctx context.Context, req *mcp.Call
 	}
 	fmt.Fprintf(&b, " Load the %s of any whose description matches your task with skills load.\n", skill.FileName)
 	for _, s := range skills {
-		team := ""
-		if s.TeamWorkspace != "" {
-			team = fmt.Sprintf(" (team workspace %s)", s.TeamWorkspace)
+		group := ""
+		if s.Group != "" && ps.skillGroups.Texts.Listed != nil {
+			group = ps.skillGroups.Texts.Listed(s.Group)
 		}
-		fmt.Fprintf(&b, "\n- %s%s: %s\n  %s", s.Name, team, s.Description, skill.URI(s.Name, skill.FileName))
+		fmt.Fprintf(&b, "\n- %s%s: %s\n  %s", s.Name, group, s.Description, skill.URI(s.Name, skill.FileName))
 	}
 	return textResult("%s", b.String()), nil, nil
 }
@@ -214,8 +213,8 @@ func (ps *WorkspaceServer) handleLoadSkill(ctx context.Context, req *mcp.CallToo
 	}
 	content := file.Content
 	switch {
-	case file.TeamWorkspace != "":
-		content += fmt.Sprintf("\n\n---\nThis skill is your team's, in team workspace %s: this file is version %d. Send \"version\": %d with skills save to change it.", file.TeamWorkspace, file.Version, file.Version)
+	case file.Group != "" && ps.skillGroups.Texts.Loaded != nil:
+		content += ps.skillGroups.Texts.Loaded(file.Group, file.Version)
 	case file.Version != 0:
 		content += fmt.Sprintf("\n\n---\nThis skill is shared with your team: this file is version %d. Send \"version\": %d with skills save to change it.", file.Version, file.Version)
 	}
@@ -237,6 +236,12 @@ func (ps *WorkspaceServer) handleLoadSkill(ctx context.Context, req *mcp.CallToo
 }
 
 func (ps *WorkspaceServer) handleSaveSkill(ctx context.Context, req *mcp.CallToolRequest, params SaveSkillParams) (*mcp.CallToolResult, any, error) {
+	return ps.saveSkill(ctx, req, params, nil)
+}
+
+// saveSkill is skills save with the fields an add-on's WorkspaceSkills adds,
+// by name, as the agent sent them.
+func (ps *WorkspaceServer) saveSkill(ctx context.Context, req *mcp.CallToolRequest, params SaveSkillParams, fields map[string]any) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "saveSkill", clientIdentityFromRequest(req))
 
 	name, p, err := skill.ParseURI(params.URI)
@@ -250,12 +255,12 @@ func (ps *WorkspaceServer) handleSaveSkill(ctx context.Context, req *mcp.CallToo
 		return toolError(skillsUnavailable), nil, nil
 	}
 
-	saved, err := ps.skills.SaveSkillFile(ctx, name, p, params.Content, params.Version, SkillTarget{Team: params.Team, TeamWorkspace: params.TeamWorkspace})
+	saved, err := ps.skills.SaveSkillFile(ctx, name, p, params.Content, params.Version, SkillTarget{Fields: fields})
 	if err != nil {
 		return skillFailure(err, "save "+skill.URI(name, p)), nil, nil
 	}
-	if saved.TeamWorkspace != "" {
-		return textResult("Saved %s (%d bytes) in team workspace %s, version %d.", skill.URI(name, p), len(params.Content), saved.TeamWorkspace, saved.Version), nil, nil
+	if saved.Group != "" && ps.skillGroups.Texts.Saved != nil {
+		return textResult("%s", ps.skillGroups.Texts.Saved(skill.URI(name, p), len(params.Content), saved.Group, saved.Version)), nil, nil
 	}
 	return textResult("Saved %s (%d bytes), version %d.", skill.URI(name, p), len(params.Content), saved.Version), nil, nil
 }
@@ -279,11 +284,8 @@ func (ps *WorkspaceServer) handleDeleteSkill(ctx context.Context, req *mcp.CallT
 	if p == "" {
 		var d SkillDeleted
 		d, err = ps.skills.DeleteSkill(ctx, name)
-		switch {
-		case err == nil && d.TeamWorkspace != "" && d.Gone:
-			return textResult("This workspace is opted out of %s, the team's skill in team workspace %s, and as no workspace was opted into it any more, it is deleted.", target, d.TeamWorkspace), nil, nil
-		case err == nil && d.TeamWorkspace != "":
-			return textResult("This workspace is opted out of %s, the team's skill in team workspace %s; the workspaces still opted in keep it. The human can opt this workspace back in from its Skills tab.", target, d.TeamWorkspace), nil, nil
+		if err == nil && d.Group != "" && ps.skillGroups.Texts.Left != nil {
+			return textResult("%s", ps.skillGroups.Texts.Left(target, d.Group, d.Gone)), nil, nil
 		}
 		deleted = d.Deleted
 	} else {
@@ -298,4 +300,55 @@ func (ps *WorkspaceServer) handleDeleteSkill(ctx context.Context, req *mcp.CallT
 		return textResult("Nothing at %s; nothing to delete.", target), nil, nil
 	}
 	return textResult("Deleted %s.", target), nil, nil
+}
+
+// SetSkillGroups gives the skills tool an add-on's WorkspaceSkills: what it
+// says of a skill in a group, and the fields save takes for where a new
+// skill goes.
+func (ps *WorkspaceServer) SetSkillGroups(g addon.WorkspaceSkills) {
+	ps.skillGroups = g
+}
+
+// saveSkillAction is skills save, taking the fields an add-on's
+// WorkspaceSkills adds after its own: a payload type made at run time, so
+// help lists them and a payload is still checked field by field.
+func (ps *WorkspaceServer) saveSkillAction(summary string) ToolAction {
+	if len(ps.skillGroups.SaveFields) == 0 {
+		return NewToolAction("save", summary, ps.handleSaveSkill)
+	}
+	base := reflect.TypeFor[SaveSkillParams]()
+	fields := make([]reflect.StructField, 0, base.NumField()+len(ps.skillGroups.SaveFields))
+	for i := range base.NumField() {
+		fields = append(fields, base.Field(i))
+	}
+	for i, f := range ps.skillGroups.SaveFields {
+		t := reflect.TypeFor[string]()
+		if f.Bool {
+			t = reflect.TypeFor[*bool]()
+		}
+		fields = append(fields, reflect.StructField{
+			Name: fmt.Sprintf("Extra%d", i), Type: t,
+			Tag: reflect.StructTag(`json:` + strconv.Quote(f.Name+",omitempty") + ` jsonschema:` + strconv.Quote(f.Description)),
+		})
+	}
+	payload := reflect.StructOf(fields)
+	extra := base.NumField()
+	return NewTypedToolAction("save", summary, payload, func(ctx context.Context, req *mcp.CallToolRequest, p any) (*mcp.CallToolResult, any, error) {
+		v := reflect.ValueOf(p)
+		var params SaveSkillParams
+		pv := reflect.ValueOf(&params).Elem()
+		for i := range extra {
+			pv.Field(i).Set(v.Field(i))
+		}
+		sent := map[string]any{}
+		for i, f := range ps.skillGroups.SaveFields {
+			switch fv := v.Field(extra + i); {
+			case f.Bool && !fv.IsNil():
+				sent[f.Name] = fv.Elem().Bool()
+			case !f.Bool && fv.String() != "":
+				sent[f.Name] = fv.String()
+			}
+		}
+		return ps.saveSkill(ctx, req, params, sent)
+	})
 }

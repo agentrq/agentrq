@@ -7,12 +7,14 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/agentrq/agentrq/backend/addon"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
@@ -49,7 +51,7 @@ func TestSkillStore_SearchMergesTheTeamsSkills(t *testing.T) {
 		},
 	}
 	got, total, err := newSkillStore(f).SearchSkills(ctx, " de ", 0, 0)
-	want := []mcp.SkillSummary{{Name: "deploy", Description: "team deploy", TeamWorkspace: "Backend"}, {Name: "review", Description: "own review"}, {Name: "tdd", Description: "own tdd"}}
+	want := []mcp.SkillSummary{{Name: "deploy", Description: "team deploy", Group: "Backend"}, {Name: "review", Description: "own review"}, {Name: "tdd", Description: "own tdd"}}
 	if err != nil || total != 3 || !reflect.DeepEqual(got, want) {
 		t.Errorf("the search gave %+v of %d (%v), want %+v of 3", got, total, err, want)
 	}
@@ -72,7 +74,7 @@ func TestSkillStore_SearchMergesTheTeamsSkills(t *testing.T) {
 	g := &fakeSkillCrud{teamSkills: []entity.TeamSkill{{Skill: entity.Skill{Name: "x"}}}}
 	calls := 0
 	failing := &secondSearchFails{fakeSkillCrud: g, calls: &calls}
-	if _, _, err := (&skillStore{crud: failing, workspaceID: 7, userID: "owner"}).SearchSkills(ctx, "", 0, 0); refusalText(err) != "second" {
+	if _, _, err := (&skillStore{crud: failing, workspaceID: 7, userID: "owner", groups: teamparts.WorkspaceSkills(func() teamparts.TeamSkills { return failing })}).SearchSkills(ctx, "", 0, 0); refusalText(err) != "second" {
 		t.Errorf("a failure listing every own match gave %v", err)
 	}
 }
@@ -95,7 +97,7 @@ func TestSkillStore_LoadsATeamSkill(t *testing.T) {
 	ctx := context.Background()
 	f := teamOnly(true)
 	file, found, err := newSkillStore(f).LoadSkillFile(ctx, "tdd", "SKILL.md")
-	want := mcp.SkillFile{Content: "team SKILL.md", Files: []string{"SKILL.md", "b.md"}, Version: 5, TeamWorkspace: "Backend"}
+	want := mcp.SkillFile{Content: "team SKILL.md", Files: []string{"SKILL.md", "b.md"}, Version: 5, Group: "Backend"}
 	if err != nil || !found || !reflect.DeepEqual(file, want) {
 		t.Errorf("loading the team skill gave %+v %v %v, want %+v", file, found, err, want)
 	}
@@ -105,7 +107,7 @@ func TestSkillStore_LoadsATeamSkill(t *testing.T) {
 	// An own skill hidden here gives way to the team's: the human chose it.
 	hidden := teamOnly(true)
 	hidden.getErr, hidden.notHere = nil, true
-	if file, found, _ := newSkillStore(hidden).LoadSkillFile(ctx, "tdd", "SKILL.md"); !found || file.TeamWorkspace != "Backend" {
+	if file, found, _ := newSkillStore(hidden).LoadSkillFile(ctx, "tdd", "SKILL.md"); !found || file.Group != "Backend" {
 		t.Errorf("an own skill hidden here hid the team's: %+v %v", file, found)
 	}
 	// One opted out of is not there for the agent, nor a missing file.
@@ -130,8 +132,8 @@ func TestSkillStore_WritesATeamSkill(t *testing.T) {
 	ctx := context.Background()
 	f := teamOnly(true)
 	s := newSkillStore(f)
-	saved, err := s.SaveSkillFile(ctx, "tdd", "b.md", "x", 5, mcp.SkillTarget{TeamWorkspace: "ignored"})
-	if err != nil || saved != (mcp.SkillSaved{Version: 6, TeamWorkspace: "Backend"}) {
+	saved, err := s.SaveSkillFile(ctx, "tdd", "b.md", "x", 5, mcp.SkillTarget{Fields: map[string]any{"teamWorkspace": "ignored"}})
+	if err != nil || saved != (mcp.SkillSaved{Version: 6, Group: "Backend"}) {
 		t.Errorf("saving a team file gave %+v, %v", saved, err)
 	}
 	if len(f.teamSaved) != 1 || f.teamSaved[0].TeamWorkspaceID != 40 || *f.teamSaved[0].Version != 5 || len(f.saved) != 0 {
@@ -141,7 +143,7 @@ func TestSkillStore_WritesATeamSkill(t *testing.T) {
 		t.Errorf("deleting a team file gave %v, %v", ok, err)
 	}
 	f.gone = true
-	if d, err := s.DeleteSkill(ctx, "tdd"); err != nil || d != (mcp.SkillDeleted{Deleted: true, TeamWorkspace: "Backend", Gone: true}) {
+	if d, err := s.DeleteSkill(ctx, "tdd"); err != nil || d != (mcp.SkillDeleted{Deleted: true, Group: "Backend", Gone: true}) {
 		t.Errorf("deleting the team skill gave %+v, %v", d, err)
 	}
 	if !reflect.DeepEqual(f.teamCalls[len(f.teamCalls)-2:], []string{"get tdd", "optOut tdd"}) {
@@ -181,7 +183,6 @@ func TestSkillStore_WritesATeamSkill(t *testing.T) {
 // unless the agent keeps it; in two, the agent must name one.
 func TestSkillStore_ANewSkillsHome(t *testing.T) {
 	ctx := context.Background()
-	no, yes := false, true
 	one := []entity.TeamWorkspaceRef{{ID: 40, Name: "Backend", TeamName: "core"}}
 	two := append([]entity.TeamWorkspaceRef{{ID: 41, Name: "Infra", TeamName: "ops"}}, one...)
 	for name, c := range map[string]struct {
@@ -192,13 +193,13 @@ func TestSkillStore_ANewSkillsHome(t *testing.T) {
 	}{
 		"no team workspace keeps it":       {to: mcp.SkillTarget{}},
 		"one team workspace takes it":      {tws: one, team: 40},
-		"team false keeps it":              {tws: one, to: mcp.SkillTarget{Team: &no}},
-		"team true with one takes it":      {tws: one, to: mcp.SkillTarget{Team: &yes}, team: 40},
-		"a name picks one, in any case":    {tws: two, to: mcp.SkillTarget{TeamWorkspace: " backend "}, team: 40},
-		"team false and a name conflict":   {tws: one, to: mcp.SkillTarget{Team: &no, TeamWorkspace: "Backend"}, refusal: "team is false, which keeps the skill the account's, but teamWorkspace names a team workspace; send one or the other"},
-		"a name with no team workspace":    {to: mcp.SkillTarget{TeamWorkspace: "Backend"}, refusal: `this workspace is not shared into a team workspace, so there is no "Backend" to save skill "new" to; leave teamWorkspace out to keep it the account's`},
-		"a name it is not shared into":     {tws: two, to: mcp.SkillTarget{TeamWorkspace: "Web"}, refusal: `this workspace is not shared into a team workspace named "Web"; it is shared into "Infra" (team ops), "Backend" (team core)`},
-		"team true with no team workspace": {to: mcp.SkillTarget{Team: &yes}, refusal: `this workspace is not shared into a team workspace, so skill "new" cannot be the team's; leave team out to keep it the account's`},
+		"team false keeps it":              {tws: one, to: mcp.SkillTarget{Fields: map[string]any{"team": false}}},
+		"team true with one takes it":      {tws: one, to: mcp.SkillTarget{Fields: map[string]any{"team": true}}, team: 40},
+		"a name picks one, in any case":    {tws: two, to: mcp.SkillTarget{Fields: map[string]any{"teamWorkspace": " backend "}}, team: 40},
+		"team false and a name conflict":   {tws: one, to: mcp.SkillTarget{Fields: map[string]any{"team": false, "teamWorkspace": "Backend"}}, refusal: "team is false, which keeps the skill the account's, but teamWorkspace names a team workspace; send one or the other"},
+		"a name with no team workspace":    {to: mcp.SkillTarget{Fields: map[string]any{"teamWorkspace": "Backend"}}, refusal: `this workspace is not shared into a team workspace, so there is no "Backend" to save skill "new" to; leave teamWorkspace out to keep it the account's`},
+		"a name it is not shared into":     {tws: two, to: mcp.SkillTarget{Fields: map[string]any{"teamWorkspace": "Web"}}, refusal: `this workspace is not shared into a team workspace named "Web"; it is shared into "Infra" (team ops), "Backend" (team core)`},
+		"team true with no team workspace": {to: mcp.SkillTarget{Fields: map[string]any{"team": true}}, refusal: `this workspace is not shared into a team workspace, so skill "new" cannot be the team's; leave team out to keep it the account's`},
 		"two team workspaces and no name":  {tws: two, refusal: `this workspace is shared into 2 team workspaces: "Infra" (team ops), "Backend" (team core). Send teamWorkspace with the one skill "new" belongs to, or team false to keep it the account's`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -210,7 +211,7 @@ func TestSkillStore_ANewSkillsHome(t *testing.T) {
 					t.Errorf("gave %v, saving %+v %+v; want refused with %q", err, f.saved, f.teamSaved, c.refusal)
 				}
 			case c.team != 0:
-				if err != nil || len(f.teamSaved) != 1 || f.teamSaved[0].TeamWorkspaceID != c.team || saved.TeamWorkspace != "Backend" || saved.Version != 6 {
+				if err != nil || len(f.teamSaved) != 1 || f.teamSaved[0].TeamWorkspaceID != c.team || saved.Group != "Backend" || saved.Version != 6 {
 					t.Errorf("gave %+v %v, saving %+v; want team workspace %d", saved, err, f.teamSaved, c.team)
 				}
 			default:
@@ -223,5 +224,38 @@ func TestSkillStore_ANewSkillsHome(t *testing.T) {
 	failing := &fakeSkillCrud{getErr: base.ErrNotFound, teamListErr: &crud.SkillError{Message: "down"}}
 	if _, err := newSkillStore(failing).SaveSkillFile(ctx, "new", "SKILL.md", "x", 0, mcp.SkillTarget{}); refusalText(err) != "down" {
 		t.Errorf("a failed team workspace list gave %v", err)
+	}
+}
+
+// With no add-on's skills the store is the account's alone: nothing else is
+// searched or found, a hidden account skill is refused as the account's,
+// and a new skill stays the account's whatever the save sent.
+func TestSkillStoreWithNoGroups(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeSkillCrud{skills: []entity.Skill{{Name: "tdd", Description: "own tdd"}}, teamSkills: []entity.TeamSkill{*teamSkill(true)}, team: teamSkill(true)}
+	s := &skillStore{crud: f, workspaceID: 7, userID: "owner"}
+	if got, total, err := s.SearchSkills(ctx, "", 0, 0); err != nil || len(got) != 1 || got[0].Group != "" || len(f.teamCalls) != 0 {
+		t.Errorf("search %+v of %d, %v", got, total, err)
+	}
+	f.notHere = true
+	if _, found, err := s.LoadSkillFile(ctx, "tdd", "SKILL.md"); found || err != nil {
+		t.Errorf("a skill not on here loaded: %v %v", found, err)
+	}
+	if _, err := s.SaveSkillFile(ctx, "tdd", "SKILL.md", "x", 0, mcp.SkillTarget{}); !strings.Contains(refusalText(err), "belongs to the account but is not on in this workspace") {
+		t.Errorf("a write to a skill not on here: %v", err)
+	}
+	f.notHere, f.getErr = false, base.ErrNotFound
+	if _, err := s.SaveSkillFile(ctx, "new", "SKILL.md", "x", 0, mcp.SkillTarget{Fields: map[string]any{"team": true}}); err != nil || len(f.teamSaved) != 0 || len(f.saved) != 1 {
+		t.Errorf("a new skill went to %v and %v, %v", f.saved, f.teamSaved, err)
+	}
+	if len(f.teamCalls) != 0 {
+		t.Errorf("team calls %v", f.teamCalls)
+	}
+}
+
+// An add-on's refusal reaches the agent word for word, as the server's own.
+func TestSkillRefusalOfAnAddOn(t *testing.T) {
+	if refusalText(refusal(&addon.Refusal{Status: 422, Message: "pick one"})) != "pick one" {
+		t.Error("an add-on's refusal is not the agent's")
 	}
 }
