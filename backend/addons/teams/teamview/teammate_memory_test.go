@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -104,7 +104,7 @@ func TestReadExcludedTeammateMemory(t *testing.T) {
 func TestReadTeammateMemoryChecksTheTeam(t *testing.T) {
 	f, c := newFake()
 	unreadable[f] = map[[2]int64]bool{{10, 100}: true}
-	if _, err := c.GetTeammateMemory(context.Background(), 2, 200, 100, "memory.md"); !errors.Is(err, base.ErrNotFound) {
+	if _, err := c.GetTeammateMemory(context.Background(), 2, 200, 100, "memory.md"); !errors.Is(err, addon.ErrNotFound) {
 		t.Fatalf("alice's 100, unreadable in team 10: %v, want not found", err)
 	}
 }
@@ -124,10 +124,10 @@ func TestReadTeammateMemoryOnlyOfTeammates(t *testing.T) {
 		{"not in the team", 2, 200, 999},
 		{"someone else's workspace", 3, 200, 100},
 	} {
-		if _, err := c.ListTeammateMemoryNames(ctx, tc.user, tc.workspace, tc.of); !errors.Is(err, base.ErrNotFound) {
+		if _, err := c.ListTeammateMemoryNames(ctx, tc.user, tc.workspace, tc.of); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("list, %s: %v, want not found", tc.name, err)
 		}
-		if _, err := c.GetTeammateMemory(ctx, tc.user, tc.workspace, tc.of, "memory.md"); !errors.Is(err, base.ErrNotFound) {
+		if _, err := c.GetTeammateMemory(ctx, tc.user, tc.workspace, tc.of, "memory.md"); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("get, %s: %v, want not found", tc.name, err)
 		}
 	}
