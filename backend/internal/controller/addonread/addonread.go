@@ -1,0 +1,148 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+// Package addonread makes addon.Host's task reads. Each reads as the
+// workspace's owner, through the controller the REST API calls, and answers
+// the body that API answers. They check no access: an add-on reads only what
+// its own check allowed. Team mode reads a teammate's tasks through them
+// too, as an add-on would.
+package addonread
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/mustafaturan/monoflake"
+)
+
+// Owner is the owner's reads the REST API makes.
+type Owner interface {
+	GetTask(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error)
+	GetTaskPlan(ctx context.Context, req entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error)
+	GetAttachment(ctx context.Context, req entity.GetAttachmentRequest) (*entity.GetAttachmentResponse, error)
+	SystemListTasksInWorkspaces(ctx context.Context, req entity.ListTasksRequest, workspaceIDs []int64) (*entity.ListTasksResponse, error)
+	SystemGetDetailedStatsOfWorkspaces(ctx context.Context, req entity.GetStatsOfWorkspacesRequest) (*entity.GetDetailedWorkspaceStatsResponse, error)
+}
+
+// Workspaces finds a workspace's owner.
+type Workspaces interface {
+	SystemGetWorkspace(ctx context.Context, id int64) (model.Workspace, error)
+}
+
+// Reads are the task reads over the owner's controller, which owner returns
+// when a read runs: the server makes it after the add-ons' hosts.
+type Reads struct {
+	owner      func() Owner
+	workspaces Workspaces
+}
+
+// New returns the reads over the controller owner returns.
+func New(owner func() Owner, workspaces Workspaces) Reads {
+	return Reads{owner: owner, workspaces: workspaces}
+}
+
+// Error is a server's error as an add-on reads it: not found as
+// addon.ErrNotFound, a refusal the REST API words for a person as an
+// *addon.Refusal with its status and message, any other as it is.
+func Error(err error) error {
+	code, msg := mapper.FromErrorToStatus(err)
+	switch code {
+	case http.StatusInternalServerError:
+		return err
+	case http.StatusNotFound:
+		return addon.ErrNotFound
+	}
+	return &addon.Refusal{Status: code, Message: msg}
+}
+
+// ownerOf is the id the owner's reads take, of the account that owns the
+// workspace; addon.ErrNotFound when there is none, or it was deleted.
+func (r Reads) ownerOf(ctx context.Context, workspaceID int64) (string, error) {
+	w, err := r.workspaces.SystemGetWorkspace(ctx, workspaceID)
+	if errors.Is(err, entity.ErrNotFound) || err == nil && w.UserID == 0 {
+		return "", addon.ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return monoflake.ID(w.UserID).String(), nil
+}
+
+// Tasks is Host.Tasks.
+func (r Reads) Tasks(ctx context.Context, q addon.TaskQuery) ([]json.RawMessage, error) {
+	out := []json.RawMessage{}
+	if len(q.WorkspaceIDs) == 0 {
+		return out, nil
+	}
+	rs, err := r.owner().SystemListTasksInWorkspaces(ctx, entity.ListTasksRequest{
+		Status: q.Status, Limit: q.Limit, Offset: q.Offset, PreloadMessages: true, PreloadAgents: true,
+	}, q.WorkspaceIDs)
+	if err != nil {
+		return nil, Error(err)
+	}
+	for _, t := range rs.Tasks {
+		b, err := json.Marshal(mapper.FromEntityTaskToView(t))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// Task is Host.Task.
+func (r Reads) Task(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error) {
+	owner, err := r.ownerOf(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	rs, err := r.owner().GetTask(ctx, entity.GetTaskRequest{WorkspaceID: workspaceID, TaskID: taskID, UserID: owner})
+	if err != nil {
+		return nil, Error(err)
+	}
+	return mapper.FromGetTaskResponseEntityToHTTPResponse(rs), nil
+}
+
+// TaskPlan is Host.TaskPlan.
+func (r Reads) TaskPlan(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error) {
+	owner, err := r.ownerOf(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	rs, err := r.owner().GetTaskPlan(ctx, entity.GetTaskPlanRequest{WorkspaceID: workspaceID, TaskID: taskID, UserID: owner})
+	if err != nil {
+		return nil, Error(err)
+	}
+	return mapper.FromGetTaskPlanResponseEntityToHTTPResponse(rs), nil
+}
+
+// Attachment is Host.Attachment.
+func (r Reads) Attachment(ctx context.Context, workspaceID, taskID int64, attachmentID string) (addon.File, error) {
+	owner, err := r.ownerOf(ctx, workspaceID)
+	if err != nil {
+		return addon.File{}, err
+	}
+	rs, err := r.owner().GetAttachment(ctx, entity.GetAttachmentRequest{WorkspaceID: workspaceID, TaskID: taskID, AttachmentID: attachmentID, UserID: owner})
+	if err != nil {
+		return addon.File{}, Error(err)
+	}
+	return addon.File{Filename: rs.Filename, MimeType: rs.MimeType, Data: rs.Data}, nil
+}
+
+// TaskStats is Host.TaskStats.
+func (r Reads) TaskStats(ctx context.Context, q addon.StatsQuery) (json.RawMessage, error) {
+	rs, err := r.owner().SystemGetDetailedStatsOfWorkspaces(ctx, entity.GetStatsOfWorkspacesRequest{
+		WorkspaceIDs: q.WorkspaceIDs, Range: q.Range, From: q.From, To: q.To,
+	})
+	if err != nil {
+		return nil, Error(err)
+	}
+	return json.Marshal(rs)
+}
