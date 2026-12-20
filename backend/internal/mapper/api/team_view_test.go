@@ -188,7 +188,7 @@ func TestTeamPanoDocFromTheOwnersBodyIsUnchanged(t *testing.T) {
 			files[i].WorkspaceID = 0
 		}
 	}
-	was, _ := json.Marshal(view.TeamPanoDocResponse{Doc: fromTeamPanoDocEntity(entity.TeamPanoDoc{PanoDoc: old, OwnerID: 1, OwnerName: "Alice", OwnerPicture: "a.png"})})
+	was, _ := json.Marshal(view.TeamPanoDocResponse{Doc: view.TeamPanoDoc{PanoDoc: fromEntityPanoDocToView(old), OwnerID: id62(1), OwnerName: "Alice", OwnerPicture: "a.png"}})
 
 	// Now: the owner's body, comments and all.
 	doc.Comments = []entity.PanoComment{{ID: 700, CreatedAt: at, WorkspaceID: 7, Body: "private"}}
