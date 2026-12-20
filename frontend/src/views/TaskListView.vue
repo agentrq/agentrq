@@ -40,22 +40,19 @@
                        @submit="extensions.submit" @close="extensions.dismiss" />
 
     <!-- Global Header -->
-    <!-- A team's title stands above its controls on a phone, as a
+    <!-- A page mode's title stands above its controls on a phone, as a
          workspace's does: they are too many to share its line. -->
     <div class="w-full px-4 py-2 mb-6 shrink-0 flex justify-between"
-         :class="[isTeamMode ? 'flex-col @min-[40rem]:flex-row @min-[40rem]:items-start gap-3 @min-[40rem]:gap-4' : 'flex-row items-start gap-4', {'hidden @min-[40rem]:flex': selectedTaskId}]">
+         :class="[inMode ? 'flex-col @min-[40rem]:flex-row @min-[40rem]:items-start gap-3 @min-[40rem]:gap-4' : 'flex-row items-start gap-4', {'hidden @min-[40rem]:flex': selectedTaskId}]">
       <div class="flex flex-col min-w-0 flex-1">
-        <!-- A team workspace's list is titled by its name, as a workspace's
-             own page is, with no agent dot: its members' agents are many. -->
-        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight" :class="{ 'tracking-tight': teamWorkspace }">{{ teamWorkspace || title }}</h1>
+        <!-- A page mode's list may be titled by its own, as a team
+             workspace's is by its name, as a workspace's own page is, with no
+             agent dot: its members' agents are many. -->
+        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight" :class="{ 'tracking-tight': modeTitle }">{{ modeTitle || title }}</h1>
       </div>
 
-      <!-- A team's controls are its other pages', the workspace page's set;
-           whose tasks and which workspace stand where New Task does. -->
-      <TeamWorkspaceActions v-if="isTeamMode">
-        <ToolbarDivider />
-        <TeamTaskFilters />
-      </TeamWorkspaceActions>
+      <!-- A page mode's controls stand where the list's own do. -->
+      <component :is="mode.parts.actions" v-if="mode" />
 
       <!-- Filters Segment Control (Top Right) -->
       <div v-else class="flex items-center gap-2">
@@ -84,12 +81,9 @@
           <LoadingState label="Loading tasks…" />
         </div>
         
-        <!-- A team with nothing shared yet (§9): say how it fills up. -->
-        <div v-else-if="teamIsEmpty" data-test="team-empty" class="mx-4 py-6 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-[12px] text-gray-500 dark:text-zinc-400 font-medium space-y-3">
-          <p>Nothing shared yet. Members choose which workspaces to share.</p>
-          <router-link :to="teamSettings(teamId, 'workspaces')"
-                       :class="CHAT_PRIMARY_BUTTON">Share your workspaces</router-link>
-        </div>
+        <!-- A page mode with nothing to show yet, such as a team with
+             nothing shared: its own words on how it fills up. -->
+        <component :is="mode.parts.empty" v-else-if="modeIsEmpty" :mode-key="modeKey" />
 
         <div v-else class="space-y-6 pb-20 @min-[48rem]:pb-0 overflow-y-auto custom-scrollbar px-4">
           <div v-for="grp in displayGroups" :key="grp.title" class="mb-4 @min-[48rem]:last:mb-0">
@@ -106,7 +100,7 @@
               <template v-for="task in grp.tasks" :key="task.id">
                 <!-- Consistent Compact Task Item (KeywordInbox Style) -->
                 <!-- On a phone the hover buttons sit behind the row, a swipe left away. -->
-                <TaskSwipeRow :row-key="task.id" :enabled="isMobile && !isTeamMode"
+                <TaskSwipeRow :row-key="task.id" :enabled="isMobile && !readOnly"
                               :actions="swipeActions(task, isArchived(task), { reorder: canReorder(grp, task) })"
                               @action="(key) => onSwipeAction(key, grp.tasks, task)"
                               class="-mx-4 @min-[48rem]:mx-0 mb-1 rounded-xl">
@@ -125,7 +119,7 @@
                     </div>
                     <div class="flex items-center gap-2 relative">
                        <!-- Action Menu: hover on desktop, a swipe away on a phone, as in a workspace's list -->
-                       <div v-if="!isTeamMode && !isMobile" class="opacity-0 group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
+                       <div v-if="!readOnly && !isMobile" class="opacity-0 group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
                           <template v-if="canReorder(grp, task)">
                             <button @click.stop="reorderTask(grp.tasks, task, -1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Up">
                               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" /></svg>
@@ -159,10 +153,10 @@
                   </h3>
 
                   <!-- Whose task it is, in team mode. -->
-                  <OwnerAvatar v-if="isTeamMode && task.owner" :owner="task.owner" label class="mt-2 max-w-full" data-test="task-owner" />
+                  <OwnerAvatar v-if="inMode && task.owner" :owner="task.owner" label class="mt-2 max-w-full" data-test="task-owner" />
                   
                   <!-- Quick actions for Pending -->
-                  <div v-if="filterType === 'pending' && !isTeamMode" class="mt-3" @click.stop>
+                  <div v-if="filterType === 'pending' && !readOnly" class="mt-3" @click.stop>
                     <div class="flex flex-wrap gap-2" v-if="isAgentConnected(task.workspaceId)">
                       <template v-if="requiresAllowDeny(task)">
                         <button @click="handleAction(task, 'allow')" data-test="list-allow" :class="CHAT_PRIMARY_BUTTON">
@@ -219,7 +213,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchGlobalTasks, fetchTeamTasks, sendPermissionVerdict, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask } from '../api';
+import { fetchGlobalTasks, sendPermissionVerdict, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
 import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';
@@ -247,10 +241,7 @@ import OwnerAvatar from '../components/OwnerAvatar.vue';
 import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
 import ToolbarDivider from '../components/ToolbarDivider.vue';
 import ToolbarIconButton from '../components/ToolbarIconButton.vue';
-import TeamTaskFilters from '../components/TeamTaskFilters.vue';
-import TeamWorkspaceActions from '../components/TeamWorkspaceActions.vue';
-import { useTeamStore } from '../stores/teamStore';
-import { lostTeam, teamEvent, teamSettings, useTeamMode } from '../composables/useTeamMode';
+import { usePageMode } from '../composables/usePageMode';
 
 const { getNextRunLabel, getNextRunDateTime, getNextRunDate } = useCron();
 const route = useRoute();
@@ -264,14 +255,12 @@ const isMobile = computed(() => isMobileWindow.value || isNarrow.value);
 
 const tasks = ref([]);
 
-// Team mode: the team's shared tasks, read-only, filtered by member and by
-// team workspace.
-const { teamId, isTeamMode, link, leaveTeam } = useTeamMode();
-const teamStore = useTeamStore();
-const teamMember = computed(() => (isTeamMode.value && typeof route.query.member === 'string' ? route.query.member : ''));
-const teamWorkspace = computed(() => (isTeamMode.value && typeof route.query.workspace === 'string' ? route.query.workspace : ''));
-const teamWorkspaces = computed(() => teamStore.workspacesOf(teamId.value));
-const teamIsEmpty = computed(() => isTeamMode.value && teamId.value in teamStore.workspacesByTeam && teamWorkspaces.value.length === 0);
+// A page mode (pageModes.js): its tasks, read through it, such as a team's
+// shared tasks, read-only, filtered by member and by team workspace.
+const pageMode = usePageMode();
+const { mode, modeKey, inMode, readOnly, filters: modeFilters, title: modeTitle, link } = pageMode;
+const modeWorkspaces = computed(() => pageMode.workspaces());
+const modeIsEmpty = computed(() => !!mode.value?.parts?.empty && pageMode.loadedWorkspaces() && modeWorkspaces.value.length === 0);
 // Read, never written: the shell keeps the store's agentConnected current from
 // the event stream, so the per-row dots below follow an agent coming and going
 // instead of freezing at whatever was true when this list was fetched.
@@ -294,9 +283,9 @@ useStreamReconnect(isConnected, () => fetchInitial());
 
 watch(events, (newEvents) => {
   if (newEvents.length === 0) return;
-  // In team mode, the team's events and nothing else: yours are not on its list.
+  // In a page mode, its events and nothing else: yours are not on its list.
   const last = newEvents[newEvents.length - 1];
-  const event = isTeamMode.value ? teamEvent(last, teamId.value) : last;
+  const event = pageMode.event(last);
   if (!event) return;
 
   // Refresh list on relevant task events
@@ -410,7 +399,7 @@ watch(() => extensions.error.value, (reason) => {
 // and why a late answer for an earlier right-click is dropped.
 let contextMenuRequest = 0;
 const openContextMenu = async (event, task) => {
-  if (isTeamMode.value || isArchived(task)) return;
+  if (readOnly.value || isArchived(task)) return;
   contextMenu.value = { show: true, x: event.clientX, y: event.clientY, task };
   extensionItems.value = [];
   const request = (contextMenuRequest += 1);
@@ -440,8 +429,8 @@ const onExtensionAction = (action) => {
   extensions.invoke({ owner: panel.owner, id: panel.id, surface: 'task-menu' }, { ...task, action });
 };
 
-const getWorkspaceName = (workspaceId) => (isTeamMode.value
-  ? teamWorkspaces.value.find((w) => String(w.id) === String(workspaceId))?.name
+const getWorkspaceName = (workspaceId) => (inMode.value
+  ? modeWorkspaces.value.find((w) => String(w.id) === String(workspaceId))?.name
   : workspaceStore.getWorkspace(workspaceId)?.name) || '...';
 
 const isAgentConnected = (workspaceId) => workspaceStore.isAgentConnected(workspaceId);
@@ -529,8 +518,8 @@ const fetchInitial = async () => {
   // Stale first, then true — and before any request, including the one for the
   // workspace list. Reading the cache needs no server round trip, so putting one
   // in front of it would defeat the point.
-  // Never in team mode: the local cache holds your own tasks, not the team's.
-  const cached = isTeamMode.value ? [] : await readAllCachedTasks(sharedCache(), { limit });
+  // Never in a page mode: the local cache holds your own tasks, not a team's.
+  const cached = inMode.value ? [] : await readAllCachedTasks(sharedCache(), { limit });
   if (gen !== generation) return;
   if (shouldPaintCache(tasks.value, cached)) {
     tasks.value = cached;
@@ -542,14 +531,14 @@ const fetchInitial = async () => {
     // task event, and re-fetching a list the store keeps live from the event
     // stream would be a request per event plus a re-render everywhere it is
     // rendered.
-    if (isTeamMode.value) {
-      if (!(teamId.value in teamStore.workspacesByTeam)) await teamStore.loadWorkspaces(teamId.value);
+    if (inMode.value) {
+      if (!pageMode.loadedWorkspaces()) await pageMode.loadWorkspaces();
     } else if (workspaceStore.workspaces.length === 0) await workspaceStore.fetchWorkspaces();
 
     await fetchNext();
   } catch (err) {
     // Removed from the team while looking at it: back to Me (§9).
-    if (isTeamMode.value && lostTeam(err)) return leaveTeam();
+    if (pageMode.lost(err)) return pageMode.leave();
     console.error('Failed to fetch tasks:', err);
   } finally {
     loading.value = false;
@@ -563,8 +552,8 @@ const fetchNext = async () => {
   
   const gen = generation;
   try {
-    const res = isTeamMode.value
-      ? await fetchTeamTasks(teamId.value, { ...params, member: teamMember.value, workspace: teamWorkspace.value })
+    const res = inMode.value
+      ? await pageMode.listTasks(params)
       : await fetchGlobalTasks(params);
     if (gen !== generation) return;
     const newTasks = res.tasks || [];
@@ -580,9 +569,9 @@ const fetchNext = async () => {
     offset.value += newTasks.length;
     // Write-through: the server just told us about these, so the local copy is
     // brought up to date with the same answer the view is rendering.
-    if (!isTeamMode.value) cacheTasks(sharedCache(), newTasks);
+    if (!inMode.value) cacheTasks(sharedCache(), newTasks);
   } catch (err) {
-    if (isTeamMode.value && lostTeam(err)) return leaveTeam();
+    if (pageMode.lost(err)) return pageMode.leave();
     console.error('Failed to load more tasks:', err);
   }
 };
@@ -612,8 +601,8 @@ const getBackendParams = (filter) => {
 const selectedTaskId = computed(() => route.params.taskId);
 
 const openTask = (task) => {
-  const query = isTeamMode.value ? { ...route.query } : {};
-  if (task.status === 'cron' && !isTeamMode.value) {
+  const query = inMode.value ? { ...route.query } : {};
+  if (task.status === 'cron' && !inMode.value) {
     router.push(`/tasks/${filterType.value}/${task.workspaceId}/${task.id}/instances`);
   } else {
     router.push(link({ path: `/tasks/${filterType.value}/${task.workspaceId}/${task.id}`, query }));
@@ -690,7 +679,7 @@ const getTaskLabel = (status) => {
   return status;
 };
 
-watch(() => [route.params.filter, teamId.value, teamMember.value, teamWorkspace.value], (now, before) => {
+watch(() => [route.params.filter, modeKey.value, JSON.stringify(modeFilters.value)], (now, before) => {
   if (now.some((v, i) => v !== before[i])) fetchInitial();
 });
 
