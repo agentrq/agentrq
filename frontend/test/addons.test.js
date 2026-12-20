@@ -14,13 +14,14 @@ const fetchUser = vi.fn()
 vi.mock('../src/api', () => ({ fetchUser: () => fetchUser() }))
 
 const {
-  addOnApi, addOnIsOn, addOnWebMCP, addOnsOn, adminConfig, linkPaths, textLinks, onAddOns, registeredAddOns, shortcutGroups, teamPageRoutes,
+  addOnApi, addOnIsOn, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, registeredAddOns, shortcutGroups, teamPageRoutes,
   teamSections, teamSettingsParts, triggerTargets, useAddOns, workspaceSettingsTabs,
 } = await import('../src/addons')
 const { SHORTCUT_SCOPES } = await import('../src/composables/useKeyboardShortcuts')
 const { teamSectionAt } = await import('../src/composables/useTeamMode')
 const triggerUtils = await import('../src/utils/triggerTargets')
 const { default: inRepo } = await import('../addons/index.js')
+const { default: teamAddOn } = await import('../src/composables/teamAddOn')
 
 const Panel = defineComponent({ render: () => h('p', 'panel') })
 const notes = { name: 'notes', workspaceSettingsTabs: [{ id: 'main', label: 'Notes', icon: 'M0 0', component: Panel }] }
@@ -106,6 +107,7 @@ describe('add-on slots', () => {
     expect(addOnApi([])).toEqual({})
     expect(teamSections([notes, boards]).map((x) => x.landing)).toEqual(['/boards'])
     expect(teamSettingsParts([notes, boards])).toEqual([Part])
+    expect(panoDocParts([notes, { name: 'docs', panoDocParts: [Part] }])).toEqual([Part])
     expect(shortcutGroups([notes, boards]).map((g) => g.scope)).toEqual(['boards'])
     expect(triggerTargets([notes, boards]).map((t) => t.kind)).toEqual(['board'])
     expect(triggerTargets([])).toEqual([])
@@ -118,7 +120,8 @@ describe('add-on slots', () => {
   it('reads every bundled add-on\'s admin config, on or off', () => {
     expect(adminConfig([notes, boards])).toEqual({ features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' } })
     expect(adminConfig([{ name: 'x', adminConfig: {} }])).toEqual({ features: [], sections: {}, help: {} })
-    expect(adminConfig()).toEqual({ features: [], sections: {}, help: {} })
+    // Core's own team code's, read as an add-on's.
+    expect(adminConfig()).toEqual({ features: ['teams'], sections: {}, help: teamAddOn.adminConfig.help })
   })
 
   it('joins their WebMCP additions, and has the empty words without any', () => {
