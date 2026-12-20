@@ -1037,6 +1037,10 @@ describe('the page every write tool shows', () => {
     expect(page({ action: 'save', workspaceId: 'w1' })).toBe('/workspaces/w1/settings?tab=git');
     expect(page({ action: 'teamStop', teamId: 't/1', teamWorkspaceId: 'tw1' })).toBe('/teams/t%2F1/team-workspaces/tw1/settings?tab=git');
     expect(page({})).toBe('/workspaces//settings?tab=git');
+    // An add-on with no Git Sync of its own leaves the page as it is.
+    const withBoards = build({ addOns: [boards] }).find((t) => t.name === 'manageGitSync').screen.before;
+    expect(withBoards({ action: 'save', workspaceId: 'w1' })).toBe('/workspaces/w1/settings?tab=git');
+    expect(withBoards({ action: 'teamSave', teamId: 't1', teamWorkspaceId: 'tw1' })).toBe('/teams/t1/team-workspaces/tw1/settings?tab=git');
   });
 
   it('opens a workspace\'s presets, or the account\'s with no workspace', () => {
