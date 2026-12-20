@@ -18,6 +18,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -403,6 +404,27 @@ func TestAddOnSealAndOpen(t *testing.T) {
 	}
 }
 
+// An add-on's event goes on the bus as the server's own, and Events reads
+// it back as it was emitted; one no add-on makes is refused.
+func TestAddOnEmit(t *testing.T) {
+	bus := newFakeBus()
+	s := &addOnServices{storageDir: t.TempDir(), pubsub: bus}
+	h, err := s.host(addon.AddOn{Name: "teams"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := addon.Event{Type: "workspace.shared", WorkspaceID: 5, UserID: 7, Resource: "team", ResourceID: 9, Actor: "human", Origin: "api"}
+	if err := h.Emit(context.Background(), e); err != nil || len(bus.published) != 1 {
+		t.Fatalf("emit: %v, published %+v", err, bus.published)
+	}
+	if got, err := s.toAddOnEvent(context.Background(), bus.published[0]); err != nil || got != e {
+		t.Errorf("read back %+v, %v; want %+v", got, err, e)
+	}
+	if err := h.Emit(context.Background(), addon.Event{Type: "task.created"}); !errors.Is(err, addonevent.ErrNotEmittable) || len(bus.published) != 1 {
+		t.Errorf("emitting a task.created: %v, published %+v", err, bus.published)
+	}
+}
+
 // An add-on's count is the server's addon action, under the add-on's label,
 // on the CRUD bus.
 func TestAddOnCount(t *testing.T) {
@@ -423,8 +445,8 @@ func TestAddOnActors(t *testing.T) {
 	for a, name := range map[entity.Actor]string{
 		entity.ActorHuman: "human", entity.ActorAgent: "agent", entity.ActorExtension: "extension", entity.ActorHook: "hook", 0: "system",
 	} {
-		if got := actorName(a); got != name {
-			t.Errorf("actorName(%d) = %q", a, got)
+		if got := addonevent.ActorName(a); got != name {
+			t.Errorf("ActorName(%d) = %q", a, got)
 		}
 		if got := actorOf(name); got != a {
 			t.Errorf("actorOf(%q) = %d", name, got)
