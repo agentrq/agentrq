@@ -278,6 +278,12 @@ type Parts struct {
 	// content it is, a fork's parent. The workspace page shows them all; its
 	// agent reads the last in use of each.
 	WorkspaceTexts func(ctx context.Context, workspaceID int64) ([]WorkspaceText, error)
+	// PanoAccess is the owner of a Pano doc userID may read without owning
+	// it, such as one shared with a team userID is in; ErrNotFound when the
+	// add-on gives no such access. Both MCP servers' pano tools then read it
+	// as that owner, less what only the owner sees: its tasks, the
+	// workspaces that wrote it, its comments and its file links.
+	PanoAccess func(ctx context.Context, userID, docID int64) (ownerID int64, err error)
 }
 
 // WorkspaceText is a mission and self-learning note a workspace's agent may
