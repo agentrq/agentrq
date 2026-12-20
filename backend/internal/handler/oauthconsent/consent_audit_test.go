@@ -66,7 +66,7 @@ func TestTheDecisionIsAudited(t *testing.T) {
 			var o outcome
 			line := auditLine(t, func() { tc.post(handlerFor(newTokens(), newRequest(&o)), authorizeGET()) })
 			checkLine(t, line, map[string]any{
-				"action": "oauth.consent_decide", "outcome": "success", "allowed": tc.allowed, "actor": "user", "request_source": "mcp",
+				"action": "auth.oauth.consent.decide", "outcome": "success", "allowed": tc.allowed, "actor": "user", "request_source": "mcp",
 				"user_id": "user-1", "client_id": "client-1", "resource": "ws1", "ip": "192.0.2.1",
 			})
 		})
@@ -79,7 +79,7 @@ func TestTheSupervisorsConsentIsViaCoreMCP(t *testing.T) {
 	req := newRequest(&o)
 	req.Resource = auth.SupervisorResource
 	line := auditLine(t, func() { oauthconsenttest.Deny(handlerFor(newTokens(), req), authorizeGET()) })
-	checkLine(t, line, map[string]any{"action": "oauth.consent_decide", "request_source": "coremcp", "resource": "coremcp"})
+	checkLine(t, line, map[string]any{"action": "auth.oauth.consent.decide", "request_source": "coremcp", "resource": "coremcp"})
 }
 
 func TestAForgedConsentIsAudited(t *testing.T) {
@@ -88,7 +88,7 @@ func TestAForgedConsentIsAudited(t *testing.T) {
 		oauthconsenttest.Post(handlerFor(newTokens(), newRequest(&o)), authorizeGET(), url.Values{"consent": {"not-a-token"}, "decision": {DecisionAllow}})
 	})
 	checkLine(t, line, map[string]any{
-		"action": "oauth.consent_decide", "outcome": "failure", "reason": "invalid_consent_token", "actor": "user", "request_source": "mcp",
+		"action": "auth.oauth.consent.decide", "outcome": "failure", "reason": "invalid_consent_token", "actor": "user", "request_source": "mcp",
 		"user_id": "user-1", "client_id": "client-1",
 	})
 }

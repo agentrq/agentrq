@@ -131,9 +131,9 @@ func TestRequestLinesNameTheClient(t *testing.T) {
 	} {
 		r := &http.Request{RemoteAddr: addr, Header: http.Header{"User-Agent": {"curl/8.5.0"}}}
 		for _, write := range []func(){
-			func() { RequestSuccess(r, OAuthTokenIssue, ActorAgent, RequestSourceWebhook).Msg("") },
+			func() { RequestSuccess(r, AuthOAuthTokenIssue, ActorAgent, RequestSourceWebhook).Msg("") },
 			func() {
-				RequestFailure(r, HookRequestReceive, ActorAgent, RequestSourceWebhook, "invalid_token").Msg("")
+				RequestFailure(r, AccountHookRequestReceive, ActorAgent, RequestSourceWebhook, "invalid_token").Msg("")
 			},
 		} {
 			buf := capture(t)

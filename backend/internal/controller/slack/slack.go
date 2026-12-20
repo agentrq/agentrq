@@ -378,7 +378,7 @@ func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWork
 	if err := c.repo.UpsertSlackWorkspaceLink(ctx, link); err != nil {
 		return err
 	}
-	audit.SuccessFromContext(ctx, audit.SlackChannelUpdate).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel set")
+	audit.SuccessFromContext(ctx, audit.WorkspaceSlackChannelUpdate).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel set")
 	return nil
 }
 
@@ -405,7 +405,7 @@ func (c *controller) RemoveWorkspaceChannel(ctx context.Context, req entity.Remo
 	if err := c.repo.DeleteSlackWorkspaceLink(ctx, req.WorkspaceID); err != nil {
 		return err
 	}
-	audit.SuccessFromContext(ctx, audit.SlackDisconnect).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel removed")
+	audit.SuccessFromContext(ctx, audit.WorkspaceSlackDisconnect).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel removed")
 	return nil
 }
 
@@ -505,7 +505,7 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 		return fmt.Errorf("slack: failed to save workspace link: %w", err)
 	}
 	// The callback carries no session: the workspace's owner is named here.
-	e := audit.SuccessFromContext(ctx, audit.SlackConnect)
+	e := audit.SuccessFromContext(ctx, audit.WorkspaceSlackConnect)
 	if client, ok := audit.ClientFromContext(ctx); !ok || client.UserID == "" {
 		e = e.Str("user_id", monoflake.ID(ws.UserID).String())
 	}

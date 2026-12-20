@@ -115,7 +115,7 @@ func (c *controller) SaveSubscription(ctx context.Context, req entity.SavePushSu
 		return err
 	}
 	// The endpoint and keys are the browser's credentials: never logged.
-	auditPush(ctx, audit.PushSubscribe, req.WorkspaceID).Str("subscription_id", monoflake.ID(sub.ID).String()).Msg("push subscribed")
+	auditPush(ctx, audit.WorkspacePushSubscribe, req.WorkspaceID).Str("subscription_id", monoflake.ID(sub.ID).String()).Msg("push subscribed")
 	return nil
 }
 
@@ -123,7 +123,7 @@ func (c *controller) DeleteSubscription(ctx context.Context, req entity.DeletePu
 	if err := c.repo.DeletePushSubscription(ctx, req.UserID, req.Endpoint); err != nil {
 		return err
 	}
-	auditPush(ctx, audit.PushUnsubscribe, 0).Msg("push unsubscribed")
+	auditPush(ctx, audit.WorkspacePushUnsubscribe, 0).Msg("push unsubscribed")
 	return nil
 }
 
@@ -131,7 +131,7 @@ func (c *controller) DeleteSubscriptionByWorkspace(ctx context.Context, req enti
 	if err := c.repo.DeletePushSubscriptionByWorkspace(ctx, req.UserID, req.WorkspaceID, req.Endpoint); err != nil {
 		return err
 	}
-	auditPush(ctx, audit.PushUnsubscribe, req.WorkspaceID).Msg("push unsubscribed")
+	auditPush(ctx, audit.WorkspacePushUnsubscribe, req.WorkspaceID).Msg("push unsubscribed")
 	return nil
 }
 
@@ -414,7 +414,7 @@ func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, 
 			if c.repo.DeletePushSubscription(ctx, userID, sub.Endpoint) == nil {
 				// The server's own work for the owner, whoever's write sent the
 				// push; the endpoint is a URL only its browser should know.
-				audit.Success(audit.PushUnsubscribe, audit.ActorSystem, audit.RequestSourceInternal).
+				audit.Success(audit.WorkspacePushUnsubscribe, audit.ActorSystem, audit.RequestSourceInternal).
 					Str("user_id", monoflake.ID(userID).String()).Str("push_subscription_id", monoflake.ID(sub.ID).String()).
 					Str("cause", "gone").Int("status", resp.StatusCode).Msg("dead push subscription deleted")
 			}

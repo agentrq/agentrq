@@ -39,7 +39,7 @@ func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskReques
 func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {
 	rs, err := c.updateTaskAllowAllCommands(ctx, req)
 	if err == nil {
-		auditTask(ctx, audit.TaskAllowAllUpdate, req.UserID, req.WorkspaceID, req.TaskID).Bool("allow_all", req.AllowAllCommands).Msg("task allow-all changed")
+		auditTask(ctx, audit.WorkspaceTaskAllowAllUpdate, req.UserID, req.WorkspaceID, req.TaskID).Bool("allow_all", req.AllowAllCommands).Msg("task allow-all changed")
 	}
 	return rs, err
 }
@@ -47,7 +47,7 @@ func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.
 func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error) {
 	rs, err := c.deleteTask(ctx, req)
 	if err == nil {
-		auditTask(ctx, audit.TaskDelete, req.UserID, req.WorkspaceID, req.TaskID).Msg("task deleted")
+		auditTask(ctx, audit.WorkspaceTaskDelete, req.UserID, req.WorkspaceID, req.TaskID).Msg("task deleted")
 	}
 	return rs, err
 }

@@ -63,7 +63,7 @@ func TestReceiveAuditsEveryRefusal(t *testing.T) {
 	}
 	for i, w := range want {
 		l := got[i]
-		if l["action"] != "hook.request_receive" || l["outcome"] != "failure" || l["actor"] != "service" || l["request_source"] != "webhook" ||
+		if l["action"] != "account.hook.request.receive" || l["outcome"] != "failure" || l["actor"] != "service" || l["request_source"] != "webhook" ||
 			l["reason"] != w.reason || l["registration_id"] != w.registration || l["ip"] != "203.0.113.9" {
 			t.Errorf("line %d = %v, want %s for %s", i, l, w.reason, w.registration)
 		}

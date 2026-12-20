@@ -259,14 +259,14 @@ func TestAuditedTeamRoute(t *testing.T) {
 
 	trail := captureAudit(t)
 	errPathDo(t, app, http.MethodDelete, "/teams/00000000003/members/00000000004", "")
-	trail.one(map[string]any{"action": "team.member_remove", "outcome": "success", "user_id": "0000000000A", "team_id": "00000000003", "target_user_id": "00000000004"})
+	trail.one(map[string]any{"action": "team.member.remove", "outcome": "success", "user_id": "0000000000A", "team_id": "00000000003", "target_user_id": "00000000004"})
 
 	// A refused change is audited as refused: a non-member probing a team
 	// is answered 404 like a missing one, and the trail keeps it.
 	trail.buf.Reset()
 	err = entity.ErrNotFound
 	errPathDo(t, app, http.MethodDelete, "/teams/00000000003/members/00000000004", "")
-	trail.one(map[string]any{"action": "team.member_remove", "outcome": "failure", "reason": "not_found", "user_id": "0000000000A", "team_id": "00000000003"})
+	trail.one(map[string]any{"action": "team.member.remove", "outcome": "failure", "reason": "not_found", "user_id": "0000000000A", "team_id": "00000000003"})
 
 	// A server error is no refusal.
 	trail.buf.Reset()
@@ -302,7 +302,7 @@ func TestAdminConfigChangesAreAudited(t *testing.T) {
 			trail := captureAudit(t)
 			app, auth := adminConfigApp(&fakeAppConfig{changes: tc.changes})
 			_, body := hookRequest(t, app, http.MethodPut, "/admin/v1/configurations/smtp", []byte(`{"value":{"port":2525}}`), auth)
-			line := trail.one(map[string]any{"action": "admin.config_update", "actor": "admin", "request_source": "api", "key": "smtp"})
+			line := trail.one(map[string]any{"action": "admin.config.update", "actor": "admin", "request_source": "api", "key": "smtp"})
 			if got, _ := json.Marshal(line["changes"]); string(got) != func() string { b, _ := json.Marshal(tc.want); return string(b) }() {
 				t.Errorf("changes = %s, want %v", got, tc.want)
 			}

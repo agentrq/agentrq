@@ -223,7 +223,7 @@ func (c *controller) CreateOwn(ctx context.Context, userID int64, wasm []byte) (
 	if err != nil {
 		return entity.Hook{}, err
 	}
-	auditOwn(ctx, audit.HookCreate, userID, h.ID).Str("sha256", h.SHA256).Msg("hook added")
+	auditOwn(ctx, audit.AccountHookCreate, userID, h.ID).Str("sha256", h.SHA256).Msg("hook added")
 	return h, nil
 }
 
@@ -235,7 +235,7 @@ func (c *controller) UpgradeOwn(ctx context.Context, userID, id int64, wasm []by
 	if err != nil {
 		return entity.Hook{}, err
 	}
-	auditOwn(ctx, audit.HookUpgrade, userID, h.ID).Str("sha256", h.SHA256).Msg("hook upgraded")
+	auditOwn(ctx, audit.AccountHookUpgrade, userID, h.ID).Str("sha256", h.SHA256).Msg("hook upgraded")
 	return h, nil
 }
 
@@ -246,7 +246,7 @@ func (c *controller) DeleteOwn(ctx context.Context, userID, id int64) error {
 	if err := c.delete(ctx, userID, id); err != nil {
 		return err
 	}
-	auditOwn(ctx, audit.HookDelete, userID, id).Msg("hook deleted")
+	auditOwn(ctx, audit.AccountHookDelete, userID, id).Msg("hook deleted")
 	return nil
 }
 

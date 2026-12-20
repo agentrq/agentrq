@@ -76,7 +76,7 @@ func (c *controller) CreateEvent(ctx context.Context, req entity.CreateEventRequ
 		}
 		return nil, err
 	}
-	auditOwnedWrite(ctx, audit.EventCreate, uid).Str("event_id", monoflake.ID(created.ID).String()).Msg("event created")
+	auditOwnedWrite(ctx, audit.AccountEventCreate, uid).Str("event_id", monoflake.ID(created.ID).String()).Msg("event created")
 	return &entity.CreateEventResponse{Event: modelMapper.FromEventModelToEventEntity(created)}, nil
 }
 
@@ -157,7 +157,7 @@ func (c *controller) UpdateEvent(ctx context.Context, req entity.UpdateEventRequ
 	if err != nil {
 		return nil, err
 	}
-	auditOwnedWrite(ctx, audit.EventUpdate, uid).Str("event_id", monoflake.ID(req.ID).String()).Msg("event changed")
+	auditOwnedWrite(ctx, audit.AccountEventUpdate, uid).Str("event_id", monoflake.ID(req.ID).String()).Msg("event changed")
 	return &entity.UpdateEventResponse{Event: modelMapper.FromEventModelToEventEntity(updated)}, nil
 }
 
@@ -166,7 +166,7 @@ func (c *controller) DeleteEvent(ctx context.Context, req entity.DeleteEventRequ
 	if err := c.repository.DeleteEvent(ctx, req.ID, uid); err != nil {
 		return err
 	}
-	auditOwnedWrite(ctx, audit.EventDelete, uid).Str("event_id", monoflake.ID(req.ID).String()).Msg("event deleted")
+	auditOwnedWrite(ctx, audit.AccountEventDelete, uid).Str("event_id", monoflake.ID(req.ID).String()).Msg("event deleted")
 	return nil
 }
 
@@ -246,7 +246,7 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 	if err != nil {
 		return nil, err
 	}
-	auditOwnedWrite(ctx, audit.EventTriggerCreate, uid).Str("event_trigger_id", monoflake.ID(created.ID).String()).
+	auditOwnedWrite(ctx, audit.WorkspaceEventTriggerCreate, uid).Str("event_trigger_id", monoflake.ID(created.ID).String()).
 		Str("event_id", monoflake.ID(created.EventID).String()).Bool("allow_all", created.AllowAllCommands).Msg("event trigger created")
 	return &entity.CreateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(created)}, nil
 }
@@ -325,7 +325,7 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 	if err != nil {
 		return nil, err
 	}
-	e := auditOwnedWrite(ctx, audit.EventTriggerUpdate, uid).Str("event_trigger_id", monoflake.ID(req.ID).String())
+	e := auditOwnedWrite(ctx, audit.WorkspaceEventTriggerUpdate, uid).Str("event_trigger_id", monoflake.ID(req.ID).String())
 	if updated.AllowAllCommands != prev.AllowAllCommands {
 		e = e.Bool("allow_all", updated.AllowAllCommands)
 	}
@@ -338,7 +338,7 @@ func (c *controller) DeleteEventTrigger(ctx context.Context, req entity.DeleteEv
 	if err := c.repository.DeleteEventTrigger(ctx, req.ID, uid); err != nil {
 		return err
 	}
-	auditOwnedWrite(ctx, audit.EventTriggerDelete, uid).Str("event_trigger_id", monoflake.ID(req.ID).String()).Msg("event trigger deleted")
+	auditOwnedWrite(ctx, audit.WorkspaceEventTriggerDelete, uid).Str("event_trigger_id", monoflake.ID(req.ID).String()).Msg("event trigger deleted")
 	return nil
 }
 

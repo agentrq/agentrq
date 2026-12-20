@@ -55,7 +55,7 @@ func TestBrowserTicketOpensTheBrowserSocket(t *testing.T) {
 		t.Errorf("subject = %q, want the caller", claims.Subject)
 	}
 	// Who got a credential; never the credential.
-	trail.one(map[string]any{"action": "browser.ticket_issue", "outcome": "success", "actor": "user", "request_source": "api", "user_id": "user-1"})
+	trail.one(map[string]any{"action": "account.browser.ticket.issue", "outcome": "success", "actor": "user", "request_source": "api", "user_id": "user-1"})
 	trail.never(ticket)
 }
 

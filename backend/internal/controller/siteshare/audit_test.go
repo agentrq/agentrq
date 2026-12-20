@@ -37,7 +37,7 @@ func TestAudit_SiteTools(t *testing.T) {
 	if err := b.AllowAlways(agentCtx, 70, 7, "https://a.test", "star"); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.SiteToolAlwaysAllow, by(map[string]any{"tool": "star"}))
+	l.only(t, audit.WorkspaceSiteToolAlwaysAllow, by(map[string]any{"tool": "star"}))
 
 	conn := &browserConn{hub: hub, reply: sitetools.Frame{Text: "3 results"}}
 	hub.Add(7, "b1", conn)
@@ -53,7 +53,7 @@ func TestAudit_SiteTools(t *testing.T) {
 	if err := b.AllowAlways(auditCtx(audit.ActorUser, audit.RequestSourceAPI, "u"), 70, 7, "https://a.test", "fork"); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.SiteToolAlwaysAllow, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u", map[string]any{"workspace_id": ws, "tool": "fork"}))
+	l.only(t, audit.WorkspaceSiteToolAlwaysAllow, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u", map[string]any{"workspace_id": ws, "tool": "fork"}))
 }
 
 func TestAudit_SiteToolAllowAlwaysNotSaved(t *testing.T) {

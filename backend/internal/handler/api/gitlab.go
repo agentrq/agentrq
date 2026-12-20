@@ -52,7 +52,7 @@ func (h *handler) connectGitLab() fiber.Handler {
 		if err != nil {
 			return sendSkillError(c, err)
 		}
-		auditOK(c, audit.GitLabConnect).Msg("GitLab connected")
+		auditOK(c, audit.AccountGitLabConnect).Msg("GitLab connected")
 		return c.Send(mapper.FromGitLabConnectionResponseEntityToHTTPResponse(rs))
 	}
 }
@@ -65,7 +65,7 @@ func (h *handler) disconnectGitLab() fiber.Handler {
 		if err := h.crud.DisconnectGitLab(ctx, entity.DisconnectGitLabRequest{UserID: c.Locals("user_id").(string)}); err != nil {
 			return sendSkillError(c, err)
 		}
-		auditOK(c, audit.GitLabDisconnect).Msg("GitLab disconnected")
+		auditOK(c, audit.AccountGitLabDisconnect).Msg("GitLab disconnected")
 		c.Status(http.StatusNoContent)
 		return nil
 	}

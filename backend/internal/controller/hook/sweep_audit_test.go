@@ -32,7 +32,7 @@ func TestTheDeliverySweepIsAudited(t *testing.T) {
 		sc := bufio.NewScanner(bytes.NewReader(buf.Bytes()))
 		for sc.Scan() {
 			var l map[string]any
-			if json.Unmarshal(sc.Bytes(), &l) == nil && l["audit"] == float64(1) && l["action"] == "hook.delivery_sweep" {
+			if json.Unmarshal(sc.Bytes(), &l) == nil && l["audit"] == float64(1) && l["action"] == "account.hook.delivery.sweep" {
 				out = append(out, l)
 			}
 		}

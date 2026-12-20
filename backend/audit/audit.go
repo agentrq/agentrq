@@ -33,10 +33,10 @@ const (
 
 // Access an app or an agent is given to a workspace.
 const (
-	OAuthConsentDecide  Action = "oauth.consent_decide"
-	OAuthTokenIssue     Action = "oauth.token_issue"
-	WorkspaceTokenIssue Action = "workspace.token_issue"
-	WorkspaceIDReset    Action = "workspace.id_reset"
+	AuthOAuthConsentDecide Action = "auth.oauth.consent.decide"
+	AuthOAuthTokenIssue    Action = "auth.oauth.token.issue"
+	WorkspaceTokenIssue    Action = "workspace.token.issue"
+	WorkspaceIDReset       Action = "workspace.id.reset"
 )
 
 // Teams: everything done to one or for its members is team.<action>, so one
@@ -45,47 +45,47 @@ const (
 	TeamCreate            Action = "team.create"
 	TeamRename            Action = "team.rename"
 	TeamDelete            Action = "team.delete"
-	TeamMemberRemove      Action = "team.member_remove"
+	TeamMemberRemove      Action = "team.member.remove"
 	TeamLeave             Action = "team.leave"
-	TeamInvitationCreate  Action = "team.invitation_create"
-	TeamInvitationRevoke  Action = "team.invitation_revoke"
-	TeamInvitationAccept  Action = "team.invitation_accept"
-	TeamInvitationDecline Action = "team.invitation_decline"
+	TeamInvitationCreate  Action = "team.invitation.create"
+	TeamInvitationRevoke  Action = "team.invitation.revoke"
+	TeamInvitationAccept  Action = "team.invitation.accept"
+	TeamInvitationDecline Action = "team.invitation.decline"
 	// TeamInvitationExpire is the server's: invitations past their time.
-	TeamInvitationExpire Action = "team.invitation_expire"
+	TeamInvitationExpire Action = "team.invitation.expire"
 	// TeamWorkspaceUpdate sets the mission and note a team workspace gives
 	// the agents of the workspaces shared into it.
-	TeamWorkspaceUpdate Action = "team.workspace_update"
+	TeamWorkspaceUpdate Action = "team.workspace.update"
 	// What the team's agents get: its skills, and its Git Sync.
-	TeamSkillGive            Action = "team.skill_give"
-	TeamSkillImport          Action = "team.skill_import"
-	TeamSkillDelete          Action = "team.skill_delete"
-	TeamSkillFileSave        Action = "team.skill_file_save"
-	TeamSkillFileDelete      Action = "team.skill_file_delete"
-	TeamWorkspaceSkillUpdate Action = "team.workspace_skill_update"
-	TeamGitSyncSave          Action = "team.git_sync_save"
-	TeamGitSyncDelete        Action = "team.git_sync_delete"
+	TeamWorkspaceSkillGive       Action = "team.workspace.skill.give"
+	TeamWorkspaceSkillImport     Action = "team.workspace.skill.import"
+	TeamWorkspaceSkillDelete     Action = "team.workspace.skill.delete"
+	TeamWorkspaceSkillFileSave   Action = "team.workspace.skill.file.save"
+	TeamWorkspaceSkillFileDelete Action = "team.workspace.skill.file.delete"
+	WorkspaceTeamSkillUpdate     Action = "workspace.team_skill.update"
+	TeamWorkspaceGitSyncSave     Action = "team.workspace.git_sync.save"
+	TeamWorkspaceGitSyncDelete   Action = "team.workspace.git_sync.delete"
 )
 
 // Credentials and integrations.
 const (
-	HookRegistrationCreate Action = "hook.registration_create"
-	HookRegistrationDelete Action = "hook.registration_delete"
-	HookTokenRotate        Action = "hook.token_rotate"
-	GitHubConnect          Action = "github.connect"
-	GitHubDisconnect       Action = "github.disconnect"
-	GitLabConnect          Action = "gitlab.connect"
-	GitLabDisconnect       Action = "gitlab.disconnect"
+	AccountHookRegistrationCreate Action = "account.hook.registration.create"
+	AccountHookRegistrationDelete Action = "account.hook.registration.delete"
+	AccountHookTokenRotate        Action = "account.hook.token.rotate"
+	AccountGitHubConnect          Action = "account.github.connect"
+	AccountGitHubDisconnect       Action = "account.github.disconnect"
+	AccountGitLabConnect          Action = "account.gitlab.connect"
+	AccountGitLabDisconnect       Action = "account.gitlab.disconnect"
 )
 
 // The operator's actions and the server's configuration.
 const (
-	AdminConfigUpdate    Action = "admin.config_update"
-	AdminLoginIconUpload Action = "admin.login_icon_upload"
-	AdminHookCreate      Action = "admin.hook_create"
-	AdminHookUpgrade     Action = "admin.hook_upgrade"
-	AdminHookEnable      Action = "admin.hook_enable"
-	AdminHookDelete      Action = "admin.hook_delete"
+	AdminConfigUpdate    Action = "admin.config.update"
+	AdminLoginIconUpload Action = "admin.login_icon.upload"
+	AdminHookCreate      Action = "admin.hook.create"
+	AdminHookUpgrade     Action = "admin.hook.upgrade"
+	AdminHookEnable      Action = "admin.hook.enable"
+	AdminHookDelete      Action = "admin.hook.delete"
 )
 
 // Data leaving the server or being destroyed.
@@ -100,40 +100,40 @@ const (
 // finds all of it.
 const (
 	// MachineEnrolmentCodeCreate mints the one-time code that adds a machine.
-	MachineEnrolmentCodeCreate Action = "machine.enrolment_code_create"
+	MachineEnrolmentCodeCreate Action = "machine.enrolment_code.create"
 	MachineEnrol               Action = "machine.enrol"
-	MachineSettingsUpdate      Action = "machine.settings_update"
+	MachineSettingsUpdate      Action = "machine.settings.update"
 	MachineDelete              Action = "machine.delete"
 	// MachineConnect is an agentrqd connecting with its machine token, or
 	// refused; MachineDisconnect its connection ending.
 	MachineConnect    Action = "machine.connect"
 	MachineDisconnect Action = "machine.disconnect"
 	// The machine's agentrqd, restarted or updated at somebody's request.
-	MachineDaemonRestart Action = "machine.daemon_restart"
-	MachineDaemonUpdate  Action = "machine.daemon_update"
+	MachineDaemonRestart Action = "machine.daemon.restart"
+	MachineDaemonUpdate  Action = "machine.daemon.update"
 	// Terminals: an agent's process on the machine and its screen.
-	MachineTerminalStart       Action = "machine.terminal_start"
-	MachineTerminalStop        Action = "machine.terminal_stop"
-	MachineTerminalTicketIssue Action = "machine.terminal_ticket_issue"
-	MachineTerminalAttach      Action = "machine.terminal_attach"
-	MachineTerminalDetach      Action = "machine.terminal_detach"
+	MachineTerminalStart       Action = "machine.terminal.start"
+	MachineTerminalStop        Action = "machine.terminal.stop"
+	MachineTerminalTicketIssue Action = "machine.terminal.ticket.issue"
+	MachineTerminalAttach      Action = "machine.terminal.attach"
+	MachineTerminalDetach      Action = "machine.terminal.detach"
 	// MachineTerminalSweep is the server's own: terminals marked away, and
 	// the records of lost and finished ones deleted.
-	MachineTerminalSweep Action = "machine.terminal_sweep"
+	MachineTerminalSweep Action = "machine.terminal.sweep"
 	// MachineForkFolderDelete is a merged fork's folder removed from the
 	// machine.
-	MachineForkFolderDelete Action = "machine.fork_folder_delete"
+	MachineForkFolderDelete Action = "machine.fork_folder.delete"
 	// The agent CLIs on the machine: a sign-in, an API key, a custom agent,
 	// the ACP gateway program.
-	MachineAgentSignIn       Action = "machine.agent_sign_in"
-	MachineAgentKeySave      Action = "machine.agent_key_save"
-	MachineAgentKeyDelete    Action = "machine.agent_key_delete"
-	MachineCustomAgentSave   Action = "machine.custom_agent_save"
-	MachineCustomAgentDelete Action = "machine.custom_agent_delete"
-	MachineACPGatewayUpdate  Action = "machine.acp_gateway_update"
-	// HookRequestReceive is a request to a hook URL: accepted, with its delivery,
+	MachineAgentSignIn       Action = "machine.agent.sign_in"
+	MachineAgentKeySave      Action = "machine.agent_key.save"
+	MachineAgentKeyDelete    Action = "machine.agent_key.delete"
+	MachineCustomAgentSave   Action = "machine.custom_agent.save"
+	MachineCustomAgentDelete Action = "machine.custom_agent.delete"
+	MachineACPGatewayUpdate  Action = "machine.acp_gateway.update"
+	// AccountHookRequestReceive is a request to a hook URL: accepted, with its delivery,
 	// or refused, with why.
-	HookRequestReceive Action = "hook.request_receive"
+	AccountHookRequestReceive Action = "account.hook.request.receive"
 )
 
 // Who acted, for the actor field: a person, the operator, an agent working

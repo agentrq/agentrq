@@ -33,14 +33,17 @@
   `action`, `outcome`, `actor` and `request_source`; never a plain zlog line
   with a label of its own (`TestNoHandWrittenAuditLines` fails on one). A new
   action is a constant in `actions.go` (security events in `audit.go`).
-- **Names: `<group>.<action>`, one prefix a group, ending in a verb**:
-  `create`/`update`/`delete` a record's life, `save` a create-or-replace,
-  `add`/`remove` a set's member that outlives it, `connect`/`disconnect` an
-  outside account or a live connection, `expire`/`sweep` housekeeping, else
-  one verb for the act. The constant is the same words in CamelCase
-  (`machine.terminal_start` is `MachineTerminalStart`).
-  `TestEveryActionFollowsTheConvention` checks all three, and
-  `TestNoActionOutOfScope` that a removed or renamed name stays gone.
+- **Names: `<domain>[.<part>...].<verb>`**, from the owner down:
+  `workspace.task.delete`, `team.workspace.skill.give`, `account.hook.create`,
+  `machine.terminal.start`. The domain is who owns what changed (auth, admin,
+  account, workspace, team, machine, cluster, audit); a two-word noun keeps
+  `_` (`git_sync`). The verb: `create`/`update`/`delete` a record's life,
+  `save` a create-or-replace, `add`/`remove` a set's member that outlives it,
+  `connect`/`disconnect` an outside account or a live connection,
+  `expire`/`sweep` housekeeping, else one verb for the act. The constant is
+  every word in CamelCase (`MachineTerminalStart`).
+  `TestEveryActionFollowsTheConvention` checks it, and `TestNoActionOutOfScope`
+  that a removed or renamed name stays gone.
 - **A refusal with a client goes through `ClientFailure`**: past 30 a minute
   from one client (an IPv6 /64 is one) it writes one `audit.suppress` line
   and then nothing, so a flood cannot fill the log. A full table says so

@@ -249,7 +249,7 @@ func (c *controller) SetSkillEnabled(ctx context.Context, req entity.SetSkillEna
 			action = entity.ActionSkillDisable
 		}
 		c.emitSkillEvent(ctx, action, uid, req.WorkspaceID, s.ID)
-		auditSkill(ctx, audit.SkillEnabledUpdate, scope, s).Bool("enabled", req.Enabled).Msg("skill turned on or off")
+		auditSkill(ctx, audit.WorkspaceSkillEnabledUpdate, scope, s).Bool("enabled", req.Enabled).Msg("skill turned on or off")
 		c.GitSyncChanged(ctx, uid)
 	}
 	return &entity.SetSkillEnabledResponse{Skill: fromModelSkill(s, workspaces, scope)}, nil
@@ -414,7 +414,7 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 	if replaced != "" {
 		_ = c.skillStorage.Delete(replaced)
 	}
-	auditSkill(ctx, audit.SkillFileSave, scope, saved).Str("path", path).Bool("created", !exists).Msg("skill file saved")
+	auditSkill(ctx, audit.AccountSkillFileSave, scope, saved).Str("path", path).Bool("created", !exists).Msg("skill file saved")
 	c.GitSyncChanged(ctx, uid)
 	return &entity.SaveSkillFileResponse{
 		Skill: fromModelSkill(saved, workspaces, scope),
@@ -514,7 +514,7 @@ func (c *controller) DeleteSkill(ctx context.Context, req entity.DeleteSkillRequ
 		}
 		if len(on[s.ID]) > 0 {
 			// Still on in another workspace: only this one lost it.
-			auditSkill(ctx, audit.SkillDelete, scope, s).Bool("whole", false).Msg("skill removed from a workspace")
+			auditSkill(ctx, audit.WorkspaceSkillRemove, scope, s).Bool("whole", false).Msg("skill removed from a workspace")
 			c.GitSyncChanged(ctx, uid)
 			return nil
 		}
@@ -524,7 +524,7 @@ func (c *controller) DeleteSkill(ctx context.Context, req entity.DeleteSkillRequ
 		return err
 	}
 	c.purge(storageIDs)
-	auditSkill(ctx, audit.SkillDelete, scope, s).Bool("whole", true).Msg("skill deleted")
+	auditSkill(ctx, audit.AccountSkillDelete, scope, s).Bool("whole", true).Msg("skill deleted")
 	c.GitSyncChanged(ctx, uid)
 	return nil
 }
@@ -562,7 +562,7 @@ func (c *controller) DeleteSkillFile(ctx context.Context, req entity.DeleteSkill
 		return nil, err
 	}
 	c.purge([]string{storageID})
-	auditSkill(ctx, audit.SkillFileDelete, scope, s).Str("path", path).Msg("skill file deleted")
+	auditSkill(ctx, audit.AccountSkillFileDelete, scope, s).Str("path", path).Msg("skill file deleted")
 	c.GitSyncChanged(ctx, uid)
 	return &entity.DeleteSkillFileResponse{Skill: fromModelSkill(saved, on[s.ID], scope)}, nil
 }
@@ -645,7 +645,7 @@ func (c *controller) ImportSkills(ctx context.Context, req entity.ImportSkillsRe
 		}
 		out.Imported = append(out.Imported, fromModelSkill(saved, withWorkspaces(on[saved.ID], workspaces), 0))
 		c.emitSkillEvent(ctx, entity.ActionSkillImport, uid, 0, saved.ID)
-		auditSkill(ctx, audit.SkillImport, 0, saved).Str("source_repo", res.Repo).Bool("replaced", taken).Msg("skill imported")
+		auditSkill(ctx, audit.AccountSkillImport, 0, saved).Str("source_repo", res.Repo).Bool("replaced", taken).Msg("skill imported")
 	}
 	if len(out.Imported) > 0 {
 		c.GitSyncChanged(ctx, uid)

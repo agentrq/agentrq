@@ -36,15 +36,15 @@ func TestAudit_OwnHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	hookID := monoflake.ID(h.ID).String()
-	l.only(t, audit.HookCreate, by(map[string]any{"hook_id": hookID, "sha256": digest("github-1")}))
+	l.only(t, audit.AccountHookCreate, by(map[string]any{"hook_id": hookID, "sha256": digest("github-1")}))
 	if _, err := f.c.UpgradeOwn(ctx, user, h.ID, []byte("github-2")); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.HookUpgrade, by(map[string]any{"hook_id": hookID, "sha256": digest("github-2")}))
+	l.only(t, audit.AccountHookUpgrade, by(map[string]any{"hook_id": hookID, "sha256": digest("github-2")}))
 	if err := f.c.DeleteOwn(ctx, user, h.ID); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.HookDelete, by(map[string]any{"hook_id": hookID, "sha256": nil}))
+	l.only(t, audit.AccountHookDelete, by(map[string]any{"hook_id": hookID, "sha256": nil}))
 }
 
 // A registration's change is audited on both of UpdateRegistration's paths;
@@ -63,13 +63,13 @@ func TestAudit_RegistrationUpdateAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg["enabled"], reg["user_id"], reg["actor"] = false, owner, audit.ActorSystem
-	l.only(t, audit.HookRegistrationUpdate, reg)
+	l.only(t, audit.AccountHookRegistrationUpdate, reg)
 
 	if _, err := f.c.UpdateRegistration(ctx, user, f.reg.ID, entity.HookRegistrationRequest{Enabled: ptr(true)}); err != nil {
 		t.Fatal(err)
 	}
 	reg["enabled"], reg["actor"], reg["request_source"] = true, audit.ActorUser, audit.RequestSourceAPI
-	l.only(t, audit.HookRegistrationUpdate, reg)
+	l.only(t, audit.AccountHookRegistrationUpdate, reg)
 
 	// A replay runs a delivery again: a run, not audited.
 	if err := f.c.ReplayDelivery(ctx, user, f.reg.ID, id); err != nil {
@@ -85,7 +85,7 @@ func TestAudit_AcceptedHookRequest(t *testing.T) {
 	f := qSetup(t)
 	l := auditCapture(t)
 	id := f.receive(t)
-	l.only(t, audit.HookRequestReceive, map[string]any{
+	l.only(t, audit.AccountHookRequestReceive, map[string]any{
 		"actor": audit.ActorService, "request_source": audit.RequestSourceWebhook, "ip": "203.0.113.9",
 		"user_id": monoflake.ID(user).String(), "registration_id": monoflake.ID(f.reg.ID).String(), "delivery_id": monoflake.ID(id).String(),
 		"token": nil, "body": nil,

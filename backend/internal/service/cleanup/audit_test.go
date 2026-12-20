@@ -61,7 +61,7 @@ func TestCleanupIsAudited(t *testing.T) {
 		t.Fatalf("lines %v", got)
 	}
 	l := got[0]
-	if l["action"] != "attachment.sweep" || l["outcome"] != "success" || l["actor"] != "system" || l["request_source"] != "internal" || l["deleted"] != float64(2) {
+	if l["action"] != "workspace.attachment.sweep" || l["outcome"] != "success" || l["actor"] != "system" || l["request_source"] != "internal" || l["deleted"] != float64(2) {
 		t.Errorf("line %v", l)
 	}
 	if _, ok := l["user_id"]; ok {

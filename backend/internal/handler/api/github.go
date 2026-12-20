@@ -52,7 +52,7 @@ func (h *handler) connectGitHub() fiber.Handler {
 		if err != nil {
 			return sendSkillError(c, err)
 		}
-		auditOK(c, audit.GitHubConnect).Msg("GitHub connected")
+		auditOK(c, audit.AccountGitHubConnect).Msg("GitHub connected")
 		return c.Send(mapper.FromGitHubConnectionResponseEntityToHTTPResponse(rs))
 	}
 }
@@ -71,7 +71,7 @@ func (h *handler) disconnectGitHub() fiber.Handler {
 		if err := h.crud.DisconnectGitHub(ctx, *rq); err != nil {
 			return sendSkillError(c, err)
 		}
-		auditOK(c, audit.GitHubDisconnect).Int64("installation_id", rq.InstallationID).Msg("GitHub disconnected")
+		auditOK(c, audit.AccountGitHubDisconnect).Int64("installation_id", rq.InstallationID).Msg("GitHub disconnected")
 		c.Status(http.StatusNoContent)
 		return nil
 	}

@@ -86,7 +86,7 @@ func (c *controller) CreateWorkflow(ctx context.Context, req entity.CreateWorkfl
 		}
 		return nil, err
 	}
-	auditOwnedWrite(ctx, audit.WorkflowCreate, uid).Str("workflow_id", monoflake.ID(created.ID).String()).Msg("workflow created")
+	auditOwnedWrite(ctx, audit.AccountWorkflowCreate, uid).Str("workflow_id", monoflake.ID(created.ID).String()).Msg("workflow created")
 	return &entity.CreateWorkflowResponse{Workflow: modelMapper.FromWorkflowModelToWorkflowEntity(created)}, nil
 }
 
@@ -179,7 +179,7 @@ func (c *controller) UpdateWorkflow(ctx context.Context, req entity.UpdateWorkfl
 		}
 		return nil, err
 	}
-	auditOwnedWrite(ctx, audit.WorkflowUpdate, uid).Str("workflow_id", monoflake.ID(req.ID).String()).Msg("workflow changed")
+	auditOwnedWrite(ctx, audit.AccountWorkflowUpdate, uid).Str("workflow_id", monoflake.ID(req.ID).String()).Msg("workflow changed")
 	return &entity.UpdateWorkflowResponse{Workflow: modelMapper.FromWorkflowModelToWorkflowEntity(updated)}, nil
 }
 
@@ -188,7 +188,7 @@ func (c *controller) DeleteWorkflow(ctx context.Context, req entity.DeleteWorkfl
 	if err := c.repository.DeleteWorkflow(ctx, req.ID, uid); err != nil {
 		return err
 	}
-	auditOwnedWrite(ctx, audit.WorkflowDelete, uid).Str("workflow_id", monoflake.ID(req.ID).String()).Msg("workflow deleted")
+	auditOwnedWrite(ctx, audit.AccountWorkflowDelete, uid).Str("workflow_id", monoflake.ID(req.ID).String()).Msg("workflow deleted")
 	return nil
 }
 
@@ -249,7 +249,7 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 	if err != nil {
 		return nil, err
 	}
-	auditOwnedWrite(ctx, audit.WorkflowStepCreate, uid).Str("workflow_step_id", monoflake.ID(created.ID).String()).
+	auditOwnedWrite(ctx, audit.AccountWorkflowStepCreate, uid).Str("workflow_step_id", monoflake.ID(created.ID).String()).
 		Str("workflow_id", monoflake.ID(req.WorkflowID).String()).Msg("workflow step created")
 	return &entity.CreateWorkflowStepResponse{WorkflowStep: modelMapper.FromWorkflowStepModelToWorkflowStepEntity(created)}, nil
 }
@@ -272,7 +272,7 @@ func (c *controller) DeleteWorkflowStep(ctx context.Context, req entity.DeleteWo
 	if err := c.repository.DeleteWorkflowStep(ctx, req.ID, uid); err != nil {
 		return err
 	}
-	auditOwnedWrite(ctx, audit.WorkflowStepDelete, uid).Str("workflow_step_id", monoflake.ID(req.ID).String()).Msg("workflow step deleted")
+	auditOwnedWrite(ctx, audit.AccountWorkflowStepDelete, uid).Str("workflow_step_id", monoflake.ID(req.ID).String()).Msg("workflow step deleted")
 	return nil
 }
 

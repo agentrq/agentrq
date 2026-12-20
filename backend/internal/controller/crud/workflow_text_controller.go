@@ -159,7 +159,7 @@ func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.Rep
 	if err != nil {
 		return nil, err
 	}
-	auditOwnedWrite(ctx, audit.WorkflowReplace, uid).Str("workflow_id", monoflake.ID(req.ID).String()).
+	auditOwnedWrite(ctx, audit.AccountWorkflowReplace, uid).Str("workflow_id", monoflake.ID(req.ID).String()).
 		Int("steps", len(steps)).Msg("workflow replaced from text")
 
 	return &entity.ReplaceWorkflowFromTextResponse{

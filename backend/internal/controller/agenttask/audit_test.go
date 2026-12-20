@@ -61,11 +61,11 @@ func TestTheAgentsLinesNameItsClient(t *testing.T) {
 	owner := monoflake.ID(memUser).String()
 	mcp := audit.ContextWithClient(context.Background(), audit.Client{Actor: audit.ActorAgent, RequestSource: audit.RequestSourceMCP, UserID: owner, IP: "203.0.113.5"})
 
-	e.c.audited(mcp, audit.TaskAllowAllUpdate, 7).Msg("task created with allow-all")
-	wantLine(t, lines(), map[string]any{"action": "task.allow_all_update", "actor": "agent", "request_source": "mcp", "ip": "203.0.113.5",
+	e.c.audited(mcp, audit.WorkspaceTaskAllowAllUpdate, 7).Msg("task created with allow-all")
+	wantLine(t, lines(), map[string]any{"action": "workspace.task.allow_all.update", "actor": "agent", "request_source": "mcp", "ip": "203.0.113.5",
 		"user_id": owner, "workspace_id": monoflake.ID(memParent).String(), "task_id": monoflake.ID(7).String()})
 
-	e.c.audited(context.Background(), audit.TaskAllowAllUpdate, 7).Msg("task created with allow-all")
+	e.c.audited(context.Background(), audit.WorkspaceTaskAllowAllUpdate, 7).Msg("task created with allow-all")
 	wantLine(t, lines(), map[string]any{"actor": "agent", "request_source": "internal", "user_id": owner})
 }
 
@@ -103,5 +103,5 @@ func TestTheAgentsTaskNamesItsAllowAll(t *testing.T) {
 	if _, err := e.c.CreateTask(ctx, entity.Task{Assignee: "agent", Body: "Do it."}); err != nil {
 		t.Fatal(err)
 	}
-	wantLine(t, lines(), map[string]any{"action": "task.allow_all_update", "task_id": monoflake.ID(101).String(), "allow_all": true})
+	wantLine(t, lines(), map[string]any{"action": "workspace.task.allow_all.update", "task_id": monoflake.ID(101).String(), "allow_all": true})
 }

@@ -31,7 +31,7 @@ func TestAllowAllIsAudited(t *testing.T) {
 			Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", AllowAllCommands: true}}); err != nil {
 			t.Fatal(err)
 		}
-		checkAuditLine(t, lines(), map[string]any{"action": "task.allow_all_update", "allow_all": true, "task_id": monoflake.ID(42).String()})
+		checkAuditLine(t, lines(), map[string]any{"action": "workspace.task.allow_all.update", "allow_all": true, "task_id": monoflake.ID(42).String()})
 	})
 
 	t.Run("a trigger created with it", func(t *testing.T) {
@@ -48,7 +48,7 @@ func TestAllowAllIsAudited(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		checkAuditLine(t, lines(), map[string]any{"action": "event.trigger_create", "allow_all": true})
+		checkAuditLine(t, lines(), map[string]any{"action": "workspace.event_trigger.create", "allow_all": true})
 	})
 
 	for _, tc := range []struct {
@@ -73,7 +73,7 @@ func TestAllowAllIsAudited(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			checkAuditLine(t, lines(), map[string]any{"action": "event.trigger_update", "allow_all": tc.wantInLine})
+			checkAuditLine(t, lines(), map[string]any{"action": "workspace.event_trigger.update", "allow_all": tc.wantInLine})
 		})
 	}
 }
