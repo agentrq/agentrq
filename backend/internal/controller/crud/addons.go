@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
@@ -26,6 +28,43 @@ type AddOns struct {
 	// Triggers are the add-ons' trigger targets, in the order they
 	// registered, each of its own kind.
 	Triggers []*addon.TriggerTarget
+	// ReservedSeats are the addresses holding a seat with no account yet,
+	// as Parts.ReservedSeats answers them, from every add-on; nil, none.
+	ReservedSeats func(ctx context.Context, now time.Time) ([]string, error)
+}
+
+// seatsTaken counts the seats a license's user limit holds apart from
+// email's own, lowercase: the accounts, and the addresses add-ons reserve,
+// each once, that have no account yet.
+func (c *controller) seatsTaken(ctx context.Context, email string, now time.Time) (int64, error) {
+	users, err := c.repository.CountUsers(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if c.addOns.ReservedSeats == nil {
+		return users, nil
+	}
+	reserved, err := c.addOns.ReservedSeats(ctx, now)
+	if err != nil {
+		return 0, err
+	}
+	seen := map[string]bool{email: true}
+	var others []string
+	for _, a := range reserved {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a != "" && !seen[a] {
+			seen[a] = true
+			others = append(others, a)
+		}
+	}
+	if len(others) == 0 {
+		return users, nil
+	}
+	known, err := c.repository.CountAccountsWithEmails(ctx, others)
+	if err != nil {
+		return 0, err
+	}
+	return users + int64(len(others)) - known, nil
 }
 
 // heardMessage tells the add-ons of a message saved on task t.

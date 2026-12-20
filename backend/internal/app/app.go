@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -549,7 +550,7 @@ func New(cfg Config) (*App, error) {
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		MemoryPeers:        teamview.MemoryPeersFor(repo),
-		AddOns:             addOnCrud(addOns),
+		AddOns:             addOnCrud(append(slices.Clip(addOns), coreTeamParts(repo))),
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
 	})
