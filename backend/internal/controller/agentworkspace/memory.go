@@ -132,12 +132,12 @@ func (m Memory) Save(ctx context.Context, name string, content string, version i
 		// Plain memory.md loads an add-on's index here, such as the team's,
 		// so no version load shows is this memory's: refuse, rather than a
 		// conflict whose "load it again" only shows the index again.
-		peers, err := m.peers(ctx)
-		if err != nil {
-			return 0, err
+		peers, perr := m.peers(ctx)
+		if perr != nil {
+			return 0, perr
 		}
 		if len(peers) > 0 {
-			return 0, errors.New(m.c.SharedMemory.IndexBuilt(monoflake.ID(m.c.contentID).String() + "/" + entity.DefaultMemoryName))
+			return 0, err(m.c.SharedMemory.IndexBuilt(monoflake.ID(m.c.contentID).String() + "/" + entity.DefaultMemoryName))
 		}
 	}
 	now := time.Now()
