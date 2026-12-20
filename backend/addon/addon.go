@@ -260,6 +260,17 @@ type Host struct {
 	// one of its own changes: those whose content changed since their last
 	// push.
 	GitSyncChanged func(ctx context.Context, userID int64)
+	// GitTarget checks a sync target as the server checks a workspace's:
+	// provider is GitProviderGitHub or GitProviderGitLab, repo a
+	// repository's path (owner/name on GitHub), branch one a push can make,
+	// the server's default when empty. It answers repo and branch as the
+	// server keeps them, or a *Refusal the person can act on.
+	GitTarget func(provider, repo, branch string) (string, string, error)
+	// GitRepositories are the repositories userID's own connections, its
+	// GitHub App installations and GitLab connection, can push to: what the
+	// server offers for a workspace's sync. One that cannot be listed is
+	// left out.
+	GitRepositories func(ctx context.Context, userID int64) []GitRepository
 	// WorkspaceIDResets are the workspace id resets since since, oldest
 	// first, which the server logs: an add-on that was not there for one,
 	// whose WorkspaceIDReset hook did not run, moves its rows by them.

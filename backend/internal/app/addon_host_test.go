@@ -801,3 +801,22 @@ func TestAddOnRoutesRunAsTheServersOwn(t *testing.T) {
 		t.Errorf("file answered %q with %v", body, res.Header)
 	}
 }
+
+// A sync target is checked as a workspace's is: kept as the server keeps
+// it, or refused for the person.
+func TestAddOnGitTarget(t *testing.T) {
+	h, err := (&addOnServices{storageDir: t.TempDir()}).host(addon.AddOn{Name: "notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo, branch, err := h.GitTarget(addon.GitProviderGitHub, " acme/skills.git ", ""); err != nil || repo != "acme/skills" || branch != crud.DefaultGitSyncBranch {
+		t.Errorf("target %q %q, %v", repo, branch, err)
+	}
+	var rf *addon.Refusal
+	if _, _, err := h.GitTarget("svn", "a/b", ""); !errors.As(err, &rf) || rf.Status != http.StatusUnprocessableEntity {
+		t.Errorf("an unknown host: %v", err)
+	}
+	if h.GitRepositories == nil {
+		t.Error("no repositories")
+	}
+}

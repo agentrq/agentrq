@@ -159,8 +159,10 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 				s.workspaces.GitSyncChanged(ctx, userID)
 			}
 		},
-		Count:  func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
-		Caller: modelmapper.AddOnCaller,
+		GitTarget:       crud.AddOnGitTarget,
+		GitRepositories: crud.AddOnGitRepositories(func() crud.AddOnGitRepositoryLister { return s.workspaces }),
+		Count:           func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
+		Caller:          modelmapper.AddOnCaller,
 		CreateTask: func(ctx context.Context, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {
 			return createAddOnTask(ctx, s.workspaces, t, store)
 		},

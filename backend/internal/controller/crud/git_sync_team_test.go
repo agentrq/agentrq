@@ -33,22 +33,21 @@ func TestGitSync_TeamWorkspace(t *testing.T) {
 	e.install(t, "Acme", 9)
 	e.mustCreate(t, "team-only")
 
-	if rs, err := e.c.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0)); err != nil || rs.Enabled {
+	if rs, err := e.tg.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0)); err != nil || rs.Enabled {
 		t.Fatalf("none yet: %+v, %v", rs, err)
 	}
-	if _, err := e.c.GetTeamGitSync(e.ctx, entity.TeamGitSyncRequest{UserID: skUser, TeamID: tkOtherTeam, TeamWorkspaceID: tkInfra}); !errors.Is(err, base.ErrNotFound) {
+	if _, err := e.tg.GetTeamGitSync(e.ctx, entity.TeamGitSyncRequest{UserID: skUser, TeamID: tkOtherTeam, TeamWorkspaceID: tkInfra}); !errors.Is(err, base.ErrNotFound) {
 		t.Fatalf("another team's: %v", err)
 	}
-	var se *SkillError
-	if _, err := e.c.SaveTeamGitSync(e.ctx, entity.SaveTeamGitSyncRequest{TeamGitSyncRequest: teamSyncReq(skUser, 1), Provider: "svn", Repo: "a/b"}); !errors.As(err, &se) {
+	if _, err := e.tg.SaveTeamGitSync(e.ctx, entity.SaveTeamGitSyncRequest{TeamGitSyncRequest: teamSyncReq(skUser, 1), Provider: "svn", Repo: "a/b"}); !isSkillRefusal(err) {
 		t.Fatalf("an unknown host: %v", err)
 	}
 	var ve *entity.TeamVersionError
-	if _, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 7, "acme/skills")); !errors.As(err, &ve) || ve.Version != 1 {
+	if _, err := e.tg.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 7, "acme/skills")); !errors.As(err, &ve) || ve.Version != 1 {
 		t.Fatalf("from a replaced version: %v", err)
 	}
 
-	rs, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, " acme/skills.git "))
+	rs, err := e.tg.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, " acme/skills.git "))
 	if err != nil || !rs.Enabled || rs.Version != 2 || rs.Repo != "acme/skills" || rs.Branch != DefaultGitSyncBranch {
 		t.Fatalf("saving: %+v, %v", rs, err)
 	}
@@ -69,7 +68,7 @@ func TestGitSync_TeamWorkspace(t *testing.T) {
 	if n := len(e.events.actions); n < 2 || e.events.actions[n-2] != entity.ActionTeamGitSyncSave || e.events.actions[n-1] != entity.ActionTeamGitSyncPush {
 		t.Fatalf("events %v", e.events.actions)
 	}
-	if rs, _ := e.c.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0)); rs.LastCommit != "c1" || rs.LastError != "" {
+	if rs, _ := e.tg.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0)); rs.LastCommit != "c1" || rs.LastError != "" {
 		t.Fatalf("a teammate reads %+v", rs)
 	}
 
@@ -90,7 +89,7 @@ func TestGitSync_TeamWorkspace(t *testing.T) {
 	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != 2 {
 		t.Fatalf("after leaving: %v, %d pushes", err, e.pusher.count())
 	}
-	rs, _ = e.c.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0))
+	rs, _ = e.tg.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0))
 	if !strings.Contains(rs.LastError, "no longer in the team") {
 		t.Fatalf("after leaving the sync reads %+v", rs)
 	}
@@ -99,16 +98,16 @@ func TestGitSync_TeamWorkspace(t *testing.T) {
 	}
 
 	// A teammate saves it again, and stops it.
-	if rs, err = e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skOther, 2, "acme/skills")); err != nil || rs.Version != 3 {
+	if rs, err = e.tg.SaveTeamGitSync(e.ctx, teamSyncSave(skOther, 2, "acme/skills")); err != nil || rs.Version != 3 {
 		t.Fatalf("saving again: %+v, %v", rs, err)
 	}
-	if _, err := e.c.DeleteTeamGitSync(e.ctx, teamSyncReq(skOther, 2)); !errors.As(err, &ve) || ve.Version != 3 {
+	if _, err := e.tg.DeleteTeamGitSync(e.ctx, teamSyncReq(skOther, 2)); !errors.As(err, &ve) || ve.Version != 3 {
 		t.Fatalf("stopping from a replaced version: %v", err)
 	}
-	if v, err := e.c.DeleteTeamGitSync(e.ctx, teamSyncReq(skOther, 3)); err != nil || v != 4 {
+	if v, err := e.tg.DeleteTeamGitSync(e.ctx, teamSyncReq(skOther, 3)); err != nil || v != 4 {
 		t.Fatalf("stopping: %d, %v", v, err)
 	}
-	if _, err := e.c.DeleteTeamGitSync(e.ctx, teamSyncReq(skOther, 4)); !errors.Is(err, base.ErrNotFound) {
+	if _, err := e.tg.DeleteTeamGitSync(e.ctx, teamSyncReq(skOther, 4)); !errors.Is(err, base.ErrNotFound) {
 		t.Fatalf("stopping again: %v", err)
 	}
 }
@@ -135,11 +134,11 @@ func TestGitSync_TeamWorkspacesShareABranch(t *testing.T) {
 			t.Fatalf("creating deploy in %d: %v", s.tw, err)
 		}
 	}
-	if _, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, "acme/skills")); err != nil {
+	if _, err := e.tg.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, "acme/skills")); err != nil {
 		t.Fatal(err)
 	}
 	docs := entity.SaveTeamGitSyncRequest{TeamGitSyncRequest: entity.TeamGitSyncRequest{UserID: skUser, TeamID: tkTeam, TeamWorkspaceID: tkDocs, Version: 2}, Provider: "github", Repo: "acme/skills"}
-	if _, err := e.c.SaveTeamGitSync(e.ctx, docs); err != nil {
+	if _, err := e.tg.SaveTeamGitSync(e.ctx, docs); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.c.handleGitSync(e.ctx, skUser); err != nil || e.pusher.count() != 2 {
@@ -166,7 +165,7 @@ func TestGitSync_TeamWorkspaceFailures(t *testing.T) {
 		e := newGitSyncEnv(t)
 		e.install(t, "acme", 9)
 		e.mustCreate(t, "team-only")
-		if _, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, "acme/skills")); err != nil {
+		if _, err := e.tg.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, "acme/skills")); err != nil {
 			t.Fatal(err)
 		}
 		return e
@@ -179,14 +178,14 @@ func TestGitSync_TeamWorkspaceFailures(t *testing.T) {
 		if err := e.c.handleGitSync(e.ctx, skUser); err != nil {
 			t.Fatal(err)
 		}
-		if rs, _ := e.c.GetTeamGitSync(e.ctx, teamSyncReq(skUser, 0)); rs.LastError == "" || strings.Contains(rs.LastError, "no longer") {
+		if rs, _ := e.tg.GetTeamGitSync(e.ctx, teamSyncReq(skUser, 0)); rs.LastError == "" || strings.Contains(rs.LastError, "no longer") {
 			t.Fatalf("the sync reads %+v", rs)
 		}
 	})
 	t.Run("reads and writes of the sync", func(t *testing.T) {
 		e := setup(t)
 		failTeamSQL(e.db, "query", "FROM `addon_teams_workspace_git_syncs`", 0)
-		if _, err := e.c.GetTeamGitSync(e.ctx, teamSyncReq(skUser, 0)); err == nil {
+		if _, err := e.tg.GetTeamGitSync(e.ctx, teamSyncReq(skUser, 0)); err == nil {
 			t.Error("get")
 		}
 		if err := e.c.handleGitSync(e.ctx, skUser); err == nil {
@@ -195,7 +194,7 @@ func TestGitSync_TeamWorkspaceFailures(t *testing.T) {
 		if err := e.db.Migrator().DropTable(&model.TeamWorkspaceGitSync{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 2, "o/r")); err == nil {
+		if _, err := e.tg.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 2, "o/r")); err == nil {
 			t.Error("save")
 		}
 		// A push whose result cannot be stored still answers.
