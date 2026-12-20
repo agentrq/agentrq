@@ -53,6 +53,16 @@ func (o *owner) SystemGetDetailedStatsOfWorkspaces(_ context.Context, rq entity.
 	return &entity.GetDetailedWorkspaceStatsResponse{Summary: entity.WorkspaceStatsSummary{TasksCompleted: 3}}, o.err
 }
 
+func (o *owner) ListMemories(_ context.Context, rq entity.ListMemoriesRequest) (*entity.ListMemoriesResponse, error) {
+	o.as = append(o.as, rq.UserID)
+	return &entity.ListMemoriesResponse{Memories: []entity.Memory{{ID: 3, WorkspaceID: rq.WorkspaceID, Name: "memory.md", SizeBytes: 5}}}, o.err
+}
+
+func (o *owner) GetMemory(_ context.Context, rq entity.GetMemoryRequest) (*entity.GetMemoryResponse, error) {
+	o.as = append(o.as, rq.UserID)
+	return &entity.GetMemoryResponse{Memory: entity.Memory{ID: 3, WorkspaceID: rq.WorkspaceID, Name: rq.Name, Content: "notes"}}, o.err
+}
+
 // workspaces has one owner for every workspace; 0 is a deleted one.
 type workspaces struct {
 	userID int64
@@ -93,7 +103,15 @@ func TestReads(t *testing.T) {
 	if err != nil || f.Filename != "a.txt" || f.MimeType != "text/plain" || string(f.Data) != "x" {
 		t.Errorf("attachment %+v, %v", f, err)
 	}
-	if !slices.Equal(o.as, []string{as, as, as}) {
+	ms, err := r.Memories(ctx, 5)
+	if want := mapper.FromListMemoriesResponseEntityToHTTPResponse(&entity.ListMemoriesResponse{Memories: []entity.Memory{{ID: 3, WorkspaceID: 5, Name: "memory.md", SizeBytes: 5}}}); err != nil || string(ms) != string(want) {
+		t.Errorf("memories %s, %v", ms, err)
+	}
+	m, err := r.Memory(ctx, 5, "notes.md")
+	if want := mapper.FromGetMemoryResponseEntityToHTTPResponse(&entity.GetMemoryResponse{Memory: entity.Memory{ID: 3, WorkspaceID: 5, Name: "notes.md", Content: "notes"}}); err != nil || string(m) != string(want) {
+		t.Errorf("memory %s, %v", m, err)
+	}
+	if !slices.Equal(o.as, []string{as, as, as, as, as}) {
 		t.Errorf("read as %v, want the owner %s", o.as, as)
 	}
 
@@ -118,6 +136,9 @@ func TestReadErrors(t *testing.T) {
 	if _, err := r.TaskPlan(ctx, 5, 9); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("no plan: %v", err)
 	}
+	if _, err := r.Memory(ctx, 5, "gone.md"); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("no memory: %v", err)
+	}
 	o.err = entity.ErrStatsWindow
 	var refusal *addon.Refusal
 	if _, err := r.TaskStats(ctx, addon.StatsQuery{}); !errors.As(err, &refusal) || refusal.Status != http.StatusUnprocessableEntity || refusal.Message != entity.ErrStatsWindow.Error() {
@@ -133,6 +154,9 @@ func TestReadErrors(t *testing.T) {
 	ws.userID = 0
 	if _, err := r.Attachment(ctx, 5, 9, "a"); !errors.Is(err, addon.ErrNotFound) || o.as != nil {
 		t.Errorf("a deleted workspace: %v, read as %v", err, o.as)
+	}
+	if _, err := r.Memories(ctx, 5); !errors.Is(err, addon.ErrNotFound) || o.as != nil {
+		t.Errorf("a deleted workspace's memories: %v, read as %v", err, o.as)
 	}
 	ws.err = entity.ErrNotFound
 	if _, err := r.Task(ctx, 5, 9); !errors.Is(err, addon.ErrNotFound) || o.as != nil {

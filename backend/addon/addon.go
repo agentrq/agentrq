@@ -163,6 +163,12 @@ type Host struct {
 	// TaskStats sums the task analytics of the workspaces q names, whoever
 	// owns them, in the shape of one workspace's analytics.
 	TaskStats func(ctx context.Context, q StatsQuery) (json.RawMessage, error)
+	// Memories lists a workspace's memories without their content, the
+	// body of GET /workspaces/:id/memories; Memory reads one, the body of
+	// GET /workspaces/:id/memories/:name. They read as its owner, as the
+	// task reads above do.
+	Memories func(ctx context.Context, workspaceID int64) (json.RawMessage, error)
+	Memory   func(ctx context.Context, workspaceID int64, name string) (json.RawMessage, error)
 	// Email sends a plain text email to an account, when the server sends
 	// email and the account has an address; otherwise it does nothing. It
 	// returns once the mail server took it.
