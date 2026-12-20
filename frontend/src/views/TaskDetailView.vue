@@ -12,7 +12,7 @@
        container, and in WebKitGTK the timeline's ping inside one cost ~45% of
        a core beside the panel, idle. `min-h-0` keeps a scroll container's height. -->
   <!-- A teammate's task that stopped being shared while it was open (§9). -->
-  <div class="@container h-full flex flex-col w-full max-w-full min-h-0 overflow-x-hidden supports-[overflow:clip]:overflow-x-clip relative page-surface" v-if="!noLongerShared && task && workspace"
+  <div class="@container h-full flex flex-col w-full max-w-full min-h-0 overflow-x-hidden supports-[overflow:clip]:overflow-x-clip relative page-surface" v-if="!gone && task && workspace"
        @dragenter="onDragEnter"
        @dragover="onDragOver"
        @dragleave="onDragLeave"
@@ -93,22 +93,9 @@
               </svg>
             </button>
 
-            <!-- Team mode: a teammate's task, read-only. Its status, and the
-                 one thing to do with it. -->
-            <template v-if="isTeamMode">
-              <span data-test="team-task-status" class="px-2 @min-[48rem]:px-4 text-[8px] font-black text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 rounded-lg flex items-center gap-1.5 uppercase tracking-tighter h-7">
-                <span class="w-1.5 h-1.5 rounded-full" :class="taskDotClass(task.status)"></span>
-                <span class="hidden @min-[48rem]:inline">{{ task.status }}</span>
-              </span>
-              <!-- An icon only, the size and colour of the status beside it,
-                   named by its tooltip. -->
-              <button type="button" data-test="clone-task" aria-label="Clone this task to your workspace" @click="cloning = true"
-                      @mouseenter="tooltipStore.show($event, 'Clone this task to your workspace', 'bottom')"
-                      @mouseleave="tooltipStore.hide()"
-                      class="h-7 w-7 shrink-0 flex items-center justify-center rounded-lg text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors">
-                <ForkIcon data-test="clone-icon" class="w-3.5 h-3.5" />
-              </button>
-            </template>
+            <!-- A page mode's task, such as a teammate's, read-only: its own
+                 actions in place of the status menu. -->
+            <component :is="mode.parts.taskActions" v-if="mode" :mode-key="modeKey" :task="task" :workspace="workspace" />
             <template v-else>
             <!-- Status Selector: stretched to the row, as on a phone its
                  label is hidden and the dot alone leaves it shorter. -->
@@ -140,9 +127,9 @@
           </div>
         </div>
 
-        <!-- Whose it is, in team mode: the owner and their workspace. -->
-        <div v-if="isTeamMode" data-test="team-task-owner" class="flex items-center gap-1.5 min-w-0 text-[10px] text-gray-500 dark:text-zinc-400">
-          <OwnerAvatar :owner="teamOwner" label />
+        <!-- Whose it is, in a page mode: the owner and their workspace. -->
+        <div v-if="inMode" data-test="team-task-owner" class="flex items-center gap-1.5 min-w-0 text-[10px] text-gray-500 dark:text-zinc-400">
+          <OwnerAvatar :owner="modeOwner" label />
           <span class="truncate">· {{ workspace.name }}</span>
         </div>
 
@@ -205,7 +192,7 @@
                           :read-only="cardReadOnly(m)" :busy="cardsSending.has(m.id)" @action="sendCardAction(m, $event)" />
 
           <!-- The agent's plan, pinned here so it stays in view however long the conversation gets -->
-          <TaskPlanPanel v-if="taskPlan" class="mb-1" :plan="taskPlan" :messages="task.messages || []" :disabled="offline || isTeamMode" @comment="commentOnPlan" />
+          <TaskPlanPanel v-if="taskPlan" class="mb-1" :plan="taskPlan" :messages="task.messages || []" :disabled="offline || readOnly" @comment="commentOnPlan" />
 
           <!-- Every link the task mentions. Pinned over the conversation where
                there is room for it; here, under the plan, where there is not. -->
@@ -394,7 +381,7 @@
                      </div>
 
                      <!-- Pending verdict buttons -->
-                     <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                     <div v-if="!readOnly" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                         <button @click="handleVerdict(permMeta(m).requestId, 'allow')"
                                 :disabled="!!workspace.archivedAt"
                                 :class="CHAT_PRIMARY_BUTTON">
@@ -474,7 +461,7 @@
                  <div class="p-3 flex flex-col gap-3 min-w-0">
                    <template v-if="m.metadata.status === 'pending' && isElicitExpired(m, elicitNow)">
                      <p class="text-[11px] text-gray-600 dark:text-zinc-400">The agent stopped waiting for this answer. It has to ask again.</p>
-                     <div v-if="!isTeamMode" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                     <div v-if="!readOnly" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                         <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"
                                 :class="CHAT_SECONDARY_BUTTON">
                           Dismiss
@@ -543,7 +530,7 @@
                                 :value="getElicitFormValue(m, field.name)" @input="setElicitFormValue(m, field.name, $event.target.value)"
                                 :class="['mt-0.5', ELICIT_FIELD]" />
                        </div>
-                       <div v-if="!isTeamMode" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                       <div v-if="!readOnly" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                           <button @click="submitElicitation(m, 'decline')" :disabled="!!workspace.archivedAt"
                                   :class="CHAT_SECONDARY_BUTTON">
                             Decline
@@ -557,7 +544,7 @@
                      <template v-else>
                        <a :href="m.metadata.url" target="_blank" rel="noopener noreferrer"
                           class="text-[11px] text-blue-600 dark:text-blue-400 underline break-all">{{ m.metadata.url }}</a>
-                       <div v-if="!isTeamMode" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
+                       <div v-if="!readOnly" data-test="elicit-actions" :class="[BUTTON_ROW, 'pt-2 border-t border-gray-100 dark:border-zinc-800']">
                           <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"
                                   :class="CHAT_SECONDARY_BUTTON">
                             Cancel
@@ -641,7 +628,7 @@
                              :class="cardPins.isPinned(m.id) ? 'text-gray-700 dark:text-zinc-200' : 'text-gray-400 dark:text-zinc-500'">
                        <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path :d="PIN_ICON" /></svg>
                      </button>
-                     <button v-if="!isTeamMode" type="button" @click.stop="forkFromMessage(m)" :disabled="forkingMessageId !== null"
+                     <button v-if="!readOnly" type="button" @click.stop="forkFromMessage(m)" :disabled="forkingMessageId !== null"
                              class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 disabled:opacity-40 transition-colors p-0.5 rounded" title="Fork into a new task from here">
                        <svg class="w-2.5 h-2.5" :class="forkingMessageId === m.id ? 'animate-pulse' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="12" cy="19" r="2.5"/><path d="M6 7.5v1.5a3 3 0 003 3h6a3 3 0 003-3V7.5M12 12v4.5"/></svg>
                      </button>
@@ -706,7 +693,7 @@
                        <svg v-if="!copiedMessages.has(m.id)" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                        <svg v-else class="w-2.5 h-2.5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
                      </button>
-                     <button v-if="!isTeamMode" type="button" @click.stop="forkFromMessage(m)" :disabled="forkingMessageId !== null"
+                     <button v-if="!readOnly" type="button" @click.stop="forkFromMessage(m)" :disabled="forkingMessageId !== null"
                              class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 disabled:opacity-40 transition-colors p-0.5 rounded" title="Fork into a new task from here">
                        <svg class="w-2.5 h-2.5" :class="forkingMessageId === m.id ? 'animate-pulse' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="12" cy="19" r="2.5"/><path d="M6 7.5v1.5a3 3 0 003 3h6a3 3 0 003-3V7.5M12 12v4.5"/></svg>
                      </button>
@@ -811,7 +798,7 @@
                        <svg v-if="!copiedMessages.has(m.id)" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
                        <svg v-else class="w-2.5 h-2.5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
                      </button>
-                     <button v-if="!m._pending && !m._queued && !isTeamMode" type="button" @click.stop="forkFromMessage(m)" :disabled="forkingMessageId !== null"
+                     <button v-if="!m._pending && !m._queued && !readOnly" type="button" @click.stop="forkFromMessage(m)" :disabled="forkingMessageId !== null"
                              class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 disabled:opacity-40 transition-colors p-0.5 rounded" title="Fork into a new task from here">
                        <svg class="w-2.5 h-2.5" :class="forkingMessageId === m.id ? 'animate-pulse' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="12" cy="19" r="2.5"/><path d="M6 7.5v1.5a3 3 0 003 3h6a3 3 0 003-3V7.5M12 12v4.5"/></svg>
                      </button>
@@ -892,7 +879,7 @@
                      v-model:following="trajectoryFollowing" @load-earlier="loadEarlierToolCalls" />
 
     <!-- Reply Box -->
-    <footer v-if="activeView === 'chat' && !workspace.archivedAt && !isTeamMode" class="px-1 @min-[40rem]:px-4 py-2 @min-[40rem]:py-4 @min-[48rem]:pb-0 border-t border-gray-100 dark:border-zinc-800 shrink-0 z-20 bg-white dark:bg-zinc-900/50">
+    <footer v-if="activeView === 'chat' && !workspace.archivedAt && !readOnly" class="px-1 @min-[40rem]:px-4 py-2 @min-[40rem]:py-4 @min-[48rem]:pb-0 border-t border-gray-100 dark:border-zinc-800 shrink-0 z-20 bg-white dark:bg-zinc-900/50">
 
       <!-- Offline. The composer stays visible but inert: a box that silently
            accepts a reply with nowhere to send it is worse than one that says
@@ -995,7 +982,7 @@
                    YOLO, as in the New Task form, so YOLO keeps its place. -->
               <!-- Another agent picked here is staged: Send hands it the task. -->
               <AgentPickerChip v-if="task.assignee !== 'human'" :workspace="workspace" :task-agent="task.chosenAgent || ''"
-                               :handoff="!isTeamMode" v-model:staged="stagedHandoff" />
+                               :handoff="!readOnly" v-model:staged="stagedHandoff" />
               <!-- Context window. Not a message: the counters describe the
                    session as a whole and only the current value means
                    anything, so they sit here where they stay in view rather
@@ -1067,9 +1054,6 @@
       </form>
     </footer>
 
-    <CloneTaskModal v-if="isTeamMode" :show="cloning" :team-id="teamId" :task="task" :workspace="workspace"
-                    @close="cloning = false" />
-
     <AttachmentPreview :attachment="selectedAtt" :src="selectedAtt ? attachmentUrl(selectedAtt) : ''"
                        :public-link="selectedAtt ? publicLink(selectedAtt) : ''" @close="selectedAtt = null" />
 
@@ -1082,9 +1066,9 @@
   </div>
 
   <!-- Loading State -->
-  <div v-else-if="noLongerShared" data-test="no-longer-shared" class="flex-1 flex flex-col items-center justify-center m-4 p-8 text-center bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800">
-    <p class="text-lg font-bold text-gray-800 dark:text-zinc-200 tracking-tight">No longer shared</p>
-    <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed">Its owner stopped sharing this workspace with the team, or archived it.</p>
+  <div v-else-if="gone" data-test="no-longer-shared" class="flex-1 flex flex-col items-center justify-center m-4 p-8 text-center bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800">
+    <p class="text-lg font-bold text-gray-800 dark:text-zinc-200 tracking-tight">{{ goneCopy.title }}</p>
+    <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed">{{ goneCopy.text }}</p>
   </div>
   <div v-else class="h-full flex flex-col items-center justify-center bg-transparent">
     <LoadingState class="p-8" />
@@ -1135,12 +1119,9 @@ import { taskDotClass, taskStatusTone } from '../composables/useTaskStatusStyle'
 import { taskListPath, taskPagePath } from '../composables/taskListPath';
 import { forkNotice, forkedTaskPath } from '../composables/useTaskFork';
 import { useTaskRename } from '../composables/useTaskRename';
-import { getTeamTask, teamFileUrl } from '../api';
 import { agentText } from '../composables/useTeamTexts';
-import { lostTeam, teamEvent, useTeamMode } from '../composables/useTeamMode';
+import { usePageMode } from '../composables/usePageMode';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
-import CloneTaskModal from '../components/CloneTaskModal.vue';
-import ForkIcon from '../components/ForkIcon.vue';
 import { elicitOutcome, elicitRows, isElicitExpired } from '../composables/useElicitAnswer';
 import { withRequestAnswered } from '../composables/useRequestAnswer';
 import { cardReadOnly as cardReadOnlyFor, useCardActions } from '../composables/useCardActions';
@@ -1204,24 +1185,27 @@ const taskPage = computed(() => taskPagePath(route));
 // before the shell's workspace list has landed.
 const workspaceStore = useWorkspaceStore();
 const localWorkspace = ref(null);
-// Team mode (/teams/<id>): a teammate's task, read through the team and shown
-// read-only; the workspace is theirs, as the team answer describes it.
-const { teamId, isTeamMode, leaveTeam } = useTeamMode();
-const teamWorkspace = ref(null);
-const teamOwner = ref(null);
-const noLongerShared = ref(false);
-const cloning = ref(false);
-const workspace = computed(() => (isTeamMode.value
-  ? teamWorkspace.value
+// A page mode (pageModes.js), such as a team's (/teams/<id>): a task read
+// through it, such as a teammate's, shown read-only; the workspace is theirs,
+// as the mode's answer describes it.
+const pageMode = usePageMode();
+const { mode, modeKey, inMode, readOnly } = pageMode;
+const modeWorkspace = ref(null);
+const modeOwner = ref(null);
+// A task the mode no longer shows, such as a share withdrawn while it was open.
+const gone = ref(false);
+const goneCopy = computed(() => mode.value?.copy?.gone || { title: '', text: '' });
+const workspace = computed(() => (inMode.value
+  ? modeWorkspace.value
   : workspaceStore.getWorkspace(workspaceId.value) || localWorkspace.value));
 // The local cache is your own tasks; a teammate's is merged on screen only.
-const applyTaskUpdate = (current, incoming) => (isTeamMode.value
+const applyTaskUpdate = (current, incoming) => (inMode.value
   ? mergeTaskUpdate(current, incoming)
   : cacheTaskUpdate(sharedCache(), current, incoming));
 // In team mode a file's link is the server's, the team route that checks the
 // share on every read: used as given, never built here.
-const attachmentUrl = (att) => (isTeamMode.value
-  ? teamFileUrl(att)
+const attachmentUrl = (att) => (inMode.value
+  ? pageMode.fileUrl(att)
   : getAttachmentUrl(workspaceId.value, taskId.value, att.id));
 const task = ref(null);
 // The workspace's notes, which the agent gets after the body and which are never
@@ -1253,7 +1237,7 @@ const {
   cancel: cancelRename,
   save: saveRename,
 } = useTaskRename(task, workspaceId, { onError: notifyError });
-const canRename = computed(() => !isTeamMode.value && renamable.value);
+const canRename = computed(() => !readOnly.value && renamable.value);
 
 function startRename() {
   beginRename();
@@ -1274,7 +1258,7 @@ const replyText = ref('');
 const textareaRef = ref(null);
 const slashMenu = useInlineSkillMenu({
   text: replyText,
-  workspaceId: computed(() => (isTeamMode.value ? '' : workspaceId.value)),
+  workspaceId: computed(() => (inMode.value ? '' : workspaceId.value)),
   el: textareaRef,
   leading: computed(() => workspace.value?.agentCommands?.commands ?? []),
 });
@@ -1283,7 +1267,7 @@ const slashMenu = useInlineSkillMenu({
 // teammate's task, like the skills.
 const presetMenu = usePresetMenu({
   text: replyText,
-  workspaceId: computed(() => (isTeamMode.value ? '' : workspaceId.value)),
+  workspaceId: computed(() => (inMode.value ? '' : workspaceId.value)),
 });
 
 /** Puts the chosen preset's body in place of its `#name`. */
@@ -1477,7 +1461,7 @@ function processFiles(files) {
 
 function onDragEnter(e) {
   e.preventDefault();
-  if (isTeamMode.value || workspace.value?.archivedAt) return;
+  if (readOnly.value || workspace.value?.archivedAt) return;
   if (!workspace.value?.agentConnected && task.value?.assignee !== 'human' && task.value?.status !== 'pending') {
     return;
   }
@@ -1502,7 +1486,7 @@ function onDrop(e) {
   e.preventDefault();
   isDragging.value = false;
   dragCounter = 0;
-  if (isTeamMode.value || workspace.value?.archivedAt) return;
+  if (readOnly.value || workspace.value?.archivedAt) return;
   if (!workspace.value?.agentConnected && task.value?.assignee !== 'human' && task.value?.status !== 'pending') {
     return;
   }
@@ -1591,7 +1575,7 @@ const { isMobile } = useViewport();
 const showHeader = ref(true);
 
 // A teammate's task's events come on your account stream, as team.<type>.
-const { connect, disconnect, events, isConnected, onEvent } = useEventBus(computed(() => (isTeamMode.value ? '' : workspaceId.value)));
+const { connect, disconnect, events, isConnected, onEvent } = useEventBus(computed(() => (inMode.value ? '' : workspaceId.value)));
 const { draft: agentDraft, seed: seedAgentDraft } = useAgentDraft(taskId, onEvent);
 
 // The stream reopening (a drop, or the app back from the background) means
@@ -1658,7 +1642,7 @@ const agentBusy = computed(() => !knownIdle.value && agentIsBusy({
 const sessionResuming = computed(() => workspaceStore.isResuming(taskId.value));
 // Its agent stopped on a question in its terminal, as the workspace reports it.
 // The terminal's session is asked for only then, not on every task opened.
-const agentAsking = computed(() => agentBusy.value && !sessionResuming.value && !isTeamMode.value
+const agentAsking = computed(() => agentBusy.value && !sessionResuming.value && !readOnly.value
   && workspace.value?.agentAsking === true);
 const { to: askingTerminalPath } = useWorkspaceTerminal({
   workspaceId: computed(() => (agentAsking.value ? workspaceId.value : null)),
@@ -1705,7 +1689,7 @@ watch(activityShown, () => recordUiAction(TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY,
 watch(taskId, () => { liveActivity.value = {}; });
 onEvent((event) => {
   const a = event?.type === 'toolCall.activity' ? event.payload : null;
-  if (a && a.taskId === taskId.value && !isTeamMode.value) liveActivity.value = { ...liveActivity.value, [a.toolCallId]: a };
+  if (a && a.taskId === taskId.value && !inMode.value) liveActivity.value = { ...liveActivity.value, [a.toolCallId]: a };
 });
 // The work began at the later of the last message a person sent or the agent
 // replied with, and the last time the task went ongoing; counting from when
@@ -1794,7 +1778,7 @@ const reactTargetId = computed(() => shownThread.value.thread
   .findLast((m) => m.sender === 'agent' && !isThreadTelemetry(m))?.id ?? null);
 
 // Whether a reply can go out at all, by the same rules as the send button.
-const canReply = computed(() => !isTeamMode.value && !offline.value && !workspace.value?.archivedAt
+const canReply = computed(() => !readOnly.value && !offline.value && !workspace.value?.archivedAt
   && !(task.value?.assignee !== 'human' && (!workspace.value?.agentConnected || task.value?.status === 'notstarted' || task.value?.status === 'pending')));
 
 const reactPickerOpen = ref(false);
@@ -1991,15 +1975,16 @@ watch(agentWorking, (working, wasWorking) => {
   }
 });
 
-// A teammate's task: through the team, never the cache (it holds your own
-// tasks), and with nothing to send. 404 is a share withdrawn while it was
-// open; any other loss of the team goes back to Me.
-async function loadTeamTask() {
-  noLongerShared.value = false;
+// A page mode's task, such as a teammate's: through the mode, never the cache
+// (it holds your own tasks), and with nothing to send. 404 is a task it no
+// longer shows, such as a share withdrawn while it was open; any other loss
+// of the mode's key goes back out of it.
+async function loadModeTask() {
+  gone.value = false;
   try {
-    const res = await getTeamTask(teamId.value, taskId.value);
-    teamWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
-    teamOwner.value = res.owner || res.task.owner || null;
+    const res = await pageMode.getTask(taskId.value);
+    modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
+    modeOwner.value = res.owner || res.task.owner || null;
     task.value = res.task;
     isDescriptionCollapsed.value = !res.task.body || !!res.task.messages?.length;
     stateTransitions.value = res.stateTransitions || [];
@@ -2008,14 +1993,14 @@ async function loadTeamTask() {
     connect();
     nextTick(scrollToBottom);
   } catch (err) {
-    if (err.status === 404) noLongerShared.value = true;
-    else if (lostTeam(err)) leaveTeam();
+    if (err.status === 404) gone.value = true;
+    else if (pageMode.lost(err)) pageMode.leave();
     else notifyError('Failed to load task context: ' + err.message);
   }
 }
 
 async function load() {
-  if (isTeamMode.value) return loadTeamTask();
+  if (inMode.value) return loadModeTask();
   try {
     // The first frame, and only the first frame. Everything below replaces
     // this; nothing merges into it.
@@ -2184,7 +2169,7 @@ const { cardsSending, sendCardAction } = useCardActions({
   notifySuccess,
   notifyError,
 });
-const cardReadOnly = (m) => cardReadOnlyFor(m, { archived: !!workspace.value?.archivedAt, teamMode: isTeamMode.value, now: elicitNow.value });
+const cardReadOnly = (m) => cardReadOnlyFor(m, { archived: !!workspace.value?.archivedAt, teamMode: readOnly.value, now: elicitNow.value });
 
 async function updateStatus(newStatus) {
   try {
@@ -2431,7 +2416,7 @@ function formatDateTime(dateStr) {
 // docs, which the agent may have linked meanwhile, and the note it was handed,
 // which only the single-task read carries.
 watch(() => task.value?.status, async (status, previous) => {
-  if (!previous || status === previous || isTeamMode.value) return;
+  if (!previous || status === previous || inMode.value) return;
   const forTask = taskId.value;
   try {
     const res = await getTask(workspaceId.value, forTask);
@@ -2447,12 +2432,12 @@ watch(() => task.value?.status, async (status, previous) => {
 
 // Global SSE listener to update local task state
 watch(events, (evts) => {
-  // In team mode, the team's events and nothing else.
-  const last = isTeamMode.value ? teamEvent(evts[evts.length - 1], teamId.value) : evts[evts.length - 1];
+  // In a page mode, its events and nothing else.
+  const last = pageMode.event(evts[evts.length - 1]);
   if (!last) return;
 
   // Gone from the team: deleted, and no other event will say so.
-  if (isTeamMode.value && last.type === 'task.deleted' && last.payload?.id === taskId.value) loadTeamTask();
+  if (inMode.value && last.type === 'task.deleted' && last.payload?.id === taskId.value) loadModeTask();
 
   if (['task.updated', 'task.created', 'reply.received', 'respond.ack', 'status.updated'].includes(last.type)) {
     if (last.payload && last.payload.id === taskId.value) {
@@ -2476,7 +2461,7 @@ const selectedAtt = ref(null);
 
 // A file's public link, '' when it has none: a team file's link is the
 // session-checked team route, which opens for nobody else.
-const publicLink = (att) => (isTeamMode.value ? '' : att.url || '');
+const publicLink = (att) => (inMode.value ? '' : att.url || '');
 
 function previewAttachment(att) {
   selectedAtt.value = att;
