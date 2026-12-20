@@ -16,9 +16,11 @@ import (
 type Event struct {
 	Type    string `json:"type"` // "task.created" | "reply.received" | "respond.ack"
 	Payload any    `json:"payload"`
-	// TeamID is the team a teammate's task event is shown in, on their own
-	// account stream.
-	TeamID string `json:"teamId,omitempty"`
+	// Scope is the group an event is shown in on the user's own account
+	// stream, such as the team a teammate's task event belongs to. Its JSON
+	// name stays teamId: pages read it, and in cluster mode instances of
+	// either version read each other's events.
+	Scope string `json:"teamId,omitempty"`
 }
 
 type Bus struct {

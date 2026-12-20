@@ -16,7 +16,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -26,20 +25,31 @@ import (
 // ForwardCRUDEvent puts a CRUD event on the open pages' streams, as the event
 // the web app reacts to. It is the one way a change made by the supervisor's
 // MCP, which has no stream of its own, reaches the screen.
-func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTaskAgents, bus *eventbus.Bus, ev entity.CRUDEvent) {
-	if publishWorkspaceListChange(bus, ev) || publishPanoChange(bus, ev) || publishTeamSkillChange(ctx, repo, bus, ev) {
+func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents LastTaskAgents, bus *eventbus.Bus, ev entity.CRUDEvent) {
+	if publishWorkspaceListChange(bus, ev) || publishPanoChange(bus, ev) {
+		return
+	}
+	if ev.ResourceType != entity.ResourceTask && ev.ResourceType != entity.ResourceMessage {
 		return
 	}
 	ws, err := repo.SystemGetWorkspace(ctx, ev.WorkspaceID)
 	if err != nil {
 		return
 	}
-	ownerID := monoflake.ID(ws.UserID).String()
-	if evt, ok := publishTaskDelete(bus, ev, ownerID); ok {
-		publishToTeams(ctx, repo, bus, ev.WorkspaceID, evt)
+	evt, _, err := TaskEvent(ctx, repo, agents, ev)
+	if err != nil || evt.Type == "" {
 		return
 	}
+	bus.Publish(ev.WorkspaceID, monoflake.ID(ws.UserID).String(), evt)
+}
 
+// TaskEvent is the event an open page of the task's owner is sent for ev,
+// and the workspace the task is in now: a zero event when ev is no change
+// of a task's a page shows. A deleted task's carries its id alone, as its
+// row is gone. Otherwise the payload is the task as it is now, with its
+// messages and the agent behind it; moved since the event, as a fork's
+// merge moves one, its workspace is no longer the event's.
+func TaskEvent(ctx context.Context, repo TaskReader, agents LastTaskAgents, ev entity.CRUDEvent) (eventbus.Event, int64, error) {
 	var taskID int64
 	var eventType string
 
@@ -47,6 +57,11 @@ func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTask
 	case entity.ResourceTask:
 		taskID = ev.ResourceID
 		switch ev.Action {
+		case entity.ActionTaskDelete:
+			return eventbus.Event{
+				Type:    "task.deleted",
+				Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String()},
+			}, ev.WorkspaceID, nil
 		case entity.ActionTaskCreate:
 			eventType = "task.created"
 		case entity.ActionTaskComplete:
@@ -55,36 +70,38 @@ func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTask
 			eventType = "task.updated"
 		}
 	case entity.ResourceMessage:
-		if ev.Action == entity.ActionMessageCreate {
-			msg, err := repo.SystemGetMessage(ctx, ev.ResourceID)
-			if err == nil {
-				taskID = msg.TaskID
-				eventType = "reply.received"
-			}
+		if ev.Action != entity.ActionMessageCreate {
+			return eventbus.Event{}, 0, nil
 		}
+		msg, err := repo.SystemGetMessage(ctx, ev.ResourceID)
+		if err != nil {
+			return eventbus.Event{}, 0, err
+		}
+		taskID, eventType = msg.TaskID, "reply.received"
+	default:
+		return eventbus.Event{}, 0, nil
 	}
 
-	if taskID != 0 && eventType != "" {
-		t, err := taskEventPayload(ctx, repo, taskID)
-		if err == nil {
-			v := mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(t))
-			v.Agent = lastTaskAgent(ctx, agents, taskID)
-			agenttask.NameMessages(ctx, agents, t.Messages, v.Messages)
-			evt := eventbus.Event{Type: eventType, Payload: v}
-			bus.Publish(ev.WorkspaceID, ownerID, evt)
-			// The payload is the task as it is now. Moved since the event,
-			// as a fork's merge moves one, it is no longer the business of
-			// the readers of the workspace the event names.
-			if t.WorkspaceID == ev.WorkspaceID {
-				publishToTeams(ctx, repo, bus, t.WorkspaceID, evt)
-			}
-		}
+	t, err := taskEventPayload(ctx, repo, taskID)
+	if err != nil {
+		return eventbus.Event{}, 0, err
 	}
+	v := mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(t))
+	v.Agent = lastTaskAgent(ctx, agents, taskID)
+	agenttask.NameMessages(ctx, agents, t.Messages, v.Messages)
+	return eventbus.Event{Type: eventType, Payload: v}, t.WorkspaceID, nil
 }
 
-// lastTaskAgents is the part of the crud controller that names the agent a
+// TaskReader is what TaskEvent reads of the repository.
+type TaskReader interface {
+	SystemGetTask(ctx context.Context, id int64) (model.Task, error)
+	SystemGetMessage(ctx context.Context, id int64) (model.Message, error)
+	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
+}
+
+// LastTaskAgents is the part of the crud controller that names the agent a
 // task's card shows, and the one behind each of its replies.
-type lastTaskAgents interface {
+type LastTaskAgents interface {
 	LastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]string, error)
 	MessageWriters(ctx context.Context, msgs []model.Message) (map[int64]entity.TaskAgent, error)
 }
@@ -92,7 +109,7 @@ type lastTaskAgents interface {
 // lastTaskAgent names the agent behind the task's latest change made by one,
 // so the card names an agent as soon as one picks the task up. A failed
 // lookup leaves it out, and the page keeps the name it already had.
-func lastTaskAgent(ctx context.Context, agents lastTaskAgents, taskID int64) string {
+func lastTaskAgent(ctx context.Context, agents LastTaskAgents, taskID int64) string {
 	if agents == nil {
 		return ""
 	}
@@ -124,111 +141,6 @@ func publishWorkspaceListChange(bus *eventbus.Bus, ev entity.CRUDEvent) bool {
 			Type:    workspacesChangedEvent,
 			Payload: map[string]string{"workspaceId": monoflake.ID(ev.ResourceID).String()},
 		})
-	}
-	return true
-}
-
-// publishTaskDelete puts a deleted task on the stream, and returns the event
-// when ev was a delete. It is sent from here, not by the REST handler, so a
-// delete by the supervisor's MCP removes the task from open pages too. The
-// task row is gone, so the event carries only its id.
-func publishTaskDelete(bus *eventbus.Bus, ev entity.CRUDEvent, ownerID string) (eventbus.Event, bool) {
-	if ev.ResourceType != entity.ResourceTask || ev.Action != entity.ActionTaskDelete {
-		return eventbus.Event{}, false
-	}
-	evt := eventbus.Event{
-		Type:    "task.deleted",
-		Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String()},
-	}
-	bus.Publish(ev.WorkspaceID, ownerID, evt)
-	return evt, true
-}
-
-// teamEventPrefix starts the type of a task event a team member is sent for
-// a workspace shared with the team: "team.task.created" and so on. A type of
-// its own keeps it out of the pages that list the account's own tasks.
-const teamEventPrefix = "team."
-
-// teamReaders is what publishToTeams reads.
-type teamReaders interface {
-	ListTeamReaders(ctx context.Context, workspaceID int64) ([]base.TeamReader, error)
-	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (base.TeamWorkspaceRow, error)
-}
-
-// publishToTeams sends a task event of the workspace to every member of a
-// team who reads it there and has their account stream open, tagged with the
-// team. Who reads it is asked at every event, so a share withdrawn, a member
-// gone or a workspace archived stops the events at once. A task is sent as
-// the team's task list shows it, with its owner and shared name, the same
-// in every team.
-func publishToTeams(ctx context.Context, repo teamReaders, bus *eventbus.Bus, workspaceID int64, evt eventbus.Event) {
-	if !bus.AnyListening() {
-		return
-	}
-	readers, err := repo.ListTeamReaders(ctx, workspaceID)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("workspace", workspaceID).Msg("[teams] failed to list a workspace's team readers")
-		return
-	}
-	var shown *entity.TeamWorkspace
-	for _, rd := range readers {
-		userID := monoflake.ID(rd.UserID).String()
-		if !bus.Listening(userID) {
-			continue
-		}
-		payload := evt.Payload
-		if task, ok := payload.(view.Task); ok {
-			if shown == nil {
-				row, err := repo.TeamWorkspaceInfo(ctx, workspaceID)
-				if err != nil {
-					zlog.Warn().Err(err).Int64("workspace", workspaceID).Msg("[teams] failed to read a shared workspace")
-					return
-				}
-				shown = &entity.TeamWorkspace{ID: row.ID, Name: row.Name, ForkOfID: row.ForkOfID, SharedName: row.SharedName,
-					OwnerID: row.UserID, OwnerName: row.OwnerName, OwnerPicture: row.OwnerPicture}
-			}
-			payload = mapper.FromTaskViewToTeamTaskView(task, *shown, rd.TeamID)
-		}
-		bus.Publish(0, userID, eventbus.Event{Type: teamEventPrefix + evt.Type, Payload: payload, TeamID: monoflake.ID(rd.TeamID).String()})
-	}
-}
-
-// teamSkillEvents name the event a team skill change is sent as, after the
-// team prefix: "team.skill.created" and so on.
-var teamSkillEvents = map[entity.Action]string{
-	entity.ActionTeamSkillCreate: "skill.created",
-	entity.ActionTeamSkillDelete: "skill.deleted",
-	entity.ActionTeamSkillGive:   "skill.given",
-	entity.ActionTeamSkillOptIn:  "skill.optedIn",
-	entity.ActionTeamSkillOptOut: "skill.optedOut",
-}
-
-// teamMembers is the part of the repository that lists a team.
-type teamMembers interface {
-	ListTeamMembers(ctx context.Context, teamID int64) ([]base.TeamMemberWithUser, error)
-}
-
-// publishTeamSkillChange tells every member of the team with their account
-// stream open that one of the team's skills changed, so an open team page
-// or Skills tab reads them again.
-func publishTeamSkillChange(ctx context.Context, repo teamMembers, bus *eventbus.Bus, ev entity.CRUDEvent) bool {
-	if ev.ResourceType != entity.ResourceTeamSkill {
-		return false
-	}
-	if !bus.AnyListening() {
-		return true
-	}
-	members, err := repo.ListTeamMembers(ctx, ev.TeamID)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("team", ev.TeamID).Msg("[teams] failed to list a team's members for a skill change")
-		return true
-	}
-	evt := eventbus.Event{Type: teamEventPrefix + teamSkillEvents[ev.Action], TeamID: monoflake.ID(ev.TeamID).String(),
-		Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String()}}
-	for _, m := range members {
-		if userID := monoflake.ID(m.UserID).String(); bus.Listening(userID) {
-			bus.Publish(0, userID, evt)
-		}
 	}
 	return true
 }
@@ -320,7 +232,7 @@ func NotifyTaskListeners(ctx context.Context, repo base.Repository, listeners ta
 // A relation that fails to load is left as it is instead of failing the
 // publish: an event that reports a status change late-but-complete is worth
 // more than no event at all.
-func taskEventPayload(ctx context.Context, repo base.Repository, taskID int64) (model.Task, error) {
+func taskEventPayload(ctx context.Context, repo TaskReader, taskID int64) (model.Task, error) {
 	t, err := repo.SystemGetTask(ctx, taskID)
 	if err != nil {
 		return model.Task{}, err

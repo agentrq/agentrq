@@ -5,6 +5,7 @@
 package addon
 
 import (
+	"encoding/json"
 	"time"
 
 	"gorm.io/gorm"
@@ -143,10 +144,23 @@ type LiveEvent struct {
 	// Type names the change, for the page to act on: name an add-on's so
 	// that no core event has it, as team.project.updated.
 	Type string
-	// TeamID is the team it is in, if any, for a page of that team.
-	TeamID int64
+	// Scope is the group it is in, if any, such as a team, for a page of
+	// that group: pages read it as teamId.
+	Scope int64
 	// Payload is sent as JSON.
 	Payload any
+}
+
+// LiveTask is a task's change as the owner's open pages are told of it:
+// Type is task.created, task.updated, status.updated, reply.received or
+// task.deleted, and Payload the task as the page reads it then, with its
+// messages and the agent behind it; a deleted task's is its id alone.
+// WorkspaceID is the task's workspace now, which differs from the event's
+// once the task moved, as a fork's merge moves one.
+type LiveTask struct {
+	Type        string
+	WorkspaceID int64
+	Payload     json.RawMessage
 }
 
 // WorkspaceIDReset is a workspace of UserID's that got NewID in place of

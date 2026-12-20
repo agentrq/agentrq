@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package livestream
+package teamlive
 
 import (
 	"context"
@@ -20,6 +20,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -86,7 +88,8 @@ func kinds(es []streamEvent) string {
 // A teammate's open stream gets the task events of every workspace shared
 // with a team of theirs, as team.<type> tagged with the team, and stops
 // getting them the moment the share, their membership or the workspace goes.
-func TestForwardCRUDEvent_Teams(t *testing.T) {
+// The owner's own come from the server's stream, as in the app.
+func TestTaskChanged(t *testing.T) {
 	for name, db := range teamStreamDBs(t) {
 		t.Run(name, func(t *testing.T) {
 			if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
@@ -124,11 +127,14 @@ func TestForwardCRUDEvent_Teams(t *testing.T) {
 			sub := func(id int64) chan []byte { return bus.Subscribe(0, monoflake.ID(id).String()) }
 			alice, bob, dave, erin := sub(1), sub(2), sub(3), sub(5)
 			ten, twenty := monoflake.ID(10).String(), monoflake.ID(20).String()
-			update := func(ws, task int64) {
-				ForwardCRUDEvent(context.Background(), repo, nil, bus, entity.CRUDEvent{
-					WorkspaceID: ws, UserID: 1, ResourceType: entity.ResourceTask, Action: entity.ActionTaskUpdate, ResourceID: task,
+			live := busLive(bus, repo)
+			change := func(ws, task int64, action entity.Action, name string) {
+				livestream.ForwardCRUDEvent(context.Background(), repo, nil, bus, entity.CRUDEvent{
+					WorkspaceID: ws, UserID: 1, ResourceType: entity.ResourceTask, Action: action, ResourceID: task,
 				})
+				TaskChanged(context.Background(), repo, live, addon.Event{Type: name, WorkspaceID: ws, UserID: 1, Resource: "task", ResourceID: task})
 			}
+			update := func(ws, task int64) { change(ws, task, entity.ActionTaskUpdate, "task.updated") }
 			expect := func(what string, ch chan []byte, want string) []streamEvent {
 				t.Helper()
 				es := drain(t, ch)
@@ -202,9 +208,7 @@ func TestForwardCRUDEvent_Teams(t *testing.T) {
 			drain(t, alice)
 			drain(t, erin)
 
-			ForwardCRUDEvent(context.Background(), repo, nil, bus, entity.CRUDEvent{
-				WorkspaceID: 100, UserID: 1, ResourceType: entity.ResourceTask, Action: entity.ActionTaskDelete, ResourceID: 1000,
-			})
+			change(100, 1000, entity.ActionTaskDelete, "task.deleted")
 			if es := expect("Bob, for a delete", bob, "team.task.deleted@"+ten); len(es) == 1 && es[0].Payload["id"] != monoflake.ID(1000).String() {
 				t.Errorf("the delete carries %v", es[0].Payload)
 			}
@@ -232,7 +236,7 @@ func TestForwardCRUDEvent_Teams(t *testing.T) {
 	}
 }
 
-// teamReadersStub answers publishToTeams' reads from fixed values.
+// teamReadersStub answers the fan-out's reads from fixed values.
 type teamReadersStub struct {
 	readers   []base.TeamReader
 	err       error
@@ -251,29 +255,74 @@ func (s *teamReadersStub) TeamWorkspaceInfo(_ context.Context, workspaceID int64
 	return base.TeamWorkspaceRow{ID: workspaceID, SharedName: "g", OwnerName: "Alice"}, s.infoErr
 }
 
+func (s *teamReadersStub) ListTeamMembers(context.Context, int64) ([]base.TeamMemberWithUser, error) {
+	return nil, nil
+}
+
+// fixedLive is busLive with LiveTask answering lt and err, counting reads.
+func fixedLive(bus *eventbus.Bus, lt addon.LiveTask, err error, reads *int) Live {
+	live := busLive(bus, nil)
+	live.LiveTask = func(context.Context, addon.Event) (addon.LiveTask, error) {
+		*reads++
+		return lt, err
+	}
+	return live
+}
+
 // With no account stream open nothing is read; a failed read sends nothing;
-// a workspace that cannot be read sends nothing to anyone.
-func TestPublishToTeams_Failures(t *testing.T) {
-	evt := eventbus.Event{Type: "task.updated", Payload: view.Task{ID: "x"}}
+// a workspace that cannot be read sends nothing to anyone; a task gone, or
+// moved away, sends nothing.
+func TestTaskChanged_Failures(t *testing.T) {
+	task, _ := json.Marshal(view.Task{ID: "x"})
+	updated := addon.LiveTask{Type: "task.updated", WorkspaceID: 100, Payload: task}
+	ev := addon.Event{Type: "task.updated", WorkspaceID: 100, Resource: "task", ResourceID: 1}
+	var reads int
 
 	bus := eventbus.New()
 	repo := &teamReadersStub{readers: []base.TeamReader{{TeamID: 10, UserID: 2}}}
 	page := bus.Subscribe(100, "")
-	publishToTeams(context.Background(), repo, bus, 100, evt)
-	if repo.listCalls != 0 || len(drain(t, page)) != 0 {
-		t.Errorf("with no account stream open: %d reads", repo.listCalls)
+	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
+	if repo.listCalls != 0 || reads != 0 || len(drain(t, page)) != 0 {
+		t.Errorf("with no account stream open: %d reads of the readers, %d of the task", repo.listCalls, reads)
 	}
 
 	bob := bus.Subscribe(0, monoflake.ID(2).String())
 	repo.err = errors.New("database unavailable")
-	publishToTeams(context.Background(), repo, bus, 100, evt)
-	if got := drain(t, bob); repo.listCalls != 1 || len(got) != 0 {
+	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
+	if got := drain(t, bob); repo.listCalls != 1 || len(got) != 0 || reads != 0 {
 		t.Errorf("a failed read of the readers sent %v", got)
 	}
 
-	repo.err, repo.infoErr = nil, errors.New("database unavailable")
+	// No reader listening reads no task.
+	repo.err, repo.readers = nil, []base.TeamReader{{TeamID: 10, UserID: 9}}
+	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
+	if reads != 0 {
+		t.Errorf("with no reader listening the task was read %d times", reads)
+	}
+
+	repo.readers = []base.TeamReader{{TeamID: 10, UserID: 2}}
+	for name, live := range map[string]Live{
+		"a task gone":          fixedLive(bus, addon.LiveTask{}, addon.ErrNotFound, &reads),
+		"a failed task read":   fixedLive(bus, addon.LiveTask{}, errors.New("database unavailable"), &reads),
+		"a task moved away":    fixedLive(bus, addon.LiveTask{Type: "task.updated", WorkspaceID: 101, Payload: task}, nil, &reads),
+		"no change of a task":  fixedLive(bus, addon.LiveTask{}, nil, &reads),
+		"a payload not a task": fixedLive(bus, addon.LiveTask{Type: "task.updated", WorkspaceID: 100, Payload: []byte("[]")}, nil, &reads),
+	} {
+		TaskChanged(context.Background(), repo, live, ev)
+		if got := drain(t, bob); len(got) != 0 {
+			t.Errorf("%s sent %v", name, got)
+		}
+	}
+	// An event of no task's is no business of the fan-out.
+	before := repo.listCalls
+	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), addon.Event{Type: "pano.updated", WorkspaceID: 100, Resource: "pano"})
+	if repo.listCalls != before {
+		t.Error("a Pano event read the team readers")
+	}
+
+	repo.infoErr = errors.New("database unavailable")
 	repo.readers = []base.TeamReader{{TeamID: 10, UserID: 2}, {TeamID: 20, UserID: 2}}
-	publishToTeams(context.Background(), repo, bus, 100, evt)
+	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
 	if got := drain(t, bob); len(got) != 0 || repo.infoCalls != 1 {
 		t.Errorf("a failed read of the workspace sent %v after %d reads, want nothing after one", got, repo.infoCalls)
 	}
@@ -283,15 +332,33 @@ func TestPublishToTeams_Failures(t *testing.T) {
 	repo.infoErr, repo.infoCalls = nil, 0
 	repo.readers = []base.TeamReader{{TeamID: 10, UserID: 2}, {TeamID: 20, UserID: 4}, {TeamID: 10, UserID: 6}}
 	carol := bus.Subscribe(0, monoflake.ID(4).String())
-	publishToTeams(context.Background(), repo, bus, 100, evt)
+	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
 	b, c := drain(t, bob), drain(t, carol)
 	if len(b) != 1 || len(c) != 1 || b[0].Payload["sharedName"] != "g" || c[0].Payload["sharedName"] != "g" || c[0].Type != "team.task.updated" ||
 		c[0].TeamID != monoflake.ID(20).String() || repo.infoCalls != 1 {
 		t.Errorf("Bob got %v, Carol %v, after %d reads of the workspace", b, c, repo.infoCalls)
 	}
-	publishToTeams(context.Background(), repo, bus, 100, eventbus.Event{Type: "task.deleted", Payload: map[string]any{"id": "x"}})
-	if b := drain(t, bob); len(b) != 1 || b[0].Payload["id"] != "x" || repo.infoCalls != 1 {
+	deleted := addon.LiveTask{Type: "task.deleted", WorkspaceID: 100, Payload: []byte(`{"id":"x"}`)}
+	TaskChanged(context.Background(), repo, fixedLive(bus, deleted, nil, &reads), ev)
+	if b := drain(t, bob); len(b) != 1 || b[0].Type != "team.task.deleted" || b[0].Payload["id"] != "x" || repo.infoCalls != 1 {
 		t.Errorf("a delete sent Bob %v after %d reads", b, repo.infoCalls)
+	}
+}
+
+// Run tells teammates of each event until the events end.
+func TestRun(t *testing.T) {
+	bus := eventbus.New()
+	bob := bus.Subscribe(0, monoflake.ID(2).String())
+	var reads int
+	repo := &teamReadersStub{readers: []base.TeamReader{{TeamID: 10, UserID: 2}}}
+	deleted := addon.LiveTask{Type: "task.deleted", WorkspaceID: 100, Payload: []byte(`{"id":"x"}`)}
+	events := make(chan addon.Event, 2)
+	events <- addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 1}
+	events <- addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 2}
+	close(events)
+	Run(context.Background(), repo, fixedLive(bus, deleted, nil, &reads), events)
+	if got := drain(t, bob); len(got) != 2 || reads != 2 {
+		t.Errorf("Run sent %v after %d reads", got, reads)
 	}
 }
 
@@ -311,10 +378,12 @@ func TestTeamEventsReachTeammatesElsewhere(t *testing.T) {
 	bus := eventbus.New()
 	fwd := &remoteForwarder{}
 	bus.Forward(fwd)
+	var reads int
 	repo := &teamReadersStub{readers: []base.TeamReader{{TeamID: 10, UserID: 2}}}
-	publishToTeams(context.Background(), repo, bus, 100, eventbus.Event{Type: "task.deleted", Payload: map[string]any{"id": "x"}})
+	deleted := addon.LiveTask{Type: "task.deleted", WorkspaceID: 100, Payload: []byte(`{"id":"x"}`)}
+	TaskChanged(context.Background(), repo, fixedLive(bus, deleted, nil, &reads), addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 1})
 	members := &fakeTeamMembers{members: []base.TeamMemberWithUser{{TeamMember: model.TeamMember{UserID: 4}}}}
-	publishTeamSkillChange(context.Background(), members, bus, entity.CRUDEvent{Action: entity.ActionTeamSkillCreate, ResourceType: entity.ResourceTeamSkill, ResourceID: 50, TeamID: 11})
+	SkillChanged(context.Background(), members, busLive(bus, nil), entity.CRUDEvent{Action: entity.ActionTeamSkillCreate, ResourceType: entity.ResourceTeamSkill, ResourceID: 50, TeamID: 11})
 	if want := []string{monoflake.ID(2).String(), monoflake.ID(4).String()}; strings.Join(fwd.offered, ",") != strings.Join(want, ",") {
 		t.Errorf("offered %v, want %v", fwd.offered, want)
 	}

@@ -81,45 +81,22 @@ func TestPublishWorkspaceListChange(t *testing.T) {
 	}
 }
 
-// A task deleted by the supervisor's MCP leaves the open pages too: the event
-// names the task, on its workspace's stream and its owner's.
-func TestPublishTaskDelete(t *testing.T) {
+// A deleted task's event names the task alone, its row being gone, in the
+// workspace the event names; an event of no task's is none.
+func TestTaskEventOfADelete(t *testing.T) {
 	const workspace, task = int64(42), int64(9)
-	owner := monoflake.ID(7).String()
-	for _, tc := range []struct {
-		name string
-		ev   entity.CRUDEvent
-		want bool
-	}{
-		{"delete", entity.CRUDEvent{Action: entity.ActionTaskDelete, ResourceType: entity.ResourceTask}, true},
-		{"update", entity.CRUDEvent{Action: entity.ActionTaskUpdate, ResourceType: entity.ResourceTask}, false},
-		{"workspace delete", entity.CRUDEvent{Action: entity.ActionTaskDelete, ResourceType: entity.ResourceWorkspace}, false},
+	evt, ws, err := TaskEvent(context.Background(), nil, nil, entity.CRUDEvent{Action: entity.ActionTaskDelete, ResourceType: entity.ResourceTask, WorkspaceID: workspace, ResourceID: task})
+	b, _ := json.Marshal(evt)
+	if err != nil || ws != workspace || string(b) != `{"type":"task.deleted","payload":{"id":"`+monoflake.ID(task).String()+`"}}` {
+		t.Fatalf("delete: %s in %d, %v", b, ws, err)
+	}
+	for _, ev := range []entity.CRUDEvent{
+		{Action: entity.ActionTaskDelete, ResourceType: entity.ResourceWorkspace, WorkspaceID: workspace},
+		{Action: entity.ActionMessageUpdate, ResourceType: entity.ResourceMessage, WorkspaceID: workspace},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			bus := eventbus.New()
-			page := bus.Subscribe(workspace, "")
-			global := bus.Subscribe(0, owner)
-			tc.ev.WorkspaceID, tc.ev.ResourceID = workspace, task
-
-			if _, got := publishTaskDelete(bus, tc.ev, owner); got != tc.want {
-				t.Fatalf("handled = %v, want %v", got, tc.want)
-			}
-			for stream, ch := range map[string]chan []byte{"workspace": page, "owner": global} {
-				select {
-				case line := <-ch:
-					if !tc.want {
-						t.Fatalf("%s stream got %s", stream, line)
-					}
-					if want := `{"type":"task.deleted","payload":{"id":"` + monoflake.ID(task).String() + `"}}`; !strings.Contains(string(line), want) {
-						t.Fatalf("%s stream got %s, want %s", stream, line, want)
-					}
-				default:
-					if tc.want {
-						t.Fatalf("the %s stream was not told", stream)
-					}
-				}
-			}
-		})
+		if evt, _, err := TaskEvent(context.Background(), nil, nil, ev); err != nil || evt.Type != "" {
+			t.Errorf("%v of a %v: %+v, %v", ev.Action, ev.ResourceType, evt, err)
+		}
 	}
 }
 
@@ -232,7 +209,7 @@ func TestForwardCRUDEvent_NamesEachReply(t *testing.T) {
 
 	for _, tc := range []struct {
 		name   string
-		agents lastTaskAgents
+		agents LastTaskAgents
 		want   entity.TaskAgent
 	}{
 		{"named", stubLastAgents{writers: map[int64]entity.TaskAgent{answered: codex}}, codex},
@@ -304,7 +281,7 @@ func TestForwardCRUDEvent_NamesTheAgent(t *testing.T) {
 
 	for _, tc := range []struct {
 		name   string
-		agents lastTaskAgents
+		agents LastTaskAgents
 		want   string
 	}{
 		{"named", stubLastAgents{names: map[int64]string{task: "claude-code"}}, "claude-code"},

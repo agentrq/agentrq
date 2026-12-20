@@ -136,7 +136,7 @@ func TestPGAnEventReachesItsOwnerExactlyOnce(t *testing.T) {
 	user := monoflake.ID(testEventAccount).String()
 	ch := pc.owner.bus.Subscribe(0, user)
 	ws := pc.owner.bus.Subscribe(7, "")
-	pc.other.bus.Publish(7, user, eventbus.Event{Type: "team.task.updated", Payload: map[string]string{"id": "x"}, TeamID: "t"})
+	pc.other.bus.Publish(7, user, eventbus.Event{Type: "team.task.updated", Payload: map[string]string{"id": "x"}, Scope: "t"})
 	want := "data: {\"type\":\"team.task.updated\",\"payload\":{\"id\":\"x\"},\"teamId\":\"t\"}\n\n"
 	if got := receive(t, ch); got != want {
 		t.Errorf("the owner's account stream got %q", got)

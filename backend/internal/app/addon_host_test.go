@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -54,6 +55,10 @@ func (f *fakeAddOnRepo) FindUserByEmailFold(_ context.Context, email string) (mo
 }
 
 func (f *fakeAddOnRepo) CountUsers(context.Context) (int64, error) { return 1, f.err }
+
+func (f *fakeAddOnRepo) ListMessages(context.Context, int64) ([]model.Message, error) {
+	return nil, f.err
+}
 
 func (f *fakeAddOnRepo) ListWorkspaceIDResets(_ context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
 	f.reads = append(f.reads, "resets since "+since.UTC().Format(time.RFC3339))
@@ -686,5 +691,53 @@ func TestAddOnWorkspaceIDResets(t *testing.T) {
 	repo.err = errors.New("boom")
 	if _, err := s.workspaceIDResets(context.Background(), since); err == nil {
 		t.Fatal("a failed read answered no error")
+	}
+}
+
+// An add-on reads a task's change as the owner's pages are told of it: the
+// page's own event names, the task's workspace now, and ErrNotFound once
+// the task is gone; an event of no task's is no change of one.
+func TestAddOnLiveTask(t *testing.T) {
+	repo := &fakeAddOnRepo{}
+	s := &addOnServices{repo: repo}
+	ctx := context.Background()
+	for _, c := range []struct {
+		e        addon.Event
+		typ      string
+		wantTask bool
+	}{
+		{addon.Event{Type: "task.created", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.created", true},
+		{addon.Event{Type: "task.completed", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "status.updated", true},
+		{addon.Event{Type: "task.titleUpdated", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.updated", true},
+		{addon.Event{Type: "message.created", WorkspaceID: 5, Resource: "message", ResourceID: 8}, "reply.received", true},
+		{addon.Event{Type: "task.deleted", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.deleted", false},
+		{addon.Event{Type: "message.updated", WorkspaceID: 5, Resource: "message", ResourceID: 8}, "", false},
+		{addon.Event{Type: "pano.updated", Resource: "pano", ResourceID: 8}, "", false},
+		{addon.Event{Type: "no.such", Resource: "task"}, "", false},
+		{addon.Event{Type: "task.updated", Resource: "no such"}, "", false},
+	} {
+		lt, err := s.liveTask(ctx, c.e)
+		if err != nil || lt.Type != c.typ {
+			t.Errorf("%s: %+v, %v; want %q", c.e.Type, lt, err, c.typ)
+			continue
+		}
+		var task struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		}
+		if c.wantTask && (lt.WorkspaceID != 5 || json.Unmarshal(lt.Payload, &task) != nil || task.ID != monoflake.ID(3).String() || task.Title != "t") {
+			t.Errorf("%s: %s in %d", c.e.Type, lt.Payload, lt.WorkspaceID)
+		}
+	}
+	if lt, _ := s.liveTask(ctx, addon.Event{Type: "task.deleted", WorkspaceID: 5, Resource: "task", ResourceID: 3}); string(lt.Payload) != `{"id":"`+monoflake.ID(3).String()+`"}` {
+		t.Errorf("a delete carries %s", lt.Payload)
+	}
+	repo.err = entity.ErrNotFound
+	if _, err := s.liveTask(ctx, addon.Event{Type: "task.updated", WorkspaceID: 5, Resource: "task", ResourceID: 3}); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a task gone: %v", err)
+	}
+	repo.err = errors.New("boom")
+	if _, err := s.liveTask(ctx, addon.Event{Type: "task.updated", WorkspaceID: 5, Resource: "task", ResourceID: 3}); err == nil || errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a failed read: %v", err)
 	}
 }
