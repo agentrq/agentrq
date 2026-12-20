@@ -147,6 +147,11 @@ func init() {
     `NewTask.Attachments` are files the task stores as its own, each typed as
     one a browser cannot run: a copy of those on a task the add-on read with
     `Attachment`.
+  - `PostTask`, a task made as a person makes one with the REST API's
+    create route, for an add-on's route a person calls to make one (a
+    copy, say): offered to the workspace's agent at once when assigned to it
+    and the agent has room, and answered with the create route's body, for
+    the add-on's route to answer with 201. It refuses as `CreateTask` does.
   - `AgentNames`, the names of the agents changes are put down to, as the
     server names them: one that just connected too, before its row is
     written.

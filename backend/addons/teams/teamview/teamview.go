@@ -51,7 +51,7 @@ type Controller interface {
 	// CloneTask creates a copy of a teammate's task in one of the caller's
 	// workspaces, not started, through the normal task creation, noting
 	// where it came from.
-	CloneTask(ctx context.Context, req teamentity.CloneTeamTaskRequest) (Created, error)
+	CloneTask(ctx context.Context, req teamentity.CloneTeamTaskRequest) (addon.PostedTask, error)
 
 	// ListPanoDocs is the Pano docs shared with the team, without their
 	// markdown. GetPanoDoc is one of them, read-only: its files' links are
@@ -85,16 +85,10 @@ type Teams interface {
 	ListTeamWorkspaces(ctx context.Context, userID, teamID int64) ([]teamentity.TeamWorkspace, error)
 }
 
-// Tasks create a task in the caller's workspace as addon.Host's CreateTask
-// does, answering the server's own create response.
+// Tasks creates a task as a person does with the REST API's create route:
+// addon.Host's PostTask.
 type Tasks interface {
-	NewTask(ctx context.Context, t addon.NewTask) (Created, error)
-}
-
-// Created is a task Tasks created, as the server answers its creation: the
-// clone's route answers it as it is.
-type Created interface {
-	CreatedTaskID() int64
+	PostTask(ctx context.Context, t addon.NewTask) (addon.PostedTask, error)
 }
 
 // Reads are addon.Host's reads, which a teammate's tasks, memories and
@@ -323,23 +317,23 @@ func (c *controller) GetAttachment(ctx context.Context, userID, teamID, taskID i
 // cloneAssignees are who a clone may be for; empty is a human.
 var cloneAssignees = map[string]bool{"human": true, "agent": true}
 
-func (c *controller) CloneTask(ctx context.Context, req teamentity.CloneTeamTaskRequest) (Created, error) {
+func (c *controller) CloneTask(ctx context.Context, req teamentity.CloneTeamTaskRequest) (addon.PostedTask, error) {
 	t, w, err := c.readableTask(ctx, req.UserID, req.TeamID, req.TaskID)
 	if err != nil {
-		return nil, err
+		return addon.PostedTask{}, err
 	}
 	assignee := req.Assignee
 	if assignee == "" {
 		assignee = "human"
 	}
 	if !cloneAssignees[assignee] {
-		return nil, invalid("a clone is for a human or an agent, not %q", req.Assignee)
+		return addon.PostedTask{}, invalid("a clone is for a human or an agent, not %q", req.Assignee)
 	}
 	team, err := c.teams.GetTeam(ctx, req.UserID, req.TeamID)
 	if err != nil {
-		return nil, err
+		return addon.PostedTask{}, err
 	}
-	rs, err := c.tasks.NewTask(ctx, addon.NewTask{
+	rs, err := c.tasks.PostTask(ctx, addon.NewTask{
 		UserID:      req.UserID,
 		WorkspaceID: req.WorkspaceID,
 		Title:       t.Title,
@@ -348,13 +342,13 @@ func (c *controller) CloneTask(ctx context.Context, req teamentity.CloneTeamTask
 		Attachments: c.cloneAttachments(ctx, t),
 	})
 	if err != nil {
-		return nil, err
+		return addon.PostedTask{}, err
 	}
 	// The clone itself is audited as a task.create; this line ties it to
 	// the teammate's task it copies.
 	audit.SuccessFromContext(ctx, audit.TaskClone).Str("team_id", monoflake.ID(req.TeamID).String()).
 		Str("source_workspace_id", monoflake.ID(t.WorkspaceID).String()).Str("source_task_id", monoflake.ID(t.ID).String()).
-		Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Str("task_id", monoflake.ID(rs.CreatedTaskID()).String()).Msg("team task cloned")
+		Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Str("task_id", monoflake.ID(rs.ID).String()).Msg("team task cloned")
 	c.emit(ctx, teamentity.CountTeamTaskClone, req.UserID, req.WorkspaceID)
 	return rs, nil
 }

@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
-
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -89,6 +87,9 @@ type addOnServices struct {
 	storageDir string
 	// tokenKey seals what the add-ons store.
 	tokenKey string
+	// offer offers a task a person made to its agent: the REST handler,
+	// set once it is built.
+	offer handlerapi.TaskOfferer
 }
 
 // addOnDataDir is the storage dir's folder that holds each add-on's own.
@@ -118,6 +119,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
 		},
+		PostTask:     s.PostTask,
 		Request:      handlerapi.RequestContext,
 		Audit:        handlerapi.AuditOK,
 		AuditRefused: handlerapi.AuditRefused,
@@ -241,14 +243,18 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 		Status: res.Task.Status, CreatedAt: res.Task.CreatedAt, UpdatedAt: res.Task.UpdatedAt}, nil
 }
 
-// NewTask creates t as Host.CreateTask does, answering the server's own
-// create response: team mode's clone creates its task with it.
-func (s *addOnServices) NewTask(ctx context.Context, t addon.NewTask) (teamview.Created, error) {
+// PostTask is addon.Host.PostTask: a task made as the REST API's create
+// route makes a person's, offered to its agent by the handler once it is
+// built, and answered with that route's body.
+func (s *addOnServices) PostTask(ctx context.Context, t addon.NewTask) (addon.PostedTask, error) {
 	rs, err := s.workspaces.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), nil)
 	if err != nil {
-		return nil, err
+		return addon.PostedTask{}, addOnError(err)
 	}
-	return rs, nil
+	if s.offer != nil {
+		s.offer.OfferTask(ctx, monoflake.ID(t.UserID).String(), rs.Task)
+	}
+	return addon.PostedTask{ID: rs.Task.ID, Body: mapper.FromCreateTaskResponseEntityToHTTPResponse(rs)}, nil
 }
 
 // taskReads are the host's task reads, over the controller as it is when
