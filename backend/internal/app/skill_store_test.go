@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/controller/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
@@ -133,7 +134,7 @@ func (f *fakeSkillCrud) DeleteSkillFile(_ context.Context, req entity.DeleteSkil
 }
 
 func newSkillStore(f *fakeSkillCrud) *skillStore {
-	return &skillStore{crud: f, workspaceID: 7, userID: "owner"}
+	return &skillStore{crud: f, workspaceID: 7, userID: "owner", groups: teamparts.WorkspaceSkills(func() teamparts.TeamSkills { return f })}
 }
 
 func TestSkillStore_List(t *testing.T) {

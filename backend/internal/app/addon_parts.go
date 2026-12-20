@@ -169,8 +169,22 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 
 // coreTeamParts are the parts core's own team code gives, read beside the
 // add-ons' until Teams is one.
-func coreTeamParts(repo teamparts.Repository) builtAddOn {
-	return builtAddOn{name: "teams", parts: teamparts.Parts(repo)}
+func coreTeamParts(repo teamparts.Repository, skills func() teamparts.TeamSkills) builtAddOn {
+	parts := teamparts.Parts(repo)
+	parts.WorkspaceSkills = teamparts.WorkspaceSkills(skills)
+	return builtAddOn{name: "teams", parts: parts}
+}
+
+// addOnWorkspaceSkills are the skills a workspace's agent reaches besides
+// the account's: the first add-on's, in the order they registered, that
+// gives some; nil when none does.
+func addOnWorkspaceSkills(built []builtAddOn) *addon.WorkspaceSkills {
+	for _, b := range built {
+		if b.parts.WorkspaceSkills != nil {
+			return b.parts.WorkspaceSkills
+		}
+	}
+	return nil
 }
 
 // addOnPanoAccess finds who a Pano doc an account does not own may be read
