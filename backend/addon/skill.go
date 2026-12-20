@@ -4,7 +4,11 @@
 
 package addon
 
-import "context"
+import (
+	"context"
+
+	"gorm.io/gorm"
+)
 
 // SkillRules are the checks the server makes on a skill an account keeps,
 // under its skills.* settings: what it and its files may be called, how
@@ -172,4 +176,79 @@ type SkillTexts struct {
 	Left   func(uri, group string, gone bool) string
 	Hidden func(name, group string) string
 	Save   string
+}
+
+// AccountSkills are an account's own skills, for an add-on that moves
+// skills in and out of accounts, as Teams does on Give to team and when
+// someone leaves. A write goes in two steps, as the server's own: the files
+// first, outside any lock, with Write; then the rows, in the add-on's own
+// transaction (one that runs AfterCommit work only once it commits), with
+// Create, TurnOn or Delete. When the transaction fails, the add-on purges
+// the files it wrote; after it commits, the files Delete answered.
+type AccountSkills struct {
+	// Get is userID's own skill of that name with its files; ErrNotFound
+	// when the account has none.
+	Get func(ctx context.Context, userID int64, name string) (AccountSkill, error)
+	// Write writes the files of a new skill for userID, to Create.
+	Write func(ctx context.Context, userID int64, s NewAccountSkill) (WrittenSkill, error)
+	// Sums is what Get's Sums is for userID's skill of that name now, read
+	// in tx; "" when the account has none.
+	Sums func(tx *gorm.DB, userID int64, name string) (string, error)
+	// FileSums is what Sums answers for an account skill of these files.
+	FileSums func(files []SkillFile) string
+	// Create creates a skill Write wrote; ErrSkillNameTaken when the
+	// account has its name already.
+	Create func(tx *gorm.DB, w WrittenSkill) error
+	// TurnOn turns userID's skill on in one of their workspaces; on there
+	// already, it stays.
+	TurnOn func(tx *gorm.DB, userID, skillID, workspaceID int64) error
+	// Delete deletes userID's own skill, and answers its files' keys, to
+	// Purge once tx commits; ErrNotFound when it is not theirs.
+	Delete func(tx *gorm.DB, userID, skillID int64) ([]string, error)
+	// Purge deletes the files of keys, which nothing points at any more.
+	Purge func(keys []string)
+}
+
+// ErrSkillNameTaken is what AccountSkills.Create answers for a skill whose
+// name the account has already.
+const ErrSkillNameTaken err = "the account has a skill of that name"
+
+// AccountSkill is an account's own skill, with its files.
+type AccountSkill struct {
+	ID          int64
+	Name        string
+	Description string
+	Source      SkillSource
+	// Linked is a link to a teammate's skill, from before team workspaces
+	// owned skills; it has no files of its own.
+	Linked bool
+	// Sums is its files by path and content in one string, as Sums reads
+	// it: two skills are the same when theirs are equal.
+	Sums  string
+	Files []SkillFile
+}
+
+// SkillSource is where a skill was imported from; Type is "manual" for one
+// written by hand.
+type SkillSource struct {
+	Type, Repo, Ref, Commit, Path string
+	// LocallyModified says the skill changed after its import.
+	LocallyModified bool
+}
+
+// NewAccountSkill is a skill to create in an account.
+type NewAccountSkill struct {
+	Name        string
+	Description string
+	Source      SkillSource
+	Files       []SkillFile
+}
+
+// WrittenSkill is a new skill whose files Write wrote: its id, the keys of
+// its files, to purge if it is never created, and the server's own record
+// of it, which Create reads.
+type WrittenSkill struct {
+	ID   int64
+	Keys []string
+	Rows any
 }
