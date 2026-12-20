@@ -238,6 +238,18 @@ func init() {
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (the user owns it; a fork is its forker's own workspace), and a route
   answers its error as not found.
+- A route runs as the server's own do:
+  - `h.Request(c)` is the context to work in: the request's deadline, the
+    signed-in caller (so `Caller` reads it) and its audit client. Cancel it
+    when the route returns.
+  - `h.Audit(c, action)` starts the server's audit line of what the person
+    did, with the request's address, user agent and user;
+    `h.AuditRefused(c, action, reason)` the line of what they were refused,
+    with a fixed reason code, nil (which takes fields and writes nothing)
+    past the client's limit of refusal lines. Actions are `audit.Action`s.
+  - `h.SendFile(c, file)` answers a file as a task's attachment is answered:
+    a type a page could run is downloaded, and what is shown inline is
+    sandboxed.
 
 The web app side is an object, `{ name, workspaceSettingsTabs }`, with each
 tab `{ id, label, icon, component }`; the component is given `workspaceId`

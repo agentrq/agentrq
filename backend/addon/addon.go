@@ -31,9 +31,12 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/rs/zerolog"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // AddOn is what an add-on gives the server.
@@ -137,6 +140,25 @@ type Host struct {
 	// route answers as not found. A route that takes a workspace id makes it
 	// before it reads or writes anything of that workspace's.
 	CanOpenWorkspace func(ctx context.Context, userID string, workspaceID int64) error
+	// Request is the context a request to one of the add-on's routes runs
+	// in, as the server's own routes make it: the request's deadline, the
+	// signed-in caller, so Caller reads it, and its audit client, so an
+	// audit line from the context names who and from where. Cancel it when
+	// the route returns.
+	Request func(c fiber.Ctx) (context.Context, context.CancelFunc)
+	// Audit starts the audit line of an action the signed-in person took in
+	// a request: the server's own trail, with the request's address, user
+	// agent and user. Add fields, then Msg.
+	Audit func(c fiber.Ctx, a audit.Action) *zerolog.Event
+	// AuditRefused starts the audit line of an action the person was
+	// refused, for reason, a fixed code such as "not_found"; nil, which
+	// writes nothing and takes fields, past the client's limit of refusal
+	// lines.
+	AuditRefused func(c fiber.Ctx, a audit.Action, reason string) *zerolog.Event
+	// SendFile answers a request with a file as the server answers a task's
+	// attachment: a type a page could run is sent as a download, and
+	// anything shown inline is sandboxed.
+	SendFile func(c fiber.Ctx, f File) error
 	// Events sends the server's events, as this instance makes them, until
 	// ctx ends; the channel is closed then. Read it without pause: an event
 	// the add-on is too slow to take is dropped.
