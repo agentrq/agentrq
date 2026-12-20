@@ -81,8 +81,8 @@ type Controller interface {
 	// of them. Read-only, as its owner reads them, whether or not the index
 	// includes them. base.ErrNotFound for a workspace not the caller's, or
 	// one not a teammate's there.
-	ListTeammateMemoryNames(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64) (*entity.ListMemoriesResponse, error)
-	GetTeammateMemory(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64, name string) (*entity.GetMemoryResponse, error)
+	ListTeammateMemoryNames(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64) (json.RawMessage, error)
+	GetTeammateMemory(ctx context.Context, userID, workspaceID, teammateWorkspaceID int64, name string) (json.RawMessage, error)
 }
 
 // Teams is the team check, and the team a clone note names.
@@ -92,24 +92,24 @@ type Teams interface {
 	ListTeamWorkspaces(ctx context.Context, userID, teamID int64) ([]entity.TeamWorkspace, error)
 }
 
-// Owner is the owner's own reads of Pano and memory, made here as the
-// owner, and the creation of a task in the caller's workspace.
+// Owner is the owner's own reads of Pano, made here as the owner, and the
+// creation of a task in the caller's workspace.
 type Owner interface {
 	CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error)
 	GetPanoDoc(ctx context.Context, req entity.GetPanoDocRequest) (*entity.GetPanoDocResponse, error)
 	GetPanoFile(ctx context.Context, req entity.GetPanoFileRequest) (*entity.GetAttachmentResponse, error)
-	ListMemories(ctx context.Context, req entity.ListMemoriesRequest) (*entity.ListMemoriesResponse, error)
-	GetMemory(ctx context.Context, req entity.GetMemoryRequest) (*entity.GetMemoryResponse, error)
 }
 
-// Reads are addon.Host's task reads, which a teammate's tasks are read
-// through: as the owner, each answering the REST API's body.
+// Reads are addon.Host's reads, which a teammate's tasks and memories are
+// read through: as the owner, each answering the REST API's body.
 type Reads interface {
 	Tasks(ctx context.Context, q addon.TaskQuery) ([]json.RawMessage, error)
 	Task(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error)
 	TaskPlan(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error)
 	Attachment(ctx context.Context, workspaceID, taskID int64, attachmentID string) (addon.File, error)
 	TaskStats(ctx context.Context, q addon.StatsQuery) (json.RawMessage, error)
+	Memories(ctx context.Context, workspaceID int64) (json.RawMessage, error)
+	Memory(ctx context.Context, workspaceID int64, name string) (json.RawMessage, error)
 }
 
 // fromHost is a host read's error as team mode answers it: what is not
