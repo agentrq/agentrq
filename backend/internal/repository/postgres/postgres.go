@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
@@ -70,6 +71,12 @@ func New(p Params) (dbconn.DBConn, error) {
 	if !cfg.Enabled {
 		zlog.Info().Msg(_logPrefix + "postgres repository is not enabled, skipping")
 		return nil, ErrDisabled
+	}
+
+	// A DSN the driver cannot read, such as an unknown sslmode or a missing
+	// sslrootcert file, never improves with retrying: stop at once.
+	if _, err := pgconn.ParseConfig(cfg.DSN); err != nil {
+		return nil, fmt.Errorf(_logPrefix+"postgres.dsn: %w", err)
 	}
 
 	db, err := connect(cfg.DSN)

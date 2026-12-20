@@ -186,6 +186,9 @@ AGENTRQ_POSTGRES_PORT=5432
 AGENTRQ_POSTGRES_USER=postgres
 AGENTRQ_POSTGRES_PASSWORD=your-secure-password
 AGENTRQ_POSTGRES_DBNAME=agentrq
+# Over a network, only connect over TLS, checking the server's certificate
+AGENTRQ_POSTGRES_SSL_MODE=verify-full
+AGENTRQ_POSTGRES_SSL_ROOT_CERT=/path/to/ca.pem
 
 # ── Authentication ───────────────────────────────────────
 AGENTRQ_AUTH_JWT_SECRET=USE-A-CRYPTOGRAPHICALLY-RANDOM-STRING-HERE
@@ -379,6 +382,8 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_POSTGRES_USER` | If Postgres | — | PostgreSQL user |
 | `AGENTRQ_POSTGRES_PASSWORD` | If Postgres | — | PostgreSQL password |
 | `AGENTRQ_POSTGRES_DBNAME` | If Postgres | `agentrq` | PostgreSQL database name |
+| `AGENTRQ_POSTGRES_SSL_MODE` | No | `disable` | TLS to PostgreSQL: `disable`, `require` (TLS, any certificate), `verify-ca` or `verify-full` (TLS, and the certificate checked; `verify-full` also checks the host name). A bad value stops startup |
+| `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | No | — | CA file to check the server's certificate with; empty uses the system's CAs |
 | `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Secret for signing session JWTs (32+ chars) |
 | `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` | Yes | — | AES-256-GCM key for MCP token encryption (exactly 32 bytes) |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Enable root login bypass for initial setup |

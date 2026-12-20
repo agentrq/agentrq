@@ -5,12 +5,23 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"io/fs"
+	"math/big"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentrq/agentrq/backend/internal/app"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -105,4 +116,79 @@ func TestLoadConfigNamesTheBadBlock(t *testing.T) {
 	if _, err := app.LoadConfig(failing{}); err == nil || !strings.HasSuffix(err.Error(), ": bad yaml") {
 		t.Errorf("err = %v", err)
 	}
+}
+
+// The bundled DSN takes its TLS settings from the env, and a networked
+// Postgres is reached only over TLS once they ask for it.
+func TestPostgresTLSFromTheEnv(t *testing.T) {
+	dsn := func(t *testing.T) *pgconn.Config {
+		t.Helper()
+		svc, err := config.NewFS(bundled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pg struct {
+			DSN string `yaml:"dsn"`
+		}
+		if err := svc.Populate("postgres", &pg); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := pgconn.ParseConfig(pg.DSN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	t.Run("off by default", func(t *testing.T) {
+		if cfg := dsn(t); cfg.TLSConfig != nil || len(cfg.Fallbacks) != 0 {
+			t.Errorf("tls = %v, fallbacks = %d", cfg.TLSConfig, len(cfg.Fallbacks))
+		}
+	})
+	t.Run("require", func(t *testing.T) {
+		t.Setenv("AGENTRQ_POSTGRES_SSL_MODE", "require")
+		if cfg := dsn(t); cfg.TLSConfig == nil || len(cfg.Fallbacks) != 0 {
+			t.Errorf("tls = %v, fallbacks = %d: plain text is still possible", cfg.TLSConfig, len(cfg.Fallbacks))
+		}
+	})
+	t.Run("verify-full with a CA file", func(t *testing.T) {
+		t.Setenv("AGENTRQ_POSTGRES_HOST", "db.example.com")
+		t.Setenv("AGENTRQ_POSTGRES_SSL_MODE", "verify-full")
+		t.Setenv("AGENTRQ_POSTGRES_SSL_ROOT_CERT", writeCA(t))
+		cfg := dsn(t)
+		if cfg.TLSConfig == nil || len(cfg.Fallbacks) != 0 || cfg.TLSConfig.RootCAs == nil || cfg.TLSConfig.ServerName != "db.example.com" {
+			t.Errorf("tls = %+v, fallbacks = %d", cfg.TLSConfig, len(cfg.Fallbacks))
+		}
+	})
+}
+
+// writeCA writes a self-signed CA certificate, in a folder whose name has a
+// space, and returns its path.
+func writeCA(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "my certs")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
