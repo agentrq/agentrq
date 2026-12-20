@@ -42,7 +42,7 @@
   `TestEveryActionFollowsTheConvention` checks all three, and
   `TestNoActionOutOfScope` that a removed or renamed name stays gone.
 - **A refusal with a client goes through `ClientFailure`**: past 30 a minute
-  from one client (an IPv6 /64 is one) it writes one `audit.suppressed` line
+  from one client (an IPv6 /64 is one) it writes one `audit.suppress` line
   and then nothing, so a flood cannot fill the log. A full table says so
   once a minute rather than going quiet, or rotating addresses would switch
   the log off. Tests that refuse often call `ResetRefusalLimits`.

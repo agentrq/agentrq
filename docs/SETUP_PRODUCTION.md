@@ -465,7 +465,7 @@ Every line the server writes, audit or not, names it with OpenTelemetry's attrib
 
 Every change is logged, whichever way it came: sign-ins and sign-outs, admin sign-ins, apps allowed into a workspace and the tokens they are issued, changes to who can reach a team, workspace or doc, tasks, messages, memory, skills, Pano docs, events and workflows, machines and agents, hooks, integrations, admin configuration (each setting before and after, with secrets, addresses and user names shown only as set or by domain), account exports and destroyed workspaces. Lines carry ids, never what was written: no emails, names, titles, tokens or secrets.
 
-A client refused more than 30 times in a minute gets one `audit.suppressed` line, and no more until the minute ends.
+A client refused more than 30 times in a minute gets one `audit.suppress` line, and no more until the minute ends.
 
 The server only writes these lines. Keeping them is the log pipeline's job: for an audit (SOC 2 Type II, for example), ship the `audit` lines to storage that cannot be edited and keep them for the whole audit period, a year or more.
 
