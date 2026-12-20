@@ -62,11 +62,11 @@ func TestGitSync_Repositories(t *testing.T) {
 		t.Fatalf("beside a sync: %+v, %v", rs, err)
 	}
 	team := teamSyncReq(skUser, 0)
-	if rs, err := e.c.GetTeamGitSync(e.ctx, team); err != nil || rs.Repositories != nil {
+	if rs, err := e.tg.GetTeamGitSync(e.ctx, team); err != nil || rs.Repositories != nil {
 		t.Fatalf("a team workspace's, not asked: %+v, %v", rs, err)
 	}
 	team.Repositories = true
-	if rs, err := e.c.GetTeamGitSync(e.ctx, team); err != nil || len(rs.Repositories) != 3 {
+	if rs, err := e.tg.GetTeamGitSync(e.ctx, team); err != nil || len(rs.Repositories) != 3 {
 		t.Fatalf("a team workspace's: %+v, %v", rs, err)
 	}
 

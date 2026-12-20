@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
@@ -205,3 +206,32 @@ func (f addOnSkillFiles) Save(key string, data []byte) error {
 func (f addOnSkillFiles) Load(key string) ([]byte, error) { return f.st.LoadRaw(key) }
 
 func (f addOnSkillFiles) Delete(key string) error { return f.st.Delete(key) }
+
+// AddOnGitTarget is addon.Host.GitTarget: a sync target checked as a
+// workspace's is, its refusal an *addon.Refusal.
+func AddOnGitTarget(provider, repo, branch string) (string, string, error) {
+	repo, branch, err := gitTarget(provider, repo, branch)
+	if err != nil {
+		return "", "", AddOnSkillError(err)
+	}
+	return repo, branch, nil
+}
+
+// AddOnGitRepositoryLister is the part of the controller
+// AddOnGitRepositories reads.
+type AddOnGitRepositoryLister interface {
+	GitRepositories(ctx context.Context, userID int64) []entity.GitRepository
+}
+
+// AddOnGitRepositories is addon.Host.GitRepositories over the controller
+// lister gives when one runs: it is made after the add-ons.
+func AddOnGitRepositories(lister func() AddOnGitRepositoryLister) func(context.Context, int64) []addon.GitRepository {
+	return func(ctx context.Context, userID int64) []addon.GitRepository {
+		repos := lister().GitRepositories(ctx, userID)
+		out := make([]addon.GitRepository, len(repos))
+		for i, r := range repos {
+			out[i] = addon.GitRepository(r)
+		}
+		return out
+	}
+}

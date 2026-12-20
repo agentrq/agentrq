@@ -46,6 +46,18 @@ const (
 	GitPushFailed  = "failed"
 )
 
+// The providers a sync pushes to.
+const (
+	GitProviderGitHub = "github"
+	GitProviderGitLab = "gitlab"
+)
+
+// GitRepository is a repository a sync can push to, on its provider.
+type GitRepository struct {
+	Provider string
+	Repo     string
+}
+
 // GitSkill is a skill a push writes, under Folder/<Name>: Folder is a path
 // under the repository's .agentrq/skills/, one id, such as its team
 // workspace's. ID, UpdatedAt, FileCount and TotalBytes say whether it

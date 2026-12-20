@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -62,6 +65,9 @@ func gitSyncApp(c crud.Controller) *fiber.App {
 		return ctx.Next()
 	})
 	h := &handler{crud: c, router: app}
+	if tg, ok := c.(teamgit.Controller); ok {
+		h.teamGit = tg
+	}
 	h.registerGitSyncRoutes(app.Group("/workspaces"))
 	return app
 }
@@ -149,22 +155,35 @@ func TestGitSyncRoutes_Errors(t *testing.T) {
 
 func base_ErrNotFound() error { return base.ErrNotFound }
 
-func (g *gitSyncCrud) GetTeamGitSync(_ context.Context, rq entity.TeamGitSyncRequest) (*entity.GitSyncResponse, error) {
+// teamGitSyncOf is a workspace's sync as the Teams add-on gives a team
+// workspace's.
+func teamGitSyncOf(rs *entity.GitSyncResponse) *teamentity.TeamGitSync {
+	out := &teamentity.TeamGitSync{
+		Version: rs.Version, Enabled: rs.Enabled, Provider: rs.Provider, Repo: rs.Repo, Branch: rs.Branch,
+		LastSyncedAt: rs.LastSyncedAt, LastCommit: rs.LastCommit, LastURL: rs.LastURL, LastError: rs.LastError,
+	}
+	for _, r := range rs.Repositories {
+		out.Repositories = append(out.Repositories, addon.GitRepository(r))
+	}
+	return out
+}
+
+func (g *gitSyncCrud) GetTeamGitSync(_ context.Context, rq entity.TeamGitSyncRequest) (*teamentity.TeamGitSync, error) {
 	g.saw, g.via = rq, "team get"
 	if g.err != nil {
 		return nil, g.err
 	}
-	return withRepositories(gitSyncState(), rq.Repositories), nil
+	return teamGitSyncOf(withRepositories(gitSyncState(), rq.Repositories)), nil
 }
 
-func (g *gitSyncCrud) SaveTeamGitSync(_ context.Context, rq entity.SaveTeamGitSyncRequest) (*entity.GitSyncResponse, error) {
+func (g *gitSyncCrud) SaveTeamGitSync(_ context.Context, rq entity.SaveTeamGitSyncRequest) (*teamentity.TeamGitSync, error) {
 	g.saw, g.via = rq, "team save"
 	if g.err != nil {
 		return nil, g.err
 	}
 	rs := gitSyncState()
 	rs.Version = rq.Version + 1
-	return rs, nil
+	return teamGitSyncOf(rs), nil
 }
 
 func (g *gitSyncCrud) DeleteTeamGitSync(_ context.Context, rq entity.TeamGitSyncRequest) (int64, error) {
@@ -220,7 +239,7 @@ func TestTeamGitSyncRoutes_Errors(t *testing.T) {
 		contains           string
 	}{
 		{http.MethodGet, path, "", base_ErrNotFound(), 404, ""},
-		{http.MethodPut, path, `{"version":1,"provider":"x"}`, &crud.SkillError{Kind: crud.SkillInvalid, Message: "choose GitHub or GitLab"}, 422, "choose GitHub or GitLab"},
+		{http.MethodPut, path, `{"version":1,"provider":"x"}`, &addon.Refusal{Status: 422, Message: "choose GitHub or GitLab"}, 422, "choose GitHub or GitLab"},
 		{http.MethodPut, path, `{"version":1,"provider":"github","repo":"a/b"}`, &entity.TeamVersionError{Version: 5}, 409, `"version":5`},
 		{http.MethodDelete, path + "?version=1", "", base_ErrNotFound(), 404, ""},
 	} {

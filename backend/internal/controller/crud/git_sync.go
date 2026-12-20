@@ -56,12 +56,9 @@ type GitSyncController interface {
 	GetGitSync(ctx context.Context, req entity.GitSyncRequest) (*entity.GitSyncResponse, error)
 	SaveGitSync(ctx context.Context, req entity.SaveGitSyncRequest) (*entity.GitSyncResponse, error)
 	DeleteGitSync(ctx context.Context, req entity.GitSyncRequest) error
-	// A team workspace's git sync, which any member of its team reads,
-	// sets or stops: its skills, pushed with the connection of the member
-	// who set it. A change sends the team's version, and answers the next.
-	GetTeamGitSync(ctx context.Context, req entity.TeamGitSyncRequest) (*entity.GitSyncResponse, error)
-	SaveTeamGitSync(ctx context.Context, req entity.SaveTeamGitSyncRequest) (*entity.GitSyncResponse, error)
-	DeleteTeamGitSync(ctx context.Context, req entity.TeamGitSyncRequest) (int64, error)
+	// GitRepositories are the repositories userID's own connections can
+	// push to; one that cannot be listed is left out.
+	GitRepositories(ctx context.Context, userID int64) []entity.GitRepository
 	// StartGitSync starts the workers GitSyncChanged queues work for, until
 	// ctx ends, and queues again the accounts whose last push failed, so a
 	// restart loses no push. Without a queue, or a push service, changes
@@ -118,15 +115,6 @@ func addOnGitJob(a *GitSyncAddOn, t addon.GitTarget) gitSyncJob {
 	}
 }
 
-// teamGitView is a team workspace's sync as its page reads it.
-func teamGitView(t model.TeamWorkspaceGitSync) model.WorkspaceGitSync {
-	return model.WorkspaceGitSync{
-		ID: t.ID, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, UserID: t.UserID,
-		Provider: t.Provider, Repo: t.Repo, Branch: t.Branch, Digest: t.Digest,
-		LastSyncedAt: t.LastSyncedAt, LastCommit: t.LastCommit, LastURL: t.LastURL, LastError: t.LastError,
-	}
-}
-
 func gitSyncView(row model.WorkspaceGitSync) *entity.GitSyncResponse {
 	return &entity.GitSyncResponse{
 		Enabled: true, Provider: row.Provider, Repo: row.Repo, Branch: row.Branch,
@@ -148,16 +136,16 @@ func (c *controller) GetGitSync(ctx context.Context, req entity.GitSyncRequest) 
 		return nil, err
 	}
 	if req.Repositories {
-		out.Repositories = c.gitRepositories(ctx, uid)
+		out.Repositories = c.GitRepositories(ctx, uid)
 	}
 	return out, nil
 }
 
-// gitRepositories are the repositories uid's connections can push to: each
+// GitRepositories are the repositories uid's connections can push to: each
 // GitHub repository the account's installations of the GitHub App were
 // given, then each GitLab project its write connection may push to. A host
 // that cannot list them is left out, so the person can still type one.
-func (c *controller) gitRepositories(ctx context.Context, uid int64) []entity.GitRepository {
+func (c *controller) GitRepositories(ctx context.Context, uid int64) []entity.GitRepository {
 	out := []entity.GitRepository{}
 	if c.githubEnabled() {
 		rows, err := c.repository.ListGitHubInstallations(ctx, uid)
@@ -243,69 +231,6 @@ func (c *controller) DeleteGitSync(ctx context.Context, req entity.GitSyncReques
 	}
 	auditedFor(ctx, audit.WorkspaceGitSyncDelete, uid).Str("workspace_id", monoflake.ID(scope).String()).Msg("git sync removed")
 	return nil
-}
-
-func (c *controller) GetTeamGitSync(ctx context.Context, req entity.TeamGitSyncRequest) (*entity.GitSyncResponse, error) {
-	row, err := c.repository.GetTeamWorkspaceGitSync(ctx, req.UserID, req.TeamID, req.TeamWorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	out := &entity.GitSyncResponse{}
-	if row != nil {
-		out = gitSyncView(teamGitView(*row))
-	}
-	// A member pushes with their own connection, so the list is theirs.
-	if req.Repositories {
-		out.Repositories = c.gitRepositories(ctx, req.UserID)
-	}
-	return out, nil
-}
-
-// SaveTeamGitSync is a member setting the team workspace's target, pushed
-// with their own connection from now on, and queues its first push as
-// SaveGitSync does.
-func (c *controller) SaveTeamGitSync(ctx context.Context, req entity.SaveTeamGitSyncRequest) (*entity.GitSyncResponse, error) {
-	repo, branch, err := gitTarget(req.Provider, req.Repo, req.Branch)
-	if err != nil {
-		return nil, err
-	}
-	now := time.Now()
-	row := model.TeamWorkspaceGitSync{
-		ID: c.idgen.NextID(), CreatedAt: now, UpdatedAt: now, TeamID: req.TeamID, TeamWorkspaceID: req.TeamWorkspaceID,
-		UserID: req.UserID, Provider: req.Provider, Repo: repo, Branch: branch,
-	}
-	next, err := c.repository.SaveTeamWorkspaceGitSync(ctx, row, req.Version, model.TeamManagementActivity{ID: c.idgen.NextID(), CreatedAt: now})
-	if err != nil {
-		return nil, teamChangeErr(err)
-	}
-	auditedFor(ctx, audit.TeamWorkspaceGitSyncSave, req.UserID).Str("team_id", monoflake.ID(req.TeamID).String()).
-		Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).Str("provider", row.Provider).Msg("team git sync set")
-	c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionTeamGitSyncSave, UserID: req.UserID, ResourceType: entity.ResourceTeam, ResourceID: req.TeamID, Actor: entity.ActorHuman})
-	c.GitSyncChanged(ctx, req.UserID)
-	out := gitSyncView(teamGitView(row))
-	out.Version = next
-	return out, nil
-}
-
-func (c *controller) DeleteTeamGitSync(ctx context.Context, req entity.TeamGitSyncRequest) (int64, error) {
-	next, err := c.repository.DeleteTeamWorkspaceGitSync(ctx, req.UserID, req.TeamID, req.TeamWorkspaceID, req.Version,
-		model.TeamManagementActivity{ID: c.idgen.NextID(), CreatedAt: time.Now()})
-	if err != nil {
-		return next, teamChangeErr(err)
-	}
-	auditedFor(ctx, audit.TeamWorkspaceGitSyncDelete, req.UserID).Str("team_id", monoflake.ID(req.TeamID).String()).
-		Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).Msg("team git sync removed")
-	return next, nil
-}
-
-// teamChangeErr is a team change refused on the team's version answered
-// as the team routes answer it, with the version it is at.
-func teamChangeErr(err error) error {
-	var vc *base.TeamVersionConflict
-	if errors.As(err, &vc) {
-		return &entity.TeamVersionError{Version: vc.Current}
-	}
-	return err
 }
 
 func (c *controller) StartGitSync(ctx context.Context) error {
