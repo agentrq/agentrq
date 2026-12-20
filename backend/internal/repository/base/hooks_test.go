@@ -81,6 +81,7 @@ func (r *hookRec) hooks() addon.Hooks {
 		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
 			return r.call(tx, "PanoDocUnshared", teamID, " ", docID)
 		},
+		PanoDocDeleted: func(tx *gorm.DB, docID int64) error { return r.call(tx, "PanoDocDeleted", docID) },
 	}
 }
 
@@ -120,8 +121,12 @@ func TestSetHooksLeavesOutWhatIsNil(t *testing.T) {
 		t.Errorf("hooks set: %+v", hooks)
 	}
 	SetHooks(nil)
-	if len(hooks.taskChanged) != 0 {
+	if len(hooks.taskChanged) != 0 || len(hooks.teamDeleting) != 0 {
 		t.Error("SetHooks(nil) left hooks")
+	}
+	// Core's team code's stay, last.
+	if len(hooks.workspaceDeleted) != 1 || len(hooks.workspaceIDReset) != 1 || len(hooks.panoDocDeleted) != 1 {
+		t.Errorf("core's team hooks: %+v", hooks)
 	}
 }
 
@@ -408,8 +413,15 @@ func TestTeamHooks(t *testing.T) {
 	if _, err := r.DeletePanoDoc(ctx, 10, 8); err != nil {
 		t.Fatal(err)
 	}
-	if got := rec.took(); got != "PanoDocUnshared 0 8; after PanoDocUnshared" {
+	// The add-on hears the delete, then core's team code drops the doc's
+	// shares and tells every add-on it left every team.
+	if got := rec.took(); got != "PanoDocDeleted 8; PanoDocUnshared 0 8; after PanoDocDeleted; after PanoDocUnshared" {
 		t.Errorf("deleting a doc ran %q", got)
+	}
+	var shares int64
+	db.Model(&model.PanoDocShare{}).Where("doc_id = ?", 8).Count(&shares)
+	if shares != 0 {
+		t.Errorf("a deleted doc kept %d shares", shares)
 	}
 
 	rec.fail = "MemberLeaving"
