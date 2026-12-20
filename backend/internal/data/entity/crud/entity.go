@@ -2867,11 +2867,25 @@ type (
 	}
 
 	// ConsentWorkspace is a workspace offered on the OAuth consent page, with
-	// the names of the teams it is shared with.
+	// the labels add-ons write beside it, such as the teams it is shared with.
 	ConsentWorkspace struct {
-		ID    int64
-		Name  string
-		Teams []string
+		ID     int64
+		Name   string
+		Labels []ConsentLabel
+	}
+
+	// ConsentLabel is a name written beside a workspace on the consent page,
+	// shown as Unnamed when it could mislead.
+	ConsentLabel struct {
+		Name    string
+		Unnamed string
+	}
+
+	// ConsentWorkspaces are the workspaces the consent page offers, and what
+	// their labels name, for its search (Find, such as "team").
+	ConsentWorkspaces struct {
+		Workspaces []ConsentWorkspace
+		Find       []string
 	}
 
 	// RecordACPV1Request counts a native ACP v1 connection coming up, (Turn)

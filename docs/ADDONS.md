@@ -152,6 +152,10 @@ func init() {
     account yet, such as an open invitation's, so a stranger's sign-up does
     not take it. Sign-up counts each address once, across add-ons, and none
     with an account or signing up.
+  - `ConsentLabels`, the names the OAuth consent page writes beside an
+    account's workspaces (`Labels`, by workspace id), the word shown for one
+    that could mislead (`Unnamed`), and what they name for its search
+    (`Find`: "team" reads "Find a workspace or team").
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (the user owns it; a fork is its forker's own workspace), and a route
