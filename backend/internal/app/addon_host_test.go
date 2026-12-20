@@ -25,6 +25,9 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 )
 
 // fakeAddOnRepo answers each read with its row, or err.
@@ -37,6 +40,20 @@ type fakeAddOnRepo struct {
 	panoErr   error
 	userEmail string
 }
+
+func (f *fakeAddOnRepo) SystemListUsers(_ context.Context, ids []int64) ([]model.User, error) {
+	var out []model.User
+	for _, id := range ids {
+		out = append(out, model.User{ID: id, Email: f.userEmail})
+	}
+	return out, f.err
+}
+
+func (f *fakeAddOnRepo) FindUserByEmailFold(_ context.Context, email string) (model.User, error) {
+	return model.User{ID: 1, Email: email}, f.err
+}
+
+func (f *fakeAddOnRepo) CountUsers(context.Context) (int64, error) { return 1, f.err }
 
 func (f *fakeAddOnRepo) SystemGetUser(_ context.Context, id int64) (model.User, error) {
 	return model.User{ID: id, Email: f.userEmail}, f.err
@@ -385,6 +402,64 @@ func TestAddOnEmail(t *testing.T) {
 	repo.err = errors.New("db down")
 	if err := s.email(ctx, 7, "s", "b"); !errors.Is(err, repo.err) {
 		t.Errorf("no user = %v", err)
+	}
+}
+
+// Mail goes to any address, and says whether it went; with no mailer it is
+// ErrMailOff, and MailOn says so first.
+func TestAddOnMail(t *testing.T) {
+	ctx := context.Background()
+	off := &addOnServices{storageDir: t.TempDir(), repo: &fakeAddOnRepo{}}
+	h, err := off.host(addon.AddOn{Name: "teams"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.MailOn() || !errors.Is(h.Mail(ctx, "a@example.com", "s", "b"), addon.ErrMailOff) {
+		t.Errorf("no mailer: on %v", h.MailOn())
+	}
+	m := &fakeMailer{}
+	on := &addOnServices{storageDir: t.TempDir(), repo: &fakeAddOnRepo{}, mailer: m}
+	if h, err = on.host(addon.AddOn{Name: "teams"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Mail(ctx, "new@example.com", "Join", "body"); err != nil || !h.MailOn() || len(m.sent) != 1 ||
+		!slices.Equal(m.sent[0].To, []string{"new@example.com"}) || m.sent[0].Subject != "Join" || m.sent[0].Body != "body" {
+		t.Errorf("sent %+v, %v", m.sent, err)
+	}
+	m.err = errors.New("smtp down")
+	if err := h.Mail(ctx, "new@example.com", "s", "b"); !errors.Is(err, m.err) {
+		t.Errorf("smtp down = %v", err)
+	}
+	if invitationMail(false, smtp.Config{Enabled: true, Host: "smtp"}, m, on) != nil || invitationMail(true, smtp.Config{}, m, on) != nil ||
+		invitationMail(true, smtp.Config{Enabled: true, Host: "smtp"}, m, on) == nil {
+		t.Error("invitations are mailed only when they go by email and SMTP is set up")
+	}
+}
+
+// LockUser holds an account's row; one there is none of is not found.
+func TestAddOnLockUser(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{ID: 7, Email: "a@example.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	h, err := (&addOnServices{storageDir: t.TempDir()}).host(addon.AddOn{Name: "teams"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := h.LockUser(tx, 7); err != nil {
+			return err
+		}
+		return h.LockUser(tx, 8)
+	})
+	if !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("locking 7 then 8: %v, want 8 not found", err)
 	}
 }
 

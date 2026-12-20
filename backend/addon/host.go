@@ -110,6 +110,26 @@ func EmittableEventTypes() []string { return slices.Clone(emittable) }
 // store it.
 func EventTypes() []EventType { return slices.Clone(eventTypes) }
 
+// ErrMailOff is what Host.Mail answers when the server sends no email.
+const ErrMailOff err = "the server sends no email"
+
+// User is an account as an add-on reads it.
+type User struct {
+	ID      int64
+	Name    string
+	Email   string
+	Picture string
+}
+
+// Seats are the accounts the server's license allows, and those taken.
+type Seats struct {
+	// Max is the license's user limit; 0 is none.
+	Max int
+	// Taken counts the server's accounts; it is 0, uncounted, when there
+	// is no limit.
+	Taken int64
+}
+
 // TaskQuery is which tasks Host.Tasks reads.
 type TaskQuery struct {
 	// WorkspaceIDs are the workspaces read, whoever owns them; none reads

@@ -583,12 +583,12 @@ func New(cfg Config) (*App, error) {
 		IDGen:                   ids,
 		PubSub:                  pubsubSvc,
 		Skills:                  crudCtrl,
-		Mailer:                  teamMailer(cfg.Teams.EmailInvites, cfg.SMTP, smtpSvc),
+		Accounts:                addOnSvc.taskReads(),
+		Mail:                    invitationMail(cfg.Teams.EmailInvites, cfg.SMTP, smtpSvc, addOnSvc),
 		BaseURL:                 cfg.App.BaseURL,
 		MaxInvitesPerDay:        cfg.Teams.MaxInvitesPerDay,
 		MaxInvitesPerUserPerDay: cfg.Teams.MaxInvitesPerUserPerDay,
 		MaxTeamsPerUser:         cfg.Teams.MaxTeamsPerUser,
-		License:                 cfg.LicenseSvc,
 	})
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
 	teamViewCtrl := teamview.New(teamview.Params{
@@ -1500,6 +1500,15 @@ func teamMailer(emailInvites bool, cfg smtp.Config, svc smtp.Service) smtp.Servi
 		return nil
 	}
 	return smtpMailer(cfg, svc)
+}
+
+// invitationMail sends team invitations through the add-on host's mail;
+// nil when teamMailer has none, and the inviter is given the link instead.
+func invitationMail(emailInvites bool, cfg smtp.Config, svc smtp.Service, s *addOnServices) func(ctx context.Context, to, subject, body string) error {
+	if teamMailer(emailInvites, cfg, svc) == nil {
+		return nil
+	}
+	return s.mail
 }
 
 // smtpMailer is svc when SMTP is set up, else nil: the server sends no email.
