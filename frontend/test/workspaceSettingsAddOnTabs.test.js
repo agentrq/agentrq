@@ -14,10 +14,11 @@ const route = { params: { id: 'w1' }, query: {} }
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 
 const WORKSPACE = { id: 'w1', name: 'ops', workingDirectory: '/srv/ops', agentConnected: false }
+const getWorkspace = vi.fn(() => Promise.resolve({ workspace: { ...WORKSPACE } }))
 let user = { addons: ['notes'] }
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
-  getWorkspace: () => Promise.resolve({ workspace: { ...WORKSPACE } }),
+  getWorkspace: (...a) => getWorkspace(...a),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [WORKSPACE] }),
   fetchUser: () => Promise.resolve(user),
 }))
@@ -26,8 +27,16 @@ const NotesPanel = defineComponent({
   props: { workspaceId: String, isFork: Boolean },
   setup: (p) => () => h('p', { 'data-test': 'notes-panel' }, `notes of ${p.workspaceId}, fork ${p.isFork}`),
 })
+// A tab placed after a built-in one, which tells the page the workspace changed.
+const PinsPanel = defineComponent({
+  emits: ['changed'],
+  setup: (_, { emit }) => () => h('button', { 'data-test': 'pins-panel', onClick: () => emit('changed') }, 'pin'),
+})
 vi.mock('../addons/index.js', () => ({
-  default: [{ name: 'notes', workspaceSettingsTabs: [{ id: 'main', label: 'Notes', icon: 'M0 0', component: NotesPanel }] }],
+  default: [
+    { name: 'notes', workspaceSettingsTabs: [{ id: 'main', label: 'Notes', icon: 'M0 0', component: NotesPanel }] },
+    { name: 'pins', workspaceSettingsTabs: [{ id: 'main', label: 'Pins', icon: 'M0 0', after: 'skills', component: PinsPanel }] },
+  ],
 }))
 
 const { default: WorkspaceSettingsView } = await import('../src/views/WorkspaceSettingsView.vue')
@@ -55,7 +64,8 @@ async function mount(query = {}) {
 beforeEach(() => {
   document.body.innerHTML = ''
   localStorage.clear()
-  user = { addons: ['notes'] }
+  user = { addons: ['notes', 'pins'] }
+  getWorkspace.mockClear()
 })
 afterEach(() => app?.unmount())
 
@@ -77,5 +87,17 @@ describe('an add-on\'s workspace settings tab', () => {
     const el = await mount({ tab: 'addon-notes-main' })
     expect([...el.querySelectorAll('button')].map(text)).not.toContain('Notes')
     expect(el.querySelector('[data-test=notes-panel]')).toBeNull()
+  })
+
+  it('follows the built-in tab it names, and re-reads the workspace when it changes it', async () => {
+    const el = await mount({ tab: 'addon-pins-main' })
+    const tabs = [...el.querySelectorAll('[role=tab], button')].map(text)
+    expect(tabs.indexOf('Pins')).toBe(tabs.indexOf('Skills') + 1)
+    // Core's own team code's Sharing tab keeps its id and its place, after Git Sync's.
+    expect(tabs).toContain('Sharing')
+    const reads = getWorkspace.mock.calls.length
+    el.querySelector('[data-test=pins-panel]').click()
+    await settle()
+    expect(getWorkspace.mock.calls.length).toBe(reads + 1)
   })
 })
