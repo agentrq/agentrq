@@ -91,13 +91,13 @@ func OwnSkillSums(s model.Skill, files []model.SkillFile) string {
 // shares are opted into, while their owners are in the team and they are
 // not archived.
 func teamSkillsLeaving(db *gorm.DB, sel TeamSkillsLeaving) *gorm.DB {
-	q := db.Table("workspace_shares AS sh").
+	q := db.Table("addon_teams_workspace_shares AS sh").
 		Select("skills.*, tw.name AS team_workspace_name, sh.workspace_id AS keep_workspace_id, w.user_id AS keep_user_id").
 		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
-		Joins("JOIN team_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
-		Joins("JOIN team_workspaces AS tw ON tw.id = sh.team_workspace_id").
+		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
+		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = sh.team_workspace_id").
 		Joins("JOIN skills ON skills.team_workspace_id = sh.team_workspace_id").
-		Joins("LEFT JOIN team_skill_choices AS choice ON choice.skill_id = skills.id AND choice.workspace_id = sh.workspace_id").
+		Joins("LEFT JOIN addon_teams_skill_choices AS choice ON choice.skill_id = skills.id AND choice.workspace_id = sh.workspace_id").
 		Where("sh.team_id = ?", sel.TeamID).
 		Where(teamSkillOn, false, false)
 	if sel.UserID != 0 {
@@ -177,7 +177,7 @@ func namesNow(tx *gorm.DB, names map[OwnSkillName]string) (map[OwnSkillName]stri
 // planned from. It holds the team's team workspaces first, so no file of
 // their skills changes before the copies commit.
 func keepTeamSkills(tx *gorm.DB, sel TeamSkillsLeaving, c TeamSkillCopies, at time.Time) error {
-	if err := tx.Exec("UPDATE team_workspaces SET version = version + 1, updated_at = ? WHERE team_id = ?", at, sel.TeamID).Error; err != nil {
+	if err := tx.Exec("UPDATE addon_teams_workspaces SET version = version + 1, updated_at = ? WHERE team_id = ?", at, sel.TeamID).Error; err != nil {
 		return err
 	}
 	kept, err := keptNow(tx, sel)

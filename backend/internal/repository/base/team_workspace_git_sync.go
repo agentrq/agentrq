@@ -103,10 +103,10 @@ func (r *repository) ListTeamWorkspaceGitSyncs(ctx context.Context, userID int64
 // account is in, whose syncs push its memory and the team's skills too.
 func (r *repository) ListTeamSharedWorkspaces(ctx context.Context, userID int64) ([]int64, error) {
 	ids := []int64{}
-	err := r.conn(ctx).Table("workspace_shares").
-		Joins("JOIN team_members ON team_members.team_id = workspace_shares.team_id").
-		Where("team_members.user_id = ?", userID).Distinct().Order("workspace_shares.workspace_id").
-		Pluck("workspace_shares.workspace_id", &ids).Error
+	err := r.conn(ctx).Table("addon_teams_workspace_shares").
+		Joins("JOIN addon_teams_members ON addon_teams_members.team_id = addon_teams_workspace_shares.team_id").
+		Where("addon_teams_members.user_id = ?", userID).Distinct().Order("addon_teams_workspace_shares.workspace_id").
+		Pluck("addon_teams_workspace_shares.workspace_id", &ids).Error
 	return ids, err
 }
 

@@ -21,7 +21,7 @@ import (
 func whileLocked(t *testing.T, db *gorm.DB, change func(tx *gorm.DB) error, op func() error) error {
 	t.Helper()
 	tx := db.Begin()
-	if err := tx.Exec("UPDATE teams SET id = id WHERE id = ?", 1).Error; err != nil {
+	if err := tx.Exec("UPDATE addon_teams_teams SET id = id WHERE id = ?", 1).Error; err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -84,8 +84,10 @@ func TestTeamChecksSeeWhatChangedWhileTheyWaitedForTheLock(t *testing.T) {
 		check  func(t *testing.T, db *gorm.DB)
 	}{
 		{
-			name:   "a rename from a version replaced meanwhile",
-			change: func(tx *gorm.DB) error { return tx.Exec("UPDATE teams SET version = version + 1 WHERE id = 1").Error },
+			name: "a rename from a version replaced meanwhile",
+			change: func(tx *gorm.DB) error {
+				return tx.Exec("UPDATE addon_teams_teams SET version = version + 1 WHERE id = 1").Error
+			},
 			op: func(r Repository) error {
 				_, err := r.RenameTeam(ctx, 1, 11, 1, "x", act())
 				if !isConflict(err, 2) {
