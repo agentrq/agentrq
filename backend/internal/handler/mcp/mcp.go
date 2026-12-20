@@ -521,14 +521,14 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		case "refresh_token":
 			tokenStr = r.Form.Get("refresh_token")
 		default:
-			audit.RequestFailure(r, audit.OAuthToken, audit.ActorAgent, audit.RequestSourceMCP, "unsupported_grant_type").Msg("OAuth token refused")
+			audit.RequestFailure(r, audit.OAuthTokenIssue, audit.ActorAgent, audit.RequestSourceMCP, "unsupported_grant_type").Msg("OAuth token refused")
 			http.Error(w, `{"error": "unsupported_grant_type"}`, http.StatusBadRequest)
 			return
 		}
 		// refused audits a refusal; the grant type is one of the two above,
 		// never the client's own text.
 		refused := func(reason, userID string) {
-			e := audit.RequestFailure(r, audit.OAuthToken, audit.ActorAgent, audit.RequestSourceMCP, reason).Str("grant_type", grantType)
+			e := audit.RequestFailure(r, audit.OAuthTokenIssue, audit.ActorAgent, audit.RequestSourceMCP, reason).Str("grant_type", grantType)
 			if userID != "" {
 				e = e.Str("user_id", userID)
 			}
@@ -629,7 +629,7 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		// The refresh token can just be the same token format for our stateless needs
 		refreshToken, err := h.tokenSvc.CreateMCPToken(userID, workspaceIDBase62, "refresh")
 
-		audit.RequestSuccess(r, audit.OAuthToken, audit.ActorAgent, audit.RequestSourceMCP).Str("grant_type", grantType).
+		audit.RequestSuccess(r, audit.OAuthTokenIssue, audit.ActorAgent, audit.RequestSourceMCP).Str("grant_type", grantType).
 			Str("user_id", userID).Str("workspace_id", workspaceIDBase62).Msg("OAuth token issued")
 
 		json.NewEncoder(w).Encode(map[string]interface{}{

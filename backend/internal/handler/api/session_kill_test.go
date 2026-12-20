@@ -79,7 +79,7 @@ func TestKillSessionCountsTheStop(t *testing.T) {
 	if res.StatusCode != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202", res.StatusCode)
 	}
-	trail.one(map[string]any{"action": "session.kill", "outcome": "success", "actor": "user", "request_source": "api", "user_id": "user-1",
+	trail.one(map[string]any{"action": "machine.terminal_stop", "outcome": "success", "actor": "user", "request_source": "api", "user_id": "user-1",
 		"session_id": monoflake.ID(500).String(), "workspace_id": monoflake.ID(70).String(), "machine_id": monoflake.ID(11).String()})
 	if len(c.kills) != 1 {
 		t.Fatalf("counted %d stops, want exactly 1", len(c.kills))

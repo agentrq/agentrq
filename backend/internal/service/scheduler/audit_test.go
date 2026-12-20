@@ -34,9 +34,9 @@ func auditLines(buf *bytes.Buffer) []map[string]any {
 }
 
 // A run is the server's work for the schedule's owner: the run's own write
-// carries that client, and one line names the schedule, the run and the
-// workspace. A run another instance started writes nothing here.
-func TestAScheduledRunIsAudited(t *testing.T) {
+// carries that client. The run is not audited (its schedule is), whichever
+// instance started it.
+func TestAScheduledRunIsNotAudited(t *testing.T) {
 	b62 := func(id int64) string { return monoflake.ID(id).String() }
 	owner := audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceScheduler, UserID: b62(1)}
 	for _, tc := range []struct {
@@ -78,22 +78,8 @@ func TestAScheduledRunIsAudited(t *testing.T) {
 			if wrote != owner {
 				t.Errorf("run written as %+v", wrote)
 			}
-			got := auditLines(buf)
-			if !tc.won {
-				if len(got) != 0 {
-					t.Errorf("lines %v", got)
-				}
-				return
-			}
-			if len(got) != 1 {
-				t.Fatalf("lines %v", got)
-			}
-			want := map[string]any{"action": "task.scheduled_run", "outcome": "success", "actor": "system", "request_source": "scheduler",
-				"user_id": b62(1), "task_id": b62(1), "run_task_id": b62(tc.run), "workspace_id": b62(10)}
-			for k, v := range want {
-				if got[0][k] != v {
-					t.Errorf("%s = %v, want %v", k, got[0][k], v)
-				}
+			if got := auditLines(buf); len(got) != 0 {
+				t.Errorf("lines %v", got)
 			}
 			if bytes.Contains(buf.Bytes(), []byte("secret title")) {
 				t.Error("the title reached the log")

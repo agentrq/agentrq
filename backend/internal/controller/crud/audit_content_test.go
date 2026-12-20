@@ -132,49 +132,34 @@ func with(base map[string]any, more map[string]any) map[string]any {
 	return out
 }
 
-func TestAudit_PanoWrites(t *testing.T) {
+// Writing a doc is work, not a change to how the system behaves: saving,
+// editing, commenting, attaching and deleting write no audit line. Sharing
+// one, and its expiry, are audited.
+func TestAudit_PanoTextIsNotAuditedItsDeletionIs(t *testing.T) {
 	e := newPanoEnv(t)
 	log := captureContentAudit(t)
 	e.ctx = asUser(context.Background())
 
 	doc := e.save(t, entity.SavePanoDocRequest{Title: "Secret plan", Markdown: "the body text"})
-	log.want(t, audit.PanoSave, with(byContentUser, map[string]any{"pano_doc_id": b62(doc.ID), "created": true, "workspace_id": nil}))
-
 	e.ctx = asAgent(context.Background())
 	if _, err := e.c.EditPanoDoc(e.ctx, entity.EditPanoDocRequest{UserID: skUserStr, WorkspaceID: skWS, ID: doc.ID, Version: doc.Version, Ops: []entity.PanoEditOp{{Op: "append", Text: " more words"}}}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.PanoEdit, map[string]any{"actor": audit.ActorAgent, "request_source": audit.RequestSourceMCP, "user_id": skUserStr,
-		"pano_doc_id": b62(doc.ID), "workspace_id": b62(skWS), "created": false})
-	if n := len(log.lines(t, audit.PanoSave)); n != 1 {
-		t.Errorf("the edit wrote %d more pano.save lines, want none: it is pano.edit", n-1)
-	}
-
 	e.ctx = asUser(context.Background())
-	cm, err := e.c.AddPanoComment(e.ctx, entity.AddPanoCommentRequest{UserID: skUserStr, ID: doc.ID, Body: "a comment"})
-	if err != nil {
+	if _, err := e.c.AddPanoComment(e.ctx, entity.AddPanoCommentRequest{UserID: skUserStr, ID: doc.ID, Body: "a comment"}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.PanoComment, with(byContentUser, map[string]any{"pano_doc_id": b62(doc.ID), "comment_id": b62(cm.Comment.ID)}))
-
 	if _, err := e.c.AttachPanoFiles(e.ctx, entity.AttachPanoFilesRequest{UserID: skUserStr, ID: doc.ID, Files: []entity.PanoUpload{{Filename: "notes.txt", Data: b64("file text")}}}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.PanoAttach, with(byContentUser, map[string]any{"pano_doc_id": b62(doc.ID), "files": float64(1)}))
+	log.never(t, `"audit":1`)
 
+	// Its deletion destroys it, and is audited.
 	if err := e.c.DeletePanoDoc(e.ctx, entity.DeletePanoDocRequest{UserID: skUserStr, ID: doc.ID}); err != nil {
 		t.Fatal(err)
 	}
 	log.want(t, audit.PanoDelete, with(byContentUser, map[string]any{"pano_doc_id": b62(doc.ID)}))
-
-	// Refused writes are no audit line of success.
-	if _, err := e.c.AddPanoComment(e.ctx, entity.AddPanoCommentRequest{UserID: skUserStr, ID: doc.ID, Body: " "}); err == nil {
-		t.Fatal("an empty comment was added")
-	}
-	if n := len(log.lines(t, audit.PanoComment)); n != 1 {
-		t.Errorf("%d pano.comment lines after a refusal, want 1", n)
-	}
-	log.never(t, "Secret plan", "the body text", "more words", "a comment", "file text", "notes.txt")
+	log.never(t, "Secret plan", "the body text", "a comment", "file text")
 }
 
 // The sweep is the server's own work: each doc it deletes has a line, with
@@ -254,7 +239,9 @@ func TestAudit_SkillWrites(t *testing.T) {
 	log.never(t, "Ship it.", "step one", "no tabs", "Theirs.")
 }
 
-func TestAudit_MoveLegacySkills(t *testing.T) {
+// Moving a workspace's old skills to its account is the server's one-time
+// migration: not audited.
+func TestAudit_MoveLegacySkillsIsNotAudited(t *testing.T) {
 	e := newSkillEnv(t)
 	files := map[string]string{"SKILL.md": md("tdd", "Test first.")}
 	e.legacySkill(t, 10, skWS, "tdd", false, files)
@@ -263,10 +250,7 @@ func TestAudit_MoveLegacySkills(t *testing.T) {
 	if err := e.c.MoveLegacySkills(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	system := map[string]any{"actor": audit.ActorSystem, "request_source": audit.RequestSourceInternal, "user_id": skUserStr, "skill_name": "tdd"}
-	log.want(t, audit.LegacySkillsMove, with(system, map[string]any{"skill_id": b62(10), "workspace_id": b62(skWS), "merged": false}), 0)
-	log.want(t, audit.LegacySkillsMove, with(system, map[string]any{"skill_id": b62(11), "workspace_id": b62(skWS2), "merged": true}), 1)
-	log.never(t, "Test first.")
+	log.never(t, `"audit":1`)
 }
 
 func TestAudit_TeamSkillWrites(t *testing.T) {
@@ -291,11 +275,11 @@ func TestAudit_TeamSkillWrites(t *testing.T) {
 	if _, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: id}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.WorkspaceTeamSkillSet, with(byContentUser, map[string]any{"team_id": b62(tkTeam), "skill_id": b62(id), "workspace_id": b62(skWS), "on": false}))
+	log.want(t, audit.TeamWorkspaceSkillUpdate, with(byContentUser, map[string]any{"team_id": b62(tkTeam), "skill_id": b62(id), "workspace_id": b62(skWS), "on": false}))
 	if _, err := e.c.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: id, On: true}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.WorkspaceTeamSkillSet, map[string]any{"on": true}, 1)
+	log.want(t, audit.TeamWorkspaceSkillUpdate, map[string]any{"on": true}, 1)
 
 	// From the team's page, no workspace acts.
 	page := e.member(skUser)
@@ -339,7 +323,7 @@ func TestAudit_TeamSkillWrites(t *testing.T) {
 	if _, err := e.c.GiveSkillToTeam(e.ctx, entity.GiveSkillToTeamRequest{WorkspaceID: skWS, UserID: skUserStr, Name: "lint", TeamWorkspaceID: tkBackend}); err != nil {
 		t.Fatal(err)
 	}
-	log.want(t, audit.SkillGiveToTeam, with(byContentUser, with(team, map[string]any{"skill_id": b62(own.ID), "skill_name": "lint", "workspace_id": b62(skWS)})))
+	log.want(t, audit.TeamSkillGive, with(byContentUser, with(team, map[string]any{"skill_id": b62(own.ID), "skill_name": "lint", "workspace_id": b62(skWS)})))
 	log.never(t, "the notes", "page text", "Review it.", "Lint it.")
 	if strings.Contains(log.buf.String(), `"content"`) {
 		t.Error("a line has a content field")

@@ -99,7 +99,7 @@ func (h *handler) setMachineAcpGateway() fiber.Handler {
 		h.acpLookups.ForgetMachine(machineID)
 		userID := c.Locals("user_id").(string)
 		// Audited: the program is one this machine will run.
-		auditOK(c, audit.ACPGatewayChange).Str("machine_id", monoflake.ID(machineID).String()).Str("program", got.Program).
+		auditOK(c, audit.MachineACPGatewayUpdate).Str("machine_id", monoflake.ID(machineID).String()).Str("program", got.Program).
 			Msg("acp-gateway program changed")
 		ctx, cancel := newContext(c)
 		defer cancel()

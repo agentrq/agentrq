@@ -213,8 +213,6 @@ var (
 	auditTeam       = []string{"team_id"}
 	auditMember     = []string{"team_id", "target_user_id"}
 	auditInvitation = []string{"team_id", "invitation_id"}
-	auditWorkspace  = []string{"workspace_id", "team_id"}
-	auditPanoDoc    = []string{"pano_doc_id", "team_id"}
 )
 
 func (h *handler) listTeams() fiber.Handler {
@@ -455,7 +453,7 @@ func (h *handler) listWorkspaceShares() fiber.Handler {
 }
 
 func (h *handler) shareWorkspace() fiber.Handler {
-	return auditedTeamRoute(audit.WorkspaceShare, teamPathShare, auditWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return teamRoute(teamPathShare, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		var rq view.ShareWorkspaceRequest
 		if err := body(c, &rq); err != nil {
 			return nil, err
@@ -502,7 +500,7 @@ func (h *handler) setTeamWorkspace() fiber.Handler {
 }
 
 func (h *handler) unshareWorkspace() fiber.Handler {
-	return auditedTeamRoute(audit.WorkspaceUnshare, teamPathShare, auditWorkspace, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return teamRoute(teamPathShare, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := queryChange(c, ids[1])
 		if err != nil {
 			return nil, err
@@ -524,7 +522,7 @@ func (h *handler) listPanoDocShares() fiber.Handler {
 }
 
 func (h *handler) sharePanoDoc() fiber.Handler {
-	return auditedTeamRoute(audit.PanoShare, teamPathShare, auditPanoDoc, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return teamRoute(teamPathShare, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := bodyChange(c, ids[1])
 		if err != nil {
 			return nil, err
@@ -537,7 +535,7 @@ func (h *handler) sharePanoDoc() fiber.Handler {
 }
 
 func (h *handler) unsharePanoDoc() fiber.Handler {
-	return auditedTeamRoute(audit.PanoUnshare, teamPathShare, auditPanoDoc, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return teamRoute(teamPathShare, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := queryChange(c, ids[1])
 		if err != nil {
 			return nil, err

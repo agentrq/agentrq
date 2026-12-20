@@ -14,10 +14,12 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
-// Every write to a task or its messages is audited here, once it went
-// through, whichever way it came: the REST API, CoreMCP and Slack share these
-// methods, and the client their entry point put in ctx says which. Ids only,
-// never a title, a body or a reply's text.
+// A task's work is not audited: its messages, status, title, body, schedule
+// and moves are the person's or the agent's own, and change nothing about how
+// the system behaves. Audited here, whichever way it came (the REST API,
+// CoreMCP and Slack share these methods, and the client their entry point put
+// in ctx says which): whether its agent may run commands without asking, and
+// its deletion, which destroys its conversation.
 
 // auditTask starts the line of action on a task. A ctx with no client is the
 // server's own work, which names the account itself.
@@ -29,58 +31,9 @@ func auditTask(ctx context.Context, a audit.Action, userID string, workspaceID, 
 	return e.Str("workspace_id", monoflake.ID(workspaceID).String()).Str("task_id", monoflake.ID(taskID).String())
 }
 
-// CreateTask's line is CreateTaskStoring's, where add-ons create theirs too.
+// CreateTask is CreateTaskStoring's, where add-ons create theirs too.
 func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
 	return c.CreateTaskStoring(ctx, req, nil)
-}
-
-func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
-	rs, err := c.respondToTask(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskRespond, req.UserID, req.WorkspaceID, req.TaskID).Str("response", req.Action).Msg("task answered")
-	}
-	return rs, err
-}
-
-func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
-	rs, err := c.updateTaskStatus(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskStatusUpdate, req.UserID, req.WorkspaceID, req.TaskID).Str("status", req.Status).Msg("task status changed")
-	}
-	return rs, err
-}
-
-func (c *controller) UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskOrderRequest) (*entity.UpdateTaskOrderResponse, error) {
-	rs, err := c.updateTaskOrder(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskOrderUpdate, req.UserID, req.WorkspaceID, req.TaskID).Msg("task moved in its list")
-	}
-	return rs, err
-}
-
-func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTaskAssigneeRequest) (*entity.UpdateTaskAssigneeResponse, error) {
-	rs, err := c.updateTaskAssignee(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskAssigneeUpdate, req.UserID, req.WorkspaceID, req.TaskID).Str("assignee", req.Assignee).Msg("task assignee changed")
-	}
-	return rs, err
-}
-
-func (c *controller) UpdateTaskTitle(ctx context.Context, req entity.UpdateTaskTitleRequest) (*entity.UpdateTaskTitleResponse, error) {
-	rs, err := c.updateTaskTitle(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskTitleUpdate, req.UserID, req.WorkspaceID, req.TaskID).Msg("task title changed")
-	}
-	return rs, err
-}
-
-func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (*entity.MoveTaskResponse, error) {
-	rs, err := c.moveTask(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskMove, req.UserID, req.WorkspaceID, req.TaskID).
-			Str("destination_workspace_id", monoflake.ID(req.DestinationWorkspaceID).String()).Msg("task moved to another workspace")
-	}
-	return rs, err
 }
 
 func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {
@@ -91,67 +44,10 @@ func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.
 	return rs, err
 }
 
-func (c *controller) UpdateTaskBody(ctx context.Context, req entity.UpdateTaskBodyRequest) (*entity.UpdateTaskBodyResponse, error) {
-	rs, err := c.updateTaskBody(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskBodyUpdate, req.UserID, req.WorkspaceID, req.TaskID).Msg("task body changed")
-	}
-	return rs, err
-}
-
-func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
-	rs, err := c.replyToTask(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.MessageCreate, req.UserID, req.WorkspaceID, req.TaskID).Str("message_id", monoflake.ID(rs.MessageID).String()).Msg("reply posted")
-	}
-	return rs, err
-}
-
 func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error) {
 	rs, err := c.deleteTask(ctx, req)
 	if err == nil {
 		auditTask(ctx, audit.TaskDelete, req.UserID, req.WorkspaceID, req.TaskID).Msg("task deleted")
 	}
 	return rs, err
-}
-
-func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateScheduledTaskRequest) (*entity.UpdateScheduledTaskResponse, error) {
-	rs, err := c.updateScheduledTask(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskScheduleUpdate, req.UserID, req.WorkspaceID, req.TaskID).Msg("scheduled task changed")
-	}
-	return rs, err
-}
-
-func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRequest) (*entity.FollowUpTaskResponse, error) {
-	rs, err := c.followUpTask(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskFollowUp, req.UserID, req.WorkspaceID, req.TaskID).
-			Str("follow_up_task_id", monoflake.ID(rs.Task.ID).String()).Str("message_id", monoflake.ID(rs.MessageID).String()).Msg("task followed up")
-	}
-	return rs, err
-}
-
-func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (*entity.ForkTaskResponse, error) {
-	rs, err := c.forkTask(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskFork, req.UserID, req.WorkspaceID, req.TaskID).Str("fork_task_id", monoflake.ID(rs.Task.ID).String()).Msg("task forked")
-	}
-	return rs, err
-}
-
-func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequest) (*entity.HandOffTaskResponse, error) {
-	rs, err := c.handOffTask(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.TaskHandoff, req.UserID, req.WorkspaceID, req.TaskID).Str("agent", req.Agent).Msg("task handed off")
-	}
-	return rs, err
-}
-
-func (c *controller) UpdateMessageMetadata(ctx context.Context, req entity.UpdateMessageMetadataRequest) error {
-	err := c.updateMessageMetadata(ctx, req)
-	if err == nil {
-		auditTask(ctx, audit.MessageMetadataUpdate, req.UserID, req.WorkspaceID, req.TaskID).Str("message_id", monoflake.ID(req.MessageID).String()).Msg("message metadata changed")
-	}
-	return err
 }

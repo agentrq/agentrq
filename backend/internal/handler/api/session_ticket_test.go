@@ -112,7 +112,7 @@ func TestTerminalTicketIsValidForThatSession(t *testing.T) {
 	if c.asked[0].UserID != "user-1" || c.asked[0].SessionID != id {
 		t.Errorf("read with scope %+v", c.asked[0])
 	}
-	trail.one(map[string]any{"action": "terminal.ticket_issue", "outcome": "success", "actor": "user", "request_source": "api",
+	trail.one(map[string]any{"action": "machine.terminal_ticket_issue", "outcome": "success", "actor": "user", "request_source": "api",
 		"user_id": "user-1", "session_id": id, "workspace_id": monoflake.ID(70).String()})
 	trail.never(body.Ticket)
 }

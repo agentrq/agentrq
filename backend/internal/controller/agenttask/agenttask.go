@@ -79,7 +79,9 @@ func (c Controller) CreateTask(ctx context.Context, task entity.Task) (entity.Ta
 	row := c.withDefaults(ctx, modelMapper.FromTaskEntityToTaskModel(task))
 	res, err := c.Repo.CreateTask(ctx, row)
 	if err == nil {
-		c.audited(ctx, audit.TaskCreate, res.ID).Bool("allow_all", res.AllowAllCommands).Msg("task created")
+		if res.AllowAllCommands {
+			c.audited(ctx, audit.TaskAllowAllUpdate, res.ID).Bool("allow_all", true).Msg("task created with allow-all")
+		}
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 			PubSubID: entity.PubSubTopicCRUD,
 			Event: entity.CRUDEvent{
@@ -172,7 +174,6 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 	if err != nil {
 		return updated, err
 	}
-	c.audited(ctx, audit.TaskStatusUpdate, updated.ID).Str("status", status).Msg("task status changed")
 	publish := func(action entity.Action) {
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 			PubSubID: entity.PubSubTopicCRUD,
@@ -211,7 +212,6 @@ func (c Controller) UpdateBody(ctx context.Context, taskID int64, body string) (
 	if err != nil {
 		return entity.Task{}, err
 	}
-	c.audited(ctx, audit.TaskBodyUpdate, updated.ID).Msg("task body changed")
 	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,
 		Event: entity.CRUDEvent{

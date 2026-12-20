@@ -79,8 +79,8 @@ func sweepMachines(ctx context.Context, m machineSweeper) {
 	}
 	// One line for the sweep, never one a session: a failed step counts none.
 	if marked > 0 || expired > 0 || finished > 0 {
-		audit.SuccessFromContext(ctx, audit.SessionExpire).Int64("marked_away", marked).
+		audit.SuccessFromContext(ctx, audit.MachineTerminalSweep).Int64("marked_away", marked).
 			Int64("expired_deleted", expired).Int64("finished_deleted", finished).
-			Msg("machine sessions swept")
+			Msg("terminals swept")
 	}
 }

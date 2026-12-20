@@ -190,7 +190,9 @@ func (m Memory) Save(ctx context.Context, name string, content string, version i
 
 // audited starts the audit line of a write to memory name: the workspace it
 // is the memory of, the one whose agent wrote it (a fork's, writing to its
-// parent's), and the name, its key. Its text never goes in the trail.
+// parent's), and the name, its key. Memory is what every later run of the
+// workspace's agents starts from, so a write changes how they behave. Its
+// text never goes in the trail.
 func (m Memory) audited(ctx context.Context, action audit.Action, name string) *zerolog.Event {
 	return audit.SuccessFromContext(ctx, action).Str("workspace_id", monoflake.ID(m.c.contentID).String()).
 		Str("by_workspace_id", monoflake.ID(m.c.workspaceID).String()).Str("memory_name", name)

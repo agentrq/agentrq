@@ -8,7 +8,6 @@ import (
 	"context"
 	"slices"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
@@ -100,7 +99,6 @@ func (ps *WorkspaceServer) SetAgentMode(ctx context.Context, agent, modeID strin
 	if !ok || !link.SetMode(ctx, snapshot.SessionID, modeID) {
 		return ErrModeSetNotDelivered
 	}
-	ps.auditAgentOption(ctx, audit.AgentModeSet, sessID).Str("mode", modeID).Msg("agent mode switched")
 	zlog.Info().
 		Int64("workspace_id", ps.workspaceID).
 		Str("session_id", sessID).

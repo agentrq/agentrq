@@ -52,9 +52,10 @@ func TestPublishEvent(t *testing.T) {
 	}
 }
 
-// Publishing is audited as the agent's, with the event, the workspace and,
-// in a workflow, its run; with no client, the owner is named.
-func TestPublishingAnEventIsAudited(t *testing.T) {
+// Publishing is a run, not audited: it is logged with the account, the
+// event, the workspace and, in a workflow, its run, so a workflow can be
+// followed. Never its payload.
+func TestPublishingAnEventIsLogged(t *testing.T) {
 	old := log.Logger
 	t.Cleanup(func() { log.Logger = old })
 	ctrl := gomock.NewController(t)
@@ -73,12 +74,12 @@ func TestPublishingAnEventIsAudited(t *testing.T) {
 		"by the workspace's agent, in a workflow": {
 			ctx: audit.ContextWithClient(context.Background(), audit.Client{Actor: audit.ActorAgent, RequestSource: audit.RequestSourceMCP, UserID: "0agentuser"}),
 			run: entity.WorkflowRun{WorkflowID: 4},
-			want: map[string]any{"action": "event.publish", "actor": "agent", "request_source": "mcp", "user_id": "0agentuser",
+			want: map[string]any{"message": "[events] event published", "level": "debug", "audit": nil, "user_id": monoflake.ID(memUser).String(),
 				"event_id": monoflake.ID(9).String(), "workspace_id": monoflake.ID(memParent).String(), "workflow_id": monoflake.ID(4).String()},
 		},
 		"with no client": {
 			ctx:      context.Background(),
-			want:     map[string]any{"action": "event.publish", "actor": "system", "user_id": monoflake.ID(memUser).String()},
+			want:     map[string]any{"message": "[events] event published", "audit": nil, "user_id": monoflake.ID(memUser).String()},
 			noFields: []string{"workflow_id", "payload"},
 		},
 	} {

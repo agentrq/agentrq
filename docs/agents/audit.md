@@ -2,17 +2,25 @@
 
 > Read before writing to the database, logging a security event, or changing `backend/audit`.
 
-- **Audit what changes how the system behaves, and what protects users**
-  (sign-ins and sign-outs, tokens, refusals). Never a user's personal
-  decision: answering a tool call's approval, an agent's question or its
-  card writes no line, nor does an agent asking. A change to what an agent
-  may do unattended is the system's behaviour, so it is audited: the
-  auto-allowed tools, and `allow_all` on a task, workspace or trigger (a
-  create always carries it, an update only when it changed).
-- **Such a change is audited by a line of its own, never by its row.** The
-  trail must hold up without the database. Write it in the **controller**,
-  after the write succeeds, so REST, both MCP servers and add-ons share one
-  line: `audit.SuccessFromContext(ctx, action)`.
+- **A line answers one of four questions, or it is not written**: who is
+  this (sign-ins, tokens, keys, a machine's connection, refusals); who may
+  do what (teams and their members, machines, every terminal's start and
+  stop whoever asks, and what an agent may run unattended: auto-allowed
+  tools, `allow_all`); what the system will do on its own (settings,
+  integrations, automations, hooks, skills); and what data left or was
+  destroyed. Work is not audited: tasks, messages, plans, presets, Pano
+  text, forks, schedules, runs, and a person's own choices (approvals,
+  answers, models, modes, sharing a workspace or a doc with a team). A
+  task's or a doc's deletion is, and so is memory, which every later run
+  of the workspace's agents starts from. "Every write gets a line"
+  buried the trail; `TestNoActionOutOfScope` lists what was taken out.
+- **A run is a debug line, not an audit one**: `event published`,
+  `event trigger fired` and `workflow step ran` keep their ids
+  (`delivery_id`, `task_id`) so a webhook can still be followed when
+  debugging; its configuration is what the trail keeps.
+- **An audited change gets a line of its own, never its row.** Write it in
+  the **controller**, after the write succeeds, so REST, both MCP servers
+  and add-ons share one line: `audit.SuccessFromContext(ctx, action)`.
 - **The entry point puts the client in ctx; nothing below it names one.**
   REST (`authMiddleware`, `adminMiddleware`), the workspace MCP, CoreMCP,
   Slack, the scheduler, the event consumer (`event` / `workflow_step`) each
@@ -24,17 +32,24 @@
 - **Every line starts at `audit`'s helpers**, which write `"audit":1`,
   `action`, `outcome`, `actor` and `request_source`; never a plain zlog line
   with a label of its own (`TestNoHandWrittenAuditLines` fails on one). A new
-  action is a constant in `actions.go` (security events in `audit.go`),
-  named `resource.verb`.
+  action is a constant in `actions.go` (security events in `audit.go`).
+- **Names: `<group>.<action>`, one prefix a group, ending in a verb**:
+  `create`/`update`/`delete` a record's life, `save` a create-or-replace,
+  `add`/`remove` a set's member that outlives it, `connect`/`disconnect` an
+  outside account or a live connection, `expire`/`sweep` housekeeping, else
+  one verb for the act. The constant is the same words in CamelCase
+  (`machine.terminal_start` is `MachineTerminalStart`).
+  `TestEveryActionFollowsTheConvention` checks all three, and
+  `TestNoActionOutOfScope` that a removed or renamed name stays gone.
 - **A refusal with a client goes through `ClientFailure`**: past 30 a minute
   from one client (an IPv6 /64 is one) it writes one `audit.suppressed` line
   and then nothing, so a flood cannot fill the log. A full table says so
   once a minute rather than going quiet, or rotating addresses would switch
   the log off. Tests that refuse often call `ResetRefusalLimits`.
 - **A line names the ids that join it to the line before it.** A team's
-  resource carries `team_id`; what a hook set off carries `delivery_id`, and
-  an add-on's trigger-made row its `event_trigger_id`. Without them a
-  webhook cannot be followed to what it made by the log alone.
+  resource carries `team_id`; a hook's request and the runs it set off
+  carry `delivery_id`. Without them a webhook cannot be followed to what it
+  made by the log alone.
 - **Built on zlog's global logger at each call**, never one copied at start:
   `svclog.Setup` replaces it after `init`, and tests swap it. It allocates
   nothing (`TestAnAuditLineAllocatesNothing`), nor does

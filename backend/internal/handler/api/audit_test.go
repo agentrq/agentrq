@@ -281,7 +281,6 @@ func TestAuditedTeamRoute(t *testing.T) {
 func TestTeamAuditFieldsMatchTheirPaths(t *testing.T) {
 	for _, pair := range [][2][]string{
 		{teamPathTeam, auditTeam}, {teamPathMember, auditMember}, {teamPathInvitation, auditInvitation},
-		{teamPathShare, auditWorkspace}, {teamPathShare, auditPanoDoc},
 	} {
 		if len(pair[0]) != len(pair[1]) {
 			t.Errorf("path %v has %d ids, audited as %v", pair[0], len(pair[0]), pair[1])

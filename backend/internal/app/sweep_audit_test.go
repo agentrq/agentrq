@@ -67,7 +67,7 @@ func TestTheMachineSweepIsAudited(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("lines %v", got)
 			}
-			expectSystemLine(t, got[0], "session.expire", tc.want)
+			expectSystemLine(t, got[0], "machine.terminal_sweep", tc.want)
 		})
 	}
 }

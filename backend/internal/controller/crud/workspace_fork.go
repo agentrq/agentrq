@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -72,8 +71,6 @@ func (c *controller) ForkWorkspace(ctx context.Context, req entity.ForkWorkspace
 	if err != nil {
 		return nil, fmt.Errorf("create workspace: %w", err)
 	}
-	auditedFor(ctx, audit.WorkspaceFork, created.UserID).Str("workspace_id", monoflake.ID(created.ID).String()).
-		Str("parent_workspace_id", monoflake.ID(parent.ID).String()).Msg("workspace forked")
 	for _, action := range []entity.Action{entity.ActionWorkspaceCreate, entity.ActionWorkspaceForkCreate} {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       action,

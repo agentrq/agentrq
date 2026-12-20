@@ -7,7 +7,6 @@ package teamview
 import (
 	"context"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -160,10 +159,6 @@ func (c *controller) SetTeammateMemory(ctx context.Context, userID, workspaceID,
 		return entity.TeammateMemory{}, err
 	}
 	c.emit(ctx, action, userID, workspaceID, teammateID)
-	audit.SuccessFromContext(ctx, audit.TeammateMemoryUpdate).Str("team_id", monoflake.ID(found.TeamID).String()).
-		Str("workspace_id", monoflake.ID(workspaceID).String()).
-		Str("teammate_user_id", monoflake.ID(teammateID).String()).Str("teammate_workspace_id", monoflake.ID(found.WorkspaceID).String()).
-		Bool("included", included).Msg("teammate memory included or left out")
 	found.Included = included
 	return *found, nil
 }

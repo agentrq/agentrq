@@ -31,7 +31,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -335,11 +334,6 @@ func (c *controller) CloneTask(ctx context.Context, req entity.CloneTeamTaskRequ
 	if err != nil {
 		return nil, err
 	}
-	// The clone itself is audited as a task.create; this line ties it to
-	// the teammate's task it copies.
-	audit.SuccessFromContext(ctx, audit.TaskClone).Str("team_id", monoflake.ID(req.TeamID).String()).
-		Str("source_workspace_id", monoflake.ID(t.WorkspaceID).String()).Str("source_task_id", monoflake.ID(t.ID).String()).
-		Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Str("task_id", monoflake.ID(rs.Task.ID).String()).Msg("team task cloned")
 	c.emit(ctx, entity.ActionTeamTaskClone, req.UserID, req.WorkspaceID, rs.Task.ID)
 	return rs, nil
 }

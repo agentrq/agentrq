@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 
@@ -75,7 +74,6 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 	if err := c.Repo.CreateMessage(ctx, msg); err != nil {
 		return 0, err
 	}
-	c.audited(ctx, audit.MessageCreate, taskID).Str("message_id", monoflake.ID(msgID).String()).Msg("reply posted")
 	c.heard(ctx, m, msg)
 
 	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
@@ -113,7 +111,6 @@ func (c Controller) EditMessage(ctx context.Context, taskID, messageID int64, ed
 	}); err != nil {
 		return err
 	}
-	c.audited(ctx, audit.MessageEdit, taskID).Str("message_id", monoflake.ID(messageID).String()).Msg("message edited")
 	c.heard(ctx, t, edited)
 	if latest, err := c.Repo.GetTask(ctx, c.workspaceID, taskID, c.uid()); err == nil {
 		c.publishTask(c.taskView(ctx, latest))
@@ -142,7 +139,6 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 	b, _ = json.Marshal(existing)
 	err = c.Repo.UpdateMessageMetadata(ctx, taskID, messageID, b)
 	if err == nil {
-		c.audited(ctx, audit.MessageMetadataUpdate, taskID).Str("message_id", monoflake.ID(messageID).String()).Msg("message metadata changed")
 		uid := c.uid()
 		// A card updated in place carries only the card: the text was heard
 		// when written. Another task's message is not this one's to tell.

@@ -12,8 +12,11 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -100,6 +103,7 @@ var upgrader = websocket.Upgrader{
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token, err := BearerToken(r.Header.Get("Authorization"))
 	if err != nil {
+		refuseConnect(r, "token_missing").Msg("machine connection refused")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -107,12 +111,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id, err := h.Auth.AuthenticateMachine(r.Context(), token)
 	if err != nil {
 		if errors.Is(err, ErrMachineDisabled) {
+			refuseConnect(r, "machine_disabled").Msg("machine connection refused")
 			// Said out loud, because it is the kill switch and the person who
 			// turned it off is probably watching. An unknown token gets no
 			// such explanation.
 			http.Error(w, "machine disabled", http.StatusForbidden)
 			return
 		}
+		refuseConnect(r, "token_unknown").Msg("machine connection refused")
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -130,6 +136,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Str("claimed_machine", r.Header.Get("X-AgentRQ-Machine-Id")).
 			Str("claimed_user", r.Header.Get("X-AgentRQ-User-Id")).
 			Msg("[machine] identity headers contradict the token")
+		connectLine(refuseConnect(r, "identity_mismatch"), id).Msg("machine connection refused")
 		http.Error(w, "identity mismatch", http.StatusForbidden)
 		return
 	}
@@ -147,7 +154,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	connectLine(audit.RequestSuccess(r, audit.MachineConnect, audit.ActorMachine, audit.RequestSourceAPI), id).Msg("machine connected")
 	h.run(session, ws, conn)
+	connectLine(audit.RequestSuccess(r, audit.MachineDisconnect, audit.ActorMachine, audit.RequestSourceAPI), id).Msg("machine disconnected")
+}
+
+// refuseConnect starts the line of a refused agentrqd connection. reason is a
+// fixed code; the token is never logged.
+func refuseConnect(r *http.Request, reason string) *zerolog.Event {
+	return audit.RequestFailure(r, audit.MachineConnect, audit.ActorMachine, audit.RequestSourceAPI, reason)
+}
+
+// connectLine names the machine the token belongs to, and its account.
+func connectLine(e *zerolog.Event, id Identity) *zerolog.Event {
+	return e.Str("user_id", monoflake.ID(id.UserID).String()).Str("machine_id", monoflake.ID(id.MachineID).String())
 }
 
 // run drives one connection until it ends.

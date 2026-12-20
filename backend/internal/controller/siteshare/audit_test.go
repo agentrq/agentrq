@@ -19,8 +19,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// A site tool's use is audited by the workspace and the tool's name: never the
-// site's address, nor what the tool was given or answered.
+// Allowing a site tool always is audited by the workspace and the tool's
+// name, never the site's address. A call to one is work, and is not.
 func TestAudit_SiteTools(t *testing.T) {
 	ws := monoflake.ID(70).String()
 	agentCtx := auditCtx(audit.ActorAgent, audit.RequestSourceMCP, "")
@@ -37,7 +37,7 @@ func TestAudit_SiteTools(t *testing.T) {
 	if err := b.AllowAlways(agentCtx, 70, 7, "https://a.test", "star"); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.SiteToolAllowAlways, by(map[string]any{"tool": "star"}))
+	l.only(t, audit.SiteToolAlwaysAllow, by(map[string]any{"tool": "star"}))
 
 	conn := &browserConn{hub: hub, reply: sitetools.Frame{Text: "3 results"}}
 	hub.Add(7, "b1", conn)
@@ -45,16 +45,6 @@ func TestAudit_SiteTools(t *testing.T) {
 	if _, _, err := b.Call(agentCtx, 7, share, "search", json.RawMessage(`{"q":"secret"}`)); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.SiteToolCall, by(map[string]any{"tool": "search", "tool_failed": false}))
-
-	// The page ran it and said it failed: still a call.
-	conn.reply = sitetools.Frame{Error: "not signed in"}
-	_, _, _ = b.Call(agentCtx, 7, share, "search", nil)
-	l.only(t, audit.SiteToolCall, by(map[string]any{"tool": "search", "tool_failed": true}))
-
-	// Never reached a page: not a call.
-	share.BrowserID = "gone"
-	_, _, _ = b.Call(agentCtx, 7, share, "search", nil)
 	l.none(t)
 
 	// With the person named on ctx, theirs is the user_id.
@@ -63,7 +53,7 @@ func TestAudit_SiteTools(t *testing.T) {
 	if err := b.AllowAlways(auditCtx(audit.ActorUser, audit.RequestSourceAPI, "u"), 70, 7, "https://a.test", "fork"); err != nil {
 		t.Fatal(err)
 	}
-	l.only(t, audit.SiteToolAllowAlways, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u", map[string]any{"workspace_id": ws, "tool": "fork"}))
+	l.only(t, audit.SiteToolAlwaysAllow, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u", map[string]any{"workspace_id": ws, "tool": "fork"}))
 }
 
 func TestAudit_SiteToolAllowAlwaysNotSaved(t *testing.T) {

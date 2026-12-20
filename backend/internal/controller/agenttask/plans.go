@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -38,7 +37,6 @@ func (s Plans) Save(ctx context.Context, taskID int64, content string) error {
 	if err != nil {
 		return err
 	}
-	s.c.audited(ctx, audit.PlanSave, taskID).Msg("plan saved")
 	s.publish(taskID, &p)
 	return nil
 }
@@ -48,7 +46,6 @@ func (s Plans) Delete(ctx context.Context, taskID int64) error {
 	if err := s.c.Repo.DeleteTaskPlan(ctx, taskID, s.c.workspaceID, s.c.uid()); err != nil {
 		return err
 	}
-	s.c.audited(ctx, audit.PlanDelete, taskID).Msg("plan deleted")
 	s.publish(taskID, nil)
 	return nil
 }

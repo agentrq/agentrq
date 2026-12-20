@@ -171,9 +171,6 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 		return
 	}
 
-	audit.SuccessFromContext(ctx, audit.TaskScheduledRun).Str("task_id", monoflake.ID(parent.ID).String()).
-		Str("run_task_id", monoflake.ID(child.ID).String()).Str("workspace_id", monoflake.ID(parent.WorkspaceID).String()).
-		Msg("scheduled task ran")
 	s.publishRun(ctx, child)
 	zlog.Info().Int64("task_id", child.ID).Int64("cron_id", parent.ID).Msg("scheduler: spawned task")
 	s.bus.Publish(parent.WorkspaceID, monoflake.ID(parent.UserID).String(), eventbus.Event{
@@ -202,10 +199,6 @@ func (s *scheduler) startOneTime(ctx context.Context, t model.Task, at time.Time
 		return
 	}
 
-	// A one-time schedule runs as the task itself: the run is the task.
-	audit.SuccessFromContext(ctx, audit.TaskScheduledRun).Str("task_id", monoflake.ID(t.ID).String()).
-		Str("run_task_id", monoflake.ID(t.ID).String()).Str("workspace_id", monoflake.ID(t.WorkspaceID).String()).
-		Msg("scheduled task ran")
 	s.publishRun(ctx, t)
 	zlog.Info().Int64("task_id", t.ID).Msg("scheduler: started one-time task")
 	s.bus.Publish(t.WorkspaceID, monoflake.ID(t.UserID).String(), eventbus.Event{

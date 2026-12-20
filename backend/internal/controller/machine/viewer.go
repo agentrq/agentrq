@@ -144,7 +144,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the contents of files. Recording them would build the most sensitive log
 	// in the system to answer a question nobody asked. That a person opened
 	// this session, and when they left, is the fact worth keeping.
-	audit.RequestSuccess(r, audit.TerminalAttach, audit.ActorUser, audit.RequestSourceAPI).
+	audit.RequestSuccess(r, audit.MachineTerminalAttach, audit.ActorUser, audit.RequestSourceAPI).
 		Str("user_id", monoflake.ID(at.UserID).String()).
 		Uint64("session_id", sessionID).
 		Str("machine_id", monoflake.ID(at.MachineID).String()).
@@ -155,7 +155,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		h.Relay.Detach(sessionID, conn)
 		_ = conn.Close()
-		audit.RequestSuccess(r, audit.TerminalDetach, audit.ActorUser, audit.RequestSourceAPI).
+		audit.RequestSuccess(r, audit.MachineTerminalDetach, audit.ActorUser, audit.RequestSourceAPI).
 			Str("user_id", monoflake.ID(at.UserID).String()).
 			Uint64("session_id", sessionID).
 			Str("machine_id", monoflake.ID(at.MachineID).String()).

@@ -19,9 +19,8 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
-// A clone is audited with the teammate's task it copies and the task it
-// made, as the member who cloned it; a refused one is not.
-func TestACloneIsAudited(t *testing.T) {
+// Copying a teammate's task is work, made or refused: not audited.
+func TestACloneIsNotAudited(t *testing.T) {
 	old := log.Logger
 	t.Cleanup(func() { log.Logger = old })
 	var buf bytes.Buffer
@@ -44,17 +43,9 @@ func TestACloneIsAudited(t *testing.T) {
 	if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
-	got := lines()
-	want := map[string]any{"action": "task.clone", "actor": "user", "request_source": "api", "user_id": monoflake.ID(2).String(),
-		"team_id": monoflake.ID(10).String(), "source_workspace_id": monoflake.ID(f.task.WorkspaceID).String(),
-		"source_task_id": monoflake.ID(1000).String(), "workspace_id": monoflake.ID(201).String(), "task_id": monoflake.ID(9).String()}
-	if len(got) != 1 {
-		t.Fatalf("%d audit lines, want 1: %v", len(got), got)
-	}
-	for k, v := range want {
-		if got[0][k] != v {
-			t.Errorf("%s = %v, want %v", k, got[0][k], v)
-		}
+	// A copy of a teammate's task is work: not audited.
+	if got := lines(); len(got) != 0 {
+		t.Errorf("a clone was audited: %v", got)
 	}
 
 	f.fail = "CreateTask"
