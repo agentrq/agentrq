@@ -26,11 +26,8 @@ func TestAddOnsImportNothingInternal(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if testsMayImportInternal(path) {
-			return nil
-		}
 		for _, imp := range f.Imports {
-			if p := strings.Trim(imp.Path.Value, `"`); strings.Contains(p, "/backend/internal/") || strings.HasSuffix(p, "/backend/internal") {
+			if p := strings.Trim(imp.Path.Value, `"`); serverInternal(p) {
 				t.Errorf("%s imports %s: an add-on uses the add-on API (backend/addon) only", path, p)
 			}
 		}
@@ -41,12 +38,33 @@ func TestAddOnsImportNothingInternal(t *testing.T) {
 	}
 }
 
-// testsMayImportInternal is whether path is a test that may still build on
-// the server's internal packages: the team controllers' and routes' tests,
-// which seed a database and read accounts through core's own code, and run
-// the routes with the server's own host functions, until they are rewritten
-// on the add-on's store. Their code itself may not.
-func testsMayImportInternal(path string) bool {
-	dir := filepath.ToSlash(filepath.Dir(path))
-	return strings.HasSuffix(path, "_test.go") && (dir == "teams/team" || dir == "teams/teamview" || dir == "teams/teamlive" || dir == "teams/teamapi")
+// serverInternal is whether the import path p is the server's internal
+// package or one under it: an element internal right after backend. Whole
+// elements are compared, so that a package whose name merely starts with
+// internal is not taken for one.
+func serverInternal(p string) bool {
+	parts := strings.Split(p, "/")
+	for i := 1; i < len(parts); i++ {
+		if parts[i-1] == "backend" && parts[i] == "internal" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestServerInternal(t *testing.T) {
+	const backend = "github.com/agentrq/agentrq/backend/"
+	for p, want := range map[string]bool{
+		backend + "internal":                true,
+		backend + "internal/data/model":     true,
+		backend + "internalx":               false,
+		backend + "addon":                   false,
+		backend + "addon/addontest":         false,
+		backend + "addons/teams/teamrepo":   false,
+		backend + "addons/teams/internal/x": false,
+	} {
+		if got := serverInternal(p); got != want {
+			t.Errorf("serverInternal(%q) = %v, want %v", p, got, want)
+		}
+	}
 }

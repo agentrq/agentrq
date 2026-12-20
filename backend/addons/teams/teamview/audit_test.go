@@ -15,8 +15,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/audit"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // A clone is audited with the teammate's task it copies and the task it
@@ -41,7 +41,7 @@ func TestACloneIsAudited(t *testing.T) {
 	ctx := audit.ContextWithClient(context.Background(), audit.Client{Actor: audit.ActorUser, RequestSource: audit.RequestSourceAPI, UserID: monoflake.ID(2).String()})
 
 	f, c := newFake()
-	if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
+	if _, err := c.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
 	got := lines()
@@ -58,7 +58,7 @@ func TestACloneIsAudited(t *testing.T) {
 	}
 
 	f.fail = "CreateTask"
-	if _, err := c.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err == nil {
+	if _, err := c.CloneTask(ctx, teamentity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err == nil {
 		t.Fatal("a failed clone succeeded")
 	}
 	if got := lines(); len(got) != 0 {

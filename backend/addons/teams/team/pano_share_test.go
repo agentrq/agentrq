@@ -9,20 +9,18 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // panoDoc stores a Pano doc of the account's that lives a day past t0.
 func (f *fixture) panoDoc(id, userID int64, title string) {
 	f.t.Helper()
-	if err := f.db.AutoMigrate(&model.PanoDoc{}, &model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.PanoDocShare{}); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := f.db.Create(&model.PanoDoc{ID: id, UserID: userID, Title: title, Markdown: "# " + title, CreatedAt: t0, UpdatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)}).Error; err != nil {
+	if err := f.db.Create(&panoDocRow{ID: id, UserID: userID, Title: title, Markdown: "# " + title, CreatedAt: t0, UpdatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)}).Error; err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -32,7 +30,7 @@ func TestSharingAPanoDoc(t *testing.T) {
 		f.panoDoc(500, alice, "Plan")
 		f.panoDoc(501, carol, "Carol's")
 		f.panoDoc(502, alice, "Old")
-		f.db.Model(&model.PanoDoc{}).Where("id = ?", 502).Update("expires_at", t0.Add(-time.Hour))
+		f.db.Model(&panoDocRow{}).Where("id = ?", 502).Update("expires_at", t0.Add(-time.Hour))
 		other := must(f.c.CreateTeam(f.ctx, dave, "ops"))
 
 		s := must(f.c.SharePanoDoc(f.ctx, f.ch(alice), 500))
@@ -48,7 +46,7 @@ func TestSharingAPanoDoc(t *testing.T) {
 		expectNotFound(t, "Alice sharing with a team she is not in", errOf(f.c.SharePanoDoc(f.ctx, f.chOf(alice, other.ID), 500)))
 		expectNotFound(t, "sharing an unknown doc", errOf(f.c.SharePanoDoc(f.ctx, f.ch(alice), 424242)))
 		expectNotFound(t, "sharing an expired doc", errOf(f.c.SharePanoDoc(f.ctx, f.ch(alice), 502)))
-		expectNotFound(t, "sharing with an unknown team", errOf(f.c.SharePanoDoc(f.ctx, entity.TeamChange{UserID: alice, TeamID: 424242, Version: 1}, 500)))
+		expectNotFound(t, "sharing with an unknown team", errOf(f.c.SharePanoDoc(f.ctx, teamentity.TeamChange{UserID: alice, TeamID: 424242, Version: 1}, 500)))
 
 		shares := must(f.c.ListPanoShares(f.ctx, alice, 500))
 		if len(shares) != 1 || shares[0].TeamName != "core" || shares[0].DocID != 500 || shares[0].Version != 0 {
@@ -62,7 +60,7 @@ func TestSharingAPanoDoc(t *testing.T) {
 		expectNotFound(t, "Carol unsharing Alice's doc", errOf(f.c.UnsharePanoDoc(f.ctx, f.ch(carol), 500)))
 		expectNotFound(t, "unsharing from a team she is not in", errOf(f.c.UnsharePanoDoc(f.ctx, f.chOf(alice, other.ID), 500)))
 		expectConflict(t, "unsharing from the version before", errOf(f.c.UnsharePanoDoc(f.ctx, f.stale(alice), 500)), 7)
-		f.db.Model(&model.PanoDoc{}).Where("id = ?", 500).Update("title", "Plan v2")
+		f.db.Model(&panoDocRow{}).Where("id = ?", 500).Update("title", "Plan v2")
 		if v, err := f.c.UnsharePanoDoc(f.ctx, f.ch(alice), 500); err != nil || v != 8 {
 			t.Errorf("Alice unsharing returned %d, %v; want version 8", v, err)
 		}
@@ -70,13 +68,13 @@ func TestSharingAPanoDoc(t *testing.T) {
 		if shares := must(f.c.ListPanoShares(f.ctx, alice, 500)); len(shares) != 0 {
 			t.Errorf("shares after unsharing are %+v", shares)
 		}
-		as := must(f.c.ListActivities(f.ctx, entity.ListTeamActivitiesRequest{UserID: bob, TeamID: f.team, Limit: 2}))
+		as := must(f.c.ListActivities(f.ctx, teamentity.ListTeamActivitiesRequest{UserID: bob, TeamID: f.team, Limit: 2}))
 		if len(as.Activities) != 2 {
 			t.Fatalf("the activity is %+v", as)
 		}
 		un, sh := as.Activities[0], as.Activities[1]
-		if un.Action != model.TeamActivityPanoUnshared || un.Details["docTitle"] != "Plan v2" || un.Actor.UserID != alice ||
-			sh.Action != model.TeamActivityPanoShared || sh.Details["docTitle"] != "Plan" {
+		if un.Action != teammodel.TeamActivityPanoUnshared || un.Details["docTitle"] != "Plan v2" || un.Actor.UserID != alice ||
+			sh.Action != teammodel.TeamActivityPanoShared || sh.Details["docTitle"] != "Plan" {
 			t.Errorf("the share and unshare are recorded as %+v and %+v", sh, un)
 		}
 	})
@@ -97,7 +95,7 @@ func TestASharedPanoDocIsReadOnlyWhileShared(t *testing.T) {
 		if err != nil || owner.UserID != alice || owner.Name != "Alice" || owner.Picture != "https://img/alice" {
 			t.Errorf("Bob reading Plan: owner %d, %v", owner.UserID, err)
 		}
-		if _, err := f.repo.PanoDocOwnerInTeam(f.ctx, dave, f.team, 500); err != base.ErrNotFound {
+		if _, err := f.repo.PanoDocOwnerInTeam(f.ctx, dave, f.team, 500); err != addon.ErrNotFound {
 			t.Errorf("Dave, outside, reading Plan: %v", err)
 		}
 		docs := must(f.repo.ListTeamPanoDocs(f.ctx, f.team, t0))
@@ -124,14 +122,18 @@ func TestASharedPanoDocIsReadOnlyWhileShared(t *testing.T) {
 			t.Errorf("Bob's doc is still shared after his removal: %+v", shares)
 		}
 
-		// The server deletes the doc, running the Teams add-on's hooks.
-		base.SetHooks([]addon.Hooks{teamrepo.Hooks()})
-		t.Cleanup(func() { base.SetHooks(nil) })
-		if _, err := base.New(testConn{f.db}).DeletePanoDoc(f.ctx, alice, 500); err != nil {
+		// The server deletes the doc and runs the Teams add-on's hook after
+		// its row, in the same transaction.
+		if err := f.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Delete(&panoDocRow{}, 500).Error; err != nil {
+				return err
+			}
+			return teamrepo.Hooks().PanoDocDeleted(tx, 500)
+		}); err != nil {
 			t.Fatal(err)
 		}
 		var n int64
-		f.db.Model(&model.PanoDocShare{}).Count(&n)
+		f.db.Model(&teammodel.PanoDocShare{}).Count(&n)
 		if n != 0 {
 			t.Errorf("%d shares outlive their doc or their owner", n)
 		}
@@ -144,7 +146,7 @@ func TestDeletingATeamUnsharesItsPanoDocs(t *testing.T) {
 		must(f.c.SharePanoDoc(f.ctx, f.ch(alice), 500))
 		expectOK(t, "Alice deleting the team", f.c.DeleteTeam(f.ctx, f.ch(alice)))
 		var n int64
-		f.db.Model(&model.PanoDocShare{}).Count(&n)
+		f.db.Model(&teammodel.PanoDocShare{}).Count(&n)
 		if n != 0 {
 			t.Errorf("%d shares outlive the team", n)
 		}

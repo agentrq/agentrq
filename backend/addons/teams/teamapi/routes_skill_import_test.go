@@ -19,10 +19,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // progressTeamSkills tells an import's progress done by done up to total,
@@ -33,7 +32,7 @@ type progressTeamSkills struct {
 	err   error
 }
 
-func (p progressTeamSkills) ImportTeamSkills(ctx context.Context, rq entity.ImportTeamSkillsRequest) (*entity.ImportTeamSkillsResponse, error) {
+func (p progressTeamSkills) ImportTeamSkills(ctx context.Context, rq teamentity.ImportTeamSkillsRequest) (*teamentity.ImportTeamSkillsResponse, error) {
 	if rq.Progress != nil {
 		for done := 0; done <= p.total; done++ {
 			rq.Progress(done, p.total)
@@ -84,10 +83,10 @@ func TestImportTeamSkills_StreamsItsProgress(t *testing.T) {
 		err  error
 		want string
 	}{
-		// A skill refusal of the server's reaches the add-on as the
-		// server's skill routes would answer it.
-		{crud.AddOnSkillError(&crud.SkillError{Kind: crud.SkillUpstream, Message: "GitHub is down"}), `"status":502`},
-		{&entity.TeamVersionError{}, `"status":409`},
+		// A refusal the host answers, as it answers the server's own
+		// skill refusals, streams its status.
+		{&addon.Refusal{Status: http.StatusBadGateway, Message: "GitHub is down"}, `"status":502`},
+		{&teamentity.TeamVersionError{}, `"status":409`},
 		{errors.New("boom"), `"status":500`},
 	} {
 		_, got := streamed(t, teamSkillApp(progressTeamSkills{err: c.err}), path, `{"url":"u"}`)
