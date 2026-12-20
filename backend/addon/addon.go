@@ -68,6 +68,14 @@ type AddOn struct {
 	// Telemetry are the actions the add-on counts with Host.Count. Each is
 	// counted as the server's addon action, labelled <Name>.<action>.
 	Telemetry []TelemetryAction
+	// FilesLike gives the add-on a file store of its own, Host.Files, kept
+	// like one of the server's own kinds of files: artifacts, skills, pano
+	// or hooks. It is on S3 when that kind is, under the addon-<Name>
+	// namespace, and on disk under <storage.dir>/addon-files/<Name>/
+	// otherwise, apart from DataDir; in cluster mode that kind is on S3. It
+	// is never served publicly, and nothing of the server's sweeps it.
+	// Empty gives none.
+	FilesLike string
 	// License names the license the add-on is under when it is not the
 	// server's own, and LicenseURL, an https link, its terms. The admin's
 	// config page warns of it on the add-on's block.
@@ -208,6 +216,19 @@ type Host struct {
 	// DataDir is a folder of the add-on's own on the server's disk, there
 	// across restarts.
 	DataDir string
+	// Files is the add-on's own file store, as AddOn.FilesLike places it;
+	// nil when it names none.
+	Files Files
+	// Skills are the server's rules for a skill, under its skills.*
+	// settings, so a skill an add-on keeps never holds what an account's
+	// could not.
+	Skills SkillRules
+	// ImportSkills reads the skills a GitHub or GitLab link names for
+	// userID, as the account's own import does, and stores nothing: under
+	// the same rate limit, through the account's GitHub App or GitLab
+	// connection for a private repository. A refusal for the person is a
+	// *Refusal.
+	ImportSkills func(ctx context.Context, userID int64, r SkillImportRequest) (SkillImport, error)
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)
