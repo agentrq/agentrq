@@ -12,8 +12,12 @@
  * is optional, and core reads each only here, merged across the add-ons that
  * are on, so a caller never checks for one:
  *
- * - `workspaceSettingsTabs`: `[{ id, label, icon, component }]`, drawn in a
- *   workspace's settings with `workspaceId` and `isFork`.
+ * - `workspaceSettingsTabs`: `[{ id, label, icon, component, after? }]`,
+ *   drawn in a workspace's settings with `workspaceId` and `isFork`, after
+ *   the built-in tab `after` names or else after every built-in one. Its
+ *   `changed` event re-reads the workspace, for a change to what the
+ *   workspace's answer holds. A built-in add-on's tab keeps its own id in
+ *   `?tab=`; another's is made the add-on's own.
  * - `api`: `{ name: fn }`, the REST calls its WebMCP tools make; WebMCP gets
  *   them beside src/api.js's, and its tools mirror them as core's mirror
  *   api.js (test/webmcpTools.test.js).
@@ -37,6 +41,8 @@
  *   team, `landing` is where another team's section opens, `editable` drops
  *   the team bar's "read-only", and `nav: { label, to, icon, grid? }` is its
  *   row in the team sidebar (`grid`: the icon's viewBox side, 24 if unset).
+ * - `panoDocParts`: components drawn on a Pano doc's page, below its
+ *   details, given `doc`.
  * - `teamSettingsParts`: components drawn under a team's name on its
  *   settings page, given `team`.
  * - `adminConfig`: `{ features, sections, help }` for the server config's
@@ -64,8 +70,16 @@ import inRepo from '../addons/index.js'
 import { fetchUser } from './api'
 import { addShortcutGroups } from './composables/useKeyboardShortcuts'
 import { addTeamSections } from './composables/useTeamMode'
+import teamAddOn from './composables/teamAddOn'
 
 const external = import.meta.glob('../addons/external.js', { eager: true, import: 'default' })
+
+/**
+ * Core's own code shaped as add-ons, always on and read before the bundle's:
+ * its team code (src/composables/teamAddOn.js), until Teams is an add-on of
+ * its own.
+ */
+export const builtInAddOns = () => [teamAddOn]
 
 /** Every add-on the bundle holds, the external ones after this repository's. */
 export function registeredAddOns(own = inRepo, more = external) {
@@ -80,7 +94,8 @@ export function addOnsOn(user, all = registeredAddOns()) {
 
 /** A workspace's settings tabs from the add-ons that are on, each id made the add-on's own. */
 export function workspaceSettingsTabs(addOns) {
-  return addOns.flatMap((a) => (a.workspaceSettingsTabs ?? []).map((t) => ({ ...t, id: `addon-${a.name}-${t.id}` })))
+  const builtIn = builtInAddOns()
+  return addOns.flatMap((a) => (a.workspaceSettingsTabs ?? []).map((t) => ({ ...t, id: builtIn.includes(a) ? t.id : `addon-${a.name}-${t.id}` })))
 }
 
 /** The add-ons that are on, once the user is read; none until then, or if it cannot be. */
@@ -177,13 +192,18 @@ export function teamSections(addOns) {
   return addOns.flatMap((a) => a.teamSections ?? [])
 }
 
+/** Their parts of a Pano doc's page. */
+export function panoDocParts(addOns) {
+  return addOns.flatMap((a) => a.panoDocParts ?? [])
+}
+
 /** Their parts of a team's settings header. */
 export function teamSettingsParts(addOns) {
   return addOns.flatMap((a) => a.teamSettingsParts ?? [])
 }
 
 /** Their config blocks for the admin pages: every bundled add-on's. */
-export function adminConfig(all = registeredAddOns()) {
+export function adminConfig(all = [...builtInAddOns(), ...registeredAddOns()]) {
   const parts = all.map((a) => a.adminConfig ?? {})
   return {
     features: parts.flatMap((c) => c.features ?? []),
