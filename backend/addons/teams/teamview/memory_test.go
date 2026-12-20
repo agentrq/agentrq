@@ -11,12 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // memoryState is what the teammate-memory methods of fake read and write:
@@ -24,7 +22,7 @@ import (
 // and her "api " in a second team, 101), carol (3, 300) and dan, whose
 // "Web" (400) is another team workspace.
 type memoryState struct {
-	peers    []base.TeamWorkspacePeer
+	peers    []teamrepo.TeamWorkspacePeer
 	excluded map[[3]int64]bool // workspace, user, teammate
 	updates  map[int64]time.Time
 }
@@ -36,7 +34,7 @@ var memories = map[*fake]*memoryState{}
 func (f *fake) mem() *memoryState {
 	if memories[f] == nil {
 		memories[f] = &memoryState{
-			peers: []base.TeamWorkspacePeer{
+			peers: []teamrepo.TeamWorkspacePeer{
 				{TeamID: 10, TeamWorkspaceID: 5, WorkspaceID: 100, UserID: 1, Name: "API", OwnerName: "Alice", OwnerPicture: "a.png"},
 				{TeamID: 10, TeamWorkspaceID: 5, WorkspaceID: 200, UserID: 2, Name: "api", OwnerName: "Bob"},
 				{TeamID: 10, TeamWorkspaceID: 5, WorkspaceID: 300, UserID: 3, Name: " Api", OwnerName: "Carol"},
@@ -57,13 +55,13 @@ func (f *fake) OwnWorkspace(_ context.Context, id, userID int64) (teamrepo.Works
 		return teamrepo.Workspace{}, err
 	}
 	if id != 200 || userID != 2 {
-		return teamrepo.Workspace{}, base.ErrNotFound
+		return teamrepo.Workspace{}, addon.ErrNotFound
 	}
 	return teamrepo.Workspace{ID: id, UserID: userID}, nil
 }
 
-func (f *fake) ListTeamPeerWorkspaces(context.Context, int64) ([]base.TeamWorkspacePeer, error) {
-	return append([]base.TeamWorkspacePeer(nil), f.mem().peers...), f.err("ListTeamPeerWorkspaces")
+func (f *fake) ListTeamPeerWorkspaces(context.Context, int64) ([]teamrepo.TeamWorkspacePeer, error) {
+	return append([]teamrepo.TeamWorkspacePeer(nil), f.mem().peers...), f.err("ListTeamPeerWorkspaces")
 }
 
 func (f *fake) ListMemoryExclusions(_ context.Context, userID, workspaceID int64) ([]int64, error) {
@@ -76,7 +74,7 @@ func (f *fake) ListMemoryExclusions(_ context.Context, userID, workspaceID int64
 	return ids, f.err("ListMemoryExclusions")
 }
 
-func (f *fake) ExcludeTeammateMemory(_ context.Context, e model.MemoryExclusion) error {
+func (f *fake) ExcludeTeammateMemory(_ context.Context, e teammodel.MemoryExclusion) error {
 	if err := f.err("ExcludeTeammateMemory"); err != nil {
 		return err
 	}
@@ -102,7 +100,7 @@ func (f *fake) MemoryUpdates(_ context.Context, ids []int64) (map[int64]time.Tim
 	return out, f.err("MemoryUpdates")
 }
 
-func userIDs(ms []entity.TeammateMemory) (ids []int64, included []bool) {
+func userIDs(ms []teamentity.TeammateMemory) (ids []int64, included []bool) {
 	for _, m := range ms {
 		ids = append(ids, m.UserID)
 		included = append(included, m.Included)
@@ -122,7 +120,7 @@ func TestListTeammateMemories(t *testing.T) {
 	if !reflect.DeepEqual(ids, []int64{1, 3, 1}) || !reflect.DeepEqual(included, []bool{true, true, true}) {
 		t.Fatalf("teammates %v included %v, want alice, carol, alice's second, all included", ids, included)
 	}
-	want := entity.TeammateMemory{TeamID: 10, UserID: 1, Name: "Alice", Picture: "a.png", WorkspaceID: 100, UpdatedAt: &memoryAt, Included: true}
+	want := teamentity.TeammateMemory{TeamID: 10, UserID: 1, Name: "Alice", Picture: "a.png", WorkspaceID: 100, UpdatedAt: &memoryAt, Included: true}
 	if !reflect.DeepEqual(ms[0], want) {
 		t.Fatalf("alice = %+v, want %+v", ms[0], want)
 	}
@@ -135,10 +133,10 @@ func TestListTeammateMemories(t *testing.T) {
 func TestTeammateMemoriesOfAnotherWorkspace(t *testing.T) {
 	_, c := newFake()
 	ctx := context.Background()
-	if _, err := c.ListTeammateMemories(ctx, 3, 200); !errors.Is(err, base.ErrNotFound) {
+	if _, err := c.ListTeammateMemories(ctx, 3, 200); !errors.Is(err, addon.ErrNotFound) {
 		t.Fatalf("list someone else's workspace: %v, want not found", err)
 	}
-	if _, err := c.SetTeammateMemory(ctx, 3, 200, 1, false); !errors.Is(err, base.ErrNotFound) {
+	if _, err := c.SetTeammateMemory(ctx, 3, 200, 1, false); !errors.Is(err, addon.ErrNotFound) {
 		t.Fatalf("set on someone else's workspace: %v, want not found", err)
 	}
 }
@@ -149,7 +147,7 @@ func TestTeammateMemoriesOfAnotherWorkspace(t *testing.T) {
 func TestSetTeammateMemoryOnlyForTeammates(t *testing.T) {
 	f, c := newFake()
 	for _, who := range []int64{4, 2, 99} {
-		if _, err := c.SetTeammateMemory(context.Background(), 2, 200, who, false); !errors.Is(err, base.ErrNotFound) {
+		if _, err := c.SetTeammateMemory(context.Background(), 2, 200, who, false); !errors.Is(err, addon.ErrNotFound) {
 			t.Fatalf("set user %d: %v, want not found", who, err)
 		}
 	}

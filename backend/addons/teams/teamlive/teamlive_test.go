@@ -8,140 +8,91 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"github.com/mustafaturan/monoflake"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamapi"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
-// teamStreamDBs is a SQLite file, and a fresh Postgres database when
-// AGENTRQ_TEST_POSTGRES_DSN is set.
-func teamStreamDBs(t *testing.T) map[string]*gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")+"?_pragma=busy_timeout(5000)"),
-		&gorm.Config{TranslateError: true, Logger: logger.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			_ = sqlDB.Close()
+// sharedTask is a task as the host's LiveTask reads it: the workspace it is
+// in now, and its JSON as the owner's pages are sent it.
+type sharedTask struct {
+	workspaceID int64
+	json        string
+}
+
+// taskReads is a host's LiveTask over tasks: an event's task as it is now,
+// wherever it moved, under the page's event name.
+func taskReads(tasks map[int64]sharedTask) func(context.Context, addon.Event) (addon.LiveTask, error) {
+	return func(_ context.Context, e addon.Event) (addon.LiveTask, error) {
+		t, ok := tasks[e.ResourceID]
+		if !ok {
+			return addon.LiveTask{}, addon.ErrNotFound
 		}
-	})
-	dbs := map[string]*gorm.DB{"sqlite": db}
-	if os.Getenv("AGENTRQ_TEST_POSTGRES_DSN") != "" {
-		dbs["postgres"] = openPostgres(t, freshPostgres(t))
-	}
-	return dbs
-}
-
-// streamEvent is one event read off a stream.
-type streamEvent struct {
-	Type    string         `json:"type"`
-	TeamID  string         `json:"teamId"`
-	Payload map[string]any `json:"payload"`
-}
-
-// drain is every event waiting on ch.
-func drain(t *testing.T, ch chan []byte) []streamEvent {
-	t.Helper()
-	var out []streamEvent
-	for {
-		select {
-		case line := <-ch:
-			var e streamEvent
-			if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(string(line), "data: "))), &e); err != nil {
-				t.Fatal(err)
-			}
-			out = append(out, e)
-		default:
-			return out
+		if e.Type == "task.deleted" {
+			return addon.LiveTask{Type: e.Type, WorkspaceID: t.workspaceID, Payload: json.RawMessage(`{"id":"` + monoflake.ID(e.ResourceID).String() + `"}`)}, nil
 		}
+		return addon.LiveTask{Type: e.Type, WorkspaceID: t.workspaceID, Payload: json.RawMessage(t.json)}, nil
 	}
 }
 
-// kinds is the events as "type@team", sorted.
-func kinds(es []streamEvent) string {
-	out := make([]string, len(es))
-	for i, e := range es {
-		out[i] = e.Type + "@" + e.TeamID
-	}
-	sort.Strings(out)
-	return strings.Join(out, " ")
-}
-
-// A teammate's open stream gets the task events of every workspace shared
-// with a team of theirs, as team.<type> tagged with the team, and stops
+// A teammate's open pages get the task events of every workspace shared
+// with a team of theirs, as team.<type> tagged with the team, and stop
 // getting them the moment the share, their membership or the workspace goes.
-// The owner's own come from the server's stream, as in the app.
+// The owner's own come from the server's stream, which the server's tests
+// follow with Teams on.
 func TestTaskChanged(t *testing.T) {
 	for name, db := range teamStreamDBs(t) {
 		t.Run(name, func(t *testing.T) {
-			if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
-				&model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{}); err != nil {
-				t.Fatal(err)
-			}
 			// Alice (1) shares 100 with team 10 (Alice, Bob) and team 20
 			// (Alice, Erin); 101 is its fork; 102 is not shared. Dave (3) is
 			// in no team.
 			for _, row := range []any{
-				&model.User{ID: 1, Name: "Alice", Email: "a@x"}, &model.User{ID: 2, Name: "Bob", Email: "b@x"}, &model.User{ID: 3, Name: "Dave", Email: "d@x"}, &model.User{ID: 5, Name: "Erin", Email: "e@x"},
-				&model.Workspace{ID: 100, UserID: 1, Name: "backend"},
-				&model.Workspace{ID: 101, UserID: 1, Name: "fork", ForkOfID: 100},
-				&model.Workspace{ID: 102, UserID: 1, Name: "secret"},
-				&model.Team{ID: 10, Name: "core"}, &model.Team{ID: 20, Name: "ops"},
-				&model.TeamMember{ID: 11, TeamID: 10, UserID: 1},
-				&model.TeamMember{ID: 12, TeamID: 10, UserID: 2},
-				&model.TeamMember{ID: 21, TeamID: 20, UserID: 1},
-				&model.TeamMember{ID: 25, TeamID: 20, UserID: 5},
-				&model.WorkspaceShare{ID: 31, TeamID: 10, WorkspaceID: 100, UserID: 1},
-				&model.WorkspaceShare{ID: 32, TeamID: 20, WorkspaceID: 100, UserID: 1},
-				&model.Task{ID: 1000, WorkspaceID: 100, UserID: 1, Title: "shared", Status: "ongoing",
-					Attachments: []byte(`[{"id":"f1","filename":"a.html","mimeType":"text/html","url":"/storage/artifacts/w-1/1000/f1"}]`)},
-				&model.Message{ID: 900, TaskID: 1000, UserID: 1, Sender: "agent", Text: "see",
-					Attachments: []byte(`[{"id":"f2","filename":"b.svg","mimeType":"image/svg+xml","url":"/storage/artifacts/w-1/1000/f2"}]`)},
-				&model.Task{ID: 1010, WorkspaceID: 101, UserID: 1, Title: "forked", Status: "ongoing"},
-				&model.Task{ID: 1020, WorkspaceID: 102, UserID: 1, Title: "secret", Status: "ongoing"},
+				&userRow{ID: 1, Name: "Alice", Email: "a@x"}, &userRow{ID: 2, Name: "Bob", Email: "b@x"}, &userRow{ID: 3, Name: "Dave", Email: "d@x"}, &userRow{ID: 5, Name: "Erin", Email: "e@x"},
+				&workspaceRow{ID: 100, UserID: 1, Name: "backend"},
+				&workspaceRow{ID: 101, UserID: 1, Name: "fork", ForkOfID: 100},
+				&workspaceRow{ID: 102, UserID: 1, Name: "secret"},
+				&teammodel.Team{ID: 10, Name: "core"}, &teammodel.Team{ID: 20, Name: "ops"},
+				&teammodel.TeamMember{ID: 11, TeamID: 10, UserID: 1},
+				&teammodel.TeamMember{ID: 12, TeamID: 10, UserID: 2},
+				&teammodel.TeamMember{ID: 21, TeamID: 20, UserID: 1},
+				&teammodel.TeamMember{ID: 25, TeamID: 20, UserID: 5},
+				&teammodel.WorkspaceShare{ID: 31, TeamID: 10, WorkspaceID: 100, UserID: 1},
+				&teammodel.WorkspaceShare{ID: 32, TeamID: 20, WorkspaceID: 100, UserID: 1},
 			} {
 				if err := db.Create(row).Error; err != nil {
 					t.Fatal(err)
 				}
 			}
-			repo := base.New(sqliteConn{db: db})
-			bus := eventbus.New()
-			sub := func(id int64) chan []byte { return bus.Subscribe(0, monoflake.ID(id).String()) }
-			alice, bob, dave, erin := sub(1), sub(2), sub(3), sub(5)
-			ten, twenty := monoflake.ID(10).String(), monoflake.ID(20).String()
-			live := busLive(bus, repo)
-			change := func(ws, task int64, action entity.Action, name string) {
-				livestream.ForwardCRUDEvent(context.Background(), repo, nil, bus, entity.CRUDEvent{
-					WorkspaceID: ws, UserID: 1, ResourceType: entity.ResourceTask, Action: action, ResourceID: task,
-				})
+			id := func(n int64) string { return monoflake.ID(n).String() }
+			tasks := map[int64]sharedTask{
+				1000: {100, `{"id":"` + id(1000) + `","title":"shared","status":"ongoing",` +
+					`"attachments":[{"id":"f1","filename":"a.html","mimeType":"text/html","url":"/storage/artifacts/w-1/1000/f1"}],` +
+					`"messages":[{"id":"` + id(900) + `","sender":"agent","text":"see",` +
+					`"attachments":[{"id":"f2","filename":"b.svg","mimeType":"image/svg+xml","url":"/storage/artifacts/w-1/1000/f2"}]}]}`},
+				1010: {101, `{"id":"` + id(1010) + `","title":"forked","status":"ongoing"}`},
+				1020: {102, `{"id":"` + id(1020) + `","title":"secret","status":"ongoing"}`},
+			}
+			repo := store(db)
+			p := newPages()
+			const alice, bob, dave, erin = int64(1), int64(2), int64(3), int64(5)
+			p.opens(alice, bob, dave, erin)
+			ten, twenty := id(10), id(20)
+			live := p.live(taskReads(tasks))
+			change := func(ws, task int64, name string) {
 				TaskChanged(context.Background(), repo, live, addon.Event{Type: name, WorkspaceID: ws, UserID: 1, Resource: "task", ResourceID: task})
 			}
-			update := func(ws, task int64) { change(ws, task, entity.ActionTaskUpdate, "task.updated") }
-			expect := func(what string, ch chan []byte, want string) []streamEvent {
+			update := func(ws, task int64) { change(ws, task, "task.updated") }
+			expect := func(what string, user int64, want string) []streamEvent {
 				t.Helper()
-				es := drain(t, ch)
+				es := p.drain(t, user)
 				if got := kinds(es); got != want {
 					t.Errorf("%s: got %q, want %q", what, got, want)
 				}
@@ -150,7 +101,7 @@ func TestTaskChanged(t *testing.T) {
 
 			update(100, 1000)
 			// A teammate's links to the task's files go through the team's
-			// route, which ends with the share; the owner keeps hers.
+			// route, which ends with the share.
 			files := func(e streamEvent) string {
 				var out []string
 				for _, list := range []any{e.Payload["attachments"], e.Payload["messages"]} {
@@ -169,19 +120,18 @@ func TestTaskChanged(t *testing.T) {
 				return strings.Join(out, " ")
 			}
 			teamFiles := func(team string) string {
-				base := "/api/v1/teams/" + team + "/tasks/" + monoflake.ID(1000).String() + "/attachments/"
+				base := "/api/v1/teams/" + team + "/tasks/" + id(1000) + "/attachments/"
 				return base + "f1 " + base + "f2"
 			}
-			for _, e := range expect("Alice, the owner, in both teams", alice, "task.updated@ team.task.updated@"+ten+" team.task.updated@"+twenty) {
-				want := map[string]string{"": "/storage/artifacts/w-1/1000/f1 /storage/artifacts/w-1/1000/f2", ten: teamFiles(ten), twenty: teamFiles(twenty)}[e.TeamID]
-				if got := files(e); got != want {
+			for _, e := range expect("Alice, the owner, in both teams", alice, "team.task.updated@"+ten+" team.task.updated@"+twenty) {
+				if got, want := files(e), teamFiles(e.TeamID); got != want {
 					t.Errorf("Alice's %s@%s links to %q, want %q", e.Type, e.TeamID, got, want)
 				}
 			}
 			es := expect("Bob, in team 10", bob, "team.task.updated@"+ten)
 			if len(es) == 1 {
 				owner, _ := es[0].Payload["owner"].(map[string]any)
-				if es[0].Payload["id"] != monoflake.ID(1000).String() || es[0].Payload["sharedName"] != "backend" || es[0].Payload["group"] != nil || owner["name"] != "Alice" {
+				if es[0].Payload["id"] != id(1000) || es[0].Payload["sharedName"] != "backend" || es[0].Payload["group"] != nil || owner["name"] != "Alice" {
 					t.Errorf("Bob's event carries %v", es[0].Payload)
 				}
 				if got := files(es[0]); got != teamFiles(ten) {
@@ -194,14 +144,14 @@ func TestTaskChanged(t *testing.T) {
 			expect("Dave, in no team", dave, "")
 
 			// An event naming a shared workspace for a task that is now in
-			// an unshared one reaches the owner alone.
+			// an unshared one reaches no teammate.
 			update(100, 1020)
 			expect("Bob, for a task moved out of the shared workspace", bob, "")
-			expect("Alice, for a task moved out of the shared workspace", alice, "task.updated@")
+			expect("Alice, for a task moved out of the shared workspace", alice, "")
 			update(102, 1000)
 			expect("Bob, for an event of an unshared workspace whose task is now in a shared one", bob, "")
-			drain(t, alice)
-			drain(t, erin)
+			p.drain(t, alice)
+			p.drain(t, erin)
 
 			update(101, 1010)
 			if es := expect("Bob, for the fork of a shared workspace", bob, "team.task.updated@"+ten); len(es) == 1 && es[0].Payload["sharedName"] != "backend" {
@@ -209,30 +159,30 @@ func TestTaskChanged(t *testing.T) {
 			}
 			update(102, 1020)
 			expect("Bob, for an unshared workspace", bob, "")
-			drain(t, alice)
-			drain(t, erin)
+			p.drain(t, alice)
+			p.drain(t, erin)
 
-			change(100, 1000, entity.ActionTaskDelete, "task.deleted")
-			if es := expect("Bob, for a delete", bob, "team.task.deleted@"+ten); len(es) == 1 && es[0].Payload["id"] != monoflake.ID(1000).String() {
+			change(100, 1000, "task.deleted")
+			if es := expect("Bob, for a delete", bob, "team.task.deleted@"+ten); len(es) == 1 && es[0].Payload["id"] != id(1000) {
 				t.Errorf("the delete carries %v", es[0].Payload)
 			}
-			drain(t, erin)
+			p.drain(t, erin)
 
 			// Each change is seen by the very next event.
-			db.Delete(&model.WorkspaceShare{}, 32)
+			db.Delete(&teammodel.WorkspaceShare{}, 32)
 			update(100, 1000)
 			expect("Erin, after 100 was unshared from her team", erin, "")
 			expect("Bob, whose team still has it", bob, "team.task.updated@"+ten)
 
-			db.Delete(&model.TeamMember{}, 12)
+			db.Delete(&teammodel.TeamMember{}, 12)
 			update(100, 1000)
 			update(101, 1010)
 			expect("Bob, just removed from the team", bob, "")
 
-			db.Create(&model.TeamMember{ID: 13, TeamID: 10, UserID: 2})
+			db.Create(&teammodel.TeamMember{ID: 13, TeamID: 10, UserID: 2})
 			update(100, 1000)
 			expect("Bob, back in the team", bob, "team.task.updated@"+ten)
-			db.Model(&model.Workspace{}).Where("id = ?", 100).Update("archived_at", time.Now())
+			db.Model(&workspaceRow{}).Where("id = ?", 100).Update("archived_at", time.Now())
 			update(100, 1000)
 			update(101, 1010)
 			expect("Bob, once 100 was archived", bob, "")
@@ -242,155 +192,128 @@ func TestTaskChanged(t *testing.T) {
 
 // teamReadersStub answers the fan-out's reads from fixed values.
 type teamReadersStub struct {
-	readers   []base.TeamReader
+	readers   []teamrepo.TeamReader
 	err       error
 	infoErr   error
 	listCalls int
 	infoCalls int
 }
 
-func (s *teamReadersStub) ListTeamReaders(context.Context, int64) ([]base.TeamReader, error) {
+func (s *teamReadersStub) ListTeamReaders(context.Context, int64) ([]teamrepo.TeamReader, error) {
 	s.listCalls++
 	return s.readers, s.err
 }
 
-func (s *teamReadersStub) TeamWorkspaceInfo(_ context.Context, workspaceID int64) (base.TeamWorkspaceRow, error) {
+func (s *teamReadersStub) TeamWorkspaceInfo(_ context.Context, workspaceID int64) (teamrepo.TeamWorkspaceRow, error) {
 	s.infoCalls++
-	return base.TeamWorkspaceRow{ID: workspaceID, SharedName: "g", OwnerName: "Alice"}, s.infoErr
+	return teamrepo.TeamWorkspaceRow{ID: workspaceID, SharedName: "g", OwnerName: "Alice"}, s.infoErr
 }
 
-func (s *teamReadersStub) ListTeamMembers(context.Context, int64) ([]base.TeamMemberWithUser, error) {
+func (s *teamReadersStub) ListTeamMembers(context.Context, int64) ([]teamrepo.TeamMemberWithUser, error) {
 	return nil, nil
-}
-
-// fixedLive is busLive with LiveTask answering lt and err, counting reads.
-func fixedLive(bus *eventbus.Bus, lt addon.LiveTask, err error, reads *int) Live {
-	live := busLive(bus, nil)
-	live.LiveTask = func(context.Context, addon.Event) (addon.LiveTask, error) {
-		*reads++
-		return lt, err
-	}
-	return live
 }
 
 // With no account stream open nothing is read; a failed read sends nothing;
 // a workspace that cannot be read sends nothing to anyone; a task gone, or
 // moved away, sends nothing.
 func TestTaskChanged_Failures(t *testing.T) {
-	task, _ := json.Marshal(view.Task{ID: "x"})
+	task := []byte(`{"id":"x"}`)
 	updated := addon.LiveTask{Type: "task.updated", WorkspaceID: 100, Payload: task}
 	ev := addon.Event{Type: "task.updated", WorkspaceID: 100, Resource: "task", ResourceID: 1}
 	var reads int
 
-	bus := eventbus.New()
-	repo := &teamReadersStub{readers: []base.TeamReader{{TeamID: 10, UserID: 2}}}
-	page := bus.Subscribe(100, "")
-	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
-	if repo.listCalls != 0 || reads != 0 || len(drain(t, page)) != 0 {
+	p := newPages()
+	repo := &teamReadersStub{readers: []teamrepo.TeamReader{{TeamID: 10, UserID: 2}}}
+	TaskChanged(context.Background(), repo, p.live(fixedTask(updated, nil, &reads)), ev)
+	if repo.listCalls != 0 || reads != 0 || len(p.sent) != 0 {
 		t.Errorf("with no account stream open: %d reads of the readers, %d of the task", repo.listCalls, reads)
 	}
 
-	bob := bus.Subscribe(0, monoflake.ID(2).String())
+	const bob, carol = int64(2), int64(4)
+	p.opens(bob)
 	repo.err = errors.New("database unavailable")
-	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
-	if got := drain(t, bob); repo.listCalls != 1 || len(got) != 0 || reads != 0 {
+	TaskChanged(context.Background(), repo, p.live(fixedTask(updated, nil, &reads)), ev)
+	if got := p.drain(t, bob); repo.listCalls != 1 || len(got) != 0 || reads != 0 {
 		t.Errorf("a failed read of the readers sent %v", got)
 	}
 
 	// No reader listening reads no task.
-	repo.err, repo.readers = nil, []base.TeamReader{{TeamID: 10, UserID: 9}}
-	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
+	repo.err, repo.readers = nil, []teamrepo.TeamReader{{TeamID: 10, UserID: 9}}
+	TaskChanged(context.Background(), repo, p.live(fixedTask(updated, nil, &reads)), ev)
 	if reads != 0 {
 		t.Errorf("with no reader listening the task was read %d times", reads)
 	}
 
-	repo.readers = []base.TeamReader{{TeamID: 10, UserID: 2}}
-	for name, live := range map[string]Live{
-		"a task gone":          fixedLive(bus, addon.LiveTask{}, addon.ErrNotFound, &reads),
-		"a failed task read":   fixedLive(bus, addon.LiveTask{}, errors.New("database unavailable"), &reads),
-		"a task moved away":    fixedLive(bus, addon.LiveTask{Type: "task.updated", WorkspaceID: 101, Payload: task}, nil, &reads),
-		"no change of a task":  fixedLive(bus, addon.LiveTask{}, nil, &reads),
-		"a payload not a task": fixedLive(bus, addon.LiveTask{Type: "task.updated", WorkspaceID: 100, Payload: []byte("[]")}, nil, &reads),
+	repo.readers = []teamrepo.TeamReader{{TeamID: 10, UserID: bob}}
+	for name, lt := range map[string]func(context.Context, addon.Event) (addon.LiveTask, error){
+		"a task gone":          fixedTask(addon.LiveTask{}, addon.ErrNotFound, &reads),
+		"a failed task read":   fixedTask(addon.LiveTask{}, errors.New("database unavailable"), &reads),
+		"a task moved away":    fixedTask(addon.LiveTask{Type: "task.updated", WorkspaceID: 101, Payload: task}, nil, &reads),
+		"no change of a task":  fixedTask(addon.LiveTask{}, nil, &reads),
+		"a payload not a task": fixedTask(addon.LiveTask{Type: "task.updated", WorkspaceID: 100, Payload: []byte("[]")}, nil, &reads),
 	} {
-		TaskChanged(context.Background(), repo, live, ev)
-		if got := drain(t, bob); len(got) != 0 {
+		TaskChanged(context.Background(), repo, p.live(lt), ev)
+		if got := p.drain(t, bob); len(got) != 0 {
 			t.Errorf("%s sent %v", name, got)
 		}
 	}
 	// An event of no task's is no business of the fan-out.
 	before := repo.listCalls
-	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), addon.Event{Type: "pano.updated", WorkspaceID: 100, Resource: "pano"})
+	TaskChanged(context.Background(), repo, p.live(fixedTask(updated, nil, &reads)), addon.Event{Type: "pano.updated", WorkspaceID: 100, Resource: "pano"})
 	if repo.listCalls != before {
 		t.Error("a Pano event read the team readers")
 	}
 
 	repo.infoErr = errors.New("database unavailable")
-	repo.readers = []base.TeamReader{{TeamID: 10, UserID: 2}, {TeamID: 20, UserID: 2}}
-	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
-	if got := drain(t, bob); len(got) != 0 || repo.infoCalls != 1 {
+	repo.readers = []teamrepo.TeamReader{{TeamID: 10, UserID: bob}, {TeamID: 20, UserID: bob}}
+	TaskChanged(context.Background(), repo, p.live(fixedTask(updated, nil, &reads)), ev)
+	if got := p.drain(t, bob); len(got) != 0 || repo.infoCalls != 1 {
 		t.Errorf("a failed read of the workspace sent %v after %d reads, want nothing after one", got, repo.infoCalls)
 	}
 
 	// Readers in two teams read the workspace once; one with no stream open
 	// is passed over; an event that carries no task is sent as it is.
 	repo.infoErr, repo.infoCalls = nil, 0
-	repo.readers = []base.TeamReader{{TeamID: 10, UserID: 2}, {TeamID: 20, UserID: 4}, {TeamID: 10, UserID: 6}}
-	carol := bus.Subscribe(0, monoflake.ID(4).String())
-	TaskChanged(context.Background(), repo, fixedLive(bus, updated, nil, &reads), ev)
-	b, c := drain(t, bob), drain(t, carol)
+	repo.readers = []teamrepo.TeamReader{{TeamID: 10, UserID: bob}, {TeamID: 20, UserID: carol}, {TeamID: 10, UserID: 6}}
+	p.opens(carol)
+	TaskChanged(context.Background(), repo, p.live(fixedTask(updated, nil, &reads)), ev)
+	b, c := p.drain(t, bob), p.drain(t, carol)
 	if len(b) != 1 || len(c) != 1 || b[0].Payload["sharedName"] != "g" || c[0].Payload["sharedName"] != "g" || c[0].Type != "team.task.updated" ||
 		c[0].TeamID != monoflake.ID(20).String() || repo.infoCalls != 1 {
 		t.Errorf("Bob got %v, Carol %v, after %d reads of the workspace", b, c, repo.infoCalls)
 	}
 	deleted := addon.LiveTask{Type: "task.deleted", WorkspaceID: 100, Payload: []byte(`{"id":"x"}`)}
-	TaskChanged(context.Background(), repo, fixedLive(bus, deleted, nil, &reads), ev)
-	if b := drain(t, bob); len(b) != 1 || b[0].Type != "team.task.deleted" || b[0].Payload["id"] != "x" || repo.infoCalls != 1 {
+	TaskChanged(context.Background(), repo, p.live(fixedTask(deleted, nil, &reads)), ev)
+	if b := p.drain(t, bob); len(b) != 1 || b[0].Type != "team.task.deleted" || b[0].Payload["id"] != "x" || repo.infoCalls != 1 {
 		t.Errorf("a delete sent Bob %v after %d reads", b, repo.infoCalls)
 	}
 }
 
 // Run tells teammates of each event until the events end.
 func TestRun(t *testing.T) {
-	bus := eventbus.New()
-	bob := bus.Subscribe(0, monoflake.ID(2).String())
+	p := newPages()
+	p.opens(2)
 	var reads int
-	repo := &teamReadersStub{readers: []base.TeamReader{{TeamID: 10, UserID: 2}}}
+	repo := &teamReadersStub{readers: []teamrepo.TeamReader{{TeamID: 10, UserID: 2}}}
 	deleted := addon.LiveTask{Type: "task.deleted", WorkspaceID: 100, Payload: []byte(`{"id":"x"}`)}
 	events := make(chan addon.Event, 2)
 	events <- addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 1}
 	events <- addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 2}
 	close(events)
-	Run(context.Background(), repo, fixedLive(bus, deleted, nil, &reads), events)
-	if got := drain(t, bob); len(got) != 2 || reads != 2 {
+	Run(context.Background(), repo, p.live(fixedTask(deleted, nil, &reads)), events)
+	if got := p.drain(t, 2); len(got) != 2 || reads != 2 {
 		t.Errorf("Run sent %v after %d reads", got, reads)
 	}
 }
 
-// remoteForwarder stands in for cluster mode: every user's pages are on
-// another instance, and the events offered for them are kept.
-type remoteForwarder struct{ offered []string }
-
-func (*remoteForwarder) Elsewhere(string) bool { return true }
-func (f *remoteForwarder) Offer(_ int64, userID string, _ []byte) {
-	f.offered = append(f.offered, userID)
-}
-
-// In cluster mode a teammate whose pages are on another instance is still
-// sent a team's task and skill events, for the bus to forward: no page
-// open here is no reason to skip them.
-func TestTeamEventsReachTeammatesElsewhere(t *testing.T) {
-	bus := eventbus.New()
-	fwd := &remoteForwarder{}
-	bus.Forward(fwd)
-	var reads int
-	repo := &teamReadersStub{readers: []base.TeamReader{{TeamID: 10, UserID: 2}}}
-	deleted := addon.LiveTask{Type: "task.deleted", WorkspaceID: 100, Payload: []byte(`{"id":"x"}`)}
-	TaskChanged(context.Background(), repo, fixedLive(bus, deleted, nil, &reads), addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 1})
-	members := &fakeTeamMembers{members: []base.TeamMemberWithUser{{TeamMember: model.TeamMember{UserID: 4}}}}
-	SkillChanged(context.Background(), members, busLive(bus, nil), teamentity.CountTeamSkillCreate, 11, 50)
-	if want := []string{monoflake.ID(2).String(), monoflake.ID(4).String()}; strings.Join(fwd.offered, ",") != strings.Join(want, ",") {
-		t.Errorf("offered %v, want %v", fwd.offered, want)
-	}
+// taskJSON is each task as the server's task view sends it.
+var taskJSON = map[string]string{
+	"t1": `{"id":"t1","createdAt":"0001-01-01T00:00:00Z","updatedAt":"0001-01-01T00:00:00Z","workspaceId":"","createdBy":"","assignee":"","status":"ongoing",` +
+		`"title":"ship","body":"","attachments":[{"id":"f1","filename":"a.html","mimeType":"","data":"","url":"/storage/a"},{"id":"f2","filename":"b.png","mimeType":"","data":""}],` +
+		`"messages":[{"id":"m1","createdAt":"0001-01-01T00:00:00Z","taskId":"","userId":"","sender":"","text":"see","attachments":[{"id":"f3","filename":"","mimeType":"","data":"","url":"/storage/c"}]},` +
+		`{"id":"m2","createdAt":"0001-01-01T00:00:00Z","taskId":"","userId":"","sender":"","text":"no files"}],"sortOrder":0,"allowAllCommands":false,"clearContext":false}`,
+	"t2": `{"id":"t2","createdAt":"0001-01-01T00:00:00Z","updatedAt":"0001-01-01T00:00:00Z","workspaceId":"","createdBy":"","assignee":"","status":"","title":"bare","body":"",` +
+		`"sortOrder":0,"allowAllCommands":false,"clearContext":false}`,
 }
 
 // teamTaskJSON is each task's team JSON as the server's own API mapper gave
@@ -408,14 +331,10 @@ var teamTaskJSON = map[string]string{
 // A task's team JSON is the one the server's API mapper gave it, field for
 // field: its owner, its shared name and the team's file links.
 func TestTeamTaskIsTheMappersTeamTask(t *testing.T) {
-	task := view.Task{ID: "t1", Title: "ship", Status: "ongoing",
-		Attachments: []view.Attachment{{ID: "f1", Filename: "a.html", URL: "/storage/a"}, {ID: "f2", Filename: "b.png"}},
-		Messages:    []view.Message{{ID: "m1", Text: "see", Attachments: []view.Attachment{{ID: "f3", URL: "/storage/c"}}}, {ID: "m2", Text: "no files"}}}
 	w := teamrepo.TeamWorkspaceRow{ID: 100, Name: "fork", ForkOfID: 99, SharedName: "backend", UserID: 7, OwnerName: "Alice", OwnerPicture: "p.png"}
-	for _, tk := range []view.Task{task, {ID: "t2", Title: "bare"}} {
-		raw, _ := json.Marshal(tk)
+	for _, id := range []string{"t1", "t2"} {
 		var in map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &in); err != nil {
+		if err := json.Unmarshal([]byte(taskJSON[id]), &in); err != nil {
 			t.Fatal(err)
 		}
 		got, err := teamapi.FromTaskViewToTeamTaskView(in, teamWorkspace(w), 10)
@@ -423,19 +342,18 @@ func TestTeamTaskIsTheMappersTeamTask(t *testing.T) {
 			t.Fatal(err)
 		}
 		gotJSON, _ := json.Marshal(got)
-		wantJSON := []byte(teamTaskJSON[tk.ID])
+		wantJSON := []byte(teamTaskJSON[id])
 		var g, wnt any
 		_ = json.Unmarshal(gotJSON, &g)
 		_ = json.Unmarshal(wantJSON, &wnt)
 		if !reflect.DeepEqual(g, wnt) {
-			t.Errorf("%s:\n got %s\nwant %s", tk.ID, gotJSON, wantJSON)
+			t.Errorf("%s:\n got %s\nwant %s", id, gotJSON, wantJSON)
 		}
 	}
 	// The task the server sent is left as it was: one event goes to several
 	// teams.
-	raw, _ := json.Marshal(task)
 	var in map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &in)
+	_ = json.Unmarshal([]byte(taskJSON["t1"]), &in)
 	before := string(in["attachments"])
 	if _, err := teamapi.FromTaskViewToTeamTaskView(in, teamWorkspace(w), 10); err != nil || string(in["attachments"]) != before || in["owner"] != nil {
 		t.Errorf("the server's task was changed: %s (%v)", in["attachments"], err)

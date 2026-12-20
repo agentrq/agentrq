@@ -8,8 +8,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // A team workspace's mission and note are read and set by any member, or
@@ -17,17 +18,17 @@ import (
 // gets them.
 func TestTeamWorkspaceTextRoutes(t *testing.T) {
 	app, db := teamServer(t, 10)
-	db.Model(&model.Workspace{}).Where("id = 100").Updates(map[string]any{"description": "Alice's mission.", "self_learning_loop_note": "Alice's note."})
+	db.Model(&workspaceRow{}).Where("id = 100").Updates(map[string]any{"description": "Alice's mission.", "self_learning_loop_note": "Alice's note."})
 	status, body := call(t, app, aliceID, http.MethodPost, "/teams", `{"name":"core"}`)
 	expectStatus(t, "creating a team", status, http.StatusCreated, body)
 	team, _ := body["id"].(string)
-	db.Create(&model.TeamMember{ID: 9001, TeamID: monoflake.IDFromBase62(team).Int64(), UserID: 2})
+	db.Create(&teammodel.TeamMember{ID: 9001, TeamID: monoflake.IDFromBase62(team).Int64(), UserID: 2})
 
 	status, body = call(t, app, aliceID, http.MethodPut, "/workspaces/"+wsID+"/shares/"+team, `{"version":1,"teamSelfLearningNote":false}`)
 	if status != http.StatusOK || body["teamMission"] != true || body["teamSelfLearningNote"] != false {
 		t.Fatalf("sharing answered %d %v", status, body)
 	}
-	var tw model.TeamWorkspace
+	var tw teammodel.TeamWorkspace
 	db.First(&tw)
 	path := "/teams/" + team + "/team-workspaces/" + monoflake.ID(tw.ID).String()
 
