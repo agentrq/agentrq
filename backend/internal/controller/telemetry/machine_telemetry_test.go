@@ -30,7 +30,7 @@ func TestMachineActionsPersistWithDistinctIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open database: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Telemetry{}); err != nil {
+	if err := db.AutoMigrate(&model.Telemetry{}, &model.TelemetryAddOnAction{}); err != nil {
 		t.Fatalf("failed to migrate: %v", err)
 	}
 

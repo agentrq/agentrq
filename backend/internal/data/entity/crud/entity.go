@@ -1041,6 +1041,9 @@ type (
 		// Hook labels a hook action on Prometheus: a built-in hook's name,
 		// "custom" for an account's own, "unknown" when it is not known.
 		Hook string `json:"hook,omitempty"`
+		// NotStored counts the event on Prometheus only, never in the
+		// database: an add-on's count of a failure.
+		NotStored bool `json:"notStored,omitempty"`
 	}
 
 	// Push subscription entities

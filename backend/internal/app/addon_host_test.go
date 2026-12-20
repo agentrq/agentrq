@@ -570,9 +570,11 @@ func TestAddOnCount(t *testing.T) {
 	s := addOnServices{pubsub: bus}
 	s.count(context.Background(), "notes", addon.Count{Action: "add", UserID: 7, WorkspaceID: 5, Actor: "human"})
 	s.count(entity.WithOrigin(context.Background(), entity.OriginMCP), "notes", addon.Count{Action: "sync"})
+	s.count(context.Background(), "notes", addon.Count{Action: "push", Outcome: "failed", NotStored: true})
 	want := []entity.CRUDEvent{
 		{Action: entity.ActionAddOn, SubAction: "notes.add", UserID: 7, WorkspaceID: 5, ResourceType: entity.ResourceAddOn, Actor: entity.ActorHuman, Origin: entity.OriginAPI},
 		{Action: entity.ActionAddOn, SubAction: "notes.sync", ResourceType: entity.ResourceAddOn, Origin: entity.OriginMCP},
+		{Action: entity.ActionAddOn, SubAction: "notes.push.failed", ResourceType: entity.ResourceAddOn, Origin: entity.OriginAPI, NotStored: true},
 	}
 	if !slices.Equal(bus.published, want) {
 		t.Errorf("published %+v", bus.published)
@@ -630,11 +632,11 @@ func TestAddOnHostDataDir(t *testing.T) {
 
 func TestAddOnTelemetry(t *testing.T) {
 	withAddOns(t,
-		addon.AddOn{Name: "notes", Block: "notes", Build: probeBuild, Telemetry: []addon.TelemetryAction{{Name: "add"}, {Name: "sync", NotStored: true}}},
+		addon.AddOn{Name: "notes", Block: "notes", Build: probeBuild, Telemetry: []addon.TelemetryAction{{Name: "add"}, {Name: "sync", NotStored: true, Outcomes: []string{"ok"}}}},
 		addon.AddOn{Name: "quiet", Block: "quiet", Build: probeBuild},
 	)
 	got := addOnTelemetry()
-	if len(got) != 2 || got[0].Label != "notes.add" || got[0].NotStored || got[1].Label != "notes.sync" || !got[1].NotStored {
+	if len(got) != 2 || got[0].Label != "notes.add" || got[0].NotStored || got[1].Label != "notes.sync" || !got[1].NotStored || !slices.Equal(got[1].Outcomes, []string{"ok"}) {
 		t.Errorf("telemetry %+v", got)
 	}
 }

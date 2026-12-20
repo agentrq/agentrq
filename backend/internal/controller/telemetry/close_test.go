@@ -26,7 +26,7 @@ func TestClose_DrainsAndFlushes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Telemetry{}); err != nil {
+	if err := db.AutoMigrate(&model.Telemetry{}, &model.TelemetryAddOnAction{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 

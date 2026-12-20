@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -44,11 +45,13 @@ type (
 		AddOnTools map[string]string
 	}
 
-	// AddOnAction is an add-on's action: its label, and whether it is
-	// counted on Prometheus only.
+	// AddOnAction is an add-on's action: its label, whether it is counted
+	// on Prometheus only, and the outcomes a count of it may carry, each
+	// counted under <label>.<outcome>.
 	AddOnAction struct {
 		Label     string
 		NotStored bool
+		Outcomes  []string
 	}
 
 	Controller interface {
@@ -78,6 +81,11 @@ type (
 		notStored  map[fmt.Stringer]struct{}
 		// addOnTools are Params.AddOnTools.
 		addOnTools map[string]string
+		// addOnLabels are the add-on actions' labels, an outcome's too, to
+		// the action's own; addOnIDs their ids in the registry, which Start
+		// fills before it counts anything.
+		addOnLabels map[string]string
+		addOnIDs    map[string]uint8
 
 		// seenClients caches MCPClient IDs already persisted so recordMCPClient
 		// doesn't hit the DB for every single event from an already-known client.
@@ -108,10 +116,18 @@ func New(p Params) Controller {
 		notStored:   maps.Clone(notStored),
 		addOnTools:  p.AddOnTools,
 	}
+	c.addOnLabels = map[string]string{}
 	for _, a := range p.AddOnActions {
-		c.subActions[entity.ActionAddOn] = append(c.subActions[entity.ActionAddOn], a.Label)
-		if a.NotStored {
-			c.notStored[crudSubAction{entity.ActionAddOn, a.Label}] = struct{}{}
+		labels := []string{a.Label}
+		for _, o := range a.Outcomes {
+			labels = append(labels, a.Label+"."+o)
+		}
+		for _, l := range labels {
+			c.addOnLabels[l] = a.Label
+			c.subActions[entity.ActionAddOn] = append(c.subActions[entity.ActionAddOn], l)
+			if a.NotStored {
+				c.notStored[crudSubAction{entity.ActionAddOn, l}] = struct{}{}
+			}
 		}
 	}
 	if p.Registerer != nil {
@@ -228,6 +244,11 @@ func (c *controller) enqueue(t model.Telemetry, action, tool fmt.Stringer) {
 
 // enqueueHook is enqueue for an action counted under a hook label too.
 func (c *controller) enqueueHook(t model.Telemetry, action, tool fmt.Stringer, hook string) {
+	c.count(t, action, tool, hook, true)
+}
+
+// count is enqueueHook, storing nothing unless store.
+func (c *controller) count(t model.Telemetry, action, tool fmt.Stringer, hook string, store bool) {
 	if c.actions != nil {
 		if hook != "" {
 			c.primeHook(hook)
@@ -236,13 +257,18 @@ func (c *controller) enqueueHook(t model.Telemetry, action, tool fmt.Stringer, h
 	}
 	_, skip := c.notStored[action]
 	_, skipSub := c.notStored[tool]
-	if c.skipStorage || skip || skipSub {
+	if c.skipStorage || skip || skipSub || !store {
 		return
 	}
 	c.queue <- t
 }
 
 func (c *controller) Start(ctx context.Context) error {
+	// Telemetry never holds the server back: unread, an add-on's counts
+	// are stored as unknown until the next start.
+	if err := c.registerAddOnActions(ctx); err != nil {
+		zlog.Warn().Err(err).Msg("[telemetry] failed to register the add-on actions: their counts are stored as unknown")
+	}
 	// Subscribe to Topic 0 (CRUD Events)
 	crudRes, err := c.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD})
 	if err != nil {
@@ -307,13 +333,19 @@ func (c *controller) recordCRUD(event entity.CRUDEvent) {
 	if !ok {
 		return
 	}
-	c.enqueueHook(model.Telemetry{
+	sub := c.crudSub(event.Action, event.SubAction)
+	t := model.Telemetry{
 		UserID:      event.UserID,
 		WorkspaceID: event.WorkspaceID,
 		OccurredAt:  time.Now().Unix(),
 		Action:      action,
 		Actor:       uint8(event.Actor),
-	}, event.Action, c.crudSub(event.Action, event.SubAction), hookLabel(event))
+	}
+	// An add-on's count is stored as the add-on action it was.
+	if event.Action == entity.ActionAddOn {
+		t.SubActionID = c.addOnIDs[c.addOnLabels[sub.name]]
+	}
+	c.count(t, event.Action, sub, hookLabel(event), !event.NotStored)
 	// A scheduled task is also a task create.
 	if event.Action == entity.ActionTaskFromScheduled {
 		c.enqueue(model.Telemetry{
@@ -948,4 +980,61 @@ func (c *controller) worker() {
 func (c *controller) Close() {
 	c.closeOnce.Do(func() { close(c.stop) })
 	c.wg.Wait()
+}
+
+// addOnActionPrefix starts an add-on action's name in the registry:
+// addon.<add-on>.<action>.
+const addOnActionPrefix = "addon."
+
+// registerAddOnActions gives every add-on action an id in the registry, one
+// never given before, and reads them all: an action already there keeps its
+// own, and one no add-on lists any more keeps its id for good. Instances
+// starting together may race for an id: each takes what it can and reads
+// again until every action has one. Past the last id an action is stored as
+// unknown. With no database, or storage off, nothing is stored to name.
+func (c *controller) registerAddOnActions(ctx context.Context) error {
+	c.addOnIDs = map[string]uint8{}
+	if c.db == nil || c.skipStorage {
+		return nil
+	}
+	var labels []string
+	for _, l := range c.addOnLabels {
+		if !slices.Contains(labels, l) {
+			labels = append(labels, l)
+		}
+	}
+	slices.Sort(labels)
+	db := c.db.Conn(ctx)
+	for range 5 {
+		var rows []model.TelemetryAddOnAction
+		if err := db.Order("id").Find(&rows).Error; err != nil {
+			return err
+		}
+		next := 1
+		for _, r := range rows {
+			if strings.HasPrefix(r.Name, addOnActionPrefix) {
+				c.addOnIDs[strings.TrimPrefix(r.Name, addOnActionPrefix)] = r.ID
+			}
+			next = max(next, int(r.ID)+1)
+		}
+		var missing []model.TelemetryAddOnAction
+		for _, l := range labels {
+			if _, ok := c.addOnIDs[l]; ok {
+				continue
+			}
+			if next > math.MaxUint8 {
+				zlog.Warn().Str("action", l).Msg("[telemetry] no id is left for an add-on action: it is stored as unknown")
+				continue
+			}
+			missing = append(missing, model.TelemetryAddOnAction{ID: uint8(next), Name: addOnActionPrefix + l})
+			next++
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&missing).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
