@@ -21,6 +21,8 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpregistry"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -33,8 +35,6 @@ import (
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
-	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"

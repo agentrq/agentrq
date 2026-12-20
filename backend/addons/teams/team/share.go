@@ -12,8 +12,8 @@ import (
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/audit"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	"github.com/mustafaturan/monoflake"
 )
 

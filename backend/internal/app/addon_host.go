@@ -8,7 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"net/http"
 	"os"
 	"path/filepath"

@@ -194,9 +194,9 @@ type Repository interface {
 	DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) (int64, error)
 
 	// Teams: groups of accounts that read the workspaces their members share
-	// with them. controller/team checks who may do what, except the rules a
-	// change committed meanwhile could break: those are checked here, under
-	// the team's lock.
+	// with them. The Teams add-on's team controller checks who may do what,
+	// except the rules a change committed meanwhile could break: those are
+	// checked here, under the team's lock.
 	CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, maxTeams int64, act model.TeamManagementActivity) error
 	GetTeam(ctx context.Context, id int64) (model.Team, error)
 	ListTeamsForUser(ctx context.Context, userID int64) ([]TeamWithCount, error)
