@@ -7,14 +7,14 @@ package base
 import (
 	"context"
 	"errors"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-	"maps"
 	"sort"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -26,11 +26,12 @@ const ErrTeamSkillsChanged = teamrepo.ErrSkillsChanged
 // with UserID one member's, with WorkspaceID one workspace's.
 type TeamSkillsLeaving = teamrepo.SkillsLeaving
 
-// KeepStep is the step of a change that ends the shares sel names which
-// keeps copies, run in the change's transaction at the change's time.
-func KeepStep(sel TeamSkillsLeaving, copies TeamSkillCopies) func(tx *gorm.DB, at time.Time) error {
-	return func(tx *gorm.DB, at time.Time) error { return keepTeamSkills(tx, sel, copies, at) }
-}
+type (
+	// KeptTeamSkill is one workspace's use of one team skill.
+	KeptTeamSkill = teamrepo.KeptSkill
+	// OwnSkillName is one of an account's skill names.
+	OwnSkillName = teamrepo.OwnSkillName
+)
 
 // TeamSkillToKeep is a team skill a workspace whose share is ending is opted
 // into: its owner keeps a copy, on in that workspace.
@@ -41,21 +42,12 @@ type TeamSkillToKeep struct {
 	KeepUserID        int64
 }
 
-// KeptTeamSkill is one workspace's use of one team skill.
-type KeptTeamSkill struct {
-	WorkspaceID int64
-	SkillID     int64
-}
-
-// OwnSkillName is one of an account's skill names.
-type OwnSkillName struct {
-	UserID int64
-	Name   string
-}
-
 // TeamSkillCopies is what the people losing team skills keep, and what it
-// was planned from, which the change checks again under the team's lock.
-// The zero value keeps nothing, and fits only when nothing is to be kept.
+// was planned from, which the change checks again under the team's lock,
+// in the server's own rows. The Teams add-on plans and keeps its own,
+// teamrepo.SkillCopies, through the server's account skills; KeepStep keeps
+// these the same way. The zero value keeps nothing, and fits only when
+// nothing is to be kept.
 type TeamSkillCopies struct {
 	// Kept is every team skill kept, by workspace, with its SkillFileSums.
 	Kept map[KeptTeamSkill]string
@@ -69,8 +61,49 @@ type TeamSkillCopies struct {
 	On []model.WorkspaceSkill
 }
 
+// KeepStep is the step of a change that ends the shares sel names which
+// keeps copies, run in the change's transaction at the change's time:
+// teamrepo.KeepStep, over the server's account skill rows.
+func KeepStep(sel TeamSkillsLeaving, copies TeamSkillCopies) func(tx *gorm.DB, at time.Time) error {
+	c := teamrepo.SkillCopies{Kept: copies.Kept, Names: copies.Names}
+	files := map[int64][]model.SkillFile{}
+	for _, f := range copies.Files {
+		files[f.SkillID] = append(files[f.SkillID], f)
+	}
+	for _, s := range copies.Skills {
+		c.Skills = append(c.Skills, addon.WrittenSkill{ID: s.ID, Rows: keptCopy{skill: s, files: files[s.ID]}})
+	}
+	ids := map[teamrepo.KeepOn]int64{}
+	for _, on := range copies.On {
+		k := teamrepo.KeepOn{UserID: on.UserID, SkillID: on.SkillID, WorkspaceID: on.WorkspaceID}
+		c.On, ids[k] = append(c.On, k), on.ID
+	}
+	return teamrepo.KeepStep(sel, c, addon.AccountSkills{
+		Sums: AccountSkillSums,
+		Create: func(tx *gorm.DB, w addon.WrittenSkill) error {
+			rows := w.Rows.(keptCopy)
+			err := CreateAccountSkills(tx, []model.Skill{rows.skill}, rows.files)
+			if errors.Is(err, ErrSkillNameTaken) {
+				return addon.ErrSkillNameTaken
+			}
+			return err
+		},
+		TurnOn: func(tx *gorm.DB, userID, skillID, workspaceID int64) error {
+			k := teamrepo.KeepOn{UserID: userID, SkillID: skillID, WorkspaceID: workspaceID}
+			return TurnOnAccountSkills(tx, []model.WorkspaceSkill{{ID: ids[k], UserID: userID, SkillID: skillID, WorkspaceID: workspaceID}})
+		},
+	})
+}
+
+// keptCopy is a new account skill of a TeamSkillCopies, with its files.
+type keptCopy struct {
+	skill model.Skill
+	files []model.SkillFile
+}
+
 // SkillFileSums is a skill's files by path and content, in one string: two
-// skills are the same when theirs are equal.
+// skills are the same when theirs are equal. teamrepo.SkillFileSums is the
+// same for its rows.
 func SkillFileSums(files []model.SkillFile) string {
 	lines := make([]string, len(files))
 	for i, f := range files {
@@ -90,115 +123,15 @@ func OwnSkillSums(s model.Skill, files []model.SkillFile) string {
 	return "+" + SkillFileSums(files)
 }
 
-// teamSkillsLeaving selects the team skills the workspaces of the ending
-// shares are opted into, while their owners are in the team and they are
-// not archived.
-func teamSkillsLeaving(db *gorm.DB, sel TeamSkillsLeaving) *gorm.DB {
-	q := db.Table("addon_teams_workspace_shares AS sh").
-		Select("skills.*, tw.name AS team_workspace_name, sh.workspace_id AS keep_workspace_id, w.user_id AS keep_user_id").
-		Joins("JOIN workspaces AS w ON w.id = sh.workspace_id AND w.archived_at IS NULL").
-		Joins("JOIN addon_teams_members AS m ON m.team_id = sh.team_id AND m.user_id = w.user_id").
-		Joins("JOIN addon_teams_workspaces AS tw ON tw.id = sh.team_workspace_id").
-		Joins("JOIN skills ON skills.team_workspace_id = sh.team_workspace_id").
-		Joins("LEFT JOIN addon_teams_skill_choices AS choice ON choice.skill_id = skills.id AND choice.workspace_id = sh.workspace_id").
-		Where("sh.team_id = ?", sel.TeamID).
-		Where(teamSkillOn, false, false)
-	if sel.UserID != 0 {
-		q = q.Where("sh.user_id = ?", sel.UserID)
-	}
-	if sel.WorkspaceID != 0 {
-		q = q.Where("sh.workspace_id = ?", sel.WorkspaceID)
-	}
-	return q.Order("w.user_id ASC, skills.name ASC, tw.id ASC, sh.workspace_id ASC")
-}
-
-// ListTeamSkillsToKeep lists the team skills the people losing them keep:
-// every one a workspace of the ending shares is opted into.
+// ListTeamSkillsToKeep forwards to teamrepo.
 func (r *repository) ListTeamSkillsToKeep(ctx context.Context, sel TeamSkillsLeaving) ([]TeamSkillToKeep, error) {
-	rows := []TeamSkillToKeep{}
-	err := teamSkillsLeaving(r.conn(ctx), sel).Scan(&rows).Error
-	return rows, err
-}
-
-// fileSumsOf is each skill's SkillFileSums.
-func fileSumsOf(tx *gorm.DB, skillIDs []int64) (map[int64]string, error) {
-	var files []model.SkillFile
-	if err := tx.Where("skill_id IN ?", skillIDs).Find(&files).Error; err != nil {
-		return nil, err
-	}
-	bySkill := map[int64][]model.SkillFile{}
-	for _, f := range files {
-		bySkill[f.SkillID] = append(bySkill[f.SkillID], f)
-	}
-	out := make(map[int64]string, len(skillIDs))
-	for _, id := range skillIDs {
-		out[id] = SkillFileSums(bySkill[id])
-	}
-	return out, nil
-}
-
-// keptNow is the team skills the ending shares' workspaces are opted into
-// now, as TeamSkillCopies.Kept.
-func keptNow(tx *gorm.DB, sel TeamSkillsLeaving) (map[KeptTeamSkill]string, error) {
-	var rows []TeamSkillToKeep
-	if err := teamSkillsLeaving(tx, sel).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make(map[KeptTeamSkill]string, len(rows))
-	if len(rows) == 0 {
-		return out, nil
-	}
-	ids := make([]int64, len(rows))
-	for i, s := range rows {
-		ids[i] = s.ID
-	}
-	sums, err := fileSumsOf(tx, ids)
+	rows, err := r.teams.ListSkillsToKeep(ctx, sel)
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range rows {
-		out[KeptTeamSkill{WorkspaceID: s.KeepWorkspaceID, SkillID: s.ID}] = sums[s.ID]
+	out := make([]TeamSkillToKeep, len(rows))
+	for i, row := range rows {
+		out[i] = TeamSkillToKeep{Skill: model.Skill(row.Skill), TeamWorkspaceName: row.TeamWorkspaceName, KeepWorkspaceID: row.KeepWorkspaceID, KeepUserID: row.KeepUserID}
 	}
 	return out, nil
-}
-
-// namesNow is each of the names as TeamSkillCopies.Names reads now.
-func namesNow(tx *gorm.DB, names map[OwnSkillName]string) (map[OwnSkillName]string, error) {
-	out := make(map[OwnSkillName]string, len(names))
-	for n := range names {
-		sums, err := AccountSkillSums(tx, n.UserID, n.Name)
-		if err != nil {
-			return nil, err
-		}
-		out[n] = sums
-	}
-	return out, nil
-}
-
-// keepTeamSkills gives the people losing the ending shares' team skills
-// their copies, once the skills and names are still what the copies were
-// planned from. It holds the team's team workspaces first, so no file of
-// their skills changes before the copies commit.
-func keepTeamSkills(tx *gorm.DB, sel TeamSkillsLeaving, c TeamSkillCopies, at time.Time) error {
-	if err := tx.Exec("UPDATE addon_teams_workspaces SET version = version + 1, updated_at = ? WHERE team_id = ?", at, sel.TeamID).Error; err != nil {
-		return err
-	}
-	kept, err := keptNow(tx, sel)
-	if err != nil {
-		return err
-	}
-	names, err := namesNow(tx, c.Names)
-	if err != nil {
-		return err
-	}
-	if !maps.Equal(kept, c.Kept) || !maps.Equal(names, c.Names) {
-		return ErrTeamSkillsChanged
-	}
-	if err := CreateAccountSkills(tx, c.Skills, c.Files); err != nil {
-		if errors.Is(err, ErrSkillNameTaken) {
-			return ErrTeamSkillsChanged
-		}
-		return err
-	}
-	return TurnOnAccountSkills(tx, c.On)
 }

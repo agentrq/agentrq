@@ -445,7 +445,7 @@ func TestImportTeamSkills_FromGitLab(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.importer.res = gitlabResult(importedSkill("review", "Review it."))
-	rs, err := e.c.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "https://gitlab.example/grp/sub/proj"})
+	rs, err := e.ts.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "https://gitlab.example/grp/sub/proj"})
 	if err != nil || len(rs.Imported) != 1 || rs.Imported[0].SourceType != skillSourceGitLab || e.importer.token != "a1" {
 		t.Fatalf("import: %+v, %v, token %q", rs, err, e.importer.token)
 	}

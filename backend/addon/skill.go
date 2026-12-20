@@ -17,6 +17,8 @@ import (
 type SkillRules struct {
 	// FileName is the one file every skill has, SKILL.md.
 	FileName string
+	// MaxNameLength is the longest name a skill may have, in characters.
+	MaxNameLength int
 	// MaxFiles is how many files one skill may hold, FileName among them,
 	// as skills.maxFiles sets it.
 	MaxFiles func() int

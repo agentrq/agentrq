@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
@@ -177,7 +178,12 @@ func newTeamMode(t *testing.T, db *gorm.DB) *teamMode {
 	panoFiles, err := storage.NewNestedPublic(filepath.Join(dir, "pano"), "u")
 	must(err)
 	crudCtrl := crud.New(crud.Params{IDGen: ids, Repository: repo, Storage: atts, SkillStorage: skillFiles, PanoStorage: panoFiles})
-	teams := teamctrl.New(teamctrl.Params{Repository: base.TeamStore(teamConn{db}), Accounts: addonread.New(nil, repo, nil), IDGen: ids, Skills: crud.KeepingSteps{Keeper: crudCtrl}, BaseURL: "https://rq", MaxInvitesPerDay: 5})
+	keeper := teamskill.New(teamskill.Params{
+		Store: base.TeamStore(teamConn{db}), NextID: ids.NextID, Rules: crud.AddOnSkillRules(), Files: crud.AddOnSkillFiles(skillFiles),
+		Accounts: crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return crudCtrl }, ids.NextID),
+		Owner:    crudCtrl.SkillOwner, OwnOn: crudCtrl.OwnSkillsOn,
+	})
+	teams := teamctrl.New(teamctrl.Params{Repository: base.TeamStore(teamConn{db}), Accounts: addonread.New(nil, repo, nil), IDGen: ids, Skills: keeper, BaseURL: "https://rq", MaxInvitesPerDay: 5})
 	tv := teamview.New(teamview.Params{Teams: teams, Tasks: hostTasks{crudCtrl}, Reads: addonread.New(func() addonread.Owner { return crudCtrl }, repo, nil), Repository: base.TeamStore(teamConn{db})})
 
 	// Alice's task with a file, a message and a plan.

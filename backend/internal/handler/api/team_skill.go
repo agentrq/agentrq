@@ -57,7 +57,7 @@ func (h *handler) listWorkspaceTeamSkills() fiber.Handler {
 		rq.UserID = c.Locals("user_id").(string)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.ListWorkspaceTeamSkills(ctx, *rq)
+		rs, err := h.teamSkills.ListWorkspaceTeamSkills(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
@@ -74,7 +74,7 @@ func (h *handler) setWorkspaceTeamSkill() fiber.Handler {
 		rq.UserID = c.Locals("user_id").(string)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.SetWorkspaceTeamSkill(ctx, *rq)
+		rs, err := h.teamSkills.SetWorkspaceTeamSkill(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
@@ -91,7 +91,7 @@ func (h *handler) giveSkillToTeam() fiber.Handler {
 		rq.UserID = c.Locals("user_id").(string)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.GiveSkillToTeam(ctx, *rq)
+		rs, err := h.teamSkills.GiveSkillToTeam(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
@@ -108,7 +108,7 @@ func (h *handler) listTeamWorkspaceSkills() fiber.Handler {
 		rq.UserID = sessionUser(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.ListTeamSkills(ctx, *rq)
+		rs, err := h.teamSkills.ListTeamSkills(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
@@ -125,7 +125,7 @@ func (h *handler) getTeamWorkspaceSkill() fiber.Handler {
 		rq.UserID = sessionUser(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.GetTeamSkill(ctx, *rq)
+		rs, err := h.teamSkills.GetTeamSkill(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
@@ -142,7 +142,7 @@ func (h *handler) getTeamWorkspaceSkillFile() fiber.Handler {
 		rq.UserID = sessionUser(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.GetTeamSkillFile(ctx, *rq)
+		rs, err := h.teamSkills.GetTeamSkillFile(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
@@ -165,7 +165,7 @@ func (h *handler) saveTeamWorkspaceSkillFile() fiber.Handler {
 		rq.UserID = sessionUser(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.SaveTeamSkillFile(ctx, *rq)
+		rs, err := h.teamSkills.SaveTeamSkillFile(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
@@ -182,7 +182,7 @@ func (h *handler) deleteTeamWorkspaceSkillFile() fiber.Handler {
 		rq.UserID = sessionUser(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.DeleteTeamSkillFile(ctx, *rq)
+		rs, err := h.teamSkills.DeleteTeamSkillFile(ctx, *rq)
 		if err != nil {
 			return nil, true, err
 		}
@@ -199,6 +199,6 @@ func (h *handler) deleteTeamWorkspaceSkill() fiber.Handler {
 		rq.UserID = sessionUser(c)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		return nil, true, h.crud.DeleteTeamSkill(ctx, *rq)
+		return nil, true, h.teamSkills.DeleteTeamSkill(ctx, *rq)
 	})
 }

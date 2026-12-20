@@ -26,6 +26,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/team"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamskill"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
@@ -565,7 +566,20 @@ func New(cfg Config) (*App, error) {
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
 	})
-	teamSkills = crudCtrl
+	teamSkillCtrl := teamskill.New(teamskill.Params{
+		Store:          base.TeamStore(db),
+		NextID:         ids.NextID,
+		Rules:          crud.AddOnSkillRules(),
+		Files:          crud.AddOnSkillFiles(skillStorageSvc),
+		ImportSkills:   crud.AddOnSkillImport(func() crud.AddOnSkillImporter { return crudCtrl }),
+		Accounts:       crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return crudCtrl }, ids.NextID),
+		GitSyncChanged: crudCtrl.GitSyncChanged,
+		Owner:          crudCtrl.SkillOwner,
+		OwnOn:          crudCtrl.OwnSkillsOn,
+		Changed:        addonevent.TeamSkillChanged(pubsubSvc),
+		MaxSkills:      func() int { return teamSkillsPerWorkspace },
+	})
+	teamSkills = teamSkillCtrl
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
@@ -592,7 +606,7 @@ func New(cfg Config) (*App, error) {
 		IDGen:                   ids,
 		Count:                   addonevent.TeamCount(pubsubSvc),
 		Emit:                    func(ctx context.Context, e addon.Event) error { return addonevent.Publish(ctx, pubsubSvc, e) },
-		Skills:                  crud.KeepingSteps{Keeper: crudCtrl},
+		Skills:                  teamSkillCtrl,
 		Accounts:                addOnSvc.taskReads(),
 		Mail:                    invitationMail(cfg.Teams.EmailInvites, cfg.SMTP, smtpSvc, addOnSvc),
 		BaseURL:                 cfg.App.BaseURL,
@@ -937,6 +951,7 @@ func New(cfg Config) (*App, error) {
 		Hooks:            hookCtrl,
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
+		TeamSkills:       teamSkillCtrl,
 		AddOnRoutes:      addOnRoutes(addOns),
 		AddOns:           addOnNames(addOns),
 		AppConfig:        cfg.AppConfig,
@@ -1554,6 +1569,10 @@ func smtpMailer(cfg smtp.Config, svc smtp.Service) smtp.Service {
 	return svc
 }
 
+// teamSkillsPerWorkspace is the most skills one team workspace may hold, as
+// teams.maxSkillsPerWorkspace sets it at start.
+var teamSkillsPerWorkspace = teamskill.DefaultSkillsPerWorkspace
+
 // applyLimits sets the memory and skill limits from the config, refusing a
 // value the server could not honour rather than quietly using another.
 func applyLimits(cfg Config) error {
@@ -1565,7 +1584,7 @@ func applyLimits(cfg Config) error {
 	skill.MaxFiles = cmp.Or(cfg.Skills.MaxFiles, skill.DefaultMaxFiles)
 	crud.PanoMaxTTLDays = cmp.Or(cfg.Pano.MaxTTLDays, crud.DefaultPanoMaxTTLDays)
 	crud.PanoDefaultTTLDays = cmp.Or(cfg.Pano.DefaultTTLDays, crud.PanoMaxTTLDays)
-	crud.TeamSkillsPerWorkspace = cmp.Or(cfg.Teams.MaxSkillsPerWorkspace, crud.DefaultTeamSkillsPerWorkspace)
+	teamSkillsPerWorkspace = cmp.Or(cfg.Teams.MaxSkillsPerWorkspace, teamskill.DefaultSkillsPerWorkspace)
 	// Not cmp.Or: 0 is no cap here, not "unset".
 	crud.MachineMaxSessions = cfg.Machines.MaxSessions
 	crud.AccountMaxExportsPerDay = cfg.Account.MaxExportsPerDay
