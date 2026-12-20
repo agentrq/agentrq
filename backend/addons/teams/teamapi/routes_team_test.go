@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package api
+package teamapi
 
 import (
 	"context"
@@ -16,10 +16,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
@@ -78,9 +80,22 @@ func teamApp(ctrl teamctrl.Controller) *fiber.App {
 		c.Locals("user_id", c.Get("X-Test-User"))
 		return c.Next()
 	})
-	h := &handler{router: app.Group("/api/v1"), teams: ctrl}
-	h.registerTeamRoutes()
+	Routes(withHost(Params{Teams: ctrl}))(app.Group("/api/v1"))
 	return app
+}
+
+// withHost is p with the functions the server's addon.Host gives the
+// routes: the server's own.
+func withHost(p Params) Params {
+	p.UserID = func(c fiber.Ctx) string {
+		id, _ := c.Locals("user_id").(string)
+		return id
+	}
+	p.Request = handlerapi.RequestContext
+	p.Audit = handlerapi.AuditOK
+	p.AuditRefused = handlerapi.AuditRefused
+	p.SendFile = func(c fiber.Ctx, f addon.File) error { return handlerapi.SendFile(c, f.MimeType, f.Filename, f.Data) }
+	return p
 }
 
 var (
@@ -302,7 +317,7 @@ func TestTeamRoutes(t *testing.T) {
 
 	// The activity, newest first, a page at a time.
 	status, body = call(t, app, aliceID, http.MethodGet, "/teams/"+team+"/activities", "")
-	actions := list(body, "activities", "action")
+	actions := idsOf(body, "activities", "action")
 	if status != http.StatusOK || body["version"] != float64(10) || !sameList(actions, "member.left", "member.removed", "workspace.unshared",
 		"workspace.shared", "teamWorkspace.created", "invitation.accepted", "invitation.accepted", "member.invited", "member.invited", "team.renamed", "team.created") {
 		t.Errorf("the activity answered %d %v", status, actions)
@@ -323,8 +338,8 @@ func TestTeamRoutes(t *testing.T) {
 			t.Errorf("the activities read %v", acts)
 		}
 	}
-	status, body = call(t, app, aliceID, http.MethodGet, "/teams/"+team+"/activities?limit=2&before="+list(body, "activities", "id")[1], "")
-	if got := list(body, "activities", "action"); status != http.StatusOK || !sameList(got, "workspace.unshared", "workspace.shared") {
+	status, body = call(t, app, aliceID, http.MethodGet, "/teams/"+team+"/activities?limit=2&before="+idsOf(body, "activities", "id")[1], "")
+	if got := idsOf(body, "activities", "action"); status != http.StatusOK || !sameList(got, "workspace.unshared", "workspace.shared") {
 		t.Errorf("the page after the 2nd answered %d %v", status, got)
 	}
 	status, body = call(t, app, aliceID, http.MethodGet, "/teams/"+team+"/activities?before=!", "")
@@ -354,7 +369,7 @@ func TestTeamRevokeDeclineAndTheLastMember(t *testing.T) {
 	status, body = call(t, app, bobID, http.MethodPost, "/invitations/"+bobInvitation+"/decline", "")
 	expectStatus(t, "Bob declining", status, http.StatusNoContent, body)
 	_, body = call(t, app, aliceID, http.MethodGet, "/teams/"+team+"/activities", "")
-	if got := list(body, "activities", "action"); body["version"] != float64(5) ||
+	if got := idsOf(body, "activities", "action"); body["version"] != float64(5) ||
 		!sameList(got, "invitation.declined", "invitation.revoked", "member.invited", "member.invited", "team.created") {
 		t.Errorf("the activity is %v at %v", got, body["version"])
 	}
