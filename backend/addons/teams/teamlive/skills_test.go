@@ -13,7 +13,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -46,18 +46,18 @@ func TestSkillChanged(t *testing.T) {
 	repo := &fakeTeamMembers{members: []base.TeamMemberWithUser{{TeamMember: model.TeamMember{UserID: alice}}, {TeamMember: model.TeamMember{UserID: bob}}}}
 	bus := eventbus.New()
 	live := busLive(bus, nil)
-	SkillChanged(context.Background(), repo, live, entity.CRUDEvent{ResourceType: entity.ResourceTeamSkill, TeamID: team})
+	SkillChanged(context.Background(), repo, live, teamentity.CountTeamSkillCreate, team, 50)
 	if len(repo.asked) != 0 {
 		t.Errorf("with no stream open the team was read (%v)", repo.asked)
 	}
 	a := bus.Subscribe(0, monoflake.ID(alice).String())
 	e := bus.Subscribe(0, monoflake.ID(eve).String())
-	for action, want := range map[entity.Action]string{
-		entity.ActionTeamSkillCreate: "team.skill.created", entity.ActionTeamSkillDelete: "team.skill.deleted",
-		entity.ActionTeamSkillGive: "team.skill.given", entity.ActionTeamSkillOptIn: "team.skill.optedIn",
-		entity.ActionTeamSkillOptOut: "team.skill.optedOut",
+	for action, want := range map[string]string{
+		teamentity.CountTeamSkillCreate: "team.skill.created", teamentity.CountTeamSkillDelete: "team.skill.deleted",
+		teamentity.CountTeamSkillGive: "team.skill.given", teamentity.CountTeamSkillOptIn: "team.skill.optedIn",
+		teamentity.CountTeamSkillOptOut: "team.skill.optedOut",
 	} {
-		SkillChanged(context.Background(), repo, live, entity.CRUDEvent{Action: action, ResourceType: entity.ResourceTeamSkill, ResourceID: 50, TeamID: team})
+		SkillChanged(context.Background(), repo, live, action, team, 50)
 		var got struct {
 			Type    string            `json:"type"`
 			TeamID  string            `json:"teamId"`
@@ -77,7 +77,7 @@ func TestSkillChanged(t *testing.T) {
 	default:
 	}
 	repo.err = errors.New("db down")
-	SkillChanged(context.Background(), repo, live, entity.CRUDEvent{ResourceType: entity.ResourceTeamSkill, TeamID: team})
+	SkillChanged(context.Background(), repo, live, teamentity.CountTeamSkillCreate, team, 50)
 	if got := len(repo.asked); got != 6 {
 		t.Errorf("the team was read %d times, want 6", got)
 	}
@@ -86,8 +86,8 @@ func TestSkillChanged(t *testing.T) {
 		t.Errorf("a failed member list sent %s", line)
 	default:
 	}
-	SkillChanged(context.Background(), repo, live, entity.CRUDEvent{ResourceType: entity.ResourceSkill})
+	SkillChanged(context.Background(), repo, live, teamentity.CountTeamSkillAdd, team, 50)
 	if got := len(repo.asked); got != 6 {
-		t.Error("an account skill's event was taken for a team skill's")
+		t.Error("an action that is no team skill's change was told")
 	}
 }
