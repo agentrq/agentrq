@@ -60,11 +60,6 @@ type Controller interface {
 	ListPanoDocs(ctx context.Context, userID, teamID int64) ([]entity.TeamPanoDoc, error)
 	GetPanoDoc(ctx context.Context, userID, teamID, docID int64) (entity.TeamPanoDocBody, error)
 	GetPanoFile(ctx context.Context, userID, teamID, docID, fileID int64) (*entity.GetAttachmentResponse, error)
-	// GetSharedPanoDoc is a doc shared with any team the user is in, as
-	// their agents read it: GetPanoDoc's, with no file links, since the
-	// public one would outlive the share and an agent has no session for
-	// the team's route.
-	GetSharedPanoDoc(ctx context.Context, userID, docID int64, attachments bool) (entity.PanoDoc, error)
 
 	// ListTeammateMemories is the teammates in the team workspace of one of
 	// the caller's own workspaces, and whether its agent's memory index
@@ -88,12 +83,6 @@ type Teams interface {
 	GetTeam(ctx context.Context, userID, teamID int64) (entity.Team, error)
 	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
 	ListTeamWorkspaces(ctx context.Context, userID, teamID int64) ([]entity.TeamWorkspace, error)
-}
-
-// Owner is the owner's own read of a Pano doc an agent reads, made here as
-// the owner.
-type Owner interface {
-	GetPanoDoc(ctx context.Context, req entity.GetPanoDocRequest) (*entity.GetPanoDocResponse, error)
 }
 
 // Tasks create a task in the caller's workspace as addon.Host's CreateTask
@@ -138,7 +127,6 @@ type Repository interface {
 	MemoryUpdates(ctx context.Context, workspaceIDs []int64) (map[int64]time.Time, error)
 	ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time) ([]base.TeamPanoDocRow, error)
 	PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (base.PanoDocOwner, error)
-	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (base.PanoDocOwner, error)
 }
 
 // Publisher carries telemetry.
@@ -149,7 +137,6 @@ type Publisher interface {
 // Params are a controller's dependencies.
 type Params struct {
 	Teams      Teams
-	Owner      Owner
 	Tasks      Tasks
 	Reads      Reads
 	Repository Repository
@@ -158,7 +145,6 @@ type Params struct {
 
 type controller struct {
 	teams  Teams
-	owner  Owner
 	tasks  Tasks
 	reads  Reads
 	repo   Repository
@@ -167,7 +153,7 @@ type controller struct {
 
 // New returns team mode over p.
 func New(p Params) Controller {
-	return &controller{teams: p.Teams, owner: p.Owner, tasks: p.Tasks, reads: p.Reads, repo: p.Repository, pubsub: p.PubSub}
+	return &controller{teams: p.Teams, tasks: p.Tasks, reads: p.Reads, repo: p.Repository, pubsub: p.PubSub}
 }
 
 func invalid(format string, args ...any) error {

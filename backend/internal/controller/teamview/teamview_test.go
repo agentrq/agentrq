@@ -110,7 +110,7 @@ func newFake() (*fake, Controller) {
 		visible: []entity.TeamWorkspace{{ID: 100, Tasks: true, OwnerID: 1, SharedName: "g", TeamWorkspaceID: 2}},
 		task:    model.Task{ID: 1000, WorkspaceID: 100, Attachments: []byte(`[{"id":"a","filename":"f.txt"}]`)},
 	}
-	return f, New(Params{Teams: f, Owner: f, Tasks: f, Reads: f.reads(), Repository: f, PubSub: f})
+	return f, New(Params{Teams: f, Tasks: f, Reads: f.reads(), Repository: f, PubSub: f})
 }
 
 // Every read passes a failure on, as it is.
@@ -199,7 +199,7 @@ func TestTelemetry(t *testing.T) {
 	}
 
 	// With no publisher nothing is counted, and nothing fails.
-	quiet := New(Params{Teams: f, Owner: f, Tasks: f, Reads: f.reads(), Repository: f})
+	quiet := New(Params{Teams: f, Tasks: f, Reads: f.reads(), Repository: f})
 	if _, err := quiet.CloneTask(ctx, entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
