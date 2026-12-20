@@ -93,7 +93,7 @@ func FromHTTPRequestToImportTeamSkillsRequestEntity(c fiber.Ctx) *entity.ImportT
 }
 
 func fromTeamSkillEntityToView(t entity.TeamSkill) view.TeamWorkspaceSkill {
-	v := view.TeamWorkspaceSkill{Skill: fromEntitySkillToView(t.Skill), TeamID: id62(t.TeamID), TeamWorkspaceID: id62(t.TeamWorkspaceID),
+	v := view.TeamWorkspaceSkill{Skill: fromEntitySkillToView(fromTeamSkillInfo(t.Skill)), TeamID: id62(t.TeamID), TeamWorkspaceID: id62(t.TeamWorkspaceID),
 		TeamWorkspaceName: t.TeamWorkspaceName, On: t.On, Clash: t.Clash}
 	for i, f := range t.Files {
 		v.Files[i].Version = f.Version
@@ -128,7 +128,7 @@ func FromTeamSkillEntitiesToHTTPResponse(ts []entity.TeamSkill) []byte {
 }
 
 func FromTeamSkillFileResponseEntityToHTTPResponse(rs *entity.TeamSkillFileResponse) []byte {
-	f := fromEntitySkillFileToView(rs.File)
+	f := fromEntitySkillFileToView(entity.SkillFile(rs.File))
 	f.Version = rs.File.Version
 	b, _ := json.Marshal(view.TeamWorkspaceSkillFileResponse{Skill: fromTeamSkillEntityToView(rs.Skill), File: f})
 	return b
@@ -150,4 +150,22 @@ func FromImportTeamSkillsResponseEntityToHTTPResponse(rs *entity.ImportTeamSkill
 	}
 	b, _ := json.Marshal(out)
 	return b
+}
+
+// fromTeamSkillInfo is a team skill as the server's own skill, for the
+// views they share.
+func fromTeamSkillInfo(s entity.TeamSkillInfo) entity.Skill {
+	files := make([]entity.SkillFile, len(s.Files))
+	for i, f := range s.Files {
+		files[i] = entity.SkillFile(f)
+	}
+	if s.Files == nil {
+		files = nil
+	}
+	return entity.Skill{
+		ID: s.ID, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Name: s.Name, Description: s.Description,
+		SourceType: s.SourceType, SourceRepo: s.SourceRepo, SourceRef: s.SourceRef, SourceCommit: s.SourceCommit,
+		SourcePath: s.SourcePath, LocallyModified: s.LocallyModified, FileCount: s.FileCount, TotalBytes: s.TotalBytes,
+		Enabled: s.Enabled, WorkspaceIDs: s.WorkspaceIDs, WorkspaceEnabled: s.WorkspaceEnabled, Files: files,
+	}
 }

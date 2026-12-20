@@ -67,7 +67,7 @@ func (f *fakeSkillCrud) GetWorkspaceTeamSkillFile(_ context.Context, req entity.
 	if f.teamOpErr != nil {
 		return nil, f.teamOpErr
 	}
-	return &entity.TeamSkillFileResponse{Skill: *f.team, File: entity.SkillFile{Content: "team " + req.Path, Version: 5}}, nil
+	return &entity.TeamSkillFileResponse{Skill: *f.team, File: entity.TeamSkillFile{Content: "team " + req.Path, Version: 5}}, nil
 }
 
 func (f *fakeSkillCrud) SaveWorkspaceTeamSkillFile(_ context.Context, req entity.SaveWorkspaceTeamSkillFileRequest) (*entity.TeamSkillFileResponse, error) {
@@ -75,7 +75,7 @@ func (f *fakeSkillCrud) SaveWorkspaceTeamSkillFile(_ context.Context, req entity
 	if f.teamOpErr != nil {
 		return nil, f.teamOpErr
 	}
-	return &entity.TeamSkillFileResponse{File: entity.SkillFile{Version: 6}}, nil
+	return &entity.TeamSkillFileResponse{File: entity.TeamSkillFile{Version: 6}}, nil
 }
 
 func (f *fakeSkillCrud) DeleteWorkspaceTeamSkill(_ context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.OptOutTeamSkillResponse, error) {

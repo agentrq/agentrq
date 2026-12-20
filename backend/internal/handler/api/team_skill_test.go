@@ -34,7 +34,7 @@ var tsAt = time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 
 func aTeamSkill() entity.TeamSkill {
 	return entity.TeamSkill{
-		Skill:  entity.Skill{ID: 9, Name: "deploy", Description: "Ship.", SourceType: "manual", FileCount: 1, CreatedAt: tsAt, UpdatedAt: tsAt, Files: []entity.SkillFile{{Path: "SKILL.md", SizeBytes: 3, UpdatedAt: tsAt, Version: 4}}},
+		Skill:  entity.TeamSkillInfo{ID: 9, Name: "deploy", Description: "Ship.", SourceType: "manual", FileCount: 1, CreatedAt: tsAt, UpdatedAt: tsAt, Files: []entity.TeamSkillFile{{Path: "SKILL.md", SizeBytes: 3, UpdatedAt: tsAt, Version: 4}}},
 		TeamID: 1, TeamWorkspaceID: 50, TeamWorkspaceName: "backend", On: true, Clash: true,
 	}
 }
@@ -69,12 +69,12 @@ func (s *teamSkillCrud) GetTeamSkill(_ context.Context, rq entity.TeamSkillsRequ
 
 func (s *teamSkillCrud) GetTeamSkillFile(_ context.Context, rq entity.TeamSkillsRequest) (*entity.TeamSkillFileResponse, error) {
 	s.saw = rq
-	return &entity.TeamSkillFileResponse{Skill: aTeamSkill(), File: entity.SkillFile{Path: rq.Path, Content: "body", Version: 4, UpdatedAt: tsAt}}, s.err
+	return &entity.TeamSkillFileResponse{Skill: aTeamSkill(), File: entity.TeamSkillFile{Path: rq.Path, Content: "body", Version: 4, UpdatedAt: tsAt}}, s.err
 }
 
 func (s *teamSkillCrud) SaveTeamSkillFile(_ context.Context, rq entity.SaveTeamSkillFileRequest) (*entity.TeamSkillFileResponse, error) {
 	s.saw = rq
-	return &entity.TeamSkillFileResponse{Skill: aTeamSkill(), File: entity.SkillFile{Path: "SKILL.md", Version: 5, UpdatedAt: tsAt}}, s.err
+	return &entity.TeamSkillFileResponse{Skill: aTeamSkill(), File: entity.TeamSkillFile{Path: "SKILL.md", Version: 5, UpdatedAt: tsAt}}, s.err
 }
 
 func (s *teamSkillCrud) DeleteTeamSkillFile(_ context.Context, rq entity.TeamSkillsRequest) (*entity.TeamSkill, error) {
@@ -91,8 +91,8 @@ func (s *teamSkillCrud) DeleteTeamSkill(_ context.Context, rq entity.TeamSkillsR
 func (s *teamSkillCrud) ImportTeamSkills(_ context.Context, rq entity.ImportTeamSkillsRequest) (*entity.ImportTeamSkillsResponse, error) {
 	s.saw = rq
 	return &entity.ImportTeamSkillsResponse{
-		Imported: []entity.TeamSkill{aTeamSkill()}, Skipped: []entity.SkillImportSkip{{Name: "big", Reason: "too big"}},
-		Candidates: []entity.SkillImportCandidate{{Name: "ship", Path: "ship", SkillBytes: 7}}, SourceRepo: "o/r", SourceRef: "main",
+		Imported: []entity.TeamSkill{aTeamSkill()}, Skipped: []entity.TeamSkillImportSkip{{Name: "big", Reason: "too big"}},
+		Candidates: []entity.TeamSkillImportCandidate{{Name: "ship", Path: "ship", SkillBytes: 7}}, SourceRepo: "o/r", SourceRef: "main",
 		TooLarge: rq.List,
 	}, s.err
 }
