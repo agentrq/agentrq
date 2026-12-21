@@ -209,6 +209,11 @@ func TestBuild(t *testing.T) {
 	if code, body := call("GET", "/api/v1/teams", ""); code != 200 || !strings.Contains(body, `"name":"core"`) {
 		t.Fatalf("GET /teams after a create answered %d %s", code, body)
 	}
+	// A workspace's team skills go through the built skill controller,
+	// which resolves the workspace as the server's skill routes do.
+	if _, err := parts.WorkspaceSkills.Search(context.Background(), "", 7, ""); !errors.Is(err, errInvalidRequest) {
+		t.Errorf("searching the team skills of no one's workspace = %v, want %v", err, errInvalidRequest)
+	}
 }
 
 // Invitations are mailed only when they go by email and the server sends

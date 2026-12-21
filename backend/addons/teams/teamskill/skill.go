@@ -282,7 +282,7 @@ func (c *controller) writeTeamSkillFile(ctx context.Context, a teamrepo.SkillAcc
 	if err != nil {
 		_ = c.files.Delete(f.StorageID)
 		if errors.Is(err, addon.ErrVersionConflict) {
-			return nil, 0, false, c.skillVersionConflict(ctx, t.ID, name, path, version, true)
+			return nil, 0, false, c.skillVersionConflict(ctx, t.ID, name, path, version)
 		}
 		return nil, 0, false, c.teamSkillErr(err, name)
 	}
