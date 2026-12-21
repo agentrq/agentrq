@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { execFileSync } from 'node:child_process'
+import { buildWasmHooks } from '../lib/wasmhooks.js'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { test, expect } from '../lib/fixtures.js'
@@ -17,7 +17,7 @@ const dist = join(repo, 'wasm-hooks', 'dist')
 // over the server's 4 MB request limit, so this also proves the page's upload
 // is gzipped.
 test.beforeAll(() => {
-  execFileSync('make', ['wasm-hooks'], { cwd: repo, stdio: 'ignore' })
+  buildWasmHooks(repo)
 })
 
 test('the operator adds, upgrades, turns off and deletes a built-in hook', async ({ page }) => {
