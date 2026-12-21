@@ -142,6 +142,9 @@
         <!-- The shell parts' switches, such as Me | Team; see shellParts.js. -->
         <component :is="part.switcher" v-for="part in switchers" :key="part.name"
                    class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
+        <!-- On a server without teams, core's own Me | Team, its Team side a
+             note on AgentRQ Pro; see proEntries.js. -->
+        <ProTeamSwitch v-if="proTeams" class="px-2 mt-3" :collapsed="isCollapsed && !isMobileMenuOpen" />
 
         <div class="space-y-0.5 overflow-y-auto custom-scrollbar flex-1 min-h-0 px-2" :class="{ 'mt-6': isCollapsed && !isMobileMenuOpen }">
           <!-- A page mode's own sidebar, such as a team's, in place of yours. -->
@@ -175,6 +178,9 @@
             </svg>
             <span v-if="!isCollapsed || isMobileMenuOpen">Pano</span>
           </router-link>
+
+          <!-- On a server without projects, a row that opens a note on AgentRQ Pro. -->
+          <ProProjectsRow v-if="proProjects" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
 
           <!-- The task lists and the board, as a team's Tasks: the board when it
                was the last pick, on a screen large enough for it. -->
@@ -586,6 +592,9 @@ import { createHiddenTabNotifier, pageUnattended, showSystemNotification } from 
 import Toast from './components/Toast.vue'
 import DeleteModal from './components/DeleteModal.vue'
 import SidebarWorkspaces from './components/SidebarWorkspaces.vue'
+import ProProjectsRow from './components/ProProjectsRow.vue'
+import ProTeamSwitch from './components/ProTeamSwitch.vue'
+import { PROJECTS_ENTRY, TEAMS_ENTRY, proEntryShown } from './proEntries'
 import { usePageMode } from './composables/usePageMode'
 import { stripMode } from './pageModes'
 import { shellPartsOn, shellSignInPaths } from './shellParts'
@@ -1323,6 +1332,9 @@ const modeParts = computed(() => {
   return mode && (!mode.addOn || (user.value?.addons || []).includes(mode.addOn)) ? (mode.parts || {}) : {}
 })
 const switchers = computed(() => partsOn.value.filter((p) => p.switcher))
+// The Pro entries, on a server that has no such add-on, on or off.
+const proTeams = computed(() => proEntryShown(user.value, TEAMS_ENTRY))
+const proProjects = computed(() => proEntryShown(user.value, PROJECTS_ENTRY))
 const { tasksPage } = useTasksPage()
 // A browser agent's change, such as a team's (createTeam, manageTeam),
 // re-reads what the parts read at sign-in.
