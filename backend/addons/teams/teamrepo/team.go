@@ -162,6 +162,21 @@ func bumpTeam(tx *gorm.DB, teamID int64, at time.Time) error {
 	return nil
 }
 
+// LockTeam holds the team's row until tx ends, as changeTeam does, without
+// moving its version: for a change of another add-on's that must not race
+// a team change, which leaves the team's members and clients as they are.
+// addon.ErrNotFound when the team is gone.
+func LockTeam(tx *gorm.DB, teamID int64) error {
+	res := tx.Exec("UPDATE addon_teams_teams SET id = id WHERE id = ?", teamID)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return addon.ErrNotFound
+	}
+	return nil
+}
+
 // roomForTeam is ErrTeamCapReached when the account is in maxTeams teams or
 // more; 0 is no cap. It locks the account's row first, so two requests
 // adding the account to teams at once count one after the other.
