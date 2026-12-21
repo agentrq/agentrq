@@ -260,6 +260,31 @@ describe('TaskLinksPanel', () => {
     }
   })
 
+  it('shows Jira, Linear and Sentry issues and a Slack message with their marks, opening in a new tab', async () => {
+    const { q, state } = mount({
+      body: '[Login fails](https://acme.atlassian.net/browse/ENG-42) https://linear.app/acme/issue/ENG-7/fix-redirect https://acme.sentry.io/issues/4821/ https://acme.slack.com/archives/C1/p2',
+      messages: [],
+    })
+    await settle()
+    expect(q('task-links-summary').textContent).toBe('· Login fails · ENG-7 · 4821 · acme message')
+    q('task-links-toggle').click()
+    await settle()
+    const issues = [...q('task-links-issue').querySelectorAll('a')]
+    expect(issues.map((a) => a.textContent.trim())).toEqual(['ENG-42Login fails', 'ENG-7fix redirect', '4821acme'])
+    for (const [chip, mark] of [[issues[0], 'jira'], [issues[1], 'linear'], [issues[2], 'sentry']]) {
+      expect(chip.querySelector(`[data-testid="task-links-${mark}"] path`).getAttribute('d')).toBeTruthy()
+      expect(chip.getAttribute('target')).toBe('_blank')
+    }
+    expect(issues[0].getAttribute('href')).toBe('https://acme.atlassian.net/browse/ENG-42')
+    const slack = q('task-links-external').querySelector('a')
+    expect(slack.querySelector('[data-testid="task-links-slack"]')).not.toBeNull()
+    expect(slack.querySelector('[data-testid="task-links-code"]')).toBeNull()
+    expect(slack.querySelector('[data-testid="task-links-title"]').textContent).toBe('acme message')
+    expect(slack.getAttribute('href')).toBe('https://acme.slack.com/archives/C1/p2')
+    slack.click()
+    expect(state.followed).toBe(1)
+  })
+
   it('shows the number first and the repository on the right, cutting only a long repository name', async () => {
     const { q } = mount({ body: 'https://github.com/agentrq/a-very-long-repository-name/pull/12', messages: [] })
     await settle()
