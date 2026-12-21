@@ -73,6 +73,9 @@ type handler struct {
 	revoked       *revokedWorkspaces
 	cimd          auth.CIMDResolver
 	baseURL       string
+	// deployment says which hosts answer MCP at every path, where the OAuth
+	// endpoints are at the root.
+	deployment hosts.Deployment
 	// addOns are the server's, whose tools the setup page lists.
 	addOns AddOns
 }
@@ -120,6 +123,7 @@ func New(p Params) (Handler, error) {
 		tokenSvc:      p.TokenSvc,
 		cimd:          cimd,
 		baseURL:       p.Deployment.AppURL(),
+		deployment:    p.Deployment,
 		addOns:        p.AddOns,
 	}
 	h.revoked = newRevokedWorkspaces(func(ctx context.Context, since time.Time) ([]int64, error) {
@@ -514,7 +518,7 @@ func (h *handler) oauthMetadataHandler() http.Handler {
 
 		// On an MCP host the endpoints are at the root.
 		pathPrefix := "/mcp"
-		if hosts.IsMCP(r.Host) {
+		if h.deployment.IsMCPHost(r.Host) {
 			pathPrefix = ""
 		}
 

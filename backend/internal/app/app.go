@@ -231,6 +231,8 @@ type (
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
 			OpenAIAppsChallenge string `yaml:"openaiAppsChallenge"`
+			// Host is the MCP servers' host in full; empty, mcp.<domain>.
+			Host string `yaml:"host"`
 		} `yaml:"mcp"`
 		// Sentry reports errors and panics, when it is enabled.
 		Sentry SentryConfig `yaml:"sentry"`

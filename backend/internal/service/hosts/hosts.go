@@ -77,19 +77,22 @@ type (
 	}
 )
 
-// New refuses an allowed host that is not a host name, and a BaseURL at
-// another region's host.
+// New refuses an allowed host that is not a host name, a BaseURL at another
+// region's host, and an MCPHost checkMCPHost refuses.
 func New(cfg Config) (Service, error) {
 	allowed, err := newHostMatcher(cfg.AllowedHosts)
 	if err != nil {
+		return nil, err
+	}
+	if err := cfg.checkMCPHost(); err != nil {
 		return nil, err
 	}
 	s := &service{
 		Deployment:  cfg.Deployment,
 		domain:      strings.ToLower(cfg.Domain),
 		proxyDomain: strings.ToLower(cfg.ProxyDomain),
-		app:         cfg.hostsOf("app"),
-		mcp:         cfg.hostsOf("mcp"),
+		app:         cfg.appHosts(),
+		mcp:         cfg.mcpHosts(),
 		others:      cfg.others(),
 		allowed:     allowed,
 	}
@@ -97,6 +100,37 @@ func New(cfg Config) (Service, error) {
 		return nil, fmt.Errorf("app.baseUrl: %q %w", cfg.BaseURL, ErrBaseURLRegion)
 	}
 	return s, nil
+}
+
+// checkMCPHost refuses an MCPHost that is not a bare host name, one set in a
+// region, one sharing a web app served under a base path, and a host of its
+// own while it or the web app's is outside the domain.
+func (d Deployment) checkMCPHost() error {
+	if d.MCPHost == "" {
+		return nil
+	}
+	if u, err := url.Parse("https://" + d.MCPHost); err != nil || u.Host != d.MCPHost || strings.ContainsAny(d.MCPHost, "*:") {
+		return fmt.Errorf("mcp.host: %q %w", d.MCPHost, ErrMCPHostName)
+	}
+	if d.Region != "" {
+		return fmt.Errorf("mcp.host: %q with region %q %w", d.MCPHost, d.Region, ErrMCPHostRegion)
+	}
+	if d.MCPHost == d.baseHost() {
+		if d.BasePath != "" {
+			return fmt.Errorf("mcp.host: %q with app.basePath %q %w", d.MCPHost, d.BasePath, ErrMCPHostBasePath)
+		}
+		return nil
+	}
+	if !d.inDomain(d.MCPHost) || !d.inDomain(d.baseHost()) {
+		return fmt.Errorf("mcp.host: %q and app.baseUrl %q %w %q", d.MCPHost, d.BaseURL, ErrMCPHostOutsideDomain, d.Domain)
+	}
+	return nil
+}
+
+// inDomain reports whether host is the domain or under it.
+func (d Deployment) inDomain(host string) bool {
+	domain := strings.ToLower(d.Domain)
+	return domain != "" && (host == domain || strings.HasSuffix(host, "."+domain))
 }
 
 // others are the ids of the other regions; none on a server in no region.
@@ -141,7 +175,7 @@ func (s *service) Classify(host string) Match {
 		m.Kind = App
 	case s.isHomeRegions(&m):
 	// Before the allowed hosts: under a wildcard its /mcp would be CoreMCP's.
-	case strings.HasSuffix(m.Host, ".mcp."+s.domain):
+	case s.MCPHost == "" && strings.HasSuffix(m.Host, ".mcp."+s.domain):
 		m.Kind = GoneMCP
 	// Last, so a wildcard over the domain never takes an MCP host from its
 	// routing.

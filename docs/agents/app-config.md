@@ -22,6 +22,10 @@
   address** (`newDeployment`). The one `hosts.Deployment` it builds goes to
   everything that names a host or a URL: never build another, or it misses the
   region. A base URL at another region's host stops the start.
+- **`mcp.host` set to BaseURL's host serves MCP by path only**: `CoreMCPHosts`
+  stays empty there, or every web app page would answer as MCP. A separate
+  MCP host must be under the domain with the app's, or its consent page never
+  sees the `.domain` session cookie. Empty keeps today's hosts exactly.
 - **`AGENTRQ_REGION` alone puts the server at its region's hosts**, list or no
   list: the list is entered in the web app, which must answer there first.
 - **Self-hosters set regions up from `docs/SETUP_PRODUCTION.md#regions-optional`

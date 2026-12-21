@@ -28,6 +28,50 @@ type Deployment struct {
 	// Home is whether this is the region that also answers at the domain's
 	// own names, those with no region.
 	Home bool
+	// MCPHost, lowercase, names the MCP servers' host in full. Empty, they
+	// are at mcp.<domain>. BaseURL's host serves them under /mcp alongside the
+	// web app; any other host answers them at every path. Set, the web app's
+	// host is BaseURL's, not app.<domain>, and there are no regions.
+	MCPHost string
+}
+
+// appHosts are the web app's hosts, the one handed out first.
+func (d Deployment) appHosts() []string {
+	if d.MCPHost != "" {
+		return []string{d.baseHost()}
+	}
+	return d.hostsOf("app")
+}
+
+// mcpHosts are the hosts that answer MCP at every path: none when the MCP
+// servers share the web app's host, where they are under /mcp.
+func (d Deployment) mcpHosts() []string {
+	switch d.MCPHost {
+	case "":
+		return d.hostsOf("mcp")
+	case d.baseHost():
+		return nil
+	}
+	return []string{d.MCPHost}
+}
+
+// baseHost is BaseURL's host, lowercase and without its port.
+func (d Deployment) baseHost() string {
+	if u, err := url.Parse(d.BaseURL); err == nil {
+		return strings.ToLower(u.Hostname())
+	}
+	return ""
+}
+
+// ownNames are the web app's hosts and then the MCP hosts, each once.
+func (d Deployment) ownNames() []string {
+	names := d.appHosts()
+	for _, h := range d.mcpHosts() {
+		if !slices.Contains(names, h) {
+			names = append(names, h)
+		}
+	}
+	return names
 }
 
 // host is the host of one service of the deployment, app or mcp.
@@ -59,7 +103,7 @@ func (d Deployment) AppOrigins() []string {
 	if u, err := url.Parse(d.BaseURL); err == nil && u.Host != "" {
 		origins = append(origins, strings.ToLower(u.Scheme+"://"+u.Host))
 	}
-	if !d.hasMCPHosts() {
+	if !d.hasMCPHosts() || d.MCPHost != "" {
 		return origins
 	}
 	for _, h := range d.hostsOf("app") {
@@ -153,17 +197,25 @@ func (d Deployment) RegionAppURL(region string) string {
 	return d.DefaultAppURL()
 }
 
-// OwnHosts are the hosts of the app and CoreMCP; none for a local domain.
+// OwnHosts are the hosts of the app and CoreMCP; none for a local domain
+// unless MCPHost names them.
 func (d Deployment) OwnHosts() []string {
+	if d.MCPHost != "" {
+		return d.ownNames()
+	}
 	if !d.hasMCPHosts() {
 		return nil
 	}
 	return append(d.hostsOf("app"), d.hostsOf("mcp")...)
 }
 
-// CoreMCPURL is the account-wide MCP server's.
+// CoreMCPURL is the account-wide MCP server's: under BaseURL on a local
+// domain, and on the web app's own host when MCPHost is it.
 func (d Deployment) CoreMCPURL() string {
-	if d.hasMCPHosts() {
+	switch {
+	case d.MCPHost != "" && d.MCPHost != d.baseHost():
+		return d.scheme() + d.MCPHost + "/mcp"
+	case d.MCPHost == "" && d.hasMCPHosts():
 		return d.scheme() + d.host("mcp") + "/mcp"
 	}
 	return d.BaseURL + "/mcp"
@@ -176,6 +228,9 @@ func (d Deployment) WorkspaceMCPURL() string { return d.CoreMCPURL() + "/workspa
 // CoreMCPHosts are the hosts CoreMCP answers on at every path; none for a
 // local domain, which serves it at /mcp only.
 func (d Deployment) CoreMCPHosts() []string {
+	if d.MCPHost != "" {
+		return d.mcpHosts()
+	}
 	if d.Domain == "" || d.Domain == "localhost" || d.Domain == "127.0.0.1" {
 		return nil
 	}
@@ -184,12 +239,26 @@ func (d Deployment) CoreMCPHosts() []string {
 
 // CertNames are the names the certificate covers: the app's and the MCP hosts.
 func (d Deployment) CertNames() []string {
+	if d.MCPHost != "" {
+		return d.ownNames()
+	}
 	return append(d.hostsOf("app"), d.hostsOf("mcp")...)
 }
 
 // CertCovers reports whether host, without a port, is served over TLS here.
 func (d Deployment) CertCovers(host string) bool {
 	return slices.Contains(d.CertNames(), strings.ToLower(host))
+}
+
+// IsMCPHost reports whether host, with or without a port, is one that answers
+// MCP at every path, where the OAuth endpoints are at the root. Without
+// MCPHost it goes by the host's shape, as IsMCP does: behind a proxy or a
+// tunnel it need not be under the domain.
+func (d Deployment) IsMCPHost(host string) bool {
+	if d.MCPHost == "" {
+		return IsMCP(host)
+	}
+	return slices.Contains(d.mcpHosts(), Name(host))
 }
 
 // hasMCPHosts reports whether the MCP servers get a host of their own.
