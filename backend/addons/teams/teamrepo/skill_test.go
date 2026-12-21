@@ -409,7 +409,7 @@ func TestGivingASkillToTheTeam(t *testing.T) {
 		for _, row := range []any{
 			&ownSkillRow{ID: 800, UserID: tsAlice, Name: "lint", SourceType: "manual", CreatedAt: teamT0, UpdatedAt: teamT0, Disabled: true},
 			&accountSkillFileRow{ID: 8001, SkillID: 800, Path: "SKILL.md", StorageID: "u-lint", Version: 3},
-			&workspaceSkillRow{SkillID: 800, WorkspaceID: 100},
+			&workspaceSkillRow{ID: 8002, UserID: tsAlice, SkillID: 800, WorkspaceID: 100, CreatedAt: teamT0},
 			&ownSkillRow{ID: 801, UserID: tsAlice, Name: "deploy", SourceType: "manual", CreatedAt: teamT0, UpdatedAt: teamT0},
 			&ownSkillRow{ID: 802, UserID: tsAlice, Name: "linked", LinkedSkillID: 800, SourceType: "team", CreatedAt: teamT0, UpdatedAt: teamT0},
 		} {
