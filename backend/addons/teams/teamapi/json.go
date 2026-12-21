@@ -89,9 +89,7 @@ func linkFiles(v map[string]json.RawMessage, key, base string, drop ...string) e
 		return nil
 	}
 	for _, f := range files {
-		if f["url"], err = json.Marshal(base + idOf(f)); err != nil {
-			return err
-		}
+		f["url"], _ = json.Marshal(base + idOf(f))
 		for _, k := range drop {
 			delete(f, k)
 		}
