@@ -219,14 +219,10 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 // importAccount reads file as an account's data export and hands it to
 // run, the controller's check or import: its refusal is a *Refusal with
 // every problem in Reasons, a missing account ErrNotFound.
-func importAccount(ctx context.Context, userID int64, file []byte, run func(context.Context, int64, entity.AccountExport) (entity.AccountImported, error)) (addon.AccountImport, error) {
-	in, err := mapper.FromAccountImportFileToEntity(file)
+func importAccount(ctx context.Context, userID int64, file []byte, run func(context.Context, int64, *entity.AccountExport) (entity.AccountImported, error)) (addon.AccountImport, error) {
+	n, err := run(ctx, userID, mapper.FromAccountImportFileToEntity(file))
 	if err == nil {
-		var n entity.AccountImported
-		n, err = run(ctx, userID, in)
-		if err == nil {
-			return addon.AccountImport(n), nil
-		}
+		return addon.AccountImport(n), nil
 	}
 	var refused *entity.AccountImportRefused
 	switch {

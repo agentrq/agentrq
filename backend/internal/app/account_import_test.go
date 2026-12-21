@@ -72,23 +72,24 @@ func TestAnAddOnsHostImportsAnAccount(t *testing.T) {
 
 func TestImportAccount(t *testing.T) {
 	ctx := context.Background()
-	counted := func(context.Context, int64, entity.AccountExport) (entity.AccountImported, error) {
+	counted := func(context.Context, int64, *entity.AccountExport) (entity.AccountImported, error) {
 		return entity.AccountImported{Workspaces: 1, Tasks: 2, Messages: 3, Memories: 4, Presets: 5, PanoDocs: 6, Settings: 7}, nil
 	}
 	if n, err := importAccount(ctx, 1, importFileOf(1), counted); err != nil || n != (addon.AccountImport{Workspaces: 1, Tasks: 2, Messages: 3, Memories: 4, Presets: 5, PanoDocs: 6, Settings: 7}) {
 		t.Errorf("importAccount = %+v, %v", n, err)
 	}
-	never := func(context.Context, int64, entity.AccountExport) (entity.AccountImported, error) {
-		t.Error("ran an import of a file that is not one")
-		return entity.AccountImported{}, nil
-	}
 	var refusal *addon.Refusal
-	if _, err := importAccount(ctx, 1, []byte("not json"), never); !errors.As(err, &refusal) || refusal.Reasons[0] != "it is not an AgentRQ data export" ||
+	if _, err := importAccount(ctx, 1, []byte("not json"), func(_ context.Context, _ int64, f *entity.AccountExport) (entity.AccountImported, error) {
+		if f != nil {
+			t.Errorf("a file that is not JSON was read as %+v", f)
+		}
+		return entity.AccountImported{}, &entity.AccountImportRefused{Problems: []string{"it is not an AgentRQ data export"}}
+	}); !errors.As(err, &refusal) || refusal.Reasons[0] != "it is not an AgentRQ data export" ||
 		refusal.Message != "This file cannot be imported: it is not an AgentRQ data export" {
 		t.Errorf("a file that is not an export = %v", err)
 	}
 	failing := errors.New("disk full")
-	fails := func(context.Context, int64, entity.AccountExport) (entity.AccountImported, error) {
+	fails := func(context.Context, int64, *entity.AccountExport) (entity.AccountImported, error) {
 		return entity.AccountImported{}, failing
 	}
 	if _, err := importAccount(ctx, 1, importFileOf(1), fails); !errors.Is(err, failing) {

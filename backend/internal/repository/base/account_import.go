@@ -39,18 +39,35 @@ type (
 	AccountImportRows struct {
 		Workspaces []model.Workspace
 		Tasks      []model.Task
-		Messages   []model.Message
-		Memories   []model.Memory
-		Presets    []model.Preset
-		PanoDocs   []model.PanoDoc
-		Settings   []model.AccountSetting
+		// Transitions start each task's history.
+		Transitions []model.TaskStateTransition
+		Messages    []model.Message
+		Memories    []model.Memory
+		Presets     []model.Preset
+		PanoDocs    []model.PanoDoc
+		Settings    []model.AccountSetting
 	}
 )
 
 // AccountImportState reads what of the account an import is checked
-// against, for a check that writes nothing.
+// against, for a check that writes nothing. ErrNotFound when there is no
+// account.
 func (r *repository) AccountImportState(ctx context.Context, userID int64) (AccountImportState, error) {
-	return accountImportState(r.conn(ctx), userID)
+	db := r.conn(ctx)
+	if err := takeAccount(db, userID); err != nil {
+		return AccountImportState{}, err
+	}
+	return accountImportState(db, userID)
+}
+
+// takeAccount reads the account's row on db, ErrNotFound when there is none.
+func takeAccount(db *gorm.DB, userID int64) error {
+	var user model.User
+	err := db.Select("id").Where("id = ?", userID).Take(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	return err
 }
 
 // ImportAccount holds the account's row, so two imports into it run one
@@ -59,12 +76,7 @@ func (r *repository) AccountImportState(ctx context.Context, userID int64) (Acco
 // as it is, and nothing is written. ErrNotFound when there is no account.
 func (r *repository) ImportAccount(ctx context.Context, userID int64, plan func(AccountImportState) (AccountImportRows, error)) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		var user model.User
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", userID).Take(&user).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
-		}
-		if err != nil {
+		if err := takeAccount(tx.Clauses(clause.Locking{Strength: "UPDATE"}), userID); err != nil {
 			return err
 		}
 		state, err := accountImportState(tx, userID)
@@ -111,6 +123,7 @@ func writeAccountImport(tx *gorm.DB, rows AccountImportRows) error {
 	inserts := []func() error{
 		func() error { return createInBatches(tx, rows.Workspaces) },
 		func() error { return createInBatches(tx, rows.Tasks) },
+		func() error { return createInBatches(tx, rows.Transitions) },
 		func() error { return createInBatches(tx, rows.Messages) },
 		func() error { return createInBatches(tx, rows.Memories) },
 		func() error { return createInBatches(tx, rows.Presets) },

@@ -13,4 +13,7 @@ func TestAccountImportRefusedNamesTheFirstProblem(t *testing.T) {
 	if got := (&AccountImportRefused{Problems: []string{"a", "b", "c"}}).Error(); got != "This file cannot be imported: a (and 2 more)" {
 		t.Errorf("three problems: %q", got)
 	}
+	if got := (&AccountImportRefused{Problems: []string{"a", "b", "and 7 more problems"}, Dropped: 7}).Error(); got != "This file cannot be imported: a (and 8 more)" {
+		t.Errorf("problems past the cap: %q", got)
+	}
 }

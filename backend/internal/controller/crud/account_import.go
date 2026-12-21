@@ -34,14 +34,15 @@ const (
 
 // AccountImportController brings an account's data export into an account.
 type AccountImportController interface {
-	CheckAccountImport(ctx context.Context, userID int64, file entity.AccountExport) (entity.AccountImported, error)
-	ImportAccountData(ctx context.Context, userID int64, file entity.AccountExport) (entity.AccountImported, error)
+	CheckAccountImport(ctx context.Context, userID int64, file *entity.AccountExport) (entity.AccountImported, error)
+	ImportAccountData(ctx context.Context, userID int64, file *entity.AccountExport) (entity.AccountImported, error)
 }
 
 // CheckAccountImport holds file to every rule ImportAccountData does, as
 // the account is now, and writes nothing: what it would bring in, or an
-// *entity.AccountImportRefused naming every problem.
-func (c *controller) CheckAccountImport(ctx context.Context, userID int64, file entity.AccountExport) (entity.AccountImported, error) {
+// *entity.AccountImportRefused naming every problem. A file that could not
+// be read is nil. ErrNotFound when there is no such account.
+func (c *controller) CheckAccountImport(ctx context.Context, userID int64, file *entity.AccountExport) (entity.AccountImported, error) {
 	state, err := c.repository.AccountImportState(ctx, userID)
 	if err != nil {
 		return entity.AccountImported{}, err
@@ -56,11 +57,13 @@ func (c *controller) CheckAccountImport(ctx context.Context, userID int64, file 
 // supervisor workspace merges into the account's: a memory or preset there,
 // or an account preset, by a name the account already uses for another, or a
 // setting the account set otherwise, refuses the import. Tasks that were
-// still open come in blocked, so no agent takes old work up by itself.
+// still open come in blocked, so no agent takes old work up by itself;
+// scheduled tasks keep their schedule, and run again from their next time.
+// Each task's history starts at its status, as of when it last changed.
 //
 // Nothing is told of what it writes: no event, so no trigger, workflow,
 // hook or add-on runs, and no agent is offered a task.
-func (c *controller) ImportAccountData(ctx context.Context, userID int64, file entity.AccountExport) (entity.AccountImported, error) {
+func (c *controller) ImportAccountData(ctx context.Context, userID int64, file *entity.AccountExport) (entity.AccountImported, error) {
 	var n entity.AccountImported
 	err := c.repository.ImportAccount(ctx, userID, func(state base.AccountImportState) (base.AccountImportRows, error) {
 		var rows base.AccountImportRows
@@ -72,7 +75,7 @@ func (c *controller) ImportAccountData(ctx context.Context, userID int64, file e
 		return entity.AccountImported{}, err
 	}
 	auditedFor(ctx, audit.AccountImport, userID).
-		Int("workspaces", n.Workspaces).Int("tasks", n.Tasks).Int("memories", n.Memories).
+		Int("workspaces", n.Workspaces).Int("tasks", n.Tasks).Int("messages", n.Messages).Int("memories", n.Memories).
 		Int("presets", n.Presets).Int("pano_docs", n.PanoDocs).Int("settings", n.Settings).
 		Msg("account data imported")
 	// The supervisor's memories may be synced to a repository.
@@ -113,11 +116,16 @@ func (a *accountImport) refuse(format string, args ...any) {
 
 // planAccountImport makes the rows file brings into the account, as state
 // says it is, or refuses it with every problem it has.
-func (c *controller) planAccountImport(uid int64, file entity.AccountExport, state base.AccountImportState, now time.Time) (base.AccountImportRows, entity.AccountImported, error) {
+func (c *controller) planAccountImport(uid int64, file *entity.AccountExport, state base.AccountImportState, now time.Time) (base.AccountImportRows, entity.AccountImported, error) {
 	a := &accountImport{c: c, uid: uid, now: now, state: state}
-	if file.Version != entity.AccountExportVersion {
+	switch {
+	case file == nil || file.Version == 0:
+		a.refuse("it is not an AgentRQ data export")
+	case file.Version != entity.AccountExportVersion:
 		a.refuse("it is a version %d export; this server reads version %d", file.Version, entity.AccountExportVersion)
-	} else {
+	case !a.checkIDs(file):
+		// Rows cannot be told apart, or wired together, by ids that are not.
+	default:
 		a.planWorkspaces(file.Workspaces)
 		a.planPresets(file.Presets)
 		a.planMemories(file.Memories)
@@ -129,7 +137,7 @@ func (c *controller) planAccountImport(uid int64, file entity.AccountExport, sta
 		if a.dropped > 0 {
 			a.problems = append(a.problems, fmt.Sprintf("and %d more problems", a.dropped))
 		}
-		return base.AccountImportRows{}, entity.AccountImported{}, &entity.AccountImportRefused{Problems: a.problems}
+		return base.AccountImportRows{}, entity.AccountImported{}, &entity.AccountImportRefused{Problems: a.problems, Dropped: a.dropped}
 	}
 	a.n.Workspaces = len(a.rows.Workspaces)
 	a.n.Tasks = len(a.rows.Tasks)
@@ -138,6 +146,32 @@ func (c *controller) planAccountImport(uid int64, file entity.AccountExport, sta
 	a.n.Presets = len(a.rows.Presets)
 	a.n.PanoDocs = len(a.rows.PanoDocs)
 	return a.rows, a.n, nil
+}
+
+// checkIDs refuses every id of the file that is not one, as its reader marks
+// them (negative), and answers whether there were none.
+func (a *accountImport) checkIDs(file *entity.AccountExport) bool {
+	bad := func(what string, ids ...int64) {
+		if slices.ContainsFunc(ids, func(id int64) bool { return id < 0 }) {
+			a.refuse("%s has an id that is not one", what)
+		}
+	}
+	for _, w := range file.Workspaces {
+		bad(fmt.Sprintf("workspace %q", w.Name), w.ID, w.ForkOfID)
+	}
+	for _, p := range file.Presets {
+		bad(fmt.Sprintf("preset %q", p.Name), p.WorkspaceID)
+	}
+	for _, m := range file.Memories {
+		bad(fmt.Sprintf("memory %q", m.Name), m.WorkspaceID)
+	}
+	for _, d := range file.PanoDocs {
+		bad(fmt.Sprintf("Pano doc %q", d.Title), d.ID)
+	}
+	for _, t := range file.Tasks {
+		bad(fmt.Sprintf("task %q", t.Title), t.ID, t.WorkspaceID, t.ParentID)
+	}
+	return len(a.problems) == 0
 }
 
 // at is t, or now when the file left it out.
@@ -185,59 +219,81 @@ func (a *accountImport) planWorkspaces(workspaces []entity.AccountExportWorkspac
 		a.newIDs[w.ID] = a.c.idgen.NextID()
 	}
 	if supervisors > 1 {
-		a.refuse("it has %d supervisor workspaces; an account has one", supervisors)
+		a.refuse("it has %d workspaces named supervisor that are not archived; rename or archive all but one, and export again", supervisors)
 	}
-	for _, w := range workspaces {
-		// A duplicate is refused above, so its row is never written.
-		if w.ID == 0 || w.ID == a.merged {
-			continue
+	// Parents first: a fork takes its settings from its parent's row.
+	planned := map[int64]model.Workspace{}
+	for _, forks := range []bool{false, true} {
+		for _, w := range workspaces {
+			// A duplicate is refused above, so its row is never written.
+			if w.ID == 0 || w.ID == a.merged || (w.ForkOfID != 0) != forks {
+				continue
+			}
+			if m, ok := a.planWorkspace(w, planned); ok {
+				planned[w.ID] = m
+			}
 		}
-		a.planWorkspace(w)
 	}
 }
 
-// planWorkspace makes the row of a workspace that comes in new.
-func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
+// planWorkspace makes the row of a workspace that comes in new; a fork's,
+// once its parent's is in planned. ok is false, with the problem added, when
+// it cannot come in.
+func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace, planned map[int64]model.Workspace) (m model.Workspace, ok bool) {
 	label := fmt.Sprintf("workspace %q", w.Name)
 	name := strings.TrimSpace(w.Name)
 	switch {
 	case name == "":
 		a.refuse("a workspace has no name")
-		return
+		return m, false
 	case utf8.RuneCountInString(name) > workspaceNameMaxChars:
 		a.refuse("%s: the name is longer than %d characters", label, workspaceNameMaxChars)
-		return
+		return m, false
 	case hasNUL(w.Name, w.Description, w.Icon, w.WorkingDirectory, w.SelfLearningLoopNote):
 		a.refuse("%s holds a NUL character", label)
-		return
+		return m, false
 	}
 	id := a.newIDs[w.ID]
+	note := w.SelfLearningLoopNote
 	var forkOf int64
 	if w.ForkOfID != 0 {
-		parent, ok := a.workspaces[w.ForkOfID]
+		parent, known := a.workspaces[w.ForkOfID]
 		switch {
-		case !ok:
+		case !known:
 			a.refuse("%s is a fork of a workspace the file does not have", label)
-			return
+			return m, false
 		case parent.ID == w.ID || parent.ForkOfID != 0:
 			a.refuse("%s is a fork of a fork", label)
-			return
+			return m, false
 		case parent.Name == supervisorWorkspaceName:
 			a.refuse("%s is a fork of the supervisor workspace", label)
-			return
+			return m, false
+		case w.ArchivedAt != nil:
+			a.refuse("%s is an archived fork; a fork is never archived", label)
+			return m, false
+		case parent.ArchivedAt != nil:
+			a.refuse("%s is a fork of an archived workspace; a workspace with forks is never archived", label)
+			return m, false
 		}
-		forkOf = a.newIDs[parent.ID]
+		row, made := planned[parent.ID]
+		if !made {
+			// Its parent's problem is already named.
+			return m, false
+		}
+		forkOf = row.ID
+		// A fork's settings are its parent's, always.
+		note = row.SelfLearningLoopNote
 	}
 	dir, err := normalizeWorkingDirectory(w.WorkingDirectory)
 	if err != nil {
 		a.refuse("%s: %v", label, err)
-		return
+		return m, false
 	}
 	// A folder of the server's own naming names the workspace by its id.
 	if dir == "" || dir == DefaultWorkingDirectory(w.ID) {
 		dir = DefaultWorkingDirectory(id)
 	}
-	m := model.Workspace{
+	m = model.Workspace{
 		ID:                    id,
 		CreatedAt:             a.at(w.CreatedAt),
 		UpdatedAt:             a.now,
@@ -246,7 +302,7 @@ func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
 		Description:           w.Description,
 		ArchivedAt:            w.ArchivedAt,
 		ClearContextDefault:   true,
-		SelfLearningLoopNote:  w.SelfLearningLoopNote,
+		SelfLearningLoopNote:  note,
 		InputSendDelaySeconds: defaultInputSendDelaySeconds,
 		WorkingDirectory:      dir,
 		ForkOfID:              forkOf,
@@ -258,6 +314,7 @@ func (a *accountImport) planWorkspace(w entity.AccountExportWorkspace) {
 		}
 	}
 	a.rows.Workspaces = append(a.rows.Workspaces, m)
+	return m, true
 }
 
 // keeper is the workspace a preset or memory of the file belongs to here,
@@ -362,6 +419,10 @@ func (a *accountImport) planMemories(memories []entity.AccountExportMemory) {
 		}
 		ws, merges, ok := a.keeper(what, m.WorkspaceID)
 		if !ok {
+			continue
+		}
+		if MemoryRule == nil {
+			a.refuse("%s: this server has no rule to check a memory by", what)
 			continue
 		}
 		name, err := MemoryRule(m.Name, m.Content)
@@ -479,6 +540,11 @@ func (a *accountImport) planTasks(tasks []entity.AccountExportTask) {
 		}
 		m.ID = newIDs[t.ID]
 		a.rows.Tasks = append(a.rows.Tasks, m)
+		// Its history starts where the file leaves it, as of its last change.
+		a.rows.Transitions = append(a.rows.Transitions, model.TaskStateTransition{
+			UserID: a.uid, WorkspaceID: m.WorkspaceID, TaskID: m.ID,
+			FromState: model.TaskStateNone, ToState: model.TaskStateFromStatus(m.Status), CreatedAt: m.UpdatedAt,
+		})
 		for _, msg := range t.Messages {
 			if msg.Sender != "human" && msg.Sender != "agent" {
 				a.refuse("task %q: a message's sender is %q, not human or agent", t.Title, msg.Sender)
@@ -604,9 +670,12 @@ func (a *accountImport) planSettings(settings entity.AccountSettings) {
 			}
 			mine, set := stored[field]
 			switch {
+			case value == rule[0]:
+				// An export writes the default for a field never set: that
+				// says nothing to keep.
 			case set && mine != value:
 				a.refuse("setting %s: your account has %q, the file %q", field, mine, value)
-			case !set && value != rule[0]:
+			case !set:
 				fields[field] = value
 				changed++
 			}

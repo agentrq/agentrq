@@ -71,7 +71,7 @@ func newImportEnv(t *testing.T, supervised bool, display string) *importEnv {
 			_ = sqlDB.Close()
 		}
 	})
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}); err != nil {
 		t.Fatal(err)
 	}
 	rows := []any{&model.User{ID: impUser, Email: "ada@example.com"}, &model.Preset{ID: 1, UserID: impUser, Name: "review", Body: "Review it"}}
@@ -101,18 +101,18 @@ func newImportEnv(t *testing.T, supervised bool, display string) *importEnv {
 // importFile is a valid export: the exporting account's supervisor (1), a
 // workspace (2) with a fork (3), and one in the server's own folder (4);
 // presets, memories, a doc, tasks of every kind and the settings.
-func importFile() entity.AccountExport {
+func importFile() *entity.AccountExport {
 	archived := impAt.Add(time.Hour)
-	return entity.AccountExport{
+	return &entity.AccountExport{
 		Version: entity.AccountExportVersion,
 		Settings: entity.AccountSettings{
 			entity.SettingsDisplay: {entity.SettingTimeFormat: entity.TimeFormat24h},
 		},
 		Workspaces: []entity.AccountExportWorkspace{
 			{ID: 1, Name: "supervisor", Description: "theirs", CreatedAt: impAt},
-			{ID: 2, Name: " Site ", Description: "d", Icon: "big-icon", WorkingDirectory: "/srv/site", SelfLearningLoopNote: "", CreatedAt: impAt},
-			{ID: 3, Name: "Site (fork)", ForkOfID: 2, Icon: "not-an-image", WorkingDirectory: DefaultWorkingDirectory(3), CreatedAt: impAt, ArchivedAt: &archived},
-			{ID: 4, Name: "Notes", WorkingDirectory: "", CreatedAt: time.Time{}},
+			{ID: 3, Name: "Site (fork)", ForkOfID: 2, Icon: "not-an-image", WorkingDirectory: DefaultWorkingDirectory(3), SelfLearningLoopNote: "the fork's own", CreatedAt: impAt},
+			{ID: 2, Name: " Site ", Description: "d", Icon: "big-icon", WorkingDirectory: "/srv/site", SelfLearningLoopNote: "learn", CreatedAt: impAt},
+			{ID: 4, Name: "Notes", WorkingDirectory: "", CreatedAt: time.Time{}, ArchivedAt: &archived},
 		},
 		Presets: []entity.AccountExportPreset{
 			{WorkspaceID: 0, Name: "review", Body: "Review it", CreatedAt: impAt},
@@ -171,14 +171,14 @@ func TestImportAccountData_BringsEverythingInAsTheAccountsOwn(t *testing.T) {
 		byName[w.Name] = w
 	}
 	site, fork, notes := byName["Site"], byName["Site (fork)"], byName["Notes"]
-	if site.Icon != "small-icon" || site.WorkingDirectory != "/srv/site" || site.SelfLearningLoopNote != "" {
+	if site.Icon != "small-icon" || site.WorkingDirectory != "/srv/site" || site.SelfLearningLoopNote != "learn" {
 		t.Errorf("site %+v, want its icon resized and its folder and note as they were", site)
 	}
-	if fork.ForkOfID != site.ID || fork.ArchivedAt == nil || fork.Icon != "" || fork.WorkingDirectory != DefaultWorkingDirectory(fork.ID) {
-		t.Errorf("fork %+v, want a fork of %d, archived, no icon, in its own folder", fork, site.ID)
+	if fork.ForkOfID != site.ID || fork.ArchivedAt != nil || fork.Icon != "" || fork.WorkingDirectory != DefaultWorkingDirectory(fork.ID) || fork.SelfLearningLoopNote != "learn" {
+		t.Errorf("fork %+v, want a fork of %d with its settings, no icon, in its own folder", fork, site.ID)
 	}
-	if notes.WorkingDirectory != DefaultWorkingDirectory(notes.ID) || notes.CreatedAt.IsZero() {
-		t.Errorf("notes %+v, want its own folder and a time", notes)
+	if notes.WorkingDirectory != DefaultWorkingDirectory(notes.ID) || notes.CreatedAt.IsZero() || notes.ArchivedAt == nil {
+		t.Errorf("notes %+v, want its own folder, a time, and archived", notes)
 	}
 	var sup model.Workspace
 	e.db.Take(&sup, impSupervisor)
@@ -205,6 +205,20 @@ func TestImportAccountData_BringsEverythingInAsTheAccountsOwn(t *testing.T) {
 		t.Errorf("the untitled task %+v, want blocked, named and timed", got[entity.UntitledTaskTitle])
 	case got["No"].Status != "rejected":
 		t.Errorf("No %+v, want rejected", got["No"])
+	}
+
+	var history []model.TaskStateTransition
+	e.db.Where("user_id = ?", impUser).Order("task_id").Find(&history)
+	states := map[int64]model.TaskState{}
+	for _, h := range history {
+		if h.FromState != model.TaskStateNone || h.WorkspaceID == 0 {
+			t.Errorf("history %+v, want it to start from none in the task's workspace", h)
+		}
+		states[h.TaskID] = h.ToState
+	}
+	if len(history) != 6 || states[got["Route"].ID] != model.TaskStateBlocked || states[got["Daily"].ID] != model.TaskStateCron ||
+		!history[0].CreatedAt.Equal(tasks[0].UpdatedAt) {
+		t.Errorf("history %+v, want each task's status as of its last change", history)
 	}
 
 	var messages []model.Message
@@ -271,7 +285,7 @@ func TestImportAccountData_TheFilesSupervisorComesInWhenTheAccountHasNone(t *tes
 
 func TestImportAccountData_NoAccountIsNotFound(t *testing.T) {
 	e := newImportEnv(t, true, "")
-	if _, err := e.c.ImportAccountData(context.Background(), impUser+1, entity.AccountExport{Version: entity.AccountExportVersion}); !errors.Is(err, base.ErrNotFound) {
+	if _, err := e.c.ImportAccountData(context.Background(), impUser+1, &entity.AccountExport{Version: entity.AccountExportVersion}); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("ImportAccountData returned %v, want ErrNotFound", err)
 	}
 }
@@ -331,12 +345,17 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 		want   string
 	}{
 		{"another version", func(f *entity.AccountExport) { f.Version = 2 }, "it is a version 2 export; this server reads version 1"},
+		{"no file", func(f *entity.AccountExport) { *f = entity.AccountExport{} }, "it is not an AgentRQ data export"},
+		{"an id that is not one", func(f *entity.AccountExport) { f.Tasks[5].ParentID = -1 }, `task "No" has an id that is not one`},
+		{"an archived fork", func(f *entity.AccountExport) { f.Workspaces[1].ArchivedAt = &impAt }, `workspace "Site (fork)" is an archived fork`},
+		{"a fork of an archived workspace", func(f *entity.AccountExport) { f.Workspaces[2].ArchivedAt = &impAt }, `workspace "Site (fork)" is a fork of an archived workspace`},
 		{"a workspace with no id", func(f *entity.AccountExport) { f.Workspaces[1].ID = 0 }, "workspace 2 of the file has no id"},
 		{"a workspace twice", func(f *entity.AccountExport) { f.Workspaces = append(f.Workspaces, f.Workspaces[3]) }, `workspace "Notes" appears twice`},
 		{"two supervisors", func(f *entity.AccountExport) {
 			f.Workspaces = append(f.Workspaces, entity.AccountExportWorkspace{ID: 9, Name: "supervisor"})
-		}, "it has 2 supervisor workspaces; an account has one"},
+		}, "it has 2 workspaces named supervisor that are not archived; rename or archive all but one, and export again"},
 		{"a workspace with no name", func(f *entity.AccountExport) { f.Workspaces[3].Name = " " }, "a workspace has no name"},
+		{"a fork's parent that cannot come in", func(f *entity.AccountExport) { f.Workspaces[2].Name = "" }, "a workspace has no name"},
 		{"a long workspace name", func(f *entity.AccountExport) { f.Workspaces[3].Name = strings.Repeat("é", 129) }, "the name is longer than 128 characters"},
 		{"a NUL in a workspace", func(f *entity.AccountExport) { f.Workspaces[3].Description = "a\x00b" }, `workspace "Notes" holds a NUL character`},
 		{"a fork of nothing", func(f *entity.AccountExport) { f.Workspaces[2].ForkOfID = 99 }, "is a fork of a workspace the file does not have"},
@@ -402,7 +421,7 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 			e.image.EXPECT().ResizeBase64(gomock.Any(), 32, 32).Return("", nil).AnyTimes()
 			file := importFile()
 			file.Settings[entity.SettingsDisplay][entity.SettingTimeFormat] = entity.TimeFormat12h
-			tc.change(&file)
+			tc.change(file)
 			_, err := e.c.CheckAccountImport(context.Background(), impUser, file)
 			var refused *entity.AccountImportRefused
 			if !errors.As(err, &refused) {
@@ -417,7 +436,7 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 
 func TestCheckAccountImport_NamesSoManyProblemsAndCountsTheRest(t *testing.T) {
 	e := newImportEnv(t, true, "")
-	file := entity.AccountExport{Version: entity.AccountExportVersion}
+	file := &entity.AccountExport{Version: entity.AccountExportVersion}
 	for i := range entity.AccountImportMaxProblems + 7 {
 		file.Tasks = append(file.Tasks, entity.AccountExportTask{ID: int64(i + 1), WorkspaceID: 99, Title: fmt.Sprint(i)})
 	}
@@ -426,14 +445,14 @@ func TestCheckAccountImport_NamesSoManyProblemsAndCountsTheRest(t *testing.T) {
 	if !errors.As(err, &refused) {
 		t.Fatalf("CheckAccountImport returned %v, want a refusal", err)
 	}
-	if len(refused.Problems) != entity.AccountImportMaxProblems+1 || refused.Problems[entity.AccountImportMaxProblems] != "and 7 more problems" {
+	if len(refused.Problems) != entity.AccountImportMaxProblems+1 || refused.Problems[entity.AccountImportMaxProblems] != "and 7 more problems" || refused.Dropped != 7 {
 		t.Errorf("%d problems ending %q", len(refused.Problems), refused.Problems[len(refused.Problems)-1])
 	}
 }
 
 func TestCheckAccountImport_AStoredSettingTheFileAgreesWithIsNoChange(t *testing.T) {
 	e := newImportEnv(t, true, `{"timeFormat":"24h"}`)
-	file := entity.AccountExport{Version: entity.AccountExportVersion, Settings: entity.AccountSettings{
+	file := &entity.AccountExport{Version: entity.AccountExportVersion, Settings: entity.AccountSettings{
 		entity.SettingsDisplay: {entity.SettingTimeFormat: entity.TimeFormat24h},
 	}}
 	n, err := e.c.CheckAccountImport(context.Background(), impUser, file)
@@ -444,5 +463,37 @@ func TestCheckAccountImport_AStoredSettingTheFileAgreesWithIsNoChange(t *testing
 	e = newImportEnv(t, true, "")
 	if n, err := e.c.CheckAccountImport(context.Background(), impUser, file); err != nil || n.Settings != 0 {
 		t.Errorf("CheckAccountImport answered %+v, %v: the default is no change", n, err)
+	}
+}
+
+func TestCheckAccountImport_TheDefaultInTheFileIsNoClash(t *testing.T) {
+	e := newImportEnv(t, true, `{"timeFormat":"24h"}`)
+	// An export of an account that never set its clock says "browser".
+	file := &entity.AccountExport{Version: entity.AccountExportVersion, Settings: entity.AccountSettings{
+		entity.SettingsDisplay: {entity.SettingTimeFormat: entity.TimeFormatBrowser},
+	}}
+	if n, err := e.c.CheckAccountImport(context.Background(), impUser, file); err != nil || n.Settings != 0 {
+		t.Errorf("CheckAccountImport answered %+v, %v: want no clash and no change", n, err)
+	}
+}
+
+func TestCheckAccountImport_NoAccountIsNotFound(t *testing.T) {
+	e := newImportEnv(t, true, "")
+	if _, err := e.c.CheckAccountImport(context.Background(), impUser+1, importFile()); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("CheckAccountImport returned %v, want ErrNotFound", err)
+	}
+}
+
+func TestCheckAccountImport_RefusesMemoriesWithNoRuleToCheckThem(t *testing.T) {
+	e := newImportEnv(t, true, "")
+	MemoryRule = nil
+	file := &entity.AccountExport{Version: entity.AccountExportVersion,
+		Workspaces: []entity.AccountExportWorkspace{{ID: 2, Name: "Site"}},
+		Memories:   []entity.AccountExportMemory{{WorkspaceID: 2, Name: "memory.md"}},
+	}
+	_, err := e.c.CheckAccountImport(context.Background(), impUser, file)
+	var refused *entity.AccountImportRefused
+	if !errors.As(err, &refused) || refused.Problems[0] != `memory "memory.md": this server has no rule to check a memory by` {
+		t.Errorf("CheckAccountImport returned %v", err)
 	}
 }

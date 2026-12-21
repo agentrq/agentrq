@@ -174,13 +174,15 @@ type Host struct {
 	// CheckAccountImport holds file, an account's data export as the
 	// server downloads it (JSON, unzipped), to every rule ImportAccount
 	// does, as userID's account is now, and writes nothing: what it would
-	// bring in, or a *Refusal whose Reasons name every problem.
+	// bring in, or a *Refusal whose Reasons name every problem; ErrNotFound
+	// when there is no such account.
 	CheckAccountImport func(ctx context.Context, userID int64, file []byte) (AccountImport, error)
 	// ImportAccount brings file into userID's account in one transaction,
 	// checked again inside it, so nothing is written unless all of it is,
 	// and refused as CheckAccountImport refuses. Every row is new, with an
 	// id of this server's, and the account's; the file's supervisor
-	// workspace merges into the account's. Nothing is told of it: no event
+	// workspace merges into the account's. Open tasks come in blocked;
+	// scheduled ones keep their schedule. Nothing is told of it: no event
 	// or hook runs, and no agent is offered a task. ErrNotFound when there
 	// is no such account.
 	ImportAccount func(ctx context.Context, userID int64, file []byte) (AccountImport, error)

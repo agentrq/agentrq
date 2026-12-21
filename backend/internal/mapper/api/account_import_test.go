@@ -5,10 +5,7 @@
 package api
 
 import (
-	"errors"
-	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,66 +30,40 @@ func TestAccountImportFileReadsAnExport(t *testing.T) {
 			Messages: []entity.AccountExportMessage{{Sender: "agent", Text: "done", CreatedAt: at}},
 		}},
 	}
-	got, err := FromAccountImportFileToEntity(FromAccountExportResponseEntityToHTTPResponse(&export))
-	if err != nil {
-		t.Fatalf("FromAccountImportFileToEntity: %v", err)
-	}
+	got := FromAccountImportFileToEntity(FromAccountExportResponseEntityToHTTPResponse(&export))
 	// The profile is the exporting account's, and never read back.
-	if !reflect.DeepEqual(got, export) {
+	if got == nil || !reflect.DeepEqual(*got, export) {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, export)
 	}
 }
 
 func TestAccountImportFileWithNoSettings(t *testing.T) {
-	got, err := FromAccountImportFileToEntity([]byte(`{"version":1}`))
-	if err != nil || len(got.Settings) != 0 || got.Tasks == nil {
-		t.Errorf("FromAccountImportFileToEntity = %+v, %v", got, err)
+	got := FromAccountImportFileToEntity([]byte(`{"version":1}`))
+	if got == nil || len(got.Settings) != 0 || got.Tasks == nil {
+		t.Errorf("FromAccountImportFileToEntity = %+v", got)
 	}
 }
 
-func TestAccountImportFileRefusesWhatIsNotAnExport(t *testing.T) {
-	for _, file := range []string{"", "[]", `{"version":0}`, `{"tasks":[]}`, "\x1f\x8b gzip"} {
-		_, err := FromAccountImportFileToEntity([]byte(file))
-		var refused *entity.AccountImportRefused
-		if !errors.As(err, &refused) || refused.Problems[0] != "it is not an AgentRQ data export" {
-			t.Errorf("%q = %v", file, err)
+func TestAccountImportFileIsNilForWhatIsNotJSONOfAnExport(t *testing.T) {
+	for _, file := range []string{"", "[]", `{"version":"1"}`, "\x1f\x8b gzip"} {
+		if got := FromAccountImportFileToEntity([]byte(file)); got != nil {
+			t.Errorf("%q = %+v, want nil", file, got)
 		}
 	}
 }
 
-func TestAccountImportFileRefusesIdsThatAreNotOnes(t *testing.T) {
+// An id the server could not have written is -1, for the controller to
+// refuse; none is 0.
+func TestAccountImportFileMarksIdsThatAreNotOnes(t *testing.T) {
 	file := `{"version":1,
-		"workspaces":[{"id":"ABC-0","name":"Site","forkOfId":"00000000001"}],
-		"presets":[{"workspaceId":"x","name":"review"}],
-		"memories":[{"workspaceId":"00000000000","name":"memory.md"}],
-		"panoDocs":[{"id":"0000000000000000000002","title":"Plan"}],
-		"tasks":[{"id":"!","workspaceId":"00000000001","parentId":"zz","title":"Fix"}]}`
-	_, err := FromAccountImportFileToEntity([]byte(file))
-	var refused *entity.AccountImportRefused
-	if !errors.As(err, &refused) {
-		t.Fatalf("FromAccountImportFileToEntity = %v", err)
-	}
-	want := []string{
-		`workspace "Site" has an id that is not one: "ABC-0"`,
-		`preset "review" has an id that is not one: "x"`,
-		`memory "memory.md" has an id that is not one: "00000000000"`,
-		`Pano doc "Plan" has an id that is not one: "0000000000000000000002"`,
-		`task "Fix" has an id that is not one: "!"`,
-		`task "Fix" has an id that is not one: "zz"`,
-	}
-	if !reflect.DeepEqual(refused.Problems, want) {
-		t.Errorf("problems\n%s\nwant\n%s", strings.Join(refused.Problems, "\n"), strings.Join(want, "\n"))
-	}
-}
-
-func TestAccountImportFileNamesSoManyBadIdsAndCountsTheRest(t *testing.T) {
-	var tasks []string
-	for i := range entity.AccountImportMaxProblems + 3 {
-		tasks = append(tasks, fmt.Sprintf(`{"id":"bad-%d","title":"T"}`, i))
-	}
-	_, err := FromAccountImportFileToEntity([]byte(`{"version":1,"tasks":[` + strings.Join(tasks, ",") + `]}`))
-	var refused *entity.AccountImportRefused
-	if !errors.As(err, &refused) || len(refused.Problems) != entity.AccountImportMaxProblems+1 || refused.Problems[entity.AccountImportMaxProblems] != "and 3 more problems" {
-		t.Errorf("FromAccountImportFileToEntity = %v", err)
+		"workspaces":[{"id":"ABC-0","forkOfId":"00000000001"}],
+		"presets":[{"workspaceId":"x"}],
+		"memories":[{"workspaceId":"00000000000"}],
+		"panoDocs":[{"id":"0000000000000000000002"}],
+		"tasks":[{"id":"!","workspaceId":"00000000001","parentId":""}]}`
+	got := FromAccountImportFileToEntity([]byte(file))
+	ids := []int64{got.Workspaces[0].ID, got.Workspaces[0].ForkOfID, got.Presets[0].WorkspaceID, got.Memories[0].WorkspaceID, got.PanoDocs[0].ID, got.Tasks[0].ID, got.Tasks[0].WorkspaceID, got.Tasks[0].ParentID}
+	if want := []int64{-1, 1, -1, -1, -1, -1, 1, 0}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("ids %v, want %v", ids, want)
 	}
 }

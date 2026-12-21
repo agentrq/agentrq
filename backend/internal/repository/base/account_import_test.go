@@ -25,7 +25,7 @@ import (
 // SQLite, and on Postgres too when AGENTRQ_TEST_POSTGRES_DSN names a
 // throwaway database: their tables are dropped and recreated.
 
-var accountImportTables = []any{&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}}
+var accountImportTables = []any{&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}}
 
 type accountImportDB struct {
 	name string
@@ -147,6 +147,9 @@ func TestAccountImportState_ReadsWhereTheSupervisorMerges(t *testing.T) {
 func TestAccountImportState_AnAccountWithNoSupervisor(t *testing.T) {
 	for _, d := range accountImportDBs(t) {
 		t.Run(d.name, func(t *testing.T) {
+			if err := d.db.Create(&model.User{ID: aiUser, Email: "a@example.com"}).Error; err != nil {
+				t.Fatal(err)
+			}
 			state, err := New(&mockDB{db: d.db}).AccountImportState(context.Background(), aiUser)
 			if err != nil {
 				t.Fatalf("AccountImportState: %v", err)
@@ -166,6 +169,7 @@ func importRows(at time.Time) AccountImportRows {
 		id := int64(2000 + i)
 		rows.Tasks = append(rows.Tasks, model.Task{ID: id, UserID: aiUser, WorkspaceID: 1000, Title: strings.Repeat("t", 255), Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: at, UpdatedAt: at})
 		rows.Messages = append(rows.Messages, model.Message{ID: 5000 + int64(i), TaskID: id, UserID: aiUser, Sender: "agent", Text: "done", CreatedAt: at})
+		rows.Transitions = append(rows.Transitions, model.TaskStateTransition{UserID: aiUser, WorkspaceID: 1000, TaskID: id, ToState: model.TaskStateCompleted, CreatedAt: at})
 	}
 	rows.Memories = []model.Memory{{ID: 3000, UserID: aiUser, WorkspaceID: 1000, Name: strings.Repeat("m", 29) + ".md", Content: "m", Version: 1}}
 	rows.Presets = []model.Preset{{ID: 4000, UserID: aiUser, WorkspaceID: 0, Name: strings.Repeat("p", 64), Body: "b"}}
@@ -195,6 +199,11 @@ func TestImportAccount_WritesEveryRowInOneGo(t *testing.T) {
 				var n int64
 				d.db.Model(m).Where("user_id = ? AND id >= 1000", aiUser).Count(&n)
 				counts[name] = n
+			}
+			var history int64
+			d.db.Model(&model.TaskStateTransition{}).Where("user_id = ? AND to_state = ?", aiUser, model.TaskStateCompleted).Count(&history)
+			if history != accountImportBatch+1 {
+				t.Errorf("%d history rows, want one a task", history)
 			}
 			want := map[string]int64{"workspaces": 1, "tasks": accountImportBatch + 1, "messages": accountImportBatch + 1, "memories": 1, "presets": 1, "docs": 1}
 			if fmt.Sprint(counts) != fmt.Sprint(want) {
@@ -299,15 +308,16 @@ func TestImportAccount_NoAccountIsNotFound(t *testing.T) {
 
 // Each read the state is made of fails on its own when its table is gone.
 func TestAccountImportState_StopsAtAFailedRead(t *testing.T) {
-	for _, gone := range []any{&model.Workspace{}, &model.Preset{}, &model.Memory{}, &model.AccountSetting{}} {
+	for _, gone := range []any{&model.User{}, &model.Workspace{}, &model.Preset{}, &model.Memory{}, &model.AccountSetting{}} {
 		t.Run(fmt.Sprintf("%T", gone), func(t *testing.T) {
 			db := openAccountImportDB(t, sqliteFile(t), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+			seedAccountImport(t, db)
 			if err := db.Migrator().DropTable(gone); err != nil {
 				t.Fatal(err)
 			}
 			repo := New(&mockDB{db: db})
-			if _, err := repo.AccountImportState(context.Background(), aiUser); err == nil {
-				t.Error("AccountImportState read through a missing table")
+			if _, err := repo.AccountImportState(context.Background(), aiUser); err == nil || errors.Is(err, ErrNotFound) {
+				t.Errorf("AccountImportState returned %v, want the read's error", err)
 			}
 		})
 	}
@@ -340,6 +350,16 @@ func TestImportAccount_NothingToWriteIsNoInsert(t *testing.T) {
 			})
 			if err != nil {
 				t.Fatalf("ImportAccount: %v", err)
+			}
+		})
+	}
+}
+
+func TestAccountImportState_NoAccountIsNotFound(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			if _, err := New(&mockDB{db: d.db}).AccountImportState(context.Background(), aiUser); !errors.Is(err, ErrNotFound) {
+				t.Errorf("AccountImportState returned %v, want ErrNotFound", err)
 			}
 		})
 	}
