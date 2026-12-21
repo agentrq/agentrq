@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "The Teams add-on's end-to-end checks, run by the qa folder's Playwright: this marks them as ES modules, as qa/package.json does its own"
+}

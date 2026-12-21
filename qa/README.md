@@ -23,9 +23,21 @@ never 3000/5173, so a dev server you are already running is left alone. If
 something is already listening on those ports, it is reused instead, except
 under `CI`.
 
-On Postgres 18, with docker: `./postgres.sh tests/teams.spec.js` builds the
+On Postgres 18, with docker: `./postgres.sh teams.spec.js` builds the
 server and runs the specs named, or all of them, in a container beside a
 Postgres one, on a fresh database each run.
+
+Run some of the specs by naming them: `npx playwright test escape teams`.
+
+## Add-ons' specs
+
+An add-on in this repository keeps its specs with its server code, in
+`backend/addons/<name>/qa/*.spec.js`, so its folder carries them if it moves
+to another repository. `playwright.config.js` runs them with the specs in
+`tests/`, against the same servers. They import `lib/` from here by relative
+path (`../../../../qa/lib/fixtures.js`), and a `package.json` beside them
+marks them as ES modules, as this folder's does. The Teams add-on's are
+listed in [its notes](../backend/addons/teams/NOTES.md#end-to-end-checks).
 
 ## What it covers
 
@@ -40,17 +52,13 @@ Postgres one, on a fresh database each run.
 | `hooks.spec.js` | A registration of the generic hook made on the Events page, routed to an event. A request to its URL with the right token and secret becomes a task, once: a resend is a duplicate. A wrong secret is taken and then rejected; no token, a wrong token or a deleted registration is 404. The delivery log shows each. |
 | `linear-hook.spec.js` | The Linear hook set up as `docs/LINEAR.md` says: registered with a stand-in secret, Linear's signed requests are rejected until Edit registration takes the webhook's signing secret. Then an issue labelled `agent` becomes one task named after the issue, and a move on a board fires nothing. |
 | `account-settings.spec.js` | The account menu opens Settings. A clock picked there (12h or 24h) is saved, kept after a reload, and used for the times on a task and in the schedule's time fields. An account preset added there is offered in a workspace's new task form. Connections shows GitHub because the run's GitHub App is set up; Profile shows the signed-in name and email, and Export my data downloads a .json.gz holding the workspace and its task; a third export in a day is refused (429) and the page says when the next is allowed. |
-| `teams.spec.js` | Two people: the owner creates a team and invites; the invitee accepts by the link and reads the shared workspace's tasks, live, with files from the team's route only (an SVG is a download). Clone, team memory from two tabs, unsharing, removal. The invitation cap answers 429. |
-| `teams-roles.spec.js` | Someone not in the team gets 404 from every team route and sees nothing of it. Settings offer owners, admins and members only what their role allows, and the server refuses the rest (403). Leaving unshares the leaver's workspaces; deleting sends everyone back to Me. A fork is seen through its parent and never shared alone; an archived workspace leaves the team. A teammate's skill is added to your own, once. |
-| `team-skills.spec.js` | Two people in one team workspace: an agent's new skill there is the team's; the other's agent reads it and improves it on the version it read, and she reads that on the team's Skills page. A workspace opted out of it from its Skills tab no longer sees it; one of the owner's own skills is given to the team; with auto opt-in off, what the agent saw stays and a later skill is not on; a member deletes the first for everyone; she leaves and keeps the rest, on in her workspace. |
-| `team-pano.spec.js` | The owner shares one Pano doc with a team from its page; a teammate finds it on the team's Pano from the team sidebar and reads it, and its picture, on the team's route, never the owner's other docs or shares. Switched off, the doc and its file answer 404. |
-| `team-switch.spec.js` | The Me \| Team switch keeps Kanban, Pano and a workspace shared under its name, either way, and the team bar's Back to Me does too; with no such page it returns to the last page seen on that side in this tab. |
 | `launch-shortcuts.spec.js` | The installed app's icon shortcuts: `?shortcut=find-task` opens the task finder and `?shortcut=new-task` asks which workspace, and both drop the query. |
 | `app-badge.spec.js` | The installed app's icon badge counts the tasks waiting on the person, live: one more when a task is blocked, back again when it completes. |
 | `mcp-sessions.spec.js` | A workspace's MCP session id is a signed token holding only the handshake, and opens nothing without the bearer token. After the backend restarts, a call is 404 until the client reopens its push stream; then the session carries on: calls, the stream, and a task pushed to it. Forged, foreign and deleted ids are 404. The server speaks 2025-11-25 and 2025-06-18, and refuses 2026-07-28 with the versions to fall back to. |
 | `diagrams.spec.js` | A message's ```` ```mermaid ```` diagram and ```` ```math ```` equation are drawn by the web app itself, in sandboxed frames, and a broken equation shows KaTeX's reason above its TeX. The Code switch shows the source, Copy carries it, and Expand opens the drawing wide in a dialog that Escape closes. |
 | `html-preview.spec.js` | An HTML file on a task, or linked from a Pano doc, is shown in a sandboxed preview: it draws and its script runs, but the app, its storage and the network are out of its reach, even by navigating itself. Its in-page links scroll; a link out of it does nothing. It opens in full screen at every size, and one click closes it. A very long file name leaves the buttons on screen. |
 | `skills.spec.js` | The skills tab lists the account's skills, with the workspace ticked for an import. An import the server refuses shows the server's own reason. The sidebar's Skills link opens the account's Skills page. |
+| `pro-entries.spec.js` | On a server without Teams or Projects (its `/auth/user` answer changed to lack them), core's Me \| Team switch shows Me, and its Team side opens a note on AgentRQ Pro with a mail link; a Projects row tagged Pro opens another. A server with Teams draws its own switch, one with it off neither, and an older server that sends no `linkedAddons` no Pro entry. |
 | `github-connect.spec.js` | With the server's GitHub App set up, the Skills tab offers Connect GitHub, linking to the app's install page with a state for the return. A return whose state was made for another account is refused (422), and the callback page says so. |
 
 Every test also fails if the page made an API call that failed, or logged a

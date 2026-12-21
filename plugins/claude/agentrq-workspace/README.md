@@ -73,6 +73,8 @@ The servers still answer calls to the tools these replaced (`reply`, `createTask
 workspace's agent also has `project` and `issue`: the team projects the workspace works
 on, their milestones and their issues. The skill's `references/pro/` has their actions and
 examples, and agentrq-pro's tests keep them true. Webhooks are the supervisor's alone.
+With the Teams add-on on, `memory` and `skills` work as the team's in a workspace shared
+with a team: `references/pro/teams.md` says how.
 
 The tables here are checked against the server in CI — see
 `backend/internal/handler/coremcp/plugin_docs_test.go`. A tool added to the server

@@ -28,7 +28,7 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 - `installers/` — the desktop and `agentrqd` install scripts (Apache-2.0); agentrq.com serves agentrq-landing's copy of each
 - The command-line clients live in **[agentrq/agentrq-cli](https://github.com/agentrq/agentrq-cli)** (Apache-2.0): `agentrq-ws`, over every workspace MCP tool, and `agentrq-core`, over every CoreMCP action. Each is a Rust binary that replaces itself with the latest signed release, with an npm launcher (`@agentrq/agentrq-ws`, `@agentrq/agentrq-core`). A tool added or renamed here is a change there too. Each release here still carries a copy of agentrq-cli's latest signed `agentrq-ws.json`, which the 0.27.x builds read from this repository
 - `plugins/` — harness plugins published from this repo (`plugins/claude` and `plugins/cursor`, whose marketplaces must be the root `.claude-plugin/` and `.cursor-plugin/`; `plugins/deepseek-harness` → the `@agentrq/dsh-plugin-agentrq` bundle for DeepSeek Harness; `plugins/gemini`, the Gemini CLI extension, whose manifest must be the root `gemini-extension.json` — so a root `skills/`, `agents/`, `commands/`, `hooks/` or `policies/` folder would ship inside it), and `plugins/chrome`, the Chrome extension: a toolbar popup framing the server's own web app. It frames the hosted app rather than bundling `frontend/`, because on the extension's origin the `at` cookie never arrives, and the frame gets it only with host access to the server
-- `qa/` — Playwright end-to-end sanity checks: the real web app against a real backend it starts itself, on ports 3911/5912 (see `qa/README.md`)
+- `qa/` — Playwright end-to-end sanity checks: the real web app against a real backend it starts itself, on ports 3911/5912 (see `qa/README.md`); an add-on's own specs are in `backend/addons/<name>/qa/`, run with them
 - `docs/agents/` — the notes below. The rest of `docs/` is user-facing documentation
 
 ## The notes
@@ -83,12 +83,14 @@ Each line says what the note will stop you getting wrong.
   settings but reads its memory, skills and files from the parent. REST and
   CoreMCP share one merge, which stops the fork's agent first. A fork never
   starts on an agentrqd without the `fork` capability, or older than 0.9.3.
-- **[Teams](docs/agents/teams.md)** — why a foreign id is 404 and not 403
-  or 409, why there are no roles, why every change starts with the version
-  check that also locks the team row, and why the daily invite cap counts
-  revoked invitations. In team mode, the two checks every read starts from,
-  why a teammate's task events carry a type of their own, and why a team's
-  memory is an index built at each load.
+- **[Teams](backend/addons/teams/NOTES.md)** — an add-on, whose notes,
+  README, REST API fragment (`openapi.yaml`) and browser specs (`qa/`) are in
+  its own folder. Why a foreign id is 404 and not 403 or 409, why there are
+  no roles, why every change starts with the version check that also locks
+  the team row, and why the daily invite cap counts revoked invitations. In
+  team mode, the two checks every read starts from, why a teammate's task
+  events carry a type of their own, and why a team's memory is an index built
+  at each load; who owns a team workspace's skills.
 - **[Add-ons](docs/agents/addons.md)** — `backend/addon`, `backend/addons/`,
   `frontend/addons/`. Why the registration API is public, why an add-on's
   tables are migrated while it is off, and how another repository's add-on
