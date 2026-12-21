@@ -288,9 +288,7 @@ func (c *controller) GetTask(ctx context.Context, userID, teamID, taskID int64) 
 		return teamentity.TeamTaskDetail{}, err
 	}
 	delete(detail, "panoDocs")
-	if rs, err = json.Marshal(detail); err != nil {
-		return teamentity.TeamTaskDetail{}, err
-	}
+	rs, _ = json.Marshal(detail)
 	out := teamentity.TeamTaskDetail{Detail: rs, Workspace: w}
 	switch p, err := c.reads.TaskPlan(ctx, t.WorkspaceID, t.ID); {
 	case err == nil:

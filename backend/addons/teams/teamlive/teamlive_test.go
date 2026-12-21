@@ -214,8 +214,8 @@ func (s *teamReadersStub) ListTeamMembers(context.Context, int64) ([]teamrepo.Te
 }
 
 // With no account stream open nothing is read; a failed read sends nothing;
-// a workspace that cannot be read sends nothing to anyone; a task gone, or
-// moved away, sends nothing.
+// a workspace that cannot be read sends nothing to anyone; a task gone,
+// moved away, or whose files cannot be read, sends nothing.
 func TestTaskChanged_Failures(t *testing.T) {
 	task := []byte(`{"id":"x"}`)
 	updated := addon.LiveTask{Type: "task.updated", WorkspaceID: 100, Payload: task}
@@ -286,6 +286,14 @@ func TestTaskChanged_Failures(t *testing.T) {
 	TaskChanged(context.Background(), repo, p.live(fixedTask(deleted, nil, &reads)), ev)
 	if b := p.drain(t, bob); len(b) != 1 || b[0].Type != "team.task.deleted" || b[0].Payload["id"] != "x" || repo.infoCalls != 1 {
 		t.Errorf("a delete sent Bob %v after %d reads", b, repo.infoCalls)
+	}
+	// A task whose files cannot be read is sent to no one, never with their
+	// public links.
+	p.drain(t, carol)
+	unreadable := addon.LiveTask{Type: "task.updated", WorkspaceID: 100, Payload: []byte(`{"id":"x","attachments":{"url":"/storage/a"}}`)}
+	TaskChanged(context.Background(), repo, p.live(fixedTask(unreadable, nil, &reads)), ev)
+	if b, c := p.drain(t, bob), p.drain(t, carol); len(b) != 0 || len(c) != 0 {
+		t.Errorf("a task whose files cannot be read sent Bob %v and Carol %v", b, c)
 	}
 }
 

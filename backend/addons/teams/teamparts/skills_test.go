@@ -33,4 +33,10 @@ func TestTeamSkillsAreNamedAsTheTeams(t *testing.T) {
 	if got := w.Left("skill://tdd", "Backend", true); !strings.HasSuffix(got, "as no workspace was opted into it any more, it is deleted.") {
 		t.Errorf("the last opt-out %q", got)
 	}
+	if got := w.Hidden("tdd", "Backend"); !strings.HasPrefix(got, `skill "tdd" is the team's, in team workspace "Backend", and this workspace is opted out of it`) {
+		t.Errorf("hidden %q", got)
+	}
+	if !strings.Contains(w.Save, "where it is the team's unless team is false") {
+		t.Errorf("save %q", w.Save)
+	}
 }

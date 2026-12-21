@@ -251,9 +251,9 @@ func (c *controller) purge(keys []string) {
 
 // skillVersionConflict is the refusal of a write made on a version of a
 // file that is no longer its version: read is the one the writer named, if
-// any; a team skill needs one. It names the version there is now, to read
-// and merge before writing again.
-func (c *controller) skillVersionConflict(ctx context.Context, skillID int64, name, path string, read *int64, shared bool) error {
+// any; a team skill needs one to replace a file. It names the version there
+// is now, to read and merge before writing again.
+func (c *controller) skillVersionConflict(ctx context.Context, skillID int64, name, path string, read *int64) error {
 	uri := c.rules.URI(name, path)
 	cur, err := c.store.SkillFile(ctx, skillID, path)
 	switch {
@@ -263,10 +263,8 @@ func (c *controller) skillVersionConflict(ctx context.Context, skillID int64, na
 		return err
 	case read != nil:
 		return conflict("%s was saved by someone else after version %d; it is now version %d: read it again, merge your change, and save with that version", uri, *read, cur.Version)
-	case shared:
-		return conflict("skill %q is shared with your team, so replacing %s needs the version you read; it is now version %d: read it, merge your change, and save with that version", name, uri, cur.Version)
 	default:
-		return conflict("%s was saved by someone else at the same time; it is now version %d: read it again and save once more", uri, cur.Version)
+		return conflict("skill %q is shared with your team, so replacing %s needs the version you read; it is now version %d: read it, merge your change, and save with that version", name, uri, cur.Version)
 	}
 }
 
