@@ -96,7 +96,8 @@ type (
 
 	// Entry is a skill's folder or a memory's file, as a manifest lists it.
 	// By names the add-on that contributed it, in a sync's claim only; empty
-	// for the server's own.
+	// for the server's own, and in a claim pushed before add-ons named theirs
+	// (see Snapshot's Own).
 	Entry struct {
 		ID   string `json:"id"`
 		Path string `json:"path"`
@@ -123,6 +124,15 @@ type (
 	// add-ons that are on: an entry of the sync's last claim By one that is
 	// not is carried over, listed again and its files left as they are, so
 	// a branch never loses an add-on's content because the add-on is off.
+	//
+	// Own are the folders of the server's own content in the sync, no
+	// add-on's: its owner's skills and its workspace's memory. An entry of
+	// the last claim with no By outside them was pushed before add-ons named
+	// theirs, and is an add-on's: Legacy's, the add-on that gives that
+	// content now, whose entry it is taken to be; or, with Legacy empty, an
+	// unknown add-on's, carried over as one that is off is. With Own nil,
+	// every entry with no By is the server's own, as an add-on's own sync,
+	// pushed only while the add-on is on, has it.
 	Snapshot struct {
 		ID           string
 		Description  string
@@ -130,6 +140,8 @@ type (
 		Skills       []Entry
 		Memory       []Entry
 		Contributors []string
+		Own          []string
+		Legacy       string
 	}
 
 	// Service pushes snapshots.
@@ -301,16 +313,36 @@ func plan(snap Snapshot, have map[string]string, read func(sha string) ([]byte, 
 }
 
 // carriedOver are the entries of the last claim an add-on that is not on
-// contributed, which snap does not list itself.
+// contributed, which snap does not list itself. An entry with no By outside
+// snap's own folders is Legacy's, and named so from then on; with no
+// Legacy, it is carried over as it is: an add-on's that cannot be named,
+// whose content is kept rather than lost.
 func carriedOver(last []Entry, snap Snapshot) []Entry {
 	var out []Entry
 	for _, e := range last {
-		if e.By == "" || slices.Contains(snap.Contributors, e.By) || covers(snap.Skills, e.Path) || covers(snap.Memory, e.Path) {
+		if covers(snap.Skills, e.Path) || covers(snap.Memory, e.Path) {
+			continue
+		}
+		legacy := e.By == "" && snap.Own != nil && !within(snap.Own, e.Path)
+		if legacy {
+			e.By = snap.Legacy
+		}
+		if !legacy && e.By == "" || e.By != "" && slices.Contains(snap.Contributors, e.By) {
 			continue
 		}
 		out = append(out, e)
 	}
 	return out
+}
+
+// within reports whether p is one of folders, or in one.
+func within(folders []string, p string) bool {
+	for _, f := range folders {
+		if p == f || strings.HasPrefix(p, f+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // unattributed are es with no By: the branch's whole list names no

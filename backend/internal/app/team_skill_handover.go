@@ -5,7 +5,9 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -126,10 +128,13 @@ func handOverTeamSkills(conn *gorm.DB) error {
 // moveTeamSkillFiles copies the content of each team skill file the
 // handover moved from the server's skill store, from, to the Teams add-on's,
 // to, under the same key, then deletes it from the server's and takes it off
-// the list. It runs at start, before anything reads the team skills. A file
-// missing from the server's store, and not already in the add-on's, is
-// logged and dropped from the list: it never stops the start. One the
-// add-on's store refuses stays on the list, for the next start.
+// the list. It runs at start, before anything reads the team skills. A key
+// leaves the list only once the file is moved, or is surely not in the
+// server's store (fs.ErrNotExist): already in the add-on's, it was moved
+// before; in neither, its skill has lost its content, which is logged. Any
+// other error, from either store, leaves it listed for the next start: a
+// store that failed for a moment must not lose the file for good. None of
+// them stops the start.
 func moveTeamSkillFiles(conn *gorm.DB, from, to addon.Files) error {
 	if !conn.Migrator().HasTable(&teamSkillFileMove{}) {
 		return nil
@@ -142,24 +147,43 @@ func moveTeamSkillFiles(conn *gorm.DB, from, to addon.Files) error {
 		zlog.Info().Int("files", len(keys)).Msg("moving the team skill files to the Teams add-on's store")
 	}
 	for _, key := range keys {
-		data, err := from.Load(key)
-		switch {
-		case err != nil:
-			if _, done := to.Load(key); done != nil {
-				zlog.Warn().Err(err).Str("key", key).Msg("a team skill file is missing from the skill store; its skill has lost its content")
-			}
-		default:
-			if err := to.Save(key, data); err != nil {
-				zlog.Error().Err(err).Str("key", key).Msg("a team skill file could not be moved; the next start tries again")
-				continue
-			}
-			if err := from.Delete(key); err != nil {
-				zlog.Warn().Err(err).Str("key", key).Msg("a moved team skill file stays in the skill store too")
-			}
+		if !moveTeamSkillFile(key, from, to) {
+			continue
 		}
 		if err := conn.Where("storage_id = ?", key).Delete(&teamSkillFileMove{}).Error; err != nil {
 			return fmt.Errorf("mark a team skill file moved: %w", err)
 		}
 	}
 	return nil
+}
+
+// moveTeamSkillFile moves one file, as moveTeamSkillFiles says, and answers
+// whether its key is done with: moved, or surely not in from.
+func moveTeamSkillFile(key string, from, to addon.Files) bool {
+	data, err := from.Load(key)
+	if err == nil {
+		if err := to.Save(key, data); err != nil {
+			zlog.Error().Err(err).Str("key", key).Msg("a team skill file could not be moved; the next start tries again")
+			return false
+		}
+		if err := from.Delete(key); err != nil {
+			zlog.Warn().Err(err).Str("key", key).Msg("a moved team skill file stays in the skill store too")
+		}
+		return true
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		zlog.Error().Err(err).Str("key", key).Msg("a team skill file could not be read from the skill store; the next start tries again")
+		return false
+	}
+	_, err = to.Load(key)
+	switch {
+	case err == nil:
+		// Moved by an earlier start, which stopped before taking it off.
+	case errors.Is(err, fs.ErrNotExist):
+		zlog.Warn().Str("key", key).Msg("a team skill file is missing from the skill store; its skill has lost its content")
+	default:
+		zlog.Error().Err(err).Str("key", key).Msg("a team skill file missing from the skill store could not be looked for in the Teams add-on's; the next start tries again")
+		return false
+	}
+	return true
 }
