@@ -170,14 +170,16 @@ type SkillField struct {
 // deleted whole; Hidden refuses a skill the workspace is not on for. Save
 // goes on from save's help saying a new skill belongs to the account and is
 // turned on in this workspace, from the punctuation that ends that clause:
-// ", except ... ." and any sentences after it.
+// ", except ... ." and any sentences after it. Version, when set, is the
+// help of save's version field in place of the server's own.
 type SkillTexts struct {
-	Listed func(group string) string
-	Loaded func(group string, version int64) string
-	Saved  func(uri string, size int, group string, version int64) string
-	Left   func(uri, group string, gone bool) string
-	Hidden func(name, group string) string
-	Save   string
+	Listed  func(group string) string
+	Loaded  func(group string, version int64) string
+	Saved   func(uri string, size int, group string, version int64) string
+	Left    func(uri, group string, gone bool) string
+	Hidden  func(name, group string) string
+	Save    string
+	Version string
 }
 
 // AccountSkills are an account's own skills, for an add-on that moves

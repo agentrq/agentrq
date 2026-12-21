@@ -75,6 +75,17 @@ const build = (overrides = {}) =>
     ...overrides,
   });
 
+// With no add-on on, the catalogue is core's alone and speaks of no team:
+// no tool's name, description or input schema does.
+describe('the catalogue with no add-on on', () => {
+  it('says nothing of teams', () => {
+    for (const t of build()) {
+      const words = JSON.stringify({ name: t.name, description: t.description, inputSchema: t.inputSchema });
+      expect(words.toLowerCase(), t.name).not.toContain('team');
+    }
+  });
+});
+
 describe('the catalogue as a whole', () => {
   // Every add-on in the bundle on: the limits are the whole announcement's.
   const catalogue = build({ addOns: registeredAddOns() });
