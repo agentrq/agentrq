@@ -65,3 +65,14 @@ func TestATeamMemoryIndexOrdersOneOwnersWorkspaces(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+// A member whose account has no name is listed as a member, and the
+// agent's own is still marked.
+func TestATeamMemoryIndexNamesAnUnnamedMember(t *testing.T) {
+	index := Parts(repo{}).WorkspaceMemory.Index
+	got := index([]addon.MemoryPeer{{WorkspaceID: 41, OwnerName: "Bob"}, {WorkspaceID: 40}}, 40)
+	want := IndexHeader + "\nA member: " + monoflake.ID(40).String() + "/memory.md (your actual memory that you can update)\nBob: " + monoflake.ID(41).String() + "/memory.md\n"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}

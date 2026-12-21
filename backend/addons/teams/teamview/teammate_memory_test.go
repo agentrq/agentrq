@@ -43,6 +43,9 @@ func (r hostReads) Memory(_ context.Context, workspaceID int64, name string) (js
 	if err := r.f.err("Memory"); err != nil {
 		return nil, err
 	}
+	if r.f.garbled == "Memory" {
+		return json.RawMessage(`{"memory":`), nil
+	}
 	return json.RawMessage(`{"memory":{"id":"` + monoflake.ID(7).String() + `","name":"` + name + `","content":"notes"}}`), nil
 }
 

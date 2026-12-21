@@ -37,6 +37,7 @@ type fake struct {
 	noPlan    bool              // whether the task has no plan
 	panoReq   string            // the account the last Pano read was made as
 	panoFiles bool              // whether the last Pano read asked for attachments
+	garbled   string            // the host read whose answer is not JSON
 }
 
 func (f *fake) err(name string) error {
@@ -66,6 +67,9 @@ func (r hostReads) Tasks(_ context.Context, q addon.TaskQuery) ([]json.RawMessag
 	return r.f.tasks, r.f.err("Tasks")
 }
 func (r hostReads) Task(context.Context, int64, int64) (json.RawMessage, error) {
+	if r.f.garbled == "Task" {
+		return json.RawMessage(`{"task":`), nil
+	}
 	return json.RawMessage(`{"task":{"id":"t"},"panoDocs":[{"id":"p"}]}`), r.f.err("Task")
 }
 func (r hostReads) TaskPlan(context.Context, int64, int64) (json.RawMessage, error) {
@@ -151,6 +155,33 @@ func TestFailures(t *testing.T) {
 		}
 		if len(f.counted) != 0 {
 			t.Errorf("with %s failing, %d events were counted", tc.fail, len(f.counted))
+		}
+	}
+}
+
+// A host answer that is not JSON fails the read, and nothing is counted.
+func TestHostAnswersThatAreNotJSON(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		garbled string
+		call    func(c Controller) error
+	}{
+		{"Tasks", func(c Controller) error {
+			_, err := c.ListTasks(ctx, teamentity.ListTeamTasksRequest{UserID: 2, TeamID: 10})
+			return err
+		}},
+		{"Task", func(c Controller) error { _, err := c.GetTask(ctx, 2, 10, 1000); return err }},
+		{"Memory", func(c Controller) error { _, err := c.GetTeammateMemory(ctx, 2, 200, 100, "memory.md"); return err }},
+	} {
+		f, c := newFake()
+		f.garbled = tc.garbled
+		f.tasks = []json.RawMessage{json.RawMessage(`{"workspaceId":`)}
+		var syntax *json.SyntaxError
+		if err := tc.call(c); !errors.As(err, &syntax) {
+			t.Errorf("with %s not JSON: err = %v, want a syntax error", tc.garbled, err)
+		}
+		if len(f.counted) != 0 {
+			t.Errorf("with %s not JSON, %d events were counted", tc.garbled, len(f.counted))
 		}
 	}
 }
