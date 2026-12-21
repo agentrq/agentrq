@@ -171,6 +171,19 @@ type Host struct {
 	// it commits. The server's refusal is a *Refusal, a workspace the user
 	// may not open ErrNotFound.
 	CreateTask func(ctx context.Context, t NewTask, store func(tx *gorm.DB, t Task) error) (Task, error)
+	// CheckAccountImport holds file, an account's data export as the
+	// server downloads it (JSON, unzipped), to every rule ImportAccount
+	// does, as userID's account is now, and writes nothing: what it would
+	// bring in, or a *Refusal whose Reasons name every problem.
+	CheckAccountImport func(ctx context.Context, userID int64, file []byte) (AccountImport, error)
+	// ImportAccount brings file into userID's account in one transaction,
+	// checked again inside it, so nothing is written unless all of it is,
+	// and refused as CheckAccountImport refuses. Every row is new, with an
+	// id of this server's, and the account's; the file's supervisor
+	// workspace merges into the account's. Nothing is told of it: no event
+	// or hook runs, and no agent is offered a task. ErrNotFound when there
+	// is no such account.
+	ImportAccount func(ctx context.Context, userID int64, file []byte) (AccountImport, error)
 	// AgentNames names the agents a change was put down to (Caller's
 	// AgentID, Message's), by id, as the server names them: one just
 	// registered too, before its row is written. An id it does not know is

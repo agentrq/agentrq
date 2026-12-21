@@ -86,6 +86,12 @@ func init() {
     commits. What the server refuses for a reason a person should read (a
     limit, an assignee that is not valid) is an `*addon.Refusal`, with the
     status and message its own REST API answers: answer it with those.
+  - `CheckAccountImport` and `ImportAccount`, an account's data export (the
+    JSON the server downloads, unzipped) brought into an account: the check
+    writes nothing, the import writes it all in one transaction or nothing.
+    Every row is new, with a new id, and the account's; the file's
+    supervisor workspace merges into the account's. A file that cannot come
+    in is an `*addon.Refusal` whose `Reasons` name every problem.
   - `AgentNames`, the names of the agents changes are put down to, as the
     server names them: one that just connected too, before its row is
     written.

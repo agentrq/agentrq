@@ -133,6 +133,8 @@ type Repository interface {
 	ExportPanoDocs(ctx context.Context, userID int64, now time.Time) ([]model.PanoDoc, error)
 	ExportTasks(ctx context.Context, userID, afterID int64, limit int) ([]model.Task, error)
 	ExportMessages(ctx context.Context, taskIDs []int64) ([]model.Message, error)
+	AccountImportState(ctx context.Context, userID int64) (AccountImportState, error)
+	ImportAccount(ctx context.Context, userID int64, plan func(AccountImportState) (AccountImportRows, error)) error
 	// GitHub App installations an account imports private skills through.
 	ListGitHubInstallations(ctx context.Context, userID int64) ([]model.GitHubInstallation, error)
 	ReplaceGitHubInstallations(ctx context.Context, userID int64, rows []model.GitHubInstallation) error

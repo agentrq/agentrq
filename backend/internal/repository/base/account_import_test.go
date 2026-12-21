@@ -1,0 +1,346 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package base
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+// An import writes every row in one transaction, or none. These run on
+// SQLite, and on Postgres too when AGENTRQ_TEST_POSTGRES_DSN names a
+// throwaway database: their tables are dropped and recreated.
+
+var accountImportTables = []any{&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}}
+
+type accountImportDB struct {
+	name string
+	db   *gorm.DB
+}
+
+func accountImportDBs(t *testing.T) []accountImportDB {
+	t.Helper()
+	quiet := func() *gorm.Config {
+		return &gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)}
+	}
+	dbs := []accountImportDB{{name: "sqlite", db: openAccountImportDB(t, sqliteFile(t), quiet())}}
+	if dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN"); dsn != "" {
+		dbs = append(dbs, accountImportDB{name: "postgres", db: openAccountImportDB(t, postgres.Open(dsn), quiet())})
+	} else {
+		t.Log("AGENTRQ_TEST_POSTGRES_DSN is not set; running on SQLite only")
+	}
+	return dbs
+}
+
+// sqliteFile is a database of the test's own, on disk, so every connection
+// of the pool opens the same one.
+func sqliteFile(t *testing.T) gorm.Dialector {
+	return sqlite.Open("file:" + filepath.Join(t.TempDir(), "import.db"))
+}
+
+func openAccountImportDB(t *testing.T, d gorm.Dialector, cfg *gorm.Config) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(d, cfg)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	if err := db.Migrator().DropTable(accountImportTables...); err != nil {
+		t.Fatalf("drop tables: %v", err)
+	}
+	if err := db.AutoMigrate(accountImportTables...); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return db
+}
+
+const (
+	aiUser  int64 = 501
+	aiOther int64 = 502
+)
+
+// seedAccountImport gives aiUser an old supervisor, a newer one, an archived
+// one, a plain workspace, and presets, memories and settings in each; and
+// aiOther the same supervisor's things, which are never aiUser's.
+func seedAccountImport(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	archived := at
+	rows := []any{
+		&[]model.User{{ID: aiUser, Email: "a@example.com"}, {ID: aiOther, Email: "b@example.com"}},
+		&[]model.Workspace{
+			{ID: 10, UserID: aiUser, Name: "supervisor", CreatedAt: at},
+			{ID: 11, UserID: aiUser, Name: "supervisor", CreatedAt: at.Add(time.Hour)},
+			{ID: 12, UserID: aiUser, Name: "supervisor", CreatedAt: at.Add(2 * time.Hour), ArchivedAt: &archived},
+			{ID: 13, UserID: aiUser, Name: "site", CreatedAt: at},
+			{ID: 20, UserID: aiOther, Name: "supervisor", CreatedAt: at.Add(3 * time.Hour)},
+		},
+		&[]model.Preset{
+			{ID: 1, UserID: aiUser, WorkspaceID: 0, Name: "review"},
+			{ID: 2, UserID: aiUser, WorkspaceID: 11, Name: "ship"},
+			{ID: 3, UserID: aiUser, WorkspaceID: 13, Name: "site-only"},
+			{ID: 4, UserID: aiOther, WorkspaceID: 0, Name: "theirs"},
+		},
+		&[]model.Memory{
+			{ID: 1, UserID: aiUser, WorkspaceID: 11, Name: "memory.md", Content: "sup"},
+			{ID: 2, UserID: aiUser, WorkspaceID: 13, Name: "memory.md", Content: "site"},
+			{ID: 3, UserID: aiOther, WorkspaceID: 20, Name: "memory.md", Content: "theirs"},
+		},
+		&[]model.AccountSetting{
+			{UserID: aiUser, Name: "display", Value: `{"timeFormat":"24h"}`},
+			{UserID: aiOther, Name: "display", Value: `{"timeFormat":"12h"}`},
+		},
+	}
+	for _, r := range rows {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+}
+
+func TestAccountImportState_ReadsWhereTheSupervisorMerges(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			seedAccountImport(t, d.db)
+			state, err := New(&mockDB{db: d.db}).AccountImportState(context.Background(), aiUser)
+			if err != nil {
+				t.Fatalf("AccountImportState: %v", err)
+			}
+			if state.Supervisor.ID != 11 {
+				t.Errorf("supervisor %d, want the newest one not archived, 11", state.Supervisor.ID)
+			}
+			var presets []string
+			for _, p := range state.Presets {
+				presets = append(presets, fmt.Sprintf("%d/%s", p.WorkspaceID, p.Name))
+			}
+			if got := strings.Join(presets, ","); got != "0/review,11/ship" {
+				t.Errorf("presets %s, want the account's own and its supervisor's", got)
+			}
+			if len(state.Memories) != 1 || state.Memories[0].Content != "sup" {
+				t.Errorf("memories %+v, want the supervisor's", state.Memories)
+			}
+			if len(state.Settings) != 1 || state.Settings[0].Value != `{"timeFormat":"24h"}` {
+				t.Errorf("settings %+v, want the account's", state.Settings)
+			}
+		})
+	}
+}
+
+func TestAccountImportState_AnAccountWithNoSupervisor(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			state, err := New(&mockDB{db: d.db}).AccountImportState(context.Background(), aiUser)
+			if err != nil {
+				t.Fatalf("AccountImportState: %v", err)
+			}
+			if state.Supervisor.ID != 0 || state.Presets == nil || state.Memories == nil || state.Settings == nil {
+				t.Errorf("state %+v, want no supervisor and empty lists", state)
+			}
+		})
+	}
+}
+
+// importRows are rows of every kind, more of each than one batch holds.
+func importRows(at time.Time) AccountImportRows {
+	var rows AccountImportRows
+	rows.Workspaces = []model.Workspace{{ID: 1000, UserID: aiUser, Name: strings.Repeat("w", 128), CreatedAt: at, UpdatedAt: at, ClearContextDefault: true}}
+	for i := range accountImportBatch + 1 {
+		id := int64(2000 + i)
+		rows.Tasks = append(rows.Tasks, model.Task{ID: id, UserID: aiUser, WorkspaceID: 1000, Title: strings.Repeat("t", 255), Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: at, UpdatedAt: at})
+		rows.Messages = append(rows.Messages, model.Message{ID: 5000 + int64(i), TaskID: id, UserID: aiUser, Sender: "agent", Text: "done", CreatedAt: at})
+	}
+	rows.Memories = []model.Memory{{ID: 3000, UserID: aiUser, WorkspaceID: 1000, Name: strings.Repeat("m", 29) + ".md", Content: "m", Version: 1}}
+	rows.Presets = []model.Preset{{ID: 4000, UserID: aiUser, WorkspaceID: 0, Name: strings.Repeat("p", 64), Body: "b"}}
+	rows.PanoDocs = []model.PanoDoc{{ID: 6000, UserID: aiUser, Title: strings.Repeat("d", 200), Markdown: "# d", Excerpt: "# d", Version: 1, ExpiresAt: at.AddDate(1, 0, 0)}}
+	rows.Settings = []model.AccountSetting{{UserID: aiUser, Name: "display", Value: `{"timeFormat":"12h"}`, UpdatedAt: at}}
+	return rows
+}
+
+func TestImportAccount_WritesEveryRowInOneGo(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			seedAccountImport(t, d.db)
+			at := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+			var seen AccountImportState
+			err := New(&mockDB{db: d.db}).ImportAccount(context.Background(), aiUser, func(s AccountImportState) (AccountImportRows, error) {
+				seen = s
+				return importRows(at), nil
+			})
+			if err != nil {
+				t.Fatalf("ImportAccount: %v", err)
+			}
+			if seen.Supervisor.ID != 11 || len(seen.Presets) != 2 {
+				t.Errorf("plan saw %+v, want the account's state", seen)
+			}
+			counts := map[string]int64{}
+			for name, m := range map[string]any{"workspaces": &model.Workspace{}, "tasks": &model.Task{}, "messages": &model.Message{}, "memories": &model.Memory{}, "presets": &model.Preset{}, "docs": &model.PanoDoc{}} {
+				var n int64
+				d.db.Model(m).Where("user_id = ? AND id >= 1000", aiUser).Count(&n)
+				counts[name] = n
+			}
+			want := map[string]int64{"workspaces": 1, "tasks": accountImportBatch + 1, "messages": accountImportBatch + 1, "memories": 1, "presets": 1, "docs": 1}
+			if fmt.Sprint(counts) != fmt.Sprint(want) {
+				t.Errorf("wrote %v, want %v", counts, want)
+			}
+			var setting model.AccountSetting
+			d.db.Where("user_id = ? AND name = ?", aiUser, "display").Take(&setting)
+			if setting.Value != `{"timeFormat":"12h"}` {
+				t.Errorf("setting %q, want the import's in place of the stored one", setting.Value)
+			}
+			var ws model.Workspace
+			d.db.Take(&ws, 1000)
+			if !ws.ClearContextDefault {
+				t.Error("the workspace lost its ClearContextDefault")
+			}
+		})
+	}
+}
+
+func TestImportAccount_APlanRefusedWritesNothing(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			seedAccountImport(t, d.db)
+			refused := errors.New("refused")
+			err := New(&mockDB{db: d.db}).ImportAccount(context.Background(), aiUser, func(AccountImportState) (AccountImportRows, error) {
+				return AccountImportRows{}, refused
+			})
+			if !errors.Is(err, refused) {
+				t.Fatalf("ImportAccount returned %v, want the plan's error", err)
+			}
+		})
+	}
+}
+
+func TestImportAccount_AFailedInsertWritesNothing(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			seedAccountImport(t, d.db)
+			at := time.Now().UTC()
+			err := New(&mockDB{db: d.db}).ImportAccount(context.Background(), aiUser, func(AccountImportState) (AccountImportRows, error) {
+				rows := importRows(at)
+				// The account already has preset 1.
+				rows.Presets = append(rows.Presets, model.Preset{ID: 1, UserID: aiUser, Name: "again", Body: "b"})
+				return rows, nil
+			})
+			if err == nil {
+				t.Fatal("ImportAccount wrote a row with a taken id")
+			}
+			var n int64
+			d.db.Model(&model.Workspace{}).Where("id = ?", 1000).Count(&n)
+			if n != 0 {
+				t.Error("the workspace was written though a later insert failed")
+			}
+		})
+	}
+}
+
+func TestImportAccount_AFailedSettingWritesNothing(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			seedAccountImport(t, d.db)
+			boom := errors.New("boom")
+			name := "fail_account_settings_" + d.name
+			err := d.db.Callback().Create().Before("gorm:create").Register(name, func(db *gorm.DB) {
+				if db.Statement.Table == "account_settings" {
+					_ = db.AddError(boom)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = d.db.Callback().Create().Remove(name) })
+			at := time.Now().UTC()
+			err = New(&mockDB{db: d.db}).ImportAccount(context.Background(), aiUser, func(AccountImportState) (AccountImportRows, error) {
+				return importRows(at), nil
+			})
+			if !errors.Is(err, boom) {
+				t.Fatalf("ImportAccount returned %v, want the setting's error", err)
+			}
+			var n int64
+			d.db.Model(&model.Workspace{}).Where("id = ?", 1000).Count(&n)
+			if n != 0 {
+				t.Error("the workspace was written though the setting failed")
+			}
+		})
+	}
+}
+
+func TestImportAccount_NoAccountIsNotFound(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			err := New(&mockDB{db: d.db}).ImportAccount(context.Background(), aiUser, func(AccountImportState) (AccountImportRows, error) {
+				t.Error("planned an import for no account")
+				return AccountImportRows{}, nil
+			})
+			if !errors.Is(err, ErrNotFound) {
+				t.Errorf("ImportAccount returned %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
+// Each read the state is made of fails on its own when its table is gone.
+func TestAccountImportState_StopsAtAFailedRead(t *testing.T) {
+	for _, gone := range []any{&model.Workspace{}, &model.Preset{}, &model.Memory{}, &model.AccountSetting{}} {
+		t.Run(fmt.Sprintf("%T", gone), func(t *testing.T) {
+			db := openAccountImportDB(t, sqliteFile(t), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+			if err := db.Migrator().DropTable(gone); err != nil {
+				t.Fatal(err)
+			}
+			repo := New(&mockDB{db: db})
+			if _, err := repo.AccountImportState(context.Background(), aiUser); err == nil {
+				t.Error("AccountImportState read through a missing table")
+			}
+		})
+	}
+}
+
+func TestImportAccount_StopsAtAFailedRead(t *testing.T) {
+	for _, gone := range []any{&model.User{}, &model.Workspace{}} {
+		t.Run(fmt.Sprintf("%T", gone), func(t *testing.T) {
+			db := openAccountImportDB(t, sqliteFile(t), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+			seedAccountImport(t, db)
+			if err := db.Migrator().DropTable(gone); err != nil {
+				t.Fatal(err)
+			}
+			err := New(&mockDB{db: db}).ImportAccount(context.Background(), aiUser, func(AccountImportState) (AccountImportRows, error) {
+				return AccountImportRows{}, nil
+			})
+			if err == nil || errors.Is(err, ErrNotFound) {
+				t.Errorf("ImportAccount returned %v, want the read's error", err)
+			}
+		})
+	}
+}
+
+func TestImportAccount_NothingToWriteIsNoInsert(t *testing.T) {
+	for _, d := range accountImportDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			seedAccountImport(t, d.db)
+			err := New(&mockDB{db: d.db}).ImportAccount(context.Background(), aiUser, func(AccountImportState) (AccountImportRows, error) {
+				return AccountImportRows{}, nil
+			})
+			if err != nil {
+				t.Fatalf("ImportAccount: %v", err)
+			}
+		})
+	}
+}

@@ -81,6 +81,7 @@
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" /></svg>
                   {{ exporting ? 'Preparing…' : 'Export my data' }}
                 </button>
+                <component :is="part" v-for="(part, i) in dataParts" :key="i" />
               </section>
             </div>
           </div>
@@ -93,6 +94,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { accountDataParts, useAddOns } from '../addons';
 import { exportAccountData, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
 import GitHubConnection from '../components/GitHubConnection.vue';
 import GitLabConnection from '../components/GitLabConnection.vue';
@@ -155,6 +157,9 @@ const example = computed(() => new Date().toLocaleTimeString('en-US', withClock(
 
 const user = ref(null);
 const exporting = ref(false);
+// The add-ons' parts of Your Data, such as an import.
+const addOns = useAddOns();
+const dataParts = computed(() => accountDataParts(addOns.value));
 
 onMounted(async () => {
   const offered = (read) => read().then((c) => Boolean(c?.enabled), () => false);

@@ -118,7 +118,7 @@ jobs:
           go test ./internal/repository/clustermembers/ ./internal/controller/clustermembers/
           go test ./internal/repository/clusternotices/ ./internal/service/pglisten/ ./internal/controller/clusternotify/
           go test ./internal/repository/slackevents/ ./internal/controller/slackevents/ ./internal/handler/slack/
-          go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard'
+          go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard|AccountImport|ImportAccount'
         working-directory: backend
         env:
           AGENTRQ_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres password=postgres dbname=agentrq sslmode=disable
