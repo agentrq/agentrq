@@ -13,6 +13,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamlive"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/audit"
@@ -145,7 +146,7 @@ func sweepInvitations(ctx context.Context, c expiredInvitationCounter, interval 
 			}
 			// What was marked is marked, failed run or not.
 			if n > 0 {
-				audit.SuccessFromContext(ctx, audit.InvitationExpire).Int("expired", n).Msg("team invitations expired")
+				audit.SuccessFromContext(ctx, teamentity.AuditInvitationExpire).Int("expired", n).Msg("team invitations expired")
 			}
 		}
 	}

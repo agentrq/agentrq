@@ -44,25 +44,18 @@ const (
 
 // Memory.
 const (
-	MemorySave           Action = "memory.save"
-	MemoryDelete         Action = "memory.delete"
-	TeammateMemoryUpdate Action = "teammate_memory.update"
+	MemorySave   Action = "memory.save"
+	MemoryDelete Action = "memory.delete"
 )
 
 // Skills.
 const (
-	SkillEnabledUpdate    Action = "skill.enabled_update"
-	SkillDelete           Action = "skill.delete"
-	SkillFileSave         Action = "skill.file_save"
-	SkillFileDelete       Action = "skill.file_delete"
-	SkillImport           Action = "skill.import"
-	SkillGiveToTeam       Action = "skill.give_to_team"
-	TeamSkillFileSave     Action = "team_skill.file_save"
-	TeamSkillFileDelete   Action = "team_skill.file_delete"
-	TeamSkillDelete       Action = "team_skill.delete"
-	TeamSkillImport       Action = "team_skill.import"
-	WorkspaceTeamSkillSet Action = "workspace_team_skill.update"
-	LegacySkillsMove      Action = "skill.legacy_move"
+	SkillEnabledUpdate Action = "skill.enabled_update"
+	SkillDelete        Action = "skill.delete"
+	SkillFileSave      Action = "skill.file_save"
+	SkillFileDelete    Action = "skill.file_delete"
+	SkillImport        Action = "skill.import"
+	LegacySkillsMove   Action = "skill.legacy_move"
 )
 
 // Pano docs.
@@ -89,10 +82,6 @@ const (
 	SlackConnect              Action = "slack.connect"
 	GitSyncSave               Action = "git_sync.save"
 	GitSyncDelete             Action = "git_sync.delete"
-	TeamGitSyncSave           Action = "team_git_sync.save"
-	TeamGitSyncDelete         Action = "team_git_sync.delete"
-	TeamWorkspaceUpdate       Action = "team_workspace.update"
-	TeamRename                Action = "team.rename"
 )
 
 // Events, triggers and workflows.
@@ -147,6 +136,5 @@ const (
 	PushSubscribe         Action = "push.subscribe"
 	PushUnsubscribe       Action = "push.unsubscribe"
 	AttachmentCleanup     Action = "attachment.cleanup"
-	InvitationExpire      Action = "team.invitation_expire"
 	ClusterAccountRelease Action = "cluster.account_release"
 )

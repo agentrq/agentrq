@@ -167,7 +167,7 @@ func (c *controller) SetTeamWorkspaceTexts(ctx context.Context, ch teamentity.Te
 	if err != nil {
 		return teamentity.TeamWorkspaceTexts{}, fromRepo(err)
 	}
-	audit.SuccessFromContext(ctx, audit.TeamWorkspaceUpdate).Str("team_id", monoflake.ID(ch.TeamID).String()).
+	audit.SuccessFromContext(ctx, teamentity.AuditTeamWorkspaceUpdate).Str("team_id", monoflake.ID(ch.TeamID).String()).
 		Str("team_workspace_id", monoflake.ID(rq.TeamWorkspaceID).String()).Msg("team workspace texts changed")
 	c.emit(ctx, teamentity.CountTeamWorkspaceTextsSave, ch.UserID, 0)
 	out := teamWorkspaceTexts(tw)

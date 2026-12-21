@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	entity "github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
@@ -208,7 +209,7 @@ func (c *controller) SaveWorkspaceTeamSkillFile(ctx context.Context, req entity.
 	if created {
 		c.changed(ctx, entity.CountTeamSkillCreate, uid, a.WorkspaceID, teamID, rs.Skill.ID)
 	}
-	auditTeamSkill(ctx, audit.TeamSkillFileSave, a.WorkspaceID, teamID, rs.Skill).Str("path", rs.File.Path).
+	auditTeamSkill(ctx, teamentity.AuditTeamSkillFileSave, a.WorkspaceID, teamID, rs.Skill).Str("path", rs.File.Path).
 		Bool("created", created).Msg("team skill file saved")
 	c.gitSyncChanged(ctx, uid)
 	return rs, nil
@@ -306,7 +307,7 @@ func (c *controller) DeleteWorkspaceTeamSkill(ctx context.Context, req entity.Wo
 	if gone {
 		c.changed(ctx, entity.CountTeamSkillDelete, uid, a.WorkspaceID, teamID, t.ID)
 	}
-	auditTeamSkill(ctx, audit.TeamSkillDelete, a.WorkspaceID, teamID, t).Bool("whole", gone).Msg("team skill deleted for a workspace")
+	auditTeamSkill(ctx, teamentity.AuditTeamSkillDelete, a.WorkspaceID, teamID, t).Bool("whole", gone).Msg("team skill deleted for a workspace")
 	c.gitSyncChanged(ctx, uid)
 	return &entity.OptOutTeamSkillResponse{Deleted: gone}, nil
 }
@@ -339,7 +340,7 @@ func (c *controller) deleteTeamSkillFile(ctx context.Context, a teamrepo.SkillAc
 		return nil, c.teamSkillErr(err, t.Name)
 	}
 	c.purge([]string{storageID})
-	auditTeamSkill(ctx, audit.TeamSkillFileDelete, a.WorkspaceID, t.TeamID, t).Str("path", path).Msg("team skill file deleted")
+	auditTeamSkill(ctx, teamentity.AuditTeamSkillFileDelete, a.WorkspaceID, t.TeamID, t).Str("path", path).Msg("team skill file deleted")
 	t.Skill = teamSkillInfo(saved)
 	return &t, nil
 }
@@ -360,7 +361,7 @@ func (c *controller) SetWorkspaceTeamSkill(ctx context.Context, req entity.SetWo
 		action = entity.CountTeamSkillOptOut
 	}
 	c.changed(ctx, action, uid, a.WorkspaceID, teamID, req.SkillID)
-	audit.SuccessFromContext(ctx, audit.WorkspaceTeamSkillSet).Str("team_id", monoflake.ID(teamID).String()).
+	audit.SuccessFromContext(ctx, teamentity.AuditWorkspaceTeamSkillSet).Str("team_id", monoflake.ID(teamID).String()).
 		Str("skill_id", monoflake.ID(req.SkillID).String()).Str("workspace_id", monoflake.ID(a.WorkspaceID).String()).
 		Bool("on", req.On).Msg("team skill turned on or off for a workspace")
 	c.gitSyncChanged(ctx, uid)
@@ -422,7 +423,7 @@ func (c *controller) GiveSkillToTeam(ctx context.Context, req entity.GiveSkillTo
 	}
 	c.purge(replaced)
 	c.changed(ctx, entity.CountTeamSkillGive, uid, a.WorkspaceID, teamID, s.ID)
-	audit.SuccessFromContext(ctx, audit.SkillGiveToTeam).Str("skill_id", monoflake.ID(s.ID).String()).Str("skill_name", s.Name).
+	audit.SuccessFromContext(ctx, teamentity.AuditSkillGiveToTeam).Str("skill_id", monoflake.ID(s.ID).String()).Str("skill_name", s.Name).
 		Str("team_id", monoflake.ID(teamID).String()).Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).
 		Str("workspace_id", monoflake.ID(a.WorkspaceID).String()).Msg("skill given to a team")
 	c.gitSyncChanged(ctx, uid)
@@ -507,7 +508,7 @@ func (c *controller) SaveTeamSkillFile(ctx context.Context, req entity.SaveTeamS
 	if created {
 		c.changed(ctx, entity.CountTeamSkillCreate, req.UserID, 0, teamID, rs.Skill.ID)
 	}
-	auditTeamSkill(ctx, audit.TeamSkillFileSave, 0, teamID, rs.Skill).Str("path", rs.File.Path).
+	auditTeamSkill(ctx, teamentity.AuditTeamSkillFileSave, 0, teamID, rs.Skill).Str("path", rs.File.Path).
 		Bool("created", created).Msg("team skill file saved")
 	c.gitSyncChanged(ctx, req.UserID)
 	return rs, nil
@@ -537,7 +538,7 @@ func (c *controller) DeleteTeamSkill(ctx context.Context, req entity.TeamSkillsR
 	}
 	c.purge(storageIDs)
 	c.changed(ctx, entity.CountTeamSkillDelete, req.UserID, 0, teamID, req.SkillID)
-	auditTeamSkill(ctx, audit.TeamSkillDelete, 0, teamID, t).Bool("whole", true).Msg("team skill deleted")
+	auditTeamSkill(ctx, teamentity.AuditTeamSkillDelete, 0, teamID, t).Bool("whole", true).Msg("team skill deleted")
 	c.gitSyncChanged(ctx, req.UserID)
 	return nil
 }
@@ -591,7 +592,7 @@ func (c *controller) ImportTeamSkills(ctx context.Context, req entity.ImportTeam
 			continue
 		}
 		out.Imported = append(out.Imported, saved)
-		auditTeamSkill(ctx, audit.TeamSkillImport, 0, saved.TeamID, saved).Str("source_repo", res.Repo).
+		auditTeamSkill(ctx, teamentity.AuditTeamSkillImport, 0, saved.TeamID, saved).Str("source_repo", res.Repo).
 			Bool("replaced", taken).Msg("team skill imported")
 	}
 	if len(out.Imported) > 0 {
