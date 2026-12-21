@@ -4,8 +4,8 @@
 
 /**
  * Page modes: core's task pages under a route prefix, read through the mode.
- * Team mode is the first; a second one, unlike it, proves the pages read the
- * mode and not the team.
+ * An add-on brings one (Teams' team mode, tested with Teams); this one, of
+ * no add-on, proves the pages read the mode and nothing of a team.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -38,7 +38,7 @@ const { boardReturnPath } = await import('../src/utils/boardReturn')
 const { taskListPath, taskPagePath } = await import('../src/composables/taskListPath')
 const { default: TaskListView } = await import('../src/views/TaskListView.vue')
 
-// A mode unlike a team's: its prefix, its key, its words, and writable.
+// A mode: its prefix, its key, its words, and writable.
 const DEMO = /^\/demo\/([^/]+)(?=\/|$)/
 const demoWorkspaces = ref(null)
 const leave = vi.fn()
@@ -100,18 +100,18 @@ beforeEach(() => {
 })
 
 describe('the page mode registry', () => {
-  it('holds team mode first, and a mode of a name already there once', () => {
+  it('holds the modes added, none of its own, and a mode of a name already there once', () => {
     addPageModes([{ ...demo, prefix: '/other' }])
-    expect(pageModes().map((m) => m.name)).toEqual(['team', 'demo'])
-    expect(pageModes()[1].prefix).toBe('/demo/:demoId')
+    expect(pageModes().map((m) => m.name)).toEqual(['demo'])
+    expect(pageModes()[0].prefix).toBe('/demo/:demoId')
   })
 
   it('finds the mode a path is in, and its key', () => {
-    expect(pageModeAt('/teams/tm1/kanban')).toMatchObject({ mode: { name: 'team' }, key: 'tm1' })
+    expect(pageModeAt('/teams/tm1/kanban')).toEqual({ mode: null, key: '' })
     expect(pageModeAt('/demo/k1/tasks/active')).toMatchObject({ mode: { name: 'demo' }, key: 'k1' })
     expect(pageModeAt('/tasks/active')).toEqual({ mode: null, key: '' })
     expect(stripMode('/demo/k1/workspaces/w1')).toBe('/workspaces/w1')
-    expect(stripMode('/teams/tm1/pano')).toBe('/pano')
+    expect(stripMode('/teams/tm1/pano')).toBe('/teams/tm1/pano')
     expect(stripMode('/kanban')).toBe('/kanban')
   })
 
@@ -127,6 +127,28 @@ describe('the page mode registry', () => {
       '/demo/:demoId/workspaces/:id', '/demo/:demoId/things',
     ])
     expect(routes[3].children.map((c) => c.path)).toEqual(['tasks/:taskId'])
+    expect(routes[0].meta).toBeUndefined()
+  })
+
+  it('draws an add-on\'s mode\'s pages only while it is on', async () => {
+    const Page = { render: () => null }
+    const on = new Set(['rooms'])
+    addPageModes([{ ...demo, name: 'room', addOn: 'rooms', prefix: '/rooms/:roomId', routes: [] }])
+    const core = [
+      { path: '/kanban/chat/:workspaceId/:taskId', components: { default: async () => Page, chat: async () => Page } },
+      { path: '/workspaces/:id', component: async () => Page, meta: { remount: true }, children: [{ path: 'tasks/:taskId', component: async () => Page }, { path: 'board' }] },
+    ]
+    const routes = pageModeRoutes(core, async (name) => on.has(name)).filter((r) => r.path.startsWith('/rooms/'))
+    expect(routes.map((r) => [r.path, r.meta])).toEqual([
+      ['/rooms/:roomId/kanban/chat/:workspaceId/:taskId', { addOn: 'rooms' }],
+      ['/rooms/:roomId/workspaces/:id', { remount: true, addOn: 'rooms' }],
+    ])
+    expect(routes[1].children.map((c) => [c.path, c.meta])).toEqual([['tasks/:taskId', { addOn: 'rooms' }]])
+    expect(await routes[0].components.chat()).toBe(Page)
+    expect(await routes[1].children[0].component()).toBe(Page)
+    on.clear()
+    expect((await routes[1].component()).name).toBe('AddOnOff')
+    expect((await routes[0].components.default()).name).toBe('AddOnOff')
   })
 
   it('keeps the back arrow, the full page and a form\'s board in the mode', () => {
@@ -135,7 +157,6 @@ describe('the page mode registry', () => {
     expect(taskPagePath({ path: '/demo/k1/kanban/chat/w1/t1', params: { workspaceId: 'w1', taskId: 't1' } }))
       .toEqual({ path: '/demo/k1/workspaces/w1/tasks/t1', query: {} })
     expect(boardReturnPath('/demo/k1/kanban?room=2')).toBe('/demo/k1/kanban?room=2')
-    expect(boardReturnPath('/teams/tm1/kanban/chat/w1/t1')).toBe('/teams/tm1/kanban/chat/w1/t1')
     expect(boardReturnPath('/workspaces/w1/board')).toBe('/workspaces/w1/board')
     // A mode has no workspace's Board tab.
     expect(boardReturnPath('/demo/k1/workspaces/w1/board')).toBe('')

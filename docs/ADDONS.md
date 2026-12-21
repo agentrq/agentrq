@@ -268,15 +268,26 @@ func init() {
     a type a page could run is downloaded, and what is shown inline is
     sandboxed.
 
-The web app side is an object, `{ name, workspaceSettingsTabs }`, with each
-tab `{ id, label, icon, component }`; the component is given `workspaceId`
-and `isFork`. The app shows an add-on only when the server has it on.
+The web app side is an object, `{ name, ...slots }`, `name` the server
+add-on's. Its slots are listed in `frontend/src/addons.js`: a workspace
+settings tab (`workspaceSettingsTabs`, each `{ id, label, icon, component }`,
+the component given `workspaceId` and `isFork`), pages, parts of the app's
+shell, page modes, its REST calls and the WebMCP tools that mirror them, and
+more. The app shows an add-on only when the server has it on: while it is
+off, a page of it shows what an unknown path does, and none of its parts are
+drawn.
+
+An add-on may keep a registry of its own that other add-ons fill, under a key
+of its name in theirs. Teams does: another add-on's part of a team, its team
+pages, sidebar sections, settings parts and WebMCP additions, goes in its
+`teams` key, described in `frontend/addons/teams/README.md`.
 
 ## In this repository
 
 Server code goes in `backend/addons/<name>`, imported from
 `backend/addons/addons.go`; web app code in `frontend/addons/<name>`, listed
-in `frontend/addons/index.js`.
+in `frontend/addons/index.js`, with its tests in `frontend/addons/<name>/test`.
+Teams' web app code is `frontend/addons/teams`.
 
 ## From another repository
 

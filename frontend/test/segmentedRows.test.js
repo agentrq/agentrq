@@ -18,7 +18,7 @@ const root = resolve(__dirname, '..')
 // Not either/or switches, so not SegmentedControl.
 const NOT_A_CHOICE = {
   'src/App.vue': 'the theme picker in the account menu: three icons, no labels',
-  'src/components/TeamSwitcher.vue': 'Me | the team, where the team pill renames the team in place and opens a menu',
+  'addons/teams/components/TeamSwitcher.vue': 'Me | the team, where the team pill renames the team in place and opens a menu',
   'src/components/TaskViewSwitcher.vue': 'the task lists and the board: links to other pages',
 }
 
@@ -35,7 +35,7 @@ function vueFiles(dir) {
 
 describe('either/or switches', () => {
   it('are SegmentedControl, not rows of raised buttons', () => {
-    const rows = [...vueFiles(join(root, 'src')), ...vueFiles(resolve(root, '../desktop/src/renderer'))]
+    const rows = [...vueFiles(join(root, 'src')), ...vueFiles(join(root, 'addons')), ...vueFiles(resolve(root, '../desktop/src/renderer'))]
       .map((path) => relative(root, path))
       .filter((path) => path !== 'src/components/SegmentedControl.vue' && !(path in NOT_A_CHOICE))
       .filter((path) => RAISED.test(readFileSync(join(root, path), 'utf8')))

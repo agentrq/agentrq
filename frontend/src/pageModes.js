@@ -2,17 +2,21 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { registeredAddOns } from './addons';
-import teamPageMode from './composables/teamPageMode';
+import { whileOn } from './addOnRegistry';
 
 /**
  * Page modes: core's task list, board, task page and workspace page shown
- * under a route prefix, of work other than your own. Team mode,
- * `/teams/<id>`, is the first: a team's shared work, read-only.
+ * under a route prefix, of work other than your own, such as a team's shared
+ * work under `/teams/<id>`, read-only. The add-ons bring them (their
+ * `pageModes`, see src/addons.js, which adds them as it loads, each with its
+ * add-on's name as `addOn`).
  *
  * A mode is
- *   name                    its name, 'team'
- *   prefix                  its routes' prefix, '/teams/:teamId'
+ *   name                    its name, such as 'team'
+ *   addOn                   the add-on it is of: while that is off, a page
+ *                           under its prefix shows what an unknown path
+ *                           does, and the shell draws none of its parts
+ *   prefix                  its routes' prefix, such as '/teams/:teamId'
  *   keyOf(path)             what a path is of under the prefix, its team; ''
  *                           for a path out of the mode
  *   strip(path)             the path without the prefix
@@ -53,18 +57,8 @@ export function addPageModes(list) {
   }
 }
 
-// The bundled add-ons' modes, read once they are first asked for: an add-on's
-// own modules may import this one.
-let addOnModesRead = false;
-
-/** The page modes: core's own, then the bundled add-ons'. */
-export function pageModes() {
-  if (!addOnModesRead) {
-    addOnModesRead = true;
-    addPageModes(registeredAddOns().flatMap((a) => a.pageModes ?? []));
-  }
-  return modes;
-}
+/** The page modes, in the order they were added. */
+export const pageModes = () => modes;
 
 /** The mode a path is in and its key: { mode: null, key: '' } out of every mode. */
 export function pageModeAt(path = '') {
@@ -84,14 +78,31 @@ export function stripMode(path = '') {
 /** The core pages a mode shows too, and of a workspace's pages only its task. */
 export const MODE_PAGES = ['/tasks/:filter', '/workspaces/:id', '/kanban', '/kanban/chat/:workspaceId/:taskId'];
 
-/** Every mode's routes: core's MODE_PAGES of `routes` under its prefix, then its own pages. */
-export function pageModeRoutes(routes) {
-  return pageModes().flatMap((mode) => [...routes.filter((r) => MODE_PAGES.includes(r.path)), ...(mode.routes || [])].map((r) => ({
+// A route of a mode of add-on `name`: each of its components drawn only
+// while the add-on is on, as an add-on's own page is.
+function ofAddOn(r, name, isOn) {
+  const on = (c) => whileOn(name, c, isOn);
+  return {
     ...r,
-    path: `${mode.prefix}${r.path}`,
-    ...(r.path === '/workspaces/:id' && { children: r.children.filter((c) => c.path === 'tasks/:taskId') }),
-  })));
+    ...(r.component && { component: on(r.component) }),
+    ...(r.components && { components: Object.fromEntries(Object.entries(r.components).map(([k, c]) => [k, on(c)])) }),
+    ...(r.children && { children: r.children.map((c) => ofAddOn(c, name, isOn)) }),
+    meta: { ...r.meta, addOn: name },
+  };
 }
 
-// Core's own team code is the first mode, as an add-on's would be.
-addPageModes([teamPageMode]);
+/**
+ * Every mode's routes: core's MODE_PAGES of `routes` under its prefix, then
+ * its own pages; an add-on's mode's drawn only while the add-on is on
+ * (`isOn(name)`).
+ */
+export function pageModeRoutes(routes, isOn) {
+  return pageModes().flatMap((mode) => [...routes.filter((r) => MODE_PAGES.includes(r.path)), ...(mode.routes || [])].map((r) => {
+    const route = {
+      ...r,
+      path: `${mode.prefix}${r.path}`,
+      ...(r.path === '/workspaces/:id' && { children: r.children.filter((c) => c.path === 'tasks/:taskId') }),
+    };
+    return mode.addOn ? ofAddOn(route, mode.addOn, isOn) : route;
+  }));
+}

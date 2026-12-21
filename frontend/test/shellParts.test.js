@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * Shell parts: what an add-on, or core's own team code, adds to the app's
- * shell. An add-on that is not Teams proves the shell reads the parts and
- * not the team: its pages (a public one signed out), its switch, its guards,
- * its read at sign-in, and its page mode's sidebar and bar.
+ * Shell parts: what an add-on adds to the app's shell. An add-on that is not
+ * Teams proves the shell reads the parts and nothing of a team: its pages (a
+ * public one signed out), its switch, its guards, its read at sign-in, and
+ * its page mode's sidebar and bar.
  */
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
@@ -105,17 +105,17 @@ const resolved = async (record) => {
 }
 
 describe('the shell part registry', () => {
-  it('holds core\'s team part first, then each add-on\'s, shown only while it is on', () => {
-    expect(shellParts().map((p) => p.name)).toEqual(['team', 'addon-rooms'])
-    expect(shellPartsOn([]).map((p) => p.name)).toEqual(['team'])
-    expect(shellPartsOn(['rooms']).map((p) => p.name)).toEqual(['team', 'addon-rooms'])
-    expect(shellSignInPaths()).toEqual(['/invite', '/join'])
-    expect(pageModes().map((m) => m.name)).toEqual(['team', 'rooms'])
+  it('holds each add-on\'s part, none of core\'s own, shown only while it is on', () => {
+    expect(shellParts().map((p) => p.name)).toEqual(['addon-rooms'])
+    expect(shellPartsOn([]).map((p) => p.name)).toEqual([])
+    expect(shellPartsOn(['rooms']).map((p) => p.name)).toEqual(['addon-rooms'])
+    expect(shellSignInPaths()).toEqual(['/join'])
+    expect(pageModes().map((m) => [m.name, m.addOn])).toEqual([['rooms', 'rooms']])
   })
 
   it('mounts every part\'s pages, an add-on\'s once it is on, a public one signed out', async () => {
     const page = (path) => routes.find((r) => r.path === path)
-    expect(page('/invite').meta).toEqual({ public: true })
+    expect(page('/invite')).toBeUndefined()
     expect(page('/rooms/new').meta).toEqual({ addOn: 'rooms' })
     expect((await resolved(page('/rooms/new'))).render).toBeTypeOf('function')
     user.value = { id: 'u1', addons: [] }
@@ -157,7 +157,7 @@ describe('an add-on\'s part, read from its slots', () => {
 })
 
 describe('the shell with an add-on\'s part', () => {
-  it('shows its switch beside the team\'s and reads it at sign-in, while it is on', async () => {
+  it('shows its switch and reads it at sign-in, while it is on', async () => {
     await mountAt('/kanban')
     expect(el.querySelector('[data-test="rooms-switch"]')).not.toBeNull()
     expect(signedIn).toHaveBeenCalled()
@@ -175,6 +175,12 @@ describe('the shell with an add-on\'s part', () => {
     await mountAt('/rooms/r1/kanban')
     expect(el.querySelector('[data-test="rooms-sidebar"]')).not.toBeNull()
     expect(el.querySelector('[data-test="rooms-bar"]')).not.toBeNull()
-    expect(el.querySelector('[data-test="team-mode-bar"]')).toBeNull()
+  })
+
+  it('shows no part of its page mode while it is off', async () => {
+    user.value = { id: 'u1', addons: [] }
+    await mountAt('/rooms/r1/kanban')
+    expect(el.querySelector('[data-test="rooms-sidebar"]')).toBeNull()
+    expect(el.querySelector('[data-test="rooms-bar"]')).toBeNull()
   })
 })

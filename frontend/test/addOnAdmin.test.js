@@ -64,21 +64,20 @@ describe('an add-on\'s config block', () => {
   const boards = { enabled: true, maxFuture: 1, maxPerTeam: 10, maxCardsPerBoard: 500, maxListsPerBoard: 20 }
 
   it('reads its help first', () => {
-    // Before core's own, as core's team code's is (an add-on's too, built in).
+    // Before core's own.
     const keys = Object.keys(CONFIG_HELP)
     expect(keys.indexOf('boards')).toBeLessThan(keys.indexOf('license'))
-    expect(keys.indexOf('teams')).toBeLessThan(keys.indexOf('license'))
     expect(CONFIG_HELP['boards.maxPerTeam']).toBe('The most boards one team may have. 0 is no cap.')
   })
 
   it('is under Features, its switch first, then what no section names, then its sections', async () => {
     const seen = serve({
-      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'teams', value: {} }, { key: 'boards', value: boards, addon: true }] }, 200]],
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'skills', value: {} }, { key: 'boards', value: boards, addon: true }] }, 200]],
       [`PUT ${CONFIGS}/boards`]: [[{ key: 'boards', value: { ...boards, enabled: false, maxPerTeam: 0 } }, 200]],
     })
     const el = await mount()
     expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Features'])
-    expect([...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim())).toEqual(['Teams', 'Boards'])
+    expect([...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim())).toEqual(['Skills', 'Boards'])
     q(el, 'config-tab-boards').click()
     await nextTick()
     expect(q(el, 'config-block-help').textContent).toContain('Boards for teams.')

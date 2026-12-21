@@ -32,10 +32,12 @@ const PinsPanel = defineComponent({
   emits: ['changed'],
   setup: (_, { emit }) => () => h('button', { 'data-test': 'pins-panel', onClick: () => emit('changed') }, 'pin'),
 })
+// This repository's add-ons, as the bundle lists them: their tabs keep their
+// ids in ?tab= (another repository's are made the add-on's own, addons.test.js).
 vi.mock('../addons/index.js', () => ({
   default: [
-    { name: 'notes', workspaceSettingsTabs: [{ id: 'main', label: 'Notes', icon: 'M0 0', component: NotesPanel }] },
-    { name: 'pins', workspaceSettingsTabs: [{ id: 'main', label: 'Pins', icon: 'M0 0', after: 'skills', component: PinsPanel }] },
+    { name: 'notes', workspaceSettingsTabs: [{ id: 'notes', label: 'Notes', icon: 'M0 0', component: NotesPanel }] },
+    { name: 'pins', workspaceSettingsTabs: [{ id: 'pins', label: 'Pins', icon: 'M0 0', after: 'skills', component: PinsPanel }] },
   ],
 }))
 
@@ -71,7 +73,7 @@ afterEach(() => app?.unmount())
 
 describe('an add-on\'s workspace settings tab', () => {
   it('follows the built-in tabs and draws the add-on\'s panel', async () => {
-    const el = await mount({ tab: 'addon-notes-main' })
+    const el = await mount({ tab: 'notes' })
     const tabs = [...el.querySelectorAll('[role=tab], button')].map(text)
     expect(tabs.indexOf('Notes')).toBeGreaterThan(tabs.indexOf('Local Storage'))
     expect(text(el.querySelector('[data-test=notes-panel]'))).toBe('notes of w1, fork false')
@@ -84,17 +86,15 @@ describe('an add-on\'s workspace settings tab', () => {
 
   it('is not offered when the server has the add-on off', async () => {
     user = { addons: [] }
-    const el = await mount({ tab: 'addon-notes-main' })
+    const el = await mount({ tab: 'notes' })
     expect([...el.querySelectorAll('button')].map(text)).not.toContain('Notes')
     expect(el.querySelector('[data-test=notes-panel]')).toBeNull()
   })
 
   it('follows the built-in tab it names, and re-reads the workspace when it changes it', async () => {
-    const el = await mount({ tab: 'addon-pins-main' })
+    const el = await mount({ tab: 'pins' })
     const tabs = [...el.querySelectorAll('[role=tab], button')].map(text)
     expect(tabs.indexOf('Pins')).toBe(tabs.indexOf('Skills') + 1)
-    // Core's own team code's Sharing tab keeps its id and its place, after Git Sync's.
-    expect(tabs).toContain('Sharing')
     const reads = getWorkspace.mock.calls.length
     el.querySelector('[data-test=pins-panel]').click()
     await settle()

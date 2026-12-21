@@ -67,8 +67,8 @@
 
                   <MissionStrategyFields v-model:mission="form.description" v-model:strategy="form.selfLearningLoopNote"
                                          mission-id="workspaceMission" strategy-id="selfLearningNote" :strategy-disabled="isFork">
-                    <!-- What its agent gets in place of these, by an add-on or
-                         core's team code, such as a team workspace's. -->
+                    <!-- What its agent gets in place of these, by an add-on,
+                         such as a team workspace's. -->
                     <template #mission-help>
                       <component :is="notice" v-for="(notice, i) in textNotices" :key="i" :workspace="workspace" field="mission" @copy="form.description = $event" />
                     </template>
@@ -543,8 +543,8 @@
                   </div>
                 </div>
 
-                <!-- An add-on's own tab, drawn by the add-on, such as core's team
-                     code's Sharing, once the workspace is read. -->
+                <!-- An add-on's own tab, drawn by the add-on, such as Teams'
+                     Sharing, once the workspace is read. -->
                 <template v-for="tab in addOnTabs" :key="tab.id">
                   <component :is="tab.component" v-if="activeTab === tab.id && workspace" :workspace-id="workspaceId" :is-fork="isFork" @changed="addOnTabChanged" />
                 </template>
@@ -632,7 +632,7 @@ import { ref, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { builtInAddOns, useAddOns, workspaceSettingsTabs, workspaceTextNotices } from '../addons';
+import { useAddOns, workspaceSettingsTabs, workspaceTextNotices } from '../addons';
 import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { usePushNotifications } from '../composables/usePushNotifications';
@@ -703,9 +703,6 @@ const activeTab = ref('general');
 // A fork's inherited settings are shown and not edited. The list's copy of the
 // workspace is the one that carries the parent's name and the unfinished count.
 const isFork = computed(() => isForkWorkspace(workspace.value));
-// The team workspace whose mission or self-learning strategy its agent gets
-// in place of this one's, if any.
-// Settings › Sharing's teammates, read again when a share changes who they are.
 const forkListEntry = computed(() => workspaceStore.getWorkspace(workspaceId.value) ?? workspace.value);
 const forkParentName = computed(() => parentName(forkListEntry.value, workspaceStore.workspaces));
 const forkParent = computed(() => workspaceStore.getWorkspace(workspace.value?.forkOfId));
@@ -904,12 +901,11 @@ const DANGER_TAB = { id: 'danger', label: 'Danger Zone', divider: true, danger: 
 // Git Sync is offered only once an admin has set up GitHub or GitLab.
 const canGitSync = ref(false);
 gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
-// The add-ons the server has on, and core's built-in ones such as its team
-// code, add their tabs after the built-in tab each names, or else after
-// every built-in one.
+// The add-ons the server has on add their tabs after the built-in tab each
+// names, or else after every built-in one.
 const addOns = useAddOns();
-const addOnTabs = computed(() => workspaceSettingsTabs([...builtInAddOns(), ...addOns.value]));
-const textNotices = computed(() => workspaceTextNotices([...builtInAddOns(), ...addOns.value]));
+const addOnTabs = computed(() => workspaceSettingsTabs(addOns.value));
+const textNotices = computed(() => workspaceTextNotices(addOns.value));
 const tabEntry = ({ id, label, icon }) => ({ id, label, icon });
 const sidebarTabs = computed(() => [
   ...navItems
@@ -1035,8 +1031,8 @@ async function load() {
   }
 }
 
-// An add-on's tab changed what the workspace's answer holds, such as a share
-// changing which team's mission and note its agent gets: read it again.
+// An add-on's tab changed what the workspace's answer holds, such as which
+// mission and note its agent gets in place of its own: read it again.
 async function addOnTabChanged() {
   try {
     const res = await getWorkspace(workspaceId.value);
@@ -1050,8 +1046,9 @@ async function save() {
   saving.value = true;
   try {
     const res = await updateWorkspace(workspaceId.value, workspaceUpdatePayload(form.value, workspace.value));
-    // An update answers no team texts: the ones read stay.
-    workspace.value = { ...res.workspace, teamTexts: workspace.value?.teamTexts };
+    // An update answers the workspace's own fields only: what an add-on put
+    // in the answer read, such as the texts its agent gets instead, stays.
+    workspace.value = { ...workspace.value, ...res.workspace };
     workspaceStore.updateWorkspaceMetadata(res.workspace);
     
     // Save local voice preference

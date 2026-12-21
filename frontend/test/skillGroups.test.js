@@ -6,8 +6,8 @@
  * An add-on's skill group, not the team's: the Skills tab draws it above
  * "Your skills" with its action on each of the workspace's own skills, reads
  * it again on its live events and its changes, and the slash menu offers its
- * skills with its icon. Core's team skills (teamSkillGroup.js) are one more
- * group; their own tests are teamWorkspaceSkills.test.js.
+ * skills with its icon. Teams' skills (addons/teams/skillGroup.js) are one
+ * more group; their own tests are addons/teams/test/teamWorkspaceSkills.test.js.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createApp, defineComponent, h } from 'vue';

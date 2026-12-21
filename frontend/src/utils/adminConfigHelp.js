@@ -14,7 +14,7 @@
 import { adminConfig } from '../addons';
 
 export const CONFIG_HELP = {
-  // The add-ons' blocks first, core's team code's among them; core's own below.
+  // The add-ons' blocks first; core's own below.
   ...adminConfig().help,
   license: 'The license the server runs under. A key, for a licensed edition, may limit the accounts and the agents each runs at once. A save takes effect at once, on this instance; the others take it when they restart.',
   app: 'Where the server listens and the addresses people and agents reach it at.',

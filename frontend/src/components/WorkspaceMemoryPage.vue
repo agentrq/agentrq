@@ -19,9 +19,8 @@
       </p>
     </div>
 
-    <!-- Whose memory to read, from an add-on or core's team code, such as a
-         teammate's in a team workspace: theirs, read-only, the way their
-         agent wrote it. -->
+    <!-- Whose memory to read, from an add-on, such as a teammate's in a
+         team workspace: theirs, read-only, the way their agent wrote it. -->
     <component :is="part.component" v-for="(part, i) in sourceParts" :key="i" :workspace-id="workspaceId"
                :source="sourcePart === i ? source : ''" @update:source="pick(i, $event)" />
 
@@ -92,7 +91,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
-import { builtInAddOns, memorySources, useAddOns } from '../addons';
+import { memorySources, useAddOns } from '../addons';
 import { fetchWorkspaceMemories, getWorkspaceMemory } from '../api';
 import { INDEX_MEMORY, MemoriesState, memoryTitle, useMemoryReader } from '../composables/useMemories';
 import { renderMarkdown } from '../utils/markdown';
@@ -101,11 +100,10 @@ const props = defineProps({
   workspaceId: { type: String, required: true },
 });
 
-// The memory sources besides this workspace's own (an add-on's, or core's
-// team code's), the one being read, and its source there: '' for this
-// workspace's own.
+// The memory sources besides this workspace's own (an add-on's), the one
+// being read, and its source there: '' for this workspace's own.
 const addOns = useAddOns();
-const sourceParts = computed(() => memorySources([...builtInAddOns(), ...addOns.value]));
+const sourceParts = computed(() => memorySources(addOns.value));
 const sourcePart = ref(-1);
 const source = ref('');
 const reading = () => (source.value ? sourceParts.value[sourcePart.value] : null);

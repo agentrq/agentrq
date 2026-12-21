@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { importSkills, importTeamWorkspaceSkills } from '../src/api.js';
+import { importSkills } from '../src/api.js';
 
 /** A streamed answer whose text arrives in the chunks given, split anywhere. */
 function stream(...chunks) {
@@ -58,14 +58,4 @@ describe('an import with progress', () => {
     await expect(importSkills('u', false, [], [], false, () => {})).rejects.toThrow('The import was cut off before it finished');
   });
 
-  it('streams a team workspace import too, and passes its refusal on', async () => {
-    const fetch = serve(stream(progress(1, 1), result(200, { imported: [] })));
-    const seen = [];
-    expect(await importTeamWorkspaceSkills('tm1', 'tw1', 'u', true, [], false, (p) => seen.push(p))).toEqual({ imported: [] });
-    expect(fetch.mock.calls[0][0]).toBe('/api/v1/teams/tm1/team-workspaces/tw1/skills/import');
-    expect(seen).toEqual([{ done: 1, total: 1 }]);
-
-    serve(stream(result(409, { error: { message: 'the team changed', code: 409 } })));
-    await expect(importTeamWorkspaceSkills('tm1', 'tw1', 'u', false, [], false, () => {})).rejects.toMatchObject({ message: 'the team changed', status: 409 });
-  });
 });

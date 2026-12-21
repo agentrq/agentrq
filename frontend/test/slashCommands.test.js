@@ -14,11 +14,11 @@ import {
   useSkillCommands,
   useSlashCommands,
 } from '../src/composables/useSlashCommands'
-import teamSkillGroup, { teamSkillCommands } from '../src/composables/teamSkillGroup'
-import { TEAM_ICON } from '../src/utils/icons'
-
-// The team skill group, read through `loadTeam`.
-const teamGroup = (loadTeam) => [{ ...teamSkillGroup, load: loadTeam }]
+// An add-on's skill group (addons.js's `skillGroups`), read through `loadTeam`:
+// the skills it lists that are `on`, each with its icon.
+const pinnedCommands = (group) => (group?.skills ?? []).filter((s) => s?.name && s.on && !s.clash)
+  .map((s) => ({ name: s.name, description: s.description || '', skill: true, icon: 'P', iconLabel: 'Pinned skill' }))
+const teamGroup = (loadTeam) => [{ name: 'pinned', load: loadTeam, commands: pinnedCommands }]
 
 const COMMANDS = [
   { name: 'compact', description: 'Shorten the context' },
@@ -349,29 +349,18 @@ describe('skills in the menu', () => {
     expect(failed.value).toEqual([])
   })
 
+  // With no add-on on, the workspace's own only (Teams' group is in its tests).
   it('reads them through the workspace by default', async () => {
     const api = await import('../src/api')
     const spy = vi.spyOn(api, 'searchWorkspaceSkills').mockResolvedValue({ skills: [{ name: 'x', workspaceEnabled: true }] })
-    const teamSpy = vi.spyOn(api, 'listWorkspaceTeamSkills').mockResolvedValue({ skills: [{ name: 'y', on: true, clash: false }] })
     const commands = useSkillCommands('ws9')
     await new Promise((r) => setTimeout(r))
     expect(spy).toHaveBeenCalledWith('ws9')
-    expect(teamSpy).toHaveBeenCalledWith('ws9')
-    expect(commands.value.map((c) => c.name)).toEqual(['x', 'y'])
+    expect(commands.value.map((c) => c.name)).toEqual(['x'])
     spy.mockRestore()
-    teamSpy.mockRestore()
   })
 
-  it('offers the team skills the workspace is opted into, not those it is out of or that clash', () => {
-    expect(teamSkillCommands({ skills: TEAM })).toEqual([
-      { name: 'deploy', description: 'Ship it', skill: true, icon: TEAM_ICON, iconLabel: 'Team skill' },
-      { name: 'bare', description: '', skill: true, icon: TEAM_ICON, iconLabel: 'Team skill' },
-    ])
-    expect(teamSkillCommands(undefined)).toEqual([])
-    expect(teamSkillCommands({})).toEqual([])
-  })
-
-  it('adds the team skills after the workspace\'s own, the own one winning a shared name', async () => {
+  it('adds the group\'s skills after the workspace\'s own, the own one winning a shared name', async () => {
     const load = vi.fn().mockResolvedValue({ skills: [{ name: 'bare', description: 'mine', workspaceEnabled: true }] })
     const loadTeam = vi.fn().mockResolvedValue({ skills: TEAM })
     const commands = useSkillCommands('ws1', { load, groups: () => teamGroup(loadTeam) })
@@ -379,11 +368,11 @@ describe('skills in the menu', () => {
     expect(loadTeam).toHaveBeenCalledWith('ws1')
     expect(commands.value).toEqual([
       { name: 'bare', description: 'mine', skill: true },
-      { name: 'deploy', description: 'Ship it', skill: true, icon: TEAM_ICON, iconLabel: 'Team skill' },
+      { name: 'deploy', description: 'Ship it', skill: true, icon: 'P', iconLabel: 'Pinned skill' },
     ])
   })
 
-  it('keeps the own skills when the team skills cannot be read', async () => {
+  it('keeps the own skills when the group\'s cannot be read', async () => {
     const load = vi.fn().mockResolvedValue({ skills: [{ name: 'x', workspaceEnabled: true }] })
     const rejected = useSkillCommands('ws1', { load, groups: () => teamGroup(vi.fn().mockRejectedValue(new Error('down'))) })
     const thrown = useSkillCommands('ws1', { load, groups: () => teamGroup(() => { throw new Error('no team') }) })
