@@ -277,6 +277,18 @@ more. The app shows an add-on only when the server has it on: while it is
 off, a page of it shows what an unknown path does, and none of its parts are
 drawn.
 
+The signed-in user (`/auth/user`) carries both lists: `addons`, the add-ons
+the server has on, and `linkedAddons`, every add-on it has, on or off. The
+web bundle cannot tell which a server has (the desktop app bundles every
+add-on and connects to any server), so the app asks `linkedAddons`. Core reads
+it in one place, `frontend/src/proEntries.js`, the one place it names two
+add-ons: on a server that lacks `teams`, it draws the Me | Team switch itself,
+its Team side opening a note on AgentRQ Pro; on one that lacks `projects`, a
+Projects row in the sidebar, tagged Pro, opening another. Neither adds a page.
+A server that has the add-on draws neither: on, the add-on's own UI takes the
+place; off, nothing shows, as for any feature turned off. An older server,
+which sends no `linkedAddons`, gets neither.
+
 An add-on may keep a registry of its own that other add-ons fill, under a key
 of its name in theirs. Teams does: another add-on's part of a team, its team
 pages, sidebar sections, settings parts and WebMCP additions, goes in its
