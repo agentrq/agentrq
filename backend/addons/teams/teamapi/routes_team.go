@@ -207,7 +207,7 @@ func (h *handler) createTeam() fiber.Handler {
 		if err != nil {
 			return teamError(c, err)
 		}
-		h.p.Audit(c, audit.TeamCreate).Str("team_id", monoflake.ID(team.ID).String()).Msg("team access changed")
+		h.p.Audit(c, teamentity.AuditTeamCreate).Str("team_id", monoflake.ID(team.ID).String()).Msg("team access changed")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusCreated).Send(FromTeamEntityToHTTPResponse(team))
 	}
@@ -240,7 +240,7 @@ func (h *handler) renameTeam() fiber.Handler {
 }
 
 func (h *handler) deleteTeam() fiber.Handler {
-	return h.auditedTeamRoute(audit.TeamDelete, teamPathTeam, auditTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return h.auditedTeamRoute(teamentity.AuditTeamDelete, teamPathTeam, auditTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := h.queryChange(c, ids[0])
 		if err != nil {
 			return nil, err
@@ -263,7 +263,7 @@ func (h *handler) listTeamMembers() fiber.Handler {
 // removeTeamMember answers the team's version, or no content when the
 // caller removed themself: they no longer see the team.
 func (h *handler) removeTeamMember() fiber.Handler {
-	return h.auditedTeamRoute(audit.TeamMemberRemove, teamPathMember, auditMember, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return h.auditedTeamRoute(teamentity.AuditTeamMemberRemove, teamPathMember, auditMember, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := h.queryChange(c, ids[0])
 		if err != nil {
 			return nil, err
@@ -279,7 +279,7 @@ func (h *handler) removeTeamMember() fiber.Handler {
 }
 
 func (h *handler) leaveTeam() fiber.Handler {
-	return h.auditedTeamRoute(audit.TeamLeave, teamPathTeam, auditTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return h.auditedTeamRoute(teamentity.AuditTeamLeave, teamPathTeam, auditTeam, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := h.bodyChange(c, ids[0])
 		if err != nil {
 			return nil, err
@@ -318,7 +318,7 @@ func (h *handler) createTeamInvitation() fiber.Handler {
 		if err != nil {
 			return teamError(c, err)
 		}
-		h.p.Audit(c, audit.TeamInvitationCreate).Str("team_id", c.Params("teamId")).
+		h.p.Audit(c, teamentity.AuditTeamInvitationCreate).Str("team_id", c.Params("teamId")).
 			Str("invitation_id", monoflake.ID(rs.Invitation.ID).String()).Msg("team access changed")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusCreated).Send(FromCreateTeamInvitationEntityToHTTPResponse(rs))
@@ -326,7 +326,7 @@ func (h *handler) createTeamInvitation() fiber.Handler {
 }
 
 func (h *handler) revokeTeamInvitation() fiber.Handler {
-	return h.auditedTeamRoute(audit.TeamInvitationRevoke, teamPathInvitation, auditInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+	return h.auditedTeamRoute(teamentity.AuditTeamInvitationRevoke, teamPathInvitation, auditInvitation, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ch, err := h.queryChange(c, ids[0])
 		if err != nil {
 			return nil, err
@@ -387,7 +387,7 @@ func (h *handler) acceptInvitation() fiber.Handler {
 		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		team, err := h.p.Teams.AcceptInvitation(ctx, h.userID(c), rq.Token)
-		h.auditTeamRefusal(c, audit.TeamInvitationAccept, err)
+		h.auditTeamRefusal(c, teamentity.AuditTeamInvitationAccept, err)
 		return FromTeamEntityToHTTPResponse(team), err
 	})
 }
@@ -398,7 +398,7 @@ func (h *handler) acceptInvitationByID() fiber.Handler {
 		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		team, err := h.p.Teams.AcceptInvitationByID(ctx, h.userID(c), ids[0])
-		h.auditTeamRefusal(c, audit.TeamInvitationAccept, err)
+		h.auditTeamRefusal(c, teamentity.AuditTeamInvitationAccept, err)
 		return FromTeamEntityToHTTPResponse(team), err
 	})
 }
@@ -409,7 +409,7 @@ func (h *handler) declineInvitation() fiber.Handler {
 		ctx, cancel := h.p.Request(c)
 		defer cancel()
 		err := h.p.Teams.DeclineInvitation(ctx, h.userID(c), ids[0])
-		h.auditTeamRefusal(c, audit.TeamInvitationDecline, err)
+		h.auditTeamRefusal(c, teamentity.AuditTeamInvitationDecline, err)
 		return nil, err
 	})
 }

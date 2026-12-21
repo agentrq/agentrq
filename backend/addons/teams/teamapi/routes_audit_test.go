@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -85,7 +86,7 @@ func TestAuditedTeamRoute(t *testing.T) {
 	app.Delete("/teams/:teamId/members/:userId", func(c fiber.Ctx) error {
 		c.Locals("user_id", "0000000000A")
 		return c.Next()
-	}, h.auditedTeamRoute(audit.TeamMemberRemove, teamPathMember, auditMember, func(fiber.Ctx, []int64) ([]byte, error) {
+	}, h.auditedTeamRoute(teamentity.AuditTeamMemberRemove, teamPathMember, auditMember, func(fiber.Ctx, []int64) ([]byte, error) {
 		return nil, err
 	}))
 

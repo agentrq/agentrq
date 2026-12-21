@@ -20,7 +20,8 @@ import (
 )
 
 // Action names what was done. The constants below are the trail's whole
-// vocabulary in core; an add-on names its own the same way.
+// vocabulary in core; an add-on names its own the same way, as Teams' do
+// (team.create, team.workspace.skill.give ...).
 type Action string
 
 // Authentication.
@@ -37,34 +38,6 @@ const (
 	AuthOAuthTokenIssue    Action = "auth.oauth.token.issue"
 	WorkspaceTokenIssue    Action = "workspace.token.issue"
 	WorkspaceIDReset       Action = "workspace.id.reset"
-)
-
-// Teams: everything done to one or for its members is team.<action>, so one
-// prefix finds all of it.
-const (
-	TeamCreate            Action = "team.create"
-	TeamRename            Action = "team.rename"
-	TeamDelete            Action = "team.delete"
-	TeamMemberRemove      Action = "team.member.remove"
-	TeamLeave             Action = "team.leave"
-	TeamInvitationCreate  Action = "team.invitation.create"
-	TeamInvitationRevoke  Action = "team.invitation.revoke"
-	TeamInvitationAccept  Action = "team.invitation.accept"
-	TeamInvitationDecline Action = "team.invitation.decline"
-	// TeamInvitationExpire is the server's: invitations past their time.
-	TeamInvitationExpire Action = "team.invitation.expire"
-	// TeamWorkspaceUpdate sets the mission and note a team workspace gives
-	// the agents of the workspaces shared into it.
-	TeamWorkspaceUpdate Action = "team.workspace.update"
-	// What the team's agents get: its skills, and its Git Sync.
-	TeamWorkspaceSkillGive       Action = "team.workspace.skill.give"
-	TeamWorkspaceSkillImport     Action = "team.workspace.skill.import"
-	TeamWorkspaceSkillDelete     Action = "team.workspace.skill.delete"
-	TeamWorkspaceSkillFileSave   Action = "team.workspace.skill.file.save"
-	TeamWorkspaceSkillFileDelete Action = "team.workspace.skill.file.delete"
-	WorkspaceTeamSkillUpdate     Action = "workspace.team_skill.update"
-	TeamWorkspaceGitSyncSave     Action = "team.workspace.git_sync.save"
-	TeamWorkspaceGitSyncDelete   Action = "team.workspace.git_sync.delete"
 )
 
 // Credentials and integrations.
