@@ -111,7 +111,7 @@ type LoadSkillParams struct {
 type SaveSkillParams struct {
 	URI     string `json:"uri" jsonschema:"The file to write, as skill://<name>/<path>. skill://<name> alone writes its SKILL.md."`
 	Content string `json:"content" jsonschema:"The full new content of the file. This replaces it entirely — there is no append."`
-	Version int64  `json:"version,omitempty" jsonschema:"The version skills load showed for this file. Needed to replace a file of a skill shared with your team, so nobody's change is lost; leave it out to add a new file."`
+	Version int64  `json:"version,omitempty" jsonschema:"The version skills load showed for this file, if it showed one, so nobody's change is lost; leave it out to add a new file."`
 }
 
 // DeleteSkillParams is the input to the deleteSkill tool.
@@ -216,7 +216,7 @@ func (ps *WorkspaceServer) handleLoadSkill(ctx context.Context, req *mcp.CallToo
 	case file.Group != "" && ps.skillGroups.Texts.Loaded != nil:
 		content += ps.skillGroups.Texts.Loaded(file.Group, file.Version)
 	case file.Version != 0:
-		content += fmt.Sprintf("\n\n---\nThis skill is shared with your team: this file is version %d. Send \"version\": %d with skills save to change it.", file.Version, file.Version)
+		content += fmt.Sprintf("\n\n---\nThis file is version %d. Send \"version\": %d with skills save to change it.", file.Version, file.Version)
 	}
 	if p != skill.FileName {
 		return textResult("%s", content), nil, nil
@@ -310,16 +310,21 @@ func (ps *WorkspaceServer) SetSkillGroups(g addon.WorkspaceSkills) {
 }
 
 // saveSkillAction is skills save, taking the fields an add-on's
-// WorkspaceSkills adds after its own: a payload type made at run time, so
-// help lists them and a payload is still checked field by field.
+// WorkspaceSkills adds after its own, and its words for the version field:
+// a payload type made at run time, so help lists them and a payload is
+// still checked field by field.
 func (ps *WorkspaceServer) saveSkillAction(summary string) ToolAction {
-	if len(ps.skillGroups.SaveFields) == 0 {
+	if len(ps.skillGroups.SaveFields) == 0 && ps.skillGroups.Texts.Version == "" {
 		return NewToolAction("save", summary, ps.handleSaveSkill)
 	}
 	base := reflect.TypeFor[SaveSkillParams]()
 	fields := make([]reflect.StructField, 0, base.NumField()+len(ps.skillGroups.SaveFields))
 	for i := range base.NumField() {
-		fields = append(fields, base.Field(i))
+		f := base.Field(i)
+		if f.Name == "Version" && ps.skillGroups.Texts.Version != "" {
+			f.Tag = reflect.StructTag(`json:"version,omitempty" jsonschema:` + strconv.Quote(ps.skillGroups.Texts.Version))
+		}
+		fields = append(fields, f)
 	}
 	for i, f := range ps.skillGroups.SaveFields {
 		t := reflect.TypeFor[string]()

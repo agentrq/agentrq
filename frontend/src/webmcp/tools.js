@@ -566,7 +566,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'manageGitSync',
       description:
         'Push a workspace\'s skills and memory to a branch of a GitHub repository or GitLab project, as one commit to its ' +
-        '.agentrq folder after every change, a teammate\'s too. action: save (provider: github or gitlab, repo: owner/name, ' +
+        '.agentrq folder after every change' + WEBMCP.gitPushesText + '. action: save (provider: github or gitlab, repo: owner/name, ' +
         'branch: agentrq when left out; queues the first push: read sync for lastError), ' +
         'stop (the branch keeps what it has).' + WEBMCP.gitWritesText,
       properties: {
