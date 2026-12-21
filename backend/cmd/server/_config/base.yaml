@@ -228,6 +228,13 @@ teams:
 # served at /.well-known/openai-apps-challenge. Empty serves 404.
 mcp:
   openaiAppsChallenge: ${AGENTRQ_MCP_OPENAI_APPS_CHALLENGE:}
+  # The MCP servers' host, in full, such as agents.example.com. Empty, they
+  # are at mcp.<domain>. The web app's own host serves them under /mcp and
+  # /mcp/workspace next to it; any other host answers them at every path,
+  # and must be under the domain with the web app's. Set, the web app's host
+  # is app.baseUrl's, not app.<domain>, and regions are refused. Never
+  # stored: the env var's at every start.
+  host: "${AGENTRQ_MCP_HOST:}"
 
 # Errors and panics reported to Sentry, off by default. An event's release is
 # the app's version, and its environment the ENV the server runs with.

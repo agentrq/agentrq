@@ -17,7 +17,7 @@ const staticServerName = "agentrq-workspace"
 // serveStaticPage tells a person who opened staticPath in a browser what the
 // URL is and how to connect a workspace to it.
 func (h *handler) serveStaticPage(w http.ResponseWriter, r *http.Request) {
-	mcppage.Serve(w, staticPageTemplate, mcppage.Page{Name: staticServerName, Endpoint: staticIdentity(r).resource, AppURL: h.baseURL})
+	mcppage.Serve(w, staticPageTemplate, mcppage.Page{Name: staticServerName, Endpoint: h.staticIdentity(r).resource, AppURL: h.baseURL})
 }
 
 var staticPageTemplate = mcppage.New("workspace", `{{define "title"}}AgentRQ workspace MCP server{{end}}

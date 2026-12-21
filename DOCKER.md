@@ -39,6 +39,7 @@ Open **http://localhost:2026** in your browser.
 | `AGENTRQ_PROXY_DOMAIN` | Public domain name of the reverse proxy (e.g., `example.com`) |
 | `AGENTRQ_APP_ALLOWED_HOSTS` | Optional. Other hosts the web app is served at, comma separated (e.g., `192.168.1.5,*.example.com`) |
 | `AGENTRQ_COOKIE_SECURE` | Force cookie Secure flag for TLS-terminating proxies (`true`/`false`) |
+| `AGENTRQ_MCP_HOST` | Optional. The MCP servers' host in full. `AGENTRQ_BASE_URL`'s host serves the app and MCP on one host (`/mcp`, `/mcp/workspace`); another host answers MCP at every path. Regions are off with it; empty keeps `mcp.<domain>`. See [One host for the app and MCP](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#one-host-for-the-app-and-mcp) |
 | `AGENTRQ_REGION` | Optional. This server's region, such as `us`: it is then served at `us.app.<domain>` and `us.mcp.<domain>`; leave `AGENTRQ_BASE_URL` unset. See [Regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#regions-optional) |
 | `AGENTRQ_REGION_HOME` | Optional. `true` in the one region that also answers at `app.<domain>` and `mcp.<domain>` |
 | `AGENTRQ_AUTH_JWT_SECRET` | Secret for signing session JWTs — use a random 32+ character string |

@@ -129,7 +129,7 @@ func (h *handler) serveSetupPage(w http.ResponseWriter, r *http.Request) {
 	}
 	mcppage.Serve(w, setupTemplate, mcppage.Page{
 		Name:     "agentrq",
-		Endpoint: oauthIdentityFor(r).resource,
+		Endpoint: h.oauthIdentityFor(r).resource,
 		AppURL:   h.baseURL,
 		Tools:    tools,
 	})

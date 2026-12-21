@@ -23,7 +23,7 @@ const defaultBaseURL = "http://localhost:3000"
 // host or builds a URL is given. In a region, app.baseUrl left as it comes is
 // the region's own address.
 func newDeployment(cfg Config) hosts.Deployment {
-	d := hosts.Deployment{Domain: cfg.App.Domain, BaseURL: strings.TrimSuffix(cfg.App.BaseURL, "/"), BasePath: normalBasePath(cfg.App.BasePath), Secure: effectiveCookieSecure(cfg)}
+	d := hosts.Deployment{Domain: cfg.App.Domain, BaseURL: strings.TrimSuffix(cfg.App.BaseURL, "/"), BasePath: normalBasePath(cfg.App.BasePath), Secure: effectiveCookieSecure(cfg), MCPHost: strings.ToLower(cfg.MCP.Host)}
 	// Also before the list of regions is saved: the admin enters it in the web
 	// app, at the region's own address.
 	if cfg.Regions.Current != "" {

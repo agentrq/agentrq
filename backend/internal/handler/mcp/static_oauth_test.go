@@ -222,7 +222,7 @@ func TestStaticChallengeLeadsToTheOAuthEndpoints(t *testing.T) {
 func TestStaticIdentityNamesItsMetadata(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/mcp/workspace", nil)
 	req.Host = staticHost
-	if got, want := staticIdentity(req).prmURL, "https://"+staticHost+"/.well-known/oauth-protected-resource/mcp/workspace"; got != want {
+	if got, want := (&handler{}).staticIdentity(req).prmURL, "https://"+staticHost+"/.well-known/oauth-protected-resource/mcp/workspace"; got != want {
 		t.Errorf("the metadata is at %q, want %q", got, want)
 	}
 }

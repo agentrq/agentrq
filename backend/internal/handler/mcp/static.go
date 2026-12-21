@@ -41,7 +41,7 @@ func (h *handler) staticHandler() http.Handler {
 			h.serveStaticPage(w, r)
 			return
 		}
-		id := staticIdentity(r)
+		id := h.staticIdentity(r)
 		token := getTokenVal(r)
 		if token == "" {
 			challengeUnauthorized(w, id, msgTokenRequired)

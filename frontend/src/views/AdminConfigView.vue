@@ -72,7 +72,13 @@
             <AdminClusterPanel v-else-if="current.key === CLUSTER" :status="cluster" :error="clusterError" @retry="loadCluster" />
             <template v-else>
               <AdminRegionFields v-if="current.key === REGIONS" :fields="drafts.regions" :original="current.value" :env="current.env" />
-              <AdminConfigFields v-else :fields="drafts[current.key]" :original="current.value" :path="current.key" />
+              <!-- The MCP servers' host is set in env vars, as the proxy in front is: shown, never edited. -->
+              <p v-if="current.key === MCP && current.env" data-test="mcp-host-env" role="note"
+                class="mb-6 rounded-md border border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02] px-3 py-2.5 text-xs/5 text-gray-600 dark:text-zinc-300">
+                The MCP servers are at <code class="font-mono font-semibold text-gray-900 dark:text-white">{{ current.env.host || 'mcp.<domain>' }}</code>.
+                That is set by <code class="font-mono">AGENTRQ_MCP_HOST</code> in the server's environment, read at every start, not here.
+              </p>
+              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" />
               <StickyActions v-if="current.key !== REGIONS || current.env?.current">
                 <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
@@ -134,6 +140,9 @@ const clusterShown = ref(false)
 
 /** The regions block, whose tab also says which region this server is in. */
 const REGIONS = 'regions'
+
+/** The MCP block, whose tab also says which host the MCP servers are at. */
+const MCP = 'mcp'
 
 /** The names a block is known by, where its key does not read as one. */
 const TITLES = {

@@ -658,6 +658,11 @@ The server refuses to start on a negative value.
 | Variable | Default | Description |
 |---|---|---|
 | `AGENTRQ_MCP_OPENAI_APPS_CHALLENGE` | (empty) | The domain verification token OpenAI issues when you submit the MCP server as a plugin, served as plain text at `/.well-known/openai-apps-challenge` on every host. Empty answers 404. |
+| `AGENTRQ_MCP_HOST` | (empty) | The MCP servers' host, in full. Empty keeps `mcp.<domain>`. See [One host for the app and MCP](#one-host-for-the-app-and-mcp). |
+
+#### One host for the app and MCP
+
+Set `AGENTRQ_MCP_HOST` to `AGENTRQ_BASE_URL`'s host, and that one host serves the web app and both MCP servers: with `AGENTRQ_BASE_URL=https://agentrq.example.com`, `AGENTRQ_DOMAIN=example.com` and `AGENTRQ_MCP_HOST=agentrq.example.com`, agents connect to `https://agentrq.example.com/mcp` and `https://agentrq.example.com/mcp/workspace`, OAuth sign-in included, and every other path is the web app. Only that host needs DNS and a certificate: there is no `app.example.com` or `mcp.example.com`. It can't be served under `AGENTRQ_BASE_PATH`, as MCP clients look for the sign-in at the host's root. Set it to another host instead, such as `agents.example.com`, and that host answers MCP at every path, as `mcp.<domain>` does; it and the web app's host must then be under `AGENTRQ_DOMAIN`, for the sign-in cookie to reach it. Either way regions are off: the server refuses to start with `AGENTRQ_REGION` set. Empty, the default, keeps `app.<domain>` and `mcp.<domain>` exactly as before. Unlike `AGENTRQ_DOMAIN`, it is never stored: the server reads it from its environment at every start, so change it there and restart. `/admin/config` shows it under MCP, but can't change it.
 
 ### Sentry
 
