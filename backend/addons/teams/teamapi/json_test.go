@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 )
@@ -73,6 +74,17 @@ func TestTeamTaskLinksEveryFileThroughTheTeam(t *testing.T) {
 	}
 }
 
+// A null in a task's list of files is a file with no id, linked as one, as
+// the server reads it.
+func TestTeamTaskNullFileIsOneWithNoID(t *testing.T) {
+	got, err := FromTaskViewToTeamTaskView(object(t, `{"id":"T","attachments":[null,{"id":"a"}]}`), w, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(got)
+	sameJSON(t, "the task", b, `{"id":"T","attachments":[{"url":"`+taskBase+`"},{"id":"a","url":"`+taskBase+`a"}],"owner":`+ownerJSON+`,"sharedName":"API"}`)
+}
+
 // A task with no files, or with empty or null lists of them, has none, as
 // the server renders it.
 func TestTeamTaskWithoutFilesHasNone(t *testing.T) {
@@ -119,6 +131,8 @@ func TestTeamTaskPageIsTheOwnersWithItsWorkspace(t *testing.T) {
 			`{"task":{"id":"T"},"stateTransitions":[],"workspace":` + workspaceJSON + `,"owner":` + ownerJSON + `,"plan":null}`},
 		"a null plan": {`{"task":{"id":"T"},"stateTransitions":[{"toState":"ongoing"}]}`, `{"plan":null}`,
 			`{"task":{"id":"T"},"stateTransitions":[{"toState":"ongoing"}],"workspace":` + workspaceJSON + `,"owner":` + ownerJSON + `,"plan":null}`},
+		"no page": {`null`, "",
+			`{"stateTransitions":null,"workspace":` + workspaceJSON + `,"owner":` + ownerJSON + `,"plan":null}`},
 		"unreadable files": {`{"task":{"id":"T","attachments":"/storage/a","messages":[]},"stateTransitions":null}`, `{}`,
 			`{"task":{"id":"T"},"stateTransitions":null,"workspace":` + workspaceJSON + `,"owner":` + ownerJSON + `,"plan":null}`},
 	} {
@@ -161,4 +175,24 @@ func TestTeamPanoDocColorPastTheNamedIsYellow(t *testing.T) {
 			t.Errorf("color %d is %q, want %q", c, got, want)
 		}
 	}
+}
+
+// A skill renders as the server's skill routes render one: its ids, and the
+// workspaces it is on, as base62, and its files without their versions.
+func TestSkillRendersAsTheServersSkillRoutesDo(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	got, err := json.Marshal(fromSkillEntity(teamentity.Skill{
+		ID: 10, CreatedAt: at, UpdatedAt: at, Name: "deploy", Description: "Ship it.", SourceType: "github",
+		SourceRepo: "o/r", SourceRef: "main", SourceCommit: "abc", SourcePath: "skills/deploy", LocallyModified: true,
+		FileCount: 1, TotalBytes: 5, Enabled: true, WorkspaceIDs: []int64{3, 4}, WorkspaceEnabled: true,
+		Files: []teamentity.SkillFile{{Path: "SKILL.md", SizeBytes: 5, UpdatedAt: at, Version: 2}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, "the skill", got, `{"id":"0000000000A","createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z",
+		"name":"deploy","description":"Ship it.","sourceType":"github","sourceRepo":"o/r","sourceRef":"main","sourceCommit":"abc",
+		"sourcePath":"skills/deploy","locallyModified":true,"fileCount":1,"totalBytes":5,"enabled":true,
+		"workspaceIds":["00000000003","00000000004"],"workspaceEnabled":true,
+		"files":[{"path":"SKILL.md","sizeBytes":5,"updatedAt":"2026-12-01T09:00:00Z"}]}`)
 }

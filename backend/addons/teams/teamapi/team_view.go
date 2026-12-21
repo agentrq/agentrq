@@ -51,9 +51,7 @@ func FromTaskViewToTeamTaskView(task map[string]json.RawMessage, w teamentity.Te
 	if err != nil {
 		return nil, err
 	}
-	if out["owner"], err = json.Marshal(FromTeamWorkspaceEntityToOwnerView(w)); err != nil {
-		return nil, err
-	}
+	out["owner"], _ = json.Marshal(FromTeamWorkspaceEntityToOwnerView(w))
 	out["sharedName"], err = json.Marshal(w.SharedName)
 	return out, err
 }
