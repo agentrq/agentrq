@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { execFileSync } from 'node:child_process'
+import { buildWasmHooks } from '../lib/wasmhooks.js'
 import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -17,7 +17,7 @@ const repo = fileURLToPath(new URL('../..', import.meta.url))
 // The linear hook is built-in: the operator adds it, and admin-hooks.spec.js
 // deletes every hook on a reused server. So the test adds it when missing.
 test.beforeAll(async ({ browser }) => {
-  execFileSync('make', ['wasm-hooks'], { cwd: repo, stdio: 'ignore' })
+  buildWasmHooks(repo)
   const page = await browser.newPage({ extraHTTPHeaders: { 'X-Real-IP': clientAddress() } })
   expect((await page.request.post('/auth/admin/login', { data: { rootToken } })).status(), 'admin sign-in').toBe(200)
   const { hooks } = await (await page.request.get('/admin/v1/hooks')).json()
