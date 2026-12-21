@@ -888,6 +888,7 @@ func New(cfg Config) (*App, error) {
 		Hooks:            hookCtrl,
 		AddOnRoutes:      addOnRoutes(addOns),
 		AddOns:           addOnNames(addOns),
+		LinkedAddOns:     linkedAddOnNames(addon.Registered()),
 		AppConfig:        cfg.AppConfig,
 		License:          cfg.LicenseSvc,
 		Regions:          cfg.RegionCtrl,

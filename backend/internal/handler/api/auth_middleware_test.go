@@ -92,16 +92,19 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 	}
 }
 
-// The user carries the add-ons that are on, an empty list when none is.
+// The user carries the add-ons that are on, and every add-on the server
+// has, on or off; an empty list when there is none.
 func TestAuthenticatedUserNamesTheAddOnsOn(t *testing.T) {
 	for _, tc := range []struct {
-		addOns []string
-		want   string
+		addOns, linked []string
+		want           string
 	}{
-		{nil, `"addons":[]`},
-		{[]string{"webhook"}, `"addons":["webhook"]`},
+		{nil, nil, `"addons":[]`},
+		{nil, nil, `"linkedAddons":[]`},
+		{[]string{"webhook"}, []string{"teams", "webhook"}, `"addons":["webhook"]`},
+		{[]string{"webhook"}, []string{"teams", "webhook"}, `"linkedAddons":["teams","webhook"]`},
 	} {
-		h := &handler{addOns: tc.addOns}
+		h := &handler{addOns: tc.addOns, linkedAddOns: tc.linked}
 		app := fiber.New()
 		app.Get("/auth/user", func(c fiber.Ctx) error {
 			c.Locals("user_id", "u1")
