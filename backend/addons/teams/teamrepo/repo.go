@@ -18,7 +18,8 @@ import (
 )
 
 // Deps is what the team rows' changes need of the server: a lock on an
-// account, and the team hooks, which every add-on registered hears.
+// account, and the team hooks, which every add-on that added its own to
+// Teams' (teams.AddHooks) hears.
 type Deps struct {
 	// LockUser holds an account's row until the transaction ends.
 	LockUser func(tx *gorm.DB, userID int64) error

@@ -53,20 +53,26 @@ func (r *Repo) SetPanoDocShare(ctx context.Context, s teammodel.PanoDocShare, ve
 		if err := panoDocExists(tx, s.UserID, s.DocID, s.CreatedAt); err != nil {
 			return err
 		}
-		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&s)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected > 0 {
-			act.TeamID, act.ActorUserID, act.Action = s.TeamID, s.UserID, teammodel.TeamActivityPanoShared
-			if err := Record(tx, act); err != nil {
-				return err
-			}
+		if _, err := SharePanoDoc(tx, s, act); err != nil {
+			return err
 		}
 		out, err = first[PanoDocShareWithTeam](panoSharesWithTeams(tx).Where("addon_teams_pano_doc_shares.team_id = ? AND addon_teams_pano_doc_shares.doc_id = ?", s.TeamID, s.DocID))
 		return err
 	})
 	return out, next, err
+}
+
+// SharePanoDoc writes s, a share of its owner's Pano doc with a team, in
+// tx, and act, its activity, when the doc was not shared there yet: made
+// reports that. The caller holds the team's row and has read the owner's
+// membership; a doc already shared changes nothing and records nothing.
+func SharePanoDoc(tx *gorm.DB, s teammodel.PanoDocShare, act teammodel.TeamManagementActivity) (made bool, err error) {
+	res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&s)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return false, res.Error
+	}
+	act.TeamID, act.ActorUserID, act.Action = s.TeamID, s.UserID, teammodel.TeamActivityPanoShared
+	return true, Record(tx, act)
 }
 
 // ListPanoDocShares returns the owner's shares of a Pano doc, by team name.

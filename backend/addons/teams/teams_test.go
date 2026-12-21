@@ -172,13 +172,20 @@ func TestTelemetry(t *testing.T) {
 }
 
 // Built on a host, Teams serves its routes on it and gives the parts the
-// server reads.
+// server reads, and Built says so; a build that fails does not.
 func TestBuild(t *testing.T) {
 	db := teamDB(t)
 	h, _ := testHost(db, yamlConfig{yaml: "teams:\n  enabled: true\n"})
+	built.Store(false)
+	if _, err := build(testHostOf(yamlConfig{err: errors.New("unreadable")})); err == nil || Built() {
+		t.Fatalf("a build that failed = %v, Built %v", err, Built())
+	}
 	parts, err := build(h)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !Built() {
+		t.Error("Teams built is not Built")
 	}
 	if parts.Routes == nil || parts.Start == nil || parts.Stop == nil || parts.ReservedSeats == nil || parts.ConsentLabels == nil ||
 		parts.WorkspaceTexts == nil || parts.PanoAccess == nil || parts.WorkspaceMemory == nil || parts.WorkspaceSkills == nil ||
