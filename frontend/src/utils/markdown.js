@@ -132,8 +132,9 @@ const COPY_ICON =
   '<path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>';
 
 /**
- * Give every link a button that copies where it points, every code block a
- * header with one that copies its code, and every table its frame.
+ * Give every link a button that copies where it points, every inline code a
+ * button that copies it, every code block a header with one that copies its
+ * code, and every table its frame.
  *
  * Done *after* sanitising, on the DOM rather than on a string: these nodes are
  * the app's own, so building them here means no attribute of theirs is ever
@@ -163,6 +164,7 @@ function addCopyButtons(fragment) {
     button.innerHTML = COPY_ICON;
     anchor.after(button);
   }
+  for (const code of fragment.querySelectorAll('code')) addInlineCodeCopy(code);
   for (const pre of fragment.querySelectorAll('pre')) frameCodeBlock(pre);
   for (const table of fragment.querySelectorAll('table')) {
     const frame = document.createElement('div');
@@ -170,6 +172,29 @@ function addCopyButtons(fragment) {
     table.before(frame);
     frame.append(table);
   }
+}
+
+/**
+ * Inline code gets the link's copy button, since agents put the commands,
+ * paths and ids a person goes on to paste in there. Code inside a link is
+ * left alone: the link's button is already beside it.
+ *
+ * @param {HTMLElement} code
+ */
+function addInlineCodeCopy(code) {
+  if (code.closest('pre, a')) return;
+  const text = code.textContent;
+  if (!text.trim()) return;
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'md-copy-link md-copy-inline-code';
+  button.setAttribute(COPY_TEXT_ATTR, text);
+  button.setAttribute(COPY_KIND_ATTR, COPY_KIND_CODE);
+  button.title = `Copy ${text}`;
+  button.setAttribute('aria-label', `Copy ${text}`);
+  button.innerHTML = COPY_ICON;
+  code.after(button);
 }
 
 /**
