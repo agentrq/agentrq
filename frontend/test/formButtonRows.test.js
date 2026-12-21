@@ -35,7 +35,7 @@ const LABELLED = /<(button|router-link|RouterLink|a)\b([^>]*)>\s*([^<{]+?)\s*<\/
 
 // An invitation's Decline is a decision beside Accept, as Allow and Deny are,
 // not a way out of a form.
-const ALLOWED = ['views/InvitationsView.vue']
+const ALLOWED = ['../addons/teams/views/InvitationsView.vue']
 
 describe('a way out of a form', () => {
   it('is the Cancel token, never a bordered or hand-styled button', () => {

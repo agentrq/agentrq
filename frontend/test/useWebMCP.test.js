@@ -339,8 +339,23 @@ describe('the navigate tool\'s map of the interface', () => {
 
     for (const word of ['board', 'analytics', 'settings', 'instances', 'edit', 'new', 'events', 'workflows',
       'machines', 'sessions', 'extensions', 'notstarted', 'pending', 'ongoing', 'completed', 'scheduled',
-      '?filter=', '?tab=', 'memories', 'danger', 'sharing', '/teams/<id>', '/team/new', 'analytics', 'settings', 'pano', '/invitations']) {
+      '?filter=', '?tab=', 'memories', 'danger', 'analytics', 'settings', 'pano']) {
       expect(description).toContain(word);
     }
+  });
+
+  // An add-on's pages are named only while it is on: Teams' here.
+  it('names Teams\' pages while Teams is on, and none while it is off', async () => {
+    const { default: teams } = await import('../addons/teams/index.js');
+    const words = ['sharing', '/teams/<id>', '/team/new', '/invitations'];
+    const described = async (addOns) => {
+      const ctx = { registerTool: vi.fn().mockResolvedValue(undefined) };
+      await connectWebMCP({ api: {}, router: routerAt({ path: '/' }), context: ctx, addOns });
+      return navigateTool(ctx).description;
+    };
+    const on = await described([teams]);
+    for (const word of words) expect(on).toContain(word);
+    const off = await described([]);
+    for (const word of words) expect(off).not.toContain(word);
   });
 });

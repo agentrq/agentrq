@@ -145,7 +145,7 @@
 
         <div class="space-y-0.5 overflow-y-auto custom-scrollbar flex-1 min-h-0 px-2" :class="{ 'mt-6': isCollapsed && !isMobileMenuOpen }">
           <!-- A page mode's own sidebar, such as a team's, in place of yours. -->
-          <component :is="pageMode.parts.sidebar" v-if="pageMode?.parts?.sidebar" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
+          <component :is="modeParts.sidebar" v-if="modeParts.sidebar" :expanded="!isCollapsed || isMobileMenuOpen" :show-tooltip="showTooltip" :hide-tooltip="hideTooltip" />
           <template v-else>
           <div v-if="!isCollapsed || isMobileMenuOpen" class="p-2 border-gray-200/50 dark:border-zinc-600/50">
             <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Overview</span>
@@ -492,7 +492,7 @@
             <component :is="Component" :key="pageKey(page)" class="grow flex flex-col min-h-0 min-w-0" />
           </router-view>
         </div>
-        <component :is="pageMode.parts.bar" v-if="pageMode?.parts?.bar" />
+        <component :is="modeParts.bar" v-if="modeParts.bar" />
       </div>
     </main>
 
@@ -1316,6 +1316,12 @@ const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
 // parts (shellParts.js) of the add-ons that are on and of core's own code.
 const { mode: pageMode, inMode, readOnly: modeReadOnly, link: modeLink, workspaces: modeWorkspaces } = usePageMode()
 const partsOn = computed(() => shellPartsOn((user.value?.addons) || []))
+// The mode's own parts, while its add-on is on: off, its pages draw nothing,
+// as an unknown path, and the shell stays your own.
+const modeParts = computed(() => {
+  const mode = pageMode.value
+  return mode && (!mode.addOn || (user.value?.addons || []).includes(mode.addOn)) ? (mode.parts || {}) : {}
+})
 const switchers = computed(() => partsOn.value.filter((p) => p.switcher))
 const { tasksPage } = useTasksPage()
 // A browser agent's change, such as a team's (createTeam, manageTeam),

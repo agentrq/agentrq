@@ -122,7 +122,7 @@ async function groupCommands(group, id) {
 
 /**
  * The workspace's skills as menu entries, its own and then its skill groups'
- * (an add-on's, or core's team code's, such as its team skills), loaded again
+ * (an add-on's, such as its team skills), loaded again
  * whenever the workspace changes. Only the newest load may write, so a quick
  * switch cannot leave the previous workspace's skills behind. A failed load
  * leaves the menu without skills rather than reporting it: the composer still
