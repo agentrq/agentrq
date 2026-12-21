@@ -7,7 +7,7 @@ package agentworkspace
 import "testing"
 
 func TestAnErrorReadsAsItsText(t *testing.T) {
-	if got := errTeammateMemoryReadOnly.Error(); got != "a teammate's memory is read-only: save to your own memory instead" {
-		t.Fatalf("errTeammateMemoryReadOnly.Error() = %q", got)
+	if got := errOtherMemoryReadOnly.Error(); got != "only this workspace's own memory can be changed here" {
+		t.Fatalf("errOtherMemoryReadOnly.Error() = %q", got)
 	}
 }

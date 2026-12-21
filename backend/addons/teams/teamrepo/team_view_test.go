@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package base
+package teamrepo
 
 import (
 	"context"
@@ -12,30 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"gorm.io/gorm"
 )
-
-// teamViewTables are what team mode reads beyond the team's own tables.
-var teamViewTables = []any{&model.Task{}, &model.Skill{}, &model.WorkspaceSkill{}}
-
-// Reads over no workspaces are empty lists, read from nothing.
-func TestTeamViewReadsOverNoWorkspaces(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		ctx := context.Background()
-		// No table to read: a read would fail.
-		tasks, err := r.ListTasksInWorkspaces(ctx, TaskFilter{}, nil)
-		if err != nil || tasks == nil || len(tasks) != 0 {
-			t.Errorf("tasks: %v, %v", tasks, err)
-		}
-	})
-}
 
 // A workspace reads with its owner and the name it is shared under: its
 // own, or its parent's for a fork. Whether a team reads it is
 // CanReadWorkspaceInTeam's alone.
 func TestTeamWorkspaceInfo(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
 		seedTeamWorkspaces(t, db)
 		w, err := r.TeamWorkspaceInfo(ctx, 101)
@@ -46,11 +32,11 @@ func TestTeamWorkspaceInfo(t *testing.T) {
 			t.Errorf("a shared workspace reads %+v, %v: want its own name", w, err)
 		}
 		// A fork whose parent is gone shows under its own name.
-		db.Create(&model.Workspace{ID: 105, UserID: 10, Name: "orphan", ForkOfID: 998})
+		db.Create(&Workspace{ID: 105, UserID: 10, Name: "orphan", ForkOfID: 998})
 		if w, err := r.TeamWorkspaceInfo(ctx, 105); err != nil || w.SharedName != "orphan" {
 			t.Errorf("a fork of a deleted workspace reads %+v, %v: want its own name", w, err)
 		}
-		if _, err := r.TeamWorkspaceInfo(ctx, 999); !errors.Is(err, ErrNotFound) {
+		if _, err := r.TeamWorkspaceInfo(ctx, 999); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("a workspace that is not there: %v", err)
 		}
 	})
@@ -59,13 +45,13 @@ func TestTeamWorkspaceInfo(t *testing.T) {
 // A workspace's peers are the workspaces, itself too, shared unarchived with
 // each team it is itself shared with.
 func TestListTeamPeerWorkspaces(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
 		seedTeamWorkspaces(t, db)
-		db.Create(&model.Team{ID: 2, Name: "ops", Version: 1})
+		db.Create(&teammodel.Team{ID: 2, Name: "ops", Version: 1})
 		// 201's owner has no account any more.
-		db.Create(&model.Workspace{ID: 201, UserID: 12, Name: "notes"})
-		for _, s := range []model.WorkspaceShare{
+		db.Create(&Workspace{ID: 201, UserID: 12, Name: "notes"})
+		for _, s := range []teammodel.WorkspaceShare{
 			{ID: 10, TeamID: 2, WorkspaceID: 103, UserID: 10},
 			{ID: 11, TeamID: 2, WorkspaceID: 200, UserID: 11},
 			{ID: 12, TeamID: 2, WorkspaceID: 201, UserID: 12},
@@ -97,7 +83,7 @@ func TestListTeamPeerWorkspaces(t *testing.T) {
 		// A peer holding its memory back from a team drops out of that
 		// team's peers (200 from team 1, 103 from team 2); a workspace
 		// holding its own back still lists itself.
-		db.Model(&model.WorkspaceShare{}).Where("id IN ?", []int64{3, 10}).Update("hide_memory", true)
+		db.Model(&teammodel.WorkspaceShare{}).Where("id IN ?", []int64{3, 10}).Update("hide_memory", true)
 		for ws, want := range map[int64]string{
 			100: "1/100/10/backend",
 			200: "1/100/10/backend 1/200/11/docs 2/200/11/docs 2/201/12/notes",
@@ -112,9 +98,9 @@ func TestListTeamPeerWorkspaces(t *testing.T) {
 				t.Errorf("peers of %d with memory held back: %v, %v; want %s", ws, got, err, want)
 			}
 		}
-		db.Model(&model.WorkspaceShare{}).Where("id IN ?", []int64{3, 10}).Update("hide_memory", false)
+		db.Model(&teammodel.WorkspaceShare{}).Where("id IN ?", []int64{3, 10}).Update("hide_memory", false)
 		// A peer archived drops out.
-		db.Model(&model.Workspace{}).Where("id = 200").Update("archived_at", teamT0)
+		db.Model(&Workspace{}).Where("id = 200").Update("archived_at", teamT0)
 		rows, _ := r.ListTeamPeerWorkspaces(ctx, 100)
 		if len(rows) != 1 || rows[0].WorkspaceID != 100 {
 			t.Errorf("peers of 100 once 200 is archived: %+v, want only itself", rows)
@@ -125,12 +111,12 @@ func TestListTeamPeerWorkspaces(t *testing.T) {
 // A workspace's team readers are the members of each team it, or the
 // workspace it is a fork of, is shared with, while neither is archived.
 func TestListTeamReaders(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
 		seedTeamWorkspaces(t, db)
-		db.Create(&model.Team{ID: 2, Name: "ops", Version: 1})
-		db.Create(&model.TeamMember{ID: 3, TeamID: 2, UserID: 12})
-		db.Create(&model.WorkspaceShare{ID: 5, TeamID: 2, WorkspaceID: 101, UserID: 10})
+		db.Create(&teammodel.Team{ID: 2, Name: "ops", Version: 1})
+		db.Create(&teammodel.TeamMember{ID: 3, TeamID: 2, UserID: 12})
+		db.Create(&teammodel.WorkspaceShare{ID: 5, TeamID: 2, WorkspaceID: 101, UserID: 10})
 		for ws, want := range map[int64]string{
 			100: "[{1 10} {1 11}]",
 			101: "[{1 10} {1 11} {2 12}]", // its parent's team, and its own
@@ -146,13 +132,13 @@ func TestListTeamReaders(t *testing.T) {
 			}
 		}
 		// A share holding its tasks back has no readers through that team.
-		db.Model(&model.WorkspaceShare{}).Where("id = 5").Update("hide_tasks", true)
+		db.Model(&teammodel.WorkspaceShare{}).Where("id = 5").Update("hide_tasks", true)
 		if got, _ := r.ListTeamReaders(ctx, 101); fmt.Sprint(got) != "[{1 10} {1 11}]" {
 			t.Errorf("readers of 101 once its own share holds tasks back: %v, want its parent's team", got)
 		}
-		db.Model(&model.WorkspaceShare{}).Where("id = 5").Update("hide_tasks", false)
+		db.Model(&teammodel.WorkspaceShare{}).Where("id = 5").Update("hide_tasks", false)
 		// A fork whose parent is archived is read by nobody through it.
-		db.Model(&model.Workspace{}).Where("id = ?", 100).Update("archived_at", teamT0)
+		db.Model(&Workspace{}).Where("id = ?", 100).Update("archived_at", teamT0)
 		if got, _ := r.ListTeamReaders(ctx, 101); fmt.Sprint(got) != "[{2 12}]" {
 			t.Errorf("readers of a fork whose shared parent is archived: %v, want its own team's", got)
 		}
@@ -163,9 +149,9 @@ func TestListTeamReaders(t *testing.T) {
 // teammate out twice, or taking them back twice, is no error, and nobody
 // else's choice shows in the list.
 func TestMemoryExclusions(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
-		for _, e := range []model.MemoryExclusion{
+		for _, e := range []teammodel.MemoryExclusion{
 			{WorkspaceID: 100, UserID: 10, ExcludedUserID: 12},
 			{WorkspaceID: 100, UserID: 10, ExcludedUserID: 11},
 			{WorkspaceID: 100, UserID: 10, ExcludedUserID: 11},
@@ -199,15 +185,12 @@ func TestMemoryExclusions(t *testing.T) {
 // A workspace's last memory write is the latest of its memories; one with
 // none is left out, and no workspaces read nothing.
 func TestMemoryUpdates(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
 		ctx := context.Background()
 		if got, err := r.MemoryUpdates(ctx, nil); err != nil || got == nil || len(got) != 0 {
 			t.Errorf("no workspaces: %v, %v", got, err)
 		}
-		if err := db.AutoMigrate(&model.Memory{}); err != nil {
-			t.Fatal(err)
-		}
-		for i, m := range []model.Memory{
+		for i, m := range []memoryWriteRow{
 			{WorkspaceID: 100, UserID: 10, Name: "memory.md", UpdatedAt: teamT0},
 			{WorkspaceID: 100, UserID: 10, Name: "deploys.md", UpdatedAt: teamT0.Add(time.Hour)},
 			{WorkspaceID: 200, UserID: 11, Name: "memory.md", UpdatedAt: teamT0.Add(2 * time.Hour)},

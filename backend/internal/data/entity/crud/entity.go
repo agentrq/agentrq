@@ -927,6 +927,16 @@ type (
 		To     int64  `json:"to"`    // unix timestamp for custom range
 	}
 
+	// GetStatsOfWorkspacesRequest asks for the workspace statistics summed
+	// over WorkspaceIDs, over the window Range (and From/To for "custom")
+	// names.
+	GetStatsOfWorkspacesRequest struct {
+		WorkspaceIDs []int64
+		Range        string
+		From         int64
+		To           int64
+	}
+
 	GetDetailedWorkspaceStatsResponse struct {
 		Summary    WorkspaceStatsSummary    `json:"summary"`
 		Timeseries WorkspaceStatsTimeseries `json:"timeseries"`

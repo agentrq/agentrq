@@ -532,11 +532,11 @@ func (l *lateTasks) GetTask(_ context.Context, rq entity.GetTaskRequest) (*entit
 // Team mode's clone creates its task as the host does, through the
 // controller made after the hosts, with its files typed as ones a browser
 // cannot run.
-// A refused clone answers no task at all, its refusal as an add-on reads
+// A refused create answers no task at all, its refusal as an add-on reads
 // it, and offers nothing.
 func TestAddOnPostTaskRefused(t *testing.T) {
 	offer := &offers{}
-	s := &addOnServices{workspaces: &lateTasks{refuse: &entity.TeamError{Kind: entity.TeamInvalid, Message: "no"}}, offer: offer}
+	s := &addOnServices{workspaces: &lateTasks{refuse: &entity.TriggerError{Message: "no"}}, offer: offer}
 	rs, err := s.PostTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it"})
 	var rf *addon.Refusal
 	if rs.ID != 0 || rs.Body != nil || !errors.As(err, &rf) || rf.Status != http.StatusUnprocessableEntity || len(offer.tasks) != 0 {
