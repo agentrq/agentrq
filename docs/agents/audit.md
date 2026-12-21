@@ -28,7 +28,11 @@
 - **Every line starts at `audit`'s helpers**, which write `"audit":1`,
   `action`, `outcome`, `actor` and `request_source`; never a plain zlog line
   with a label of its own (`TestNoHandWrittenAuditLines` fails on one). A new
-  action is a constant in `actions.go` (security events in `audit.go`).
+  action is a constant in `actions.go` (security events in `audit.go`). An
+  add-on's actions are its own constants: the Teams add-on's, every `team.`
+  one and `workspace.team_skill.update`, are in
+  `backend/addons/teams/teamentity/audit.go`, named `Audit` and the words
+  below, and its own test holds them to the same convention.
 - **Names: `<domain>[.<part>...].<verb>`**, from the owner down:
   `workspace.task.delete`, `team.workspace.skill.give`, `account.hook.create`,
   `machine.terminal.start`. The domain is who owns what changed (auth, admin,
