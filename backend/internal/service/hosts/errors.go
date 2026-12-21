@@ -20,6 +20,11 @@ const ErrMCPHostRegion err = "can't be set in a region: unset AGENTRQ_REGION, or
 // which the proxy in front doesn't hand this server.
 const ErrMCPHostBasePath err = "is the web app's host, served under a base path, where MCP clients can't find the sign-in: give MCP a host of its own, or serve the web app with no base path"
 
+// ErrMCPHostNoCookieDomain is an MCP host of its own on a domain a cookie
+// can't name, such as localhost or an address: the sign-in on the web app
+// would never reach the MCP host's consent page.
+const ErrMCPHostNoCookieDomain err = "needs a domain a sign-in cookie can name, not localhost or an address: set app.domain, or give mcp.host the web app's host"
+
 // ErrMCPHostOutsideDomain is an MCP host of its own while it or the web app's
 // host is outside the domain: the sign-in cookie, set for the domain, would
 // never reach the MCP host's consent page.

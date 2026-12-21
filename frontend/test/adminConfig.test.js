@@ -390,6 +390,19 @@ describe('AdminConfigView', () => {
     }
   })
 
+  it("says which host the MCP servers are at, set in the server's environment, and never edits it", async () => {
+    for (const [env, host] of [[{ host: 'agentrq.example.com' }, 'agentrq.example.com'], [{ host: '' }, 'mcp.<domain>'], [undefined, null]]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), { key: 'mcp', value: { openaiAppsChallenge: '' }, env }] }, 200]] })
+      const el = await mount()
+      expect(q(el, 'mcp-host-env')).toBeNull()
+      await openTab(el, 'mcp')
+      expect(q(el, 'mcp-host-env')?.querySelector('code').textContent ?? null).toBe(host)
+      if (host) expect(q(el, 'mcp-host-env').textContent).toContain('AGENTRQ_MCP_HOST')
+      expect([...el.querySelectorAll('[data-test^="config-mcp."]')].map((e) => e.dataset.test)).toEqual(['config-mcp.openaiAppsChallenge'])
+      apps.splice(0).forEach((app) => app.unmount())
+    }
+  })
+
   it('lists Telemetry under Monitoring, its two switches side by side, and saves one turned off', async () => {
     const seen = serve({
       [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), { key: 'telemetry', value: { database: true, prometheus: true } }] }, 200]],

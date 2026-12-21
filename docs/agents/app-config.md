@@ -12,8 +12,10 @@
   startup check goes in `checkConfig` too, or an admin save can stop the next
   start.
 - Env-only, never stored: `postgres`, `sqlite`, `idgen` (`envOnlyBlocks`) and
-  `auth.rootAccessToken`, `auth.workspaceTokenKey`, `regions.current`,
-  `regions.home` (`envOnlyFields`). The admin pages show the last two.
+  `auth.rootAccessToken`, `auth.workspaceTokenKey`, `mcp.host`, `regions.current`,
+  `regions.home` (`envOnlyFields`). The admin pages show the last three.
+  `mcp.host` is env-only because the cluster proxy hands it to every
+  instance: a stored value would outlive a change there.
 - **A server with accounts can't change its region** (`controller/region`):
   `_server_regions` keeps the one it last ran as, and both a start and a save
   compare with it. It is recorded once the

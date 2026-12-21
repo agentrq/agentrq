@@ -41,21 +41,21 @@ func (h *handler) mountStaticOAuth(mux *http.ServeMux, coreMCPHosts []string) {
 }
 
 // staticIdentity is the identity of the static URL on the host r came to.
-func staticIdentity(r *http.Request) oauthIdentity {
-	return pathIdentity(requestOrigin(r), staticPath)
+func (h *handler) staticIdentity(r *http.Request) oauthIdentity {
+	return pathIdentity(h.requestOrigin(r), staticPath)
 }
 
 func (h *handler) staticProtectedResourceHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		writeProtectedResource(w, staticIdentity(r))
+		writeProtectedResource(w, h.staticIdentity(r))
 	})
 }
 
 func (h *handler) staticMetadataHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		h.writeServerMetadata(w, staticIdentity(r))
+		h.writeServerMetadata(w, h.staticIdentity(r))
 	})
 }
 

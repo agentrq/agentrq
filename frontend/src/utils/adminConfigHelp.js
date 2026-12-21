@@ -161,7 +161,6 @@ export const CONFIG_HELP = {
   'teams.maxSkillsPerWorkspace': 'The most skills a team workspace may hold. 0 uses the default, 100.',
 
   mcp: 'The MCP servers agents connect to.',
-  'mcp.host': 'The MCP servers\' host in full, such as agents.example.com. Empty, they are at mcp.<domain>. The web app\'s own host (app.baseUrl\'s) serves them at /mcp and /mcp/workspace beside the web app; any other host answers MCP at every path, and must be under app.domain with the web app\'s. Set, the web app\'s host is app.baseUrl\'s alone, and regions are refused. Read at startup.',
   'mcp.openaiAppsChallenge': 'The domain verification token for an OpenAI plugin submission, served at /.well-known/openai-apps-challenge. Empty serves 404.',
 
   sentry: 'Server panics reported to Sentry, with the server\'s version as their release and its ENV as their environment. Request bodies, cookies and auth headers are never sent.',

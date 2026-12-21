@@ -115,6 +115,57 @@ func TestMCPHostOnTheWebAppsHostKeepsItsPort(t *testing.T) {
 	}
 }
 
+// A host of its own is served on BaseURL's port, by the same listener.
+func TestMCPHostOfItsOwnKeepsThePort(t *testing.T) {
+	d := Deployment{Domain: "example.com", BaseURL: "https://agentrq.example.com:8443", MCPHost: "agents.example.com"}
+	if got, want := d.WorkspaceMCPURL(), "https://agents.example.com:8443/mcp/workspace"; got != want {
+		t.Errorf("WorkspaceMCPURL = %q, want %q", got, want)
+	}
+}
+
+// Behind a proxy that says nothing of the scheme, the deployment's own hosts
+// are https when BaseURL is, as mcp.<domain> always was; other hosts, and
+// every host without MCPHost, are as Origin has them.
+func TestMCPHostOrigin(t *testing.T) {
+	https := Deployment{Domain: "example.com", BaseURL: "https://agentrq.example.com", MCPHost: "agents.example.com"}
+	http := https
+	http.BaseURL = "http://agentrq.example.com"
+	same := https
+	same.MCPHost = "agentrq.example.com"
+	for _, tt := range []struct {
+		d            Deployment
+		host         string
+		secure       bool
+		want, reason string
+	}{
+		{https, "agents.example.com", false, "https://agents.example.com", "the MCP host"},
+		{https, "AgentRQ.example.com:443", false, "https://AgentRQ.example.com:443", "the web app's host"},
+		{same, "agentrq.example.com", false, "https://agentrq.example.com", "the one host"},
+		{https, "other.example.com", false, "http://other.example.com", "a host not ours"},
+		{https, "other.example.com", true, "https://other.example.com", "a host not ours over https"},
+		{http, "agents.example.com", false, "http://agents.example.com", "a plain-http BaseURL"},
+		{Deployment{Domain: "example.com", BaseURL: "https://app.example.com"}, "agentrq.example.com", false, "http://agentrq.example.com", "no MCPHost"},
+		{Deployment{Domain: "example.com", BaseURL: "https://app.example.com"}, "mcp.example.com", false, "https://mcp.example.com", "no MCPHost, an mcp. host"},
+	} {
+		if got := tt.d.Origin(tt.host, tt.secure); got != tt.want {
+			t.Errorf("%s: Origin(%q, %v) = %q, want %q", tt.reason, tt.host, tt.secure, got, tt.want)
+		}
+	}
+}
+
+// Without MCPHost, Deployment.Origin is Origin for every host and scheme.
+func TestOriginWithoutMCPHostIsOrigin(t *testing.T) {
+	for _, d := range []Deployment{{}, {Domain: "example.com", BaseURL: "https://agentrq.example.com", Secure: true}, {Domain: "localhost", BaseURL: "http://localhost:3000"}} {
+		for _, host := range []string{"agentrq.example.com", "app.example.com", "mcp.example.com", "1.mcp.example.com", "localhost:3000", "agents.example.com", ""} {
+			for _, secure := range []bool{false, true} {
+				if got, want := d.Origin(host, secure), Origin(host, secure); got != want {
+					t.Errorf("%+v: Origin(%q, %v) = %q, want %q", d, host, secure, got, want)
+				}
+			}
+		}
+	}
+}
+
 // A local domain, which has no hosts of its own, gets those MCPHost names.
 func TestMCPHostOnALocalDomain(t *testing.T) {
 	d := Deployment{Domain: "localhost", BaseURL: "http://localhost:3000", MCPHost: "localhost"}
@@ -192,7 +243,15 @@ func TestNewRefusesABadMCPHost(t *testing.T) {
 		{"a web app outside the domain", func(d *Deployment) { d.MCPHost, d.BaseURL = "agents.example.com", "https://agentrq.example.org" }, ErrMCPHostOutsideDomain, nil},
 		{"a lookalike domain", func(d *Deployment) { d.MCPHost = "agentsexample.com" }, ErrMCPHostOutsideDomain, nil},
 		{"an unreadable base URL", func(d *Deployment) { d.MCPHost, d.BaseURL = "agents.example.com", "://agentrq.example.com" }, ErrMCPHostOutsideDomain, nil},
-		{"no domain", func(d *Deployment) { d.MCPHost, d.Domain = "agents.example.com", "" }, ErrMCPHostOutsideDomain, nil},
+		{"a base path in the base URL alone", func(d *Deployment) {
+			d.MCPHost, d.BaseURL = "agentrq.example.com", "https://agentrq.example.com/agentrq/"
+		}, ErrMCPHostBasePath, []string{`"/agentrq/"`}},
+		{"no domain", func(d *Deployment) { d.MCPHost, d.Domain = "agents.example.com", "" }, ErrMCPHostNoCookieDomain, []string{`"agents.example.com"`, `app.domain ""`}},
+		{"a local domain", func(d *Deployment) {
+			d.MCPHost, d.Domain, d.BaseURL = "mcp.localhost", "localhost", "http://app.localhost:3000"
+		}, ErrMCPHostNoCookieDomain, nil},
+		{"an address", func(d *Deployment) { d.MCPHost, d.Domain, d.BaseURL = "10.0.0.2", "10.0.0.1", "http://10.0.0.1" }, ErrMCPHostNoCookieDomain, nil},
+		{"a domain with a port", func(d *Deployment) { d.MCPHost, d.Domain = "agents.example.com", "example.com:8443" }, ErrMCPHostNoCookieDomain, nil},
 	} {
 		d := d
 		tt.edit(&d)
@@ -223,6 +282,17 @@ func TestNewTakesAGoodMCPHost(t *testing.T) {
 	} {
 		if _, err := New(Config{Deployment: d}); err != nil {
 			t.Errorf("%+v: %v", d, err)
+		}
+	}
+}
+
+// Without MCPHost, IsMCPHost is IsMCP for every host, whatever the domain.
+func TestIsMCPHostWithoutMCPHostIsIsMCP(t *testing.T) {
+	for _, d := range []Deployment{{}, {Domain: "example.com", BaseURL: "https://agentrq.example.com"}, {Domain: "localhost", BaseURL: "http://localhost:3000"}, {Domain: "example.com", Region: "us", Home: true}} {
+		for _, host := range []string{"mcp.example.com", "MCP.example.com:443", "eu.mcp.example.com", "1.mcp.example.com", "mcp.proxied.test:8443", "mcp", "app.example.com", "agentrq.example.com", "localhost:3000", "mcpx.example.com", ""} {
+			if got, want := d.IsMCPHost(host), IsMCP(host); got != want {
+				t.Errorf("%+v: IsMCPHost(%q) = %v, IsMCP = %v", d, host, got, want)
+			}
 		}
 	}
 }

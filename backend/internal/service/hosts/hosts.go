@@ -104,7 +104,8 @@ func New(cfg Config) (Service, error) {
 
 // checkMCPHost refuses an MCPHost that is not a bare host name, one set in a
 // region, one sharing a web app served under a base path, and a host of its
-// own while it or the web app's is outside the domain.
+// own on a domain no cookie can name, or while it or the web app's is outside
+// the domain.
 func (d Deployment) checkMCPHost() error {
 	if d.MCPHost == "" {
 		return nil
@@ -116,10 +117,13 @@ func (d Deployment) checkMCPHost() error {
 		return fmt.Errorf("mcp.host: %q with region %q %w", d.MCPHost, d.Region, ErrMCPHostRegion)
 	}
 	if d.MCPHost == d.baseHost() {
-		if d.BasePath != "" {
-			return fmt.Errorf("mcp.host: %q with app.basePath %q %w", d.MCPHost, d.BasePath, ErrMCPHostBasePath)
+		if p := d.basePathOf(); p != "" {
+			return fmt.Errorf("mcp.host: %q with app.basePath %q %w", d.MCPHost, p, ErrMCPHostBasePath)
 		}
 		return nil
+	}
+	if !d.cookieDomain() {
+		return fmt.Errorf("mcp.host: %q with app.domain %q %w", d.MCPHost, d.Domain, ErrMCPHostNoCookieDomain)
 	}
 	if !d.inDomain(d.MCPHost) || !d.inDomain(d.baseHost()) {
 		return fmt.Errorf("mcp.host: %q and app.baseUrl %q %w %q", d.MCPHost, d.BaseURL, ErrMCPHostOutsideDomain, d.Domain)

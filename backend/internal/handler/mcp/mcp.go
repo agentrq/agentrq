@@ -80,7 +80,10 @@ type Params struct {
 	// CoreMCPHosts are the hosts CoreMCP answers on at every path not
 	// registered there by name; none on a local domain.
 	CoreMCPHosts []string
-	Mux          *http.ServeMux
+	// Deployment decides the scheme of the URLs the OAuth metadata names at
+	// the deployment's own hosts.
+	Deployment hosts.Deployment
+	Mux        *http.ServeMux
 }
 
 type Handler interface{}
@@ -91,6 +94,7 @@ type handler struct {
 	tokenSvc   auth.TokenService
 	cimd       auth.CIMDResolver
 	baseURL    string
+	deployment hosts.Deployment
 }
 
 func corsWrapper(h http.Handler) http.Handler {
@@ -120,6 +124,7 @@ func New(p Params) (Handler, error) {
 		tokenSvc:   p.TokenSvc,
 		cimd:       cimd,
 		baseURL:    p.BaseURL,
+		deployment: p.Deployment,
 	}
 
 	h.mountStatic(p.Mux, p.CoreMCPHosts)
@@ -155,8 +160,8 @@ type oauthIdentity struct {
 }
 
 // requestOrigin is the origin r was addressed at.
-func requestOrigin(r *http.Request) string {
-	return hosts.Origin(r.Host, r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
+func (h *handler) requestOrigin(r *http.Request) string {
+	return h.deployment.Origin(r.Host, r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
 // pathIdentity is the identity of the MCP endpoint at path on baseURL.
@@ -337,7 +342,7 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	if !ok {
 		// A challenge: signing in again lets the person choose another
 		// workspace.
-		challengeUnauthorized(w, staticIdentity(r), msgWorkspaceGone)
+		challengeUnauthorized(w, h.staticIdentity(r), msgWorkspaceGone)
 		return
 	}
 
@@ -476,7 +481,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 			returnQuery = "?" + r.URL.RawQuery
 		}
 
-		returnURL := hosts.ReturnURL(requestOrigin(r), h.baseURL, r.Host, r.URL.Path+returnQuery)
+		returnURL := hosts.ReturnURL(h.requestOrigin(r), h.baseURL, r.Host, r.URL.Path+returnQuery)
 		http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
 		return oauthconsent.Request{}, "", false
 	}

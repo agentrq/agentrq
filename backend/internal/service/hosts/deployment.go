@@ -8,6 +8,7 @@
 package hosts
 
 import (
+	"net"
 	"net/url"
 	"slices"
 	"strings"
@@ -214,7 +215,7 @@ func (d Deployment) OwnHosts() []string {
 func (d Deployment) CoreMCPURL() string {
 	switch {
 	case d.MCPHost != "" && d.MCPHost != d.baseHost():
-		return d.scheme() + d.MCPHost + "/mcp"
+		return d.scheme() + d.MCPHost + d.basePort() + "/mcp"
 	case d.MCPHost == "" && d.hasMCPHosts():
 		return d.scheme() + d.host("mcp") + "/mcp"
 	}
@@ -259,6 +260,32 @@ func (d Deployment) IsMCPHost(host string) bool {
 		return IsMCP(host)
 	}
 	return slices.Contains(d.mcpHosts(), Name(host))
+}
+
+// Origin is the origin a request to host was addressed at, as Origin has it,
+// and over https at the deployment's own hosts when BaseURL is: with MCPHost
+// set, those are where the MCP URL it hands out points, whose OAuth metadata
+// must name https even when the proxy in front says nothing of the scheme.
+func (d Deployment) Origin(host string, secure bool) string {
+	if d.MCPHost != "" && d.scheme() == "https://" && slices.Contains(d.ownNames(), Name(host)) {
+		secure = true
+	}
+	return Origin(host, secure)
+}
+
+// cookieDomain reports whether the domain can be a cookie's, as the web
+// app's sign-in decides it.
+func (d Deployment) cookieDomain() bool {
+	domain := strings.ToLower(d.Domain)
+	return domain != "" && !strings.HasPrefix(domain, "localhost") && !strings.Contains(domain, ":") && net.ParseIP(domain) == nil
+}
+
+// basePathOf is the path BaseURL carries, if any, and else BasePath.
+func (d Deployment) basePathOf() string {
+	if u, err := url.Parse(d.BaseURL); err == nil && strings.Trim(u.Path, "/") != "" {
+		return u.Path
+	}
+	return d.BasePath
 }
 
 // hasMCPHosts reports whether the MCP servers get a host of their own.

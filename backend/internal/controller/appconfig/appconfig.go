@@ -40,9 +40,11 @@ var (
 	// address must differ on every instance while the database is shared.
 	envOnlyBlocks = []string{"cluster", "idgen", "postgres", "sqlite"}
 	// envOnlyFields stay in env vars too: the key the rows are encrypted
-	// with, the root token the admin pages are signed in with, and which of
-	// the regions this server is in, which differs where the list is the same.
-	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "workspaceTokenKey"}, "regions": {"current", "home"}}
+	// with, the root token the admin pages are signed in with, which of the
+	// regions this server is in, which differs where the list is the same,
+	// and the MCP servers' host, which the proxy in front is set up with too
+	// and hands every instance in env vars.
+	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "workspaceTokenKey"}, "mcp": {"host"}, "regions": {"current", "home"}}
 )
 
 // SecretMask stands in for a secret that is set: a secret is never sent out,
@@ -392,14 +394,22 @@ func strip(key string, block map[string]any) map[string]any {
 // env is the block's settings the admin pages show but can't change, as set in
 // env vars; nil for a block with none.
 func (c *controller) env(key string) map[string]any {
-	if key != "regions" {
-		return nil
+	switch key {
+	case "mcp":
+		// Lowercase, as the server reads it. Load has read every block from
+		// base already.
+		var m struct {
+			Host string `yaml:"host"`
+		}
+		_ = c.base.Populate(key, &m)
+		return map[string]any{"host": strings.ToLower(m.Host)}
+	case "regions":
+		// Typed, so home: no reads as the server reads it.
+		var r region.Config
+		_ = c.base.Populate(key, &r)
+		return map[string]any{"current": r.Current, "home": r.Home}
 	}
-	// Typed, so home: no reads as the server reads it. Load has read every
-	// block from base already.
-	var r region.Config
-	_ = c.base.Populate(key, &r)
-	return map[string]any{"current": r.Current, "home": r.Home}
+	return nil
 }
 
 // appURLFor is the web app's address under cfg, for the blocks that decide it;

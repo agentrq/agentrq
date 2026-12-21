@@ -853,6 +853,7 @@ func New(cfg Config) (*App, error) {
 		TokenSvc:     tokenSvc,
 		BaseURL:      deployment.AppURL(),
 		CoreMCPHosts: deployment.CoreMCPHosts(),
+		Deployment:   deployment,
 		Mux:          mux,
 	}); err != nil {
 		return nil, fmt.Errorf("mcp handler: %w", err)
