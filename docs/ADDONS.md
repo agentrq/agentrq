@@ -177,8 +177,8 @@ func init() {
   another license, and the warning offers them as a mail link; an add-on
   that names a license must name its email too.
 - `Hooks` run inside the transaction of the server's own change (a task's
-  status, a task moved to another workspace, a deleted task or workspace, a
-  member leaving a team, …). A hook's error rolls the change back.
+  status, a task moved to another workspace, a deleted task, workspace or
+  Pano doc, …). A hook's error rolls the change back.
   `TaskChanged` follows a change of status only, with the task as that
   change left it; `TaskMoved` follows a task moved by a person or by its fork
   merging into the parent, with the workspace it came from. They are set on
@@ -189,7 +189,14 @@ func init() {
   `Host` to tell through then, and should do nothing.
   `PanoDocDeleted` follows a deleted Pano doc, after its row is gone; then
   `PanoDocUnshared` hears, with team 0, that it left every team.
-  Each add-on's hooks run in the order the add-ons registered. The Teams
+  Each add-on's hooks run in the order the add-ons registered.
+  The Teams add-on no longer runs `TeamDeleting`, `MemberLeaving`,
+  `WorkspaceUnshared` or `PanoDocUnshared` for its changes, which stay
+  declared until a later release removes them: an add-on that follows
+  Teams' changes adds `teams.Hooks` with `teams.AddHooks` from its init,
+  reads and writes Teams' rows through the `teams` package's API in its own
+  transaction, and answers `addon.ErrDependencyOff` from `Build` unless
+  `teams.Built()` (see `backend/addons/teams/NOTES.md`). The Teams
   add-on's drop a deleted workspace's or doc's team rows and move them on
   an id reset; a server that ran without Teams linked moves them by the
   reset log at Teams' next start (`Host.WorkspaceIDResets`).
