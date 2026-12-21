@@ -93,6 +93,10 @@ type (
 		Hooks     hookctrl.Controller
 		// AddOns are the add-ons that are on, which the web app shows.
 		AddOns []string
+		// LinkedAddOns are every add-on linked into the server, on or off:
+		// the web app tells of a feature the server does not have, never of
+		// one an admin turned off.
+		LinkedAddOns []string
 		// AddOnRoutes are their routes, added after every core route so
 		// none of an add-on's paths or middleware takes one over.
 		AddOnRoutes []func(fiber.Router)
@@ -169,6 +173,7 @@ type (
 		pushCtrl         pushctrl.Controller
 		hooks            hookctrl.Controller
 		addOns           []string
+		linkedAddOns     []string
 		appConfig        appconfig.Controller
 		license          license.Service
 		regions          regionctrl.Controller
@@ -226,6 +231,7 @@ func New(p Params) (Handler, error) {
 		pushCtrl:         p.PushCtrl,
 		hooks:            p.Hooks,
 		addOns:           p.AddOns,
+		linkedAddOns:     p.LinkedAddOns,
 		appConfig:        p.AppConfig,
 		license:          p.License,
 		regions:          p.Regions,
@@ -541,12 +547,18 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 		if addOns == nil {
 			addOns = []string{}
 		}
+		linked := h.linkedAddOns
+		if linked == nil {
+			linked = []string{}
+		}
 		out := fiber.Map{
 			"id":      userID,
 			"email":   getLocalString("user_email"),
 			"name":    getLocalString("user_name"),
 			"picture": getLocalString("user_picture"),
 			"addons":  addOns,
+			// Every add-on the server has, on or off.
+			"linkedAddons": linked,
 			// A link at any of them is to this server, the app's own page.
 			"appOrigins": h.appOrigins(),
 		}
