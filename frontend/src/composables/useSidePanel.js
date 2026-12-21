@@ -122,20 +122,28 @@ export function readSaved(storage = defaultStorage()) {
     full: saved.full === true,
     // `null` is "fill the window", and is what an unresized panel remembers.
     width: typeof saved.width === 'number' ? clampWidth(saved.width) : null,
-    url: isPanelUrl(saved.url) ? saved.url : '',
+    // `page`, not the older `url`, which a link's address went into before
+    // its page loaded: a download saved there crashed the app at each start.
+    url: isPanelUrl(saved.page) ? saved.page : '',
   };
 }
 
 /** Remember the state. A storage that refuses is ignored, not reported. */
 export function writeSaved({ open, full, width, url }, storage = defaultStorage()) {
   try {
-    storage?.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open, full, width, url }));
+    storage?.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open, full, width, page: url }));
   } catch {
     // Nothing useful to do: the panel works, it just will not be remembered.
   }
 }
 
 let shared = null;
+/**
+ * The address a relaunch reopens: the last one a page loaded at. Not simply
+ * where the panel was sent, since a download loads no page, and reopening one
+ * at launch downloads it again on every start.
+ */
+let remembered = '';
 const nobody = () => {};
 /** Told each time a closed panel opens, whoever opened it. App.vue reports it. */
 let announceOpen = nobody;
@@ -149,10 +157,13 @@ let announceOpen = nobody;
  *   by this caller or any other — the task view's button and a link both count
  */
 export function useSidePanel({ storage = defaultStorage(), onOpen } = {}) {
-  if (!shared) shared = reactive(readSaved(storage));
+  if (!shared) {
+    shared = reactive(readSaved(storage));
+    remembered = shared.url;
+  }
   if (onOpen) announceOpen = onOpen;
   const state = shared;
-  const save = () => writeSaved(state, storage);
+  const save = () => writeSaved({ ...state, url: remembered }, storage);
 
   function open(url = '') {
     if (url && isPanelUrl(url)) state.url = url;
@@ -173,10 +184,15 @@ export function useSidePanel({ storage = defaultStorage(), onOpen } = {}) {
     else open();
   }
 
-  /** Where the panel is now — kept so a relaunch reopens the same page. */
+  /** Where the panel is now, so a link back to where it was sent loads again. */
   function setUrl(url) {
-    if (!isPanelUrl(url) || url === state.url) return;
-    state.url = url;
+    if (isPanelUrl(url)) state.url = url;
+  }
+
+  /** A page loaded at `url`: a relaunch reopens it. */
+  function remember(url) {
+    if (!isPanelUrl(url) || url === remembered) return;
+    remembered = url;
     save();
   }
 
@@ -205,11 +221,12 @@ export function useSidePanel({ storage = defaultStorage(), onOpen } = {}) {
     save();
   }
 
-  return { state, open, close, toggle, setUrl, setWidth, resetWidth, setFull, toggleFull };
+  return { state, open, close, toggle, setUrl, remember, setWidth, resetWidth, setFull, toggleFull };
 }
 
 /** Forget the shared state, so each test starts from storage. */
 export function resetSidePanelForTests() {
   shared = null;
+  remembered = '';
   announceOpen = nobody;
 }

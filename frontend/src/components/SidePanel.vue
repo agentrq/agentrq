@@ -173,6 +173,11 @@ const nav = reactive({ canGoBack: false, canGoForward: false, loading: false })
 
 /** The guest, once it exists. */
 let guest = null
+/**
+ * Whether the guest's current load has committed a document. A download never
+ * does, so its address is never remembered for the next launch.
+ */
+let committed = false
 /** The URL the guest is showing, which is not always the one typed. */
 const current = ref(panel.state.url)
 
@@ -303,6 +308,7 @@ function show(url) {
   failure.value = ''
   current.value = url
   address.value = url
+  committed = false
   if (!guest) {
     mountGuest(url)
     return
@@ -314,7 +320,13 @@ function mountGuest(url) {
   guest = usePanelGuest({ bridge: props.bridge })
   guest.on('loading', (loading) => {
     nav.loading = loading
-    if (!loading) refreshNav()
+    if (loading) {
+      committed = true
+      return
+    }
+    refreshNav()
+    if (committed && !failure.value) panel.remember(current.value)
+    committed = false
   })
   guest.on('navigate', (event) => {
     // Matches were counted in the document that has gone.
@@ -338,6 +350,7 @@ function onNavigate(event) {
   if (document.activeElement !== addressRef.value) address.value = event.url
   failure.value = ''
   panel.setUrl(event.url)
+  if (event.inPage) panel.remember(event.url)
   refreshNav()
 }
 
