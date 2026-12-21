@@ -75,6 +75,7 @@ console error, other than the failures it causes on purpose.
 | `QA_SERVER_LOGS` | unset | Set it to show the servers' logs. |
 | `QA_POSTGRES_HOST` | unset | Runs the server on the Postgres at this host instead of SQLite (user, password `postgres`, database `agentrq`). Set by `postgres.sh`. |
 | `QA_BACKEND_CMD` | builds `backend/cmd/server` | The command that starts the server, such as a prebuilt binary. Set by `postgres.sh`. `lib/backend.mjs` runs it, so a test can restart it. |
+| `QA_WASM_HOOKS_BUILT` | unset | The built-in hooks are already in `wasm-hooks/dist`, so the hook specs do not run `make wasm-hooks`. Set by `postgres.sh`, which builds them before its container starts. |
 | `QA_BROWSER_LIBRARY_PATH` | unset | A folder of shared libraries for Chromium on a host without its system dependencies. It is given to the browser only. |
 
 ## Writing a test
