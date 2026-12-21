@@ -16,7 +16,7 @@ import (
 )
 
 func TestRedeemOAuthCode(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		if err := db.AutoMigrate(&model.OAuthCodeRedemption{}); err != nil {
 			t.Fatal(err)
 		}
@@ -29,10 +29,10 @@ func TestRedeemOAuthCode(t *testing.T) {
 			}
 			return first
 		}
-		if !redeem("a", teamT0) || redeem("a", teamT0) || !redeem("b", teamT0.Add(time.Minute)) {
+		if !redeem("a", dbT0) || redeem("a", dbT0) || !redeem("b", dbT0.Add(time.Minute)) {
 			t.Error("want a once, and b")
 		}
-		redeem("c", teamT0.Add(61*time.Minute))
+		redeem("c", dbT0.Add(61*time.Minute))
 		var left []string
 		if err := db.Model(&model.OAuthCodeRedemption{}).Order("code_id").Pluck("code_id", &left).Error; err != nil {
 			t.Fatal(err)
@@ -45,7 +45,7 @@ func TestRedeemOAuthCode(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 8 {
 			wg.Go(func() {
-				if first, err := r.RedeemOAuthCode(ctx, model.OAuthCodeRedemption{CodeID: "raced", RedeemedAt: teamT0}, teamT0.Add(-time.Hour)); err == nil && first {
+				if first, err := r.RedeemOAuthCode(ctx, model.OAuthCodeRedemption{CodeID: "raced", RedeemedAt: dbT0}, dbT0.Add(-time.Hour)); err == nil && first {
 					won.Add(1)
 				}
 			})
@@ -58,9 +58,9 @@ func TestRedeemOAuthCode(t *testing.T) {
 }
 
 func TestRedeemOAuthCodeFailure(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		// No table.
-		if first, err := r.RedeemOAuthCode(context.Background(), model.OAuthCodeRedemption{CodeID: "a", RedeemedAt: teamT0}, teamT0); err == nil || first {
+		if first, err := r.RedeemOAuthCode(context.Background(), model.OAuthCodeRedemption{CodeID: "a", RedeemedAt: dbT0}, dbT0); err == nil || first {
 			t.Errorf("= %v, %v, want an error", first, err)
 		}
 	})

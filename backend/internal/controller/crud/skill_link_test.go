@@ -16,7 +16,29 @@ import (
 )
 
 // Links are tested against the real database: whether one still reads its
-// skill is a join across the team tables.
+// skill is a join across the team tables, which the server reads by name
+// whether the Teams add-on is linked or not: these rows are theirs.
+
+// linkTeamMember is a team member, a row of the Teams add-on's table.
+type linkTeamMember struct {
+	ID     int64
+	TeamID int64
+	UserID int64
+}
+
+func (linkTeamMember) TableName() string { return "addon_teams_members" }
+
+// linkTeamShare is a workspace shared with a team, a row of the Teams
+// add-on's table.
+type linkTeamShare struct {
+	ID          int64
+	TeamID      int64
+	WorkspaceID int64
+	UserID      int64
+	HideSkills  bool
+}
+
+func (linkTeamShare) TableName() string { return "addon_teams_workspace_shares" }
 
 var skOtherStr = monoflake.ID(skOther).String()
 
@@ -34,10 +56,13 @@ const skLink = 7001
 func newLinkEnv(t *testing.T) *linkEnv {
 	t.Helper()
 	e := newSkillEnv(t)
+	if err := e.db.AutoMigrate(&linkTeamMember{}, &linkTeamShare{}); err != nil {
+		t.Fatal(err)
+	}
 	for _, row := range []any{
-		&model.TeamMember{ID: 1, TeamID: 9, UserID: skUser},
-		&model.TeamMember{ID: 2, TeamID: 9, UserID: skOther},
-		&model.WorkspaceShare{ID: 3, TeamID: 9, WorkspaceID: skForgn, UserID: skOther},
+		&linkTeamMember{ID: 1, TeamID: 9, UserID: skUser},
+		&linkTeamMember{ID: 2, TeamID: 9, UserID: skOther},
+		&linkTeamShare{ID: 3, TeamID: 9, WorkspaceID: skForgn, UserID: skOther},
 	} {
 		if err := e.db.Create(row).Error; err != nil {
 			t.Fatal(err)
@@ -130,7 +155,7 @@ func TestConvertSkillLinks_DeletesALinkThatReadsNothing(t *testing.T) {
 		setup func(e *linkEnv)
 	}{
 		{"its team no longer shares the skill", func(e *linkEnv) {
-			e.db.Model(&model.WorkspaceShare{}).Where("id = ?", 3).UpdateColumn("hide_skills", true)
+			e.db.Model(&linkTeamShare{}).Where("id = ?", 3).UpdateColumn("hide_skills", true)
 		}},
 		{"its skill is gone", func(e *linkEnv) {
 			e.db.Exec("DELETE FROM skills WHERE id = ?", e.src)
@@ -174,7 +199,7 @@ func TestConvertSkillLinks_LeavesALinkThatFails(t *testing.T) {
 		{"the storage fills on the second file", func(e *linkEnv) { e.c.skillStorage = &failingStorage{Service: e.c.skillStorage, failAfter: 1} }},
 		{"the conversion cannot be written", func(e *linkEnv) { failOn(e.db, "update", "skills") }},
 		{"the deletion cannot be written", func(e *linkEnv) {
-			e.db.Model(&model.WorkspaceShare{}).Where("id = ?", 3).UpdateColumn("hide_skills", true)
+			e.db.Model(&linkTeamShare{}).Where("id = ?", 3).UpdateColumn("hide_skills", true)
 			failOn(e.db, "delete", "skills")
 		}},
 	} {

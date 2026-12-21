@@ -6,7 +6,6 @@ package base
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +16,8 @@ import (
 )
 
 // Every read of a doc's task links runs on a status change or a page load, so
-// none may scan a whole table: each is answered from an index. The query plan
+// none may scan a whole table: each is answered from an index. The Teams
+// add-on's reads of a doc's shares are checked alike, in its store's tests. The query plan
 // of each statement the repository sends is checked, not the statement as
 // written here.
 func TestPanoDocTaskQueriesUseAnIndex(t *testing.T) {
@@ -53,22 +53,6 @@ func TestPanoDocTaskQueriesUseAnIndex(t *testing.T) {
 		{"a doc's unticked links", func() error { return setPanoUnticked(db, 1, nil) }},
 		{"a doc's links, clearing and marking unticked", func() error {
 			return setPanoUnticked(db, 1, []model.PanoDocTask{{TaskID: 31, Unticked: true}})
-		}},
-		{"a doc's shares", func() error { _, err := r.ListPanoDocShares(ctx, 1, skUser); return err }},
-		{"a team's shared docs", func() error { _, err := r.ListTeamPanoDocs(ctx, 9, time.Now()); return err }},
-		{"a shared doc's owner, for a teammate", func() error {
-			_, err := r.PanoDocOwnerInTeam(ctx, skUser, 9, 1)
-			if errors.Is(err, ErrNotFound) {
-				return nil
-			}
-			return err
-		}},
-		{"a shared doc's owner, for a teammate's agent", func() error {
-			_, err := r.SharedPanoDocOwner(ctx, skUser, 1)
-			if errors.Is(err, ErrNotFound) {
-				return nil
-			}
-			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

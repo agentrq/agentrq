@@ -7,8 +7,10 @@ package crud
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
@@ -55,19 +57,15 @@ func TestGitSync_Repositories(t *testing.T) {
 		t.Fatalf("the gone installation is kept: %+v", rows)
 	}
 
-	// With a sync, the list comes beside it; a member reads their own on a
-	// team workspace's.
+	// With a sync, the list comes beside it; an add-on reads the same for
+	// its own syncs.
 	e.saveGitHub(t)
 	if rs, err := e.c.GetGitSync(e.ctx, withRepos); err != nil || !rs.Enabled || len(rs.Repositories) != 3 {
 		t.Fatalf("beside a sync: %+v, %v", rs, err)
 	}
-	team := teamSyncReq(skUser, 0)
-	if rs, err := e.tg.GetTeamGitSync(e.ctx, team); err != nil || rs.Repositories != nil {
-		t.Fatalf("a team workspace's, not asked: %+v, %v", rs, err)
-	}
-	team.Repositories = true
-	if rs, err := e.tg.GetTeamGitSync(e.ctx, team); err != nil || len(rs.Repositories) != 3 {
-		t.Fatalf("a team workspace's: %+v, %v", rs, err)
+	wantAddOn := []addon.GitRepository{{Provider: "github", Repo: "acme/notes"}, {Provider: "github", Repo: "acme/skills"}, {Provider: "gitlab", Repo: "grp/sub/proj"}}
+	if got := AddOnGitRepositories(func() AddOnGitRepositoryLister { return e.c })(e.ctx, skUser); !slices.Equal(got, wantAddOn) {
+		t.Fatalf("an add-on's: %+v", got)
 	}
 
 	// Hosts that cannot list: GitLab refuses, and the installations cannot

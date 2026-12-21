@@ -38,10 +38,14 @@ func (r *repository) GetSkillByID(ctx context.Context, id int64) (model.Skill, e
 	return s, err
 }
 
+// teamShareTables are the Teams add-on's tables readableSkills joins, by
+// name: the server reads them without Teams, which may not be linked.
+var teamShareTables = []string{"addon_teams_workspace_shares", "addon_teams_members"}
+
 // readableSkills selects the skills userID could read through a team when a
 // link to a teammate's skill still could: their owner's own, not turned off,
 // on in an unarchived workspace of that owner shared with a team userID is
-// in and not holding its skills back.
+// in and not holding its skills back. The team tables must exist.
 func readableSkills(db *gorm.DB, userID int64) *gorm.DB {
 	return db.Model(&model.WorkspaceSkill{}).Select("workspace_skills.skill_id").
 		Joins("JOIN skills AS src ON src.id = workspace_skills.skill_id AND src.linked_skill_id = 0 AND (src.disabled IS NULL OR src.disabled = ?)", false).
@@ -51,10 +55,18 @@ func readableSkills(db *gorm.DB, userID int64) *gorm.DB {
 }
 
 // CanReadLinkedSkill reports whether a link of userID's to skillID still
-// reads it, for ConvertSkillLinks: one that does not reads nothing.
+// reads it, for ConvertSkillLinks: one that does not reads nothing. On a
+// server without the team tables, which never had Teams, no workspace is
+// shared with a team, so no link reads anything.
 func (r *repository) CanReadLinkedSkill(ctx context.Context, userID, skillID int64) (bool, error) {
+	db := r.conn(ctx)
+	for _, table := range teamShareTables {
+		if !db.Migrator().HasTable(table) {
+			return false, nil
+		}
+	}
 	var n int64
-	err := readableSkills(r.conn(ctx), userID).Where("workspace_skills.skill_id = ?", skillID).Count(&n).Error
+	err := readableSkills(db, userID).Where("workspace_skills.skill_id = ?", skillID).Count(&n).Error
 	return n > 0, err
 }
 
@@ -326,13 +338,13 @@ func (r *repository) DeleteSkill(ctx context.Context, skillID int64) ([]string, 
 	return storageIDs, nil
 }
 
-// deleteSkill is DeleteSkill inside tx; a team skill's choices go too.
+// deleteSkill is DeleteSkill inside tx.
 func deleteSkill(tx *gorm.DB, skillID int64) ([]string, error) {
 	var storageIDs []string
 	if err := tx.Model(&model.SkillFile{}).Where("skill_id = ?", skillID).Pluck("storage_id", &storageIDs).Error; err != nil {
 		return nil, err
 	}
-	for _, m := range []any{&model.SkillFile{}, &model.WorkspaceSkill{}, &model.TeamSkillChoice{}} {
+	for _, m := range []any{&model.SkillFile{}, &model.WorkspaceSkill{}} {
 		if err := tx.Where("skill_id = ?", skillID).Delete(m).Error; err != nil {
 			return nil, err
 		}

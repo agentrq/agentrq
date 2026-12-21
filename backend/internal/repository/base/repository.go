@@ -15,8 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
-
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -50,7 +48,6 @@ type Repository interface {
 	CheckWorkspaceAccess(ctx context.Context, id int64, userID int64) (bool, error)
 	ListWorkspacesByActivity(ctx context.Context, userID int64) ([]model.Workspace, error)
 	RedeemOAuthCode(ctx context.Context, redemption model.OAuthCodeRedemption, expired time.Time) (bool, error)
-	ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]WorkspaceTeamName, error)
 	ListWorkspaces(ctx context.Context, userID int64, includeArchived bool) ([]model.Workspace, error)
 	DeleteWorkspace(ctx context.Context, id int64, userID int64) error
 	UpdateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error)
@@ -150,14 +147,6 @@ type Repository interface {
 	HasFailedGitSync(ctx context.Context, userID int64) (bool, error)
 	RecordWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
 	DeleteWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) error
-	GetTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID int64) (*model.TeamWorkspaceGitSync, error)
-	SaveTeamWorkspaceGitSync(ctx context.Context, row model.TeamWorkspaceGitSync, version int64, act model.TeamManagementActivity) (int64, error)
-	DeleteTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID, version int64, act model.TeamManagementActivity) (int64, error)
-	ListTeamWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.TeamWorkspaceGitSync, error)
-	ListTeamSharedWorkspaces(ctx context.Context, userID int64) ([]int64, error)
-	ListFailedTeamGitSyncAccounts(ctx context.Context) ([]int64, error)
-	HasFailedTeamGitSync(ctx context.Context, userID int64) (bool, error)
-	RecordTeamWorkspaceGitSync(ctx context.Context, row model.TeamWorkspaceGitSync) error
 	DeleteMemory(ctx context.Context, userID, workspaceID int64, name string) error
 
 	// Hook — WebAssembly modules that turn outside requests into events.
@@ -190,50 +179,6 @@ type Repository interface {
 	ReplayHookDelivery(ctx context.Context, id, registrationID, userID int64, now time.Time) error
 	DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) (int64, error)
 
-	// Teams: groups of accounts that read the workspaces their members share
-	// with them. The Teams add-on's team controller checks who may do what,
-	// except the rules a change committed meanwhile could break: those are
-	// checked here, under the team's lock.
-	CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, maxTeams int64, act model.TeamManagementActivity) error
-	GetTeam(ctx context.Context, id int64) (model.Team, error)
-	ListTeamsForUser(ctx context.Context, userID int64) ([]TeamWithCount, error)
-	CountTeamMembers(ctx context.Context, teamID int64) (int64, error)
-	RenameTeam(ctx context.Context, teamID, callerID, version int64, name string, act model.TeamManagementActivity) (int64, error)
-	DeleteTeam(ctx context.Context, teamID, callerID, version int64, act model.TeamManagementActivity, keep TeamSkillCopies) ([]string, error)
-	GetTeamMember(ctx context.Context, teamID, userID int64) (model.TeamMember, error)
-	ListTeamMembers(ctx context.Context, teamID int64) ([]TeamMemberWithUser, error)
-	RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act model.TeamManagementActivity, deletedID int64, keep TeamSkillCopies) (int64, bool, []string, error)
-	CreateTeamInvitation(ctx context.Context, inv model.TeamInvitation, version int64, since time.Time, teamLimit, userLimit int64, act model.TeamManagementActivity) (int64, error)
-	ListTeamInvitations(ctx context.Context, teamID int64, now time.Time) ([]model.TeamInvitation, error)
-	ListInvitationsForEmail(ctx context.Context, email string, now time.Time) ([]model.TeamInvitation, error)
-	GetTeamInvitation(ctx context.Context, id int64) (model.TeamInvitation, error)
-	GetTeamInvitationByTokenHash(ctx context.Context, tokenHash string) (model.TeamInvitation, error)
-	RevokeTeamInvitation(ctx context.Context, teamID, callerID, version, id int64, act model.TeamManagementActivity) (int64, error)
-	DeclineTeamInvitation(ctx context.Context, teamID, id int64, act model.TeamManagementActivity) error
-	AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, maxTeams int64, act model.TeamManagementActivity) error
-	MarkExpiredTeamInvitations(ctx context.Context, now time.Time, limit int) ([]model.TeamInvitation, error)
-	SetWorkspaceShare(ctx context.Context, s model.WorkspaceShare, tw model.TeamWorkspace, ids func() int64, version int64, act model.TeamManagementActivity) (WorkspaceShareWithTeam, int64, error)
-	ListWorkspaceShares(ctx context.Context, workspaceID, userID int64) ([]WorkspaceShareWithTeam, error)
-	DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act model.TeamManagementActivity, keep TeamSkillCopies) (int64, error)
-	SetPanoDocShare(ctx context.Context, s model.PanoDocShare, version int64, act model.TeamManagementActivity) (PanoDocShareWithTeam, int64, error)
-	ListPanoDocShares(ctx context.Context, docID, userID int64) ([]PanoDocShareWithTeam, error)
-	DeletePanoDocShare(ctx context.Context, docID, teamID, userID, version int64, act model.TeamManagementActivity) (int64, error)
-	ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time) ([]TeamPanoDocRow, error)
-	PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (PanoDocOwner, error)
-	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (PanoDocOwner, error)
-	ListTeamActivities(ctx context.Context, teamID int64, limit int, before int64) ([]TeamActivityRow, error)
-	CanReadWorkspaceInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
-	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
-	ListTeamWorkspaces(ctx context.Context, teamID int64) ([]TeamWorkspaceRow, error)
-	// Team mode reads, over workspaces the two checks above allowed.
-	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (TeamWorkspaceRow, error)
-	ListTeamPeerWorkspaces(ctx context.Context, workspaceID int64) ([]TeamWorkspacePeer, error)
-	ListMemoryExclusions(ctx context.Context, userID, workspaceID int64) ([]int64, error)
-	ExcludeTeammateMemory(ctx context.Context, e model.MemoryExclusion) error
-	IncludeTeammateMemory(ctx context.Context, userID, workspaceID, teammateID int64) error
-	MemoryUpdates(ctx context.Context, workspaceIDs []int64) (map[int64]time.Time, error)
-	ListTeamReaders(ctx context.Context, workspaceID int64) ([]TeamReader, error)
-
 	// Skill — an account's playbooks, each on in some of its workspaces.
 	// Metadata only: file content is in the storage service, and the methods
 	// that drop files return the storage ids the caller must purge once the
@@ -250,10 +195,6 @@ type Repository interface {
 	SetSkillDisabled(ctx context.Context, skillID int64, disabled bool) error
 	ReplaceSkill(ctx context.Context, s model.Skill, files []model.SkillFile, on []model.WorkspaceSkill) (model.Skill, []string, error)
 	UpsertSkillFile(ctx context.Context, s model.Skill, f model.SkillFile, on []model.WorkspaceSkill, expect *int64) (model.Skill, model.SkillFile, string, error)
-	// Team workspace missions and notes: see team_workspace_texts.go.
-	ListWorkspaceTeamTexts(ctx context.Context, workspaceID int64) ([]TeamWorkspaceTexts, error)
-	GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspaceID int64) (model.TeamWorkspace, error)
-	SetTeamWorkspaceTexts(ctx context.Context, tw model.TeamWorkspace, userID, version, fromWorkspaceID int64, act model.TeamManagementActivity) (model.TeamWorkspace, int64, error)
 	DeleteSkillFile(ctx context.Context, s model.Skill, path string) (model.Skill, string, error)
 	DeleteSkill(ctx context.Context, skillID int64) ([]string, error)
 	GetSkillFile(ctx context.Context, skillID int64, path string) (model.SkillFile, error)
@@ -410,12 +351,10 @@ type Repository interface {
 	BackfillTaskLatency(ctx context.Context, hourCut, dayCut int64) (int, error)
 	FindUserByEmail(ctx context.Context, email string) (model.User, error)
 	CreateUser(ctx context.Context, u model.User) (model.User, error)
-	InvitedEmails(ctx context.Context, now time.Time) ([]string, error)
 	CountAccountsWithEmails(ctx context.Context, emails []string) (int64, error)
 	SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error)
 	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
 	CountUsers(ctx context.Context) (int64, error)
-	InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error)
 	UpdateUser(ctx context.Context, u model.User) (model.User, error)
 	GetNextTask(ctx context.Context, workspaceID int64, userID int64) (model.Task, error)
 	GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error)
@@ -485,14 +424,10 @@ type Repository interface {
 
 type repository struct {
 	db dbconn.DBConn
-	// teams is the Teams add-on's store of the team rows.
-	teams *teamrepo.Repo
 }
 
 func New(db dbconn.DBConn) Repository {
-	r := &repository{db: db}
-	r.teams = teamRepo(r.conn)
-	return r
+	return &repository{db: db}
 }
 
 func (r *repository) conn(ctx context.Context) *gorm.DB {
@@ -2216,23 +2151,11 @@ func (r *repository) CountUsers(ctx context.Context) (int64, error) {
 	return r.countUsers(ctx)
 }
 
-// InvitedSeats counts the addresses other than email, lowercase as
-// invitations keep it, with an open invitation and no account yet: the
-// seats invitations hold.
-func (r *repository) InvitedSeats(ctx context.Context, email string, now time.Time) (int64, error) {
-	return r.teams.InvitedSeats(ctx, email, now)
-}
-
 // countUsers counts the server's accounts.
 func (r *repository) countUsers(ctx context.Context) (int64, error) {
 	var n int64
 	err := r.conn(ctx).Model(&model.User{}).Count(&n).Error
 	return n, err
-}
-
-// InvitedEmails forwards to teamrepo.
-func (r *repository) InvitedEmails(ctx context.Context, now time.Time) ([]string, error) {
-	return r.teams.InvitedEmails(ctx, now)
 }
 
 // CountAccountsWithEmails counts the addresses among emails, lowercase,
