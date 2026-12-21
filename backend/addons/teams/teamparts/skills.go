@@ -116,7 +116,8 @@ func WorkspaceSkills(skills func() TeamSkills) *addon.WorkspaceSkills {
 			Hidden: func(name, group string) string {
 				return fmt.Sprintf("skill %q is the team's, in team workspace %q, and this workspace is opted out of it, so this agent cannot use or change it; ask the human to opt this workspace in from its Skills tab, or choose another name", name, group)
 			},
-			Save: ", except in a workspace shared into a team workspace, where it is the team's unless team is false. A team skill's file is replaced only on the version load showed.",
+			Save:    ", except in a workspace shared into a team workspace, where it is the team's unless team is false. A team skill's file is replaced only on the version load showed.",
+			Version: "The version skills load showed for this file. Needed to replace a file of a skill shared with your team, so nobody's change is lost; leave it out to add a new file.",
 		},
 	}
 }

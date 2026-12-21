@@ -26,8 +26,40 @@ func TestWorkspaceMCP_ToolsAsPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ag := newPinEnv(t, "claude-code").agent
+	initialize, toolsList, help := agentTexts(t, newPinEnv(t, "claude-code").agent)
 
+	// Written as read: help texts are full of <placeholders>.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(map[string]any{"initialize": initialize, "toolsList": toolsList, "help": help}); err != nil {
+		t.Fatal(err)
+	}
+	got := buf.Bytes()
+	if *updatePins {
+		if err := os.WriteFile(golden, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("wrote %s", golden)
+		return
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatalf("%v; write it with go test ./internal/app -run TestWorkspaceMCP_ToolsAsPinned -update-pins", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("what the workspace MCP server tells agents changed, which every agent sees. If that is meant, rewrite %s with -update-pins and say why in the pull request.\n%s",
+			golden, firstDifference(string(want), string(got)))
+	}
+}
+
+// agentTexts is what the workspace MCP server tells the agent: its
+// handshake, with the release's own version left out, its tool list, and
+// every help text by topic, each checked to say what the tool's own help
+// action says.
+func agentTexts(t *testing.T, ag *pinAgent) (map[string]any, json.RawMessage, map[string]string) {
+	t.Helper()
 	var initialize map[string]any
 	if err := json.Unmarshal(ag.initialized, &initialize); err != nil {
 		t.Fatal(err)
@@ -75,29 +107,30 @@ func TestWorkspaceMCP_ToolsAsPinned(t *testing.T) {
 		}
 	}
 
-	// Written as read: help texts are full of <placeholders>.
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(map[string]any{"initialize": initialize, "toolsList": toolsList, "help": help}); err != nil {
+	return initialize, toolsList, help
+}
+
+// With no add-on on, nothing the workspace MCP server tells an agent speaks
+// of teams: its handshake, its tools' schemas and every help text are
+// core's own words.
+func TestWorkspaceMCP_NoTeamWordsWithTeamsOff(t *testing.T) {
+	initialize, toolsList, help := agentTexts(t, newPinEnvOn(t, newTestApp(t), "claude-code").agent)
+	texts := map[string]string{"tools/list": string(toolsList)}
+	if b, err := json.Marshal(initialize); err != nil {
 		t.Fatal(err)
+	} else {
+		texts["initialize"] = string(b)
 	}
-	got := buf.Bytes()
-	if *updatePins {
-		if err := os.WriteFile(golden, got, 0o644); err != nil {
-			t.Fatal(err)
+	for topic, text := range help {
+		texts["help "+topic] = text
+	}
+	for where, text := range texts {
+		if i := strings.Index(strings.ToLower(text), "team"); i >= 0 {
+			t.Errorf("%s speaks of teams: …%s…", where, text[max(0, i-80):min(len(text), i+80)])
 		}
-		t.Logf("wrote %s", golden)
-		return
 	}
-	want, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatalf("%v; write it with go test ./internal/app -run TestWorkspaceMCP_ToolsAsPinned -update-pins", err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Errorf("what the workspace MCP server tells agents changed, which every agent sees. If that is meant, rewrite %s with -update-pins and say why in the pull request.\n%s",
-			golden, firstDifference(string(want), string(got)))
+	if !strings.Contains(help["skills.save"], "The version skills load showed for this file, if it showed one, so nobody's change is lost; leave it out to add a new file.") {
+		t.Errorf("skills save's version field reads\n%s", help["skills.save"])
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -43,12 +44,16 @@ type Live struct {
 // out of the pages that list the account's own tasks.
 const eventPrefix = "team."
 
-// Run tells teammates of each task change events carries, one after
-// another, until events closes: its own queue, so a slow read holds up no
-// other reader of the server's events.
+// Run tells teammates of each task change events carries, each in its own
+// goroutine as the server's own pages are told, until events closes: a slow
+// read holds up no other change, and events is taken as fast as it comes,
+// so none is dropped for want of a reader. It returns once the changes in
+// flight are told; when ctx ends, so do their reads.
 func Run(ctx context.Context, repo Repository, live Live, events <-chan addon.Event) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for e := range events {
-		TaskChanged(ctx, repo, live, e)
+		wg.Go(func() { TaskChanged(ctx, repo, live, e) })
 	}
 }
 
@@ -102,8 +107,9 @@ func TaskChanged(ctx context.Context, repo Repository, live Live, e addon.Event)
 		if task != nil {
 			tt, err := teamapi.FromTaskViewToTeamTaskView(task, teamWorkspace(shown), rd.TeamID)
 			if err != nil {
-				zlog.Warn().Err(err).Int64("workspace", e.WorkspaceID).Msg("[teams] failed to read a shared task")
-				return
+				// This reader's copy alone: the others are still told.
+				zlog.Warn().Err(err).Int64("workspace", e.WorkspaceID).Int64("team", rd.TeamID).Msg("[teams] failed to read a shared task")
+				continue
 			}
 			payload = tt
 		}
