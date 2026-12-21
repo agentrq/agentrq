@@ -64,6 +64,63 @@ describe('classifyLink', () => {
     expect(classifyLink({ href: 'https://gitlab.com/a/b' }, origin).kind).toBe('external')
   })
 
+  it('recognises a Jira issue by its own page on any Jira, or opened in a Jira Cloud board or issue list', () => {
+    expect(classifyLink({ href: 'https://acme.atlassian.net/browse/ENG-42' }, origin)).toEqual({
+      kind: 'issue', key: 'jira acme.atlassian.net/ENG-42', href: 'https://acme.atlassian.net/browse/ENG-42', mark: 'jira', code: 'ENG-42', name: '', label: 'ENG-42',
+    })
+    expect(classifyLink({ href: 'https://jira.example.com/browse/OPS_2-7/', text: 'Disk full' }, origin)).toMatchObject({ kind: 'issue', key: 'jira jira.example.com/OPS_2-7', mark: 'jira', code: 'OPS_2-7', name: 'Disk full', label: 'Disk full' })
+    expect(classifyLink({ href: 'https://jira.example.com/jira/browse/OPS-8' }, origin)).toMatchObject({ mark: 'jira', code: 'OPS-8' })
+    expect(classifyLink({ href: 'https://acme.atlassian.net/jira/software/projects/ENG/boards/1?selectedIssue=ENG-43' }, origin)).toMatchObject({ mark: 'jira', code: 'ENG-43' })
+    expect(classifyLink({ href: 'https://acme.atlassian.net/jira/software/c/projects/ENG/issues/ENG-44' }, origin)).toMatchObject({ mark: 'jira', code: 'ENG-44' })
+  })
+
+  it('treats any other Jira page as external', () => {
+    expect(classifyLink({ href: 'https://acme.atlassian.net/jira/software/projects/ENG/boards/1' }, origin).kind).toBe('external')
+    expect(classifyLink({ href: 'https://acme.atlassian.net/jira/software/projects/ENG/boards/1?selectedIssue=nope' }, origin).kind).toBe('external')
+    expect(classifyLink({ href: 'https://acme.atlassian.net/browse/eng-42' }, origin).kind).toBe('external')
+    // Off Jira Cloud only an issue's own page is read as one.
+    expect(classifyLink({ href: 'https://example.com/projects/ENG/issues/ENG-44' }, origin).kind).toBe('external')
+    expect(classifyLink({ href: 'https://example.com/board?selectedIssue=ENG-43' }, origin).kind).toBe('external')
+  })
+
+  it('recognises a Linear issue, titled by its slug until a link gives it one', () => {
+    expect(classifyLink({ href: 'https://linear.app/acme/issue/ENG-12/fix-login-redirect' }, origin)).toEqual({
+      kind: 'issue', key: 'linear linear.app/ENG-12', href: 'https://linear.app/acme/issue/ENG-12/fix-login-redirect', mark: 'linear', code: 'ENG-12', name: 'fix login redirect', label: 'ENG-12',
+    })
+    expect(classifyLink({ href: 'https://linear.app/acme/issue/eng-13', text: 'Crash' }, origin)).toMatchObject({ mark: 'linear', code: 'ENG-13', name: 'Crash', label: 'Crash' })
+    expect(classifyLink({ href: 'https://linear.app/acme/issue/ENG-14/' }, origin)).toMatchObject({ code: 'ENG-14', name: '' })
+    expect(classifyLink({ href: 'https://linear.app/acme/project/website-123' }, origin).kind).toBe('external')
+    expect(classifyLink({ href: 'https://example.com/acme/issue/ENG-12' }, origin).kind).toBe('external')
+  })
+
+  it('recognises a Sentry issue on sentry.io or a Sentry of its own, its organisation beside the number', () => {
+    expect(classifyLink({ href: 'https://acme.sentry.io/issues/4821/?project=1' }, origin)).toEqual({
+      kind: 'issue', key: 'sentry acme.sentry.io/4821', href: 'https://acme.sentry.io/issues/4821/?project=1', mark: 'sentry', code: '4821', name: 'acme', label: '4821',
+    })
+    expect(classifyLink({ href: 'https://sentry.io/organizations/acme/issues/4822/events/abc/' }, origin)).toMatchObject({ mark: 'sentry', code: '4822', name: 'acme' })
+    expect(classifyLink({ href: 'https://sentry.example.com/organizations/ops/issues/9', text: 'TypeError in login' }, origin)).toMatchObject({ mark: 'sentry', code: '9', name: 'TypeError in login', label: 'TypeError in login' })
+  })
+
+  it('treats any other Sentry page, and an issue path elsewhere, as external', () => {
+    expect(classifyLink({ href: 'https://sentry.io/issues/4821/' }, origin).kind).toBe('external')
+    expect(classifyLink({ href: 'https://acme.sentry.io/issues/' }, origin).kind).toBe('external')
+    expect(classifyLink({ href: 'https://acme.sentry.io/performance/' }, origin).kind).toBe('external')
+    expect(classifyLink({ href: 'https://example.com/issues/4821' }, origin).kind).toBe('external')
+  })
+
+  it('marks a Slack message or channel, external still, named by its workspace', () => {
+    expect(classifyLink({ href: 'https://acme.slack.com/archives/C024BE91L/p1355517523000008' }, origin)).toEqual({
+      kind: 'external', key: 'slack acme.slack.com/C024BE91L/p1355517523000008', href: 'https://acme.slack.com/archives/C024BE91L/p1355517523000008', mark: 'slack', code: '', name: '', label: 'acme message',
+    })
+    expect(classifyLink({ href: 'https://acme.slack.com/archives/C024BE91L' }, origin)).toMatchObject({ mark: 'slack', key: 'slack acme.slack.com/C024BE91L/', label: 'acme channel' })
+    expect(classifyLink({ href: 'https://acme.slack.com/archives/C024BE91L/p1?thread_ts=1.2', text: 'the outage thread' }, origin)).toMatchObject({ mark: 'slack', label: 'the outage thread' })
+    expect(classifyLink({ href: 'https://app.slack.com/client/T01/C02' }, origin)).toMatchObject({ mark: 'slack', label: 'Slack channel' })
+    expect(classifyLink({ href: 'https://app.slack.com/client/T01/C02/thread/C02-1712345678.123456' }, origin)).toMatchObject({ mark: 'slack', label: 'Slack message' })
+    expect(classifyLink({ href: 'https://acme.slack.com/' }, origin)).toMatchObject({ kind: 'external', label: 'acme.slack.com' })
+    expect(classifyLink({ href: 'https://acme.slack.com/' }, origin).mark).toBeUndefined()
+    expect(classifyLink({ href: 'https://example.com/archives/C024BE91L' }, origin).mark).toBeUndefined()
+  })
+
   it('treats any other GitHub page as external', () => {
     expect(classifyLink({ href: 'https://github.com/a/b/issues' }, origin)).toMatchObject({ kind: 'external', label: 'issues', site: 'github.com' })
     expect(classifyLink({ href: 'https://github.com/a/b/issues/new' }, origin).kind).toBe('external')
@@ -142,6 +199,8 @@ describe('groupLinks', () => {
   it('draws a host\'s link with its mark, any other with the chain', () => {
     expect(LINK_MARKS.github).toBe(GITHUB_MARK)
     expect(LINK_MARKS.gitlab).toMatch(/^m23\.6004/)
+    expect(Object.keys(LINK_MARKS)).toEqual(['github', 'gitlab', 'agentrq', 'jira', 'linear', 'sentry', 'slack'])
+    for (const path of Object.values(LINK_MARKS)) expect(path).toMatch(/^[Mm][\d.]/)
     expect(LINK_ICON).toMatch(/^M13\.828/)
   })
 })
@@ -246,6 +305,16 @@ describe('taskLinks', () => {
       messages: [{ text: 'https://gitlab.com/a/back/-/pipelines/9 for https://gitlab.com/a/back/-/issues/3, https://gitlab.com/a/back/-/merge_requests/7/diffs' }],
     }
     expect(kinds(taskLinks(task, { origin }))).toEqual([['pr', ['back!7', 'back#7']], ['issue', ['back#3']], ['run', ['back#9']]])
+  })
+
+  it('lists Jira, Linear and Sentry issues with the rest, and a Slack message among external links, each once', () => {
+    const task = {
+      body: 'https://acme.atlassian.net/browse/ENG-1 https://linear.app/acme/issue/ENG-1 https://acme.sentry.io/issues/7/',
+      messages: [{ text: 'https://acme.slack.com/archives/C1/p2 [Login fails](https://acme.atlassian.net/browse/ENG-1) https://acme.slack.com/archives/C1/p2' }],
+    }
+    const result = taskLinks(task, { origin })
+    expect(kinds(result)).toEqual([['issue', ['Login fails', 'ENG-1', '7']], ['external', ['acme message']]])
+    expect(result.groups[0].links[0]).toMatchObject({ mark: 'jira', code: 'ENG-1', name: 'Login fails' })
   })
 
   it('names a link by the first title any mention gives it, though a bare mention came first', () => {

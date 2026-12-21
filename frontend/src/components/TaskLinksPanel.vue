@@ -30,6 +30,9 @@
             <a v-else-if="link.number" :href="link.href" target="_blank" rel="noopener noreferrer" :title="link.href"
                :class="chip" class="flex items-center gap-1 h-[calc(1.5em+6px)] font-mono [&>span]:[text-box:trim-both_cap_alphabetic]" @click="emit('follow')">
               <svg class="w-3 h-3 shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true" :data-testid="`task-links-${link.mark}`"><path :d="MARKS[link.mark]" /></svg><span class="shrink-0" data-testid="task-links-number">{{ link.sigil }}{{ link.number }}</span><span class="ml-auto pl-1 py-1 -my-1 truncate min-w-0 text-gray-400 dark:text-zinc-500" data-testid="task-links-repo">{{ link.repo }}</span></a>
+            <a v-else-if="link.mark" :href="link.href" target="_blank" rel="noopener noreferrer" :title="link.href"
+               :class="chip" class="flex items-center gap-1 h-[calc(1.5em+6px)] [&>span]:[text-box:trim-both_cap_alphabetic]" @click="emit('follow')">
+              <svg class="w-3 h-3 shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true" :data-testid="`task-links-${link.mark}`"><path :d="MARKS[link.mark]" /></svg><span v-if="link.code" class="shrink-0 font-mono" data-testid="task-links-code">{{ link.code }}</span><span v-if="link.code && link.name" class="ml-auto pl-1 py-1 -my-1 truncate min-w-0 text-gray-400 dark:text-zinc-500" data-testid="task-links-name">{{ link.name }}</span><span v-if="!link.code" class="py-1 -my-1 truncate min-w-0" data-testid="task-links-title">{{ link.label }}</span></a>
             <a v-else :href="link.href" target="_blank" rel="noopener noreferrer" :title="link.href"
                :class="chip" class="flex items-center gap-1 h-[calc(1.5em+6px)] [&>span]:[text-box:trim-both_cap_alphabetic]" @click="emit('follow')">
               <span class="py-1 -my-1 truncate max-w-full shrink-0" data-testid="task-links-title">{{ link.label }}</span><span v-if="link.site !== link.label" class="ml-auto pl-1 py-1 -my-1 truncate min-w-0 text-gray-400 dark:text-zinc-500" data-testid="task-links-site">{{ link.site }}</span></a>
@@ -42,8 +45,9 @@
 
 <script setup>
 /**
- * Every link the task mentions: pull and merge requests, issues, Actions runs
- * and GitLab pipelines, an add-on's pages (with the app's mark), Pano
+ * Every link the task mentions: pull and merge requests, issues (Jira, Linear
+ * and Sentry ones with their marks), Actions runs and GitLab pipelines, Slack
+ * messages (with Slack's mark), an add-on's pages (with the app's mark), Pano
  * docs, other tasks and the rest, so none has to be dug out of a long
  * conversation. The Pano docs linked to the task are listed too, mentioned or
  * not.
