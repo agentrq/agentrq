@@ -98,13 +98,11 @@ func TestManager_SupportsStop(t *testing.T) {
 	}
 }
 
-// Streams are summed per owner across their workspaces, and an owner whose
-// servers have nothing attached is not listed at all.
-func TestManager_ConnectionsByUser(t *testing.T) {
+func TestManager_ConnectionCount(t *testing.T) {
 	m := NewManager(func(workspaceID int64, userID string) *WorkspaceServer {
 		return &WorkspaceServer{workspaceID: workspaceID, userID: userID}
 	})
-	if got := m.ConnectionsByUser(); len(got) != 0 {
+	if got := m.ConnectionCount(); got != 0 {
 		t.Fatalf("expected no connections with no servers, got %v", got)
 	}
 
@@ -113,15 +111,12 @@ func TestManager_ConnectionsByUser(t *testing.T) {
 	m.Get(3, "bob").agentConnections.Store(1)
 	m.Get(4, "carol")
 
-	got := m.ConnectionsByUser()
-	want := map[string]int{"alice": 3, "bob": 1}
-	if len(got) != len(want) {
-		t.Fatalf("expected %v, got %v", want, got)
+	if got := m.ConnectionCount(); got != 4 {
+		t.Fatalf("got %d streams, want 4", got)
 	}
-	for user, n := range want {
-		if got[user] != n {
-			t.Errorf("%s: expected %d connections, got %d", user, n, got[user])
-		}
+	m.Get(1, "alice").agentConnections.Store(0)
+	if got := m.ConnectionCount(); got != 2 {
+		t.Fatalf("got %d streams after disconnect, want 2", got)
 	}
 }
 

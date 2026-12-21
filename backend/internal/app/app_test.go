@@ -511,7 +511,7 @@ func TestTheAppServesItsWebBuild(t *testing.T) {
 		// and signed in a missing route is a 404 (TestAdminClusterIsNotFoundWhenOff).
 		{"/admin", http.StatusOK, "window.__AGENTRQ_BASE_PATH__"},
 		{"/admin/config", http.StatusOK, "window.__AGENTRQ_BASE_PATH__"},
-		{"/admin/stats", http.StatusOK, "window.__AGENTRQ_BASE_PATH__"},
+		{"/admin/hooks", http.StatusOK, "window.__AGENTRQ_BASE_PATH__"},
 		{"/admin/config?tab=cluster", http.StatusOK, "window.__AGENTRQ_BASE_PATH__"},
 		{"/admin/v1/missing", http.StatusUnauthorized, `{"error":"admin session required"}`},
 	} {
@@ -540,5 +540,12 @@ func TestPubIsNotFound(t *testing.T) {
 	a.server.(http.Handler).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "http://localhost/publications", nil))
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "<html") {
 		t.Errorf("GET /publications = %d %q, want the app shell", rr.Code, rr.Body.String())
+	}
+}
+
+func TestAdminStatsRouteRemoved(t *testing.T) {
+	a := newTestApp(t, func(cfg *Config) { cfg.Auth.RootAccessToken = testRootToken })
+	if code, body := adminGet(t, a, "/admin/v1/stats"); code != http.StatusNotFound {
+		t.Fatalf("retired admin stats endpoint answered %d %s", code, body)
 	}
 }

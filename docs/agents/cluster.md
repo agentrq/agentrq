@@ -231,26 +231,7 @@ serves, and the signed calls it accepts.
   `fenced`; the lease: `node`, `node_lease_renewals_failed_total`), built in `newClusterMetrics`, which
   `New` calls only in cluster mode: a nil `*clustermetrics.Metrics` is how a piece
   built before the node knows cluster mode is off.
-- **Agent stream counts go through Postgres, never another instance or the
-  cluster proxy**: instances share only the database and S3. Each writes its
-  own row of `cluster_stream_counts` at start and every 15 s, off any
-  request, and deletes it at shutdown (`controller/clusterconnections`).
-  Admin stats sum the rows written in the last 45 s; an older one is listed
-  in `cluster.missing`, with `cluster.partial` set, and an unreadable
-  database answers this instance's own count, partial. **Age is the
-  database's clock, never an instance's**: `updated_at` is
-  `CURRENT_TIMESTAMP`, and a read judges it by the database's now, as
-  instances' clocks may disagree. A row 10 min old is an instance gone
-  without a clean shutdown: left out, and pruned after each write, or it
-  stays missing for good. The shutdown delete has its own timeout, since the
-  drain may have spent shutdown's. A failed write, prune, read or delete is
-  counted in `agentrq_cluster_stream_counts_total{op, result}`, never fatal.
-  The `cluster` object is absent off cluster mode.
-- **The table exists only in cluster mode**: `New` migrates it, under the
-  migration lock, outside `model.Migrated`. Off, nothing writes or ticks.
-- **Account keys are decimal in the row, base62 in `ConnectionsByUser`**:
-  the mapper converts both ways, and a key that is no user id is left out,
-  never stored as account `0`.
+- **Connection gauges count this instance only.** Sum across Prometheus targets for cluster totals. Publishing cluster-wide totals on each instance would multiply the result.
 - **Events for an account owned elsewhere go through Postgres LISTEN/NOTIFY,
   never through an internal call**, and exactly one instance applies each:
   the account's owner (`controller/clusternotify`). Cluster mode therefore needs

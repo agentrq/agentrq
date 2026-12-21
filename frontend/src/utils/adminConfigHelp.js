@@ -170,7 +170,7 @@ export const CONFIG_HELP = {
   'sentryFrontend.enabled': 'Reports the app\'s errors. Off by default.',
   'sentryFrontend.dsn': 'The Sentry project\'s DSN, usually a project apart from the server\'s. Required when enabled.',
 
-  prometheus: 'HTTP request metrics for Prometheus, served at /metrics to a scrape that carries the token.',
+  prometheus: 'HTTP request and live connection metrics for Prometheus, served at /metrics to a scrape that carries the token.',
   'prometheus.enabled': 'Serves /metrics. Off by default.',
   'prometheus.token': 'The secret a scrape passes as /metrics?prometheus_token=<token>; any other gets 404. Exactly 32 characters. Required when enabled.',
 

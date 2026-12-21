@@ -106,7 +106,7 @@ describe('the regions step of the setup', () => {
     await click(q(el, 'setup-save'))
     expect(seen[1]).toEqual({ url: `${CONFIGS}/regions`, body: { value: { list: [US, EU] } } })
     expect(toasts()).toEqual(['Saved the regions. They take effect when the server restarts.'])
-    expect(replace).toHaveBeenCalledWith('/admin/stats')
+    expect(replace).toHaveBeenCalledWith('/admin/hooks')
   })
 
   it('cannot save a list without the own region, and says so', async () => {
@@ -129,7 +129,7 @@ describe('the regions step of the setup', () => {
     await click(q(el, 'config-list-add'))
     await click(q(el, 'setup-skip'))
     expect(seen).toEqual([])
-    expect(replace).toHaveBeenCalledWith('/admin/stats')
+    expect(replace).toHaveBeenCalledWith('/admin/hooks')
   })
 
   it('signs in again once the session has ended', async () => {

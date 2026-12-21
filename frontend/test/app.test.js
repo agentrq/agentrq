@@ -356,8 +356,8 @@ describe('createAgentRQApp', () => {
   })
 
   it("adds the operator's pages, public and lazy-loaded, in the web build only", async () => {
-    expect(adminRoutes.map((r) => r.path)).toEqual(['/admin', '/admin/login', '/admin/stats', '/admin/hooks', '/admin/config', '/admin/setup'])
-    expect(adminRoutes[0].redirect).toBe('/admin/stats')
+    expect(adminRoutes.map((r) => r.path)).toEqual(['/admin', '/admin/login', '/admin/hooks', '/admin/config', '/admin/setup'])
+    expect(adminRoutes[0].redirect).toBe('/admin/hooks')
     for (const route of adminRoutes.slice(1)) {
       expect(route.meta.public).toBe(true)
       expect(await route.component()).toHaveProperty('default')
@@ -366,7 +366,7 @@ describe('createAgentRQApp', () => {
     expect(adminRoutes[1].props).toEqual({ admin: true })
     const web = createAgentRQApp({ history: createMemoryHistory() }).router
     const desktop = createAgentRQApp({ history: createMemoryHistory(), platform: 'desktop' }).router
-    for (const path of ['/admin/login', '/admin/stats']) {
+    for (const path of ['/admin/login', '/admin/hooks']) {
       expect(web.resolve(path).matched).toHaveLength(1)
       expect(desktop.resolve(path).matched).toHaveLength(0)
     }

@@ -172,13 +172,6 @@ func (m *Metrics) Refused(reason string) {
 	}
 }
 
-// StreamCount counts a stream count statement by op and result.
-func (m *Metrics) StreamCount(op, result string) {
-	if m.streamCounts != nil {
-		m.streamCounts.WithLabelValues(op, result).Inc()
-	}
-}
-
 // SlackStep counts Slack requests at step, by path and result. A path the
 // public routes do not serve is counted as other.
 func (m *Metrics) SlackStep(step string) func(path, result string) {

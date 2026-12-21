@@ -122,18 +122,15 @@ func (m *Manager) IsAgentConnected(workspaceID int64) bool {
 	return srv.IsAgentConnected()
 }
 
-// ConnectionsByUser counts the agent streams open on this instance, by the
-// owner of the workspace they are attached to. Owners with none are left out.
-func (m *Manager) ConnectionsByUser() map[string]int {
+// ConnectionCount counts open MCP agent streams on this instance.
+func (m *Manager) ConnectionCount() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	counts := make(map[string]int)
+	total := 0
 	for _, srv := range m.servers {
-		if n := srv.agentConnections.Load(); n > 0 {
-			counts[srv.userID] += int(n)
-		}
+		total += int(srv.agentConnections.Load())
 	}
-	return counts
+	return total
 }
 
 // SendPermissionVerdict dispatches a permission request verdict to the appropriate WorkspaceServer.

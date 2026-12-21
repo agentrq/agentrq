@@ -28,14 +28,14 @@ test('the operator adds, upgrades, turns off and deletes a built-in hook', async
   await page.goto('/admin/login')
   await page.getByPlaceholder('Paste access token...').fill(rootToken)
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page).toHaveURL(/\/admin\/stats$/)
+  await expect(page).toHaveURL(/\/admin\/hooks$/)
 
   // A reused server keeps the last run's hooks; nothing registers them.
   for (const { id } of (await (await page.request.get(HOOKS)).json()).hooks) {
     expect((await page.request.delete(`${HOOKS}/${id}`)).status()).toBe(204)
   }
 
-  await page.getByRole('link', { name: 'Hooks' }).click()
+  await page.reload()
   await expect(page).toHaveURL(/\/admin\/hooks$/)
   await expect(page.getByTestId('hook-empty')).toBeVisible()
 

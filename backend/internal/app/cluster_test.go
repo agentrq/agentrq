@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -318,14 +317,6 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 	if code, _ := proxiedGet(t, a, "/slack/events"); code != http.StatusMethodNotAllowed {
 		t.Errorf("GET /slack/events = %d, want Slack's own 405", code)
 	}
-	// Admin stats count this instance, as before cluster mode, and cluster
-	// mode's table is not made.
-	if got := adminStats(t, a); got != `{"mcpConnections":0,"machines":0,"users":[]}` {
-		t.Errorf("admin stats = %s", got)
-	}
-	if db.Conn(context.Background()).Migrator().HasTable(&model.ClusterStreamCount{}) {
-		t.Error("cluster mode off made the cluster_stream_counts table")
-	}
 }
 
 const testRootToken = "app-cluster-test-root-token"
@@ -333,17 +324,6 @@ const testRootToken = "app-cluster-test-root-token"
 // adminTokens is the operator's token on each app, signed in once: sign-ins
 // are throttled.
 var adminTokens = map[*App]string{}
-
-// adminStats signs in as the operator, once per app, and reads the admin
-// stats.
-func adminStats(t *testing.T, a *App) string {
-	t.Helper()
-	code, body := adminGet(t, a, "/admin/v1/stats")
-	if code != http.StatusOK {
-		t.Fatalf("admin stats = %d %s", code, body)
-	}
-	return body
-}
 
 // adminGet signs in as the operator, once per app, and reads path.
 func adminGet(t *testing.T, a *App, path string) (int, string) {
@@ -435,12 +415,6 @@ func TestClusterModeOn(t *testing.T) {
 		t.Errorf("unsigned ping = %d %q", code, body)
 	}
 
-	// Admin stats sum the counts in the database: this instance wrote its
-	// own as it started.
-	if got, want := adminStats(t, a), `{"mcpConnections":0,"machines":0,"users":[],`+
-		`"cluster":{"instances":["agentrq-0"],"missing":[],"partial":false}}`; got != want {
-		t.Errorf("admin stats = %s, want %s", got, want)
-	}
 	// Slack's routes are served in cluster mode too.
 	if code, _ := proxiedGet(t, a, "/slack/events"); code != http.StatusMethodNotAllowed {
 		t.Errorf("GET /slack/events = %d, want Slack's own 405", code)
@@ -515,10 +489,8 @@ func TestClusterModeOn(t *testing.T) {
 		"agentrq_cluster_owned_accounts{app_version=",
 		`agentrq_cluster_internal_refusals_total{app_version=`,
 		`reason="protocol"} 2`, // the unsigned ping and release
-		`agentrq_cluster_stream_counts_total{app_version=`,
-		`op="write",result="ok"} 1`,
-		`op="read",result="ok"} 1`,
-		`op="delete",result="error"} 0`,
+		"agentrq_mcp_connections{app_version=",
+		"agentrq_machine_connections{app_version=",
 		`agentrq_cluster_notify_total{app_version=`,
 		`kind="crud",result="applied"} 0`,
 		`kind="event",result="dropped_overflow"} 0`,

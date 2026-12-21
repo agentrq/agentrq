@@ -110,6 +110,21 @@ func TestMetricsRefuseAMisconfiguredToken(t *testing.T) {
 	}
 }
 
+func TestConnectionGaugesReadCurrentCounts(t *testing.T) {
+	app := fiber.New()
+	reg, registerer := metricsRegistry("v1.2.3")
+	streams, machines := 3, 1
+	registerConnectionGauges(registerer, func() int { return streams }, func() int { return machines })
+	app.Use(prometheusFiber(PrometheusConfig{Enabled: true, Token: testMetricsToken}, reg, registerer)...)
+	for _, want := range [][2]string{{"3", "1"}, {"0", "2"}} {
+		_, body := get(t, app, "/metrics?prometheus_token="+testMetricsToken)
+		if !strings.Contains(body, `agentrq_mcp_connections{app_version="v1.2.3"} `+want[0]+"\n") || !strings.Contains(body, `agentrq_machine_connections{app_version="v1.2.3"} `+want[1]+"\n") {
+			t.Errorf("expected %s streams and %s machines", want[0], want[1])
+		}
+		streams, machines = 0, 2
+	}
+}
+
 // With Prometheus on, the whole app serves /metrics, but only with the token.
 func TestTheAppServesMetricsWithPrometheus(t *testing.T) {
 	t.Setenv("AGENTRQ_PROMETHEUS_ENABLED", "true")
@@ -126,6 +141,11 @@ func TestTheAppServesMetricsWithPrometheus(t *testing.T) {
 	rr := serve("/metrics?prometheus_token=" + testMetricsToken)
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "go_goroutines") {
 		t.Fatalf("GET /metrics with the token = %d\n%s", rr.Code, rr.Body.String())
+	}
+	for _, name := range []string{"agentrq_mcp_connections", "agentrq_machine_connections"} {
+		if !strings.Contains(rr.Body.String(), "# TYPE "+name+" gauge\n"+name+`{app_version="`+appVersion(t)+`"} 0`+"\n") {
+			t.Errorf("missing zero gauge %s", name)
+		}
 	}
 }
 

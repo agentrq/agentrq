@@ -5,9 +5,7 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,33 +14,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// adminCrud answers the operator's machine count.
-type adminCrud struct {
-	crud.Controller
-	machines map[string]int
-	err      error
-}
-
-func (a adminCrud) CountOnlineMachinesPerUser(context.Context) (map[string]int, error) {
-	return a.machines, a.err
-}
-
 // adminApp serves the admin routes ahead of a middleware that refuses
 // everything, so a pass proves they need the admin session and no user login.
-func adminApp(rootToken string, mgr *fakeMCPManager) *fiber.App {
-	return adminAppWith(rootToken, mgr, adminCrud{})
-}
-
-func adminAppWith(rootToken string, mgr *fakeMCPManager, ctrl adminCrud) *fiber.App {
+func adminApp(rootToken string) *fiber.App {
 	app := fiber.New()
-	h := &handler{rootToken: rootToken, mcpManager: mgr, crud: ctrl, basePath: "/base"}
+	h := &handler{rootToken: rootToken, hooks: &fakeHooks{}, basePath: "/base"}
 	h.registerAdminRoutes(app)
 	app.Use(func(c fiber.Ctx) error { return c.SendStatus(http.StatusForbidden) })
 	return app
@@ -63,12 +44,6 @@ func adminRequest(t *testing.T, app *fiber.App, method, url, body string, header
 	return resp, string(b)
 }
 
-func getAdminStats(t *testing.T, app *fiber.App, header map[string]string) (int, string) {
-	t.Helper()
-	resp, body := adminRequest(t, app, http.MethodGet, "/admin/v1/stats", "", header)
-	return resp.StatusCode, body
-}
-
 func adminLogin(t *testing.T, app *fiber.App, rootToken string, header map[string]string) (*http.Response, string) {
 	t.Helper()
 	return adminRequest(t, app, http.MethodPost, "/auth/admin/login", `{"rootToken":"`+rootToken+`"}`, header)
@@ -84,7 +59,7 @@ func adminCookie(resp *http.Response) *http.Cookie {
 }
 
 func TestAdminLogin_IssuesATokenAsACookieAndForScripts(t *testing.T) {
-	app := adminAppWith("s3cret", &fakeMCPManager{connections: map[string]int{"bob": 1, "alice": 3}}, adminCrud{machines: map[string]int{"bob": 2, "carol": 1}})
+	app := adminApp("s3cret")
 	resp, body := adminLogin(t, app, "s3cret", nil)
 	cookie := adminCookie(resp)
 	if resp.StatusCode != http.StatusOK || cookie == nil {
@@ -101,16 +76,13 @@ func TestAdminLogin_IssuesATokenAsACookieAndForScripts(t *testing.T) {
 		t.Fatalf("login answered %s, want the cookie's token %q", body, cookie.Value)
 	}
 
-	want := `{"mcpConnections":4,"machines":3,"users":[` +
-		`{"userId":"alice","mcpConnections":3,"machines":0},` +
-		`{"userId":"bob","mcpConnections":1,"machines":2},` +
-		`{"userId":"carol","mcpConnections":0,"machines":1}]}`
 	for name, header := range map[string]map[string]string{
 		"cookie": {"Cookie": _adminCookie + "=" + cookie.Value},
 		"bearer": {"Authorization": "Bearer " + out.Token},
 	} {
-		if status, body := getAdminStats(t, app, header); status != http.StatusOK || body != want {
-			t.Errorf("%s: answered %d %s, want 200 %s", name, status, body, want)
+		resp, body := adminRequest(t, app, http.MethodGet, "/admin/v1/hooks", "", header)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: hooks answered %d %s", name, resp.StatusCode, body)
 		}
 	}
 }
@@ -125,7 +97,7 @@ func TestAdminLogin_RefusesAWrongTokenOrABadPayload(t *testing.T) {
 		"not json":             {rootToken: "s3cret", body: `{`, status: http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp, _ := adminRequest(t, adminApp(tc.rootToken, &fakeMCPManager{}), http.MethodPost, "/auth/admin/login", tc.body, nil)
+			resp, _ := adminRequest(t, adminApp(tc.rootToken), http.MethodPost, "/auth/admin/login", tc.body, nil)
 			if resp.StatusCode != tc.status || len(resp.Cookies()) != 0 {
 				t.Errorf("answered %d with %d cookies, want %d and none", resp.StatusCode, len(resp.Cookies()), tc.status)
 			}
@@ -136,7 +108,7 @@ func TestAdminLogin_RefusesAWrongTokenOrABadPayload(t *testing.T) {
 // One try per client every ten minutes, right or wrong: the root token is
 // accepted nowhere else, so this is all the guessing anyone gets.
 func TestAdminLogin_AllowsOneTryPerClientInTheWindow(t *testing.T) {
-	app := adminApp("s3cret", &fakeMCPManager{})
+	app := adminApp("s3cret")
 	first := map[string]string{"X-Forwarded-For": "203.0.113.7, 10.0.0.1"}
 	if resp, _ := adminLogin(t, app, "guess", first); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("a first wrong try answered %d, want 401", resp.StatusCode)
@@ -185,7 +157,7 @@ func TestLoginAttempts_ReopensAfterTheWindowAndForgetsOldClients(t *testing.T) {
 }
 
 func TestAdminLogout_ExpiresTheCookieAtItsPath(t *testing.T) {
-	resp, _ := adminRequest(t, adminApp("s3cret", &fakeMCPManager{}), http.MethodPost, "/auth/admin/logout", "", nil)
+	resp, _ := adminRequest(t, adminApp("s3cret"), http.MethodPost, "/auth/admin/logout", "", nil)
 	cookie := adminCookie(resp)
 	if resp.StatusCode != http.StatusOK || cookie == nil || cookie.Value != "" ||
 		cookie.Path != "/base/admin/v1" || !cookie.Expires.Before(time.Now()) {
@@ -193,15 +165,7 @@ func TestAdminLogout_ExpiresTheCookieAtItsPath(t *testing.T) {
 	}
 }
 
-func TestGetAdminStats_AnswersAFailedMachineCount(t *testing.T) {
-	app := adminAppWith("s3cret", &fakeMCPManager{}, adminCrud{err: errors.New("database unavailable")})
-	token := (&handler{rootToken: "s3cret"}).adminToken(time.Now().Add(time.Minute))
-	if status, body := getAdminStats(t, app, map[string]string{"Authorization": "Bearer " + token}); status != http.StatusInternalServerError {
-		t.Errorf("answered %d %s, want 500", status, body)
-	}
-}
-
-func TestGetAdminStats_RefusesWithoutAnAdminToken(t *testing.T) {
+func TestAdminMiddleware_RefusesWithoutAnAdminToken(t *testing.T) {
 	signer := &handler{rootToken: "s3cret"}
 	valid := signer.adminToken(time.Now().Add(time.Minute))
 	sign := func(method jwt.SigningMethod, key any, claims jwt.RegisteredClaims) string {
@@ -231,50 +195,10 @@ func TestGetAdminStats_RefusesWithoutAnAdminToken(t *testing.T) {
 		"no root token is set":        {header: map[string]string{"Authorization": "Bearer " + (&handler{}).adminToken(time.Now().Add(time.Minute))}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			status, body := getAdminStats(t, adminApp(tc.rootToken, &fakeMCPManager{connections: map[string]int{"alice": 1}}), tc.header)
+			resp, body := adminRequest(t, adminApp(tc.rootToken), http.MethodGet, "/admin/v1/hooks", "", tc.header)
+			status := resp.StatusCode
 			if status != http.StatusUnauthorized || body != `{"error":"admin session required"}` {
 				t.Errorf("answered %d %s, want 401 admin session required", status, body)
-			}
-		})
-	}
-}
-
-// fakeClusterConns is a count across the cluster.
-type fakeClusterConns struct{ counts entity.ClusterConnections }
-
-func (f fakeClusterConns) Count(context.Context) entity.ClusterConnections { return f.counts }
-
-// In cluster mode the streams are the cluster's count, not this instance's,
-// and the answer says where they were counted and whether any is missing;
-// off, the answer has no cluster object at all.
-func TestAdminStats_InClusterModeCountsEveryInstance(t *testing.T) {
-	for name, tc := range map[string]struct {
-		counts entity.ClusterConnections
-		want   string
-	}{
-		"whole": {
-			counts: entity.ClusterConnections{ByUser: map[string]int{"alice": 3, "bob": 2}, Instances: []string{"a", "b"}, Missing: []string{}},
-			want: `{"mcpConnections":5,"machines":1,"users":[` +
-				`{"userId":"alice","mcpConnections":3,"machines":0},` +
-				`{"userId":"bob","mcpConnections":2,"machines":1}],` +
-				`"cluster":{"instances":["a","b"],"missing":[],"partial":false}}`,
-		},
-		"partial": {
-			counts: entity.ClusterConnections{ByUser: map[string]int{"alice": 3}, Instances: []string{"a"}, Missing: []string{"b"}, Partial: true},
-			want: `{"mcpConnections":3,"machines":1,"users":[` +
-				`{"userId":"alice","mcpConnections":3,"machines":0},` +
-				`{"userId":"bob","mcpConnections":0,"machines":1}],` +
-				`"cluster":{"instances":["a"],"missing":["b"],"partial":true}}`,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			app := fiber.New()
-			h := &handler{rootToken: "s3cret", mcpManager: &fakeMCPManager{connections: map[string]int{"carol": 9}},
-				crud: adminCrud{machines: map[string]int{"bob": 1}}, clusterConns: fakeClusterConns{tc.counts}}
-			h.registerAdminRoutes(app)
-			resp, body := adminLogin(t, app, "s3cret", nil)
-			if status, got := getAdminStats(t, app, map[string]string{"Cookie": _adminCookie + "=" + adminCookie(resp).Value}); status != http.StatusOK || got != tc.want {
-				t.Errorf("login %s; stats answered %d %s, want %s", body, status, got, tc.want)
 			}
 		})
 	}

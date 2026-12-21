@@ -210,7 +210,7 @@ func TestLogoutIsAudited(t *testing.T) {
 func TestAdminSignInIsAudited(t *testing.T) {
 	trail := captureAudit(t)
 	// Every try counts towards the throttle, so each starts on a fresh app.
-	fresh := func() *fiber.App { return adminApp("root-secret", &fakeMCPManager{}) }
+	fresh := func() *fiber.App { return adminApp("root-secret") }
 
 	adminRequest(t, fresh(), http.MethodPost, "/auth/admin/login", `{`, nil)
 	trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": "invalid_payload", "actor": "admin"})

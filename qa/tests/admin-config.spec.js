@@ -13,7 +13,7 @@ test('the config page keeps Cancel and Save at the bottom of the window', async 
   await page.goto('/admin/login')
   await page.getByPlaceholder('Paste access token...').fill(rootToken)
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page).toHaveURL(/\/admin\/stats$/)
+  await expect(page).toHaveURL(/\/admin\/hooks$/)
 
   for (const [name, size] of [['wide', { width: 1400, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
     await page.setViewportSize(size)
@@ -43,9 +43,9 @@ test('the config page keeps Cancel and Save at the bottom of the window', async 
   await expect(page.getByRole('heading', { name: 'Config', exact: true })).toBeInViewport()
 
   // The sidebar starts collapsed, and expands.
-  await expect(page.getByTestId('admin-nav')).not.toContainText('Stats')
+  await expect(page.getByTestId('admin-nav')).not.toContainText('Hooks')
   await page.getByTestId('admin-collapse').click()
-  await expect(page.getByTestId('admin-nav')).toContainText('Stats')
+  await expect(page.getByTestId('admin-nav')).toContainText('Hooks')
   await page.getByTestId('admin-collapse').click()
 
   // The License tab, too.
@@ -62,7 +62,7 @@ test('the Regions tab says how to use regions on a server with none', async ({ p
   await page.goto('/admin/login')
   await page.getByPlaceholder('Paste access token...').fill(rootToken)
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page).toHaveURL(/\/admin\/stats$/)
+  await expect(page).toHaveURL(/\/admin\/hooks$/)
   expect(await (await page.request.get('/api/v1/auth/config')).json()).toMatchObject({ regions: [], region: '' })
 
   await page.goto('/admin/config')

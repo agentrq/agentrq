@@ -358,7 +358,7 @@ async function submitAdminLogin() {
   errorMsg.value = ''
   try {
     await adminLogin(rootToken.value.trim())
-    router.push('/admin/stats')
+    router.push('/admin/hooks')
   } catch (err) {
     errorMsg.value = err.message
   } finally {

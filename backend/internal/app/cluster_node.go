@@ -11,7 +11,6 @@ import (
 	"net/http"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/clusteraccounts"
-	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/clustermembers"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusternotify"
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
@@ -51,10 +50,7 @@ type clusterNode struct {
 	members clustermembers.Controller
 	// accounts lets go of what this instance holds for an account, and
 	// says whether it is fenced.
-	accounts clusteraccounts.Controller
-	// counts writes this instance's agent streams to the database; nil
-	// until New sets it.
-	counts     *clusterconnections.Counts
+	accounts   clusteraccounts.Controller
 	instanceID string
 }
 
@@ -183,9 +179,6 @@ func (n *clusterNode) drain(ctx context.Context) {
 // serve answers on the internal listener, and sends and receives events,
 // until shutdown.
 func (n *clusterNode) serve() {
-	if n.counts != nil {
-		n.counts.Start()
-	}
 	if n.members != nil {
 		n.members.Start()
 	}
@@ -209,10 +202,5 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 		n.members.Stop()
 	}
 	n.notify.Stop()
-	if n.counts != nil {
-		// After the listener: the row goes once this instance serves no
-		// more.
-		n.counts.Stop(ctx)
-	}
 	return err
 }

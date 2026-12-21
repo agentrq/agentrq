@@ -14,7 +14,7 @@ test('an admin chooses the license before anything else, and a licensed edition 
   await page.goto('/admin/login')
   await page.getByPlaceholder('Paste access token...').fill(rootToken)
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page).toHaveURL(/\/admin\/stats$/)
+  await expect(page).toHaveURL(/\/admin\/hooks$/)
 
   // A server no admin chose a license for yet.
   const cleared = await page.request.put(BLOCK, { data: { value: { edition: '', key: '' } } })
@@ -45,7 +45,7 @@ test('an admin chooses the license before anything else, and a licensed edition 
   await expect(page.getByRole('heading', { name: 'Regions (optional)' })).toBeVisible()
   await page.screenshot({ path: test.info().outputPath('license-regions.png'), fullPage: true })
   await page.getByTestId('setup-skip').click()
-  await expect(page).toHaveURL(/\/admin\/stats$/)
+  await expect(page).toHaveURL(/\/admin\/hooks$/)
   expect(await (await page.request.get(LICENSE)).json()).toMatchObject({ edition: 'agplv3', setupRequired: false, status: 'notNeeded' })
 
   // The License tab comes first on the config page.

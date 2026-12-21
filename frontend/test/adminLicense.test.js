@@ -13,7 +13,7 @@ import { createApp, h, nextTick, reactive } from 'vue'
 
 const replace = vi.fn()
 const push = vi.fn((to) => Object.assign(route, { query: {}, ...to }))
-const route = reactive({ path: '/admin/stats', query: {} })
+const route = reactive({ path: '/admin/hooks', query: {} })
 vi.mock('vue-router', () => ({
   useRouter: () => ({ replace, push }),
   useRoute: () => route,
@@ -89,7 +89,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   replace.mockClear()
   push.mockClear()
-  Object.assign(route, { path: '/admin/stats', query: {} })
+  Object.assign(route, { path: '/admin/hooks', query: {} })
   useToasts().toasts.value = []
 })
 
@@ -318,7 +318,7 @@ describe('AdminSetupView', () => {
     expect(q(el, 'setup-save')).toBeNull()
     expect(q(el, 'setup-skip').textContent.trim()).toBe('Continue without regions')
     q(el, 'setup-skip').click()
-    expect(replace).toHaveBeenCalledWith('/admin/stats')
+    expect(replace).toHaveBeenCalledWith('/admin/hooks')
   })
 
   it('starts empty without a stored block, signs in again, and says what failed', async () => {

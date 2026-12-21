@@ -52,7 +52,6 @@ type (
 		AgentDraft(workspaceID, taskID int64) *agentlink.DraftSnapshot
 		AgentClient(workspaceID int64) *agentlink.ClientInfo
 		Agents(workspaceID int64) []agentlink.AgentState
-		ConnectionsByUser() map[string]int
 	}
 
 	// workspaceServer is the part of one workspace's MCP server this package

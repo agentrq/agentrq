@@ -11,14 +11,12 @@ import (
 	"os"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/clustermembers"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusternotify"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterstatus"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/daemonaccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
@@ -41,8 +39,6 @@ import (
 // guard, hook labels read on a miss).
 func newClusterMetrics(registerer prometheus.Registerer) *clustermetrics.Metrics {
 	return clustermetrics.New(registerer, clustermetrics.Labels{
-		StreamOps:     []string{clusterconnections.OpWrite, clusterconnections.OpPrune, clusterconnections.OpRead, clusterconnections.OpDelete},
-		StreamResults: []string{clusterconnections.ResultOK, clusterconnections.ResultError},
 		NoticeKinds:   []string{entity.ClusterNoticeEvent, entity.ClusterNoticeCRUD},
 		NoticeResults: []string{clusternotify.Published, clusternotify.Applied, clusternotify.IgnoredNotOwner, clusternotify.DroppedSelf, clusternotify.DroppedFenced, clusternotify.DroppedDuplicate, clusternotify.DroppedOverflow, clusternotify.DroppedFailed, clusternotify.Oversize},
 		FenceKind:     entity.ClusterNoticeFence,
@@ -71,30 +67,9 @@ func requireDaemonAccount(m *clustermetrics.Metrics, next http.Handler) http.Han
 	return daemonaccount.Require(next, m.DaemonRefused)
 }
 
-// newClusterConnections counts the agent streams on every instance from
-// the counts each writes to the database, and writes this instance's,
-// local's, once the node serves. Each write, prune, read and delete is counted by
-// result in m.
-func newClusterConnections(cl ClusterConfig, store clusterconnections.Store, local func() map[string]int, m *clustermetrics.Metrics) *clusterconnections.Counts {
-	return clusterconnections.New(clusterconnections.Params{
-		InstanceID: cl.InstanceID,
-		Store:      store,
-		Local:      local,
-		Observe:    m.StreamCount,
-		Every:      streamCountEvery,
-	})
-}
-
-// streamCountEvery is how often an instance writes its count; a var so a
-// test need not wait.
-var streamCountEvery = clusterconnections.WriteEvery
-
 // migrateClusterSchema creates the tables only cluster mode uses, under the
 // migration lock like every other: off, the schema has none of them.
 func migrateClusterSchema(conn *gorm.DB) error {
-	if err := conn.AutoMigrate(&model.ClusterStreamCount{}); err != nil {
-		return err
-	}
 	return leaserepo.Migrate(conn)
 }
 
