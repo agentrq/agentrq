@@ -88,7 +88,7 @@ func (c *controller) SaveTeamGitSync(ctx context.Context, req teamentity.SaveTea
 	if err != nil {
 		return nil, changeErr(err)
 	}
-	auditedFor(ctx, audit.TeamWorkspaceGitSyncSave, req.UserID).Str("team_id", monoflake.ID(req.TeamID).String()).
+	auditedFor(ctx, teamentity.AuditTeamWorkspaceGitSyncSave, req.UserID).Str("team_id", monoflake.ID(req.TeamID).String()).
 		Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).Str("provider", row.Provider).Msg("team git sync set")
 	c.p.Count(ctx, addon.Count{Action: teamentity.CountTeamGitSyncSave, UserID: req.UserID, Actor: "human"})
 	c.p.GitSyncChanged(ctx, req.UserID)
@@ -103,7 +103,7 @@ func (c *controller) DeleteTeamGitSync(ctx context.Context, req teamentity.TeamG
 	if err != nil {
 		return next, changeErr(err)
 	}
-	auditedFor(ctx, audit.TeamWorkspaceGitSyncDelete, req.UserID).Str("team_id", monoflake.ID(req.TeamID).String()).
+	auditedFor(ctx, teamentity.AuditTeamWorkspaceGitSyncDelete, req.UserID).Str("team_id", monoflake.ID(req.TeamID).String()).
 		Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).Msg("team git sync removed")
 	return next, nil
 }

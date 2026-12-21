@@ -796,8 +796,8 @@ func TestAddOnRoutesRunAsTheServersOwn(t *testing.T) {
 		ctx, cancel := h.Request(c)
 		defer cancel()
 		client, _ = audit.ClientFromContext(ctx)
-		audited = h.Audit(c, audit.TeamCreate) != nil
-		refused = h.AuditRefused(c, audit.TeamCreate, "not_found") != nil
+		audited = h.Audit(c, audit.AccountSettingsUpdate) != nil
+		refused = h.AuditRefused(c, audit.AccountSettingsUpdate, "not_found") != nil
 		return h.SendFile(c, addon.File{Filename: "page.html", MimeType: "text/html", Data: []byte("<p>")})
 	})
 	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/file", nil))

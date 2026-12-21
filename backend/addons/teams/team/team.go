@@ -366,7 +366,7 @@ func (c *controller) RenameTeam(ctx context.Context, ch teamentity.TeamChange, n
 	if err != nil {
 		return teamentity.Team{}, fromRepo(err)
 	}
-	audit.SuccessFromContext(ctx, audit.TeamRename).Str("team_id", monoflake.ID(ch.TeamID).String()).Msg("team renamed")
+	audit.SuccessFromContext(ctx, teamentity.AuditTeamRename).Str("team_id", monoflake.ID(ch.TeamID).String()).Msg("team renamed")
 	t, err := c.team(ctx, ch.TeamID)
 	if err != nil {
 		return teamentity.Team{}, err
