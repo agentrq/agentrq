@@ -35,11 +35,17 @@ func (e *AccountImportRefused) Error() string {
 
 // AccountImported counts what an import brings in, or would.
 type AccountImported struct {
-	Workspaces int
-	Tasks      int
-	Messages   int
-	Memories   int
-	Presets    int
-	PanoDocs   int
-	Settings   int
+	Workspaces int `json:"workspaces"`
+	Tasks      int `json:"tasks"`
+	Messages   int `json:"messages"`
+	Memories   int `json:"memories"`
+	Presets    int `json:"presets"`
+	PanoDocs   int `json:"panoDocs"`
+	Settings   int `json:"settings"`
+	// Unchanged counts the records left as they are: older than the file
+	// the account imported last, or already the account's.
+	Unchanged int `json:"unchanged"`
+	// Skipped says of each record left out that the person should know of
+	// why, up to AccountImportMaxProblems, then how many more.
+	Skipped []string `json:"skipped,omitempty"`
 }

@@ -89,11 +89,23 @@ func init() {
   - `CheckAccountImport` and `ImportAccount`, an account's data export (the
     JSON the server downloads, unzipped) brought into an account: the check
     writes nothing, the import writes it all in one transaction or nothing.
-    Every row is new, with a new id, and the account's; the file's
-    supervisor workspace merges into the account's. Open tasks come in
-    blocked, scheduled ones keep their schedule, and no event or hook runs.
-    A file that cannot come in is an `*addon.Refusal` whose `Reasons` name
-    every problem.
+    Each task and Pano doc comes in once, keeping its id. The account keeps
+    the export time of the file it imported last, its cutoff: a file
+    exported no later is refused whole, and of a later one, a record from
+    before the cutoff (a task by the time its id was made), or one the
+    account already has, is left as it is and counted in `Unchanged`. A
+    record whose place cannot be told for sure, or whose id another account
+    holds, is left out and named in `Skipped`. A later file with nothing to
+    bring in is refused, and the cutoff stays. Every id in the file must be
+    one AgentRQ made between its inception and the file's export time.
+    Every other row is new, with a new id; all are the account's, and the
+    file's supervisor workspace merges into the account's. Open tasks come
+    in blocked, scheduled ones keep their schedule, and no event or hook
+    runs. `ImportAccount` takes a key naming the run: called again with the
+    key of the account's last import, it writes nothing and answers what
+    that import brought in, so a retry of a run that committed finds it
+    done. A file that cannot come in is an `*addon.Refusal` whose `Reasons`
+    name every problem.
   - `AgentNames`, the names of the agents changes are put down to, as the
     server names them: one that just connected too, before its row is
     written.

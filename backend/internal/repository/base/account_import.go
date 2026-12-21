@@ -7,6 +7,8 @@ package base
 import (
 	"context"
 	"errors"
+	"slices"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"gorm.io/gorm"
@@ -18,19 +20,44 @@ import (
 const accountImportBatch = 100
 
 type (
+	// AccountImportIDs are the ids a file keeps, which the state says who
+	// holds.
+	AccountImportIDs struct {
+		Tasks    []int64
+		PanoDocs []int64
+	}
+
 	// AccountImportState is what of an account an import is checked
-	// against: its supervisor workspace, and what already lives where the
-	// file's supervisor merges.
+	// against.
 	AccountImportState struct {
+		// Last is the account's last import; nil when it has none.
+		Last *model.AccountImport
 		// Supervisor is the account's supervisor workspace; ID 0 when it has
 		// none, and the file's comes in as a new one.
 		Supervisor model.Workspace
-		// Presets are the account's own presets and its supervisor's.
-		Presets []model.Preset
-		// Memories are the account's own memories and its supervisor's.
+		// Workspaces are all the account's.
+		Workspaces []model.Workspace
+		// Presets and Memories are all the account's.
+		Presets  []model.Preset
 		Memories []model.Memory
 		// Settings are the account's stored settings.
 		Settings []model.AccountSetting
+		// Tasks are those of the file's task ids some row holds, the
+		// account's or another's: only an account's own tell their
+		// workspace.
+		Tasks map[int64]AccountImportHeld
+		// Runs are when each of the account's tasks among them had a
+		// subtask made, as the scheduler keeps one a moment.
+		Runs map[int64][]time.Time
+		// PanoDocs are those of the file's doc ids some row holds.
+		PanoDocs map[int64]AccountImportHeld
+	}
+
+	// AccountImportHeld is a row holding an id of the file: whether it is
+	// the account's, and if so, the workspace it is in.
+	AccountImportHeld struct {
+		Mine        bool
+		WorkspaceID int64
 	}
 
 	// AccountImportRows are the rows an import writes, every one new and
@@ -46,18 +73,20 @@ type (
 		Presets     []model.Preset
 		PanoDocs    []model.PanoDoc
 		Settings    []model.AccountSetting
+		// Last replaces the account's last import; nil writes none.
+		Last *model.AccountImport
 	}
 )
 
 // AccountImportState reads what of the account an import is checked
 // against, for a check that writes nothing. ErrNotFound when there is no
 // account.
-func (r *repository) AccountImportState(ctx context.Context, userID int64) (AccountImportState, error) {
+func (r *repository) AccountImportState(ctx context.Context, userID int64, ids AccountImportIDs) (AccountImportState, error) {
 	db := r.conn(ctx)
 	if err := takeAccount(db, userID); err != nil {
 		return AccountImportState{}, err
 	}
-	return accountImportState(db, userID)
+	return accountImportState(db, userID, ids)
 }
 
 // takeAccount reads the account's row on db, ErrNotFound when there is none.
@@ -74,12 +103,12 @@ func takeAccount(db *gorm.DB, userID int64) error {
 // after the other, reads its AccountImportState, and writes the rows plan
 // makes of it, all in one transaction: an error from plan is ImportAccount's,
 // as it is, and nothing is written. ErrNotFound when there is no account.
-func (r *repository) ImportAccount(ctx context.Context, userID int64, plan func(AccountImportState) (AccountImportRows, error)) error {
+func (r *repository) ImportAccount(ctx context.Context, userID int64, ids AccountImportIDs, plan func(AccountImportState) (AccountImportRows, error)) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := takeAccount(tx.Clauses(clause.Locking{Strength: "UPDATE"}), userID); err != nil {
 			return err
 		}
-		state, err := accountImportState(tx, userID)
+		state, err := accountImportState(tx, userID, ids)
 		if err != nil {
 			return err
 		}
@@ -92,30 +121,97 @@ func (r *repository) ImportAccount(ctx context.Context, userID int64, plan func(
 }
 
 // accountImportState reads it on db, the transaction's or not.
-func accountImportState(db *gorm.DB, userID int64) (AccountImportState, error) {
-	var state AccountImportState
+func accountImportState(db *gorm.DB, userID int64, ids AccountImportIDs) (AccountImportState, error) {
+	state := AccountImportState{
+		Workspaces: []model.Workspace{}, Presets: []model.Preset{}, Memories: []model.Memory{}, Settings: []model.AccountSetting{},
+		Tasks: map[int64]AccountImportHeld{}, Runs: map[int64][]time.Time{}, PanoDocs: map[int64]AccountImportHeld{},
+	}
+	var last []model.AccountImport
+	reads := []func() error{
+		func() error { return db.Where("user_id = ?", userID).Limit(1).Find(&last).Error },
+		func() error {
+			return db.Omit("icon").Where("user_id = ?", userID).Order("created_at desc, id desc").Find(&state.Workspaces).Error
+		},
+		func() error {
+			return db.Where("user_id = ?", userID).Order("workspace_id asc, name asc").Find(&state.Presets).Error
+		},
+		func() error {
+			return db.Where("user_id = ?", userID).Order("workspace_id asc, name asc").Find(&state.Memories).Error
+		},
+		func() error { return db.Where("user_id = ?", userID).Order("name asc").Find(&state.Settings).Error },
+		func() error { return heldIDs(db, &model.Task{}, true, userID, ids.Tasks, state.Tasks) },
+		func() error { return heldIDs(db, &model.PanoDoc{}, false, userID, ids.PanoDocs, state.PanoDocs) },
+		func() error { return taskRuns(db, userID, state.Tasks, state.Runs) },
+	}
+	for _, read := range reads {
+		if err := read(); err != nil {
+			return state, err
+		}
+	}
+	if len(last) == 1 {
+		state.Last = &last[0]
+	}
 	// The newest, as the server finds the supervisor everywhere else.
-	var supervisors []model.Workspace
-	err := db.Where("user_id = ? AND archived_at IS NULL AND name = ?", userID, supervisorWorkspaceName).
-		Order("created_at desc").Limit(1).Find(&supervisors).Error
-	if err != nil {
-		return state, err
+	for _, w := range state.Workspaces {
+		if w.ArchivedAt == nil && w.Name == supervisorWorkspaceName {
+			state.Supervisor = w
+			break
+		}
 	}
-	if len(supervisors) == 1 {
-		state.Supervisor = supervisors[0]
+	return state, nil
+}
+
+// heldIDs marks in held which of ids a row of table holds, and whether it
+// is userID's, in what workspace when inWorkspace.
+func heldIDs(db *gorm.DB, table any, inWorkspace bool, userID int64, ids []int64, held map[int64]AccountImportHeld) error {
+	type row struct {
+		ID          int64
+		UserID      int64
+		WorkspaceID int64
 	}
-	workspaces := []int64{0, state.Supervisor.ID}
-	state.Presets = []model.Preset{}
-	if err := db.Where("user_id = ? AND workspace_id IN ?", userID, workspaces).Order("workspace_id asc, name asc").Find(&state.Presets).Error; err != nil {
-		return state, err
+	for chunk := range slices.Chunk(ids, accountImportBatch) {
+		var rows []row
+		q := db.Model(table).Select("id", "user_id")
+		if inWorkspace {
+			q = db.Model(table).Select("id", "user_id", "workspace_id")
+		}
+		err := q.Where("id IN ?", chunk).Find(&rows).Error
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if r.UserID == userID {
+				held[r.ID] = AccountImportHeld{Mine: true, WorkspaceID: r.WorkspaceID}
+			} else {
+				held[r.ID] = AccountImportHeld{}
+			}
+		}
 	}
-	state.Memories = []model.Memory{}
-	if err := db.Where("user_id = ? AND workspace_id IN ?", userID, workspaces).Order("workspace_id asc, name asc").Find(&state.Memories).Error; err != nil {
-		return state, err
+	return nil
+}
+
+// taskRuns reads into runs when each of the account's tasks in held had a
+// subtask made.
+func taskRuns(db *gorm.DB, userID int64, held map[int64]AccountImportHeld, runs map[int64][]time.Time) error {
+	var parents []int64
+	for id, h := range held {
+		if h.Mine {
+			parents = append(parents, id)
+		}
 	}
-	state.Settings = []model.AccountSetting{}
-	err = db.Where("user_id = ?", userID).Order("name asc").Find(&state.Settings).Error
-	return state, err
+	slices.Sort(parents)
+	for chunk := range slices.Chunk(parents, accountImportBatch) {
+		var rows []model.Task
+		err := db.Select("parent_id", "created_at").Where("user_id = ? AND parent_id IN ?", userID, chunk).
+			Order("parent_id asc, created_at asc").Find(&rows).Error
+		if err != nil {
+			return err
+		}
+		for _, t := range rows {
+			runs[t.ParentID] = append(runs[t.ParentID], t.CreatedAt)
+		}
+	}
+	return nil
 }
 
 // writeAccountImport inserts rows on tx, parents before what names them.
@@ -131,6 +227,15 @@ func writeAccountImport(tx *gorm.DB, rows AccountImportRows) error {
 	}
 	for _, insert := range inserts {
 		if err := insert(); err != nil {
+			return err
+		}
+	}
+	if rows.Last != nil {
+		err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"exported_at", "key", "result", "updated_at"}),
+		}).Create(rows.Last).Error
+		if err != nil {
 			return err
 		}
 	}

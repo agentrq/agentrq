@@ -16,4 +16,11 @@ type AccountImport struct {
 	Presets    int
 	PanoDocs   int
 	Settings   int
+	// Unchanged counts the records left as they are: older than the file
+	// the account imported last, or already the account's.
+	Unchanged int
+	// Skipped says, for a person, of each record left out that they should
+	// know of: one whose place in the account cannot be told for sure, or
+	// whose id another account holds.
+	Skipped []string
 }

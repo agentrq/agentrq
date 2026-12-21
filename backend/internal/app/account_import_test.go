@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -18,15 +19,23 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
+// The file's ids, made as another server's generator makes them.
+var (
+	importAt   = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	importSite = importAt.Sub(time.Unix(1717200000, 0)).Milliseconds()<<23 | 7
+	importTask = importAt.Sub(time.Unix(1717200000, 0)).Milliseconds()<<23 | 8
+)
+
 // importFileOf is an export of a workspace with a task and a memory, as the
 // server downloads one.
 func importFileOf(version int) []byte {
-	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	at := importAt
 	return mapper.FromAccountExportResponseEntityToHTTPResponse(&entity.AccountExport{
 		Version:    version,
-		Workspaces: []entity.AccountExportWorkspace{{ID: 7, Name: "Site", CreatedAt: at}},
-		Memories:   []entity.AccountExportMemory{{WorkspaceID: 7, Name: "memory.md", Content: "# site", UpdatedAt: at}},
-		Tasks:      []entity.AccountExportTask{{ID: 8, WorkspaceID: 7, Title: "Fix", Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: at, UpdatedAt: at}},
+		ExportedAt: at.Add(time.Hour),
+		Workspaces: []entity.AccountExportWorkspace{{ID: importSite, Name: "Site", CreatedAt: at}},
+		Memories:   []entity.AccountExportMemory{{WorkspaceID: importSite, Name: "memory.md", Content: "# site", UpdatedAt: at}},
+		Tasks:      []entity.AccountExportTask{{ID: importTask, WorkspaceID: importSite, Title: "Fix", Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: at, UpdatedAt: at}},
 	})
 }
 
@@ -42,18 +51,29 @@ func TestAnAddOnsHostImportsAnAccount(t *testing.T) {
 	}
 
 	want := addon.AccountImport{Workspaces: 1, Tasks: 1, Memories: 1}
-	if n, err := p.host.CheckAccountImport(ctx, pinUserID, importFileOf(1)); err != nil || n != want {
+	if n, err := p.host.CheckAccountImport(ctx, pinUserID, importFileOf(1)); err != nil || !reflect.DeepEqual(n, want) {
 		t.Fatalf("CheckAccountImport = %+v, %v; want %+v", n, err, want)
 	}
 	if ws, _ := repo.ListWorkspaces(ctx, pinUserID, true); len(ws) != 0 {
 		t.Fatalf("a check wrote %+v", ws)
 	}
-	if n, err := p.host.ImportAccount(ctx, pinUserID, importFileOf(1)); err != nil || n != want {
+	if n, err := p.host.ImportAccount(ctx, pinUserID, "run-1", importFileOf(1)); err != nil || !reflect.DeepEqual(n, want) {
 		t.Fatalf("ImportAccount = %+v, %v; want %+v", n, err, want)
 	}
+	// The same run again finds it done; another is refused, the file in.
+	if n, err := p.host.ImportAccount(ctx, pinUserID, "run-1", importFileOf(1)); err != nil || !reflect.DeepEqual(n, want) {
+		t.Errorf("the run again = %+v, %v; want %+v", n, err, want)
+	}
+	var again *addon.Refusal
+	if _, err := p.host.ImportAccount(ctx, pinUserID, "run-2", importFileOf(1)); !errors.As(err, &again) {
+		t.Errorf("another run of the file = %v, want a refusal", err)
+	}
 	ws, err := repo.ListWorkspaces(ctx, pinUserID, true)
-	if err != nil || len(ws) != 1 || ws[0].Name != "Site" || ws[0].ID == 7 {
+	if err != nil || len(ws) != 1 || ws[0].Name != "Site" || ws[0].ID == importSite {
 		t.Fatalf("workspaces %+v, %v: want the file's under a new id", ws, err)
+	}
+	if task, err := repo.GetTask(ctx, ws[0].ID, importTask, pinUserID); err != nil || task.Title != "Fix" {
+		t.Errorf("task %+v, %v: want the file's under its id", task, err)
 	}
 	// The memory tool's rule holds: the configured one, not a stand-in.
 	if m, err := repo.GetMemory(ctx, pinUserID, ws[0].ID, "memory.md"); err != nil || m.Content != "# site" {
@@ -61,11 +81,11 @@ func TestAnAddOnsHostImportsAnAccount(t *testing.T) {
 	}
 
 	var refusal *addon.Refusal
-	if _, err := p.host.ImportAccount(ctx, pinUserID, importFileOf(2)); !errors.As(err, &refusal) || refusal.Status != http.StatusUnprocessableEntity ||
+	if _, err := p.host.ImportAccount(ctx, pinUserID, "", importFileOf(2)); !errors.As(err, &refusal) || refusal.Status != http.StatusUnprocessableEntity ||
 		len(refusal.Reasons) != 1 || refusal.Reasons[0] != "it is a version 2 export; this server reads version 1" {
 		t.Errorf("a version 2 file = %v", err)
 	}
-	if _, err := p.host.ImportAccount(ctx, pinUserID+1, importFileOf(1)); !errors.Is(err, addon.ErrNotFound) {
+	if _, err := p.host.ImportAccount(ctx, pinUserID+1, "", importFileOf(1)); !errors.Is(err, addon.ErrNotFound) {
 		t.Errorf("an import into no account = %v", err)
 	}
 }
@@ -73,9 +93,10 @@ func TestAnAddOnsHostImportsAnAccount(t *testing.T) {
 func TestImportAccount(t *testing.T) {
 	ctx := context.Background()
 	counted := func(context.Context, int64, *entity.AccountExport) (entity.AccountImported, error) {
-		return entity.AccountImported{Workspaces: 1, Tasks: 2, Messages: 3, Memories: 4, Presets: 5, PanoDocs: 6, Settings: 7}, nil
+		return entity.AccountImported{Workspaces: 1, Tasks: 2, Messages: 3, Memories: 4, Presets: 5, PanoDocs: 6, Settings: 7, Unchanged: 8, Skipped: []string{"s"}}, nil
 	}
-	if n, err := importAccount(ctx, 1, importFileOf(1), counted); err != nil || n != (addon.AccountImport{Workspaces: 1, Tasks: 2, Messages: 3, Memories: 4, Presets: 5, PanoDocs: 6, Settings: 7}) {
+	if n, err := importAccount(ctx, 1, importFileOf(1), counted); err != nil ||
+		!reflect.DeepEqual(n, addon.AccountImport{Workspaces: 1, Tasks: 2, Messages: 3, Memories: 4, Presets: 5, PanoDocs: 6, Settings: 7, Unchanged: 8, Skipped: []string{"s"}}) {
 		t.Errorf("importAccount = %+v, %v", n, err)
 	}
 	var refusal *addon.Refusal

@@ -120,8 +120,10 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		CheckAccountImport: func(ctx context.Context, userID int64, file []byte) (addon.AccountImport, error) {
 			return importAccount(ctx, userID, file, s.workspaces.CheckAccountImport)
 		},
-		ImportAccount: func(ctx context.Context, userID int64, file []byte) (addon.AccountImport, error) {
-			return importAccount(ctx, userID, file, s.workspaces.ImportAccountData)
+		ImportAccount: func(ctx context.Context, userID int64, key string, file []byte) (addon.AccountImport, error) {
+			return importAccount(ctx, userID, file, func(ctx context.Context, userID int64, f *entity.AccountExport) (entity.AccountImported, error) {
+				return s.workspaces.ImportAccountData(ctx, userID, key, f)
+			})
 		},
 		AgentNames:   s.agentNames,
 		Live:         s.live,

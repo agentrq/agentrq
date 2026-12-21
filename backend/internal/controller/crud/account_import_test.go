@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,24 @@ const (
 	impSupervisor int64 = 710
 )
 
-var impAt = time.Date(2026, 11, 20, 8, 30, 0, 0, time.UTC)
+var (
+	impAt = time.Date(2026, 11, 20, 8, 30, 0, 0, time.UTC)
+	// impExported is when importFile was exported: after every id in it.
+	impExported = impAt.Add(24 * time.Hour)
+)
+
+// mfID is the id a generator made at at, with seq for its sequence and node.
+func mfID(at time.Time, seq int64) int64 {
+	return at.Sub(time.Unix(1717200000, 0)).Milliseconds()<<23 | seq
+}
+
+// fid is the file's id n, made at impAt; 0 is none.
+func fid(n int64) int64 {
+	if n == 0 {
+		return 0
+	}
+	return mfID(impAt, n)
+}
 
 // testMemoryRule stands in for the memory tool's rule, which this package
 // cannot import: lowercase, ending in .md, and short.
@@ -71,15 +89,15 @@ func newImportEnv(t *testing.T, supervised bool, display string) *importEnv {
 			_ = sqlDB.Close()
 		}
 	})
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.Memory{}, &model.Preset{}, &model.PanoDoc{}, &model.AccountSetting{}, &model.TaskStateTransition{}, &model.AccountImport{}); err != nil {
 		t.Fatal(err)
 	}
-	rows := []any{&model.User{ID: impUser, Email: "ada@example.com"}, &model.Preset{ID: 1, UserID: impUser, Name: "review", Body: "Review it"}}
+	rows := []any{&model.User{ID: impUser, Email: "ada@example.com"}, &model.Preset{ID: fid(1), UserID: impUser, Name: "review", Body: "Review it"}}
 	if supervised {
 		rows = append(rows,
 			&model.Workspace{ID: impSupervisor, UserID: impUser, Name: "supervisor", Description: "mine", CreatedAt: impAt},
-			&model.Preset{ID: 2, UserID: impUser, WorkspaceID: impSupervisor, Name: "ship", Body: "Ship it"},
-			&model.Memory{ID: 3, UserID: impUser, WorkspaceID: impSupervisor, Name: "memory.md", Content: "# index", Version: 4},
+			&model.Preset{ID: fid(2), UserID: impUser, WorkspaceID: impSupervisor, Name: "ship", Body: "Ship it"},
+			&model.Memory{ID: fid(3), UserID: impUser, WorkspaceID: impSupervisor, Name: "memory.md", Content: "# index", Version: 4},
 		)
 	}
 	if display != "" {
@@ -104,39 +122,40 @@ func newImportEnv(t *testing.T, supervised bool, display string) *importEnv {
 func importFile() *entity.AccountExport {
 	archived := impAt.Add(time.Hour)
 	return &entity.AccountExport{
-		Version: entity.AccountExportVersion,
+		Version:    entity.AccountExportVersion,
+		ExportedAt: impExported,
 		Settings: entity.AccountSettings{
 			entity.SettingsDisplay: {entity.SettingTimeFormat: entity.TimeFormat24h},
 		},
 		Workspaces: []entity.AccountExportWorkspace{
-			{ID: 1, Name: "supervisor", Description: "theirs", CreatedAt: impAt},
-			{ID: 3, Name: "Site (fork)", ForkOfID: 2, Icon: "not-an-image", WorkingDirectory: DefaultWorkingDirectory(3), SelfLearningLoopNote: "the fork's own", CreatedAt: impAt},
-			{ID: 2, Name: " Site ", Description: "d", Icon: "big-icon", WorkingDirectory: "/srv/site", SelfLearningLoopNote: "learn", CreatedAt: impAt},
-			{ID: 4, Name: "Notes", WorkingDirectory: "", CreatedAt: time.Time{}, ArchivedAt: &archived},
+			{ID: fid(1), Name: "supervisor", Description: "theirs", CreatedAt: impAt},
+			{ID: fid(3), Name: "Site (fork)", ForkOfID: fid(2), Icon: "not-an-image", WorkingDirectory: DefaultWorkingDirectory(fid(3)), SelfLearningLoopNote: "the fork's own", CreatedAt: impAt},
+			{ID: fid(2), Name: " Site ", Description: "d", Icon: "big-icon", WorkingDirectory: "/srv/site", SelfLearningLoopNote: "learn", CreatedAt: impAt},
+			{ID: fid(4), Name: "Notes", WorkingDirectory: "", CreatedAt: time.Time{}, ArchivedAt: &archived},
 		},
 		Presets: []entity.AccountExportPreset{
 			{WorkspaceID: 0, Name: "review", Body: "Review it", CreatedAt: impAt},
 			{WorkspaceID: 0, Name: "Plan", Body: "Plan it", CreatedAt: impAt},
-			{WorkspaceID: 1, Name: "ship", Body: "Ship it", CreatedAt: impAt},
-			{WorkspaceID: 1, Name: "land", Body: "Land it", CreatedAt: impAt},
-			{WorkspaceID: 2, Name: "ship", Body: "Ship the site", CreatedAt: impAt},
+			{WorkspaceID: fid(1), Name: "ship", Body: "Ship it", CreatedAt: impAt},
+			{WorkspaceID: fid(1), Name: "land", Body: "Land it", CreatedAt: impAt},
+			{WorkspaceID: fid(2), Name: "ship", Body: "Ship the site", CreatedAt: impAt},
 		},
 		Memories: []entity.AccountExportMemory{
-			{WorkspaceID: 1, Name: "memory.md", Content: "# index", UpdatedAt: impAt},
-			{WorkspaceID: 1, Name: "Notes.md", Content: "n", UpdatedAt: impAt},
-			{WorkspaceID: 2, Name: "memory.md", Content: "# site", UpdatedAt: impAt},
+			{WorkspaceID: fid(1), Name: "memory.md", Content: "# index", UpdatedAt: impAt},
+			{WorkspaceID: fid(1), Name: "Notes.md", Content: "n", UpdatedAt: impAt},
+			{WorkspaceID: fid(2), Name: "memory.md", Content: "# site", UpdatedAt: impAt},
 		},
 		PanoDocs: []entity.AccountExportPanoDoc{
-			{ID: 5, Title: " Plan ", Markdown: "# Plan\n- [x] one\n- [ ] two", CreatedAt: impAt, UpdatedAt: impAt},
+			{ID: fid(5), Title: " Plan ", Markdown: "# Plan\n- [x] one\n- [ ] two", CreatedAt: impAt, UpdatedAt: impAt},
 		},
 		Tasks: []entity.AccountExportTask{
-			{ID: 20, WorkspaceID: 1, Title: "Route", Status: "notstarted", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt, UpdatedAt: impAt},
-			{ID: 21, WorkspaceID: 2, Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt, UpdatedAt: impAt,
+			{ID: fid(20), WorkspaceID: fid(1), Title: "Route", Status: "notstarted", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt, UpdatedAt: impAt},
+			{ID: fid(21), WorkspaceID: fid(2), Title: "Fix", Body: "b", Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt, UpdatedAt: impAt,
 				Messages: []entity.AccountExportMessage{{Sender: "human", Text: "go", CreatedAt: impAt}, {Sender: "agent", Text: "done", CreatedAt: impAt.Add(time.Minute)}}},
-			{ID: 22, WorkspaceID: 2, ParentID: 21, Title: "Part", Status: "ongoing", CreatedBy: "agent", Assignee: "agent", CreatedAt: impAt, UpdatedAt: impAt},
-			{ID: 23, WorkspaceID: 3, Title: "Daily", Status: "cron", CronSchedule: "0 9 * * *", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt, UpdatedAt: impAt},
-			{ID: 24, WorkspaceID: 4, Title: "  ", Status: "blocked", CreatedBy: "human", Assignee: "human"},
-			{ID: 25, WorkspaceID: 4, Title: "No", Status: "rejected", CreatedBy: "agent", Assignee: "human", CreatedAt: impAt, UpdatedAt: impAt},
+			{ID: fid(22), WorkspaceID: fid(2), ParentID: fid(21), Title: "Part", Status: "ongoing", CreatedBy: "agent", Assignee: "agent", CreatedAt: impAt, UpdatedAt: impAt},
+			{ID: fid(23), WorkspaceID: fid(3), Title: "Daily", Status: "cron", CronSchedule: "0 9 * * *", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt, UpdatedAt: impAt},
+			{ID: fid(24), WorkspaceID: fid(4), Title: "  ", Status: "blocked", CreatedBy: "human", Assignee: "human"},
+			{ID: fid(25), WorkspaceID: fid(4), Title: "No", Status: "rejected", CreatedBy: "agent", Assignee: "human", CreatedAt: impAt, UpdatedAt: impAt},
 		},
 	}
 }
@@ -146,12 +165,12 @@ func TestImportAccountData_BringsEverythingInAsTheAccountsOwn(t *testing.T) {
 	e.image.EXPECT().ResizeBase64("big-icon", 32, 32).Return("small-icon", nil)
 	e.image.EXPECT().ResizeBase64("not-an-image", 32, 32).Return("", errors.New("not an image"))
 
-	n, err := e.c.ImportAccountData(context.Background(), impUser, importFile())
+	n, err := e.c.ImportAccountData(context.Background(), impUser, "", importFile())
 	if err != nil {
 		t.Fatalf("ImportAccountData returned %v", err)
 	}
 	want := entity.AccountImported{Workspaces: 3, Tasks: 6, Messages: 2, Memories: 2, Presets: 3, PanoDocs: 1, Settings: 1}
-	if n != want {
+	if !reflect.DeepEqual(n, want) {
 		t.Errorf("imported %+v, want %+v", n, want)
 	}
 
@@ -162,7 +181,7 @@ func TestImportAccountData_BringsEverythingInAsTheAccountsOwn(t *testing.T) {
 	}
 	byName := map[string]model.Workspace{}
 	for _, w := range workspaces {
-		if w.ID < 90000 {
+		if w.ID > 100000 {
 			t.Errorf("workspace %q kept the file's id %d", w.Name, w.ID)
 		}
 		if !w.ClearContextDefault || w.InputSendDelaySeconds != defaultInputSendDelaySeconds {
@@ -197,6 +216,8 @@ func TestImportAccountData_BringsEverythingInAsTheAccountsOwn(t *testing.T) {
 		t.Errorf("Route %+v, want blocked in the account's supervisor", got["Route"])
 	case got["Fix"].WorkspaceID != site.ID || got["Fix"].Status != "completed" || got["Fix"].Body != "b":
 		t.Errorf("Fix %+v, want completed in the new site", got["Fix"])
+	case got["Route"].ID != fid(20) || got["Fix"].ID != fid(21):
+		t.Errorf("Route %d and Fix %d, want the file's ids kept", got["Route"].ID, got["Fix"].ID)
 	case got["Part"].ParentID != got["Fix"].ID || got["Part"].Status != "blocked":
 		t.Errorf("Part %+v, want blocked under Fix %d", got["Part"], got["Fix"].ID)
 	case got["Daily"].Status != "cron" || got["Daily"].CronSchedule != "0 9 * * *" || got["Daily"].WorkspaceID != fork.ID:
@@ -250,7 +271,7 @@ func TestImportAccountData_BringsEverythingInAsTheAccountsOwn(t *testing.T) {
 
 	var doc model.PanoDoc
 	e.db.Where("user_id = ?", impUser).Take(&doc)
-	if doc.ID == 5 || doc.Title != "Plan" || doc.ChecklistDone != 1 || doc.ChecklistTotal != 2 || doc.Excerpt == "" || doc.SizeBytes != len(doc.Markdown) || doc.Version != 1 {
+	if doc.ID != fid(5) || doc.Title != "Plan" || doc.ChecklistDone != 1 || doc.ChecklistTotal != 2 || doc.Excerpt == "" || doc.SizeBytes != len(doc.Markdown) || doc.Version != 1 {
 		t.Errorf("doc %+v", doc)
 	}
 	if ttl := doc.ExpiresAt.Sub(time.Now()); doc.TTLDays != PanoDefaultTTLDays || ttl < time.Duration(PanoDefaultTTLDays-1)*24*time.Hour {
@@ -262,6 +283,13 @@ func TestImportAccountData_BringsEverythingInAsTheAccountsOwn(t *testing.T) {
 	if setting.Value != `{"timeFormat":"24h"}` {
 		t.Errorf("settings %q, want the file's", setting.Value)
 	}
+
+	var last model.AccountImport
+	e.db.Where("user_id = ?", impUser).Take(&last)
+	if !last.ExportedAt.Equal(impExported) || last.Key != "" ||
+		last.Result != `{"workspaces":3,"tasks":6,"messages":2,"memories":2,"presets":3,"panoDocs":1,"settings":1,"unchanged":0}` {
+		t.Errorf("last import %+v, want the file's export time and what it brought", last)
+	}
 }
 
 func TestImportAccountData_TheFilesSupervisorComesInWhenTheAccountHasNone(t *testing.T) {
@@ -270,7 +298,7 @@ func TestImportAccountData_TheFilesSupervisorComesInWhenTheAccountHasNone(t *tes
 	file := importFile()
 	// No supervisor here, so nothing of it is the account's yet.
 	file.Presets = file.Presets[1:]
-	n, err := e.c.ImportAccountData(context.Background(), impUser, file)
+	n, err := e.c.ImportAccountData(context.Background(), impUser, "", file)
 	if err != nil {
 		t.Fatalf("ImportAccountData returned %v", err)
 	}
@@ -285,7 +313,7 @@ func TestImportAccountData_TheFilesSupervisorComesInWhenTheAccountHasNone(t *tes
 
 func TestImportAccountData_NoAccountIsNotFound(t *testing.T) {
 	e := newImportEnv(t, true, "")
-	if _, err := e.c.ImportAccountData(context.Background(), impUser+1, &entity.AccountExport{Version: entity.AccountExportVersion}); !errors.Is(err, base.ErrNotFound) {
+	if _, err := e.c.ImportAccountData(context.Background(), impUser+1, "", &entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: impExported}); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("ImportAccountData returned %v, want ErrNotFound", err)
 	}
 }
@@ -295,7 +323,7 @@ func TestImportAccountData_ARefusedFileWritesNothing(t *testing.T) {
 	e.image.EXPECT().ResizeBase64(gomock.Any(), 32, 32).Return("", nil).AnyTimes()
 	file := importFile()
 	file.Tasks[0].Status = "lost"
-	_, err := e.c.ImportAccountData(context.Background(), impUser, file)
+	_, err := e.c.ImportAccountData(context.Background(), impUser, "", file)
 	var refused *entity.AccountImportRefused
 	if !errors.As(err, &refused) {
 		t.Fatalf("ImportAccountData returned %v, want a refusal", err)
@@ -346,41 +374,41 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 	}{
 		{"another version", func(f *entity.AccountExport) { f.Version = 2 }, "it is a version 2 export; this server reads version 1"},
 		{"no file", func(f *entity.AccountExport) { *f = entity.AccountExport{} }, "it is not an AgentRQ data export"},
-		{"an id that is not one", func(f *entity.AccountExport) { f.Tasks[5].ParentID = -1 }, `task "No" has an id that is not one`},
+		{"an id that is not one", func(f *entity.AccountExport) { f.Tasks[5].ParentID = -1 }, `task "No" has an id that is not one AgentRQ made before the file was exported`},
 		{"an archived fork", func(f *entity.AccountExport) { f.Workspaces[1].ArchivedAt = &impAt }, `workspace "Site (fork)" is an archived fork`},
 		{"a fork of an archived workspace", func(f *entity.AccountExport) { f.Workspaces[2].ArchivedAt = &impAt }, `workspace "Site (fork)" is a fork of an archived workspace`},
 		{"a workspace with no id", func(f *entity.AccountExport) { f.Workspaces[1].ID = 0 }, "workspace 2 of the file has no id"},
 		{"a workspace twice", func(f *entity.AccountExport) { f.Workspaces = append(f.Workspaces, f.Workspaces[3]) }, `workspace "Notes" appears twice`},
 		{"two supervisors", func(f *entity.AccountExport) {
-			f.Workspaces = append(f.Workspaces, entity.AccountExportWorkspace{ID: 9, Name: "supervisor"})
+			f.Workspaces = append(f.Workspaces, entity.AccountExportWorkspace{ID: fid(9), Name: "supervisor"})
 		}, "it has 2 workspaces named supervisor that are not archived; rename or archive all but one, and export again"},
 		{"a workspace with no name", func(f *entity.AccountExport) { f.Workspaces[3].Name = " " }, "a workspace has no name"},
 		{"a fork's parent that cannot come in", func(f *entity.AccountExport) { f.Workspaces[2].Name = "" }, "a workspace has no name"},
 		{"a long workspace name", func(f *entity.AccountExport) { f.Workspaces[3].Name = strings.Repeat("é", 129) }, "the name is longer than 128 characters"},
 		{"a NUL in a workspace", func(f *entity.AccountExport) { f.Workspaces[3].Description = "a\x00b" }, `workspace "Notes" holds a NUL character`},
-		{"a fork of nothing", func(f *entity.AccountExport) { f.Workspaces[2].ForkOfID = 99 }, "is a fork of a workspace the file does not have"},
-		{"a fork of a fork", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = 3 }, `workspace "Notes" is a fork of a fork`},
-		{"a fork of itself", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = 4 }, `workspace "Notes" is a fork of a fork`},
-		{"a fork of the supervisor", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = 1 }, "is a fork of the supervisor workspace"},
+		{"a fork of nothing", func(f *entity.AccountExport) { f.Workspaces[2].ForkOfID = fid(99) }, "is a fork of a workspace the file does not have"},
+		{"a fork of a fork", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = fid(3) }, `workspace "Notes" is a fork of a fork`},
+		{"a fork of itself", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = fid(4) }, `workspace "Notes" is a fork of a fork`},
+		{"a fork of the supervisor", func(f *entity.AccountExport) { f.Workspaces[3].ForkOfID = fid(1) }, "is a fork of the supervisor workspace"},
 		{"a folder that is not absolute", func(f *entity.AccountExport) { f.Workspaces[3].WorkingDirectory = "notes" }, "working directory must be an absolute path"},
-		{"a preset of no workspace here", func(f *entity.AccountExport) { f.Presets[1].WorkspaceID = 99 }, `preset "Plan" belongs to a workspace the file does not have`},
-		{"a preset of a fork", func(f *entity.AccountExport) { f.Presets[1].WorkspaceID = 3 }, `preset "Plan" belongs to a fork, "Site (fork)"`},
+		{"a preset of no workspace here", func(f *entity.AccountExport) { f.Presets[1].WorkspaceID = fid(99) }, `preset "Plan" belongs to a workspace the file does not have`},
+		{"a preset of a fork", func(f *entity.AccountExport) { f.Presets[1].WorkspaceID = fid(3) }, `preset "Plan" belongs to a fork, "Site (fork)"`},
 		{"a preset name", func(f *entity.AccountExport) { f.Presets[1].Name = "a b" }, `preset "a b": preset name "a b" is not usable`},
 		{"a NUL in a preset", func(f *entity.AccountExport) { f.Presets[1].Body = "a\x00" }, `preset "Plan" holds a NUL character`},
 		{"a preset twice", func(f *entity.AccountExport) { f.Presets = append(f.Presets, f.Presets[4]) }, `preset "ship" appears twice`},
 		{"an account preset taken", func(f *entity.AccountExport) { f.Presets[0].Body = "Review it again" }, `preset "review": your account already has a preset by that name`},
-		{"a supervisor preset taken", func(f *entity.AccountExport) { f.Presets[2].Body = "Ship it now" }, `preset "ship": your supervisor workspace already has a preset by that name`},
+		{"a supervisor preset taken", func(f *entity.AccountExport) { f.Presets[2].Body = "Ship it now" }, `preset "ship": your workspace "supervisor" already has a preset by that name`},
 		{"too many presets", func(f *entity.AccountExport) {
 			for i := range MaxPresetsPerWorkspace {
-				f.Presets = append(f.Presets, entity.AccountExportPreset{WorkspaceID: 2, Name: fmt.Sprintf("p%d", i), Body: "b"})
+				f.Presets = append(f.Presets, entity.AccountExportPreset{WorkspaceID: fid(2), Name: fmt.Sprintf("p%d", i), Body: "b"})
 			}
 		}, "a workspace keeps up to 100 presets; the file brings more"},
 		{"a memory of no workspace", func(f *entity.AccountExport) { f.Memories[2].WorkspaceID = 0 }, `memory "memory.md" belongs to no workspace`},
-		{"a memory of a fork", func(f *entity.AccountExport) { f.Memories[2].WorkspaceID = 3 }, `memory "memory.md" belongs to a fork`},
+		{"a memory of a fork", func(f *entity.AccountExport) { f.Memories[2].WorkspaceID = fid(3) }, `memory "memory.md" belongs to a fork`},
 		{"a memory name", func(f *entity.AccountExport) { f.Memories[2].Name = "notes" }, `memory "notes": memory name "notes" is not usable`},
 		{"a NUL in a memory", func(f *entity.AccountExport) { f.Memories[2].Content = "\x00" }, `memory "memory.md" holds a NUL character`},
 		{"a memory twice", func(f *entity.AccountExport) { f.Memories = append(f.Memories, f.Memories[2]) }, `memory "memory.md" appears twice`},
-		{"a supervisor memory taken", func(f *entity.AccountExport) { f.Memories[0].Content = "# other" }, `memory "memory.md": your supervisor workspace already has a memory by that name`},
+		{"a supervisor memory taken", func(f *entity.AccountExport) { f.Memories[0].Content = "# other" }, `memory "memory.md": your workspace "supervisor" already has a memory by that name`},
 		{"a doc with no id", func(f *entity.AccountExport) { f.PanoDocs[0].ID = 0 }, `Pano doc " Plan " has no id`},
 		{"a doc twice", func(f *entity.AccountExport) { f.PanoDocs = append(f.PanoDocs, f.PanoDocs[0]) }, `Pano doc " Plan " appears twice`},
 		{"a doc with no title", func(f *entity.AccountExport) { f.PanoDocs[0].Title = "" }, "a Pano doc has no title"},
@@ -391,7 +419,7 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 		{"a NUL in a doc", func(f *entity.AccountExport) { f.PanoDocs[0].Title = "a\x00" }, "holds characters a doc cannot"},
 		{"a task with no id", func(f *entity.AccountExport) { f.Tasks[5].ID = 0 }, `task "No" has no id`},
 		{"a task twice", func(f *entity.AccountExport) { f.Tasks = append(f.Tasks, f.Tasks[5]) }, `task "No" appears twice`},
-		{"a task of no workspace here", func(f *entity.AccountExport) { f.Tasks[5].WorkspaceID = 99 }, `task "No" belongs to a workspace the file does not have`},
+		{"a task of no workspace here", func(f *entity.AccountExport) { f.Tasks[5].WorkspaceID = fid(99) }, `task "No" belongs to a workspace the file does not have`},
 		{"a long task title", func(f *entity.AccountExport) { f.Tasks[5].Title = strings.Repeat("t", 256) }, "the title is longer than 255 characters"},
 		{"a NUL in a task", func(f *entity.AccountExport) { f.Tasks[5].Body = "\x00" }, `task "No" holds a NUL character`},
 		{"a task status", func(f *entity.AccountExport) { f.Tasks[5].Status = "lost" }, `task "No": "lost" is not a task status`},
@@ -399,12 +427,13 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 		{"a task creator", func(f *entity.AccountExport) { f.Tasks[5].CreatedBy = "" }, `task "No": its creator and assignee are each human or agent`},
 		{"a schedule missing", func(f *entity.AccountExport) { f.Tasks[3].CronSchedule = "" }, `task "Daily" is scheduled with no schedule`},
 		{"a schedule wrong", func(f *entity.AccountExport) { f.Tasks[3].CronSchedule = "every day" }, `task "Daily": invalid cron schedule`},
-		{"a parent missing", func(f *entity.AccountExport) { f.Tasks[2].ParentID = 99 }, `task "Part" is a subtask of a task the file does not have`},
-		{"a parent elsewhere", func(f *entity.AccountExport) { f.Tasks[2].ParentID = 20 }, `task "Part" is a subtask of a task in another workspace`},
-		{"its own parent", func(f *entity.AccountExport) { f.Tasks[2].ParentID = 22 }, `task "Part" is its own ancestor`},
-		{"its own ancestor", func(f *entity.AccountExport) { f.Tasks[1].ParentID = 22 }, `task "Fix" is its own ancestor`},
+		{"a parent missing", func(f *entity.AccountExport) { f.Tasks[2].ParentID = fid(99) }, `task "Part" is a subtask of a task the file does not have`},
+		{"a parent elsewhere", func(f *entity.AccountExport) { f.Tasks[2].ParentID = fid(20) }, `task "Part" is a subtask of a task in another workspace`},
+		{"its own parent", func(f *entity.AccountExport) { f.Tasks[2].ParentID = fid(22) }, `task "Part" is its own ancestor`},
+		{"a parent refused", func(f *entity.AccountExport) { f.Tasks[1].Status = "lost" }, `task "Fix": "lost" is not a task status`},
+		{"its own ancestor", func(f *entity.AccountExport) { f.Tasks[1].ParentID = fid(22) }, `task "Fix" is its own ancestor`},
 		{"two runs at once", func(f *entity.AccountExport) {
-			f.Tasks = append(f.Tasks, entity.AccountExportTask{ID: 30, WorkspaceID: 2, ParentID: 21, Title: "Again", Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt})
+			f.Tasks = append(f.Tasks, entity.AccountExportTask{ID: fid(30), WorkspaceID: fid(2), ParentID: fid(21), Title: "Again", Status: "completed", CreatedBy: "human", Assignee: "agent", CreatedAt: impAt})
 		}, `task "Again": its parent has another subtask created at the same moment`},
 		{"a message's sender", func(f *entity.AccountExport) { f.Tasks[1].Messages[0].Sender = "system" }, `task "Fix": a message's sender is "system", not human or agent`},
 		{"a NUL in a message", func(f *entity.AccountExport) { f.Tasks[1].Messages[1].Text = "\x00" }, `task "Fix": a message holds a NUL character`},
@@ -436,9 +465,9 @@ func TestCheckAccountImport_RefusesWithEveryProblem(t *testing.T) {
 
 func TestCheckAccountImport_NamesSoManyProblemsAndCountsTheRest(t *testing.T) {
 	e := newImportEnv(t, true, "")
-	file := &entity.AccountExport{Version: entity.AccountExportVersion}
+	file := &entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: impExported}
 	for i := range entity.AccountImportMaxProblems + 7 {
-		file.Tasks = append(file.Tasks, entity.AccountExportTask{ID: int64(i + 1), WorkspaceID: 99, Title: fmt.Sprint(i)})
+		file.Tasks = append(file.Tasks, entity.AccountExportTask{ID: fid(int64(i + 1)), WorkspaceID: fid(99), Title: fmt.Sprint(i)})
 	}
 	_, err := e.c.CheckAccountImport(context.Background(), impUser, file)
 	var refused *entity.AccountImportRefused
@@ -452,7 +481,7 @@ func TestCheckAccountImport_NamesSoManyProblemsAndCountsTheRest(t *testing.T) {
 
 func TestCheckAccountImport_AStoredSettingTheFileAgreesWithIsNoChange(t *testing.T) {
 	e := newImportEnv(t, true, `{"timeFormat":"24h"}`)
-	file := &entity.AccountExport{Version: entity.AccountExportVersion, Settings: entity.AccountSettings{
+	file := &entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: impExported, Settings: entity.AccountSettings{
 		entity.SettingsDisplay: {entity.SettingTimeFormat: entity.TimeFormat24h},
 	}}
 	n, err := e.c.CheckAccountImport(context.Background(), impUser, file)
@@ -469,7 +498,7 @@ func TestCheckAccountImport_AStoredSettingTheFileAgreesWithIsNoChange(t *testing
 func TestCheckAccountImport_TheDefaultInTheFileIsNoClash(t *testing.T) {
 	e := newImportEnv(t, true, `{"timeFormat":"24h"}`)
 	// An export of an account that never set its clock says "browser".
-	file := &entity.AccountExport{Version: entity.AccountExportVersion, Settings: entity.AccountSettings{
+	file := &entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: impExported, Settings: entity.AccountSettings{
 		entity.SettingsDisplay: {entity.SettingTimeFormat: entity.TimeFormatBrowser},
 	}}
 	if n, err := e.c.CheckAccountImport(context.Background(), impUser, file); err != nil || n.Settings != 0 {
@@ -487,9 +516,9 @@ func TestCheckAccountImport_NoAccountIsNotFound(t *testing.T) {
 func TestCheckAccountImport_RefusesMemoriesWithNoRuleToCheckThem(t *testing.T) {
 	e := newImportEnv(t, true, "")
 	MemoryRule = nil
-	file := &entity.AccountExport{Version: entity.AccountExportVersion,
-		Workspaces: []entity.AccountExportWorkspace{{ID: 2, Name: "Site"}},
-		Memories:   []entity.AccountExportMemory{{WorkspaceID: 2, Name: "memory.md"}},
+	file := &entity.AccountExport{Version: entity.AccountExportVersion, ExportedAt: impExported,
+		Workspaces: []entity.AccountExportWorkspace{{ID: fid(2), Name: "Site"}},
+		Memories:   []entity.AccountExportMemory{{WorkspaceID: fid(2), Name: "memory.md"}},
 	}
 	_, err := e.c.CheckAccountImport(context.Background(), impUser, file)
 	var refused *entity.AccountImportRefused
