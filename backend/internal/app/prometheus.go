@@ -77,3 +77,17 @@ func prometheusFiber(c PrometheusConfig, reg *prometheus.Registry, registerer pr
 		Gatherer:    reg,
 	})}
 }
+
+// Read local counts at scrape time so Prometheus can sum instances.
+func registerConnectionGauges(reg prometheus.Registerer, streams, machines func() int) {
+	reg.MustRegister(
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "agentrq_mcp_connections",
+			Help: "Open workspace MCP agent streams on this instance.",
+		}, func() float64 { return float64(streams()) }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "agentrq_machine_connections",
+			Help: "Connected machine daemons on this instance.",
+		}, func() float64 { return float64(machines()) }),
+	)
+}

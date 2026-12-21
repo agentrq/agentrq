@@ -265,8 +265,8 @@ func clusterAppIn(t *testing.T, w *clusterWorld, dsn, upstream string) *App {
 // the database and the object store only. Another instance is in the live
 // list, at addresses that only record; the instance's own public address
 // records too. While it serves, the instance sends an event for an account
-// another instance owns, answers the Slack lookup, counts every instance's
-// streams for admin stats, beats and answers the members route, releases an
+// another instance owns, answers the Slack lookup, beats and answers the
+// members route, releases an
 // account, and is fenced; then it shuts down.
 func TestAClusterInstanceDialsOnlyPostgresAndS3(t *testing.T) {
 	dsn := freshPostgres(t)
@@ -342,11 +342,6 @@ ON CONFLICT (instance_id) DO UPDATE SET last_seen = now()`, peerPublic.addr(), p
 	ask, _ := json.Marshal(map[string]string{"path": "/slack/commands", "contentType": "application/x-www-form-urlencoded", "timestamp": ts, "signature": sig, "body": base64.StdEncoding.EncodeToString([]byte(body))})
 	if code, got := proxyCall(t, internal, http.MethodPost, internalapi.SlackAccountPath, "", ask); code != http.StatusOK || got != `{"account":"`+testClusterAccount+`"}` {
 		t.Errorf("slack lookup = %d %s", code, got)
-	}
-
-	// Admin counts, across instances.
-	if got := adminStats(t, a); !strings.Contains(got, `"cluster":{"instances":["agentrq-0"]`) {
-		t.Errorf("admin stats = %s", got)
 	}
 
 	// A release.

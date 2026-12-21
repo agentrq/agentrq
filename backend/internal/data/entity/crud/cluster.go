@@ -9,18 +9,6 @@ import (
 	"time"
 )
 
-// ClusterConnections are the agent streams open across the cluster, by
-// base62 user id as mcp.Manager.ConnectionsByUser keys them, and the
-// instances they were counted on.
-type ClusterConnections struct {
-	ByUser    map[string]int
-	Instances []string
-	Missing   []string
-	// Partial is true when an instance's count is stale, or the counts
-	// could not be read: ByUser then leaves out what they hold.
-	Partial bool
-}
-
 // The kinds of a ClusterNotice.
 const (
 	// ClusterNoticeEvent is a live event, for the account's open pages.

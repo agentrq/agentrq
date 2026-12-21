@@ -7,7 +7,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { apiPort, githubAppSlug, jwtSecret, rootToken, webPort } from './lib/settings.js'
+import { apiPort, githubAppSlug, jwtSecret, metricsToken, rootToken, webPort } from './lib/settings.js'
 
 // The suite runs its own backend and frontend, on ports of their own, so it
 // never talks to (or kills) the dev server somebody is already using on
@@ -65,6 +65,8 @@ export default defineConfig({
         PORT: String(apiPort),
         AGENTRQ_AUTH_ROOT_LOGIN_ENABLED: 'true',
         AGENTRQ_AUTH_ROOT_ACCESS_TOKEN: rootToken,
+        AGENTRQ_PROMETHEUS_ENABLED: 'true',
+        AGENTRQ_PROMETHEUS_TOKEN: metricsToken,
         // The server refuses to start without one; this one signs only the
         // run's own throwaway sessions.
         AGENTRQ_AUTH_JWT_SECRET: jwtSecret,

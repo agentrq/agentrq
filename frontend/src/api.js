@@ -1822,14 +1822,6 @@ export async function adminLogout() {
   await fetch(`${cleanBase}/auth/admin/logout`, { method: 'POST' });
 }
 
-// The operator's per-user figures; null once the admin session has ended.
-export async function fetchAdminStats() {
-  const res = await fetch(`${ADMIN_BASE_URL}/stats`);
-  if (res.status === 401) return null;
-  if (!res.ok) throw new Error('Failed to fetch admin stats');
-  return res.json();
-}
-
 // The built-in hooks every account can register; null once the admin session
 // has ended.
 export async function fetchAdminHooks() {

@@ -17,9 +17,6 @@ import (
 // reads 0 before its first count instead of being missing: a CounterVec
 // with no values yet is not exported at all.
 type Labels struct {
-	// StreamOps and StreamResults are the stream counts' op and result.
-	StreamOps     []string
-	StreamResults []string
 	// NoticeKinds × NoticeResults are the notices' kinds and results;
 	// FenceKind × FenceResults the fences', which have fewer.
 	NoticeKinds   []string
@@ -37,7 +34,6 @@ type Labels struct {
 // nothing.
 type Metrics struct {
 	refusals       *prometheus.CounterVec
-	streamCounts   *prometheus.CounterVec
 	slack          *prometheus.CounterVec
 	slackPaths     []string
 	releases       prometheus.Counter
@@ -69,15 +65,6 @@ func New(registerer prometheus.Registerer, l Labels) *Metrics {
 		Name: "agentrq_cluster_internal_refusals_total",
 		Help: "Internal calls refused, by reason: protocol, missing, time, skew, signature.",
 	}, []string{"reason"})
-	m.streamCounts = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "agentrq_cluster_stream_counts_total",
-		Help: "Agent stream counts in the shared database, by op and result: write, this instance's every 15 s; prune, after each write, of counts not written for 10 min; read, every instance's for admin stats; delete, this instance's at shutdown; each ok or error.",
-	}, []string{"op", "result"})
-	for _, op := range l.StreamOps {
-		for _, result := range l.StreamResults {
-			m.streamCounts.WithLabelValues(op, result)
-		}
-	}
 	m.slack = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_slack_requests_total",
 		Help: "Slack requests, by path, step and result. Step lookup, the cluster proxy asking which account a request acts for: account, none, unsigned, invalid, error. Step owner, a request on the public Slack routes: handled (its account the stamped one), none (it acts for no account), mismatch and unstamped (refused with 503, nothing run), unsigned, invalid, error.",
@@ -156,7 +143,7 @@ func New(registerer prometheus.Registerer, l Labels) *Metrics {
 		Name: "agentrq_cluster_notify_listening",
 		Help: "1 while the notification listener is connected and listening, else 0.",
 	})
-	registerer.MustRegister(m.refusals, m.streamCounts, m.slack, m.releases, m.claims, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener,
+	registerer.MustRegister(m.refusals, m.slack, m.releases, m.claims, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener,
 		m.heartbeats, m.lockHolder, m.publishes, m.fences, m.fencedGauge)
 	return m
 }

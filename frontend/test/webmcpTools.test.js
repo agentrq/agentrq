@@ -285,7 +285,6 @@ describe('parity with the interface', () => {
     // signed-in user's own account.
     adminLogin: 'takes the root access token; an operator page, not a user capability',
     adminLogout: 'ends the operator session above; the same non-grant',
-    fetchAdminStats: 'needs the operator session above; the same non-grant',
     fetchAdminHooks: 'needs the operator session above; the same non-grant',
     uploadAdminHook: 'needs the operator session above; the same non-grant',
     setAdminHookEnabled: 'needs the operator session above; the same non-grant',

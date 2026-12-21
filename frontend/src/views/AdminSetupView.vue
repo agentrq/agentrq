@@ -119,6 +119,6 @@ async function saveRegions() {
 }
 
 function finish() {
-  router.replace('/admin/stats')
+  router.replace('/admin/hooks')
 }
 </script>

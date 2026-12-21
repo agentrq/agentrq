@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -20,6 +21,7 @@ type Manager struct {
 	servers map[int64]*WorkspaceServer
 	newFn   func(workspaceID int64, userID string) *WorkspaceServer
 
+	openStreams  atomic.Int64
 	stopping     chan struct{} // closed by CloseQuestions
 	stoppingOnce sync.Once
 }
@@ -58,6 +60,7 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	srv = m.newFn(workspaceID, userID)
 	if srv != nil {
 		srv.stopping = m.stopping
+		srv.openStreams = &m.openStreams
 	}
 	m.servers[workspaceID] = srv
 	return srv
@@ -122,18 +125,9 @@ func (m *Manager) IsAgentConnected(workspaceID int64) bool {
 	return srv.IsAgentConnected()
 }
 
-// ConnectionsByUser counts the agent streams open on this instance, by the
-// owner of the workspace they are attached to. Owners with none are left out.
-func (m *Manager) ConnectionsByUser() map[string]int {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	counts := make(map[string]int)
-	for _, srv := range m.servers {
-		if n := srv.agentConnections.Load(); n > 0 {
-			counts[srv.userID] += int(n)
-		}
-	}
-	return counts
+// ConnectionCount includes requests still open after their server leaves the registry.
+func (m *Manager) ConnectionCount() int {
+	return int(m.openStreams.Load())
 }
 
 // SendPermissionVerdict dispatches a permission request verdict to the appropriate WorkspaceServer.

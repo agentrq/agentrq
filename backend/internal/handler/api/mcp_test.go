@@ -41,7 +41,6 @@ type fakeMCPManager struct {
 	connected   bool
 	supportStop bool
 	endsTurns   bool
-	connections map[string]int
 
 	removed []int64
 }
@@ -74,8 +73,6 @@ func (f *fakeMCPManager) AgentDraft(workspaceID, taskID int64) *agentlink.DraftS
 func (f *fakeMCPManager) AgentClient(workspaceID int64) *agentlink.ClientInfo { return f.client }
 
 func (f *fakeMCPManager) Agents(workspaceID int64) []agentlink.AgentState { return f.agents }
-
-func (f *fakeMCPManager) ConnectionsByUser() map[string]int { return f.connections }
 
 // fakeWorkspaceServer records what the handler asked a connected agent to do.
 //

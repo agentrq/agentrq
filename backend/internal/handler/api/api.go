@@ -24,7 +24,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/acpregistry"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
-	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterstatus"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	hookctrl "github.com/agentrq/agentrq/backend/internal/controller/hook"
@@ -58,9 +57,6 @@ type (
 		GoogleClientID string
 		TokenSvc       auth.TokenService
 		MCPManager     *mcpctrl.Manager
-		// ClusterConns counts agent streams on every instance; nil
-		// unless cluster mode is on, when admin stats count this one.
-		ClusterConns clusterconnections.Controller
 		// ClusterStatus is cluster mode as it is in effect here, for the
 		// admin; nil unless cluster mode is on, when its route is absent.
 		ClusterStatus clusterstatus.Controller
@@ -155,7 +151,6 @@ type (
 		googleClientID   string
 		tokenSvc         auth.TokenService
 		mcpManager       mcpManager
-		clusterConns     clusterconnections.Controller
 		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry
 		acpLookups       *machinectrl.LookupCache
@@ -217,7 +212,6 @@ func New(p Params) (Handler, error) {
 		googleClientID:   p.GoogleClientID,
 		tokenSvc:         p.TokenSvc,
 		mcpManager:       liveMCPManager{p.MCPManager},
-		clusterConns:     p.ClusterConns,
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
 		acpLookups:       machinectrl.NewLookupCache(machinectrl.LookupCacheTTL),

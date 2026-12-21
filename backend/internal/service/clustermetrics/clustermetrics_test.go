@@ -13,8 +13,6 @@ import (
 )
 
 var testLabels = Labels{
-	StreamOps:     []string{"write", "read"},
-	StreamResults: []string{"ok", "error"},
 	NoticeKinds:   []string{"event", "crud"},
 	NoticeResults: []string{"published", "applied"},
 	FenceKind:     "fence",
@@ -43,7 +41,6 @@ func TestEverySeriesStartsAtZero(t *testing.T) {
 	New(reg, testLabels)
 	got := families(t, reg)
 	for name, series := range map[string]int{
-		"agentrq_cluster_stream_counts_total":          4,
 		"agentrq_cluster_notify_total":                 5,
 		"agentrq_cluster_heartbeats_total":             2,
 		"agentrq_cluster_fences_total":                 2,
@@ -83,7 +80,6 @@ func TestEveryCountLands(t *testing.T) {
 	m.HookLabelReads()("known")
 	m.DaemonRefused()
 	m.Refused("time")
-	m.StreamCount("write", "ok")
 	m.SlackStep(SlackOwner)("/slack/events", "handled")
 	m.SlackStep(SlackLookup)("/slack/elsewhere", "none")
 
@@ -110,7 +106,6 @@ func TestEveryCountLands(t *testing.T) {
 		{m.labelReads.WithLabelValues("known"), 1},
 		{m.daemonRefusals, 1},
 		{m.refusals.WithLabelValues("time"), 1},
-		{m.streamCounts.WithLabelValues("write", "ok"), 1},
 		{m.slack.WithLabelValues("/slack/events", SlackOwner, "handled"), 1},
 		{m.slack.WithLabelValues("other", SlackLookup, "none"), 1},
 	} {
@@ -160,7 +155,6 @@ func TestWithoutARegistererNothingIsCounted(t *testing.T) {
 	m.HookLabelReads()("known")
 	m.DaemonRefused()
 	m.Refused("time")
-	m.StreamCount("write", "ok")
 	m.SlackStep(SlackOwner)("/slack/events", "handled")
 }
 

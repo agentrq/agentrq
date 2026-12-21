@@ -31,7 +31,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/claudeterminal"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusteraccounts"
-	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterstatus"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
@@ -795,6 +794,7 @@ func New(cfg Config) (*App, error) {
 		fiberApp.Use(sentryFiber()...)
 	}
 	if cfg.Prometheus.Enabled {
+		registerConnectionGauges(metricsRegisterer, mcpManager.ConnectionCount, machineRegistry.Count)
 		fiberApp.Use(prometheusFiber(cfg.Prometheus, metricsReg, metricsRegisterer)...)
 	}
 	fiberApp.Use(cors.New(cors.Config{
@@ -862,14 +862,6 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("mcp handler: %w", err)
 	}
 
-	// Cluster mode only: admin stats count the streams on every instance.
-	var clusterConns clusterconnections.Controller
-	var streamCounts *clusterconnections.Counts
-	if cfg.Cluster.Enabled {
-		streamCounts = newClusterConnections(cfg.Cluster, repo, mcpManager.ConnectionsByUser, clusterStats)
-		clusterConns = streamCounts
-	}
-
 	// Cluster mode only: the admin's read-only view of it. The live list
 	// is joined further down, so its read is bound late.
 	var cluster *clusterNode
@@ -881,7 +873,6 @@ func New(cfg Config) (*App, error) {
 	// API Handler
 	apiGroup := fiberApp.Group("/api/v1")
 	if _, err := handlerapi.New(handlerapi.Params{
-		ClusterConns:     clusterConns,
 		ClusterStatus:    clusterState,
 		Crud:             crudCtrl,
 		Auth:             authSvc,
@@ -1059,7 +1050,6 @@ func New(cfg Config) (*App, error) {
 				_ = cluster.listener.Close()
 			}
 		}()
-		cluster.counts = streamCounts
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
 		if err := joinClusterMembers(appCtx, cluster, db, cfg.Cluster); err != nil {

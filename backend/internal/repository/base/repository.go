@@ -141,11 +141,6 @@ type Repository interface {
 	SaveGitLabConnection(ctx context.Context, row model.GitLabConnection) error
 	RenewGitLabConnection(ctx context.Context, row model.GitLabConnection, oldRefresh string) (bool, error)
 	DeleteGitLabConnection(ctx context.Context, userID int64) error
-	// Cluster mode's agent stream counts, one row per instance.
-	SaveClusterStreamCount(ctx context.Context, row model.ClusterStreamCount) error
-	DeleteClusterStreamCount(ctx context.Context, instanceID string) error
-	DeleteClusterStreamCountsOlderThan(ctx context.Context, age time.Duration) error
-	ListClusterStreamCounts(ctx context.Context) ([]model.ClusterStreamCount, time.Time, error)
 	GetWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) (model.WorkspaceGitSync, error)
 	SaveWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
 	ListWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.WorkspaceGitSync, error)
@@ -336,7 +331,6 @@ type Repository interface {
 	RecordAvailableVersion(ctx context.Context, id int64, version string) error
 	RecordMachineVersion(ctx context.Context, id int64, version string) error
 	CountLiveSessionsByUser(ctx context.Context, userID int64) (map[int64]int, error)
-	CountOnlineMachinesPerUser(ctx context.Context, since time.Time) (map[int64]int, error)
 	ReconcileSessions(ctx context.Context, machineID int64, running []int64, startedAfter time.Time) error
 	SessionsOnMachine(ctx context.Context, machineID int64, ids []int64) ([]model.Session, error)
 	ResumeSession(ctx context.Context, id, machineID int64) (bool, error)

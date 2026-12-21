@@ -13,11 +13,9 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
-	zlog "github.com/rs/zerolog/log"
 )
 
 const (
@@ -82,7 +80,6 @@ func (h *handler) registerAdminRoutes(root fiber.Router) {
 	login.Post("/logout", h.adminLogout())
 
 	r := root.Group("/admin/v1", h.adminMiddleware())
-	r.Get("/stats", h.getAdminStats())
 	h.registerAdminHookRoutes(r)
 	h.registerAdminConfigRoutes(r)
 	h.registerAdminClusterRoutes(r)
@@ -183,27 +180,5 @@ func (h *handler) adminLogout() fiber.Handler {
 		}
 		h.setSession(c, _adminCookie, "", time.Now().Add(-time.Hour), h.adminCookiePath())
 		return c.JSON(fiber.Map{"status": "ok"})
-	}
-}
-
-// getAdminStats serves the operator's per-user figures: the MCP streams open
-// on this instance, or in cluster mode on every instance with a fresh count,
-// and the machines online.
-func (h *handler) getAdminStats() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		c.Set(_headerContentType, _mimeJSON)
-		ctx, cancel := newContext(c)
-		defer cancel()
-		machines, err := h.crud.CountOnlineMachinesPerUser(ctx)
-		if err != nil {
-			zlog.Error().Err(err).Msg("Failed to count online machines")
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			c.Status(status)
-			return c.Send(e)
-		}
-		if h.clusterConns != nil {
-			return c.Send(mapper.FromClusterAdminStatsToHTTPResponse(h.clusterConns.Count(ctx), machines))
-		}
-		return c.Send(mapper.FromAdminStatsToHTTPResponse(h.mcpManager.ConnectionsByUser(), machines))
 	}
 }

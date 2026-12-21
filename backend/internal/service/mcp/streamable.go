@@ -83,6 +83,8 @@ type StreamableHTTPOptions struct {
 	// proxy on the same machine brings in, and which no rebinding page can
 	// claim.
 	TrustedHost func(*http.Request) bool
+	// OnStreamChange counts accepted GET streams, +1 on attachment and -1 on return.
+	OnStreamChange func(delta int64)
 	// OnStreamOpen, when set, runs each time a session's client opens its
 	// push stream, once the stream carries messages: what the session could
 	// not be sent while it had none can go out then.
@@ -468,6 +470,10 @@ func (h *StreamableHTTPHandler) serveGET(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	defer sess.detachStandalone(st)
+	if change := h.opts.OnStreamChange; change != nil {
+		change(1)
+		defer change(-1)
+	}
 	// The stream holds what is pushed to it until open, so nothing else
 	// writes to w while its headers are set.
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
