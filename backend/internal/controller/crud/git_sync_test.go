@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -15,8 +17,6 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/fq"
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/gorm"
 )
 
 // fakePusher records each push, and answers as res and err say.
@@ -34,15 +35,17 @@ type fakePusher struct {
 	files  map[string][]byte
 	snap   gitsync.Snapshot
 	snaps  []gitsync.Snapshot
-	res    gitsync.Result
-	err    error
+	// message is the last push's commit message.
+	message string
+	res     gitsync.Result
+	err     error
 }
 
-func (f *fakePusher) Push(_ context.Context, t gitsync.Target, snap gitsync.Snapshot, _ string) (gitsync.Result, error) {
+func (f *fakePusher) Push(_ context.Context, t gitsync.Target, snap gitsync.Snapshot, message string) (gitsync.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pushes = append(f.pushes, t)
-	f.files, f.snap = snap.Files, snap
+	f.files, f.snap, f.message = snap.Files, snap, message
 	f.snaps = append(f.snaps, snap)
 	return f.res, f.err
 }
@@ -67,27 +70,11 @@ func (p *gitEvents) Publish(_ context.Context, req pubsub.PublishRequest) (*pubs
 	defer p.mu.Unlock()
 	if e, ok := req.Event.(entity.CRUDEvent); ok {
 		p.actions = append(p.actions, e.Action)
-		if e.Action == entity.ActionGitSyncPush || e.Action == entity.ActionTeamGitSyncPush {
+		if e.Action == entity.ActionGitSyncPush {
 			p.outcomes = append(p.outcomes, e.SubAction)
 		}
 	}
 	return &pubsub.PublishResponse{}, nil
-}
-
-// teamCount records a count of the Teams add-on's under the server's team
-// action of its name, and a push's outcome.
-func (p *gitEvents) teamCount(_ context.Context, c addon.Count) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, a := range []entity.Action{entity.ActionTeamGitSyncSave, entity.ActionTeamGitSyncPush} {
-		if a.String() != c.Action {
-			continue
-		}
-		p.actions = append(p.actions, a)
-		if a == entity.ActionTeamGitSyncPush {
-			p.outcomes = append(p.outcomes, c.Outcome)
-		}
-	}
 }
 
 // pushOutcomes are the outcomes the pushes so far were counted under.
@@ -98,20 +85,19 @@ func (p *gitEvents) pushOutcomes() []string {
 }
 
 type gitSyncEnv struct {
-	*teamSkillEnv
+	*skillEnv
 	pusher *fakePusher
 	github *fakeGitHubApp
 	gitlab *fakeGitLabApp
 	events *gitEvents
-	// tg is the Teams add-on's team workspace git sync, over the
-	// controller's adapters as the server wires it.
-	tg teamgit.Controller
+	// group is the add-on that takes part in Git Sync.
+	group *groupGitSync
 }
 
 func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 	t.Helper()
-	e := newTeamSkillEnv(t)
-	if err := e.db.AutoMigrate(&model.Memory{}, &model.WorkspaceGitSync{}, &model.TeamWorkspaceGitSync{}); err != nil {
+	e := newSkillEnv(t)
+	if err := e.db.AutoMigrate(&model.Memory{}, &model.WorkspaceGitSync{}); err != nil {
 		t.Fatal(err)
 	}
 	gh := &fakeGitHubApp{tokens: map[int64]error{}}
@@ -119,25 +105,136 @@ func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 	p := &fakePusher{res: gitsync.Result{Changed: true, Commit: "c1", URL: "https://example/c1"}}
 	ev := &gitEvents{}
 	e.c.githubApp, e.c.gitlabApp, e.c.tokenKey, e.c.gitSync, e.c.pubsub = gh, gl, testTokenKey, p, ev
-	// The Teams add-on takes part as the server wires it with Teams on.
-	g := &gitSyncEnv{teamSkillEnv: e, pusher: p, github: gh, gitlab: gl, events: ev}
-	e.c.gitSyncAddOns = gitSyncAddOns(g.teamGitSync())
-	g.tg = teamgit.New(teamgit.Params{
-		Store: base.TeamStore(&realDB{db: e.db}), NextID: e.c.idgen.NextID, GitTarget: AddOnGitTarget,
-		GitRepositories: AddOnGitRepositories(func() AddOnGitRepositoryLister { return e.c }), GitSyncChanged: e.c.GitSyncChanged,
-		Count: ev.teamCount,
-	})
+	g := &gitSyncEnv{skillEnv: e, pusher: p, github: gh, gitlab: gl, events: ev, group: newGroupGitSync()}
+	e.c.gitSyncAddOns = gitSyncAddOns(g.groupPart())
 	return g
 }
 
-// teamGitSync is the Teams add-on's part in Git Sync, as the server wires
-// it with Teams on.
-func (e *gitSyncEnv) teamGitSync() []GitSyncAddOn {
-	return []GitSyncAddOn{{Name: "addon_teams_teams", GitSync: teamparts.GitSync(base.TeamStore(&realDB{db: e.db}), func(ctx context.Context, skillID int64) ([]addon.SkillFile, error) {
-		return e.ts.GitFiles(ctx, skillID)
-	}, func(ctx context.Context, userID, teamID int64, outcome string) {
-		e.events.teamCount(ctx, addon.Count{Action: entity.ActionTeamGitSyncPush.String(), UserID: userID, Outcome: outcome})
-	})}}
+// groupPart is the group add-on's part in Git Sync, as the server takes it.
+func (e *gitSyncEnv) groupPart() []GitSyncAddOn {
+	return []GitSyncAddOn{{Name: "group", GitSync: e.group.part()}}
+}
+
+// groupGitSync is an add-on's part in Git Sync as a group's is: the
+// workspaces a member's change reaches, the skills it gives a workspace's
+// push, and syncs of its own, which record how their pushes went. A read
+// fails with what failing holds for it: "workspaces", "skills",
+// "targets", "snapshot", "record" or "failed".
+type groupGitSync struct {
+	mu sync.Mutex
+	// reached are the workspaces each account's change reaches.
+	reached map[int64][]int64
+	// skills are what each workspace's push is given.
+	skills map[int64][]addon.GitSkill
+	// targets are its own syncs; reach the accounts whose change pushes
+	// each, by its ID, and targetSkills what each pushes.
+	targets      []addon.GitTarget
+	reach        map[int64][]int64
+	targetSkills map[int64][]addon.GitSkill
+	// failed are the accounts one of whose syncs' last push failed.
+	failed  []int64
+	pushed  []string
+	failing map[string]error
+}
+
+func newGroupGitSync() *groupGitSync {
+	return &groupGitSync{reached: map[int64][]int64{}, skills: map[int64][]addon.GitSkill{}, reach: map[int64][]int64{},
+		targetSkills: map[int64][]addon.GitSkill{}, failing: map[string]error{}}
+}
+
+// fail makes the reads of what fail with err; nil makes them work again.
+func (g *groupGitSync) fail(what string, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failing[what] = err
+}
+
+// target is the group's sync of that ID as it stands.
+func (g *groupGitSync) target(id int64) addon.GitTarget {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, t := range g.targets {
+		if t.ID == id {
+			return t
+		}
+	}
+	return addon.GitTarget{}
+}
+
+// pushes are the outcomes the group's own pushes were counted under.
+func (g *groupGitSync) pushes() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.pushed)
+}
+
+func (g *groupGitSync) part() *addon.GitSync {
+	return &addon.GitSync{
+		Workspaces: func(_ context.Context, userID int64) ([]int64, error) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			return g.reached[userID], g.failing["workspaces"]
+		},
+		Skills: func(_ context.Context, _, workspaceID int64) ([]addon.GitSkill, error) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			return g.skills[workspaceID], g.failing["skills"]
+		},
+		Targets: func(_ context.Context, userID int64) ([]addon.GitTarget, error) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			var out []addon.GitTarget
+			for _, t := range g.targets {
+				if slices.Contains(g.reach[t.ID], userID) {
+					out = append(out, t)
+				}
+			}
+			return out, g.failing["targets"]
+		},
+		Snapshot: func(_ context.Context, t addon.GitTarget) ([]addon.GitSkill, error) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			return g.targetSkills[t.ID], g.failing["snapshot"]
+		},
+		Record: func(_ context.Context, t addon.GitTarget) error {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if err := g.failing["record"]; err != nil {
+				return err
+			}
+			for i := range g.targets {
+				if g.targets[i].ID == t.ID {
+					g.targets[i] = t
+				}
+			}
+			return nil
+		},
+		Pushed: func(_ context.Context, _ addon.GitTarget, outcome string) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			g.pushed = append(g.pushed, outcome)
+		},
+		Failed: func(context.Context) ([]int64, error) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			return slices.Clone(g.failed), g.failing["failed"]
+		},
+		HasFailed: func(_ context.Context, userID int64) (bool, error) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			return slices.Contains(g.failed, userID), g.failing["failed"]
+		},
+	}
+}
+
+// groupSkill is a skill of the group's, under its folder, with one file
+// that names both.
+func groupSkill(folder, name string, id int64, at time.Time) addon.GitSkill {
+	body := md(name, "About "+name+" in "+folder+".")
+	return addon.GitSkill{Folder: folder, Name: name, ID: id, UpdatedAt: at, FileCount: 1, TotalBytes: len(body),
+		Files: func(context.Context) ([]addon.SkillFile, error) {
+			return []addon.SkillFile{{Path: "SKILL.md", Content: []byte(body)}}, nil
+		}}
 }
 
 func (e *gitSyncEnv) install(t *testing.T, account string, id int64) {
@@ -196,8 +293,9 @@ func TestGitSync_PushesSkillsAndMemory(t *testing.T) {
 	e.save(t, skWS, "deploy", "SKILL.md", md("deploy", "Deploys."))
 	e.save(t, skWS, "deploy", "refs/steps.md", "step one")
 	e.save(t, skWS2, "elsewhere", "SKILL.md", md("elsewhere", "Not on here."))
-	e.mustCreate(t, "team-only")
-	e.mustCreate(t, "deploy-team")
+	at := time.Unix(1700000000, 0)
+	e.group.skills[skWS] = []addon.GitSkill{groupSkill("g1", "team-only", 1, at), groupSkill("g1", "deploy-team", 2, at)}
+	e.group.skills[skWS2] = []addon.GitSkill{groupSkill("g1", "not-on-here", 3, at)}
 	e.remember(t, "memory.md", "index", 0)
 	e.remember(t, "deploy-notes.md", "linked from memory.md", 0)
 	e.remember(t, "a/b", "not a file name", 0)
@@ -214,7 +312,7 @@ func TestGitSync_PushesSkillsAndMemory(t *testing.T) {
 		t.Fatalf("pushed to %+v", got)
 	}
 	files := e.pusher.files
-	mine, team := ".agentrq/skills/"+monoflake.ID(skUser).String(), ".agentrq/skills/"+monoflake.ID(tkBackend).String()
+	mine, team := ".agentrq/skills/"+monoflake.ID(skUser).String(), ".agentrq/skills/g1"
 	memories := ".agentrq/memories/" + monoflake.ID(skUser).String() + "/" + monoflake.ID(skWS).String()
 	if string(files[memories+"/memory.md"]) != "index" || string(files[memories+"/deploy-notes.md"]) != "linked from memory.md" || string(files[mine+"/deploy/refs/steps.md"]) != "step one" || files[team+"/team-only/SKILL.md"] == nil {
 		t.Fatalf("files %v", keys(files))
@@ -226,9 +324,9 @@ func TestGitSync_PushesSkillsAndMemory(t *testing.T) {
 		t.Fatalf("files %v", keys(files))
 	}
 	snap := e.pusher.snap
-	// The team skill is listed as the teams' part, which is on.
-	if !slices.Contains(snap.Skills, gitsync.Entry{ID: "team-only", Path: team + "/team-only", By: "addon_teams_teams"}) || !slices.Equal(snap.Contributors, []string{"addon_teams_teams"}) {
-		t.Fatalf("the team skill and contributors: %+v, %v", snap.Skills, snap.Contributors)
+	// The add-on's skill is listed as its part, which is on.
+	if !slices.Contains(snap.Skills, gitsync.Entry{ID: "team-only", Path: team + "/team-only", By: "group"}) || !slices.Equal(snap.Contributors, []string{"group"}) {
+		t.Fatalf("the add-on's skill and contributors: %+v, %v", snap.Skills, snap.Contributors)
 	}
 	if snap.ID != monoflake.ID(skWS).String() || len(snap.Skills) != 3 || !slices.Contains(snap.Skills, gitsync.Entry{ID: "deploy", Path: mine + "/deploy"}) ||
 		len(snap.Memory) != 2 || snap.Memory[1] != (gitsync.Entry{ID: strings.TrimPrefix(memories, ".agentrq/memories/") + "/memory.md", Path: memories + "/memory.md"}) {
@@ -271,7 +369,8 @@ func TestGitSync_PushesSkillsAndMemory(t *testing.T) {
 }
 
 // Shared with a team, the push holds each member's memory the workspace
-// reads, under their own id, and a teammate's change pushes it.
+// reads, under their own id, and a teammate's change the add-on says
+// reaches it pushes it.
 func TestGitSync_TeamMemory(t *testing.T) {
 	e := newGitSyncEnv(t)
 	e.install(t, "acme", 9)
@@ -301,7 +400,9 @@ func TestGitSync_TeamMemory(t *testing.T) {
 		t.Fatalf("files %v", keys(f))
 	}
 
-	// The teammate's memory changes: their queued change pushes the sync.
+	// The teammate's memory changes: their queued change pushes the sync,
+	// which the add-on says their change reaches.
+	e.group.reached[skOther] = []int64{skWS, skForgn, skWS2}
 	if _, err := e.c.repository.SaveMemory(e.ctx, model.Memory{ID: 901, UserID: skOther, WorkspaceID: skForgn, Name: "memory.md", Content: "theirs v2", Version: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +655,7 @@ func TestGitSync_Queue(t *testing.T) {
 	}
 
 	// The failed syncs unread at start.
-	failTeamSQL(e.db, "query", "FROM `workspace_git_syncs`", 0)
+	failSQL(e.db, "query", "FROM `workspace_git_syncs`", 0)
 	if err := e.c.StartGitSync(stopped); err == nil {
 		t.Fatal("failed syncs unread")
 	}
@@ -589,7 +690,7 @@ func TestGitSync_Worker(t *testing.T) {
 	}
 
 	// A listing that fails is logged, and the worker goes on.
-	failTeamSQL(e.db, "query", "FROM `workspace_git_syncs`", 0)
+	failSQL(e.db, "query", "FROM `workspace_git_syncs`", 0)
 	q.pops = []fakePop{{data: account(skUser)}, {err: fq.ErrClosed}}
 	e.c.runGitSync(e.ctx)
 
@@ -709,13 +810,17 @@ func TestGitSync_Failures(t *testing.T) {
 	for _, tc := range []struct{ name, kind, sql string }{
 		{"memories", "query", "FROM `memories`"},
 		{"skills", "query", "FROM `skills`"},
-		{"team skills", "row", "opted_in"},
+		{"an add-on's skills", "", ""},
 		{"skill files", "query", "FROM `skill_files`"},
 		{"installations", "query", "FROM `github_installations`"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := setup(t)
-			failTeamSQL(e.db, tc.kind, tc.sql, 0)
+			if tc.sql == "" {
+				e.group.fail("skills", errors.New("injected failure"))
+			} else {
+				failSQL(e.db, tc.kind, tc.sql, 0)
+			}
 			if got := lastError(t, e); !strings.Contains(got, "injected failure") {
 				t.Fatalf("error %q", got)
 			}
@@ -750,14 +855,14 @@ func TestGitSync_Failures(t *testing.T) {
 		if _, err := e.c.SaveGitSync(e.ctx, entity.SaveGitSyncRequest{WorkspaceID: skWS, UserID: skUserStr, Provider: "gitlab", Repo: "g/p"}); err != nil {
 			t.Fatal(err)
 		}
-		failTeamSQL(e.db, "query", "FROM `gitlab_connections`", 0)
+		failSQL(e.db, "query", "FROM `gitlab_connections`", 0)
 		if got := lastError(t, e); !strings.Contains(got, "injected failure") {
 			t.Fatalf("error %q", got)
 		}
 	})
 	t.Run("reads and writes of the sync", func(t *testing.T) {
 		e := setup(t)
-		failTeamSQL(e.db, "query", "FROM `workspace_git_syncs`", 0)
+		failSQL(e.db, "query", "FROM `workspace_git_syncs`", 0)
 		if _, err := e.c.GetGitSync(e.ctx, e.syncReq()); err == nil {
 			t.Error("get")
 		}
@@ -798,17 +903,18 @@ func TestGitSync_ClusterRetriesOnJoinOnly(t *testing.T) {
 	e := newGitSyncEnv(t)
 	for _, row := range []any{
 		&model.WorkspaceGitSync{ID: 77, UserID: skOther, WorkspaceID: skForgn, Provider: "github", Repo: "o/r", Branch: "agentrq", LastError: "rate limited"},
-		&model.TeamWorkspaceGitSync{ID: 78, TeamID: 1, TeamWorkspaceID: 5, UserID: skUser, Provider: "github", Repo: "o/t", Branch: "agentrq", LastError: "boom"},
 	} {
 		if err := e.db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
+	// skUser's failed push is of one of the add-on's own syncs.
+	e.group.failed = []int64{skUser}
 	ctx, stop := context.WithCancel(e.ctx)
 	t.Cleanup(stop)
 	node := func() (Controller, *fakeFQ) {
 		q := &fakeFQ{}
-		return New(Params{Repository: e.c.repository, GitSync: e.pusher, GitQueue: q, GitSyncRetryOnJoin: true, GitSyncAddOns: e.teamGitSync()}), q
+		return New(Params{Repository: e.c.repository, GitSync: e.pusher, GitQueue: q, GitSyncRetryOnJoin: true, GitSyncAddOns: e.groupPart()}), q
 	}
 	a, qa := node()
 	b, qb := node()
@@ -825,7 +931,7 @@ func TestGitSync_ClusterRetriesOnJoinOnly(t *testing.T) {
 	if len(qa.queued())+len(qb.queued()) != 0 {
 		t.Fatalf("queued at start: %v and %v", qa.queued(), qb.queued())
 	}
-	// The proxy routes skOther to a and skUser, by a team workspace, to b;
+	// The proxy routes skOther to a and skUser, by the add-on's sync, to b;
 	// an account with no failed sync is left alone.
 	for _, join := range []struct {
 		n       Controller
@@ -851,7 +957,7 @@ func TestGitSync_ClusterRetriesOnJoinOnly(t *testing.T) {
 
 	// A read that fails queues nothing, and says so; the next join reads
 	// again.
-	failTeamSQL(e.db, "query", "FROM `addon_teams_workspace_git_syncs`", 0)
+	e.group.fail("failed", errors.New("injected failure"))
 	if queued, err := b.GitSyncJoined(ctx, skUser+1000); queued || err == nil {
 		t.Fatalf("a failed read: %v, %v", queued, err)
 	}
@@ -905,5 +1011,215 @@ func TestGitSync_AnAddOnsSkills(t *testing.T) {
 	}
 	if snap := e.pusher.snap; len(snap.Contributors) != 0 || snap.Files[".agentrq/skills/kit/lint/SKILL.md"] != nil {
 		t.Fatalf("with no add-on: %v %v", keys(snap.Files), snap.Contributors)
+	}
+}
+
+// groupTarget is the group's sync 1, of its scope 50, which skUser set and
+// skOther's changes reach too, pushing its skill team-only.
+func (e *gitSyncEnv) groupTarget() {
+	g := e.group
+	g.targets = []addon.GitTarget{{ID: 1, Group: 7, Scope: 50, UserID: skUser, Provider: "github", Repo: "acme/skills", Branch: "agentrq",
+		ClaimID: "claim-50", Description: "Skills of a group.", Message: "Sync group skills"}}
+	g.reach[1] = []int64{skUser, skOther}
+	g.targetSkills[1] = []addon.GitSkill{groupSkill("g50", "team-only", 1, time.Unix(1700000000, 0))}
+}
+
+// An add-on's own sync pushes the skills it gives, under their folders, as
+// the account that set it, with its claim and message, after a change of
+// any account it says the sync reaches; nothing changed, it pushes
+// nothing. Its pushes are recorded and counted as the add-on's, and a
+// refusal pushes nothing and is what the sync reads.
+func TestGitSync_AnAddOnsOwnSync(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "Acme", 9)
+	e.groupTarget()
+	g := e.group
+
+	if err := e.c.handleGitSync(e.ctx, skUser); err != nil || e.pusher.count() != 1 {
+		t.Fatalf("push: %v, %d pushes", err, e.pusher.count())
+	}
+	if got := e.pusher.pushes[0]; got.Repo != "acme/skills" || got.Branch != "agentrq" || got.Token != "wtok-9-skills" || e.pusher.message != "Sync group skills" {
+		t.Fatalf("pushed to %+v with %q", got, e.pusher.message)
+	}
+	folder := ".agentrq/skills/g50"
+	if files := e.pusher.files; len(files) != 1 || files[folder+"/team-only/SKILL.md"] == nil {
+		t.Fatalf("files %v", keys(files))
+	}
+	if snap := e.pusher.snap; snap.ID != "claim-50" || len(snap.Skills) != 1 || len(snap.Memory) != 0 || !slices.Equal(snap.Contributors, []string{"group"}) {
+		t.Fatalf("snapshot %+v", snap)
+	}
+	if got := g.target(1); got.LastCommit != "c1" || got.LastURL != "https://example/c1" || got.Digest == "" || got.LastError != "" || got.LastSyncedAt == nil {
+		t.Fatalf("recorded %+v", got)
+	}
+	// Its pushes are the add-on's to count, not a workspace's.
+	if !slices.Equal(g.pushes(), []string{addon.GitPushSuccess}) || len(e.events.pushOutcomes()) != 0 {
+		t.Fatalf("counted %v, and as a workspace's %v", g.pushes(), e.events.pushOutcomes())
+	}
+
+	// Nothing changed: no push. A new skill, after another account's
+	// change it reaches: pushed. An account it does not reach: no push.
+	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != 1 {
+		t.Fatalf("unchanged: %v, %d pushes", err, e.pusher.count())
+	}
+	g.mu.Lock()
+	g.targetSkills[1] = append(g.targetSkills[1], groupSkill("g50", "second", 2, time.Unix(1700000000, 0)))
+	g.mu.Unlock()
+	if err := e.c.handleGitSync(e.ctx, skUser+1000); err != nil || e.pusher.count() != 1 {
+		t.Fatalf("an account it does not reach: %v, %d pushes", err, e.pusher.count())
+	}
+	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != 2 || e.pusher.files[folder+"/second/SKILL.md"] == nil {
+		t.Fatalf("another account's change: %v, %d pushes", err, e.pusher.count())
+	}
+
+	// Refused: nothing pushed, and the refusal is what it records.
+	g.fail("snapshot", &addon.Refusal{Status: http.StatusConflict, Message: "the account that set this sync left"})
+	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != 2 {
+		t.Fatalf("refused: %v, %d pushes", err, e.pusher.count())
+	}
+	if got := g.target(1); got.LastError != "the account that set this sync left" {
+		t.Fatalf("after a refusal it records %+v", got)
+	}
+	if got := g.pushes(); !slices.Equal(got, []string{addon.GitPushSuccess, addon.GitPushSuccess, addon.GitPushFailed}) {
+		t.Fatalf("counted %v", got)
+	}
+}
+
+// Two syncs of an add-on, each with a skill of one name, pushing to one
+// branch: each pushes its own folder, so neither overwrites the other's.
+func TestGitSync_AnAddOnsSyncsShareABranch(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "Acme", 9)
+	e.groupTarget()
+	g := e.group
+	at := time.Unix(1700000000, 0)
+	second := g.targets[0]
+	second.ID, second.Scope, second.ClaimID = 2, 52, "claim-52"
+	g.targets = append(g.targets, second)
+	g.reach[2] = []int64{skUser}
+	g.targetSkills[1] = []addon.GitSkill{groupSkill("g50", "deploy", 1, at)}
+	g.targetSkills[2] = []addon.GitSkill{groupSkill("g52", "deploy", 2, at)}
+	if err := e.c.handleGitSync(e.ctx, skUser); err != nil || e.pusher.count() != 2 {
+		t.Fatalf("push: %v, %d pushes", err, e.pusher.count())
+	}
+	pushed := map[string][]byte{}
+	for _, snap := range e.pusher.snaps {
+		for p, c := range snap.Files {
+			if prev, ok := pushed[p]; ok && string(prev) != string(c) {
+				t.Fatalf("two syncs pushed different %s", p)
+			}
+			pushed[p] = c
+		}
+	}
+	if !strings.Contains(string(pushed[".agentrq/skills/g50/deploy/SKILL.md"]), "in g50.") || !strings.Contains(string(pushed[".agentrq/skills/g52/deploy/SKILL.md"]), "in g52.") || len(pushed) != 2 {
+		t.Fatalf("pushed %v", keys(pushed))
+	}
+}
+
+func TestGitSync_AnAddOnsSyncFailures(t *testing.T) {
+	setup := func(t *testing.T) *gitSyncEnv {
+		e := newGitSyncEnv(t)
+		e.install(t, "acme", 9)
+		e.groupTarget()
+		return e
+	}
+	for _, what := range []string{"workspaces", "targets"} {
+		t.Run("its "+what+" unread", func(t *testing.T) {
+			e := setup(t)
+			e.group.fail(what, errors.New("injected failure"))
+			if err := e.c.handleGitSync(e.ctx, skUser); err == nil || e.pusher.count() != 0 {
+				t.Fatalf("a queued sync: %v, %d pushes", err, e.pusher.count())
+			}
+		})
+	}
+	t.Run("its skills unread", func(t *testing.T) {
+		e := setup(t)
+		e.group.fail("snapshot", errors.New("injected failure"))
+		if err := e.c.handleGitSync(e.ctx, skUser); err != nil || e.pusher.count() != 0 {
+			t.Fatalf("a queued sync: %v, %d pushes", err, e.pusher.count())
+		}
+		if got := e.group.target(1); !strings.Contains(got.LastError, "injected failure") {
+			t.Fatalf("it records %+v", got)
+		}
+	})
+	t.Run("a push whose result cannot be stored still answers", func(t *testing.T) {
+		e := setup(t)
+		e.group.fail("record", errors.New("injected failure"))
+		job := e.c.pushGitJob(e.ctx, addOnGitJob(e.c.gitSyncAddOns[0], e.group.target(1)))
+		if job.LastCommit != "c1" || job.target.Scope != 50 || job.target.LastCommit != "c1" {
+			t.Errorf("the push answered %+v", job)
+		}
+	})
+}
+
+// A target an add-on's sync is saved with is checked as a workspace's is,
+// its refusal one the add-on passes on.
+func TestAddOnGitTarget(t *testing.T) {
+	if repo, branch, err := AddOnGitTarget("github", " acme/skills.git ", ""); err != nil || repo != "acme/skills" || branch != DefaultGitSyncBranch {
+		t.Fatalf("a good target: %q %q %v", repo, branch, err)
+	}
+	var rf *addon.Refusal
+	if _, _, err := AddOnGitTarget("svn", "a/b", ""); !errors.As(err, &rf) || rf.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("an unknown host: %v", err)
+	}
+}
+
+// failSQL makes the statements of kind ("query" or "row") whose SQL holds
+// text fail, after letting the first skip of them through.
+func failSQL(db *gorm.DB, kind, text string, skip int) {
+	seen := 0
+	fail := func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), text) {
+			if seen++; seen > skip {
+				_ = tx.AddError(errors.New("injected failure on " + text))
+			}
+		}
+	}
+	name := fmt.Sprintf("test:sql:%s:%s:%d", kind, text, time.Now().UnixNano())
+	if kind == "row" {
+		_ = db.Callback().Row().After("gorm:row").Register(name, fail)
+		return
+	}
+	_ = db.Callback().Query().After("gorm:query").Register(name, fail)
+}
+
+// The accounts an add-on's syncs failed to push for are queued at start
+// with the server's own, once each, and a join asks the add-ons that can
+// tell; a failed read of them fails the start.
+func TestGitSync_StartQueuesAnAddOnsFailedSyncs(t *testing.T) {
+	e := newGitSyncEnv(t)
+	if err := e.db.Create(&model.WorkspaceGitSync{ID: 77, UserID: skOther, WorkspaceID: skForgn, Provider: "github", Repo: "o/r", Branch: "agentrq", LastError: "rate limited"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	e.group.failed = []int64{skOther, skUser}
+	// An add-on with no syncs of its own is passed over.
+	e.c.gitSyncAddOns = gitSyncAddOns(append([]GitSyncAddOn{{Name: "kit", GitSync: &addon.GitSync{}}}, e.groupPart()...))
+	q := &fakeFQ{}
+	ctx, stop := context.WithCancel(e.ctx)
+	t.Cleanup(stop)
+	e.c.gitQueue, e.c.gitSyncNotify = q, make(chan struct{}, 1)
+	if err := e.c.StartGitSync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.queued(); !slices.Equal(got, []int64{skUser, skOther}) {
+		t.Fatalf("queued at start %v", got)
+	}
+	if queued, err := e.c.GitSyncJoined(ctx, skUser+1000); queued || err != nil {
+		t.Fatalf("the join of an account with none: %v, %v", queued, err)
+	}
+	e.group.fail("failed", errors.New("injected failure"))
+	if err := e.c.StartGitSync(ctx); err == nil {
+		t.Fatal("an add-on's failed syncs unread")
+	}
+}
+
+// An add-on that gives a workspace no skills is listed with its push all
+// the same: its part is on.
+func TestGitSync_AnAddOnWithNoSkills(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "acme", 9)
+	e.c.gitSyncAddOns = gitSyncAddOns([]GitSyncAddOn{{Name: "quiet", GitSync: &addon.GitSync{}}})
+	e.saveGitHub(t)
+	if got := e.pusher.snap.Contributors; !slices.Equal(got, []string{"quiet"}) {
+		t.Fatalf("contributors %v", got)
 	}
 }

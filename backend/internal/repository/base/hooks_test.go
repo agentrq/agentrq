@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +18,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -88,19 +85,18 @@ func (r *hookRec) hooks() addon.Hooks {
 	}
 }
 
-// hooked is a repository on every table, the Teams add-on's among them, its
-// add-on's hooks rec; a second add-on with no hooks runs nothing, and the
-// Teams add-on's run last, as it registers after them.
+// hooked is a repository on every table of the server's, its add-on's hooks
+// rec; another add-on, registered before it, has no hooks and runs nothing.
 func hooked(t *testing.T, rec *hookRec) (*gorm.DB, Repository) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "hooks.db")+"?_pragma=foreign_keys(1)"), &gorm.Config{TranslateError: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(append(model.Migrated(), teammodel.Models()...)...); err != nil {
+	if err := db.AutoMigrate(model.Migrated()...); err != nil {
 		t.Fatal(err)
 	}
-	SetHooks([]addon.Hooks{{}, rec.hooks(), teamrepo.Hooks()})
+	SetHooks([]addon.Hooks{{}, rec.hooks()})
 	t.Cleanup(func() { SetHooks(nil) })
 	for _, w := range []model.Workspace{{ID: 100, UserID: 10, Name: "api"}, {ID: 101, UserID: 10, Name: "web"}} {
 		if err := db.Create(&w).Error; err != nil {
@@ -164,7 +160,7 @@ func TestTaskHooks(t *testing.T) {
 	if got := rec.took(); got != "TaskChanged 3/10/100 three notstarted true" {
 		t.Errorf("a rolled back create ran %q", got)
 	}
-	if n := countTeamRows(db, &model.Task{}, "id = 3"); n != 0 {
+	if n := countRows(db, &model.Task{}, "id = 3"); n != 0 {
 		t.Error("a refused store left its task")
 	}
 
@@ -240,7 +236,7 @@ func TestTaskMovedHooks(t *testing.T) {
 	if got := rec.took(); got != "TaskMoved 1/10/101 notstarted from 100" {
 		t.Errorf("a refused move ran %q", got)
 	}
-	if n := countTeamRows(db, &model.Task{}, "id = 1 AND workspace_id = 100"); n != 1 {
+	if n := countRows(db, &model.Task{}, "id = 1 AND workspace_id = 100"); n != 1 {
 		t.Error("a refused move moved the task")
 	}
 	if _, err := r.MergeForkIntoParent(ctx, 102, 100); !errors.Is(err, errHook) {
@@ -329,7 +325,7 @@ func TestWorkspaceHooks(t *testing.T) {
 		}
 		rec.took()
 	}
-	if n := countTeamRows(db, &model.Workspace{}, "id = 102"); n != 1 {
+	if n := countRows(db, &model.Workspace{}, "id = 102"); n != 1 {
 		t.Error("a refused delete deleted the workspace")
 	}
 	rec.fail = ""
@@ -341,117 +337,38 @@ func TestWorkspaceHooks(t *testing.T) {
 	}
 }
 
-func TestTeamHooks(t *testing.T) {
+// Deleting a Pano doc runs PanoDocDeleted in its transaction, then
+// PanoDocUnshared with team 0: the doc left every team it was shared with.
+// Either refusing refuses the delete.
+func TestPanoDocDeleteHooks(t *testing.T) {
 	rec := &hookRec{}
 	db, r := hooked(t, rec)
 	ctx := context.Background()
-	first := model.TeamMember{ID: 1, TeamID: 1, UserID: 10, CreatedAt: teamT0}
-	if err := r.CreateTeam(ctx, model.Team{ID: 1, Name: "core", CreatedAt: teamT0}, first, 0, act()); err != nil {
-		t.Fatal(err)
-	}
-	db.Create(&model.TeamMember{ID: 2, TeamID: 1, UserID: 11})
-	db.Create(&model.PanoDoc{ID: 7, UserID: 10, Title: "plan", ExpiresAt: teamT0.Add(time.Hour)})
-	db.Create(&model.PanoDoc{ID: 8, UserID: 10, Title: "notes", ExpiresAt: teamT0.Add(time.Hour)})
-	v := int64(1)
-	share := func(hide bool) model.WorkspaceShare {
-		return model.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: 100, UserID: 10, HideTasks: hide, CreatedAt: teamT0, UpdatedAt: teamT0}
-	}
-	var err error
-	if _, v, err = r.SetWorkspaceShare(ctx, share(false), sharedIn(), testIDs, v, act()); err != nil || rec.took() != "" {
-		t.Fatalf("sharing: %v", err)
-	}
-	rec.fail = "WorkspaceUnshared"
-	if _, _, err := r.SetWorkspaceShare(ctx, share(true), sharedIn(), testIDs, v, act()); !errors.Is(err, errHook) {
-		t.Errorf("a refused hiding: %v", err)
-	}
-	if _, err := r.DeleteWorkspaceShare(ctx, 100, 1, 10, v, act(), TeamSkillCopies{}); !errors.Is(err, errHook) {
-		t.Errorf("a refused unsharing: %v", err)
-	}
-	rec.fail = ""
-	rec.took()
-	if _, v, err = r.SetWorkspaceShare(ctx, share(true), sharedIn(), testIDs, v, act()); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.took(); got != "WorkspaceUnshared 1 100 10; after WorkspaceUnshared" {
-		t.Errorf("hiding its tasks ran %q", got)
-	}
-	// Saved again with its tasks held back, or shared anew so, it runs none.
-	if _, v, err = r.SetWorkspaceShare(ctx, share(true), sharedIn(), testIDs, v, act()); err != nil || rec.took() != "" {
-		t.Fatalf("saving it hidden again: %v", err)
-	}
-	if err := db.Create(&model.Workspace{ID: 103, UserID: 10, Name: "docs"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	hidden := share(true)
-	hidden.WorkspaceID = 103
-	if _, v, err = r.SetWorkspaceShare(ctx, hidden, sharedIn(), testIDs, v, act()); err != nil || rec.took() != "" {
-		t.Fatalf("sharing it hidden: %v", err)
-	}
-	if v, err = r.DeleteWorkspaceShare(ctx, 100, 1, 10, v, act(), TeamSkillCopies{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.took(); got != "WorkspaceUnshared 1 100 10; after WorkspaceUnshared" {
-		t.Errorf("unsharing ran %q", got)
-	}
-
-	for _, id := range []int64{7, 8} {
-		if _, v, err = r.SetPanoDocShare(ctx, model.PanoDocShare{ID: testIDs(), DocID: id, TeamID: 1, UserID: 10, CreatedAt: teamT0}, v, act()); err != nil {
+	expires := time.Now().Add(time.Hour)
+	for _, d := range []model.PanoDoc{{ID: 7, UserID: 10, Title: "plan", ExpiresAt: expires}, {ID: 8, UserID: 10, Title: "notes", ExpiresAt: expires}} {
+		if err := db.Create(&d).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	rec.fail = "PanoDocUnshared"
-	if _, err := r.DeletePanoDocShare(ctx, 7, 1, 10, v, act()); !errors.Is(err, errHook) {
-		t.Errorf("a refused doc unsharing: %v", err)
+	for _, fail := range []string{"PanoDocDeleted", "PanoDocUnshared"} {
+		rec.fail = fail
+		if _, err := r.DeletePanoDoc(ctx, 10, 7); !errors.Is(err, errHook) {
+			t.Errorf("%s refusing: %v", fail, err)
+		}
+		rec.took()
 	}
 	rec.fail = ""
-	rec.took()
-	if v, err = r.DeletePanoDocShare(ctx, 7, 1, 10, v, act()); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.took(); got != "PanoDocUnshared 1 7; after PanoDocUnshared" {
-		t.Errorf("unsharing a doc ran %q", got)
+	if n := countRows(db, &model.PanoDoc{}, "id = 7"); n != 1 {
+		t.Error("a refused delete deleted the doc")
 	}
 	if _, err := r.DeletePanoDoc(ctx, 10, 8); err != nil {
 		t.Fatal(err)
 	}
-	// The add-ons hear the delete, the Teams add-on dropping the doc's
-	// shares, then that it left every team.
 	if got := rec.took(); got != "PanoDocDeleted 8; PanoDocUnshared 0 8; after PanoDocDeleted; after PanoDocUnshared" {
 		t.Errorf("deleting a doc ran %q", got)
 	}
-	var shares int64
-	db.Model(&model.PanoDocShare{}).Where("doc_id = ?", 8).Count(&shares)
-	if shares != 0 {
-		t.Errorf("a deleted doc kept %d shares", shares)
-	}
-
-	rec.fail = "MemberLeaving"
-	if _, _, _, err := r.RemoveTeamMember(ctx, 1, 11, 11, v, act(), 0, TeamSkillCopies{}); !errors.Is(err, errHook) {
-		t.Errorf("a refused leaving: %v", err)
-	}
-	rec.fail = ""
-	rec.took()
-	if v, _, _, err = r.RemoveTeamMember(ctx, 1, 10, 11, v, act(), 0, TeamSkillCopies{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.took(); got != "MemberLeaving 1 10 11; after MemberLeaving" {
-		t.Errorf("removing ran %q", got)
-	}
-	rec.fail = "TeamDeleting"
-	if _, err := r.DeleteTeam(ctx, 1, 10, v, act(), TeamSkillCopies{}); !errors.Is(err, errHook) {
-		t.Errorf("a refused team delete: %v", err)
-	}
-	rec.fail = ""
-	rec.took()
-	// The last member leaving deletes the team.
-	if _, deleted, _, err := r.RemoveTeamMember(ctx, 1, 10, 10, v, act(), testIDs(), TeamSkillCopies{}); err != nil || !deleted {
-		t.Fatalf("the last leaving: %v, %v", deleted, err)
-	}
-	if got := rec.took(); got != "MemberLeaving 1 10 10; TeamDeleting 1; after MemberLeaving; after TeamDeleting" {
-		t.Errorf("the last leaving ran %q", got)
-	}
-	if !slices.Contains([]int64{0}, countTeamRows(db, &model.Team{}, "id = 1")) {
-		t.Error("the team is still there")
+	if n := countRows(db, &model.PanoDoc{}, "id = 8"); n != 0 {
+		t.Error("the doc is still there")
 	}
 }
 

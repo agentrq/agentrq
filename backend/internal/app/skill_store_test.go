@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"reflect"
 	"testing"
 
@@ -37,22 +38,22 @@ type fakeSkillCrud struct {
 
 	// team is the team skill of every name, nil for none; teamWorkspaces
 	// the team workspaces the workspace is shared into.
-	team               *entity.TeamSkill
-	teamWorkspaces     []entity.TeamWorkspaceRef
-	teamSkills         []entity.TeamSkill
+	team               *teamentity.TeamSkill
+	teamWorkspaces     []teamentity.TeamWorkspaceRef
+	teamSkills         []teamentity.TeamSkill
 	teamErr, teamOpErr error
 	teamListErr        error
-	teamSaved          []entity.SaveWorkspaceTeamSkillFileRequest
+	teamSaved          []teamentity.SaveWorkspaceTeamSkillFileRequest
 	teamCalls          []string
 	gone               bool
 }
 
-func (f *fakeSkillCrud) ListWorkspaceTeamSkills(_ context.Context, req entity.WorkspaceTeamSkillsRequest) (*entity.WorkspaceTeamSkillsResponse, error) {
+func (f *fakeSkillCrud) ListWorkspaceTeamSkills(_ context.Context, req teamentity.WorkspaceTeamSkillsRequest) (*teamentity.WorkspaceTeamSkillsResponse, error) {
 	f.teamCalls = append(f.teamCalls, fmt.Sprintf("list %s %v", req.Query, req.OnlyOn))
-	return &entity.WorkspaceTeamSkillsResponse{Skills: f.teamSkills, TeamWorkspaces: f.teamWorkspaces}, f.teamListErr
+	return &teamentity.WorkspaceTeamSkillsResponse{Skills: f.teamSkills, TeamWorkspaces: f.teamWorkspaces}, f.teamListErr
 }
 
-func (f *fakeSkillCrud) GetWorkspaceTeamSkill(_ context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.TeamSkill, error) {
+func (f *fakeSkillCrud) GetWorkspaceTeamSkill(_ context.Context, req teamentity.WorkspaceTeamSkillRequest) (*teamentity.TeamSkill, error) {
 	f.teamCalls = append(f.teamCalls, "get "+req.Name)
 	if f.teamErr != nil {
 		return nil, f.teamErr
@@ -63,31 +64,31 @@ func (f *fakeSkillCrud) GetWorkspaceTeamSkill(_ context.Context, req entity.Work
 	return f.team, nil
 }
 
-func (f *fakeSkillCrud) GetWorkspaceTeamSkillFile(_ context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.TeamSkillFileResponse, error) {
+func (f *fakeSkillCrud) GetWorkspaceTeamSkillFile(_ context.Context, req teamentity.WorkspaceTeamSkillRequest) (*teamentity.TeamSkillFileResponse, error) {
 	f.teamCalls = append(f.teamCalls, "file "+req.Name+"/"+req.Path)
 	if f.teamOpErr != nil {
 		return nil, f.teamOpErr
 	}
-	return &entity.TeamSkillFileResponse{Skill: *f.team, File: entity.TeamSkillFile{Content: "team " + req.Path, Version: 5}}, nil
+	return &teamentity.TeamSkillFileResponse{Skill: *f.team, File: teamentity.SkillFile{Content: "team " + req.Path, Version: 5}}, nil
 }
 
-func (f *fakeSkillCrud) SaveWorkspaceTeamSkillFile(_ context.Context, req entity.SaveWorkspaceTeamSkillFileRequest) (*entity.TeamSkillFileResponse, error) {
+func (f *fakeSkillCrud) SaveWorkspaceTeamSkillFile(_ context.Context, req teamentity.SaveWorkspaceTeamSkillFileRequest) (*teamentity.TeamSkillFileResponse, error) {
 	f.teamSaved = append(f.teamSaved, req)
 	if f.teamOpErr != nil {
 		return nil, f.teamOpErr
 	}
-	return &entity.TeamSkillFileResponse{File: entity.TeamSkillFile{Version: 6}}, nil
+	return &teamentity.TeamSkillFileResponse{File: teamentity.SkillFile{Version: 6}}, nil
 }
 
-func (f *fakeSkillCrud) DeleteWorkspaceTeamSkill(_ context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.OptOutTeamSkillResponse, error) {
+func (f *fakeSkillCrud) DeleteWorkspaceTeamSkill(_ context.Context, req teamentity.WorkspaceTeamSkillRequest) (*teamentity.OptOutTeamSkillResponse, error) {
 	f.teamCalls = append(f.teamCalls, "optOut "+req.Name)
 	if f.teamOpErr != nil {
 		return nil, f.teamOpErr
 	}
-	return &entity.OptOutTeamSkillResponse{Deleted: f.gone}, nil
+	return &teamentity.OptOutTeamSkillResponse{Deleted: f.gone}, nil
 }
 
-func (f *fakeSkillCrud) DeleteWorkspaceTeamSkillFile(_ context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.TeamSkill, error) {
+func (f *fakeSkillCrud) DeleteWorkspaceTeamSkillFile(_ context.Context, req teamentity.WorkspaceTeamSkillRequest) (*teamentity.TeamSkill, error) {
 	f.teamCalls = append(f.teamCalls, "deleteFile "+req.Name+"/"+req.Path)
 	return f.team, f.teamOpErr
 }

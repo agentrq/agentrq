@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -30,7 +30,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 )
 
 // parts is an add-on with a part of every kind, which records what the
@@ -360,9 +359,7 @@ func TestAddOnReservedSeats(t *testing.T) {
 		t.Errorf("a failing add-on: %v", err)
 	}
 	// The Teams add-on reserves its open invitations' addresses.
-	ctrl := gomock.NewController(t)
-	repo := mock_repository.NewMockRepository(ctrl)
-	repo.EXPECT().InvitedEmails(gomock.Any(), now).Return([]string{"z@example.com"}, nil)
+	repo := teamPartsRepo{at: now, emails: []string{"z@example.com"}}
 	if got, err := addOnCrud([]builtAddOn{{name: "teams", parts: teamparts.Parts(repo)}}).ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "z@example.com" {
 		t.Errorf("the team invitations: %v, %v", got, err)
 	}
@@ -378,16 +375,14 @@ func TestAddOnConsentLabels(t *testing.T) {
 	if len(c.ConsentLabels) != 1 || c.ConsentLabels[0].Find != "board" {
 		t.Errorf("labels %+v", c.ConsentLabels)
 	}
-	ctrl := gomock.NewController(t)
-	repo := mock_repository.NewMockRepository(ctrl)
-	repo.EXPECT().ListWorkspaceTeamNames(gomock.Any(), int64(42)).Return([]base.WorkspaceTeamName{{WorkspaceID: 1, TeamName: "Acme"}, {WorkspaceID: 2, TeamName: "Ops"}, {WorkspaceID: 1, TeamName: "Beta"}}, nil)
+	repo := teamPartsRepo{userID: 42, names: []teamrepo.WorkspaceTeamName{{WorkspaceID: 1, TeamName: "Acme"}, {WorkspaceID: 2, TeamName: "Ops"}, {WorkspaceID: 1, TeamName: "Beta"}}}
 	team := teamparts.Parts(repo).ConsentLabels
 	names, err := team.Labels(ctx, 42)
 	if err != nil || team.Unnamed != "a team" || team.Find != "team" || strings.Join(names[1], ",") != "Acme,Beta" || strings.Join(names[2], ",") != "Ops" {
 		t.Errorf("team labels %v, %v, %+v", names, err, team)
 	}
 	boom := errors.New("boom")
-	repo.EXPECT().ListWorkspaceTeamNames(gomock.Any(), int64(42)).Return(nil, boom)
+	team = teamparts.Parts(teamPartsRepo{userID: 42, err: boom}).ConsentLabels
 	if _, err := team.Labels(ctx, 42); !errors.Is(err, boom) {
 		t.Errorf("a failed read: %v", err)
 	}
@@ -611,7 +606,7 @@ func TestAddOnWorkspaceSkills(t *testing.T) {
 // registered, under its name; Teams is one.
 func TestAddOnGitSync(t *testing.T) {
 	kit := &addon.GitSync{}
-	got := addOnGitSync([]builtAddOn{{name: "a"}, {name: "kit", parts: addon.Parts{GitSync: kit}}, {name: "teams", parts: addon.Parts{GitSync: teamparts.GitSync(base.TeamStore(nil), nil, nil)}}})
+	got := addOnGitSync([]builtAddOn{{name: "a"}, {name: "kit", parts: addon.Parts{GitSync: kit}}, {name: "teams", parts: addon.Parts{GitSync: teamparts.GitSync(teamStore(nil), nil, nil)}}})
 	if len(got) != 2 || got[0].Name != "kit" || got[0].GitSync != kit || got[1].Name != "teams" || got[1].Workspaces == nil || got[1].Failed == nil {
 		t.Fatalf("git sync parts %+v", got)
 	}

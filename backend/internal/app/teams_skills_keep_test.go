@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package crud
+package app
 
 import (
 	"errors"
@@ -11,10 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 )
 
@@ -25,20 +26,17 @@ import (
 func keepEnv(t *testing.T) (*teamSkillEnv, map[string]int64) {
 	t.Helper()
 	e := newTeamSkillEnv(t)
-	if err := e.db.AutoMigrate(&model.PanoDocShare{}, &model.MemoryExclusion{}, &model.TeamInvitation{}, &model.TeamWorkspaceGitSync{}); err != nil {
-		t.Fatal(err)
-	}
 	ids := map[string]int64{}
 	for _, name := range []string{"deploy", "lint", "fresh", "gone"} {
 		ids[name] = e.mustCreate(t, name).Skill.ID
 	}
-	notes, err := e.ts.SaveWorkspaceTeamSkillFile(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.SaveWorkspaceTeamSkillFileRequest{
+	notes, err := e.ts.SaveWorkspaceTeamSkillFile(entity.WithOrigin(e.ctx, entity.OriginMCP), teamentity.SaveWorkspaceTeamSkillFileRequest{
 		WorkspaceID: skWS2, UserID: skUserStr, Name: "notes", Content: md("notes", "About notes."), TeamWorkspaceID: tkDocs})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ids["notes"] = notes.Skill.ID
-	if _, err := e.ts.SetWorkspaceTeamSkill(e.ctx, entity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: ids["gone"]}); err != nil {
+	if _, err := e.ts.SetWorkspaceTeamSkill(e.ctx, teamentity.SetWorkspaceTeamSkillRequest{WorkspaceID: skWS, UserID: skUserStr, SkillID: ids["gone"]}); err != nil {
 		t.Fatal(err)
 	}
 	ids["own deploy"] = e.save(t, skWS3, "deploy", skill.FileName, md("deploy", "About deploy.")).Skill.ID
@@ -48,20 +46,20 @@ func keepEnv(t *testing.T) (*teamSkillEnv, map[string]int64) {
 
 func (e *teamSkillEnv) leave(user int64, keep teamrepo.SkillCopies) ([]string, error) {
 	var version int64
-	e.db.Model(&model.Team{}).Where("id = ?", tkTeam).Pluck("version", &version)
+	e.db.Model(&teammodel.Team{}).Where("id = ?", tkTeam).Pluck("version", &version)
 	step := teamrepo.KeepStep(teamrepo.SkillsLeaving{TeamID: tkTeam, UserID: user}, keep, e.accounts)
-	_, _, blobs, err := base.TeamStore(&realDB{db: e.db}).RemoveTeamMember(e.ctx, tkTeam, user, user, version, model.TeamManagementActivity{ID: e.c.idgen.NextID(), CreatedAt: time.Now()}, e.c.idgen.NextID(), step)
+	_, _, blobs, err := teamStore(sqliteConn{e.db}).RemoveTeamMember(e.ctx, tkTeam, user, user, version, teammodel.TeamManagementActivity{ID: e.ids.NextID(), CreatedAt: time.Now()}, e.ids.NextID(), step)
 	return blobs, err
 }
 
 // copyNames is the names of a plan's new account skills, sorted, and how
-// many files they have.
-func copyNames(keep teamrepo.SkillCopies) ([]string, int) {
+// many files they have, as the Teams add-on had the server write them.
+func (e *teamSkillEnv) copyNames(keep teamrepo.SkillCopies) ([]string, int) {
 	var names []string
 	files := 0
 	for _, w := range keep.Skills {
-		rows := w.Rows.(writtenSkill)
-		names, files = append(names, rows.skill.Name), files+len(rows.files)
+		s := e.written[w.ID]
+		names, files = append(names, s.Name), files+len(s.Files)
 	}
 	slices.Sort(names)
 	return names, files
@@ -90,7 +88,7 @@ func (e *teamSkillEnv) accountFile(t *testing.T, user int64, name string) string
 		First(&f).Error; err != nil {
 		t.Fatalf("%s's SKILL.md: %v", name, err)
 	}
-	b, err := e.c.skillStorage.LoadRaw(f.StorageID)
+	b, err := e.files.LoadRaw(f.StorageID)
 	if err != nil {
 		t.Fatalf("%s's blob: %v", name, err)
 	}
@@ -107,7 +105,7 @@ func TestKeepTeamSkills_LeavingAndTheLastMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names, files := copyNames(keep)
+	names, files := e.copyNames(keep)
 	if !slices.Equal(names, []string{"fresh", "lint-backend", "notes"}) || len(written) != 3 || files != 3 {
 		t.Fatalf("the copies are %v, %d blobs, %d files; want fresh, lint-backend and notes", names, len(written), files)
 	}
@@ -131,7 +129,7 @@ func TestKeepTeamSkills_LeavingAndTheLastMember(t *testing.T) {
 		t.Errorf("the renamed copy's SKILL.md is %q", body)
 	}
 	var choices int64
-	e.db.Model(&model.TeamSkillChoice{}).Where("workspace_id = ?", skWS).Count(&choices)
+	e.db.Model(&teammodel.TeamSkillChoice{}).Where("workspace_id = ?", skWS).Count(&choices)
 	if choices != 0 {
 		t.Errorf("alpha keeps %d choices of a team it left", choices)
 	}
@@ -149,13 +147,13 @@ func TestKeepTeamSkills_LeavingAndTheLastMember(t *testing.T) {
 		t.Errorf("Bob kept %v, want deploy, lint, fresh and gone", got)
 	}
 	var left int64
-	e.db.Model(&model.TeamSkill{}).Count(&left)
+	e.db.Model(&teammodel.TeamSkill{}).Count(&left)
 	if left != 0 || len(blobs) != 5 {
 		t.Errorf("%d team skills stay, and %d blobs are to purge; want none and the five team files", left, len(blobs))
 	}
 	e.ts.PurgeTeamSkillBlobs(blobs)
 	for _, b := range blobs {
-		if _, err := e.c.skillStorage.LoadRaw(b); err == nil {
+		if _, err := e.files.LoadRaw(b); err == nil {
 			t.Errorf("team blob %s was not purged", b)
 		}
 	}
@@ -178,12 +176,12 @@ func TestKeepTeamSkills_ChangesAndNames(t *testing.T) {
 	if _, err := e.agentSave(skWS, skUserStr, "fresh", "", md("fresh", "Changed."), ptr(1)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.leave(skUser, keep); !errors.Is(err, base.ErrTeamSkillsChanged) {
+	if _, err := e.leave(skUser, keep); !errors.Is(err, teamrepo.ErrSkillsChanged) {
 		t.Errorf("leaving on a plan from before a team skill changed: %v", err)
 	}
 	keep, _, _ = e.ts.PlanKeep(e.ctx, sel)
 	e.save(t, skWS3, "fresh", skill.FileName, md("fresh", "Mine now."))
-	if _, err := e.leave(skUser, keep); !errors.Is(err, base.ErrTeamSkillsChanged) {
+	if _, err := e.leave(skUser, keep); !errors.Is(err, teamrepo.ErrSkillsChanged) {
 		t.Errorf("leaving on a plan from before a name was taken: %v", err)
 	}
 
@@ -197,7 +195,7 @@ func TestKeepTeamSkills_ChangesAndNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names, _ := copyNames(keep); !slices.Equal(names, []string{"fresh-backend", "lint-backend-2", "notes-docs"}) {
+	if names, _ := e.copyNames(keep); !slices.Equal(names, []string{"fresh-backend", "lint-backend-2", "notes-docs"}) {
 		t.Errorf("the copies are %v", names)
 	}
 	if _, err := e.leave(skUser, keep); err != nil {
@@ -223,16 +221,16 @@ func TestKeepTeamSkills_Failures(t *testing.T) {
 		{"reading an own name", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "`skills`", 0) }},
 		{"listing an own skill's files", func(e *teamSkillEnv) { failTeamSQL(e.db, "query", "skill_files", 2) }},
 		{"reading a blob", func(e *teamSkillEnv) {
-			var f model.TeamSkillFile
+			var f teammodel.TeamSkillFile
 			e.db.Joins("JOIN addon_teams_skills ON addon_teams_skills.id = addon_teams_skill_files.skill_id AND addon_teams_skills.name = ?", "notes").First(&f)
-			_ = e.c.skillStorage.Delete(f.StorageID)
+			_ = e.files.Delete(f.StorageID)
 		}},
 		{"renaming a copy", func(e *teamSkillEnv) {
-			var f model.TeamSkillFile
+			var f teammodel.TeamSkillFile
 			e.db.Joins("JOIN addon_teams_skills ON addon_teams_skills.id = addon_teams_skill_files.skill_id AND addon_teams_skills.name = ?", "lint").First(&f)
-			_ = e.c.skillStorage.Save(f.StorageID, "bm8gZnJvbnRtYXR0ZXI=") // "no frontmatter"
+			_ = e.files.Save(f.StorageID, "bm8gZnJvbnRtYXR0ZXI=") // "no frontmatter"
 		}},
-		{"writing a blob", func(e *teamSkillEnv) { e.c.skillStorage = &failingStorage{Service: e.c.skillStorage, failAfter: 1} }},
+		{"writing a blob", func(e *teamSkillEnv) { e.files.Service = &failingStorage{Service: e.disk, failAfter: 1} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := keepEnv(t)
@@ -241,9 +239,7 @@ func TestKeepTeamSkills_Failures(t *testing.T) {
 			if _, _, err := e.ts.PlanKeep(e.ctx, sel); err == nil {
 				t.Error("the plan did not fail")
 			}
-			if fs, ok := e.c.skillStorage.(*failingStorage); ok {
-				e.c.skillStorage = fs.Service
-			}
+			e.files.Service = e.disk
 			if n := e.blobs(t); n > before {
 				t.Errorf("a failed plan left %d blobs, %d before", n, before)
 			}

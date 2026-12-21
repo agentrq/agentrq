@@ -7,10 +7,8 @@ package agentworkspace
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/golang/mock/gomock"
@@ -18,7 +16,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -43,13 +40,6 @@ const (
 
 var errRepo = errors.New("database unavailable")
 
-// What the agent of a team workspace reads, as the Teams add-on's parts word it.
-const (
-	errTeammateMemoryReadOnly err = "a teammate's memory is read-only: save to your own memory instead"
-	errNotTeammate            err = "no team this workspace is shared with has that workspace: load memory.md for the ones it has"
-	teamIndexHeader               = "This is a shared team memory for this workspace, each user's agent built its own memory:"
-)
-
 // memoryOf is ws's memory as the app builds it: under the workspace's owner,
 // and its parent's for a fork.
 func memoryOf(t *testing.T, repo base.Repository, ids *countingIDs, ws int64) Memory {
@@ -58,7 +48,7 @@ func memoryOf(t *testing.T, repo base.Repository, ids *countingIDs, ws int64) Me
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(Deps{Repo: repo, IDs: ids, SharedMemory: teamparts.Parts(repo).WorkspaceMemory}, ws, w.ContentID(), monoflake.ID(w.UserID).String(), w).Memory()
+	return New(Deps{Repo: repo, IDs: ids}, ws, w.ContentID(), monoflake.ID(w.UserID).String(), w).Memory()
 }
 
 // A fork's agent reads its parent's memory.md, and what it saves is the
@@ -125,7 +115,7 @@ func TestAForksMemoryIsItsParents(t *testing.T) {
 func TestWorkspaceMemoryReportsStorageFailures(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
-	m := New(Deps{Repo: repo, IDs: &countingIDs{}, SharedMemory: teamparts.Parts(repo).WorkspaceMemory}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
+	m := New(Deps{Repo: repo, IDs: &countingIDs{}}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
 
 	repo.EXPECT().GetMemory(gomock.Any(), memUser, memParent, "MEMORY.md").Return(model.Memory{}, errRepo)
@@ -138,101 +128,128 @@ func TestWorkspaceMemoryReportsStorageFailures(t *testing.T) {
 	}
 }
 
-// In a workspace shared with teams, memory.md is the index of its team
-// workspaces: every workspace in the team workspace of each of its shares,
-// once, by owner, the agent's own marked. A member's memory reads by
-// its workspace's id, only while a team lets the owner read it, and never
-// writes; the agent's own memory still reads and writes, plainly or by its
-// own id. A workspace in no team keeps its own memory.md.
-func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
+// sharedMemory is an add-on's WorkspaceMemory for workspace memParent of
+// memUser: its peers are memParent and Alice's 31, whose memory reads as
+// Alice's; 32 is no peer. err fails every read.
+type sharedMemory struct {
+	err error
+}
+
+const (
+	sharedAlice     = int64(1001)
+	sharedAlicesWS  = int64(31)
+	sharedStranger  = int64(32)
+	sharedNotPeer   = "not a peer"
+	sharedReadOnly  = "read-only"
+	sharedIndexHead = "the index:"
+)
+
+func (s sharedMemory) parts() *addon.WorkspaceMemory {
+	return &addon.WorkspaceMemory{
+		Peers: func(_ context.Context, userID, workspaceID int64) ([]addon.MemoryPeer, error) {
+			if userID != memUser || workspaceID != memParent {
+				return nil, nil
+			}
+			return []addon.MemoryPeer{{WorkspaceID: memParent, UserID: memUser, OwnerName: "Bob"}, {WorkspaceID: sharedAlicesWS, UserID: sharedAlice, OwnerName: "Alice"}}, s.err
+		},
+		Index: func(peers []addon.MemoryPeer, own int64) string {
+			out := sharedIndexHead
+			for _, p := range peers {
+				out += " " + monoflake.ID(p.WorkspaceID).String()
+				if p.WorkspaceID == own {
+					out += "*"
+				}
+			}
+			return out
+		},
+		Readable: func(_ context.Context, userID, workspaceID, peerID int64) (addon.MemoryPeer, error) {
+			if s.err != nil {
+				return addon.MemoryPeer{}, s.err
+			}
+			if userID != memUser || workspaceID != memParent || peerID != sharedAlicesWS {
+				return addon.MemoryPeer{}, addon.ErrNotFound
+			}
+			return addon.MemoryPeer{WorkspaceID: sharedAlicesWS, UserID: sharedAlice, OwnerName: "Alice"}, nil
+		},
+		NotPeer:    sharedNotPeer,
+		ReadOnly:   sharedReadOnly,
+		IndexBuilt: func(own string) string { return "save " + own + " instead" },
+	}
+}
+
+// With an add-on's shared memory, memory.md is the index it builds of the
+// workspace's peers, at a version no save takes, and is never saved: a
+// plain save names the agent's own to save instead. A peer's memory reads
+// as its owner's, by its workspace's id, only while the add-on allows, and
+// never writes; the agent's own still reads and writes, plainly or by its
+// own id. A workspace with no peers keeps its own memory.md.
+func TestASharedMemoryIsTheAddOnsIndexOfPeers(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{TranslateError: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Memory{}, &model.Team{},
-		&model.TeamMember{}, &model.WorkspaceShare{}, &model.MemoryExclusion{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}); err != nil {
 		t.Fatal(err)
 	}
-	const (
-		alice, carol, dave, erin     = int64(1001), int64(1003), int64(1004), int64(1005)
-		aliceAPI, carolWeb, carolOld = int64(31), int64(32), int64(33)
-		daveAPI, erinAPI             = int64(34), int64(35)
-		team1, team2                 = int64(71), int64(72)
-	)
-	archived := time.Now()
-	rows := []any{
-		&model.User{ID: memUser, Name: "Bob", Email: "bob@x"}, &model.User{ID: alice, Name: "alice", Email: "alice@x"},
-		&model.User{ID: carol, Name: "Carol", Email: "carol@x"}, &model.User{ID: dave, Name: "Dave", Email: "dave@x"},
-		&model.User{ID: erin, Name: "", Email: "erin@x"},
+	const dave, daveAPI = int64(1004), int64(34)
+	for _, r := range []any{
 		&model.Workspace{ID: memParent, UserID: memUser, Name: "api"},
 		&model.Workspace{ID: memFork, UserID: memUser, Name: "api fork", ForkOfID: memParent},
-		&model.Workspace{ID: aliceAPI, UserID: alice, Name: "API"},
-		&model.Workspace{ID: carolWeb, UserID: carol, Name: "web"},
-		&model.Workspace{ID: carolOld, UserID: carol, Name: "api", ArchivedAt: &archived},
+		&model.Workspace{ID: sharedAlicesWS, UserID: sharedAlice, Name: "API"},
 		&model.Workspace{ID: daveAPI, UserID: dave, Name: "api"},
-		&model.Workspace{ID: erinAPI, UserID: erin, Name: " Api "},
-		&model.Team{ID: team1, Name: "one", Version: 1}, &model.Team{ID: team2, Name: "two", Version: 1},
-	}
-	for i, m := range [][2]int64{{team1, memUser}, {team1, alice}, {team1, carol}, {team2, memUser}, {team2, erin}} {
-		rows = append(rows, &model.TeamMember{ID: int64(100 + i), TeamID: m[0], UserID: m[1]})
-	}
-	// Team workspaces: 1 is team one's api, 2 its web, 3 team two's api.
-	for i, s := range [][4]int64{{team1, memParent, memUser, 1}, {team1, aliceAPI, alice, 1}, {team1, carolWeb, carol, 2},
-		{team1, carolOld, carol, 1}, {team2, memParent, memUser, 3}, {team2, erinAPI, erin, 3}} {
-		rows = append(rows, &model.WorkspaceShare{ID: int64(200 + i), TeamID: s[0], WorkspaceID: s[1], UserID: s[2], TeamWorkspaceID: s[3]})
-	}
-	for i, m := range [][3]any{{memUser, memParent, "mine"}, {alice, aliceAPI, "alice's"}, {carol, carolWeb, "web's"}, {dave, daveAPI, "dave's"}} {
-		rows = append(rows, &model.Memory{ID: int64(300 + i), UserID: m[0].(int64), WorkspaceID: m[1].(int64), Name: "memory.md", Content: m[2].(string)})
-	}
-	for _, r := range rows {
+		&model.Memory{ID: 300, UserID: memUser, WorkspaceID: memParent, Name: "memory.md", Content: "mine"},
+		&model.Memory{ID: 301, UserID: sharedAlice, WorkspaceID: sharedAlicesWS, Name: "memory.md", Content: "alice's"},
+		&model.Memory{ID: 302, UserID: dave, WorkspaceID: daveAPI, Name: "memory.md", Content: "dave's"},
+	} {
 		if err := db.Create(r).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	repo := base.New(sqliteConn{db: db})
 	ctx := context.Background()
-	memoryOf := func(ws int64) Memory { return memoryOf(t, repo, &countingIDs{}, ws) }
+	shared := sharedMemory{}.parts()
+	memoryOf := func(ws int64) Memory {
+		w, err := repo.SystemGetWorkspace(ctx, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return New(Deps{Repo: repo, IDs: &countingIDs{}, SharedMemory: shared}, ws, w.ContentID(), monoflake.ID(w.UserID).String(), w).Memory()
+	}
 	id := func(ws int64) string { return monoflake.ID(ws).String() }
 	bob, fork := memoryOf(memParent), memoryOf(memFork)
 
-	want := teamIndexHeader + "\n" +
-		"A member: " + id(erinAPI) + "/memory.md\n" +
-		"alice: " + id(aliceAPI) + "/memory.md\n" +
-		"Bob: " + id(memParent) + "/memory.md (your actual memory that you can update)\n"
+	want := sharedIndexHead + " " + id(memParent) + "* " + id(sharedAlicesWS)
 	for _, m := range []Memory{bob, fork} {
 		if got, version, found, err := m.Load(ctx, "memory.md"); err != nil || !found || got != want || version != entity.BuiltMemoryVersion {
-			t.Fatalf("the index: %v %v %d\n%s\nwant\n%s", found, err, version, got, want)
+			t.Fatalf("the index: %v %v %d %q, want %q", found, err, version, got, want)
 		}
 	}
-
-	// The index is never saved: a plain save names the agent's own memory
-	// to save instead, which saves at the version its load shows.
-	if _, err := fork.Save(ctx, "memory.md", "x", 0); err == nil || !strings.Contains(err.Error(), id(memParent)+"/memory.md") {
+	if _, err := fork.Save(ctx, "memory.md", "x", 0); err == nil || err.Error() != "save "+id(memParent)+"/memory.md instead" {
 		t.Errorf("a plain save of the index: %v", err)
 	}
 	_, version, _, _ := bob.Load(ctx, id(memParent)+"/memory.md")
 	if v, err := bob.Save(ctx, id(memParent)+"/memory.md", "mine", version); err != nil || v != version+1 {
 		t.Errorf("the agent's own memory.md by its id: %d %v", v, err)
 	}
-	if got, _, found, err := bob.Load(ctx, id(aliceAPI)+"/memory.md"); err != nil || !found || got != "alice's" {
-		t.Errorf("a member's memory: %q %v %v", got, found, err)
+	if got, _, found, err := bob.Load(ctx, id(sharedAlicesWS)+"/memory.md"); err != nil || !found || got != "alice's" {
+		t.Errorf("a peer's memory: %q %v %v", got, found, err)
 	}
-	if _, _, found, err := bob.Load(ctx, id(erinAPI)+"/memory.md"); err != nil || found {
-		t.Errorf("a member's memory never written: %v %v", found, err)
+	if _, _, found, err := bob.Load(ctx, id(sharedAlicesWS)+"/never.md"); err != nil || found {
+		t.Errorf("a peer's memory never written: %v %v", found, err)
 	}
 	if got, _, found, err := bob.Load(ctx, id(memParent)+"/memory.md"); err != nil || !found || got != "mine" {
 		t.Errorf("the agent's own memory by its id: %q %v %v", got, found, err)
 	}
-	for _, other := range []int64{carolWeb, carolOld, daveAPI, 999} {
-		if _, _, _, err := bob.Load(ctx, id(other)+"/memory.md"); err != errNotTeammate {
-			t.Errorf("workspace %d is no member's of the team workspace: %v", other, err)
+	for _, other := range []int64{sharedStranger, daveAPI} {
+		if _, _, _, err := bob.Load(ctx, id(other)+"/memory.md"); err == nil || err.Error() != sharedNotPeer {
+			t.Errorf("workspace %d is no peer: %v", other, err)
 		}
 	}
-	if _, err := bob.Save(ctx, id(aliceAPI)+"/memory.md", "x", 0); err != errTeammateMemoryReadOnly {
-		t.Errorf("save to a member's: %v", err)
+	if _, err := bob.Save(ctx, id(sharedAlicesWS)+"/memory.md", "x", 0); err == nil || err.Error() != sharedReadOnly {
+		t.Errorf("save to a peer's: %v", err)
 	}
-	if _, err := bob.Delete(ctx, id(aliceAPI)+"/memory.md"); err != errTeammateMemoryReadOnly {
-		t.Errorf("delete a member's: %v", err)
+	if _, err := bob.Delete(ctx, id(sharedAlicesWS)+"/memory.md"); err == nil || err.Error() != sharedReadOnly {
+		t.Errorf("delete a peer's: %v", err)
 	}
 	if _, err := fork.Save(ctx, id(memParent)+"/notes.md", "n", 0); err != nil {
 		t.Fatal(err)
@@ -244,101 +261,30 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 		t.Errorf("delete by its own id: %v %v", deleted, err)
 	}
 
-	// Bob leaves Alice out: she is gone from his index, her memory no longer
-	// reads through it, and his own line stays. Alice's own index, and
-	// Erin's choice about Alice, are not Bob's: they change nothing for him.
-	for _, e := range []model.MemoryExclusion{
-		{WorkspaceID: memParent, UserID: memUser, ExcludedUserID: alice},
-		{WorkspaceID: memParent, UserID: memUser, ExcludedUserID: memUser},
-		{WorkspaceID: erinAPI, UserID: erin, ExcludedUserID: erin},
-	} {
-		if err := repo.ExcludeTeammateMemory(ctx, e); err != nil {
-			t.Fatal(err)
-		}
-	}
-	without := teamIndexHeader + "\n" +
-		"A member: " + id(erinAPI) + "/memory.md\n" +
-		"Bob: " + id(memParent) + "/memory.md (your actual memory that you can update)\n"
-	if got, _, _, err := bob.Load(ctx, "memory.md"); err != nil || got != without {
-		t.Errorf("the index without alice: %v\n%s\nwant\n%s", err, got, without)
-	}
-	if _, _, _, err := bob.Load(ctx, id(aliceAPI)+"/memory.md"); err != errNotTeammate {
-		t.Errorf("an excluded teammate's memory: %v", err)
-	}
-	if got, _, _, err := memoryOf(aliceAPI).Load(ctx, "memory.md"); err != nil || !strings.Contains(got, "Bob: "+id(memParent)) {
-		t.Errorf("alice's own index still lists bob: %v\n%s", err, got)
-	}
-	if err := repo.IncludeTeammateMemory(ctx, memUser, memParent, alice); err != nil {
-		t.Fatal(err)
-	}
-	if got, _, _, err := bob.Load(ctx, "memory.md"); err != nil || got != want {
-		t.Errorf("the index with alice back: %v\n%s", err, got)
-	}
-
-	// Out of team two, Bob no longer reads Erin's memory, though her share
-	// is still listed there.
-	if err := db.Where("team_id = ? AND user_id = ?", team2, memUser).Delete(&model.TeamMember{}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := bob.Load(ctx, id(erinAPI)+"/memory.md"); err != errNotTeammate {
-		t.Errorf("a team that no longer lets the owner read it: %v", err)
-	}
-
-	// Shared nowhere, memory.md is the workspace's own.
+	// With no peers, memory.md is the workspace's own.
 	daves := memoryOf(daveAPI)
 	got, version, found, err := daves.Load(ctx, "memory.md")
 	if err != nil || !found || got != "dave's" {
-		t.Errorf("a workspace in no team: %q %v %v", got, found, err)
+		t.Errorf("a workspace with no peers: %q %v %v", got, found, err)
 	}
 	if v, err := daves.Save(ctx, "memory.md", "dave's too", version); err != nil || v != version+1 {
-		t.Errorf("a plain save in no team: %d %v", v, err)
+		t.Errorf("a plain save with no peers: %d %v", v, err)
 	}
 }
 
-func TestATeamWorkspacesMemoryReportsStorageFailures(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	repo := mock_repository.NewMockRepository(ctrl)
-	m := New(Deps{Repo: repo, IDs: &countingIDs{}, SharedMemory: teamparts.Parts(repo).WorkspaceMemory}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
+// A shared memory's failed reads are the agent's errors.
+func TestASharedMemoryReportsItsFailures(t *testing.T) {
+	repo := mock_repository.NewMockRepository(gomock.NewController(t))
+	m := New(Deps{Repo: repo, IDs: &countingIDs{}, SharedMemory: sharedMemory{err: errRepo}.parts()}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
-	other := monoflake.ID(31).String() + "/memory.md"
-
-	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return(nil, errRepo)
 	if _, _, _, err := m.Load(ctx, "memory.md"); err != errRepo {
 		t.Errorf("the index: %v", err)
 	}
-	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return(nil, errRepo)
-	if _, _, _, err := m.Load(ctx, other); err != errRepo {
-		t.Errorf("a member's, listing: %v", err)
+	if _, _, _, err := m.Load(ctx, monoflake.ID(sharedAlicesWS).String()+"/memory.md"); err != errRepo {
+		t.Errorf("a peer's: %v", err)
 	}
-	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return([]base.TeamWorkspacePeer{
-		{TeamID: 7, TeamWorkspaceID: 8, WorkspaceID: memParent, Name: "api"}, {TeamID: 7, TeamWorkspaceID: 8, WorkspaceID: 31, Name: "api"},
-	}, nil)
-	repo.EXPECT().ListMemoryExclusions(gomock.Any(), memUser, memParent).Return(nil, nil)
-	repo.EXPECT().CanReadWorkspaceInTeam(gomock.Any(), memUser, int64(7), int64(31)).Return(false, errRepo)
-	if _, _, _, err := m.Load(ctx, other); err != errRepo {
-		t.Errorf("a member's, the check: %v", err)
-	}
-	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return([]base.TeamWorkspacePeer{
-		{TeamID: 7, TeamWorkspaceID: 8, WorkspaceID: memParent, Name: "api"}, {TeamID: 7, TeamWorkspaceID: 8, WorkspaceID: 31, Name: "api"},
-	}, nil)
-	repo.EXPECT().ListMemoryExclusions(gomock.Any(), memUser, memParent).Return(nil, errRepo)
-	if _, _, _, err := m.Load(ctx, "memory.md"); err != errRepo {
-		t.Errorf("the index, the exclusions: %v", err)
-	}
-	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return(nil, errRepo)
 	if _, err := m.Save(ctx, "memory.md", "x", 0); err != errRepo {
 		t.Errorf("a plain save of memory.md: %v", err)
-	}
-}
-
-// One owner with two shared workspaces of the name is two lines, by
-// workspace.
-func TestATeamMemoryIndexOrdersOneOwnersWorkspaces(t *testing.T) {
-	index := teamparts.Parts(mock_repository.NewMockRepository(gomock.NewController(t))).WorkspaceMemory.Index
-	got := index([]addon.MemoryPeer{{WorkspaceID: 41, OwnerName: "Ann"}, {WorkspaceID: 40, OwnerName: "ann"}}, memParent)
-	want := teamIndexHeader + "\nann: " + monoflake.ID(40).String() + "/memory.md\nAnn: " + monoflake.ID(41).String() + "/memory.md\n"
-	if got != want {
-		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 

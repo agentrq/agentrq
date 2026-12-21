@@ -14,8 +14,6 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"gopkg.in/yaml.v3"
-
-	"github.com/agentrq/agentrq/backend/addons/teams/teamapi"
 )
 
 // The specification drifted once already: it described an attachment route
@@ -27,6 +25,11 @@ import (
 // registration functions have populated — the same functions the real server
 // calls — so a route added without a matching entry in openapi.yaml fails here
 // rather than being discovered by whoever generated a client from it.
+//
+// The document describes the Teams add-on's routes too, which the server
+// adds after its own: the tests that need them, that each of them is
+// described and that the document describes no route the server with Teams
+// does not serve, are in internal/app.
 
 // specPath is openapi.yaml, relative to this package.
 const specPath = "../../../openapi.yaml"
@@ -76,8 +79,6 @@ func registeredRoutes(t *testing.T) map[string]bool {
 	h.registerAccountRoutes()
 	h.registerHookRoutes()
 	h.registerPublicHookRoutes()
-	// The Teams add-on's, which the server serves too.
-	teamapi.Routes(teamapi.Params{})(h.router)
 
 	routes := map[string]bool{}
 	for _, r := range app.GetRoutes(true) {
@@ -163,24 +164,6 @@ func TestOpenAPIDocumentsEveryRoute(t *testing.T) {
 	if len(undocumented) > 0 {
 		t.Errorf("routes the server serves but openapi.yaml does not describe:\n  %s\n\n"+
 			"Add them to backend/openapi.yaml.", strings.Join(undocumented, "\n  "))
-	}
-}
-
-func TestOpenAPIDescribesNoRouteThatIsGone(t *testing.T) {
-	routes := registeredRoutes(t)
-	ops := specOperations(t)
-
-	var phantom []string
-	for op := range ops {
-		if !routes[op] {
-			phantom = append(phantom, op)
-		}
-	}
-	sort.Strings(phantom)
-
-	if len(phantom) > 0 {
-		t.Errorf("openapi.yaml describes routes the server does not serve:\n  %s\n\n"+
-			"Remove them from backend/openapi.yaml, or fix the path.", strings.Join(phantom, "\n  "))
 	}
 }
 

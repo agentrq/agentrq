@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"reflect"
 	"strings"
 	"testing"
@@ -20,8 +21,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
-func teamSkill(on bool) *entity.TeamSkill {
-	return &entity.TeamSkill{Skill: entity.TeamSkillInfo{ID: 50, Name: "tdd", Files: []entity.TeamSkillFile{{Path: "SKILL.md"}, {Path: "b.md"}}},
+func teamSkill(on bool) *teamentity.TeamSkill {
+	return &teamentity.TeamSkill{Skill: teamentity.Skill{ID: 50, Name: "tdd", Files: []teamentity.SkillFile{{Path: "SKILL.md"}, {Path: "b.md"}}},
 		TeamWorkspaceID: 40, TeamWorkspaceName: "Backend", On: on}
 }
 
@@ -46,9 +47,9 @@ func TestSkillStore_SearchMergesTheTeamsSkills(t *testing.T) {
 	ctx := context.Background()
 	f := &fakeSkillCrud{
 		skills: []entity.Skill{{Name: "review", Description: "own review"}, {Name: "tdd", Description: "own tdd"}},
-		teamSkills: []entity.TeamSkill{
-			{Skill: entity.TeamSkillInfo{Name: "tdd", Description: "team tdd"}, TeamWorkspaceName: "Backend"},
-			{Skill: entity.TeamSkillInfo{Name: "deploy", Description: "team deploy"}, TeamWorkspaceName: "Backend"},
+		teamSkills: []teamentity.TeamSkill{
+			{Skill: teamentity.Skill{Name: "tdd", Description: "team tdd"}, TeamWorkspaceName: "Backend"},
+			{Skill: teamentity.Skill{Name: "deploy", Description: "team deploy"}, TeamWorkspaceName: "Backend"},
 		},
 	}
 	got, total, err := newSkillStore(f).SearchSkills(ctx, " de ", 0, 0)
@@ -72,7 +73,7 @@ func TestSkillStore_SearchMergesTheTeamsSkills(t *testing.T) {
 	if got, total, _ := newSkillStore(f).SearchSkills(ctx, "", 500, 0); len(got) != crud.MaxSkillSearchLimit || total != crud.MaxSkillSearchLimit+7 {
 		t.Errorf("a limit over the most gave %d of %d, want %d", len(got), total, crud.MaxSkillSearchLimit)
 	}
-	g := &fakeSkillCrud{teamSkills: []entity.TeamSkill{{Skill: entity.TeamSkillInfo{Name: "x"}}}}
+	g := &fakeSkillCrud{teamSkills: []teamentity.TeamSkill{{Skill: teamentity.Skill{Name: "x"}}}}
 	calls := 0
 	failing := &secondSearchFails{fakeSkillCrud: g, calls: &calls}
 	if _, _, err := (&skillStore{crud: failing, workspaceID: 7, userID: "owner", groups: teamparts.WorkspaceSkills(func() teamparts.TeamSkills { return failing })}).SearchSkills(ctx, "", 0, 0); refusalText(err) != "second" {
@@ -184,10 +185,10 @@ func TestSkillStore_WritesATeamSkill(t *testing.T) {
 // unless the agent keeps it; in two, the agent must name one.
 func TestSkillStore_ANewSkillsHome(t *testing.T) {
 	ctx := context.Background()
-	one := []entity.TeamWorkspaceRef{{ID: 40, Name: "Backend", TeamName: "core"}}
-	two := append([]entity.TeamWorkspaceRef{{ID: 41, Name: "Infra", TeamName: "ops"}}, one...)
+	one := []teamentity.TeamWorkspaceRef{{ID: 40, Name: "Backend", TeamName: "core"}}
+	two := append([]teamentity.TeamWorkspaceRef{{ID: 41, Name: "Infra", TeamName: "ops"}}, one...)
 	for name, c := range map[string]struct {
-		tws     []entity.TeamWorkspaceRef
+		tws     []teamentity.TeamWorkspaceRef
 		to      mcp.SkillTarget
 		team    int64
 		refusal string
@@ -233,7 +234,7 @@ func TestSkillStore_ANewSkillsHome(t *testing.T) {
 // and a new skill stays the account's whatever the save sent.
 func TestSkillStoreWithNoGroups(t *testing.T) {
 	ctx := context.Background()
-	f := &fakeSkillCrud{skills: []entity.Skill{{Name: "tdd", Description: "own tdd"}}, teamSkills: []entity.TeamSkill{*teamSkill(true)}, team: teamSkill(true)}
+	f := &fakeSkillCrud{skills: []entity.Skill{{Name: "tdd", Description: "own tdd"}}, teamSkills: []teamentity.TeamSkill{*teamSkill(true)}, team: teamSkill(true)}
 	s := &skillStore{crud: f, workspaceID: 7, userID: "owner"}
 	if got, total, err := s.SearchSkills(ctx, "", 0, 0); err != nil || len(got) != 1 || got[0].Group != "" || len(f.teamCalls) != 0 {
 		t.Errorf("search %+v of %d, %v", got, total, err)
