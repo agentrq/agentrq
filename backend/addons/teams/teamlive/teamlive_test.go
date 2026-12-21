@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -190,8 +192,10 @@ func TestTaskChanged(t *testing.T) {
 	}
 }
 
-// teamReadersStub answers the fan-out's reads from fixed values.
+// teamReadersStub answers the fan-out's reads from fixed values, from any
+// goroutine, as Run reads.
 type teamReadersStub struct {
+	mu        sync.Mutex
 	readers   []teamrepo.TeamReader
 	err       error
 	infoErr   error
@@ -200,11 +204,15 @@ type teamReadersStub struct {
 }
 
 func (s *teamReadersStub) ListTeamReaders(context.Context, int64) ([]teamrepo.TeamReader, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.listCalls++
 	return s.readers, s.err
 }
 
 func (s *teamReadersStub) TeamWorkspaceInfo(_ context.Context, workspaceID int64) (teamrepo.TeamWorkspaceRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.infoCalls++
 	return teamrepo.TeamWorkspaceRow{ID: workspaceID, SharedName: "g", OwnerName: "Alice"}, s.infoErr
 }
@@ -297,20 +305,105 @@ func TestTaskChanged_Failures(t *testing.T) {
 	}
 }
 
-// Run tells teammates of each event until the events end.
+// pagesTold is a Live for Run's tests, safe from any goroutine: every
+// page is open, LiveTask reads a deleted task named by its event's id, as
+// read decides, and each id sent is passed to sent.
+func pagesTold(read func(ctx context.Context, e addon.Event) error, sent chan<- string) Live {
+	return Live{
+		Live:         func(_ int64, e addon.LiveEvent) { sent <- fmt.Sprintf("%s", e.Payload) },
+		Listening:    func(int64) bool { return true },
+		AnyListening: func() bool { return true },
+		LiveTask: func(ctx context.Context, e addon.Event) (addon.LiveTask, error) {
+			if err := read(ctx, e); err != nil {
+				return addon.LiveTask{}, err
+			}
+			return addon.LiveTask{Type: "task.deleted", WorkspaceID: e.WorkspaceID, Payload: fmt.Appendf(nil, "%d", e.ResourceID)}, nil
+		},
+	}
+}
+
+// within is what ch gives, or a failure after a while.
+func within[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s: nothing after 5s", what)
+		var zero T
+		return zero
+	}
+}
+
+// Run tells teammates of each event in its own goroutine, as the server's
+// own pages are told: a change whose read is slow holds up neither the
+// events after it nor their changes. Once the events end, Run returns only
+// when every change in flight is told.
 func TestRun(t *testing.T) {
-	p := newPages()
-	p.opens(2)
-	var reads int
 	repo := &teamReadersStub{readers: []teamrepo.TeamReader{{TeamID: 10, UserID: 2}}}
-	deleted := addon.LiveTask{Type: "task.deleted", WorkspaceID: 100, Payload: []byte(`{"id":"x"}`)}
-	events := make(chan addon.Event, 2)
+	release := make(chan struct{})
+	sent := make(chan string, 2)
+	slowFirst := func(_ context.Context, e addon.Event) error {
+		if e.ResourceID == 1 {
+			<-release
+		}
+		return nil
+	}
+	events := make(chan addon.Event)
+	done := make(chan struct{})
+	go func() {
+		Run(context.Background(), repo, pagesTold(slowFirst, sent), events)
+		close(done)
+	}()
+
+	taken := make(chan struct{})
+	go func() {
+		events <- addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 1}
+		events <- addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 2}
+		close(events)
+		close(taken)
+	}()
+	within(t, taken, "the event after a slow one taken")
+	if got := within(t, sent, "the event after a slow one told"); got != "2" {
+		t.Fatalf("told %s first, want 2, the one whose read is not held", got)
+	}
+	select {
+	case <-done:
+		t.Fatal("Run returned with a change in flight")
+	default:
+	}
+	close(release)
+	if got := within(t, sent, "the slow event told"); got != "1" {
+		t.Errorf("told %s, want 1", got)
+	}
+	within(t, done, "Run's return once every change is told")
+}
+
+// A change in flight when the server stops ends with it: its read ends
+// with the context, nothing is told, and Run returns.
+func TestRun_StopsWithTheContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reading := make(chan struct{})
+	sent := make(chan string, 1)
+	untilStopped := func(ctx context.Context, _ addon.Event) error {
+		close(reading)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	events := make(chan addon.Event, 1)
 	events <- addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 1}
-	events <- addon.Event{Type: "task.deleted", WorkspaceID: 100, Resource: "task", ResourceID: 2}
 	close(events)
-	Run(context.Background(), repo, p.live(fixedTask(deleted, nil, &reads)), events)
-	if got := p.drain(t, 2); len(got) != 2 || reads != 2 {
-		t.Errorf("Run sent %v after %d reads", got, reads)
+	done := make(chan struct{})
+	go func() {
+		Run(ctx, &teamReadersStub{readers: []teamrepo.TeamReader{{TeamID: 10, UserID: 2}}}, pagesTold(untilStopped, sent), events)
+		close(done)
+	}()
+	within(t, reading, "the read begun")
+	cancel()
+	within(t, done, "Run's return once the context ends")
+	if len(sent) != 0 {
+		t.Errorf("a change stopped in flight told %s", <-sent)
 	}
 }
 

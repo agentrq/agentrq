@@ -271,21 +271,19 @@ func TestSkillVersionConflict(t *testing.T) {
 	for _, tc := range []struct {
 		what, path, want string
 		read             *int64
-		shared           bool
 	}{
-		{"a file deleted since", "gone.md", "was deleted after you read it", nil, false},
-		{"a version read", "run.md", "saved by someone else after version 1", &read, false},
-		{"a team skill's, with no version", "run.md", "is shared with your team", nil, true},
-		{"a race with no version", "run.md", "saved by someone else at the same time; it is now version 1", nil, false},
+		{"a file deleted since", "gone.md", "was deleted after you read it", nil},
+		{"a version read", "run.md", "saved by someone else after version 1", &read},
+		{"a race with no version", "run.md", "saved by someone else at the same time; it is now version 1", nil},
 	} {
-		err := e.c.skillVersionConflict(e.ctx, e.src, "deploy", tc.path, tc.read, tc.shared)
+		err := e.c.skillVersionConflict(e.ctx, e.src, "deploy", tc.path, tc.read)
 		var se *SkillError
 		if !errors.As(err, &se) || se.Kind != SkillConflict || !strings.Contains(se.Message, tc.want) {
 			t.Errorf("%s: %v, want a conflict saying %q", tc.what, err, tc.want)
 		}
 	}
 	failOn(e.db, "query", "skill_files")
-	if err := e.c.skillVersionConflict(e.ctx, e.src, "deploy", "run.md", nil, false); err == nil || errors.As(err, new(*SkillError)) {
+	if err := e.c.skillVersionConflict(e.ctx, e.src, "deploy", "run.md", nil); err == nil || errors.As(err, new(*SkillError)) {
 		t.Errorf("with the file unreadable: %v, want the failure itself", err)
 	}
 }

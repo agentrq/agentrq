@@ -137,7 +137,7 @@ describe('add-on slots', () => {
 
     const none = addOnWebMCP([], kit)
     expect(none.triggerCreateText).toBe('.')
-    expect([none.gitReadsText, none.gitWritesText, none.triggerUpdateText, none.triggerTasksText]).toEqual(['', '', '', ''])
+    expect([none.gitReadsText, none.gitWritesText, none.gitPushesText, none.triggerUpdateText, none.triggerTasksText]).toEqual(['', '', '', '', ''])
     expect([none.gitReadFields, none.gitWriteFields, none.triggerFields, none.triggerCreateFields]).toEqual([{}, {}, {}, {}])
     expect([none.gitReads(api), none.gitWrites(api), none.tools(api)]).toEqual([{}, {}, []])
     // An add-on that adds no tools of its own.

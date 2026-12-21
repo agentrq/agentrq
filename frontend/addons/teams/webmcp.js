@@ -155,6 +155,8 @@ export function teamWebMCP(kit) {
       version: int('For teamSave and teamStop: the team\'s version, from readTeams get.'),
     },
     gitWritePage: (input) => (input.action?.startsWith('team') ? teamWorkspacePage(input, 'git') : null),
+    // A teammate's change to a workspace's skills or memory is pushed too.
+    gitPushesText: ', a teammate\'s too',
     // The workspace settings tab, and the pages, navigate names.
     navigateTabsText: 'sharing|',
     navigatePagesText: '"/team/new","/invitations",',

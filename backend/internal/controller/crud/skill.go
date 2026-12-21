@@ -419,7 +419,7 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 			return nil, skillErr(SkillConflict, "skill %q was created by someone else a moment ago; try again", name)
 		}
 		if errors.Is(err, base.ErrVersionConflict) {
-			return nil, c.skillVersionConflict(ctx, s.ID, name, path, req.Version, false)
+			return nil, c.skillVersionConflict(ctx, s.ID, name, path, req.Version)
 		}
 		return nil, err
 	}
@@ -435,10 +435,9 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 }
 
 // skillVersionConflict is the refusal of a write made on a version of a file
-// that is no longer its version: read is the one the writer named, if any,
-// and shared says the skill needs one, as a team skill does. It names the
-// version there is now, to read and merge before writing again.
-func (c *controller) skillVersionConflict(ctx context.Context, skillID int64, name, path string, read *int64, shared bool) error {
+// that is no longer its version: read is the one the writer named, if any.
+// It names the version there is now, to read and merge before writing again.
+func (c *controller) skillVersionConflict(ctx context.Context, skillID int64, name, path string, read *int64) error {
 	uri := skill.URI(name, path)
 	cur, err := c.repository.GetSkillFile(ctx, skillID, path)
 	switch {
@@ -448,8 +447,6 @@ func (c *controller) skillVersionConflict(ctx context.Context, skillID int64, na
 		return err
 	case read != nil:
 		return skillErr(SkillConflict, "%s was saved by someone else after version %d; it is now version %d: read it again, merge your change, and save with that version", uri, *read, cur.Version)
-	case shared:
-		return skillErr(SkillConflict, "skill %q is shared with your team, so replacing %s needs the version you read; it is now version %d: read it, merge your change, and save with that version", name, uri, cur.Version)
 	default:
 		return skillErr(SkillConflict, "%s was saved by someone else at the same time; it is now version %d: read it again and save once more", uri, cur.Version)
 	}

@@ -191,7 +191,7 @@ func TestLoadSkill_SharedShowsVersion(t *testing.T) {
 	store.version = 3
 	ps, _ := skillServer(t, store)
 	ctx := context.Background()
-	note := "\n\n---\nThis skill is shared with your team: this file is version 3. Send \"version\": 3 with skills save to change it."
+	note := "\n\n---\nThis file is version 3. Send \"version\": 3 with skills save to change it."
 	if text, isErr := call(ps.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://tdd/references/guide.md"})); isErr || text != "guide"+note {
 		t.Errorf("sub file: %v %q", isErr, text)
 	}
@@ -559,5 +559,34 @@ func TestGroupSkillsAreNamedAsTheAddOns(t *testing.T) {
 	f.err = errors.New("db down")
 	if text, isErr := call(ps.handleDeleteSkill(ctx, nil, DeleteSkillParams{URI: "skill://tdd"})); !isErr || !strings.Contains(text, "db down") {
 		t.Errorf("a failed leaving reads %q", text)
+	}
+}
+
+// Save's version field reads as the server's own with no add-on, and in an
+// add-on's words when it gives them, its own fields or none; a save still
+// sends the version it was given.
+func TestSaveSkillVersionHelpTakesTheAddOnsWords(t *testing.T) {
+	const own = "The version skills load showed for this file, if it showed one, so nobody's change is lost; leave it out to add a new file."
+	plain, _ := skillServer(t, tddSkills())
+	if text := helpText(t, ActionHelp("skills", plain.skillsActions(), "save")); !strings.Contains(text, own) || strings.Contains(strings.ToLower(text), "team") {
+		t.Errorf("with no add-on save's help reads\n%s", text)
+	}
+
+	const words = "The version, on the board's terms."
+	f := tddSkills()
+	ps, _ := skillServer(t, f)
+	ps.SetSkillGroups(addon.WorkspaceSkills{Texts: addon.SkillTexts{Version: words}})
+	if text := helpText(t, ActionHelp("skills", ps.skillsActions(), "save")); !strings.Contains(text, "version              integer  "+words+"\n") || strings.Contains(text, own) {
+		t.Errorf("with the add-on's words save's help reads\n%s", text)
+	}
+	if text, isErr := call(RunAction(context.Background(), nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://tdd/notes.md", "content": "c", "version": 4})); isErr || text != "Saved skill://tdd/notes.md (1 bytes), version 5." {
+		t.Errorf("a save on version 4 reads %v %q", isErr, text)
+	}
+
+	g := groupSkills()
+	g.Texts.Version = words
+	ps.SetSkillGroups(g)
+	if text := helpText(t, ActionHelp("skills", ps.skillsActions(), "save")); !strings.Contains(text, "version              integer  "+words+"\n") || !strings.Contains(text, "board                string   For a new skill only") {
+		t.Errorf("with the add-on's words and fields save's help reads\n%s", text)
 	}
 }

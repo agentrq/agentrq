@@ -248,6 +248,7 @@ const NO_WEBMCP = {
   gitWritesText: '',
   gitWriteFields: {},
   gitWritePage: () => null,
+  gitPushesText: '',
   navigateTabsText: '',
   navigatePagesText: '',
   navigateText: '',
@@ -282,6 +283,7 @@ function joinWebMCP(parts) {
     gitWriteFields: fields('gitWriteFields'),
     // The first part's page for the action, else none.
     gitWritePage: (input) => parts.reduce((page, p) => page ?? p.gitWritePage(input), null),
+    gitPushesText: text('gitPushesText'),
     navigateTabsText: text('navigateTabsText'),
     navigatePagesText: text('navigatePagesText'),
     navigateText: text('navigateText'),

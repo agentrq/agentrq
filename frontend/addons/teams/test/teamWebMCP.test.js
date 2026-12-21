@@ -59,6 +59,21 @@ describe('Teams\' part of the catalogue', () => {
     expect(find(on, 'manageGitSync').inputSchema.properties.action.enum).toEqual(expect.arrayContaining(['teamSave', 'teamStop']));
   });
 
+  // Git Sync's write tool reads as it did before Teams was an add-on: a
+  // teammate's change is pushed too, and the team actions follow. With
+  // Teams off it says neither.
+  it('words Git Sync\'s pushes as a team\'s only while Teams is on', () => {
+    const pushes = 'Push a workspace\'s skills and memory to a branch of a GitHub repository or GitLab project, as one commit to its ' +
+      '.agentrq folder after every change'
+    const actions = '. action: save (provider: github or gitlab, repo: owner/name, ' +
+      'branch: agentrq when left out; queues the first push: read sync for lastError), ' +
+      'stop (the branch keeps what it has).'
+    expect(find(build(), 'manageGitSync').description).toBe(pushes + ', a teammate\'s too' + actions +
+      ' teamSave and teamStop do the same for a team workspace\'s skills ' +
+      '(teamId, teamWorkspaceId, version: the team\'s), pushed with your own connection; 409 when the team changed first.');
+    expect(find(build({ addOns: [] }), 'manageGitSync').description).toBe(pushes + actions);
+  });
+
   it('marks what removes data as destructive', () => {
     const destructive = build().filter((t) => t.annotations.destructiveHint).map((t) => t.name);
     // Teams' changes, grouped in one tool: it deletes a team, removes
