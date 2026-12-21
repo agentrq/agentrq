@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamgit"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamparts"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -276,6 +277,10 @@ func (q *heldQueue) release(id int64) bool {
 	return true
 }
 
+// teamsGitName is the name the env's Teams add-on takes part in Git Sync
+// under.
+const teamsGitName = "addon_teams_teams"
+
 // lastPart is the name of the add-on the env registers after the Teams
 // add-on, whose targets are read last in a push of an account: when it
 // is read, the account's pushes are done.
@@ -318,6 +323,10 @@ func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 		p := &e.params
 		p.GitHubApp, p.GitLabApp, p.TokenKey, p.GitSync, p.GitQueue, p.PubSub = g.github, g.gitlab, testTokenKey, g.pusher, g.queue, g.events
 		p.GitSyncAddOns = g.parts()
+		// The teammates' memory, as Teams' parts give it, and the add-on
+		// the server's content before add-ons took part is, as app wires them.
+		p.MemoryPeers = memoryPeers(teamparts.Parts(teamStore(sqliteConn{e.db})).WorkspaceMemory)
+		p.MemoryPeersBy, p.GitSyncLegacyBy = teamsGitName, teamsFiles.Name
 	})
 	g.tg = teamGit(g.teamSkillEnv, g.events.count)
 	ctx, stop := context.WithCancel(g.ctx)
@@ -352,7 +361,7 @@ func (e *gitSyncEnv) parts() []crud.GitSyncAddOn {
 		e.done <- handled{user: userID}
 		return nil, nil
 	}}
-	return []crud.GitSyncAddOn{{Name: "addon_teams_teams", GitSync: &teams}, {Name: lastPart, GitSync: last}}
+	return []crud.GitSyncAddOn{{Name: teamsGitName, GitSync: &teams}, {Name: lastPart, GitSync: last}}
 }
 
 // handle pushes what the account's changes reach, as a queued change of

@@ -190,10 +190,11 @@ func init() {
   `PanoDocDeleted` follows a deleted Pano doc, after its row is gone; then
   `PanoDocUnshared` hears, with team 0, that it left every team.
   Each add-on's hooks run in the order the add-ons registered.
-  The Teams add-on no longer runs `TeamDeleting`, `MemberLeaving`,
-  `WorkspaceUnshared` or `PanoDocUnshared` for its changes, which stay
-  declared until a later release removes them: an add-on that follows
-  Teams' changes adds `teams.Hooks` with `teams.AddHooks` from its init,
+  `TeamDeleting`, `MemberLeaving`, `WorkspaceUnshared` and
+  `PanoDocUnshared` are deprecated: the Teams add-on's changes still run
+  them, after its own list and in the same transaction, until a later
+  release removes them. An add-on that follows Teams' changes adds
+  `teams.Hooks` with `teams.AddHooks` from its init,
   reads and writes Teams' rows through the `teams` package's API in its own
   transaction, and answers `addon.ErrDependencyOff` from `Build` unless
   `teams.Built()` (see `backend/addons/teams/NOTES.md`). The Teams

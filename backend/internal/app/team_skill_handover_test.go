@@ -5,7 +5,9 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -186,14 +188,17 @@ func tableShape(t *testing.T, m any) string {
 	return strings.Join(lines, "\n")
 }
 
-// memFiles is a file store in memory; save fails a key it names.
+// memFiles is a file store in memory; save fails a key fail names, and load
+// one unreadable names. A key with nothing saved loads fs.ErrNotExist, as
+// the server's stores answer.
 type memFiles struct {
-	files map[string][]byte
-	fail  map[string]bool
+	files      map[string][]byte
+	fail       map[string]bool
+	unreadable map[string]bool
 }
 
 func newMemFiles(files map[string]string) *memFiles {
-	m := &memFiles{files: map[string][]byte{}, fail: map[string]bool{}}
+	m := &memFiles{files: map[string][]byte{}, fail: map[string]bool{}, unreadable: map[string]bool{}}
 	for k, v := range files {
 		m.files[k] = []byte(v)
 	}
@@ -209,9 +214,12 @@ func (m *memFiles) Save(key string, data []byte) error {
 }
 
 func (m *memFiles) Load(key string) ([]byte, error) {
+	if m.unreadable[key] {
+		return nil, errTestStore
+	}
 	b, ok := m.files[key]
 	if !ok {
-		return nil, errTestStore
+		return nil, fmt.Errorf("load %s: %w", key, fs.ErrNotExist)
 	}
 	return b, nil
 }
@@ -275,6 +283,56 @@ func TestMovingTheTeamSkillFiles(t *testing.T) {
 	db.Model(&teamSkillFileMove{}).Pluck("storage_id", &left)
 	if string(to.files["t-1/skill-1/refused"]) != "R" || from.keys() != "u-2/skill-3/x" {
 		t.Errorf("the second start: the add-on's store %s, the server's %s, still to move %v", to.keys(), from.keys(), left)
+	}
+}
+
+// Only a file surely missing from the skill store leaves the list: one in
+// neither store is dropped with a warning, one already in the add-on's
+// quietly. One either store fails to read for another reason stays listed,
+// with an error logged, and moves once the store reads again.
+func TestMovingTheTeamSkillFilesKeepsWhatAStoreFailedToRead(t *testing.T) {
+	db := handoverDB(t)
+	if err := db.AutoMigrate(&teamSkillFileMove{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"t-1/skill-1/gone", "t-1/skill-1/moved", "t-1/skill-1/unread", "t-1/skill-1/unlooked"} {
+		db.Create(&teamSkillFileMove{StorageID: k})
+	}
+	from := newMemFiles(map[string]string{"t-1/skill-1/unread": "U"})
+	from.unreadable["t-1/skill-1/unread"] = true
+	to := newMemFiles(map[string]string{"t-1/skill-1/moved": "M"})
+	to.unreadable["t-1/skill-1/unlooked"] = true
+	logs := captureLog(t)
+	if err := moveTeamSkillFiles(db, from, to); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	db.Model(&teamSkillFileMove{}).Order("storage_id").Pluck("storage_id", &left)
+	if strings.Join(left, " ") != "t-1/skill-1/unlooked t-1/skill-1/unread" {
+		t.Errorf("still to move %v", left)
+	}
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var e struct{ Level, Key, Message string }
+		if err := json.Unmarshal([]byte(l), &e); err != nil {
+			t.Fatalf("log line %q: %v", l, err)
+		}
+		if e.Key != "" {
+			lines = append(lines, e.Level+" "+e.Key)
+		}
+	}
+	if got := strings.Join(lines, ", "); got != "warn t-1/skill-1/gone, error t-1/skill-1/unlooked, error t-1/skill-1/unread" {
+		t.Errorf("logged %s", got)
+	}
+
+	delete(from.unreadable, "t-1/skill-1/unread")
+	delete(to.unreadable, "t-1/skill-1/unlooked")
+	if err := moveTeamSkillFiles(db, from, to); err != nil {
+		t.Fatal(err)
+	}
+	db.Model(&teamSkillFileMove{}).Pluck("storage_id", &left)
+	if len(left) != 0 || string(to.files["t-1/skill-1/unread"]) != "U" || from.keys() != "" {
+		t.Errorf("the next start: still to move %v, the add-on's store %s, the server's %s", left, to.keys(), from.keys())
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
 )
 
@@ -19,7 +20,8 @@ import (
 // in the server's: each runs inside the transaction of the change it
 // follows, on tx, so the add-on's rows move with Teams' or not at all; an
 // error rolls the change back. A nil hook does nothing. They run only while
-// Teams is on, since no team changes while it is off.
+// Teams is on, since no team changes while it is off. The fields of
+// addon.Hooks of the same names run after them, until they are removed.
 //
 // A hook writes only its add-on's own tables, and reads what it needs in tx:
 // it must not start another transaction, nor publish anything itself, since
@@ -63,43 +65,51 @@ func addedHooks() []Hooks {
 	return added.all
 }
 
-// runHooks calls each added hook pick gives, in turn, until one fails.
-func runHooks[F any](pick func(Hooks) F, call func(F) error) error {
+// runHooks calls each added hook pick gives, in turn, and last after them,
+// until one fails. A nil one is skipped.
+func runHooks[F any](pick func(Hooks) F, last F, call func(F) error) error {
 	for _, h := range addedHooks() {
-		f := pick(h)
-		if reflect.ValueOf(f).IsNil() {
-			continue
-		}
-		if err := call(f); err != nil {
+		if err := callHook(pick(h), call); err != nil {
 			return err
 		}
 	}
-	return nil
+	return callHook(last, call)
+}
+
+// callHook calls f, unless it is nil.
+func callHook[F any](f F, call func(F) error) error {
+	if reflect.ValueOf(f).IsNil() {
+		return nil
+	}
+	return call(f)
 }
 
 // hookDeps are the team rows' changes' Deps: lockUser, and the hooks other
-// add-ons added, run as each change happens.
-func hookDeps(lockUser func(tx *gorm.DB, userID int64) error) teamrepo.Deps {
+// add-ons added, run as each change happens, then the server's of the same
+// name (Host.Hooks, which runs every registered add-on's addon.Hooks), in
+// the same transaction: an add-on that still sets those four fields is
+// heard until a later release removes them.
+func hookDeps(lockUser func(tx *gorm.DB, userID int64) error, server addon.Hooks) teamrepo.Deps {
 	return teamrepo.Deps{
 		LockUser: lockUser,
 		TeamDeleting: func(tx *gorm.DB, teamID int64) error {
-			return runHooks(func(h Hooks) func(*gorm.DB, int64) error { return h.TeamDeleting },
+			return runHooks(func(h Hooks) func(*gorm.DB, int64) error { return h.TeamDeleting }, server.TeamDeleting,
 				func(f func(*gorm.DB, int64) error) error { return f(tx, teamID) })
 		},
 		MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
-			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64, int64, time.Time) error { return h.MemberLeaving },
+			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64, int64, time.Time) error { return h.MemberLeaving }, server.MemberLeaving,
 				func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
 					return f(tx, teamID, callerID, userID, at)
 				})
 		},
 		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
-			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64, int64, time.Time) error { return h.WorkspaceUnshared },
+			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64, int64, time.Time) error { return h.WorkspaceUnshared }, server.WorkspaceUnshared,
 				func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
 					return f(tx, teamID, workspaceID, userID, at)
 				})
 		},
 		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
-			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64) error { return h.PanoDocUnshared },
+			return runHooks(func(h Hooks) func(*gorm.DB, int64, int64) error { return h.PanoDocUnshared }, server.PanoDocUnshared,
 				func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) })
 		},
 	}

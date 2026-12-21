@@ -523,7 +523,7 @@ func New(cfg Config) (*App, error) {
 	telemetryCtrl := telemetry.New(telemetryParams(cfg.Telemetry, db, pubsubSvc, metricsRegisterer, addOnToolLabels(addOns)))
 	startTelemetry(appCtx, telemetryCtrl)
 	base.SetHooks(addOnHooks(addon.Registered()))
-	sharedMemory := addOnWorkspaceMemory(addOns)
+	sharedMemory, sharedMemoryBy := addOnWorkspaceMemory(addOns)
 	workspaceSkills := addOnWorkspaceSkills(addOns)
 	crudCtrl := crud.New(crud.Params{
 		IDGen:            ids,
@@ -546,6 +546,8 @@ func New(cfg Config) (*App, error) {
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		MemoryPeers:        memoryPeers(sharedMemory),
+		MemoryPeersBy:      sharedMemoryBy,
+		GitSyncLegacyBy:    teamsFiles.Name, // team skills and teammates' memory, the server's before Teams became an add-on
 		GitSyncAddOns:      addOnGitSync(addOns),
 		AddOns:             addOnCrud(addOns),
 		License:            cfg.LicenseSvc,
