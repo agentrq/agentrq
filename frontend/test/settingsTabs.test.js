@@ -121,8 +121,9 @@ describe('a read-only field', () => {
 
 // The settings pages, kept on the shared parts.
 const SRC = resolve(__dirname, '../src')
+// An add-on's, by its path from src too.
 const SETTINGS = [
-  'views/WorkspaceSettingsView.vue', 'views/AccountSettingsView.vue', 'views/TeamSettingsView.vue', 'views/TeamNewView.vue',
+  'views/WorkspaceSettingsView.vue', 'views/AccountSettingsView.vue', '../addons/teams/views/TeamSettingsView.vue', '../addons/teams/views/TeamNewView.vue',
   'views/AdminConfigView.vue', 'views/MachineDetailView.vue', 'components/WorkspacePresetsPanel.vue',
 ]
 const read = (f) => readFileSync(resolve(SRC, f), 'utf8')
@@ -134,9 +135,9 @@ function vueFiles(dir) {
 describe('the settings pages', () => {
   it('draw their sidebar with SettingsTabs, and nothing else copies its tab', () => {
     const TAB = 'px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left'
-    const copies = vueFiles(SRC).filter((f) => readFileSync(f, 'utf8').includes(TAB)).map((f) => relative(SRC, f))
+    const copies = [...vueFiles(SRC), ...vueFiles(resolve(SRC, '../addons'))].filter((f) => readFileSync(f, 'utf8').includes(TAB)).map((f) => relative(SRC, f))
     expect(copies).toEqual(['components/SettingsTabs.vue'])
-    for (const f of SETTINGS.filter((f) => f.startsWith('views/') && f !== 'views/TeamNewView.vue')) {
+    for (const f of SETTINGS.filter((f) => f.includes('views/') && !f.endsWith('/TeamNewView.vue'))) {
       expect(read(f), f).toContain('<SettingsTabs')
     }
   })

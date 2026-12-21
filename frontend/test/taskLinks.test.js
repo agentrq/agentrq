@@ -86,11 +86,6 @@ describe('classifyLink', () => {
     expect(classifyLink({ href: '/pano/chat' }, origin).kind).toBe('external')
   })
 
-  it('reads a page under a team as the same page', () => {
-    expect(classifyLink({ href: '/teams/tm1/workspaces/w1/tasks/t2' }, origin)).toMatchObject({ kind: 'task', key: 'w1/t2', to: '/teams/tm1/workspaces/w1/tasks/t2' })
-    expect(classifyLink({ href: '/teams/tm1/pano/d1' }, origin)).toMatchObject({ kind: 'pano', key: 'd1' })
-  })
-
   it('reads an add-on\'s page by its path, team included, and only when one is given', () => {
     const paths = boards.linkPaths
     expect(classifyLink({ href: `${origin}/teams/tm1/boards/B-42/`, text: 'Crash on save' }, origin, paths))

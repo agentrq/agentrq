@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * The Git Sync tab: where a workspace's skills and memory, or a team
- * workspace's skills, are pushed, whether the account can push there, and
- * starting, pushing and stopping a sync.
+ * The Git Sync tab: where a workspace's skills and memory are pushed, whether
+ * the account can push there, and starting, pushing and stopping a sync.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -19,19 +18,13 @@ const api = vi.hoisted(() => ({
   deleteGitSync: vi.fn(),
   getGitHubConnection: vi.fn(),
   getGitLabConnection: vi.fn(),
-  getTeamGitSync: vi.fn(),
-  saveTeamGitSync: vi.fn(),
-  deleteTeamGitSync: vi.fn(),
-  getTeam: vi.fn(),
 }));
 vi.mock('../src/api', () => api);
 
 const { default: WorkspaceGitSync } = await import('../src/components/WorkspaceGitSync.vue');
-const { default: TeamWorkspaceGitSync } = await import('../src/components/TeamWorkspaceGitSync.vue');
 const { GITHUB_RETURN_KEY } = await import('../src/utils/githubConnect');
 const { GITLAB_RETURN_KEY } = await import('../src/utils/gitlabConnect');
 const { toasts } = (await import('../src/composables/useToasts')).useToasts();
-const { useTeamStore } = await import('../src/stores/teamStore');
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const q = (el, t) => el.querySelector(`[data-test="${t}"]`);
@@ -51,11 +44,9 @@ async function mount(props = { workspaceId: 'ws1' }) {
   document.body.append(el);
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:any(.*)*', component: { render: () => null } }] });
   await router.push('/workspaces/ws1/settings?tab=git');
-  // A team workspace's through core's team code's target for it.
-  const app = createApp({ render: () => h(props.teamId ? TeamWorkspaceGitSync : WorkspaceGitSync, props) });
+  const app = createApp({ render: () => h(WorkspaceGitSync, props) });
   const pinia = createPinia();
   setActivePinia(pinia);
-  useTeamStore().upsert({ id: 'tm1', name: 'Core', version: 3 });
   app.use(pinia);
   app.use(router);
   app.mount(el);
@@ -240,15 +231,6 @@ describe('the Git Sync tab', () => {
       expect(messages()).not.toContain('down');
       await type(q(el, 'git-sync-repo'), 'acme/notes');
       expect(q(el, 'git-sync-save').disabled).toBe(false);
-    });
-
-    it('asks for a team workspace\'s with the member\'s own connections', async () => {
-      api.getTeamGitSync.mockResolvedValue({ enabled: false, repositories: REPOS });
-      const el = await mount({ teamId: 'tm1', teamWorkspaceId: 'tw1' });
-      expect(api.getTeamGitSync).toHaveBeenCalledWith('tm1', 'tw1', { repositories: true });
-      q(el, 'git-sync-repo').dispatchEvent(new Event('focus'));
-      await settle();
-      expect(options(el)).toHaveLength(4);
     });
   });
 
@@ -464,55 +446,5 @@ describe('the Git Sync buttons', () => {
     expect(band.className).toContain('sm:-mb-8');
     expect([...band.querySelectorAll('button')].map((b) => b.dataset.test)).toEqual(['git-sync-stop', 'git-sync-save']);
     expect(band.previousElementSibling.contains(q(el, 'git-sync-status'))).toBe(true);
-  });
-});
-
-describe('a team workspace\'s Git Sync', () => {
-  const team = { teamId: 'tm1', teamWorkspaceId: 'tw1' };
-
-  it('starts and stops a sync from the team\'s version, keeping the one it answers', async () => {
-    api.getTeamGitSync.mockResolvedValue({ enabled: false });
-    api.saveTeamGitSync.mockResolvedValue({ ...SYNCED, repo: 'acme/skills', version: 4 });
-    api.deleteTeamGitSync.mockResolvedValue({ version: 5 });
-    const el = await mount(team);
-    expect(api.getTeamGitSync).toHaveBeenCalledWith('tm1', 'tw1');
-    expect(api.getGitSync).not.toHaveBeenCalled();
-    expect(text(el)).toContain("Push this team workspace's skills");
-
-    await type(q(el, 'git-sync-repo'), 'acme/skills');
-    q(el, 'git-sync-form').dispatchEvent(new Event('submit'));
-    await settle();
-    expect(api.saveTeamGitSync).toHaveBeenCalledWith('tm1', 'tw1', 3, { provider: 'github', repo: 'acme/skills', branch: '' });
-    expect(useTeamStore().getTeam('tm1').version).toBe(4);
-    expect(messages()).toContain("Saved. The team's skills are pushed within seconds.");
-    expect(text(q(el, 'git-sync-status'))).toContain('Pushing to acme/skills on agentrq.');
-
-    q(el, 'git-sync-stop').click();
-    await settle();
-    modalButton('Stop').click();
-    await settle();
-    expect(api.deleteTeamGitSync).toHaveBeenCalledWith('tm1', 'tw1', 4);
-    expect(useTeamStore().getTeam('tm1').version).toBe(5);
-    expect(messages()).toContain('Stopped syncing.');
-  });
-
-  it('reads the sync again after a teammate\'s change, and says why a change failed', async () => {
-    api.getTeamGitSync.mockResolvedValue(SYNCED);
-    api.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 9 });
-    api.saveTeamGitSync.mockRejectedValue(Object.assign(new Error('changed'), { status: 409, conflict: true, version: 9 }));
-    const el = await mount(team);
-    q(el, 'git-sync-form').dispatchEvent(new Event('submit'));
-    await settle();
-    // Once for the sync and once for its repositories on mount, and the sync again.
-    expect(api.getTeamGitSync).toHaveBeenCalledTimes(3);
-    expect(useTeamStore().getTeam('tm1').version).toBe(9);
-
-    api.deleteTeamGitSync.mockRejectedValue(new Error('down'));
-    q(el, 'git-sync-stop').click();
-    await settle();
-    modalButton('Stop').click();
-    await settle();
-    expect(messages()).toContain('down');
-    expect(api.getTeamGitSync).toHaveBeenCalledTimes(3);
   });
 });

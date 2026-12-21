@@ -14,10 +14,11 @@ import { withCardAnswered } from './useRequestAnswer';
 
 /**
  * Whether message m's card takes no answer: in a closed workspace, on a
- * teammate's task, or a question nobody waits for any more.
+ * read-only page mode's task (such as a teammate's), or a question nobody
+ * waits for any more.
  */
-export function cardReadOnly(m, { archived, teamMode, now }) {
-  if (archived || teamMode) return true;
+export function cardReadOnly(m, { archived, modeReadOnly, now }) {
+  if (archived || modeReadOnly) return true;
   return m.metadata?.type === 'elicitation_request' && isElicitExpired(m, now);
 }
 
