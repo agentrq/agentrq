@@ -8,9 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/glebarez/sqlite"
@@ -155,15 +158,15 @@ func TestMigrateDropsTeamRolesLabelsAndMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	type member struct {
-		model.TeamMember
+		teammodel.TeamMember
 		Role string `gorm:"type:varchar(16);not null"`
 	}
 	type invitation struct {
-		model.TeamInvitation
+		teammodel.TeamInvitation
 		Role string `gorm:"type:varchar(16);not null"`
 	}
 	type share struct {
-		model.WorkspaceShare
+		teammodel.WorkspaceShare
 		GroupName string `gorm:"type:varchar(128);not null"`
 	}
 	type memory struct {
@@ -175,24 +178,24 @@ func TestMigrateDropsTeamRolesLabelsAndMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Table("team_members").Create(&member{TeamMember: model.TeamMember{ID: 1, TeamID: 2, UserID: 3}, Role: "owner"}).Error; err != nil {
+	if err := db.Table("team_members").Create(&member{TeamMember: teammodel.TeamMember{ID: 1, TeamID: 2, UserID: 3}, Role: "owner"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := migrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	m := db.Migrator()
-	if m.HasColumn(&model.TeamMember{}, "role") || m.HasColumn(&model.TeamInvitation{}, "role") || m.HasColumn(&model.WorkspaceShare{}, "group_name") {
+	if m.HasColumn(&teammodel.TeamMember{}, "role") || m.HasColumn(&teammodel.TeamInvitation{}, "role") || m.HasColumn(&teammodel.WorkspaceShare{}, "group_name") {
 		t.Error("a role or group column is still there")
 	}
 	if m.HasTable("team_memories") {
 		t.Error("team_memories is still there")
 	}
 	var n int64
-	if err := db.Model(&model.TeamMember{}).Where("id = 1").Count(&n).Error; err != nil || n != 1 {
+	if err := db.Model(&teammodel.TeamMember{}).Where("id = 1").Count(&n).Error; err != nil || n != 1 {
 		t.Errorf("the member row is gone: %d, %v", n, err)
 	}
-	if err := db.Create(&model.TeamMember{ID: 4, TeamID: 2, UserID: 5}).Error; err != nil {
+	if err := db.Create(&teammodel.TeamMember{ID: 4, TeamID: 2, UserID: 5}).Error; err != nil {
 		t.Errorf("insert a member after migrating: %v", err)
 	}
 	if err := migrateSchema(db); err != nil {
@@ -208,7 +211,7 @@ func TestMigrateFailsWhenARoleCannotBeDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The members table under its old name, before the rename.
-	if err := db.Table("team_members").AutoMigrate(&model.TeamMember{}); err != nil {
+	if err := db.Table("team_members").AutoMigrate(&teammodel.TeamMember{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec("ALTER TABLE team_members ADD COLUMN role varchar(16) NOT NULL DEFAULT 'owner'").Error; err != nil {
@@ -260,17 +263,17 @@ func TestMigrateMarksInvitationsAlreadyExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 	var marked []int64
-	db.Model(&model.TeamInvitation{}).Where("expiry_counted_at IS NOT NULL").Pluck("id", &marked)
+	db.Model(&teammodel.TeamInvitation{}).Where("expiry_counted_at IS NOT NULL").Pluck("id", &marked)
 	if len(marked) != 1 || marked[0] != 1 {
 		t.Errorf("marked %v, want only the invitation already expired", marked)
 	}
 	// Once the column exists, the open one expiring is the sweep's to count.
-	db.Model(&model.TeamInvitation{}).Where("id = 2").Update("expires_at", now.Add(-time.Minute))
+	db.Model(&teammodel.TeamInvitation{}).Where("id = 2").Update("expires_at", now.Add(-time.Minute))
 	if err := migrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	var n int64
-	db.Model(&model.TeamInvitation{}).Where("expiry_counted_at IS NULL").Count(&n)
+	db.Model(&teammodel.TeamInvitation{}).Where("expiry_counted_at IS NULL").Count(&n)
 	if n != 1 {
 		t.Errorf("a second migration left %d unmarked, want 1", n)
 	}
@@ -304,16 +307,16 @@ func TestMigrateRenamesTeamTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Table("teams").AutoMigrate(&model.Team{}); err != nil {
+	if err := db.Table("teams").AutoMigrate(&teammodel.Team{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Table("team_members").AutoMigrate(&model.TeamMember{}); err != nil {
+	if err := db.Table("team_members").AutoMigrate(&teammodel.TeamMember{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Table("teams").Create(&model.Team{ID: 7, Name: "core"}).Error; err != nil {
+	if err := db.Table("teams").Create(&teammodel.Team{ID: 7, Name: "core"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Table("team_members").Create(&model.TeamMember{ID: 1, TeamID: 7, UserID: 3}).Error; err != nil {
+	if err := db.Table("team_members").Create(&teammodel.TeamMember{ID: 1, TeamID: 7, UserID: 3}).Error; err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -322,7 +325,7 @@ func TestMigrateRenamesTeamTables(t *testing.T) {
 		}
 	}
 	m := db.Migrator()
-	for _, names := range model.TeamTableRenames {
+	for _, names := range teammodel.TeamTableRenames {
 		if m.HasTable(names[0]) {
 			t.Errorf("%s is still there", names[0])
 		}
@@ -330,16 +333,16 @@ func TestMigrateRenamesTeamTables(t *testing.T) {
 			t.Errorf("%s is missing", names[1])
 		}
 	}
-	var team model.Team
+	var team teammodel.Team
 	if err := db.First(&team, 7).Error; err != nil || team.Name != "core" {
 		t.Errorf("the team = %+v, %v", team, err)
 	}
 	var n int64
-	if err := db.Model(&model.TeamMember{}).Where("team_id = 7").Count(&n).Error; err != nil || n != 1 {
+	if err := db.Model(&teammodel.TeamMember{}).Where("team_id = 7").Count(&n).Error; err != nil || n != 1 {
 		t.Errorf("members = %d, %v", n, err)
 	}
 	// Its indexes came with it, under their own names.
-	if !m.HasIndex(&model.TeamMember{}, "uk_team_members_team_id_user_id") {
+	if !m.HasIndex(&teammodel.TeamMember{}, "uk_team_members_team_id_user_id") {
 		t.Error("the members table lost its unique index")
 	}
 }
@@ -354,21 +357,21 @@ func TestMigrateTeamTablesUnderBothNames(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, table := range []string{"teams", "addon_teams_teams"} {
-			if err := db.Table(table).AutoMigrate(&model.Team{}); err != nil {
+			if err := db.Table(table).AutoMigrate(&teammodel.Team{}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if oldRow {
-			db.Table("teams").Create(&model.Team{ID: 1, Name: "old"})
+			db.Table("teams").Create(&teammodel.Team{ID: 1, Name: "old"})
 		}
 		if newRow {
-			db.Table("addon_teams_teams").Create(&model.Team{ID: 2, Name: "new"})
+			db.Table("addon_teams_teams").Create(&teammodel.Team{ID: 2, Name: "new"})
 		}
 		return db
 	}
 	names := func(db *gorm.DB) []string {
 		var got []string
-		db.Model(&model.Team{}).Order("id").Pluck("name", &got)
+		db.Model(&teammodel.Team{}).Order("id").Pluck("name", &got)
 		return got
 	}
 	for _, c := range []struct {
@@ -398,5 +401,13 @@ func TestMigrateTeamTablesUnderBothNames(t *testing.T) {
 	}
 	if !db.Migrator().HasTable("teams") || len(names(db)) != 1 {
 		t.Error("a refused start dropped something")
+	}
+}
+
+// The server renames the team tables by a copy of the Teams add-on's names,
+// as it does whether Teams is linked or not: the two stay the same.
+func TestTeamTableRenamesAreTeams(t *testing.T) {
+	if !reflect.DeepEqual(teamTableRenames, teammodel.TeamTableRenames) {
+		t.Errorf("the server renames %v; Teams names %v", teamTableRenames, teammodel.TeamTableRenames)
 	}
 }

@@ -486,16 +486,11 @@ func (c *controller) storeSkillBlob(s model.Skill, f *model.SkillFile, content [
 
 const skillContentType = "text/plain; charset=utf-8"
 
-// skillStorageID keys a skill file's blob as u-<owner>/skill-<skill>/<blob>,
-// or a team skill's as t-<team workspace>/skill-<skill>/<blob>.
-// The blob id is fresh on every write, because a replace stores the new blob
-// before the old one is purged.
+// skillStorageID keys a skill file's blob as u-<owner>/skill-<skill>/<blob>.
+// The team skills, which the server's skills table held once, are the Teams
+// add-on's, and kept in its own store. The blob id is fresh on every write,
+// because a replace stores the new blob before the old one is purged.
 func skillStorageID(s model.Skill, blobID int64) string {
-	if s.TeamWorkspaceID != 0 {
-		// A team skill's: t-<team workspace>/…, which the public route
-		// never serves.
-		return "t-" + monoflake.ID(s.TeamWorkspaceID).String() + "/skill-" + monoflake.ID(s.ID).String() + "/" + monoflake.ID(blobID).String()
-	}
 	return "u-" + monoflake.ID(s.UserID).String() + "/skill-" + monoflake.ID(s.ID).String() + "/" + monoflake.ID(blobID).String()
 }
 

@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -178,9 +180,9 @@ func newTeamModeEnv(t *testing.T, db *gorm.DB) *teamModeEnv {
 	t.Helper()
 	ctx := context.Background()
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
-		&model.Telemetry{}, &model.Memory{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.TeamSkill{}, &model.TeamSkillFile{}, &model.WorkspaceSkill{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.PanoFile{}, &model.PanoComment{},
+		&model.Telemetry{}, &model.Memory{}, &model.Skill{}, &model.SkillFile{}, &teammodel.TeamSkillChoice{}, &teammodel.TeamSkill{}, &teammodel.TeamSkillFile{}, &model.WorkspaceSkill{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.PanoFile{}, &model.PanoComment{},
 		&model.Agent{}, &model.AgentModel{}, &model.TaskStateTransition{},
-		&model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.TeamWorkspaceGitSync{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}); err != nil {
+		&teammodel.Team{}, &teammodel.TeamMember{}, &teammodel.TeamInvitation{}, &teammodel.WorkspaceShare{}, &teammodel.TeamWorkspace{}, &teammodel.TeamWorkspaceGitSync{}, &teammodel.PanoDocShare{}, &teammodel.TeamManagementActivity{}, &teammodel.MemoryExclusion{}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
@@ -202,22 +204,22 @@ func newTeamModeEnv(t *testing.T, db *gorm.DB) *teamModeEnv {
 		&model.Workspace{ID: 200, UserID: 2, Name: "Backend "},
 		&model.Workspace{ID: 201, UserID: 2, Name: "mine"},
 		&model.Workspace{ID: 202, UserID: 2, Name: "api"},
-		&model.Team{ID: 10, Name: "core", Version: 1, CreatedAt: now, UpdatedAt: now},
-		&model.TeamMember{ID: 11, TeamID: 10, UserID: 1},
-		&model.TeamMember{ID: 12, TeamID: 10, UserID: 2},
-		&model.TeamWorkspace{ID: 41, TeamID: 10, Name: "backend", NameKey: "backend"},
-		&model.TeamWorkspace{ID: 42, TeamID: 10, Name: "old", NameKey: "old"},
-		&model.TeamWorkspace{ID: 43, TeamID: 10, Name: "api", NameKey: "api"},
-		&model.WorkspaceShare{ID: 21, TeamID: 10, WorkspaceID: 100, UserID: 1, TeamWorkspaceID: 41},
-		&model.WorkspaceShare{ID: 22, TeamID: 10, WorkspaceID: 103, UserID: 1, TeamWorkspaceID: 42},
-		&model.WorkspaceShare{ID: 23, TeamID: 10, WorkspaceID: 200, UserID: 2, TeamWorkspaceID: 41},
-		&model.WorkspaceShare{ID: 24, TeamID: 10, WorkspaceID: 202, UserID: 2, TeamWorkspaceID: 43},
+		&teammodel.Team{ID: 10, Name: "core", Version: 1, CreatedAt: now, UpdatedAt: now},
+		&teammodel.TeamMember{ID: 11, TeamID: 10, UserID: 1},
+		&teammodel.TeamMember{ID: 12, TeamID: 10, UserID: 2},
+		&teammodel.TeamWorkspace{ID: 41, TeamID: 10, Name: "backend", NameKey: "backend"},
+		&teammodel.TeamWorkspace{ID: 42, TeamID: 10, Name: "old", NameKey: "old"},
+		&teammodel.TeamWorkspace{ID: 43, TeamID: 10, Name: "api", NameKey: "api"},
+		&teammodel.WorkspaceShare{ID: 21, TeamID: 10, WorkspaceID: 100, UserID: 1, TeamWorkspaceID: 41},
+		&teammodel.WorkspaceShare{ID: 22, TeamID: 10, WorkspaceID: 103, UserID: 1, TeamWorkspaceID: 42},
+		&teammodel.WorkspaceShare{ID: 23, TeamID: 10, WorkspaceID: 200, UserID: 2, TeamWorkspaceID: 41},
+		&teammodel.WorkspaceShare{ID: 24, TeamID: 10, WorkspaceID: 202, UserID: 2, TeamWorkspaceID: 43},
 		// Dave's own team, and what it shares, is no business of team 10.
 		&model.Workspace{ID: 300, UserID: 3, Name: "backend"},
-		&model.Team{ID: 30, Name: "other", Version: 1, CreatedAt: now, UpdatedAt: now},
-		&model.TeamMember{ID: 31, TeamID: 30, UserID: 3},
-		&model.TeamWorkspace{ID: 44, TeamID: 30, Name: "backend", NameKey: "backend"},
-		&model.WorkspaceShare{ID: 33, TeamID: 30, WorkspaceID: 300, UserID: 3, TeamWorkspaceID: 44},
+		&teammodel.Team{ID: 30, Name: "other", Version: 1, CreatedAt: now, UpdatedAt: now},
+		&teammodel.TeamMember{ID: 31, TeamID: 30, UserID: 3},
+		&teammodel.TeamWorkspace{ID: 44, TeamID: 30, Name: "backend", NameKey: "backend"},
+		&teammodel.WorkspaceShare{ID: 33, TeamID: 30, WorkspaceID: 300, UserID: 3, TeamWorkspaceID: 44},
 		&model.Task{ID: 3000, UserID: 3, WorkspaceID: 300, Title: "dave's", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
 		&model.Task{ID: 1010, UserID: 1, WorkspaceID: 101, Title: "in the fork", Status: "ongoing", CreatedAt: now, UpdatedAt: now.Add(-3 * time.Minute)},
 		&model.Task{ID: 1020, UserID: 1, WorkspaceID: 102, Title: "secret", Status: "notstarted", CreatedAt: now, UpdatedAt: now},
@@ -256,12 +258,12 @@ func newTeamModeEnv(t *testing.T, db *gorm.DB) *teamModeEnv {
 	must(err)
 	crudCtrl := crud.New(crud.Params{IDGen: ids, Repository: repo, Storage: atts, SkillStorage: skillFiles, PanoStorage: panoFiles})
 	keeper := teamskill.New(teamskill.Params{
-		Store: base.TeamStore(tmConn{db}), NextID: ids.NextID, Rules: crud.AddOnSkillRules(), Files: crud.AddOnSkillFiles(skillFiles),
+		Store: teamStore(tmConn{db}), NextID: ids.NextID, Rules: crud.AddOnSkillRules(), Files: crud.AddOnSkillFiles(skillFiles),
 		Accounts: crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return crudCtrl }, ids.NextID),
 		Owner:    crudCtrl.SkillOwner, OwnOn: crudCtrl.OwnSkillsOn,
 	})
-	teams := teamctrl.New(teamctrl.Params{Repository: base.TeamStore(tmConn{db}), Accounts: addonread.New(nil, repo, nil), IDGen: ids, Skills: keeper, BaseURL: "https://rq", MaxInvitesPerDay: 5})
-	tv := teamview.New(teamview.Params{Teams: teams, Tasks: tmHostTasks{crudCtrl}, Reads: addonread.New(func() addonread.Owner { return crudCtrl }, repo, nil), Repository: base.TeamStore(tmConn{db})})
+	teams := teamctrl.New(teamctrl.Params{Repository: teamStore(tmConn{db}), Accounts: addonread.New(nil, repo, nil), IDGen: ids, Skills: keeper, BaseURL: "https://rq", MaxInvitesPerDay: 5})
+	tv := teamview.New(teamview.Params{Teams: teams, Tasks: tmHostTasks{crudCtrl}, Reads: addonread.New(func() addonread.Owner { return crudCtrl }, repo, nil), Repository: teamStore(tmConn{db})})
 
 	// Alice's task with a file, a message and a plan.
 	rs, err := crudCtrl.CreateTask(ctx, entity.CreateTaskRequest{UserID: tmAlice, Task: entity.Task{

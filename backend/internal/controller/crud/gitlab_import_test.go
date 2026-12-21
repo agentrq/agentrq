@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -437,20 +438,14 @@ func TestImportSkills_GitLabNotFound(t *testing.T) {
 	}
 }
 
-func TestImportTeamSkills_FromGitLab(t *testing.T) {
-	e := newTeamSkillEnv(t)
-	app := &fakeGitLabApp{}
-	e.c.gitlabApp, e.c.tokenKey = app, testTokenKey
-	if _, err := e.c.ConnectGitLab(e.ctx, entity.ConnectGitLabRequest{UserID: skUserStr, Code: "c", State: fmt.Sprintf("state-%d", skUser)}); err != nil {
-		t.Fatal(err)
-	}
+// An add-on's import from GitLab reads with the account's own connection,
+// as the account's own import does.
+func TestAddOnSkillImport_FromGitLab(t *testing.T) {
+	e, _ := gitlabEnv(t)
+	e.connectGitLab(t)
 	e.importer.res = gitlabResult(importedSkill("review", "Review it."))
-	rs, err := e.ts.ImportTeamSkills(e.ctx, entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skUser), URL: "https://gitlab.example/grp/sub/proj"})
-	if err != nil || len(rs.Imported) != 1 || rs.Imported[0].SourceType != skillSourceGitLab || e.importer.token != "a1" {
-		t.Fatalf("import: %+v, %v, token %q", rs, err, e.importer.token)
-	}
-	saved, err := e.agentSave(skWS, skUserStr, "review", "notes.md", "n", nil)
-	if err != nil || !saved.Skill.LocallyModified {
-		t.Errorf("a change to a GitLab import reads %+v (%v)", saved, err)
+	got, err := AddOnSkillImport(func() AddOnSkillImporter { return e.c })(e.ctx, skUser, addon.SkillImportRequest{URL: "https://gitlab.example/grp/sub/proj"})
+	if err != nil || got.Host != "gitlab" || got.Repo != "grp/sub/proj" || len(got.Skills) != 1 || e.importer.token != "a1" {
+		t.Fatalf("import: %+v, %v, token %q", got, err, e.importer.token)
 	}
 }

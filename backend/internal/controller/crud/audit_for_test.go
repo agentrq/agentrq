@@ -16,7 +16,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -226,16 +225,6 @@ func TestAudit_GitSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.only(t, audit.WorkspaceGitSyncDelete, byUser(skUserStr, map[string]any{"workspace_id": b62(skWS)}))
-
-	if _, err := e.tg.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, "acme/skills")); err != nil {
-		t.Fatal(err)
-	}
-	team := map[string]any{"team_id": b62(tkTeam), "team_workspace_id": b62(tkBackend)}
-	l.only(t, teamentity.AuditTeamWorkspaceGitSyncSave, byUser(skUserStr, map[string]any{"team_id": team["team_id"], "team_workspace_id": team["team_workspace_id"], "provider": "github"}))
-	if _, err := e.tg.DeleteTeamGitSync(e.ctx, teamSyncReq(skUser, 2)); err != nil {
-		t.Fatal(err)
-	}
-	l.only(t, teamentity.AuditTeamWorkspaceGitSyncDelete, byUser(skUserStr, team))
 }
 
 func TestAudit_AccountSettings(t *testing.T) {

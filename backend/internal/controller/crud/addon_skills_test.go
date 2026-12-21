@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -192,7 +193,7 @@ func TestAddOnAccountSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.TeamSkillChoice{}, &model.TeamSkill{}, &model.TeamSkillFile{}); err != nil {
+	if err := db.AutoMigrate(&model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}); err != nil {
 		t.Fatal(err)
 	}
 	f := &fakeAddOnAccountSkills{db: db, blobs: map[string][]byte{}}
@@ -262,4 +263,121 @@ func TestAddOnAccountSkills(t *testing.T) {
 	if len(f.purged) != 2 {
 		t.Errorf("purged %v", f.purged)
 	}
+}
+
+// The account skills an add-on reads and writes go through the server's
+// own skill store: a skill written, created and turned on reads back with
+// its files, on in its workspace, and is deleted with them; a file whose
+// blob is gone fails the read, and a write that cannot store a file leaves
+// none behind.
+func TestAddOnAccountSkills_OverTheServersStore(t *testing.T) {
+	e := newSkillEnv(t)
+	as := AddOnAccountSkills(func() AddOnAccountSkiller { return e.c }, e.c.idgen.NextID)
+	if _, err := as.Get(e.ctx, skUser, "deploy"); !errors.Is(err, addon.ErrNotFound) {
+		t.Fatalf("a skill the account has not: %v", err)
+	}
+	files := []addon.SkillFile{{Path: "SKILL.md", Content: []byte(md("deploy", "Deploys."))}, {Path: "notes.md", Content: []byte("n")}}
+	w, err := as.Write(e.ctx, skUser, addon.NewAccountSkill{Name: "deploy", Description: "Deploys.", Files: files})
+	if err != nil || len(w.Keys) != 2 || e.blobs(t) != 2 {
+		t.Fatalf("written %+v, %v, %d blobs", w, err, e.blobs(t))
+	}
+	if err := e.db.Transaction(func(tx *gorm.DB) error {
+		if err := as.Create(tx, w); err != nil {
+			return err
+		}
+		return as.TurnOn(tx, skUser, w.ID, skWS)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := as.Get(e.ctx, skUser, "deploy")
+	if err != nil || got.ID != w.ID || got.Description != "Deploys." || !reflect.DeepEqual(got.Files, files) || got.Sums == "" {
+		t.Fatalf("read back %+v, %v", got, err)
+	}
+	if on, err := as.On(e.ctx, skUser, skWS); err != nil || !on["deploy"] {
+		t.Fatalf("on in alpha: %v, %v", on, err)
+	}
+	if uid, scope, err := e.c.SkillOwner(e.ctx, skWS, skUserStr); err != nil || uid != skUser || scope != skWS {
+		t.Fatalf("the owner of alpha: %d, %d, %v", uid, scope, err)
+	}
+
+	var notes model.SkillFile
+	if err := e.db.Where("skill_id = ? AND path = ?", w.ID, "notes.md").Take(&notes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.skillStorage.Delete(notes.StorageID); err != nil {
+		t.Fatal(err)
+	}
+	var unread *SkillFileReadError
+	if _, err := as.Get(e.ctx, skUser, "deploy"); !errors.As(err, &unread) || unread.Path != "notes.md" || !strings.HasPrefix(err.Error(), "read notes.md: ") || errors.Unwrap(err) == nil {
+		t.Fatalf("a file whose blob is gone: %v", err)
+	}
+
+	var keys []string
+	if err := e.db.Transaction(func(tx *gorm.DB) error {
+		keys, err = as.Delete(tx, skUser, w.ID)
+		return err
+	}); err != nil || len(keys) != 2 {
+		t.Fatalf("deleted: %v, %v", keys, err)
+	}
+	as.Purge(keys)
+	if n := e.blobs(t); n != 0 {
+		t.Fatalf("%d blobs left after the purge", n)
+	}
+
+	e.c.skillStorage = &failingStorage{Service: e.c.skillStorage, failAfter: 1}
+	if _, err := as.Write(e.ctx, skUser, addon.NewAccountSkill{Name: "lint", Files: files}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("a write that cannot store a file: %v", err)
+	}
+	if n := e.blobs(t); n != 0 {
+		t.Fatalf("a failed write left %d blobs", n)
+	}
+
+	// A skill written with no time is written as of now.
+	e.c.skillStorage = e.c.skillStorage.(*failingStorage).Service
+	if _, rows, _, err := e.c.WriteAccountSkill(model.Skill{ID: 9, UserID: skUser, Name: "x"}, []SkillContent{{Path: "SKILL.md", Content: []byte(md("x", "X."))}}); err != nil || rows[0].CreatedAt.IsZero() {
+		t.Fatalf("written with no time: %+v, %v", rows, err)
+	}
+	// Reads that fail say so.
+	e.save(t, skWS, "lint", "SKILL.md", md("lint", "Lint."))
+	failOn(e.db, "query", "skill_files")
+	if _, err := as.Get(e.ctx, skUser, "lint"); err == nil || errors.Is(err, addon.ErrNotFound) || errors.As(err, &unread) {
+		t.Fatalf("its files unread: %v", err)
+	}
+	failOn(e.db, "query", "skills")
+	if _, err := as.On(e.ctx, skUser, skWS); err == nil {
+		t.Fatal("the skills on unread")
+	}
+}
+
+// An add-on's files go to the server's skill storage, and come back as
+// they were.
+func TestAddOnSkillFiles(t *testing.T) {
+	st, err := storage.NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := AddOnSkillFiles(st)
+	if err := f.Save("t-1/skill-1/a", []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.Load("t-1/skill-1/a"); err != nil || string(got) != "hello" {
+		t.Fatalf("loaded %q, %v", got, err)
+	}
+	if err := f.Delete("t-1/skill-1/a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Load("t-1/skill-1/a"); err == nil {
+		t.Fatal("a deleted file loaded")
+	}
+}
+
+// The server's import refuses for an add-on as for the account: with no
+// importer, or more skills named than one import takes.
+func TestFetchSkillImport_Refusals(t *testing.T) {
+	e := newSkillEnv(t)
+	_, err := e.c.FetchSkillImport(e.ctx, skUser, "u", make([]string, skillimport.MaxSelected+1), false)
+	wantSkillErr(t, err, SkillInvalid, "choose at most")
+	e.c.skillImport = nil
+	_, err = e.c.FetchSkillImport(e.ctx, skUser, "u", nil, false)
+	wantSkillErr(t, err, SkillUpstream, "importing skills is not available on this server")
 }

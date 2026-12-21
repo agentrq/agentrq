@@ -75,33 +75,45 @@ func (c tmFailingTeams) ListTeams(context.Context, int64) ([]teamentity.Team, er
 
 // Every error the team controllers answer with, but a replaced version,
 // which the team routes alone answer, is answered by the team routes as the
-// server answers it: a refusal with its message, and anything else as the
-// server's own errors are.
+// server answers it: a refusal with its message, a team's own refusal as
+// the server answers a refusal of its status, with the reason a screen
+// tells it by, and anything else as the server's own errors are.
 func TestTeamErrorsMatchTheServersRendering(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
+		// status is a team refusal's, which the server knows only as a
+		// refusal of that status; reason is the one it carries.
+		status int
+		reason string
 	}{
-		{"a refusal", &addon.Refusal{Status: 422, Message: "choose GitHub or GitLab"}},
-		{"a wrapped refusal past 500", fmt.Errorf("import: %w", &addon.Refusal{Status: 502, Message: "GitHub is down"})},
-		{"not found", addon.ErrNotFound},
-		{"the server's not found", entity.ErrNotFound},
-		{"a wrapped not found", fmt.Errorf("team: %w", addon.ErrNotFound)},
-		{"an invalid value", &teamentity.TeamError{Kind: teamentity.TeamInvalid, Message: "name the team"}},
-		{"a forbidden change", &teamentity.TeamError{Kind: teamentity.TeamForbidden, Message: "invitations are turned off on this server"}},
-		{"a conflict", &teamentity.TeamError{Kind: teamentity.TeamConflict, Message: "already invited"}},
-		{"the most teams", &teamentity.TeamError{Kind: teamentity.TeamConflict, Message: "you are in 5 teams", Reason: teamentity.TeamLimitReason}},
-		{"a gone invitation", &teamentity.TeamError{Kind: teamentity.TeamGone, Message: "this invitation expired"}},
-		{"a cap", &teamentity.TeamError{Kind: teamentity.TeamThrottled, Message: "too many invitations today"}},
-		{"a row's version conflict", addon.ErrVersionConflict},
-		{"anything else", errors.New("database unavailable")},
+		{"a refusal", &addon.Refusal{Status: 422, Message: "choose GitHub or GitLab"}, 0, ""},
+		{"a wrapped refusal past 500", fmt.Errorf("import: %w", &addon.Refusal{Status: 502, Message: "GitHub is down"}), 0, ""},
+		{"not found", addon.ErrNotFound, 0, ""},
+		{"the server's not found", entity.ErrNotFound, 0, ""},
+		{"a wrapped not found", fmt.Errorf("team: %w", addon.ErrNotFound), 0, ""},
+		{"an invalid value", &teamentity.TeamError{Kind: teamentity.TeamInvalid, Message: "name the team"}, http.StatusUnprocessableEntity, ""},
+		{"a forbidden change", &teamentity.TeamError{Kind: teamentity.TeamForbidden, Message: "invitations are turned off on this server"}, http.StatusForbidden, ""},
+		{"a conflict", &teamentity.TeamError{Kind: teamentity.TeamConflict, Message: "already invited"}, http.StatusConflict, ""},
+		{"the most teams", &teamentity.TeamError{Kind: teamentity.TeamConflict, Message: "you are in 5 teams", Reason: teamentity.TeamLimitReason}, http.StatusConflict, teamentity.TeamLimitReason},
+		{"a gone invitation", &teamentity.TeamError{Kind: teamentity.TeamGone, Message: "this invitation expired"}, http.StatusGone, ""},
+		{"a cap", &teamentity.TeamError{Kind: teamentity.TeamThrottled, Message: "too many invitations today"}, http.StatusTooManyRequests, ""},
+		{"a row's version conflict", addon.ErrVersionConflict, 0, ""},
+		{"anything else", errors.New("database unavailable"), 0, ""},
 	} {
 		var want []byte
 		var status int
 		var rf *addon.Refusal
-		if errors.As(tc.err, &rf) {
+		var te *teamentity.TeamError
+		switch {
+		case errors.As(tc.err, &rf):
 			want, status = mapper.FromMessageToHTTPResponse(rf.Message, rf.Status), rf.Status
-		} else {
+		case errors.As(tc.err, &te):
+			want, status = mapper.FromMessageToHTTPResponse(te.Message, tc.status), tc.status
+			if tc.reason != "" {
+				want = []byte(strings.Replace(string(want), "}}", `,"reason":"`+tc.reason+`"}}`, 1))
+			}
+		default:
 			want, status = mapper.FromErrorToHTTPResponse(tc.err)
 		}
 		app := tmTeamRoutes(teamapi.Params{Teams: tmFailingTeams{err: tc.err}}, tmAlice)
