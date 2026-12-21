@@ -168,8 +168,9 @@ memory:
 
 # Where skill files and attachments (artifacts) are kept: "local" (<storage dir>/skills
 # and <storage dir>/artifacts) or "s3", which uses the s3 block below. Either way each
-# file has a public link: <baseUrl>/storage/... when local, the bucket when s3, which
-# must then allow public reads under skills/ and artifacts/.
+# file has a public link, <baseUrl>/storage/..., which the server sends, or with
+# s3 redirects to a link it signs, unless s3.publicUrl is set: the bucket must then
+# allow public reads under skills/ and artifacts/.
 skills:
   storage: ${AGENTRQ_SKILLS_STORAGE:local}
   maxFileSize: ${AGENTRQ_SKILLS_MAX_FILE_SIZE:98304}
@@ -179,7 +180,7 @@ artifacts:
   storage: ${AGENTRQ_ARTIFACTS_STORAGE:local}
 
 # Where Pano docs and their files are kept: "local" (<storage dir>/pano) or "s3", which
-# must then allow public reads under pano/. A doc lives defaultTtlDays from its last
+# must allow public reads under pano/ only when s3.publicUrl is set. A doc lives defaultTtlDays from its last
 # save unless its writer asks otherwise (0: as long as maxTtlDays), and maxTtlDays at most.
 pano:
   storage: ${AGENTRQ_PANO_STORAGE:local}
@@ -254,16 +255,20 @@ telemetry:
   database: ${AGENTRQ_TELEMETRY_DATABASE:true}
   prometheus: ${AGENTRQ_TELEMETRY_PROMETHEUS:true}
 
-# Any S3-compatible store. Objects are addressed path-style. With an endpoint
-# and a bucket set, sign-in pictures are kept public in it under avatars/, and
-# sign-in providers' icons under login-icons/.
+# AWS S3 or any S3-compatible store. With no endpoint, AWS's own for the
+# region; with one, objects are addressed path-style. With no accessKey and
+# secretAccessKey, the AWS SDK's default credentials, such as an IAM role; one
+# without the other stops the start. With a bucket set, sign-in pictures are
+# kept in it under avatars/, and sign-in providers' icons under login-icons/.
 s3:
   endpoint: "${AGENTRQ_S3_ENDPOINT:}"
   accessKey: "${AGENTRQ_S3_ACCESS_KEY:}"
   secretAccessKey: "${AGENTRQ_S3_SECRET_ACCESS_KEY:}"
   region: "${AGENTRQ_S3_REGION:us-east-1}"
   bucket: "${AGENTRQ_S3_BUCKET:}"
-  # Base of public links to the bucket, such as a CDN. Unset, it is <endpoint>/<bucket>.
+  # Base of public links to the bucket, such as a CDN. Unset, links are
+  # <baseUrl>/storage/..., which redirect to links the server signs, and the
+  # bucket stays private.
   publicUrl: "${AGENTRQ_S3_PUBLIC_URL:}"
 
 

@@ -10,6 +10,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -46,7 +47,7 @@ func FromTeamEntitiesToHTTPResponse(es []entity.Team) []byte {
 func FromTeamMembersEntityToHTTPResponse(e entity.TeamMembers) []byte {
 	out := view.ListTeamMembersResponse{Members: make([]view.TeamMember, len(e.Members)), Version: e.Version}
 	for i, m := range e.Members {
-		out.Members[i] = view.TeamMember{UserID: id62(m.UserID), Name: m.Name, Email: m.Email, Picture: m.Picture, JoinedAt: m.JoinedAt}
+		out.Members[i] = view.TeamMember{UserID: id62(m.UserID), Name: m.Name, Email: m.Email, Picture: storage.StoredLink(m.Picture), JoinedAt: m.JoinedAt}
 	}
 	b, _ := json.Marshal(out)
 	return b
@@ -195,7 +196,7 @@ func FromPanoDocShareEntitiesToHTTPResponse(es []entity.PanoDocShare) []byte {
 
 func fromTeamPanoDocEntity(e entity.TeamPanoDoc) view.TeamPanoDoc {
 	return view.TeamPanoDoc{
-		PanoDoc: fromEntityPanoDocToView(e.PanoDoc), OwnerID: id62(e.OwnerID), OwnerName: e.OwnerName, OwnerPicture: e.OwnerPicture,
+		PanoDoc: fromEntityPanoDocToView(e.PanoDoc), OwnerID: id62(e.OwnerID), OwnerName: e.OwnerName, OwnerPicture: storage.StoredLink(e.OwnerPicture),
 	}
 }
 

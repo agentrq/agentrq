@@ -826,9 +826,12 @@ type (
 		Key  string
 	}
 
+	// GetPublicFileResponse is the file, or RedirectURL: a link signed for
+	// a moment that reads it where it is kept, such as a private bucket.
 	GetPublicFileResponse struct {
 		Data        []byte
 		ContentType string
+		RedirectURL string
 	}
 
 	GetAttachmentRequest struct {
@@ -3137,6 +3140,7 @@ const (
 	PublicFileSkills    = "skills"
 	PublicFilePano      = "pano"
 	PublicFileLoginIcon = "login-icons"
+	PublicFileAvatars   = "avatars"
 )
 
 // Why a fork, or a merge, was refused. Each one reaches the caller wrapped in a

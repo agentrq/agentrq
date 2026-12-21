@@ -9,10 +9,11 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 func fromTeamOwner(userID int64, name, picture string) view.TeamOwner {
-	return view.TeamOwner{UserID: id62(userID), Name: name, Picture: picture}
+	return view.TeamOwner{UserID: id62(userID), Name: name, Picture: storage.StoredLink(picture)}
 }
 
 // FromTeamWorkspaceEntityToOwnerView is the owner of a team's workspace.
@@ -113,7 +114,7 @@ func FromTeamStatsEntityToHTTPResponse(rs *entity.GetDetailedWorkspaceStatsRespo
 
 func fromTeammateMemoryEntity(m entity.TeammateMemory) view.TeammateMemory {
 	return view.TeammateMemory{
-		UserID: id62(m.UserID), Name: m.Name, Picture: m.Picture,
+		UserID: id62(m.UserID), Name: m.Name, Picture: storage.StoredLink(m.Picture),
 		WorkspaceID: id62(m.WorkspaceID), UpdatedAt: m.UpdatedAt, Included: m.Included,
 	}
 }

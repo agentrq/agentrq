@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
@@ -27,15 +28,21 @@ func NewS3(client s3.Service, namespace string) Service {
 	return &s3Service{client: client, namespace: namespace}
 }
 
-// NewS3Public is NewS3 for blobs read straight from the bucket, such as
-// attachments: each one is stored with its own content type and has a public
-// URL. The bucket must allow anonymous reads under namespace; no object ACL is
-// set, since many buckets and S3-compatible stores refuse them.
-func NewS3Public(client s3.Service, namespace string) Service {
-	return &publicS3Service{s3Service{client: client, namespace: namespace}}
+// NewS3Public is NewS3 for blobs anyone holding a link may read, such as
+// attachments: each one is stored with its own content type. The link is
+// under the bucket's publicUrl when it has one, which must then let anyone
+// read under namespace. Otherwise it is urlBase followed by the key, where
+// the server's public file routes redirect to a link signed for the moment,
+// and the bucket stays private. No object ACL is set, since many buckets and S3-compatible stores
+// refuse them.
+func NewS3Public(client s3.Service, namespace, urlBase string) Service {
+	return &publicS3Service{s3Service: s3Service{client: client, namespace: namespace}, urlBase: strings.TrimRight(urlBase, "/")}
 }
 
-type publicS3Service struct{ s3Service }
+type publicS3Service struct {
+	s3Service
+	urlBase string
+}
 
 func (s *publicS3Service) SavePublic(id, dataBase64, contentType string) (string, error) {
 	if err := s.put(id, dataBase64, SafeContentType(contentType)); err != nil {
@@ -45,16 +52,38 @@ func (s *publicS3Service) SavePublic(id, dataBase64, contentType string) (string
 }
 
 func (s *publicS3Service) PublicURL(id string) string {
-	return s.client.PublicURL(context.Background(), s.namespace, id)
+	if link := s.client.PublicURL(context.Background(), s.namespace, id); link != "" {
+		return link
+	}
+	return s.urlBase + "/" + escapeKey(id)
 }
 
-func (s *publicS3Service) SignedURL(id string, ttl time.Duration) (string, error) {
+// RedirectURL is a link signed for ttl that reads the blob from the bucket,
+// served as contentType when that is set: the public file routes send the
+// reader there rather than the bytes. It is "" when the bucket does not
+// hold the blob.
+func (s *publicS3Service) RedirectURL(id, contentType string, ttl time.Duration) (string, error) {
 	if err := validKey(id); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), _s3Timeout)
 	defer cancel()
-	return s.client.SignedURL(ctx, s.namespace, id, ttl)
+	// A key the bucket does not hold, such as a file kept on disk before the
+	// store moved to S3, is left to LoadRaw and its fallback.
+	if ok, err := s.client.Has(ctx, s.namespace, id); err != nil || !ok {
+		return "", err
+	}
+	return s.client.SignedURL(ctx, s.namespace, id, contentType, ttl)
+}
+
+// CurrentURL is the server's link to the blob when the bucket has no
+// publicUrl: one stored before the server served the bucket's objects
+// points at the bucket itself, which may be private.
+func (s *publicS3Service) CurrentURL(id string) string {
+	if validKey(id) != nil || s.client.PublicURL(context.Background(), s.namespace, id) != "" {
+		return ""
+	}
+	return s.urlBase + "/" + escapeKey(id)
 }
 
 func (s *s3Service) Save(id string, dataBase64 string) error {
@@ -71,7 +100,9 @@ func (s *s3Service) put(id, dataBase64, contentType string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), _s3Timeout)
 	defer cancel()
-	_, err = s.client.PutPrivate(ctx, s.namespace, id, data, contentType)
+	// A reader sent to the bucket gets the object as stored, without the
+	// headers sandboxFile adds, so it is stored as a type no browser runs.
+	_, err = s.client.PutPrivate(ctx, s.namespace, id, data, SafeContentType(contentType))
 	return err
 }
 

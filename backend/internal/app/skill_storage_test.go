@@ -70,9 +70,9 @@ func TestNewSkillStorage(t *testing.T) {
 		if err != nil || got == nil {
 			t.Fatalf("got %v, %v", got, err)
 		}
-		// Public in the bucket, not through the file routes.
+		// In the bucket, linked through the file routes: the bucket stays private.
 		key := "u-1/skill-2/" + monoflake.ID(3).String()
-		if got := storage.PublicURL(got, key); got != "http://127.0.0.1:9/b/skills/"+key {
+		if got := storage.PublicURL(got, key); got != "https://agentrq.example/storage/skills/"+key {
 			t.Errorf("link %q", got)
 		}
 	})

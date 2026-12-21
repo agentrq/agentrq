@@ -9,12 +9,21 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
+
+// storedLinks moves each attachment's saved link to where it reads now.
+func storedLinks(atts []entity.Attachment) {
+	for i := range atts {
+		atts[i].URL = storage.StoredLink(atts[i].URL)
+	}
+}
 
 func FromTaskModelToTaskEntity(m model.Task) entity.Task {
 	var atts []entity.Attachment
 	if len(m.Attachments) > 0 {
 		_ = json.Unmarshal(m.Attachments, &atts)
+		storedLinks(atts)
 	}
 
 	msgs := make([]entity.Message, len(m.Messages))
@@ -109,10 +118,12 @@ func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 	var msgAtts []entity.Attachment
 	if len(msg.Attachments) > 0 {
 		_ = json.Unmarshal(msg.Attachments, &msgAtts)
+		storedLinks(msgAtts)
 	}
 	var metadata any
-	if len(msg.Metadata) > 0 {
-		_ = json.Unmarshal(msg.Metadata, &metadata)
+	raw := storage.StoredLinksIn(msg.Metadata)
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &metadata)
 	}
 	return entity.Message{
 		ID:            msg.ID,
@@ -123,7 +134,7 @@ func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 		Text:          msg.Text,
 		Attachments:   msgAtts,
 		Metadata:      metadata,
-		MetadataJSON:  msg.Metadata,
+		MetadataJSON:  raw,
 		AgentID:       msg.AgentID,
 		AgentModelID:  msg.AgentModelID,
 		AgentEffortID: msg.AgentEffortID,

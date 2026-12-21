@@ -6,6 +6,7 @@ package app
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/service/avatar"
@@ -15,24 +16,68 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
-// bucketConfig is the s3 section, and whether it names an endpoint and a
-// bucket: then sign-in pictures and sign-in providers' icons are kept there.
+// bucketConfig is the s3 section, and whether it names a bucket: then
+// sign-in pictures and sign-in providers' icons are kept there. The endpoint
+// may be left to AWS's own.
 func bucketConfig(c config.Service) (s3.Params, bool, error) {
 	var cfg s3.Config
 	if err := c.Populate("s3", &cfg); err != nil {
 		return s3.Params{}, false, err
 	}
-	ok := strings.TrimSpace(cfg.Endpoint) != "" && strings.TrimSpace(cfg.Bucket) != ""
-	return s3.Params{Config: c}, ok, nil
+	return s3.Params{Config: c}, strings.TrimSpace(cfg.Bucket) != "", nil
+}
+
+// moveBucketLinks moves links saved at the bucket's own address, which
+// earlier versions gave every file in a bucket with no publicUrl, to
+// filesURL, where the server now sends a reader on to a signed link: the
+// bucket may be private now. That address is <endpoint>/<bucket>, or one of
+// AWS's for the bucket, as an endpoint that was AWS's may have been cleared
+// for the default. Only what the bucket holds now moves: sign-in pictures
+// and icons, and each store whose storage is s3. Nothing moves with a
+// publicUrl, whose links still hold. An s3 section that does not read
+// moves nothing: checkConfig has refused it.
+func moveBucketLinks(c config.Service, filesURL string) {
+	var cfg s3.Config
+	if c.Populate("s3", &cfg) != nil || strings.TrimSpace(cfg.PublicURL) != "" || strings.TrimSpace(cfg.Bucket) == "" {
+		storage.MoveStoredLinks()
+		return
+	}
+	b, region := url.PathEscape(cfg.Bucket), strings.TrimSpace(cfg.Region)
+	endpoint := strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
+	bases := []string{
+		endpoint + "/" + b,
+		"https://s3." + region + ".amazonaws.com/" + b,
+		"https://s3.amazonaws.com/" + b,
+		"https://" + b + ".s3." + region + ".amazonaws.com",
+		"https://" + b + ".s3.amazonaws.com",
+	}
+	if endpoint == "" {
+		bases = bases[1:]
+	}
+	// Each namespace is also the public file route's kind.
+	namespaces := []string{avatarS3Namespace, loginIconS3Namespace}
+	for section, ns := range map[string]string{"artifacts": attachmentS3Namespace, "skills": skillS3Namespace, "pano": panoS3Namespace} {
+		var store BlobStorageConfig
+		if c.Populate(section, &store) == nil && strings.EqualFold(strings.TrimSpace(store.Storage), blobStorageS3) {
+			namespaces = append(namespaces, ns)
+		}
+	}
+	var moves []storage.LinkMove
+	for _, base := range bases {
+		for _, ns := range namespaces {
+			moves = append(moves, storage.LinkMove{From: base + "/" + ns, To: filesURL + "/" + ns})
+		}
+	}
+	storage.MoveStoredLinks(moves...)
 }
 
 // avatarS3Namespace is the key prefix sign-in pictures get in the bucket.
 const avatarS3Namespace = "avatars"
 
-// newAvatars keeps sign-in pictures public in the bucket under avatars, when
-// the s3 section names an endpoint and a bucket. Without them it is nil, and
-// a user's picture stays the provider's link.
-func newAvatars(c config.Service, img image.Service) (avatar.Service, error) {
+// newAvatarStorage keeps sign-in pictures in the bucket under avatars, linked
+// at urlBase, where the public file route reads them, unless the bucket has a
+// publicUrl. Without a bucket it is nil.
+func newAvatarStorage(c config.Service, urlBase string) (storage.Service, error) {
 	params, ok, err := bucketConfig(c)
 	if err != nil || !ok {
 		return nil, err
@@ -41,8 +86,14 @@ func newAvatars(c config.Service, img image.Service) (avatar.Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("s3: %w", err)
 	}
-	return avatar.New(avatar.Params{
-		Storage: storage.NewS3Public(client, avatarS3Namespace),
-		Image:   img,
-	}), nil
+	return storage.NewS3Public(client, avatarS3Namespace, urlBase), nil
+}
+
+// newAvatars copies sign-in pictures into store. Without one it is nil, and a
+// user's picture stays the provider's link.
+func newAvatars(store storage.Service, img image.Service) avatar.Service {
+	if store == nil {
+		return nil
+	}
+	return avatar.New(avatar.Params{Storage: store, Image: img})
 }

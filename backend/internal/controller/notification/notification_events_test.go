@@ -20,6 +20,7 @@ import (
 	mock_smtp "github.com/agentrq/agentrq/backend/internal/service/mocks/smtp"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
@@ -415,6 +416,22 @@ func TestModelMappers(t *testing.T) {
 		task := c.fromModelTaskToEntity(model.Task{Attachments: []byte(`[{"id":"a1","filename":"f.txt"}]`)})
 		if len(task.Attachments) != 1 || task.Attachments[0].Filename != "f.txt" {
 			t.Errorf("Attachments = %+v", task.Attachments)
+		}
+	})
+
+	t.Run("a link saved at the bucket reads at the server", func(t *testing.T) {
+		storage.MoveStoredLinks(storage.LinkMove{From: "https://s3/b", To: "https://app/storage"})
+		defer storage.MoveStoredLinks()
+		att := []byte(`[{"id":"a1","url":"https://s3/b/artifacts/k"}]`)
+		task := c.fromModelTaskToEntity(model.Task{Attachments: att})
+		m := c.fromModelMessageToEntity(model.Message{Attachments: att, Metadata: []byte(`{"url":"https://s3/b/artifacts/k"}`)})
+		if meta, _ := m.Metadata.(map[string]any); meta["url"] != "https://app/storage/artifacts/k" {
+			t.Errorf("Metadata = %v", m.Metadata)
+		}
+		for _, got := range [][]entity.Attachment{task.Attachments, m.Attachments} {
+			if len(got) != 1 || got[0].URL != "https://app/storage/artifacts/k" {
+				t.Errorf("Attachments = %+v", got)
+			}
 		}
 	})
 

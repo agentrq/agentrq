@@ -415,6 +415,7 @@ func New(cfg Config) (*App, error) {
 	cfg.Storage.StorageDir = storageDir(cfg.Storage)
 	// Local files are read publicly through the public file routes; see handlerapi.
 	filesURL := cfg.App.BaseURL + handlerapi.PublicFilesPrefix
+	moveBucketLinks(cfg.ConfigSvc, filesURL)
 	storageSvc, err := newAttachmentStorage(cfg.ConfigSvc, cfg.Storage.StorageDir, filesURL+"/"+handlerapi.PublicFilesArtifacts)
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
@@ -435,10 +436,11 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("hook storage: %w", err)
 	}
 
-	avatarSvc, err := newAvatars(cfg.ConfigSvc, image.New())
+	avatarStorageSvc, err := newAvatarStorage(cfg.ConfigSvc, filesURL+"/"+handlerapi.PublicFilesAvatars)
 	if err != nil {
 		return nil, fmt.Errorf("avatars: %w", err)
 	}
+	avatarSvc := newAvatars(avatarStorageSvc, image.New())
 
 	loginIconStorageSvc, err := newLoginIconStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesLoginIcon), filesURL+"/"+handlerapi.PublicFilesLoginIcon)
 	if err != nil {
@@ -535,6 +537,7 @@ func New(cfg Config) (*App, error) {
 		SkillStorage:     skillStorageSvc,
 		PanoStorage:      panoStorageSvc,
 		LoginIconStorage: loginIconStorageSvc,
+		AvatarStorage:    avatarStorageSvc,
 		Image:            imgSvc,
 		Avatars:          avatarSvc,
 		PubSub:           pubsubSvc,

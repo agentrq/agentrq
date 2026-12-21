@@ -7,6 +7,8 @@ package s3
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	zlog "github.com/rs/zerolog/log"
@@ -27,13 +30,20 @@ type (
 		PutPrivate(ctx context.Context, namespace, key string, data []byte, contentType string) (string, error)
 		Get(ctx context.Context, namespace, key string) ([]byte, error)
 		Delete(ctx context.Context, namespace, key string) error
-		// PublicURL is where anyone can read an object, if the bucket lets them.
+		// PublicURL is the object's address under publicUrl, or "" when
+		// there is none: the bucket is then private, and the server sends
+		// readers to a SignedURL.
 		PublicURL(ctx context.Context, namespace, key string) string
-		// SignedURL is a link that reads an object for ttl, or "" when
-		// publicUrl is set: a base of its own is one that needs no signature.
-		SignedURL(ctx context.Context, namespace, key string, ttl time.Duration) (string, error)
+		// Has reports whether the object is in the bucket.
+		Has(ctx context.Context, namespace, key string) (bool, error)
+		// SignedURL is a link that reads the object for ttl, or until the
+		// credentials that sign it expire if sooner (at least 15 minutes),
+		// served as contentType when that is set and as stored otherwise.
+		// It is made for a reader about to follow it, and never stored.
+		SignedURL(ctx context.Context, namespace, key, contentType string, ttl time.Duration) (string, error)
 	}
 	S3API interface {
+		HeadObject(ctx context.Context, params *s3.HeadObjectInput, optFns ...func(*s3.Options)) (*s3.HeadObjectOutput, error)
 		PutObject(ctx context.Context, params *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error)
 		GetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.Options)) (*s3.GetObjectOutput, error)
 		DeleteObject(ctx context.Context, params *s3.DeleteObjectInput, optFns ...func(*s3.Options)) (*s3.DeleteObjectOutput, error)
@@ -42,29 +52,52 @@ type (
 		PresignGetObject(ctx context.Context, params *s3.GetObjectInput, optFns ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error)
 	}
 	service struct {
-		client    S3API
+		client  S3API
+		presign Presigner
+		creds   aws.CredentialsProvider
+		// renew is how much earlier than they expire creds says they do:
+		// the SDK's cache moves Expires back by its ExpiryWindow.
+		renew     time.Duration
 		bucket    string
 		publicURL string
-		// presign is set when publicUrl is not: the endpoint and bucket are
-		// only a guess at a public link, since the bucket may well be private.
-		presign Presigner
 	}
 	// Config is one S3 bucket's settings: the s3 section, or another
 	// section's own bucket, such as ssl.s3.
 	Config struct {
-		Enabled         bool   `yaml:"enabled"`
-		Endpoint        string `yaml:"endpoint"`
+		Enabled bool `yaml:"enabled"`
+		// Endpoint is an S3-compatible store's, addressed path-style. Unset,
+		// it is AWS's own for the region, addressed by bucket name.
+		Endpoint string `yaml:"endpoint"`
+		// AccessKey and SecretAccessKey are set together. Both unset, the
+		// AWS SDK's default credentials are used: its environment variables,
+		// or the IAM role of the task, pod or instance.
 		AccessKey       string `yaml:"accessKey"`
 		SecretAccessKey string `yaml:"secretAccessKey"`
 		Region          string `yaml:"region"`
 		Bucket          string `yaml:"bucket"`
 		// PublicURL is the base public links are made from, such as a CDN.
-		// Unset, it is the endpoint and bucket, path-style.
+		// Unset, the bucket can stay private: the server's links redirect to
+		// signed ones.
 		PublicURL string `yaml:"publicUrl"`
 	}
 )
 
 const cfgKey = "s3"
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+// ErrHalfCredentials is an access key without its secret, or a secret
+// without its key: it would otherwise fall through to the default
+// credentials, which are not the ones meant.
+const ErrHalfCredentials err = "accessKey and secretAccessKey are set together, or both left empty for the AWS SDK's default credentials, such as an IAM role"
+
+// renewWindow is how long before they expire the default credentials, such
+// as an IAM role's, are replaced: the least a SignedURL reads for. It is
+// well under the shortest they last (an hour, from STS), or every call
+// would fetch new ones.
+const renewWindow = 15 * time.Minute
 
 var loadAWSConfig = awsconfig.LoadDefaultConfig
 
@@ -80,32 +113,43 @@ func New(p Params) (Service, error) {
 
 // NewFromConfig builds a client for the bucket cfg names.
 func NewFromConfig(cfg Config) (Service, error) {
-	fn := newCredentialsProvider(cfg.AccessKey, cfg.SecretAccessKey)
-	ctx := context.Background()
-	acfg, err := loadAWSConfig(
-		ctx,
-		awsconfig.WithCredentialsProvider(fn),
-		awsconfig.WithRegion(cfg.Region),
-	)
+	load := []func(*awsconfig.LoadOptions) error{awsconfig.WithRegion(cfg.Region)}
+	switch {
+	case cfg.AccessKey != "" && cfg.SecretAccessKey != "":
+		load = append(load, awsconfig.WithCredentialsProvider(newCredentialsProvider(cfg.AccessKey, cfg.SecretAccessKey)))
+	case cfg.AccessKey != "" || cfg.SecretAccessKey != "":
+		return nil, ErrHalfCredentials
+	default:
+		load = append(load, awsconfig.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) {
+			o.ExpiryWindow = renewWindow
+		}))
+	}
+	renew := time.Duration(0)
+	if cfg.AccessKey == "" {
+		renew = renewWindow
+	}
+	acfg, err := loadAWSConfig(context.Background(), load...)
 	if err != nil {
 		return nil, err
 	}
+	endpoint := strings.TrimSpace(cfg.Endpoint)
 	client := s3.NewFromConfig(acfg, func(o *s3.Options) {
-		o.BaseEndpoint = aws.String(cfg.Endpoint)
-		o.UsePathStyle = true
+		if endpoint != "" {
+			o.BaseEndpoint = aws.String(endpoint)
+			o.UsePathStyle = true
+		}
 		// The SDK's default flexible checksums are refused by some S3-compatible stores.
 		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
-	s := &service{
+	return &service{
 		client:    client,
+		presign:   s3.NewPresignClient(client),
+		creds:     acfg.Credentials,
+		renew:     renew,
 		bucket:    cfg.Bucket,
-		publicURL: publicBase(cfg),
-	}
-	if strings.TrimSpace(cfg.PublicURL) == "" {
-		s.presign = s3.NewPresignClient(client)
-	}
-	return s, nil
+		publicURL: strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/"),
+	}, nil
 }
 
 // PutPrivate stores the data in s3
@@ -161,9 +205,12 @@ func (s *service) Delete(ctx context.Context, namespace, key string) error {
 	return err
 }
 
-// PublicURL is the object's address under the public base, each path
-// segment escaped.
+// PublicURL is the object's address under publicUrl, each path segment
+// escaped, or "" when there is no publicUrl.
 func (s *service) PublicURL(_ context.Context, namespace, key string) string {
+	if s.publicURL == "" {
+		return ""
+	}
 	segs := strings.Split(namespace+"/"+key, "/")
 	for i, seg := range segs {
 		segs[i] = url.PathEscape(seg)
@@ -171,27 +218,62 @@ func (s *service) PublicURL(_ context.Context, namespace, key string) string {
 	return s.publicURL + "/" + strings.Join(segs, "/")
 }
 
-func (s *service) SignedURL(ctx context.Context, namespace, key string, ttl time.Duration) (string, error) {
-	if s.presign == nil {
-		return "", nil
+func (s *service) Has(ctx context.Context, namespace, key string) (bool, error) {
+	_, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(namespace + "/" + key)})
+	var re *awshttp.ResponseError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &re) && re.HTTPStatusCode() == http.StatusNotFound:
+		return false, nil
 	}
-	req, err := s.presign.PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(namespace + "/" + key),
-	}, s3.WithPresignExpires(ttl))
+	return false, err
+}
+
+func (s *service) SignedURL(ctx context.Context, namespace, key, contentType string, ttl time.Duration) (string, error) {
+	in := &s3.GetObjectInput{
+		Bucket: aws.String(s.bucket), Key: aws.String(namespace + "/" + key),
+		// An object is never rewritten, only replaced under a new key.
+		ResponseCacheControl: aws.String("private, max-age=3600, immutable"),
+	}
+	if contentType != "" {
+		in.ResponseContentType = aws.String(contentType)
+	}
+	// Signed at the start of its slot, a link is the same for every reader
+	// within one, so a browser reads the file from its cache.
+	at := now()
+	from := at.UTC().Truncate(SignWindow)
+	// A link signed with credentials that expire sooner dies with them, so
+	// it says so.
+	if s.creds != nil {
+		if c, err := s.creds.Retrieve(ctx); err == nil && c.CanExpire {
+			if end := c.Expires.Add(s.renew); end.After(at) && end.Sub(from) < ttl {
+				ttl = end.Sub(from)
+			}
+		}
+	}
+	req, err := s.presign.PresignGetObject(ctx, in, s3.WithPresignExpires(ttl), func(o *s3.PresignOptions) {
+		o.Presigner = slotSigner{o.Presigner, from}
+	})
 	if err != nil {
 		return "", err
 	}
 	return req.URL, nil
 }
 
-// publicBase is publicUrl, or the endpoint and bucket, path-style, without a
-// trailing slash.
-func publicBase(cfg Config) string {
-	if base := strings.TrimSpace(cfg.PublicURL); base != "" {
-		return strings.TrimRight(base, "/")
-	}
-	return strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/") + "/" + url.PathEscape(cfg.Bucket)
+// SignWindow is the slot a SignedURL is signed at the start of.
+const SignWindow = 15 * time.Minute
+
+var now = time.Now
+
+// slotSigner signs as at the start of the slot, not the moment.
+type slotSigner struct {
+	s3.HTTPPresignerV4
+	from time.Time
+}
+
+func (p slotSigner) PresignHTTP(ctx context.Context, c aws.Credentials, r *http.Request, payloadHash, service, region string, _ time.Time, optFns ...func(*v4.SignerOptions)) (string, http.Header, error) {
+	return p.HTTPPresignerV4.PresignHTTP(ctx, c, r, payloadHash, service, region, p.from, optFns...)
 }
 
 func newCredentialsProvider(accessKey, secretKey string) aws.CredentialsProviderFunc {

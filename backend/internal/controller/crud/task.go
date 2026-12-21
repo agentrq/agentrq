@@ -1192,7 +1192,7 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 			if a.ID != req.AttachmentID {
 				continue
 			}
-			res := &entity.GetAttachmentResponse{Filename: a.Filename, MimeType: a.MimeType, URL: a.URL}
+			res := &entity.GetAttachmentResponse{Filename: a.Filename, MimeType: a.MimeType, URL: storage.StoredLink(a.URL)}
 			if req.LinkOnly && a.URL != "" {
 				return res, nil
 			}

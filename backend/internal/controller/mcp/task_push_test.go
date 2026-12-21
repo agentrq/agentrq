@@ -616,19 +616,21 @@ func TestPollOnceHandsALinkTheTasksFiles(t *testing.T) {
 	}
 }
 
-// A bucket with no public base signs the link the agent is handed, keyed where
-// the task's files are kept, so it reads a file the bucket keeps private.
-func TestSendChannelNotificationHandsALinkASignedURL(t *testing.T) {
+// A bucket with no public base is private: the agent is handed the server's
+// link, keyed where the task's files are kept, in place of the bucket link the
+// file was stored with.
+func TestSendChannelNotificationHandsALinkTheServersURL(t *testing.T) {
 	ps := pushServer(t)
 	client := mock_s3.NewMockService(gomock.NewController(t))
-	ps.storage = storage.NewS3Public(client, "artifacts")
+	ps.storage = storage.NewS3Public(client, "artifacts", "https://app.example/storage/artifacts")
 	l := attachLink(ps, "acp1:a")
 
-	client.EXPECT().SignedURL(gomock.Any(), "artifacts", storage.AttachmentKey(100, 7, "a1"), linkTTL).Return("https://s3/signed", nil)
+	key := storage.AttachmentKey(100, 7, "a1")
+	client.EXPECT().PublicURL(gomock.Any(), "artifacts", key).Return("")
 	ps.SendChannelNotification(context.Background(), 7, "go", entity.Attachment{ID: "a1", Filename: "spec.pdf", URL: "https://s3/b/a1"})
 
-	if len(l.attachments) != 1 || l.attachments[0].URL != "https://s3/signed" {
-		t.Fatalf("the link got %+v, want the signed URL", l.attachments)
+	if len(l.attachments) != 1 || l.attachments[0].URL != "https://app.example/storage/artifacts/"+key {
+		t.Fatalf("the link got %+v, want the server's", l.attachments)
 	}
 }
 

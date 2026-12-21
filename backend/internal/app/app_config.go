@@ -215,7 +215,7 @@ func checkConfig(c config.Service) error {
 			return fmt.Errorf("%s storage: %w", section, err)
 		}
 	}
-	if _, err := newAvatars(c, nil); err != nil {
+	if _, err := newAvatarStorage(c, ""); err != nil {
 		return fmt.Errorf("avatars: %w", err)
 	}
 	if _, err := cleanup.New(cfg.Storage); err != nil {

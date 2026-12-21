@@ -91,7 +91,7 @@ func TestS3Storage(t *testing.T) {
 func TestS3PublicStorage(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	client := s3mocks.NewMockService(ctrl)
-	s := NewS3Public(client, "attachments")
+	s := NewS3Public(client, "attachments", "https://app.example/storage/artifacts/")
 	b64 := base64.StdEncoding.EncodeToString([]byte("png"))
 	id := monoflake.ID(3).String()
 	key := AttachmentKey(1, 2, id)
@@ -125,37 +125,101 @@ func TestS3PublicStorage(t *testing.T) {
 	}
 }
 
-// An agent reads a file at a signed link when the bucket signs one, and at
-// its public link when it does not, or cannot.
-func TestS3PublicStorageReadURL(t *testing.T) {
+// With no publicUrl the bucket is private, and every link is the server's:
+// one saved, and one an agent is handed for a file stored with a bucket link.
+func TestS3PublicStorageServedByTheServer(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	client := s3mocks.NewMockService(ctrl)
-	s := WithFallback(NewS3Public(client, "attachments"), NewS3(client, "old"))
+	client.EXPECT().PublicURL(gomock.Any(), gomock.Any(), gomock.Any()).Return("").AnyTimes()
+	s := WithFallback(NewS3Public(client, "artifacts", "https://app.example/storage/artifacts"), NewS3(client, "old"))
+	key := AttachmentKey(1, 2, monoflake.ID(3).String())
+	want := "https://app.example/storage/artifacts/" + key
+
+	client.EXPECT().PutPrivate(gomock.Any(), "artifacts", key, []byte("png"), "image/png").Return("etag", nil)
+	if got, err := SaveBlob(s, key, base64.StdEncoding.EncodeToString([]byte("png")), "image/png"); err != nil || got != want {
+		t.Fatalf("saved at %q, %v; want %q", got, err, want)
+	}
+	// A reader sent to the bucket gets none of the server's sandbox headers,
+	// so a page is stored as a type no browser runs.
+	client.EXPECT().PutPrivate(gomock.Any(), "artifacts", key, []byte("<b>"), "application/octet-stream").Return("etag", nil)
+	if _, err := SaveBlob(s, key, base64.StdEncoding.EncodeToString([]byte("<b>")), "text/html"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadURL(s, key, "https://s3/b/artifacts/"+key); got != want {
+		t.Fatalf("got %q, want the server's link in place of the bucket's", got)
+	}
+	if got := ReadURL(s, "../db", "https://s3/stored"); got != "https://s3/stored" {
+		t.Fatalf("got %q, want a key that is no key given no link of the server's", got)
+	}
+}
+
+// A reader of a file in the bucket is sent to a link signed for the moment,
+// and a key that is no key is never signed.
+func TestS3PublicStorageRedirectURL(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	client := s3mocks.NewMockService(ctrl)
+	s := WithFallback(NewS3Public(client, "skills", "https://app.example/storage/skills"), NewS3(client, "old"))
+	key := "u-1/skill-2/" + monoflake.ID(3).String()
+
+	client.EXPECT().Has(gomock.Any(), "skills", key).Return(true, nil)
+	client.EXPECT().SignedURL(gomock.Any(), "skills", key, "text/plain", time.Minute).
+		DoAndReturn(func(ctx context.Context, _, _, _ string, _ time.Duration) (string, error) {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("signing has no deadline")
+			}
+			return "https://s3/signed", nil
+		})
+	r, ok := s.(Redirector)
+	if !ok {
+		t.Fatal("a bucket store wrapped in a fallback no longer redirects")
+	}
+	if got, err := r.RedirectURL(key, "text/plain", time.Minute); err != nil || got != "https://s3/signed" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if _, err := r.RedirectURL("../db", "", time.Minute); err == nil {
+		t.Fatal("a key that is no key was signed")
+	}
+
+	// A key the bucket does not hold is not signed, and neither is one it
+	// cannot be asked about: both are left to LoadRaw.
+	client.EXPECT().Has(gomock.Any(), "skills", key).Return(false, nil)
+	if got, err := r.RedirectURL(key, "", time.Minute); err != nil || got != "" {
+		t.Fatalf("missing: got %q, %v", got, err)
+	}
+	client.EXPECT().Has(gomock.Any(), "skills", key).Return(false, errors.New("403"))
+	if got, err := r.RedirectURL(key, "", time.Minute); err == nil || got != "" {
+		t.Fatalf("unknown: got %q, %v", got, err)
+	}
+
+	// A fallback over a store that keeps its bytes has nowhere to send a reader.
+	local, err := NewNestedPublic(t.TempDir(), "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := WithFallback(local, local).(Redirector).RedirectURL(key, "", time.Minute); err != nil || got != "" {
+		t.Fatalf("got %q, %v, want none", got, err)
+	}
+}
+
+// With a publicUrl, links are the bucket's, and a stored one is kept.
+func TestS3PublicStorageWithAPublicBase(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	client := s3mocks.NewMockService(ctrl)
+	s := WithFallback(NewS3Public(client, "artifacts", "https://app.example/storage/artifacts"), NewS3(client, "old"))
 	key := AttachmentKey(1, 2, monoflake.ID(3).String())
 
-	client.EXPECT().SignedURL(gomock.Any(), "attachments", key, time.Hour).Return("https://s3/signed", nil)
-	if got := ReadURL(s, key, "https://s3/public", time.Hour); got != "https://s3/signed" {
-		t.Fatalf("got %q, want the signed link", got)
+	client.EXPECT().PublicURL(gomock.Any(), "artifacts", key).Return("https://cdn/artifacts/" + key).Times(2)
+	if got := PublicURL(s, key); got != "https://cdn/artifacts/"+key {
+		t.Fatalf("got %q", got)
+	}
+	if got := ReadURL(s, key, "https://cdn/stored"); got != "https://cdn/stored" {
+		t.Fatalf("got %q, want the stored link", got)
 	}
 
-	client.EXPECT().SignedURL(gomock.Any(), "attachments", key, time.Hour).Return("", nil)
-	if got := ReadURL(s, key, "https://cdn/public", time.Hour); got != "https://cdn/public" {
-		t.Fatalf("got %q, want the public link when the bucket has a public base", got)
-	}
-
-	client.EXPECT().SignedURL(gomock.Any(), "attachments", key, time.Hour).Return("", errors.New("no credentials"))
-	if got := ReadURL(s, key, "https://s3/public", time.Hour); got != "https://s3/public" {
-		t.Fatalf("got %q, want the public link when signing fails", got)
-	}
-
-	if got := ReadURL(s, "../db", "https://s3/public", time.Hour); got != "https://s3/public" {
-		t.Fatalf("got %q, want a key that is no key left unsigned", got)
-	}
-
-	// Neither a private bucket nor a local store signs.
+	// Neither a private store nor one wrapping it has links to move.
 	for _, svc := range []Service{NewS3(client, "x"), WithFallback(NewS3(client, "x"), NewS3(client, "y"))} {
-		if got := ReadURL(svc, key, "https://h/public", time.Hour); got != "https://h/public" {
-			t.Fatalf("got %q, want the public link as it is", got)
+		if got := ReadURL(svc, key, "https://h/stored"); got != "https://h/stored" {
+			t.Fatalf("got %q, want the stored link as it is", got)
 		}
 	}
 }
@@ -257,8 +321,9 @@ func TestS3Storage_RealClient(t *testing.T) {
 	}
 }
 
-// TestS3PublicStorage_RealClient checks the link points at the object the
-// real SDK uploaded, which went up with its own type and no ACL.
+// TestS3PublicStorage_RealClient checks the object the real SDK uploaded
+// went up with its own type and no ACL, and is linked at the server, since
+// the bucket has no publicUrl.
 func TestS3PublicStorage_RealClient(t *testing.T) {
 	bucket := &fakeBucket{objects: map[string][]byte{}}
 	srv := httptest.NewServer(bucket)
@@ -271,13 +336,13 @@ func TestS3PublicStorage_RealClient(t *testing.T) {
 	}
 	// Workspace 62 and task 63 are 10 and 11 in base62.
 	id := monoflake.ID(64).String()
-	link, err := SaveAttachment(NewS3Public(client, "attachments"), 62, 63, id, base64.StdEncoding.EncodeToString([]byte("gif")), "image/gif")
+	link, err := SaveAttachment(NewS3Public(client, "attachments", "https://app.example/storage/artifacts"), 62, 63, id, base64.StdEncoding.EncodeToString([]byte("gif")), "image/gif")
 	if err != nil {
 		t.Fatal(err)
 	}
 	key := "/b/attachments/w-00000000010/00000000011/" + id
-	if link != srv.URL+key {
-		t.Errorf("link %q", link)
+	if want := "https://app.example/storage/artifacts/w-00000000010/00000000011/" + id; link != want {
+		t.Errorf("link %q, want the server's %q", link, want)
 	}
 	if got := string(bucket.objects[key]); got != "gif" {
 		t.Errorf("bucket holds %q: %v", got, bucket.objects)

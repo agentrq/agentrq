@@ -11,6 +11,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"gorm.io/datatypes"
 )
 
@@ -215,5 +216,27 @@ func TestFromTaskPlanModelToTaskPlanEntity(t *testing.T) {
 	}
 	if FromTaskPlanModelToTaskPlanEntity(nil) != nil {
 		t.Error("no plan came back as one")
+	}
+}
+
+// A link saved at a bucket that is private now reads at the server, on the
+// task and on its messages.
+func TestFromTaskModelToTaskEntityMovesBucketLinks(t *testing.T) {
+	storage.MoveStoredLinks(storage.LinkMove{From: "https://s3/b", To: "https://app/storage"})
+	defer storage.MoveStoredLinks()
+	att := datatypes.JSON(`[{"id":"a","url":"https://s3/b/artifacts/k"},{"id":"c","url":"https://elsewhere/c"}]`)
+	card := datatypes.JSON(`{"type":"a2ui","media":{"url":"https://s3/b/artifacts/k"}}`)
+	got := FromTaskModelToTaskEntity(model.Task{Attachments: att, Messages: []model.Message{{Attachments: att, Metadata: card}}})
+	// So is a card's media, as the app and an agent read it.
+	if want := `{"type":"a2ui","media":{"url":"https://app/storage/artifacts/k"}}`; string(got.Messages[0].MetadataJSON) != want {
+		t.Errorf("card = %s", got.Messages[0].MetadataJSON)
+	}
+	if m, _ := got.Messages[0].Metadata.(map[string]any); m["media"].(map[string]any)["url"] != "https://app/storage/artifacts/k" {
+		t.Errorf("metadata = %v", got.Messages[0].Metadata)
+	}
+	for _, atts := range [][]entity.Attachment{got.Attachments, got.Messages[0].Attachments} {
+		if len(atts) != 2 || atts[0].URL != "https://app/storage/artifacts/k" || atts[1].URL != "https://elsewhere/c" {
+			t.Errorf("attachments = %+v", atts)
+		}
 	}
 }

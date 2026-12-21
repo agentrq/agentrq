@@ -57,15 +57,15 @@ func TestNewPanoStorage(t *testing.T) {
 		}
 	})
 
-	t.Run("S3 keeps Pano blobs public in the bucket under pano", func(t *testing.T) {
+	t.Run("S3 keeps Pano blobs in the bucket under pano, linked at the server", func(t *testing.T) {
 		c := newYAMLConfig(t, "pano: {storage: s3}\ns3: {endpoint: 'http://127.0.0.1:9', region: us-east-1, bucket: b}")
 		got, err := newPanoStorage(c, local, urlBase)
 		if err != nil || got == nil {
 			t.Fatalf("newPanoStorage returned %v, %v, want an S3 storage", got, err)
 		}
 		key := "u-1/pano-2/" + monoflake.ID(3).String()
-		if got := storage.PublicURL(got, key); got != "http://127.0.0.1:9/b/pano/"+key {
-			t.Errorf("the public link is %q, want one in the bucket under pano", got)
+		if got := storage.PublicURL(got, key); got != urlBase+"/"+key {
+			t.Errorf("the public link is %q, want the server's", got)
 		}
 	})
 
