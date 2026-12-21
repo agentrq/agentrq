@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -20,6 +21,7 @@ type Manager struct {
 	servers map[int64]*WorkspaceServer
 	newFn   func(workspaceID int64, userID string) *WorkspaceServer
 
+	openStreams  atomic.Int64
 	stopping     chan struct{} // closed by CloseQuestions
 	stoppingOnce sync.Once
 }
@@ -58,6 +60,7 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 	srv = m.newFn(workspaceID, userID)
 	if srv != nil {
 		srv.stopping = m.stopping
+		srv.openStreams = &m.openStreams
 	}
 	m.servers[workspaceID] = srv
 	return srv
@@ -122,15 +125,9 @@ func (m *Manager) IsAgentConnected(workspaceID int64) bool {
 	return srv.IsAgentConnected()
 }
 
-// ConnectionCount counts open MCP agent streams on this instance.
+// ConnectionCount includes requests still open after their server leaves the registry.
 func (m *Manager) ConnectionCount() int {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	total := 0
-	for _, srv := range m.servers {
-		total += int(srv.agentConnections.Load())
-	}
-	return total
+	return int(m.openStreams.Load())
 }
 
 // SendPermissionVerdict dispatches a permission request verdict to the appropriate WorkspaceServer.

@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"testing"
 )
@@ -99,25 +100,47 @@ func TestManager_SupportsStop(t *testing.T) {
 }
 
 func TestManager_ConnectionCount(t *testing.T) {
-	m := NewManager(func(workspaceID int64, userID string) *WorkspaceServer {
-		return &WorkspaceServer{workspaceID: workspaceID, userID: userID}
+	first, a := newProtocolTestWorkspace(t)
+	second, b := newProtocolTestWorkspace(t)
+	m := NewManager(func(id int64, _ string) *WorkspaceServer {
+		return map[int64]*WorkspaceServer{1: first, 2: second}[id]
 	})
-	if got := m.ConnectionCount(); got != 0 {
-		t.Fatalf("expected no connections with no servers, got %v", got)
+	m.Get(1, "alice")
+	m.Get(2, "bob")
+	check := func(want int) {
+		t.Helper()
+		if got := m.ConnectionCount(); got != want {
+			t.Errorf("got %d open streams, want %d", got, want)
+		}
 	}
+	session, _ := postOnlySession(t, a.URL)
+	other, _ := postOnlySession(t, b.URL)
+	check(0)
+	_, stop := openPushStream(t, a.URL, session)
+	check(1)
+	// GET also accepts a list of media types.
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, b.URL, nil)
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Session-Id", other)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("open stream: %s", res.Status)
+	}
+	check(2)
 
-	m.Get(1, "alice").agentConnections.Store(2)
-	m.Get(2, "alice").agentConnections.Store(1)
-	m.Get(3, "bob").agentConnections.Store(1)
-	m.Get(4, "carol")
-
-	if got := m.ConnectionCount(); got != 4 {
-		t.Fatalf("got %d streams, want 4", got)
-	}
-	m.Get(1, "alice").agentConnections.Store(0)
-	if got := m.ConnectionCount(); got != 2 {
-		t.Fatalf("got %d streams after disconnect, want 2", got)
-	}
+	// Releasing a workspace stops its poller but does not end its HTTP request.
+	m.Remove(1)
+	check(2)
+	stop()
+	a.Close() // wait for the handler to finish
+	check(1)
+	res.Body.Close()
+	b.Close()
+	check(0)
 }
 
 // The manager hands a task over through its workspace's server, which appends

@@ -220,6 +220,7 @@ type WorkspaceServer struct {
 	archivedAt        *time.Time
 	lastUpdateCheckAt time.Time
 	agentConnections  atomic.Int32
+	openStreams       *atomic.Int64 // shared by the manager's workspace servers
 
 	// Native agent links, in attach order (agent_link.go).
 	linksMu sync.RWMutex
@@ -659,6 +660,11 @@ func NewWorkspaceServer(
 		CrossOriginProtection: cp,
 		TrustedHost:           hosts.IsOwnHost,
 		OnStreamOpen:          ps.deliverHeldVerdicts,
+		OnStreamChange: func(delta int64) {
+			if ps.openStreams != nil {
+				ps.openStreams.Add(delta)
+			}
+		},
 		OnResume: func(r *http.Request, _ *mcp.ServerSession) {
 			ps.emitTelemetry(r.Context(), ActionMCPReconnect, "reconnect", clientIdentityFromHTTPRequest(r))
 		},

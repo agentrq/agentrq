@@ -648,7 +648,12 @@ func shPost(t *testing.T, url, body string, hdr ...string) (*http.Response, stri
 func TestStreamableGETStream(t *testing.T) {
 	srv := shServer(nil)
 	opened := make(chan string, 1)
-	h := shHandler(srv, &StreamableHTTPOptions{SessionIDs: newSHIDs(), OnStreamOpen: func(_ context.Context, id string) { opened <- id }})
+	changes := make(chan int64, 4)
+	h := shHandler(srv, &StreamableHTTPOptions{
+		SessionIDs:     newSHIDs(),
+		OnStreamChange: func(delta int64) { changes <- delta },
+		OnStreamOpen:   func(_ context.Context, id string) { opened <- id },
+	})
 	hs := httptest.NewServer(h)
 	t.Cleanup(hs.Close)
 
@@ -719,6 +724,9 @@ func TestStreamableGETStream(t *testing.T) {
 	_ = ss.Close()
 	if line := get.next(t); line != "" {
 		t.Fatalf("the stream carried %q after the session closed", line)
+	}
+	if len(changes) != 2 || <-changes != 1 || <-changes != -1 {
+		t.Error("expected one open and one close despite the refused second GET")
 	}
 	if err := ss.Ping(context.Background(), nil); err == nil {
 		t.Fatal("a closed session pinged")
