@@ -336,7 +336,7 @@ describe('copy buttons', () => {
   });
 
   it('adds nothing where there is no link', () => {
-    expect(buttons('just words and `code`')).toHaveLength(0);
+    expect(buttons('just words')).toHaveLength(0);
   });
 
   it('falls back to the URL when a file link names no local path', () => {
@@ -382,10 +382,11 @@ describe('code block copy buttons', () => {
     expect(button.getAttribute('type')).toBe('button');
   });
 
-  it('gives every code block its own button, and inline code none', () => {
+  it('gives every code block its own button, apart from inline code', () => {
     const found = mount('```\none\n```\n\nsome `inline` code\n\n```\ntwo\n```');
 
     expect(found.map((b) => b.getAttribute(COPY_TEXT_ATTR))).toEqual(['one', 'two']);
+    expect(document.querySelector('pre .md-copy-inline-code')).toBeNull();
   });
 
   it('adds nothing to an empty code block', () => {
@@ -427,6 +428,59 @@ describe('code block copy buttons', () => {
 
     expect(document.querySelector('.rich-gutter')).toBeNull();
     expect(document.querySelector('pre').classList.contains('rich-code')).toBe(false);
+  });
+});
+
+describe('inline code copy buttons', () => {
+  const mount = (markdown) => {
+    document.body.innerHTML = `<div id="root">${renderMarkdown(markdown)}</div>`;
+    return [...document.querySelectorAll('.md-copy-inline-code')];
+  };
+
+  it('sits right after the chip and copies exactly its text, as code', () => {
+    const [button] = mount('Run `npm ci && make mocks` first.');
+
+    expect(button.previousElementSibling.tagName).toBe('CODE');
+    expect(button.getAttribute(COPY_TEXT_ATTR)).toBe('npm ci && make mocks');
+    expect(button.getAttribute(COPY_KIND_ATTR)).toBe(COPY_KIND_CODE);
+    expect(button.getAttribute('title')).toBe('Copy npm ci && make mocks');
+    expect(button.getAttribute('aria-label')).toBe('Copy npm ci && make mocks');
+    expect(button.getAttribute('type')).toBe('button');
+    // The link's faint look, so a line of chips does not read as a row of icons.
+    expect(button.classList.contains('md-copy-link')).toBe(true);
+    expect(button.querySelector('svg')).not.toBeNull();
+  });
+
+  it('gives every chip its own button and leaves the chip text untouched', () => {
+    const found = mount('`a` then `b`');
+
+    expect(found.map((b) => b.getAttribute(COPY_TEXT_ATTR))).toEqual(['a', 'b']);
+    expect([...document.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['a', 'b']);
+  });
+
+  it('adds none to code inside a link, which already has its own', () => {
+    mount('[`plan.md`](https://agentrq.com/plan.md)');
+
+    expect(document.querySelectorAll('.md-copy-inline-code')).toHaveLength(0);
+    expect(document.querySelectorAll('button')).toHaveLength(1);
+  });
+
+  it('adds none to a chip of nothing but spaces', () => {
+    expect(mount('a `  ` b')).toHaveLength(0);
+  });
+
+  it('counts a click on it, icon included, as a code copy', () => {
+    const [button] = mount('`ls -la`');
+
+    expect(isCodeCopyEvent({ type: 'click', target: button.querySelector('svg') })).toBe(true);
+    expect(copyTargetFromEvent({ type: 'click', target: button })).toBe('ls -la');
+  });
+
+  it('cannot be built out of message text', () => {
+    const [button] = mount('`"><img src=x onerror=alert(1)>`');
+
+    expect(button.getAttribute(COPY_TEXT_ATTR)).toBe('"><img src=x onerror=alert(1)>');
+    expect(document.querySelector('img')).toBeNull();
   });
 });
 

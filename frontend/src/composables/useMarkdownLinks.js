@@ -53,13 +53,13 @@ export function fileLinkFromEvent(event) {
 export const COPY_TEXT_ATTR = 'data-copy-text';
 export const COPY_SELECTOR = `[${COPY_TEXT_ATTR}]`;
 
-/** Marks a copy button that copies a code block rather than a link target. */
+/** Marks a copy button that copies code (a block or inline) rather than a link target. */
 export const COPY_KIND_ATTR = 'data-copy-kind';
 export const COPY_KIND_CODE = 'code';
 
 /**
- * Whether a copy click was for a code block, which is counted and announced
- * apart from a link's.
+ * Whether a copy click was for code, which is counted and announced apart
+ * from a link's.
  *
  * @param {Event} event
  * @returns {boolean}
