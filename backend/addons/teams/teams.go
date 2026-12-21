@@ -53,8 +53,9 @@ func build(h addon.Host) (addon.Parts, error) {
 		return addon.Parts{}, err
 	}
 	// Teams' changes run the hooks other add-ons added to Teams' own list
-	// (AddHooks); the server's addon.Hooks fields for them are no longer run.
-	store := teamrepo.New(func(ctx context.Context) *gorm.DB { return h.DB(ctx).WithContext(ctx) }, hookDeps(h.LockUser))
+	// (AddHooks), then the server's addon.Hooks fields for them, until those
+	// are removed.
+	store := teamrepo.New(func(ctx context.Context) *gorm.DB { return h.DB(ctx).WithContext(ctx) }, hookDeps(h.LockUser, h.Hooks))
 	live := teamlive.Live{Live: h.Live, Listening: h.Listening, AnyListening: h.AnyListening, LiveTask: h.LiveTask}
 	reads := hostReads{h}
 	skills := teamskill.New(teamskill.Params{

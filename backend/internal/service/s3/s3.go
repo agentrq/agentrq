@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -174,7 +177,9 @@ func (s *service) PutPrivate(ctx context.Context, namespace, key string, data []
 	return etag, nil
 }
 
-// Get retrieves the data from s3
+// Get retrieves the data from s3. A key with no object answers an error that
+// is fs.ErrNotExist, as a missing file on disk does, so a caller tells a
+// missing object from a failed read without knowing the store.
 func (s *service) Get(ctx context.Context, namespace, key string) ([]byte, error) {
 	actualKey := namespace + "/" + key
 	o, err := s.client.GetObject(ctx, &s3.GetObjectInput{
@@ -182,6 +187,9 @@ func (s *service) Get(ctx context.Context, namespace, key string) ([]byte, error
 		Key:    aws.String(actualKey),
 	})
 	if err != nil {
+		if _, ok := errors.AsType[*types.NoSuchKey](err); ok {
+			return nil, fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+		}
 		return nil, err
 	}
 	defer o.Body.Close()

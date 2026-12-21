@@ -88,6 +88,39 @@ func TestGitSync_AWorkspacesPushHasItsTeamSkills(t *testing.T) {
 	}
 }
 
+// A workspace shared with a team pushes a teammate's memory as the Teams
+// add-on's, so the branch keeps it while Teams is off; its own memory and
+// the owner's skills are the sync's own folders, and what a claim from
+// before add-ons took part lists outside them is Teams'.
+func TestGitSync_ATeammatesMemoryIsTeams(t *testing.T) {
+	t.Parallel()
+	e := newGitSyncEnv(t)
+	e.install(t, "acme", 9)
+	for _, m := range []model.Memory{
+		{ID: 901, UserID: skUser, WorkspaceID: skWS, Name: "memory.md", Content: "mine"},
+		{ID: 902, UserID: skOther, WorkspaceID: skForgn, Name: "memory.md", Content: "theirs"},
+	} {
+		if _, err := e.params.Repository.SaveMemory(e.ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.saveGitHub(t)
+	at := func(user, ws int64) string {
+		return ".agentrq/memories/" + monoflake.ID(user).String() + "/" + monoflake.ID(ws).String()
+	}
+	mine, theirs := at(skUser, skWS), at(skOther, skForgn)
+	snap := e.pusher.snap
+	if !slices.Equal(snap.Memory, []gitsync.Entry{
+		{ID: strings.TrimPrefix(mine, ".agentrq/memories/") + "/memory.md", Path: mine + "/memory.md"},
+		{ID: strings.TrimPrefix(theirs, ".agentrq/memories/") + "/memory.md", Path: theirs + "/memory.md", By: teamsGitName},
+	}) {
+		t.Fatalf("memory %+v", snap.Memory)
+	}
+	if !slices.Equal(snap.Own, []string{".agentrq/skills/" + monoflake.ID(skUser).String(), mine}) || snap.Legacy != "teams" {
+		t.Fatalf("own %v, legacy %q", snap.Own, snap.Legacy)
+	}
+}
+
 // A workspace whose team skills cannot be read pushes nothing, and its
 // sync says why.
 func TestGitSync_AWorkspacesTeamSkillsUnread(t *testing.T) {

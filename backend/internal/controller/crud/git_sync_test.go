@@ -385,6 +385,7 @@ func TestGitSync_TeamMemory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	e.c.memoryPeersBy, e.c.gitLegacyBy = "group", "group"
 	e.c.memoryPeers = func(_ context.Context, userID, workspaceID int64) ([]addon.MemoryPeer, error) {
 		if userID != skUser || workspaceID != skWS {
 			t.Errorf("peers of %d in %d", userID, workspaceID)
@@ -399,6 +400,18 @@ func TestGitSync_TeamMemory(t *testing.T) {
 	if f := e.pusher.files; string(f[mine+"/memory.md"]) != "mine" || string(f[other+"/memory.md"]) != "elsewhere" || string(f[other+"/notes.md"]) != "other notes" || string(f[theirs+"/memory.md"]) != "theirs" {
 		t.Fatalf("files %v", keys(f))
 	}
+	// Every memory but the workspace's own is the add-on's, which gave the
+	// peers; the owner's skills and the workspace's memory are the sync's
+	// own folders.
+	for _, m := range e.pusher.snap.Memory {
+		if want := map[bool]string{true: "", false: "group"}[strings.HasPrefix(m.Path, mine+"/")]; m.By != want {
+			t.Errorf("%s is listed by %q, want %q", m.Path, m.By, want)
+		}
+	}
+	if snap := e.pusher.snap; len(snap.Memory) != 4 || snap.Legacy != "group" ||
+		!slices.Equal(snap.Own, []string{".agentrq/skills/" + monoflake.ID(skUser).String(), mine}) {
+		t.Fatalf("memory %+v, own %v, legacy %q", snap.Memory, snap.Own, snap.Legacy)
+	}
 
 	// The teammate's memory changes: their queued change pushes the sync,
 	// which the add-on says their change reaches.
@@ -408,6 +421,18 @@ func TestGitSync_TeamMemory(t *testing.T) {
 	}
 	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != 2 || string(e.pusher.files[theirs+"/memory.md"]) != "theirs v2" {
 		t.Fatalf("a teammate's change: %v, %d pushes", err, e.pusher.count())
+	}
+
+	// The add-on off, the push holds the workspace's own memory alone, and
+	// still names the own folders and the add-on the legacy entries are:
+	// the branch keeps what its last claim listed as the add-on's.
+	e.c.memoryPeers = nil
+	if rs, _ := e.pushNow(); rs.LastError != "" {
+		t.Fatalf("with the add-on off: %+v", rs)
+	}
+	if snap := e.pusher.snap; len(snap.Memory) != 1 || snap.Memory[0].Path != mine+"/memory.md" || snap.Memory[0].By != "" ||
+		snap.Legacy != "group" || len(snap.Own) != 2 {
+		t.Fatalf("with the add-on off: memory %+v, own %v, legacy %q", snap.Memory, snap.Own, snap.Legacy)
 	}
 
 	e.c.memoryPeers = func(context.Context, int64, int64) ([]addon.MemoryPeer, error) {
