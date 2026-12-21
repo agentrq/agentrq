@@ -2,8 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { test, expect } from '../lib/fixtures.js'
-import { openSidebar, unique } from '../lib/app.js'
+import { test, expect } from '../../../../qa/lib/fixtures.js'
+import { openSidebar, unique } from '../../../../qa/lib/app.js'
 
 // The Me | Team switch keeps the page on screen: Kanban, Pano, a workspace
 // shared under its name. With no such page it returns to the last one seen

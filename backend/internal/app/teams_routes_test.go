@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -19,7 +18,9 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gopkg.in/yaml.v3"
 
+	"github.com/agentrq/agentrq/backend/addons/teams"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamapi"
+	"github.com/agentrq/agentrq/backend/internal/apispec"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	"github.com/agentrq/agentrq/backend/internal/handler/api"
@@ -114,10 +115,12 @@ func TestNoCoreRouteTakesATeamRoute(t *testing.T) {
 	}
 }
 
-// specPath is openapi.yaml, relative to this package. It describes the
-// server's routes with Teams': the REST API handler's own test checks the
-// server's are all in it.
-const specPath = "../../openapi.yaml"
+// specBackend is the backend folder, relative to this package: its
+// openapi.yaml describes the server's routes, and the Teams add-on's
+// fragment, addons/teams/openapi.yaml, merged in (internal/apispec), the
+// add-on's. The REST API handler's own test checks the server's are all in
+// the first.
+const specBackend = "../.."
 
 // specMuxRoutes are the paths the standard-library mux in app.go serves,
 // before the REST API's router.
@@ -140,13 +143,13 @@ func specRoute(method, path string) string {
 	return method + " " + specParam.ReplaceAllString(path, "{$1}")
 }
 
-// specOperations are the operations openapi.yaml describes, as specRoute
-// names them.
+// specOperations are the operations openapi.yaml with the Teams add-on's
+// fragment describes, as specRoute names them.
 func specOperations(t *testing.T) map[string]bool {
 	t.Helper()
-	raw, err := os.ReadFile(specPath)
+	raw, err := apispec.Load(specBackend, teams.AddOn.Name)
 	if err != nil {
-		t.Fatalf("read %s: %v", specPath, err)
+		t.Fatalf("openapi.yaml with the Teams add-on's: %v", err)
 	}
 	var doc struct {
 		Paths map[string]map[string]yaml.Node `yaml:"paths"`
@@ -169,8 +172,8 @@ func specOperations(t *testing.T) map[string]bool {
 	return ops
 }
 
-// Every route of the Teams add-on is in openapi.yaml, as the server's own
-// are.
+// Every route of the Teams add-on is in its fragment of openapi.yaml, as
+// the server's own are in the server's.
 func TestOpenAPIDocumentsEveryTeamRoute(t *testing.T) {
 	ops := specOperations(t)
 	var undocumented []string
@@ -181,12 +184,12 @@ func TestOpenAPIDocumentsEveryTeamRoute(t *testing.T) {
 	}
 	sort.Strings(undocumented)
 	if len(undocumented) > 0 {
-		t.Errorf("team routes openapi.yaml does not describe:\n  %s\n\nAdd them to backend/openapi.yaml.", strings.Join(undocumented, "\n  "))
+		t.Errorf("team routes openapi.yaml does not describe:\n  %s\n\nAdd them to backend/addons/teams/openapi.yaml.", strings.Join(undocumented, "\n  "))
 	}
 }
 
-// openapi.yaml describes no route that the server with Teams does not
-// serve.
+// openapi.yaml, with the Teams add-on's fragment, describes no route that
+// the server with Teams does not serve.
 func TestOpenAPIDescribesNoRouteThatIsGone(t *testing.T) {
 	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
 	app := apiWith(t, tokens, teamapi.Routes(teamapi.Params{}))
@@ -206,6 +209,6 @@ func TestOpenAPIDescribesNoRouteThatIsGone(t *testing.T) {
 	sort.Strings(phantom)
 	if len(phantom) > 0 {
 		t.Errorf("openapi.yaml describes routes the server does not serve:\n  %s\n\n"+
-			"Remove them from backend/openapi.yaml, or fix the path.", strings.Join(phantom, "\n  "))
+			"Remove them from backend/openapi.yaml, or the Teams add-on's from backend/addons/teams/openapi.yaml, or fix the path.", strings.Join(phantom, "\n  "))
 	}
 }
