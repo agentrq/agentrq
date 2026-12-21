@@ -32,11 +32,19 @@ const api = vi.hoisted(() => ({
   fetchEvents: vi.fn(),
   fetchWorkflows: vi.fn(),
   fetchWorkspaceSession: vi.fn(),
-  listPanoShares: vi.fn(),
   serverOrigin: vi.fn(async () => 'https://srv'),
   getPanoFileUrl: (docId, fileId) => `/api/v1/pano/${docId}/files/${fileId}`,
+  // Who is signed in: the add-ons on, none unless a test says.
+  fetchUser: vi.fn(),
 }));
 vi.mock('../src/api', () => api);
+
+// An add-on with a part of a doc (addons.js's panoDocParts).
+vi.mock('../addons/index.js', async () => {
+  const { defineComponent: dc, h: hh } = await import('vue');
+  const NotesPart = dc({ props: { doc: Object }, render() { return hh('p', { 'data-test': 'notes-doc-part' }, `notes on ${this.doc.id}`); } });
+  return { default: [{ name: 'notes', panoDocParts: [NotesPart] }] };
+});
 
 // Voice input, faked: it dictates a word into the text it was given.
 vi.mock('../src/composables/useSpeechToText', async () => {
@@ -74,7 +82,6 @@ vi.mock('../src/useEventBus', async () => {
 const { default: PanoView } = await import('../src/views/PanoView.vue');
 const { default: PanoDocView } = await import('../src/views/PanoDocView.vue');
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore');
-const { useTeamStore } = await import('../src/stores/teamStore');
 const { notifyWebMCPChange } = await import('../src/composables/useWebMCPChanges');
 const { CANCEL_BUTTON, ICON_BUTTON, PRIMARY_BUTTON } = await import('../src/utils/formStyles');
 const { expectButtonRow } = await import('./buttonRow');
@@ -101,7 +108,7 @@ const apps = [];
 const WORKSPACES = [{ id: 'ws1', name: 'Home' }, { id: 'ws2', name: 'ops' }];
 const HOUR = 60 * 60 * 1000;
 
-async function mount(at, workspaces = WORKSPACES, teams = []) {
+async function mount(at, workspaces = WORKSPACES) {
   const el = document.createElement('div');
   document.body.append(el);
   const router = createRouter({
@@ -130,7 +137,6 @@ async function mount(at, workspaces = WORKSPACES, teams = []) {
   app.use(pinia);
   app.use(router);
   useWorkspaceStore(pinia).workspaces = workspaces;
-  useTeamStore(pinia).teams = teams;
   app.mount(el);
   apps.push(app);
   await settle();
@@ -853,19 +859,15 @@ describe('a doc', () => {
   });
 
   describe('reading it', () => {
-    it('offers to share it with your teams, and only when you are in one', async () => {
-      api.listPanoShares.mockResolvedValue({ shares: [{ teamId: 'tm1' }] });
+    it('draws an add-on\'s part of the doc while it is on, and none while it is off', async () => {
+      api.fetchUser.mockResolvedValue({ id: 'me', addons: ['notes'] });
       let { el } = await mount('/pano/d1');
-      expect($(el, 'pano-share')).toBeNull();
-      expect(api.listPanoShares).not.toHaveBeenCalled();
+      expect(text($(el, 'notes-doc-part'))).toBe('notes on d1');
       apps.pop().unmount();
 
-      ({ el } = await mount('/pano/d1', WORKSPACES, [{ id: 'tm1', name: 'Core', version: 2 }]));
-      expect(api.listPanoShares).toHaveBeenCalledWith('d1');
-      expect(text($(el, 'pano-share'))).toContain('Share with a team');
-      const toggle = $(el, 'pano-share-switch');
-      expect(toggle.getAttribute('aria-label')).toBe('Share Release plan with Core');
-      expect(toggle.getAttribute('aria-checked')).toBe('true');
+      api.fetchUser.mockResolvedValue({ id: 'me', addons: [] });
+      ({ el } = await mount('/pano/d1'));
+      expect($(el, 'notes-doc-part')).toBeNull();
     });
 
     it('enlarges to the page\'s width with its side column below, and opens the next doc the same way', async () => {

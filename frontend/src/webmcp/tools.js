@@ -30,7 +30,7 @@
 
 import { MIN_FORK_VERSION } from '../composables/useMachineFormat.js'
 import { DISPLAY_SETTINGS, TIME_FORMAT, TIME_FORMATS } from '../composables/useTimeFormat.js'
-import { addOnWebMCP, builtInAddOns } from '../addons.js'
+import { addOnWebMCP } from '../addons.js'
 
 /** JSON Schema fragments, named once so the catalogue reads as intent. */
 const str = (description) => ({ type: 'string', description })
@@ -107,9 +107,9 @@ const PANO_DOC = {
 }
 
 // ---- Git connections and git syncs ---------------------------------------
-// Grouped, as teams are, to stay under the 256 tools: the GitHub and GitLab
-// connections, and where a workspace's skills and memory are pushed. Core's
-// team code adds a team workspace's (src/webmcp/teamTools.js).
+// Grouped to stay under the 256 tools: the GitHub and GitLab connections,
+// and where a workspace's skills and memory are pushed. An add-on adds its
+// own syncs' actions (its webmcp's gitReads and gitWrites, src/addons.js).
 const GIT_READS = (api) => ({
   github: () => api.getGitHubConnection(),
   gitlab: () => api.getGitLabConnection(),
@@ -142,8 +142,7 @@ const after = (page) => ({ after: page })
 
 /**
  * The building blocks an add-on's `webmcp(kit)` gets (src/addons.js), so it
- * imports nothing of this file; an add-on's `webmcpKit` adds its own, such
- * as core's team code's TEAM_ID.
+ * imports nothing of this file.
  */
 const KIT = {
   str, int, bool, tool, seg, dispatch, before, after, WORKSPACE_ID, TASK_ID,
@@ -164,8 +163,8 @@ const KIT = {
  * @returns {Array<object>} descriptors ready for `registerTools`
  */
 export function createToolCatalogue({ api, navigate, currentPage, addOns = [] }) {
-  // The add-ons' parts, and core's built-in ones', such as its team code's.
-  const WEBMCP = addOnWebMCP(addOns, KIT, builtInAddOns())
+  // The add-ons' parts.
+  const WEBMCP = addOnWebMCP(addOns, KIT)
   // A trigger names a workspace unless an add-on offers another place.
   const TRIGGER_WHERE = Object.keys(WEBMCP.triggerFields).length ? [] : ['workspaceId']
   return [
@@ -1698,7 +1697,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       screen: before(workflowPage),
       run: ({ workflowId, text }) => api.replaceWorkflowFromText(workflowId, text),
     }),
-    // ---- The add-ons', and core's team code's ------------------------------
+    // ---- The add-ons' --------------------------------------------------
     ...WEBMCP.tools(api),
   ]
 }

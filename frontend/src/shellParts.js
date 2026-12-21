@@ -3,11 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { addOnShellParts } from './addons';
-import teamShellPart from './composables/teamShellPart';
 
 /**
- * Shell parts: what is added to the app's shell, by an add-on or by core's
- * own team code. A part is
+ * Shell parts: what is added to the app's shell, by an add-on (its `shell`
+ * and `pages`, see src/addons.js) or by core's own code. A part is
  *   name
  *   addOn             the add-on it is of: shown only while that is on
  *                     (core's own parts have none)
@@ -54,6 +53,3 @@ export const shellPageRoutes = () => shellParts().flatMap((p) => p.pages || []);
 
 /** Every part's sign-in pages. */
 export const shellSignInPaths = () => shellParts().flatMap((p) => p.signInPaths || []);
-
-// Core's own team code is the first part, as an add-on's would be.
-addShellParts([teamShellPart]);

@@ -33,7 +33,7 @@ import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import AttachmentPreview from '../components/AttachmentPreview.vue'
 import DeleteModal from '../components/DeleteModal.vue'
-import { builtInAddOns, panoDocParts, useAddOns } from '../addons'
+import { panoDocParts, useAddOns } from '../addons'
 
 const route = useRoute()
 const router = useRouter()
@@ -45,7 +45,7 @@ const {
 const { workspaces } = storeToRefs(useWorkspaceStore())
 // Shared with a team, a doc is read by its members; in none, there is no one to share with.
 const addOns = useAddOns()
-const docParts = computed(() => panoDocParts([...builtInAddOns(), ...addOns.value]))
+const docParts = computed(() => panoDocParts(addOns.value))
 const { notifySuccess, notifyError } = useToasts()
 const onImageClick = usePanoImageClick(api.serverOrigin)
 // Enlarged, the doc takes the page's width and its side column goes below it.
@@ -523,8 +523,8 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
             <dt class="text-gray-400 dark:text-zinc-500">Paper</dt><dd class="text-gray-700 dark:text-zinc-300">{{ color.label }}</dd>
           </dl>
 
-          <!-- The add-ons' parts of a doc, and core's built-in ones', such as
-               its sharing with your teams. -->
+          <!-- The add-ons' parts of a doc, such as Teams' sharing with your
+               teams. -->
           <component :is="part" v-for="(part, i) in docParts" :key="i" :doc="doc" />
 
           <section v-if="doc.files?.length" class="space-y-2" @click="onFileClick">
