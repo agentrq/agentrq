@@ -14,14 +14,13 @@ const fetchUser = vi.fn()
 vi.mock('../src/api', () => ({ fetchUser: () => fetchUser() }))
 
 const {
-  addOnApi, addOnIsOn, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, registeredAddOns, shortcutGroups, teamPageRoutes,
-  teamSections, teamSettingsParts, triggerTargets, useAddOns, workspaceSettingsTabs,
+  addOnApi, addOnIsOn, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
+  triggerTargets, useAddOns, whileOn, workspaceSettingsTabs,
 } = await import('../src/addons')
+const { bundledAddOns } = await import('../src/addOnRegistry')
 const { SHORTCUT_SCOPES } = await import('../src/composables/useKeyboardShortcuts')
-const { teamSectionAt } = await import('../src/composables/useTeamMode')
 const triggerUtils = await import('../src/utils/triggerTargets')
 const { default: inRepo } = await import('../addons/index.js')
-const { default: teamAddOn } = await import('../src/composables/teamAddOn')
 
 const Panel = defineComponent({ render: () => h('p', 'panel') })
 const notes = { name: 'notes', workspaceSettingsTabs: [{ id: 'main', label: 'Notes', icon: 'M0 0', component: Panel }] }
@@ -32,9 +31,9 @@ beforeEach(() => fetchUser.mockReset())
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
 describe('add-ons', () => {
-  it('holds none of this repository\'s yet, and no external list', () => {
-    expect(inRepo).toEqual([])
-    expect(registeredAddOns()).toEqual([])
+  it('holds this repository\'s, Teams, and no external list', () => {
+    expect(inRepo.map((a) => a.name)).toEqual(['teams'])
+    expect(registeredAddOns()).toEqual(inRepo)
   })
 
   it('puts the external add-ons after this repository\'s', () => {
@@ -49,8 +48,9 @@ describe('add-ons', () => {
     expect(addOnsOn({ addons: ['notes'] })).toEqual([])
   })
 
-  it('makes each settings tab id the add-on\'s own', () => {
+  it('makes each settings tab id the add-on\'s own, but this repository\'s', () => {
     expect(workspaceSettingsTabs([notes, board])).toEqual([{ id: 'addon-notes-main', label: 'Notes', icon: 'M0 0', component: Panel }])
+    expect(workspaceSettingsTabs([notes], [notes])).toEqual([{ id: 'main', label: 'Notes', icon: 'M0 0', component: Panel }])
     expect(workspaceSettingsTabs([])).toEqual([])
   })
 
@@ -78,35 +78,30 @@ const Icon = defineComponent({ render: () => h('i') })
 const boards = {
   name: 'boards',
   api: { listBoards: () => 'boards' },
-  teamPages: [
+  pages: [
     { path: '/boards', component: () => Promise.resolve({ default: Page }) },
     { path: '/boards/:id', component: Page, meta: { remount: true } },
   ],
-  teamSections: [{ pattern: /^\/boards(\/|$)/, landing: '/boards', editable: true, nav: { label: 'Boards', to: '/boards', icon: 'M0 0' } }],
-  teamSettingsParts: [Part],
   adminConfig: { features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' } },
   shortcutGroups: [{ scope: 'boards', title: 'On boards', shortcuts: [{ id: 'new-board', key: 'b', label: 'New board' }] }],
   triggerTargets: [{ kind: 'board', label: 'board', makes: 'card', Icon }],
   linkPaths: [{ kind: 'issue', pattern: /^\/teams\/([^/]+)\/boards\/([^/]+)\/?$/ }],
   textLinks: [{ pattern: /BRD-\d+/, resolve: () => null }],
   webmcp: (kit) => ({
-    teamPages: ['boards'],
-    teamReads: (api) => ({ boards: () => api.listBoards() }),
-    teamReadsText: ' boards.',
-    teamReadFields: { board: kit.str('A board.') },
+    gitReads: (api) => ({ boardSync: () => api.listBoards() }),
+    gitReadsText: ' boardSync.',
+    gitReadFields: { board: kit.str('A board.') },
     triggerCreateText: ', or a card on a board.',
     triggerFields: { targetKind: kit.str('board') },
     tools: (api) => [{ name: 'readBoards', api }],
   }),
 }
-const lists = { name: 'lists', api: { listLists: () => 'lists' }, webmcp: () => ({ teamWrites: () => ({ pin: () => 1 }), teamWritesText: 'pin, ', tools: () => [{ name: 'readLists' }] }) }
+const lists = { name: 'lists', api: { listLists: () => 'lists' }, webmcp: (kit) => ({ gitWrites: () => ({ pin: () => 1 }), gitWritesText: 'pin, ', tools: () => [{ name: 'readLists', on: kit.addOns.map((a) => a.name) }] }) }
 
 describe('add-on slots', () => {
   it('merges each across the add-ons given, empty with none', () => {
     expect(Object.keys(addOnApi([boards, lists, notes]))).toEqual(['listBoards', 'listLists'])
     expect(addOnApi([])).toEqual({})
-    expect(teamSections([notes, boards]).map((x) => x.landing)).toEqual(['/boards'])
-    expect(teamSettingsParts([notes, boards])).toEqual([Part])
     expect(panoDocParts([notes, { name: 'docs', panoDocParts: [Part] }])).toEqual([Part])
     expect(shortcutGroups([notes, boards]).map((g) => g.scope)).toEqual(['boards'])
     expect(triggerTargets([notes, boards]).map((t) => t.kind)).toEqual(['board'])
@@ -120,51 +115,53 @@ describe('add-on slots', () => {
   it('reads every bundled add-on\'s admin config, on or off', () => {
     expect(adminConfig([notes, boards])).toEqual({ features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' } })
     expect(adminConfig([{ name: 'x', adminConfig: {} }])).toEqual({ features: [], sections: {}, help: {} })
-    // Core's own team code's, read as an add-on's.
-    expect(adminConfig()).toEqual({ features: ['teams'], sections: {}, help: teamAddOn.adminConfig.help })
+    // The bundle's, Teams' among them.
+    expect(adminConfig()).toEqual(adminConfig(inRepo))
+    expect(adminConfig().features).toContain('teams')
   })
 
-  it('joins their WebMCP additions, and has the empty words without any', () => {
+  it('joins their WebMCP additions, each given the add-ons that are on, and has the empty words without any', () => {
     const kit = { str: (d) => ({ type: 'string', description: d }) }
     const api = { listBoards: () => 'B', listLists: () => 'L' }
     const w = addOnWebMCP([notes, boards, lists], kit)
-    expect(w.teamPages).toEqual(['boards'])
-    expect(Object.keys(w.teamReads(api))).toEqual(['boards'])
-    expect(w.teamReads(api).boards()).toBe('B')
-    expect(w.teamReadsText).toBe(' boards.')
-    expect(w.teamReadFields).toEqual({ board: { type: 'string', description: 'A board.' } })
-    expect(Object.keys(w.teamWrites(api))).toEqual(['pin'])
-    expect(w.teamWritesText).toBe('pin, ')
+    expect(Object.keys(w.gitReads(api))).toEqual(['boardSync'])
+    expect(w.gitReads(api).boardSync()).toBe('B')
+    expect(w.gitReadsText).toBe(' boardSync.')
+    expect(w.gitReadFields).toEqual({ board: { type: 'string', description: 'A board.' } })
+    expect(Object.keys(w.gitWrites(api))).toEqual(['pin'])
+    expect(w.gitWritesText).toBe('pin, ')
     expect(w.triggerCreateText).toBe(', or a card on a board.')
     expect(w.triggerFields).toEqual({ targetKind: { type: 'string', description: 'board' } })
     expect(w.tools(api).map((t) => t.name)).toEqual(['readBoards', 'readLists'])
+    expect(w.tools(api)[1].on).toEqual(['notes', 'boards', 'lists'])
 
     const none = addOnWebMCP([], kit)
     expect(none.triggerCreateText).toBe('.')
-    expect([none.teamReadsText, none.teamWritesText, none.triggerUpdateText, none.triggerTasksText]).toEqual(['', '', '', ''])
-    expect([none.teamReadFields, none.teamWriteFields, none.triggerFields, none.triggerCreateFields]).toEqual([{}, {}, {}, {}])
-    expect([none.teamReads(api), none.teamWrites(api), none.tools(api), none.teamPages]).toEqual([{}, {}, [], []])
+    expect([none.gitReadsText, none.gitWritesText, none.triggerUpdateText, none.triggerTasksText]).toEqual(['', '', '', ''])
+    expect([none.gitReadFields, none.gitWriteFields, none.triggerFields, none.triggerCreateFields]).toEqual([{}, {}, {}, {}])
+    expect([none.gitReads(api), none.gitWrites(api), none.tools(api)]).toEqual([{}, {}, []])
     // An add-on that adds no tools of its own.
     expect(addOnWebMCP([{ name: 'bare', webmcp: () => ({}) }], kit).tools(api)).toEqual([])
   })
 
-  it('registers every bundled add-on\'s team pages, drawing one only while its add-on is on', async () => {
+  it('registers every bundled add-on\'s pages, drawing one only while its add-on is on', async () => {
     const on = new Set(['boards'])
-    const routes = teamPageRoutes([notes, boards], async (name) => on.has(name))
+    const routes = pageRoutes([notes, boards], async (name) => on.has(name))
     expect(routes.map((r) => [r.path, r.meta])).toEqual([
-      ['/teams/:teamId/boards', { addOn: 'boards' }],
-      ['/teams/:teamId/boards/:id', { remount: true, addOn: 'boards' }],
+      ['/boards', { addOn: 'boards' }],
+      ['/boards/:id', { remount: true, addOn: 'boards' }],
     ])
     expect(await routes[0].component()).toBe(Page)
     expect(await routes[1].component()).toBe(Page)
-    const loose = teamPageRoutes([{ name: 'boards', teamPages: [{ path: '/b', component: async () => Page }] }], async () => true)
-    expect(await loose[0].component()).toBe(Page)
+    const loose = whileOn('boards', async () => Page, async () => true)
+    expect(await loose()).toBe(Page)
+    // A page one add-on registers for another is that one's.
+    expect(pageRoutes([{ name: 'host', pages: [{ path: '/x', meta: { addOn: 'guest' } }] }])[0].meta).toEqual({ addOn: 'guest' })
 
     on.clear()
     const off = await routes[0].component()
     expect(off.name).toBe('AddOnOff')
     expect(off.render()).toBe(null)
-    expect(teamPageRoutes()).toEqual([])
   })
 
   it('knows which are on from the user', async () => {
@@ -173,9 +170,9 @@ describe('add-on slots', () => {
     expect(await addOnIsOn('boards')).toBe(false) // Not in this bundle.
   })
 
-  it('hands the bundle\'s shortcuts and sections over as it loads: none here', () => {
+  it('hands the bundle over as it loads, and its shortcuts: none here', () => {
+    expect(bundledAddOns()).toEqual(registeredAddOns())
     expect(SHORTCUT_SCOPES).toEqual(['global', 'task', 'lists'])
-    expect(teamSectionAt('/boards')).toBe(null)
   })
 })
 

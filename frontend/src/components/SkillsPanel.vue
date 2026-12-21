@@ -34,8 +34,8 @@
     </SkillImportForm>
 
     <!-- The skill groups the workspace reaches besides its own skills, an
-         add-on's or core's team code's, such as a team workspace's once the
-         workspace is shared into one. -->
+         add-on's, such as a team workspace's once the workspace is shared
+         into one. -->
     <component :is="g.component" v-for="g in shownGroups" :key="g.name" :workspace-id="workspaceId" :group="groups[g.name]"
                @update="groups = { ...groups, [g.name]: $event }" @changed="reloadAll" />
     <h3 v-if="shownGroups.length" class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Your skills</h3>
@@ -96,7 +96,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import ToggleSwitch from './ToggleSwitch.vue';
 
-import { builtInAddOns, skillGroups, useAddOns } from '../addons';
+import { skillGroups, useAddOns } from '../addons';
 import {
   importSkills,
   searchSkills,
@@ -163,11 +163,10 @@ async function loadSkills({ quiet = false } = {}) {
 
 // ── Skill groups ────────────────────────────────────────────────────────────
 // In a workspace, the skill groups it reaches besides its own skills: an
-// add-on's, or core's team code's, such as the team skills of the team
-// workspaces it is shared into. Each none until read, and none when it cannot
+// add-on's, such as the team skills of the team workspaces it is shared into. Each none until read, and none when it cannot
 // be: the group then stays hidden, and your own skills are drawn as ever.
 const addOns = useAddOns();
-const groupDefs = computed(() => skillGroups([...builtInAddOns(), ...addOns.value]));
+const groupDefs = computed(() => skillGroups(addOns.value));
 const groups = ref({});
 const shownGroups = computed(() => (props.workspaceId ? groupDefs.value.filter((g) => groups.value[g.name] && g.shown(groups.value[g.name])) : []));
 const cardActions = computed(() => shownGroups.value.filter((g) => g.cardAction));

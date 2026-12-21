@@ -76,7 +76,8 @@ const build = (overrides = {}) =>
   });
 
 describe('the catalogue as a whole', () => {
-  const catalogue = build();
+  // Every add-on in the bundle on: the limits are the whole announcement's.
+  const catalogue = build({ addOns: registeredAddOns() });
 
   it('offers a substantial set of tools', () => {
     expect(catalogue.length).toBeGreaterThan(40);
@@ -151,8 +152,9 @@ describe('the catalogue as a whole', () => {
     expect(readOnly).not.toContain('deleteWorkspace');
   });
 
+  // Core's own; an add-on's tools are its own tests'.
   it('marks everything that removes data as destructive', () => {
-    const destructive = catalogue.filter((t) => t.annotations.destructiveHint).map((t) => t.name);
+    const destructive = build().filter((t) => t.annotations.destructiveHint).map((t) => t.name);
 
     expect(destructive.sort()).toEqual(
       [
@@ -199,13 +201,8 @@ describe('the catalogue as a whole', () => {
         // Not a delete either, but every agent connected with an old token
         // stops working, and every link to the workspace changes.
         'resetWorkspaceId',
-        // Teams' changes, grouped in one tool: it deletes a team, removes
-        // members, and unshares workspaces from teammates.
+        // Not a delete, but the branch stops getting what the workspace has.
         'manageGitSync',
-        'manageTeam',
-        // A team workspace's skills, grouped in one tool: it deletes a skill
-        // or a file for every workspace in the team, and opts a workspace out.
-        'manageTeamSkills',
       ].sort()
     );
   });
@@ -234,8 +231,10 @@ describe('parity with the interface', () => {
   const NOT_TOOLS = {
     // Instrumentation the app records about itself, not an action a person takes.
     recordTelemetry: 'internal telemetry, not a UI capability',
-    // The JSON call every team call goes through, exported for the add-ons' calls.
-    apiCall: 'the fetch the team calls go through, not an action',
+    // The JSON call every add-on's call goes through, and the error it
+    // throws, exported for the add-ons' calls.
+    apiCall: 'the fetch the add-ons\' calls go through, not an action',
+    callError: 'the error a refused call throws, not an action',
     // A path's encoding and the import call, exported for the add-ons' calls.
     encodePath: 'encodes a path for a URL, not an action',
     postImport: 'the call the imports go through, not an action',
@@ -251,7 +250,6 @@ describe('parity with the interface', () => {
     // the session cookie, which an agent cannot replay outside the page.
     getAttachmentUrl: 'returns a URL the page renders, not an action',
     getPanoFileUrl: 'returns a URL the page reads a file from, not an action; the same as getAttachmentUrl',
-    teamFileUrl: 'returns a URL the page renders, not an action; the same as getAttachmentUrl',
     // Exempted deliberately, and this is the reason.
     //
     // Every other exemption here is "not really an action". This one is an
@@ -362,15 +360,20 @@ describe('parity with the interface', () => {
 
 // An add-on's REST calls (its `api`) are mirrored by its own tools, as core's
 // api.js is by the catalogue: every add-on in the bundle, and the fixture's.
+// One that fills another's registry (a key of that one's name, as the
+// fixture's `teams`) is driven with that one on.
 describe('parity with an add-on\'s interface', () => {
   const addOns = [...registeredAddOns(), boards];
+  const hosts = (addOn) => registeredAddOns().filter((a) => a !== addOn && addOn[a.name]);
 
   async function usedBy(addOn) {
     const { stub, calls } = recordingApi();
-    const catalogue = build({ api: stub, addOns: [addOn] });
+    const catalogue = build({ api: stub, addOns: [...hosts(addOn), addOn] });
     const drive = (input) => Promise.all(catalogue.map((t) => Promise.resolve().then(() => t.execute(input, {})).catch(() => {})));
+    // A grouped tool's action is driven with every field and none, as core's are.
     const driveActions = () => Promise.all(catalogue.flatMap((t) => (t.inputSchema.properties.action?.enum || [])
-      .map((action) => Promise.resolve().then(() => t.execute({ ...EVERY_FIELD, action }, {})).catch(() => {}))));
+      .flatMap((action) => [{ ...EVERY_FIELD, action }, { action }]
+        .map((input) => Promise.resolve().then(() => t.execute(input, {})).catch(() => {})))));
     await drive(EVERY_FIELD);
     await driveActions();
     return new Set(calls.map((c) => c.method));
@@ -384,18 +387,45 @@ describe('parity with an add-on\'s interface', () => {
 describe('an add-on\'s part of the catalogue', () => {
   const find = (catalogue, name) => catalogue.find((t) => t.name === name);
 
+  // An add-on's own tool, and its actions on core's tools.
+  const pins = {
+    name: 'pins',
+    api: { listPins: (workspaceId) => ({ workspaceId }), syncPins: (workspaceId) => ({ workspaceId }) },
+    webmcp: (kit) => ({
+      gitReads: (api) => ({ pins: ({ workspaceId }) => api.listPins(workspaceId) }),
+      gitReadsText: ' pins (the pins it pushes).',
+      gitWrites: (api) => ({ pinSync: ({ workspaceId }) => api.syncPins(workspaceId) }),
+      gitWritePage: ({ action, workspaceId }) => (action === 'pinSync' ? `/workspaces/${workspaceId}/settings?tab=pins` : null),
+      navigateTabsText: 'pins|',
+      tools: (api) => [kit.tool({
+        name: 'readPins',
+        description: 'Read a workspace\'s pins.',
+        properties: { workspaceId: kit.str('The workspace.') },
+        required: ['workspaceId'],
+        readOnly: true,
+        run: ({ workspaceId }) => api.listPins(workspaceId),
+      })],
+    }),
+  };
+
   it('is there only while the add-on is on', () => {
     const off = build();
-    const on = build({ addOns: [boards] });
-    expect(find(off, 'readBoards')).toBeUndefined();
-    expect(find(on, 'readBoards').annotations.readOnlyHint).toBe(true);
+    const on = build({ addOns: [pins] });
+    expect(find(off, 'readPins')).toBeUndefined();
+    expect(find(on, 'readPins').annotations.readOnlyHint).toBe(true);
     expect(on).toHaveLength(off.length + 1);
-    expect(find(off, 'readTeams').inputSchema.properties.action.enum).not.toContain('boards');
-    expect(find(on, 'readTeams').inputSchema.properties.action.enum).toContain('boards');
-    expect(find(on, 'readTeams').description).toContain('boards (a team\'s boards)');
-    expect(find(on, 'readTeams').inputSchema.properties.q.description).toBe('For boards: words in the name.');
-    expect(find(on, 'navigate').description).toContain('{pano,boards}[/<id>]');
-    expect(find(off, 'navigate').description).toContain(',pano[/<id>]');
+    expect(find(off, 'readGit').inputSchema.properties.action.enum).not.toContain('pins');
+    expect(find(on, 'readGit').inputSchema.properties.action.enum).toContain('pins');
+    expect(find(on, 'readGit').description).toContain('pins (the pins it pushes)');
+    expect(find(on, 'manageGitSync').inputSchema.properties.action.enum).toContain('pinSync');
+    expect(find(on, 'navigate').description).toContain('pins|');
+    expect(find(off, 'navigate').description).not.toContain('pins|');
+  });
+
+  it('shows its Git Sync action on its own page, and core\'s on the workspace\'s', () => {
+    const page = build({ addOns: [pins] }).find((t) => t.name === 'manageGitSync').screen.before;
+    expect(page({ action: 'pinSync', workspaceId: 'w1' })).toBe('/workspaces/w1/settings?tab=pins');
+    expect(page({ action: 'save', workspaceId: 'w1' })).toBe('/workspaces/w1/settings?tab=git');
   });
 
   it('lets a trigger name the add-on\'s target instead of a workspace', () => {
@@ -414,10 +444,10 @@ describe('an add-on\'s part of the catalogue', () => {
 
   it('runs the add-on\'s reads with the API it is given', async () => {
     const { stub, calls } = recordingApi();
-    const on = build({ api: stub, addOns: [boards] });
-    await find(on, 'readTeams').execute({ action: 'boards', teamId: 'tm1' }, {});
-    await find(on, 'readBoards').execute({ teamId: 'tm2' }, {});
-    expect(calls).toEqual([{ method: 'listBoards', args: ['tm1'] }, { method: 'listBoards', args: ['tm2'] }]);
+    const on = build({ api: stub, addOns: [pins] });
+    await find(on, 'readGit').execute({ action: 'pins', workspaceId: 'w1' }, {});
+    await find(on, 'readPins').execute({ workspaceId: 'w2' }, {});
+    expect(calls).toEqual([{ method: 'listPins', args: ['w1'] }, { method: 'listPins', args: ['w2'] }]);
   });
 });
 
@@ -502,12 +532,6 @@ describe('each tool calls the interface the way the UI does', () => {
     ['readGit', { action: 'sync', workspaceId: 'ws1' }, 'getGitSync', ['ws1']],
     ['manageGitSync', { action: 'save', workspaceId: 'ws1', provider: 'github', repo: 'o/r' }, 'saveGitSync', ['ws1', { provider: 'github', repo: 'o/r', branch: '' }]],
     ['manageGitSync', { action: 'stop', workspaceId: 'ws1' }, 'deleteGitSync', ['ws1']],
-    ['readGit', { action: 'teamSync', teamId: 'tm1', teamWorkspaceId: 'tw1' }, 'getTeamGitSync', ['tm1', 'tw1']],
-    ['manageGitSync', { action: 'teamSave', teamId: 'tm1', teamWorkspaceId: 'tw1', version: 3, provider: 'gitlab', repo: 'g/p', branch: 'b' }, 'saveTeamGitSync',
-      ['tm1', 'tw1', 3, { provider: 'gitlab', repo: 'g/p', branch: 'b' }]],
-    ['manageGitSync', { action: 'teamSave', teamId: 'tm1', teamWorkspaceId: 'tw1', version: 3, provider: 'github', repo: 'o/r' }, 'saveTeamGitSync',
-      ['tm1', 'tw1', 3, { provider: 'github', repo: 'o/r', branch: '' }]],
-    ['manageGitSync', { action: 'teamStop', teamId: 'tm1', teamWorkspaceId: 'tw1', version: 3 }, 'deleteTeamGitSync', ['tm1', 'tw1', 3]],
     ['disconnectGitHub', { installationId: 99 }, 'disconnectGitHub', [99]],
     ['disconnectGitLab', {}, 'disconnectGitLab', []],
     ['setSkillEnabled', { name: 'tdd', enabled: false }, 'setSkillEnabled', ['tdd', false]],
@@ -711,64 +735,6 @@ describe('each tool calls the interface the way the UI does', () => {
       ['ws1', { machineId: 'm1', kind: 'acp-gateway', model: '', effort: '', autocompact: '', agent: 'codex-acp', mode: 'plan', acpVersion: '1', cols: 0, rows: 0 }],
     ],
 
-    ['readTeams', { action: 'list' }, 'listTeams', []],
-    ['readTeams', { action: 'get', teamId: 'tm1' }, 'getTeam', ['tm1']],
-    ['readTeams', { action: 'members', teamId: 'tm1' }, 'listTeamMembers', ['tm1']],
-    ['readTeams', { action: 'invitations', teamId: 'tm1' }, 'listTeamInvitations', ['tm1']],
-    ['readTeams', { action: 'activities', teamId: 'tm1' }, 'fetchTeamActivities', ['tm1', { limit: 20, before: '' }]],
-    ['readTeams', { action: 'activities', teamId: 'tm1', limit: 5, before: 'a9' }, 'fetchTeamActivities', ['tm1', { limit: 5, before: 'a9' }]],
-    ['readTeams', { action: 'myInvitations' }, 'listMyInvitations', []],
-    ['readTeams', { action: 'preview', token: 'tok' }, 'previewInvitation', ['tok']],
-    ['readTeams', { action: 'shares', workspaceId: 'ws1' }, 'listWorkspaceShares', ['ws1']],
-    ['createTeam', { name: 'Core' }, 'createTeam', ['Core']],
-    ['manageTeam', { action: 'rename', teamId: 'tm1', name: 'Infra', version: 3 }, 'renameTeam', ['tm1', 'Infra', 3]],
-    ['manageTeam', { action: 'delete', teamId: 'tm1', version: 3 }, 'deleteTeam', ['tm1', 3]],
-    ['manageTeam', { action: 'removeMember', teamId: 'tm1', userId: 'u1', version: 3 }, 'removeTeamMember', ['tm1', 'u1', 3]],
-    ['manageTeam', { action: 'leave', teamId: 'tm1', version: 3 }, 'leaveTeam', ['tm1', 3]],
-    ['manageTeam', { action: 'invite', teamId: 'tm1', email: 'b@acme.com', version: 3 }, 'createTeamInvitation', ['tm1', 'b@acme.com', 3]],
-    ['manageTeam', { action: 'revokeInvitation', teamId: 'tm1', invitationId: 'i1', version: 3 }, 'revokeTeamInvitation', ['tm1', 'i1', 3]],
-    ['manageTeam', { action: 'accept', token: 'tok' }, 'acceptInvitation', ['tok']],
-    ['manageTeam', { action: 'accept', invitationId: 'i1' }, 'acceptInvitationById', ['i1']],
-    ['manageTeam', { action: 'decline', invitationId: 'i1' }, 'declineInvitation', ['i1']],
-    ['manageTeam', { action: 'share', workspaceId: 'ws1', teamId: 'tm1', version: 3 }, 'shareWorkspace', ['ws1', 'tm1', 3, {}]],
-    ['manageTeam', { action: 'share', workspaceId: 'ws1', teamId: 'tm1', version: 3, tasks: false, memory: false }, 'shareWorkspace', ['ws1', 'tm1', 3, { tasks: false, memory: false }]],
-    ['manageTeam', { action: 'unshare', workspaceId: 'ws1', teamId: 'tm1', version: 3 }, 'unshareWorkspace', ['ws1', 'tm1', 3]],
-    ['manageTeam', { action: 'share', workspaceId: 'ws1', teamId: 'tm1', version: 3, autoOptInSkills: false }, 'shareWorkspace', ['ws1', 'tm1', 3, { autoOptInSkills: false }]],
-    ['readTeamSkills', { action: 'workspace', workspaceId: 'ws1' }, 'listWorkspaceTeamSkills', ['ws1', '']],
-    ['readTeamSkills', { action: 'workspace', workspaceId: 'ws1', q: 'dep' }, 'listWorkspaceTeamSkills', ['ws1', 'dep']],
-    ['readTeamSkills', { action: 'list', teamId: 'tm1', teamWorkspaceId: 'tw1' }, 'listTeamWorkspaceSkills', ['tm1', 'tw1']],
-    ['readTeamSkills', { action: 'get', teamId: 'tm1', teamWorkspaceId: 'tw1', skillId: 's1' }, 'getTeamWorkspaceSkill', ['tm1', 'tw1', 's1']],
-    ['readTeamSkills', { action: 'file', teamId: 'tm1', teamWorkspaceId: 'tw1', skillId: 's1', path: 'SKILL.md' }, 'getTeamWorkspaceSkillFile', ['tm1', 'tw1', 's1', 'SKILL.md']],
-    ['manageTeamSkills', { action: 'optIn', workspaceId: 'ws1', skillId: 's1' }, 'setWorkspaceTeamSkill', ['ws1', 's1', true]],
-    ['manageTeamSkills', { action: 'optIn', workspaceId: 'ws1', skillId: 's1', on: false }, 'setWorkspaceTeamSkill', ['ws1', 's1', false]],
-    ['manageTeamSkills', { action: 'give', workspaceId: 'ws1', name: 'deploy', teamWorkspaceId: 'tw1' }, 'giveSkillToTeam', ['ws1', 'deploy', 'tw1']],
-    ['manageTeamSkills', { action: 'create', teamId: 'tm1', teamWorkspaceId: 'tw1', content: '---' }, 'createTeamWorkspaceSkill', ['tm1', 'tw1', '---']],
-    ['manageTeamSkills', { action: 'import', teamId: 'tm1', teamWorkspaceId: 'tw1', url: 'https://github.com/a/b' }, 'importTeamWorkspaceSkills', ['tm1', 'tw1', 'https://github.com/a/b', false, []]],
-    ['manageTeamSkills', { action: 'import', teamId: 'tm1', teamWorkspaceId: 'tw1', url: 'u', overwrite: true, skills: ['x'] }, 'importTeamWorkspaceSkills', ['tm1', 'tw1', 'u', true, ['x']]],
-    ['manageTeamSkills', { action: 'delete', teamId: 'tm1', teamWorkspaceId: 'tw1', skillId: 's1' }, 'deleteTeamWorkspaceSkill', ['tm1', 'tw1', 's1']],
-    ['manageTeamSkills', { action: 'saveFile', teamId: 'tm1', teamWorkspaceId: 'tw1', skillId: 's1', path: 'a.md', content: 'x', version: 2 }, 'saveTeamWorkspaceSkillFile', ['tm1', 'tw1', 's1', 'a.md', 'x', 2]],
-    ['manageTeamSkills', { action: 'deleteFile', teamId: 'tm1', teamWorkspaceId: 'tw1', skillId: 's1', path: 'a.md' }, 'deleteTeamWorkspaceSkillFile', ['tm1', 'tw1', 's1', 'a.md']],
-    ['readTeams', { action: 'teammateMemories', workspaceId: 'ws1' }, 'listTeammateMemories', ['ws1']],
-    ['readTeams', { action: 'teammateMemory', workspaceId: 'ws1', teammateWorkspaceId: 'ws2' }, 'listTeammateMemoryNames', ['ws1', 'ws2']],
-    ['readTeams', { action: 'teammateMemory', workspaceId: 'ws1', teammateWorkspaceId: 'ws2', name: 'memory.md' }, 'getTeammateMemory', ['ws1', 'ws2', 'memory.md']],
-    ['manageTeam', { action: 'teammateMemory', workspaceId: 'ws1', userId: 'u1', included: false }, 'setTeammateMemory', ['ws1', 'u1', false]],
-    ['manageTeam', { action: 'teammateMemory', workspaceId: 'ws1', userId: 'u1' }, 'setTeammateMemory', ['ws1', 'u1', true]],
-    ['readTeams', { action: 'workspaces', teamId: 'tm1' }, 'fetchTeamWorkspaces', ['tm1']],
-    ['readTeams', { action: 'tasks', teamId: 'tm1' }, 'fetchTeamTasks', ['tm1', { status: '', workspace: '', member: '', limit: 10, offset: 0 }]],
-    [
-      'readTeams',
-      { action: 'tasks', teamId: 'tm1', status: 'ongoing', workspace: 'backend', member: 'u1', limit: 5, offset: 5 },
-      'fetchTeamTasks',
-      ['tm1', { status: 'ongoing', workspace: 'backend', member: 'u1', limit: 5, offset: 5 }],
-    ],
-    ['readTeams', { action: 'task', teamId: 'tm1', taskId: 't1' }, 'getTeamTask', ['tm1', 't1']],
-    ['readTeams', { action: 'panoShares', docId: 'd1' }, 'listPanoShares', ['d1']],
-    ['readTeams', { action: 'panoDocs', teamId: 'tm1' }, 'listTeamPanoDocs', ['tm1']],
-    ['readTeams', { action: 'panoDoc', teamId: 'tm1', docId: 'd1' }, 'getTeamPanoDoc', ['tm1', 'd1']],
-    ['manageTeam', { action: 'sharePano', docId: 'd1', teamId: 'tm1', version: 3 }, 'sharePanoDoc', ['d1', 'tm1', 3]],
-    ['manageTeam', { action: 'unsharePano', docId: 'd1', teamId: 'tm1', version: 3 }, 'unsharePanoDoc', ['d1', 'tm1', 3]],
-    ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'human']],
-    ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1', assignee: 'agent' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'agent']],
   ];
 
   it.each(CASES)('%s(%o) calls %s', async (toolName, input, method, args) => {
@@ -809,67 +775,6 @@ describe('updateScheduledTask', () => {
     const { tool, calls } = withTask(undefined);
     await tool.execute({ ...input, allowAllCommands: true }, {});
     expect(calls[1]).toEqual({ method: 'updateScheduledTask', args: ['ws1', 't1', 'T', 'B', 'agent', '0 9 * * *', true, false, null] });
-  });
-});
-
-describe('the grouped team tools', () => {
-  it.each(['readTeams', 'manageTeam', 'readTeamSkills', 'manageTeamSkills'])('%s refuses an action it does not list, naming the ones it does', (name) => {
-    const found = build().find((t) => t.name === name);
-
-    expect(() => found.execute({ action: 'explode' }, {})).toThrow(/takes an action of .*(list|rename|optIn)/);
-    expect(() => found.execute(undefined, {})).toThrow('not undefined');
-  });
-
-  it('shows each change on the page that holds it', () => {
-    const page = (input) => build().find((t) => t.name === 'manageTeam').screen.before(input);
-
-    expect(page({ action: 'share', workspaceId: 'ws1', teamId: 'tm1' })).toBe('/workspaces/ws1/settings?tab=sharing');
-    expect(page({ action: 'unshare', workspaceId: 'ws1', teamId: 'tm1' })).toBe('/workspaces/ws1/settings?tab=sharing');
-    expect(page({ action: 'teammateMemory', workspaceId: 'ws1', userId: 'u1' })).toBe('/workspaces/ws1/settings?tab=sharing');
-    expect(page({ action: 'accept', token: 'tok' })).toBe('/invitations');
-    expect(page({ action: 'decline', invitationId: 'i1' })).toBe('/invitations');
-    expect(page({ action: 'invite', teamId: 't/1' })).toBe('/teams/t%2F1/settings?tab=invitations');
-    expect(page({ action: 'revokeInvitation', teamId: 'tm1' })).toBe('/teams/tm1/settings?tab=invitations');
-    expect(page({ action: 'removeMember', teamId: 'tm1' })).toBe('/teams/tm1/settings?tab=members');
-    expect(page({ action: 'teamWorkspace', teamId: 'tm1', teamWorkspaceId: 'tw1' })).toBe('/teams/tm1/team-workspaces/tw1/settings?tab=general');
-    expect(page({ action: 'sharePano', docId: 'd/1', teamId: 'tm1' })).toBe('/pano/d%2F1');
-    expect(page({ action: 'unsharePano', docId: 'd1', teamId: 'tm1' })).toBe('/pano/d1');
-    expect(page(undefined)).toBe('/teams//settings?tab=members');
-  });
-
-  it('shows a team skill change on the workspace\'s Skills tab, or the team\'s Skills page', () => {
-    const page = (input) => build().find((t) => t.name === 'manageTeamSkills').screen.before(input);
-
-    expect(page({ action: 'optIn', workspaceId: 'ws1', skillId: 's1' })).toBe('/workspaces/ws1/settings?tab=skills');
-    expect(page({ action: 'give', workspaceId: 'w/1', name: 'deploy' })).toBe('/workspaces/w%2F1/settings?tab=skills');
-    expect(page({ action: 'create', teamId: 'tm1', teamWorkspaceId: 'tw1' })).toBe('/teams/tm1/skills');
-    expect(page({ action: 'deleteFile', teamId: 't/1' })).toBe('/teams/t%2F1/skills');
-    expect(page({ action: 'delete' })).toBe('/');
-  });
-
-  it('opens a new team\'s invitations, or the create form when the answer names none', () => {
-    const after = build().find((t) => t.name === 'createTeam').screen.after;
-
-    expect(after({ name: 'Core' }, { id: 'tm8', name: 'Core' })).toBe('/teams/tm8/settings?tab=invitations');
-    expect(after({ name: 'Core' }, {})).toBe('/team/new');
-  });
-
-  it('names no role or memory, and every change but accept and decline takes a version', () => {
-    const tools = build();
-    const reads = tools.find((t) => t.name === 'readTeams');
-    const writes = tools.find((t) => t.name === 'manageTeam');
-
-    expect(reads.inputSchema.properties.action.enum).not.toContain('memory');
-    expect(writes.inputSchema.properties.action.enum).not.toContain('setRole');
-    expect(writes.inputSchema.properties.role).toBeUndefined();
-    expect(writes.inputSchema.properties.version.type).toBe('integer');
-  });
-
-  it('opens the clone in your workspace, or the workspace when the answer names none', () => {
-    const after = build().find((t) => t.name === 'cloneTeamTask').screen.after;
-
-    expect(after({ workspaceId: 'ws1' }, { task: { id: 't9' } })).toBe('/workspaces/ws1/tasks/t9');
-    expect(after({ workspaceId: 'ws1' }, {})).toBe('/workspaces/ws1');
   });
 });
 
@@ -1031,16 +936,14 @@ describe('the page every write tool shows', () => {
     expect(by('updateWorkspace')).toBe('/workspaces/w1/settings');
   });
 
-  it('opens the Git Sync tab of a workspace, or of a team workspace', () => {
+  it('opens the Git Sync tab of a workspace', () => {
     const page = (input) => writes.find((t) => t.name === 'manageGitSync').screen.before(input);
 
     expect(page({ action: 'save', workspaceId: 'w1' })).toBe('/workspaces/w1/settings?tab=git');
-    expect(page({ action: 'teamStop', teamId: 't/1', teamWorkspaceId: 'tw1' })).toBe('/teams/t%2F1/team-workspaces/tw1/settings?tab=git');
     expect(page({})).toBe('/workspaces//settings?tab=git');
     // An add-on with no Git Sync of its own leaves the page as it is.
     const withBoards = build({ addOns: [boards] }).find((t) => t.name === 'manageGitSync').screen.before;
     expect(withBoards({ action: 'save', workspaceId: 'w1' })).toBe('/workspaces/w1/settings?tab=git');
-    expect(withBoards({ action: 'teamSave', teamId: 't1', teamWorkspaceId: 'tw1' })).toBe('/teams/t1/team-workspaces/tw1/settings?tab=git');
   });
 
   it('opens a workspace\'s presets, or the account\'s with no workspace', () => {

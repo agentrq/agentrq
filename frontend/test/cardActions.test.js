@@ -13,12 +13,12 @@ const reply = { id: 'm2', metadata: { type: 'a2ui', surfaceId: 's' } }
 describe('cardReadOnly', () => {
   const now = Date.parse('2026-11-25T00:00:00Z')
   it('is read-only in a closed workspace, on a teammate\'s task, or past a question\'s deadline', () => {
-    const open = { archived: false, teamMode: false, now }
+    const open = { archived: false, modeReadOnly: false, now }
     expect(cardReadOnly(reply, open)).toBe(false)
     expect(cardReadOnly(question('2026-11-26T00:00:00Z'), open)).toBe(false)
     expect(cardReadOnly(question('2026-11-24T00:00:00Z'), open)).toBe(true)
     expect(cardReadOnly(reply, { ...open, archived: true })).toBe(true)
-    expect(cardReadOnly(reply, { ...open, teamMode: true })).toBe(true)
+    expect(cardReadOnly(reply, { ...open, modeReadOnly: true })).toBe(true)
     expect(cardReadOnly({ id: 'x' }, open)).toBe(false)
   })
 })

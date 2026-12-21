@@ -128,7 +128,7 @@
         </div>
 
         <!-- Whose it is, in a page mode: the owner and their workspace. -->
-        <div v-if="inMode" data-test="team-task-owner" class="flex items-center gap-1.5 min-w-0 text-[10px] text-gray-500 dark:text-zinc-400">
+        <div v-if="inMode" data-test="mode-task-owner" class="flex items-center gap-1.5 min-w-0 text-[10px] text-gray-500 dark:text-zinc-400">
           <OwnerAvatar :owner="modeOwner" label />
           <span class="truncate">· {{ workspace.name }}</span>
         </div>
@@ -1119,7 +1119,7 @@ import { taskDotClass, taskStatusTone } from '../composables/useTaskStatusStyle'
 import { taskListPath, taskPagePath } from '../composables/taskListPath';
 import { forkNotice, forkedTaskPath } from '../composables/useTaskFork';
 import { useTaskRename } from '../composables/useTaskRename';
-import { agentTextOf, builtInAddOns, useAddOns } from '../addons';
+import { agentTextOf, useAddOns } from '../addons';
 import { usePageMode } from '../composables/usePageMode';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import { elicitOutcome, elicitRows, isElicitExpired } from '../composables/useElicitAnswer';
@@ -1212,10 +1212,9 @@ const task = ref(null);
 // stored with the task (#1211): the ones it was last handed, as recorded, or,
 // before its first hand-off, the ones it is about to be. A task handed over
 // before notes were recorded shows none, and a body stored with them shows them once.
-// The add-ons, core's team code's built in, that may give the agent a text in
-// place of the workspace's own, such as a team workspace's.
-const addOns = useAddOns();
-const textAddOns = computed(() => [...builtInAddOns(), ...addOns.value]);
+// The add-ons that may give the agent a text in place of the workspace's
+// own, such as a team workspace's.
+const textAddOns = useAddOns();
 const agentNote = computed(() => {
   const t = task.value;
   if (!t || t.assignee !== 'agent') return null;
@@ -2173,7 +2172,7 @@ const { cardsSending, sendCardAction } = useCardActions({
   notifySuccess,
   notifyError,
 });
-const cardReadOnly = (m) => cardReadOnlyFor(m, { archived: !!workspace.value?.archivedAt, teamMode: readOnly.value, now: elicitNow.value });
+const cardReadOnly = (m) => cardReadOnlyFor(m, { archived: !!workspace.value?.archivedAt, modeReadOnly: readOnly.value, now: elicitNow.value });
 
 async function updateStatus(newStatus) {
   try {

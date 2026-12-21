@@ -24,7 +24,6 @@ import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
 import { startSentry } from './utils/sentry'
-import { teamPageRoutes } from './addons'
 import { pageModeRoutes } from './pageModes'
 import { shellPageRoutes, shellParts } from './shellParts'
 
@@ -143,11 +142,9 @@ export const routes = [
 // The pages a page mode shows too, under its prefix: the same page, of its
 // work, such as a team's shared work under /teams/<teamId>. Of a workspace's
 // pages only its task, which the mode's board opens. Then the mode's own
-// pages, such as a team's Skills.
+// pages, such as a team's Skills. A mode's add-on that is off draws nothing
+// there, as an unknown path.
 routes.push(...pageModeRoutes(routes))
-// The add-ons' team pages, each of any add-on the bundle holds: one that is
-// off draws nothing there, as an unknown path.
-routes.push(...teamPageRoutes())
 
 /**
  * The operator's pages, in the web build only. Public to the user guard: they

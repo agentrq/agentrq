@@ -12,13 +12,6 @@ describe('taskListPath', () => {
     expect(taskListPath(route)).toEqual({ path: '/tasks/ongoing', query: { q: 'x' } });
   });
 
-  it("stays in the team on a teammate's task", () => {
-    const route = { path: '/teams/tm1/tasks/ongoing/ws1/t1', params: { teamId: 'tm1', filter: 'ongoing', workspaceId: 'ws1', taskId: 't1' }, query: { member: 'u1' } };
-    expect(taskListPath(route)).toEqual({ path: '/teams/tm1/tasks/ongoing', query: { member: 'u1' } });
-    const board = { path: '/teams/tm1/workspaces/ws1/tasks/t1', params: { teamId: 'tm1', id: 'ws1', taskId: 't1' }, query: {} };
-    expect(taskListPath(board)).toEqual({ path: '/teams/tm1/workspaces/ws1', query: {} });
-  });
-
   it("goes to the workspace's task list", () => {
     const route = { path: '/workspaces/ws1/tasks/t1', params: { id: 'ws1', taskId: 't1' }, query: {} };
     expect(taskListPath(route)).toEqual({ path: '/workspaces/ws1' });
@@ -43,11 +36,6 @@ describe('taskListPath', () => {
     const route = { path: '/workspaces/ws1/board/chat/t1', params: { id: 'ws1', taskId: 't1' }, query: {} };
     expect(taskListPath(route)).toEqual({ path: '/workspaces/ws1/board' });
   });
-
-  it("goes to the team's Kanban board from a card opened beside it", () => {
-    const route = { path: '/teams/tm1/kanban/chat/ws1/t1', params: { teamId: 'tm1', workspaceId: 'ws1', taskId: 't1' }, query: {} };
-    expect(taskListPath(route)).toEqual({ path: '/teams/tm1/kanban', query: {} });
-  });
 });
 
 describe('taskPagePath', () => {
@@ -58,11 +46,6 @@ describe('taskPagePath', () => {
     expect(p('/workspaces/ws1/board/chat/t1', { id: 'ws1', taskId: 't1' })).toEqual(page);
     expect(p('/pano/chat/ws1/t1', { workspaceId: 'ws1', taskId: 't1' })).toEqual(page);
     expect(p('/pano/d1/chat/ws1/t1', { docId: 'd1', workspaceId: 'ws1', taskId: 't1' })).toEqual(page);
-  });
-
-  it("stays in the team on a teammate's card", () => {
-    const route = { path: '/teams/tm1/kanban/chat/ws1/t1', params: { teamId: 'tm1', workspaceId: 'ws1', taskId: 't1' }, query: {} };
-    expect(taskPagePath(route)).toEqual({ path: '/teams/tm1/workspaces/ws1/tasks/t1', query: {} });
   });
 
   it('is null on a page the task already has to itself', () => {
