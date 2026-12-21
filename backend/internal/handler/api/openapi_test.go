@@ -12,8 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/gofiber/fiber/v3"
 	"gopkg.in/yaml.v3"
+
+	"github.com/agentrq/agentrq/backend/internal/apispec"
 )
 
 // The specification drifted once already: it described an attachment route
@@ -26,13 +29,18 @@ import (
 // calls — so a route added without a matching entry in openapi.yaml fails here
 // rather than being discovered by whoever generated a client from it.
 //
-// The document describes the Teams add-on's routes too, which the server
-// adds after its own: the tests that need them, that each of them is
-// described and that the document describes no route the server with Teams
-// does not serve, are in internal/app.
+// The document describes the server's routes alone, and is a valid document
+// on its own. An add-on's routes, which the server adds after its own, are in
+// the add-on's fragment (backend/addons/<name>/openapi.yaml), merged into it
+// by internal/apispec: the tests that need them, that each of them is
+// described and that the merged document describes no route the server with
+// the add-on does not serve, are in internal/app.
 
-// specPath is openapi.yaml, relative to this package.
-const specPath = "../../../openapi.yaml"
+// specBackend is the backend folder, relative to this package.
+const specBackend = "../../.."
+
+// specPath is openapi.yaml, the server's own document.
+var specPath = filepath.Join(specBackend, apispec.Core)
 
 // muxRoutes are the paths the standard-library mux in app.go serves.
 //
@@ -170,31 +178,52 @@ func TestOpenAPIDocumentsEveryRoute(t *testing.T) {
 // The convention is camelCase everywhere in the API surface, and the previous
 // specification broke it — `created_at` where the server sends `createdAt`.
 // A generated client would have carried that straight into someone's codebase.
+// The add-ons' fragments are part of that surface too.
 func TestOpenAPISchemaPropertiesAreCamelCase(t *testing.T) {
-	raw, err := os.ReadFile(specPath)
+	fragments, err := apispec.Fragments(specBackend)
 	if err != nil {
-		t.Fatalf("read spec: %v", err)
+		t.Fatal(err)
 	}
+	for _, path := range append([]string{specPath}, fragments...) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read spec: %v", err)
+		}
 
-	var doc struct {
-		Components struct {
-			Schemas map[string]struct {
-				Properties map[string]yaml.Node `yaml:"properties"`
-			} `yaml:"schemas"`
-		} `yaml:"components"`
-	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("unmarshal spec: %v", err)
-	}
-	if len(doc.Components.Schemas) == 0 {
-		t.Fatal("openapi.yaml declares no component schemas")
-	}
+		var doc struct {
+			Components struct {
+				Schemas map[string]struct {
+					Properties map[string]yaml.Node `yaml:"properties"`
+				} `yaml:"schemas"`
+			} `yaml:"components"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal %s: %v", path, err)
+		}
+		if path == specPath && len(doc.Components.Schemas) == 0 {
+			t.Fatal("openapi.yaml declares no component schemas")
+		}
 
-	for name, schema := range doc.Components.Schemas {
-		for property := range schema.Properties {
-			if strings.Contains(property, "_") {
-				t.Errorf("%s.%s is snake_case; the API surface is camelCase", name, property)
+		for name, schema := range doc.Components.Schemas {
+			for property := range schema.Properties {
+				if strings.Contains(property, "_") {
+					t.Errorf("%s: %s.%s is snake_case; the API surface is camelCase", filepath.Clean(path), name, property)
+				}
 			}
 		}
+	}
+}
+
+// The server's document stands on its own: a valid document, every `$ref`
+// in it to its own components, with no add-on's fragment merged in. A
+// fragment's are checked merged, in internal/app.
+func TestOpenAPIDocumentIsValidOnItsOwn(t *testing.T) {
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromFile(specPath)
+	if err != nil {
+		t.Fatalf("openapi.yaml: %v", err)
+	}
+	if err := doc.Validate(loader.Context); err != nil {
+		t.Fatalf("openapi.yaml is not a valid document: %v", err)
 	}
 }

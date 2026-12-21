@@ -29,7 +29,13 @@ const browserEnv = process.env.QA_BROWSER_LIBRARY_PATH
   : undefined
 
 export default defineConfig({
-  testDir: './tests',
+  // Core's specs are in tests/; an add-on in this repository keeps its own
+  // in backend/addons/<name>/qa/, importing lib/ from here, so the add-on's
+  // folder carries them wherever it goes. The walk from the repository's
+  // root skips what git ignores (node_modules, builds).
+  testDir: repo,
+  testMatch: ['qa/tests/*.spec.js', 'backend/addons/*/qa/*.spec.js'],
+  respectGitIgnore: true,
   // The server limits how fast one user may create workspaces and tasks, and
   // every test signs in as the same root user, so the tests take turns.
   workers: 1,

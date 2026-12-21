@@ -2,9 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { test, expect } from '../lib/fixtures.js'
-import { agentSession, createWorkspace, nextResponse, unique, watchTraffic } from '../lib/app.js'
-import { signInAs } from '../lib/users.js'
+import { test, expect } from '../../../../qa/lib/fixtures.js'
+import { agentSession, createWorkspace, nextResponse, unique, watchTraffic } from '../../../../qa/lib/app.js'
+import { signInAs } from '../../../../qa/lib/users.js'
 
 // A team workspace's own skills: one an agent saves in a shared workspace is
 // the team's, every member's agent reads and improves it, a workspace opts out

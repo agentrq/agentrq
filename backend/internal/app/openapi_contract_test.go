@@ -26,11 +26,14 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/apispec"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
-// The API as openapi.yaml describes it, checked against the real server: each
+// The API as openapi.yaml, with the fragments of the add-ons linked in
+// (internal/apispec), describes it, checked against the real server: each
 // call below goes to the app main builds, and its request and its answer are
 // validated against the document — the status among the documented ones, the
 // body against its schema. A field renamed, dropped or retyped on either side
@@ -54,14 +57,23 @@ type contractClient struct {
 func newContractClient(t *testing.T) *contractClient {
 	t.Helper()
 	a := newTestApp(t, teamsOn(t))
-	// newTestApp works from cmd/server.
+	// The server's document with the fragment of every add-on linked in, as
+	// this server serves their routes. newTestApp works from cmd/server.
+	var linked []string
+	for _, on := range addon.Registered() {
+		linked = append(linked, on.Name)
+	}
+	spec, err := apispec.Load("../..", linked...)
+	if err != nil {
+		t.Fatalf("openapi.yaml: %v", err)
+	}
 	loader := openapi3.NewLoader()
-	doc, err := loader.LoadFromFile("../../openapi.yaml")
+	doc, err := loader.LoadFromData(spec)
 	if err != nil {
 		t.Fatalf("openapi.yaml: %v", err)
 	}
 	if err := doc.Validate(loader.Context); err != nil {
-		t.Fatalf("openapi.yaml is not a valid document: %v", err)
+		t.Fatalf("openapi.yaml, with the add-ons' fragments, is not a valid document: %v", err)
 	}
 	doc.Servers = openapi3.Servers{{URL: contractHost + "/api/v1"}}
 	router, err := gorillamux.NewRouter(doc)

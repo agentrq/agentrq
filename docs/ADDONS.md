@@ -301,6 +301,23 @@ Server code goes in `backend/addons/<name>`, imported from
 in `frontend/addons/index.js`, with its tests in `frontend/addons/<name>/test`.
 Teams' web app code is `frontend/addons/teams`.
 
+What is not code goes with the server code, in `backend/addons/<name>`, so
+the add-on's folder carries it:
+
+- `README.md` for admins and members (turning it on, its settings), and
+  `NOTES.md` for whoever changes it.
+- `openapi.yaml`, its routes: a fragment of `backend/openapi.yaml`, of the
+  same OpenAPI version, adding paths, tags and components and refusing any
+  the server's document has; its `$ref`s to `#/components/...` name either
+  document's. The tests that check the document against the server merge in
+  the fragment of each add-on linked (`internal/apispec`). The server's
+  document stands on its own and never names an add-on's route.
+- `qa/*.spec.js`, its browser specs, run by `qa/playwright.config.js` with
+  core's, importing `qa/lib` by relative path, beside a `package.json` that
+  marks them as ES modules.
+
+Teams' are in `backend/addons/teams`.
+
 ## From another repository
 
 Build AgentRQ with your add-on imported:
