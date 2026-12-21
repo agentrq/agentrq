@@ -24,6 +24,13 @@ on `/admin/config`. Nothing is registered yet.
   last in `New`**: an earlier failure would leave its work running unstopped.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
+- **Its routes are described in its own `openapi.yaml`, never in
+  `backend/openapi.yaml`.** `internal/apispec` merges an add-on's fragment
+  into the server's document for the tests that compare the document with the
+  server, only while the add-on is linked, and refuses a path or component
+  both name: a fragment adds, never changes. Core's document must stay valid
+  alone (`TestOpenAPIDocumentIsValidOnItsOwn`): it describes a server
+  without the add-on.
 - **Its block is seeded from its `Defaults` under the config**
   (`config.Defaults`), so yaml and the stored row still win, and the block is
   listed on the admin page. Refused: a block core or a service

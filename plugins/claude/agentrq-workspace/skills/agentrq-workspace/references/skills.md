@@ -14,7 +14,7 @@ Examples:
 { "action": "search", "payload": { "q": "release-notes" } }
 ```
 
-- `save`: `uri` and `content`; replaces the file whole. Writing `SKILL.md` creates or updates the skill: it starts with YAML frontmatter holding a `description`. A skill shared with a team needs the `version` `load` showed.
+- `save`: `uri` and `content`; replaces the file whole. Writing `SKILL.md` creates or updates the skill: it starts with YAML frontmatter holding a `description`.
 Examples:
 ```json
 { "action": "save", "payload": { "uri": "skill://release-notes/SKILL.md", "content": "---\ndescription: Write release notes from merged PRs.\n---\n# Release notes\n..." } }

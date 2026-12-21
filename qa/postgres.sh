@@ -7,7 +7,7 @@
 # on one network: Postgres in its own container, and the server, vite and
 # Playwright in a second one, so no port has to be published to the host.
 #
-#   qa/postgres.sh tests/teams.spec.js tests/teams-roles.spec.js
+#   qa/postgres.sh teams.spec.js teams-roles.spec.js
 #
 # Each run starts on a fresh database. Postgres is left running for the next
 # run; `docker rm -f qa-pg && docker network rm qa-pg` removes it.
@@ -29,7 +29,10 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 (cd "$repo/backend/cmd/server" && CGO_ENABLED=0 GOOS=linux go build -o "$out/agentrq-server" .)
 
-tar c -C "$repo" --exclude=frontend/dist --exclude=qa/test-results frontend qa -C "$out" agentrq-server |
+# The add-ons' specs too, each in its backend/addons/<name>/qa.
+addon_specs=$(cd "$repo" && ls -d backend/addons/*/qa 2>/dev/null || true)
+# shellcheck disable=SC2086 # split on purpose: a word per folder
+tar c -C "$repo" --exclude=frontend/dist --exclude=qa/test-results frontend qa $addon_specs -C "$out" agentrq-server |
   docker run -i --rm --network "$net" --ipc=host \
     -e CI=1 -e QA_POSTGRES_HOST="$pg" -e QA_BACKEND_CMD=/src/agentrq-server -e QA_SERVER_LOGS="${QA_SERVER_LOGS:-}" \
     "mcr.microsoft.com/playwright:v$playwright-noble" sh -c "
