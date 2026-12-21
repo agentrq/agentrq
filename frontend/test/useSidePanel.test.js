@@ -135,7 +135,7 @@ describe('readSaved and writeSaved', () => {
   it('round-trips the state', () => {
     const storage = memoryStorage()
     writeSaved({ open: true, full: true, width: 500, url: 'https://example.com/' }, storage)
-    expect(JSON.parse(storage.held.get(SIDE_PANEL_STORAGE_KEY))).toEqual({ open: true, full: true, width: 500, url: 'https://example.com/' })
+    expect(JSON.parse(storage.held.get(SIDE_PANEL_STORAGE_KEY))).toEqual({ open: true, full: true, width: 500, page: 'https://example.com/' })
     expect(readSaved(storage)).toEqual({ open: true, full: true, width: 500, url: 'https://example.com/' })
   })
 
@@ -145,8 +145,13 @@ describe('readSaved and writeSaved', () => {
   })
 
   it('never restores an address the panel would not show', () => {
-    const storage = memoryStorage({ [SIDE_PANEL_STORAGE_KEY]: JSON.stringify({ open: true, width: 400, url: 'javascript:alert(1)' }) })
+    const storage = memoryStorage({ [SIDE_PANEL_STORAGE_KEY]: JSON.stringify({ open: true, width: 400, page: 'javascript:alert(1)' }) })
     expect(readSaved(storage).url).toBe('')
+  })
+
+  it('forgets an address saved under the older key, which a download could have been', () => {
+    const storage = memoryStorage({ [SIDE_PANEL_STORAGE_KEY]: JSON.stringify({ open: true, width: 400, url: 'https://storage.example.com/file' }) })
+    expect(readSaved(storage)).toEqual({ open: true, full: false, width: 400, url: '' })
   })
 
   it('treats saved junk as nothing saved', () => {
@@ -226,14 +231,32 @@ describe('useSidePanel', () => {
     expect(panel.state.url).toBe('https://example.com/')
   })
 
-  it('remembers where the panel navigated to, once', () => {
+  it('follows where the panel is without remembering it', () => {
     const storage = memoryStorage()
     const setItem = vi.spyOn(storage, 'setItem')
     const panel = useSidePanel({ storage })
     panel.setUrl('https://example.com/next')
-    panel.setUrl('https://example.com/next')
+    expect(panel.state.url).toBe('https://example.com/next')
+    expect(setItem).not.toHaveBeenCalled()
+  })
+
+  it('remembers a page that loaded, once', () => {
+    const storage = memoryStorage()
+    const setItem = vi.spyOn(storage, 'setItem')
+    const panel = useSidePanel({ storage })
+    panel.remember('https://example.com/next')
+    panel.remember('https://example.com/next')
+    panel.remember('javascript:alert(1)')
     expect(readSaved(storage).url).toBe('https://example.com/next')
     expect(setItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the page that loaded, not an address a link sent the panel to', () => {
+    const storage = memoryStorage({ [SIDE_PANEL_STORAGE_KEY]: JSON.stringify({ open: false, width: null, page: 'https://example.com/' }) })
+    const panel = useSidePanel({ storage })
+    panel.open('https://storage.example.com/file')
+    expect(panel.state.url).toBe('https://storage.example.com/file')
+    expect(readSaved(storage)).toEqual({ open: true, full: false, width: null, url: 'https://example.com/' })
   })
 
   it('clamps a dragged width, and resets to filling the window', () => {
@@ -264,7 +287,7 @@ describe('useSidePanel', () => {
   })
 
   it('starts from what was remembered', () => {
-    const storage = memoryStorage({ [SIDE_PANEL_STORAGE_KEY]: JSON.stringify({ open: true, width: 600, url: 'https://example.com/' }) })
+    const storage = memoryStorage({ [SIDE_PANEL_STORAGE_KEY]: JSON.stringify({ open: true, width: 600, page: 'https://example.com/' }) })
     expect(useSidePanel({ storage }).state).toEqual({ open: true, full: false, width: 600, url: 'https://example.com/' })
   })
 

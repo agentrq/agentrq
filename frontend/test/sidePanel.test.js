@@ -69,7 +69,7 @@ registerPanelGuest('fake', () => {
 function mount({ url = '', open = true, full = false, width = null, bridge = { openExternal: vi.fn() }, flushTop } = {}) {
   // Every shell names its guest; this one is the stand-in above.
   if (bridge) bridge.guest ??= 'fake'
-  localStorage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open, full, width, url }))
+  localStorage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open, full, width, page: url }))
   resetSidePanelForTests()
   guests = []
   el = document.createElement('div')
@@ -168,9 +168,39 @@ describe('SidePanel', () => {
 
     expect($('[data-side-panel-address]').value).toBe('https://example.com/next')
     expect(panel.state.url).toBe('https://example.com/next')
+    expect(JSON.parse(localStorage.getItem(SIDE_PANEL_STORAGE_KEY)).page).toBe('https://example.com/next')
     expect($('[data-side-panel-back]').disabled).toBe(false)
     expect($('[data-side-panel-forward]').disabled).toBe(true)
     expect($('[data-side-panel-reload]').title).toBe('Reload')
+  })
+
+  it('never remembers a download, which loads no page, for the next launch', async () => {
+    const { panel } = mount({ url: 'https://example.com/' })
+    const guest = guests[0]
+    fire(guest, 'loading', true)
+    fire(guest, 'navigate', { url: 'https://example.com/', inPage: false })
+    fire(guest, 'loading', false)
+
+    // A link to a file: the guest is sent there, and no document commits.
+    panel.open('https://storage.example.com/file')
+    await nextTick()
+    expect(guest.loadURL).toHaveBeenCalledWith('https://storage.example.com/file')
+    fire(guest, 'navigate', { url: 'https://storage.example.com/file', inPage: false })
+    fire(guest, 'loading', false)
+    await nextTick()
+
+    expect(JSON.parse(localStorage.getItem(SIDE_PANEL_STORAGE_KEY)).page).toBe('https://example.com/')
+  })
+
+  it('never remembers a page that failed to load', async () => {
+    mount({ url: 'https://example.com/' })
+    const guest = guests[0]
+    fire(guest, 'loading', true)
+    fire(guest, 'navigate', { url: 'https://example.org/', inPage: false })
+    fire(guest, 'fail', { code: -105, description: 'Not found' })
+    fire(guest, 'loading', false)
+    await nextTick()
+    expect(JSON.parse(localStorage.getItem(SIDE_PANEL_STORAGE_KEY)).page).toBe('https://example.com/')
   })
 
   it('does not overwrite an address somebody is typing', async () => {
@@ -189,6 +219,7 @@ describe('SidePanel', () => {
     fire(guests[0], 'navigate', { url: 'https://example.com/#section', inPage: true })
     await nextTick()
     expect($('[data-side-panel-address]').value).toBe('https://example.com/#section')
+    expect(JSON.parse(localStorage.getItem(SIDE_PANEL_STORAGE_KEY)).page).toBe('https://example.com/#section')
   })
 
   it('drives the guest from the toolbar', async () => {
@@ -387,7 +418,7 @@ describe('SidePanel', () => {
     })
 
     function mountBesideMain() {
-      localStorage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open: true, width: null, url: '' }))
+      localStorage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open: true, width: null, page: '' }))
       resetSidePanelForTests()
       const observer = { targets: [], disconnect: vi.fn(), fire: null }
       globalThis.ResizeObserver = class {
@@ -427,7 +458,7 @@ describe('SidePanel', () => {
   it('reaches the shell bridge by default', async () => {
     window.agentrq = { sidePanel: { guest: 'fake', openExternal: vi.fn() } }
     guests = []
-    localStorage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open: true, width: 440, url: 'https://example.com/' }))
+    localStorage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open: true, width: 440, page: 'https://example.com/' }))
     resetSidePanelForTests()
     el = document.createElement('div')
     document.body.appendChild(el)
