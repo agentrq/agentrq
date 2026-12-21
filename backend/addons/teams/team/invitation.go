@@ -367,7 +367,7 @@ func (c *controller) accept(ctx context.Context, userID int64, inv teammodel.Tea
 	c.emit(ctx, teamentity.CountTeamJoin, userID, 0)
 	// Audited here, once the membership is in, so a failed read below cannot
 	// leave it unrecorded; by token or by id alike.
-	auditInvitation(ctx, audit.TeamInvitationAccept, inv)
+	auditInvitation(ctx, teamentity.AuditTeamInvitationAccept, inv)
 	return c.GetTeam(ctx, userID, inv.TeamID)
 }
 
@@ -389,7 +389,7 @@ func (c *controller) DeclineInvitation(ctx context.Context, userID, invitationID
 		return err
 	}
 	c.emit(ctx, teamentity.CountTeamInviteDecline, userID, 0)
-	auditInvitation(ctx, audit.TeamInvitationDecline, inv)
+	auditInvitation(ctx, teamentity.AuditTeamInvitationDecline, inv)
 	return nil
 }
 

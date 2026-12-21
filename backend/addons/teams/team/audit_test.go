@@ -27,14 +27,14 @@ func TestAudit_TeamRenameAndTexts(t *testing.T) {
 		if _, err := f.c.RenameTeam(f.ctx, f.ch(carol), "platform"); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.TeamRename, auditBy(audit.ActorUser, audit.RequestSourceAPI, carolID, map[string]any{
+		l.only(t, teamentity.AuditTeamRename, auditBy(audit.ActorUser, audit.RequestSourceAPI, carolID, map[string]any{
 			"team_id": monoflake.ID(f.team).String(), "name": nil,
 		}))
 
 		if _, err := f.c.SetTeamWorkspaceTexts(f.ctx, f.ch(carol), teamentity.SetTeamWorkspaceTexts{TeamWorkspaceID: tw.ID, Mission: "Ship."}); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.TeamWorkspaceUpdate, auditBy(audit.ActorUser, audit.RequestSourceAPI, carolID, map[string]any{
+		l.only(t, teamentity.AuditTeamWorkspaceUpdate, auditBy(audit.ActorUser, audit.RequestSourceAPI, carolID, map[string]any{
 			"team_id": monoflake.ID(f.team).String(), "team_workspace_id": monoflake.ID(tw.ID).String(), "mission": nil,
 		}))
 	})
@@ -52,7 +52,7 @@ func TestAudit_InvitationAnswersNameTheTeam(t *testing.T) {
 		if _, err := f.c.AcceptInvitation(f.ctx, dave, token(byLink.Link)); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.TeamInvitationAccept, auditBy(audit.ActorUser, audit.RequestSourceAPI, daveID, map[string]any{
+		l.only(t, teamentity.AuditTeamInvitationAccept, auditBy(audit.ActorUser, audit.RequestSourceAPI, daveID, map[string]any{
 			"team_id": team, "invitation_id": monoflake.ID(byLink.Invitation.ID).String(),
 		}))
 
@@ -64,7 +64,7 @@ func TestAudit_InvitationAnswersNameTheTeam(t *testing.T) {
 		if err := f.c.DeclineInvitation(f.ctx, dave, declined.Invitation.ID); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.TeamInvitationDecline, auditBy(audit.ActorUser, audit.RequestSourceAPI, daveID, map[string]any{
+		l.only(t, teamentity.AuditTeamInvitationDecline, auditBy(audit.ActorUser, audit.RequestSourceAPI, daveID, map[string]any{
 			"team_id": team, "invitation_id": monoflake.ID(declined.Invitation.ID).String(),
 		}))
 
@@ -73,7 +73,7 @@ func TestAudit_InvitationAnswersNameTheTeam(t *testing.T) {
 		if _, err := f.c.AcceptInvitationByID(f.ctx, dave, byID.Invitation.ID); err != nil {
 			t.Fatal(err)
 		}
-		l.only(t, audit.TeamInvitationAccept, auditBy(audit.ActorUser, audit.RequestSourceAPI, daveID, map[string]any{
+		l.only(t, teamentity.AuditTeamInvitationAccept, auditBy(audit.ActorUser, audit.RequestSourceAPI, daveID, map[string]any{
 			"team_id": team, "invitation_id": monoflake.ID(byID.Invitation.ID).String(),
 		}))
 	})

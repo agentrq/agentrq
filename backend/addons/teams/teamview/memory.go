@@ -7,6 +7,7 @@ package teamview
 import (
 	"context"
 	"encoding/json"
+
 	"github.com/agentrq/agentrq/backend/addon"
 
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
@@ -154,7 +155,7 @@ func (c *controller) SetTeammateMemory(ctx context.Context, userID, workspaceID,
 		return teamentity.TeammateMemory{}, err
 	}
 	c.emit(ctx, action, userID, workspaceID)
-	audit.SuccessFromContext(ctx, audit.TeammateMemoryUpdate).Str("team_id", monoflake.ID(found.TeamID).String()).
+	audit.SuccessFromContext(ctx, teamentity.AuditTeammateMemoryUpdate).Str("team_id", monoflake.ID(found.TeamID).String()).
 		Str("workspace_id", monoflake.ID(workspaceID).String()).
 		Str("teammate_user_id", monoflake.ID(teammateID).String()).Str("teammate_workspace_id", monoflake.ID(found.WorkspaceID).String()).
 		Bool("included", included).Msg("teammate memory included or left out")

@@ -20,7 +20,8 @@ import (
 )
 
 // Action names what was done. The constants below are the trail's whole
-// vocabulary in core; an add-on names its own the same way.
+// vocabulary in core; an add-on names its own the same way, as Teams' do
+// (team.create, workspace.share ...).
 type Action string
 
 // Authentication.
@@ -37,22 +38,6 @@ const (
 	OAuthToken          Action = "oauth.token"
 	WorkspaceTokenIssue Action = "workspace.token_issue"
 	WorkspaceIDReset    Action = "workspace.id_reset"
-)
-
-// Access granted to or taken from people.
-const (
-	TeamCreate            Action = "team.create"
-	TeamDelete            Action = "team.delete"
-	TeamMemberRemove      Action = "team.member_remove"
-	TeamLeave             Action = "team.leave"
-	TeamInvitationCreate  Action = "team.invitation_create"
-	TeamInvitationRevoke  Action = "team.invitation_revoke"
-	TeamInvitationAccept  Action = "team.invitation_accept"
-	TeamInvitationDecline Action = "team.invitation_decline"
-	WorkspaceShare        Action = "workspace.share"
-	WorkspaceUnshare      Action = "workspace.unshare"
-	PanoShare             Action = "pano.share"
-	PanoUnshare           Action = "pano.unshare"
 )
 
 // Credentials and integrations.
