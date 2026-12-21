@@ -183,7 +183,7 @@ func TestAddHooks(t *testing.T) {
 	AddHooks(recording("c", false))
 
 	locked := int64(0)
-	deps := hookDeps(func(_ *gorm.DB, userID int64) error { locked = userID; return nil })
+	deps := hookDeps(func(_ *gorm.DB, userID int64) error { locked = userID; return nil }, addon.Hooks{})
 	tx := &gorm.DB{}
 	for _, err := range []error{
 		deps.LockUser(tx, 42),
@@ -211,7 +211,93 @@ func TestAddHooks(t *testing.T) {
 	added.all = added.all[:2]
 	added.mu.Unlock()
 	calls = nil
-	if err := hookDeps(nil).PanoDocUnshared(tx, 2, 8); err != nil || !slices.Equal(calls, []string{"a PanoDocUnshared[2 8]"}) {
+	if err := hookDeps(nil, addon.Hooks{}).PanoDocUnshared(tx, 2, 8); err != nil || !slices.Equal(calls, []string{"a PanoDocUnshared[2 8]"}) {
 		t.Errorf("PanoDocUnshared = %v, calls %q", err, calls)
+	}
+}
+
+// Until they are removed, the server's four team hooks (Host.Hooks, every
+// registered add-on's addon.Hooks) run for each of Teams' changes too, after
+// the hooks added to Teams' own list and on the same transaction; an error
+// from either list stops the change there.
+func TestHookDepsRunTheServersTeamHooks(t *testing.T) {
+	added.mu.Lock()
+	saved := added.all
+	added.all = nil
+	added.mu.Unlock()
+	t.Cleanup(func() {
+		added.mu.Lock()
+		added.all = saved
+		added.mu.Unlock()
+	})
+
+	var calls []string
+	errRefused := errors.New("refused")
+	fail := ""
+	call := func(tx *gorm.DB, name string, args ...any) error {
+		if tx == nil {
+			t.Errorf("%s ran on no transaction", name)
+		}
+		calls = append(calls, fmt.Sprint(name, args))
+		if name == fail {
+			return errRefused
+		}
+		return nil
+	}
+	AddHooks(Hooks{
+		TeamDeleting: func(tx *gorm.DB, teamID int64) error { return call(tx, "added TeamDeleting", teamID) },
+		MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
+			return call(tx, "added MemberLeaving", teamID, callerID, userID)
+		},
+		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
+			return call(tx, "added WorkspaceUnshared", teamID, workspaceID, userID)
+		},
+		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error { return call(tx, "added PanoDocUnshared", teamID, docID) },
+	})
+	deps := hookDeps(nil, addon.Hooks{
+		TeamDeleting: func(tx *gorm.DB, teamID int64) error { return call(tx, "server TeamDeleting", teamID) },
+		MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
+			return call(tx, "server MemberLeaving", teamID, callerID, userID, at.Equal(apiT0))
+		},
+		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
+			return call(tx, "server WorkspaceUnshared", teamID, workspaceID, userID, at.Equal(apiT0))
+		},
+		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error { return call(tx, "server PanoDocUnshared", teamID, docID) },
+	})
+	tx := &gorm.DB{}
+	changes := []func() error{
+		func() error { return deps.TeamDeleting(tx, 1) },
+		func() error { return deps.MemberLeaving(tx, 1, 10, 11, apiT0) },
+		func() error { return deps.WorkspaceUnshared(tx, 1, 100, 10, apiT0) },
+		func() error { return deps.PanoDocUnshared(tx, 1, 7) },
+	}
+	for _, change := range changes {
+		if err := change(); err != nil {
+			t.Errorf("a change whose hooks all pass: %v", err)
+		}
+	}
+	want := []string{
+		"added TeamDeleting[1]", "server TeamDeleting[1]",
+		"added MemberLeaving[1 10 11]", "server MemberLeaving[1 10 11 true]",
+		"added WorkspaceUnshared[1 100 10]", "server WorkspaceUnshared[1 100 10 true]",
+		"added PanoDocUnshared[1 7]", "server PanoDocUnshared[1 7]",
+	}
+	if !slices.Equal(calls, want) {
+		t.Errorf("calls %q, want %q", calls, want)
+	}
+
+	// A refusal from Teams' own list runs no server hook; one from the
+	// server's is the change's error.
+	for _, c := range []struct {
+		fail string
+		want []string
+	}{
+		{"added TeamDeleting", []string{"added TeamDeleting[1]"}},
+		{"server TeamDeleting", []string{"added TeamDeleting[1]", "server TeamDeleting[1]"}},
+	} {
+		fail, calls = c.fail, nil
+		if err := changes[0](); !errors.Is(err, errRefused) || !slices.Equal(calls, c.want) {
+			t.Errorf("%s refusing: %v, calls %q, want %q", c.fail, err, calls, c.want)
+		}
 	}
 }

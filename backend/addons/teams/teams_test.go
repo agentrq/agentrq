@@ -6,6 +6,7 @@ package teams
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http/httptest"
@@ -220,6 +221,91 @@ func TestBuild(t *testing.T) {
 	// which resolves the workspace as the server's skill routes do.
 	if _, err := parts.WorkspaceSkills.Search(context.Background(), "", 7, ""); !errors.Is(err, errInvalidRequest) {
 		t.Errorf("searching the team skills of no one's workspace = %v, want %v", err, errInvalidRequest)
+	}
+}
+
+// A built Teams runs the server's team hooks (Host.Hooks) for its changes,
+// after the hooks added to its own list, in the change's transaction: a
+// refusal from either list leaves the team as it was, and with both passing
+// the team goes and each heard it.
+func TestBuildRunsTheServersTeamHooks(t *testing.T) {
+	added.mu.Lock()
+	saved := added.all
+	added.all = nil
+	added.mu.Unlock()
+	t.Cleanup(func() {
+		added.mu.Lock()
+		added.all = saved
+		added.mu.Unlock()
+		built.Store(false)
+	})
+	errRefused := errors.New("refused")
+	var heard []string
+	refuse := ""
+	hook := func(name string) func(*gorm.DB, int64) error {
+		return func(tx *gorm.DB, teamID int64) error {
+			var n int64
+			if err := tx.Model(&teammodel.Team{}).Where("id = ?", teamID).Count(&n).Error; err != nil || n != 1 {
+				t.Errorf("%s ran outside the change, seeing %d teams (%v)", name, n, err)
+			}
+			heard = append(heard, name)
+			if name == refuse {
+				return errRefused
+			}
+			return nil
+		}
+	}
+	AddHooks(Hooks{TeamDeleting: hook("added")})
+	h, _ := testHost(teamDB(t), yamlConfig{yaml: "teams:\n  enabled: true\n"})
+	h.Hooks = addon.Hooks{TeamDeleting: hook("server")}
+	parts, err := build(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	parts.Routes(app.Group("/api/v1"))
+	call := func(method, path, body string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("X-User", monoflake.ID(42).String())
+		req.Header.Set("Content-Type", "application/json")
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	code, body := call("POST", "/api/v1/teams", `{"name":"core"}`)
+	var team struct {
+		ID      string `json:"id"`
+		Version int64  `json:"version"`
+	}
+	if err := json.Unmarshal([]byte(body), &team); code != 201 || err != nil {
+		t.Fatalf("POST /teams answered %d %s (%v)", code, body, err)
+	}
+	del := "/api/v1/teams/" + team.ID + "?version=" + strconv.FormatInt(team.Version, 10)
+	for _, c := range []struct {
+		refuse string
+		heard  []string
+	}{
+		{"added", []string{"added"}},
+		{"server", []string{"added", "server"}},
+	} {
+		refuse, heard = c.refuse, nil
+		if code, body := call("DELETE", del, ""); code < 400 || !slices.Equal(heard, c.heard) {
+			t.Errorf("%s refusing: DELETE answered %d %s, heard %q, want %q", c.refuse, code, body, heard, c.heard)
+		}
+		if _, body := call("GET", "/api/v1/teams", ""); !strings.Contains(body, `"name":"core"`) {
+			t.Errorf("%s refusing deleted the team: %s", c.refuse, body)
+		}
+	}
+	refuse, heard = "", nil
+	if code, body := call("DELETE", del, ""); code >= 300 || !slices.Equal(heard, []string{"added", "server"}) {
+		t.Errorf("DELETE answered %d %s, heard %q", code, body, heard)
+	}
+	if _, body := call("GET", "/api/v1/teams", ""); body != `{"teams":[]}` {
+		t.Errorf("the team deleted is still listed: %s", body)
 	}
 }
 

@@ -605,6 +605,9 @@ func (c *controller) gitlabWriteToken(ctx context.Context, uid int64) (string, e
 // under dir.
 type gitMemory struct {
 	dir string
+	// by is the add-on that gave it, a peer's; empty for the workspace's
+	// own.
+	by string
 	model.Memory
 }
 
@@ -636,26 +639,31 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 		peers = []addon.MemoryPeer{{UserID: row.UserID, WorkspaceID: row.WorkspaceID}}
 	}
 	mems := []gitMemory{}
+	ownMemory := gitMemoryDir(row.UserID, row.WorkspaceID)
 	for _, p := range peers {
 		ms, err := c.repository.ListMemoriesByWorkspace(ctx, p.UserID, p.WorkspaceID)
 		if err != nil {
 			return gitsync.Snapshot{}, "", err
 		}
-		dir := gitsync.Folder + "/memories/" + monoflake.ID(p.UserID).String() + "/" + monoflake.ID(p.WorkspaceID).String()
+		dir, by := gitMemoryDir(p.UserID, p.WorkspaceID), ""
+		if dir != ownMemory {
+			by = c.memoryPeersBy
+		}
 		for _, m := range ms {
 			if strings.ContainsAny(m.Name, "/\\") || m.Name == "" || strings.HasPrefix(m.Name, ".") {
 				continue
 			}
-			mems = append(mems, gitMemory{dir: dir, Memory: m})
+			mems = append(mems, gitMemory{dir: dir, by: by, Memory: m})
 		}
 	}
 	own, _, err := c.repository.SearchSkills(ctx, row.UserID, "", base.SkillFilter{InWorkspace: row.WorkspaceID, EnabledOnly: true}, 0, 0)
 	if err != nil {
 		return gitsync.Snapshot{}, "", err
 	}
+	ownSkills := gitsync.Folder + "/skills/" + monoflake.ID(row.UserID).String()
 	skills := make([]gitSkill, 0, len(own))
 	for _, s := range own {
-		skills = append(skills, gitSkill{dir: gitsync.Folder + "/skills/" + monoflake.ID(row.UserID).String() + "/" + s.Name, Skill: s})
+		skills = append(skills, gitSkill{dir: ownSkills + "/" + s.Name, Skill: s})
 	}
 	var on []string
 	for _, a := range c.gitSyncAddOns {
@@ -672,7 +680,17 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 	// The id, not the name: a rename would rename the plugin.
 	snap, digest, err := c.gitFiles(ctx, row, monoflake.ID(row.WorkspaceID).String(), "Skills and memory of an AgentRQ workspace, pushed by its git sync.", mems, skills, want)
 	snap.Contributors = on
+	// The server's own content is the owner's skills and the workspace's
+	// memory. A last claim's entry outside them that names no add-on is
+	// gitLegacyBy's, which now gives what the server pushed before add-ons
+	// took part.
+	snap.Own, snap.Legacy = []string{ownSkills, ownMemory}, c.gitLegacyBy
 	return snap, digest, err
+}
+
+// gitMemoryDir is the folder a push writes userID's workspace's memory in.
+func gitMemoryDir(userID, workspaceID int64) string {
+	return gitsync.Folder + "/memories/" + monoflake.ID(userID).String() + "/" + monoflake.ID(workspaceID).String()
 }
 
 // addOnGitSkills are an add-on's skills as a push writes them, each under
@@ -724,7 +742,7 @@ func (c *controller) gitFiles(ctx context.Context, row model.WorkspaceGitSync, i
 	for _, m := range mems {
 		p := m.dir + "/" + m.Name
 		snap.Files[p] = []byte(m.Content)
-		snap.Memory = append(snap.Memory, gitsync.Entry{ID: strings.TrimPrefix(p, gitsync.Folder+"/memories/"), Path: p})
+		snap.Memory = append(snap.Memory, gitsync.Entry{ID: strings.TrimPrefix(p, gitsync.Folder+"/memories/"), Path: p, By: m.by})
 	}
 	for _, s := range skills {
 		files, err := c.gitSkillFiles(ctx, s)

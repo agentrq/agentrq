@@ -70,8 +70,17 @@ type (
 		GitSyncRetryOnJoin bool
 		// MemoryPeers is the workspaces whose memory a workspace's agent
 		// reads, such as its team workspace's members'. Nil pushes only the
-		// workspace's own.
-		MemoryPeers MemoryPeers
+		// workspace's own. MemoryPeersBy names the add-on that gives them:
+		// a push lists every peer's memory but the workspace's own as that
+		// add-on's, so it stays on the branch while the add-on is off.
+		MemoryPeers   MemoryPeers
+		MemoryPeersBy string
+		// GitSyncLegacyBy names the add-on that now gives what the server
+		// pushed itself before add-ons took part in Git Sync: team skills
+		// and teammates' memory. A sync's last claim lists that content
+		// with no add-on named; it is taken as this add-on's, kept while
+		// the add-on is off.
+		GitSyncLegacyBy string
 		// GitSyncAddOns are the add-ons' parts in Git Sync, in the order
 		// they registered.
 		GitSyncAddOns []GitSyncAddOn
@@ -167,6 +176,8 @@ type (
 		gitBreakerMu   sync.Mutex
 		gitBreakers    map[string]gitBreaker
 		memoryPeers    MemoryPeers
+		memoryPeersBy  string
+		gitLegacyBy    string
 		gitSyncAddOns  []*GitSyncAddOn
 		addOns         AddOns
 	}
@@ -210,6 +221,8 @@ func New(p Params) Controller {
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     gitSyncDelay,
 		memoryPeers:      p.MemoryPeers,
+		memoryPeersBy:    p.MemoryPeersBy,
+		gitLegacyBy:      p.GitSyncLegacyBy,
 		gitSyncAddOns:    gitSyncAddOns(p.GitSyncAddOns),
 		addOns:           p.AddOns,
 		license:          p.License,

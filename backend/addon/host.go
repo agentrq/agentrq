@@ -112,7 +112,9 @@ func EventTypes() []EventType { return slices.Clone(eventTypes) }
 
 // Files is an add-on's own file store. A key is a slash-separated path of
 // letters, digits, '-', '_' and '.', each part neither empty nor a dot or
-// two. Save replaces what is there.
+// two. Save replaces what is there. Load of a key with nothing saved answers
+// an error that is fs.ErrNotExist, on disk or S3 alike; any other error is
+// one of reading, and says nothing of whether the file is there.
 type Files interface {
 	Save(key string, data []byte) error
 	Load(key string) ([]byte, error)
