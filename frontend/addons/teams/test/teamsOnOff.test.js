@@ -125,6 +125,21 @@ describe('the app\'s shell', () => {
     expect(listTeams).not.toHaveBeenCalled()
   })
 
+  // The Pro entries (src/proEntries.js) are a server's without Teams.
+  it('has Teams\' own switch, not core\'s Pro entry, on a server that has Teams on', async () => {
+    user.value = { ...ON, linkedAddons: ['teams'] }
+    await mountAt(App, '/kanban')
+    expect($('team-switcher')).not.toBeNull()
+    expect($('pro-team-switch')).toBeNull()
+  })
+
+  it('has no switch at all, nor core\'s Pro entry, on a server that has Teams off', async () => {
+    user.value = { ...OFF, linkedAddons: ['teams'] }
+    await mountAt(App, '/kanban')
+    expect($('team-switcher')).toBeNull()
+    expect($('pro-team-switch')).toBeNull()
+  })
+
   it('draws team mode\'s sidebar and bar under a team only while Teams is on', async () => {
     await mountAt(App, '/teams/tm1/tasks/active')
     expect($('team-sidebar')).not.toBeNull()
