@@ -5,6 +5,7 @@
 package api
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 // The `at` cookie is only a header the client sends, so the middleware must
@@ -43,6 +45,24 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 		session, _ := tokens.CreateToken("user-1", "a@b.com", "A", "")
 		if got := get(t, session); got != http.StatusOK {
 			t.Errorf("status = %d, want 200", got)
+		}
+	})
+
+	t.Run("a picture saved at a bucket that is private now is shown from the server", func(t *testing.T) {
+		storage.MoveStoredLinks(storage.LinkMove{From: "https://s3/b", To: "https://app/storage"})
+		defer storage.MoveStoredLinks()
+		session, _ := tokens.CreateToken("user-1", "a@b.com", "A", "https://s3/b/avatars/u-1/a.png")
+		req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
+		req.AddCookie(&http.Cookie{Name: "at", Value: session})
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Picture string `json:"picture"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&body); err != nil || body.Picture != "https://app/storage/avatars/u-1/a.png" {
+			t.Errorf("picture = %q, %v", body.Picture, err)
 		}
 	})
 

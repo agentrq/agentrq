@@ -17,10 +17,10 @@ import (
 // bucket.
 const loginIconS3Namespace = "login-icons"
 
-// newLoginIconStorage keeps sign-in providers' icons public in the bucket
-// under login-icons when the s3 section names an endpoint and a bucket, as
-// sign-in pictures are, and under localDir, read publicly at urlBase,
-// otherwise.
+// newLoginIconStorage keeps sign-in providers' icons in the bucket under
+// login-icons when the s3 section names a bucket, as sign-in pictures are,
+// and under localDir otherwise. Either way they are linked at urlBase, unless
+// the bucket has a publicUrl.
 func newLoginIconStorage(c config.Service, localDir, urlBase string) (storage.Service, error) {
 	cfg, ok, err := bucketConfig(c)
 	if err != nil {
@@ -33,7 +33,12 @@ func newLoginIconStorage(c config.Service, localDir, urlBase string) (storage.Se
 	if err != nil {
 		return nil, fmt.Errorf("s3: %w", err)
 	}
-	return storage.NewS3Public(client, loginIconS3Namespace), nil
+	// Icons a server kept on disk before it had a bucket are still read there.
+	local, err := storage.NewNestedPublic(localDir, urlBase)
+	if err != nil {
+		return nil, err
+	}
+	return storage.WithFallback(storage.NewS3Public(client, loginIconS3Namespace, urlBase), local), nil
 }
 
 // newOAuth2Logins signs in with each provider the operator added, which come
@@ -42,7 +47,7 @@ func newOAuth2Logins(baseURL string, providers []auth.OAuth2Provider) []handlera
 	out := make([]handlerapi.OAuth2Login, len(providers))
 	for i, p := range providers {
 		callback := fmt.Sprintf("%s/api/v1/auth/oauth2/%s/callback", baseURL, p.ID)
-		out[i] = handlerapi.OAuth2Login{ID: p.ID, Name: p.Name, IconURL: p.IconURL, Service: auth.NewOAuth2(p, callback)}
+		out[i] = handlerapi.OAuth2Login{ID: p.ID, Name: p.Name, IconURL: storage.StoredLink(p.IconURL), Service: auth.NewOAuth2(p, callback)}
 	}
 	return out
 }

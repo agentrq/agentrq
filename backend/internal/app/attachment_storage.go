@@ -29,7 +29,9 @@ func newAttachmentStorage(c config.Service, dir, urlBase string) (storage.Servic
 		func() (storage.Service, error) {
 			return storage.NewNestedPublic(filepath.Join(dir, cleanup.ArtifactsDir), urlBase)
 		},
-		func(client s3.Service) storage.Service { return storage.NewS3Public(client, attachmentS3Namespace) })
+		func(client s3.Service) storage.Service {
+			return storage.NewS3Public(client, attachmentS3Namespace, urlBase)
+		})
 	if err != nil {
 		return nil, err
 	}

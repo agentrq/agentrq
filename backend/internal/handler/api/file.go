@@ -6,6 +6,8 @@ package api
 
 import (
 	"regexp"
+	"strconv"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
@@ -20,6 +22,7 @@ const (
 	PublicFilesSkills    = entity.PublicFileSkills
 	PublicFilesPano      = entity.PublicFilePano
 	PublicFilesLoginIcon = entity.PublicFileLoginIcon
+	PublicFilesAvatars   = entity.PublicFileAvatars
 )
 
 // _routePathPublicFile takes every path under the prefix, so that none of
@@ -35,6 +38,7 @@ var publicFilePath = regexp.MustCompile(`^` + PublicFilesPrefix + `/(?:` +
 	`|(skills)/(u-[0-9A-Za-z]{11}/skill-[0-9A-Za-z]{11}/[0-9A-Za-z]{11})` +
 	`|(pano)/(u-[0-9A-Za-z]{11}/pano-[0-9A-Za-z]{11}/[0-9A-Za-z]{11})` +
 	`|(login-icons)/([0-9a-f]{16})` +
+	`|(avatars)/(u-[0-9A-Za-z]{11}/[0-9a-f]{16}\.png)` +
 	`)$`)
 
 // registerPublicFileRoutes serves attachments, skill files and Pano files by their
@@ -52,13 +56,23 @@ func (h *handler) getPublicFile() fiber.Handler {
 		if m == nil {
 			return c.Status(fiber.StatusNotFound).SendString("Not Found")
 		}
-		kind, key := string(m[1])+string(m[3])+string(m[5])+string(m[7]), string(m[2])+string(m[4])+string(m[6])+string(m[8])
+		kind, key := string(m[1])+string(m[3])+string(m[5])+string(m[7])+string(m[9]), string(m[2])+string(m[4])+string(m[6])+string(m[8])+string(m[10])
 		ctx, cancel := newContext(c)
 		defer cancel()
 		res, err := h.crud.GetPublicFile(ctx, entity.GetPublicFileRequest{Kind: kind, Key: key})
 		if err != nil {
 			// The same answer for a bad link and a missing file, so a link cannot be probed.
 			return c.Status(fiber.StatusNotFound).SendString("Not Found")
+		}
+		if res.RedirectURL != "" {
+			// The signed link is the same until its slot ends, so the redirect
+			// is kept until then, and the file in the browser's cache is read.
+			cache := "no-store"
+			if d := storage.RedirectCacheFor(res.RedirectURL, time.Now()); d >= time.Second {
+				cache = "private, max-age=" + strconv.Itoa(int(d/time.Second))
+			}
+			c.Set(fiber.HeaderCacheControl, cache)
+			return c.Redirect().Status(fiber.StatusFound).To(res.RedirectURL)
 		}
 		c.Set(fiber.HeaderContentDisposition, sandboxFile(c, res.ContentType))
 		// A blob is never rewritten, only replaced under a new key.

@@ -145,7 +145,7 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		{name: "local skills", change: map[string][]byte{"skills": []byte(`{"storage":"local"}`)}, want: "skills.storage must be s3: set it on /admin/config, Features, Skills (AGENTRQ_SKILLS_STORAGE"},
 		{name: "local pano", change: map[string][]byte{"pano": []byte(`{"storage":""}`)}, want: "pano.storage must be s3: set it on /admin/config, Features, Pano (AGENTRQ_PANO_STORAGE"},
 		{name: "local hooks", change: map[string][]byte{"hooks": []byte(`{"storage":"local"}`)}, want: "hooks.storage must be s3: set it on /admin/config, Features, Hooks (AGENTRQ_HOOKS_STORAGE"},
-		{name: "no bucket", change: map[string][]byte{"s3": []byte(`{"endpoint":"http://127.0.0.1:1","bucket":""}`)}, want: "s3.endpoint and s3.bucket"},
+		{name: "no bucket", change: map[string][]byte{"s3": []byte(`{"endpoint":"http://127.0.0.1:1","bucket":""}`)}, want: "s3.bucket must be set"},
 		{name: "no node: one is leased", env: map[string]string{"MONOFLAKE_NODE": ""}},
 		{name: "the highest node", env: map[string]string{"MONOFLAKE_NODE": "1023"}},
 		{name: "a node past 1023", env: map[string]string{"MONOFLAKE_NODE": "1024"}, want: "idgen.node (MONOFLAKE_NODE) must be 1-1023, or unset to lease one: 1024"},
@@ -168,6 +168,7 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		{name: "443 and 80 are not the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:443"}},
 		{name: "a 32-byte secret is enough", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": strings.Repeat("s", 32), "AGENTRQ_CLUSTER_SECRET_PREVIOUS": strings.Repeat("p", 32)}},
 		{name: "store name in any case", change: map[string][]byte{"hooks": []byte(`{"storage":" S3 "}`)}},
+		{name: "AWS's endpoint, left unset", change: map[string][]byte{"s3": []byte(`{"endpoint":"","bucket":"b"}`)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := checkClusterWith(t, tc.env, tc.change)
@@ -200,7 +201,7 @@ func TestCheckClusterStoredSettingsPointToAdminConfig(t *testing.T) {
 		{name: "skills", change: map[string][]byte{"skills": []byte(`{"storage":"local"}`)}, is: ErrClusterStorageNotS3, tab: "Features, Skills", envVar: "AGENTRQ_SKILLS_STORAGE"},
 		{name: "pano", change: map[string][]byte{"pano": []byte(`{"storage":"local"}`)}, is: ErrClusterStorageNotS3, tab: "Features, Pano", envVar: "AGENTRQ_PANO_STORAGE"},
 		{name: "hooks", change: map[string][]byte{"hooks": []byte(`{"storage":"local"}`)}, is: ErrClusterStorageNotS3, tab: "Features, Hooks", envVar: "AGENTRQ_HOOKS_STORAGE"},
-		{name: "bucket", change: map[string][]byte{"s3": []byte(`{"endpoint":"","bucket":""}`)}, is: ErrClusterNeedsBucket, tab: "Storage, S3", envVar: "AGENTRQ_S3_BUCKET"},
+		{name: "bucket", change: map[string][]byte{"s3": []byte(`{"endpoint":"https://s3.example","bucket":""}`)}, is: ErrClusterNeedsBucket, tab: "Storage, S3", envVar: "AGENTRQ_S3_BUCKET"},
 		{name: "ssl", change: map[string][]byte{"ssl": []byte(`{"enabled":true}`)}, is: ErrClusterSSL, tab: "Security, SSL", envVar: "AGENTRQ_SSL_ENABLED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -268,7 +269,7 @@ func TestCheckClusterNamesABlockItCannotRead(t *testing.T) {
 	cfg.Idgen.Node = 7
 	cfg.Network.TrustedProxies = "10.0.0.2"
 	ready, _ := config.Overlay(base, clusterReady)
-	for key, want := range map[string]string{"postgres": "cluster: postgres: bad yaml", "skills": "cluster: skills: bad yaml", "s3": "cluster: s3.endpoint and s3.bucket"} {
+	for key, want := range map[string]string{"postgres": "cluster: postgres: bad yaml", "skills": "cluster: skills: bad yaml", "s3": "cluster: s3.bucket must be set"} {
 		if err := checkCluster(cfg, failingPopulate{ready, key}); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("%s: %v", key, err)
 		}

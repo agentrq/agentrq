@@ -19,5 +19,5 @@ const panoS3Namespace = "pano"
 func newPanoStorage(c config.Service, localDir, urlBase string) (storage.Service, error) {
 	return newBlobStorage(c, "pano",
 		func() (storage.Service, error) { return storage.NewNestedPublic(localDir, urlBase) },
-		func(client s3.Service) storage.Service { return storage.NewS3Public(client, panoS3Namespace) })
+		func(client s3.Service) storage.Service { return storage.NewS3Public(client, panoS3Namespace, urlBase) })
 }

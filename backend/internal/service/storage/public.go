@@ -28,25 +28,31 @@ func PublicURL(svc Service, id string) string {
 	return p.PublicURL(id)
 }
 
-// Signer is a Publisher whose public link is only a guess, such as a bucket
-// with no public base configured: it signs a link that reads a blob for ttl,
-// or returns "" when its public link is good as it is.
-type Signer interface {
-	SignedURL(id string, ttl time.Duration) (string, error)
+// Redirector is a store whose blobs are read from elsewhere, at a link it
+// signs for a moment: the public file routes send the reader there rather
+// than the bytes. RedirectURL reads the blob under id for ttl, served as
+// contentType when that is set.
+type Redirector interface {
+	RedirectURL(id, contentType string, ttl time.Duration) (string, error)
 }
 
-// ReadURL is a link to read the blob svc keeps under id: signed for ttl when
-// svc signs, publicURL otherwise, and publicURL too when signing fails, since
-// a guess still beats no link.
-func ReadURL(svc Service, id, publicURL string, ttl time.Duration) string {
-	s, ok := svc.(Signer)
-	if !ok {
-		return publicURL
+// Relinker is a Publisher whose links have moved: CurrentURL is the link
+// that reads the blob kept under id now, or "" when one stored before still
+// does.
+type Relinker interface {
+	CurrentURL(id string) string
+}
+
+// ReadURL is a link to read the blob svc keeps under id: stored, the link
+// saved with it, unless svc has moved its links since. It is a lasting
+// link, never a signed one: an agent may paste it anywhere.
+func ReadURL(svc Service, id, stored string) string {
+	if r, ok := svc.(Relinker); ok {
+		if link := r.CurrentURL(id); link != "" {
+			return link
+		}
 	}
-	if signed, err := s.SignedURL(id, ttl); err == nil && signed != "" {
-		return signed
-	}
-	return publicURL
+	return stored
 }
 
 // WithFallback is primary, except that a blob primary does not have is read
@@ -70,11 +76,19 @@ func (s *fallbackService) SavePublic(id, dataBase64, contentType string) (string
 
 func (s *fallbackService) PublicURL(id string) string { return PublicURL(s.primary, id) }
 
-func (s *fallbackService) SignedURL(id string, ttl time.Duration) (string, error) {
-	if p, ok := s.primary.(Signer); ok {
-		return p.SignedURL(id, ttl)
+// RedirectURL is the primary's, as a link reads only what the primary keeps.
+func (s *fallbackService) RedirectURL(id, contentType string, ttl time.Duration) (string, error) {
+	if r, ok := s.primary.(Redirector); ok {
+		return r.RedirectURL(id, contentType, ttl)
 	}
 	return "", nil
+}
+
+func (s *fallbackService) CurrentURL(id string) string {
+	if r, ok := s.primary.(Relinker); ok {
+		return r.CurrentURL(id)
+	}
+	return ""
 }
 
 // SaveBlob saves a blob served with contentType and returns its public URL,

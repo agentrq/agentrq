@@ -12,12 +12,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	s3mocks "github.com/agentrq/agentrq/backend/internal/service/mocks/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/gofiber/fiber/v3"
+	"github.com/golang/mock/gomock"
 )
 
 // publicFileApp serves the public file routes, through the real controller,
@@ -27,6 +30,7 @@ type publicFiles struct {
 	app                       *fiber.App
 	crud                      crud.Controller
 	attKey, htmlKey, skillKey string
+	avatarKey                 string
 }
 
 func publicFileApp(t *testing.T) publicFiles {
@@ -52,11 +56,16 @@ func publicFileApp(t *testing.T) publicFiles {
 	if err != nil {
 		t.Fatal(err)
 	}
+	avatars, err := storage.NewNestedPublic(filepath.Join(dir, "avatars"), "u")
+	if err != nil {
+		t.Fatal(err)
+	}
 	enc := func(v string) string { return base64.StdEncoding.EncodeToString([]byte(v)) }
 	f := publicFiles{
-		attKey:   storage.AttachmentKey(1, 2, monoflake.ID(3).String()),
-		htmlKey:  storage.AttachmentKey(1, 2, monoflake.ID(4).String()),
-		skillKey: "u-00000000001/skill-00000000002/" + monoflake.ID(6).String(),
+		attKey:    storage.AttachmentKey(1, 2, monoflake.ID(3).String()),
+		htmlKey:   storage.AttachmentKey(1, 2, monoflake.ID(4).String()),
+		skillKey:  "u-00000000001/skill-00000000002/" + monoflake.ID(6).String(),
+		avatarKey: "u-00000000001/0123456789abcdef.png",
 	}
 	for key, content := range map[string]string{
 		f.attKey:  "\x89PNG\r\n\x1a\n image",
@@ -69,6 +78,9 @@ func publicFileApp(t *testing.T) publicFiles {
 	if err := skills.Save(f.skillKey, enc("# <b>skill</b>")); err != nil {
 		t.Fatal(err)
 	}
+	if err := avatars.Save(f.avatarKey, enc("\x89PNG\r\n\x1a\n picture")); err != nil {
+		t.Fatal(err)
+	}
 	// A link-shaped name that is a symlink to the database.
 	escape := filepath.Join(dir, "artifacts", "w-00000000001", "00000000002", "00000000007")
 	if err := os.Symlink(filepath.Join(dir, "agentrq.db"), escape); err != nil {
@@ -76,7 +88,7 @@ func publicFileApp(t *testing.T) publicFiles {
 	}
 
 	f.app = fiber.New()
-	f.crud = crud.New(crud.Params{Storage: storage.WithFallback(atts, mustFlat(t, dir)), SkillStorage: skills})
+	f.crud = crud.New(crud.Params{Storage: storage.WithFallback(atts, mustFlat(t, dir)), SkillStorage: skills, AvatarStorage: avatars})
 	h := &handler{crud: f.crud}
 	h.registerPublicFileRoutes(f.app)
 	return f
@@ -127,6 +139,43 @@ func TestPublicFile_ServesALink(t *testing.T) {
 	status, h, body = get(t, f.app, "/storage/skills/"+f.skillKey)
 	if status != http.StatusOK || body != "# <b>skill</b>" || h.Get("Content-Type") != "text/plain; charset=utf-8" {
 		t.Errorf("skill: %d %q %q", status, body, h.Get("Content-Type"))
+	}
+
+	// A sign-in picture, for a bucket the server reads on the reader's behalf.
+	status, h, body = get(t, f.app, "/storage/avatars/"+f.avatarKey)
+	if status != http.StatusOK || !strings.HasSuffix(body, " picture") || h.Get("Content-Type") != "image/png" {
+		t.Errorf("avatar: %d %q %q", status, body, h.Get("Content-Type"))
+	}
+}
+
+// A file in a private bucket is not streamed: the route redirects to a
+// signed link, kept only while it is the one the slot signs, and never one
+// that cannot be read.
+func TestPublicFile_RedirectsToTheBucket(t *testing.T) {
+	client := s3mocks.NewMockService(gomock.NewController(t))
+	app := fiber.New()
+	h := &handler{crud: crud.New(crud.Params{Storage: storage.NewS3Public(client, "artifacts", "https://app.example/storage/artifacts")})}
+	h.registerPublicFileRoutes(app)
+	key := storage.AttachmentKey(1, 2, monoflake.ID(3).String())
+
+	client.EXPECT().Has(gomock.Any(), "artifacts", key).Return(true, nil)
+	client.EXPECT().SignedURL(gomock.Any(), "artifacts", key, "", gomock.Any()).Return("https://s3.example/b/artifacts/"+key+"?X-Amz-Signature=x", nil)
+	status, hdr, _ := get(t, app, "/storage/artifacts/"+key)
+	if status != http.StatusFound || hdr.Get("Location") != "https://s3.example/b/artifacts/"+key+"?X-Amz-Signature=x" || hdr.Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d, Location %q, Cache-Control %q", status, hdr.Get("Location"), hdr.Get("Cache-Control"))
+	}
+
+	signed := "https://s3.example/b/artifacts/" + key + "?X-Amz-Date=" + time.Now().UTC().Format("20060102T150405Z") + "&X-Amz-Expires=3600&X-Amz-Signature=x"
+	client.EXPECT().Has(gomock.Any(), "artifacts", key).Return(true, nil)
+	client.EXPECT().SignedURL(gomock.Any(), "artifacts", key, "", gomock.Any()).Return(signed, nil)
+	status, hdr, _ = get(t, app, "/storage/artifacts/"+key)
+	if cc := hdr.Get("Cache-Control"); status != http.StatusFound || (cc != "private, max-age=900" && cc != "private, max-age=899") {
+		t.Fatalf("%d, Cache-Control %q", status, cc)
+	}
+
+	// A link that is no link is refused before anything is signed.
+	if status, _, _ := get(t, app, "/storage/artifacts/agentrq.db"); status != http.StatusNotFound {
+		t.Fatalf("got %d", status)
 	}
 }
 
@@ -180,6 +229,16 @@ func TestPublicFile_RefusesEverythingElse(t *testing.T) {
 		// Link-shaped, and simply not there.
 		"/storage/artifacts/" + ws + "/" + task + "/00000000008",
 		"/storage/artifacts/" + attKey + "?x=../../agentrq.db",
+		// A sign-in picture by a key the server does not make.
+		"/storage/avatars/u-00000000001/0123456789abcdef",
+		"/storage/avatars/u-00000000001/0123456789ABCDEF.png",
+		"/storage/avatars/u-00000000001/0123456789abcdef.svg",
+		"/storage/avatars/u-0000000001/0123456789abcdef.png",
+		"/storage/avatars/0123456789abcdef.png",
+		"/storage/avatars/u-00000000001/../../agentrq.db",
+		"/storage/avatars/" + attKey,
+		// Link-shaped, and simply not there.
+		"/storage/avatars/u-00000000002/0123456789abcdef.png",
 	} {
 		status, _, body := get(t, f.app, path)
 		if path == "/storage/artifacts/"+attKey+"?x=../../agentrq.db" {

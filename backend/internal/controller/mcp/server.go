@@ -3270,13 +3270,10 @@ func (ps *WorkspaceServer) emitToolError(ctx context.Context, req *mcp.CallToolR
 	ps.emitTelemetry(ctx, ActionMCPToolCallError, call.Name, clientIdentityFromRequest(req))
 }
 
-// linkTTL is how long a signed link handed to an agent reads its file.
-const linkTTL = 24 * time.Hour
-
 // linkAttachments are the files of a task a native link is handed, by a link
-// to read each at: signed for linkTTL when the store's public link is only a
-// guess. One the store keeps private has none, and is left to the text, which
-// names it for getAttachment.
+// to read each at: the server's own when the store has moved its links since
+// the file was saved. One the store keeps private has none, and is left to
+// the text, which names it for getAttachment.
 func (ps *WorkspaceServer) linkAttachments(taskID int64, atts []entity.Attachment) []agentlink.Attachment {
 	var out []agentlink.Attachment
 	for _, a := range atts {
@@ -3287,7 +3284,7 @@ func (ps *WorkspaceServer) linkAttachments(taskID int64, atts []entity.Attachmen
 		if name == "" {
 			name = a.ID
 		}
-		url := storage.ReadURL(ps.storage, storage.AttachmentKey(ps.contentID(), taskID, a.ID), a.URL, linkTTL)
+		url := storage.ReadURL(ps.storage, storage.AttachmentKey(ps.contentID(), taskID, a.ID), a.URL)
 		out = append(out, agentlink.Attachment{Name: name, MimeType: a.MimeType, URL: url})
 	}
 	return out

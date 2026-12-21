@@ -13,28 +13,43 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/image"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 func TestNewAvatars(t *testing.T) {
-	t.Run("keeps no copies without an S3 endpoint and bucket", func(t *testing.T) {
-		for _, doc := range []string{"{}", "s3: {endpoint: 'https://s3.example'}", "s3: {bucket: b}", "s3: {endpoint: ' ', bucket: ' '}"} {
-			got, err := newAvatars(newYAMLConfig(t, doc), image.New())
-			if err != nil || got != nil {
-				t.Errorf("%s: newAvatars returned %v, %v, want none", doc, got, err)
+	t.Run("keeps no copies without a bucket", func(t *testing.T) {
+		for _, doc := range []string{"{}", "s3: {endpoint: 'https://s3.example'}", "s3: {endpoint: ' ', bucket: ' '}"} {
+			store, err := newAvatarStorage(newYAMLConfig(t, doc), "https://app.example/storage/avatars")
+			if err != nil || store != nil {
+				t.Errorf("%s: newAvatarStorage returned %v, %v, want none", doc, store, err)
+			}
+			if got := newAvatars(store, image.New()); got != nil {
+				t.Errorf("%s: newAvatars returned %v, want none", doc, got)
 			}
 		}
 	})
 
-	t.Run("keeps copies in the bucket when S3 is configured", func(t *testing.T) {
-		got, err := newAvatars(newYAMLConfig(t, "s3: {endpoint: 'http://127.0.0.1:9', region: us-east-1, bucket: b}"), image.New())
-		if err != nil || got == nil {
-			t.Errorf("newAvatars returned %v, %v, want an avatar service", got, err)
+	t.Run("keeps copies in the bucket, AWS's or another's, linked at the server", func(t *testing.T) {
+		for _, doc := range []string{
+			"s3: {endpoint: 'http://127.0.0.1:9', region: us-east-1, bucket: b}",
+			"s3: {region: us-west-2, bucket: b}",
+		} {
+			store, err := newAvatarStorage(newYAMLConfig(t, doc), "https://app.example/storage/avatars")
+			if err != nil || store == nil {
+				t.Fatalf("%s: newAvatarStorage returned %v, %v, want a store", doc, store, err)
+			}
+			if got := storage.PublicURL(store, "u-00000000001/0123456789abcdef.png"); got != "https://app.example/storage/avatars/u-00000000001/0123456789abcdef.png" {
+				t.Errorf("%s: a picture is linked at %q", doc, got)
+			}
+			if got := newAvatars(store, image.New()); got == nil {
+				t.Errorf("%s: newAvatars returned none, want an avatar service", doc)
+			}
 		}
 	})
 
 	t.Run("an s3 section that does not read refuses to start", func(t *testing.T) {
-		if _, err := newAvatars(newYAMLConfig(t, "s3: [not, a, map]"), image.New()); err == nil {
-			t.Error("newAvatars returned no error, want one")
+		if _, err := newAvatarStorage(newYAMLConfig(t, "s3: [not, a, map]"), ""); err == nil {
+			t.Error("newAvatarStorage returned no error, want one")
 		}
 	})
 
@@ -42,11 +57,66 @@ func TestNewAvatars(t *testing.T) {
 		old := newS3
 		defer func() { newS3 = old }()
 		newS3 = func(s3.Params) (s3.Service, error) { return nil, errors.New("no S3 credentials configured") }
-		_, err := newAvatars(newYAMLConfig(t, "s3: {endpoint: 'https://s3.example', bucket: b}"), image.New())
+		_, err := newAvatarStorage(newYAMLConfig(t, "s3: {endpoint: 'https://s3.example', bucket: b}"), "")
 		if err == nil || err.Error() != "s3: no S3 credentials configured" {
-			t.Errorf("newAvatars returned %v, want \"s3: no S3 credentials configured\"", err)
+			t.Errorf("newAvatarStorage returned %v, want \"s3: no S3 credentials configured\"", err)
 		}
 	})
+
+	t.Run("an access key without its secret refuses to start", func(t *testing.T) {
+		_, err := newAvatarStorage(newYAMLConfig(t, "s3: {bucket: b, accessKey: ak}"), "")
+		if !errors.Is(err, s3.ErrHalfCredentials) {
+			t.Errorf("newAvatarStorage returned %v, want ErrHalfCredentials", err)
+		}
+	})
+}
+
+// Links earlier versions saved at a bucket with no publicUrl move to the
+// server: at its endpoint, or at AWS's own addresses for it, since an AWS
+// endpoint may have been cleared for the default. Only what the bucket
+// holds now moves: pictures and icons, and the stores kept in S3. With a
+// publicUrl, or no bucket, there were none to move.
+func TestMoveBucketLinks(t *testing.T) {
+	t.Cleanup(func() { storage.MoveStoredLinks() })
+	const files = "https://app.example/storage"
+	bases := []string{
+		"https://minio.example/my%20b",
+		"https://s3.eu-west-1.amazonaws.com/my%20b",
+		"https://s3.amazonaws.com/my%20b",
+		"https://my%20b.s3.eu-west-1.amazonaws.com",
+		"https://my%20b.s3.amazonaws.com",
+	}
+	all := []bool{true, true, true, true, true}
+	none := []bool{false, false, false, false, false}
+	for _, tc := range []struct {
+		doc string
+		ns  string
+		at  []bool
+	}{
+		{"s3: {endpoint: 'https://minio.example/', region: eu-west-1, bucket: 'my b'}", "avatars", all},
+		{"s3: {endpoint: 'https://minio.example/', region: eu-west-1, bucket: 'my b'}", "login-icons", all},
+		{"s3: {region: eu-west-1, bucket: 'my b'}", "avatars", []bool{false, true, true, true, true}},
+		// A store kept in S3 moves; one kept on disk now keeps its bucket links.
+		{"artifacts: {storage: s3}\ns3: {endpoint: 'https://minio.example', region: eu-west-1, bucket: 'my b'}", "artifacts", all},
+		{"skills: {storage: ' S3 '}\ns3: {endpoint: 'https://minio.example', region: eu-west-1, bucket: 'my b'}", "skills", all},
+		{"pano: {storage: s3}\ns3: {endpoint: 'https://minio.example', region: eu-west-1, bucket: 'my b'}", "pano", all},
+		{"artifacts: {storage: local}\ns3: {endpoint: 'https://minio.example', region: eu-west-1, bucket: 'my b'}", "artifacts", none},
+		{"s3: {endpoint: 'https://minio.example', bucket: 'my b', publicUrl: 'https://cdn/'}", "avatars", none},
+		{"s3: {endpoint: 'https://minio.example'}", "avatars", none},
+		{"s3: [not, a, map]", "avatars", none},
+	} {
+		moveBucketLinks(newYAMLConfig(t, tc.doc), files)
+		for i, base := range bases {
+			link := base + "/" + tc.ns + "/k"
+			want := link
+			if tc.at[i] {
+				want = files + "/" + tc.ns + "/k"
+			}
+			if got := storage.StoredLink(link); got != want {
+				t.Errorf("%s: %s moved to %q, want %q", tc.doc, link, got, want)
+			}
+		}
+	}
 }
 
 func TestNewRefusesAnS3ClientForAvatarsThatCannotBeBuilt(t *testing.T) {

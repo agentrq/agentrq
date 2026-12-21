@@ -39,7 +39,10 @@ type (
 		PanoStorage storage.Service
 		// LoginIconStorage holds sign-in providers' icons. Nil serves none.
 		LoginIconStorage storage.Service
-		Image            image.Service
+		// AvatarStorage holds sign-in pictures, written by Avatars. Nil
+		// serves none.
+		AvatarStorage storage.Service
+		Image         image.Service
 		// Avatars keeps a copy of each sign-in picture. Nil keeps the
 		// provider's link.
 		Avatars avatar.Service
@@ -138,11 +141,14 @@ type (
 		// loginIconStorage is read by the public file route only; the
 		// admin page writes it through the loginicon controller.
 		loginIconStorage storage.Service
-		skillImport      skillimport.Service
-		githubApp        githubapp.Service
-		gitlabApp        gitlabapp.Service
-		tokenKey         string
-		taskAgents       TaskAgentNames
+		// avatarStorage is read by the public file route only; Avatars
+		// writes it.
+		avatarStorage storage.Service
+		skillImport   skillimport.Service
+		githubApp     githubapp.Service
+		gitlabApp     gitlabapp.Service
+		tokenKey      string
+		taskAgents    TaskAgentNames
 
 		gitSync        gitsync.Service
 		gitQueue       fq.FileQueue
@@ -187,6 +193,7 @@ func New(p Params) Controller {
 		skillStorage:     skillStorage,
 		panoStorage:      panoStorage,
 		loginIconStorage: p.LoginIconStorage,
+		avatarStorage:    p.AvatarStorage,
 		skillImport:      p.SkillImport,
 		githubApp:        p.GitHubApp,
 		gitlabApp:        p.GitLabApp,

@@ -48,7 +48,7 @@ const (
 	ErrClusterStorageNotS3        err = "must be s3"
 	ErrClusterNeedsPostgres       err = "cluster: postgres.enabled (AGENTRQ_POSTGRES_ENABLED) must be true, SQLite cannot run cluster mode: it is one instance's file, and instances send each other events through Postgres"
 	ErrClusterNeedsDSN            err = "cluster: postgres.dsn must be set: instances send each other events through Postgres"
-	ErrClusterNeedsBucket         err = "cluster: s3.endpoint and s3.bucket must be set, for avatars and sign-in icons: set them on /admin/config, Storage, S3 (AGENTRQ_S3_ENDPOINT and AGENTRQ_S3_BUCKET count only on a new server's first start)"
+	ErrClusterNeedsBucket         err = "cluster: s3.bucket must be set, for avatars and sign-in icons: set it on /admin/config, Storage, S3 (AGENTRQ_S3_BUCKET counts only on a new server's first start)"
 	ErrClusterSecretShort         err = "cluster: cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least"
 	ErrClusterSecretPreviousShort err = "cluster: cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS) must be at least"
 	ErrClusterSSL                 err = "cluster: ssl.enabled must be off, as TLS is terminated in front of the instances, which obtain no certificates: turn it off on /admin/config, Security, SSL (AGENTRQ_SSL_ENABLED counts only on a new server's first start)"
