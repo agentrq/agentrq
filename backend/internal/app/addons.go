@@ -156,6 +156,16 @@ func addOnNames(built []builtAddOn) []string {
 	return names
 }
 
+// linkedAddOnNames are the names of every add-on linked into the server,
+// on or off, in the order they registered.
+func linkedAddOnNames(all []addon.AddOn) []string {
+	names := make([]string, 0, len(all))
+	for _, a := range all {
+		names = append(names, a.Name)
+	}
+	return names
+}
+
 // addOnRoutes are the add-ons' routes, which the API adds after all of its
 // own: a path or middleware of an add-on's never takes over a core route.
 func addOnRoutes(built []builtAddOn) []func(fiber.Router) {

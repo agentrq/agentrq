@@ -328,6 +328,12 @@ func TestBuildAddOns(t *testing.T) {
 	if names := addOnNames(nil); names == nil || len(names) != 0 {
 		t.Errorf("no add-on is named %v", names)
 	}
+	if names := linkedAddOnNames(nil); names == nil || len(names) != 0 {
+		t.Errorf("no linked add-on is named %v", names)
+	}
+	if names := linkedAddOnNames([]addon.AddOn{{Name: "teams"}, {Name: "webhook"}}); strings.Join(names, " ") != "teams webhook" {
+		t.Errorf("the linked add-ons are named %v", names)
+	}
 }
 
 func TestAddOnRoutes(t *testing.T) {

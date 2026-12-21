@@ -5173,6 +5173,13 @@ components:
           type: array
           items: { type: string }
           description: The names of the server's add-ons that are on, which the web app shows.
+        linkedAddons:
+          type: array
+          items: { type: string }
+          description: >-
+            The names of every add-on linked into the server, on or off. The
+            web app tells of a feature the server does not have, never of one
+            an admin turned off.
         appOrigins:
           type: array
           items: { type: string }
