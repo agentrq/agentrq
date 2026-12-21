@@ -2,9 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { test, expect } from '../lib/fixtures.js'
-import { createTask, createWorkspace, finishOngoingTasks, nextResponse, openSidebar, setTaskStatus, unique, watchTraffic } from '../lib/app.js'
-import { signInAs } from '../lib/users.js'
+import { test, expect } from '../../../../qa/lib/fixtures.js'
+import { createTask, createWorkspace, finishOngoingTasks, nextResponse, openSidebar, setTaskStatus, unique, watchTraffic } from '../../../../qa/lib/app.js'
+import { signInAs } from '../../../../qa/lib/users.js'
 
 const API = '/api/v1'
 // A 1×1 PNG, and an SVG: one the server sends as an image, one it sends as a
