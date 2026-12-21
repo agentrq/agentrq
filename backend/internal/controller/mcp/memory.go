@@ -167,6 +167,17 @@ func resolvePlainMemoryName(trimmed string) (string, error) {
 	return canonical, nil
 }
 
+// MemoryRule holds a memory written some other way than saveMemory, as an
+// account import writes one, to saveMemory's rules: its name as stored, or
+// why it cannot be.
+func MemoryRule(name, content string) (string, error) {
+	resolved, err := resolvePlainMemoryName(name)
+	if err != nil {
+		return "", err
+	}
+	return resolved, validateMemoryContent(content)
+}
+
 // memoryNameError refuses name, with example as the one to send instead.
 func memoryNameError(name, example string) error {
 	return fmt.Errorf("memory name %q is not usable; names are lowercase words joined by single hyphens and ending in .md, like %q", name, example)

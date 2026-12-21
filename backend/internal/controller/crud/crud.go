@@ -104,6 +104,7 @@ type (
 		PresetController
 		AccountSettingsController
 		AccountExportController
+		AccountImportController
 		SkillController
 		GitHubController
 		GitLabController

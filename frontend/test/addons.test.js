@@ -15,7 +15,7 @@ vi.mock('../src/api', () => ({ fetchUser: () => fetchUser() }))
 
 const {
   addOnApi, addOnIsOn, addOnWebMCP, addOnsOn, adminConfig, linkPaths, textLinks, onAddOns, registeredAddOns, shortcutGroups, teamPageRoutes,
-  teamSections, teamSettingsParts, triggerTargets, useAddOns, workspaceSettingsTabs,
+  accountDataParts, teamSections, teamSettingsParts, triggerTargets, useAddOns, workspaceSettingsTabs,
 } = await import('../src/addons')
 const { SHORTCUT_SCOPES } = await import('../src/composables/useKeyboardShortcuts')
 const { teamSectionAt } = await import('../src/composables/useTeamMode')
@@ -83,6 +83,7 @@ const boards = {
   ],
   teamSections: [{ pattern: /^\/boards(\/|$)/, landing: '/boards', editable: true, nav: { label: 'Boards', to: '/boards', icon: 'M0 0' } }],
   teamSettingsParts: [Part],
+  accountDataParts: [Part],
   adminConfig: { features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' } },
   shortcutGroups: [{ scope: 'boards', title: 'On boards', shortcuts: [{ id: 'new-board', key: 'b', label: 'New board' }] }],
   triggerTargets: [{ kind: 'board', label: 'board', makes: 'card', Icon }],
@@ -106,6 +107,7 @@ describe('add-on slots', () => {
     expect(addOnApi([])).toEqual({})
     expect(teamSections([notes, boards]).map((x) => x.landing)).toEqual(['/boards'])
     expect(teamSettingsParts([notes, boards])).toEqual([Part])
+    expect(accountDataParts([notes, boards])).toEqual([Part])
     expect(shortcutGroups([notes, boards]).map((g) => g.scope)).toEqual(['boards'])
     expect(triggerTargets([notes, boards]).map((t) => t.kind)).toEqual(['board'])
     expect(triggerTargets([])).toEqual([])

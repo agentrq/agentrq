@@ -261,6 +261,21 @@ type (
 		UpdatedAt time.Time
 	}
 
+	// AccountImport is the last import into an account: the export time of
+	// its file, which a later file must be past, and of which records are
+	// imported only those past it; and the run that wrote it, by its
+	// caller's key, with what it brought in, so a retry of that run finds
+	// it done. One row an account, replaced by each import, in the
+	// import's own transaction: no history of imports, nor of the ids they
+	// brought, is kept.
+	AccountImport struct {
+		UserID     int64 `gorm:"primaryKey;autoIncrement:false"`
+		ExportedAt time.Time
+		Key        string `gorm:"type:varchar(64)"`
+		Result     string `gorm:"type:text"`
+		UpdatedAt  time.Time
+	}
+
 	// AccountExport is one download of an account's data, kept to count them
 	// against account.maxExportsPerDay.
 	AccountExport struct {

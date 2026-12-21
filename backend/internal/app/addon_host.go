@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
@@ -115,6 +116,14 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Caller:  modelmapper.AddOnCaller,
 		CreateTask: func(ctx context.Context, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {
 			return createAddOnTask(ctx, s.workspaces, t, store)
+		},
+		CheckAccountImport: func(ctx context.Context, userID int64, file []byte) (addon.AccountImport, error) {
+			return importAccount(ctx, userID, file, s.workspaces.CheckAccountImport)
+		},
+		ImportAccount: func(ctx context.Context, userID int64, key string, file []byte) (addon.AccountImport, error) {
+			return importAccount(ctx, userID, file, func(ctx context.Context, userID int64, f *entity.AccountExport) (entity.AccountImported, error) {
+				return s.workspaces.ImportAccountData(ctx, userID, key, f)
+			})
 		},
 		AgentNames:   s.agentNames,
 		Live:         s.live,
@@ -207,6 +216,24 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 	}
 	return addon.Task{ID: res.Task.ID, UserID: res.Task.UserID, WorkspaceID: res.Task.WorkspaceID, Title: res.Task.Title,
 		Status: res.Task.Status, CreatedAt: res.Task.CreatedAt, UpdatedAt: res.Task.UpdatedAt}, nil
+}
+
+// importAccount reads file as an account's data export and hands it to
+// run, the controller's check or import: its refusal is a *Refusal with
+// every problem in Reasons, a missing account ErrNotFound.
+func importAccount(ctx context.Context, userID int64, file []byte, run func(context.Context, int64, *entity.AccountExport) (entity.AccountImported, error)) (addon.AccountImport, error) {
+	n, err := run(ctx, userID, mapper.FromAccountImportFileToEntity(file))
+	if err == nil {
+		return addon.AccountImport(n), nil
+	}
+	var refused *entity.AccountImportRefused
+	switch {
+	case errors.As(err, &refused):
+		return addon.AccountImport{}, &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: refused.Error(), Reasons: refused.Problems}
+	case errors.Is(err, base.ErrNotFound):
+		return addon.AccountImport{}, addon.ErrNotFound
+	}
+	return addon.AccountImport{}, err
 }
 
 // addOnError is a server's error as an add-on reads it: not found as

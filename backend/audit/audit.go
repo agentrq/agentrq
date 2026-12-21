@@ -88,6 +88,11 @@ const (
 	AdminHookDelete      Action = "admin.hook.delete"
 )
 
+// Data coming into the server.
+const (
+	AccountImport Action = "account.import"
+)
+
 // Data leaving the server or being destroyed.
 const (
 	AccountExport      Action = "account.export"

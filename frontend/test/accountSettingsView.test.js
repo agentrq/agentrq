@@ -40,6 +40,12 @@ vi.mock('../src/api', async (importOriginal) => ({
   listWorkspacePresets: () => { throw new Error('the account page asked for a workspace\'s presets') },
 }))
 
+// An add-on with a part of Your Data, drawn only while the server has it on.
+vi.mock('../addons/index.js', async () => {
+  const { defineComponent, h: draw } = await import('vue')
+  return { default: [{ name: 'imports', accountDataParts: [defineComponent({ render: () => draw('p', { 'data-test': 'imports-part' }, 'Import') })] }] }
+})
+
 const { default: AccountSettingsView } = await import('../src/views/AccountSettingsView.vue')
 const { timeFormat } = await import('../src/composables/useTimeFormat')
 const { notifyWebMCPChange } = await import('../src/composables/useWebMCPChanges')
@@ -235,6 +241,17 @@ describe('the account settings page', () => {
     const { q } = await mount()
     expect(q('profile-name').value).toBe('')
     expect(q('profile-email').value).toBe('')
+  })
+
+  it('draws the add-ons\' parts of Your Data under Export, only those on', async () => {
+    route.query = { tab: 'profile' }
+    let { q } = await mount()
+    expect(q('imports-part')).toBeNull()
+    app.unmount()
+    fetchUser.mockResolvedValue({ id: 'u1', name: 'Ada', email: 'ada@example.com', addons: ['imports'] })
+    ;({ q } = await mount())
+    expect(q('imports-part').textContent).toBe('Import')
+    expect(q('export-data').compareDocumentPosition(q('imports-part')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('downloads the account\'s data under the server\'s filename', async () => {

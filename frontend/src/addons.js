@@ -27,6 +27,8 @@
  *   row in the team sidebar (`grid`: the icon's viewBox side, 24 if unset).
  * - `teamSettingsParts`: components drawn under a team's name on its
  *   settings page, given `team`.
+ * - `accountDataParts`: components drawn in the account's Your Data
+ *   section, under Export.
  * - `adminConfig`: `{ features, sections, help }` for the server config's
  *   blocks: `features` are listed under Features, `sections[block]` is
  *   `{ off, sections: [{ title, help, keys }] }`, `help[path]` a line of help.
@@ -129,6 +131,11 @@ export function teamSections(addOns) {
 /** Their parts of a team's settings header. */
 export function teamSettingsParts(addOns) {
   return addOns.flatMap((a) => a.teamSettingsParts ?? [])
+}
+
+/** Their parts of the account's Your Data section. */
+export function accountDataParts(addOns) {
+  return addOns.flatMap((a) => a.accountDataParts ?? [])
 }
 
 /** Their config blocks for the admin pages: every bundled add-on's. */
