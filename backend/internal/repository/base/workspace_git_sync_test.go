@@ -7,7 +7,6 @@ package base
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -21,7 +20,7 @@ func TestWorkspaceGitSyncs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.WorkspaceGitSync{}, &model.TeamWorkspaceGitSync{}, &model.WorkspaceShare{}, &model.TeamMember{}); err != nil {
+	if err := db.AutoMigrate(&model.WorkspaceGitSync{}); err != nil {
 		t.Fatal(err)
 	}
 	repo := New(&mockDB{db: db})
@@ -62,21 +61,9 @@ func TestWorkspaceGitSyncs(t *testing.T) {
 	if err != nil || len(all) != 1 || all[0].ID != 1 {
 		t.Fatalf("list: %+v, %v", all, err)
 	}
-	// A teammate's change reaches the sync of a workspace shared with the
-	// team; one outside it does not.
-	for _, row := range []any{
-		&model.TeamMember{ID: 1, TeamID: 5, UserID: 1}, &model.TeamMember{ID: 2, TeamID: 5, UserID: 3},
-		&model.WorkspaceShare{ID: 1, TeamID: 5, WorkspaceID: 10, UserID: 1},
-	} {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	for user, want := range map[int64]string{3: "[10]", 1: "[10]", 4: "[]"} {
-		if ids, err := repo.ListTeamSharedWorkspaces(ctx, user); err != nil || fmt.Sprint(ids) != want {
-			t.Fatalf("workspaces shared with %d's teams: %v, %v; want %s", user, ids, err, want)
-		}
-	}
+	// The syncs of other workspaces the caller names, as an add-on's
+	// (Teams': a teammate's shared workspace) whose change reaches them, are
+	// listed too; without them, another account's are not.
 	if all, err := repo.ListWorkspaceGitSyncs(ctx, 3, []int64{10}); err != nil || len(all) != 1 || all[0].ID != 1 {
 		t.Fatalf("a teammate's: %+v, %v", all, err)
 	}

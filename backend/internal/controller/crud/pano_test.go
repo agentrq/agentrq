@@ -49,7 +49,7 @@ func newPanoEnv(t *testing.T) *panoEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.PanoDoc{}, &model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.PanoDocShare{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.PanoDoc{}, &model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, ws := range []model.Workspace{{ID: skWS, UserID: skUser, Name: "alpha"}, {ID: skForgn, UserID: skOther, Name: "theirs"}} {

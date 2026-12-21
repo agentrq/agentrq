@@ -5,11 +5,13 @@
 package teammodel
 
 // The team tables carry the Teams add-on's prefix, addon_teams_, as every
-// add-on's tables do: the migration renames them from their old names
-// (TeamTableRenames, app/migrate.go), and Teams takes them over as they are.
+// add-on's tables do: the server's migration renames them from their old
+// names, whether Teams is linked or not, and Teams takes them over as they
+// are.
 
 // TeamTableRenames is each team table's old name and its name now, in the
-// order the migration renames them.
+// order the server's migration renames them. The server keeps a copy of its
+// own (app/migrate.go), which a test of the server's holds to this one.
 var TeamTableRenames = [][2]string{
 	{"teams", "addon_teams_teams"},
 	{"team_members", "addon_teams_members"},

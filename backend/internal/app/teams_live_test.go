@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+
 	"github.com/glebarez/sqlite"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
@@ -86,10 +88,10 @@ func TestTeamTaskEventsReachTeammates(t *testing.T) {
 		&model.User{ID: 1, Name: "Alice", Email: "a@x"}, &model.User{ID: 2, Name: "Bob", Email: "b@x"},
 		&model.Workspace{ID: 100, UserID: 1, Name: "backend"},
 		&model.Workspace{ID: 102, UserID: 1, Name: "secret"},
-		&model.Team{ID: 10, Name: "core"},
-		&model.TeamMember{ID: 11, TeamID: 10, UserID: 1},
-		&model.TeamMember{ID: 12, TeamID: 10, UserID: 2},
-		&model.WorkspaceShare{ID: 31, TeamID: 10, WorkspaceID: 100, UserID: 1},
+		&teammodel.Team{ID: 10, Name: "core"},
+		&teammodel.TeamMember{ID: 11, TeamID: 10, UserID: 1},
+		&teammodel.TeamMember{ID: 12, TeamID: 10, UserID: 2},
+		&teammodel.WorkspaceShare{ID: 31, TeamID: 10, WorkspaceID: 100, UserID: 1},
 		&model.Task{ID: 1000, WorkspaceID: 100, UserID: 1, Title: "shared", Status: "ongoing",
 			Attachments: []byte(`[{"id":"f1","filename":"a.html","mimeType":"text/html","url":"/storage/artifacts/w-1/1000/f1"}]`)},
 		&model.Message{ID: 900, TaskID: 1000, UserID: 1, Sender: "agent", Text: "see",
@@ -189,7 +191,7 @@ func (teamRows) TeamWorkspaceInfo(_ context.Context, workspaceID int64) (teamrep
 }
 
 func (teamRows) ListTeamMembers(context.Context, int64) ([]teamrepo.TeamMemberWithUser, error) {
-	return []teamrepo.TeamMemberWithUser{{TeamMember: model.TeamMember{UserID: 4}}}, nil
+	return []teamrepo.TeamMemberWithUser{{TeamMember: teammodel.TeamMember{UserID: 4}}}, nil
 }
 
 // In cluster mode a teammate whose pages are on another instance is still

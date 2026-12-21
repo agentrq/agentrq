@@ -45,17 +45,3 @@ func TestSkills_ImportTellsItsProgress(t *testing.T) {
 		t.Errorf("overwrite progress %s", log)
 	}
 }
-
-func TestTeamSkills_ImportTellsItsProgress(t *testing.T) {
-	e := newTeamSkillEnv(t)
-	e.mustCreate(t, "deploy")
-	e.importer.res = githubResult(importedSkill("deploy", "Theirs."), importedSkill("review", "Review it.", skillimport.File{Path: "checklist.md", Content: []byte("c")}))
-	var log progressLog
-	req := entity.ImportTeamSkillsRequest{TeamSkillsRequest: e.member(skOther), URL: "u", Progress: log.tell}
-	if _, err := e.ts.ImportTeamSkills(e.ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if log.String() != "0/2 1/2 2/2" {
-		t.Errorf("progress %s", log)
-	}
-}

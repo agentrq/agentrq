@@ -6,8 +6,6 @@ package crud
 
 import (
 	"time"
-
-	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 )
 
 type (
@@ -29,11 +27,6 @@ type (
 		Repo        string
 		Branch      string
 	}
-
-	// TeamGitSyncRequest and SaveTeamGitSyncRequest are the Teams
-	// add-on's.
-	TeamGitSyncRequest     = teamentity.TeamGitSyncRequest
-	SaveTeamGitSyncRequest = teamentity.SaveTeamGitSyncRequest
 
 	// GitSyncResponse is a workspace's or team workspace's git sync,
 	// Enabled false when it has none, and how its last push went. Version

@@ -104,6 +104,17 @@ func migrateSchema(conn *gorm.DB) error {
 	return nil
 }
 
+// oldTeamInvitation is the column of a team invitation oldTeamSteps adds,
+// as the Teams add-on's model has it; the step runs whether Teams is linked
+// or not, so it does not use Teams' model.
+type oldTeamInvitation struct {
+	ExpiryCountedAt *time.Time
+}
+
+// oldTeamRow names the columns oldTeamSteps drops, which no model has any
+// more.
+type oldTeamRow struct{}
+
 // oldTeamSteps are the one-time team steps, run on the team tables' old
 // names, before they are renamed (renameTeamTables), by table name: they stay
 // for good, so a server that skips releases still hands its data over in
@@ -117,8 +128,8 @@ func oldTeamSteps(conn *gorm.DB) error {
 		// added here, rather than left to AutoMigrate, which runs after the
 		// rename.
 		invitations := conn.Table("team_invitations")
-		if !invitations.Migrator().HasColumn(&model.TeamInvitation{}, "expiry_counted_at") {
-			if err := invitations.Migrator().AddColumn(&model.TeamInvitation{}, "ExpiryCountedAt"); err != nil {
+		if !invitations.Migrator().HasColumn(&oldTeamInvitation{}, "expiry_counted_at") {
+			if err := invitations.Migrator().AddColumn(&oldTeamInvitation{}, "ExpiryCountedAt"); err != nil {
 				return err
 			}
 			now := time.Now()
@@ -132,20 +143,17 @@ func oldTeamSteps(conn *gorm.DB) error {
 	// Teams dropped roles and a share's "show in team as" label: the NOT NULL
 	// role columns would refuse every new member and invitation. The team
 	// memory file went with them.
-	for _, col := range []struct {
-		table, column string
-		model         any
-	}{
-		{"team_members", "role", &model.TeamMember{}},
-		{"team_invitations", "role", &model.TeamInvitation{}},
-		{"workspace_shares", "group_name", &model.WorkspaceShare{}},
+	for _, col := range []struct{ table, column string }{
+		{"team_members", "role"},
+		{"team_invitations", "role"},
+		{"workspace_shares", "group_name"},
 	} {
 		if !m.HasTable(col.table) {
 			continue
 		}
 		tm := conn.Table(col.table).Migrator()
-		if tm.HasColumn(col.model, col.column) {
-			if err := tm.DropColumn(col.model, col.column); err != nil {
+		if tm.HasColumn(&oldTeamRow{}, col.column) {
+			if err := tm.DropColumn(&oldTeamRow{}, col.column); err != nil {
 				return err
 			}
 		}
@@ -159,8 +167,25 @@ type errTeamTablesBoth string
 
 func (e errTeamTablesBoth) Error() string { return string(e) }
 
+// teamTableRenames is each team table's old name and its name now, the
+// Teams add-on's (teammodel.TeamTableRenames), in the order
+// renameTeamTables renames them. The server keeps its own copy: it renames
+// the tables whether Teams is linked or not.
+var teamTableRenames = [][2]string{
+	{"teams", "addon_teams_teams"},
+	{"team_members", "addon_teams_members"},
+	{"team_invitations", "addon_teams_invitations"},
+	{"workspace_shares", "addon_teams_workspace_shares"},
+	{"team_skill_choices", "addon_teams_skill_choices"},
+	{"team_workspaces", "addon_teams_workspaces"},
+	{"pano_doc_shares", "addon_teams_pano_doc_shares"},
+	{"memory_exclusions", "addon_teams_memory_exclusions"},
+	{"team_management_activities", "addon_teams_management_activities"},
+	{"team_workspace_git_syncs", "addon_teams_workspace_git_syncs"},
+}
+
 // renameTeamTables gives each team table its addon_teams_ name
-// (model.TeamTableRenames), before AutoMigrate, which would otherwise create
+// (teamTableRenames), before AutoMigrate, which would otherwise create
 // empty tables under the new names and strand every team row behind them. It
 // stays for good, as oldTeamSteps do. When both names exist, as after a
 // rollback and a second upgrade: an empty one is dropped and the other kept,
@@ -168,7 +193,7 @@ func (e errTeamTablesBoth) Error() string { return string(e) }
 // their names across a rename, on SQLite and Postgres alike.
 func renameTeamTables(conn *gorm.DB) error {
 	m := conn.Migrator()
-	for _, names := range model.TeamTableRenames {
+	for _, names := range teamTableRenames {
 		from, to := names[0], names[1]
 		if !m.HasTable(from) {
 			continue

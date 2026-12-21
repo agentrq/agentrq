@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package base
+package teamrepo
 
 import (
 	"context"
@@ -12,7 +12,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 )
 
 // A Pano doc's share lives from its owner's share to its unshare, and a
@@ -20,16 +21,16 @@ import (
 // with.
 func TestPanoDocShares(t *testing.T) {
 	ctx := context.Background()
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		db.Create(&model.User{ID: 10, Name: "Alice", Email: "a@x.io", Picture: "a.png"})
-		db.Create(&model.TeamMember{ID: 2, TeamID: 1, UserID: 11})
-		db.Create(&model.PanoDoc{ID: 7, UserID: 10, Title: "plan", Excerpt: "steps", UpdatedAt: teamT0, ExpiresAt: teamT0.Add(time.Hour)})
-		db.Create(&model.PanoDoc{ID: 8, UserID: 11, Title: "bob's", ExpiresAt: teamT0.Add(time.Hour)})
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r *Repo) {
+		db.Create(&userRow{ID: 10, Name: "Alice", Email: "a@x.io", Picture: "a.png"})
+		db.Create(&teammodel.TeamMember{ID: 2, TeamID: 1, UserID: 11})
+		db.Create(&PanoDoc{ID: 7, UserID: 10, Title: "plan", Excerpt: "steps", UpdatedAt: teamT0, ExpiresAt: teamT0.Add(time.Hour)})
+		db.Create(&PanoDoc{ID: 8, UserID: 11, Title: "bob's", ExpiresAt: teamT0.Add(time.Hour)})
 
-		if _, _, err := r.SetPanoDocShare(ctx, model.PanoDocShare{ID: 1, TeamID: 1, DocID: 8, UserID: 10, CreatedAt: teamT0}, 1, act()); !errors.Is(err, ErrNotFound) {
+		if _, _, err := r.SetPanoDocShare(ctx, teammodel.PanoDocShare{ID: 1, TeamID: 1, DocID: 8, UserID: 10, CreatedAt: teamT0}, 1, act()); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("sharing another account's doc: %v", err)
 		}
-		s, next, err := r.SetPanoDocShare(ctx, model.PanoDocShare{ID: 1, TeamID: 1, DocID: 7, UserID: 10, CreatedAt: teamT0}, 1, act())
+		s, next, err := r.SetPanoDocShare(ctx, teammodel.PanoDocShare{ID: 1, TeamID: 1, DocID: 7, UserID: 10, CreatedAt: teamT0}, 1, act())
 		if err != nil || next != 2 || s.TeamName != "core" || s.DocID != 7 {
 			t.Fatalf("sharing: %+v %d %v", s, next, err)
 		}
@@ -47,7 +48,7 @@ func TestPanoDocShares(t *testing.T) {
 			t.Errorf("a teammate reading: %+v %v", o, err)
 		}
 		for name, ids := range map[string][3]int64{"an outsider": {12, 1, 7}, "another team": {11, 2, 7}, "an unshared doc": {11, 1, 8}} {
-			if _, err := r.PanoDocOwnerInTeam(ctx, ids[0], ids[1], ids[2]); !errors.Is(err, ErrNotFound) {
+			if _, err := r.PanoDocOwnerInTeam(ctx, ids[0], ids[1], ids[2]); !errors.Is(err, addon.ErrNotFound) {
 				t.Errorf("%s: %v", name, err)
 			}
 		}
@@ -55,14 +56,14 @@ func TestPanoDocShares(t *testing.T) {
 			t.Errorf("a teammate's agent reading: %+v %v", o, err)
 		}
 		// Dan is in another team, which the doc is not shared with.
-		db.Create(&model.Team{ID: 2, Name: "ops", CreatedAt: teamT0})
-		db.Create(&model.TeamMember{ID: 3, TeamID: 2, UserID: 13})
+		db.Create(&teammodel.Team{ID: 2, Name: "ops", CreatedAt: teamT0})
+		db.Create(&teammodel.TeamMember{ID: 3, TeamID: 2, UserID: 13})
 		for name, ids := range map[string][2]int64{"an outsider's agent": {12, 7}, "another team's agent": {13, 7}, "an unshared doc": {11, 8}, "no doc": {11, 99}} {
-			if _, err := r.SharedPanoDocOwner(ctx, ids[0], ids[1]); !errors.Is(err, ErrNotFound) {
+			if _, err := r.SharedPanoDocOwner(ctx, ids[0], ids[1]); !errors.Is(err, addon.ErrNotFound) {
 				t.Errorf("%s: %v", name, err)
 			}
 		}
-		if _, err := r.DeletePanoDocShare(ctx, 7, 1, 11, 2, act()); !errors.Is(err, ErrNotFound) {
+		if _, err := r.DeletePanoDocShare(ctx, 7, 1, 11, 2, act()); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("a teammate unsharing the owner's doc: %v", err)
 		}
 		if next, err := r.DeletePanoDocShare(ctx, 7, 1, 10, 2, act()); err != nil || next != 3 {
@@ -71,7 +72,7 @@ func TestPanoDocShares(t *testing.T) {
 		if docs, _ := r.ListTeamPanoDocs(ctx, 1, teamT0); len(docs) != 0 {
 			t.Errorf("the team still lists %+v", docs)
 		}
-		if _, err := r.SharedPanoDocOwner(ctx, 11, 7); !errors.Is(err, ErrNotFound) {
+		if _, err := r.SharedPanoDocOwner(ctx, 11, 7); !errors.Is(err, addon.ErrNotFound) {
 			t.Errorf("an agent still reads an unshared doc: %v", err)
 		}
 
