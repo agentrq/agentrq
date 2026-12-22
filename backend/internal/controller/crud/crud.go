@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"sync/atomic"
@@ -68,6 +69,9 @@ type (
 		// last push failed out of StartGitSync: each is queued by
 		// GitSyncJoined on the one instance it is routed to instead.
 		GitSyncRetryOnJoin bool
+		// GitSyncDelay is how long a queued push waits for more changes to
+		// join it; 0 is 3 seconds.
+		GitSyncDelay time.Duration
 		// MemoryPeers is the workspaces whose memory a workspace's agent
 		// reads, such as its team workspace's members'. Nil pushes only the
 		// workspace's own. MemoryPeersBy names the add-on that gives them:
@@ -219,7 +223,7 @@ func New(p Params) Controller {
 		gitQueue:         p.GitQueue,
 		gitSyncOnJoin:    p.GitSyncRetryOnJoin,
 		gitSyncNotify:    make(chan struct{}, 1),
-		gitSyncDelay:     gitSyncDelay,
+		gitSyncDelay:     cmp.Or(p.GitSyncDelay, gitSyncDelay),
 		memoryPeers:      p.MemoryPeers,
 		memoryPeersBy:    p.MemoryPeersBy,
 		gitLegacyBy:      p.GitSyncLegacyBy,

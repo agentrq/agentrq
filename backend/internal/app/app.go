@@ -243,6 +243,11 @@ type (
 		// The built web app, served at the root; main passes the copy built
 		// into the binary.
 		Web fs.FS `yaml:"-"`
+		// InTest is a server started inside a test (addon/servertest), where
+		// calls come all at once: nothing limits how fast an account writes,
+		// and a Git Sync push waits for no more changes. It logs to the
+		// process's logger as it is, which the test has set up.
+		InTest bool `yaml:"-"`
 	}
 
 	App struct {
@@ -330,7 +335,9 @@ func New(cfg Config) (*App, error) {
 	}()
 
 	// The edition as the server starts, as the add-ons read it.
-	svclog.Setup(cfg.ConfigSvc, license.Edition(licenseEdition(cfg.LicenseSvc)).Licensed())
+	if !cfg.InTest {
+		svclog.Setup(cfg.ConfigSvc, license.Edition(licenseEdition(cfg.LicenseSvc)).Licensed())
+	}
 	if err := startSentry(cfg.Sentry, cfg.ConfigSvc); err != nil {
 		return nil, err
 	}
@@ -494,7 +501,10 @@ func New(cfg Config) (*App, error) {
 		Region:    tokenRegion(hostsConfig(cfg, deployment)),
 	})
 
-	rateLimiter := svclimit.New()
+	rateLimiter, gitSyncDelay := svclimit.New(), time.Duration(0)
+	if cfg.InTest {
+		rateLimiter, gitSyncDelay = nil, time.Millisecond
+	}
 
 	gitQueue, err := newGitSyncQueue(cfg.Storage.StorageDir)
 	if err != nil {
@@ -549,6 +559,7 @@ func New(cfg Config) (*App, error) {
 		GitQueue:         gitQueue,
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
+		GitSyncDelay:       gitSyncDelay,
 		MemoryPeers:        memoryPeers(sharedMemory),
 		MemoryPeersBy:      sharedMemoryBy,
 		GitSyncLegacyBy:    teamsFiles.Name, // team skills and teammates' memory, the server's before Teams became an add-on
@@ -1372,6 +1383,10 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, tokenSvc auth.TokenS
 		}
 	})
 }
+
+// Handler answers every request the server does, without listening: a test
+// calls it (addon/servertest).
+func (a *App) Handler() http.Handler { return a.server.(http.Handler) }
 
 // Run serves until the server stops. It leaves the app context alone: the
 // server stops as soon as Shutdown begins, while requests are still draining,
