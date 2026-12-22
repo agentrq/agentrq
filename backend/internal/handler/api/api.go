@@ -40,7 +40,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 )
@@ -595,7 +595,7 @@ func (h *handler) authMiddleware() fiber.Handler {
 		c.Locals("user_email", claims.Email)
 		c.Locals("user_name", claims.Name)
 		// A picture saved at a bucket that is private now reads at the server.
-		c.Locals("user_picture", storage.StoredLink(claims.Picture))
+		c.Locals("user_picture", storedlink.Read(claims.Picture))
 		c.Locals("claims", claims)
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
 		return c.Next()

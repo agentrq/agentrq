@@ -63,6 +63,7 @@ COPY backend/addons addons
 COPY backend/audit audit
 COPY backend/internal internal
 COPY backend/cmd cmd
+COPY backend/storedlink storedlink
 
 RUN rm -f cmd/server/.env*
 RUN rm -f cmd/server/_storage/*.db

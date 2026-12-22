@@ -11,6 +11,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 // loginIconS3Namespace is the key prefix sign-in providers' icons get in the
@@ -47,7 +48,7 @@ func newOAuth2Logins(baseURL string, providers []auth.OAuth2Provider) []handlera
 	out := make([]handlerapi.OAuth2Login, len(providers))
 	for i, p := range providers {
 		callback := fmt.Sprintf("%s/api/v1/auth/oauth2/%s/callback", baseURL, p.ID)
-		out[i] = handlerapi.OAuth2Login{ID: p.ID, Name: p.Name, IconURL: storage.StoredLink(p.IconURL), Service: auth.NewOAuth2(p, callback)}
+		out[i] = handlerapi.OAuth2Login{ID: p.ID, Name: p.Name, IconURL: storedlink.Read(p.IconURL), Service: auth.NewOAuth2(p, callback)}
 	}
 	return out
 }

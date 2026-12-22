@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 // A teammate's picture saved at a bucket that is private now is shown from
 // the server, wherever a team names a person.
 func TestTeamPicturesSavedAtTheBucketMove(t *testing.T) {
-	storage.MoveStoredLinks(storage.LinkMove{From: "https://s3/b", To: "https://app/storage"})
-	defer storage.MoveStoredLinks()
+	storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app/storage"})
+	defer storedlink.SetMoves()
 	const old, moved = "https://s3/b/avatars/u-1/a.png", "https://app/storage/avatars/u-1/a.png"
 
 	if body := string(FromTeamMembersEntityToHTTPResponse(teamentity.TeamMembers{Members: []teamentity.TeamMember{{Picture: old}}})); !strings.Contains(body, moved) {

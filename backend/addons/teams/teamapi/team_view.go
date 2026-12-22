@@ -8,11 +8,11 @@ import (
 	"encoding/json"
 
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 func fromTeamOwner(userID int64, name, picture string) TeamOwner {
-	return TeamOwner{UserID: id62(userID), Name: name, Picture: storage.StoredLink(picture)}
+	return TeamOwner{UserID: id62(userID), Name: name, Picture: storedlink.Read(picture)}
 }
 
 // FromTeamWorkspaceEntityToOwnerView is the owner of a team's workspace.
@@ -112,7 +112,7 @@ func FromTeamTaskDetailEntityToHTTPResponse(d teamentity.TeamTaskDetail, teamID 
 
 func fromTeammateMemoryEntity(m teamentity.TeammateMemory) TeammateMemory {
 	return TeammateMemory{
-		UserID: id62(m.UserID), Name: m.Name, Picture: storage.StoredLink(m.Picture),
+		UserID: id62(m.UserID), Name: m.Name, Picture: storedlink.Read(m.Picture),
 		WorkspaceID: id62(m.WorkspaceID), UpdatedAt: m.UpdatedAt, Included: m.Included,
 	}
 }

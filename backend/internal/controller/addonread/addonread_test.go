@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -94,7 +95,7 @@ func (w *workspaces) SystemListUsers(_ context.Context, ids []int64) ([]model.Us
 	var out []model.User
 	for _, id := range ids {
 		if id == 1 || id == 2 {
-			out = append(out, model.User{ID: id, Name: fmt.Sprint("user ", id), Email: fmt.Sprintf("U%d@example.com", id), Picture: "p"})
+			out = append(out, model.User{ID: id, Name: fmt.Sprint("user ", id), Email: fmt.Sprintf("U%d@example.com", id), Picture: "https://s3/b/p"})
 		}
 	}
 	return out, w.err
@@ -120,10 +121,13 @@ func (m maxUsers) Limits(context.Context) license.Limits { return license.Limits
 // limit.
 func TestAccounts(t *testing.T) {
 	ctx := context.Background()
+	// A picture saved at a bucket that is private now is one an add-on can show.
+	storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app/storage"})
+	defer storedlink.SetMoves()
 	ws := &workspaces{}
 	r := New(nil, ws, nil)
 	us, err := r.Users(ctx, []int64{1, 2, 9})
-	if err != nil || len(us) != 2 || us[1] != (addon.User{ID: 1, Name: "user 1", Email: "U1@example.com", Picture: "p"}) || us[2].Name != "user 2" {
+	if err != nil || len(us) != 2 || us[1] != (addon.User{ID: 1, Name: "user 1", Email: "U1@example.com", Picture: "https://app/storage/p"}) || us[2].Name != "user 2" {
 		t.Errorf("users %+v, %v", us, err)
 	}
 	if u, err := r.UserByEmail(ctx, "u1@EXAMPLE.com"); err != nil || u.ID != 1 {
