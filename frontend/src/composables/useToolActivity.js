@@ -180,10 +180,11 @@ const isAnchor = (m) => isPerson(m) || isAPlainReply(m);
  * or the agent's reply (`start` for the calls before any). Each has when it
  * began, at that message, and when it ended: the later of its last call and
  * the agent's last word before the next person or reply, that reply included.
+ * `answered` is whether the agent replied after its last call.
  *
  * @param {Array<object>} messages the thread, oldest first
  * @param {Array<object>} toolCalls oldest first
- * @returns {Map<string, {key: string, calls: object[], startedAt: number, endedAt: number, last: boolean}>}
+ * @returns {Map<string, {key: string, calls: object[], startedAt: number, endedAt: number, last: boolean, answered: boolean}>}
  */
 export function groupTurns(messages, toolCalls) {
   const anchors = (messages ?? []).filter(isAnchor);
@@ -193,7 +194,7 @@ export function groupTurns(messages, toolCalls) {
     const anchor = anchors.findLast((m) => ms(m.createdAt) <= at);
     const key = anchor ? String(anchor.id) : 'start';
     if (!groups.has(key)) {
-      groups.set(key, { key, calls: [], startedAt: anchor ? ms(anchor.createdAt) : at, endedAt: at, last: false });
+      groups.set(key, { key, calls: [], startedAt: anchor ? ms(anchor.createdAt) : at, endedAt: at, last: false, answered: false });
     }
     const group = groups.get(key);
     group.calls.push(call);
@@ -207,6 +208,12 @@ export function groupTurns(messages, toolCalls) {
       const at = ms(m.createdAt);
       if (m.sender !== 'human' && at > group.endedAt && at <= until) group.endedAt = at;
     }
+  }
+  // The agent's reply after a turn's last call is the message that ends it.
+  const replies = (messages ?? []).filter(isAPlainReply).map((m) => ms(m.createdAt));
+  for (const group of groups.values()) {
+    const lastCall = Math.max(...group.calls.map((c) => ms(c.createdAt)));
+    group.answered = replies.some((at) => at >= lastCall);
   }
   if (keys.length) groups.get(keys[keys.length - 1]).last = true;
   return groups;

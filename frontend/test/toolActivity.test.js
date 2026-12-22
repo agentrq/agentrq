@@ -213,6 +213,13 @@ describe('groupTurns', () => {
     expect(groups.get('h1')).toMatchObject({ endedAt: Date.parse(at(3)), last: true })
   })
 
+  it('marks a group answered once the agent replies after its last call', () => {
+    const groups = groupTurns([human('h1', 1), agent('a1', 5), human('h2', 6)], [call('c1', 2), call('c2', 7)])
+    expect(groups.get('h1').answered).toBe(true)
+    expect(groups.get('h2').answered).toBe(false)
+    expect(groupTurns([human('h', 1)], [call('c', 2)]).get('h').answered).toBe(false)
+  })
+
   it('groups calls with no thread under the start', () => {
     expect(groupTurns(undefined, [call('c', 2)]).get('start').calls).toHaveLength(1)
   })

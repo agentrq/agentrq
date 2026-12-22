@@ -9,7 +9,8 @@
  * The tool calls of one turn in the chat. Folded, one sentence of what it
  * did; open, a row per call, each opening its inspector. While the turn runs,
  * the call running now is a live row under it. A turn with a call that failed,
- * was refused or waits on a person opens by itself.
+ * was refused opens by itself until the agent's reply arrives, then folds; one
+ * that waits on a person stays open until it is answered.
  */
 import { computed, ref } from 'vue'
 import ToolCallInspector from './ToolCallInspector.vue'
@@ -27,7 +28,8 @@ const emit = defineEmits(['inspect'])
 // null until the person folds or opens it: until then it follows its calls.
 const chosen = ref(null)
 const unsettled = computed(() => props.group.calls.some(isUnsettled))
-const open = computed(() => chosen.value ?? unsettled.value)
+const waiting = computed(() => props.group.calls.some((c) => c.status === 'pending'))
+const open = computed(() => chosen.value ?? (waiting.value || (unsettled.value && !props.group.answered)))
 const title = computed(() => groupTitle(props.group, props.live, props.now))
 const current = computed(() => (props.group.running ? props.group.calls.findLast((c) => isRunning(c, props.live[c.id])) : null))
 const inspected = ref(null)
