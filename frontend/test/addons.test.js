@@ -48,9 +48,10 @@ describe('add-ons', () => {
     expect(addOnsOn({ addons: ['notes'] })).toEqual([])
   })
 
-  it('makes each settings tab id the add-on\'s own, but this repository\'s', () => {
+  it('makes each settings tab id the add-on\'s own, but one that keeps the id it names', () => {
     expect(workspaceSettingsTabs([notes, board])).toEqual([{ id: 'addon-notes-main', label: 'Notes', icon: 'M0 0', component: Panel }])
-    expect(workspaceSettingsTabs([notes], [notes])).toEqual([{ id: 'main', label: 'Notes', icon: 'M0 0', component: Panel }])
+    const kept = { name: 'notes', workspaceSettingsTabs: [{ ...notes.workspaceSettingsTabs[0], keepId: true }] }
+    expect(workspaceSettingsTabs([kept])).toEqual([{ id: 'main', label: 'Notes', icon: 'M0 0', component: Panel }])
     expect(workspaceSettingsTabs([])).toEqual([])
   })
 

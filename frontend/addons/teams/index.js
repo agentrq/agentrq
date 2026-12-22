@@ -39,7 +39,7 @@ export default {
   pageModes: [teamPageMode],
   api,
   // Sharing: which of your teams see a workspace, and as what; after Git Sync.
-  workspaceSettingsTabs: [{ id: 'sharing', label: 'Sharing', icon: SHARING_ICON, after: 'git', component: TeamSharingTab }],
+  workspaceSettingsTabs: [{ id: 'sharing', keepId: true, label: 'Sharing', icon: SHARING_ICON, after: 'git', component: TeamSharingTab }],
   // A doc's sharing with your teams.
   panoDocParts: [TeamPanoShare],
   // A team workspace's mission and self-learning note, which a workspace
