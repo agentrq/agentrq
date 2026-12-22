@@ -16,7 +16,12 @@ import (
 // recorded.
 func devChannelPrompt(t *testing.T) []byte {
 	t.Helper()
-	b, err := os.ReadFile("testdata/devchannel-prompt.bin")
+	return recording(t, "testdata/devchannel-prompt.bin")
+}
+
+func recording(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +39,10 @@ func TestDevChannelPrompt(t *testing.T) {
 	}{
 		{"nothing printed", 100, nil, nil, false},
 		{"the recorded warning", 100, recorded, []string{"server:agentrq-workspace"}, true},
+		// Claude Code 2.1.354, its terminal queries answered as a viewer's
+		// terminal does: it repaints the menu over the first paint.
+		{"repainted for a viewer", 100, recording(t, "testdata/devchannel-repaint.bin"),
+			[]string{"server:agentrq-workspace"}, true},
 		{"wrapped by the terminal", 40,
 			[]byte("WARNING: Loading development channels\r\nChannels: server:a-very-long-workspace-server-name\r\n\r\n❯ 1. I am using this for local development\r\n  2. Exit"),
 			[]string{"server:a-very-long-workspace-server-name"}, true},
