@@ -93,7 +93,7 @@ func TestKeepTeamSkills_LeavingKeepsCopies(t *testing.T) {
 		t.Errorf("on in beta: %v", got)
 	}
 	lint, _ := ownSkillOf(e.db, alice, "lint-backend-2")
-	body, err := e.files.Load(ownFiles(e.db, lint.ID)[0].StorageID)
+	body, err := e.acc.blobs.Load(ownFiles(e.db, lint.ID)[0].StorageID)
 	if err != nil || !strings.Contains(string(body), "name: lint-backend-2\n") || !strings.Contains(string(body), "About lint.") {
 		t.Errorf("the renamed copy's SKILL.md is %q, %v", body, err)
 	}

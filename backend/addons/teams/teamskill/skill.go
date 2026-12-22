@@ -421,7 +421,7 @@ func (c *controller) GiveSkillToTeam(ctx context.Context, req entity.GiveSkillTo
 		c.purge(written)
 		return nil, c.teamSkillErr(err, name)
 	}
-	c.purge(replaced)
+	c.PurgeSkillBlobs(replaced)
 	c.changed(ctx, entity.CountTeamSkillGive, uid, a.WorkspaceID, teamID, s.ID)
 	audit.SuccessFromContext(ctx, teamentity.AuditTeamWorkspaceSkillGive).Str("skill_id", monoflake.ID(s.ID).String()).Str("skill_name", s.Name).
 		Str("team_id", monoflake.ID(teamID).String()).Str("team_workspace_id", monoflake.ID(req.TeamWorkspaceID).String()).
