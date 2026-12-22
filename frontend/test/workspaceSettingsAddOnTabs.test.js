@@ -32,12 +32,11 @@ const PinsPanel = defineComponent({
   emits: ['changed'],
   setup: (_, { emit }) => () => h('button', { 'data-test': 'pins-panel', onClick: () => emit('changed') }, 'pin'),
 })
-// This repository's add-ons, as the bundle lists them: their tabs keep their
-// ids in ?tab= (another repository's are made the add-on's own, addons.test.js).
+// A tab's address in ?tab= is the add-on's own, or the id it names with keepId.
 vi.mock('../addons/index.js', () => ({
   default: [
     { name: 'notes', workspaceSettingsTabs: [{ id: 'notes', label: 'Notes', icon: 'M0 0', component: NotesPanel }] },
-    { name: 'pins', workspaceSettingsTabs: [{ id: 'pins', label: 'Pins', icon: 'M0 0', after: 'skills', component: PinsPanel }] },
+    { name: 'pins', workspaceSettingsTabs: [{ id: 'pins', keepId: true, label: 'Pins', icon: 'M0 0', after: 'skills', component: PinsPanel }] },
   ],
 }))
 
@@ -73,7 +72,7 @@ afterEach(() => app?.unmount())
 
 describe('an add-on\'s workspace settings tab', () => {
   it('follows the built-in tabs and draws the add-on\'s panel', async () => {
-    const el = await mount({ tab: 'notes' })
+    const el = await mount({ tab: 'addon-notes-notes' })
     const tabs = [...el.querySelectorAll('[role=tab], button')].map(text)
     expect(tabs.indexOf('Notes')).toBeGreaterThan(tabs.indexOf('Local Storage'))
     expect(text(el.querySelector('[data-test=notes-panel]'))).toBe('notes of w1, fork false')
@@ -86,7 +85,7 @@ describe('an add-on\'s workspace settings tab', () => {
 
   it('is not offered when the server has the add-on off', async () => {
     user = { addons: [] }
-    const el = await mount({ tab: 'notes' })
+    const el = await mount({ tab: 'addon-notes-notes' })
     expect([...el.querySelectorAll('button')].map(text)).not.toContain('Notes')
     expect(el.querySelector('[data-test=notes-panel]')).toBeNull()
   })
