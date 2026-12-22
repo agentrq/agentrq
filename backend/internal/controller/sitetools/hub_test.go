@@ -208,3 +208,32 @@ func TestToolFailedErrorIsThePagesMessage(t *testing.T) {
 		t.Errorf("Error() = %q", got)
 	}
 }
+
+func TestHubDisplacedFailsInFlightCall(t *testing.T) {
+	h := NewHub("i", counter())
+	h.deadline = 200 * time.Millisecond
+
+	old := &fakeConn{}
+	sent := make(chan struct{}, 1)
+	old.onSend = func(Frame) { sent <- struct{}{} }
+	h.Add(1, "b", old)
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := h.Call(context.Background(), 1, "b", "https://a.b", "search", nil)
+		errCh <- err
+	}()
+	<-sent
+
+	// A new socket for the same browser displaces the old one, and the old one disconnects.
+	fresh := &fakeConn{}
+	if displaced := h.Add(1, "b", fresh); displaced != old {
+		t.Fatalf("Add displaced %v, want old", displaced)
+	}
+	h.Remove(1, "b", old)
+
+	err := <-errCh
+	if !errors.Is(err, ErrOffline) {
+		t.Fatalf("in-flight call on displaced connection returned %v, want ErrOffline", err)
+	}
+}

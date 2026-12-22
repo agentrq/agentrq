@@ -71,13 +71,17 @@ func NewHub(instanceID string, ids func() string) *Hub {
 func (h *Hub) InstanceID() string { return h.instanceID }
 
 // Add records a browser's socket, returning any connection it displaced for
-// the caller to close outside the lock.
+// the caller to close outside the lock. Pending calls on a displaced socket
+// are failed immediately with ErrOffline, since its late Remove will no-op.
 func (h *Hub) Add(userID int64, browserID string, c Conn) (displaced Conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	k := browserKey{userID, browserID}
 	displaced = h.conns[k]
 	h.conns[k] = c
+	if displaced != nil && displaced != c {
+		h.failPendingLocked(k)
+	}
 	return displaced
 }
 
@@ -92,6 +96,10 @@ func (h *Hub) Remove(userID int64, browserID string, c Conn) {
 		return
 	}
 	delete(h.conns, k)
+	h.failPendingLocked(k)
+}
+
+func (h *Hub) failPendingLocked(k browserKey) {
 	for id, p := range h.pending {
 		if p.key == k {
 			p.ch <- reply{err: ErrOffline}
