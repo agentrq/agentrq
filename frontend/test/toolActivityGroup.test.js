@@ -57,6 +57,20 @@ describe('ToolActivityGroup', () => {
     expect(qa(el, 'tool-activity-row')).toHaveLength(0)
   })
 
+  it('folds a failed turn when the agent\'s reply arrives, but keeps one that waits on a person open', async () => {
+    const failed = { id: 'f', toolName: 'Bash', inputPreview: '{"command":"false"}', status: 'failed' }
+    const { el, state } = mount(ToolActivityGroup, { group: { calls: [failed], startedAt: 0, endedAt: 1000, answered: false } })
+    expect(qa(el, 'tool-activity-row')).toHaveLength(1)
+    state.group = { calls: [failed], startedAt: 0, endedAt: 1000, answered: true }
+    await nextTick()
+    expect(qa(el, 'tool-activity-row')).toHaveLength(0)
+    await click(q(el, 'tool-activity-toggle'))
+    expect(qa(el, 'tool-activity-row')).toHaveLength(1)
+
+    const waiting = mount(ToolActivityGroup, { group: { calls: [{ id: 'p', toolName: 'Bash', status: 'pending' }], startedAt: 0, endedAt: 0, answered: true } })
+    expect(qa(waiting.el, 'tool-activity-row')).toHaveLength(1)
+  })
+
   it('opens a call\'s inspector, says so once, and shows its diff counts', async () => {
     const inspected = []
     const group = { calls: [{ id: 'e', toolName: 'Edit', status: 'completed' }], startedAt: 0, endedAt: 0 }
