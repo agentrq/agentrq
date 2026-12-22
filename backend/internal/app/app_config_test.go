@@ -139,7 +139,7 @@ func TestLoadStoresTheConfigThenPrefersIt(t *testing.T) {
 			for _, r := range rows {
 				keys = append(keys, r.ConfigKey)
 			}
-			want := "account app artifacts auth ddos githubApp gitlabApp hooks license machines mcp memory network pano prometheus pubsub ratelimit regions s3 sentry sentryFrontend skills slack smtp ssl storage teams telemetry webPush"
+			want := "account app artifacts auth ddos githubApp gitlabApp hooks license machines mcp memory network pano prometheus pubsub ratelimit regions s3 sentry sentryFrontend skills slack smtp ssl storage telemetry webPush"
 			if got := strings.Join(keys, " "); got != want {
 				t.Fatalf("stored blocks = %s\nwant %s", got, want)
 			}

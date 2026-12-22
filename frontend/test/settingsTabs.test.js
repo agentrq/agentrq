@@ -9,10 +9,10 @@
 
 import { describe, it, expect, afterEach } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
-import { readdirSync, readFileSync } from 'node:fs'
-import { resolve, relative } from 'node:path'
+import { resolve } from 'node:path'
 import SettingsTabs from '../src/components/SettingsTabs.vue'
 import { READONLY_FIELD, fieldClass } from '../src/utils/formStyles'
+import { oldSettingsLooks, settingsTabCopies, vueSources } from './formRules'
 
 const apps = []
 function mount(tabs, initial = 'a', props = {}) {
@@ -120,39 +120,25 @@ describe('a read-only field', () => {
 })
 
 // The settings pages, kept on the shared parts.
-const SRC = resolve(__dirname, '../src')
-// An add-on's, by its path from src too.
 const SETTINGS = [
-  'views/WorkspaceSettingsView.vue', 'views/AccountSettingsView.vue', '../addons/teams/views/TeamSettingsView.vue', '../addons/teams/views/TeamNewView.vue',
+  'views/WorkspaceSettingsView.vue', 'views/AccountSettingsView.vue',
   'views/AdminConfigView.vue', 'views/MachineDetailView.vue', 'components/WorkspacePresetsPanel.vue',
 ]
-const read = (f) => readFileSync(resolve(SRC, f), 'utf8')
-function vueFiles(dir) {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
-    d.isDirectory() ? vueFiles(resolve(dir, d.name)) : d.name.endsWith('.vue') ? [resolve(dir, d.name)] : [])
-}
+const sources = vueSources(resolve(__dirname, '../src'))
 
 describe('the settings pages', () => {
+  const pages = sources.filter(({ name }) => SETTINGS.includes(name))
+
   it('draw their sidebar with SettingsTabs, and nothing else copies its tab', () => {
-    const TAB = 'px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left'
-    const copies = [...vueFiles(SRC), ...vueFiles(resolve(SRC, '../addons'))].filter((f) => readFileSync(f, 'utf8').includes(TAB)).map((f) => relative(SRC, f))
-    expect(copies).toEqual(['components/SettingsTabs.vue'])
-    for (const f of SETTINGS.filter((f) => f.includes('views/') && !f.endsWith('/TeamNewView.vue'))) {
-      expect(read(f), f).toContain('<SettingsTabs')
+    expect(pages).toHaveLength(SETTINGS.length)
+    expect(settingsTabCopies(sources)).toEqual(['components/SettingsTabs.vue'])
+    for (const { name, source } of pages.filter((p) => p.name.startsWith('views/'))) {
+      expect(source, name).toContain('<SettingsTabs')
     }
   })
 
   it('use the shared fields, labels, help lines and buttons', () => {
-    const OLD = {
-      'the old grey field': /bg-gray-50 dark:bg-zinc-800\/50 border border-gray-200 dark:border-zinc-800 rounded-sm/,
-      'a grey letter-spaced label': /<(label|legend)[^>]*class="block text-\[10px\] font-bold text-gray-400/,
-      'a 9px capitals help line': /text-\[9px\] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider/,
-      // A text button; an icon-only one is a later sweep.
-      'a hand-rolled primary button': /<(button|router-link)[^>]*class="(?=[^"]*uppercase)[^"]*(bg-gray-900|bg-black) dark:bg-white text-white/,
-      'a hand-rolled segmented row': /dark:bg-white text-white dark:text-(black|zinc-900)'\s*:\s*'bg-(gray-100|white)/,
-      'three dots for an ellipsis': /'Saving\.\.\.'/,
-    }
-    const found = SETTINGS.flatMap((f) => Object.entries(OLD).filter(([, re]) => re.test(read(f))).map(([what]) => `${f}: ${what}`))
-    expect(found).toEqual([])
+    expect(oldSettingsLooks(pages)).toEqual([])
+    expect(oldSettingsLooks([{ name: 'Odd.vue', source: "x ? 'Saving...' : 'Save'" }])).toEqual(['Odd.vue: three dots for an ellipsis'])
   })
 })

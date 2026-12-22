@@ -8,9 +8,9 @@ import { openSidebar, watchTraffic } from '../lib/app.js'
 // The Pro entries core draws on a server without Teams or Projects
 // (frontend/src/proEntries.js): the Me | Team switch, its Team side opening a
 // note on AgentRQ Pro, and a Projects row tagged Pro opening another. Each
-// shows while the signed-in user's `linkedAddons` lacks its add-on. The run's
-// server links Teams, so a server without it is played by its /auth/user
-// answer with the add-ons taken out, as one that never linked them sends it.
+// shows while the signed-in user's `linkedAddons` lacks its add-on, as the
+// run's server's does. A server that has them, or an older one, is played by
+// a changed /auth/user answer.
 
 const API = '/api/v1'
 
@@ -20,13 +20,6 @@ async function changeUser(page, change) {
     const res = await route.fetch()
     await route.fulfill({ response: res, json: change(await res.json()) })
   })
-}
-
-// The user as a server that has none of `names` answers it: neither on
-// (`addons`) nor linked.
-const without = (names) => (user) => {
-  const drop = (list) => (Array.isArray(list) ? list.filter((n) => !names.includes(n)) : list)
-  return { ...user, addons: drop(user.addons), linkedAddons: drop(user.linkedAddons) }
 }
 
 // The mail link's address and subject.
@@ -44,7 +37,8 @@ async function openApp(page) {
 
 test('on a server without Teams or Projects, the Me | Team switch and a Projects row tell of AgentRQ Pro', async ({ page }) => {
   const traffic = watchTraffic(page)
-  await changeUser(page, without(['teams', 'projects']))
+  const user = await (await page.request.get(`${API}/auth/user`)).json()
+  expect(user.linkedAddons).toEqual([])
   await openApp(page)
 
   // Core's switch, not the Teams add-on's: Me is where you are.
@@ -86,37 +80,21 @@ test('on a server without Teams or Projects, the Me | Team switch and a Projects
   traffic.expectClean()
 })
 
-test('a server that has Teams draws its own switch, never the Pro one', async ({ page }) => {
-  const traffic = watchTraffic(page)
-  const user = await (await page.request.get(`${API}/auth/user`)).json()
-  expect(user.linkedAddons).toContain('teams')
-  await openApp(page)
-
-  await expect(page.getByTestId('team-switcher')).toBeVisible()
-  await expect(page.getByTestId('pro-team-switch')).toHaveCount(0)
-  // Projects, which this repository does not link, keeps its row.
-  await expect(page.getByTestId('pro-projects')).toHaveCount(user.linkedAddons.includes('projects') ? 0 : 1)
-
-  traffic.expectClean()
-})
-
 test('a server that has Teams turned off draws no switch at all', async ({ page }) => {
   const traffic = watchTraffic(page)
-  await changeUser(page, (user) => ({ ...user, addons: user.addons.filter((n) => n !== 'teams') }))
+  await changeUser(page, (user) => ({ ...user, linkedAddons: ['teams'] }))
   await openApp(page)
 
-  await expect(page.getByTestId('team-switcher')).toHaveCount(0)
   await expect(page.getByTestId('pro-team-switch')).toHaveCount(0)
+  // Projects, which it lacks, keeps its row.
+  await expect(page.getByTestId('pro-projects')).toBeVisible()
 
   traffic.expectClean()
 })
 
 test('an older server, which sends no linkedAddons, gets no Pro entry', async ({ page }) => {
   const traffic = watchTraffic(page)
-  await changeUser(page, (user) => {
-    const { linkedAddons: _, ...older } = without(['teams', 'projects'])(user)
-    return older
-  })
+  await changeUser(page, ({ linkedAddons: _, ...older }) => older)
   await openApp(page)
 
   await expect(page.getByTestId('pro-team-switch')).toHaveCount(0)

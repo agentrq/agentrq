@@ -14,7 +14,7 @@ const fetchUser = vi.fn()
 vi.mock('../src/api', () => ({ fetchUser: () => fetchUser() }))
 
 const {
-  addOnApi, addOnIsOn, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
+  addOnApi, addOnIsOn, agentTextOf, memorySources, skillGroups, skillGroupsOn, workspaceTextNotices, addOnWebMCP, addOnsOn, adminConfig, linkPaths, panoDocParts, textLinks, onAddOns, pageRoutes, registeredAddOns, shortcutGroups,
   triggerTargets, useAddOns, whileOn, workspaceSettingsTabs,
 } = await import('../src/addons')
 const { bundledAddOns } = await import('../src/addOnRegistry')
@@ -31,9 +31,28 @@ beforeEach(() => fetchUser.mockReset())
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
 describe('add-ons', () => {
-  it('holds this repository\'s, Teams, and no external list', () => {
-    expect(inRepo.map((a) => a.name)).toEqual(['teams'])
-    expect(registeredAddOns()).toEqual(inRepo)
+  it('joins the text notices, skill groups and memory sources of the add-ons', async () => {
+    const full = { name: 'full', workspaceTextNotices: ['n'], skillGroups: ['g'], memorySources: ['m'] }
+    expect(workspaceTextNotices([notes, full])).toEqual(['n'])
+    expect(skillGroups([notes, full])).toEqual(['g'])
+    expect(memorySources([notes, full])).toEqual(['m'])
+    fetchUser.mockResolvedValue({ addons: ['full'] })
+    // The bundle holds none, whatever the server says is on.
+    expect(await skillGroupsOn()).toEqual([])
+  })
+
+  it('gives an agent the first add-on\'s text, else the workspace\'s own', () => {
+    const ws = { description: 'Ship it.', selfLearningLoopNote: 'Note it.' }
+    const shared = { name: 'shared', agentText: (answer, key) => (key === 'mission' ? answer.sharedMission ?? null : null) }
+    expect(agentTextOf([notes, shared], ws, 'mission', { sharedMission: 'Ours.' })).toBe('Ours.')
+    expect(agentTextOf([notes, shared], ws, 'mission')).toBe('Ship it.')
+    expect(agentTextOf([shared], ws, 'selfLearningLoopNote', { sharedMission: 'Ours.' })).toBe('Note it.')
+    expect(agentTextOf([], null, 'mission')).toBe('')
+  })
+
+  it('holds none of this repository\'s own, and no external list', () => {
+    expect(inRepo).toEqual([])
+    expect(registeredAddOns()).toEqual([])
   })
 
   it('puts the external add-ons after this repository\'s', () => {
@@ -116,9 +135,8 @@ describe('add-on slots', () => {
   it('reads every bundled add-on\'s admin config, on or off', () => {
     expect(adminConfig([notes, boards])).toEqual({ features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' } })
     expect(adminConfig([{ name: 'x', adminConfig: {} }])).toEqual({ features: [], sections: {}, help: {} })
-    // The bundle's, Teams' among them.
-    expect(adminConfig()).toEqual(adminConfig(inRepo))
-    expect(adminConfig().features).toContain('teams')
+    // The bundle's: none.
+    expect(adminConfig()).toEqual(adminConfig([]))
   })
 
   it('joins their WebMCP additions, each given the add-ons that are on, and has the empty words without any', () => {

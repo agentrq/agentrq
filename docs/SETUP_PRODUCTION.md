@@ -643,7 +643,7 @@ holds on the admin's License tab unlocks the server straight away.
 
 ### Teams
 
-Teams is an add-on, off by default (`AGENTRQ_TEAMS_ENABLED`). Turning it on, its invitations and its limits, each with its env var and default, are in [its README](../backend/addons/teams/README.md).
+Teams is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro), and no longer of this server. A server that had Teams on keeps its teams' rows in its database, unused: running AgentRQ Pro on the same database brings them back as they were.
 
 ### MCP
 

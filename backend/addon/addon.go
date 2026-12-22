@@ -5,10 +5,9 @@
 // Package addon is how a feature adds itself to the server as an add-on.
 //
 // An add-on registers itself from an init function. A server links the
-// add-ons it imports, and nothing else: one in this repository lives in
-// backend/addons/<name>, and one from another repository is built into a
-// server that imports it. The registry starts empty, so a server with no
-// add-on behaves exactly as one without this package.
+// add-ons it imports, and nothing else: each lives in a repository of its
+// own, and is built into a server that imports it. The registry starts empty,
+// so a server with no add-on behaves exactly as one without this package.
 //
 // An add-on's config block is seeded, and so listed on the admin's config
 // page, like core's. Its enabled field is what turns it on: Build runs only
@@ -225,8 +224,8 @@ type Host struct {
 	LockUser func(tx *gorm.DB, userID int64) error
 	// Hooks are every registered add-on's hooks, on or off: each runs
 	// theirs in turn, in the order they registered, until one fails, as the
-	// server's own changes run them. An add-on's change the others must
-	// hear of, such as a team it deletes, runs the hook in its transaction.
+	// server's own changes run them. An add-on that makes such a change
+	// itself runs the hook in its transaction, so the others hear of it.
 	Hooks Hooks
 	// Seats are the accounts the server's license allows, and those taken.
 	Seats func(ctx context.Context) (Seats, error)

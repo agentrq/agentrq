@@ -1027,10 +1027,10 @@ paths:
         Sets the target and queues its first push. Each push is one commit that
         writes only the branch's `.agentrq/` folder: `plugin.json`, listing the
         skills as a skill import reads them; `memories/<userId>/<workspaceId>/`, the memory
-        of the owner and, in a team, of each member the workspace reads; and
-        `skills/<userId>/<name>/` for the owner's skills, `skills/<teamId>/<name>/`
-        for the team's. A missing branch starts from the default branch. After
-        that, every change to those skills or memory, a teammate's too, is
+        of the owner; and `skills/<userId>/<name>/` for the owner's skills. An
+        add-on may add the memory and skills it gives the workspace, beside
+        them. A missing branch starts from the default branch. After
+        that, every change to those skills or memory is
         pushed within seconds. Only the workspace's owner has a sync.
         GitHub pushes through the account's installation of the server's
         GitHub App on the repository's owner, which needs permission to write
@@ -3620,14 +3620,7 @@ paths:
         output, diff, added, removed}`, status being running, completed or
         failed; streamed only, never stored).
 
-        It also carries the task events of the workspaces shared with your
-        teams, as `team.task.created`, `team.task.updated`,
-        `team.task.deleted`, `team.status.updated` and `team.reply.received`,
-        each with the `teamId` it is shown in; a task in one comes as the
-        team's task list shows it, with `owner` and `sharedName`, its files linked
-        through the team's attachment route. Who reads a
-        workspace is checked at every event, so they stop as soon as it is
-        unshared or archived, or you leave the team.
+        An add-on that is on may send events of its own on it.
 
         Served by the standard-library mux rather than by Fiber, because Fiber's
         response buffering is unsuited to a stream that never ends.
@@ -3801,7 +3794,7 @@ components:
     GitSync:
       type: object
       properties:
-        enabled: { type: boolean, description: 'Whether the workspace or team workspace has a git sync; false, nothing else is set.' }
+        enabled: { type: boolean, description: 'Whether there is a git sync; false, nothing else is set.' }
         provider: { type: string, enum: [github, gitlab] }
         repo: { type: string, example: acme/agent-notes }
         branch: { type: string, example: agentrq }
@@ -3848,7 +3841,7 @@ components:
           properties:
             message: { type: string }
             code: { type: integer }
-            reason: { type: string, description: 'Set on a refusal a screen tells apart from others of its status: `teamLimit`, an account already in `teams.maxTeamsPerUser` teams.' }
+            reason: { type: string, description: 'Set on a refusal a screen tells apart from others of its status, as an add-on may name one.' }
 
     SimpleError:
       type: object
@@ -3978,9 +3971,9 @@ components:
         teamTexts:
           type: array
           description: |
-            The mission and self-learning note of each team workspace it is
-            shared into, oldest first, on a single workspace's read. The ones
-            marked in use are what its agent gets in place of its own.
+            The missions and self-learning notes an add-on gives the
+            workspace, on a single workspace's read. The ones marked in use
+            are what its agent gets in place of its own.
           items:
             type: object
             properties:
@@ -4361,11 +4354,11 @@ components:
           description: |
             Public link to the file, readable with no session: the bucket when
             skills are kept in S3, `<base URL>/storage/skills/...` otherwise.
-            A team skill's files have none.
+            A skill an add-on keeps has none on its files.
         version:
           type: integer
           format: int64
-          description: Given for a file others write too, such as a team skill's; a save that replaces it sends it back.
+          description: Given for a file others write too; a save that replaces it sends it back.
 
     SkillImportReport:
       type: object
