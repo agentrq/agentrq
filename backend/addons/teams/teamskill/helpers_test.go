@@ -25,10 +25,10 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	entity "github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // The team skills' tests run on the server's own schema and Teams'
@@ -138,7 +138,7 @@ func migratedSQLite(t *testing.T) []byte {
 			migrated.err = err
 			return
 		}
-		migrated.err = addontest.Migrate(db)
+		migrated.err = teamtest.Migrate(db)
 		if sqlDB, err := db.DB(); err == nil {
 			_ = sqlDB.Close()
 		}

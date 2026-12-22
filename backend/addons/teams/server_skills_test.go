@@ -71,6 +71,7 @@ func TestServer_AnAgentMakesATeamSkill(t *testing.T) {
 func TestServer_TeamSkillWritesAndTheirRefusals(t *testing.T) {
 	s := serve(t, serving{config: map[string]string{"skills": "maxFiles: 2\n"}})
 	s.save(alpha, "skill://deploy", md("deploy", "Ship it."), 0)
+	bobs := s.open(bob)
 	const notes = "skill://deploy/notes.md"
 	s.save(theirs, notes, "n", 0)
 	s.refusesTool(alpha, "save", saving(notes, "m", 0), "is shared with your team, so replacing skill://deploy/notes.md needs the version you read; it is now version 1")
@@ -97,6 +98,9 @@ func TestServer_TeamSkillWritesAndTheirRefusals(t *testing.T) {
 	// beta, shared into docs, does not reach backend's.
 	s.refusesTool(beta, "save", saving("skill://deploy/x.md", "x", 0), `skill "deploy" does not exist yet`)
 	s.wantBlobs("after the refusals", 2, 0)
+	// A page is told of a skill, not of each of its files.
+	s.save(theirs, "skill://last", md("last", "d"), 0)
+	bobs.wait("team.skill.created@core")
 }
 
 // Past the cap, an agent is told to improve a skill instead; a name the team
@@ -248,6 +252,9 @@ func TestServer_TeamSkillsOnTheTeamsPage(t *testing.T) {
 	if got := s.ok(alice, "GET", guide, ""); at(got, "file", "content") != "g" {
 		t.Errorf("Alice reads guide.md as %v", got)
 	}
+	if got := s.ok(alice, "GET", skillsPath(backend, one+"/files/"), ""); at(got, "file", "path") != "SKILL.md" {
+		t.Errorf("no path reads %v, want SKILL.md", got)
+	}
 	s.refuses(alice, "POST", skillsPath(backend, ""), `{"content":"x"}`, http.StatusUnprocessableEntity, "frontmatter")
 
 	for _, c := range []struct {
@@ -317,6 +324,9 @@ func TestServer_ImportingTeamSkills(t *testing.T) {
 	}
 	if k := s.teamSkill("deploy"); at(k, "sourceType") != "github" || at(k, "description") != "Imported deploy." || at(k, "locallyModified") != false {
 		t.Errorf("the overwritten deploy is %v", k)
+	}
+	if text, _ := s.tool(alpha, "load", map[string]any{"uri": "skill://deploy"}); !strings.Contains(text, md("deploy", "Imported deploy.")) {
+		t.Errorf("the overwritten deploy reads %s", text)
 	}
 	s.save(alpha, "skill://review/notes.md", "n", 0)
 	if k := s.teamSkill("review"); at(k, "sourceType") != "github" || at(k, "locallyModified") != true {

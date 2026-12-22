@@ -20,16 +20,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 func handoverDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := oldServerDB(t)
 	if err := db.AutoMigrate(&model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +57,9 @@ func TestMigrateHandsTheTeamSkillsOver(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var team []teammodel.TeamSkill
+	var team []handedOverTeamSkill
 	db.Order("id").Find(&team)
-	want := []teammodel.TeamSkill{
+	want := []handedOverTeamSkill{
 		{ID: 1, TeamWorkspaceID: 50, Name: "deploy", Description: "Ship it.", SourceType: "github", SourceRepo: "o/r",
 			SourceRef: "main", SourceCommit: "abc", SourcePath: "deploy", LocallyModified: true, FileCount: 2, TotalBytes: 9, CreatedAt: t0, UpdatedAt: t0},
 		{ID: 2, TeamWorkspaceID: 52, Name: "deploy", SourceType: "manual", CreatedAt: t0, UpdatedAt: t0},
@@ -74,7 +70,7 @@ func TestMigrateHandsTheTeamSkillsOver(t *testing.T) {
 	if !reflect.DeepEqual(team, want) {
 		t.Errorf("team skills\n%+v\nwant\n%+v", team, want)
 	}
-	var files []teammodel.TeamSkillFile
+	var files []handedOverTeamSkillFile
 	db.Order("id").Find(&files)
 	if got := fileList(files); got != "11:1:SKILL.md:5:s1:t-50/skill-1/a:3 12:1:notes.md:4:s2:t-50/skill-1/b:1" {
 		t.Errorf("team skill files %s", got)
@@ -94,7 +90,7 @@ func TestMigrateHandsTheTeamSkillsOver(t *testing.T) {
 	}
 }
 
-func fileList(files []teammodel.TeamSkillFile) string {
+func fileList(files []handedOverTeamSkillFile) string {
 	out := make([]string, len(files))
 	for i, f := range files {
 		out[i] = fmt.Sprintf("%d:%d:%s:%d:%s:%s:%d", f.ID, f.SkillID, f.Path, f.SizeBytes, f.SHA256, f.StorageID, f.Version)
@@ -106,19 +102,19 @@ func fileList(files []teammodel.TeamSkillFile) string {
 // moving nothing.
 func TestMigrateRefusesATeamSkillHandedOverTwice(t *testing.T) {
 	db := handoverDB(t)
-	if err := db.AutoMigrate(&teammodel.TeamSkill{}, &teammodel.TeamSkillFile{}); err != nil {
+	if err := db.AutoMigrate(&handedOverTeamSkill{}, &handedOverTeamSkillFile{}); err != nil {
 		t.Fatal(err)
 	}
 	db.Create(&model.Skill{ID: 1, TeamWorkspaceID: 50, Name: "deploy"})
 	db.Create(&model.SkillFile{ID: 11, SkillID: 1, Path: "SKILL.md"})
-	db.Create(&teammodel.TeamSkill{ID: 1, TeamWorkspaceID: 50, Name: "deploy"})
+	db.Create(&handedOverTeamSkill{ID: 1, TeamWorkspaceID: 50, Name: "deploy"})
 	if err := handOverTeamSkills(db); err == nil || !strings.Contains(err.Error(), "hand the team skills over") {
 		t.Fatalf("handover = %v, want a refusal", err)
 	}
 	var left, leftFiles, moved, listed int64
 	db.Model(&model.Skill{}).Count(&left)
 	db.Model(&model.SkillFile{}).Count(&leftFiles)
-	db.Model(&teammodel.TeamSkillFile{}).Count(&moved)
+	db.Model(&handedOverTeamSkillFile{}).Count(&moved)
 	db.Model(&teamSkillFileMove{}).Count(&listed)
 	if left != 1 || leftFiles != 1 || moved != 0 || listed != 0 {
 		t.Errorf("a refused handover left %d skills, %d files, moved %d files, listed %d", left, leftFiles, moved, listed)
@@ -150,16 +146,44 @@ func TestMigrateHandsNothingOver(t *testing.T) {
 	}
 }
 
-// The tables the handover makes are the add-on's, column for column and
-// index for index: a server without Teams makes them, and Teams takes them
-// over as they are.
-func TestTheHandedOverTablesAreTheAddOns(t *testing.T) {
-	for _, c := range []struct{ core, addOn any }{
-		{handedOverTeamSkill{}, teammodel.TeamSkill{}},
-		{handedOverTeamSkillFile{}, teammodel.TeamSkillFile{}},
+// The tables the handover makes are the Teams add-on's as it had them when
+// its skills left the server's: a server without Teams makes them, and Teams
+// takes them over as they are, adding what it has added since. A test of
+// Teams' holds its tables to these lines.
+func TestTheHandedOverTables(t *testing.T) {
+	for want, m := range map[string]any{
+		`table addon_teams_skills
+column created_at time size=0 pk=false notnull=false default=""
+column description varchar(1024) size=0 pk=false notnull=false default=""
+column file_count int size=64 pk=false notnull=false default=""
+column id int size=64 pk=true notnull=false default=""
+column locally_modified bool size=0 pk=false notnull=false default=""
+column name varchar(64) size=0 pk=false notnull=false default=""
+column source_commit varchar(40) size=0 pk=false notnull=false default=""
+column source_path varchar(255) size=0 pk=false notnull=false default=""
+column source_ref varchar(255) size=0 pk=false notnull=false default=""
+column source_repo varchar(255) size=0 pk=false notnull=false default=""
+column source_type varchar(16) size=0 pk=false notnull=false default=""
+column team_workspace_id int size=64 pk=false notnull=true default=""
+column total_bytes int size=64 pk=false notnull=false default=""
+column updated_at time size=0 pk=false notnull=false default=""
+index idx_addon_teams_skills_team_workspace_id  team_workspace_id@10
+index uk_addon_teams_skills_team_workspace_id_name UNIQUE team_workspace_id@1,name@2`: handedOverTeamSkill{},
+		`table addon_teams_skill_files
+column created_at time size=0 pk=false notnull=false default=""
+column id int size=64 pk=true notnull=false default=""
+column path varchar(255) size=0 pk=false notnull=false default=""
+column sha256 varchar(64) size=0 pk=false notnull=false default=""
+column size_bytes int size=64 pk=false notnull=false default=""
+column skill_id int size=64 pk=false notnull=false default=""
+column storage_id varchar(64) size=0 pk=false notnull=false default=""
+column updated_at time size=0 pk=false notnull=false default=""
+column version int size=64 pk=false notnull=true default="1"
+index idx_addon_teams_skill_files_skill_id  skill_id@10
+index uk_addon_teams_skill_files_skill_id_path UNIQUE skill_id@1,path@2`: handedOverTeamSkillFile{},
 	} {
-		if got, want := tableShape(t, c.core), tableShape(t, c.addOn); got != want {
-			t.Errorf("%T is\n%s\nthe add-on's %T is\n%s", c.core, got, c.addOn, want)
+		if got := tableShape(t, m); got != want {
+			t.Errorf("%T is\n%s\nwant\n%s", m, got, want)
 		}
 	}
 }

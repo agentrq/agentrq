@@ -156,3 +156,24 @@ func TestServer_ATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 		t.Errorf("a plain save in no team: %s", got)
 	}
 }
+
+// The workspace's tools tell its agent of the team in Teams' words: where a
+// new skill goes, that a team skill is replaced on the version read, and
+// whose memory the index lists.
+func TestServer_TheToolsTellOfTheTeam(t *testing.T) {
+	s := serve(t, serving{})
+	agent := s.Agent(alice, alpha)
+	for _, c := range []struct{ tool, action, says string }{
+		{"skills", "save", "A new skill belongs to the account and is turned on in this workspace, except in a workspace shared into a team workspace, where it is the team's unless team is false. A team skill's file is replaced only on the version load showed."},
+		{"skills", "save", "  version              integer  The version skills load showed for this file. Needed to replace a file of a skill shared with your team, so nobody's change is lost; leave it out to add a new file.\n" +
+			"  team                 boolean  For a new skill only. A new skill in a workspace shared into a team workspace is the team's, for every teammate's agent to use and improve; false keeps it this account's.\n" +
+			"  teamWorkspace        string   For a new skill only: the team workspace it belongs to, by name. Needed when this workspace is shared into more than one.\n"},
+		{"memory", "load", "In a workspace shared with a team the index lists each member's memory as <workspaceId>/memory.md, which this reads."},
+		{"memory", "save", "In a workspace shared with a team that name is refused: give your own index in full, as <workspaceId>/memory.md."},
+		{"memory", "save", "In a workspace shared with a team, memory.md is the team's index and saving it is refused: load <workspaceId>/memory.md, the one the index marks as yours, and save under that full name with the version it shows."},
+	} {
+		if text, refused := agent.Tool(c.tool, "help", map[string]any{"topic": c.action}); refused || !strings.Contains(text, c.says) {
+			t.Errorf("%s %s's help does not say %q:\n%s", c.tool, c.action, c.says, text)
+		}
+	}
+}

@@ -22,8 +22,8 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // pages are the users' open pages, as a host's Live, Listening and
@@ -115,7 +115,7 @@ func teamStreamDBs(t *testing.T) map[string]*gorm.DB {
 		dbs["postgres"] = openDB(t, postgres.Open(freshPostgres(t, dsn)))
 	}
 	for _, db := range dbs {
-		if err := addontest.Migrate(db); err != nil {
+		if err := teamtest.Migrate(db); err != nil {
 			t.Fatal(err)
 		}
 	}

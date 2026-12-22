@@ -309,7 +309,8 @@ pages, sidebar sections, settings parts and WebMCP additions, goes in its
 Two packages are for an add-on's tests, in this repository or another:
 
 - `backend/addon/addontest` makes the server's own tables in a test database,
-  for a test of the add-on's queries.
+  for a test of the add-on's queries. The test makes the add-on's, and those
+  of an add-on it reads: Teams' are `addons/teams/teamtest`'s to make.
 - `backend/addon/servertest` starts the whole server in the test, with the
   add-ons it names on, for a test of what the server answers:
 
@@ -326,9 +327,9 @@ Two packages are for an add-on's tests, in this repository or another:
 
   `Options.Config` sets config blocks, and `Options.Postgres` runs the server
   on a new database of the Postgres `AGENTRQ_TEST_POSTGRES_DSN` names,
-  skipping the test when it names none. `FailDB` makes a statement fail, and
-  `Log` is what the server logged. A call to any other host fails the test.
-  Such tests cannot run in parallel.
+  skipping the test when it names none. `FailDB` makes a statement fail, by
+  its table, its kind or its SQL, and `Log` is what the server logged. A call
+  to any other host fails the test. Such tests cannot run in parallel.
 
 ## In this repository
 

@@ -105,3 +105,7 @@ on `/admin/config`. Nothing is registered yet.
   still read both, so swapping them per test is a race under `-race`, which
   add-on repositories run. `FailDB`'s callbacks go in before `app.New` for
   the same reason: the server's start-up backfills are already querying.
+- **Core's own tests name no add-on**: what an add-on gives is a stand-in's
+  (`groupSkills` in `internal/app`), so an add-on can leave this repository
+  without them. The team tables' moves are core's for good, and tested on
+  the old tables written out, with no add-on linked.
