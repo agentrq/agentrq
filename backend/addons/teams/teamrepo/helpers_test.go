@@ -21,8 +21,8 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // The store's tests run on the server's own schema and Teams' (addontest),
@@ -149,7 +149,7 @@ func teamDBs(t *testing.T) map[string]*gorm.DB {
 		}
 		t.Cleanup(func() { admin.Exec("DROP DATABASE " + name + " WITH (FORCE)") })
 		db := openTeamDB(t, postgres.Open(dsn+" dbname="+name))
-		if err := addontest.Migrate(db); err != nil {
+		if err := teamtest.Migrate(db); err != nil {
 			t.Fatalf("postgres: migrate: %v", err)
 		}
 		dbs["postgres"] = db
@@ -182,7 +182,7 @@ func migratedSQLite(t *testing.T) []byte {
 			migrated.err = err
 			return
 		}
-		migrated.err = addontest.Migrate(db)
+		migrated.err = teamtest.Migrate(db)
 		if sqlDB, err := db.DB(); err == nil {
 			_ = sqlDB.Close()
 		}

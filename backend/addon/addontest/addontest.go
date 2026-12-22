@@ -8,15 +8,13 @@ package addontest
 import (
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 // Migrate creates the server's own tables in db, as the server migrates
 // them, so an add-on that reads or writes them is tested on what they are,
-// and a change to them that it does not follow fails its tests. The Teams
-// add-on's tables are made too: every server built from this repository
-// links Teams, so an add-on may read them.
+// and a change to them that it does not follow fails its tests. An add-on's
+// own tables, and those of an add-on it reads, are for the test to make.
 func Migrate(db *gorm.DB) error {
-	return db.AutoMigrate(append(model.Migrated(), teammodel.Models()...)...)
+	return db.AutoMigrate(model.Migrated()...)
 }

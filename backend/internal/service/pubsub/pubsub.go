@@ -47,6 +47,9 @@ type (
 		channel chan any
 		ctx     context.Context
 		cancel  context.CancelFunc
+		// sending are the sends to channel under way. One is added under the
+		// pubsub's lock, while the subscriber is in it.
+		sending *sync.WaitGroup
 	}
 
 	pubsubConfig struct {
@@ -117,9 +120,9 @@ func (c *service) Delete(ctx context.Context, req DeletePubSubRequest) error {
 
 	pubsub.mutex.Lock()
 	for _, s := range pubsub.subscribers {
-		s.cancel()
-		close(s.channel)
+		s.end()
 	}
+	pubsub.subscribers = nil
 	c.pubsubs.Delete(req.ID)
 	pubsub.mutex.Unlock()
 	return nil
@@ -167,6 +170,7 @@ func (c *service) Subscribe(ctx context.Context, req SubscribeRequest) (*Subscri
 		id:      id,
 		ctx:     freshCtx,
 		cancel:  freshCancel,
+		sending: &sync.WaitGroup{},
 	}
 
 	pubsub.mutex.Lock()
@@ -205,9 +209,7 @@ func (c *service) Unsubscribe(ctx context.Context, req UnsubscribeRequest) error
 	pubsub.mutex.Lock()
 	for i := 0; i < len(pubsub.subscribers); i++ {
 		if pubsub.subscribers[i].id == req.ID {
-			ch, cancel := pubsub.subscribers[i].channel, pubsub.subscribers[i].cancel
-			defer close(ch)
-			defer cancel()
+			defer pubsub.subscribers[i].end()
 
 			pubsub.subscribers[i], pubsub.subscribers[len(pubsub.subscribers)-1] = pubsub.subscribers[len(pubsub.subscribers)-1], pubsub.subscribers[i]
 			pubsub.subscribers = pubsub.subscribers[0 : len(pubsub.subscribers)-1]
@@ -244,6 +246,9 @@ func (c *service) publish(id int64, e any) (int, error) {
 	pubsub.mutex.RLock()
 	subscribers := make([]subscriber, len(pubsub.subscribers))
 	copy(subscribers, pubsub.subscribers)
+	for _, s := range subscribers {
+		s.sending.Add(1)
+	}
 	pubsub.mutex.RUnlock()
 
 	go func(e any, subscribers []subscriber) {
@@ -255,14 +260,7 @@ func (c *service) publish(id int64, e any) (int, error) {
 			wg.Add(1)
 			go func(s subscriber) {
 				defer wg.Done()
-
-				defer func() {
-					if r := recover(); r != nil {
-						zlog.Warn().
-							Int64("subscriber_id", s.id).
-							Msg(_logPrefix + "recovered from panic (likely send on closed channel)")
-					}
-				}()
+				defer s.sending.Done()
 
 				err := publishWithTimeout(opCtx, s.ctx, s.channel, e)
 				if err != nil {
@@ -278,6 +276,14 @@ func (c *service) publish(id int64, e any) (int, error) {
 }
 
 // utility functions
+
+// end ends a subscriber no longer in its pubsub: a send still waiting for it
+// gives up, and only then is its channel closed.
+func (s subscriber) end() {
+	s.cancel()
+	s.sending.Wait()
+	close(s.channel)
+}
 
 func publishWithTimeout(
 	opCtx context.Context, // For operation timeout

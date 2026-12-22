@@ -118,7 +118,7 @@ func TestAnAddOnOnTheServer(t *testing.T) {
 			}
 
 			s.FailDB(func(op string, tx *gorm.DB) error {
-				if op == "query" && tx.Statement.Table == "addon_probe_notes" {
+				if op == "query" && tx.Statement.Table == "addon_probe_notes" && strings.Contains(tx.Statement.SQL.String(), "user_id") {
 					return errors.New("injected")
 				}
 				return nil

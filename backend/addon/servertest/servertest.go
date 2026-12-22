@@ -43,6 +43,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/callbacks"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/app"
@@ -211,7 +212,10 @@ func (s *Server) watchDB() {
 			s.mu.Lock()
 			fail := s.fail
 			s.mu.Unlock()
-			if fail != nil {
+			if fail != nil && !tx.DryRun { // a subquery's is made for the text of it alone
+				if op == "query" || op == "row" {
+					callbacks.BuildQuerySQL(tx) // as gorm does next, unless it is there
+				}
 				if err := fail(op, tx); err != nil {
 					_ = tx.AddError(err)
 				}
@@ -234,9 +238,10 @@ func (s *Server) watchDB() {
 
 // FailDB asks when, before each statement on the server's database, for the
 // error it fails with; nil lets it run. op is gorm's word for it: create,
-// query, update, delete, row (Scan and Rows) or raw (Exec), and
-// tx.Statement.Table its table. Statements ask at once, from the server's own
-// work and the test's too. A nil when stops the failures.
+// query, update, delete, row (Scan and Rows) or raw (Exec). tx.Statement.Table
+// is its table, and tx.Statement.SQL the statement of a read or of a raw one.
+// Statements ask at once, from the server's own work and the test's too. A nil
+// when stops the failures.
 func (s *Server) FailDB(when func(op string, tx *gorm.DB) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
