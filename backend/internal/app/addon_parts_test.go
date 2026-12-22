@@ -461,8 +461,8 @@ func TestAddOnPartsOfEachServer(t *testing.T) {
 		{name: "b"},
 		{name: "c", parts: addon.Parts{Messages: hear("c"), WorkspaceGet: addon.WorkspaceGet{Text: text}}},
 	}
-	all := []addon.AddOn{{Name: "a"}, {Name: "b", Hooks: addon.Hooks{TeamDeleting: func(*gorm.DB, int64) error { return nil }}}, {Name: "c"}}
-	if hooks := addOnHooks(all); len(hooks) != 3 || hooks[1].TeamDeleting == nil {
+	all := []addon.AddOn{{Name: "a"}, {Name: "b", Hooks: addon.Hooks{WorkspaceDeleted: func(*gorm.DB, int64) error { return nil }}}, {Name: "c"}}
+	if hooks := addOnHooks(all); len(hooks) != 3 || hooks[1].WorkspaceDeleted == nil {
 		t.Errorf("hooks %+v", hooks)
 	}
 	c := addOnCrud(built)

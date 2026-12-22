@@ -27,10 +27,6 @@ type hookSet struct {
 	workspaceDeleting []func(*gorm.DB, int64, int64, time.Time) error
 	workspaceDeleted  []func(*gorm.DB, int64) error
 	workspaceIDReset  []func(*gorm.DB, int64, int64, int64) error
-	teamDeleting      []func(*gorm.DB, int64) error
-	memberLeaving     []func(*gorm.DB, int64, int64, int64, time.Time) error
-	workspaceUnshared []func(*gorm.DB, int64, int64, int64, time.Time) error
-	panoDocUnshared   []func(*gorm.DB, int64, int64) error
 	panoDocDeleted    []func(*gorm.DB, int64) error
 }
 
@@ -54,10 +50,6 @@ func hookSetOf(all []addon.Hooks) hookSet {
 		s.workspaceDeleting = withHook(s.workspaceDeleting, h.WorkspaceDeleting)
 		s.workspaceDeleted = withHook(s.workspaceDeleted, h.WorkspaceDeleted)
 		s.workspaceIDReset = withHook(s.workspaceIDReset, h.WorkspaceIDReset)
-		s.teamDeleting = withHook(s.teamDeleting, h.TeamDeleting)
-		s.memberLeaving = withHook(s.memberLeaving, h.MemberLeaving)
-		s.workspaceUnshared = withHook(s.workspaceUnshared, h.WorkspaceUnshared)
-		s.panoDocUnshared = withHook(s.panoDocUnshared, h.PanoDocUnshared)
 		s.panoDocDeleted = withHook(s.panoDocDeleted, h.PanoDocDeleted)
 	}
 	return s
@@ -91,22 +83,6 @@ func Hooks() addon.Hooks {
 		},
 		WorkspaceIDReset: func(tx *gorm.DB, userID, oldID, newID int64) error {
 			return runHooks(hooks.workspaceIDReset, func(f func(*gorm.DB, int64, int64, int64) error) error { return f(tx, userID, oldID, newID) })
-		},
-		TeamDeleting: func(tx *gorm.DB, teamID int64) error {
-			return runHooks(hooks.teamDeleting, func(f func(*gorm.DB, int64) error) error { return f(tx, teamID) })
-		},
-		MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
-			return runHooks(hooks.memberLeaving, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
-				return f(tx, teamID, callerID, userID, at)
-			})
-		},
-		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
-			return runHooks(hooks.workspaceUnshared, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
-				return f(tx, teamID, workspaceID, userID, at)
-			})
-		},
-		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
-			return runHooks(hooks.panoDocUnshared, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) })
 		},
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {
 			return runHooks(hooks.panoDocDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, docID) })

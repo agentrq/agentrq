@@ -81,8 +81,8 @@
  *   blocks, see `addOnWebMCP` below.
  *
  * An add-on may keep a registry of its own that other add-ons fill, under a
- * key of their objects core does not read: Teams' is `teams`
- * (addons/teams/README.md). It reads the others from src/addOnRegistry.js,
+ * key of their objects core does not read: Teams' is `teams`. It reads the
+ * others from src/addOnRegistry.js,
  * which holds the bundle and which add-ons are on.
  */
 import inRepo from '../addons/index.js'

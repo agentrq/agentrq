@@ -23,21 +23,18 @@ never 3000/5173, so a dev server you are already running is left alone. If
 something is already listening on those ports, it is reused instead, except
 under `CI`.
 
-On Postgres 18, with docker: `./postgres.sh teams.spec.js` builds the
+On Postgres 18, with docker: `./postgres.sh forks.spec.js` builds the
 server and runs the specs named, or all of them, in a container beside a
 Postgres one, on a fresh database each run.
 
-Run some of the specs by naming them: `npx playwright test escape teams`.
+Run some of the specs by naming them: `npx playwright test escape forks`.
 
 ## Add-ons' specs
 
-An add-on in this repository keeps its specs with its server code, in
-`backend/addons/<name>/qa/*.spec.js`, so its folder carries them if it moves
-to another repository. `playwright.config.js` runs them with the specs in
-`tests/`, against the same servers. They import `lib/` from here by relative
-path (`../../../../qa/lib/fixtures.js`), and a `package.json` beside them
-marks them as ES modules, as this folder's does. The Teams add-on's are
-listed in [its notes](../backend/addons/teams/NOTES.md#end-to-end-checks).
+An add-on's repository runs its specs with this rig: its Playwright config
+imports `playwright.config.js` from here, points `testDir` and `testMatch` at
+its own specs, and gives the backend its settings (`QA_BACKEND_CMD` is the
+server built with the add-on in). The specs import `lib/` from here.
 
 ## What it covers
 
@@ -58,7 +55,7 @@ listed in [its notes](../backend/addons/teams/NOTES.md#end-to-end-checks).
 | `diagrams.spec.js` | A message's ```` ```mermaid ```` diagram and ```` ```math ```` equation are drawn by the web app itself, in sandboxed frames, and a broken equation shows KaTeX's reason above its TeX. The Code switch shows the source, Copy carries it, and Expand opens the drawing wide in a dialog that Escape closes. |
 | `html-preview.spec.js` | An HTML file on a task, or linked from a Pano doc, is shown in a sandboxed preview: it draws and its script runs, but the app, its storage and the network are out of its reach, even by navigating itself. Its in-page links scroll; a link out of it does nothing. It opens in full screen at every size, and one click closes it. A very long file name leaves the buttons on screen. |
 | `skills.spec.js` | The skills tab lists the account's skills, with the workspace ticked for an import. An import the server refuses shows the server's own reason. The sidebar's Skills link opens the account's Skills page. |
-| `pro-entries.spec.js` | On a server without Teams or Projects (its `/auth/user` answer changed to lack them), core's Me \| Team switch shows Me, and its Team side opens a note on AgentRQ Pro with a mail link; a Projects row tagged Pro opens another. A server with Teams draws its own switch, one with it off neither, and an older server that sends no `linkedAddons` no Pro entry. |
+| `pro-entries.spec.js` | On a server without Teams or Projects, core's Me \| Team switch shows Me, and its Team side opens a note on AgentRQ Pro with a mail link; a Projects row tagged Pro opens another. One that has Teams but turned off draws neither switch, and an older server that sends no `linkedAddons` no Pro entry. |
 | `github-connect.spec.js` | With the server's GitHub App set up, the Skills tab offers Connect GitHub, linking to the app's install page with a state for the return. A return whose state was made for another account is refused (422), and the callback page says so. |
 
 Every test also fails if the page made an API call that failed, or logged a

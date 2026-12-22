@@ -22,10 +22,15 @@ const { createAgentRQApp } = await import('../src/app')
 describe('the shell parts\' guards', () => {
   it('runs a part\'s guards, and passes over a part with none', async () => {
     const visited = vi.fn()
-    addShellParts([{ name: 'bare' }, { name: 'seen', visited }])
+    const landing = vi.fn((to) => (to.path === '/workflows' ? '/events' : undefined))
+    addShellParts([{ name: 'bare' }, { name: 'seen', visited, landing }])
     const { router } = createAgentRQApp({ history: createMemoryHistory() })
     await router.push('/settings')
     expect(router.currentRoute.value.path).toBe('/settings')
     expect(visited).toHaveBeenCalledWith(expect.objectContaining({ path: '/settings' }))
+    // A page it sends elsewhere is never visited.
+    await router.push('/workflows')
+    expect(router.currentRoute.value.path).toBe('/events')
+    expect(visited.mock.calls.map(([to]) => to.path)).toEqual(['/settings', '/events'])
   })
 })

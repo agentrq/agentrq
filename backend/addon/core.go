@@ -47,23 +47,6 @@ type Hooks struct {
 	// WorkspaceIDReset moves what userID's workspace oldID made, in the
 	// add-on's tables, to newID.
 	WorkspaceIDReset func(tx *gorm.DB, userID, oldID, newID int64) error
-	// TeamDeleting, MemberLeaving, WorkspaceUnshared and PanoDocUnshared
-	// are deprecated: use the hooks Teams' own list takes (teams.AddHooks).
-	// Teams' changes still run them, after that list and in the same
-	// transaction, until a later release removes them. A deleted Pano doc
-	// runs PanoDocDeleted, then PanoDocUnshared with teamID 0, as before.
-	//
-	// TeamDeleting runs before a team's rows go.
-	TeamDeleting func(tx *gorm.DB, teamID int64) error
-	// MemberLeaving runs once userID is out of the team, which they left or
-	// callerID removed them from, before their shares go.
-	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
-	// WorkspaceUnshared runs when a workspace stops being shared with a
-	// team, or its tasks, shared until then, are held back from the team.
-	WorkspaceUnshared func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error
-	// PanoDocUnshared runs when a Pano doc leaves a team, or every team, as
-	// it is deleted, when teamID is 0.
-	PanoDocUnshared func(tx *gorm.DB, teamID, docID int64) error
 	// PanoDocDeleted follows a Pano doc deleted, after its row is gone,
 	// whose lock an add-on's link to it may wait on.
 	PanoDocDeleted func(tx *gorm.DB, docID int64) error

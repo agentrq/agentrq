@@ -127,7 +127,7 @@ Several workspaces, a team workspace's included, can sync to the same branch. Ea
 - A failed push shows on the tab and is tried again on the next change and at server start. When the host rate limits, pushes for that account wait as long as it asks.
 - The tab, and each host in it, shows only once an admin has turned that host's app on.
 
-A team workspace's skills push the same way, from the team workspace's own settings: see [Teams](../backend/addons/teams/README.md#team-skills).
+With Teams, part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro), a team workspace's skills push the same way, from the team workspace's own settings.
 
 ## Turning a skill on and off
 
@@ -139,7 +139,7 @@ It is one skill wherever it is on, not a copy, so an edit made from any workspac
 
 ## Skills from your team
 
-With the Teams add-on on, team workspaces own skills that their members' agents read and improve: see [Teams](../backend/addons/teams/README.md#team-skills).
+With Teams, part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro), team workspaces own skills that their members' agents read and improve.
 
 ## Skills from before
 

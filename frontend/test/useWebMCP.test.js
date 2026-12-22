@@ -298,23 +298,6 @@ describe('the navigate tool\'s map of the interface', () => {
     '/sessions/s1',
     '/extensions',
     '/extensions/acme/home',
-    '/team/new',
-    '/teams/tm1/analytics',
-    '/teams/tm1/pano',
-    '/teams/tm1/pano/d1',
-    '/teams/tm1/settings?tab=members',
-    '/teams/tm1/team-workspaces/t1/settings?tab=git',
-    '/teams/tm1',
-    '/teams/tm1/tasks/active',
-    '/teams/tm1/tasks/active/ws1/t1',
-    '/teams/tm1/tasks/scheduled/ws1/t1/instances',
-    '/teams/tm1/workspaces/ws1',
-    '/teams/tm1/workspaces/ws1/tasks/t1',
-    '/teams/tm1/kanban',
-    '/teams/tm1/kanban/chat/ws1/t1',
-    '/teams/tm1/skills',
-    '/teams/tm1/skills/tdd',
-    '/invitations',
     '/settings?tab=presets',
   ];
   const router = createRouter({ history: createMemoryHistory(), routes });
@@ -342,20 +325,5 @@ describe('the navigate tool\'s map of the interface', () => {
       '?filter=', '?tab=', 'memories', 'danger', 'analytics', 'settings', 'pano']) {
       expect(description).toContain(word);
     }
-  });
-
-  // An add-on's pages are named only while it is on: Teams' here.
-  it('names Teams\' pages while Teams is on, and none while it is off', async () => {
-    const { default: teams } = await import('../addons/teams/index.js');
-    const words = ['sharing', '/teams/<id>', '/team/new', '/invitations'];
-    const described = async (addOns) => {
-      const ctx = { registerTool: vi.fn().mockResolvedValue(undefined) };
-      await connectWebMCP({ api: {}, router: routerAt({ path: '/' }), context: ctx, addOns });
-      return navigateTool(ctx).description;
-    };
-    const on = await described([teams]);
-    for (const word of words) expect(on).toContain(word);
-    const off = await described([]);
-    for (const word of words) expect(off).not.toContain(word);
   });
 });

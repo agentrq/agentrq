@@ -31,10 +31,7 @@ trap 'rm -rf "$out"' EXIT
 # The hook specs upload the built-in hooks; the container has no Go to build them.
 (cd "$repo" && make wasm-hooks >/dev/null)
 
-# The add-ons' specs too, each in its backend/addons/<name>/qa.
-addon_specs=$(cd "$repo" && ls -d backend/addons/*/qa 2>/dev/null || true)
-# shellcheck disable=SC2086 # split on purpose: a word per folder
-tar c -C "$repo" --exclude=frontend/dist --exclude=frontend/node_modules/.vite --exclude=qa/test-results frontend qa wasm-hooks/dist $addon_specs -C "$out" agentrq-server |
+tar c -C "$repo" --exclude=frontend/dist --exclude=frontend/node_modules/.vite --exclude=qa/test-results frontend qa wasm-hooks/dist -C "$out" agentrq-server |
   docker run -i --rm --network "$net" --ipc=host \
     -e CI=1 -e QA_POSTGRES_HOST="$pg" -e QA_BACKEND_CMD=/src/agentrq-server -e QA_WASM_HOOKS_BUILT=1 -e QA_SERVER_LOGS="${QA_SERVER_LOGS:-}" \
     "mcr.microsoft.com/playwright:v$playwright-noble" sh -c "

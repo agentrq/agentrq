@@ -9,63 +9,8 @@ import * as api from '../src/api';
 import { MIN_FORK_VERSION } from '../src/composables/useMachineFormat';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import { routes } from '../src/app';
-import { registeredAddOns } from '../src/addons';
 import { boards } from './addOnFixture.js';
-
-/**
- * An input carrying every field any tool asks for, so one object can drive the
- * whole catalogue. Tools destructure what they need and ignore the rest.
- */
-const EVERY_FIELD = {
-  workspaceId: 'ws1',
-  taskId: 't1',
-  destinationWorkspaceId: 'ws2',
-  eventId: 'e1',
-  triggerId: 'tr1',
-  workflowId: 'wf1',
-  modelId: 'gemini-2.5-pro',
-  effort: 'high',
-  stepId: 'st1',
-  requestId: 'req1',
-  path: '/events',
-  name: 'a name',
-  content: 'some content',
-  title: 'a title',
-  body: 'a body',
-  text: 'some text',
-  description: 'a description',
-  status: 'ongoing',
-  assignee: 'agent',
-  behavior: 'allow',
-  action: 'accept',
-  content: { answer: 'yes' },
-  order: 3,
-  allowAllCommands: true,
-  cronSchedule: '0 9 * * *',
-  channelId: 'C1',
-  channelName: 'general',
-  payloadGuidelines: 'what to send',
-  startEventId: 'e0',
-  emitEventId: 'e2',
-  includeArchived: true,
-  range: '30d',
-  token: 'tok',
-};
-
-/** An API stand-in that records what the catalogue asked of it. */
-function recordingApi() {
-  const calls = [];
-  const stub = new Proxy(
-    {},
-    {
-      get: (_target, method) => (...args) => {
-        calls.push({ method, args });
-        return Promise.resolve({ ok: true });
-      },
-    }
-  );
-  return { stub, calls };
-}
+import { EVERY_FIELD, calledBy, catalogueRules, recordingApi } from './webmcpRules.js';
 
 const build = (overrides = {}) =>
   createToolCatalogue({
@@ -87,8 +32,10 @@ describe('the catalogue with no add-on on', () => {
 });
 
 describe('the catalogue as a whole', () => {
-  // Every add-on in the bundle on: the limits are the whole announcement's.
-  const catalogue = build({ addOns: registeredAddOns() });
+  // An add-on's tools are held to the same.
+  const catalogue = build({ addOns: [boards] });
+
+  it.each(catalogueRules)('%s', (_what, check) => check(catalogue));
 
   it('offers a substantial set of tools', () => {
     expect(catalogue.length).toBeGreaterThan(40);
@@ -100,56 +47,6 @@ describe('the catalogue as a whole', () => {
     for (const name of ['listMachines', 'getMachine']) {
       const t = catalogue.find((c) => c.name === name);
       expect(t.description, name).toContain(`older than ${MIN_FORK_VERSION} should be updated`);
-    }
-  });
-
-  it('names every tool exactly once', () => {
-    const names = catalogue.map((t) => t.name);
-
-    expect(new Set(names).size).toBe(names.length);
-  });
-
-  it('describes every tool well enough for an agent to choose it', () => {
-    for (const t of catalogue) {
-      expect(t.name, `${t.name} name`).toMatch(/^[a-zA-Z][a-zA-Z0-9_]*$/);
-      expect(t.description.length, `${t.name} description`).toBeGreaterThan(20);
-      expect(typeof t.execute, `${t.name} execute`).toBe('function');
-    }
-  });
-
-  // The server refuses a site's whole announcement over any of these limits
-  // (backend/internal/controller/sitetools/limits.go), so one long description
-  // silently unshares the app from every workspace.
-  it('stays within the limits the server accepts from a shared site', () => {
-    expect(catalogue.length).toBeLessThanOrEqual(256);
-    for (const t of catalogue) {
-      expect(new TextEncoder().encode(t.description).length, `${t.name} description bytes`).toBeLessThanOrEqual(1024);
-      expect(JSON.stringify(t.inputSchema).length, `${t.name} schema bytes`).toBeLessThanOrEqual(32 * 1024);
-    }
-  });
-
-  // The whole list goes in one socket frame, which the server reads up to a
-  // result's 256 KiB plus 64 KiB of envelope (sitetools/socket.go). Over it the
-  // browser's connection is dropped, and every site it shares with it.
-  it('announces the whole catalogue in one frame the server reads', () => {
-    const announced = catalogue.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations }));
-    expect(new TextEncoder().encode(JSON.stringify(announced)).length).toBeLessThanOrEqual(256 * 1024);
-  });
-
-  it('gives every tool an object schema listing its required fields', () => {
-    for (const t of catalogue) {
-      expect(t.inputSchema.type, t.name).toBe('object');
-      for (const field of t.inputSchema.required) {
-        expect(t.inputSchema.properties, `${t.name} requires ${field}`).toHaveProperty(field);
-      }
-    }
-  });
-
-  it('describes every property, since the description is what the agent reads', () => {
-    for (const t of catalogue) {
-      for (const [field, schema] of Object.entries(t.inputSchema.properties)) {
-        expect(schema.description, `${t.name}.${field}`).toBeTruthy();
-      }
     }
   });
 
@@ -218,19 +115,6 @@ describe('the catalogue as a whole', () => {
     );
   });
 
-  it('never marks a tool both read-only and consequential', () => {
-    for (const t of catalogue) {
-      expect(t.annotations.consequentialHint, t.name).toBe(!t.annotations.readOnlyHint);
-    }
-  });
-
-  it('uses camelCase field names, as every other AgentRQ surface does', () => {
-    for (const t of catalogue) {
-      for (const field of Object.keys(t.inputSchema.properties)) {
-        expect(field, `${t.name}.${field}`).not.toMatch(/_/);
-      }
-    }
-  });
 });
 
 describe('parity with the interface', () => {
@@ -319,41 +203,11 @@ describe('parity with the interface', () => {
     .map(([name]) => name)
     .filter((name) => !(name in NOT_TOOLS));
 
-  /**
-   * Drive every tool and collect which API functions the catalogue used.
-   *
-   * Twice over: some tools choose between two API calls depending on what they
-   * were given — `listTasks` is per-workspace or global — so a single input
-   * would leave one of the two branches unvisited and the parity claim
-   * unproven. The empty run is expected to throw for tools with required
-   * fields, and those throws are not what is being measured.
-   */
-  const used = (() => {
-    const { stub, calls } = recordingApi();
-    const catalogue = createToolCatalogue({
-      api: stub,
-      navigate: vi.fn().mockResolvedValue(undefined),
-      currentPage: () => ({ path: '/', params: {}, query: {} }),
-    });
-    const drive = (input) =>
-      Promise.all(catalogue.map((t) => Promise.resolve().then(() => t.execute(input, {})).catch(() => {})));
-    // A grouped tool (readTeams, manageTeam) calls one function per action,
-    // so it is driven with each action it lists, with every field and none.
-    const driveActions = () =>
-      Promise.all(
-        catalogue.flatMap((t) =>
-          (t.inputSchema.properties.action?.enum || []).flatMap((action) =>
-            [{ ...EVERY_FIELD, action }, { action }].map((input) =>
-              Promise.resolve().then(() => t.execute(input, {})).catch(() => {})
-            )
-          )
-        )
-      );
-    return drive(EVERY_FIELD)
-      .then(() => drive({}))
-      .then(driveActions)
-      .then(() => new Set(calls.map((c) => c.method)));
-  })();
+  const used = calledBy((stub) => createToolCatalogue({
+    api: stub,
+    navigate: vi.fn().mockResolvedValue(undefined),
+    currentPage: () => ({ path: '/', params: {}, query: {} }),
+  }));
 
   it.each(apiFunctions)('exposes %s', async (name) => {
     expect(await used).toContain(name);
@@ -369,28 +223,12 @@ describe('parity with the interface', () => {
 });
 
 // An add-on's REST calls (its `api`) are mirrored by its own tools, as core's
-// api.js is by the catalogue: every add-on in the bundle, and the fixture's.
-// One that fills another's registry (a key of that one's name, as the
-// fixture's `teams`) is driven with that one on.
+// api.js is by the catalogue.
 describe('parity with an add-on\'s interface', () => {
-  const addOns = [...registeredAddOns(), boards];
-  const hosts = (addOn) => registeredAddOns().filter((a) => a !== addOn && addOn[a.name]);
+  const used = calledBy((stub) => build({ api: stub, addOns: [boards] }));
 
-  async function usedBy(addOn) {
-    const { stub, calls } = recordingApi();
-    const catalogue = build({ api: stub, addOns: [...hosts(addOn), addOn] });
-    const drive = (input) => Promise.all(catalogue.map((t) => Promise.resolve().then(() => t.execute(input, {})).catch(() => {})));
-    // A grouped tool's action is driven with every field and none, as core's are.
-    const driveActions = () => Promise.all(catalogue.flatMap((t) => (t.inputSchema.properties.action?.enum || [])
-      .flatMap((action) => [{ ...EVERY_FIELD, action }, { action }]
-        .map((input) => Promise.resolve().then(() => t.execute(input, {})).catch(() => {})))));
-    await drive(EVERY_FIELD);
-    await driveActions();
-    return new Set(calls.map((c) => c.method));
-  }
-
-  it.each(addOns.flatMap((a) => Object.keys(a.api ?? {}).map((name) => [a.name, name])))('%s exposes %s', async (addOn, name) => {
-    expect(await usedBy(addOns.find((a) => a.name === addOn))).toContain(name);
+  it.each(Object.keys(boards.api))('boards exposes %s', async (name) => {
+    expect(await used).toContain(name);
   });
 });
 
