@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/golang/mock/gomock"
 	"gorm.io/datatypes"
 )
@@ -155,8 +156,8 @@ func TestGetAttachment_LinkOnlySkipsTheFile(t *testing.T) {
 
 // A link saved at a bucket that is private now is handed out at the server.
 func TestGetAttachment_MovesALinkSavedAtTheBucket(t *testing.T) {
-	storage.MoveStoredLinks(storage.LinkMove{From: "https://s3/b", To: "https://app/storage"})
-	defer storage.MoveStoredLinks()
+	storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app/storage"})
+	defer storedlink.SetMoves()
 	e := newTestController(t)
 	task := model.Task{ID: 10, WorkspaceID: 1, Attachments: attJSON(t, entity.Attachment{ID: "a", URL: "https://s3/b/artifacts/w-1/10/a"})}
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)

@@ -15,7 +15,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 // The `at` cookie is only a header the client sends, so the middleware must
@@ -49,8 +49,8 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 	})
 
 	t.Run("a picture saved at a bucket that is private now is shown from the server", func(t *testing.T) {
-		storage.MoveStoredLinks(storage.LinkMove{From: "https://s3/b", To: "https://app/storage"})
-		defer storage.MoveStoredLinks()
+		storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app/storage"})
+		defer storedlink.SetMoves()
 		session, _ := tokens.CreateToken("user-1", "a@b.com", "A", "https://s3/b/avatars/u-1/a.png")
 		req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
 		req.AddCookie(&http.Cookie{Name: "at", Value: session})

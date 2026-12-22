@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/golang/mock/gomock"
 )
 
@@ -115,8 +116,8 @@ func TestNewOAuth2Logins(t *testing.T) {
 		t.Fatalf("logins = %+v", got)
 	}
 	// An icon saved at the bucket, private now, is shown from the server.
-	storage.MoveStoredLinks(storage.LinkMove{From: "https://s3/b", To: "https://app.example/storage"})
-	defer storage.MoveStoredLinks()
+	storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app.example/storage"})
+	defer storedlink.SetMoves()
 	p.IconURL = "https://s3/b/login-icons/0123456789abcdef"
 	if got := newOAuth2Logins("https://app.example", []auth.OAuth2Provider{p}); got[0].IconURL != "https://app.example/storage/login-icons/0123456789abcdef" {
 		t.Errorf("icon = %q", got[0].IconURL)

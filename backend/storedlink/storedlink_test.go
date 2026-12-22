@@ -2,24 +2,24 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package storage
+package storedlink
 
 import "testing"
 
 // A link saved under a moved prefix reads at the server's; any other link,
 // a sibling bucket's or another namespace's included, is left as it is.
-func TestStoredLink(t *testing.T) {
-	t.Cleanup(func() { MoveStoredLinks() })
+func TestRead(t *testing.T) {
+	t.Cleanup(func() { SetMoves() })
 	const old = "https://s3.example/b/artifacts/w-00000000001/00000000002/00000000003"
 
-	if got := StoredLink(old); got != old {
+	if got := Read(old); got != old {
 		t.Fatalf("moved with nothing set: %q", got)
 	}
 
-	MoveStoredLinks(
-		LinkMove{From: "https://s3.example/b/artifacts/", To: "https://app.example/storage/artifacts/"},
-		LinkMove{From: "https://b.s3.amazonaws.com/avatars", To: "https://app.example/storage/avatars"},
-		LinkMove{From: "", To: "https://app.example/storage/pano"},
+	SetMoves(
+		Move{From: "https://s3.example/b/artifacts/", To: "https://app.example/storage/artifacts/"},
+		Move{From: "https://b.s3.amazonaws.com/avatars", To: "https://app.example/storage/avatars"},
+		Move{From: "", To: "https://app.example/storage/pano"},
 	)
 	for in, want := range map[string]string{
 		old: "https://app.example/storage/artifacts/w-00000000001/00000000002/00000000003",
@@ -29,7 +29,7 @@ func TestStoredLink(t *testing.T) {
 		"https://app.example/storage/artifacts/x":      "https://app.example/storage/artifacts/x",
 		"": "",
 	} {
-		if got := StoredLink(in); got != want {
+		if got := Read(in); got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)
 		}
 	}
@@ -37,17 +37,17 @@ func TestStoredLink(t *testing.T) {
 	// In JSON, only a string that starts with a moved prefix moves.
 	raw := `{"url":"https://s3.example/b/artifacts/k","posterUrl":"https://b.s3.amazonaws.com/avatars/p.png","text":"see https://s3.example/b/artifacts/k"}`
 	want := `{"url":"https://app.example/storage/artifacts/k","posterUrl":"https://app.example/storage/avatars/p.png","text":"see https://s3.example/b/artifacts/k"}`
-	if got := string(StoredLinksIn([]byte(raw))); got != want {
+	if got := string(ReadIn([]byte(raw))); got != want {
 		t.Errorf("json: %s", got)
 	}
 
 	// A move with a side missing, or both the same, is no move.
-	for _, m := range []LinkMove{{From: "https://s3.example/b/artifacts", To: ""}, {From: "https://h/x/", To: "https://h/x"}} {
-		MoveStoredLinks(m)
-		if got := StoredLink(old); got != old {
+	for _, m := range []Move{{From: "https://s3.example/b/artifacts", To: ""}, {From: "https://h/x/", To: "https://h/x"}} {
+		SetMoves(m)
+		if got := Read(old); got != old {
 			t.Errorf("%+v: moved to %q", m, got)
 		}
-		if got := string(StoredLinksIn([]byte(raw))); got != raw {
+		if got := string(ReadIn([]byte(raw))); got != raw {
 			t.Errorf("%+v: json moved to %s", m, got)
 		}
 	}

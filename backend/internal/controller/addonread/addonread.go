@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -205,7 +206,7 @@ func (r Reads) PanoFile(ctx context.Context, userID, docID, fileID int64) (addon
 }
 
 func userOf(u model.User) addon.User {
-	return addon.User{ID: u.ID, Name: u.Name, Email: u.Email, Picture: u.Picture}
+	return addon.User{ID: u.ID, Name: u.Name, Email: u.Email, Picture: storedlink.Read(u.Picture)}
 }
 
 // Users is Host.Users.
