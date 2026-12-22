@@ -76,9 +76,12 @@ func TestServer_ASharedTasksChangesReachTheTeamsPages(t *testing.T) {
 	s.ok(alice, "PATCH", "/workspaces/"+b62(gamma)+"/tasks/"+id+"/title", `{"title":{"value":"hidden"}}`)
 	s.ok(alice, "DELETE", "/workspaces/"+b62(gamma)+"/tasks/"+secret, "")
 
+	// A task is read as its change is sent, so it goes only once Bob is told
+	// of it.
 	last := s.task(alpha, "the last", "")
+	told := bobs.wait("team.task.created@core")
 	s.ok(alice, "DELETE", "/workspaces/"+b62(alpha)+"/tasks/"+last, "")
-	for _, e := range bobs.wait("team.task.created@core", "team.task.deleted@core") {
+	for _, e := range append(told, bobs.wait("team.task.deleted@core")...) {
 		if at(e.Payload, "id") != last {
 			t.Errorf("Bob is told of %v", e)
 		}

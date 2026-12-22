@@ -70,8 +70,9 @@ func TestServer_AnAgentMakesATeamSkill(t *testing.T) {
 // file has; a refusal is written for the agent.
 func TestServer_TeamSkillWritesAndTheirRefusals(t *testing.T) {
 	s := serve(t, serving{config: map[string]string{"skills": "maxFiles: 2\n"}})
-	s.save(alpha, "skill://deploy", md("deploy", "Ship it."), 0)
 	bobs := s.open(bob)
+	s.save(alpha, "skill://deploy", md("deploy", "Ship it."), 0)
+	bobs.wait("team.skill.created@core")
 	const notes = "skill://deploy/notes.md"
 	s.save(theirs, notes, "n", 0)
 	s.refusesTool(alpha, "save", saving(notes, "m", 0), "is shared with your team, so replacing skill://deploy/notes.md needs the version you read; it is now version 1")
