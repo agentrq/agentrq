@@ -251,6 +251,8 @@ func TestSequencesTheScreenKnowsStillReachIt(t *testing.T) {
 		{"a private erase", "abc\x1b[1;1H\x1b[?K", ""},
 		{"an escape that is not CSI", "\x1b7ab\x1b8X", "Xb"},
 		{"an escape cut short by another", "ab\x1b[\x1b[1;1HX", "Xb"},
+		{"a private sequence after an unfinished title", "\x1b]0;title\x1b[?uhello", "hello"},
+		{"a private sequence after an unfinished CSI", "abc\r\ndef\x1b[\x1b[>0qHello", "defHello"},
 		{"a private sequence past the limit", "\x1b[?" + strings.Repeat("1", maxCSI) + "Z", "1Z"},
 	}
 	for _, c := range cases {

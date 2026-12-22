@@ -85,6 +85,8 @@ func (s *Screen) dropPrivateLocked(p []byte) []byte {
 		case n == 2 && c == '[', n > 2 && c >= 0x20 && c < 0x40 && n < maxCSI:
 			continue // not at its final byte yet
 		case n > 2 && c >= 0x40 && c <= 0x7e && misread(s.held[2], c):
+			// Its ESC still ends a sequence left unfinished before it.
+			out = append(out, "\x1b\\"...)
 		default:
 			out = append(out, s.held...)
 		}
