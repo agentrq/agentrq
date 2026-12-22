@@ -123,6 +123,8 @@ jobs:
           go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard'
           # The Teams add-on runs each repository test on both databases.
           go test ./addons/...
+          # The server started in a test, as an add-on's tests start it.
+          go test ./addon/servertest/
         working-directory: backend
         env:
           AGENTRQ_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres password=postgres dbname=agentrq sslmode=disable

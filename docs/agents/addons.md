@@ -95,3 +95,13 @@ on `/admin/config`. Nothing is registered yet.
   and any other relative link is drawn as dead text on purpose.
 - **A `linkPaths` entry's `mark` names a key of `LINK_MARKS`**, never a
   path of its own: the panel draws only the marks core holds.
+- **`addon/servertest` starts the released server in a test**, not one put
+  together for it: what it changes goes through `app.Config.InTest` and is
+  only what paces people (write limits, the Git Sync wait) and the logger.
+  Never add a way to skip a check there: a test would pass on what no server
+  does.
+- **`servertest` sets the process's logger and default transport once**, and
+  they ask for the running server: a stopped server's leftover goroutines
+  still read both, so swapping them per test is a race under `-race`, which
+  add-on repositories run. `FailDB`'s callbacks go in before `app.New` for
+  the same reason: the server's start-up backfills are already querying.

@@ -304,6 +304,32 @@ of its name in theirs. Teams does: another add-on's part of a team, its team
 pages, sidebar sections, settings parts and WebMCP additions, goes in its
 `teams` key, described in `frontend/addons/teams/README.md`.
 
+## Testing one
+
+Two packages are for an add-on's tests, in this repository or another:
+
+- `backend/addon/addontest` makes the server's own tables in a test database,
+  for a test of the add-on's queries.
+- `backend/addon/servertest` starts the whole server in the test, with the
+  add-ons it names on, for a test of what the server answers:
+
+  ```go
+  s := servertest.Start(t, servertest.Options{AddOns: []addon.AddOn{notes.AddOn}})
+  s.AddUser(alice, "Alice")
+  s.AddWorkspace(api, alice, "api")
+
+  status, body := s.Call(alice, "GET", "/notes", "")      // a signed-in person
+  text, refused := s.Agent(alice, api).Tool("skills", "save", payload) // an agent
+  h := s.Host("notes")                                    // what core gave the add-on
+  s.GitHub.Commit("acme/skills", "main", files)           // a GitHub in memory
+  ```
+
+  `Options.Config` sets config blocks, and `Options.Postgres` runs the server
+  on a new database of the Postgres `AGENTRQ_TEST_POSTGRES_DSN` names,
+  skipping the test when it names none. `FailDB` makes a statement fail, and
+  `Log` is what the server logged. A call to any other host fails the test.
+  Such tests cannot run in parallel.
+
 ## In this repository
 
 Server code goes in `backend/addons/<name>`, imported from
