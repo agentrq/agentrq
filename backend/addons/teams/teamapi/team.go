@@ -11,7 +11,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 // FromHTTPRequestToTeamRequestView reads a team request's JSON body into v;
@@ -47,7 +47,7 @@ func FromTeamEntitiesToHTTPResponse(es []teamentity.Team) []byte {
 func FromTeamMembersEntityToHTTPResponse(e teamentity.TeamMembers) []byte {
 	out := ListTeamMembersResponse{Members: make([]TeamMember, len(e.Members)), Version: e.Version}
 	for i, m := range e.Members {
-		out.Members[i] = TeamMember{UserID: id62(m.UserID), Name: m.Name, Email: m.Email, Picture: storage.StoredLink(m.Picture), JoinedAt: m.JoinedAt}
+		out.Members[i] = TeamMember{UserID: id62(m.UserID), Name: m.Name, Email: m.Email, Picture: storedlink.Read(m.Picture), JoinedAt: m.JoinedAt}
 	}
 	b, _ := json.Marshal(out)
 	return b
@@ -200,7 +200,7 @@ func fromTeamPanoDocEntity(e teamentity.TeamPanoDoc) TeamPanoDoc {
 			ID: id62(e.ID), Title: e.Title, Excerpt: e.Excerpt, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 			TTLDays: e.TTLDays, ExpiresAt: e.ExpiresAt, Color: panoColor(e.Color),
 			ChecklistDone: e.ChecklistDone, ChecklistTotal: e.ChecklistTotal, Version: e.Version,
-		}, OwnerID: id62(e.OwnerID), OwnerName: e.OwnerName, OwnerPicture: storage.StoredLink(e.OwnerPicture),
+		}, OwnerID: id62(e.OwnerID), OwnerName: e.OwnerName, OwnerPicture: storedlink.Read(e.OwnerPicture),
 	}
 }
 
@@ -239,7 +239,7 @@ func FromTeamPanoDocBodyToHTTPResponse(e teamentity.TeamPanoDocBody) []byte {
 	d := teamPanoDoc(rs.Doc, e.TeamID)
 	d["ownerId"], _ = json.Marshal(id62(e.OwnerID))
 	setOrDrop(d, "ownerName", e.OwnerName)
-	setOrDrop(d, "ownerPicture", storage.StoredLink(e.OwnerPicture))
+	setOrDrop(d, "ownerPicture", storedlink.Read(e.OwnerPicture))
 	b, _ := json.Marshal(TeamPanoDocResponse{Doc: d})
 	return b
 }

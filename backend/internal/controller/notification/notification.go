@@ -15,7 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -255,7 +255,7 @@ func (c *controller) fromModelTaskToEntity(m model.Task) entity.Task {
 	if len(m.Attachments) > 0 {
 		_ = json.Unmarshal(m.Attachments, &atts)
 		for i := range atts {
-			atts[i].URL = storage.StoredLink(atts[i].URL)
+			atts[i].URL = storedlink.Read(atts[i].URL)
 		}
 	}
 
@@ -285,11 +285,11 @@ func (c *controller) fromModelMessageToEntity(m model.Message) entity.Message {
 	if len(m.Attachments) > 0 {
 		_ = json.Unmarshal(m.Attachments, &atts)
 		for i := range atts {
-			atts[i].URL = storage.StoredLink(atts[i].URL)
+			atts[i].URL = storedlink.Read(atts[i].URL)
 		}
 	}
 	var metadata any
-	if raw := storage.StoredLinksIn(m.Metadata); len(raw) > 0 {
+	if raw := storedlink.ReadIn(m.Metadata); len(raw) > 0 {
 		_ = json.Unmarshal(raw, &metadata)
 	}
 	return entity.Message{

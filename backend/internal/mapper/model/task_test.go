@@ -11,7 +11,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"gorm.io/datatypes"
 )
 
@@ -222,8 +222,8 @@ func TestFromTaskPlanModelToTaskPlanEntity(t *testing.T) {
 // A link saved at a bucket that is private now reads at the server, on the
 // task and on its messages.
 func TestFromTaskModelToTaskEntityMovesBucketLinks(t *testing.T) {
-	storage.MoveStoredLinks(storage.LinkMove{From: "https://s3/b", To: "https://app/storage"})
-	defer storage.MoveStoredLinks()
+	storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app/storage"})
+	defer storedlink.SetMoves()
 	att := datatypes.JSON(`[{"id":"a","url":"https://s3/b/artifacts/k"},{"id":"c","url":"https://elsewhere/c"}]`)
 	card := datatypes.JSON(`{"type":"a2ui","media":{"url":"https://s3/b/artifacts/k"}}`)
 	got := FromTaskModelToTaskEntity(model.Task{Attachments: att, Messages: []model.Message{{Attachments: att, Metadata: card}}})

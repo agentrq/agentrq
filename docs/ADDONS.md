@@ -85,7 +85,8 @@ func init() {
   - `Mail`, a plain text email to any address, which says whether it went
     (`ErrMailOff` when the server sends none); `MailOn` says whether it does.
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
-    pictures; `LockUser`, an account's row held until a transaction ends;
+    pictures (a picture an add-on reads from `users` itself is passed through
+    `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
     `Seats`, the license's user limit and the accounts taken.
   - `Hooks`, every registered add-on's hooks, each kind running theirs in
     turn until one fails, as the server's own changes run them: an add-on's

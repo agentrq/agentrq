@@ -14,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/image"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 // bucketConfig is the s3 section, and whether it names a bucket: then
@@ -39,7 +40,7 @@ func bucketConfig(c config.Service) (s3.Params, bool, error) {
 func moveBucketLinks(c config.Service, filesURL string) {
 	var cfg s3.Config
 	if c.Populate("s3", &cfg) != nil || strings.TrimSpace(cfg.PublicURL) != "" || strings.TrimSpace(cfg.Bucket) == "" {
-		storage.MoveStoredLinks()
+		storedlink.SetMoves()
 		return
 	}
 	b, region := url.PathEscape(cfg.Bucket), strings.TrimSpace(cfg.Region)
@@ -62,13 +63,13 @@ func moveBucketLinks(c config.Service, filesURL string) {
 			namespaces = append(namespaces, ns)
 		}
 	}
-	var moves []storage.LinkMove
+	var moves []storedlink.Move
 	for _, base := range bases {
 		for _, ns := range namespaces {
-			moves = append(moves, storage.LinkMove{From: base + "/" + ns, To: filesURL + "/" + ns})
+			moves = append(moves, storedlink.Move{From: base + "/" + ns, To: filesURL + "/" + ns})
 		}
 	}
-	storage.MoveStoredLinks(moves...)
+	storedlink.SetMoves(moves...)
 }
 
 // avatarS3Namespace is the key prefix sign-in pictures get in the bucket.

@@ -14,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/image"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 func TestNewAvatars(t *testing.T) {
@@ -77,7 +78,7 @@ func TestNewAvatars(t *testing.T) {
 // holds now moves: pictures and icons, and the stores kept in S3. With a
 // publicUrl, or no bucket, there were none to move.
 func TestMoveBucketLinks(t *testing.T) {
-	t.Cleanup(func() { storage.MoveStoredLinks() })
+	t.Cleanup(func() { storedlink.SetMoves() })
 	const files = "https://app.example/storage"
 	bases := []string{
 		"https://minio.example/my%20b",
@@ -112,7 +113,7 @@ func TestMoveBucketLinks(t *testing.T) {
 			if tc.at[i] {
 				want = files + "/" + tc.ns + "/k"
 			}
-			if got := storage.StoredLink(link); got != want {
+			if got := storedlink.Read(link); got != want {
 				t.Errorf("%s: %s moved to %q, want %q", tc.doc, link, got, want)
 			}
 		}
