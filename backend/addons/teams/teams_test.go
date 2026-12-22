@@ -27,10 +27,10 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamlive"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -129,7 +129,7 @@ func teamDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := addontest.Migrate(db); err != nil {
+	if err := teamtest.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	return db

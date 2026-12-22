@@ -25,9 +25,9 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	teamctrl "github.com/agentrq/agentrq/backend/addons/teams/team"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 	"github.com/agentrq/agentrq/backend/audit"
 )
 
@@ -49,7 +49,7 @@ func openDB(t *testing.T, d gorm.Dialector) *gorm.DB {
 // migrated is db with the server's tables and Teams'.
 func migrated(t *testing.T, db *gorm.DB) *gorm.DB {
 	t.Helper()
-	if err := addontest.Migrate(db); err != nil {
+	if err := teamtest.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	return db

@@ -32,9 +32,8 @@ import (
 // The document describes the server's routes alone, and is a valid document
 // on its own. An add-on's routes, which the server adds after its own, are in
 // the add-on's fragment (backend/addons/<name>/openapi.yaml), merged into it
-// by internal/apispec: the tests that need them, that each of them is
-// described and that the merged document describes no route the server with
-// the add-on does not serve, are in internal/app.
+// by internal/apispec: that each of them is described, and that the fragment
+// describes no other, is the add-on's to test.
 
 // specBackend is the backend folder, relative to this package.
 const specBackend = "../../.."
@@ -172,6 +171,22 @@ func TestOpenAPIDocumentsEveryRoute(t *testing.T) {
 	if len(undocumented) > 0 {
 		t.Errorf("routes the server serves but openapi.yaml does not describe:\n  %s\n\n"+
 			"Add them to backend/openapi.yaml.", strings.Join(undocumented, "\n  "))
+	}
+}
+
+func TestOpenAPIDescribesNoRouteThatIsGone(t *testing.T) {
+	routes := registeredRoutes(t)
+	var phantom []string
+	for op := range specOperations(t) {
+		if !routes[op] {
+			phantom = append(phantom, op)
+		}
+	}
+	sort.Strings(phantom)
+
+	if len(phantom) > 0 {
+		t.Errorf("openapi.yaml describes routes the server does not serve:\n  %s\n\n"+
+			"Remove them from backend/openapi.yaml, or fix the path.", strings.Join(phantom, "\n  "))
 	}
 }
 

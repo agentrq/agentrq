@@ -168,9 +168,9 @@ type errTeamTablesBoth string
 func (e errTeamTablesBoth) Error() string { return string(e) }
 
 // teamTableRenames is each team table's old name and its name now, the
-// Teams add-on's (teammodel.TeamTableRenames), in the order
-// renameTeamTables renames them. The server keeps its own copy: it renames
-// the tables whether Teams is linked or not.
+// Teams add-on's, in the order renameTeamTables renames them, which it does
+// whether Teams is linked or not. A test of Teams' holds its tables to these
+// names.
 var teamTableRenames = [][2]string{
 	{"teams", "addon_teams_teams"},
 	{"team_members", "addon_teams_members"},

@@ -55,8 +55,8 @@ type pinEnv struct {
 // connects.
 func newPinEnv(t *testing.T, clientName string, setup ...func(*model.Workspace)) *pinEnv {
 	t.Helper()
-	// With Teams on, whose skill groups the skills tool tells of.
-	return newPinEnvOn(t, newTestApp(t, teamsOn(t)), clientName, setup...)
+	// With an add-on on whose skills and memory the workspace's tools tell of.
+	return newPinEnvOn(t, newTestApp(t, groupsOn(t)), clientName, setup...)
 }
 
 // newPinEnvOn is newPinEnv on an app already built, such as one with no

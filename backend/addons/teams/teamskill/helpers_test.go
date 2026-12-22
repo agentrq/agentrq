@@ -25,10 +25,10 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	entity "github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // The team skills' tests run on the server's own schema and Teams'
@@ -138,7 +138,7 @@ func migratedSQLite(t *testing.T) []byte {
 			migrated.err = err
 			return
 		}
-		migrated.err = addontest.Migrate(db)
+		migrated.err = teamtest.Migrate(db)
 		if sqlDB, err := db.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
@@ -465,7 +465,7 @@ func newEnv(t *testing.T, opts ...envOption) *env {
 	e := &env{t: t, ctx: context.Background(), db: db, files: &memFiles{data: map[string][]byte{}},
 		maxFiles: 4, maxSkills: 10, ownOn: map[int64]map[string]bool{}}
 	e.next.Store(5000)
-	e.acc = &accounts{e: e, blobs: e.files, sumsErr: map[string]error{}, written: map[int64]addon.NewAccountSkill{}}
+	e.acc = &accounts{e: e, blobs: &memFiles{data: map[string][]byte{}}, sumsErr: map[string]error{}, written: map[int64]addon.NewAccountSkill{}}
 	e.store = teamrepo.New(func(ctx context.Context) *gorm.DB { return db.WithContext(ctx) }, teamrepo.Deps{})
 	e.seed()
 	owners := map[int64][2]int64{alpha: {alice, alpha}, beta: {alice, beta}, gamma: {alice, gamma}, fork: {alice, alpha}, theirs: {bob, theirs}}
@@ -575,7 +575,7 @@ func (e *env) giveOwn(userID int64, name string, linked int64, files map[string]
 	slices.Sort(paths)
 	for _, p := range paths {
 		key := fmt.Sprintf("u-%d/%d", userID, e.ids())
-		if err := e.files.Save(key, []byte(files[p])); err != nil {
+		if err := e.acc.blobs.Save(key, []byte(files[p])); err != nil {
 			e.t.Fatal(err)
 		}
 		sum := sha256.Sum256([]byte(files[p]))
@@ -594,14 +594,14 @@ func (e *env) teamSkillCount(tw int64) int64 {
 }
 
 // teamBlobs is the team skills' file keys in the store.
-func (e *env) teamBlobs() []string { return e.blobs("t-") }
+func (e *env) teamBlobs() []string { return blobs(e.files, "t-") }
 
 // ownBlobs is the account skills' file keys in the store.
-func (e *env) ownBlobs() []string { return e.blobs("u-") }
+func (e *env) ownBlobs() []string { return blobs(e.acc.blobs, "u-") }
 
-func (e *env) blobs(prefix string) []string {
+func blobs(in *memFiles, prefix string) []string {
 	var out []string
-	for _, k := range e.files.keys() {
+	for _, k := range in.keys() {
 		if strings.HasPrefix(k, prefix) {
 			out = append(out, k)
 		}

@@ -22,10 +22,10 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamentity"
 	"github.com/agentrq/agentrq/backend/addons/teams/teammodel"
 	"github.com/agentrq/agentrq/backend/addons/teams/teamrepo"
+	"github.com/agentrq/agentrq/backend/addons/teams/teamtest"
 )
 
 // The cast: Alice, Bob and Carol are in the "core" team, which Alice made.
@@ -283,7 +283,7 @@ func migratedSQLite(t *testing.T) []byte {
 			migrated.err = err
 			return
 		}
-		migrated.err = addontest.Migrate(db)
+		migrated.err = teamtest.Migrate(db)
 		if sqlDB, err := db.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
@@ -392,7 +392,7 @@ func each(t *testing.T, fn func(f *fixture), opts ...option) {
 func newFixture(t *testing.T, db *gorm.DB, opts ...option) *fixture {
 	t.Helper()
 	if db.Name() != "sqlite" { // a SQLite file is a migrated one's copy
-		if err := addontest.Migrate(db); err != nil {
+		if err := teamtest.Migrate(db); err != nil {
 			t.Fatal(err)
 		}
 	}
