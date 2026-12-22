@@ -263,8 +263,8 @@ func TestNoActionOutOfScope(t *testing.T) {
 }
 
 // teamsOwn are actions of the Teams add-on outside the team domain. The
-// add-on declares its actions (backend/addons/teams/teamentity) and holds
-// them to this convention and their old names in a test of its own.
+// add-on declares its actions and holds them to this convention and their
+// old names in a test of its own.
 var teamsOwn = []string{"workspace.team_skill.update"}
 
 // Core keeps no team action: they are the Teams add-on's.

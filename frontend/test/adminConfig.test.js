@@ -32,7 +32,7 @@ const blocks = () => [
   { key: 'smtp', value: { enabled: true, host: 'mail', port: 587, password: MASK, from: null } },
   { key: 'auth', value: { apiJwtSecret: MASK, mcpJwtSecret: MASK, allowedRedirectDomains: ['a.com', 'b.com'], google: { clientId: 'g', clientSecret: '' } } },
   { key: 'webPush', value: { subscriber: 'mailto:x' } },
-  { key: 'teams', value: {} },
+  { key: 'skills', value: {} },
   { key: 'future', value: { on: true, name: 'x' } },
 ]
 
@@ -124,11 +124,11 @@ describe('AdminConfigView', () => {
     const el = await mount()
     const tabs = [...el.querySelectorAll('[role="tab"]')]
     // In the sidebar's categories, a block none names under Other.
-    expect(tabs.map((t) => t.textContent.trim())).toEqual(['Auth', 'SMTP', 'Web push', 'Teams', 'Future'])
+    expect(tabs.map((t) => t.textContent.trim())).toEqual(['Auth', 'SMTP', 'Web push', 'Skills', 'Future'])
     expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Security', 'Messaging', 'Features', 'Other'])
     expect(el.querySelector('[role="tablist"]').getAttribute('aria-orientation')).toBe('vertical')
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
-    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['auth', 'smtp', 'webPush', 'teams', 'future'])
+    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['auth', 'smtp', 'webPush', 'skills', 'future'])
     expect([...q(el, 'config-tab-select').querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Security', 'Messaging', 'Features', 'Other'])
     tabs[1].click()
     await nextTick()

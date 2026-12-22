@@ -15,8 +15,6 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/gofiber/fiber/v3"
 	"gopkg.in/yaml.v3"
-
-	"github.com/agentrq/agentrq/backend/internal/apispec"
 )
 
 // The specification drifted once already: it described an attachment route
@@ -31,15 +29,13 @@ import (
 //
 // The document describes the server's routes alone, and is a valid document
 // on its own. An add-on's routes, which the server adds after its own, are in
-// the add-on's fragment (backend/addons/<name>/openapi.yaml), merged into it
-// by internal/apispec: that each of them is described, and that the fragment
-// describes no other, is the add-on's to test.
+// the add-on's own document, for its tests to check (addon/apitest).
 
 // specBackend is the backend folder, relative to this package.
 const specBackend = "../../.."
 
 // specPath is openapi.yaml, the server's own document.
-var specPath = filepath.Join(specBackend, apispec.Core)
+var specPath = filepath.Join(specBackend, "openapi.yaml")
 
 // muxRoutes are the paths the standard-library mux in app.go serves.
 //
@@ -193,45 +189,37 @@ func TestOpenAPIDescribesNoRouteThatIsGone(t *testing.T) {
 // The convention is camelCase everywhere in the API surface, and the previous
 // specification broke it — `created_at` where the server sends `createdAt`.
 // A generated client would have carried that straight into someone's codebase.
-// The add-ons' fragments are part of that surface too.
 func TestOpenAPISchemaPropertiesAreCamelCase(t *testing.T) {
-	fragments, err := apispec.Fragments(specBackend)
+	raw, err := os.ReadFile(specPath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read spec: %v", err)
 	}
-	for _, path := range append([]string{specPath}, fragments...) {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read spec: %v", err)
-		}
 
-		var doc struct {
-			Components struct {
-				Schemas map[string]struct {
-					Properties map[string]yaml.Node `yaml:"properties"`
-				} `yaml:"schemas"`
-			} `yaml:"components"`
-		}
-		if err := yaml.Unmarshal(raw, &doc); err != nil {
-			t.Fatalf("unmarshal %s: %v", path, err)
-		}
-		if path == specPath && len(doc.Components.Schemas) == 0 {
-			t.Fatal("openapi.yaml declares no component schemas")
-		}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]yaml.Node `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal spec: %v", err)
+	}
+	if len(doc.Components.Schemas) == 0 {
+		t.Fatal("openapi.yaml declares no component schemas")
+	}
 
-		for name, schema := range doc.Components.Schemas {
-			for property := range schema.Properties {
-				if strings.Contains(property, "_") {
-					t.Errorf("%s: %s.%s is snake_case; the API surface is camelCase", filepath.Clean(path), name, property)
-				}
+	for name, schema := range doc.Components.Schemas {
+		for property := range schema.Properties {
+			if strings.Contains(property, "_") {
+				t.Errorf("%s.%s is snake_case; the API surface is camelCase", name, property)
 			}
 		}
 	}
 }
 
 // The server's document stands on its own: a valid document, every `$ref`
-// in it to its own components, with no add-on's fragment merged in. A
-// fragment's are checked merged, in internal/app.
+// in it to its own components, with no add-on's document merged in.
 func TestOpenAPIDocumentIsValidOnItsOwn(t *testing.T) {
 	loader := openapi3.NewLoader()
 	doc, err := loader.LoadFromFile(specPath)

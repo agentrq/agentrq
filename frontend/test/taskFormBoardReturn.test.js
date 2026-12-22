@@ -112,8 +112,6 @@ describe('boardReturnPath', () => {
     '/kanban',
     '/kanban?workspace=ws1',
     '/kanban/chat/ws1/t1',
-    '/teams/tm1/kanban',
-    '/teams/tm1/kanban/chat/ws1/t1',
     '/workspaces/ws1/board',
     '/workspaces/ws1/board?q=x',
     '/workspaces/ws1/board/chat/t1',

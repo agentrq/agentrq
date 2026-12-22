@@ -1,20 +1,19 @@
 # Add-ons
 
-> Read before changing `backend/addon`, `backend/addons/`, `frontend/addons/`
-> or `frontend/src/addons.js`.
+> Read before changing `backend/addon` or `frontend/src/addons.js`.
 
 An **add-on** is a feature an admin turns on: its config block's `enabled`,
-on `/admin/config`. Nothing is registered yet.
+on `/admin/config`. None is in this repository: Teams, Projects and Webhooks
+are in agentrq-pro.
 
 - **The registration API is public (`backend/addon`), never `internal/`.** Go
-  refuses an import of `internal/` from another module, and an add-on may live
+  refuses an import of `internal/` from another module, and an add-on lives
   in another repository. Its exported types name nothing from `internal/`.
 - **An add-on registers itself from `init`**, so a server links exactly the
-  add-ons it imports: `backend/addons` imports this repository's, and the
-  untracked
-  `backend/cmd/server/addons_external.go` another repository's. The frontend
-  mirrors it: `frontend/addons/index.js`, and the untracked
-  `frontend/addons/external.js`, found by `import.meta.glob` so its absence is
+  add-ons it imports, in the untracked
+  `backend/cmd/server/addons_external.go`. The frontend
+  mirrors it: `frontend/addons/index.js` is empty, and the untracked
+  `frontend/addons/external.js` lists them, found by `import.meta.glob` so its absence is
   no error and no vite alias is needed (the desktop build has none).
 - **Its tables are migrated whether it is on or not**, so turning it on needs
   no migration, and are named `addon_<name>_<plural>`: `Register` refuses any
@@ -25,10 +24,10 @@ on `/admin/config`. Nothing is registered yet.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
 - **Its routes are described in its own `openapi.yaml`, never in
-  `backend/openapi.yaml`.** `internal/apispec` merges an add-on's fragment
-  into the server's document for the tests that compare the document with the
-  server, only while the add-on is linked, and refuses a path or component
-  both name: a fragment adds, never changes. Core's document must stay valid
+  `backend/openapi.yaml`.** `addon/apitest` merges an add-on's fragment
+  into the server's document for the add-on's tests that compare the two with
+  the server, and refuses a path or component both name: a fragment adds,
+  never changes. Core's document must stay valid
   alone (`TestOpenAPIDocumentIsValidOnItsOwn`): it describes a server
   without the add-on.
 - **Its block is seeded from its `Defaults` under the config**
@@ -106,6 +105,6 @@ on `/admin/config`. Nothing is registered yet.
   add-on repositories run. `FailDB`'s callbacks go in before `app.New` for
   the same reason: the server's start-up backfills are already querying.
 - **Core's own tests name no add-on**: what an add-on gives is a stand-in's
-  (`groupSkills` in `internal/app`), so an add-on can leave this repository
-  without them. The team tables' moves are core's for good, and tested on
+  (`groupSkills` in `internal/app`). The team tables' moves are core's for
+  good, since a server may be upgraded from one that had Teams, and tested on
   the old tables written out, with no add-on linked.

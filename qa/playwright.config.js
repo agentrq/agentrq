@@ -29,13 +29,9 @@ const browserEnv = process.env.QA_BROWSER_LIBRARY_PATH
   : undefined
 
 export default defineConfig({
-  // Core's specs are in tests/; an add-on in this repository keeps its own
-  // in backend/addons/<name>/qa/, importing lib/ from here, so the add-on's
-  // folder carries them wherever it goes. The walk from the repository's
-  // root skips what git ignores (node_modules, builds).
-  testDir: repo,
-  testMatch: ['qa/tests/*.spec.js', 'backend/addons/*/qa/*.spec.js'],
-  respectGitIgnore: true,
+  // An add-on's repository runs its own specs with this config, its testDir
+  // and testMatch in place of these.
+  testDir: 'tests',
   // The server limits how fast one user may create workspaces and tasks, and
   // every test signs in as the same root user, so the tests take turns.
   workers: 1,
@@ -83,10 +79,6 @@ export default defineConfig({
         // Chosen, so the admin pages open without the setup step;
         // license.spec.js clears it to walk that step.
         AGENTRQ_LICENSE_EDITION: 'agplv3',
-        // Teams is an add-on, off by default; the team specs need it on.
-        AGENTRQ_TEAMS_ENABLED: 'true',
-        // Low, so teams.spec.js reaches a team's daily invitation cap.
-        AGENTRQ_TEAMS_MAX_INVITES_PER_DAY: '2',
         // The admin sign-in allows one try per client every ten minutes; each
         // test names a client of its own with X-Real-IP, believed from here.
         AGENTRQ_TRUSTED_PROXIES: '127.0.0.1,::1',

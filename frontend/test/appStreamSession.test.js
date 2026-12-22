@@ -26,6 +26,9 @@ vi.mock('vue-router', async () => {
   }
 })
 
+// An add-on's own page a sign-in happens on, such as an invitation's.
+vi.mock('../addons/index.js', () => ({ default: [{ name: 'rooms', shell: { signInPaths: ['/join'] } }] }))
+
 const reopenStreams = vi.hoisted(() => vi.fn())
 vi.mock('../src/useEventBus', async () => {
   const { ref } = await import('vue')
@@ -92,7 +95,7 @@ describe('the shell\'s streams and the session', () => {
     expect(nav.push).toHaveBeenCalledWith('/login')
   })
 
-  it.each(['/login', '/signup', '/invite', '/admin/login'])('reopens every stream when a sign-in leaves %s', async (path) => {
+  it.each(['/login', '/signup', '/join', '/admin/login'])('reopens every stream when a sign-in leaves %s', async (path) => {
     nav.route.path = path
     nav.route.meta = { public: true }
     await mount()

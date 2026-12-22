@@ -66,8 +66,8 @@ jobs:
           working-directory: backend
           args: ./...
 
-      # Every package: the add-ons (addons/), their contract (addon/) and
-      # the audit names (audit/) are tested with the server's own.
+      # Every package: the add-ons' contract (addon/) and the audit names
+      # (audit/) are tested with the server's own.
       - name: Test
         run: go test ./...
         working-directory: backend
@@ -121,8 +121,6 @@ jobs:
           go test ./internal/repository/clusternotices/ ./internal/service/pglisten/ ./internal/controller/clusternotify/
           go test ./internal/repository/slackevents/ ./internal/controller/slackevents/ ./internal/handler/slack/
           go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard'
-          # The Teams add-on runs each repository test on both databases.
-          go test ./addons/...
           # The server started in a test, as an add-on's tests start it.
           go test ./addon/servertest/
         working-directory: backend

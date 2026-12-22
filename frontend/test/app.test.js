@@ -67,17 +67,6 @@ describe('routes', () => {
       '/pano/new',
       '/pano/:id',
       '/pano/:docId/chat/:workspaceId/:taskId',
-      '/team/new',
-      '/teams/:teamId',
-      '/teams/:teamId/analytics',
-      '/teams/:teamId/pano',
-      '/teams/:teamId/pano/:docId',
-      '/teams/:teamId/settings',
-      '/teams/:teamId/team-workspaces/:teamWorkspaceId/settings',
-      '/invitations',
-      // The shell parts' pages, the bundle's add-ons': Teams' end with its
-      // invitation link (addons/teams/shell.js).
-      '/invite',
       '/settings',
       '/sessions/:id',
       // GitHub's return from installing the GitHub App.
@@ -89,16 +78,6 @@ describe('routes', () => {
       '/login',
       '/signup',
       '/license-locked',
-      // A team's pages that Me has too: the same page, of its shared work.
-      '/teams/:teamId/tasks/:filter',
-      '/teams/:teamId/tasks/:filter/:workspaceId/:taskId',
-      '/teams/:teamId/tasks/:filter/:workspaceId/:taskId/instances',
-      '/teams/:teamId/workspaces/:id',
-      '/teams/:teamId/workspaces/:id/tasks/:taskId',
-      '/teams/:teamId/kanban',
-      '/teams/:teamId/kanban/chat/:workspaceId/:taskId',
-      '/teams/:teamId/skills',
-      '/teams/:teamId/skills/:name',
     ])
   })
 
@@ -118,12 +97,10 @@ describe('routes', () => {
     expect(router.resolve('/workspaces/abc').matched[0].path).toBe('/workspaces/:id')
   })
 
-  // An invitation link may be opened signed out; the page offers the sign-in
-  // itself and comes back to the link after it.
-  // And the locked page, shown while everything else is refused.
-  it('marks only the login and sign-up routes, the invitation link and the locked page public', () => {
+  // The locked page is shown while everything else is refused.
+  it('marks only the login and sign-up routes and the locked page public', () => {
     const publicRoutes = routes.filter((r) => r.meta?.public).map((r) => r.path)
-    expect(publicRoutes).toEqual(['/invite', '/login', '/signup', '/license-locked'])
+    expect(publicRoutes).toEqual(['/login', '/signup', '/license-locked'])
   })
 
   it('lazy-loads every view, so no route pulls its component into the entry chunk', () => {

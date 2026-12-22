@@ -7,7 +7,7 @@
  * from the bundle itself: src/addons.js hands the bundle over as it loads.
  * An add-on's own modules read them here, never from src/addons.js, which
  * imports them: such as Teams, which keeps a registry of what the others
- * give it (addons/teams/registry.js).
+ * give it.
  */
 import { computed, shallowRef } from 'vue'
 

@@ -188,20 +188,14 @@ func init() {
   use `addon.AfterCommit(tx, f)`: `f` runs once the change commits, never if
   it rolls back. With the add-on off, `Build` has not run: `f` has no
   `Host` to tell through then, and should do nothing.
-  `PanoDocDeleted` follows a deleted Pano doc, after its row is gone; then
-  `PanoDocUnshared` hears, with team 0, that it left every team.
+  `PanoDocDeleted` follows a deleted Pano doc, after its row is gone.
   Each add-on's hooks run in the order the add-ons registered.
-  `TeamDeleting`, `MemberLeaving`, `WorkspaceUnshared` and
-  `PanoDocUnshared` are deprecated: the Teams add-on's changes still run
-  them, after its own list and in the same transaction, until a later
-  release removes them. An add-on that follows Teams' changes adds
-  `teams.Hooks` with `teams.AddHooks` from its init,
-  reads and writes Teams' rows through the `teams` package's API in its own
-  transaction, and answers `addon.ErrDependencyOff` from `Build` unless
-  `teams.Built()` (see `backend/addons/teams/NOTES.md`). The Teams
-  add-on's drop a deleted workspace's or doc's team rows and move them on
-  an id reset; a server that ran without Teams linked moves them by the
-  reset log at Teams' next start (`Host.WorkspaceIDResets`).
+  An add-on others build on gives them a Go API of its own: Teams'
+  (agentrq-pro's `teams` package) has the hooks its changes run and reads and
+  writes its rows in the caller's transaction, and one that needs it answers
+  `addon.ErrDependencyOff` from `Build` while it is off. An id reset an
+  add-on missed, on a server that ran without it linked, is in the reset log
+  it reads at its next start (`Host.WorkspaceIDResets`).
 - `Parts` may also add:
   - `Messages`, each message saved on a task: a reply, an edit, or a card
     updated in place, which carries only the card.
@@ -302,15 +296,15 @@ which sends no `linkedAddons`, gets neither.
 An add-on may keep a registry of its own that other add-ons fill, under a key
 of its name in theirs. Teams does: another add-on's part of a team, its team
 pages, sidebar sections, settings parts and WebMCP additions, goes in its
-`teams` key, described in `frontend/addons/teams/README.md`.
+`teams` key, described in agentrq-pro's `teams/frontend/README.md`.
 
 ## Testing one
 
-Two packages are for an add-on's tests, in this repository or another:
+These are for an add-on's tests:
 
 - `backend/addon/addontest` makes the server's own tables in a test database,
   for a test of the add-on's queries. The test makes the add-on's, and those
-  of an add-on it reads: Teams' are `addons/teams/teamtest`'s to make.
+  of an add-on it reads.
 - `backend/addon/servertest` starts the whole server in the test, with the
   add-ons it names on, for a test of what the server answers:
 
@@ -331,33 +325,26 @@ Two packages are for an add-on's tests, in this repository or another:
   its table, its kind or its SQL, and `Log` is what the server logged. A call
   to any other host fails the test. Such tests cannot run in parallel.
 
-## In this repository
+- `backend/addon/apitest` holds what the server answers to an OpenAPI
+  document. An add-on describes its routes in an `openapi.yaml` of its own, a
+  fragment of `backend/openapi.yaml`: of the same OpenAPI version, adding
+  paths, tags and components and refusing any the server's document has; its
+  `$ref`s to `#/components/...` name either document's:
 
-Server code goes in `backend/addons/<name>`, imported from
-`backend/addons/addons.go`; web app code in `frontend/addons/<name>`, listed
-in `frontend/addons/index.js`, with its tests in `frontend/addons/<name>/test`.
-Teams' web app code is `frontend/addons/teams`.
+  ```go
+  c := apitest.New(t, s, func(r *http.Request) { s.SignIn(r, alice) }, "agentrq/backend/openapi.yaml", "openapi.yaml")
+  c.Expect(http.StatusOK, "GET", "/notes", nil)
+  ```
 
-What is not code goes with the server code, in `backend/addons/<name>`, so
-the add-on's folder carries it:
+- `frontend/test` has helpers for the web app's side: `addOnFixture.js`, an
+  add-on that fills every slot; `buttonRow.js` and `formRules.js`, the look
+  every form shares; and `webmcpRules.js`, what every WebMCP tool keeps.
+- `qa/playwright.config.js` is the browser rig: a config of the add-on's
+  imports it and names its own specs (see `qa/README.md`).
 
-- `README.md` for admins and members (turning it on, its settings), and
-  `NOTES.md` for whoever changes it.
-- `openapi.yaml`, its routes: a fragment of `backend/openapi.yaml`, of the
-  same OpenAPI version, adding paths, tags and components and refusing any
-  the server's document has; its `$ref`s to `#/components/...` name either
-  document's. The tests that check the document against the server merge in
-  the fragment of each add-on linked (`internal/apispec`). The server's
-  document stands on its own and never names an add-on's route.
-- `qa/*.spec.js`, its browser specs, run by `qa/playwright.config.js` with
-  core's, importing `qa/lib` by relative path, beside a `package.json` that
-  marks them as ES modules.
+## Building it in
 
-Teams' are in `backend/addons/teams`.
-
-## From another repository
-
-Build AgentRQ with your add-on imported:
+An add-on lives in a repository of its own. Build AgentRQ with it imported:
 
 1. `backend/cmd/server/addons_external.go`, which git ignores:
 
