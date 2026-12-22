@@ -12,12 +12,13 @@
  * is optional, and core reads each only here, merged across the add-ons that
  * are on, so a caller never checks for one:
  *
- * - `workspaceSettingsTabs`: `[{ id, label, icon, component, after? }]`,
+ * - `workspaceSettingsTabs`: `[{ id, label, icon, component, after?, keepId? }]`,
  *   drawn in a workspace's settings with `workspaceId` and `isFork`, after
  *   the built-in tab `after` names or else after every built-in one. Its
  *   `changed` event re-reads the workspace, for a change to what the
- *   workspace's answer holds. A tab of this repository's add-ons keeps its
- *   own id in `?tab=`; another repository's is made the add-on's own.
+ *   workspace's answer holds. In `?tab=` it is `addon-<name>-<id>`, or its
+ *   own `id` with `keepId`, for a tab people have links to: no built-in
+ *   tab, nor another add-on's, may have that id.
  * - `api`: `{ name: fn }`, the REST calls its WebMCP tools make; WebMCP gets
  *   them beside src/api.js's, and its tools mirror them as core's mirror
  *   api.js (test/webmcpTools.test.js).
@@ -99,11 +100,11 @@ export function registeredAddOns(own = inRepo, more = external) {
 }
 
 /**
- * A workspace's settings tabs from the add-ons that are on: a tab of this
- * repository's add-ons (`own`) keeps its id, another's is made the add-on's own.
+ * A workspace's settings tabs from the add-ons that are on, each id the
+ * add-on's own unless the tab keeps the one it names (`keepId`).
  */
-export function workspaceSettingsTabs(addOns, own = inRepo) {
-  return addOns.flatMap((a) => (a.workspaceSettingsTabs ?? []).map((t) => ({ ...t, id: own.includes(a) ? t.id : `addon-${a.name}-${t.id}` })))
+export function workspaceSettingsTabs(addOns) {
+  return addOns.flatMap((a) => (a.workspaceSettingsTabs ?? []).map(({ keepId, ...t }) => ({ ...t, id: keepId ? t.id : `addon-${a.name}-${t.id}` })))
 }
 
 /** Their REST calls, in one object. */
