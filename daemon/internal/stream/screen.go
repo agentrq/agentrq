@@ -30,6 +30,8 @@ type Screen struct {
 	term vt10x.Terminal
 	cols int
 	rows int
+
+	held []byte // the start of a CSI sequence the last write ended inside
 }
 
 // NewScreen makes a terminal of the given size.
@@ -55,7 +57,52 @@ func NewScreen(cols, rows int) *Screen {
 func (s *Screen) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.term.Write(p)
+	_, err := s.term.Write(s.dropPrivateLocked(p))
+	return len(p), err
+}
+
+// maxCSI is the longest CSI sequence vt10x reads before it gives up on one.
+const maxCSI = 256
+
+// dropPrivateLocked is p without the private CSI sequences vt10x misreads. It
+// ignores their marker, so Claude Code asking about the kitty keyboard,
+// "ESC[?u", restored the cursor and its next repaint landed on the wrong rows.
+// A sequence p ends inside is held for the next write.
+func (s *Screen) dropPrivateLocked(p []byte) []byte {
+	out := make([]byte, 0, len(s.held)+len(p))
+	for _, c := range p {
+		if c == 0x1b {
+			out = append(out, s.held...)
+			s.held = append(s.held[:0], c)
+			continue
+		}
+		if len(s.held) == 0 {
+			out = append(out, c)
+			continue
+		}
+		s.held = append(s.held, c)
+		switch n := len(s.held); {
+		case n == 2 && c == '[', n > 2 && c >= 0x20 && c < 0x40 && n < maxCSI:
+			continue // not at its final byte yet
+		case n > 2 && c >= 0x40 && c <= 0x7e && misread(s.held[2], c):
+		default:
+			out = append(out, s.held...)
+		}
+		s.held = s.held[:0]
+	}
+	return out
+}
+
+// misread reports whether vt10x takes a CSI sequence with this first and final
+// byte for another: any private one but the modes and erases it knows.
+func misread(first, final byte) bool {
+	switch first {
+	case '<', '=', '>':
+		return true
+	case '?':
+		return !strings.ContainsRune("hlJK", rune(final))
+	}
+	return false
 }
 
 // Resize changes the terminal's dimensions.

@@ -213,3 +213,66 @@ func TestLastLine(t *testing.T) {
 		})
 	}
 }
+
+// vt10x ignores a CSI sequence's private marker, so each of these did what its
+// unmarked twin does: move the cursor, scroll, or restyle the text.
+func TestPrivateSequencesDoNotActAsTheirPublicTwins(t *testing.T) {
+	cases := []struct{ name, seq string }{
+		{"kitty keyboard query", "\x1b[?u"},
+		{"kitty keyboard push", "\x1b[>1u"},
+		{"kitty keyboard pop", "\x1b[<u"},
+		{"kitty keyboard set", "\x1b[=1;1u"},
+		{"save private modes", "\x1b[?1049s"},
+		{"graphics query", "\x1b[?1;1S"},
+		{"modify other keys", "\x1b[>4;2m"},
+		{"mode query", "\x1b[?2026$p"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			want, whole, split := NewScreen(20, 5), NewScreen(20, 5), NewScreen(20, 5)
+			mustWrite(t, want, "\x1b7one\r\ntwo!")
+			mustWrite(t, whole, "\x1b7one\r\ntwo"+c.seq+"!")
+			for _, b := range []byte("\x1b7one\r\ntwo" + c.seq + "!") {
+				mustWrite(t, split, string(b))
+			}
+			if got := whole.Redraw(); !bytes.Equal(got, want.Redraw()) {
+				t.Errorf("in one write: %q, want %q", got, want.Redraw())
+			}
+			if got := split.Redraw(); !bytes.Equal(got, want.Redraw()) {
+				t.Errorf("byte by byte: %q, want %q", got, want.Redraw())
+			}
+		})
+	}
+}
+
+func TestSequencesTheScreenKnowsStillReachIt(t *testing.T) {
+	cases := []struct{ name, out, want string }{
+		{"restore cursor", "\x1b[sab\x1b[uX", "Xb"},
+		{"a private erase", "abc\x1b[1;1H\x1b[?K", ""},
+		{"an escape that is not CSI", "\x1b7ab\x1b8X", "Xb"},
+		{"an escape cut short by another", "ab\x1b[\x1b[1;1HX", "Xb"},
+		{"a private sequence past the limit", "\x1b[?" + strings.Repeat("1", maxCSI) + "Z", "1Z"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := NewScreen(20, 5)
+			mustWrite(t, s, c.out)
+			if got := s.LastLine(); !strings.HasSuffix(got, c.want) || (c.want == "" && got != "") {
+				t.Fatalf("LastLine() = %q, want %q", got, c.want)
+			}
+		})
+	}
+
+	s := NewScreen(20, 5)
+	mustWrite(t, s, "\x1b[?25l")
+	if !bytes.HasSuffix(s.Redraw(), []byte("\x1b[?25l")) {
+		t.Fatal("the hidden cursor was lost")
+	}
+}
+
+func mustWrite(t *testing.T, s *Screen, out string) {
+	t.Helper()
+	if n, err := s.Write([]byte(out)); err != nil || n != len(out) {
+		t.Fatalf("Write() = %d, %v; want %d", n, err, len(out))
+	}
+}
