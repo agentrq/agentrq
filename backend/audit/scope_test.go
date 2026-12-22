@@ -48,15 +48,6 @@ var renamed = map[string]string{
 	"machine.custom_agent_change":         "machine.custom_agent.save",
 	"machine.acp_gateway_change":          "machine.acp_gateway.update",
 	"machine.fork_folder_remove":          "machine.fork_folder.delete",
-	"team_workspace.update":               "team.workspace.update",
-	"skill.give_to_team":                  "team.workspace.skill.give",
-	"team_skill.import":                   "team.workspace.skill.import",
-	"team_skill.delete":                   "team.workspace.skill.delete",
-	"team_skill.file_save":                "team.workspace.skill.file.save",
-	"team_skill.file_delete":              "team.workspace.skill.file.delete",
-	"workspace_team_skill.update":         "workspace.team_skill.update",
-	"team_git_sync.save":                  "team.workspace.git_sync.save",
-	"team_git_sync.delete":                "team.workspace.git_sync.delete",
 	"event_trigger.create":                "workspace.event_trigger.create",
 	"event_trigger.update":                "workspace.event_trigger.update",
 	"event_trigger.delete":                "workspace.event_trigger.delete",
@@ -85,7 +76,6 @@ var renamed = map[string]string{
 	"event.trigger_delete":                "workspace.event_trigger.delete",
 	"skill.enabled_update":                "workspace.skill.enabled.update",
 	"attachment.sweep":                    "workspace.attachment.sweep",
-	"team.workspace_skill_update":         "workspace.team_skill.update",
 	"skill.delete":                        "account.skill.delete",
 	"skill.file_save":                     "account.skill.file.save",
 	"skill.file_delete":                   "account.skill.file.delete",
@@ -119,13 +109,6 @@ var renamed = map[string]string{
 	"gitlab.disconnect":                   "account.gitlab.disconnect",
 	"oauth.consent_decide":                "auth.oauth.consent.decide",
 	"oauth.token_issue":                   "auth.oauth.token.issue",
-	"team.skill_give":                     "team.workspace.skill.give",
-	"team.skill_import":                   "team.workspace.skill.import",
-	"team.skill_delete":                   "team.workspace.skill.delete",
-	"team.skill_file_save":                "team.workspace.skill.file.save",
-	"team.skill_file_delete":              "team.workspace.skill.file.delete",
-	"team.git_sync_save":                  "team.workspace.git_sync.save",
-	"team.git_sync_delete":                "team.workspace.git_sync.delete",
 	"workspace.task_allow_all_update":     "workspace.task.allow_all.update",
 	"workspace.task_delete":               "workspace.task.delete",
 	"workspace.skill_enabled_update":      "workspace.skill.enabled.update",
@@ -177,21 +160,6 @@ var renamed = map[string]string{
 	"auth.oauth_token_issue":              "auth.oauth.token.issue",
 	"workspace.token_issue":               "workspace.token.issue",
 	"workspace.id_reset":                  "workspace.id.reset",
-	"team.member_remove":                  "team.member.remove",
-	"team.invitation_create":              "team.invitation.create",
-	"team.invitation_revoke":              "team.invitation.revoke",
-	"team.invitation_accept":              "team.invitation.accept",
-	"team.invitation_decline":             "team.invitation.decline",
-	"team.invitation_expire":              "team.invitation.expire",
-	"team.workspace_update":               "team.workspace.update",
-	"team.workspace_skill_give":           "team.workspace.skill.give",
-	"team.workspace_skill_import":         "team.workspace.skill.import",
-	"team.workspace_skill_delete":         "team.workspace.skill.delete",
-	"team.workspace_skill_file_save":      "team.workspace.skill.file.save",
-	"team.workspace_skill_file_delete":    "team.workspace.skill.file.delete",
-	"workspace.team_skill_update":         "workspace.team_skill.update",
-	"team.workspace_git_sync_save":        "team.workspace.git_sync.save",
-	"team.workspace_git_sync_delete":      "team.workspace.git_sync.delete",
 	"account.github_connect":              "account.github.connect",
 	"account.github_disconnect":           "account.github.disconnect",
 	"account.gitlab_connect":              "account.gitlab.connect",
@@ -290,6 +258,20 @@ func TestNoActionOutOfScope(t *testing.T) {
 		}
 		if declared[now] == "" {
 			t.Errorf("%s, which %s became, is not declared", now, old)
+		}
+	}
+}
+
+// teamsOwn are actions of the Teams add-on outside the team domain. The
+// add-on declares its actions and holds them to this convention and their
+// old names in a test of its own.
+var teamsOwn = []string{"workspace.team_skill.update"}
+
+// Core keeps no team action: they are the Teams add-on's.
+func TestNoTeamActionInCore(t *testing.T) {
+	for a, name := range declaredActions(t) {
+		if strings.HasPrefix(a, "team.") || slices.Contains(teamsOwn, a) {
+			t.Errorf("%s (%s) is declared in core; it is the Teams add-on's", name, a)
 		}
 	}
 }

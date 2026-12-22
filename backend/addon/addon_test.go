@@ -87,6 +87,8 @@ func TestRegisterRefusesWhatIsNotValid(t *testing.T) {
 		"a subject of two lines":    {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseSubject: "a\nBcc: x@example.com"}, "notes's license subject is not one line of up to 200 bytes"},
 		"a subject too long":        {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseSubject: strings.Repeat("s", 201)}, "is not one line"},
 		"telemetry twice":           {AddOn{Name: "notes", Block: "b", Build: build, Telemetry: []TelemetryAction{{Name: "add"}, {Name: "add", NotStored: true}}}, "notes counts add twice"},
+		"an outcome not a name":     {AddOn{Name: "notes", Block: "b", Build: build, Telemetry: []TelemetryAction{{Name: "push", Outcomes: []string{"Failed"}}}}, `push has an outcome "Failed" that is not a name`},
+		"an outcome twice":          {AddOn{Name: "notes", Block: "b", Build: build, Telemetry: []TelemetryAction{{Name: "push", Outcomes: []string{"ok", "ok"}}}}, `push has an outcome "ok"`},
 	} {
 		if err := check(tc.a, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)

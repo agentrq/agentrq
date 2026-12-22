@@ -5,7 +5,8 @@
 package model
 
 // Migrated is every core table AutoMigrate keeps in step with its model, in
-// the order it creates them; an add-on's are added to it.
+// the order it creates them; an add-on's are added to it, the Teams add-on's
+// (teammodel.Models) among them.
 func Migrated() []any {
 	return []any{
 		&Workspace{},
@@ -41,7 +42,6 @@ func Migrated() []any {
 		&GitHubInstallation{},
 		&GitLabConnection{},
 		&WorkspaceGitSync{},
-		&TeamWorkspaceGitSync{},
 		&Skill{},
 		&SkillFile{},
 		&SkillShare{},
@@ -56,9 +56,11 @@ func Migrated() []any {
 		&Session{},
 		&ForkFolder{},
 		&RevokedWorkspace{},
+		&WorkspaceIDReset{},
 		&HourlyTelemetry{},
 		&DailyTelemetry{},
 		&MonthlyTelemetry{},
+		&TelemetryAddOnAction{},
 		&TelemetryAggregation{},
 		&TaskLatency{},
 		&HourlyTaskLatency{},
@@ -68,14 +70,5 @@ func Migrated() []any {
 		&HookRegistration{},
 		&HookDelivery{},
 		&HookDeliveryKey{},
-		&Team{},
-		&TeamMember{},
-		&TeamInvitation{},
-		&WorkspaceShare{},
-		&TeamWorkspace{},
-		&TeamSkillChoice{},
-		&PanoDocShare{},
-		&TeamManagementActivity{},
-		&MemoryExclusion{},
 	}
 }

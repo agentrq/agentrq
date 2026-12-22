@@ -32,8 +32,6 @@ import (
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
-	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -42,7 +40,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 )
@@ -93,11 +91,12 @@ type (
 		SlackCtrl slackctrl.Controller // optional; nil = Slack disabled
 		PushCtrl  pushctrl.Controller  // optional; nil = push disabled
 		Hooks     hookctrl.Controller
-		Teams     teamctrl.Controller
-		// TeamView is team mode: a team's shared work, read-only.
-		TeamView teamview.Controller
 		// AddOns are the add-ons that are on, which the web app shows.
 		AddOns []string
+		// LinkedAddOns are every add-on linked into the server, on or off:
+		// the web app tells of a feature the server does not have, never of
+		// one an admin turned off.
+		LinkedAddOns []string
 		// AddOnRoutes are their routes, added after every core route so
 		// none of an add-on's paths or middleware takes one over.
 		AddOnRoutes []func(fiber.Router)
@@ -173,9 +172,8 @@ type (
 		slackCtrl        slackctrl.Controller
 		pushCtrl         pushctrl.Controller
 		hooks            hookctrl.Controller
-		teams            teamctrl.Controller
-		teamView         teamview.Controller
 		addOns           []string
+		linkedAddOns     []string
 		appConfig        appconfig.Controller
 		license          license.Service
 		regions          regionctrl.Controller
@@ -232,9 +230,8 @@ func New(p Params) (Handler, error) {
 		slackCtrl:        p.SlackCtrl,
 		pushCtrl:         p.PushCtrl,
 		hooks:            p.Hooks,
-		teams:            p.Teams,
-		teamView:         p.TeamView,
 		addOns:           p.AddOns,
+		linkedAddOns:     p.LinkedAddOns,
 		appConfig:        p.AppConfig,
 		license:          p.License,
 		regions:          p.Regions,
@@ -277,8 +274,6 @@ func New(p Params) (Handler, error) {
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
 	h.registerHookRoutes()
-	h.registerTeamRoutes()
-	h.registerTeamViewRoutes()
 	h.registerSessionRoutes()
 	h.registerAgentLaunchRoutes()
 	h.registerAgentSignInRoutes()
@@ -552,12 +547,18 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 		if addOns == nil {
 			addOns = []string{}
 		}
+		linked := h.linkedAddOns
+		if linked == nil {
+			linked = []string{}
+		}
 		out := fiber.Map{
 			"id":      userID,
 			"email":   getLocalString("user_email"),
 			"name":    getLocalString("user_name"),
 			"picture": getLocalString("user_picture"),
 			"addons":  addOns,
+			// Every add-on the server has, on or off.
+			"linkedAddons": linked,
 			// A link at any of them is to this server, the app's own page.
 			"appOrigins": h.appOrigins(),
 		}
@@ -594,7 +595,7 @@ func (h *handler) authMiddleware() fiber.Handler {
 		c.Locals("user_email", claims.Email)
 		c.Locals("user_name", claims.Name)
 		// A picture saved at a bucket that is private now reads at the server.
-		c.Locals("user_picture", storage.StoredLink(claims.Picture))
+		c.Locals("user_picture", storedlink.Read(claims.Picture))
 		c.Locals("claims", claims)
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
 		return c.Next()

@@ -4,6 +4,7 @@
 
 import { computed, nextTick, ref, toValue, watch } from 'vue';
 import * as api from '../api';
+import { skillGroupsOn } from '../addons';
 import { skillSeenByAgents } from './useSkills';
 
 /**
@@ -92,18 +93,6 @@ export function skillCommands(skills, workspaceId) {
 }
 
 /**
- * The team skills the workspace is opted into as menu entries: those `on` and
- * not losing to an account skill of the same name (`clash`), the ones its
- * agents load. `team` marks one as the team's in the menu.
- */
-export function teamSkillCommands(skills) {
-  if (!Array.isArray(skills)) return [];
-  return skills
-    .filter((s) => s && typeof s.name === 'string' && s.name !== '' && s.on === true && !s.clash)
-    .map((s) => ({ name: s.name, description: s.description || '', skill: true, team: true }));
-}
-
-/**
  * Two lists as one menu, the first winning a name both have: an agent's own
  * command and a skill of the same name are one `/name` to type.
  */
@@ -121,16 +110,27 @@ export function mergeCommands(...lists) {
 }
 
 /**
- * The workspace's skills as menu entries, its own and then its team skills,
- * loaded again whenever the workspace changes. Only the newest load may write,
- * so a quick switch cannot leave the previous workspace's skills behind. A
- * failed load leaves the menu without skills rather than reporting it: the
- * composer still works without them. A failed team load leaves only the team
- * skills out.
+ * A skill group's entries for the workspace, or none when it cannot be read.
+ */
+async function groupCommands(group, id) {
+  try {
+    return group.commands(await group.load(id));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The workspace's skills as menu entries, its own and then its skill groups'
+ * (an add-on's, such as its team skills), loaded again
+ * whenever the workspace changes. Only the newest load may write, so a quick
+ * switch cannot leave the previous workspace's skills behind. A failed load
+ * leaves the menu without skills rather than reporting it: the composer still
+ * works without them. A group that fails leaves only its skills out.
  */
 export function useSkillCommands(
   workspaceId,
-  { load = (id) => api.searchWorkspaceSkills(id), loadTeam = (id) => api.listWorkspaceTeamSkills(id) } = {}
+  { load = (id) => api.searchWorkspaceSkills(id), groups = skillGroupsOn } = {}
 ) {
   const commands = ref([]);
   let seq = 0;
@@ -141,11 +141,12 @@ export function useSkillCommands(
       commands.value = [];
       if (!id) return;
       try {
-        const team = Promise.resolve()
-          .then(() => loadTeam(id))
-          .catch(() => null);
-        const [res, teamRes] = await Promise.all([load(id), team]);
-        if (mine === seq) commands.value = mergeCommands(skillCommands(res?.skills, id), teamSkillCommands(teamRes?.skills));
+        const extra = Promise.resolve()
+          .then(groups)
+          .then((list) => Promise.all(list.map((g) => groupCommands(g, id))))
+          .catch(() => []);
+        const [res, more] = await Promise.all([load(id), extra]);
+        if (mine === seq) commands.value = mergeCommands(skillCommands(res?.skills, id), ...more);
       } catch {
         // Already empty.
       }
@@ -212,7 +213,7 @@ const CARET_EVENTS = ['input', 'keyup', 'click', 'focus'];
  *   offered only for a `/name` that starts the text, ahead of the skills: an
  *   agent's own commands, which it reads only as the whole message
  */
-export function useInlineSkillMenu({ text, workspaceId, el, load, loadTeam, leading }) {
+export function useInlineSkillMenu({ text, workspaceId, el, load, groups, leading }) {
   const caret = ref(null);
   const sync = () => {
     const node = toValue(el);
@@ -232,7 +233,7 @@ export function useInlineSkillMenu({ text, workspaceId, el, load, loadTeam, lead
   watch(() => toValue(text), () => nextTick(sync));
 
   let placed = null;
-  const skills = useSkillCommands(workspaceId, { ...(load && { load }), ...(loadTeam && { loadTeam }) });
+  const skills = useSkillCommands(workspaceId, { ...(load && { load }), ...(groups && { groups }) });
   const commands = computed(() =>
     skillTokenAt(toValue(text), caret.value)?.start === 0 ? mergeCommands(leading, skills) : skills.value
   );

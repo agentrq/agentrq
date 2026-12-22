@@ -33,61 +33,8 @@ type fakeSkillCrud struct {
 	off, notHere bool
 	saved        []entity.SaveSkillFileRequest
 
-	// team is the team skill of every name, nil for none; teamWorkspaces
-	// the team workspaces the workspace is shared into.
-	team               *entity.TeamSkill
-	teamWorkspaces     []entity.TeamWorkspaceRef
-	teamSkills         []entity.TeamSkill
-	teamErr, teamOpErr error
-	teamListErr        error
-	teamSaved          []entity.SaveWorkspaceTeamSkillFileRequest
-	teamCalls          []string
-	gone               bool
-}
-
-func (f *fakeSkillCrud) ListWorkspaceTeamSkills(_ context.Context, req entity.WorkspaceTeamSkillsRequest) (*entity.WorkspaceTeamSkillsResponse, error) {
-	f.teamCalls = append(f.teamCalls, fmt.Sprintf("list %s %v", req.Query, req.OnlyOn))
-	return &entity.WorkspaceTeamSkillsResponse{Skills: f.teamSkills, TeamWorkspaces: f.teamWorkspaces}, f.teamListErr
-}
-
-func (f *fakeSkillCrud) GetWorkspaceTeamSkill(_ context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.TeamSkill, error) {
-	f.teamCalls = append(f.teamCalls, "get "+req.Name)
-	if f.teamErr != nil {
-		return nil, f.teamErr
-	}
-	if f.team == nil {
-		return nil, base.ErrNotFound
-	}
-	return f.team, nil
-}
-
-func (f *fakeSkillCrud) GetWorkspaceTeamSkillFile(_ context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.TeamSkillFileResponse, error) {
-	f.teamCalls = append(f.teamCalls, "file "+req.Name+"/"+req.Path)
-	if f.teamOpErr != nil {
-		return nil, f.teamOpErr
-	}
-	return &entity.TeamSkillFileResponse{Skill: *f.team, File: entity.SkillFile{Content: "team " + req.Path, Version: 5}}, nil
-}
-
-func (f *fakeSkillCrud) SaveWorkspaceTeamSkillFile(_ context.Context, req entity.SaveWorkspaceTeamSkillFileRequest) (*entity.TeamSkillFileResponse, error) {
-	f.teamSaved = append(f.teamSaved, req)
-	if f.teamOpErr != nil {
-		return nil, f.teamOpErr
-	}
-	return &entity.TeamSkillFileResponse{File: entity.SkillFile{Version: 6}}, nil
-}
-
-func (f *fakeSkillCrud) DeleteWorkspaceTeamSkill(_ context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.OptOutTeamSkillResponse, error) {
-	f.teamCalls = append(f.teamCalls, "optOut "+req.Name)
-	if f.teamOpErr != nil {
-		return nil, f.teamOpErr
-	}
-	return &entity.OptOutTeamSkillResponse{Deleted: f.gone}, nil
-}
-
-func (f *fakeSkillCrud) DeleteWorkspaceTeamSkillFile(_ context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.TeamSkill, error) {
-	f.teamCalls = append(f.teamCalls, "deleteFile "+req.Name+"/"+req.Path)
-	return f.team, f.teamOpErr
+	// group is what an add-on gives besides the account's skills.
+	group groupSkills
 }
 
 func (f *fakeSkillCrud) scope(workspaceID int64, userID string) {
@@ -133,7 +80,7 @@ func (f *fakeSkillCrud) DeleteSkillFile(_ context.Context, req entity.DeleteSkil
 }
 
 func newSkillStore(f *fakeSkillCrud) *skillStore {
-	return &skillStore{crud: f, workspaceID: 7, userID: "owner"}
+	return &skillStore{crud: f, workspaceID: 7, userID: "owner", groups: f.group.part()}
 }
 
 func TestSkillStore_List(t *testing.T) {
@@ -188,7 +135,7 @@ func TestSkillStore_LoadSubFileIsOneLookup(t *testing.T) {
 }
 
 // A file of the account's own skill, which nobody else writes, comes with
-// no version: only a team skill's does.
+// no version: only a skill in a group does.
 func TestSkillStore_LoadOwnHasNoVersion(t *testing.T) {
 	for _, p := range []string{"SKILL.md", "a.md"} {
 		file, found, err := newSkillStore(&fakeSkillCrud{}).LoadSkillFile(context.Background(), "tdd", p)
@@ -231,7 +178,7 @@ func TestSkillStore_Errors(t *testing.T) {
 			t.Errorf("miss: found %v err %v", found, err)
 		}
 	}
-	for _, f := range []*fakeSkillCrud{{getErr: refusal}, {fileErr: refusal}, {fileErr: base.ErrNotFound, getErr: refusal}, {fileErr: base.ErrNotFound, getErr: base.ErrNotFound, teamErr: refusal}} {
+	for _, f := range []*fakeSkillCrud{{getErr: refusal}, {fileErr: refusal}, {fileErr: base.ErrNotFound, getErr: refusal}, {fileErr: base.ErrNotFound, getErr: base.ErrNotFound, group: groupSkills{findErr: refusal}}} {
 		if _, _, err := newSkillStore(f).LoadSkillFile(ctx, "tdd", "SKILL.md"); !isRefusal(err) {
 			t.Errorf("load refusal: %v", err)
 		}
@@ -239,8 +186,8 @@ func TestSkillStore_Errors(t *testing.T) {
 	if _, _, err := newSkillStore(&fakeSkillCrud{listErr: refusal}).SearchSkills(ctx, "", 0, 0); !isRefusal(err) {
 		t.Errorf("list refusal: %v", err)
 	}
-	if _, _, err := newSkillStore(&fakeSkillCrud{teamListErr: refusal}).SearchSkills(ctx, "", 0, 0); !isRefusal(err) {
-		t.Errorf("team list refusal: %v", err)
+	if _, _, err := newSkillStore(&fakeSkillCrud{group: groupSkills{searchErr: refusal}}).SearchSkills(ctx, "", 0, 0); !isRefusal(err) {
+		t.Errorf("group search refusal: %v", err)
 	}
 	if _, err := newSkillStore(&fakeSkillCrud{err: refusal}).SaveSkillFile(ctx, "tdd", "SKILL.md", "x", 0, mcp.SkillTarget{}); !isRefusal(err) {
 		t.Errorf("save refusal: %v", err)

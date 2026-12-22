@@ -67,17 +67,13 @@
 
                   <MissionStrategyFields v-model:mission="form.description" v-model:strategy="form.selfLearningLoopNote"
                                          mission-id="workspaceMission" strategy-id="selfLearningNote" :strategy-disabled="isFork">
+                    <!-- What its agent gets in place of these, by an add-on,
+                         such as a team workspace's. -->
                     <template #mission-help>
-                      <p v-if="teamMission" data-test="team-mission-in-use" :class="HELP">
-                        Its agent gets the mission of {{ teamMission.name }} in {{ teamMission.teamName }} instead.
-                        <button type="button" data-test="copy-team-mission" class="font-semibold underline" @click="form.description = teamMission.mission">Copy it here</button>
-                      </p>
+                      <component :is="notice" v-for="(notice, i) in textNotices" :key="i" :workspace="workspace" field="mission" @copy="form.description = $event" />
                     </template>
                     <template #strategy-help>
-                      <p v-if="teamNote" data-test="team-note-in-use" :class="HELP">
-                        Its agent gets the self-learning strategy of {{ teamNote.name }} in {{ teamNote.teamName }} instead.
-                        <button type="button" data-test="copy-team-note" class="font-semibold underline" @click="form.selfLearningLoopNote = teamNote.selfLearningLoopNote">Copy it here</button>
-                      </p>
+                      <component :is="notice" v-for="(notice, i) in textNotices" :key="i" :workspace="workspace" field="selfLearningLoopNote" @copy="form.selfLearningLoopNote = $event" />
                     </template>
                   </MissionStrategyFields>
                 </div>
@@ -349,17 +345,6 @@
                 <!-- Git Sync: skills and memory pushed to a branch of the owner's repository. -->
                 <WorkspaceGitSync v-if="activeTab === 'git' && canGitSync" :workspace-id="workspaceId" />
 
-                <!-- Sharing: which of your teams see this workspace, and as what. -->
-                <div v-if="activeTab === 'sharing'" class="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
-                  <div class="space-y-1">
-                    <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Sharing</h3>
-                    <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium ml-1">Teammates see a shared workspace and its tasks, read-only.</p>
-                  </div>
-                  <WorkspaceSharing :workspace-id="String(workspaceId)" @changed="sharingChanged" />
-                  <!-- A fork reads its parent's memory, so it has none of its own to choose. -->
-                  <TeammateMemories v-if="workspace && !isFork" ref="teammateMemories" :workspace-id="String(workspaceId)" class="pt-4" />
-                </div>
-
                 <!-- Slack Integration -->
                 <div v-if="activeTab === 'slack'" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
                   <div class="space-y-6">
@@ -558,9 +543,10 @@
                   </div>
                 </div>
 
-                <!-- An add-on's own tab, drawn by the add-on. -->
+                <!-- An add-on's own tab, drawn by the add-on, such as Teams'
+                     Sharing, once the workspace is read. -->
                 <template v-for="tab in addOnTabs" :key="tab.id">
-                  <component :is="tab.component" v-if="activeTab === tab.id" :workspace-id="workspaceId" :is-fork="isFork" />
+                  <component :is="tab.component" v-if="activeTab === tab.id && workspace" :workspace-id="workspaceId" :is-fork="isFork" @changed="addOnTabChanged" />
                 </template>
 
                 <!-- An extension's own tab.
@@ -646,7 +632,7 @@ import { ref, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { useAddOns, workspaceSettingsTabs } from '../addons';
+import { useAddOns, workspaceSettingsTabs, workspaceTextNotices } from '../addons';
 import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { usePushNotifications } from '../composables/usePushNotifications';
@@ -664,9 +650,6 @@ import { isFork as isForkWorkspace, mergeBlockedReason, parentName, useForkActio
 import DeleteModal from '../components/DeleteModal.vue';
 import WorkspaceMemoryPage from '../components/WorkspaceMemoryPage.vue';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
-import WorkspaceSharing from '../components/WorkspaceSharing.vue';
-import { teamTextInUse } from '../composables/useTeamTexts';
-import TeammateMemories from '../components/TeammateMemories.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import ToastSilence from '../components/ToastSilence.vue';
@@ -720,12 +703,6 @@ const activeTab = ref('general');
 // A fork's inherited settings are shown and not edited. The list's copy of the
 // workspace is the one that carries the parent's name and the unfinished count.
 const isFork = computed(() => isForkWorkspace(workspace.value));
-// The team workspace whose mission or self-learning strategy its agent gets
-// in place of this one's, if any.
-const teamMission = computed(() => teamTextInUse(workspace.value?.teamTexts, 'mission'));
-const teamNote = computed(() => teamTextInUse(workspace.value?.teamTexts, 'selfLearningLoopNote'));
-// Settings › Sharing's teammates, read again when a share changes who they are.
-const teammateMemories = ref(null);
 const forkListEntry = computed(() => workspaceStore.getWorkspace(workspaceId.value) ?? workspace.value);
 const forkParentName = computed(() => parentName(forkListEntry.value, workspaceStore.workspaces));
 const forkParent = computed(() => workspaceStore.getWorkspace(workspace.value?.forkOfId));
@@ -912,7 +889,6 @@ const navItems = [
   { id: 'presets', label: 'Presets', icon: 'M7 20l4-16m2 16l4-16M6 9h14M4 15h14' },
   { id: 'skills', label: 'Skills', icon: 'M12 11.5v9M12 11.5c-2-1.3-4.5-2-7.5-2V19c3 0 5.5.7 7.5 2M12 11.5c2-1.3 4.5-2 7.5-2V19c-3 0-5.5.7-7.5 2M15.5 1.5c.3 1.6 1.4 2.7 3 3-1.6.3-2.7 1.4-3 3-.3-1.6-1.4-2.7-3-3 1.6-.3 2.7-1.4 3-3zM8 3.5c.2.9.6 1.3 1.5 1.5-.9.2-1.3.6-1.5 1.5-.2-.9-.6-1.3-1.5-1.5.9-.2 1.3-.6 1.5-1.5z' },
   { id: 'git', label: 'Git Sync', icon: 'M6 3v12M18 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM18 9a9 9 0 01-9 9' },
-  { id: 'sharing', label: 'Sharing', icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z' },
   { id: 'slack', label: 'Slack', icon: `<svg viewBox="0 0 127 127" fill="currentColor"><path d="M27.2 80c0 7.3-5.9 13.2-13.2 13.2C6.7 93.2.8 87.3.8 80c0-7.3 5.9-13.2 13.2-13.2h13.2V80zm6.6 0c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V80zM47 27.2c-7.3 0-13.2-5.9-13.2-13.2C33.8 6.7 39.7.8 47 .8c7.3 0 13.2 5.9 13.2 13.2V27.2H47zm0 6.6c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H14c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33zM99.8 47c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H99.8V47zm-6.6 0c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V14c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33zM80 99.8c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V99.8H80zm0-6.6c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H80z"/></svg>` },
   { id: 'input', label: 'Input', icon: 'M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z' },
   { id: 'storage', label: 'Local Storage', icon: 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4' }
@@ -925,12 +901,17 @@ const DANGER_TAB = { id: 'danger', label: 'Danger Zone', divider: true, danger: 
 // Git Sync is offered only once an admin has set up GitHub or GitLab.
 const canGitSync = ref(false);
 gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
-// The add-ons the server has on add their tabs after the built-in ones.
+// The add-ons the server has on add their tabs after the built-in tab each
+// names, or else after every built-in one.
 const addOns = useAddOns();
 const addOnTabs = computed(() => workspaceSettingsTabs(addOns.value));
+const textNotices = computed(() => workspaceTextNotices(addOns.value));
+const tabEntry = ({ id, label, icon }) => ({ id, label, icon });
 const sidebarTabs = computed(() => [
-  ...navItems.filter((t) => t.id !== 'git' || canGitSync.value),
-  ...addOnTabs.value.map(({ id, label, icon }) => ({ id, label, icon })),
+  ...navItems
+    .flatMap((t) => [t, ...addOnTabs.value.filter((a) => a.after === t.id).map(tabEntry)])
+    .filter((t) => t.id !== 'git' || canGitSync.value),
+  ...addOnTabs.value.filter((a) => !navItems.some((t) => t.id === a.after)).map(tabEntry),
   ...extensionTabs.tabs.value.map((tab, i) => ({ id: tab.id, label: tab.label, icon: EXTENSION_ICON, divider: i === 0 })),
   DANGER_TAB,
 ]);
@@ -1050,13 +1031,12 @@ async function load() {
   }
 }
 
-// A share changed: whose memory the agent reads, and which team's mission
-// and note it gets, may have too.
-async function sharingChanged() {
-  teammateMemories.value?.reload();
+// An add-on's tab changed what the workspace's answer holds, such as which
+// mission and note its agent gets in place of its own: read it again.
+async function addOnTabChanged() {
   try {
     const res = await getWorkspace(workspaceId.value);
-    workspace.value = { ...workspace.value, teamTexts: res.workspace.teamTexts };
+    workspace.value = { ...workspace.value, ...res.workspace };
   } catch (err) {
     notifyError(err.message);
   }
@@ -1066,8 +1046,9 @@ async function save() {
   saving.value = true;
   try {
     const res = await updateWorkspace(workspaceId.value, workspaceUpdatePayload(form.value, workspace.value));
-    // An update answers no team texts: the ones read stay.
-    workspace.value = { ...res.workspace, teamTexts: workspace.value?.teamTexts };
+    // An update answers the workspace's own fields only: what an add-on put
+    // in the answer read, such as the texts its agent gets instead, stays.
+    workspace.value = { ...workspace.value, ...res.workspace };
     workspaceStore.updateWorkspaceMetadata(res.workspace);
     
     // Save local voice preference

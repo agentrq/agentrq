@@ -15,7 +15,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 // The `at` cookie is only a header the client sends, so the middleware must
@@ -49,8 +49,8 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 	})
 
 	t.Run("a picture saved at a bucket that is private now is shown from the server", func(t *testing.T) {
-		storage.MoveStoredLinks(storage.LinkMove{From: "https://s3/b", To: "https://app/storage"})
-		defer storage.MoveStoredLinks()
+		storedlink.SetMoves(storedlink.Move{From: "https://s3/b", To: "https://app/storage"})
+		defer storedlink.SetMoves()
 		session, _ := tokens.CreateToken("user-1", "a@b.com", "A", "https://s3/b/avatars/u-1/a.png")
 		req := httptest.NewRequest(http.MethodGet, "/auth/user", nil)
 		req.AddCookie(&http.Cookie{Name: "at", Value: session})
@@ -92,16 +92,19 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 	}
 }
 
-// The user carries the add-ons that are on, an empty list when none is.
+// The user carries the add-ons that are on, and every add-on the server
+// has, on or off; an empty list when there is none.
 func TestAuthenticatedUserNamesTheAddOnsOn(t *testing.T) {
 	for _, tc := range []struct {
-		addOns []string
-		want   string
+		addOns, linked []string
+		want           string
 	}{
-		{nil, `"addons":[]`},
-		{[]string{"webhook"}, `"addons":["webhook"]`},
+		{nil, nil, `"addons":[]`},
+		{nil, nil, `"linkedAddons":[]`},
+		{[]string{"webhook"}, []string{"teams", "webhook"}, `"addons":["webhook"]`},
+		{[]string{"webhook"}, []string{"teams", "webhook"}, `"linkedAddons":["teams","webhook"]`},
 	} {
-		h := &handler{addOns: tc.addOns}
+		h := &handler{addOns: tc.addOns, linkedAddOns: tc.linked}
 		app := fiber.New()
 		app.Get("/auth/user", func(c fiber.Ctx) error {
 			c.Locals("user_id", "u1")

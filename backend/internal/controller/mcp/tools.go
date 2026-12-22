@@ -65,14 +65,44 @@ const (
 	HelpToolDescription = "How to call this server's tools. With no action, every tool and its actions; with action set to a tool, its actions; with tool.action, like task.create, that action's payload and an example."
 )
 
+// MemoryHelp is what an add-on adds to the memory tool's help, as
+// addon.WorkspaceMemory's LoadName, SaveName and SaveDetails.
+type MemoryHelp struct {
+	LoadName, SaveName, SaveDetails string
+}
+
+// SetMemoryHelp adds h to the memory tool's help.
+func (ps *WorkspaceServer) SetMemoryHelp(h MemoryHelp) {
+	ps.memoryHelp = h
+}
+
+// newSkillHome ends the sentence on where a new skill goes: with an add-on's
+// own words on it, which go on from ", except ...", or with a stop.
+func newSkillHome(more string) string {
+	if more == "" {
+		return "."
+	}
+	return more
+}
+
+// sentence is s and a space before the next one; "" for none.
+func sentence(s string) string {
+	if s == "" {
+		return ""
+	}
+	return s + " "
+}
+
 func (ps *WorkspaceServer) memoryActions() []ToolAction {
 	return []ToolAction{
 		NewToolAction("load", "Read a memory and its version; with no name, "+DefaultMemoryName+", the index.", ps.handleLoadMemory).
+			WithFieldNote("name", ps.memoryHelp.LoadName).
 			WithDetails("Call it at the start of a task, before asking the human something they may already have told you. The index links the other memories as memory://<name>: load the ones that look relevant. A name never written is not an error.").
 			WithExample(`{"name": "deploys.md"}`),
 		NewToolAction("save", "Write a memory, replacing it completely; changing one needs the version you loaded.", ps.handleSaveMemory).
+			WithFieldNote("name", ps.memoryHelp.SaveName).
 			WithDetails("There is no append: pass the full new content. Send the version load showed; leave it out only to create a memory. If another agent saved it since, the save is refused: load it again, merge your change in, and retry with the new version, so neither agent's learnings are lost. With no name it writes " + DefaultMemoryName + ", which should stay an index linking named memories as [title](memory://<name>). " +
-				"In a workspace shared with a team, " + DefaultMemoryName + " is the team's index and saving it is refused: load <workspaceId>/" + DefaultMemoryName + ", the one the index marks as yours, and save under that full name with the version it shows. " +
+				sentence(ps.memoryHelp.SaveDetails) +
 				"Names are lowercase words joined by single hyphens and ending in .md. " +
 				fmt.Sprintf("A memory holds at most %d KiB; a larger one is refused rather than truncated, so split it and index the parts.", MaxMemoryBytes/1024)).
 			WithExample(`{"name": "deploys.md", "content": "# How we ship\n\nTag main, then ...", "version": 3}`),
@@ -92,10 +122,11 @@ func (ps *WorkspaceServer) skillsActions() []ToolAction {
 			WithDetails("When the task description or the user's message includes /<name>, like /release-notes v1.2, load skill://<name> directly, with no search first, follow its SKILL.md to the end, and take the rest of the message as what to do with it. " +
 				"A SKILL.md comes with the URIs of the skill's other files: load those only when it points you to them. A skill or file that does not exist, or one turned off, is not an error.").
 			WithExample(`{"uri": "skill://release-notes"}`),
-		NewToolAction("save", "Write one file of a skill, replacing it completely.", ps.handleSaveSkill).
+		ps.saveSkillAction("Write one file of a skill, replacing it completely.").
 			WithDetails("Writing skill://<name>/SKILL.md creates or updates the skill: it must start with YAML frontmatter holding a description of at most 1024 characters, and a name, if any, equal to <name>. " +
 				"Names are lowercase letters and digits joined by single hyphens, at most 64 characters. Any other path adds or replaces a file of an existing skill. " +
-				fmt.Sprintf("Limits: SKILL.md %d KiB, other files %d KiB, UTF-8 text only, %d files per skill. A new skill belongs to the account and is turned on in this workspace, except in a workspace shared into a team workspace, where it is the team's unless team is false. A team skill's file is replaced only on the version load showed.", skill.MaxSkillFileBytes/1024, skill.MaxSubFileBytes/1024, skill.MaxFiles)).
+				fmt.Sprintf("Limits: SKILL.md %d KiB, other files %d KiB, UTF-8 text only, %d files per skill. A new skill belongs to the account and is turned on in this workspace", skill.MaxSkillFileBytes/1024, skill.MaxSubFileBytes/1024, skill.MaxFiles) +
+				newSkillHome(ps.skillGroups.Texts.Save)).
 			WithExample(`{"uri": "skill://release-notes/SKILL.md", "content": "---\ndescription: Write release notes from merged PRs.\n---\n# Release notes\n..."}`),
 		NewToolAction("delete", "Delete a skill (skill://<name>) or one of its files (skill://<name>/<path>).", ps.handleDeleteSkill).
 			WithDetails("Deleting a whole skill takes it out of this workspace, and deletes it when no other workspace uses it. A SKILL.md cannot be deleted on its own. Deleting something that does not exist is not an error.").

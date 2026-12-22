@@ -9,13 +9,13 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 // storedLinks moves each attachment's saved link to where it reads now.
 func storedLinks(atts []entity.Attachment) {
 	for i := range atts {
-		atts[i].URL = storage.StoredLink(atts[i].URL)
+		atts[i].URL = storedlink.Read(atts[i].URL)
 	}
 }
 
@@ -121,7 +121,7 @@ func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 		storedLinks(msgAtts)
 	}
 	var metadata any
-	raw := storage.StoredLinksIn(msg.Metadata)
+	raw := storedlink.ReadIn(msg.Metadata)
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &metadata)
 	}

@@ -127,7 +127,7 @@ Several workspaces, a team workspace's included, can sync to the same branch. Ea
 - A failed push shows on the tab and is tried again on the next change and at server start. When the host rate limits, pushes for that account wait as long as it asks.
 - The tab, and each host in it, shows only once an admin has turned that host's app on.
 
-A team workspace has its own settings page too: the cog beside it in the team sidebar, or **Team settings → Workspaces**. **General** holds its mission and self-learning strategy, **Skills** the skills it owns, and **Git Sync** pushes those skills the same way. Any member can start, change or stop it, and the push goes through that member's own GitHub App installation or GitLab connection, to `.agentrq/skills/<teamWorkspaceId>/<name>/`, so team workspaces whose skills share a name keep a folder each. If that member leaves the team, the push fails until another member saves the sync again with their own connection.
+With Teams, part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro), a team workspace's skills push the same way, from the team workspace's own settings.
 
 ## Turning a skill on and off
 
@@ -139,9 +139,9 @@ It is one skill wherever it is on, not a copy, so an edit made from any workspac
 
 ## Skills from your team
 
-**Add** on a team workspace's skill links it into your account; nothing is copied. Your agents load and improve that one skill, the teammate's, and every teammate who added it sees each change. It shows as *shared by a teammate*, with your own workspace switches. When the team stops sharing it with you, your agents no longer find it; when its owner deletes it, the link goes too. If you already have your own skill of that name, **Use the team's instead** on its team page turns yours into the link: its files are deleted, its workspace switches stay, and anyone who linked to yours now links to your teammate's.
+With Teams, part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro), team workspaces own skills that their members' agents read and improve.
 
-Because several people write a shared skill, `skills.load` shows each file's version and `skills.save` must send it to replace the file. A save made on an older version is refused with the version there is now, to read and merge first. Adding a new file needs no version.
+## Skills from before
 
 Skills from before they belonged to the account were moved to it when the server first started with this version. Each one is on in the workspace that had it and in every workspace it was shared into. When two workspaces had a skill with the same name, the two were merged if their files were the same; otherwise the later one was renamed `<name>-<workspace>`, with its `SKILL.md` changed to match.
 

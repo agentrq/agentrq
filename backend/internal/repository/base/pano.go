@@ -310,12 +310,8 @@ func (r *repository) DeletePanoDoc(ctx context.Context, userID, id int64) ([]str
 			return err
 		}
 		// After the doc's row, whose lock an add-on's link to it may wait
-		// on, as its share with a team does: one made before is deleted
-		// here, and none can be made after.
-		if err := tx.Where("doc_id = ?", id).Delete(&model.PanoDocShare{}).Error; err != nil {
-			return err
-		}
-		return runHooks(hooks.panoDocUnshared, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, 0, id) })
+		// on: one made before is deleted here, and none can be made after.
+		return runHooks(hooks.panoDocDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, id) })
 	})
 	return storageIDs, err
 }

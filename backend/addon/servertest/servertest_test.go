@@ -1,0 +1,369 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package servertest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/addon"
+)
+
+const (
+	alice, bob = int64(482467435371298817), int64(482467435371298818)
+	api, web   = int64(1001), int64(2001)
+)
+
+// note is the probe add-on's table.
+type note struct {
+	ID     int64 `gorm:"primaryKey;autoIncrement:false"`
+	UserID int64
+	Text   string
+}
+
+func (note) TableName() string { return "addon_probe_notes" }
+
+// probe is an add-on with a little of what add-ons have: a table, and routes
+// that read and write it.
+func probe() addon.AddOn {
+	return addon.AddOn{
+		Name: "probe", Block: "probe", Defaults: []byte("enabled: false\n"), Models: []any{&note{}},
+		Build: func(h addon.Host) (addon.Parts, error) {
+			user := func(c fiber.Ctx) int64 { return monoflake.IDFromBase62(h.UserID(c)).Int64() }
+			return addon.Parts{Routes: func(r fiber.Router) {
+				r.Get("/probe/notes", func(c fiber.Ctx) error {
+					all := []note{}
+					if err := h.DB(c.Context()).Where("user_id = ?", user(c)).Find(&all).Error; err != nil {
+						return c.Status(http.StatusInternalServerError).SendString(err.Error())
+					}
+					return c.JSON(all)
+				})
+				r.Post("/probe/notes", func(c fiber.Ctx) error {
+					h.Audit(c, "probe.note.create").Msg("note made")
+					return h.DB(c.Context()).Create(&note{ID: h.NextID(), UserID: user(c), Text: string(c.Body())}).Error
+				})
+			}}, nil
+		},
+	}
+}
+
+// start is a server with the probe on, Alice's workspace api and Bob's web.
+func start(t testing.TB, o Options) *Server {
+	t.Helper()
+	o.AddOns = append(o.AddOns, probe())
+	s := Start(t, o)
+	s.AddUser(alice, "Alice")
+	s.AddUser(bob, "Bob")
+	s.AddWorkspace(api, alice, "api")
+	s.AddWorkspace(web, bob, "web")
+	return s
+}
+
+func b62(id int64) string { return monoflake.ID(id).String() }
+
+const skillMD = "---\nname: deploy\ndescription: Deploys.\n---\n# deploy\n"
+
+// The same test on both databases: people call an add-on's routes, an agent
+// uses the workspace's tools, a statement is made to fail, and the log says
+// who did what.
+func TestAnAddOnOnTheServer(t *testing.T) {
+	for _, onPostgres := range []bool{false, true} {
+		t.Run(fmt.Sprintf("postgres=%v", onPostgres), func(t *testing.T) {
+			s := start(t, Options{Postgres: onPostgres})
+			if got := s.DB().Name(); (got == "postgres") != onPostgres {
+				t.Fatalf("the database is %s", got)
+			}
+
+			if status, body := s.Call(alice, "POST", "/probe/notes", `"hi"`); status != http.StatusOK {
+				t.Fatalf("Alice's note: %d %s", status, body)
+			}
+			if _, body := s.Call(alice, "GET", "/probe/notes", ""); !strings.Contains(body, `"Text":"\"hi\""`) {
+				t.Errorf("Alice reads %s", body)
+			}
+			if _, body := s.Call(bob, "GET", "/probe/notes", ""); body != "[]" {
+				t.Errorf("Bob reads %s", body)
+			}
+			if status, _ := s.Call(0, "GET", "/probe/notes", ""); status != http.StatusUnauthorized {
+				t.Errorf("nobody reads the notes: %d", status)
+			}
+			if !slices.ContainsFunc(s.Log(), func(l map[string]any) bool { return l["action"] == "probe.note.create" && l["user_id"] == b62(alice) }) {
+				t.Errorf("the log has no line of Alice's note: %v", s.Log())
+			}
+
+			agent := s.Agent(alice, api)
+			if text, refused := agent.Tool("skills", "save", map[string]any{"uri": "skill://deploy", "content": skillMD}); refused {
+				t.Fatal(text)
+			}
+			if text, refused := agent.Tool("skills", "load", map[string]any{"uri": "skill://deploy"}); refused || !strings.Contains(text, "# deploy") {
+				t.Errorf("the agent reads %v %s", refused, text)
+			}
+			if text, refused := agent.Tool("skills", "save", map[string]any{"uri": "skill://Bad Name", "content": skillMD}); !refused {
+				t.Errorf("a bad name was saved: %s", text)
+			}
+
+			s.FailDB(func(op string, tx *gorm.DB) error {
+				if op == "query" && tx.Statement.Table == "addon_probe_notes" && strings.Contains(tx.Statement.SQL.String(), "user_id") {
+					return errors.New("injected")
+				}
+				return nil
+			})
+			if status, body := s.Call(alice, "GET", "/probe/notes", ""); status != http.StatusInternalServerError || body != "injected" {
+				t.Errorf("a failed read answered %d %s", status, body)
+			}
+			s.FailDB(nil)
+			if status, _ := s.Call(alice, "GET", "/probe/notes", ""); status != http.StatusOK {
+				t.Errorf("a read answered %d after the failures stopped", status)
+			}
+		})
+	}
+}
+
+// An add-on is off when its block says so, and the config a test gives is
+// laid over the server's.
+func TestConfig(t *testing.T) {
+	s := start(t, Options{Config: map[string]string{"probe": "enabled: false\n", "memory": "maxFileSize: 2048\n"}})
+	if status, _ := s.Call(alice, "GET", "/probe/notes", ""); status != http.StatusNotFound {
+		t.Errorf("an add-on that is off answers %d", status)
+	}
+	if text, refused := s.Agent(alice, api).Tool("memory", "save", map[string]any{"name": "memory.md", "content": strings.Repeat("x", 2049), "version": 0}); !refused || !strings.Contains(text, "2048") {
+		t.Errorf("a memory over the limit: %v %s", refused, text)
+	}
+}
+
+// What a server takes from the process, it gives back.
+func TestTheProcessIsGivenBack(t *testing.T) {
+	const shells = "https://shell.example.com"
+	t.Setenv("AGENTRQ_BASE_URL", shells)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	defer other.Close()
+	registered := len(addon.Registered())
+	var s *Server
+	t.Run("a server", func(t *testing.T) {
+		s = start(t, Options{})
+		if os.Getenv("AGENTRQ_BASE_URL") != "" || slices.Contains(s.Host("probe").Origins, shells) {
+			t.Error("the shell's variables reached the server")
+		}
+		if len(addon.Registered()) != 1 {
+			t.Error("the server has add-ons a test did not ask for")
+		}
+	})
+	if os.Getenv("AGENTRQ_BASE_URL") != shells || len(addon.Registered()) != registered {
+		t.Error("the environment or the registry is not as it was")
+	}
+	if res, err := http.Get(other.URL); err != nil || res.StatusCode != http.StatusTeapot {
+		t.Errorf("another host answers %v, %v", res, err)
+	}
+	zlog.Info().Msg("after the server")
+	if slices.ContainsFunc(s.Log(), func(l map[string]any) bool { return l["message"] == "after the server" }) {
+		t.Error("a stopped server still takes the log")
+	}
+}
+
+// eventually waits for what a push makes true.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never: %s", what)
+		}
+	}
+}
+
+// A skill imports from the pretend hosts, listed or whole, and Git Sync
+// pushes to them, to a branch it makes and then moves, as the account
+// connected.
+func TestThePretendHosts(t *testing.T) {
+	folder := ".agentrq/skills/" + b62(alice) + "/deploy/"
+	for _, host := range []struct {
+		provider, repo, url, tree string
+		connect                   func(s *Server)
+		repos                     func(s *Server) *Repos
+	}{
+		{"github", "acme/notes", "https://github.com/acme/notes", "/tree/", func(s *Server) { s.ConnectGitHub(alice, "acme") }, func(s *Server) *Repos { return s.GitHub }},
+		{"gitlab", "grp/sub/notes", "https://gitlab.com/grp/sub/notes", "/-/tree/", func(s *Server) { s.ConnectGitLab(alice) }, func(s *Server) *Repos { return s.GitLab }},
+	} {
+		t.Run(host.provider, func(t *testing.T) {
+			s := start(t, Options{})
+			repos := host.repos(s)
+			repos.Commit(host.repo, "main", map[string]string{"README.md": "hi"})
+			repos.Commit(host.repo, "main", map[string]string{"skills/review/SKILL.md": strings.ReplaceAll(skillMD, "deploy", "review")})
+			importSkills := func(url, more string) (int, string) {
+				return s.Call(alice, "POST", "/skills/import", `{"url":"`+url+`"`+more+`}`)
+			}
+			if status, body := importSkills(host.url, `,"list":true`); status != http.StatusOK || !strings.Contains(body, "review") {
+				t.Errorf("listing: %d %s", status, body)
+			}
+			if status, body := importSkills(host.url, ""); status != http.StatusOK || !strings.Contains(body, `"name":"review"`) {
+				t.Errorf("importing: %d %s", status, body)
+			}
+
+			host.connect(s)
+			if status, body := importSkills(host.url, `,"overwrite":true`); status != http.StatusOK || !strings.Contains(body, `"name":"review"`) {
+				t.Errorf("importing once connected: %d %s", status, body)
+			}
+			if got := s.Host("probe").GitRepositories(context.Background(), alice); len(got) != 1 || got[0].Repo != host.repo {
+				t.Errorf("Alice may push to %v", got)
+			}
+			agent := s.Agent(alice, api)
+			for _, file := range [][2]string{{"skill://deploy", skillMD}, {"skill://deploy/notes.md", "one"}} {
+				if text, refused := agent.Tool("skills", "save", map[string]any{"uri": file[0], "content": file[1]}); refused {
+					t.Fatal(text)
+				}
+			}
+			if status, body := s.Call(alice, "PUT", "/workspaces/"+b62(api)+"/git-sync", `{"provider":"`+host.provider+`","repo":"`+host.repo+`"}`); status != http.StatusOK {
+				t.Fatalf("turning Git Sync on: %d %s", status, body)
+			}
+			eventually(t, "the first push", func() bool { return repos.Files(host.repo, "agentrq")[folder+"notes.md"] == "one" })
+			if got := repos.Files(host.repo, "agentrq"); got[folder+"SKILL.md"] != skillMD || got["README.md"] != "hi" || repos.Commits(host.repo, "agentrq") != 3 {
+				t.Errorf("after the first push the branch has %d commits, and holds %v", repos.Commits(host.repo, "agentrq"), got)
+			}
+			if text, refused := agent.Tool("skills", "delete", map[string]any{"uri": "skill://deploy/notes.md"}); refused {
+				t.Fatal(text)
+			}
+			eventually(t, "the push of a delete", func() bool { return repos.Files(host.repo, "agentrq")[folder+"notes.md"] == "" })
+			if repos.Files(host.repo, "main")[folder+"SKILL.md"] != "" || repos.Commits(host.repo, "main") != 2 {
+				t.Error("a push reached the default branch")
+			}
+
+			for _, missing := range []string{host.url + "-none", host.url + host.tree + "none"} {
+				if status, body := importSkills(missing, ""); status/100 == 2 {
+					t.Errorf("importing %s: %d %s", missing, status, body)
+				}
+			}
+			repos.Down(true)
+			if status, body := importSkills(host.url, ""); status != http.StatusBadGateway {
+				t.Errorf("importing from a host that is down: %d %s", status, body)
+			}
+			if repos.Files("no/repo", "main") != nil || repos.Files(host.repo, "none") != nil || repos.Commits("no/repo", "main") != 0 {
+				t.Error("a branch that is not there has files or commits")
+			}
+		})
+	}
+}
+
+// recorder is a test that notes how it failed, in place of failing.
+type recorder struct {
+	testing.TB
+	said    []string
+	failed  bool
+	cleanup []func()
+}
+
+func (r *recorder) Helper()                 {}
+func (r *recorder) Failed() bool            { return r.failed }
+func (r *recorder) Cleanup(f func())        { r.cleanup = append(r.cleanup, f) }
+func (r *recorder) Logf(f string, a ...any) { r.said = append(r.said, fmt.Sprintf(f, a...)) }
+func (r *recorder) Errorf(f string, a ...any) {
+	r.failed = true
+	r.Logf(f, a...)
+}
+func (r *recorder) Fatal(a ...any)            { r.Errorf("%s", fmt.Sprint(a...)); runtime.Goexit() }
+func (r *recorder) Fatalf(f string, a ...any) { r.Errorf(f, a...); runtime.Goexit() }
+func (r *recorder) Skip(a ...any)             { r.Logf("skipped: %s", fmt.Sprint(a...)); runtime.Goexit() }
+
+// failing runs f as a test of its own, and answers what it said.
+func failing(t *testing.T, f func(r *recorder)) string {
+	t.Helper()
+	r := &recorder{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			for _, c := range slices.Backward(r.cleanup) {
+				c()
+			}
+		}()
+		f(r)
+	}()
+	<-done
+	return strings.Join(r.said, "\n")
+}
+
+// What a test gets wrong, or the server does that no test may, is said.
+func TestFailures(t *testing.T) {
+	t.Setenv(postgresEnv, "") // none of these may need one
+	for name, c := range map[string]struct {
+		run  func(r *recorder)
+		want string
+	}{
+		"an add-on that is not there": {func(r *recorder) { start(r, Options{}).Host("none") }, `the server built no add-on "none"`},
+		"config that is not YAML":     {func(r *recorder) { start(r, Options{Config: map[string]string{"memory": "a: [\n"}}) }, "memory: "},
+		"Postgres that is not there":  {func(r *recorder) { start(r, Options{Postgres: true}) }, "skipped: " + postgresEnv + " is not set"},
+		"an agent of no workspace":    {func(r *recorder) { start(r, Options{}).Agent(alice, 5) }, "the agent's initialize answered 4"},
+		"a host down as an account connects": {func(r *recorder) {
+			s := start(r, Options{})
+			s.GitHub.Down(true)
+			s.ConnectGitHub(alice, "acme")
+		}, "connecting " + fmt.Sprint(alice)},
+		"the end of the log": {func(r *recorder) { start(r, Options{}); r.Errorf("wrong") }, "the server's log ends:\n{"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := failing(t, c.run); !strings.Contains(got, c.want) {
+				t.Errorf("it said %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// The pretend hosts refuse what the real ones do, and say what the kit has no
+// answer for.
+func TestTheHostsRefusals(t *testing.T) {
+	got := failing(t, func(r *recorder) {
+		s := start(r, Options{})
+		s.GitHub.Commit("acme/notes", "main", map[string]string{"a": "1"})
+		s.ConnectGitHub(alice, "acme")
+		ours := s.GitHub.token(grant{account: "acme", repo: "notes", write: true})
+		for _, c := range []struct {
+			method, url, token, body string
+			want                     int
+		}{
+			{"POST", "https://api.github.com/app/installations/7/access_tokens", "", "", 404},
+			{"POST", "https://api.github.com/app/installations/1/access_tokens", "", `{"repositories":["secret"]}`, 422},
+			{"GET", "https://api.github.com/repos/acme/notes/commits/none", "", "", 404},
+			{"GET", "https://api.github.com/repos/acme/none/commits/main", "", "", 404},
+			{"GET", "https://api.github.com/repos/acme/notes/git/trees/none", "", "", 404},
+			{"GET", "https://api.github.com/repos/acme/notes/git/blobs/none", "", "", 404},
+			{"GET", "https://gitlab.com/api/v4/projects/a%2Fb/repository/blobs/none/raw", "", "", 404},
+			{"POST", "https://api.github.com/repos/acme/notes/git/trees", "", "{}", 403},
+			{"POST", "https://api.github.com/repos/acme/notes/git/commits", "", "{}", 403},
+			{"POST", "https://api.github.com/repos/acme/notes/git/refs", "", "{}", 403},
+			{"POST", "https://gitlab.com/api/v4/projects/a%2Fb/repository/commits", "", "{}", 403},
+			// Two pushes at once: the second makes a branch that is there by
+			// then, or moves one from where it no longer is.
+			{"POST", "https://api.github.com/repos/acme/notes/git/refs", ours, `{"ref":"refs/heads/main","sha":"x"}`, 422},
+			{"PATCH", "https://api.github.com/repos/acme/notes/git/refs/heads/main", ours, `{"sha":"x"}`, 422},
+			{"GET", "https://api.github.com/zen", "", "", 501},
+		} {
+			req, _ := http.NewRequest(c.method, c.url, strings.NewReader(c.body))
+			req.Header.Set("Authorization", "Bearer "+c.token)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil || res.StatusCode != c.want {
+				t.Errorf("%s %s answered %v, %v, want %d", c.method, c.url, res, err, c.want)
+			}
+		}
+		if _, err := http.Get("https://example.com/x"); err == nil {
+			t.Error("the server reached example.com")
+		}
+	})
+	for _, want := range []string{"servertest has no answer for GET https://api.github.com/zen", "the server called GET https://example.com/x, which no test may"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("it said %q, want %q", got, want)
+		}
+	}
+}

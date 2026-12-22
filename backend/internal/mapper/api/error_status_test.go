@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
@@ -38,6 +39,9 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
 		{"Slack not authorized", entity.ErrSlackNotAuthorized, http.StatusConflict, entity.ErrSlackNotAuthorized.Error()},
 		{"rate limited", errors.New("rate limit exceeded"), http.StatusTooManyRequests, "rate limit exceeded"},
+		// An add-on host read answers as the server's own error would have.
+		{"an add-on host's not found", fmt.Errorf("read: %w", addon.ErrNotFound), http.StatusNotFound, "not found"},
+		{"an add-on host's refusal", &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: entity.ErrStatsWindow.Error()}, http.StatusUnprocessableEntity, entity.ErrStatsWindow.Error()},
 		// Anything else never leaks its text.
 		{"anything else", errors.New("dial tcp 10.0.0.1: refused"), http.StatusInternalServerError, "internal server error"},
 	} {

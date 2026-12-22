@@ -66,8 +66,10 @@ jobs:
           working-directory: backend
           args: ./...
 
+      # Every package: the add-ons' contract (addon/) and the audit names
+      # (audit/) are tested with the server's own.
       - name: Test
-        run: go test ./internal/...
+        run: go test ./...
         working-directory: backend
 
   postgres:
@@ -119,6 +121,8 @@ jobs:
           go test ./internal/repository/clusternotices/ ./internal/service/pglisten/ ./internal/controller/clusternotify/
           go test ./internal/repository/slackevents/ ./internal/controller/slackevents/ ./internal/handler/slack/
           go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard'
+          # The server started in a test, as an add-on's tests start it.
+          go test ./addon/servertest/
         working-directory: backend
         env:
           AGENTRQ_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres password=postgres dbname=agentrq sslmode=disable

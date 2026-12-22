@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
@@ -220,25 +220,35 @@ func TestGetWorkspace_Success(t *testing.T) {
 	}
 }
 
-// The workspace's own page also reads the team texts of the team
-// workspaces it, or the parent of a fork, is shared into; a failed read of
-// them leaves them out.
+// The workspace's own page also reads the texts an add-on gives the
+// workspace, or the parent of a fork, such as those of the team workspaces
+// it is shared into; a failed read of them leaves them out, and with no
+// add-on giving them none are read.
 func TestGetWorkspace_TeamTexts(t *testing.T) {
 	e := newTestController(t)
+	var read []int64
+	texts, readErr := []addon.WorkspaceText{{
+		GroupID: 3, GroupName: "core", SourceID: 5, SourceName: "api", Mission: "m", SelfLearningLoopNote: "n", MissionInUse: true,
+	}}, error(nil)
+	e.controller.(*controller).addOns.WorkspaceTexts = func(_ context.Context, workspaceID int64) ([]addon.WorkspaceText, error) {
+		read = append(read, workspaceID)
+		return texts, readErr
+	}
 	ws := model.Workspace{ID: 1, UserID: testUserID, Name: "Fork", ForkOfID: 7}
-	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil).Times(2)
-	e.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, nil).Times(2)
-	e.repo.EXPECT().ListWorkspaceTeamTexts(gomock.Any(), int64(7)).Return([]base.TeamWorkspaceTexts{{
-		TeamWorkspaceID: 5, TeamID: 3, TeamName: "core", Name: "api", Mission: "m", SelfLearningLoopNote: "n", MissionInUse: true,
-	}}, nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil).Times(3)
+	e.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, nil).Times(3)
 	resp, err := e.controller.GetWorkspace(context.Background(), entity.GetWorkspaceRequest{ID: 1, UserID: testUserIDStr, TeamTexts: true})
 	want := []entity.WorkspaceTeamText{{TeamID: 3, TeamName: "core", TeamWorkspaceID: 5, Name: "api", Mission: "m", SelfLearningLoopNote: "n", MissionInUse: true}}
-	if err != nil || !reflect.DeepEqual(resp.Workspace.TeamTexts, want) {
-		t.Errorf("the team texts read %+v (%v)", resp, err)
+	if err != nil || !reflect.DeepEqual(resp.Workspace.TeamTexts, want) || !reflect.DeepEqual(read, []int64{7}) {
+		t.Errorf("the team texts read %+v (%v), of %v", resp, err, read)
 	}
-	e.repo.EXPECT().ListWorkspaceTeamTexts(gomock.Any(), int64(7)).Return(nil, errors.New("database unavailable"))
+	texts, readErr = nil, errors.New("database unavailable")
 	if resp, err := e.controller.GetWorkspace(context.Background(), entity.GetWorkspaceRequest{ID: 1, UserID: testUserIDStr, TeamTexts: true}); err != nil || resp.Workspace.Name != "Fork" || resp.Workspace.TeamTexts != nil {
 		t.Errorf("a failed team texts read answered %+v (%v), want the workspace without them", resp, err)
+	}
+	e.controller.(*controller).addOns.WorkspaceTexts = nil
+	if resp, err := e.controller.GetWorkspace(context.Background(), entity.GetWorkspaceRequest{ID: 1, UserID: testUserIDStr, TeamTexts: true}); err != nil || resp.Workspace.TeamTexts != nil || len(read) != 2 {
+		t.Errorf("with no add-on giving them: %+v (%v), %d reads", resp, err, len(read))
 	}
 }
 

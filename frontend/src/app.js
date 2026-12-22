@@ -21,12 +21,11 @@ import '@fontsource-variable/inter'
 import App from './App.vue'
 import { fetchUser } from './api'
 import { usePlatformStore } from './stores/platformStore'
-import { rememberedTeam } from './stores/teamStore'
-import { rememberPage, teamLanding } from './composables/useTeamMode'
 import { firstMachineLanding } from './composables/useFirstMachine'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
 import { startSentry } from './utils/sentry'
-import { teamPageRoutes } from './addons'
+import { pageModeRoutes } from './pageModes'
+import { shellPageRoutes, shellParts } from './shellParts'
 
 // The pages opened most, which the web app also fetches ahead once it is idle
 // (main.js), so the first click on one does not wait for its file.
@@ -117,28 +116,11 @@ export const routes = [
   { path: '/pano/:docId/chat/:workspaceId/:taskId', components: { default: () => import('./views/PanoDocView.vue'), chat: TaskDetailView },
     meta: { remount: true, remountKey: (r) => `/pano/${r.params.docId}` } },
 
-  // Teams. A team's pages are under /teams/<teamId>: those it shares with Me
-  // (TEAM_PAGES below) show its work read-only; see useTeamMode. It is managed
-  // on its settings page. Creating one, and the invitations addressed to you,
-  // need none.
-  { path: '/team/new', component: () => import('./views/TeamNewView.vue') },
-  { path: '/teams/:teamId', redirect: (to) => `${to.path}/tasks/active` },
-  // A team's analytics, or one team workspace's (?workspace=).
-  { path: '/teams/:teamId/analytics', component: () => import('./views/TeamAnalyticsView.vue') },
-  // The Pano docs members shared with the team, and one of them, read-only.
-  // Not a team's mirror of /pano: that board and its docs are your own, to write.
-  { path: '/teams/:teamId/pano', component: () => import('./views/TeamPanoView.vue') },
-  { path: '/teams/:teamId/pano/:docId', component: () => import('./views/TeamPanoDocView.vue'), meta: { remount: true } },
-  // A team's settings (?tab=).
-  { path: '/teams/:teamId/settings', component: () => import('./views/TeamSettingsView.vue') },
-  // A team workspace's settings (?tab=general|git): any member's to change.
-  { path: '/teams/:teamId/team-workspaces/:teamWorkspaceId/settings', component: () => import('./views/TeamWorkspaceSettingsView.vue'), meta: { remount: true } },
-  { path: '/invitations', component: () => import('./views/InvitationsView.vue') },
+  // The shell parts' own pages (shellParts.js), such as a team's and its
+  // invitation link.
+  ...shellPageRoutes(),
   // The account's own settings (?tab=), which hold in every workspace.
   { path: '/settings', component: () => import('./views/AccountSettingsView.vue') },
-  // An invitation link. Public, because it may be opened signed out: the page
-  // itself offers the sign-in, and comes back here after it.
-  { path: '/invite', component: () => import('./views/InvitationAcceptView.vue'), meta: { public: true } },
 
   // A session's terminal. Addressed by session rather than by machine: a
   // session is what a person is watching, and it outlives the page they
@@ -157,24 +139,12 @@ export const routes = [
   { path: LOCKED_PATH, component: () => import('./views/LicenseLockedView.vue'), meta: { public: true } }
 ]
 
-// The pages a team shows too, under /teams/<teamId>: the same page, of the
-// team's shared work. Of a workspace's pages only its task, which the team's
-// board opens.
-const TEAM_PAGES = ['/tasks/:filter', '/workspaces/:id', '/kanban', '/kanban/chat/:workspaceId/:taskId']
-// A team workspace's skills. Only a team has a Skills page: your own skills
-// are reached from each workspace, on its Skills tab.
-const TEAM_ONLY_PAGES = [
-  { path: '/skills', component: () => import('./views/SkillsView.vue') },
-  { path: '/skills/:name', component: () => import('./views/SkillsView.vue'), meta: { remount: true } },
-]
-routes.push(...[...routes.filter((r) => TEAM_PAGES.includes(r.path)), ...TEAM_ONLY_PAGES].map((r) => ({
-  ...r,
-  path: `/teams/:teamId${r.path}`,
-  ...(r.path === '/workspaces/:id' && { children: r.children.filter((c) => c.path === 'tasks/:taskId') }),
-})))
-// The add-ons' team pages, each of any add-on the bundle holds: one that is
-// off draws nothing there, as an unknown path.
-routes.push(...teamPageRoutes())
+// The pages a page mode shows too, under its prefix: the same page, of its
+// work, such as a team's shared work under /teams/<teamId>. Of a workspace's
+// pages only its task, which the mode's board opens. Then the mode's own
+// pages, such as a team's Skills. A mode's add-on that is off draws nothing
+// there, as an unknown path.
+routes.push(...pageModeRoutes(routes))
 
 /**
  * The operator's pages, in the web build only. Public to the user guard: they
@@ -261,14 +231,20 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
       startSentry(app)
     }
   }))
-  // The home page in team mode is the team's tasks, and the first page opened
-  // follows the Me | Team switch's last choice in this browser.
-  router.beforeEach((to, from) => teamLanding(to, from, rememberedTeam()))
+  // Where a shell part sends a page instead, such as the home page in team
+  // mode to the team's tasks.
+  for (const part of shellParts()) {
+    if (part.landing) router.beforeEach((to, from) => part.landing(to, from))
+  }
   // An account with no machine can start no agent, so it arrives on Machines,
   // open on the install steps, rather than on workspaces none of which can run.
   router.beforeEach((to, from) => firstMachineLanding(to, from))
-  // Where the switch returns to a mode with no page like the one on screen.
-  router.afterEach((to, _from, failure) => { if (!failure) rememberPage(to) })
+  // Each page opened, as a shell part keeps it: where the Me | Team switch
+  // returns to a mode with no page like the one on screen.
+  router.afterEach((to, _from, failure) => {
+    if (failure) return
+    for (const part of shellParts()) part.visited?.(to)
+  })
 
   // A call refused by the lock mid-session: the locked page, from any other.
   window.addEventListener(LOCKED_EVENT, () => {

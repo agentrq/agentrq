@@ -5,6 +5,7 @@
 package addon
 
 import (
+	"encoding/json"
 	"time"
 
 	"gorm.io/gorm"
@@ -46,17 +47,9 @@ type Hooks struct {
 	// WorkspaceIDReset moves what userID's workspace oldID made, in the
 	// add-on's tables, to newID.
 	WorkspaceIDReset func(tx *gorm.DB, userID, oldID, newID int64) error
-	// TeamDeleting runs before a team's rows go.
-	TeamDeleting func(tx *gorm.DB, teamID int64) error
-	// MemberLeaving runs once userID is out of the team, which they left or
-	// callerID removed them from, before their shares go.
-	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
-	// WorkspaceUnshared runs when a workspace stops being shared with a
-	// team, or its tasks, shared until then, are held back from the team.
-	WorkspaceUnshared func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error
-	// PanoDocUnshared runs when a Pano doc leaves a team, or every team, as
-	// it is deleted, when teamID is 0.
-	PanoDocUnshared func(tx *gorm.DB, teamID, docID int64) error
+	// PanoDocDeleted follows a Pano doc deleted, after its row is gone,
+	// whose lock an add-on's link to it may wait on.
+	PanoDocDeleted func(tx *gorm.DB, docID int64) error
 }
 
 // Task is a task as a hook and Host.CreateTask give it.
@@ -77,8 +70,8 @@ type Task struct {
 // the account's limits, the workspace's checks and defaults, then its
 // events.
 type NewTask struct {
-	// UserID is the account that creates it, in its own workspace or one
-	// shared with it, WorkspaceID.
+	// UserID is the account that creates it, in its own workspace,
+	// WorkspaceID.
 	UserID      int64
 	WorkspaceID int64
 	Title       string
@@ -96,6 +89,17 @@ type NewTask struct {
 	ChosenAgent  string
 	ChosenModel  string
 	ChosenEffort string
+	// Attachments are files the task stores as its own, each typed as one a
+	// browser cannot run: a copy of those on a task the add-on read, with
+	// Host.Attachment.
+	Attachments []File
+}
+
+// PostedTask is a task Host.PostTask created: its id, and the body the REST
+// API's create route answers it with.
+type PostedTask struct {
+	ID   int64
+	Body json.RawMessage
 }
 
 // Message is a message saved on a task, as Parts.Messages hears it.
@@ -136,8 +140,30 @@ type LiveEvent struct {
 	// Type names the change, for the page to act on: name an add-on's so
 	// that no core event has it, as team.project.updated.
 	Type string
-	// TeamID is the team it is in, if any, for a page of that team.
-	TeamID int64
+	// Scope is the group it is in, if any, such as a team, for a page of
+	// that group: pages read it as teamId.
+	Scope int64
 	// Payload is sent as JSON.
 	Payload any
+}
+
+// LiveTask is a task's change as the owner's open pages are told of it:
+// Type is task.created, task.updated, status.updated, reply.received or
+// task.deleted, and Payload the task as the page reads it then, with its
+// messages and the agent behind it; a deleted task's is its id alone.
+// WorkspaceID is the task's workspace now, which differs from the event's
+// once the task moved, as a fork's merge moves one.
+type LiveTask struct {
+	Type        string
+	WorkspaceID int64
+	Payload     json.RawMessage
+}
+
+// WorkspaceIDReset is a workspace of UserID's that got NewID in place of
+// OldID at At.
+type WorkspaceIDReset struct {
+	OldID  int64
+	NewID  int64
+	UserID int64
+	At     time.Time
 }

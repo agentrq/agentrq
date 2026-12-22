@@ -23,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 )
@@ -1192,7 +1193,7 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 			if a.ID != req.AttachmentID {
 				continue
 			}
-			res := &entity.GetAttachmentResponse{Filename: a.Filename, MimeType: a.MimeType, URL: storage.StoredLink(a.URL)}
+			res := &entity.GetAttachmentResponse{Filename: a.Filename, MimeType: a.MimeType, URL: storedlink.Read(a.URL)}
 			if req.LinkOnly && a.URL != "" {
 				return res, nil
 			}

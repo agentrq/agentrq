@@ -6,9 +6,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
@@ -126,12 +128,34 @@ func addOnTriggers(built []builtAddOn) []*addon.TriggerTarget {
 // each message, in turn.
 func addOnCrud(built []builtAddOn) crud.AddOns {
 	var hear []func(context.Context, addon.Message)
+	var reserve []func(context.Context, time.Time) ([]string, error)
 	for _, b := range built {
 		if b.parts.Messages != nil {
 			hear = append(hear, b.parts.Messages)
 		}
+		if b.parts.ReservedSeats != nil {
+			reserve = append(reserve, b.parts.ReservedSeats)
+		}
 	}
-	out := crud.AddOns{Triggers: addOnTriggers(built)}
+	out := crud.AddOns{Triggers: addOnTriggers(built), WorkspaceTexts: addOnWorkspaceTexts(built)}
+	for _, b := range built {
+		if l := b.parts.ConsentLabels; l != nil && l.Labels != nil {
+			out.ConsentLabels = append(out.ConsentLabels, *l)
+		}
+	}
+	if len(reserve) > 0 {
+		out.ReservedSeats = func(ctx context.Context, now time.Time) ([]string, error) {
+			var all []string
+			for _, f := range reserve {
+				addrs, err := f(ctx, now)
+				if err != nil {
+					return nil, err
+				}
+				all = append(all, addrs...)
+			}
+			return all, nil
+		}
+	}
 	if len(hear) > 0 {
 		out.Messages = func(ctx context.Context, m addon.Message) {
 			for _, f := range hear {
@@ -140,6 +164,100 @@ func addOnCrud(built []builtAddOn) crud.AddOns {
 		}
 	}
 	return out
+}
+
+// addOnGitSync are the add-ons' parts in Git Sync, in the order they
+// registered: each one's that gives one.
+func addOnGitSync(built []builtAddOn) []crud.GitSyncAddOn {
+	var out []crud.GitSyncAddOn
+	for _, b := range built {
+		if b.parts.GitSync != nil {
+			out = append(out, crud.GitSyncAddOn{Name: b.name, GitSync: b.parts.GitSync})
+		}
+	}
+	return out
+}
+
+// addOnWorkspaceSkills are the skills a workspace's agent reaches besides
+// the account's: the first add-on's, in the order they registered, that
+// gives some; nil when none does.
+func addOnWorkspaceSkills(built []builtAddOn) *addon.WorkspaceSkills {
+	for _, b := range built {
+		if b.parts.WorkspaceSkills != nil {
+			return b.parts.WorkspaceSkills
+		}
+	}
+	return nil
+}
+
+// addOnPanoAccess finds who a Pano doc an account does not own may be read
+// as: the first add-on, in the order they registered, that gives access;
+// nil when none gives any.
+func addOnPanoAccess(built []builtAddOn) crud.PanoAccess {
+	var give []func(context.Context, int64, int64) (int64, error)
+	for _, b := range built {
+		if b.parts.PanoAccess != nil {
+			give = append(give, b.parts.PanoAccess)
+		}
+	}
+	if len(give) == 0 {
+		return nil
+	}
+	return func(ctx context.Context, userID, docID int64) (int64, error) {
+		for _, f := range give {
+			owner, err := f(ctx, userID, docID)
+			if !errors.Is(err, addon.ErrNotFound) {
+				return owner, err
+			}
+		}
+		return 0, addon.ErrNotFound
+	}
+}
+
+// addOnWorkspaceMemory is how a workspace's agent reads other workspaces'
+// memory beside its own: the first add-on's, in the order they registered,
+// that gives one, and its name; nil when none does.
+func addOnWorkspaceMemory(built []builtAddOn) (*addon.WorkspaceMemory, string) {
+	for _, b := range built {
+		if b.parts.WorkspaceMemory != nil {
+			return b.parts.WorkspaceMemory, b.name
+		}
+	}
+	return nil, ""
+}
+
+// memoryPeers are the workspaces whose memory Git Sync pushes with a
+// workspace's, as m gives them; nil when m is.
+func memoryPeers(m *addon.WorkspaceMemory) crud.MemoryPeers {
+	if m == nil {
+		return nil
+	}
+	return m.Peers
+}
+
+// addOnWorkspaceTexts are the missions and notes every add-on gives a
+// workspace's agent, in the order they registered; nil when none gives any.
+func addOnWorkspaceTexts(built []builtAddOn) func(context.Context, int64) ([]addon.WorkspaceText, error) {
+	var give []func(context.Context, int64) ([]addon.WorkspaceText, error)
+	for _, b := range built {
+		if b.parts.WorkspaceTexts != nil {
+			give = append(give, b.parts.WorkspaceTexts)
+		}
+	}
+	if len(give) == 0 {
+		return nil
+	}
+	return func(ctx context.Context, workspaceID int64) ([]addon.WorkspaceText, error) {
+		var all []addon.WorkspaceText
+		for _, f := range give {
+			texts, err := f(ctx, workspaceID)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, texts...)
+		}
+		return all, nil
+	}
 }
 
 // addOnWorkspaceParts are the add-ons' parts of a workspace's server.

@@ -121,14 +121,17 @@ func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRe
 	if !req.TeamTexts {
 		return &entity.GetWorkspaceResponse{Workspace: w}, nil
 	}
-	// The team texts only add to the page: a failed read leaves them out.
-	teams, err := c.repository.ListWorkspaceTeamTexts(ctx, m.ContentID())
+	if c.addOns.WorkspaceTexts == nil {
+		return &entity.GetWorkspaceResponse{Workspace: w}, nil
+	}
+	// The add-ons' texts only add to the page: a failed read leaves them out.
+	texts, err := c.addOns.WorkspaceTexts(ctx, m.ContentID())
 	if err != nil {
 		zlog.Warn().Err(err).Int64("workspaceID", m.ID).Msg("could not read the workspace's team texts")
 	}
-	for _, t := range teams {
+	for _, t := range texts {
 		w.TeamTexts = append(w.TeamTexts, entity.WorkspaceTeamText{
-			TeamID: t.TeamID, TeamName: t.TeamName, TeamWorkspaceID: t.TeamWorkspaceID, Name: t.Name,
+			TeamID: t.GroupID, TeamName: t.GroupName, TeamWorkspaceID: t.SourceID, Name: t.SourceName,
 			Mission: t.Mission, SelfLearningLoopNote: t.SelfLearningLoopNote,
 			MissionInUse: t.MissionInUse, SelfLearningLoopNoteInUse: t.SelfLearningLoopNoteInUse,
 		})

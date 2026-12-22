@@ -930,6 +930,16 @@ type (
 		To     int64  `json:"to"`    // unix timestamp for custom range
 	}
 
+	// GetStatsOfWorkspacesRequest asks for the workspace statistics summed
+	// over WorkspaceIDs, over the window Range (and From/To for "custom")
+	// names.
+	GetStatsOfWorkspacesRequest struct {
+		WorkspaceIDs []int64
+		Range        string
+		From         int64
+		To           int64
+	}
+
 	GetDetailedWorkspaceStatsResponse struct {
 		Summary    WorkspaceStatsSummary    `json:"summary"`
 		Timeseries WorkspaceStatsTimeseries `json:"timeseries"`
@@ -1044,6 +1054,9 @@ type (
 		// Hook labels a hook action on Prometheus: a built-in hook's name,
 		// "custom" for an account's own, "unknown" when it is not known.
 		Hook string `json:"hook,omitempty"`
+		// NotStored counts the event on Prometheus only, never in the
+		// database: an add-on's count of a failure.
+		NotStored bool `json:"notStored,omitempty"`
 	}
 
 	// Push subscription entities
@@ -2870,11 +2883,25 @@ type (
 	}
 
 	// ConsentWorkspace is a workspace offered on the OAuth consent page, with
-	// the names of the teams it is shared with.
+	// the labels add-ons write beside it, such as the teams it is shared with.
 	ConsentWorkspace struct {
-		ID    int64
-		Name  string
-		Teams []string
+		ID     int64
+		Name   string
+		Labels []ConsentLabel
+	}
+
+	// ConsentLabel is a name written beside a workspace on the consent page,
+	// shown as Unnamed when it could mislead.
+	ConsentLabel struct {
+		Name    string
+		Unnamed string
+	}
+
+	// ConsentWorkspaces are the workspaces the consent page offers, and what
+	// their labels name, for its search (Find, such as "team").
+	ConsentWorkspaces struct {
+		Workspaces []ConsentWorkspace
+		Find       []string
 	}
 
 	// RecordACPV1Request counts a native ACP v1 connection coming up, (Turn)
@@ -3471,3 +3498,7 @@ func (s SessionLimitSource) String() string {
 	}
 	return ""
 }
+
+// CreatedTaskID is the task created: team mode's clone answers the response
+// as it is, naming its task by this.
+func (r *CreateTaskResponse) CreatedTaskID() int64 { return r.Task.ID }

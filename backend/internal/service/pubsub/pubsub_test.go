@@ -294,24 +294,30 @@ func TestPublish(t *testing.T) {
 		}
 	})
 
-	t.Run("a send on a closed subscriber channel is recovered", func(t *testing.T) {
-		s := newService(t, 5*time.Second)
-		closed := make(chan any)
-		close(closed)
-		s.pubsubs.Store(int64(1), &pubsub{
-			id: 1,
-			subscribers: []subscriber{{
-				id:      7,
-				channel: closed,
-				ctx:     context.Background(),
-				cancel:  func() {},
-			}},
-		})
+	t.Run("a subscriber that goes while it is sent to is waited for", func(t *testing.T) {
+		for name, leave := range map[string]func(s *service, id int64) error{
+			"unsubscribing": func(s *service, id int64) error {
+				return s.Unsubscribe(ctx, UnsubscribeRequest{PubSubID: 1, ID: id})
+			},
+			"deleting the topic": func(s *service, _ int64) error { return s.Delete(ctx, DeletePubSubRequest{ID: 1}) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				s := newService(t, time.Minute)
+				_, err := s.Create(ctx, CreatePubSubRequest{ID: 1})
+				require.NoError(t, err)
+				gone, err := s.Subscribe(ctx, SubscribeRequest{PubSubID: 1})
+				require.NoError(t, err)
+				for range 20 {
+					_, err = s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "x"})
+					require.NoError(t, err)
+				}
 
-		_, err := s.Publish(ctx, PublishRequest{PubSubID: 1, Event: "x"})
-		require.NoError(t, err)
-		// Reaching the end without the test binary panicking is the assertion.
-		waitPublishersDone(t)
+				require.NoError(t, leave(s, gone.ID))
+				_, open := <-gone.Events
+				assert.False(t, open, "the channel should be closed, with no send left")
+				waitPublishersDone(t)
+			})
+		}
 	})
 }
 

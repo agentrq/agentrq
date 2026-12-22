@@ -4,9 +4,9 @@
 
 /**
  * An add-on for tests, filling every slot src/addons.js reads: "boards",
- * whose team pages are /boards, and whose trigger target is a board that
- * gets a card. A test makes it the bundle's with
- * `vi.mock('../addons/index.js', ...)` and turns it on in the user's `addons`.
+ * whose trigger target is a board that gets a card. A test makes it the
+ * bundle's with `vi.mock('../addons/index.js', ...)`, and turns it on in the
+ * user's `addons`. An add-on's own tests may use it too.
  */
 import { defineComponent, h } from 'vue'
 
@@ -17,11 +17,6 @@ export const BoardIcon = defineComponent({
 export const CardStatus = defineComponent({
   props: { status: String },
   setup: (props) => () => h('i', { 'data-test': 'card-status', 'data-status': props.status }),
-})
-export const BoardsPage = defineComponent({ setup: () => () => h('p', { 'data-test': 'boards-page' }, 'Boards') })
-export const BoardsPart = defineComponent({
-  props: { team: Object },
-  setup: (props) => () => h('p', { 'data-test': 'boards-part' }, `Boards of ${props.team?.name}`),
 })
 
 // The person's boards, in a group per team.
@@ -59,17 +54,6 @@ export const boards = {
   api: {
     listBoards: (teamId) => Promise.resolve({ teamId, boards: [] }),
   },
-  teamPages: [
-    { path: '/boards', component: () => Promise.resolve({ default: BoardsPage }) },
-    { path: '/boards/:boardId', component: BoardsPage, meta: { remount: true } },
-  ],
-  teamSections: [{
-    pattern: /^\/boards(\/|$)/,
-    landing: '/boards',
-    editable: true,
-    nav: { label: 'Boards', to: '/boards', icon: 'M2 2h12v12H2z', grid: 16 },
-  }],
-  teamSettingsParts: [BoardsPart],
   adminConfig: {
     features: ['boards'],
     sections: {
@@ -97,19 +81,15 @@ export const boards = {
   // A bare card number, B-1 on board t1's page.
   textLinks: [{ pattern: /B-\d+/, resolve: (m) => ({ to: `/teams/t1/boards/${m[0]}` }) }],
   webmcp: (kit) => ({
-    teamPages: ['boards'],
-    teamReads: (api) => ({ boards: ({ teamId }) => api.listBoards(teamId) }),
-    teamReadsText: ' boards (a team\'s boards): an event trigger\'s targetId.',
-    teamReadFields: { q: kit.str('For boards: words in the name.') },
     triggerCreateText: ', or a card on a team\'s board: name workspaceId, or targetKind "board" and targetId.',
     triggerUpdateText: ' or targetKind and targetId for a card',
     triggerTasksText: ', and the cards it made',
-    triggerFields: { targetKind: kit.str('"board", for a card on a board.'), targetId: kit.str('The board, from readTeams boards.') },
+    triggerFields: { targetKind: kit.str('"board", for a card on a board.'), targetId: kit.str('The board, from readBoards.') },
     tools: (api) => [
       kit.tool({
         name: 'readBoards',
         description: 'Read a team\'s boards.',
-        properties: { teamId: kit.TEAM_ID },
+        properties: { teamId: kit.str('The team, by its id.') },
         required: ['teamId'],
         readOnly: true,
         run: ({ teamId }) => api.listBoards(teamId),

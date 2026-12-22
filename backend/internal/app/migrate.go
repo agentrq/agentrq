@@ -82,43 +82,155 @@ func migrateSchema(conn *gorm.DB) error {
 		return err
 	}
 
-	// Invitations already expired when the expiry sweep arrived are marked
-	// counted without being counted: the first sweep would otherwise report
-	// every old expiry at once, as if it had just happened.
-	newExpiryColumn := !conn.Migrator().HasColumn(&model.TeamInvitation{}, "expiry_counted_at")
+	if err := oldTeamSteps(conn); err != nil {
+		return err
+	}
+	if err := renameTeamTables(conn); err != nil {
+		return err
+	}
 	if err := conn.AutoMigrate(migratedModels()...); err != nil {
 		return err
 	}
-	if newExpiryColumn {
-		now := time.Now()
-		err := conn.Model(&model.TeamInvitation{}).Where("expires_at <= ? AND expiry_counted_at IS NULL", now).
-			Update("expiry_counted_at", now).Error
-		if err != nil {
-			return err
-		}
+	if err := handOverTeamSkills(conn); err != nil {
+		return err
 	}
 	// hook_registrations.token held the plain token before it was hashed, and
 	// is NOT NULL: left in place, every new registration would fail to insert.
 	// No release had it, so nothing in it is worth keeping.
-	//
+	m := conn.Migrator()
+	if m.HasColumn(&model.HookRegistration{}, "token") {
+		return m.DropColumn(&model.HookRegistration{}, "token")
+	}
+	return nil
+}
+
+// oldTeamInvitation is the column of a team invitation oldTeamSteps adds,
+// as the Teams add-on's model has it; the step runs whether Teams is linked
+// or not, so it does not use Teams' model.
+type oldTeamInvitation struct {
+	ExpiryCountedAt *time.Time
+}
+
+// oldTeamRow names the columns oldTeamSteps drops, which no model has any
+// more.
+type oldTeamRow struct{}
+
+// oldTeamSteps are the one-time team steps, run on the team tables' old
+// names, before they are renamed (renameTeamTables), by table name: they stay
+// for good, so a server that skips releases still hands its data over in
+// shape. A server without the old tables has nothing to do.
+func oldTeamSteps(conn *gorm.DB) error {
+	m := conn.Migrator()
+	if m.HasTable("team_invitations") {
+		// Invitations already expired when the expiry sweep arrived are marked
+		// counted without being counted: the first sweep would otherwise report
+		// every old expiry at once, as if it had just happened. The column is
+		// added here, rather than left to AutoMigrate, which runs after the
+		// rename.
+		invitations := conn.Table("team_invitations")
+		if !invitations.Migrator().HasColumn(&oldTeamInvitation{}, "expiry_counted_at") {
+			if err := invitations.Migrator().AddColumn(&oldTeamInvitation{}, "ExpiryCountedAt"); err != nil {
+				return err
+			}
+			now := time.Now()
+			err := conn.Table("team_invitations").Where("expires_at <= ? AND expiry_counted_at IS NULL", now).
+				Update("expiry_counted_at", now).Error
+			if err != nil {
+				return err
+			}
+		}
+	}
 	// Teams dropped roles and a share's "show in team as" label: the NOT NULL
 	// role columns would refuse every new member and invitation. The team
 	// memory file went with them.
-	m := conn.Migrator()
-	for _, col := range []struct {
-		model  any
-		column string
-	}{
-		{&model.HookRegistration{}, "token"},
-		{&model.TeamMember{}, "role"},
-		{&model.TeamInvitation{}, "role"},
-		{&model.WorkspaceShare{}, "group_name"},
+	for _, col := range []struct{ table, column string }{
+		{"team_members", "role"},
+		{"team_invitations", "role"},
+		{"workspace_shares", "group_name"},
 	} {
-		if m.HasColumn(col.model, col.column) {
-			if err := m.DropColumn(col.model, col.column); err != nil {
+		if !m.HasTable(col.table) {
+			continue
+		}
+		tm := conn.Table(col.table).Migrator()
+		if tm.HasColumn(&oldTeamRow{}, col.column) {
+			if err := tm.DropColumn(&oldTeamRow{}, col.column); err != nil {
 				return err
 			}
 		}
 	}
 	return m.DropTable("team_memories")
+}
+
+// errTeamTablesBoth refuses a start that finds team rows under both a table's
+// old name and its new one: neither may be dropped without losing teams.
+type errTeamTablesBoth string
+
+func (e errTeamTablesBoth) Error() string { return string(e) }
+
+// teamTableRenames is each team table's old name and its name now, the
+// Teams add-on's, in the order renameTeamTables renames them, which it does
+// whether Teams is linked or not. A test of Teams' holds its tables to these
+// names.
+var teamTableRenames = [][2]string{
+	{"teams", "addon_teams_teams"},
+	{"team_members", "addon_teams_members"},
+	{"team_invitations", "addon_teams_invitations"},
+	{"workspace_shares", "addon_teams_workspace_shares"},
+	{"team_skill_choices", "addon_teams_skill_choices"},
+	{"team_workspaces", "addon_teams_workspaces"},
+	{"pano_doc_shares", "addon_teams_pano_doc_shares"},
+	{"memory_exclusions", "addon_teams_memory_exclusions"},
+	{"team_management_activities", "addon_teams_management_activities"},
+	{"team_workspace_git_syncs", "addon_teams_workspace_git_syncs"},
+}
+
+// renameTeamTables gives each team table its addon_teams_ name
+// (teamTableRenames), before AutoMigrate, which would otherwise create
+// empty tables under the new names and strand every team row behind them. It
+// stays for good, as oldTeamSteps do. When both names exist, as after a
+// rollback and a second upgrade: an empty one is dropped and the other kept,
+// renamed if it is the old one; rows under both refuse the start. Indexes keep
+// their names across a rename, on SQLite and Postgres alike.
+func renameTeamTables(conn *gorm.DB) error {
+	m := conn.Migrator()
+	for _, names := range teamTableRenames {
+		from, to := names[0], names[1]
+		if !m.HasTable(from) {
+			continue
+		}
+		if m.HasTable(to) {
+			oldRows, err := tableRows(conn, from)
+			if err != nil {
+				return err
+			}
+			newRows, err := tableRows(conn, to)
+			if err != nil {
+				return err
+			}
+			switch {
+			case newRows > 0 && oldRows > 0:
+				return errTeamTablesBoth(fmt.Sprintf("migrate: team rows are in both %s and %s; restore a backup, or keep one of them, before starting", from, to))
+			case newRows > 0:
+				zlog.Info().Str("table", from).Msg("migrate: dropping an empty old team table; its rows are under the new name")
+				if err := m.DropTable(from); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := m.DropTable(to); err != nil {
+				return err
+			}
+		}
+		zlog.Info().Str("from", from).Str("to", to).Msg("migrate: renaming a team table")
+		if err := m.RenameTable(from, to); err != nil {
+			return fmt.Errorf("rename %s to %s: %w", from, to, err)
+		}
+	}
+	return nil
+}
+
+func tableRows(conn *gorm.DB, table string) (int64, error) {
+	var n int64
+	err := conn.Table(table).Count(&n).Error
+	return n, err
 }

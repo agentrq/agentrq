@@ -225,16 +225,6 @@ func TestAudit_GitSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.only(t, audit.WorkspaceGitSyncDelete, byUser(skUserStr, map[string]any{"workspace_id": b62(skWS)}))
-
-	if _, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, "acme/skills")); err != nil {
-		t.Fatal(err)
-	}
-	team := map[string]any{"team_id": b62(tkTeam), "team_workspace_id": b62(tkBackend)}
-	l.only(t, audit.TeamWorkspaceGitSyncSave, byUser(skUserStr, map[string]any{"team_id": team["team_id"], "team_workspace_id": team["team_workspace_id"], "provider": "github"}))
-	if _, err := e.c.DeleteTeamGitSync(e.ctx, teamSyncReq(skUser, 2)); err != nil {
-		t.Fatal(err)
-	}
-	l.only(t, audit.TeamWorkspaceGitSyncDelete, byUser(skUserStr, team))
 }
 
 func TestAudit_AccountSettings(t *testing.T) {

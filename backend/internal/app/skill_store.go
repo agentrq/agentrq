@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -22,31 +23,42 @@ import (
 // skillStore gives a workspace's MCP server its skills, through the same
 // controller the REST API uses, so the rules hold whichever way a skill is
 // written. It is bound to one workspace and its owner, and shows the agent
-// only the skills on for the account and on in that workspace.
+// only the skills on for the account and on in that workspace, and those in
+// groups an add-on gives that the workspace is on for, such as its team
+// workspaces' skills.
 type skillStore struct {
 	crud        crud.Controller
 	workspaceID int64
 	userID      string
+	// groups are the skills an add-on gives besides the account's; nil,
+	// none.
+	groups *addon.WorkspaceSkills
 }
 
-// refusal marks a controller refusal as one to hand the agent word for word;
-// any other error is left as it is.
+// refusal marks a refusal, the controller's or an add-on's, as one to hand
+// the agent word for word; any other error is left as it is.
 func refusal(err error) error {
 	var se *crud.SkillError
 	if errors.As(err, &se) {
 		return &mcp.SkillRefusal{Message: se.Message}
 	}
+	var r *addon.Refusal
+	if errors.As(err, &r) {
+		return &mcp.SkillRefusal{Message: r.Message}
+	}
 	return err
 }
 
-// teamSkills is the team skills this workspace reaches; with onlyOn, those
-// it is opted into, which are the ones its agent sees.
-func (s *skillStore) teamSkills(ctx context.Context, q string, onlyOn bool) (*entity.WorkspaceTeamSkillsResponse, error) {
-	return s.crud.ListWorkspaceTeamSkills(ctx, entity.WorkspaceTeamSkillsRequest{WorkspaceID: s.workspaceID, UserID: s.userID, Query: q, OnlyOn: onlyOn})
+// groupSkills is the skills in groups this workspace is on for, matching q.
+func (s *skillStore) groupSkills(ctx context.Context, q string) ([]addon.GroupSkill, error) {
+	if s.groups == nil {
+		return nil, nil
+	}
+	return s.groups.Search(ctx, s.userID, s.workspaceID, q)
 }
 
-// SearchSkills finds the account's skills on here and the team skills this
-// workspace is opted into, by name: of two with one name, the account's
+// SearchSkills finds the account's skills on here and the skills in groups
+// this workspace is on for, by name: of two with one name, the account's
 // wins, as it does on every other call.
 func (s *skillStore) SearchSkills(ctx context.Context, q string, limit, offset int) ([]mcp.SkillSummary, int, error) {
 	ctx = entity.WithOrigin(ctx, entity.OriginMCP)
@@ -54,11 +66,11 @@ func (s *skillStore) SearchSkills(ctx context.Context, q string, limit, offset i
 	if err != nil {
 		return nil, 0, refusal(err)
 	}
-	team, err := s.teamSkills(ctx, strings.TrimSpace(q), true)
+	team, err := s.groupSkills(ctx, strings.TrimSpace(q))
 	if err != nil {
 		return nil, 0, refusal(err)
 	}
-	if len(team.Skills) == 0 {
+	if len(team) == 0 {
 		out := make([]mcp.SkillSummary, len(rs.Skills))
 		for i, sk := range rs.Skills {
 			out[i] = mcp.SkillSummary{Name: sk.Name, Description: sk.Description}
@@ -69,15 +81,15 @@ func (s *skillStore) SearchSkills(ctx context.Context, q string, limit, offset i
 	if rs, err = s.crud.SearchSkills(ctx, entity.SearchSkillsRequest{WorkspaceID: s.workspaceID, UserID: s.userID, Query: q, EnabledOnly: true}); err != nil {
 		return nil, 0, refusal(err)
 	}
-	all := make([]mcp.SkillSummary, 0, len(rs.Skills)+len(team.Skills))
+	all := make([]mcp.SkillSummary, 0, len(rs.Skills)+len(team))
 	own := make(map[string]bool, len(rs.Skills))
 	for _, sk := range rs.Skills {
 		own[sk.Name] = true
 		all = append(all, mcp.SkillSummary{Name: sk.Name, Description: sk.Description})
 	}
-	for _, sk := range team.Skills {
+	for _, sk := range team {
 		if !own[sk.Name] {
-			all = append(all, mcp.SkillSummary{Name: sk.Name, Description: sk.Description, TeamWorkspace: sk.TeamWorkspaceName})
+			all = append(all, mcp.SkillSummary{Name: sk.Name, Description: sk.Description, Group: sk.Group})
 		}
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })
@@ -96,12 +108,12 @@ func visible(sk entity.Skill) bool {
 }
 
 // skillOf is which skill a name is, to this workspace's agent: the
-// account's, when it sees it, or else a team skill of that name; own is nil
-// for a team skill, and both are nil when there is neither. A team skill the
-// workspace is opted out of, or an account skill hidden here with no team
-// skill to stand for it, is hidden: a refusal for a write, and a miss for a
-// read, as searchSkills does not list it.
-func (s *skillStore) skillOf(ctx context.Context, name string) (own *entity.Skill, team *entity.TeamSkill, hidden, err error) {
+// account's, when it sees it, or else a skill of that name in a group; own
+// is nil for a group's skill, and both are nil when there is neither. A
+// group's skill the workspace is not on for, or an account skill hidden here
+// with no group's skill to stand for it, is hidden: a refusal for a write,
+// and a miss for a read, as searchSkills does not list it.
+func (s *skillStore) skillOf(ctx context.Context, name string) (own *entity.Skill, team *addon.GroupSkill, hidden, err error) {
 	rs, err := s.crud.GetSkill(ctx, entity.GetSkillRequest{WorkspaceID: s.workspaceID, UserID: s.userID, Name: name})
 	switch {
 	case err == nil && visible(rs.Skill):
@@ -109,13 +121,17 @@ func (s *skillStore) skillOf(ctx context.Context, name string) (own *entity.Skil
 	case err != nil && !errors.Is(err, base.ErrNotFound):
 		return nil, nil, nil, refusal(err)
 	}
-	t, terr := s.crud.GetWorkspaceTeamSkill(ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: s.workspaceID, UserID: s.userID, Name: name})
+	var terr error = addon.ErrNotFound
+	var t addon.GroupSkill
+	if s.groups != nil {
+		t, terr = s.groups.Find(ctx, s.userID, s.workspaceID, name)
+	}
 	switch {
 	case terr == nil && t.On:
-		return nil, t, nil, nil
+		return nil, &t, nil, nil
 	case terr == nil:
-		return nil, nil, &mcp.SkillRefusal{Message: fmt.Sprintf("skill %q is the team's, in team workspace %q, and this workspace is opted out of it, so this agent cannot use or change it; ask the human to opt this workspace in from its Skills tab, or choose another name", name, t.TeamWorkspaceName)}, nil
-	case !errors.Is(terr, base.ErrNotFound):
+		return nil, nil, &mcp.SkillRefusal{Message: s.groups.Texts.Hidden(name, t.Group)}, nil
+	case !errors.Is(terr, addon.ErrNotFound):
 		return nil, nil, nil, refusal(terr)
 	case err != nil:
 		return nil, nil, nil, nil
@@ -126,7 +142,7 @@ func (s *skillStore) skillOf(ctx context.Context, name string) (own *entity.Skil
 }
 
 // writable is skillOf for a write, which a hidden skill refuses.
-func (s *skillStore) writable(ctx context.Context, name string) (*entity.Skill, *entity.TeamSkill, error) {
+func (s *skillStore) writable(ctx context.Context, name string) (*entity.Skill, *addon.GroupSkill, error) {
 	own, team, hidden, err := s.skillOf(ctx, name)
 	if err == nil {
 		err = hidden
@@ -136,7 +152,7 @@ func (s *skillStore) writable(ctx context.Context, name string) (*entity.Skill, 
 
 // LoadSkillFile reads one file, and for a SKILL.md the paths of its skill's
 // files as well, which is what loadSkill lists after it, and the file's
-// version for a team skill, which others write too. A skill the agent does
+// version for a group's skill, which others write too. A skill the agent does
 // not see is not found, as searchSkills does not list it. A file of a skill of the account's the agent sees is one lookup;
 // anything else asks which skill the name is.
 func (s *skillStore) LoadSkillFile(ctx context.Context, name, path string) (mcp.SkillFile, bool, error) {
@@ -166,57 +182,31 @@ func (s *skillStore) LoadSkillFile(ctx context.Context, name, path string) (mcp.
 	if err != nil || team == nil {
 		return mcp.SkillFile{}, false, err
 	}
-	tf, err := s.crud.GetWorkspaceTeamSkillFile(ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: s.workspaceID, UserID: s.userID, Name: name, Path: path})
-	if errors.Is(err, base.ErrNotFound) {
+	content, version, err := s.groups.LoadFile(ctx, s.userID, s.workspaceID, name, path)
+	if errors.Is(err, addon.ErrNotFound) {
 		return mcp.SkillFile{}, false, nil
 	}
 	if err != nil {
 		return mcp.SkillFile{}, false, refusal(err)
 	}
-	out := mcp.SkillFile{Content: tf.File.Content, Version: tf.File.Version, TeamWorkspace: team.TeamWorkspaceName}
+	out := mcp.SkillFile{Content: content, Version: version, Group: team.Group}
 	if path == skill.FileName {
-		for _, f := range team.Files {
-			out.Files = append(out.Files, f.Path)
-		}
+		out.Files = append(out.Files, team.Files...)
 	}
 	return out, true, nil
 }
 
-// newSkillHome is the team workspace a new skill goes to, 0 for the
-// account. It goes to the team when the workspace is shared into a team
-// workspace, unless the agent asked to keep it; into two or more, the agent
-// must name one.
+// newSkillHome is the group a new skill goes to, as the add-on that gives
+// groups places it from the save's fields; 0 for the account.
 func (s *skillStore) newSkillHome(ctx context.Context, name string, to mcp.SkillTarget) (int64, string, error) {
-	if to.Team != nil && !*to.Team {
-		if to.TeamWorkspace != "" {
-			return 0, "", &mcp.SkillRefusal{Message: "team is false, which keeps the skill the account's, but teamWorkspace names a team workspace; send one or the other"}
-		}
+	if s.groups == nil {
 		return 0, "", nil
 	}
-	team, err := s.teamSkills(ctx, "", false)
+	id, group, err := s.groups.Home(ctx, s.userID, s.workspaceID, name, to.Fields)
 	if err != nil {
 		return 0, "", refusal(err)
 	}
-	names := make([]string, len(team.TeamWorkspaces))
-	for i, tw := range team.TeamWorkspaces {
-		names[i] = fmt.Sprintf("%q (team %s)", tw.Name, tw.TeamName)
-		if to.TeamWorkspace != "" && strings.EqualFold(strings.TrimSpace(tw.Name), strings.TrimSpace(to.TeamWorkspace)) {
-			return tw.ID, tw.Name, nil
-		}
-	}
-	switch {
-	case to.TeamWorkspace != "" && len(names) == 0:
-		return 0, "", &mcp.SkillRefusal{Message: fmt.Sprintf("this workspace is not shared into a team workspace, so there is no %q to save skill %q to; leave teamWorkspace out to keep it the account's", to.TeamWorkspace, name)}
-	case to.TeamWorkspace != "":
-		return 0, "", &mcp.SkillRefusal{Message: fmt.Sprintf("this workspace is not shared into a team workspace named %q; it is shared into %s", to.TeamWorkspace, strings.Join(names, ", "))}
-	case len(names) == 0 && to.Team != nil:
-		return 0, "", &mcp.SkillRefusal{Message: fmt.Sprintf("this workspace is not shared into a team workspace, so skill %q cannot be the team's; leave team out to keep it the account's", name)}
-	case len(names) == 0:
-		return 0, "", nil
-	case len(names) == 1:
-		return team.TeamWorkspaces[0].ID, team.TeamWorkspaces[0].Name, nil
-	}
-	return 0, "", &mcp.SkillRefusal{Message: fmt.Sprintf("this workspace is shared into %d team workspaces: %s. Send teamWorkspace with the one skill %q belongs to, or team false to keep it the account's", len(names), strings.Join(names, ", "), name)}
+	return id, group, nil
 }
 
 // SaveSkillFile writes on version, the one the agent read; 0 names none. A
@@ -236,19 +226,18 @@ func (s *skillStore) SaveSkillFile(ctx context.Context, name, path, content stri
 	var where string
 	switch {
 	case team != nil:
-		teamWorkspaceID, where = team.TeamWorkspaceID, team.TeamWorkspaceName
+		teamWorkspaceID, where = team.GroupID, team.Group
 	case own == nil:
 		if teamWorkspaceID, where, err = s.newSkillHome(ctx, name, to); err != nil {
 			return mcp.SkillSaved{}, err
 		}
 	}
 	if teamWorkspaceID != 0 {
-		rs, err := s.crud.SaveWorkspaceTeamSkillFile(ctx, entity.SaveWorkspaceTeamSkillFileRequest{WorkspaceID: s.workspaceID, UserID: s.userID,
-			Name: name, Path: path, Content: content, Version: v, TeamWorkspaceID: teamWorkspaceID})
+		saved, err := s.groups.SaveFile(ctx, s.userID, s.workspaceID, teamWorkspaceID, name, path, content, v)
 		if err != nil {
 			return mcp.SkillSaved{}, refusal(err)
 		}
-		return mcp.SkillSaved{Version: rs.File.Version, TeamWorkspace: where}, nil
+		return mcp.SkillSaved{Version: saved, Group: where}, nil
 	}
 	rs, err := s.crud.SaveSkillFile(ctx, entity.SaveSkillFileRequest{WorkspaceID: s.workspaceID, UserID: s.userID, Name: name, Path: path, Content: content, Version: v})
 	if err != nil {
@@ -258,8 +247,9 @@ func (s *skillStore) SaveSkillFile(ctx context.Context, name, path, content stri
 }
 
 // DeleteSkill takes the skill out of this workspace. The controller deletes
-// an account's skill only when no other workspace has it on, and a team
-// skill only when no workspace is opted into it.
+// an account's skill only when no other workspace has it on, and the add-on
+// a group's skill as it decides, such as a team skill when no workspace is
+// opted into it.
 func (s *skillStore) DeleteSkill(ctx context.Context, name string) (mcp.SkillDeleted, error) {
 	ctx = entity.WithOrigin(ctx, entity.OriginMCP)
 	own, team, err := s.writable(ctx, name)
@@ -267,12 +257,12 @@ func (s *skillStore) DeleteSkill(ctx context.Context, name string) (mcp.SkillDel
 	case err != nil:
 		return mcp.SkillDeleted{}, err
 	case team != nil:
-		rs, err := s.crud.DeleteWorkspaceTeamSkill(ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: s.workspaceID, UserID: s.userID, Name: name})
+		gone, err := s.groups.Delete(ctx, s.userID, s.workspaceID, name)
 		if err != nil {
 			ok, err := deleted(err)
 			return mcp.SkillDeleted{Deleted: ok}, err
 		}
-		return mcp.SkillDeleted{Deleted: true, TeamWorkspace: team.TeamWorkspaceName, Gone: rs.Deleted}, nil
+		return mcp.SkillDeleted{Deleted: true, Group: team.Group, Gone: gone}, nil
 	case own == nil:
 		return mcp.SkillDeleted{}, nil
 	}
@@ -287,7 +277,7 @@ func (s *skillStore) DeleteSkillFile(ctx context.Context, name, path string) (bo
 	case err != nil:
 		return false, err
 	case team != nil:
-		_, err = s.crud.DeleteWorkspaceTeamSkillFile(ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: s.workspaceID, UserID: s.userID, Name: name, Path: path})
+		err = s.groups.DeleteFile(ctx, s.userID, s.workspaceID, name, path)
 	case own == nil:
 		return false, nil
 	default:
@@ -297,7 +287,7 @@ func (s *skillStore) DeleteSkillFile(ctx context.Context, name, path string) (bo
 }
 
 func deleted(err error) (bool, error) {
-	if errors.Is(err, base.ErrNotFound) {
+	if errors.Is(err, base.ErrNotFound) || errors.Is(err, addon.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {

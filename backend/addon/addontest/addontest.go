@@ -13,5 +13,8 @@ import (
 
 // Migrate creates the server's own tables in db, as the server migrates
 // them, so an add-on that reads or writes them is tested on what they are,
-// and a change to them that it does not follow fails its tests.
-func Migrate(db *gorm.DB) error { return db.AutoMigrate(model.Migrated()...) }
+// and a change to them that it does not follow fails its tests. An add-on's
+// own tables, and those of an add-on it reads, are for the test to make.
+func Migrate(db *gorm.DB) error {
+	return db.AutoMigrate(model.Migrated()...)
+}

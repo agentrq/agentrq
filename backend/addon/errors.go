@@ -7,3 +7,8 @@ package addon
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// ErrVersionConflict is a write made on a version of a row that has since
+// changed: the server's own, which an add-on's store answers too, so a
+// handler tells a conflict the same way whoever wrote.
+const ErrVersionConflict err = "version conflict"

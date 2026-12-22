@@ -4,7 +4,13 @@
 
 package app
 
-import entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+import (
+	"context"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+)
 
 // addOnEvents names each action an add-on is sent, as addon.EventTypes lists
 // it. An action not here is never sent: telemetry, reads, and account-wide
@@ -64,4 +70,24 @@ func addOnEventType(e entity.CRUDEvent) string {
 		return ""
 	}
 	return addOnEvents[e.Action]
+}
+
+// Emit publishes an add-on's event on the bus, as the server's own code
+// that makes one does.
+func (s addOnServices) Emit(ctx context.Context, e addon.Event) error {
+	return addonevent.Publish(ctx, s.pubsub, e)
+}
+
+// addOnEventAction is the action an event's name stands for: the one
+// addOnEvents names it, or the Git Sync push.
+func addOnEventAction(name string) (entity.Action, bool) {
+	if name == gitSyncPushed {
+		return entity.ActionGitSyncPush, true
+	}
+	for a, n := range addOnEvents {
+		if n == name {
+			return a, true
+		}
+	}
+	return 0, false
 }

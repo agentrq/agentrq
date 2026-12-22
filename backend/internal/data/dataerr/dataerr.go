@@ -6,17 +6,18 @@
 // must tell apart. The repository returns each under its own name, and
 // controllers often pass it on as it came, so entity names the same value:
 // a handler tests for it there, without importing the repository. It imports
-// nothing of ours.
+// nothing of ours but the add-on API, whose errors these are.
 package dataerr
 
-type err string
-
-func (e err) Error() string { return string(e) }
+import "github.com/agentrq/agentrq/backend/addon"
 
 // ErrNotFound is a row that is not there, or not the caller's:
-// base.ErrNotFound and entity.ErrNotFound.
-const ErrNotFound err = "not found"
+// base.ErrNotFound and entity.ErrNotFound. It is the add-on API's own, so an
+// add-on's code, which returns addon.ErrNotFound, and core's code tell a
+// missing row the same way.
+const ErrNotFound = addon.ErrNotFound
 
 // ErrVersionConflict is a write made on a version of a doc or memory that
 // has since changed: base.ErrVersionConflict and entity.ErrVersionConflict.
-const ErrVersionConflict err = "version conflict"
+// It is the add-on API's own, as ErrNotFound is.
+const ErrVersionConflict = addon.ErrVersionConflict

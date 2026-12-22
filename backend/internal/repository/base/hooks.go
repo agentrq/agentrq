@@ -27,17 +27,19 @@ type hookSet struct {
 	workspaceDeleting []func(*gorm.DB, int64, int64, time.Time) error
 	workspaceDeleted  []func(*gorm.DB, int64) error
 	workspaceIDReset  []func(*gorm.DB, int64, int64, int64) error
-	teamDeleting      []func(*gorm.DB, int64) error
-	memberLeaving     []func(*gorm.DB, int64, int64, int64, time.Time) error
-	workspaceUnshared []func(*gorm.DB, int64, int64, int64, time.Time) error
-	panoDocUnshared   []func(*gorm.DB, int64, int64) error
+	panoDocDeleted    []func(*gorm.DB, int64) error
 }
 
 var hooks hookSet
 
 // SetHooks sets the hooks of every add-on registered, in the order they
-// registered, once at start, before the repository changes anything.
+// registered, once at start, before the repository changes anything. Until
+// then there are none, as with no add-on registered.
 func SetHooks(all []addon.Hooks) {
+	hooks = hookSetOf(all)
+}
+
+func hookSetOf(all []addon.Hooks) hookSet {
 	var s hookSet
 	for _, h := range all {
 		s.taskChanged = withHook(s.taskChanged, h.TaskChanged)
@@ -48,12 +50,44 @@ func SetHooks(all []addon.Hooks) {
 		s.workspaceDeleting = withHook(s.workspaceDeleting, h.WorkspaceDeleting)
 		s.workspaceDeleted = withHook(s.workspaceDeleted, h.WorkspaceDeleted)
 		s.workspaceIDReset = withHook(s.workspaceIDReset, h.WorkspaceIDReset)
-		s.teamDeleting = withHook(s.teamDeleting, h.TeamDeleting)
-		s.memberLeaving = withHook(s.memberLeaving, h.MemberLeaving)
-		s.workspaceUnshared = withHook(s.workspaceUnshared, h.WorkspaceUnshared)
-		s.panoDocUnshared = withHook(s.panoDocUnshared, h.PanoDocUnshared)
+		s.panoDocDeleted = withHook(s.panoDocDeleted, h.PanoDocDeleted)
 	}
-	hooks = s
+	return s
+}
+
+// Hooks are the hooks of every add-on registered, as Host.Hooks gives
+// them: each runs theirs in turn, as the hooks are when it runs, until one
+// fails.
+func Hooks() addon.Hooks {
+	return addon.Hooks{
+		TaskChanged: func(tx *gorm.DB, t addon.Task) error {
+			return runHooks(hooks.taskChanged, func(f func(*gorm.DB, addon.Task) error) error { return f(tx, t) })
+		},
+		TaskMoved: func(tx *gorm.DB, t addon.Task, from int64) error {
+			return runHooks(hooks.taskMoved, func(f func(*gorm.DB, addon.Task, int64) error) error { return f(tx, t, from) })
+		},
+		TaskDeleting: func(tx *gorm.DB, tasks *gorm.DB, userID int64, at time.Time) error {
+			return runHooks(hooks.taskDeleting, func(f func(*gorm.DB, *gorm.DB, int64, time.Time) error) error { return f(tx, tasks, userID, at) })
+		},
+		TasksDeleted: func(tx *gorm.DB, taskIDs any) error {
+			return runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, taskIDs) })
+		},
+		WorkspaceArchived: func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error {
+			return runHooks(hooks.workspaceArchived, func(f func(*gorm.DB, int64, int64, time.Time) error) error { return f(tx, workspaceID, userID, at) })
+		},
+		WorkspaceDeleting: func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error {
+			return runHooks(hooks.workspaceDeleting, func(f func(*gorm.DB, int64, int64, time.Time) error) error { return f(tx, workspaceID, userID, at) })
+		},
+		WorkspaceDeleted: func(tx *gorm.DB, workspaceID int64) error {
+			return runHooks(hooks.workspaceDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, workspaceID) })
+		},
+		WorkspaceIDReset: func(tx *gorm.DB, userID, oldID, newID int64) error {
+			return runHooks(hooks.workspaceIDReset, func(f func(*gorm.DB, int64, int64, int64) error) error { return f(tx, userID, oldID, newID) })
+		},
+		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {
+			return runHooks(hooks.panoDocDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, docID) })
+		},
+	}
 }
 
 // withHook is fs with f, unless f is nil.

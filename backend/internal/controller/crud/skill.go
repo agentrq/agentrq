@@ -44,10 +44,22 @@ type SkillController interface {
 	DeleteSkill(ctx context.Context, req entity.DeleteSkillRequest) error
 	DeleteSkillFile(ctx context.Context, req entity.DeleteSkillFileRequest) (*entity.DeleteSkillFileResponse, error)
 	ImportSkills(ctx context.Context, req entity.ImportSkillsRequest) (*entity.ImportSkillsResponse, error)
+	// FetchSkillImport reads what an import of rawURL finds for account
+	// uid, as an account's import does, storing nothing: only names the
+	// skills' directories wanted, and list offers them to choose from.
+	FetchSkillImport(ctx context.Context, uid int64, rawURL string, only []string, list bool) (*skillimport.Result, error)
 	MoveLegacySkills(ctx context.Context) error
 	ConvertSkillLinks(ctx context.Context) error
-	TeamSkillController
-	TeamSkillKeeper
+	// PurgeSkillBlobs deletes skill blobs nothing points at any more.
+	PurgeSkillBlobs(storageIDs []string)
+	// SkillOwner is a workspace's skill request's account and the
+	// workspace whose skills it uses, the parent for a fork; ErrNotFound
+	// for a workspace the caller does not own.
+	SkillOwner(ctx context.Context, workspaceID int64, userID string) (uid, scope int64, err error)
+	// OwnSkillsOn is the names of the account's own skills its agent sees
+	// in the workspace scope: on there, and on for the account.
+	OwnSkillsOn(ctx context.Context, uid, scope int64) (map[string]bool, error)
+	AccountSkillStore
 }
 
 const (
@@ -407,7 +419,7 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 			return nil, skillErr(SkillConflict, "skill %q was created by someone else a moment ago; try again", name)
 		}
 		if errors.Is(err, base.ErrVersionConflict) {
-			return nil, c.skillVersionConflict(ctx, s.ID, name, path, req.Version, false)
+			return nil, c.skillVersionConflict(ctx, s.ID, name, path, req.Version)
 		}
 		return nil, err
 	}
@@ -423,10 +435,9 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 }
 
 // skillVersionConflict is the refusal of a write made on a version of a file
-// that is no longer its version: read is the one the writer named, if any,
-// and shared says the skill needs one, as a team skill does. It names the
-// version there is now, to read and merge before writing again.
-func (c *controller) skillVersionConflict(ctx context.Context, skillID int64, name, path string, read *int64, shared bool) error {
+// that is no longer its version: read is the one the writer named, if any.
+// It names the version there is now, to read and merge before writing again.
+func (c *controller) skillVersionConflict(ctx context.Context, skillID int64, name, path string, read *int64) error {
 	uri := skill.URI(name, path)
 	cur, err := c.repository.GetSkillFile(ctx, skillID, path)
 	switch {
@@ -436,8 +447,6 @@ func (c *controller) skillVersionConflict(ctx context.Context, skillID int64, na
 		return err
 	case read != nil:
 		return skillErr(SkillConflict, "%s was saved by someone else after version %d; it is now version %d: read it again, merge your change, and save with that version", uri, *read, cur.Version)
-	case shared:
-		return skillErr(SkillConflict, "skill %q is shared with your team, so replacing %s needs the version you read; it is now version %d: read it, merge your change, and save with that version", name, uri, cur.Version)
 	default:
 		return skillErr(SkillConflict, "%s was saved by someone else at the same time; it is now version %d: read it again and save once more", uri, cur.Version)
 	}
@@ -474,16 +483,11 @@ func (c *controller) storeSkillBlob(s model.Skill, f *model.SkillFile, content [
 
 const skillContentType = "text/plain; charset=utf-8"
 
-// skillStorageID keys a skill file's blob as u-<owner>/skill-<skill>/<blob>,
-// or a team skill's as t-<team workspace>/skill-<skill>/<blob>.
-// The blob id is fresh on every write, because a replace stores the new blob
-// before the old one is purged.
+// skillStorageID keys a skill file's blob as u-<owner>/skill-<skill>/<blob>.
+// The team skills, which the server's skills table held once, are the Teams
+// add-on's, and kept in its own store. The blob id is fresh on every write,
+// because a replace stores the new blob before the old one is purged.
 func skillStorageID(s model.Skill, blobID int64) string {
-	if s.TeamWorkspaceID != 0 {
-		// A team skill's: t-<team workspace>/…, which the public route
-		// never serves.
-		return "t-" + monoflake.ID(s.TeamWorkspaceID).String() + "/skill-" + monoflake.ID(s.ID).String() + "/" + monoflake.ID(blobID).String()
-	}
 	return "u-" + monoflake.ID(s.UserID).String() + "/skill-" + monoflake.ID(s.ID).String() + "/" + monoflake.ID(blobID).String()
 }
 
@@ -588,13 +592,9 @@ func (c *controller) ImportSkills(ctx context.Context, req entity.ImportSkillsRe
 	if err != nil {
 		return nil, err
 	}
-	if c.limiter != nil && !c.limiter.AllowSkillImport(uid) {
-		return nil, fmt.Errorf("rate limit exceeded")
-	}
-	token, gitlab := c.sourceToken(ctx, uid, req.URL)
-	res, err := c.fetchImport(ctx, req.URL, req.Skills, token, req.List)
+	res, err := c.FetchSkillImport(ctx, uid, req.URL, req.Skills, req.List)
 	if err != nil {
-		return nil, c.importFetchErr(err, token, gitlab)
+		return nil, err
 	}
 
 	own, _, err := c.repository.SearchSkills(ctx, uid, "", base.SkillFilter{}, 0, 0)
@@ -651,6 +651,29 @@ func (c *controller) ImportSkills(ctx context.Context, req entity.ImportSkillsRe
 		c.GitSyncChanged(ctx, uid)
 	}
 	return out, nil
+}
+
+// FetchSkillImport reads what an import of rawURL finds, after the checks
+// every import makes: the importer is there, no more than MaxSelected
+// skills are named, and the account's rate allows one more. It reads a
+// private repository through the account's GitHub App or GitLab connection,
+// and words a refusal for the person as a *SkillError.
+func (c *controller) FetchSkillImport(ctx context.Context, uid int64, rawURL string, only []string, list bool) (*skillimport.Result, error) {
+	if c.skillImport == nil {
+		return nil, skillErr(SkillUpstream, "importing skills is not available on this server")
+	}
+	if len(only) > skillimport.MaxSelected {
+		return nil, skillErr(SkillInvalid, "choose at most %d skills in one import", skillimport.MaxSelected)
+	}
+	if c.limiter != nil && !c.limiter.AllowSkillImport(uid) {
+		return nil, fmt.Errorf("rate limit exceeded")
+	}
+	token, gitlab := c.sourceToken(ctx, uid, rawURL)
+	res, err := c.fetchImport(ctx, rawURL, only, token, list)
+	if err != nil {
+		return nil, c.importFetchErr(err, token, gitlab)
+	}
+	return res, nil
 }
 
 // fetchImport reads what an import names or, with list, only offers its
@@ -779,6 +802,29 @@ func (n *importCount) tell() {
 	if n.progress != nil {
 		n.progress(n.done, n.total)
 	}
+}
+
+// PurgeSkillBlobs deletes the blobs.
+func (c *controller) PurgeSkillBlobs(storageIDs []string) {
+	c.purge(storageIDs)
+}
+
+// SkillOwner is memoryOwner, for the team skills.
+func (c *controller) SkillOwner(ctx context.Context, workspaceID int64, userID string) (int64, int64, error) {
+	return c.memoryOwner(ctx, workspaceID, userID)
+}
+
+// OwnSkillsOn reads the names of the account's skills on in scope.
+func (c *controller) OwnSkillsOn(ctx context.Context, uid, scope int64) (map[string]bool, error) {
+	own, _, err := c.repository.SearchSkills(ctx, uid, "", base.SkillFilter{InWorkspace: scope, EnabledOnly: true}, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]bool, len(own))
+	for _, s := range own {
+		names[s.Name] = true
+	}
+	return names, nil
 }
 
 // purge deletes storage blobs whose rows are gone. Best effort: a blob left

@@ -85,7 +85,7 @@ func TestItFollowsTheGlobalLogger(t *testing.T) {
 	capture(t)
 	var buf bytes.Buffer
 	log.Logger = zerolog.New(&buf).With().Str("name", "agentrq").Logger()
-	Success(TeamCreate, ActorUser, RequestSourceAPI).Msg("")
+	Success(AuthLogin, ActorUser, RequestSourceAPI).Msg("")
 	if got := decode(t, &buf); got["name"] != "agentrq" {
 		t.Errorf("line %s lost the global logger's fields", buf.String())
 	}
@@ -113,7 +113,7 @@ func TestAnAuditLineAllocatesNothing(t *testing.T) {
 		RequestFailure(r, AdminLogin, ActorAdmin, RequestSourceAPI, "rate_limited").Msg("admin sign-in refused")
 		// A base62 id from an int64 costs nothing either: String is inlined
 		// and its text never leaves the call, so no helper is needed for it.
-		Success(TeamCreate, ActorUser, RequestSourceAPI).Str("team_id", monoflake.ID(7364582810243072).String()).Msg("team created")
+		Success(AuthLogin, ActorUser, RequestSourceAPI).Str("team_id", monoflake.ID(7364582810243072).String()).Msg("team created")
 	})
 	if allocs != 0 {
 		t.Errorf("an audit line allocates %v times, want 0", allocs)

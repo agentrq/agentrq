@@ -47,6 +47,9 @@ func init() {
 - `Build` runs only when the add-on is on. `Parts` adds routes under the
   signed-in `/api/v1`, after the server's own, so a path the server already
   serves stays the server's; and work started and stopped with the server.
+  `Build` answering `addon.ErrNotLicensed`, or `addon.ErrDependencyOff` when
+  an add-on it needs is not on, wrapped with why, leaves the add-on off and
+  the server starting; any other error stops the start.
 - `Host` gives:
   - `Config`, `DB` and `NextID` (ids unique across instances).
   - `Origin`, the web app's address: start the add-on's links with it.
@@ -70,15 +73,76 @@ func init() {
   - `Snapshot`, the resource an event is about, as the REST API returns it,
     without secrets, a task's conversation or a Pano doc's markdown.
   - `Workspace`, any workspace's owner, name and fork parent.
+  - `Tasks`, `Task`, `TaskPlan`, `Attachment` and `TaskStats`, a
+    workspace's tasks read as its owner reads them, each the body the REST
+    API answers (`ErrNotFound` for what is not there). They check no access:
+    read only what the add-on's own check allowed.
+  - `Memories` and `Memory`, a workspace's memories read the same way: the
+    list without content, and one with it.
+  - `PanoDoc` and `PanoFile`, an account's Pano doc as its doc route answers
+    it (comments, files and attachments), and one of its files.
   - `Email`, a plain text email to an account, when the server sends email.
+  - `Mail`, a plain text email to any address, which says whether it went
+    (`ErrMailOff` when the server sends none); `MailOn` says whether it does.
+  - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
+    pictures (a picture an add-on reads from `users` itself is passed through
+    `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
+    `Seats`, the license's user limit and the accounts taken.
+  - `Hooks`, every registered add-on's hooks, each kind running theirs in
+    turn until one fails, as the server's own changes run them: an add-on's
+    change the others must hear of, such as a team it deletes, runs the hook
+    in its own transaction.
   - `Seal` and `Open`, for a secret the add-on must read back: the key stays
     in the server.
   - `HTTPClient`, for URLs an account chose: it never reaches the server's own
     machine (loopback or its own addresses) or link-local, nor a private
     network unless allowed, and follows no redirect. Make one and reuse it.
   - `DataDir`, a folder of the add-on's own that outlives a restart.
+  - `Files`, a file store of the add-on's own when its `FilesLike` names one of
+    the server's kinds of files (`artifacts`, `skills`, `pano` or `hooks`). It
+    is kept where that kind is: on S3 under the `addon-<name>` namespace, or
+    on disk under `<storage.dir>/addon-files/<name>/`, apart from `DataDir`.
+    It has no setting of its own, so the cluster check that wants that kind on
+    S3 covers it, and it is never served publicly or swept by the server's
+    cleanup. Keys are slash-separated paths of letters, digits, `-`, `_` and
+    `.`. A name that is not one of those kinds refuses to start.
+  - `Skills`, the server's rules for a skill: its name, its files' paths,
+    sizes and count under `skills.maxFileSize` and `skills.maxFiles`, and what
+    its `SKILL.md` must declare, with renaming and `skill://` URIs. A skill an
+    add-on keeps is held to them, so it never holds what an account's could
+    not.
+  - `ImportSkills`, the skills a GitHub or GitLab link names, read as an
+    account's own import reads them: under its rate limit, through its GitHub
+    App or GitLab connection for a private repository, each skill held to
+    `Skills`. It stores nothing; a refusal for the person is a `*Refusal`
+    with the status the skill routes answer it with.
+  - `AccountSkills`, accounts' own skills for an add-on that moves skills in
+    and out of them. `Get` reads one with its files; `Write` writes a new
+    one's files outside any lock. Then, in the add-on's own transaction,
+    `Create`, `TurnOn` or `Delete` writes the rows; `Sums` and `FileSums` let
+    it check that what it planned from has not changed. When the transaction
+    fails, it purges what `Write` wrote; after it commits, the keys `Delete`
+    answered, with `Purge`. Keeping team skills on leaving goes through the
+    same functions. `On` names an account's skills on in one of its
+    workspaces, which its agent sees.
+  - `GitSyncChanged`, after the add-on changed what an account's syncs push:
+    the server pushes again, soon, the synced workspaces and the add-ons' own
+    syncs the account reaches, those whose content changed.
+  - `GitTarget`, a sync target checked as a workspace's is (GitHub or
+    GitLab, the repository's path, a branch a push can make, the server's
+    default when empty), answered as the server keeps it or refused with a
+    `*Refusal`; `GitRepositories`, the repositories an account's own
+    connections can push to, which a sync's page offers.
+  - `WorkspaceIDResets`, the workspace id resets since a time, which the
+    server logs: an add-on that was not there for a reset, so whose
+    `WorkspaceIDReset` hook did not run, moves its rows by them.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
-    `addon` action under `<name>.<action>`.
+    `addon` action under `<name>.<action>`, and stored under the id the
+    registry gives `addon.<name>.<action>`: every linked add-on's actions are
+    registered at start, on or off, and an id is never given again. A count
+    may carry an `Outcome`, one of its action's `Outcomes`, counted under
+    `<name>.<action>.<outcome>` and stored as the action; one marked
+    `NotStored` is counted on Prometheus only, as a failed push is.
   - `Caller`, who makes the change a context carries: its origin (`api`,
     `mcp`, …), and the workspace and agent when an agent makes it.
   - `CreateTask`, a task made as the new task form makes one, the add-on's
@@ -86,19 +150,36 @@ func init() {
     commits. What the server refuses for a reason a person should read (a
     limit, an assignee that is not valid) is an `*addon.Refusal`, with the
     status and message its own REST API answers: answer it with those.
+    `NewTask.Attachments` are files the task stores as its own, each typed as
+    one a browser cannot run: a copy of those on a task the add-on read with
+    `Attachment`.
+  - `PostTask`, a task made as a person makes one with the REST API's
+    create route, for an add-on's route a person calls to make one (a
+    copy, say): offered to the workspace's agent at once when assigned to it
+    and the agent has room, and answered with the create route's body, for
+    the add-on's route to answer with 201. It refuses as `CreateTask` does.
   - `AgentNames`, the names of the agents changes are put down to, as the
     server names them: one that just connected too, before its row is
     written.
-  - `Live`, a change told to a user's open pages; `Listening` and
-    `AnyListening` say whether anyone would hear it.
+  - `Emit`, a change the add-on made told as the server tells of its own:
+    to event triggers, hooks and every add-on's `Events`. Only
+    `addon.EmittableEventTypes` (`workspace.shared`), with the resource,
+    actor and origin named as `Events` names them.
+  - `Live`, a change told to a user's open pages, its `Scope` the group a
+    page shows it in, such as a team (pages read it as `teamId`);
+    `Listening` and `AnyListening` say whether anyone would hear it.
+    `LiveTask` is the change of a task an `Events` event stands for, as the
+    owner's pages are told of it: an add-on that tells other users' pages
+    reads it there, after its own queue of events. The Teams add-on tells
+    teammates' pages this way.
 - `License` and `LicenseURL` name the add-on's license when it is not the
   server's: the admin config page warns of it on the add-on's block.
   `LicenseEmail`, a bare address, and `LicenseSubject` say whom to ask for
   another license, and the warning offers them as a mail link; an add-on
   that names a license must name its email too.
 - `Hooks` run inside the transaction of the server's own change (a task's
-  status, a task moved to another workspace, a deleted task or workspace, a
-  member leaving a team, …). A hook's error rolls the change back.
+  status, a task moved to another workspace, a deleted task, workspace or
+  Pano doc, …). A hook's error rolls the change back.
   `TaskChanged` follows a change of status only, with the task as that
   change left it; `TaskMoved` follows a task moved by a person or by its fork
   merging into the parent, with the workspace it came from. They are set on
@@ -107,6 +188,14 @@ func init() {
   use `addon.AfterCommit(tx, f)`: `f` runs once the change commits, never if
   it rolls back. With the add-on off, `Build` has not run: `f` has no
   `Host` to tell through then, and should do nothing.
+  `PanoDocDeleted` follows a deleted Pano doc, after its row is gone.
+  Each add-on's hooks run in the order the add-ons registered.
+  An add-on others build on gives them a Go API of its own: Teams'
+  (agentrq-pro's `teams` package) has the hooks its changes run and reads and
+  writes its rows in the caller's transaction, and one that needs it answers
+  `addon.ErrDependencyOff` from `Build` while it is off. An id reset an
+  add-on missed, on a server that ran without it linked, is in the reset log
+  it reads at its next start (`Host.WorkspaceIDResets`).
 - `Parts` may also add:
   - `Messages`, each message saved on a task: a reply, an edit, or a card
     updated in place, which carries only the card.
@@ -125,24 +214,137 @@ func init() {
     `Fire` makes the work when its event fires, and `Made` lists what it
     made under `Key` in the event's task listing (`made`). An add-on deletes
     the triggers into a target it deletes, from `addon.TriggersTable`.
+  - `ReservedSeats`, the addresses holding one of the license's seats with no
+    account yet, such as an open invitation's, so a stranger's sign-up does
+    not take it. Sign-up counts each address once, across add-ons, and none
+    with an account or signing up.
+  - `ConsentLabels`, the names the OAuth consent page writes beside an
+    account's workspaces (`Labels`, by workspace id), the word shown for one
+    that could mislead (`Unnamed`), and what they name for its search
+    (`Find`: "team" reads "Find a workspace or team").
+  - `WorkspaceTexts`, missions and self-learning notes a workspace's agent
+    may read in place of the workspace's own, such as its team workspace's,
+    each named by where it comes from. The workspace page shows them all;
+    the agent reads the last one in use of each.
+  - `PanoAccess`, the owner of a Pano doc an account may read without
+    owning it, such as one shared with its team, or `ErrNotFound`. Both MCP
+    servers' pano tools then read it as that owner, without its comments,
+    tasks, the workspaces that wrote it, or its file links.
+  - `WorkspaceMemory`, other workspaces' memory a workspace's agent reads
+    beside its own, as a team workspace's members do: its `Peers`, an `Index`
+    that memory.md loads as, `Readable` for `<workspaceId>/<name>`, the
+    refusals, and what the memory tool's help adds. Git Sync pushes each
+    peer's memory too. One add-on's alone: the first registered that gives one.
+  - `WorkspaceSkills`, skills a workspace's agent reaches besides the
+    account's, each in a group, as a team workspace's skills are its members'.
+    The skills tool's search lists them with the account's skills, and an
+    account skill of the same name wins. Load, save and delete go to the
+    add-on, and so does a new skill when its `Home` says so, from the
+    `SaveFields` it adds to `skills save`. Its `Texts` are what the tool says
+    of a skill in a group. One add-on's alone: the first registered that
+    gives some.
+  - `GitSync`, the add-on's part in Git Sync. `Workspaces` are the synced
+    workspaces an account's change reaches besides its own; `Skills` are
+    skills a workspace's push writes besides its owner's, each under
+    `.agentrq/skills/<Folder>/<Name>`, read only when its `ID`, `UpdatedAt`,
+    `FileCount` or `TotalBytes` changed (without `Files`, from the server's
+    skill store). `Targets`, `Snapshot`, `Record` and `Pushed` are syncs of
+    its own, such as a team workspace's, which `Failed` and `HasFailed` let
+    a start or a cluster join push again. A push's claim lists what the
+    add-on gave under its name; while the add-on is off, a workspace's push
+    keeps what it gave last, files and all. Every add-on's that gives one
+    counts.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
-  (owned, shared with the user's team, or a fork of either), and a route
+  (the user owns it; a fork is its forker's own workspace), and a route
   answers its error as not found.
+- A route runs as the server's own do:
+  - `h.Request(c)` is the context to work in: the request's deadline, the
+    signed-in caller (so `Caller` reads it) and its audit client. Cancel it
+    when the route returns.
+  - `h.Audit(c, action)` starts the server's audit line of what the person
+    did, with the request's address, user agent and user;
+    `h.AuditRefused(c, action, reason)` the line of what they were refused,
+    with a fixed reason code, nil (which takes fields and writes nothing)
+    past the client's limit of refusal lines. Actions are `audit.Action`s.
+  - `h.SendFile(c, file)` answers a file as a task's attachment is answered:
+    a type a page could run is downloaded, and what is shown inline is
+    sandboxed.
 
-The web app side is an object, `{ name, workspaceSettingsTabs }`, with each
-tab `{ id, label, icon, component }`; the component is given `workspaceId`
-and `isFork`. The app shows an add-on only when the server has it on.
+The web app side is an object, `{ name, ...slots }`, `name` the server
+add-on's. Its slots are listed in `frontend/src/addons.js`: a workspace
+settings tab (`workspaceSettingsTabs`, each `{ id, label, icon, component }`,
+the component given `workspaceId` and `isFork`, and its address in `?tab=`
+`addon-<name>-<id>`, or `id` itself with `keepId`), pages, parts of the app's
+shell, page modes, its REST calls and the WebMCP tools that mirror them, and
+more. The app shows an add-on only when the server has it on: while it is
+off, a page of it shows what an unknown path does, and none of its parts are
+drawn.
 
-## In this repository
+The signed-in user (`/auth/user`) carries both lists: `addons`, the add-ons
+the server has on, and `linkedAddons`, every add-on it has, on or off. The
+web bundle cannot tell which a server has (the desktop app bundles every
+add-on and connects to any server), so the app asks `linkedAddons`. Core reads
+it in one place, `frontend/src/proEntries.js`, the one place it names two
+add-ons: on a server that lacks `teams`, it draws the Me | Team switch itself,
+its Team side opening a note on AgentRQ Pro; on one that lacks `projects`, a
+Projects row in the sidebar, tagged Pro, opening another. Neither adds a page.
+A server that has the add-on draws neither: on, the add-on's own UI takes the
+place; off, nothing shows, as for any feature turned off. An older server,
+which sends no `linkedAddons`, gets neither.
 
-Server code goes in `backend/addons/<name>`, imported from
-`backend/addons/addons.go`; web app code in `frontend/addons/<name>`, listed
-in `frontend/addons/index.js`.
+An add-on may keep a registry of its own that other add-ons fill, under a key
+of its name in theirs. Teams does: another add-on's part of a team, its team
+pages, sidebar sections, settings parts and WebMCP additions, goes in its
+`teams` key, described in agentrq-pro's `teams/frontend/README.md`.
 
-## From another repository
+## Testing one
 
-Build AgentRQ with your add-on imported:
+These are for an add-on's tests:
+
+- `backend/addon/addontest` makes the server's own tables in a test database,
+  for a test of the add-on's queries. The test makes the add-on's, and those
+  of an add-on it reads.
+- `backend/addon/servertest` starts the whole server in the test, with the
+  add-ons it names on, for a test of what the server answers:
+
+  ```go
+  s := servertest.Start(t, servertest.Options{AddOns: []addon.AddOn{notes.AddOn}})
+  s.AddUser(alice, "Alice")
+  s.AddWorkspace(api, alice, "api")
+
+  status, body := s.Call(alice, "GET", "/notes", "")      // a signed-in person
+  text, refused := s.Agent(alice, api).Tool("skills", "save", payload) // an agent
+  h := s.Host("notes")                                    // what core gave the add-on
+  s.GitHub.Commit("acme/skills", "main", files)           // a GitHub in memory
+  ```
+
+  `Options.Config` sets config blocks, and `Options.Postgres` runs the server
+  on a new database of the Postgres `AGENTRQ_TEST_POSTGRES_DSN` names,
+  skipping the test when it names none. `FailDB` makes a statement fail, by
+  its table, its kind or its SQL, and `Log` is what the server logged. A call
+  to any other host fails the test. Such tests cannot run in parallel.
+
+- `backend/addon/apitest` holds what the server answers to an OpenAPI
+  document. An add-on describes its routes in an `openapi.yaml` of its own, a
+  fragment of `backend/openapi.yaml`: of the same OpenAPI version, adding
+  paths, tags and components and refusing any the server's document has; its
+  `$ref`s to `#/components/...` name either document's:
+
+  ```go
+  c := apitest.New(t, s, func(r *http.Request) { s.SignIn(r, alice) }, "agentrq/backend/openapi.yaml", "openapi.yaml")
+  c.Expect(http.StatusOK, "GET", "/notes", nil)
+  ```
+
+- `frontend/test` has helpers for the web app's side: `addOnFixture.js`, an
+  add-on that fills every slot; `buttonRow.js` and `formRules.js`, the look
+  every form shares; and `webmcpRules.js`, what every WebMCP tool keeps.
+- `qa/playwright.config.js` is the browser rig: a config of the add-on's
+  imports it and names its own specs (see `qa/README.md`).
+
+## Building it in
+
+An add-on lives in a repository of its own. Build AgentRQ with it imported:
 
 1. `backend/cmd/server/addons_external.go`, which git ignores:
 

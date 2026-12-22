@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -83,7 +84,7 @@ func newSkillEnv(t *testing.T) *skillEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.SkillShare{}, &model.WorkspaceSkill{}, &model.WorkspaceShare{}, &model.TeamMember{}, &model.GitHubInstallation{}, &model.GitLabConnection{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.SkillShare{}, &model.WorkspaceSkill{}, &model.GitHubInstallation{}, &model.GitLabConnection{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, ws := range []model.Workspace{
@@ -150,6 +151,15 @@ func (e *skillEnv) blobs(t *testing.T) int {
 
 func wantSkillErr(t *testing.T, err error, kind SkillErrorKind, contains string) {
 	t.Helper()
+	// The Teams add-on's team skills refuse with an *addon.Refusal of the
+	// status the REST API answers the kind with.
+	var rf *addon.Refusal
+	if errors.As(err, &rf) {
+		if rf.Status != skillRefusalStatus[kind] || !strings.Contains(rf.Message, contains) || err.Error() != rf.Message {
+			t.Fatalf("want a refusal of status %d containing %q, got %d %v", skillRefusalStatus[kind], contains, rf.Status, err)
+		}
+		return
+	}
 	var se *SkillError
 	if !errors.As(err, &se) || se.Kind != kind || !strings.Contains(se.Message, contains) || err.Error() != se.Message {
 		t.Fatalf("want SkillError kind %d containing %q, got %v", kind, contains, err)

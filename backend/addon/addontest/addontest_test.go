@@ -5,6 +5,7 @@
 package addontest
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -12,7 +13,8 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// The server's own tables are made, as an add-on's tests read them.
+// The server's own tables are made, as an add-on's tests read them, and no
+// add-on's.
 func TestMigrate(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
@@ -21,9 +23,18 @@ func TestMigrate(t *testing.T) {
 	if err := Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"tasks", "teams", "event_triggers"} {
+	for _, table := range []string{"tasks", "users", "event_triggers"} {
 		if !db.Migrator().HasTable(table) {
 			t.Errorf("no %s table", table)
+		}
+	}
+	tables, err := db.Migrator().GetTables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		if strings.HasPrefix(table, "addon_") {
+			t.Errorf("%s is an add-on's table", table)
 		}
 	}
 	if !db.Migrator().HasColumn("event_triggers", "target_kind") {

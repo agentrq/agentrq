@@ -71,12 +71,18 @@ func (p *probe) addOn() addon.AddOn {
 	}
 }
 
-// withAddOns registers each add-on for the test; the registry is empty
-// again after.
+// withAddOns registers each add-on alone for the test; the registry is as
+// it was again after, the Teams add-on this package's tests link in it.
 func withAddOns(t *testing.T, all ...addon.AddOn) {
 	t.Helper()
+	before := addon.Registered()
 	addon.Reset()
-	t.Cleanup(addon.Reset)
+	t.Cleanup(func() {
+		addon.Reset()
+		for _, a := range before {
+			addon.Register(a)
+		}
+	})
 	for _, a := range all {
 		addon.Register(a)
 	}
@@ -243,7 +249,7 @@ func TestCheckAddOns(t *testing.T) {
 		t.Errorf("valid add-ons: %v", err)
 	}
 	for name, a := range map[string]addon.AddOn{
-		"one of core's blocks":    {Name: "teams", Block: "teams", Build: probeBuild},
+		"one of core's blocks":    {Name: "machines", Block: "machines", Build: probeBuild},
 		"a service's block":       {Name: "postgres", Block: "postgres", Build: probeBuild},
 		"an enabled not a bool":   {Name: "listy", Block: "listy", Build: probeBuild},
 		"a check that refuses it": {Name: "picky", Block: "picky", Build: probeBuild, Check: func(addon.Config) error { return failing }},
@@ -253,8 +259,8 @@ func TestCheckAddOns(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	withAddOns(t, addon.AddOn{Name: "teams", Block: "teams", Build: probeBuild})
-	if err := checkAddOns(svc); err == nil || !strings.Contains(err.Error(), "add-on teams reads teams, one of the server's own blocks") {
+	withAddOns(t, addon.AddOn{Name: "machines", Block: "machines", Build: probeBuild})
+	if err := checkAddOns(svc); err == nil || !strings.Contains(err.Error(), "add-on machines reads machines, one of the server's own blocks") {
 		t.Errorf("core's block: %v", err)
 	}
 	withAddOns(t, addon.AddOn{Name: "picky", Block: "picky", Build: probeBuild, Check: func(addon.Config) error { return failing }})
@@ -292,6 +298,14 @@ func TestBuildAddOns(t *testing.T) {
 	if built, err := buildAddOns(svc, noHost); err != nil || len(built) != 1 || built[0].name != "on" {
 		t.Errorf("an unlicensed add-on: built %v, %v", built, err)
 	}
+	// So does one that needs another add-on which is off.
+	needsOther := func(addon.Host) (addon.Parts, error) {
+		return addon.Parts{}, fmt.Errorf("it needs teams on: %w", addon.ErrDependencyOff)
+	}
+	withAddOns(t, addon.AddOn{Name: "broken", Block: "broken", Build: needsOther}, addon.AddOn{Name: "on", Block: "on", Build: probeBuild})
+	if built, err := buildAddOns(svc, noHost); err != nil || len(built) != 1 || built[0].name != "on" {
+		t.Errorf("an add-on whose dependency is off: built %v, %v", built, err)
+	}
 	withAddOns(t, addon.AddOn{Name: "listy", Block: "listy", Build: probeBuild})
 	if _, err := buildAddOns(svc, noHost); err == nil {
 		t.Error("an enabled that is not a bool was built")
@@ -302,7 +316,7 @@ func TestBuildAddOns(t *testing.T) {
 	if _, err := buildAddOns(svc, noHost); !errors.Is(err, failing) {
 		t.Errorf("a check that refuses: %v", err)
 	}
-	withAddOns(t, addon.AddOn{Name: "teams", Block: "teams", Build: probeBuild})
+	withAddOns(t, addon.AddOn{Name: "machines", Block: "machines", Build: probeBuild})
 	if _, err := buildAddOns(svc, noHost); err == nil {
 		t.Error("an add-on reading a core block was built")
 	}
@@ -313,6 +327,12 @@ func TestBuildAddOns(t *testing.T) {
 	}
 	if names := addOnNames(nil); names == nil || len(names) != 0 {
 		t.Errorf("no add-on is named %v", names)
+	}
+	if names := linkedAddOnNames(nil); names == nil || len(names) != 0 {
+		t.Errorf("no linked add-on is named %v", names)
+	}
+	if names := linkedAddOnNames([]addon.AddOn{{Name: "teams"}, {Name: "webhook"}}); strings.Join(names, " ") != "teams webhook" {
+		t.Errorf("the linked add-ons are named %v", names)
 	}
 }
 

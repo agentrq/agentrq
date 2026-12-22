@@ -91,6 +91,9 @@ func checkAddOns(c config.Service) error {
 		if _, err := addon.Enabled(c, a); err != nil {
 			return err
 		}
+		if err := checkFilesLike(a); err != nil {
+			return err
+		}
 		if a.Check != nil {
 			if err := a.Check(c); err != nil {
 				return err
@@ -127,6 +130,10 @@ func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (
 			zlog.Warn().Err(err).Str("addon", a.Name).Msg("[app] add-on off: the server's license does not cover it")
 			continue
 		}
+		if errors.Is(err, addon.ErrDependencyOff) {
+			zlog.Warn().Err(err).Str("addon", a.Name).Msg("[app] add-on off: an add-on it needs is off")
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("add-on %s: %w", a.Name, err)
 		}
@@ -145,6 +152,16 @@ func addOnNames(built []builtAddOn) []string {
 	names := make([]string, 0, len(built))
 	for _, b := range built {
 		names = append(names, b.name)
+	}
+	return names
+}
+
+// linkedAddOnNames are the names of every add-on linked into the server,
+// on or off, in the order they registered.
+func linkedAddOnNames(all []addon.AddOn) []string {
+	names := make([]string, 0, len(all))
+	for _, a := range all {
+		names = append(names, a.Name)
 	}
 	return names
 }

@@ -12,21 +12,54 @@
  * is optional, and core reads each only here, merged across the add-ons that
  * are on, so a caller never checks for one:
  *
- * - `workspaceSettingsTabs`: `[{ id, label, icon, component }]`, drawn in a
- *   workspace's settings with `workspaceId` and `isFork`.
+ * - `workspaceSettingsTabs`: `[{ id, label, icon, component, after?, keepId? }]`,
+ *   drawn in a workspace's settings with `workspaceId` and `isFork`, after
+ *   the built-in tab `after` names or else after every built-in one. Its
+ *   `changed` event re-reads the workspace, for a change to what the
+ *   workspace's answer holds. In `?tab=` it is `addon-<name>-<id>`, or its
+ *   own `id` with `keepId`, for a tab people have links to: no built-in
+ *   tab, nor another add-on's, may have that id.
  * - `api`: `{ name: fn }`, the REST calls its WebMCP tools make; WebMCP gets
  *   them beside src/api.js's, and its tools mirror them as core's mirror
  *   api.js (test/webmcpTools.test.js).
- * - `teamPages`: route records under `/teams/:teamId`, without it. Registered
- *   for every add-on the bundle holds; while the add-on is off, a page of it
- *   shows what an unknown path does: nothing.
- * - `teamSections`: `[{ pattern, landing, editable, nav? }]`, a team's
- *   section of those pages: `pattern` matches a page's path without the
- *   team, `landing` is where another team's section opens, `editable` drops
- *   the team bar's "read-only", and `nav: { label, to, icon, grid? }` is its
- *   row in the team sidebar (`grid`: the icon's viewBox side, 24 if unset).
- * - `teamSettingsParts`: components drawn under a team's name on its
- *   settings page, given `team`.
+ * - `pages`: top-level route records, such as `/team/new`. Registered for
+ *   every add-on the bundle holds: while the add-on is off, a page of it
+ *   shows what an unknown path does, nothing. One with `meta.public` renders
+ *   signed out, without asking whether the add-on is on, so the page tells an
+ *   add-on that is off by its own reads, such as an invitation's preview
+ *   answering 404. A page's `meta.addOn` is the add-on's name unless the page
+ *   names another, as a page an add-on registers for another does (see
+ *   `whileOn` in src/addOnRegistry.js).
+ * - `shell`: `{ switcher, landing, visited, signedIn, signInPaths }`, its part
+ *   of the app's shell, see src/shellParts.js: shown, and its guards run,
+ *   only while it is on.
+ * - `pageModes`: the page modes it brings, see src/pageModes.js. Registered
+ *   for every add-on the bundle holds: while it is off, a page under a mode
+ *   of it shows what an unknown path does, and the shell draws none of the
+ *   mode's parts.
+ * - `agentText(answer, key)`: the text a workspace's agent gets for `key`
+ *   ('mission' or 'selfLearningLoopNote') in place of its own, read from the
+ *   workspace's answer, or null; see `agentTextOf`.
+ * - `workspaceTextNotices`: components drawn under a workspace's mission and
+ *   self-learning strategy in its settings, given `workspace` and `field`
+ *   (one of those keys); a `copy` event puts its text in the field.
+ * - `skillGroups`: `[{ name, load, shown, component, cardAction, commands,
+ *   events }]`, skills a workspace reaches besides its own: `load(workspaceId)`
+ *   reads the group (null when it cannot be); `shown(group)` says whether
+ *   the workspace's Skills tab draws it, as `component` (given `workspaceId`
+ *   and `group`; `update` replaces the group, `changed` reads every list
+ *   again) above "Your skills", with `cardAction` (given `workspaceId`,
+ *   `skill`, `group`; `changed` too) on each of the workspace's own skills;
+ *   `commands(group)` gives its entries in the slash menu (`icon`,
+ *   `iconLabel` mark one); a live event whose type matches `events` reads
+ *   every list again.
+ * - `memorySources`: `[{ component, names, read }]`, whose memory a
+ *   workspace's memory page reads besides its own: `component`, given
+ *   `workspaceId` and `v-model:source` ('' for the workspace's own), picks
+ *   one; `names(workspaceId, source)` lists its memories and
+ *   `read(workspaceId, source, name)` reads one, as the workspace's own are.
+ * - `panoDocParts`: components drawn on a Pano doc's page, below its
+ *   details, given `doc`.
  * - `adminConfig`: `{ features, sections, help }` for the server config's
  *   blocks: `features` are listed under Features, `sections[block]` is
  *   `{ off, sections: [{ title, help, keys }] }`, `help[path]` a line of help.
@@ -35,23 +68,29 @@
  * - `triggerTargets`: where else an event's trigger may create its work, see
  *   `triggerTargets` below.
  * - `linkPaths`: `[{ kind, pattern, mark? }]`, its pages a task's Links panel
- *   lists: a link to this server whose path (team included) `pattern`
- *   matches goes in the group `kind` (one of useTaskLinks' LINK_GROUPS),
- *   keyed by its captures and named by the last one, unless it has a title.
- *   With `mark` (a key of useTaskLinks' LINK_MARKS, such as `agentrq`) its
- *   chip draws that mark, then the last capture, then the title muted.
+ *   lists: a link to this server whose path (a page mode's prefix included)
+ *   `pattern` matches goes in the group `kind` (one of useTaskLinks'
+ *   LINK_GROUPS), keyed by its captures and named by the last one, unless it
+ *   has a title. With `mark` (a key of useTaskLinks' LINK_MARKS, such as
+ *   `agentrq`) its chip draws that mark, then the last capture, then the
+ *   title muted.
  * - `textLinks`: `[{ pattern, resolve, load? }]`, bare text in messages
  *   and docs it links to a page of the app, such as an issue key: see
  *   src/utils/textLinks.js. Installed once the add-ons on are known.
  * - `webmcp(kit)`: what it adds to the WebMCP catalogue, given its building
  *   blocks, see `addOnWebMCP` below.
+ *
+ * An add-on may keep a registry of its own that other add-ons fill, under a
+ * key of their objects core does not read: Teams' is `teams`. It reads the
+ * others from src/addOnRegistry.js,
+ * which holds the bundle and which add-ons are on.
  */
-import { computed, ref } from 'vue'
-
 import inRepo from '../addons/index.js'
-import { fetchUser } from './api'
+import { addOnIsOn, onAddOns, setRegisteredAddOns, whileOn } from './addOnRegistry'
 import { addShortcutGroups } from './composables/useKeyboardShortcuts'
-import { addTeamSections } from './composables/useTeamMode'
+import { addPageModes } from './pageModes'
+
+export { addOnIsOn, addOnsOn, onAddOns, useAddOns, whileOn } from './addOnRegistry'
 
 const external = import.meta.glob('../addons/external.js', { eager: true, import: 'default' })
 
@@ -60,31 +99,12 @@ export function registeredAddOns(own = inRepo, more = external) {
   return [...own, ...Object.values(more).flat()]
 }
 
-/** The add-ons the user's server has on, in the bundle's order. */
-export function addOnsOn(user, all = registeredAddOns()) {
-  const on = new Set(user?.addons ?? [])
-  return all.filter((a) => on.has(a.name))
-}
-
-/** A workspace's settings tabs from the add-ons that are on, each id made the add-on's own. */
+/**
+ * A workspace's settings tabs from the add-ons that are on, each id the
+ * add-on's own unless the tab keeps the one it names (`keepId`).
+ */
 export function workspaceSettingsTabs(addOns) {
-  return addOns.flatMap((a) => (a.workspaceSettingsTabs ?? []).map((t) => ({ ...t, id: `addon-${a.name}-${t.id}` })))
-}
-
-/** The add-ons that are on, once the user is read; none until then, or if it cannot be. */
-export function useAddOns(all = registeredAddOns()) {
-  const on = ref([])
-  onAddOns(all).then((list) => { on.value = list })
-  return computed(() => on.value)
-}
-
-/** The add-ons that are on, once the user is read; none if it cannot be. */
-export async function onAddOns(all = registeredAddOns()) {
-  try {
-    return addOnsOn(await fetchUser(), all)
-  } catch {
-    return []
-  }
+  return addOns.flatMap((a) => (a.workspaceSettingsTabs ?? []).map(({ keepId, ...t }) => ({ ...t, id: keepId ? t.id : `addon-${a.name}-${t.id}` })))
 }
 
 /** Their REST calls, in one object. */
@@ -92,43 +112,81 @@ export function addOnApi(addOns) {
   return Object.assign({}, ...addOns.map((a) => a.api ?? {}))
 }
 
-// What a team page of an add-on that is off draws: nothing, as an unknown path.
-const OFF_PAGE = { name: 'AddOnOff', render: () => null }
-
-// A page's component, from `() => import(...)`, or the component itself.
-async function pageComponent(c) {
-  if (typeof c !== 'function') return c
-  const m = await c()
-  return m.default ?? m
+/**
+ * Every bundled add-on's top-level pages, each loaded once the server is
+ * known to have its add-on on, but a public one, which renders signed out.
+ */
+export function pageRoutes(all = registeredAddOns(), isOn = addOnIsOn) {
+  return all.flatMap((a) => (a.pages ?? []).map((page) => {
+    const route = {
+      ...page,
+      meta: { addOn: a.name, ...page.meta },
+    }
+    // A public page, or a redirect, stays as it is.
+    if (page.component && !page.meta?.public) {
+      route.component = whileOn(a.name, page.component, isOn)
+    }
+    return route
+  }))
 }
 
 /**
- * Every bundled add-on's team pages as route records under `/teams/:teamId`,
- * each loaded once the server is known to have its add-on on. `isOn(name)`
- * says whether it is.
+ * Every bundled add-on's shell part (src/shellParts.js), its pages with it:
+ * shown only while it is on, and its guards run only then, never on a
+ * public page, which may be opened signed out.
  */
-export function teamPageRoutes(all = registeredAddOns(), isOn = addOnIsOn) {
-  return all.flatMap((a) => (a.teamPages ?? []).map((page) => ({
-    ...page,
-    path: `/teams/:teamId${page.path}`,
-    component: async () => ((await isOn(a.name)) ? pageComponent(page.component) : OFF_PAGE),
-    meta: { ...page.meta, addOn: a.name },
-  })))
+export function addOnShellParts(all = registeredAddOns(), isOn = addOnIsOn) {
+  return all.filter((a) => a.shell || a.pages).map((a) => {
+    const shell = a.shell ?? {}
+    return {
+      ...shell,
+      name: `addon-${a.name}`,
+      addOn: a.name,
+      pages: pageRoutes([a], isOn),
+      landing: shell.landing && (async (to, from) => (!to.meta?.public && await isOn(a.name) ? shell.landing(to, from) : undefined)),
+      visited: shell.visited && ((to) => {
+        if (!to.meta?.public) isOn(a.name).then((on) => on && shell.visited(to))
+      }),
+    }
+  })
 }
 
-/** Whether the signed-in user's server has add-on `name` on; false if that cannot be read. */
-export async function addOnIsOn(name) {
-  return (await onAddOns()).some((a) => a.name === name)
+/**
+ * What a workspace's agent gets for `key` ('mission' or 'selfLearningLoopNote'):
+ * the first add-on's text in place of its own, read from the workspace's
+ * answer, else its own.
+ */
+export function agentTextOf(addOns, workspace, key, answer = workspace) {
+  for (const a of addOns) {
+    const text = a.agentText?.(answer, key)
+    if (text != null) return text
+  }
+  return (key === 'mission' ? workspace?.description : workspace?.[key]) || ''
 }
 
-/** Their team sections. */
-export function teamSections(addOns) {
-  return addOns.flatMap((a) => a.teamSections ?? [])
+/** Their notices under a workspace's mission and strategy. */
+export function workspaceTextNotices(addOns) {
+  return addOns.flatMap((a) => a.workspaceTextNotices ?? [])
 }
 
-/** Their parts of a team's settings header. */
-export function teamSettingsParts(addOns) {
-  return addOns.flatMap((a) => a.teamSettingsParts ?? [])
+/** Their skill groups. */
+export function skillGroups(addOns) {
+  return addOns.flatMap((a) => a.skillGroups ?? [])
+}
+
+/** The skill groups of the add-ons that are on. */
+export async function skillGroupsOn() {
+  return skillGroups(await onAddOns())
+}
+
+/** Their memory sources. */
+export function memorySources(addOns) {
+  return addOns.flatMap((a) => a.memorySources ?? [])
+}
+
+/** Their parts of a Pano doc's page. */
+export function panoDocParts(addOns) {
+  return addOns.flatMap((a) => a.panoDocParts ?? [])
 }
 
 /** Their config blocks for the admin pages: every bundled add-on's. */
@@ -184,13 +242,17 @@ export function triggerTargets(addOns) {
 // The WebMCP additions when there are none: nothing to add, and the words that
 // end the sentences an add-on would go on with.
 const NO_WEBMCP = {
-  teamPages: [],
-  teamReads: () => ({}),
-  teamReadsText: '',
-  teamReadFields: {},
-  teamWrites: () => ({}),
-  teamWritesText: '',
-  teamWriteFields: {},
+  gitReads: () => ({}),
+  gitReadsText: '',
+  gitReadFields: {},
+  gitWrites: () => ({}),
+  gitWritesText: '',
+  gitWriteFields: {},
+  gitWritePage: () => null,
+  gitPushesText: '',
+  navigateTabsText: '',
+  navigatePagesText: '',
+  navigateText: '',
   triggerCreateText: '',
   triggerUpdateText: '',
   triggerTasksText: '',
@@ -201,22 +263,31 @@ const NO_WEBMCP = {
 
 /**
  * What the add-ons that are on add to the WebMCP catalogue, each given its
- * building blocks `kit`: their tools, their actions on readTeams and
- * manageTeam, and the words and fields that name them, joined in order.
+ * building blocks `kit`, and in `kit.addOns` the add-ons that are on, for
+ * one that keeps a registry the others fill: their tools, their actions on
+ * core's tools, and the words and fields that name them, joined in order.
  */
 export function addOnWebMCP(addOns, kit) {
-  const parts = addOns.filter((a) => a.webmcp).map((a) => ({ ...NO_WEBMCP, ...a.webmcp(kit) }))
+  return joinWebMCP(addOns.filter((a) => a.webmcp).map((a) => ({ ...NO_WEBMCP, ...a.webmcp({ ...kit, addOns }) })))
+}
+
+function joinWebMCP(parts) {
   const text = (key) => parts.map((p) => p[key]).join('')
   const fields = (key) => Object.assign({}, ...parts.map((p) => p[key]))
   const calls = (key) => (api) => Object.assign({}, ...parts.map((p) => p[key](api)))
   return {
-    teamPages: parts.flatMap((p) => p.teamPages),
-    teamReads: calls('teamReads'),
-    teamReadsText: text('teamReadsText'),
-    teamReadFields: fields('teamReadFields'),
-    teamWrites: calls('teamWrites'),
-    teamWritesText: text('teamWritesText'),
-    teamWriteFields: fields('teamWriteFields'),
+    gitReads: calls('gitReads'),
+    gitReadsText: text('gitReadsText'),
+    gitReadFields: fields('gitReadFields'),
+    gitWrites: calls('gitWrites'),
+    gitWritesText: text('gitWritesText'),
+    gitWriteFields: fields('gitWriteFields'),
+    // The first part's page for the action, else none.
+    gitWritePage: (input) => parts.reduce((page, p) => page ?? p.gitWritePage(input), null),
+    gitPushesText: text('gitPushesText'),
+    navigateTabsText: text('navigateTabsText'),
+    navigatePagesText: text('navigatePagesText'),
+    navigateText: text('navigateText'),
     triggerCreateText: text('triggerCreateText') || '.',
     triggerUpdateText: text('triggerUpdateText'),
     triggerTasksText: text('triggerTasksText'),
@@ -226,10 +297,13 @@ export function addOnWebMCP(addOns, kit) {
   }
 }
 
-// Every bundled add-on's shortcuts and team sections, handed to the modules
-// that read them rather than read from here: an add-on's own modules import
-// those, and an import of this file from one would run before the add-on is.
-// A page of an add-on that is off draws nothing, so its keys and its section
-// are never reached; the help sheet and the sidebar show only those on.
+// Every bundled add-on, handed over to src/addOnRegistry.js, where an
+// add-on's own modules read it: an import of this file from one would run
+// before the add-on is. Their shortcuts and page modes too, to the modules
+// that read them, for the same reason: an add-on's own modules import those.
+// A page of an add-on that is off draws nothing, so its keys are never
+// reached; the help sheet shows only those on. The shell parts are read
+// from here instead, once asked for (src/shellParts.js).
+setRegisteredAddOns(registeredAddOns())
 addShortcutGroups(shortcutGroups(registeredAddOns()))
-addTeamSections(teamSections(registeredAddOns()))
+addPageModes(registeredAddOns().flatMap((a) => (a.pageModes ?? []).map((m) => ({ ...m, addOn: a.name }))))

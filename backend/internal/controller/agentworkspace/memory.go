@@ -7,16 +7,14 @@ package agentworkspace
 import (
 	"context"
 	"errors"
-	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
-	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -26,26 +24,23 @@ import (
 // workspace and its owner here, so the tools themselves only ever name a
 // memory — an agent cannot reach another workspace's notes by asking for them.
 //
-// The one exception is a workspace shared with a team. There, memory.md is
-// an index built at each load, one line per member of its team workspace
-// (the shared workspaces of its name, in every team it is shared with) the
-// owner has not left out, and "<workspaceId>/<name>" reads such a member's
-// memory, read-only, after CanReadWorkspaceInTeam allows it. The agent's own memory is still saved
-// under a plain name, or under its own workspace's id.
+// The one exception is an add-on's WorkspaceMemory, such as a team
+// workspace's. There, memory.md is an index built at each load, one line per
+// peer the add-on gives (in a team workspace, each member's workspace the
+// owner has not left out), and "<workspaceId>/<name>" reads such a peer's
+// memory, read-only, after the add-on's Readable allows it. The agent's own
+// memory is still saved under a plain name, or under its own workspace's id.
 type Memory struct{ c Controller }
 
 // Memory is the memory of the workspace whose content this one uses: its
 // parent's, for a fork.
 func (c Controller) Memory() Memory { return Memory{c: c} }
 
-// errTeammateMemoryReadOnly refuses a write to another member's memory.
-const errTeammateMemoryReadOnly err = "a teammate's memory is read-only: save to your own memory instead"
-
-// errNotTeammate is a workspace id no team of this workspace lets it read.
-const errNotTeammate err = "no team this workspace is shared with has that workspace: load memory.md for the ones it has"
-
-// teamIndexHeader starts a team workspace's memory index.
-const teamIndexHeader = "This is a shared team memory for this workspace, each user's agent built its own memory:"
+// Refusals when no add-on lets the agent read another workspace's memory.
+const (
+	errOtherMemory         err = "that is another workspace's memory, which this workspace's agent cannot read: load memory.md"
+	errOtherMemoryReadOnly err = "only this workspace's own memory can be changed here"
+)
 
 func (m Memory) uid() int64 { return m.c.uid() }
 
@@ -59,60 +54,35 @@ func (m Memory) split(name string) (workspaceID int64, rest string, prefixed boo
 	return monoflake.IDFromBase62(id).Int64(), rest, true
 }
 
-// teamPeers is the members of this workspace's team workspace whose memory
-// its owner reads: each workspace of its name shared with a team it is
-// shared with, once, with that team, less the teammates the owner left out.
-// None when it is shared with no team.
-func (m Memory) teamPeers(ctx context.Context) ([]base.TeamWorkspacePeer, error) {
-	return teamview.MemoryPeers(ctx, m.c.Repo, m.uid(), m.c.contentID)
+// peers are the workspaces whose memory the agent reads beside its own, as
+// an add-on gives them, such as its team workspace's members; none when no
+// add-on gives any.
+func (m Memory) peers(ctx context.Context) ([]addon.MemoryPeer, error) {
+	if m.c.SharedMemory == nil {
+		return nil, nil
+	}
+	return m.c.SharedMemory.Peers(ctx, m.uid(), m.c.contentID)
 }
 
-// teamIndex is the memory index of a team workspace, a line per member's
-// workspace, by owner, the agent's own marked.
-func (m Memory) teamIndex(peers []base.TeamWorkspacePeer) string {
-	sort.SliceStable(peers, func(i, j int) bool {
-		a, b := strings.ToLower(peers[i].OwnerName), strings.ToLower(peers[j].OwnerName)
-		if a != b {
-			return a < b
-		}
-		return peers[i].WorkspaceID < peers[j].WorkspaceID
-	})
-	var b strings.Builder
-	b.WriteString(teamIndexHeader)
-	for _, p := range peers {
-		owner := p.OwnerName
-		if owner == "" {
-			owner = "A member"
-		}
-		fmt.Fprintf(&b, "\n%s: %s/%s", owner, monoflake.ID(p.WorkspaceID).String(), entity.DefaultMemoryName)
-		if p.WorkspaceID == m.c.contentID {
-			b.WriteString(" (your actual memory that you can update)")
-		}
+// peer is the workspace whose memory the agent may read, by id, as an add-on
+// allows it; its refusal otherwise.
+func (m Memory) peer(ctx context.Context, workspaceID int64) (addon.MemoryPeer, error) {
+	if m.c.SharedMemory == nil {
+		return addon.MemoryPeer{}, errOtherMemory
 	}
-	return b.String() + "\n"
+	p, rerr := m.c.SharedMemory.Readable(ctx, m.uid(), m.c.contentID, workspaceID)
+	if errors.Is(rerr, addon.ErrNotFound) {
+		return addon.MemoryPeer{}, err(m.c.SharedMemory.NotPeer)
+	}
+	return p, rerr
 }
 
-// peer is the member's workspace the agent may read, by id: one of this
-// workspace's team peers, which CanReadWorkspaceInTeam allows its owner to
-// read in that team. errNotTeammate otherwise.
-func (m Memory) peer(ctx context.Context, workspaceID int64) (base.TeamWorkspacePeer, error) {
-	peers, err := m.teamPeers(ctx)
-	if err != nil {
-		return base.TeamWorkspacePeer{}, err
+// readOnly is the refusal of a write to another workspace's memory.
+func (m Memory) readOnly() error {
+	if m.c.SharedMemory == nil {
+		return errOtherMemoryReadOnly
 	}
-	for _, p := range peers {
-		if p.WorkspaceID != workspaceID {
-			continue
-		}
-		ok, err := m.c.Repo.CanReadWorkspaceInTeam(ctx, m.uid(), p.TeamID, p.WorkspaceID)
-		if err != nil {
-			return base.TeamWorkspacePeer{}, err
-		}
-		if ok {
-			return p, nil
-		}
-	}
-	return base.TeamWorkspacePeer{}, errNotTeammate
+	return err(m.c.SharedMemory.ReadOnly)
 }
 
 // read is a memory of a workspace, as its owner reads it.
@@ -140,12 +110,12 @@ func (m Memory) Load(ctx context.Context, name string) (string, int64, bool, err
 		return m.read(ctx, p.UserID, p.WorkspaceID, rest)
 	}
 	if !prefixed && rest == entity.DefaultMemoryName {
-		peers, err := m.teamPeers(ctx)
+		peers, err := m.peers(ctx)
 		if err != nil {
 			return "", 0, false, err
 		}
 		if len(peers) > 0 {
-			return m.teamIndex(peers), entity.BuiltMemoryVersion, true, nil
+			return m.c.SharedMemory.Index(peers, m.c.contentID), entity.BuiltMemoryVersion, true, nil
 		}
 	}
 	return m.read(ctx, m.uid(), m.c.contentID, rest)
@@ -156,18 +126,18 @@ func (m Memory) Load(ctx context.Context, name string) (string, int64, bool, err
 func (m Memory) Save(ctx context.Context, name string, content string, version int64) (int64, error) {
 	workspaceID, rest, prefixed := m.split(name)
 	if workspaceID != m.c.contentID {
-		return 0, errTeammateMemoryReadOnly
+		return 0, m.readOnly()
 	}
 	if !prefixed && rest == entity.DefaultMemoryName {
-		// Plain memory.md loads the team's index here, so no version load
-		// shows is this memory's: refuse, rather than a conflict whose "load
-		// it again" only shows the index again.
-		peers, err := m.teamPeers(ctx)
-		if err != nil {
-			return 0, err
+		// Plain memory.md loads an add-on's index here, such as the team's,
+		// so no version load shows is this memory's: refuse, rather than a
+		// conflict whose "load it again" only shows the index again.
+		peers, perr := m.peers(ctx)
+		if perr != nil {
+			return 0, perr
 		}
 		if len(peers) > 0 {
-			return 0, fmt.Errorf("memory.md here is the team's index, built at each load: load %s/%s, your own, and save under that name with the version it shows", monoflake.ID(m.c.contentID).String(), entity.DefaultMemoryName)
+			return 0, err(m.c.SharedMemory.IndexBuilt(monoflake.ID(m.c.contentID).String() + "/" + entity.DefaultMemoryName))
 		}
 	}
 	now := time.Now()
@@ -209,7 +179,7 @@ func (m Memory) notify(ctx context.Context) {
 func (m Memory) Delete(ctx context.Context, name string) (bool, error) {
 	workspaceID, rest, _ := m.split(name)
 	if workspaceID != m.c.contentID {
-		return false, errTeammateMemoryReadOnly
+		return false, m.readOnly()
 	}
 	err := m.c.Repo.DeleteMemory(ctx, m.uid(), m.c.contentID, rest)
 	if errors.Is(err, base.ErrNotFound) {

@@ -9,24 +9,14 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
-
-// teamErrorStatus is the answer to each way a team request is refused.
-var teamErrorStatus = map[entity.TeamErrorKind]int{
-	entity.TeamInvalid:   http.StatusUnprocessableEntity,
-	entity.TeamForbidden: http.StatusForbidden,
-	entity.TeamConflict:  http.StatusConflict,
-	entity.TeamGone:      http.StatusGone,
-	entity.TeamThrottled: http.StatusTooManyRequests,
-}
 
 type httpError struct {
 	Error struct {
 		Message string `json:"message"`
 		Code    int    `json:"code"`
-		// Reason tells a screen one refusal from others with its status.
-		Reason string `json:"reason,omitempty"`
 	} `json:"error"`
 }
 
@@ -35,10 +25,6 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	e := httpError{}
 	e.Error.Code = code
 	e.Error.Message = msg
-	var teamErr *entity.TeamError
-	if errors.As(err, &teamErr) {
-		e.Error.Reason = teamErr.Reason
-	}
 
 	b, _ := json.Marshal(e)
 	return b, code
@@ -54,7 +40,6 @@ func FromErrorToStatus(err error) (int, string) {
 	var launchErr *entity.LaunchError
 	var panoErr *entity.PanoError
 	var hookErr *entity.HookError
-	var teamErr *entity.TeamError
 	var presetErr *entity.PresetError
 	var settingsErr *entity.AccountSettingsError
 	var a2uiErr *entity.A2uiActionError
@@ -63,6 +48,15 @@ func FromErrorToStatus(err error) (int, string) {
 	var triggerErr *entity.TriggerError
 	if errors.Is(err, entity.ErrLicenseUserLimit) {
 		return http.StatusForbidden, err.Error()
+	}
+	// An add-on host's read answers as the REST API would have: not found,
+	// or the status and message the server's own error had.
+	if errors.Is(err, addon.ErrNotFound) {
+		return http.StatusNotFound, "not found"
+	}
+	var refusal *addon.Refusal
+	if errors.As(err, &refusal) {
+		return refusal.Status, refusal.Message
 	}
 	if errors.Is(err, entity.ErrNotFound) {
 		code = http.StatusNotFound
@@ -120,9 +114,6 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &triggerErr) {
 		code = http.StatusUnprocessableEntity
 		msg = triggerErr.Message
-	} else if errors.As(err, &teamErr) {
-		code = teamErrorStatus[teamErr.Kind]
-		msg = teamErr.Message
 	} else if errors.Is(err, entity.ErrInvalidAssignee) || errors.Is(err, entity.ErrStatsWindow) {
 		code = http.StatusUnprocessableEntity
 		msg = err.Error()

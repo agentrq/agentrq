@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -71,21 +71,12 @@ func (r *hookRec) hooks() addon.Hooks {
 		WorkspaceIDReset: func(tx *gorm.DB, userID, oldID, newID int64) error {
 			return r.call(tx, "WorkspaceIDReset", userID, " ", oldID, " ", newID)
 		},
-		TeamDeleting: func(tx *gorm.DB, teamID int64) error { return r.call(tx, "TeamDeleting", teamID) },
-		MemberLeaving: func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
-			return r.call(tx, "MemberLeaving", teamID, " ", callerID, " ", userID)
-		},
-		WorkspaceUnshared: func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
-			return r.call(tx, "WorkspaceUnshared", teamID, " ", workspaceID, " ", userID)
-		},
-		PanoDocUnshared: func(tx *gorm.DB, teamID, docID int64) error {
-			return r.call(tx, "PanoDocUnshared", teamID, " ", docID)
-		},
+		PanoDocDeleted: func(tx *gorm.DB, docID int64) error { return r.call(tx, "PanoDocDeleted", docID) },
 	}
 }
 
-// hooked is a repository on every table, its add-on's hooks rec; a second
-// add-on with no hooks runs nothing.
+// hooked is a repository on every table of the server's, its add-on's hooks
+// rec; another add-on, registered before it, has no hooks and runs nothing.
 func hooked(t *testing.T, rec *hookRec) (*gorm.DB, Repository) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "hooks.db")+"?_pragma=foreign_keys(1)"), &gorm.Config{TranslateError: true})
@@ -115,13 +106,14 @@ func (r *hookRec) took() string {
 func TestSetHooksLeavesOutWhatIsNil(t *testing.T) {
 	t.Cleanup(func() { SetHooks(nil) })
 	rec := &hookRec{}
-	SetHooks([]addon.Hooks{{}, rec.hooks(), {TeamDeleting: rec.hooks().TeamDeleting}})
-	if len(hooks.taskChanged) != 1 || len(hooks.teamDeleting) != 2 || len(hooks.panoDocUnshared) != 1 {
+	SetHooks([]addon.Hooks{{}, rec.hooks(), {WorkspaceDeleted: rec.hooks().WorkspaceDeleted}})
+	if len(hooks.taskChanged) != 1 || len(hooks.workspaceDeleted) != 2 || len(hooks.panoDocDeleted) != 1 {
 		t.Errorf("hooks set: %+v", hooks)
 	}
 	SetHooks(nil)
-	if len(hooks.taskChanged) != 0 {
-		t.Error("SetHooks(nil) left hooks")
+	// None is left: the server's own code has no hooks of its own.
+	if !reflect.DeepEqual(hooks, hookSet{}) {
+		t.Errorf("SetHooks(nil) left hooks: %+v", hooks)
 	}
 }
 
@@ -158,7 +150,7 @@ func TestTaskHooks(t *testing.T) {
 	if got := rec.took(); got != "TaskChanged 3/10/100 three notstarted true" {
 		t.Errorf("a rolled back create ran %q", got)
 	}
-	if n := countTeamRows(db, &model.Task{}, "id = 3"); n != 0 {
+	if n := countRows(db, &model.Task{}, "id = 3"); n != 0 {
 		t.Error("a refused store left its task")
 	}
 
@@ -234,7 +226,7 @@ func TestTaskMovedHooks(t *testing.T) {
 	if got := rec.took(); got != "TaskMoved 1/10/101 notstarted from 100" {
 		t.Errorf("a refused move ran %q", got)
 	}
-	if n := countTeamRows(db, &model.Task{}, "id = 1 AND workspace_id = 100"); n != 1 {
+	if n := countRows(db, &model.Task{}, "id = 1 AND workspace_id = 100"); n != 1 {
 		t.Error("a refused move moved the task")
 	}
 	if _, err := r.MergeForkIntoParent(ctx, 102, 100); !errors.Is(err, errHook) {
@@ -323,7 +315,7 @@ func TestWorkspaceHooks(t *testing.T) {
 		}
 		rec.took()
 	}
-	if n := countTeamRows(db, &model.Workspace{}, "id = 102"); n != 1 {
+	if n := countRows(db, &model.Workspace{}, "id = 102"); n != 1 {
 		t.Error("a refused delete deleted the workspace")
 	}
 	rec.fail = ""
@@ -335,110 +327,35 @@ func TestWorkspaceHooks(t *testing.T) {
 	}
 }
 
-func TestTeamHooks(t *testing.T) {
+// Deleting a Pano doc runs PanoDocDeleted in its transaction: a refusal
+// refuses the delete.
+func TestPanoDocDeleteHooks(t *testing.T) {
 	rec := &hookRec{}
 	db, r := hooked(t, rec)
 	ctx := context.Background()
-	first := model.TeamMember{ID: 1, TeamID: 1, UserID: 10, CreatedAt: teamT0}
-	if err := r.CreateTeam(ctx, model.Team{ID: 1, Name: "core", CreatedAt: teamT0}, first, 0, act()); err != nil {
-		t.Fatal(err)
-	}
-	db.Create(&model.TeamMember{ID: 2, TeamID: 1, UserID: 11})
-	db.Create(&model.PanoDoc{ID: 7, UserID: 10, Title: "plan", ExpiresAt: teamT0.Add(time.Hour)})
-	db.Create(&model.PanoDoc{ID: 8, UserID: 10, Title: "notes", ExpiresAt: teamT0.Add(time.Hour)})
-	v := int64(1)
-	share := func(hide bool) model.WorkspaceShare {
-		return model.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: 100, UserID: 10, HideTasks: hide, CreatedAt: teamT0, UpdatedAt: teamT0}
-	}
-	var err error
-	if _, v, err = r.SetWorkspaceShare(ctx, share(false), sharedIn(), testIDs, v, act()); err != nil || rec.took() != "" {
-		t.Fatalf("sharing: %v", err)
-	}
-	rec.fail = "WorkspaceUnshared"
-	if _, _, err := r.SetWorkspaceShare(ctx, share(true), sharedIn(), testIDs, v, act()); !errors.Is(err, errHook) {
-		t.Errorf("a refused hiding: %v", err)
-	}
-	if _, err := r.DeleteWorkspaceShare(ctx, 100, 1, 10, v, act(), TeamSkillCopies{}); !errors.Is(err, errHook) {
-		t.Errorf("a refused unsharing: %v", err)
-	}
-	rec.fail = ""
-	rec.took()
-	if _, v, err = r.SetWorkspaceShare(ctx, share(true), sharedIn(), testIDs, v, act()); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.took(); got != "WorkspaceUnshared 1 100 10; after WorkspaceUnshared" {
-		t.Errorf("hiding its tasks ran %q", got)
-	}
-	// Saved again with its tasks held back, or shared anew so, it runs none.
-	if _, v, err = r.SetWorkspaceShare(ctx, share(true), sharedIn(), testIDs, v, act()); err != nil || rec.took() != "" {
-		t.Fatalf("saving it hidden again: %v", err)
-	}
-	if err := db.Create(&model.Workspace{ID: 103, UserID: 10, Name: "docs"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	hidden := share(true)
-	hidden.WorkspaceID = 103
-	if _, v, err = r.SetWorkspaceShare(ctx, hidden, sharedIn(), testIDs, v, act()); err != nil || rec.took() != "" {
-		t.Fatalf("sharing it hidden: %v", err)
-	}
-	if v, err = r.DeleteWorkspaceShare(ctx, 100, 1, 10, v, act(), TeamSkillCopies{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.took(); got != "WorkspaceUnshared 1 100 10; after WorkspaceUnshared" {
-		t.Errorf("unsharing ran %q", got)
-	}
-
-	for _, id := range []int64{7, 8} {
-		if _, v, err = r.SetPanoDocShare(ctx, model.PanoDocShare{ID: testIDs(), DocID: id, TeamID: 1, UserID: 10, CreatedAt: teamT0}, v, act()); err != nil {
+	expires := time.Now().Add(time.Hour)
+	for _, d := range []model.PanoDoc{{ID: 7, UserID: 10, Title: "plan", ExpiresAt: expires}, {ID: 8, UserID: 10, Title: "notes", ExpiresAt: expires}} {
+		if err := db.Create(&d).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	rec.fail = "PanoDocUnshared"
-	if _, err := r.DeletePanoDocShare(ctx, 7, 1, 10, v, act()); !errors.Is(err, errHook) {
-		t.Errorf("a refused doc unsharing: %v", err)
+	rec.fail = "PanoDocDeleted"
+	if _, err := r.DeletePanoDoc(ctx, 10, 7); !errors.Is(err, errHook) {
+		t.Errorf("a refused delete: %v", err)
 	}
-	rec.fail = ""
 	rec.took()
-	if v, err = r.DeletePanoDocShare(ctx, 7, 1, 10, v, act()); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.took(); got != "PanoDocUnshared 1 7; after PanoDocUnshared" {
-		t.Errorf("unsharing a doc ran %q", got)
+	rec.fail = ""
+	if n := countRows(db, &model.PanoDoc{}, "id = 7"); n != 1 {
+		t.Error("a refused delete deleted the doc")
 	}
 	if _, err := r.DeletePanoDoc(ctx, 10, 8); err != nil {
 		t.Fatal(err)
 	}
-	if got := rec.took(); got != "PanoDocUnshared 0 8; after PanoDocUnshared" {
+	if got := rec.took(); got != "PanoDocDeleted 8; after PanoDocDeleted" {
 		t.Errorf("deleting a doc ran %q", got)
 	}
-
-	rec.fail = "MemberLeaving"
-	if _, _, _, err := r.RemoveTeamMember(ctx, 1, 11, 11, v, act(), 0, TeamSkillCopies{}); !errors.Is(err, errHook) {
-		t.Errorf("a refused leaving: %v", err)
-	}
-	rec.fail = ""
-	rec.took()
-	if v, _, _, err = r.RemoveTeamMember(ctx, 1, 10, 11, v, act(), 0, TeamSkillCopies{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := rec.took(); got != "MemberLeaving 1 10 11; after MemberLeaving" {
-		t.Errorf("removing ran %q", got)
-	}
-	rec.fail = "TeamDeleting"
-	if _, err := r.DeleteTeam(ctx, 1, 10, v, act(), TeamSkillCopies{}); !errors.Is(err, errHook) {
-		t.Errorf("a refused team delete: %v", err)
-	}
-	rec.fail = ""
-	rec.took()
-	// The last member leaving deletes the team.
-	if _, deleted, _, err := r.RemoveTeamMember(ctx, 1, 10, 10, v, act(), testIDs(), TeamSkillCopies{}); err != nil || !deleted {
-		t.Fatalf("the last leaving: %v, %v", deleted, err)
-	}
-	if got := rec.took(); got != "MemberLeaving 1 10 10; TeamDeleting 1; after MemberLeaving; after TeamDeleting" {
-		t.Errorf("the last leaving ran %q", got)
-	}
-	if !slices.Contains([]int64{0}, countTeamRows(db, &model.Team{}, "id = 1")) {
-		t.Error("the team is still there")
+	if n := countRows(db, &model.PanoDoc{}, "id = 8"); n != 0 {
+		t.Error("the doc is still there")
 	}
 }
 
@@ -467,5 +384,50 @@ func TestTriggersIntoATarget(t *testing.T) {
 	got, err := repo.UpdateEventTrigger(ctx, 3, 10, model.EventTrigger{TargetKind: "box", TargetID: 8, Title: "moved"})
 	if err != nil || got.TargetKind != "box" || got.TargetID != 8 || got.WorkspaceID != 0 {
 		t.Errorf("updated %+v, %v", got, err)
+	}
+}
+
+// Hooks runs every add-on's hook of each kind in turn, as they are when it
+// runs, and stops at the first that fails.
+func TestHooksRunsEveryAddOns(t *testing.T) {
+	t.Cleanup(func() { SetHooks(nil) })
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(model.Migrated()...); err != nil {
+		t.Fatal(err)
+	}
+	all := Hooks()
+	first, second := &hookRec{}, &hookRec{}
+	SetHooks([]addon.Hooks{first.hooks(), {}, second.hooks()})
+	at := time.Unix(0, 0)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		for _, run := range []func() error{
+			func() error { return all.TaskChanged(tx, addon.Task{ID: 1}) },
+			func() error { return all.TaskMoved(tx, addon.Task{ID: 1}, 2) },
+			func() error { return all.TaskDeleting(tx, tx.Model(&model.Task{}), 3, at) },
+			func() error { return all.TasksDeleted(tx, []int64{}) },
+			func() error { return all.WorkspaceArchived(tx, 4, 3, at) },
+			func() error { return all.WorkspaceDeleting(tx, 4, 3, at) },
+			func() error { return all.WorkspaceDeleted(tx, 4) },
+			func() error { return all.WorkspaceIDReset(tx, 3, 4, 5) },
+			func() error { return all.PanoDocDeleted(tx, 8) },
+		} {
+			if err := run(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(first.calls) != 18 || len(second.calls) != 18 {
+		t.Errorf("the add-ons heard %d and %d calls, and what ran after; want 9 and 9 each", len(first.calls), len(second.calls))
+	}
+	first.calls, second.calls = nil, nil
+	first.fail = "WorkspaceDeleted"
+	if err := all.WorkspaceDeleted(db, 4); !errors.Is(err, errHook) || len(second.calls) != 0 {
+		t.Errorf("a refused hook: %v; the next add-on heard %v", err, second.calls)
 	}
 }

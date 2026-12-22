@@ -55,7 +55,14 @@ type pinEnv struct {
 // connects.
 func newPinEnv(t *testing.T, clientName string, setup ...func(*model.Workspace)) *pinEnv {
 	t.Helper()
-	a := newTestApp(t)
+	// With an add-on on whose skills and memory the workspace's tools tell of.
+	return newPinEnvOn(t, newTestApp(t, groupsOn(t)), clientName, setup...)
+}
+
+// newPinEnvOn is newPinEnv on an app already built, such as one with no
+// add-on on.
+func newPinEnvOn(t *testing.T, a *App, clientName string, setup ...func(*model.Workspace)) *pinEnv {
+	t.Helper()
 	repo := base.New(a.db)
 	ctx := context.Background()
 	if _, err := repo.CreateUser(ctx, model.User{ID: pinUserID, Email: "pins@example.com", Name: "Pins"}); err != nil {

@@ -5,8 +5,8 @@
 package app
 
 import (
-	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -20,12 +20,17 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
@@ -46,6 +51,11 @@ type addOnRepo interface {
 	GetPanoDoc(ctx context.Context, userID, id int64, now time.Time) (model.PanoDoc, error)
 	PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error)
 	GetSession(ctx context.Context, id, userID int64) (model.Session, error)
+	SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error)
+	FindUserByEmailFold(ctx context.Context, email string) (model.User, error)
+	CountUsers(ctx context.Context) (int64, error)
+	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
+	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
 }
 
 // addOnPubSub is the event bus an add-on's host reads and counts on.
@@ -77,6 +87,9 @@ type addOnServices struct {
 	storageDir string
 	// tokenKey seals what the add-ons store.
 	tokenKey string
+	// offer offers a task a person made to its agent: the REST handler,
+	// set once it is built.
+	offer handlerapi.TaskOfferer
 }
 
 // addOnDataDir is the storage dir's folder that holds each add-on's own.
@@ -89,6 +102,11 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return addon.Host{}, err
 	}
+	files, err := s.files(a)
+	if err != nil {
+		return addon.Host{}, err
+	}
+	reads := s.taskReads()
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
 		Origin:         s.deployment.AppURL(),
@@ -101,25 +119,62 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
 		},
-		Events:    s.events,
-		Snapshot:  s.snapshot,
-		Workspace: s.workspace,
-		Email:     s.email,
-		Seal:      s.seal,
-		Open:      s.open,
+		PostTask:     s.PostTask,
+		Request:      handlerapi.RequestContext,
+		Audit:        handlerapi.AuditOK,
+		AuditRefused: handlerapi.AuditRefused,
+		SendFile: func(c fiber.Ctx, f addon.File) error {
+			return handlerapi.SendFile(c, f.MimeType, f.Filename, f.Data)
+		},
+		Events:      s.events,
+		Snapshot:    s.snapshot,
+		Workspace:   s.workspace,
+		Tasks:       reads.Tasks,
+		Task:        reads.Task,
+		TaskPlan:    reads.TaskPlan,
+		Attachment:  reads.Attachment,
+		TaskStats:   reads.TaskStats,
+		Memories:    reads.Memories,
+		Memory:      reads.Memory,
+		PanoDoc:     reads.PanoDoc,
+		PanoFile:    reads.PanoFile,
+		Email:       s.email,
+		Mail:        s.mail,
+		MailOn:      func() bool { return s.mailer != nil },
+		Users:       reads.Users,
+		UserByEmail: reads.UserByEmail,
+		LockUser:    lockUser,
+		Hooks:       base.Hooks(),
+		Seats:       reads.Seats,
+		Seal:        s.seal,
+		Open:        s.open,
 		HTTPClient: func(o addon.HTTPOptions) *http.Client {
 			return egress.GuardedClient(o.Timeout, o.AllowPrivateNetworks)
 		},
-		DataDir: dir,
-		Count:   func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
-		Caller:  modelmapper.AddOnCaller,
+		DataDir:           dir,
+		Files:             files,
+		Skills:            crud.AddOnSkillRules(),
+		ImportSkills:      crud.AddOnSkillImport(func() crud.AddOnSkillImporter { return s.workspaces }),
+		AccountSkills:     crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return s.workspaces }, s.nextID),
+		WorkspaceIDResets: s.workspaceIDResets,
+		GitSyncChanged: func(ctx context.Context, userID int64) {
+			if s.workspaces != nil {
+				s.workspaces.GitSyncChanged(ctx, userID)
+			}
+		},
+		GitTarget:       crud.AddOnGitTarget,
+		GitRepositories: crud.AddOnGitRepositories(func() crud.AddOnGitRepositoryLister { return s.workspaces }),
+		Count:           func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
+		Caller:          modelmapper.AddOnCaller,
 		CreateTask: func(ctx context.Context, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {
 			return createAddOnTask(ctx, s.workspaces, t, store)
 		},
 		AgentNames:   s.agentNames,
+		Emit:         s.Emit,
 		Live:         s.live,
 		Listening:    s.listening,
 		AnyListening: s.anyListening,
+		LiveTask:     s.liveTask,
 	}, nil
 }
 
@@ -144,11 +199,11 @@ type addOnBus interface {
 // live tells the user's open pages of an add-on's change, on their account
 // stream.
 func (s *addOnServices) live(userID int64, e addon.LiveEvent) {
-	team := ""
-	if e.TeamID != 0 {
-		team = monoflake.ID(e.TeamID).String()
+	scope := ""
+	if e.Scope != 0 {
+		scope = monoflake.ID(e.Scope).String()
 	}
-	s.bus.Publish(0, monoflake.ID(userID).String(), eventbus.Event{Type: e.Type, TeamID: team, Payload: e.Payload})
+	s.bus.Publish(0, monoflake.ID(userID).String(), eventbus.Event{Type: e.Type, Scope: scope, Payload: e.Payload})
 }
 
 // listening is whether any page of the user's is open: in cluster mode, on
@@ -170,10 +225,6 @@ type addOnTaskCreator interface {
 // as an agent does when an agent makes the change, store saving the
 // add-on's rows with it.
 func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {
-	createdBy := "human"
-	if t.BySupervisor || entity.GetOrigin(ctx) == entity.OriginMCP {
-		createdBy = "agent"
-	}
 	var saved crud.TaskStore
 	var storeErr error
 	if store != nil {
@@ -182,23 +233,7 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 			return storeErr
 		}
 	}
-	res, err := tasks.CreateTaskStoring(ctx, entity.CreateTaskRequest{
-		UserID: monoflake.ID(t.UserID).String(),
-		Task: entity.Task{
-			WorkspaceID:      t.WorkspaceID,
-			CreatedBy:        createdBy,
-			Assignee:         cmp.Or(t.Assignee, "agent"),
-			Title:            t.Title,
-			Body:             t.Body,
-			Status:           "notstarted",
-			AllowAllCommands: t.AllowAllCommands,
-			ClearContext:     t.ClearContext,
-			ChosenAgent:      t.ChosenAgent,
-			ChosenModel:      t.ChosenModel,
-			ChosenEffort:     t.ChosenEffort,
-		},
-		BySupervisor: t.BySupervisor,
-	}, saved)
+	res, err := tasks.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), saved)
 	if storeErr != nil && errors.Is(err, storeErr) {
 		return addon.Task{}, err
 	}
@@ -209,19 +244,30 @@ func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTas
 		Status: res.Task.Status, CreatedAt: res.Task.CreatedAt, UpdatedAt: res.Task.UpdatedAt}, nil
 }
 
+// PostTask is addon.Host.PostTask: a task made as the REST API's create
+// route makes a person's, offered to its agent by the handler once it is
+// built, and answered with that route's body.
+func (s *addOnServices) PostTask(ctx context.Context, t addon.NewTask) (addon.PostedTask, error) {
+	rs, err := s.workspaces.CreateTaskStoring(ctx, modelmapper.FromAddOnNewTaskToCreateTaskRequest(ctx, t), nil)
+	if err != nil {
+		return addon.PostedTask{}, addOnError(err)
+	}
+	if s.offer != nil {
+		s.offer.OfferTask(ctx, monoflake.ID(t.UserID).String(), rs.Task)
+	}
+	return addon.PostedTask{ID: rs.Task.ID, Body: mapper.FromCreateTaskResponseEntityToHTTPResponse(rs)}, nil
+}
+
+// taskReads are the host's task reads, over the controller as it is when
+// one runs: it is made after the hosts. Team mode reads through them too.
+func (s *addOnServices) taskReads() addonread.Reads {
+	return addonread.New(func() addonread.Owner { return s.workspaces }, s.repo, s.cfg.LicenseSvc)
+}
+
 // addOnError is a server's error as an add-on reads it: not found as
 // addon.ErrNotFound, a refusal the REST API words for a person as an
 // *addon.Refusal with its status and message, any other as it is.
-func addOnError(err error) error {
-	code, msg := mapper.FromErrorToStatus(err)
-	switch code {
-	case http.StatusInternalServerError:
-		return err
-	case http.StatusNotFound:
-		return addon.ErrNotFound
-	}
-	return &addon.Refusal{Status: code, Message: msg}
-}
+func addOnError(err error) error { return addonread.Error(err) }
 
 // signedInUserID is the id the signed-in middleware leaves on the request.
 func signedInUserID(c fiber.Ctx) string {
@@ -230,7 +276,7 @@ func signedInUserID(c fiber.Ctx) string {
 }
 
 // workspaceOpener checks access to a workspace as the server's own routes
-// do: owned, shared with the user's team, or a fork of either.
+// do: the user owns it. A fork is its forker's own workspace.
 func workspaceOpener(workspaces crud.Controller) func(context.Context, string, int64) error {
 	return func(ctx context.Context, userID string, workspaceID int64) error {
 		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: userID})
@@ -307,27 +353,12 @@ func (s addOnServices) toAddOnEvent(ctx context.Context, ev entity.CRUDEvent) (a
 	}
 	e := addon.Event{
 		Type: addOnEventType(ev), WorkspaceID: wsID, UserID: ev.UserID,
-		ResourceID: ev.ResourceID, Actor: actorName(ev.Actor), Origin: ev.Origin.String(),
+		ResourceID: ev.ResourceID, Actor: addonevent.ActorName(ev.Actor), Origin: ev.Origin.String(),
 	}
 	if ev.ResourceType != 0 {
 		e.Resource = ev.ResourceType.String()
 	}
 	return e, nil
-}
-
-// actorName is an actor as an add-on reads it.
-func actorName(a entity.Actor) string {
-	switch a {
-	case entity.ActorHuman:
-		return "human"
-	case entity.ActorAgent:
-		return "agent"
-	case entity.ActorExtension:
-		return "extension"
-	case entity.ActorHook:
-		return "hook"
-	}
-	return "system"
 }
 
 // actorOf is the actor an add-on names.
@@ -429,6 +460,24 @@ func (s addOnServices) email(ctx context.Context, userID int64, subject, body st
 	return s.mailer.Send(ctx, smtp.SendRequest{To: []string{u.Email}, Subject: subject, Body: body})
 }
 
+// mail sends a plain text email to any address; addon.ErrMailOff when the
+// server sends none.
+func (s *addOnServices) mail(ctx context.Context, to, subject, body string) error {
+	if s.mailer == nil {
+		return addon.ErrMailOff
+	}
+	return s.mailer.Send(ctx, smtp.SendRequest{To: []string{to}, Subject: subject, Body: body})
+}
+
+// lockUser holds an account's row until tx ends, as team code locks one.
+func lockUser(tx *gorm.DB, userID int64) error {
+	err := base.LockUser(tx, userID)
+	if errors.Is(err, base.ErrNotFound) {
+		return addon.ErrNotFound
+	}
+	return err
+}
+
 // seal encrypts a secret with the server's key, its nonce in front.
 func (s addOnServices) seal(plain string) (string, error) {
 	sealed, nonce, err := security.Encrypt(plain, s.tokenKey)
@@ -454,18 +503,23 @@ func (s addOnServices) count(ctx context.Context, name string, c addon.Count) {
 	if origin == entity.OriginInvalid {
 		origin = entity.OriginAPI
 	}
+	label := name + "." + c.Action
+	if c.Outcome != "" {
+		label += "." + c.Outcome
+	}
 	_, _ = s.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
-		Action: entity.ActionAddOn, SubAction: name + "." + c.Action, UserID: c.UserID, WorkspaceID: c.WorkspaceID,
-		ResourceType: entity.ResourceAddOn, Actor: actorOf(c.Actor), Origin: origin,
+		Action: entity.ActionAddOn, SubAction: label, UserID: c.UserID, WorkspaceID: c.WorkspaceID,
+		ResourceType: entity.ResourceAddOn, Actor: actorOf(c.Actor), Origin: origin, NotStored: c.NotStored,
 	}})
 }
 
-// addOnTelemetry are the add-ons' telemetry actions, under their labels.
+// addOnTelemetry are the add-ons' telemetry actions, under their labels:
+// every linked add-on's, on or off, so the stored names keep their ids.
 func addOnTelemetry() []telemetry.AddOnAction {
 	var out []telemetry.AddOnAction
 	for _, a := range addon.Registered() {
 		for _, t := range a.Telemetry {
-			out = append(out, telemetry.AddOnAction{Label: a.Name + "." + t.Name, NotStored: t.NotStored})
+			out = append(out, telemetry.AddOnAction{Label: a.Name + "." + t.Name, NotStored: t.NotStored, Outcomes: t.Outcomes})
 		}
 	}
 	return out
@@ -495,4 +549,45 @@ func licenseEdition(l license.Service) string {
 		return ""
 	}
 	return string(l.State(context.Background()).Edition)
+}
+
+// workspaceIDResets is Host.WorkspaceIDResets.
+func (s *addOnServices) workspaceIDResets(ctx context.Context, since time.Time) ([]addon.WorkspaceIDReset, error) {
+	rows, err := s.repo.ListWorkspaceIDResets(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]addon.WorkspaceIDReset, len(rows))
+	for i, r := range rows {
+		out[i] = addon.WorkspaceIDReset{OldID: r.OldID, NewID: r.NewID, UserID: r.UserID, At: r.ResetAt}
+	}
+	return out, nil
+}
+
+// liveTask is Host.LiveTask: e's change of a task as the owner's open pages
+// are told of it, which the server's own stream sends them.
+func (s *addOnServices) liveTask(ctx context.Context, e addon.Event) (addon.LiveTask, error) {
+	action, ok := addOnEventAction(e.Type)
+	res, known := addonevent.ResourceNamed(e.Resource)
+	if !ok || !known {
+		return addon.LiveTask{}, nil
+	}
+	var agents livestream.LastTaskAgents
+	if s.workspaces != nil {
+		agents = s.workspaces
+	}
+	evt, ws, err := livestream.TaskEvent(ctx, s.repo, agents, entity.CRUDEvent{
+		Action: action, WorkspaceID: e.WorkspaceID, UserID: e.UserID, ResourceType: res, ResourceID: e.ResourceID,
+	})
+	if errors.Is(err, base.ErrNotFound) || errors.Is(err, entity.ErrNotFound) {
+		return addon.LiveTask{}, addon.ErrNotFound
+	}
+	if err != nil || evt.Type == "" {
+		return addon.LiveTask{}, err
+	}
+	payload, err := json.Marshal(evt.Payload)
+	if err != nil {
+		return addon.LiveTask{}, err
+	}
+	return addon.LiveTask{Type: evt.Type, WorkspaceID: ws, Payload: payload}, nil
 }

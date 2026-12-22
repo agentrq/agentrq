@@ -18,8 +18,8 @@ type OAuthConsentController interface {
 	RecordOAuthConsent(ctx context.Context, req entity.RecordOAuthConsentRequest)
 	// ListConsentWorkspaces is the workspaces userID may grant an app: the
 	// ones CheckWorkspaceAccess allows, less the archived, most recently
-	// active first.
-	ListConsentWorkspaces(ctx context.Context, userID string) ([]entity.ConsentWorkspace, error)
+	// active first, each with the labels add-ons write beside it.
+	ListConsentWorkspaces(ctx context.Context, userID string) (entity.ConsentWorkspaces, error)
 	// RedeemOAuthCode reports whether the authorization code with this ID is
 	// redeemed for the first time, on any instance. One with no ID never is.
 	RedeemOAuthCode(ctx context.Context, codeID string) (bool, error)
@@ -37,25 +37,33 @@ func (c *controller) RedeemOAuthCode(ctx context.Context, codeID string) (bool, 
 	return c.repository.RedeemOAuthCode(ctx, model.OAuthCodeRedemption{CodeID: codeID, RedeemedAt: now}, now.Add(-keepRedeemedCodes))
 }
 
-func (c *controller) ListConsentWorkspaces(ctx context.Context, userID string) ([]entity.ConsentWorkspace, error) {
+func (c *controller) ListConsentWorkspaces(ctx context.Context, userID string) (entity.ConsentWorkspaces, error) {
 	uid := monoflake.IDFromBase62(userID).Int64()
 	rows, err := c.repository.ListWorkspacesByActivity(ctx, uid)
 	if err != nil {
-		return nil, err
+		return entity.ConsentWorkspaces{}, err
 	}
-	shares, err := c.repository.ListWorkspaceTeamNames(ctx, uid)
-	if err != nil {
-		return nil, err
+	var out entity.ConsentWorkspaces
+	labels := map[int64][]entity.ConsentLabel{}
+	for _, l := range c.addOns.ConsentLabels {
+		byWorkspace, err := l.Labels(ctx, uid)
+		if err != nil {
+			return entity.ConsentWorkspaces{}, err
+		}
+		for _, w := range rows {
+			for _, name := range byWorkspace[w.ID] {
+				labels[w.ID] = append(labels[w.ID], entity.ConsentLabel{Name: name, Unnamed: l.Unnamed})
+			}
+		}
+		if l.Find != "" {
+			out.Find = append(out.Find, l.Find)
+		}
 	}
-	teams := make(map[int64][]string, len(shares))
-	for _, s := range shares {
-		teams[s.WorkspaceID] = append(teams[s.WorkspaceID], s.TeamName)
-	}
-	workspaces := make([]entity.ConsentWorkspace, len(rows))
+	out.Workspaces = make([]entity.ConsentWorkspace, len(rows))
 	for i, w := range rows {
-		workspaces[i] = entity.ConsentWorkspace{ID: w.ID, Name: w.Name, Teams: teams[w.ID]}
+		out.Workspaces[i] = entity.ConsentWorkspace{ID: w.ID, Name: w.Name, Labels: labels[w.ID]}
 	}
-	return workspaces, nil
+	return out, nil
 }
 
 // RecordOAuthConsent counts an app allowed, or denied, on the consent page.

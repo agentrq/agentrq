@@ -8,7 +8,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,11 +18,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 // progressCrud tells an import's progress done by done up to total, then
-// answers with err, or as skillCrud and teamSkillCrud do.
+// answers with err, or as skillCrud does.
 type progressCrud struct {
 	crud.Controller
 	total int
@@ -46,12 +44,6 @@ func (p *progressCrud) ImportSkills(ctx context.Context, rq entity.ImportSkillsR
 	return (&skillCrud{err: p.err}).ImportSkills(ctx, rq)
 }
 
-func (p *progressCrud) ImportTeamSkills(ctx context.Context, rq entity.ImportTeamSkillsRequest) (*entity.ImportTeamSkillsResponse, error) {
-	p.tell(rq.Progress)
-	rq.Progress = nil
-	return (&teamSkillCrud{err: p.err}).ImportTeamSkills(ctx, rq)
-}
-
 // streamed posts an import asking for its progress, and returns the content
 // type and the stream.
 func streamed(t *testing.T, app *fiber.App, path, body string) (string, string) {
@@ -68,17 +60,6 @@ func streamed(t *testing.T, app *fiber.App, path, body string) (string, string) 
 		t.Fatalf("a stream is answered 200 whatever the import's own status, got %d", res.StatusCode)
 	}
 	return res.Header.Get("Content-Type"), string(b)
-}
-
-func teamSkillApp(c crud.Controller) *fiber.App {
-	app := fiber.New()
-	app.Use(func(ctx fiber.Ctx) error {
-		ctx.Locals("user_id", tsUser)
-		return ctx.Next()
-	})
-	h := &handler{crud: c, router: app}
-	h.registerTeamSkillRoutes(app.Group("/workspaces"))
-	return app
 }
 
 func TestImportSkills_StreamsItsProgress(t *testing.T) {
@@ -98,33 +79,6 @@ func TestImportSkills_StreamsItsProgress(t *testing.T) {
 	_, got = streamed(t, skillApp(&progressCrud{err: &crud.SkillError{Kind: crud.SkillInvalid, Message: "not a repository"}}), "/skills/import", `{"url":"u"}`)
 	if !strings.Contains(got, "event: result\ndata: {\"status\":422,\"body\":{\"error\":{") || !strings.Contains(got, "not a repository") {
 		t.Errorf("a refusal streams as its status and body: %s", got)
-	}
-}
-
-func TestImportTeamSkills_StreamsItsProgress(t *testing.T) {
-	path := "/teams/" + monoflake.ID(1).String() + "/team-workspaces/" + monoflake.ID(50).String() + "/skills/import"
-	_, got := streamed(t, teamSkillApp(&progressCrud{total: 1}), path, `{"url":"https://github.com/o/r"}`)
-	if !strings.HasPrefix(got, "event: progress\ndata: {\"done\":0,\"total\":1}\n\nevent: progress\ndata: {\"done\":1,\"total\":1}\n\nevent: result\ndata: {\"status\":200,\"body\":{\"imported\":") {
-		t.Errorf("stream: %s", got)
-	}
-	for _, c := range []struct {
-		err  error
-		want string
-	}{
-		{&crud.SkillError{Kind: crud.SkillUpstream, Message: "GitHub is down"}, `"status":502`},
-		{&entity.TeamVersionError{}, `"status":409`},
-		{errors.New("boom"), `"status":500`},
-	} {
-		_, got := streamed(t, teamSkillApp(&progressCrud{err: c.err}), path, `{"url":"u"}`)
-		if !strings.Contains(got, "event: result\ndata: {"+c.want+",\"body\":{") {
-			t.Errorf("%v streams %s, want %s", c.err, got, c.want)
-		}
-	}
-
-	// Without asking for the stream, the answer is JSON as before.
-	code, body := doTeamSkill(t, &progressCrud{total: 2}, http.MethodPost, path, `{"url":"u"}`)
-	if code != http.StatusOK || !strings.HasPrefix(body, `{"imported":`) {
-		t.Errorf("a plain import answered %d %s", code, body)
 	}
 }
 

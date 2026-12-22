@@ -12,6 +12,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
@@ -26,6 +27,14 @@ type Deps struct {
 	// Changed hears of each memory saved or deleted, by its owner, for the
 	// workspace's git sync. Nil hears nothing.
 	Changed func(ctx context.Context, userID int64)
+	// Texts are the missions and notes add-ons give the agent in place of
+	// the workspace's own, by the workspace whose content it is; nil gives
+	// none.
+	Texts func(ctx context.Context, workspaceID int64) ([]addon.WorkspaceText, error)
+	// SharedMemory lets the agent read other workspaces' memory beside its
+	// own, as an add-on gives it, such as its team workspace's members';
+	// nil, none.
+	SharedMemory *addon.WorkspaceMemory
 }
 
 // Controller is one workspace's, as its agent reads and writes it.

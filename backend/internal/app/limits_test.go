@@ -24,7 +24,6 @@ func resetLimits(t *testing.T) {
 		skill.MaxFiles = skill.DefaultMaxFiles
 		crud.PanoMaxTTLDays = crud.DefaultPanoMaxTTLDays
 		crud.PanoDefaultTTLDays = crud.DefaultPanoMaxTTLDays
-		crud.TeamSkillsPerWorkspace = crud.DefaultTeamSkillsPerWorkspace
 		crud.MachineMaxSessions = crud.DefaultMachineMaxSessions
 		crud.AccountMaxExportsPerDay = crud.DefaultAccountMaxExportsPerDay
 	})

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"github.com/mustafaturan/monoflake"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -316,8 +317,9 @@ func TestS3Storage_RealClient(t *testing.T) {
 	if err := s.Delete(key); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.LoadRaw(key); err == nil {
-		t.Error("a deleted skill still loads")
+	// A missing object is fs.ErrNotExist, as a missing file on disk is.
+	if _, err := s.LoadRaw(key); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a deleted skill loads with %v, want fs.ErrNotExist", err)
 	}
 }
 

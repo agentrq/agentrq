@@ -98,10 +98,76 @@ var eventTypes = []EventType{
 	{"session.ended", "An agent's session ended."},
 }
 
+// emittable are the events an add-on makes with Host.Emit: listed with the
+// server's own, so that triggers and hooks take them as they take those.
+var emittable = []string{"workspace.shared"}
+
+// EmittableEventTypes are the events an add-on may make with Host.Emit.
+func EmittableEventTypes() []string { return slices.Clone(emittable) }
+
 // EventTypes lists every event Host.Events sends, in the order a list of
 // them reads best. A name, once listed, keeps its meaning: an add-on may
 // store it.
 func EventTypes() []EventType { return slices.Clone(eventTypes) }
+
+// Files is an add-on's own file store. A key is a slash-separated path of
+// letters, digits, '-', '_' and '.', each part neither empty nor a dot or
+// two. Save replaces what is there. Load of a key with nothing saved answers
+// an error that is fs.ErrNotExist, on disk or S3 alike; any other error is
+// one of reading, and says nothing of whether the file is there.
+type Files interface {
+	Save(key string, data []byte) error
+	Load(key string) ([]byte, error)
+	Delete(key string) error
+}
+
+// ErrMailOff is what Host.Mail answers when the server sends no email.
+const ErrMailOff err = "the server sends no email"
+
+// User is an account as an add-on reads it.
+type User struct {
+	ID      int64
+	Name    string
+	Email   string
+	Picture string
+}
+
+// Seats are the accounts the server's license allows, and those taken.
+type Seats struct {
+	// Max is the license's user limit; 0 is none.
+	Max int
+	// Taken counts the server's accounts; it is 0, uncounted, when there
+	// is no limit.
+	Taken int64
+}
+
+// TaskQuery is which tasks Host.Tasks reads.
+type TaskQuery struct {
+	// WorkspaceIDs are the workspaces read, whoever owns them; none reads
+	// none.
+	WorkspaceIDs []int64
+	// Status keeps the tasks in any of these statuses; none keeps them all.
+	Status []string
+	// Limit and Offset page them, as the REST task list's do.
+	Limit, Offset int
+}
+
+// StatsQuery is whose task analytics Host.TaskStats sums, and over when.
+type StatsQuery struct {
+	// WorkspaceIDs are the workspaces summed, whoever owns them.
+	WorkspaceIDs []int64
+	// Range, From and To are the window, as the analytics route's range,
+	// from and to name it.
+	Range    string
+	From, To int64
+}
+
+// File is a file a task holds.
+type File struct {
+	Filename string
+	MimeType string
+	Data     []byte
+}
 
 // Workspace is a workspace as an add-on reads it.
 type Workspace struct {
@@ -132,6 +198,13 @@ type Count struct {
 	WorkspaceID int64
 	// Actor is who did it, as in Event; system when empty.
 	Actor string
+	// Outcome is how it went, one of the action's Outcomes: counted on
+	// Prometheus under <add-on>.<action>.<outcome>, and stored as the
+	// action alone. One the action does not list is counted as unknown.
+	Outcome string
+	// NotStored counts this one on Prometheus only, as a failed push is,
+	// so that a stored count is always one that happened.
+	NotStored bool
 }
 
 // TelemetryAction is an action an add-on counts with Host.Count.
@@ -142,4 +215,7 @@ type TelemetryAction struct {
 	// NotStored counts it on Prometheus only, never in the database: for an
 	// action so frequent that a row each would outgrow what it tells.
 	NotStored bool
+	// Outcomes are the outcomes a Count of it may carry, the same rules as
+	// Name; each is counted from 0 on Prometheus.
+	Outcomes []string
 }

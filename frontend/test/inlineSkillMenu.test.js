@@ -85,7 +85,7 @@ describe('useInlineSkillMenu', () => {
     document.body.appendChild(root)
     app = createApp({
       setup() {
-        menu = useInlineSkillMenu({ text, workspaceId: 'ws1', el, load, loadTeam, leading })
+        menu = useInlineSkillMenu({ text, workspaceId: 'ws1', el, load, groups: () => [{ name: 'pinned', load: loadTeam, commands: (g) => g.skills.map((s) => ({ name: s.name, description: s.description, skill: true })) }], leading })
         return () => (show.value ? h('textarea', { ref: el, value: text.value, onInput: (e) => { text.value = e.target.value } }) : null)
       },
     })
@@ -120,7 +120,7 @@ describe('useInlineSkillMenu', () => {
     expect(t.menu().open.value).toBe(false)
   })
 
-  it('offers the workspace\'s team skills too', async () => {
+  it('offers the workspace\'s skill groups\' skills too', async () => {
     const t = await mount()
     expect(t.loadTeam).toHaveBeenCalledWith('ws1')
     t.type('/dep')

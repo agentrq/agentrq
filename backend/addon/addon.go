@@ -5,10 +5,9 @@
 // Package addon is how a feature adds itself to the server as an add-on.
 //
 // An add-on registers itself from an init function. A server links the
-// add-ons it imports, and nothing else: one in this repository lives in
-// backend/addons/<name>, and one from another repository is built into a
-// server that imports it. The registry starts empty, so a server with no
-// add-on behaves exactly as one without this package.
+// add-ons it imports, and nothing else: each lives in a repository of its
+// own, and is built into a server that imports it. The registry starts empty,
+// so a server with no add-on behaves exactly as one without this package.
 //
 // An add-on's config block is seeded, and so listed on the admin's config
 // page, like core's. Its enabled field is what turns it on: Build runs only
@@ -19,6 +18,7 @@ package addon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/mail"
@@ -27,11 +27,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/rs/zerolog"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
+
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 // AddOn is what an add-on gives the server.
@@ -66,6 +70,14 @@ type AddOn struct {
 	// Telemetry are the actions the add-on counts with Host.Count. Each is
 	// counted as the server's addon action, labelled <Name>.<action>.
 	Telemetry []TelemetryAction
+	// FilesLike gives the add-on a file store of its own, Host.Files, kept
+	// like one of the server's own kinds of files: artifacts, skills, pano
+	// or hooks. It is on S3 when that kind is, under the addon-<Name>
+	// namespace, and on disk under <storage.dir>/addon-files/<Name>/
+	// otherwise, apart from DataDir; in cluster mode that kind is on S3. It
+	// is never served publicly, and nothing of the server's sweeps it.
+	// Empty gives none.
+	FilesLike string
 	// License names the license the add-on is under when it is not the
 	// server's own, and LicenseURL, an https link, its terms. The admin's
 	// config page warns of it on the add-on's block.
@@ -127,6 +139,25 @@ type Host struct {
 	// route answers as not found. A route that takes a workspace id makes it
 	// before it reads or writes anything of that workspace's.
 	CanOpenWorkspace func(ctx context.Context, userID string, workspaceID int64) error
+	// Request is the context a request to one of the add-on's routes runs
+	// in, as the server's own routes make it: the request's deadline, the
+	// signed-in caller, so Caller reads it, and its audit client, so an
+	// audit line from the context names who and from where. Cancel it when
+	// the route returns.
+	Request func(c fiber.Ctx) (context.Context, context.CancelFunc)
+	// Audit starts the audit line of an action the signed-in person took in
+	// a request: the server's own trail, with the request's address, user
+	// agent and user. Add fields, then Msg.
+	Audit func(c fiber.Ctx, a audit.Action) *zerolog.Event
+	// AuditRefused starts the audit line of an action the person was
+	// refused, for reason, a fixed code such as "not_found"; nil, which
+	// writes nothing and takes fields, past the client's limit of refusal
+	// lines.
+	AuditRefused func(c fiber.Ctx, a audit.Action, reason string) *zerolog.Event
+	// SendFile answers a request with a file as the server answers a task's
+	// attachment: a type a page could run is sent as a download, and
+	// anything shown inline is sandboxed.
+	SendFile func(c fiber.Ctx, f File) error
 	// Events sends the server's events, as this instance makes them, until
 	// ctx ends; the channel is closed then. Read it without pause: an event
 	// the add-on is too slow to take is dropped.
@@ -140,10 +171,64 @@ type Host struct {
 	// Workspace reads a workspace, whoever owns it; ErrNotFound when there
 	// is none, or it was deleted.
 	Workspace func(ctx context.Context, id int64) (Workspace, error)
+
+	// The task reads below read as the workspace's owner and check nothing
+	// more: an add-on reads only what its own check allowed. Each answers as
+	// the owner's REST API does, and ErrNotFound for a workspace, task, plan
+	// or file that is not there.
+	//
+	// Tasks reads the tasks of the workspaces q names, whoever owns them,
+	// each as the REST task list returns one, with its messages: newest
+	// activity first.
+	Tasks func(ctx context.Context, q TaskQuery) ([]json.RawMessage, error)
+	// Task reads a task in a workspace as its task page does, the body of
+	// GET /workspaces/:id/tasks/:taskId: with its messages, state changes,
+	// timing and the owner's Pano docs.
+	Task func(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error)
+	// TaskPlan reads a task's plan, the body of its plan route;
+	// ErrNotFound when it has none.
+	TaskPlan func(ctx context.Context, workspaceID, taskID int64) (json.RawMessage, error)
+	// Attachment reads a file of a task, its own or a message's.
+	Attachment func(ctx context.Context, workspaceID, taskID int64, attachmentID string) (File, error)
+	// TaskStats sums the task analytics of the workspaces q names, whoever
+	// owns them, in the shape of one workspace's analytics.
+	TaskStats func(ctx context.Context, q StatsQuery) (json.RawMessage, error)
+	// Memories lists a workspace's memories without their content, the
+	// body of GET /workspaces/:id/memories; Memory reads one, the body of
+	// GET /workspaces/:id/memories/:name. They read as its owner, as the
+	// task reads above do.
+	Memories func(ctx context.Context, workspaceID int64) (json.RawMessage, error)
+	Memory   func(ctx context.Context, workspaceID int64, name string) (json.RawMessage, error)
+	// PanoDoc reads a Pano doc of userID's as they read it, the body of
+	// GET /pano/:id: with its comments, files and attachments. PanoFile
+	// reads one of its files, linked or attached.
+	PanoDoc  func(ctx context.Context, userID, docID int64) (json.RawMessage, error)
+	PanoFile func(ctx context.Context, userID, docID, fileID int64) (File, error)
 	// Email sends a plain text email to an account, when the server sends
 	// email and the account has an address; otherwise it does nothing. It
 	// returns once the mail server took it.
 	Email func(ctx context.Context, userID int64, subject, body string) error
+	// Mail sends a plain text email to any address, and returns once the
+	// mail server took it: nil when it went, ErrMailOff when the server
+	// sends no email. MailOn says whether it does.
+	Mail   func(ctx context.Context, to, subject, body string) error
+	MailOn func() bool
+	// Users reads accounts by id; one that is not there is left out.
+	// UserByEmail finds the account with an address, ignoring case;
+	// ErrNotFound when there is none.
+	Users       func(ctx context.Context, ids []int64) (map[int64]User, error)
+	UserByEmail func(ctx context.Context, email string) (User, error)
+	// LockUser holds an account's row until tx ends, so two transactions
+	// counting what belongs to the account run one after the other;
+	// ErrNotFound when there is none.
+	LockUser func(tx *gorm.DB, userID int64) error
+	// Hooks are every registered add-on's hooks, on or off: each runs
+	// theirs in turn, in the order they registered, until one fails, as the
+	// server's own changes run them. An add-on that makes such a change
+	// itself runs the hook in its transaction, so the others hear of it.
+	Hooks Hooks
+	// Seats are the accounts the server's license allows, and those taken.
+	Seats func(ctx context.Context) (Seats, error)
 	// Seal encrypts a secret the add-on stores and must read back, with the
 	// server's key, which never leaves the server; Open decrypts it.
 	Seal func(plain string) (string, error)
@@ -157,6 +242,43 @@ type Host struct {
 	// DataDir is a folder of the add-on's own on the server's disk, there
 	// across restarts.
 	DataDir string
+	// Files is the add-on's own file store, as AddOn.FilesLike places it;
+	// nil when it names none.
+	Files Files
+	// Skills are the server's rules for a skill, under its skills.*
+	// settings, so a skill an add-on keeps never holds what an account's
+	// could not.
+	Skills SkillRules
+	// ImportSkills reads the skills a GitHub or GitLab link names for
+	// userID, as the account's own import does, and stores nothing: under
+	// the same rate limit, through the account's GitHub App or GitLab
+	// connection for a private repository. A refusal for the person is a
+	// *Refusal.
+	ImportSkills func(ctx context.Context, userID int64, r SkillImportRequest) (SkillImport, error)
+	// AccountSkills are accounts' own skills, read and written as the
+	// server's own skill code does, for an add-on that moves skills in and
+	// out of accounts.
+	AccountSkills AccountSkills
+	// GitSyncChanged pushes again, soon, the synced workspaces and the
+	// add-ons' own syncs userID's change reaches, as the server does after
+	// one of its own changes: those whose content changed since their last
+	// push.
+	GitSyncChanged func(ctx context.Context, userID int64)
+	// GitTarget checks a sync target as the server checks a workspace's:
+	// provider is GitProviderGitHub or GitProviderGitLab, repo a
+	// repository's path (owner/name on GitHub), branch one a push can make,
+	// the server's default when empty. It answers repo and branch as the
+	// server keeps them, or a *Refusal the person can act on.
+	GitTarget func(provider, repo, branch string) (string, string, error)
+	// GitRepositories are the repositories userID's own connections, its
+	// GitHub App installations and GitLab connection, can push to: what the
+	// server offers for a workspace's sync. One that cannot be listed is
+	// left out.
+	GitRepositories func(ctx context.Context, userID int64) []GitRepository
+	// WorkspaceIDResets are the workspace id resets since since, oldest
+	// first, which the server logs: an add-on that was not there for one,
+	// whose WorkspaceIDReset hook did not run, moves its rows by them.
+	WorkspaceIDResets func(ctx context.Context, since time.Time) ([]WorkspaceIDReset, error)
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)
@@ -171,11 +293,23 @@ type Host struct {
 	// it commits. The server's refusal is a *Refusal, a workspace the user
 	// may not open ErrNotFound.
 	CreateTask func(ctx context.Context, t NewTask, store func(tx *gorm.DB, t Task) error) (Task, error)
+	// PostTask creates a task as a person does with the REST API's create
+	// route, for a route of the add-on's that a person calls to make one: it
+	// is offered to the workspace's agent at once when assigned to it and
+	// the agent has room, and answered with that route's body, which the
+	// add-on's route answers with 201. The server's refusal is a *Refusal,
+	// a workspace the user may not open ErrNotFound.
+	PostTask func(ctx context.Context, t NewTask) (PostedTask, error)
 	// AgentNames names the agents a change was put down to (Caller's
 	// AgentID, Message's), by id, as the server names them: one just
 	// registered too, before its row is written. An id it does not know is
 	// left out.
 	AgentNames func(ctx context.Context, agentIDs []int64) (map[int64]string, error)
+	// Emit tells of a change the add-on made as the server tells of its own:
+	// to event triggers, hooks and every add-on's Events. e.Type is one of
+	// EmittableEventTypes, and Resource, Actor and Origin are named as
+	// Events names them; anything else is refused.
+	Emit func(ctx context.Context, e Event) error
 	// Live tells the user's open pages of a change, on this instance, as
 	// the server tells its own; Listening is whether any page of the user's
 	// is open, and AnyListening whether any page at all is, so that an
@@ -183,6 +317,11 @@ type Host struct {
 	Live         func(userID int64, e LiveEvent)
 	Listening    func(userID int64) bool
 	AnyListening func() bool
+	// LiveTask is the change of a task e stands for, as the owner's open
+	// pages are told of it, for an add-on that tells other users' pages
+	// too: a zero LiveTask when e is no change of a task's an open page
+	// shows, ErrNotFound when the task is gone.
+	LiveTask func(ctx context.Context, e Event) (LiveTask, error)
 }
 
 // Parts are what an add-on adds to the server. Their zero value adds
@@ -208,6 +347,105 @@ type Parts struct {
 	SupervisorInstructions string
 	// Triggers let an event trigger make the add-on's work; nil makes none.
 	Triggers *TriggerTarget
+	// ReservedSeats are the addresses that hold one of the license's seats
+	// at now with no account yet, such as those with an open invitation, so
+	// a stranger's sign-up does not take it. Sign-up counts each address
+	// once, across add-ons, and none with an account or signing up.
+	ReservedSeats func(ctx context.Context, now time.Time) ([]string, error)
+	// ConsentLabels are what the OAuth consent page writes beside an
+	// account's workspaces; nil writes none.
+	ConsentLabels *ConsentLabels
+	// WorkspaceTexts are the missions and self-learning notes a workspace's
+	// agent may read in place of the workspace's own, such as those of the
+	// team workspaces it is shared into; workspaceID is the workspace whose
+	// content it is, a fork's parent. The workspace page shows them all; its
+	// agent reads the last in use of each.
+	WorkspaceTexts func(ctx context.Context, workspaceID int64) ([]WorkspaceText, error)
+	// PanoAccess is the owner of a Pano doc userID may read without owning
+	// it, such as one shared with a team userID is in; ErrNotFound when the
+	// add-on gives no such access. Both MCP servers' pano tools then read it
+	// as that owner, less what only the owner sees: its tasks, the
+	// workspaces that wrote it, its comments and its file links.
+	PanoAccess func(ctx context.Context, userID, docID int64) (ownerID int64, err error)
+	// WorkspaceMemory lets a workspace's agent read other workspaces'
+	// memory beside its own, as a team workspace's members read each
+	// other's. One add-on's alone: the first registered that gives one.
+	WorkspaceMemory *WorkspaceMemory
+	// WorkspaceSkills are skills a workspace's agent reaches besides the
+	// account's, as a team workspace's are its members'. One add-on's
+	// alone: the first registered that gives some.
+	WorkspaceSkills *WorkspaceSkills
+	// GitSync is what the add-on adds to the server's Git Sync; every
+	// add-on's that gives one counts.
+	GitSync *GitSync
+}
+
+// WorkspaceMemory is how a workspace's agent reads other workspaces' memory
+// beside its own, through its memory tool and its Git Sync.
+type WorkspaceMemory struct {
+	// Peers are the workspaces whose memory the agent of userID's workspace
+	// reads, its own among them; workspaceID is the workspace whose content
+	// it is, a fork's parent. With none, its memory is its own alone. With
+	// some, memory.md loads as Index builds it and cannot be saved, and Git
+	// Sync pushes each peer's memory with the workspace's.
+	Peers func(ctx context.Context, userID, workspaceID int64) ([]MemoryPeer, error)
+	// Index is memory.md built from peers; own is the agent's own workspace.
+	Index func(peers []MemoryPeer, own int64) string
+	// Readable is the peer, by its workspace id, whose memory the agent of
+	// userID's workspace may read now as "<workspaceId>/<name>";
+	// ErrNotFound when it may not.
+	Readable func(ctx context.Context, userID, workspaceID, peerID int64) (MemoryPeer, error)
+	// NotPeer refuses a read Readable refuses, and ReadOnly a write to
+	// another workspace's memory. IndexBuilt refuses a save of memory.md
+	// where Index builds it, given the agent's own index's name,
+	// "<workspaceId>/memory.md".
+	NotPeer    string
+	ReadOnly   string
+	IndexBuilt func(own string) string
+	// LoadName and SaveName end the help of the memory tool's name field,
+	// for load and save; SaveDetails is a sentence save's help adds about
+	// memory.md.
+	LoadName    string
+	SaveName    string
+	SaveDetails string
+}
+
+// MemoryPeer is a workspace whose memory another workspace's agent reads,
+// with its owner.
+type MemoryPeer struct {
+	WorkspaceID int64
+	UserID      int64
+	OwnerName   string
+}
+
+// WorkspaceText is a mission and self-learning note a workspace's agent may
+// read in place of the workspace's own, with where they come from as the
+// workspace page names it: a source, such as a team workspace, in a group,
+// such as its team.
+type WorkspaceText struct {
+	GroupID              int64
+	GroupName            string
+	SourceID             int64
+	SourceName           string
+	Mission              string
+	SelfLearningLoopNote string
+	// MissionInUse and SelfLearningLoopNoteInUse are what the agent reads
+	// in place of the workspace's own.
+	MissionInUse              bool
+	SelfLearningLoopNoteInUse bool
+}
+
+// ConsentLabels are what the OAuth consent page writes beside each of an
+// account's workspaces, such as the teams it is shared with.
+type ConsentLabels struct {
+	// Labels are the names written beside each workspace of userID that has
+	// any, by workspace id. The page shows a name that could mislead as
+	// Unnamed, such as "a team".
+	Labels  func(ctx context.Context, userID int64) (map[int64][]string, error)
+	Unnamed string
+	// Find is what the labels name, for the picker's search: with "team" it
+	// reads "Find a workspace or team".
+	Find string
 }
 
 var (
@@ -219,6 +457,13 @@ var (
 // server's license does not cover the add-on: the server starts without it
 // and logs why, where any other error from Build stops the start.
 const ErrNotLicensed err = "not licensed"
+
+// ErrDependencyOff is what Build answers, wrapped with the reason, when an
+// add-on it needs is not on in this start: the server starts without it
+// and logs why, as for ErrNotLicensed. Its rows wait, and its Hooks still
+// run. Check must not refuse that case: it runs at every start, where a
+// refusal stops the server.
+const ErrDependencyOff err = "an add-on it needs is off"
 
 var (
 	namePattern      = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)
@@ -317,6 +562,13 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s counts %s twice", a.Name, t.Name)
 		}
 		seen[t.Name] = true
+		outcomes := map[string]bool{}
+		for _, o := range t.Outcomes {
+			if !telemetryPattern.MatchString(o) || outcomes[o] {
+				return fmt.Errorf("%s's telemetry action %s has an outcome %q that is not a name, or twice", a.Name, t.Name, o)
+			}
+			outcomes[o] = true
+		}
 	}
 	prefix := TablePrefix(a.Name)
 	cache := &sync.Map{}

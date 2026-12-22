@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -36,9 +37,7 @@ func TestFindOrCreateUser_TheLicenseLimitsNewAccounts(t *testing.T) {
 			e := newTestController(t)
 			e.controller.(*controller).license = maxUsers(3)
 			e.repo.EXPECT().FindUserByEmail(gomock.Any(), " New@Example.com").Return(model.User{}, base.ErrNotFound)
-			// The seats are counted apart from the address's own, as
-			// invitations keep it: lowercase.
-			e.repo.EXPECT().LicenseSeats(gomock.Any(), "new@example.com", gomock.Any()).Return(tc.count, false, tc.countErr)
+			e.repo.EXPECT().CountUsers(gomock.Any()).Return(tc.count, tc.countErr)
 			if tc.countErr == nil && tc.count < 3 {
 				e.idgen.EXPECT().NextID().Return(int64(9))
 				e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).Return(model.User{}, boom)
@@ -48,6 +47,63 @@ func TestFindOrCreateUser_TheLicenseLimitsNewAccounts(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+// The seats taken are the accounts and the addresses add-ons reserve, each
+// once across add-ons and apart from the address signing up, less those
+// with an account: as the one count of accounts and open invitations was.
+func TestSeatsTaken(t *testing.T) {
+	ctx := context.Background()
+	boom := errors.New("boom")
+	e := newTestController(t)
+	c := e.controller.(*controller)
+	// No add-on reserves any: the accounts alone.
+	e.repo.EXPECT().CountUsers(gomock.Any()).Return(int64(2), nil)
+	if n, err := c.seatsTaken(ctx, "a@example.com", time.Now()); err != nil || n != 2 {
+		t.Fatalf("no reservations: %d, %v", n, err)
+	}
+	// Accounts Ada and bo; new@ is invited twice and by a second add-on,
+	// ada@ is invited but has an account.
+	var reservedAt time.Time
+	c.addOns.ReservedSeats = func(_ context.Context, now time.Time) ([]string, error) {
+		reservedAt = now
+		return []string{"ada@example.com", "new@example.com", " New@Example.com", ""}, nil
+	}
+	for _, tc := range []struct {
+		email string
+		asked []string
+		known int64
+		want  int64
+	}{
+		{"ada@example.com", []string{"new@example.com"}, 0, 3},
+		{"new@example.com", []string{"ada@example.com"}, 1, 2},
+		{"stranger@example.com", []string{"ada@example.com", "new@example.com"}, 1, 3},
+	} {
+		e.repo.EXPECT().CountUsers(gomock.Any()).Return(int64(2), nil)
+		e.repo.EXPECT().CountAccountsWithEmails(gomock.Any(), tc.asked).Return(tc.known, nil)
+		now := time.Unix(1700000000, 0)
+		if n, err := c.seatsTaken(ctx, tc.email, now); err != nil || n != tc.want || !reservedAt.Equal(now) {
+			t.Errorf("%s: %d, %v; want %d", tc.email, n, err, tc.want)
+		}
+	}
+	// Only the address signing up reserved: nothing more to count.
+	c.addOns.ReservedSeats = func(context.Context, time.Time) ([]string, error) { return []string{"a@example.com"}, nil }
+	e.repo.EXPECT().CountUsers(gomock.Any()).Return(int64(2), nil)
+	if n, err := c.seatsTaken(ctx, "a@example.com", time.Now()); err != nil || n != 2 {
+		t.Errorf("its own reservation: %d, %v", n, err)
+	}
+	// Each failure stops the count.
+	c.addOns.ReservedSeats = func(context.Context, time.Time) ([]string, error) { return nil, boom }
+	e.repo.EXPECT().CountUsers(gomock.Any()).Return(int64(2), nil)
+	if _, err := c.seatsTaken(ctx, "a@example.com", time.Now()); !errors.Is(err, boom) {
+		t.Errorf("a failed reservation: %v", err)
+	}
+	c.addOns.ReservedSeats = func(context.Context, time.Time) ([]string, error) { return []string{"b@example.com"}, nil }
+	e.repo.EXPECT().CountUsers(gomock.Any()).Return(int64(2), nil)
+	e.repo.EXPECT().CountAccountsWithEmails(gomock.Any(), []string{"b@example.com"}).Return(int64(0), boom)
+	if _, err := c.seatsTaken(ctx, "a@example.com", time.Now()); !errors.Is(err, boom) {
+		t.Errorf("a failed account count: %v", err)
 	}
 }
 

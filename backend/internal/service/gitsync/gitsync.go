@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,9 +95,13 @@ type (
 	}
 
 	// Entry is a skill's folder or a memory's file, as a manifest lists it.
+	// By names the add-on that contributed it, in a sync's claim only; empty
+	// for the server's own, and in a claim pushed before add-ons named theirs
+	// (see Snapshot's Own).
 	Entry struct {
 		ID   string `json:"id"`
 		Path string `json:"path"`
+		By   string `json:"by,omitempty"`
 	}
 
 	// Capabilities are a manifest's skills, in the format a skill import
@@ -115,13 +120,28 @@ type (
 
 	// Snapshot is what one sync pushes. ID names its claim, and Files maps
 	// each path, under Folder, to its content; Skills and Memory are the
-	// entries the claim lists, which cover every file.
+	// entries the claim lists, which cover every file. Contributors are the
+	// add-ons that are on: an entry of the sync's last claim By one that is
+	// not is carried over, listed again and its files left as they are, so
+	// a branch never loses an add-on's content because the add-on is off.
+	//
+	// Own are the folders of the server's own content in the sync, no
+	// add-on's: its owner's skills and its workspace's memory. An entry of
+	// the last claim with no By outside them was pushed before add-ons named
+	// theirs, and is an add-on's: Legacy's, the add-on that gives that
+	// content now, whose entry it is taken to be; or, with Legacy empty, an
+	// unknown add-on's, carried over as one that is off is. With Own nil,
+	// every entry with no By is the server's own, as an add-on's own sync,
+	// pushed only while the add-on is on, has it.
 	Snapshot struct {
-		ID          string
-		Description string
-		Files       map[string][]byte
-		Skills      []Entry
-		Memory      []Entry
+		ID           string
+		Description  string
+		Files        map[string][]byte
+		Skills       []Entry
+		Memory       []Entry
+		Contributors []string
+		Own          []string
+		Legacy       string
 	}
 
 	// Service pushes snapshots.
@@ -207,8 +227,7 @@ func (s *service) Push(ctx context.Context, t Target, snap Snapshot, message str
 // claims.
 func plan(snap Snapshot, have map[string]string, read func(sha string) ([]byte, error)) (map[string][]byte, []string, error) {
 	mine := claimDir + snap.ID + ".json"
-	var others Capabilities
-	var old []Entry
+	var others, last Capabilities
 	// An unreadable claim could cover anything: nothing is deleted.
 	guarded := false
 	paths := make([]string, 0, len(have))
@@ -233,19 +252,25 @@ func plan(snap Snapshot, have map[string]string, read func(sha string) ([]byte, 
 	}
 	// Before claims, the manifest was the last push's own: this sync's last
 	// claim when it names it.
-	last, legacy := have[mine], false
-	if last == "" {
-		last, legacy = have[ManifestPath], true
+	lastSHA, legacy := have[mine], false
+	if lastSHA == "" {
+		lastSHA, legacy = have[ManifestPath], true
 	}
-	if last != "" {
-		m, err := readManifest(read, last)
+	if lastSHA != "" {
+		m, err := readManifest(read, lastSHA)
 		if err != nil {
 			return nil, nil, err
 		}
 		if m != nil && (!legacy || m.Name == snap.ID) {
-			old = append(m.Capabilities.Skills, m.Capabilities.Memory...)
+			last = m.Capabilities
 		}
 	}
+	old := append(append([]Entry{}, last.Skills...), last.Memory...)
+	// What an add-on that is off contributed last stays: listed, not deleted.
+	var carried Capabilities
+	carried.Skills = carriedOver(last.Skills, snap)
+	carried.Memory = carriedOver(last.Memory, snap)
+	kept := append(append([]Entry{}, carried.Skills...), carried.Memory...)
 
 	files := make(map[string][]byte, len(snap.Files)+2)
 	for p, c := range snap.Files {
@@ -257,12 +282,15 @@ func plan(snap Snapshot, have map[string]string, read func(sha string) ([]byte, 
 		if _, ok := files[p]; ok || guarded || strings.HasPrefix(p, claimDir) || p == ManifestPath {
 			continue
 		}
-		if covers(old, p) && !covers(theirs, p) {
+		if covers(old, p) && !covers(theirs, p) && !covers(kept, p) {
 			gone = append(gone, p)
 		}
 	}
 
-	own := Manifest{Name: snap.ID, Description: snap.Description, Capabilities: Capabilities{Skills: entries(snap.Skills, nil), Memory: entries(snap.Memory, nil)}}
+	own := Manifest{Name: snap.ID, Description: snap.Description, Capabilities: Capabilities{
+		Skills: entries(append(append([]Entry{}, snap.Skills...), carried.Skills...), nil),
+		Memory: entries(append(append([]Entry{}, snap.Memory...), carried.Memory...), nil),
+	}}
 	files[mine] = manifestJSON(own)
 	// The whole list holds what is on the branch after the push.
 	final := map[string]bool{}
@@ -277,11 +305,53 @@ func plan(snap Snapshot, have map[string]string, read func(sha string) ([]byte, 
 	}
 	all := own
 	all.Capabilities = Capabilities{
-		Skills: entries(append(append([]Entry{}, snap.Skills...), others.Skills...), final),
-		Memory: entries(append(append([]Entry{}, snap.Memory...), others.Memory...), final),
+		Skills: unattributed(entries(append(append([]Entry{}, own.Capabilities.Skills...), others.Skills...), final)),
+		Memory: unattributed(entries(append(append([]Entry{}, own.Capabilities.Memory...), others.Memory...), final)),
 	}
 	files[ManifestPath] = manifestJSON(all)
 	return files, gone, nil
+}
+
+// carriedOver are the entries of the last claim an add-on that is not on
+// contributed, which snap does not list itself. An entry with no By outside
+// snap's own folders is Legacy's, and named so from then on; with no
+// Legacy, it is carried over as it is: an add-on's that cannot be named,
+// whose content is kept rather than lost.
+func carriedOver(last []Entry, snap Snapshot) []Entry {
+	var out []Entry
+	for _, e := range last {
+		if covers(snap.Skills, e.Path) || covers(snap.Memory, e.Path) {
+			continue
+		}
+		legacy := e.By == "" && snap.Own != nil && !within(snap.Own, e.Path)
+		if legacy {
+			e.By = snap.Legacy
+		}
+		if !legacy && e.By == "" || e.By != "" && slices.Contains(snap.Contributors, e.By) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// within reports whether p is one of folders, or in one.
+func within(folders []string, p string) bool {
+	for _, f := range folders {
+		if p == f || strings.HasPrefix(p, f+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// unattributed are es with no By: the branch's whole list names no
+// contributor, as it read before add-ons contributed.
+func unattributed(es []Entry) []Entry {
+	for i := range es {
+		es[i].By = ""
+	}
+	return es
 }
 
 // readManifest is the manifest in blob sha; nil when it is not one.

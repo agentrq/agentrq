@@ -58,10 +58,6 @@ const api = vi.hoisted(() => ({
   setSkillEnabled: vi.fn((name, enabled) => Promise.resolve({ skill: { name, enabled } })),
   // Read through a workspace, an answer that is off leaves workspaceEnabled out.
   setWorkspaceSkillEnabled: vi.fn((_ws, name, enabled) => Promise.resolve({ skill: enabled ? { name, workspaceEnabled: true } : { name } })),
-  // Shared into no team workspace: no team skills group, no "Give to team".
-  listWorkspaceTeamSkills: vi.fn(() => Promise.resolve({ skills: [], teamWorkspaces: [] })),
-  setWorkspaceTeamSkill: vi.fn(),
-  giveSkillToTeam: vi.fn(),
   // The server has no GitHub App: the import offers public repositories only.
   getGitLabConnection: vi.fn(() => Promise.resolve({ host: 'gitlab.com', enabled: false })),
   getGitHubConnection: vi.fn(() => Promise.resolve({ enabled: false, installations: [] })),
@@ -130,7 +126,6 @@ describe('the Skills tab', () => {
     connected.value = true;
     await settle();
     expect(api.searchWorkspaceSkills).toHaveBeenCalledTimes(1);
-    expect(api.listWorkspaceTeamSkills).toHaveBeenCalledTimes(1);
 
     expect(card(el, 'shipping')).toBeUndefined();
 
@@ -144,7 +139,6 @@ describe('the Skills tab', () => {
     connected.value = true;
     await settle();
     expect(api.searchWorkspaceSkills).toHaveBeenCalledTimes(2);
-    expect(api.listWorkspaceTeamSkills).toHaveBeenCalledTimes(2);
     expect(card(el, 'shipping')).toBeDefined();
   });
 

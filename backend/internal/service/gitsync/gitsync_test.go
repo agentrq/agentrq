@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1017,5 +1018,162 @@ func TestPushWhenItsClaimCannotBeRead(t *testing.T) {
 	}
 	if _, err := githubService(t, f).Push(context.Background(), ghTarget, sharedSnap("w1", nil), "m"); err == nil || !strings.Contains(err.Error(), "reading a sync's manifest") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// An add-on's entries name it in the sync's claim, never in the branch's
+// whole list. While it is off, the sync's pushes carry its last entries
+// over, files and all; once it is on again, what it no longer lists goes.
+func TestPushCarriesOverAnAddOnThatIsOff(t *testing.T) {
+	f := newFakeGitHub()
+	s := githubService(t, f)
+	ctx := context.Background()
+	branch := func() map[string][]byte { return f.commits[f.branches["agentrq"]] }
+	push := func(snap Snapshot) {
+		t.Helper()
+		if _, err := s.Push(ctx, ghTarget, snap, "m"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := func(on bool, team ...string) Snapshot {
+		sn := sharedSnap("w1", []string{"own"})
+		for _, name := range team {
+			p := Folder + "/skills/t/" + name
+			sn.Files[p+"/SKILL.md"] = []byte(name)
+			sn.Skills = append(sn.Skills, Entry{ID: name, Path: p, By: "teams"})
+		}
+		if on {
+			sn.Contributors = []string{"teams"}
+			// A teammate's memory, which the add-on gives while on.
+			p := Folder + "/memories/p/w/memory.md"
+			sn.Files[p] = []byte("theirs")
+			sn.Memory = append(sn.Memory, Entry{ID: "p/w/memory.md", Path: p, By: "teams"})
+		}
+		return sn
+	}
+	push(snap(true, "deploy", "lint"))
+	var claim, all Manifest
+	if err := json.Unmarshal(branch()[claimDir+"w1.json"], &claim); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(branch()[ManifestPath], &all); err != nil {
+		t.Fatal(err)
+	}
+	if len(claim.Capabilities.Skills) != 3 || claim.Capabilities.Skills[1].By != "teams" || strings.Contains(string(branch()[ManifestPath]), `"by"`) {
+		t.Fatalf("claim %+v; whole list %s", claim, branch()[ManifestPath])
+	}
+
+	// Teams is off: its skills and the teammate's memory stay, and stay
+	// listed.
+	push(snap(false))
+	for _, p := range []string{"skills/t/deploy/SKILL.md", "skills/t/lint/SKILL.md", "skills/u/own/SKILL.md", "memories/p/w/memory.md"} {
+		if branch()[Folder+"/"+p] == nil {
+			t.Fatalf("%s gone while its add-on is off", p)
+		}
+	}
+	if err := json.Unmarshal(branch()[ManifestPath], &all); err != nil || len(all.Capabilities.Skills) != 3 || len(all.Capabilities.Memory) != 1 {
+		t.Fatalf("whole list %+v: %v", all, err)
+	}
+
+	// On again, with lint deleted: it goes, deploy stays.
+	push(snap(true, "deploy"))
+	if branch()[Folder+"/skills/t/lint/SKILL.md"] != nil || branch()[Folder+"/skills/t/deploy/SKILL.md"] == nil {
+		t.Fatalf("branch %v", branch())
+	}
+	// On, contributing nothing: its last entries go.
+	push(snap(true))
+	if branch()[Folder+"/skills/t/deploy/SKILL.md"] != nil {
+		t.Fatal("an add-on that is on and lists nothing kept its skill")
+	}
+}
+
+// A claim pushed before add-ons named theirs lists their content with no
+// By. With the sync's own folders named, such an entry outside them is
+// Legacy's: while that add-on is off it is carried over, files and all, and
+// named from then on; once it is on, what it no longer lists goes. An entry
+// in the own folders the snapshot no longer lists goes as before, and with
+// no Legacy named, an entry outside them is kept as it is.
+func TestPushCarriesOverLegacyEntriesOfAnAddOnThatIsOff(t *testing.T) {
+	const legacyClaim = `{"name":"w1","capabilities":{"skills":[` +
+		`{"id":"own","path":".agentrq/skills/u/own"},{"id":"gone","path":".agentrq/skills/u/gone"},` +
+		`{"id":"deploy","path":".agentrq/skills/t/deploy"}],` +
+		`"memory":[{"id":"u/w1/memory.md","path":".agentrq/memories/u/w1/memory.md"},` +
+		`{"id":"p/w/memory.md","path":".agentrq/memories/p/w/memory.md"}]}}`
+	branchOf := func(f *fakeGitHub) map[string][]byte { return f.commits[f.branches["agentrq"]] }
+	seed := func(at string) *fakeGitHub {
+		f := newFakeGitHub()
+		f.commits["c0"][at] = []byte(legacyClaim)
+		for _, p := range []string{"skills/u/own/SKILL.md", "skills/u/gone/SKILL.md", "skills/t/deploy/SKILL.md", "memories/u/w1/memory.md", "memories/p/w/memory.md"} {
+			f.commits["c0"][Folder+"/"+p] = []byte(p)
+		}
+		return f
+	}
+	snap := func(legacy string, on bool, mems ...string) Snapshot {
+		sn := sharedSnap("w1", []string{"own"}, mems...)
+		sn.Own = []string{Folder + "/skills/u", Folder + "/memories/u/w1"}
+		sn.Legacy = legacy
+		if on {
+			sn.Contributors = []string{legacy}
+		}
+		return sn
+	}
+	has := func(t *testing.T, f *fakeGitHub, want map[string]bool) {
+		t.Helper()
+		for p, kept := range want {
+			if (branchOf(f)[Folder+"/"+p] != nil) != kept {
+				t.Errorf("%s on the branch: %v, want %v", p, !kept, kept)
+			}
+		}
+	}
+
+	// From a claim, and from the manifest a push wrote before claims, alike:
+	// Teams is off, so its team skill and teammate's memory stay, named as
+	// its own from then on; the owner's deleted skill and memory go.
+	for _, at := range []string{claimDir + "w1.json", ManifestPath} {
+		f := seed(at)
+		s := githubService(t, f)
+		if _, err := s.Push(context.Background(), ghTarget, snap("teams", false), "m"); err != nil {
+			t.Fatal(err)
+		}
+		has(t, f, map[string]bool{
+			"skills/u/own/SKILL.md": true, "skills/u/gone/SKILL.md": false, "skills/t/deploy/SKILL.md": true,
+			"memories/u/w1/memory.md": false, "memories/p/w/memory.md": true,
+		})
+		var claim Manifest
+		if err := json.Unmarshal(branchOf(f)[claimDir+"w1.json"], &claim); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(claim.Capabilities.Skills, Entry{ID: "deploy", Path: Folder + "/skills/t/deploy", By: "teams"}) ||
+			!slices.Equal(claim.Capabilities.Memory, []Entry{{ID: "p/w/memory.md", Path: Folder + "/memories/p/w/memory.md", By: "teams"}}) {
+			t.Fatalf("%s: the claim lists %+v", at, claim.Capabilities)
+		}
+		var all Manifest
+		if err := json.Unmarshal(branchOf(f)[ManifestPath], &all); err != nil || len(all.Capabilities.Skills) != 2 || len(all.Capabilities.Memory) != 1 {
+			t.Fatalf("%s: the whole list %+v: %v", at, all, err)
+		}
+
+		// On again, listing none of it: it goes.
+		if _, err := s.Push(context.Background(), ghTarget, snap("teams", true), "m"); err != nil {
+			t.Fatal(err)
+		}
+		has(t, f, map[string]bool{"skills/u/own/SKILL.md": true, "skills/t/deploy/SKILL.md": false, "memories/p/w/memory.md": false})
+	}
+
+	// On at the first push since, listing none of it, the legacy entries
+	// outside the own folders go too: they are its.
+	f := seed(claimDir + "w1.json")
+	if _, err := githubService(t, f).Push(context.Background(), ghTarget, snap("teams", true, "memory.md"), "m"); err != nil {
+		t.Fatal(err)
+	}
+	has(t, f, map[string]bool{"skills/t/deploy/SKILL.md": false, "memories/p/w/memory.md": false, "memories/u/w1/memory.md": true, "skills/u/gone/SKILL.md": false})
+
+	// No add-on named: an entry outside the own folders is kept, unnamed.
+	f = seed(claimDir + "w1.json")
+	if _, err := githubService(t, f).Push(context.Background(), ghTarget, snap("", false), "m"); err != nil {
+		t.Fatal(err)
+	}
+	has(t, f, map[string]bool{"skills/t/deploy/SKILL.md": true, "memories/p/w/memory.md": true, "skills/u/gone/SKILL.md": false})
+	if c := string(branchOf(f)[claimDir+"w1.json"]); !strings.Contains(c, Folder+"/skills/t/deploy") || strings.Contains(c, `"by"`) {
+		t.Fatalf("the claim %s", c)
 	}
 }

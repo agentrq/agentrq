@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
@@ -72,9 +74,15 @@ func TestS3(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, []byte("test-data"), data)
 
+		// Only a key with no object is fs.ErrNotExist; another error is not.
 		mockS3.EXPECT().GetObject(gomock.Any(), gomock.Any()).Return(nil, errors.New("S3 unavailable"))
 		_, err = s.Get(context.Background(), "ns", "key")
 		assert.Error(t, err)
+		assert.NotErrorIs(t, err, fs.ErrNotExist)
+		mockS3.EXPECT().GetObject(gomock.Any(), gomock.Any()).Return(nil, &types.NoSuchKey{})
+		_, err = s.Get(context.Background(), "ns", "key")
+		assert.ErrorIs(t, err, fs.ErrNotExist)
+		assert.ErrorAs(t, err, new(*types.NoSuchKey))
 
 		// A body that fails part way is an error, not a short file.
 		mockS3.EXPECT().GetObject(gomock.Any(), gomock.Any()).Return(&awss3.GetObjectOutput{

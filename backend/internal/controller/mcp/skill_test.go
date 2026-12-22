@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -63,19 +65,19 @@ func (f *fakeSkills) LoadSkillFile(_ context.Context, name, path string) (SkillF
 			paths = append(paths, p)
 		}
 	}
-	return SkillFile{Content: content, Files: paths, Version: f.version, TeamWorkspace: f.team}, true, nil
+	return SkillFile{Content: content, Files: paths, Version: f.version, Group: f.team}, true, nil
 }
 
 func (f *fakeSkills) SaveSkillFile(_ context.Context, name, path, content string, version int64, to SkillTarget) (SkillSaved, error) {
 	f.saved = append(f.saved, fmt.Sprintf("%s/%s@%d=%s", name, path, version, content))
 	f.targets = append(f.targets, to)
-	return SkillSaved{Version: version + 1, TeamWorkspace: f.team}, f.err
+	return SkillSaved{Version: version + 1, Group: f.team}, f.err
 }
 
 func (f *fakeSkills) DeleteSkill(_ context.Context, name string) (SkillDeleted, error) {
 	f.deleted = append(f.deleted, name)
 	_, ok := f.files[name]
-	return SkillDeleted{Deleted: ok, TeamWorkspace: f.team, Gone: f.gone}, f.err
+	return SkillDeleted{Deleted: ok, Group: f.team, Gone: f.gone}, f.err
 }
 
 func (f *fakeSkills) DeleteSkillFile(_ context.Context, name, path string) (bool, error) {
@@ -189,7 +191,7 @@ func TestLoadSkill_SharedShowsVersion(t *testing.T) {
 	store.version = 3
 	ps, _ := skillServer(t, store)
 	ctx := context.Background()
-	note := "\n\n---\nThis skill is shared with your team: this file is version 3. Send \"version\": 3 with skills save to change it."
+	note := "\n\n---\nThis file is version 3. Send \"version\": 3 with skills save to change it."
 	if text, isErr := call(ps.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://tdd/references/guide.md"})); isErr || text != "guide"+note {
 		t.Errorf("sub file: %v %q", isErr, text)
 	}
@@ -491,38 +493,100 @@ func TestSearchSkills_PagesAndQueries(t *testing.T) {
 	}
 }
 
-// A team skill says whose it is wherever the agent meets it, and a delete
-// tells the agent it opted this workspace out rather than deleting it.
-func TestTeamSkillsAreNamedAsTheTeams(t *testing.T) {
+// groupSkills is an add-on's WorkspaceSkills as the skills tool reads it:
+// the words it says of a skill in one of its groups, and the fields a save
+// takes for where a new skill goes.
+func groupSkills() addon.WorkspaceSkills {
+	return addon.WorkspaceSkills{
+		SaveFields: []addon.SkillField{
+			{Name: "shared", Bool: true, Description: "For a new skill only: the board's."},
+			{Name: "board", Description: "For a new skill only: the board it goes to."},
+		},
+		Texts: addon.SkillTexts{
+			Listed: func(group string) string { return " (board " + group + ")" },
+			Loaded: func(group string, version int64) string {
+				return fmt.Sprintf("\n\n---\nOn board %s, version %d.", group, version)
+			},
+			Saved: func(uri string, size int, group string, version int64) string {
+				return fmt.Sprintf("Saved %s (%d bytes) on board %s, version %d.", uri, size, group, version)
+			},
+			Left: func(uri, group string, gone bool) string {
+				return fmt.Sprintf("Left %s of board %s, gone: %v.", uri, group, gone)
+			},
+		},
+	}
+}
+
+// A skill in an add-on's group says whose it is wherever the agent meets
+// it, in the add-on's words, and a delete says what the add-on did; a save
+// sends on the add-on's fields it was given, and refuses one of the wrong
+// type.
+func TestGroupSkillsAreNamedAsTheAddOns(t *testing.T) {
 	ctx := context.Background()
 	f := tddSkills()
 	f.team, f.version = "Backend", 3
-	f.skills[0].TeamWorkspace = "Backend"
+	f.skills[0].Group = "Backend"
 	ps, _ := skillServer(t, f)
+	ps.SetSkillGroups(groupSkills())
 
-	if text, _ := call(ps.handleSearchSkills(ctx, nil, SearchSkillsParams{})); !strings.Contains(text, "- tdd (team workspace Backend): Use when writing code.") || strings.Contains(text, "review (team") {
-		t.Errorf("search reads %q, want tdd alone marked the team's", text)
+	if text, _ := call(ps.handleSearchSkills(ctx, nil, SearchSkillsParams{})); !strings.Contains(text, "- tdd (board Backend): Use when writing code.") || strings.Contains(text, "review (board") {
+		t.Errorf("search reads %q, want tdd alone marked the board's", text)
 	}
-	if text, _ := call(ps.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://tdd"})); !strings.Contains(text, "This skill is your team's, in team workspace Backend: this file is version 3. Send \"version\": 3") {
+	if text, _ := call(ps.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://tdd"})); !strings.Contains(text, "On board Backend, version 3.") {
 		t.Errorf("load reads %q", text)
 	}
-	yes := true
-	text, isErr := call(ps.handleSaveSkill(ctx, nil, SaveSkillParams{URI: "skill://new", Content: "c", Team: &yes, TeamWorkspace: "Backend"}))
-	if isErr || text != "Saved skill://new/SKILL.md (1 bytes) in team workspace Backend, version 1." {
+	text, isErr := call(RunAction(ctx, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://new", "content": "c", "shared": true, "board": "Backend"}))
+	if isErr || text != "Saved skill://new/SKILL.md (1 bytes) on board Backend, version 1." {
 		t.Errorf("save reads %q", text)
 	}
-	if len(f.targets) != 1 || f.targets[0].Team != &yes || f.targets[0].TeamWorkspace != "Backend" {
-		t.Errorf("the save went to %+v, want the team workspace asked for", f.targets)
+	if len(f.targets) != 1 || !reflect.DeepEqual(f.targets[0].Fields, map[string]any{"shared": true, "board": "Backend"}) {
+		t.Errorf("the save went to %+v, want the board asked for", f.targets)
 	}
-	if text, _ := call(ps.handleDeleteSkill(ctx, nil, DeleteSkillParams{URI: "skill://tdd"})); !strings.HasPrefix(text, "This workspace is opted out of skill://tdd, the team's skill in team workspace Backend; the workspaces still opted in keep it.") {
-		t.Errorf("an opt-out reads %q", text)
+	// Fields left out are not sent on; one of the wrong type is refused.
+	if _, isErr := call(RunAction(ctx, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://new", "content": "c"})); isErr || f.targets[1].Fields == nil || len(f.targets[1].Fields) != 0 {
+		t.Errorf("a save with no board fields went to %+v", f.targets[1])
+	}
+	if text, isErr := call(RunAction(ctx, nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://new", "content": "c", "shared": "yes"})); !isErr || len(f.targets) != 2 {
+		t.Errorf("a shared that is not a boolean: %v %q", isErr, text)
+	}
+	if text, _ := call(ps.handleDeleteSkill(ctx, nil, DeleteSkillParams{URI: "skill://tdd"})); !strings.HasPrefix(text, "Left skill://tdd of board Backend, gone: false.") {
+		t.Errorf("leaving reads %q", text)
 	}
 	f.gone = true
-	if text, _ := call(ps.handleDeleteSkill(ctx, nil, DeleteSkillParams{URI: "skill://tdd"})); !strings.HasSuffix(text, "as no workspace was opted into it any more, it is deleted.") {
-		t.Errorf("the last opt-out reads %q", text)
+	if text, _ := call(ps.handleDeleteSkill(ctx, nil, DeleteSkillParams{URI: "skill://tdd"})); !strings.HasPrefix(text, "Left skill://tdd of board Backend, gone: true.") {
+		t.Errorf("the last leaving reads %q", text)
 	}
 	f.err = errors.New("db down")
 	if text, isErr := call(ps.handleDeleteSkill(ctx, nil, DeleteSkillParams{URI: "skill://tdd"})); !isErr || !strings.Contains(text, "db down") {
-		t.Errorf("a failed opt-out reads %q", text)
+		t.Errorf("a failed leaving reads %q", text)
+	}
+}
+
+// Save's version field reads as the server's own with no add-on, and in an
+// add-on's words when it gives them, its own fields or none; a save still
+// sends the version it was given.
+func TestSaveSkillVersionHelpTakesTheAddOnsWords(t *testing.T) {
+	const own = "The version skills load showed for this file, if it showed one, so nobody's change is lost; leave it out to add a new file."
+	plain, _ := skillServer(t, tddSkills())
+	if text := helpText(t, ActionHelp("skills", plain.skillsActions(), "save")); !strings.Contains(text, own) || strings.Contains(strings.ToLower(text), "team") {
+		t.Errorf("with no add-on save's help reads\n%s", text)
+	}
+
+	const words = "The version, on the board's terms."
+	f := tddSkills()
+	ps, _ := skillServer(t, f)
+	ps.SetSkillGroups(addon.WorkspaceSkills{Texts: addon.SkillTexts{Version: words}})
+	if text := helpText(t, ActionHelp("skills", ps.skillsActions(), "save")); !strings.Contains(text, "version              integer  "+words+"\n") || strings.Contains(text, own) {
+		t.Errorf("with the add-on's words save's help reads\n%s", text)
+	}
+	if text, isErr := call(RunAction(context.Background(), nil, "skills", ps.skillsActions(), "save", map[string]any{"uri": "skill://tdd/notes.md", "content": "c", "version": 4})); isErr || text != "Saved skill://tdd/notes.md (1 bytes), version 5." {
+		t.Errorf("a save on version 4 reads %v %q", isErr, text)
+	}
+
+	g := groupSkills()
+	g.Texts.Version = words
+	ps.SetSkillGroups(g)
+	if text := helpText(t, ActionHelp("skills", ps.skillsActions(), "save")); !strings.Contains(text, "version              integer  "+words+"\n") || !strings.Contains(text, "board                string   For a new skill only") {
+		t.Errorf("with the add-on's words and fields save's help reads\n%s", text)
 	}
 }

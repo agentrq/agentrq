@@ -59,10 +59,10 @@ RUN GO111MODULE=on go mod download
 # Every top-level package the server imports, one line each:
 # TestTheImageCopiesEveryPackage fails on one left out.
 COPY backend/addon addon
-COPY backend/addons addons
 COPY backend/audit audit
 COPY backend/internal internal
 COPY backend/cmd cmd
+COPY backend/storedlink storedlink
 
 RUN rm -f cmd/server/.env*
 RUN rm -f cmd/server/_storage/*.db

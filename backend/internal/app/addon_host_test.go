@@ -6,23 +6,36 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 )
 
 // fakeAddOnRepo answers each read with its row, or err.
@@ -34,6 +47,29 @@ type fakeAddOnRepo struct {
 	panoWS    int64
 	panoErr   error
 	userEmail string
+}
+
+func (f *fakeAddOnRepo) SystemListUsers(_ context.Context, ids []int64) ([]model.User, error) {
+	var out []model.User
+	for _, id := range ids {
+		out = append(out, model.User{ID: id, Email: f.userEmail})
+	}
+	return out, f.err
+}
+
+func (f *fakeAddOnRepo) FindUserByEmailFold(_ context.Context, email string) (model.User, error) {
+	return model.User{ID: 1, Email: email}, f.err
+}
+
+func (f *fakeAddOnRepo) CountUsers(context.Context) (int64, error) { return 1, f.err }
+
+func (f *fakeAddOnRepo) ListMessages(context.Context, int64) ([]model.Message, error) {
+	return nil, f.err
+}
+
+func (f *fakeAddOnRepo) ListWorkspaceIDResets(_ context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
+	f.reads = append(f.reads, "resets since "+since.UTC().Format(time.RFC3339))
+	return []model.WorkspaceIDReset{{OldID: 1, NewID: 2, UserID: 3, ResetAt: since}}, f.err
 }
 
 func (f *fakeAddOnRepo) SystemGetUser(_ context.Context, id int64) (model.User, error) {
@@ -386,6 +422,60 @@ func TestAddOnEmail(t *testing.T) {
 	}
 }
 
+// Mail goes to any address, and says whether it went; with no mailer it is
+// ErrMailOff, and MailOn says so first.
+func TestAddOnMail(t *testing.T) {
+	ctx := context.Background()
+	off := &addOnServices{storageDir: t.TempDir(), repo: &fakeAddOnRepo{}}
+	h, err := off.host(addon.AddOn{Name: "teams"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.MailOn() || !errors.Is(h.Mail(ctx, "a@example.com", "s", "b"), addon.ErrMailOff) {
+		t.Errorf("no mailer: on %v", h.MailOn())
+	}
+	m := &fakeMailer{}
+	on := &addOnServices{storageDir: t.TempDir(), repo: &fakeAddOnRepo{}, mailer: m}
+	if h, err = on.host(addon.AddOn{Name: "teams"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Mail(ctx, "new@example.com", "Join", "body"); err != nil || !h.MailOn() || len(m.sent) != 1 ||
+		!slices.Equal(m.sent[0].To, []string{"new@example.com"}) || m.sent[0].Subject != "Join" || m.sent[0].Body != "body" {
+		t.Errorf("sent %+v, %v", m.sent, err)
+	}
+	m.err = errors.New("smtp down")
+	if err := h.Mail(ctx, "new@example.com", "s", "b"); !errors.Is(err, m.err) {
+		t.Errorf("smtp down = %v", err)
+	}
+}
+
+// LockUser holds an account's row; one there is none of is not found.
+func TestAddOnLockUser(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{ID: 7, Email: "a@example.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	h, err := (&addOnServices{storageDir: t.TempDir()}).host(addon.AddOn{Name: "teams"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := h.LockUser(tx, 7); err != nil {
+			return err
+		}
+		return h.LockUser(tx, 8)
+	})
+	if !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("locking 7 then 8: %v, want 8 not found", err)
+	}
+}
+
 func TestAddOnSealAndOpen(t *testing.T) {
 	s := addOnServices{tokenKey: "0123456789abcdef0123456789abcdef"}
 	sealed, err := s.seal("whsec_x")
@@ -403,6 +493,109 @@ func TestAddOnSealAndOpen(t *testing.T) {
 	}
 }
 
+// The host's task reads read the controller as it is when they run: it is
+// made after the host.
+func TestAddOnTaskReadsReadTheLateController(t *testing.T) {
+	s := &addOnServices{repo: &fakeAddOnRepo{ws: model.Workspace{UserID: 7}}, storageDir: t.TempDir()}
+	h, err := s.host(addon.AddOn{Name: "teams"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := &lateTasks{}
+	s.workspaces = late
+	if _, err := h.Task(context.Background(), 5, 9); !errors.Is(err, addon.ErrNotFound) || late.read != 9 {
+		t.Errorf("task %d: %v", late.read, err)
+	}
+}
+
+// lateTasks is a controller made after the host; it has no task.
+type lateTasks struct {
+	crud.Controller
+	read    int64
+	created entity.CreateTaskRequest
+	refuse  error
+}
+
+func (l *lateTasks) CreateTaskStoring(ctx context.Context, rq entity.CreateTaskRequest, store crud.TaskStore) (*entity.CreateTaskResponse, error) {
+	l.created = rq
+	if l.refuse != nil {
+		return nil, l.refuse
+	}
+	return &entity.CreateTaskResponse{Task: entity.Task{ID: 9}}, nil
+}
+
+func (l *lateTasks) GetTask(_ context.Context, rq entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
+	l.read = rq.TaskID
+	return nil, entity.ErrNotFound
+}
+
+// Team mode's clone creates its task as the host does, through the
+// controller made after the hosts, with its files typed as ones a browser
+// cannot run.
+// A refused create answers no task at all, its refusal as an add-on reads
+// it, and offers nothing.
+func TestAddOnPostTaskRefused(t *testing.T) {
+	offer := &offers{}
+	s := &addOnServices{workspaces: &lateTasks{refuse: &entity.TriggerError{Message: "no"}}, offer: offer}
+	rs, err := s.PostTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it"})
+	var rf *addon.Refusal
+	if rs.ID != 0 || rs.Body != nil || !errors.As(err, &rf) || rf.Status != http.StatusUnprocessableEntity || len(offer.tasks) != 0 {
+		t.Errorf("a refused create answered %+v, %v, offered %v", rs, err, offer.tasks)
+	}
+}
+
+// offers keeps the tasks the handler is asked to offer.
+type offers struct{ tasks []string }
+
+func (o *offers) OfferTask(_ context.Context, userID string, t entity.Task) {
+	o.tasks = append(o.tasks, userID+"/"+monoflake.ID(t.ID).String())
+}
+
+func TestAddOnPostTask(t *testing.T) {
+	offer := &offers{}
+	s := &addOnServices{offer: offer}
+	late := &lateTasks{}
+	s.workspaces = late
+	rs, err := s.PostTask(context.Background(), addon.NewTask{UserID: 2, WorkspaceID: 201, Title: "ship it", Assignee: "human",
+		Attachments: []addon.File{{Filename: "a.html", MimeType: "text/html", Data: []byte("x")}, {Filename: "p.png", MimeType: "image/png", Data: []byte("y")}}})
+	task := late.created.Task
+	if want := mapper.FromCreateTaskResponseEntityToHTTPResponse(&entity.CreateTaskResponse{Task: entity.Task{ID: 9}}); string(rs.Body) != string(want) {
+		t.Errorf("body %s, want the create route's %s", rs.Body, want)
+	}
+	if want := []string{monoflake.ID(2).String() + "/" + monoflake.ID(9).String()}; !slices.Equal(offer.tasks, want) {
+		t.Errorf("offered %v, want %v", offer.tasks, want)
+	}
+	if err != nil || rs.ID != 9 || late.created.UserID != monoflake.ID(2).String() || task.WorkspaceID != 201 ||
+		task.Status != "notstarted" || task.CreatedBy != "human" || task.Assignee != "human" || task.Title != "ship it" {
+		t.Errorf("created %+v, %v", late.created, err)
+	}
+	if len(task.Attachments) != 2 || task.Attachments[0] != (entity.Attachment{Filename: "a.html", MimeType: "application/octet-stream", Data: "eA=="}) ||
+		task.Attachments[1] != (entity.Attachment{Filename: "p.png", MimeType: "image/png", Data: "eQ=="}) {
+		t.Errorf("files %+v", task.Attachments)
+	}
+}
+
+// An add-on's event goes on the bus as the server's own, and Events reads
+// it back as it was emitted; one no add-on makes is refused.
+func TestAddOnEmit(t *testing.T) {
+	bus := newFakeBus()
+	s := &addOnServices{storageDir: t.TempDir(), pubsub: bus}
+	h, err := s.host(addon.AddOn{Name: "teams"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := addon.Event{Type: "workspace.shared", WorkspaceID: 5, UserID: 7, Resource: "team", ResourceID: 9, Actor: "human", Origin: "api"}
+	if err := h.Emit(context.Background(), e); err != nil || len(bus.published) != 1 {
+		t.Fatalf("emit: %v, published %+v", err, bus.published)
+	}
+	if got, err := s.toAddOnEvent(context.Background(), bus.published[0]); err != nil || got != e {
+		t.Errorf("read back %+v, %v; want %+v", got, err, e)
+	}
+	if err := h.Emit(context.Background(), addon.Event{Type: "task.created"}); !errors.Is(err, addonevent.ErrNotEmittable) || len(bus.published) != 1 {
+		t.Errorf("emitting a task.created: %v, published %+v", err, bus.published)
+	}
+}
+
 // An add-on's count is the server's addon action, under the add-on's label,
 // on the CRUD bus.
 func TestAddOnCount(t *testing.T) {
@@ -410,9 +603,11 @@ func TestAddOnCount(t *testing.T) {
 	s := addOnServices{pubsub: bus}
 	s.count(context.Background(), "notes", addon.Count{Action: "add", UserID: 7, WorkspaceID: 5, Actor: "human"})
 	s.count(entity.WithOrigin(context.Background(), entity.OriginMCP), "notes", addon.Count{Action: "sync"})
+	s.count(context.Background(), "notes", addon.Count{Action: "push", Outcome: "failed", NotStored: true})
 	want := []entity.CRUDEvent{
 		{Action: entity.ActionAddOn, SubAction: "notes.add", UserID: 7, WorkspaceID: 5, ResourceType: entity.ResourceAddOn, Actor: entity.ActorHuman, Origin: entity.OriginAPI},
 		{Action: entity.ActionAddOn, SubAction: "notes.sync", ResourceType: entity.ResourceAddOn, Origin: entity.OriginMCP},
+		{Action: entity.ActionAddOn, SubAction: "notes.push.failed", ResourceType: entity.ResourceAddOn, Origin: entity.OriginAPI, NotStored: true},
 	}
 	if !slices.Equal(bus.published, want) {
 		t.Errorf("published %+v", bus.published)
@@ -423,8 +618,8 @@ func TestAddOnActors(t *testing.T) {
 	for a, name := range map[entity.Actor]string{
 		entity.ActorHuman: "human", entity.ActorAgent: "agent", entity.ActorExtension: "extension", entity.ActorHook: "hook", 0: "system",
 	} {
-		if got := actorName(a); got != name {
-			t.Errorf("actorName(%d) = %q", a, got)
+		if got := addonevent.ActorName(a); got != name {
+			t.Errorf("ActorName(%d) = %q", a, got)
 		}
 		if got := actorOf(name); got != a {
 			t.Errorf("actorOf(%q) = %d", name, got)
@@ -470,11 +665,11 @@ func TestAddOnHostDataDir(t *testing.T) {
 
 func TestAddOnTelemetry(t *testing.T) {
 	withAddOns(t,
-		addon.AddOn{Name: "notes", Block: "notes", Build: probeBuild, Telemetry: []addon.TelemetryAction{{Name: "add"}, {Name: "sync", NotStored: true}}},
+		addon.AddOn{Name: "notes", Block: "notes", Build: probeBuild, Telemetry: []addon.TelemetryAction{{Name: "add"}, {Name: "sync", NotStored: true, Outcomes: []string{"ok"}}}},
 		addon.AddOn{Name: "quiet", Block: "quiet", Build: probeBuild},
 	)
 	got := addOnTelemetry()
-	if len(got) != 2 || got[0].Label != "notes.add" || got[0].NotStored || got[1].Label != "notes.sync" || !got[1].NotStored {
+	if len(got) != 2 || got[0].Label != "notes.add" || got[0].NotStored || got[1].Label != "notes.sync" || !got[1].NotStored || !slices.Equal(got[1].Outcomes, []string{"ok"}) {
 		t.Errorf("telemetry %+v", got)
 	}
 }
@@ -516,5 +711,125 @@ func TestAddOnAgentNames(t *testing.T) {
 	s.names = fakeAgentNames{err: failing}
 	if _, err := h.AgentNames(context.Background(), []int64{7}); !errors.Is(err, failing) {
 		t.Errorf("the failure is %v", err)
+	}
+}
+
+// An add-on reads the reset log, to move its rows by a reset it missed.
+func TestAddOnWorkspaceIDResets(t *testing.T) {
+	repo := &fakeAddOnRepo{}
+	s := addOnServices{repo: repo}
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	got, err := s.workspaceIDResets(context.Background(), since)
+	if err != nil || len(got) != 1 || got[0] != (addon.WorkspaceIDReset{OldID: 1, NewID: 2, UserID: 3, At: since}) {
+		t.Fatalf("resets %+v, %v", got, err)
+	}
+	repo.err = errors.New("boom")
+	if _, err := s.workspaceIDResets(context.Background(), since); err == nil {
+		t.Fatal("a failed read answered no error")
+	}
+}
+
+// An add-on reads a task's change as the owner's pages are told of it: the
+// page's own event names, the task's workspace now, and ErrNotFound once
+// the task is gone; an event of no task's is no change of one.
+func TestAddOnLiveTask(t *testing.T) {
+	repo := &fakeAddOnRepo{}
+	s := &addOnServices{repo: repo}
+	ctx := context.Background()
+	for _, c := range []struct {
+		e        addon.Event
+		typ      string
+		wantTask bool
+	}{
+		{addon.Event{Type: "task.created", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.created", true},
+		{addon.Event{Type: "task.completed", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "status.updated", true},
+		{addon.Event{Type: "task.titleUpdated", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.updated", true},
+		{addon.Event{Type: "message.created", WorkspaceID: 5, Resource: "message", ResourceID: 8}, "reply.received", true},
+		{addon.Event{Type: "task.deleted", WorkspaceID: 5, Resource: "task", ResourceID: 3}, "task.deleted", false},
+		{addon.Event{Type: "message.updated", WorkspaceID: 5, Resource: "message", ResourceID: 8}, "", false},
+		{addon.Event{Type: "pano.updated", Resource: "pano", ResourceID: 8}, "", false},
+		{addon.Event{Type: "no.such", Resource: "task"}, "", false},
+		{addon.Event{Type: "task.updated", Resource: "no such"}, "", false},
+	} {
+		lt, err := s.liveTask(ctx, c.e)
+		if err != nil || lt.Type != c.typ {
+			t.Errorf("%s: %+v, %v; want %q", c.e.Type, lt, err, c.typ)
+			continue
+		}
+		var task struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		}
+		if c.wantTask && (lt.WorkspaceID != 5 || json.Unmarshal(lt.Payload, &task) != nil || task.ID != monoflake.ID(3).String() || task.Title != "t") {
+			t.Errorf("%s: %s in %d", c.e.Type, lt.Payload, lt.WorkspaceID)
+		}
+	}
+	if lt, _ := s.liveTask(ctx, addon.Event{Type: "task.deleted", WorkspaceID: 5, Resource: "task", ResourceID: 3}); string(lt.Payload) != `{"id":"`+monoflake.ID(3).String()+`"}` {
+		t.Errorf("a delete carries %s", lt.Payload)
+	}
+	repo.err = entity.ErrNotFound
+	if _, err := s.liveTask(ctx, addon.Event{Type: "task.updated", WorkspaceID: 5, Resource: "task", ResourceID: 3}); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a task gone: %v", err)
+	}
+	repo.err = errors.New("boom")
+	if _, err := s.liveTask(ctx, addon.Event{Type: "task.updated", WorkspaceID: 5, Resource: "task", ResourceID: 3}); err == nil || errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a failed read: %v", err)
+	}
+}
+
+// An add-on's route runs as the server's own: in a context with the
+// request's audit client, writing audit lines, and answering a file as an
+// attachment is answered.
+func TestAddOnRoutesRunAsTheServersOwn(t *testing.T) {
+	h, err := (&addOnServices{storageDir: t.TempDir()}).host(addon.AddOn{Name: "notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals("user_id", "u7")
+		return c.Next()
+	})
+	var client audit.Client
+	var audited, refused bool
+	app.Get("/file", func(c fiber.Ctx) error {
+		ctx, cancel := h.Request(c)
+		defer cancel()
+		client, _ = audit.ClientFromContext(ctx)
+		audited = h.Audit(c, audit.AccountSettingsUpdate) != nil
+		refused = h.AuditRefused(c, audit.AccountSettingsUpdate, "not_found") != nil
+		return h.SendFile(c, addon.File{Filename: "page.html", MimeType: "text/html", Data: []byte("<p>")})
+	})
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/file", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if client.UserID != "u7" || client.RequestSource != audit.RequestSourceAPI || !audited || !refused {
+		t.Errorf("audit client %+v, audited %v, refused %v", client, audited, refused)
+	}
+	if string(body) != "<p>" || res.Header.Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(res.Header.Get("Content-Security-Policy"), "sandbox") ||
+		!strings.Contains(res.Header.Get("Content-Disposition"), `filename="page.html"`) {
+		t.Errorf("file answered %q with %v", body, res.Header)
+	}
+}
+
+// A sync target is checked as a workspace's is: kept as the server keeps
+// it, or refused for the person.
+func TestAddOnGitTarget(t *testing.T) {
+	h, err := (&addOnServices{storageDir: t.TempDir()}).host(addon.AddOn{Name: "notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo, branch, err := h.GitTarget(addon.GitProviderGitHub, " acme/skills.git ", ""); err != nil || repo != "acme/skills" || branch != crud.DefaultGitSyncBranch {
+		t.Errorf("target %q %q, %v", repo, branch, err)
+	}
+	var rf *addon.Refusal
+	if _, _, err := h.GitTarget("svn", "a/b", ""); !errors.As(err, &rf) || rf.Status != http.StatusUnprocessableEntity {
+		t.Errorf("an unknown host: %v", err)
+	}
+	if h.GitRepositories == nil {
+		t.Error("no repositories")
 	}
 }

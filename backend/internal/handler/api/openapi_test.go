@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/gofiber/fiber/v3"
 	"gopkg.in/yaml.v3"
 )
@@ -25,9 +26,16 @@ import (
 // registration functions have populated — the same functions the real server
 // calls — so a route added without a matching entry in openapi.yaml fails here
 // rather than being discovered by whoever generated a client from it.
+//
+// The document describes the server's routes alone, and is a valid document
+// on its own. An add-on's routes, which the server adds after its own, are in
+// the add-on's own document, for its tests to check (addon/apitest).
 
-// specPath is openapi.yaml, relative to this package.
-const specPath = "../../../openapi.yaml"
+// specBackend is the backend folder, relative to this package.
+const specBackend = "../../.."
+
+// specPath is openapi.yaml, the server's own document.
+var specPath = filepath.Join(specBackend, "openapi.yaml")
 
 // muxRoutes are the paths the standard-library mux in app.go serves.
 //
@@ -73,8 +81,6 @@ func registeredRoutes(t *testing.T) map[string]bool {
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
 	h.registerHookRoutes()
-	h.registerTeamRoutes()
-	h.registerTeamViewRoutes()
 	h.registerPublicHookRoutes()
 
 	routes := map[string]bool{}
@@ -166,10 +172,8 @@ func TestOpenAPIDocumentsEveryRoute(t *testing.T) {
 
 func TestOpenAPIDescribesNoRouteThatIsGone(t *testing.T) {
 	routes := registeredRoutes(t)
-	ops := specOperations(t)
-
 	var phantom []string
-	for op := range ops {
+	for op := range specOperations(t) {
 		if !routes[op] {
 			phantom = append(phantom, op)
 		}
@@ -211,5 +215,18 @@ func TestOpenAPISchemaPropertiesAreCamelCase(t *testing.T) {
 				t.Errorf("%s.%s is snake_case; the API surface is camelCase", name, property)
 			}
 		}
+	}
+}
+
+// The server's document stands on its own: a valid document, every `$ref`
+// in it to its own components, with no add-on's document merged in.
+func TestOpenAPIDocumentIsValidOnItsOwn(t *testing.T) {
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromFile(specPath)
+	if err != nil {
+		t.Fatalf("openapi.yaml: %v", err)
+	}
+	if err := doc.Validate(loader.Context); err != nil {
+		t.Fatalf("openapi.yaml is not a valid document: %v", err)
 	}
 }

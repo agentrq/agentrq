@@ -207,7 +207,7 @@ func TestAnAddOnsPartsAreServed(t *testing.T) {
 	if !p.host.Listening(pinUserID) || !p.host.AnyListening() {
 		t.Error("not listening with a page open")
 	}
-	p.host.Live(pinUserID, addon.LiveEvent{Type: "parts.updated", TeamID: 5, Payload: map[string]int{"n": 1}})
+	p.host.Live(pinUserID, addon.LiveEvent{Type: "parts.updated", Scope: 5, Payload: map[string]int{"n": 1}})
 	// The task events of before may come first.
 	deadline := time.After(5 * time.Second)
 	for told := false; !told; {
@@ -217,7 +217,7 @@ func TestAnAddOnsPartsAreServed(t *testing.T) {
 			data, _ := strings.CutPrefix(strings.TrimSpace(string(got)), "data: ")
 			if json.Unmarshal([]byte(data), &e) == nil && e.Type == "parts.updated" {
 				told = true
-				if e.TeamID != monoflake.ID(5).String() {
+				if e.Scope != monoflake.ID(5).String() {
 					t.Errorf("a page was told %s", got)
 				}
 			}
@@ -333,6 +333,121 @@ func TestCheckAddOnParts(t *testing.T) {
 	}
 }
 
+// Sign-up reads the seats every add-on reserves, at the time it asks; any
+// failure stops it.
+func TestAddOnReservedSeats(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0)
+	boom := errors.New("boom")
+	reserve := func(addrs []string, err error) func(context.Context, time.Time) ([]string, error) {
+		return func(_ context.Context, at time.Time) ([]string, error) {
+			if !at.Equal(now) {
+				t.Errorf("asked at %v", at)
+			}
+			return addrs, err
+		}
+	}
+	c := addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{ReservedSeats: reserve([]string{"x@example.com"}, nil)}}, {name: "b"},
+		{name: "c", parts: addon.Parts{ReservedSeats: reserve([]string{"y@example.com", "x@example.com"}, nil)}}})
+	if got, err := c.ReservedSeats(ctx, now); err != nil || strings.Join(got, ",") != "x@example.com,y@example.com,x@example.com" {
+		t.Errorf("reserved %v, %v", got, err)
+	}
+	c = addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{ReservedSeats: reserve(nil, boom)}}, {name: "c", parts: addon.Parts{ReservedSeats: reserve([]string{"y@example.com"}, nil)}}})
+	if _, err := c.ReservedSeats(ctx, now); !errors.Is(err, boom) {
+		t.Errorf("a failing add-on: %v", err)
+	}
+}
+
+// The consent page reads every add-on's labels, in the order they
+// registered; one with none to read gives nothing.
+func TestAddOnConsentLabels(t *testing.T) {
+	none := func(context.Context, int64) (map[int64][]string, error) { return nil, nil }
+	c := addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{ConsentLabels: &addon.ConsentLabels{Labels: none, Find: "board"}}}, {name: "b"},
+		{name: "c", parts: addon.Parts{ConsentLabels: &addon.ConsentLabels{Find: "nothing"}}}})
+	if len(c.ConsentLabels) != 1 || c.ConsentLabels[0].Find != "board" {
+		t.Errorf("labels %+v", c.ConsentLabels)
+	}
+}
+
+// A workspace's agent reads every add-on's texts, in the order they
+// registered; any failure stops the read, and with none there is no reader.
+func TestAddOnWorkspaceTexts(t *testing.T) {
+	ctx := context.Background()
+	give := func(name string, err error) func(context.Context, int64) ([]addon.WorkspaceText, error) {
+		return func(_ context.Context, workspaceID int64) ([]addon.WorkspaceText, error) {
+			return []addon.WorkspaceText{{SourceName: name, SourceID: workspaceID}}, err
+		}
+	}
+	if addOnWorkspaceTexts([]builtAddOn{{name: "a"}}) != nil {
+		t.Error("a reader with no add-on texts")
+	}
+	read := addOnWorkspaceTexts([]builtAddOn{{name: "a", parts: addon.Parts{WorkspaceTexts: give("a", nil)}}, {name: "b"}, {name: "c", parts: addon.Parts{WorkspaceTexts: give("c", nil)}}})
+	texts, err := read(ctx, 7)
+	if err != nil || len(texts) != 2 || texts[0].SourceName != "a" || texts[1].SourceName != "c" || texts[1].SourceID != 7 {
+		t.Errorf("texts %+v, %v", texts, err)
+	}
+	boom := errors.New("boom")
+	if _, err := addOnWorkspaceTexts([]builtAddOn{{name: "a", parts: addon.Parts{WorkspaceTexts: give("a", boom)}}})(ctx, 7); !errors.Is(err, boom) {
+		t.Errorf("a failing add-on: %v", err)
+	}
+	if addOnCrud([]builtAddOn{{name: "a", parts: addon.Parts{WorkspaceTexts: give("a", nil)}}}).WorkspaceTexts == nil {
+		t.Error("crud reads no add-on texts")
+	}
+}
+
+// A doc an account does not own is read as the owner the first add-on to
+// give access names; an add-on's failure is passed on, and with none to
+// give any there is no access.
+func TestAddOnPanoAccess(t *testing.T) {
+	ctx := context.Background()
+	give := func(docID, owner int64, err error) func(context.Context, int64, int64) (int64, error) {
+		return func(_ context.Context, _, id int64) (int64, error) {
+			if err != nil {
+				return 0, err
+			}
+			if id != docID {
+				return 0, addon.ErrNotFound
+			}
+			return owner, nil
+		}
+	}
+	if addOnPanoAccess([]builtAddOn{{name: "a"}}) != nil {
+		t.Error("access with no add-on to give it")
+	}
+	access := addOnPanoAccess([]builtAddOn{{name: "a", parts: addon.Parts{PanoAccess: give(1, 10, nil)}}, {name: "b"}, {name: "c", parts: addon.Parts{PanoAccess: give(2, 20, nil)}}})
+	for doc, want := range map[int64]int64{1: 10, 2: 20} {
+		if owner, err := access(ctx, 5, doc); err != nil || owner != want {
+			t.Errorf("doc %d: owner %d, %v; want %d", doc, owner, err, want)
+		}
+	}
+	if _, err := access(ctx, 5, 3); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a doc no add-on gives: %v", err)
+	}
+	boom := errors.New("boom")
+	failing := addOnPanoAccess([]builtAddOn{{name: "a", parts: addon.Parts{PanoAccess: give(0, 0, boom)}}, {name: "c", parts: addon.Parts{PanoAccess: give(2, 20, nil)}}})
+	if _, err := failing(ctx, 5, 2); !errors.Is(err, boom) {
+		t.Errorf("a failing add-on: %v", err)
+	}
+}
+
+// One add-on's shared memory, the first registered that gives one, named;
+// Git Sync pushes its peers, and none when no add-on gives any.
+func TestAddOnWorkspaceMemory(t *testing.T) {
+	first, second := &addon.WorkspaceMemory{NotPeer: "first"}, &addon.WorkspaceMemory{NotPeer: "second"}
+	if got, by := addOnWorkspaceMemory([]builtAddOn{{name: "a"}, {name: "b", parts: addon.Parts{WorkspaceMemory: first}}, {name: "c", parts: addon.Parts{WorkspaceMemory: second}}}); got != first || by != "b" {
+		t.Errorf("memory %+v, by %q", got, by)
+	}
+	if got, by := addOnWorkspaceMemory([]builtAddOn{{name: "a"}}); got != nil || by != "" || memoryPeers(nil) != nil {
+		t.Error("shared memory with no add-on to give it")
+	}
+	first.Peers = func(context.Context, int64, int64) ([]addon.MemoryPeer, error) {
+		return []addon.MemoryPeer{{WorkspaceID: 9}}, nil
+	}
+	if peers, err := memoryPeers(first)(context.Background(), 1, 2); err != nil || len(peers) != 1 || peers[0].WorkspaceID != 9 {
+		t.Errorf("peers %v, %v", peers, err)
+	}
+}
+
 func TestAddOnPartsOfEachServer(t *testing.T) {
 	var heard []string
 	hear := func(name string) func(context.Context, addon.Message) {
@@ -346,8 +461,8 @@ func TestAddOnPartsOfEachServer(t *testing.T) {
 		{name: "b"},
 		{name: "c", parts: addon.Parts{Messages: hear("c"), WorkspaceGet: addon.WorkspaceGet{Text: text}}},
 	}
-	all := []addon.AddOn{{Name: "a"}, {Name: "b", Hooks: addon.Hooks{TeamDeleting: func(*gorm.DB, int64) error { return nil }}}, {Name: "c"}}
-	if hooks := addOnHooks(all); len(hooks) != 3 || hooks[1].TeamDeleting == nil {
+	all := []addon.AddOn{{Name: "a"}, {Name: "b", Hooks: addon.Hooks{WorkspaceDeleted: func(*gorm.DB, int64) error { return nil }}}, {Name: "c"}}
+	if hooks := addOnHooks(all); len(hooks) != 3 || hooks[1].WorkspaceDeleted == nil {
 		t.Errorf("hooks %+v", hooks)
 	}
 	c := addOnCrud(built)
@@ -355,7 +470,7 @@ func TestAddOnPartsOfEachServer(t *testing.T) {
 	if strings.Join(heard, ",") != "a,c" || len(c.Triggers) != 1 || c.Triggers[0] != box {
 		t.Errorf("heard by %v, triggers %v", heard, c.Triggers)
 	}
-	if c := addOnCrud(built[1:2]); c.Messages != nil || c.Triggers != nil {
+	if c := addOnCrud(built[1:2]); c.Messages != nil || c.Triggers != nil || c.ReservedSeats != nil {
 		t.Errorf("an add-on with neither: %+v", c)
 	}
 	tools, gets := addOnWorkspaceParts(built)
@@ -450,5 +565,29 @@ func TestCreateAddOnTask(t *testing.T) {
 	c.err = unknown
 	if _, err := createAddOnTask(context.Background(), c, addon.NewTask{}, nil); err != unknown {
 		t.Errorf("a task that failed: %v", err)
+	}
+}
+
+// One add-on's workspace skills, the first registered that gives some.
+func TestAddOnWorkspaceSkills(t *testing.T) {
+	first, second := &addon.WorkspaceSkills{SaveFields: []addon.SkillField{{Name: "a"}}}, &addon.WorkspaceSkills{}
+	if got := addOnWorkspaceSkills([]builtAddOn{{name: "a"}, {name: "b", parts: addon.Parts{WorkspaceSkills: first}}, {name: "c", parts: addon.Parts{WorkspaceSkills: second}}}); got != first {
+		t.Errorf("skills %+v", got)
+	}
+	if addOnWorkspaceSkills([]builtAddOn{{name: "a"}}) != nil {
+		t.Error("workspace skills with no add-on to give them")
+	}
+}
+
+// Every add-on that takes part in Git Sync does, in the order they
+// registered, under its name.
+func TestAddOnGitSync(t *testing.T) {
+	kit, crews := &addon.GitSync{}, &addon.GitSync{}
+	got := addOnGitSync([]builtAddOn{{name: "a"}, {name: "kit", parts: addon.Parts{GitSync: kit}}, {name: "crews", parts: addon.Parts{GitSync: crews}}})
+	if len(got) != 2 || got[0].Name != "kit" || got[0].GitSync != kit || got[1].Name != "crews" || got[1].GitSync != crews {
+		t.Fatalf("git sync parts %+v", got)
+	}
+	if addOnGitSync(nil) != nil {
+		t.Fatal("no add-on gave parts")
 	}
 }

@@ -7,7 +7,6 @@ package base
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/glebarez/sqlite"
@@ -26,64 +25,42 @@ func licenseRepo(t *testing.T, models ...any) (Repository, *gorm.DB) {
 	return New(&mockDB{db: db}), db
 }
 
-func TestLicenseSeats(t *testing.T) {
-	r, db := licenseRepo(t, &model.User{}, &model.TeamInvitation{})
-	ctx, now := context.Background(), time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+// The parts sign-up counts seats from: the accounts, and which of the
+// addresses an add-on holds seats for (Teams' invitations) have an account.
+func TestLicenseSeatParts(t *testing.T) {
+	r, db := licenseRepo(t, &model.User{})
+	ctx := context.Background()
 	for _, u := range []model.User{{ID: 1, Email: "Ada@Example.com"}, {ID: 2, Email: "bo@example.com"}} {
 		if err := db.Create(&u).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	accepted, revoked := now, now
-	for i, inv := range []model.TeamInvitation{
-		{TeamID: 1, Email: "new@example.com", ExpiresAt: now.Add(time.Hour)},
-		{TeamID: 2, Email: "new@example.com", ExpiresAt: now.Add(time.Hour)}, // the same address: one seat
-		{TeamID: 1, Email: "ada@example.com", ExpiresAt: now.Add(time.Hour)}, // has an account
-		{TeamID: 1, Email: "gone@example.com", ExpiresAt: now.Add(-time.Hour)},
-		{TeamID: 1, Email: "in@example.com", ExpiresAt: now.Add(time.Hour), AcceptedAt: &accepted},
-		{TeamID: 1, Email: "no@example.com", ExpiresAt: now.Add(time.Hour), RevokedAt: &revoked},
-	} {
-		inv.ID, inv.TokenHash = int64(i+1), string(rune('a'+i))
-		if err := db.Create(&inv).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	if n, err := r.(*repository).countUsers(ctx); err != nil || n != 2 {
 		t.Fatalf("countUsers = %d, %v", n, err)
 	}
-	seats, known, err := r.LicenseSeats(ctx, "ada@example.com", now)
-	if err != nil || seats != 3 || !known {
-		t.Fatalf("seats = %d, known %v, %v; want 3, true", seats, known, err)
+	// An account matches ignoring case, and once.
+	if n, err := r.CountAccountsWithEmails(ctx, []string{"ada@example.com", "new@example.com", "bo@example.com"}); err != nil || n != 2 {
+		t.Fatalf("CountAccountsWithEmails = %d, %v; want 2", n, err)
 	}
-	// The invited address's own seat is left out: its account, or another
-	// invitation to it, takes no new one.
-	seats, known, err = r.LicenseSeats(ctx, "new@example.com", now)
-	if err != nil || seats != 2 || known {
-		t.Fatalf("seats = %d, known %v, %v; want 2, false", seats, known, err)
-	}
-	if seats, _, _ := r.LicenseSeats(ctx, "stranger@example.com", now); seats != 3 {
-		t.Fatalf("a stranger's = %d, want 3", seats)
+	if n, err := r.CountAccountsWithEmails(ctx, nil); err != nil || n != 0 {
+		t.Fatalf("no addresses: %d, %v", n, err)
 	}
 }
 
-func TestLicenseSeatsPassesOnAFailure(t *testing.T) {
+func TestLicenseSeatPartsPassOnAFailure(t *testing.T) {
 	ctx := context.Background()
 	r, _ := licenseRepo(t)
 	if _, err := r.(*repository).countUsers(ctx); err == nil {
 		t.Fatal("countUsers without a users table")
 	}
-	if _, _, err := r.LicenseSeats(ctx, "a@example.com", time.Now()); err == nil {
+	if _, err := r.CountAccountsWithEmails(ctx, []string{"a@example.com"}); err == nil {
 		t.Fatal("no users table")
 	}
 	r, db := licenseRepo(t)
 	if err := db.Exec("CREATE TABLE users (id INTEGER PRIMARY KEY)").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.LicenseSeats(ctx, "a@example.com", time.Now()); err == nil {
+	if _, err := r.CountAccountsWithEmails(ctx, []string{"a@example.com"}); err == nil {
 		t.Fatal("no email column")
-	}
-	r, _ = licenseRepo(t, &model.User{})
-	if _, _, err := r.LicenseSeats(ctx, "a@example.com", time.Now()); err == nil {
-		t.Fatal("no invitations table")
 	}
 }

@@ -10,40 +10,26 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { resolve } from 'node:path'
+import { raisedRows, vueSources } from './formRules'
 
 const root = resolve(__dirname, '..')
 
 // Not either/or switches, so not SegmentedControl.
 const NOT_A_CHOICE = {
   'src/App.vue': 'the theme picker in the account menu: three icons, no labels',
-  'src/components/TeamSwitcher.vue': 'Me | the team, where the team pill renames the team in place and opens a menu',
   'src/components/TaskViewSwitcher.vue': 'the task lists and the board: links to other pages',
 }
 
-// A picked segment: white, raised, in a ternary on what is picked.
-const RAISED = /\? '[^']*bg-white dark:bg-zinc-(?:600|700|800)[^']*shadow-sm/
-
-function vueFiles(dir) {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name)
-    if (statSync(path).isDirectory()) return vueFiles(path)
-    return name.endsWith('.vue') ? [path] : []
-  })
-}
-
 describe('either/or switches', () => {
+  const rows = [resolve(root, 'src'), resolve(root, '../desktop/src/renderer')].flatMap((dir) => raisedRows(vueSources(dir, root)))
+    .filter((path) => path !== 'src/components/SegmentedControl.vue')
+
   it('are SegmentedControl, not rows of raised buttons', () => {
-    const rows = [...vueFiles(join(root, 'src')), ...vueFiles(resolve(root, '../desktop/src/renderer'))]
-      .map((path) => relative(root, path))
-      .filter((path) => path !== 'src/components/SegmentedControl.vue' && !(path in NOT_A_CHOICE))
-      .filter((path) => RAISED.test(readFileSync(join(root, path), 'utf8')))
-    expect(rows, 'draw these with <SegmentedControl>').toEqual([])
+    expect(rows.filter((path) => !(path in NOT_A_CHOICE)), 'draw these with <SegmentedControl>').toEqual([])
   })
 
   it('lists only files that still draw such a row', () => {
-    const stale = Object.keys(NOT_A_CHOICE).filter((path) => !RAISED.test(readFileSync(join(root, path), 'utf8')))
-    expect(stale).toEqual([])
+    expect(Object.keys(NOT_A_CHOICE).filter((path) => !rows.includes(path))).toEqual([])
   })
 })

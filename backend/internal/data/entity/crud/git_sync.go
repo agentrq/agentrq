@@ -4,7 +4,9 @@
 
 package crud
 
-import "time"
+import (
+	"time"
+)
 
 type (
 	// GitSyncRequest names a workspace whose git sync is read, run or
@@ -24,26 +26,6 @@ type (
 		Provider    string
 		Repo        string
 		Branch      string
-	}
-
-	// TeamGitSyncRequest names a team workspace whose git sync a member
-	// reads, or stops from the team's Version.
-	TeamGitSyncRequest struct {
-		UserID          int64
-		TeamID          int64
-		TeamWorkspaceID int64
-		Version         int64
-		// Repositories asks a read for the repositories a sync can push to.
-		Repositories bool
-	}
-
-	// SaveTeamGitSyncRequest sets, from the team's Version, where a team
-	// workspace's skills are pushed, with the member's own connection.
-	SaveTeamGitSyncRequest struct {
-		TeamGitSyncRequest
-		Provider string
-		Repo     string
-		Branch   string
 	}
 
 	// GitSyncResponse is a workspace's or team workspace's git sync,

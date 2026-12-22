@@ -7,7 +7,7 @@
 # on one network: Postgres in its own container, and the server, vite and
 # Playwright in a second one, so no port has to be published to the host.
 #
-#   qa/postgres.sh tests/teams.spec.js tests/teams-roles.spec.js
+#   qa/postgres.sh teams.spec.js teams-roles.spec.js
 #
 # Each run starts on a fresh database. Postgres is left running for the next
 # run; `docker rm -f qa-pg && docker network rm qa-pg` removes it.
@@ -28,10 +28,12 @@ docker exec "$pg" psql -U postgres -qc 'DROP DATABASE IF EXISTS agentrq WITH (FO
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 (cd "$repo/backend/cmd/server" && CGO_ENABLED=0 GOOS=linux go build -o "$out/agentrq-server" .)
+# The hook specs upload the built-in hooks; the container has no Go to build them.
+(cd "$repo" && make wasm-hooks >/dev/null)
 
-tar c -C "$repo" --exclude=frontend/dist --exclude=qa/test-results frontend qa -C "$out" agentrq-server |
+tar c -C "$repo" --exclude=frontend/dist --exclude=frontend/node_modules/.vite --exclude=qa/test-results frontend qa wasm-hooks/dist -C "$out" agentrq-server |
   docker run -i --rm --network "$net" --ipc=host \
-    -e CI=1 -e QA_POSTGRES_HOST="$pg" -e QA_BACKEND_CMD=/src/agentrq-server -e QA_SERVER_LOGS="${QA_SERVER_LOGS:-}" \
+    -e CI=1 -e QA_POSTGRES_HOST="$pg" -e QA_BACKEND_CMD=/src/agentrq-server -e QA_WASM_HOOKS_BUILT=1 -e QA_SERVER_LOGS="${QA_SERVER_LOGS:-}" \
     "mcr.microsoft.com/playwright:v$playwright-noble" sh -c "
       (apt-get update -qq && apt-get install -y -qq postgresql-client) >/dev/null 2>&1 || { echo 'installing psql failed'; exit 1; }
       mkdir -p /src/backend/cmd/server && tar x -C /src && cd /src/qa && npx playwright test --reporter=list $*"

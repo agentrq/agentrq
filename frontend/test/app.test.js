@@ -67,16 +67,7 @@ describe('routes', () => {
       '/pano/new',
       '/pano/:id',
       '/pano/:docId/chat/:workspaceId/:taskId',
-      '/team/new',
-      '/teams/:teamId',
-      '/teams/:teamId/analytics',
-      '/teams/:teamId/pano',
-      '/teams/:teamId/pano/:docId',
-      '/teams/:teamId/settings',
-      '/teams/:teamId/team-workspaces/:teamWorkspaceId/settings',
-      '/invitations',
       '/settings',
-      '/invite',
       '/sessions/:id',
       // GitHub's return from installing the GitHub App.
       '/github/callback',
@@ -87,16 +78,6 @@ describe('routes', () => {
       '/login',
       '/signup',
       '/license-locked',
-      // A team's pages that Me has too: the same page, of its shared work.
-      '/teams/:teamId/tasks/:filter',
-      '/teams/:teamId/tasks/:filter/:workspaceId/:taskId',
-      '/teams/:teamId/tasks/:filter/:workspaceId/:taskId/instances',
-      '/teams/:teamId/workspaces/:id',
-      '/teams/:teamId/workspaces/:id/tasks/:taskId',
-      '/teams/:teamId/kanban',
-      '/teams/:teamId/kanban/chat/:workspaceId/:taskId',
-      '/teams/:teamId/skills',
-      '/teams/:teamId/skills/:name',
     ])
   })
 
@@ -116,12 +97,10 @@ describe('routes', () => {
     expect(router.resolve('/workspaces/abc').matched[0].path).toBe('/workspaces/:id')
   })
 
-  // An invitation link may be opened signed out; the page offers the sign-in
-  // itself and comes back to the link after it.
-  // And the locked page, shown while everything else is refused.
-  it('marks only the login and sign-up routes, the invitation link and the locked page public', () => {
+  // The locked page is shown while everything else is refused.
+  it('marks only the login and sign-up routes and the locked page public', () => {
     const publicRoutes = routes.filter((r) => r.meta?.public).map((r) => r.path)
-    expect(publicRoutes).toEqual(['/invite', '/login', '/signup', '/license-locked'])
+    expect(publicRoutes).toEqual(['/login', '/signup', '/license-locked'])
   })
 
   it('lazy-loads every view, so no route pulls its component into the entry chunk', () => {
@@ -145,11 +124,19 @@ describe('routes', () => {
     // Actually invoking each loader is the point: a mistyped path in a dynamic
     // import is invisible until someone navigates there, and the desktop build
     // inherits the same table, so a break here breaks both apps.
+    // An add-on's page loads once its add-on is on, as the page's own
+    // component: every bundled add-on is on here.
+    signedInUser.mockResolvedValue({ id: 'user-1', addons: ['teams'] })
     const loaders = []
     const collect = (list) => {
       for (const route of list) {
-        if (route.component) loaders.push([route.path, route.component])
-        for (const [name, component] of Object.entries(route.components ?? {})) loaders.push([`${route.path} (${name})`, component])
+        const loader = route.meta?.addOn && !route.meta.public
+          ? async () => ({ default: await route.component() })
+          : route.component
+        if (route.component) loaders.push([route.path, loader])
+        for (const [name, component] of Object.entries(route.components ?? {})) {
+          loaders.push([`${route.path} (${name})`, route.meta?.addOn ? async () => ({ default: await component() }) : component])
+        }
         collect(route.children ?? [])
       }
     }
@@ -173,7 +160,9 @@ describe('routes', () => {
     expect(resolved.length).toBe(flatten(routes.filter((r) => !r.redirect)).length + extraViews)
     for (const [path, module] of resolved) {
       expect(module.default, `${path} resolved to a module with no default export`).toBeTruthy()
+      expect(module.default.name, `${path} resolved to the page of an add-on that is off`).not.toBe('AddOnOff')
     }
+    signedInUser.mockResolvedValue(null)
   }, 30_000)
 })
 

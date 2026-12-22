@@ -20,7 +20,7 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 ## Project layout
 
 - `backend/` — Go backend (Fiber HTTP, GORM, MCP server)
-- `backend/addons/<name>`, `frontend/addons/<name>` — **add-ons**, features an admin turns on, each registered through the public `backend/addon` package and `frontend/src/addons.js` (see [the note](docs/agents/addons.md))
+- `backend/addon` — the public API of **add-ons**, features an admin turns on, each in a repository of its own (Teams, Projects and Webhooks: [agentrq/agentrq-pro](https://github.com/agentrq/agentrq-pro)) and registered here and in `frontend/src/addons.js` (see [the note](docs/agents/addons.md))
 - `frontend/` — Vue3 frontend, and the single source of UI for **both** the web and desktop builds
 - `desktop/` — the code the desktop app (agentrq/agentrq-desktop, Tauri) builds from here: its renderer entry, the `window.agentrq` bridge contract and the extension host
 - `daemon/` — `agentrqd`, which runs agents on somebody's machine. A **separate Go module**, wired in with a `replace` directive, and **Apache-2.0**: it must never import the AGPL `backend/`
@@ -83,14 +83,8 @@ Each line says what the note will stop you getting wrong.
   settings but reads its memory, skills and files from the parent. REST and
   CoreMCP share one merge, which stops the fork's agent first. A fork never
   starts on an agentrqd without the `fork` capability, or older than 0.9.3.
-- **[Teams](docs/agents/teams.md)** — why a foreign id is 404 and not 403
-  or 409, why there are no roles, why every change starts with the version
-  check that also locks the team row, and why the daily invite cap counts
-  revoked invitations. In team mode, the two checks every read starts from,
-  why a teammate's task events carry a type of their own, and why a team's
-  memory is an index built at each load.
-- **[Add-ons](docs/agents/addons.md)** — `backend/addon`, `backend/addons/`,
-  `frontend/addons/`. Why the registration API is public, why an add-on's
+- **[Add-ons](docs/agents/addons.md)** — `backend/addon`,
+  `frontend/src/addons.js`. Why the registration API is public, why an add-on's
   tables are migrated while it is off, and how another repository's add-on
   is built in.
 - **[Built-in diagrams](docs/agents/diagrams.md)** — ```` ```mermaid ```` and

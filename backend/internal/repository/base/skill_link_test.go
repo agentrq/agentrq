@@ -209,14 +209,9 @@ func TestSkillLinks_FailedWrites(t *testing.T) {
 // of the user's that does not hold its skills back: a link to it is
 // converted only then. No agent sees a link not yet converted.
 func TestLinkedSkills_ReadOnlyThroughASharingTeam(t *testing.T) {
-	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx := context.Background()
-		seedTeamWorkspaces(t, db)
-		if err := db.AutoMigrate(teamViewTables...); err != nil {
-			t.Fatal(err)
-		}
-		db.Create(&model.Workspace{ID: 105, UserID: 10, Name: "held-back"})
-		db.Create(&model.WorkspaceShare{ID: 5, TeamID: 1, WorkspaceID: 105, UserID: 10, HideSkills: true})
+		seedSkillLinkTeams(t, db)
 		for _, row := range []any{
 			&model.Skill{ID: 1, UserID: 10, Name: "deploy", Description: "d"},
 			&model.Skill{ID: 2, UserID: 10, Name: "private"},
@@ -279,5 +274,102 @@ func TestLinkedSkills_ReadOnlyThroughASharingTeam(t *testing.T) {
 			t.Errorf("what the account lists: %s; want every row, links no team shares included", got)
 		}
 
+	})
+}
+
+// linkTeamShare and linkTeamMember are the Teams add-on's tables
+// readableSkills joins, by name, as the test makes them: the columns it
+// reads.
+type linkTeamShare struct {
+	ID          int64
+	TeamID      int64
+	WorkspaceID int64
+	UserID      int64
+	HideSkills  bool
+}
+
+func (linkTeamShare) TableName() string { return "addon_teams_workspace_shares" }
+
+type linkTeamMember struct {
+	ID     int64
+	TeamID int64
+	UserID int64
+}
+
+func (linkTeamMember) TableName() string { return "addon_teams_members" }
+
+// seedSkillLinkTeams makes the team tables and seeds them: Alice (10) and
+// Bob (11) are in team 1. Alice's 100 "backend" is shared with it, with a
+// fork 101, an archived fork 102, an unshared 103, an archived shared 104
+// and a shared 105 that holds its skills back; Bob's 200 "docs" is shared,
+// and a share names a workspace since deleted.
+func seedSkillLinkTeams(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(&linkTeamShare{}, &linkTeamMember{}); err != nil {
+		t.Fatal(err)
+	}
+	archived := dbT0
+	rows := []any{
+		&model.User{ID: 10, Email: "alice@x.io", Name: "Alice"},
+		&model.User{ID: 11, Email: "bob@x.io", Name: "Bob"},
+		&model.Workspace{ID: 100, UserID: 10, Name: "backend"},
+		&model.Workspace{ID: 101, UserID: 10, Name: "backend-fork", ForkOfID: 100},
+		&model.Workspace{ID: 102, UserID: 10, Name: "old-fork", ForkOfID: 100, ArchivedAt: &archived},
+		&model.Workspace{ID: 103, UserID: 10, Name: "private"},
+		&model.Workspace{ID: 104, UserID: 10, Name: "archived", ArchivedAt: &archived},
+		&model.Workspace{ID: 105, UserID: 10, Name: "held-back"},
+		&model.Workspace{ID: 200, UserID: 11, Name: "docs"},
+		&linkTeamMember{ID: 1, TeamID: 1, UserID: 10},
+		&linkTeamMember{ID: 2, TeamID: 1, UserID: 11},
+		&linkTeamShare{ID: 1, TeamID: 1, WorkspaceID: 100, UserID: 10},
+		&linkTeamShare{ID: 2, TeamID: 1, WorkspaceID: 104, UserID: 10},
+		&linkTeamShare{ID: 3, TeamID: 1, WorkspaceID: 200, UserID: 11},
+		&linkTeamShare{ID: 4, TeamID: 1, WorkspaceID: 999, UserID: 11},
+		&linkTeamShare{ID: 5, TeamID: 1, WorkspaceID: 105, UserID: 10, HideSkills: true},
+	}
+	for _, row := range rows {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// On a server without the Teams add-on's tables, which never had Teams, no
+// workspace is shared with a team: a link reads nothing, and asking is no
+// error. One table alone is no better.
+func TestLinkedSkills_ReadNothingWithoutTheTeamTables(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		for _, row := range []any{
+			&model.Workspace{ID: 100, UserID: 10, Name: "backend"},
+			&model.Skill{ID: 1, UserID: 10, Name: "deploy"},
+			&model.Skill{ID: 7, UserID: 11, Name: "deploy", LinkedSkillID: 1},
+			&model.WorkspaceSkill{ID: 1, UserID: 10, SkillID: 1, WorkspaceID: 100},
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := r.CanReadLinkedSkill(ctx, 11, 1); err != nil || got {
+			t.Errorf("with no team table = %v, %v; want false and no error", got, err)
+		}
+		if err := db.AutoMigrate(&linkTeamShare{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&linkTeamShare{ID: 1, TeamID: 1, WorkspaceID: 100, UserID: 10}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.CanReadLinkedSkill(ctx, 11, 1); err != nil || got {
+			t.Errorf("with the shares but no members table = %v, %v; want false and no error", got, err)
+		}
+		if err := db.AutoMigrate(&linkTeamMember{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&linkTeamMember{ID: 1, TeamID: 1, UserID: 11}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.CanReadLinkedSkill(ctx, 11, 1); err != nil || !got {
+			t.Errorf("with both tables = %v, %v; want true", got, err)
+		}
 	})
 }

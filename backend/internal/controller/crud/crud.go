@@ -5,11 +5,13 @@
 package crud
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -67,10 +69,25 @@ type (
 		// last push failed out of StartGitSync: each is queued by
 		// GitSyncJoined on the one instance it is routed to instead.
 		GitSyncRetryOnJoin bool
-		// MemoryPeers is the members' workspaces whose memory a workspace's
-		// agent reads (teamview.MemoryPeers). Nil pushes only the
-		// workspace's own.
-		MemoryPeers MemoryPeers
+		// GitSyncDelay is how long a queued push waits for more changes to
+		// join it; 0 is 3 seconds.
+		GitSyncDelay time.Duration
+		// MemoryPeers is the workspaces whose memory a workspace's agent
+		// reads, such as its team workspace's members'. Nil pushes only the
+		// workspace's own. MemoryPeersBy names the add-on that gives them:
+		// a push lists every peer's memory but the workspace's own as that
+		// add-on's, so it stays on the branch while the add-on is off.
+		MemoryPeers   MemoryPeers
+		MemoryPeersBy string
+		// GitSyncLegacyBy names the add-on that now gives what the server
+		// pushed itself before add-ons took part in Git Sync: team skills
+		// and teammates' memory. A sync's last claim lists that content
+		// with no add-on named; it is taken as this add-on's, kept while
+		// the add-on is off.
+		GitSyncLegacyBy string
+		// GitSyncAddOns are the add-ons' parts in Git Sync, in the order
+		// they registered.
+		GitSyncAddOns []GitSyncAddOn
 		// TaskAgents names the agents in a task's history. Nil leaves them
 		// unnamed.
 		TaskAgents TaskAgentNames
@@ -163,13 +180,16 @@ type (
 		gitBreakerMu   sync.Mutex
 		gitBreakers    map[string]gitBreaker
 		memoryPeers    MemoryPeers
+		memoryPeersBy  string
+		gitLegacyBy    string
+		gitSyncAddOns  []*GitSyncAddOn
 		addOns         AddOns
 	}
 
-	// MemoryPeers lists the members' workspaces whose memory userID's
-	// workspace reads, itself among them; none when it is shared with no
-	// team.
-	MemoryPeers func(ctx context.Context, userID, workspaceID int64) ([]base.TeamWorkspacePeer, error)
+	// MemoryPeers lists the workspaces whose memory userID's workspace
+	// reads, itself among them, as addon.WorkspaceMemory's Peers answers
+	// them; none when no add-on gives any.
+	MemoryPeers func(ctx context.Context, userID, workspaceID int64) ([]addon.MemoryPeer, error)
 )
 
 func New(p Params) Controller {
@@ -203,8 +223,11 @@ func New(p Params) Controller {
 		gitQueue:         p.GitQueue,
 		gitSyncOnJoin:    p.GitSyncRetryOnJoin,
 		gitSyncNotify:    make(chan struct{}, 1),
-		gitSyncDelay:     gitSyncDelay,
+		gitSyncDelay:     cmp.Or(p.GitSyncDelay, gitSyncDelay),
 		memoryPeers:      p.MemoryPeers,
+		memoryPeersBy:    p.MemoryPeersBy,
+		gitLegacyBy:      p.GitSyncLegacyBy,
+		gitSyncAddOns:    gitSyncAddOns(p.GitSyncAddOns),
 		addOns:           p.AddOns,
 		license:          p.License,
 		region:           p.Region,
@@ -212,7 +235,13 @@ func New(p Params) Controller {
 }
 
 func (c *controller) emitEvent(ctx context.Context, e entity.CRUDEvent) {
-	if c.pubsub == nil {
+	EmitEvent(ctx, c.pubsub, e)
+}
+
+// EmitEvent publishes a change on the CRUD topic, as the controller does,
+// its origin the context's when it names none; nil ps publishes nothing.
+func EmitEvent(ctx context.Context, ps pubsub.Service, e entity.CRUDEvent) {
+	if ps == nil {
 		return
 	}
 	if e.Origin == entity.OriginInvalid {
@@ -221,10 +250,21 @@ func (c *controller) emitEvent(ctx context.Context, e entity.CRUDEvent) {
 			e.Origin = entity.OriginAPI
 		}
 	}
-	_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{
+	_, _ = ps.Publish(ctx, pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,
 		Event:    e,
 	})
+}
+
+// gitSyncAddOns are the add-ons that take part in Git Sync.
+func gitSyncAddOns(in []GitSyncAddOn) []*GitSyncAddOn {
+	var out []*GitSyncAddOn
+	for i := range in {
+		if in[i].GitSync != nil {
+			out = append(out, &in[i])
+		}
+	}
+	return out
 }
 
 // WorkspaceController defines workspace operations.
