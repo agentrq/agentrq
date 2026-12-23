@@ -6,6 +6,7 @@ package supervisor
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -171,5 +172,15 @@ func TestAnAgentStartsWhenItsFolderCannotBeTrusted(t *testing.T) {
 	t.Setenv("GEMINI_CLI_TRUSTED_FOLDERS_PATH", filepath.Join(s.Home, ".cursor", "sub", "list.json"))
 	if _, err := addGeminiRule(geminiList(gitEnv(), s.Home), map[string]string{}, dir); err == nil {
 		t.Error("a list under a file: no error")
+	}
+}
+
+func TestADotDotPathIsNotTrusted(t *testing.T) {
+	home := trustHome(t)
+	if trusted, err := grantCursorTrust(nil, home, dotDotDir(t)); trusted || !errors.Is(err, ErrBadParameter) {
+		t.Errorf("grantCursorTrust = %v, %v", trusted, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".cursor")); err == nil {
+		t.Error("a record was written")
 	}
 }

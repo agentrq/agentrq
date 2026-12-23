@@ -46,6 +46,9 @@ func isOwnFolder(home, dir string) bool {
 }
 
 func grantCursorTrust(env []string, home, dir string) (bool, error) {
+	if err := refuseDotDot(dir); err != nil {
+		return false, err
+	}
 	projects := cursorProjects(env, home)
 	if cursorTrusts(projects, realPath(home), dir) {
 		return false, nil
