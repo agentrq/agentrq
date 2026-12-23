@@ -39,7 +39,8 @@ func checkPrometheus(c PrometheusConfig) error {
 
 // metricsRegistry is the one registry /metrics answers from, and the
 // Registerer every metric goes in through: it labels each with the running
-// build's app_version, so a change in any series lines up with a release. It
+// build's app_version (config.Running), so a change in any series lines up
+// with a release, agentrq-pro's too. It
 // also exports agentrq_build_info{app_version} 1, for deploy annotations.
 func metricsRegistry(version string) (*prometheus.Registry, prometheus.Registerer) {
 	reg := prometheus.NewRegistry()

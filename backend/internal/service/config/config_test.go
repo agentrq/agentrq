@@ -317,3 +317,24 @@ func TestNewFSReadsTheGivenFS(t *testing.T) {
 		t.Errorf("app = %+v, want port 2 from development.yaml and name from base.yaml", got)
 	}
 }
+
+// The logs and the metrics name agentrq-pro's release only where the server
+// was built as one and runs licensed.
+func TestRunningNamesTheProReleaseWhenLicensed(t *testing.T) {
+	t.Cleanup(func() { ProVersion = "" })
+	for _, tc := range []struct {
+		pro      string
+		licensed bool
+		want     string
+	}{
+		{"v0.4.2", true, "v0.4.2-0.28.0"},
+		{"v0.4.2", false, "v0.28.0"},
+		{"", true, "v0.28.0"},
+		{"", false, "v0.28.0"},
+	} {
+		ProVersion = tc.pro
+		if got := Running("v0.28.0", tc.licensed); got != tc.want {
+			t.Errorf("pro %q, licensed %v: %s, want %s", tc.pro, tc.licensed, got, tc.want)
+		}
+	}
+}

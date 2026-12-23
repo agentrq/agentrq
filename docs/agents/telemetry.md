@@ -40,8 +40,9 @@ makes them self-evidently true. A few happen entirely in the browser and are
   event from `increase()`/`rate()`, so after a deploy a rare action reads as
   zero. A name these lookups can't produce is never primed, and loses that
   first event.
-- **Every metric on `/metrics` carries `app_version`** (`v0.18.4`, never a
-  sha), and `agentrq_build_info{app_version} 1` names the build for deploy
+- **Every metric on `/metrics` carries `app_version`** (`v0.18.4`, or
+  `v0.4.2-0.28.0` licensed under agentrq-pro: `config.Running`, which the logs'
+  `service.version` starts with; never a sha), and `agentrq_build_info{app_version} 1` names the build for deploy
   annotations. It comes from registering through the `Registerer` that
   `metricsRegistry` returns, never the `*prometheus.Registry` itself: a metric
   registered on the registry has no version, and `prometheus_test.go` fails on
