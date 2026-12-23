@@ -15,6 +15,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 
 	"github.com/gofiber/fiber/v3"
@@ -169,6 +170,35 @@ func TestTheAppServesTelemetryActionsWithPrometheus(t *testing.T) {
 			t.Fatalf("no %s in:\n%s", want, rr.Body.String())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// On an agentrq-pro server app_version names its release too, as the logs do,
+// but only while the server runs licensed.
+func TestTheAppVersionNamesTheProReleaseWhenLicensed(t *testing.T) {
+	t.Setenv("AGENTRQ_PROMETHEUS_ENABLED", "true")
+	t.Setenv("AGENTRQ_PROMETHEUS_TOKEN", testMetricsToken)
+	config.ProVersion = "v0.4.2"
+	t.Cleanup(func() { config.ProVersion = "" })
+	version := "v" + config.Release()
+	for _, tc := range []struct {
+		edition license.Edition
+		want    string
+	}{
+		{license.Commercial, "v0.4.2-" + config.Release()},
+		{license.NonCommercial, "v0.4.2-" + config.Release()},
+		{license.AGPL, version},
+	} {
+		t.Run(string(tc.edition), func(t *testing.T) {
+			a := newTestApp(t, func(c *Config) { c.LicenseSvc = license.New(license.Config{Edition: tc.edition}, nil, nil) })
+			rr := httptest.NewRecorder()
+			a.server.(http.Handler).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "http://localhost/metrics?prometheus_token="+testMetricsToken, nil))
+			for _, want := range []string{"agentrq_build_info", "agentrq_mcp_connections"} {
+				if !strings.Contains(rr.Body.String(), want+`{app_version="`+tc.want+`"} `) {
+					t.Errorf("no %s of %s in:\n%s", want, tc.want, rr.Body.String())
+				}
+			}
+		})
 	}
 }
 

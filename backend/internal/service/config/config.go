@@ -206,6 +206,17 @@ func (s *service) Version() string {
 	return string(_appVersion)
 }
 
+// Running names the releases a server runs, for its logs and metrics: the
+// agentrq-pro release when it runs licensed under one, then agentrq's version,
+// as v0.3.5-0.27.13; agentrq's alone, v0.27.13, without. One leading "v", the
+// first part's.
+func Running(version string, licensed bool) string {
+	if licensed && ProVersion != "" {
+		return ProVersion + "-" + strings.TrimPrefix(version, "v")
+	}
+	return version
+}
+
 // Release is the app version without its v prefix, as semver, for the MCP
 // servers' serverInfo.version so a client can tell which release it reached.
 func Release() string {

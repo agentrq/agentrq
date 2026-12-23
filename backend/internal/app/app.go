@@ -334,9 +334,11 @@ func New(cfg Config) (*App, error) {
 		}
 	}()
 
-	// The edition as the server starts, as the add-ons read it.
+	// The edition as the server starts, as the add-ons read it: the logs and
+	// the metrics name agentrq-pro's release under a licensed one.
+	licensed := license.Edition(licenseEdition(cfg.LicenseSvc)).Licensed()
 	if !cfg.InTest {
-		svclog.Setup(cfg.ConfigSvc, license.Edition(licenseEdition(cfg.LicenseSvc)).Licensed())
+		svclog.Setup(cfg.ConfigSvc, licensed)
 	}
 	if err := startSentry(cfg.Sentry, cfg.ConfigSvc); err != nil {
 		return nil, err
@@ -485,7 +487,7 @@ func New(cfg Config) (*App, error) {
 	var metricsReg *prometheus.Registry
 	var metricsRegisterer prometheus.Registerer
 	if cfg.Prometheus.Enabled {
-		metricsReg, metricsRegisterer = metricsRegistry(cfg.ConfigSvc.Version())
+		metricsReg, metricsRegisterer = metricsRegistry(config.Running(cfg.ConfigSvc.Version(), licensed))
 	}
 	// Cluster mode's metrics, nil with it off: the pieces built before the
 	// cluster node (the daemon guard, hook labels read on a miss) are then

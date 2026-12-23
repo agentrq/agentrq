@@ -669,7 +669,7 @@ Set `AGENTRQ_MCP_HOST` to `AGENTRQ_BASE_URL`'s host, and that one host serves th
 
 | Variable | Default | Description |
 |---|---|---|
-| `AGENTRQ_PROMETHEUS_ENABLED` | `false` | Serve HTTP request metrics, the Go runtime's and the process's, and every telemetry action as `agentrq_telemetry_actions_total{action="task_create",sub_action=""}` (`sub_action` names an MCP call's tool, resource or prompt, and a Git Sync push's outcome, `success` or `failed`, on `git_sync_push` and `team_git_sync_push`), at `/metrics`. |
+| `AGENTRQ_PROMETHEUS_ENABLED` | `false` | Serve HTTP request metrics, the Go runtime's and the process's, and every telemetry action as `agentrq_telemetry_actions_total{action="task_create",sub_action=""}` (`sub_action` names an MCP call's tool, resource or prompt, and a Git Sync push's outcome, `success` or `failed`, on `git_sync_push` and `team_git_sync_push`), at `/metrics`. Each carries `app_version`, the release running: `v0.28.0`, or `v0.4.2-0.28.0` (the agentrq-pro release, then AgentRQ's) when the server runs licensed under agentrq-pro. |
 | `AGENTRQ_PROMETHEUS_TOKEN` | (empty) | The secret a scrape passes as `/metrics?prometheus_token=<token>`; without it `/metrics` answers 404. Exactly 32 characters; the server refuses to start enabled without one. `/admin/config` can generate it. |
 
 The scrape token works without an admin session. Each target reports open workspace MCP agent streams (`agentrq_mcp_connections`) and connected machine daemons (`agentrq_machine_connections`) at scrape time, including zero. Neither gauge includes user IDs. In a cluster, scrape each instance once and use `sum(agentrq_mcp_connections)` and `sum(agentrq_machine_connections)` across those targets.

@@ -6,7 +6,6 @@ package log
 
 import (
 	"os"
-	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -40,16 +39,12 @@ func Setup(cfg config.Service, licensed bool) {
 // short form does.
 const shortCommit = 7
 
-// serviceVersion is service.version: the agentrq-pro release when the server
-// runs licensed under one, agentrq's version, and the agentrq commit it was
-// built from, joined by "-" and each left out when there is none, so one
-// field says exactly what is running: v0.3.5-0.27.13-1a2b3c4 under
-// agentrq-pro, v0.27.13-1a2b3c4 without. One leading "v", the first part's.
+// serviceVersion is service.version: the releases the server runs
+// (config.Running), and the agentrq commit it was built from when there is
+// one, so one field says exactly what is running: v0.3.5-0.27.13-1a2b3c4 under
+// agentrq-pro, v0.27.13-1a2b3c4 without.
 func serviceVersion(version string, licensed bool) string {
-	v := version
-	if licensed && config.ProVersion != "" {
-		v = config.ProVersion + "-" + strings.TrimPrefix(v, "v")
-	}
+	v := config.Running(version, licensed)
 	if c := config.Commit; c != "" {
 		v += "-" + c[:min(len(c), shortCommit)]
 	}
