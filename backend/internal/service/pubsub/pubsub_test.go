@@ -61,7 +61,9 @@ func waitPublishersDone(t *testing.T) {
 	buf := make([]byte, 1<<20)
 	for {
 		n := runtime.Stack(buf, true)
-		if !strings.Contains(string(buf[:n]), "pubsub.(*service).publish.func") {
+		// Not "publish.func": a goroutine yet to run its first line is
+		// "publish.gowrap", and named only by what created it.
+		if !strings.Contains(string(buf[:n]), "pubsub.(*service).publish") {
 			return
 		}
 		if time.Now().After(deadline) {
