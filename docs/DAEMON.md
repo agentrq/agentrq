@@ -343,6 +343,12 @@ launch fails with "the folder is not set for this workspace", naming the folder
 and the reason; set a working directory you can write to in the workspace's
 settings.
 
+Cursor and Gemini work only in folders you have trusted, and nobody has had the
+chance to trust this one. When agentrqd starts either of them in
+`~/.agentrq/<workspace id>`, it trusts that folder in that agent first and says
+so in the terminal. A working directory you set yourself is yours to trust: open
+the agent in it once and accept.
+
 ### A workspace fork gets a folder of its own
 
 A fork runs in `~/.agentrq/forks/<fork id>`, made from its parent's working
