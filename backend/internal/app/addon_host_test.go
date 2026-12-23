@@ -190,7 +190,7 @@ func closed(t *testing.T, out <-chan addon.Event) {
 func TestAddOnEvents(t *testing.T) {
 	bus := newFakeBus()
 	repo := &fakeAddOnRepo{panoWS: 11}
-	s := addOnServices{pubsub: bus, repo: repo}
+	s := &addOnServices{pubsub: bus, repo: repo}
 	ctx, cancel := context.WithCancel(context.Background())
 	out, err := s.events(ctx)
 	if err != nil {
@@ -236,7 +236,7 @@ func TestAddOnEvents(t *testing.T) {
 // stops reading holds no goroutine once its ctx ends.
 func TestAddOnEventsEnd(t *testing.T) {
 	bus := newFakeBus()
-	out, err := addOnServices{pubsub: bus, repo: &fakeAddOnRepo{}}.events(context.Background())
+	out, err := (&addOnServices{pubsub: bus, repo: &fakeAddOnRepo{}}).events(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestAddOnEventsEnd(t *testing.T) {
 	// Nobody reads: the buffer fills, and the reader waits on it.
 	bus = newFakeBus()
 	ctx, cancel := context.WithCancel(context.Background())
-	out, err = addOnServices{pubsub: bus, repo: &fakeAddOnRepo{}}.events(ctx)
+	out, err = (&addOnServices{pubsub: bus, repo: &fakeAddOnRepo{}}).events(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestAddOnEventsEnd(t *testing.T) {
 
 	bus = newFakeBus()
 	bus.subErr = errors.New("no bus")
-	if _, err := (addOnServices{pubsub: bus}).events(context.Background()); !errors.Is(err, bus.subErr) {
+	if _, err := (&addOnServices{pubsub: bus}).events(context.Background()); !errors.Is(err, bus.subErr) {
 		t.Errorf("a bus that refuses = %v", err)
 	}
 }
@@ -301,7 +301,7 @@ func TestAddOnSnapshots(t *testing.T) {
 		return addon.Event{Resource: r.String(), ResourceID: id, UserID: 7, WorkspaceID: 5}
 	}
 	repo := &fakeAddOnRepo{ws: model.Workspace{UserID: 7, Name: "ws", Icon: "data:icon"}}
-	s := addOnServices{repo: repo}
+	s := &addOnServices{repo: repo}
 
 	key, v, err := s.snapshot(ctx, ev(entity.ResourceTask, 3))
 	if tv, ok := v.(view.Task); err != nil || key != "task" || !ok || tv.ID != monoflake.ID(3).String() || tv.Title != "t" {
@@ -351,11 +351,11 @@ func TestAddOnSnapshotsOfWhatCannotBeRead(t *testing.T) {
 	for _, r := range []entity.ResourceType{entity.ResourceTask, entity.ResourceMessage, entity.ResourceWorkspace, entity.ResourcePano, entity.ResourceSession} {
 		e := addon.Event{Resource: r.String(), ResourceID: 6, UserID: 7}
 		// Gone by now: no snapshot, and no error.
-		s := addOnServices{repo: &fakeAddOnRepo{err: entity.ErrNotFound}}
+		s := &addOnServices{repo: &fakeAddOnRepo{err: entity.ErrNotFound}}
 		if key, v, err := s.snapshot(ctx, e); err != nil || key != "" || v != nil {
 			t.Errorf("%s gone = %q, %+v, %v", r, key, v, err)
 		}
-		s = addOnServices{repo: &fakeAddOnRepo{err: failing}}
+		s = &addOnServices{repo: &fakeAddOnRepo{err: failing}}
 		if key, v, err := s.snapshot(ctx, e); !errors.Is(err, failing) || key != "" || v != nil {
 			t.Errorf("%s failing = %q, %+v, %v", r, key, v, err)
 		}
@@ -365,7 +365,7 @@ func TestAddOnSnapshotsOfWhatCannotBeRead(t *testing.T) {
 func TestAddOnWorkspace(t *testing.T) {
 	ctx := context.Background()
 	repo := &fakeAddOnRepo{ws: model.Workspace{UserID: 7, Name: "fork", ForkOfID: 4, Icon: "data:x"}}
-	s := addOnServices{repo: repo}
+	s := &addOnServices{repo: repo}
 	if w, err := s.workspace(ctx, 5); err != nil || w != (addon.Workspace{ID: 5, UserID: 7, Name: "fork", ForkOfID: 4}) {
 		t.Errorf("workspace = %+v, %v", w, err)
 	}
@@ -398,11 +398,11 @@ func TestAddOnEmail(t *testing.T) {
 	ctx := context.Background()
 	repo := &fakeAddOnRepo{userEmail: "ada@example.com"}
 	// No mailer: the server sends no email, and that is no error.
-	if err := (addOnServices{repo: repo}).email(ctx, 7, "s", "b"); err != nil {
+	if err := (&addOnServices{repo: repo}).email(ctx, 7, "s", "b"); err != nil {
 		t.Errorf("no mailer = %v", err)
 	}
 	m := &fakeMailer{}
-	s := addOnServices{repo: repo, mailer: m}
+	s := &addOnServices{repo: repo, mailer: m}
 	if err := s.email(ctx, 7, "Turned off", "body"); err != nil || len(m.sent) != 1 ||
 		!slices.Equal(m.sent[0].To, []string{"ada@example.com"}) || m.sent[0].Subject != "Turned off" || m.sent[0].Body != "body" {
 		t.Errorf("sent %+v, %v", m.sent, err)
@@ -477,7 +477,7 @@ func TestAddOnLockUser(t *testing.T) {
 }
 
 func TestAddOnSealAndOpen(t *testing.T) {
-	s := addOnServices{tokenKey: "0123456789abcdef0123456789abcdef"}
+	s := &addOnServices{tokenKey: "0123456789abcdef0123456789abcdef"}
 	sealed, err := s.seal("whsec_x")
 	if err != nil || sealed == "whsec_x" {
 		t.Fatalf("seal = %q, %v", sealed, err)
@@ -488,7 +488,7 @@ func TestAddOnSealAndOpen(t *testing.T) {
 	if _, err := s.open("no-nonce"); err == nil {
 		t.Error("opened what was never sealed")
 	}
-	if _, err := (addOnServices{tokenKey: "short"}).seal("x"); err == nil {
+	if _, err := (&addOnServices{tokenKey: "short"}).seal("x"); err == nil {
 		t.Error("sealed with a key too short")
 	}
 }
@@ -600,7 +600,7 @@ func TestAddOnEmit(t *testing.T) {
 // on the CRUD bus.
 func TestAddOnCount(t *testing.T) {
 	bus := newFakeBus()
-	s := addOnServices{pubsub: bus}
+	s := &addOnServices{pubsub: bus}
 	s.count(context.Background(), "notes", addon.Count{Action: "add", UserID: 7, WorkspaceID: 5, Actor: "human"})
 	s.count(entity.WithOrigin(context.Background(), entity.OriginMCP), "notes", addon.Count{Action: "sync"})
 	s.count(context.Background(), "notes", addon.Count{Action: "push", Outcome: "failed", NotStored: true})
@@ -717,7 +717,7 @@ func TestAddOnAgentNames(t *testing.T) {
 // An add-on reads the reset log, to move its rows by a reset it missed.
 func TestAddOnWorkspaceIDResets(t *testing.T) {
 	repo := &fakeAddOnRepo{}
-	s := addOnServices{repo: repo}
+	s := &addOnServices{repo: repo}
 	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	got, err := s.workspaceIDResets(context.Background(), since)
 	if err != nil || len(got) != 1 || got[0] != (addon.WorkspaceIDReset{OldID: 1, NewID: 2, UserID: 3, At: since}) {

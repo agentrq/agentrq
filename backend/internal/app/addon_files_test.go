@@ -19,7 +19,7 @@ import (
 // S3 when it is there; none when it names none.
 func TestAddOnFiles(t *testing.T) {
 	dir := t.TempDir()
-	s := addOnServices{cfg: Config{ConfigSvc: newYAMLConfig(t, "{}")}, storageDir: dir}
+	s := &addOnServices{cfg: Config{ConfigSvc: newYAMLConfig(t, "{}")}, storageDir: dir}
 
 	if f, err := s.files(addon.AddOn{Name: "plain"}); err != nil || f != nil {
 		t.Fatalf("no kind named: %v, %v", f, err)
@@ -59,7 +59,7 @@ func TestAddOnFiles(t *testing.T) {
 	old := newS3
 	t.Cleanup(func() { newS3 = old })
 	newS3 = func(s3.Params) (s3.Service, error) { return fakeS3{}, nil }
-	onS3 := addOnServices{cfg: Config{ConfigSvc: newYAMLConfig(t, "skills: {storage: s3}")}, storageDir: dir}
+	onS3 := &addOnServices{cfg: Config{ConfigSvc: newYAMLConfig(t, "skills: {storage: s3}")}, storageDir: dir}
 	if f, err := onS3.files(addon.AddOn{Name: "teams", FilesLike: "skills"}); err != nil || f == nil {
 		t.Fatalf("on S3: %v, %v", f, err)
 	} else if _, ok := f.(addOnFiles).svc.(interface {
@@ -69,7 +69,7 @@ func TestAddOnFiles(t *testing.T) {
 	}
 
 	for _, doc := range []string{"skills: {storage: ftp}"} {
-		bad := addOnServices{cfg: Config{ConfigSvc: newYAMLConfig(t, doc)}, storageDir: dir}
+		bad := &addOnServices{cfg: Config{ConfigSvc: newYAMLConfig(t, doc)}, storageDir: dir}
 		if _, err := bad.files(addon.AddOn{Name: "teams", FilesLike: "skills"}); err == nil || !strings.Contains(err.Error(), "add-on teams files") {
 			t.Errorf("%s: %v", doc, err)
 		}

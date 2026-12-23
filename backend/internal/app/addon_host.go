@@ -66,6 +66,8 @@ type addOnPubSub interface {
 }
 
 // addOnServices are the server's services each add-on's host is made of.
+// Its methods take a pointer: two fields are set after the add-ons are built,
+// and a copy would read them while an add-on already runs.
 type addOnServices struct {
 	cfg Config
 	// deployment is where the server is served.
@@ -291,7 +293,7 @@ const addOnEventBuffer = 1024
 
 // events reads the bus into a buffer, and the buffer, once each event is
 // named and its workspace known, into the add-on's channel.
-func (s addOnServices) events(ctx context.Context) (<-chan addon.Event, error) {
+func (s *addOnServices) events(ctx context.Context) (<-chan addon.Event, error) {
 	res, err := s.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD})
 	if err != nil {
 		return nil, err
@@ -342,7 +344,7 @@ func (s addOnServices) events(ctx context.Context) (<-chan addon.Event, error) {
 
 // toAddOnEvent is a bus event as an add-on reads it. A person's Pano edit
 // names no workspace: it is given the doc's.
-func (s addOnServices) toAddOnEvent(ctx context.Context, ev entity.CRUDEvent) (addon.Event, error) {
+func (s *addOnServices) toAddOnEvent(ctx context.Context, ev entity.CRUDEvent) (addon.Event, error) {
 	wsID := ev.WorkspaceID
 	if wsID == 0 && ev.ResourceType == entity.ResourcePano {
 		id, err := s.repo.PanoDocWorkspace(ctx, ev.UserID, ev.ResourceID)
@@ -378,7 +380,7 @@ func actorOf(name string) entity.Actor {
 
 // snapshot reads the resource an event is about, as the REST API returns
 // it; an empty key when it names none, or it is gone.
-func (s addOnServices) snapshot(ctx context.Context, e addon.Event) (string, any, error) {
+func (s *addOnServices) snapshot(ctx context.Context, e addon.Event) (string, any, error) {
 	key, v, err := s.readSnapshot(ctx, e)
 	if errors.Is(err, entity.ErrNotFound) {
 		// Gone by now, as a deleted task is: the event names its id.
@@ -390,7 +392,7 @@ func (s addOnServices) snapshot(ctx context.Context, e addon.Event) (string, any
 	return key, v, nil
 }
 
-func (s addOnServices) readSnapshot(ctx context.Context, e addon.Event) (string, any, error) {
+func (s *addOnServices) readSnapshot(ctx context.Context, e addon.Event) (string, any, error) {
 	if e.ResourceID == 0 {
 		return "", nil, nil
 	}
@@ -433,7 +435,7 @@ func (s addOnServices) readSnapshot(ctx context.Context, e addon.Event) (string,
 }
 
 // workspace reads a workspace, whoever owns it.
-func (s addOnServices) workspace(ctx context.Context, id int64) (addon.Workspace, error) {
+func (s *addOnServices) workspace(ctx context.Context, id int64) (addon.Workspace, error) {
 	w, err := s.repo.SystemGetWorkspace(ctx, id)
 	if errors.Is(err, entity.ErrNotFound) || err == nil && w.UserID == 0 {
 		return addon.Workspace{}, addon.ErrNotFound
@@ -446,7 +448,7 @@ func (s addOnServices) workspace(ctx context.Context, id int64) (addon.Workspace
 
 // email sends an account a plain text email, when the server sends email
 // and the account has an address.
-func (s addOnServices) email(ctx context.Context, userID int64, subject, body string) error {
+func (s *addOnServices) email(ctx context.Context, userID int64, subject, body string) error {
 	if s.mailer == nil {
 		return nil
 	}
@@ -479,7 +481,7 @@ func lockUser(tx *gorm.DB, userID int64) error {
 }
 
 // seal encrypts a secret with the server's key, its nonce in front.
-func (s addOnServices) seal(plain string) (string, error) {
+func (s *addOnServices) seal(plain string) (string, error) {
 	sealed, nonce, err := security.Encrypt(plain, s.tokenKey)
 	if err != nil {
 		return "", err
@@ -488,7 +490,7 @@ func (s addOnServices) seal(plain string) (string, error) {
 }
 
 // open decrypts what seal sealed.
-func (s addOnServices) open(stored string) (string, error) {
+func (s *addOnServices) open(stored string) (string, error) {
 	nonce, sealed, ok := strings.Cut(stored, ":")
 	if !ok {
 		return "", errNotSealed
@@ -498,7 +500,7 @@ func (s addOnServices) open(stored string) (string, error) {
 
 // count counts an add-on's action as the server's addon action, under its
 // label.
-func (s addOnServices) count(ctx context.Context, name string, c addon.Count) {
+func (s *addOnServices) count(ctx context.Context, name string, c addon.Count) {
 	origin := entity.GetOrigin(ctx)
 	if origin == entity.OriginInvalid {
 		origin = entity.OriginAPI
