@@ -94,6 +94,10 @@ pseudo-terminals, and streams them to the browser.
   `~/.agentrq/<id>`, because only the machine knows its home. The write check
   is what turns a read-only folder into "the folder is not set for this
   workspace" instead of a `.mcp.json` error.
+- **Only `~/.agentrq/<workspace id>` is trusted for the person** (`trustOwnFolder`,
+  every launch, only in the agent being started). Cursor refuses a session in a
+  folder nobody trusted and Gemini silently gets no tools; any other folder may
+  hold code the person has not vetted, so widening the match trusts it for them.
 - **A profile sees and drives only its own sessions.** Profiles share one
   supervisor but may belong to different accounts or servers, so `Running`,
   `Expect`, input, resize and kill all take the profile; by id alone a server

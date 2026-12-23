@@ -89,33 +89,44 @@ func inheritTrust(env []string, home, from, dir, top string) (agents []string, e
 // makes of a trusted folder. Every folder from dir up to top is looked at,
 // since Cursor also wants the one holding the project's .cursor trusted.
 func inheritCursorTrust(env []string, home, from, dir, top string) (bool, error) {
-	data := strings.TrimSpace(envValue(env, "CURSOR_DATA_DIR"))
-	if data == "" {
-		data = filepath.Join(home, ".cursor")
-	}
-	projects := filepath.Join(data, "projects")
+	projects := cursorProjects(env, home)
 	home = realPath(home)
 
 	wrote := false
 	for ; within(top, dir); from, dir = filepath.Dir(from), filepath.Dir(dir) {
 		if cursorTrusts(projects, home, from) && !cursorTrusts(projects, home, dir) {
-			marker := cursorMarker(projects, dir)
-			body, _ := json.MarshalIndent(map[string]string{ // strings: cannot fail
-				"trustedAt":           time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
-				"workspacePath":       dir,
+			if err := writeCursorMarker(projects, dir, map[string]string{
 				"trustMethod":         "inherited",
 				"sourceWorkspacePath": from,
-			}, "", "  ")
-			if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
-				return wrote, fmt.Errorf("supervisor: cursor trust: %w", err)
-			}
-			if err := writePrivate(filepath.Dir(marker), marker, ".workspace-trusted-*", body); err != nil {
+			}); err != nil {
 				return wrote, err
 			}
 			wrote = true
 		}
 	}
 	return wrote, nil
+}
+
+// cursorProjects is the folder Cursor keeps its projects' records in.
+func cursorProjects(env []string, home string) string {
+	data := strings.TrimSpace(envValue(env, "CURSOR_DATA_DIR"))
+	if data == "" {
+		data = filepath.Join(home, ".cursor")
+	}
+	return filepath.Join(data, "projects")
+}
+
+// writeCursorMarker trusts dir in Cursor, how saying in Cursor's own words
+// where the trust came from.
+func writeCursorMarker(projects, dir string, how map[string]string) error {
+	marker := cursorMarker(projects, dir)
+	how["trustedAt"] = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	how["workspacePath"] = dir
+	body, _ := json.MarshalIndent(how, "", "  ") // strings: cannot fail
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+		return fmt.Errorf("supervisor: cursor trust: %w", err)
+	}
+	return writePrivate(filepath.Dir(marker), marker, ".workspace-trusted-*", body)
 }
 
 // cursorTrusts is Cursor's own rule: the folder was trusted, or one above it
@@ -144,6 +155,22 @@ func cursorMarker(projects, dir string) string {
 // inheritGeminiTrust adds dir to Gemini's list of trusted folders when from is
 // trusted there. A rule that already covers dir is the person's, either way.
 func inheritGeminiTrust(env []string, home, from, dir string) (bool, error) {
+	path := geminiList(env, home)
+
+	trustMu.Lock()
+	defer trustMu.Unlock()
+	rules, err := readGeminiRules(path)
+	if err != nil {
+		return false, err
+	}
+	if level := geminiRule(rules, from); level != geminiTrustFolder && level != geminiTrustParent {
+		return false, nil
+	}
+	return addGeminiRule(path, rules, dir)
+}
+
+// geminiList is the file Gemini keeps its trusted folders in.
+func geminiList(env []string, home string) string {
 	path := envValue(env, "GEMINI_CLI_TRUSTED_FOLDERS_PATH")
 	if path == "" {
 		if custom := envValue(env, "GEMINI_CLI_HOME"); custom != "" {
@@ -152,30 +179,39 @@ func inheritGeminiTrust(env []string, home, from, dir string) (bool, error) {
 		path = filepath.Join(home, ".gemini", "trustedFolders.json")
 	}
 	// A link to a dotfiles folder stays one.
-	path = realPath(path)
+	return realPath(path)
+}
 
-	trustMu.Lock()
-	defer trustMu.Unlock()
+// readGeminiRules reads Gemini's list, empty when there is none yet.
+func readGeminiRules(path string) (map[string]string, error) {
+	rules := map[string]string{}
 	body, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return rules, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("supervisor: gemini trust: %w", err)
+		return nil, fmt.Errorf("supervisor: gemini trust: %w", err)
 	}
 	// One with comments in it is refused here rather than written without them.
-	rules := map[string]string{}
 	if err := json.Unmarshal(body, &rules); err != nil {
-		return false, fmt.Errorf("supervisor: gemini trust: %s: %w", path, err)
+		return nil, fmt.Errorf("supervisor: gemini trust: %s: %w", path, err)
 	}
-	if level := geminiRule(rules, from); level != geminiTrustFolder && level != geminiTrustParent {
-		return false, nil
+	if rules == nil { // the file says null
+		rules = map[string]string{}
 	}
+	return rules, nil
+}
+
+// addGeminiRule trusts dir in Gemini's list, unless a rule already covers it.
+func addGeminiRule(path string, rules map[string]string, dir string) (bool, error) {
 	if geminiRule(rules, dir) != "" {
 		return false, nil
 	}
 	rules[dir] = geminiTrustFolder
-	body, _ = json.MarshalIndent(rules, "", "  ") // strings: cannot fail
+	body, _ := json.MarshalIndent(rules, "", "  ") // strings: cannot fail
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return false, fmt.Errorf("supervisor: gemini trust: %w", err)
+	}
 	if err := writePrivate(filepath.Dir(path), path, ".trustedFolders-*.json", body); err != nil {
 		return false, err
 	}
