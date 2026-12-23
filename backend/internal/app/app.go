@@ -570,12 +570,13 @@ func New(cfg Config) (*App, error) {
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
 	})
+	// Before Git Sync, whose workers call the add-ons.
+	addOnSvc.workspaces = crudCtrl
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
 		return nil, fmt.Errorf("git sync: %w", err)
 	}
-	addOnSvc.workspaces = crudCtrl
 	hookCtrl := hook.New(hook.Params{
 		Repository: repo,
 		Storage:    hookStorageSvc,

@@ -74,7 +74,7 @@ func addOnEventType(e entity.CRUDEvent) string {
 
 // Emit publishes an add-on's event on the bus, as the server's own code
 // that makes one does.
-func (s addOnServices) Emit(ctx context.Context, e addon.Event) error {
+func (s *addOnServices) Emit(ctx context.Context, e addon.Event) error {
 	return addonevent.Publish(ctx, s.pubsub, e)
 }
 
