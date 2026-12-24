@@ -20,8 +20,9 @@ import (
 )
 
 // registerAccountRoutes serves what holds in every workspace of an account:
-// its settings, its own presets, and the download of all its data. The preset handlers are the workspace
-// ones; with no :id in the path they work on the account's.
+// its settings, its own presets, the download of all its data and its
+// deletion. The preset handlers are the workspace ones; with no :id in the
+// path they work on the account's.
 func (h *handler) registerAccountRoutes() {
 	r := h.router.Group("/account")
 	r.Get("/settings", h.getAccountSettings())
@@ -31,6 +32,40 @@ func (h *handler) registerAccountRoutes() {
 	r.Put("/presets/:name", h.updateWorkspacePreset())
 	r.Delete("/presets/:name", h.deleteWorkspacePreset())
 	r.Get("/export", h.exportAccountData())
+	r.Delete("", h.deleteAccount())
+}
+
+// deleteAccount deletes the signed-in person's account, with everything it
+// owns, and signs them out. Its other sessions and its agents are refused by
+// the token service from then on; the connections open here are closed.
+func (h *handler) deleteAccount() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToDeleteAccountRequestEntity(c)
+		if rq == nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		rq.UserID = c.Locals("user_id").(string)
+		ctx, cancel := newContext(c)
+		defer cancel()
+		rs, err := h.crud.DeleteAccount(ctx, *rq)
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		if h.machineRegistry != nil {
+			for _, id := range rs.MachineIDs {
+				h.machineRegistry.Drop(id)
+			}
+		}
+		for _, id := range rs.WorkspaceIDs {
+			h.mcpManager.Remove(id)
+		}
+		h.clearSession(c)
+		return c.SendStatus(http.StatusNoContent)
+	}
 }
 
 // exportAccountData answers everything the account owns as a gzipped JSON

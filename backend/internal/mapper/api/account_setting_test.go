@@ -24,6 +24,13 @@ func TestAccountSettingsRequests(t *testing.T) {
 	})
 }
 
+func TestDeleteAccountRequest(t *testing.T) {
+	checkRequest(t, "/account", FromHTTPRequestToDeleteAccountRequestEntity, []requestCase[entity.DeleteAccountRequest]{
+		{name: "what was typed", target: "/account", body: `{"confirmation":"DELETE ALL MY DATA"}`, want: &entity.DeleteAccountRequest{Confirmation: "DELETE ALL MY DATA"}},
+		{name: "a body that is not JSON", target: "/account", body: `{`},
+	})
+}
+
 func TestAccountSettingsResponse(t *testing.T) {
 	checkResponse(t, FromAccountSettingsResponseEntityToHTTPResponse(&entity.AccountSettingsResponse{Settings: entity.AccountSettings{entity.SettingsDisplay: {entity.SettingTimeFormat: "browser"}}}),
 		view.AccountSettingsResponse{Settings: view.AccountSettings{Display: view.DisplaySettings{TimeFormat: "browser"}}})

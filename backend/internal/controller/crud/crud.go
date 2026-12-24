@@ -39,6 +39,9 @@ type (
 		// PanoStorage holds Pano docs and their files. Nil falls back to
 		// Storage.
 		PanoStorage storage.Service
+		// HookStorage holds hook modules, which the hook controller writes:
+		// a deleted account's are removed from it. Nil removes none.
+		HookStorage storage.Service
 		// LoginIconStorage holds sign-in providers' icons. Nil serves none.
 		LoginIconStorage storage.Service
 		// AvatarStorage holds sign-in pictures, written by Avatars. Nil
@@ -99,6 +102,9 @@ type (
 		// Region is the one this server is in, where an account is made only
 		// for who chose it; empty without regions.
 		Region string
+		// AccountDeleted hears of an account deleted here, as soon as it is:
+		// its tokens stop working. Nil tells nobody.
+		AccountDeleted func(userID int64)
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -121,6 +127,7 @@ type (
 		PresetController
 		AccountSettingsController
 		AccountExportController
+		AccountDeletionController
 		SkillController
 		GitHubController
 		GitLabController
@@ -155,6 +162,7 @@ type (
 
 		skillStorage storage.Service
 		panoStorage  storage.Service
+		hookStorage  storage.Service
 		// loginIconStorage is read by the public file route only; the
 		// admin page writes it through the loginicon controller.
 		loginIconStorage storage.Service
@@ -184,6 +192,10 @@ type (
 		gitLegacyBy    string
 		gitSyncAddOns  []*GitSyncAddOn
 		addOns         AddOns
+
+		accountDeleted func(userID int64)
+		// detach runs work a request does not wait for; a test waits.
+		detach func(func())
 	}
 
 	// MemoryPeers lists the workspaces whose memory userID's workspace
@@ -212,6 +224,7 @@ func New(p Params) Controller {
 
 		skillStorage:     skillStorage,
 		panoStorage:      panoStorage,
+		hookStorage:      p.HookStorage,
 		loginIconStorage: p.LoginIconStorage,
 		avatarStorage:    p.AvatarStorage,
 		skillImport:      p.SkillImport,
@@ -231,6 +244,8 @@ func New(p Params) Controller {
 		addOns:           p.AddOns,
 		license:          p.License,
 		region:           p.Region,
+		accountDeleted:   p.AccountDeleted,
+		detach:           func(f func()) { go f() },
 	}
 }
 

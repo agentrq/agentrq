@@ -318,6 +318,13 @@ type Repository interface {
 	SystemGetTask(ctx context.Context, id int64) (model.Task, error)
 	SystemGetMessage(ctx context.Context, id int64) (model.Message, error)
 	SystemGetUser(ctx context.Context, id int64) (model.User, error)
+
+	// Account deletion
+	DeleteAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error)
+	ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error)
+	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
+	ListAccountsDeletedBefore(ctx context.Context, before time.Time) ([]int64, error)
+	PurgeDeletedAccount(ctx context.Context, userID int64, before time.Time) (bool, error)
 	SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
@@ -1629,17 +1636,22 @@ type storedAttachment struct {
 // GetWorkspaceAttachments lists the attachments of every task in a workspace
 // and of its messages, each with the task it belongs to.
 func (r *repository) GetWorkspaceAttachments(ctx context.Context, workspaceID int64) ([]model.TaskAttachment, error) {
+	return workspaceAttachments(r.conn(ctx), workspaceID)
+}
+
+// workspaceAttachments is GetWorkspaceAttachments on db, a transaction or not.
+func workspaceAttachments(db *gorm.DB, workspaceID int64) ([]model.TaskAttachment, error) {
 	type row struct {
 		TaskID      int64
 		Attachments string
 	}
 	var rows []row
-	if err := r.conn(ctx).Model(&model.Task{}).Select("id AS task_id, attachments").
+	if err := db.Model(&model.Task{}).Select("id AS task_id, attachments").
 		Where("workspace_id = ?", workspaceID).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	var msgRows []row
-	if err := r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, messages.attachments").
+	if err := db.Model(&model.Message{}).Select("messages.task_id, messages.attachments").
 		Joins("JOIN tasks ON tasks.id = messages.task_id").
 		Where("tasks.workspace_id = ?", workspaceID).Scan(&msgRows).Error; err != nil {
 		return nil, err
@@ -2170,9 +2182,17 @@ func (r *repository) CountAccountsWithEmails(ctx context.Context, emails []strin
 	return n, err
 }
 
+// UpdateUser writes an account's profile, or is ErrNotFound when the account
+// is gone. Never Save: finding no row, it inserts one, so a sign-in under way
+// while the account was deleted would bring it back, email and all.
 func (r *repository) UpdateUser(ctx context.Context, u model.User) (model.User, error) {
-	if err := r.conn(ctx).Save(&u).Error; err != nil {
-		return model.User{}, err
+	res := r.conn(ctx).Model(&model.User{}).Where("id = ?", u.ID).
+		UpdateColumns(map[string]any{"email": u.Email, "name": u.Name, "picture": u.Picture, "updated_at": u.UpdatedAt})
+	if res.Error != nil {
+		return model.User{}, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return model.User{}, ErrNotFound
 	}
 	return u, nil
 }

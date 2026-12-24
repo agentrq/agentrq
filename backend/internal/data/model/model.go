@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 type (
@@ -762,9 +763,14 @@ type (
 		ID        int64 `gorm:"primaryKey;autoIncrement:false"`
 		CreatedAt time.Time
 		UpdatedAt time.Time
-		Email     string `gorm:"type:varchar(255);uniqueIndex"`
-		Name      string `gorm:"type:varchar(255)"`
-		Picture   string `gorm:"type:text"`
+		// Email is at most 255 characters, plus DeletedEmail's prefix.
+		Email   string `gorm:"type:varchar(320);uniqueIndex"`
+		Name    string `gorm:"type:varchar(255)"`
+		Picture string `gorm:"type:text"`
+		// DeletedAt is null until the account is deleted, and never changes
+		// after. Being gorm's type, it keeps a deleted account out of every
+		// query that does not ask for it with Unscoped.
+		DeletedAt gorm.DeletedAt `gorm:"index:idx_users_deleted_at"`
 	}
 
 	// SlackWorkspaceLink stores the Slack channel assigned to a workspace.
@@ -1098,6 +1104,8 @@ const (
 	// An add-on's own action; which one is on Prometheus only, as its
 	// sub-action. Emitted by the backend.
 	ActionIDAddOn
+	// An account deleted: counted on Prometheus, never stored.
+	ActionIDAccountDelete
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

@@ -45,6 +45,7 @@ func FromErrorToStatus(err error) (int, string) {
 	var a2uiErr *entity.A2uiActionError
 	var handOffErr *entity.HandOffError
 	var exportErr *entity.AccountExportThrottled
+	var deletionErr *entity.AccountDeletionError
 	var triggerErr *entity.TriggerError
 	var adminErr *entity.AppAdminError
 	if errors.Is(err, entity.ErrLicenseUserLimit) {
@@ -103,6 +104,9 @@ func FromErrorToStatus(err error) (int, string) {
 	} else if errors.As(err, &settingsErr) {
 		code = http.StatusUnprocessableEntity
 		msg = settingsErr.Message
+	} else if errors.As(err, &deletionErr) {
+		code = http.StatusUnprocessableEntity
+		msg = deletionErr.Message
 	} else if errors.As(err, &a2uiErr) {
 		code = http.StatusUnprocessableEntity
 		if a2uiErr.Conflict {

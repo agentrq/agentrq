@@ -204,3 +204,27 @@ func TestStateAndConsentWorkOnlyInTheirRegion(t *testing.T) {
 		}
 	}
 }
+
+// Once the account is deleted, none of its tokens works, whatever its kind;
+// another account's still do.
+func TestNoTokenOutlivesItsAccount(t *testing.T) {
+	deleted := map[string]bool{}
+	s := NewTokenService(TokenConfig{APISecret: "one-api", MCPSecret: "one-mcp", Region: usRegion, AccountDeleted: func(id string) bool { return deleted[id] }}).(*tokenService)
+	for name, k := range tokenKinds {
+		t.Run(name, func(t *testing.T) {
+			clear(deleted)
+			tok, err := k.mint(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deleted["another"] = true
+			if _, err := k.read(s, tok); err != nil {
+				t.Fatalf("refused while its account is there: %v", err)
+			}
+			deleted["u"] = true
+			if _, err := k.read(s, tok); !errors.Is(err, ErrAccountDeleted) {
+				t.Errorf("err = %v, want ErrAccountDeleted", err)
+			}
+		})
+	}
+}

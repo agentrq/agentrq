@@ -35,6 +35,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/clusteraccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterstatus"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/deletedaccounts"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
@@ -212,6 +213,9 @@ type (
 			// How many times one account may download its data in any 24
 			// hours; 0 is no cap.
 			MaxExportsPerDay int `yaml:"maxExportsPerDay"`
+			// DeletedRetention is how long the row of a deleted account,
+			// its email marked as deleted, is kept: 1y, or 90d.
+			DeletedRetention string `yaml:"deletedRetention"`
 		} `yaml:"account"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -500,10 +504,15 @@ func New(cfg Config) (*App, error) {
 		clusterStats = newClusterMetrics(metricsRegisterer)
 		clusterNodeLeaseMetrics(clusterStats, lease)
 	}
+	deletedAccounts, deletedRetention, err := newDeletedAccounts(appCtx, repo, cfg.Account.DeletedRetention)
+	if err != nil {
+		return nil, err
+	}
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
-		APISecret: cfg.Auth.APIJWTSecret,
-		MCPSecret: cfg.Auth.MCPJWTSecret,
-		Region:    tokenRegion(hostsConfig(cfg, deployment)),
+		APISecret:      cfg.Auth.APIJWTSecret,
+		MCPSecret:      cfg.Auth.MCPJWTSecret,
+		Region:         tokenRegion(hostsConfig(cfg, deployment)),
+		AccountDeleted: deletedAccounts.Has,
 	})
 
 	rateLimiter, gitSyncDelay := svclimit.New(), time.Duration(0)
@@ -572,6 +581,8 @@ func New(cfg Config) (*App, error) {
 		AddOns:             addOnCrud(addOns),
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
+		HookStorage:        hookStorageSvc,
+		AccountDeleted:     deletedAccounts.Add,
 	})
 	// Before Git Sync, whose workers call the add-ons.
 	addOnSvc.workspaces = crudCtrl
@@ -601,6 +612,7 @@ func New(cfg Config) (*App, error) {
 	moveLegacySkills(context.Background(), crudCtrl)
 	startPanoSweep(appCtx, crudCtrl, panoSweepInterval, sweepJitter)
 	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
+	deletedAccounts.Start(appCtx, crudCtrl.ClearDeletedAccount)
 	go backfillPanoDocTasks(appCtx, repo, crudCtrl)
 
 	// ── Scheduler ─────────────────────────────────────────────────────────────
@@ -916,7 +928,8 @@ func New(cfg Config) (*App, error) {
 			Repository: appadminsrepo.New(db), IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			CallbackURL: cfg.App.BaseURL + handlerapi.AdminOIDCCallbackPath,
 		}),
-		OAuth2Logins: oauth2Logins,
+		OAuth2Logins:            oauth2Logins,
+		DeletedAccountRetention: deletedRetention,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api handler: %w", err)
@@ -1552,7 +1565,8 @@ func checkLimits(cfg Config) error {
 	case cfg.Account.MaxExportsPerDay < 0:
 		return fmt.Errorf("account.maxExportsPerDay: %d is negative", cfg.Account.MaxExportsPerDay)
 	}
-	return nil
+	_, err := deletedaccounts.ParseRetention(cfg.Account.DeletedRetention)
+	return err
 }
 
 // effectiveCookieSecure is the auth cookie's Secure flag: app.cookieSecure

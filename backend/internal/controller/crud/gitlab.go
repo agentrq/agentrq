@@ -137,15 +137,21 @@ func (c *controller) DisconnectGitLab(ctx context.Context, req entity.Disconnect
 	if err := c.repository.DeleteGitLabConnection(ctx, uid); err != nil {
 		return err
 	}
+	c.revokeGitLab(ctx, row)
+	return nil
+}
+
+// revokeGitLab asks GitLab to revoke the token of a connection already
+// forgotten here. One made to another host than the server's now is left.
+func (c *controller) revokeGitLab(ctx context.Context, row model.GitLabConnection) {
 	if !c.gitlabEnabled() || row.Host != c.gitlabHost() {
-		return nil
+		return
 	}
 	if refresh, err := security.Decrypt(row.RefreshToken, c.tokenKey, row.RefreshNonce); err == nil {
 		if err := c.gitlabApp.Revoke(ctx, refresh); err != nil {
 			zlog.Warn().Err(err).Msg("[skills] revoke GitLab token")
 		}
 	}
-	return nil
 }
 
 // sealGitLabToken puts tok in row, encrypted.

@@ -1,0 +1,103 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/deletedaccounts"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+)
+
+// A server that cannot read who was deleted does not start: it would take
+// their tokens. The row's id here is one no read understands.
+func TestAServerThatCannotReadTheDeletedAccountsDoesNotStart(t *testing.T) {
+	cfg := testConfig(t)
+	db, err := gorm.Open(sqlite.Open(filepath.Join(cfg.Storage.StorageDir, "agentrq.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE users (id bigint, email varchar(320), name varchar(255), picture text, created_at datetime, updated_at datetime, deleted_at datetime, PRIMARY KEY (id))").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO users (id, email, deleted_at) VALUES ('unreadable', 'x', ?)", time.Now().UTC()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
+	if _, err := New(cfg); err == nil || !strings.HasPrefix(err.Error(), "deleted accounts: ") {
+		t.Errorf("New = %v, want it to say it cannot read the deleted accounts", err)
+	}
+}
+
+func TestNewDeletedAccountsRefusesARetention(t *testing.T) {
+	if _, _, err := newDeletedAccounts(t.Context(), nil, "1d"); err == nil || !strings.HasPrefix(err.Error(), deletedaccounts.ErrRetention.Error()) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Over the whole server: an account deleted before the start is refused, and
+// one deleted now is refused from its next request, its workspace gone.
+func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
+	cfg := testConfig(t)
+	db, err := gorm.Open(sqlite.Open(filepath.Join(cfg.Storage.StorageDir, "agentrq.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []model.User{{ID: 5, Email: "x", DeletedAt: gorm.DeletedAt{Time: time.Now().UTC(), Valid: true}}, {ID: 6, Email: "ada@example.com", Name: "Ada"}} {
+		if err := db.Create(&u).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+		if err := a.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	if code, _ := signedIn(t, a, 5, "GET", "/api/v1/auth/user", nil); code != 401 {
+		t.Errorf("an account deleted before the start: %d, want 401", code)
+	}
+	if code, body := signedIn(t, a, 6, "GET", "/api/v1/auth/user", nil); code != 200 || !strings.Contains(body, `"deletedAccountRetentionDays":365`) {
+		t.Fatalf("GET /auth/user = %d %s", code, body)
+	}
+	if code, body := signedIn(t, a, 6, "POST", "/api/v1/workspaces", map[string]any{"workspace": map[string]any{"name": "site"}}); code != 201 {
+		t.Fatalf("create a workspace: %d %s", code, body)
+	}
+	if code, _ := signedIn(t, a, 6, "DELETE", "/api/v1/account", map[string]any{"confirmation": "delete"}); code != 422 {
+		t.Errorf("a wrong sentence: %d, want 422", code)
+	}
+	if code, body := signedIn(t, a, 6, "DELETE", "/api/v1/account", map[string]any{"confirmation": "DELETE ALL MY DATA"}); code != 204 {
+		t.Fatalf("DELETE /account = %d %s", code, body)
+	}
+	if code, _ := signedIn(t, a, 6, "GET", "/api/v1/workspaces", nil); code != 401 {
+		t.Errorf("a session of the deleted account: %d, want 401", code)
+	}
+	var left int64
+	if err := db.Model(&model.Workspace{}).Where("user_id = ?", 6).Count(&left).Error; err != nil || left != 0 {
+		t.Errorf("%d workspaces left, %v", left, err)
+	}
+	var u model.User
+	if err := db.Unscoped().First(&u, 6).Error; err != nil || u.Email != model.DeletedEmail(6, "ada@example.com") || u.Name != "" || !u.DeletedAt.Valid {
+		t.Errorf("the row kept: %+v, %v", u, err)
+	}
+}

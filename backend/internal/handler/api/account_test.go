@@ -10,16 +10,21 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/gofiber/fiber/v3"
 )
 
 type accountCrud struct {
 	presetCrud
+	deleteErr         error
+	sawDeleteAccount  entity.DeleteAccountRequest
 	settingsErr       error
 	sawGetSettings    entity.GetAccountSettingsRequest
 	sawUpdateSettings entity.UpdateAccountSettingsRequest
@@ -39,6 +44,14 @@ func (a *accountCrud) UpdateAccountSettings(_ context.Context, req entity.Update
 		return nil, a.settingsErr
 	}
 	return &entity.AccountSettingsResponse{Settings: req.Settings}, nil
+}
+
+func (a *accountCrud) DeleteAccount(_ context.Context, req entity.DeleteAccountRequest) (*entity.DeleteAccountResponse, error) {
+	a.sawDeleteAccount = req
+	if a.deleteErr != nil {
+		return nil, a.deleteErr
+	}
+	return &entity.DeleteAccountResponse{WorkspaceIDs: []int64{7, 8}, MachineIDs: []int64{9}}, nil
 }
 
 func accountRequest(t *testing.T, c crud.Controller, method, path, body string) (int, string) {
@@ -130,5 +143,64 @@ func TestAccountPresets_ReachTheControllerWithNoWorkspace(t *testing.T) {
 	}
 	if c.sawDelete != (entity.DeletePresetRequest{UserID: "user-1", Name: "standup"}) {
 		t.Errorf("delete asked for %+v", c.sawDelete)
+	}
+}
+
+// droppedConn is a machine's connection, recording that it was closed.
+type droppedConn struct {
+	machinectrl.Conn
+	closed bool
+}
+
+func (d *droppedConn) Close() error { d.closed = true; return nil }
+
+func TestDeleteAccount(t *testing.T) {
+	c := &accountCrud{}
+	mcps, conn, machines := &fakeMCPManager{}, &droppedConn{}, machinectrl.NewRegistry("one")
+	machines.Add(9, conn)
+	h := &handler{crud: c, mcpManager: mcps, machineRegistry: machines}
+	app := fiber.New()
+	app.Use(func(ctx fiber.Ctx) error {
+		ctx.Locals("user_id", "user-1")
+		return ctx.Next()
+	})
+	h.router = app.Group("")
+	h.registerAccountRoutes()
+	res, err := app.Test(httptest.NewRequest(http.MethodDelete, "/account", strings.NewReader(`{"confirmation":"DELETE ALL MY DATA"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusNoContent || c.sawDeleteAccount != (entity.DeleteAccountRequest{UserID: "user-1", Confirmation: "DELETE ALL MY DATA"}) {
+		t.Errorf("answered %d, asked for %+v", res.StatusCode, c.sawDeleteAccount)
+	}
+	if !slices.Equal(mcps.removed, []int64{7, 8}) || !conn.closed {
+		t.Errorf("closed the MCP servers of %v and the machine: %v; want 7, 8 and true", mcps.removed, conn.closed)
+	}
+	expired := 0
+	for _, k := range res.Cookies() {
+		if k.Value == "" && k.Expires.Before(time.Now()) {
+			expired++
+		}
+	}
+	if expired != 2 {
+		t.Errorf("cookies %v, want both cleared", res.Cookies())
+	}
+}
+
+func TestDeleteAccount_Refusals(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		err  error
+		want int
+		says string
+	}{
+		{`{`, nil, http.StatusUnprocessableEntity, ""},
+		{`{"confirmation":"no"}`, &entity.AccountDeletionError{Message: "Type it"}, http.StatusUnprocessableEntity, "Type it"},
+		{`{}`, entity.ErrNotFound, http.StatusNotFound, ""},
+		{`{}`, errors.New("database unavailable"), http.StatusInternalServerError, ""},
+	} {
+		if status, body := accountRequest(t, &accountCrud{deleteErr: tc.err}, http.MethodDelete, "/account", tc.body); status != tc.want || !strings.Contains(body, tc.says) {
+			t.Errorf("%s with %v: answered %d %s, want %d", tc.body, tc.err, status, body, tc.want)
+		}
 	}
 }

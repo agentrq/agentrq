@@ -867,6 +867,38 @@ paths:
                   settings: { $ref: '#/components/schemas/AccountSettings' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
+  /account:
+    delete:
+      tags: [Account]
+      summary: Delete the account
+      description: >
+        Deletes the signed-in person's account and everything it owns, for
+        good: workspaces, tasks, messages, memories, skills, Pano docs,
+        machines, connections and files. Only the email address is kept, as
+        deleted_<account id>_<email>, for account.deletedRetention, for audit
+        records. Every session and token of the account stops working, and the
+        cookies are cleared.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmation]
+              properties:
+                confirmation:
+                  type: string
+                  enum: [DELETE ALL MY DATA]
+                  description: What the person typed, exactly.
+      responses:
+        '204': { description: The account is deleted; no body. }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: The confirmation is missing or is not the sentence.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /account/export:
     get:
       tags: [Account]
@@ -3876,6 +3908,11 @@ components:
             Every origin this server's web app is served at, lowercase, the
             one it hands out first. A link at any of them is a page of the
             app; another region's origin is never among them.
+        deletedAccountRetentionDays:
+          type: integer
+          description: >-
+            Days the email address of a deleted account is kept, marked as
+            deleted, for audit records. The rest is deleted at once.
         region:
           type: object
           description: The region the account is in. Absent on a server with no regions.

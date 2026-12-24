@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -37,6 +39,9 @@ type (
 		// and returns its public link. current is the user's link now: a
 		// copy already there is not uploaded again.
 		Mirror(ctx context.Context, userID int64, src, current string) (string, error)
+		// Remove deletes the copy at link, the user's picture. A link that
+		// is not to a copy, such as a provider's own, removes nothing.
+		Remove(ctx context.Context, userID int64, link string) error
 	}
 
 	Params struct {
@@ -80,7 +85,7 @@ func (s *service) Mirror(ctx context.Context, userID int64, src, current string)
 
 	// Keyed by content, so a new picture gets a new link that no cache holds.
 	sum := sha256.Sum256(pic)
-	key := "u-" + monoflake.ID(userID).String() + "/" + hex.EncodeToString(sum[:8]) + ".png"
+	key := keyPrefix(userID) + hex.EncodeToString(sum[:8]) + ".png"
 	if link := storage.PublicURL(s.storage, key); link != "" && link == current {
 		return link, nil
 	}
@@ -92,6 +97,20 @@ func (s *service) Mirror(ctx context.Context, userID int64, src, current string)
 		return "", fmt.Errorf("storage gives pictures no public link")
 	}
 	return link, nil
+}
+
+// keyPrefix starts the key of every picture kept for a user.
+func keyPrefix(userID int64) string { return "u-" + monoflake.ID(userID).String() + "/" }
+
+// keptName is the last part of a kept picture's key, as Mirror names it.
+var keptName = regexp.MustCompile(`^[0-9a-f]{16}\.png$`)
+
+func (s *service) Remove(_ context.Context, userID int64, link string) error {
+	name := path.Base(link)
+	if !keptName.MatchString(name) {
+		return nil
+	}
+	return s.storage.Delete(keyPrefix(userID) + name)
 }
 
 func (s *service) fetch(ctx context.Context, src string) ([]byte, error) {

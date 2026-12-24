@@ -1,0 +1,374 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package base
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/datatypes"
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+)
+
+const (
+	delUser  = int64(1000)
+	delOther = int64(2000)
+)
+
+// notTheAccounts are the core tables a deleted account's rows stay in, or
+// that hold none, with why. A new table fails the test below until it is
+// here or DeleteAccount deletes from it.
+var notTheAccounts = map[string]string{
+	"User":                    "the row kept for the audit log, without name or picture",
+	"RevokedWorkspace":        "what refuses a deleted workspace's tokens; ids only",
+	"SlackEventClaim":         "Slack's event ids, dropped by age",
+	"OAuthCodeRedemption":     "a used code's hash, dropped by age",
+	"AppConfiguration":        "the server's",
+	"AppConfigurationHistory": "the server's",
+	"ServerRegion":            "the server's",
+	"AppAdmin":                "the server's",
+	"AppAdminOIDC":            "the server's",
+	"MCPClient":               "names every account shares",
+	"Agent":                   "names every account shares",
+	"AgentModel":              "names every account shares",
+	"AgentEffort":             "names every account shares",
+	"AgentMode":               "names every account shares",
+	"TelemetryAddOnAction":    "names every account shares",
+	"TelemetryAggregation":    "the server's",
+}
+
+// seedAccount gives the account id one row in every table, each naming the
+// others by that same id: its workspace, task, skill, doc and hook.
+func seedAccount(t *testing.T, db *gorm.DB, id int64, tag string) {
+	t.Helper()
+	for _, m := range model.Migrated() {
+		v := reflect.New(reflect.TypeOf(m).Elem())
+		for _, f := range reflect.VisibleFields(v.Elem().Type()) {
+			field := v.Elem().FieldByIndex(f.Index)
+			switch {
+			case f.Name == "ForkOfID", f.Name == "ParentID":
+			case field.Kind() == reflect.Int64 && (f.Name == "ID" || strings.HasSuffix(f.Name, "ID")):
+				field.SetInt(id)
+			case field.Kind() == reflect.Uint8 && strings.HasSuffix(f.Name, "ID"):
+				field.SetUint(uint64(id / 1000))
+			case field.Kind() == reflect.String && !strings.Contains(f.Tag.Get("gorm"), "default"):
+				field.SetString(tag)
+			case f.Type.Kind() == reflect.Slice && f.Type.ConvertibleTo(reflect.TypeOf(json.RawMessage{})):
+				field.SetBytes([]byte("[]"))
+			case f.Type == reflect.TypeOf(time.Time{}):
+				field.Set(reflect.ValueOf(dbT0))
+			}
+		}
+		if err := db.Create(v.Interface()).Error; err != nil {
+			t.Fatalf("seed %T: %v", m, err)
+		}
+	}
+}
+
+// tablesCleared splits the core tables by whether one of the two seeded rows
+// is gone.
+func tablesCleared(t *testing.T, db *gorm.DB) (cleared, kept []string) {
+	t.Helper()
+	for _, m := range model.Migrated() {
+		var n int64
+		if err := db.Unscoped().Model(m).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		name := reflect.TypeOf(m).Elem().Name()
+		if n == 2 {
+			kept = append(kept, name)
+		} else if n == 1 {
+			cleared = append(cleared, name)
+		} else {
+			t.Errorf("%s holds %d rows, want 1 or 2", name, n)
+		}
+	}
+	return cleared, kept
+}
+
+func userRow(t *testing.T, db *gorm.DB, id int64) (model.User, bool) {
+	t.Helper()
+	var us []model.User
+	if err := db.Unscoped().Where("id = ?", id).Find(&us).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(us) == 0 {
+		return model.User{}, false
+	}
+	return us[0], true
+}
+
+func migrateAll(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(model.Migrated()...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		seedAccount(t, db, delUser, "a")
+		seedAccount(t, db, delOther, "b")
+		at := dbT0.Add(time.Hour)
+		gone, err := r.DeleteAccount(context.Background(), delUser, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, kept := tablesCleared(t, db)
+		for _, name := range kept {
+			if notTheAccounts[name] == "" {
+				t.Errorf("%s keeps the account's row: delete it in DeleteAccount, or say in notTheAccounts why it stays", name)
+			}
+		}
+		for name := range notTheAccounts {
+			if !slices.Contains(kept, name) {
+				t.Errorf("%s was cleared, though it is in notTheAccounts", name)
+			}
+		}
+
+		u, _ := userRow(t, db, delUser)
+		if u.Email != model.DeletedEmail(delUser, "a") {
+			t.Errorf("email %q", u.Email)
+		}
+		if u.Name != "" || u.Picture != "" || !u.DeletedAt.Valid || !u.DeletedAt.Time.Equal(at) {
+			t.Errorf("the row kept: %+v", u)
+		}
+		if other, _ := userRow(t, db, delOther); other.Email != "b" || other.Name != "b" || other.DeletedAt.Valid {
+			t.Errorf("another account changed: %+v", other)
+		}
+		if !slices.Equal(gone.WorkspaceIDs, []int64{delUser}) || !slices.Equal(gone.MachineIDs, []int64{delUser}) ||
+			!slices.Equal(gone.SkillFiles, []string{"a"}) || !slices.Equal(gone.PanoFiles, []string{"a"}) || !slices.Equal(gone.HookModules, []string{"a"}) ||
+			gone.Picture != "a" || gone.GitLab == nil || gone.GitLab.UserID != delUser {
+			t.Errorf("left to undo: %+v", gone)
+		}
+
+		// It is gone for every read, and the address is free again.
+		if _, err := r.SystemGetUser(context.Background(), delUser); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a deleted account is still found: %v", err)
+		}
+		if _, err := r.DeleteAccount(context.Background(), delUser, at.Add(time.Hour)); !errors.Is(err, ErrNotFound) {
+			t.Errorf("deleted twice: %v", err)
+		}
+		if again, _ := userRow(t, db, delUser); again.Email != u.Email || !again.DeletedAt.Time.Equal(at) {
+			t.Errorf("a second deletion changed the row: %+v", again)
+		}
+		if _, err := r.CreateUser(context.Background(), model.User{ID: 3000, Email: "a"}); err != nil {
+			t.Errorf("signing up again with the address: %v", err)
+		}
+	})
+}
+
+// A fork goes before its parent, its files listed under the parent's id, and
+// a task whose workspace is already gone goes with its rows.
+func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
+	rec := &hookRec{}
+	db, r := hooked(t, rec)
+	file := datatypes.JSON(`[{"id":"f1","filename":"a.png"}]`)
+	mustCreate(t, db, &model.User{ID: 10, Email: "ada@example.com"},
+		&model.Workspace{ID: 102, UserID: 10, Name: "fork", ForkOfID: 100},
+		&model.Task{ID: 1, UserID: 10, WorkspaceID: 102, Attachments: file},
+		&model.Task{ID: 2, UserID: 10, WorkspaceID: 101},
+		&model.Message{ID: 5, TaskID: 2, UserID: 10, Attachments: file},
+		&model.Task{ID: 3, UserID: 10, WorkspaceID: 999},
+		&model.Message{ID: 6, TaskID: 3, UserID: 10},
+		&model.PanoDoc{ID: 8, UserID: 10})
+	at := dbT0
+	gone, err := r.DeleteAccount(context.Background(), 10, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(gone.WorkspaceIDs, []int64{102, 100, 101}) {
+		t.Errorf("workspaces %v, want the fork first", gone.WorkspaceIDs)
+	}
+	if len(gone.Attachments) != 2 || len(gone.Attachments[100]) != 1 || gone.Attachments[100][0].TaskID != 1 || len(gone.Attachments[101]) != 1 {
+		t.Errorf("files %+v, want the fork's under its parent 100", gone.Attachments)
+	}
+	if n := countRows(db, &model.Task{}, "1 = 1") + countRows(db, &model.Message{}, "1 = 1"); n != 0 {
+		t.Errorf("%d tasks and messages left", n)
+	}
+	got := rec.took()
+	for _, want := range []string{"WorkspaceDeleted 102", "WorkspaceDeleted 100", "WorkspaceDeleted 101", "PanoDocDeleted 8", "AccountDeleted 10", "after AccountDeleted"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("hooks ran %q, without %q", got, want)
+		}
+	}
+	if strings.Index(got, "AccountDeleted 10") < strings.Index(got, "PanoDocDeleted 8") {
+		t.Errorf("AccountDeleted ran before the account's rows were gone: %q", got)
+	}
+}
+
+func TestDeleteAccount_AHookThatRefusesUndoesIt(t *testing.T) {
+	rec := &hookRec{}
+	db, r := hooked(t, rec)
+	mustCreate(t, db, &model.User{ID: 10, Email: "ada@example.com"}, &model.PanoDoc{ID: 8, UserID: 10})
+	for _, fail := range []string{"PanoDocDeleted", "AccountDeleted", "WorkspaceDeleted"} {
+		rec.fail = fail
+		if _, err := r.DeleteAccount(context.Background(), 10, dbT0); !errors.Is(err, errHook) {
+			t.Errorf("%s: %v", fail, err)
+		}
+		if u, _ := userRow(t, db, 10); u.DeletedAt.Valid || countRows(db, &model.Workspace{}, "1 = 1") != 2 {
+			t.Errorf("%s: half deleted: %+v", fail, u)
+		}
+	}
+}
+
+// Whichever statement fails, nothing is deleted and the error comes back.
+func TestDeleteAccount_IsAllOrNothing(t *testing.T) {
+	db, r := crudDB(t)
+	migrateAll(t, db)
+	seedAccount(t, db, delUser, "a")
+	for n := 1; ; n++ {
+		if n > 200 {
+			t.Fatal("DeleteAccount never succeeded")
+		}
+		ran := failNth(db, n)
+		gone, err := r.DeleteAccount(context.Background(), delUser, dbT0)
+		reached := *ran >= n
+		failNth(db, 0)
+		if !reached {
+			if err != nil {
+				t.Fatalf("with no failure: %v", err)
+			}
+			break
+		}
+		if err == nil || gone.WorkspaceIDs != nil {
+			t.Fatalf("statement %d failed and DeleteAccount answered %+v, %v", n, gone, err)
+		}
+		if u, _ := userRow(t, db, delUser); u.DeletedAt.Valid || countRows(db, &model.Task{}, "1 = 1") != 1 {
+			t.Fatalf("statement %d failed and left it half deleted", n)
+		}
+	}
+}
+
+// What a request under way wrote after the deletion goes too; an account
+// that is not deleted is never touched.
+func TestClearDeletedAccount(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		seedAccount(t, db, delUser, "a")
+		if _, err := r.ClearDeletedAccount(ctx, delUser, dbT0); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("cleared an account that is not deleted: %v", err)
+		}
+		if countRows(db, &model.Workspace{}, "1 = 1") != 1 {
+			t.Fatal("an account that is not deleted lost its workspace")
+		}
+		if _, err := r.DeleteAccount(ctx, delUser, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		mustCreate(t, db, &model.Telemetry{UserID: delUser, WorkspaceID: 1}, &model.Workspace{ID: 1001, UserID: delUser, Name: "late"})
+		gone, err := r.ClearDeletedAccount(ctx, delUser, dbT0)
+		if err != nil || !slices.Equal(gone.WorkspaceIDs, []int64{1001}) {
+			t.Fatalf("cleared %+v, %v", gone, err)
+		}
+		if n := countRows(db, &model.Telemetry{}, "1 = 1") + countRows(db, &model.Workspace{}, "1 = 1"); n != 0 {
+			t.Errorf("%d late rows left", n)
+		}
+		if u, ok := userRow(t, db, delUser); !ok || u.Email != model.DeletedEmail(delUser, "a") {
+			t.Errorf("the row kept: %+v", u)
+		}
+		if _, err := r.ClearDeletedAccount(ctx, delUser, dbT0); err != nil {
+			t.Errorf("clearing twice: %v", err)
+		}
+	})
+	db, r := crudDB(t)
+	failAll(t, db)
+	_, err := r.ClearDeletedAccount(context.Background(), delUser, dbT0)
+	wantInjected(t, "ClearDeletedAccount", err)
+}
+
+// The purge goes by deleted_at alone: an account never deleted, whose
+// deleted_at is null, is never listed nor removed, whatever it is asked.
+func TestPurgeDeletedAccounts(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		ctx := context.Background()
+		limit := dbT0
+		deleted := func(at time.Time) gorm.DeletedAt { return gorm.DeletedAt{Time: at, Valid: true} }
+		mustCreate(t, db,
+			&model.User{ID: 1, Email: "active", CreatedAt: limit.AddDate(-9, 0, 0)},
+			&model.User{ID: 2, Email: "old", DeletedAt: deleted(limit.Add(-time.Second))},
+			&model.User{ID: 3, Email: "edge", DeletedAt: deleted(limit)},
+			&model.User{ID: 4, Email: "young", DeletedAt: deleted(limit.Add(time.Second))})
+
+		if ids, err := r.ListAccountsDeletedBefore(ctx, limit); err != nil || !slices.Equal(ids, []int64{2, 3}) {
+			t.Errorf("to purge: %v, %v", ids, err)
+		}
+		if ids, err := r.ListAccountsDeletedSince(ctx, limit); err != nil || !slices.Equal(ids, []int64{3, 4}) {
+			t.Errorf("deleted lately: %v, %v", ids, err)
+		}
+		for id, want := range map[int64]bool{1: false, 2: true, 3: true, 4: false, 99: false} {
+			if got, err := r.PurgeDeletedAccount(ctx, id, limit); err != nil || got != want {
+				t.Errorf("purging %d = %v, %v; want %v", id, got, err, want)
+			}
+			if _, ok := userRow(t, db, id); ok == want && id != 99 {
+				t.Errorf("account %d in the table: %v", id, ok)
+			}
+		}
+		// Another instance purging the same one finds it gone.
+		if got, err := r.PurgeDeletedAccount(ctx, 2, limit); err != nil || got {
+			t.Errorf("purged twice: %v, %v", got, err)
+		}
+	})
+	db, r := crudDB(t)
+	failAll(t, db)
+	_, err := r.PurgeDeletedAccount(context.Background(), 1, dbT0)
+	wantInjected(t, "PurgeDeletedAccount", err)
+}
+
+// A sign-in under way while the account is deleted must not bring it back.
+func TestUpdateUser_NeverBringsADeletedAccountBack(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		u, err := r.CreateUser(ctx, model.User{ID: 7, Email: "ada@example.com", Name: "Ada"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.DeleteAccount(ctx, 7, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.UpdateUser(ctx, u); !errors.Is(err, ErrNotFound) {
+			t.Errorf("UpdateUser on a deleted account = %v, want ErrNotFound", err)
+		}
+		if got, _ := userRow(t, db, 7); got.Email != model.DeletedEmail(7, "ada@example.com") || got.Name != "" || !got.DeletedAt.Valid {
+			t.Errorf("the row after: %+v", got)
+		}
+	})
+}
+
+// A server upgraded from a version without deleted_at keeps its accounts,
+// none of them deleted, and takes the longest email's marked form.
+func TestUsersTableUpgrades(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		for _, stmt := range []string{
+			"DROP TABLE users",
+			"CREATE TABLE users (id bigint PRIMARY KEY, created_at timestamp, updated_at timestamp, email varchar(255), name varchar(255), picture text)",
+			"CREATE UNIQUE INDEX idx_users_email ON users(email)",
+			"INSERT INTO users (id, email, name) VALUES (1, 'ada@example.com', 'Ada')",
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		migrateAll(t, db)
+		if u, err := r.SystemGetUser(context.Background(), 1); err != nil || u.Name != "Ada" || u.DeletedAt.Valid {
+			t.Fatalf("after the upgrade: %+v, %v", u, err)
+		}
+		long := strings.Repeat("a", 255)
+		mustCreate(t, db, &model.User{ID: 1 << 62, Email: long})
+		if _, err := r.DeleteAccount(context.Background(), 1<<62, dbT0); err != nil {
+			t.Errorf("the longest email: %v", err)
+		}
+	})
+}

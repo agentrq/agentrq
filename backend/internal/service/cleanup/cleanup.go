@@ -163,15 +163,26 @@ func (s *service) sweepAttachments(cutoff time.Time) int {
 	return deleted
 }
 
-// ParseDuration extends time.ParseDuration with a "d" (days) suffix, the form
-// every retention setting takes.
+// maxDays is the longest retention in days: 100 years, far under what a
+// time.Duration holds.
+const maxDays = 100 * 365
+
+// ParseDuration extends time.ParseDuration with a "d" (days) and a "y" (years
+// of 365 days) suffix, the form every retention setting takes.
 func ParseDuration(s string) (time.Duration, error) {
-	if raw, ok := strings.CutSuffix(s, "d"); ok {
-		days, err := strconv.Atoi(raw)
-		if err != nil || days <= 0 {
-			return 0, fmt.Errorf("invalid day count in %q", s)
+	for _, unit := range []struct {
+		suffix, name string
+		days         int
+	}{{"d", "day", 1}, {"y", "year", 365}} {
+		raw, ok := strings.CutSuffix(s, unit.suffix)
+		if !ok {
+			continue
 		}
-		return time.Duration(days) * 24 * time.Hour, nil
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 || n > maxDays/unit.days {
+			return 0, fmt.Errorf("invalid %s count in %q", unit.name, s)
+		}
+		return time.Duration(n*unit.days) * 24 * time.Hour, nil
 	}
 	return time.ParseDuration(s)
 }

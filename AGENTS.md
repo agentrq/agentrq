@@ -113,6 +113,9 @@ Each line says what the note will stop you getting wrong.
 - **[Admins](docs/agents/admins.md)** — the superadmin, the admins and their
   OIDC sign-in. Why only the superadmin picks the provider, why an admin is
   looked up at every request, and why a deleted one keeps its row.
+- **[Deleting an account](docs/agents/account-deletion.md)** — what stays and
+  why, why a new table must be cleared with its account, why `users` is never
+  written with `Save`, and what stops a deleted account's tokens.
 - **[Telemetry](docs/agents/telemetry.md)** — a new action is four places or it
   reads as zero, and the machine actions carry no workspace on purpose.
 - **[Events](docs/agents/events.md)** — experimental. Named signals that let one

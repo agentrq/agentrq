@@ -27,6 +27,13 @@ func TestParseDuration(t *testing.T) {
 		{"-1d", 0, true},
 		{"invalid", 0, true},
 		{"d", 0, true},
+		{"1y", 365 * 24 * time.Hour, false},
+		{"100y", 100 * 365 * 24 * time.Hour, false},
+		{"101y", 0, true},
+		{"36501d", 0, true},
+		{"0y", 0, true},
+		{"-1y", 0, true},
+		{"y", 0, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.input, func(t *testing.T) {
