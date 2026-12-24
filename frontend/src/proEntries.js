@@ -28,6 +28,7 @@ export const PRO_ASK_LABEL = 'Ask about AgentRQ Pro';
 export const TEAMS_ENTRY = {
   addOn: 'teams',
   topic: 'teams and projects',
+  tip: 'Teams is only available in the AgentRQ Pro edition',
   note: 'Teams and Projects are part of AgentRQ Pro: share workspaces, Pano docs and skills with your team, and plan its work in projects and issues.',
 };
 
@@ -62,6 +63,9 @@ export const PRO_NOTE_PANEL = 'bg-white dark:bg-zinc-900 border border-gray-200/
 
 /** The team icon's SVG path, on a 24 grid: two heads and a third behind them. */
 export const TEAM_ICON = 'M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z';
+
+/** The lock on the Team side, on a 24 grid. */
+export const LOCK_ICON = 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z';
 
 /** The Projects row's icon, on a 24 grid: a briefcase. */
 export const PROJECTS_ICON = 'M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z';
