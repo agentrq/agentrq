@@ -10,12 +10,9 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
-// DeletedEmail is what a deleted account's email becomes: deleted_<base62
-// id>_<email>. It frees the address for a new account while the audit log's
-// ids still lead to who it was, until the row is purged.
-func DeletedEmail(userID int64, email string) string {
-	return "deleted_" + monoflake.ID(userID).String() + "_" + email
-}
+// DeletedEmail is what a deleted account's email becomes: <base62 id>@deleted.
+// It holds nothing of the address, and frees it for a new account.
+func DeletedEmail(userID int64) string { return monoflake.ID(userID).String() + "@deleted" }
 
 // DeletedAccount is what deleting an account's rows leaves outside the
 // database, beside its files (DeletedFile): the agents to stop, the

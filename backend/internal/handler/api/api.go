@@ -119,9 +119,6 @@ type (
 		OAuth2Logins []OAuth2Login
 		// Sentry is where the web app reports its errors; zero, nowhere.
 		Sentry Sentry
-		// DeletedAccountRetention is how long a deleted account's row is
-		// kept, which the web app tells before deleting one.
-		DeletedAccountRetention time.Duration
 	}
 
 	// OAuth2Login is a sign-in provider besides Google and GitHub.
@@ -188,7 +185,6 @@ type (
 		appAdmins        appadmin.Controller
 		oauth2Logins     []OAuth2Login
 		sentry           sentryRelay
-		deletedRetention time.Duration
 	}
 )
 
@@ -248,7 +244,6 @@ func New(p Params) (Handler, error) {
 		appAdmins:        p.AppAdmins,
 		oauth2Logins:     p.OAuth2Logins,
 		sentry:           newSentryRelay(p.Sentry),
-		deletedRetention: p.DeletedAccountRetention,
 	}
 	var err error
 	if h.redirectHosts, err = redirectHosts(h.redirectDomains); err != nil {
@@ -572,8 +567,6 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			"linkedAddons": linked,
 			// A link at any of them is to this server, the app's own page.
 			"appOrigins": h.appOrigins(),
-			// How long the email of an account they delete is kept.
-			"deletedAccountRetentionDays": int(h.deletedRetention / (24 * time.Hour)),
 		}
 		if r := h.accountRegion(); r != nil {
 			out["region"] = r

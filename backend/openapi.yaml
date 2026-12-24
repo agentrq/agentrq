@@ -874,9 +874,8 @@ paths:
       description: >
         Deletes the signed-in person's account and everything it owns, for
         good: workspaces, tasks, messages, memories, skills, Pano docs,
-        machines, connections and files. Only the email address is kept, as
-        deleted_<account id>_<email>, for account.deletedRetention, for audit
-        records. Every session and token of the account stops working at once
+        machines, connections and files. The email address and the name are
+        erased before it answers. Every session and token of the account stops working at once
         and the cookies are cleared; the rest is deleted behind the answer.
       requestBody:
         required: true
@@ -3908,11 +3907,6 @@ components:
             Every origin this server's web app is served at, lowercase, the
             one it hands out first. A link at any of them is a page of the
             app; another region's origin is never among them.
-        deletedAccountRetentionDays:
-          type: integer
-          description: >-
-            Days the email address of a deleted account is kept, marked as
-            deleted, for audit records. The rest is deleted at once.
         region:
           type: object
           description: The region the account is in. Absent on a server with no regions.

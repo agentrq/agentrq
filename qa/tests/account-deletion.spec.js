@@ -47,7 +47,7 @@ test('a person deletes their account, and every session of it stops', async ({ b
   await shots(page, 'delete-account')
   await page.getByTestId('delete-account').click()
   const dialog = page.getByRole('dialog')
-  await expect(page.getByTestId('delete-account-kept')).toContainText('for 1 year.')
+  await expect(page.getByTestId('delete-account-kept')).toContainText('email address and picture are erased too')
   const confirm = dialog.getByRole('button', { name: 'Delete my account' })
   await expect(confirm).toBeDisabled()
   await dialog.getByTestId('confirm-text').fill('DELETE ALL MY')

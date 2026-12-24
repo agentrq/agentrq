@@ -41,8 +41,8 @@ var liveSessions = []string{"starting", "running", "away"}
 // under way refuses it.
 const clearAttempts = 10
 
-// DeleteAccount marks the account deleted at at: its row stays for the audit
-// log, with the email under DeletedEmail and neither name nor picture. It
+// DeleteAccount marks the account deleted at at: its row stays, with
+// DeletedEmail for its email and neither name nor picture. It
 // touches nothing else, so its owner does not wait: ClearDeletedAccount
 // deletes the rest. It is ErrNotFound for an account that is not there or
 // already deleted.
@@ -62,7 +62,7 @@ func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Ti
 			return err
 		}
 		return tx.Model(&model.User{}).Where("id = ?", userID).UpdateColumns(map[string]any{
-			"email": model.DeletedEmail(u.ID, u.Email), "name": "", "picture": "", "updated_at": at, "deleted_at": at,
+			"email": model.DeletedEmail(u.ID), "name": "", "picture": "", "updated_at": at, "deleted_at": at,
 		}).Error
 	})
 }
@@ -310,24 +310,4 @@ func (r *repository) ListAccountsToClear(ctx context.Context, since time.Time) (
 		Where("deleted_at IS NOT NULL AND (cleared_at IS NULL OR deleted_at >= ?)", since).
 		Order("id").Pluck("id", &ids).Error
 	return ids, err
-}
-
-// ListAccountsDeletedBefore lists the accounts deleted at before or earlier:
-// those whose row may be purged. One never deleted has no time and is never
-// among them.
-func (r *repository) ListAccountsDeletedBefore(ctx context.Context, before time.Time) ([]int64, error) {
-	ids := []int64{}
-	err := r.conn(ctx).Unscoped().Model(&model.User{}).Where("deleted_at IS NOT NULL AND deleted_at <= ?", before).
-		Order("id").Pluck("id", &ids).Error
-	return ids, err
-}
-
-// PurgeDeletedAccount removes the row a deleted account left, and reports
-// whether it did: of several instances purging at once, one does. The DELETE
-// checks deleted_at itself, so an account that is not deleted, or was after
-// before, is never removed whatever id it is asked for.
-func (r *repository) PurgeDeletedAccount(ctx context.Context, userID int64, before time.Time) (bool, error) {
-	res := r.conn(ctx).Unscoped().Where("id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?", userID, before).
-		Delete(&model.User{})
-	return res.RowsAffected > 0, res.Error
 }

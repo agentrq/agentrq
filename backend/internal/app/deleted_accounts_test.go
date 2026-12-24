@@ -16,7 +16,6 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/deletedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -28,7 +27,7 @@ func TestAServerThatCannotReadTheDeletedAccountsDoesNotStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("CREATE TABLE users (id bigint, email varchar(320), name varchar(255), picture text, created_at datetime, updated_at datetime, deleted_at datetime, PRIMARY KEY (id))").Error; err != nil {
+	if err := db.Exec("CREATE TABLE users (id bigint, email varchar(255), name varchar(255), picture text, created_at datetime, updated_at datetime, deleted_at datetime, PRIMARY KEY (id))").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec("INSERT INTO users (id, email, deleted_at) VALUES ('unreadable', 'x', ?)", time.Now().UTC()).Error; err != nil {
@@ -39,12 +38,6 @@ func TestAServerThatCannotReadTheDeletedAccountsDoesNotStart(t *testing.T) {
 	}
 	if _, err := New(cfg); err == nil || !strings.HasPrefix(err.Error(), "deleted accounts: ") {
 		t.Errorf("New = %v, want it to say it cannot read the deleted accounts", err)
-	}
-}
-
-func TestNewDeletedAccountsRefusesARetention(t *testing.T) {
-	if _, _, err := newDeletedAccounts(t.Context(), nil, "1d"); err == nil || !strings.HasPrefix(err.Error(), deletedaccounts.ErrRetention.Error()) {
-		t.Errorf("err = %v", err)
 	}
 }
 
@@ -80,7 +73,7 @@ func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
 	if code, _ := signedIn(t, a, 5, "GET", "/api/v1/auth/user", nil); code != 401 {
 		t.Errorf("an account deleted before the start: %d, want 401", code)
 	}
-	if code, body := signedIn(t, a, 6, "GET", "/api/v1/auth/user", nil); code != 200 || !strings.Contains(body, `"deletedAccountRetentionDays":365`) {
+	if code, body := signedIn(t, a, 6, "GET", "/api/v1/auth/user", nil); code != 200 {
 		t.Fatalf("GET /auth/user = %d %s", code, body)
 	}
 	if code, body := signedIn(t, a, 6, "POST", "/api/v1/workspaces", map[string]any{"workspace": map[string]any{"name": "site"}}); code != 201 {
@@ -105,7 +98,7 @@ func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
 		t.Errorf("%d workspaces left", left)
 	}
 	var u model.User
-	if err := db.Unscoped().First(&u, 6).Error; err != nil || u.Email != model.DeletedEmail(6, "ada@example.com") || u.Name != "" || !u.DeletedAt.Valid {
+	if err := db.Unscoped().First(&u, 6).Error; err != nil || u.Email != model.DeletedEmail(6) || u.Name != "" || !u.DeletedAt.Valid {
 		t.Errorf("the row kept: %+v, %v", u, err)
 	}
 }

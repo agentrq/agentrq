@@ -32,7 +32,7 @@ const (
 // that hold none, with why. A new table fails the test below until it is
 // here or DeleteAccount deletes from it.
 var notTheAccounts = map[string]string{
-	"User":                    "the row kept for the audit log, without name or picture",
+	"User":                    "the row kept, with no email, name or picture",
 	"DeletedFile":             "the files still to remove, by storage key; each goes with its file",
 	"RevokedWorkspace":        "what refuses a deleted workspace's tokens; ids only",
 	"SlackEventClaim":         "Slack's event ids, dropped by age",
@@ -183,7 +183,7 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 		}
 
 		u, _ := userRow(t, db, delUser)
-		if u.Email != model.DeletedEmail(delUser, "a") {
+		if u.Email != model.DeletedEmail(delUser) {
 			t.Errorf("email %q", u.Email)
 		}
 		if u.Name != "" || u.Picture != "" || !u.DeletedAt.Valid || !u.DeletedAt.Time.Equal(at) {
@@ -342,7 +342,7 @@ func TestClearDeletedAccount(t *testing.T) {
 		if n := countRows(db, &model.Telemetry{}, "1 = 1") + countRows(db, &model.Workspace{}, "1 = 1"); n != 0 {
 			t.Errorf("%d late rows left", n)
 		}
-		if u, ok := userRow(t, db, delUser); !ok || u.Email != model.DeletedEmail(delUser, "a") {
+		if u, ok := userRow(t, db, delUser); !ok || u.Email != model.DeletedEmail(delUser) {
 			t.Errorf("the row kept: %+v", u)
 		}
 		if _, err := r.ClearDeletedAccount(ctx, delUser, dbT0); err != nil {
@@ -355,42 +355,20 @@ func TestClearDeletedAccount(t *testing.T) {
 	wantInjected(t, "ClearDeletedAccount", err)
 }
 
-// The purge goes by deleted_at alone: an account never deleted, whose
-// deleted_at is null, is never listed nor removed, whatever it is asked.
-func TestPurgeDeletedAccounts(t *testing.T) {
+// The accounts deleted lately go by deleted_at alone: one never deleted, whose
+// deleted_at is null, is never among them.
+func TestListAccountsDeletedSince(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		ctx := context.Background()
-		limit := dbT0
 		deleted := func(at time.Time) gorm.DeletedAt { return gorm.DeletedAt{Time: at, Valid: true} }
 		mustCreate(t, db,
-			&model.User{ID: 1, Email: "active", CreatedAt: limit.AddDate(-9, 0, 0)},
-			&model.User{ID: 2, Email: "old", DeletedAt: deleted(limit.Add(-time.Second))},
-			&model.User{ID: 3, Email: "edge", DeletedAt: deleted(limit)},
-			&model.User{ID: 4, Email: "young", DeletedAt: deleted(limit.Add(time.Second))})
-
-		if ids, err := r.ListAccountsDeletedBefore(ctx, limit); err != nil || !slices.Equal(ids, []int64{2, 3}) {
-			t.Errorf("to purge: %v, %v", ids, err)
-		}
-		if ids, err := r.ListAccountsDeletedSince(ctx, limit); err != nil || !slices.Equal(ids, []int64{3, 4}) {
+			&model.User{ID: 1, Email: "active"},
+			&model.User{ID: 2, Email: "old", DeletedAt: deleted(dbT0.Add(-time.Second))},
+			&model.User{ID: 3, Email: "edge", DeletedAt: deleted(dbT0)},
+			&model.User{ID: 4, Email: "young", DeletedAt: deleted(dbT0.Add(time.Second))})
+		if ids, err := r.ListAccountsDeletedSince(context.Background(), dbT0); err != nil || !slices.Equal(ids, []int64{3, 4}) {
 			t.Errorf("deleted lately: %v, %v", ids, err)
 		}
-		for id, want := range map[int64]bool{1: false, 2: true, 3: true, 4: false, 99: false} {
-			if got, err := r.PurgeDeletedAccount(ctx, id, limit); err != nil || got != want {
-				t.Errorf("purging %d = %v, %v; want %v", id, got, err, want)
-			}
-			if _, ok := userRow(t, db, id); ok == want && id != 99 {
-				t.Errorf("account %d in the table: %v", id, ok)
-			}
-		}
-		// Another instance purging the same one finds it gone.
-		if got, err := r.PurgeDeletedAccount(ctx, 2, limit); err != nil || got {
-			t.Errorf("purged twice: %v, %v", got, err)
-		}
 	})
-	db, r := crudDB(t)
-	failAll(t, db)
-	_, err := r.PurgeDeletedAccount(context.Background(), 1, dbT0)
-	wantInjected(t, "PurgeDeletedAccount", err)
 }
 
 // A sign-in under way while the account is deleted must not bring it back.
@@ -408,14 +386,14 @@ func TestUpdateUser_NeverBringsADeletedAccountBack(t *testing.T) {
 		if _, err := r.UpdateUser(ctx, u); !errors.Is(err, ErrNotFound) {
 			t.Errorf("UpdateUser on a deleted account = %v, want ErrNotFound", err)
 		}
-		if got, _ := userRow(t, db, 7); got.Email != model.DeletedEmail(7, "ada@example.com") || got.Name != "" || !got.DeletedAt.Valid {
+		if got, _ := userRow(t, db, 7); got.Email != model.DeletedEmail(7) || got.Name != "" || !got.DeletedAt.Valid {
 			t.Errorf("the row after: %+v", got)
 		}
 	})
 }
 
 // A server upgraded from a version without deleted_at keeps its accounts,
-// none of them deleted, and takes the longest email's marked form.
+// none of them deleted.
 func TestUsersTableUpgrades(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		for _, stmt := range []string{
@@ -432,10 +410,8 @@ func TestUsersTableUpgrades(t *testing.T) {
 		if u, err := r.SystemGetUser(context.Background(), 1); err != nil || u.Name != "Ada" || u.DeletedAt.Valid {
 			t.Fatalf("after the upgrade: %+v, %v", u, err)
 		}
-		long := strings.Repeat("a", 255)
-		mustCreate(t, db, &model.User{ID: 1 << 62, Email: long})
-		if err := r.DeleteAccount(context.Background(), 1<<62, dbT0); err != nil {
-			t.Errorf("the longest email: %v", err)
+		if err := r.DeleteAccount(context.Background(), 1, dbT0); err != nil {
+			t.Errorf("deleting one from before: %v", err)
 		}
 	})
 }

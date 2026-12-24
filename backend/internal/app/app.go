@@ -213,9 +213,6 @@ type (
 			// How many times one account may download its data in any 24
 			// hours; 0 is no cap.
 			MaxExportsPerDay int `yaml:"maxExportsPerDay"`
-			// DeletedRetention is how long the row of a deleted account,
-			// its email marked as deleted, is kept: 1y, or 90d.
-			DeletedRetention string `yaml:"deletedRetention"`
 		} `yaml:"account"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -504,7 +501,7 @@ func New(cfg Config) (*App, error) {
 		clusterStats = newClusterMetrics(metricsRegisterer)
 		clusterNodeLeaseMetrics(clusterStats, lease)
 	}
-	deletedAccounts, deletedRetention, err := newDeletedAccounts(appCtx, repo, cfg.Account.DeletedRetention)
+	deletedAccounts, err := newDeletedAccounts(appCtx, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -930,8 +927,7 @@ func New(cfg Config) (*App, error) {
 			Repository: appadminsrepo.New(db), IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			CallbackURL: cfg.App.BaseURL + handlerapi.AdminOIDCCallbackPath,
 		}),
-		OAuth2Logins:            oauth2Logins,
-		DeletedAccountRetention: deletedRetention,
+		OAuth2Logins: oauth2Logins,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api handler: %w", err)
@@ -1573,8 +1569,7 @@ func checkLimits(cfg Config) error {
 	case cfg.Account.MaxExportsPerDay < 0:
 		return fmt.Errorf("account.maxExportsPerDay: %d is negative", cfg.Account.MaxExportsPerDay)
 	}
-	_, err := deletedaccounts.ParseRetention(cfg.Account.DeletedRetention)
-	return err
+	return nil
 }
 
 // effectiveCookieSecure is the auth cookie's Secure flag: app.cookieSecure

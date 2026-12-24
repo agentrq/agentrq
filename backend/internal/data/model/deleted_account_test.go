@@ -12,7 +12,7 @@ import (
 
 func TestDeletedEmail(t *testing.T) {
 	id := monoflake.IDFromBase62("0nPxZG165jR").Int64()
-	if got := DeletedEmail(id, "ada@example.com"); got != "deleted_0nPxZG165jR_ada@example.com" {
+	if got := DeletedEmail(id); got != "0nPxZG165jR@deleted" {
 		t.Errorf("DeletedEmail = %q", got)
 	}
 }

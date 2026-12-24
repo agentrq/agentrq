@@ -210,10 +210,6 @@ machines:
 # to the account when SMTP is set up.
 account:
   maxExportsPerDay: ${AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY:2}
-  # A deleted account's data goes at once; its email address, marked as deleted,
-  # is kept this long for the audit log, then purged: years as 1y or days as 90d,
-  # 30d at least. The delete screen tells the person how long.
-  deletedRetention: ${AGENTRQ_ACCOUNT_DELETED_RETENTION:1y}
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
 # served at /.well-known/openai-apps-challenge. Empty serves 404.

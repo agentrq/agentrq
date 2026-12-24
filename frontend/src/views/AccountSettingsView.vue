@@ -106,7 +106,7 @@
                  @close="confirmingDelete = false" @confirm="removeAccount">
       <p>Your workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
       <p data-test="delete-account-kept">
-        We need to keep your email address, masked, for audit records for {{ keptFor }}. Then it is deleted too.
+        Your name, email address and picture are erased too. Only an anonymous record that an account was deleted stays.
       </p>
     </DeleteModal>
   </div>
@@ -221,13 +221,6 @@ async function exportData() {
 const signOut = inject('signOut', () => {});
 const confirmingDelete = ref(false);
 const deleting = ref(false);
-
-// Whole years as the admin sets them, 1y; days otherwise.
-const keptFor = computed(() => {
-  const days = user.value.deletedAccountRetentionDays;
-  const [n, unit] = days % 365 === 0 ? [days / 365, 'year'] : [days, 'day'];
-  return `${n} ${unit}${n === 1 ? '' : 's'}`;
-});
 
 async function removeAccount() {
   confirmingDelete.value = false;

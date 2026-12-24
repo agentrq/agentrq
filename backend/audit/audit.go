@@ -69,10 +69,8 @@ const (
 // Data leaving the server or being destroyed.
 const (
 	AccountExport Action = "account.export"
-	// AccountDelete is an account deleted by its owner, and AccountExpire the
-	// server removing the row it left, once kept as long as the admin set.
+	// AccountDelete is an account deleted by its owner.
 	AccountDelete      Action = "account.delete"
-	AccountExpire      Action = "account.expire"
 	WorkspaceDelete    Action = "workspace.delete"
 	WorkspaceArchive   Action = "workspace.archive"
 	WorkspaceUnarchive Action = "workspace.unarchive"
