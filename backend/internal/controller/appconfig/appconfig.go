@@ -23,6 +23,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/appconfigs"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -69,8 +70,14 @@ type (
 		// and returns that config with the stored blocks laid over it.
 		Load(ctx context.Context) (config.Service, error)
 		List(ctx context.Context) ([]entity.AppConfiguration, error)
-		// Update replaces a block, once the config it makes passes Check.
+		// Update replaces a block, once the config it makes passes Check. The
+		// config it replaces is kept in the history.
 		Update(ctx context.Context, rq entity.UpdateAppConfigurationRequest) (*entity.AppConfiguration, error)
+		// Histories lists the replaced versions still kept, newest first.
+		Histories(ctx context.Context) (*entity.AppConfigurationHistories, error)
+		// Rollback puts a replaced version back, as a new version, once it
+		// passes Check.
+		Rollback(ctx context.Context, rq entity.RollbackAppConfigurationRequest) (*entity.RollbackAppConfigurationResponse, error)
 	}
 
 	Params struct {
@@ -99,6 +106,7 @@ type (
 
 	controller struct {
 		db     dbconn.DBConn
+		repo   appconfigs.Repository
 		base   config.Service
 		key    string
 		check  func(config.Service) error
@@ -115,7 +123,7 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
+	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -123,17 +131,26 @@ func (c *controller) keys() []string {
 	return slices.DeleteFunc(c.base.Keys(), func(k string) bool { return slices.Contains(envOnlyBlocks, k) })
 }
 
+// yamlBlock is a block as yaml and env vars have it, without the fields kept
+// in env vars.
+func (c *controller) yamlBlock(key string) (map[string]any, error) {
+	block := map[string]any{}
+	if err := c.base.Populate(key, &block); err != nil {
+		return nil, fmt.Errorf("%s: %w", key, err)
+	}
+	return strip(key, block), nil
+}
+
 func (c *controller) Load(ctx context.Context) (config.Service, error) {
-	stored, err := c.stored(ctx)
+	_, stored, err := c.stored(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, key := range c.keys() {
-		block := map[string]any{}
-		if err := c.base.Populate(key, &block); err != nil {
-			return nil, fmt.Errorf("%s: %w", key, err)
+		block, err := c.yamlBlock(key)
+		if err != nil {
+			return nil, err
 		}
-		block = strip(key, block)
 		if val, ok := stored[key]; ok {
 			// A stored block takes the settings added to yaml since it was
 			// stored and drops the ones removed, so the admin page shows
@@ -157,14 +174,14 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 		}
 		zlog.Info().Str("block", key).Msg("config: stored the block from yaml and env vars")
 	}
-	if stored, err = c.stored(ctx); err != nil {
+	if _, stored, err = c.stored(ctx); err != nil {
 		return nil, err
 	}
 	return config.Overlay(c.base, stored)
 }
 
 func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error) {
-	stored, err := c.stored(ctx)
+	_, stored, err := c.stored(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +206,11 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	if err != nil {
 		return nil, &entity.AppConfigurationError{Message: rq.Key + ": the value must be a JSON object"}
 	}
-	stored, err := c.stored(ctx)
+	reason, err := reasonFor("", rq.Reason)
+	if err != nil {
+		return nil, err
+	}
+	rows, stored, err := c.stored(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +220,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	}
 	keepSecrets(strip(rq.Key, block), old)
 	val, _ := json.Marshal(block)
+	same := bytes.Equal(val, stored[rq.Key])
 	stored[rq.Key] = val
 	next, err := config.Overlay(c.base, stored)
 	if err == nil {
@@ -208,9 +230,11 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 		return nil, &entity.AppConfigurationError{Message: err.Error()}
 	}
 
-	row := c.row(rq.Key, block)
-	if err := c.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
-		return nil, err
+	// A save that changes nothing makes no version.
+	if !same {
+		if err := c.replace(ctx, rows, []model.AppConfiguration{c.row(rq.Key, block)}, rq.AdminID, reason); err != nil {
+			return nil, err
+		}
 	}
 	if c.saved != nil {
 		c.saved(rq.Key, next)
@@ -318,12 +342,18 @@ func mask(block map[string]any) {
 	}
 }
 
-// stored reads every row, decrypted, without the fields kept in env vars.
-func (c *controller) stored(ctx context.Context) (map[string][]byte, error) {
-	var rows []model.AppConfiguration
-	if err := c.db.Conn(ctx).Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("read config: %w", err)
+// stored reads every row, and each block in them as decrypt gives it.
+func (c *controller) stored(ctx context.Context) ([]model.AppConfiguration, map[string][]byte, error) {
+	rows, err := c.repo.List(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read config: %w", err)
 	}
+	blocks, err := c.decrypt(rows)
+	return rows, blocks, err
+}
+
+// decrypt is each row's block, by key, without the fields kept in env vars.
+func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, error) {
 	out := make(map[string][]byte, len(rows))
 	for _, r := range rows {
 		plain, err := security.Decrypt(r.Val, c.key, r.Nonce)

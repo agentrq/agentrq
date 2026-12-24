@@ -25,6 +25,8 @@ func (h *handler) registerAdminConfigRoutes(r fiber.Router) {
 	}
 	r.Get("/configurations", h.listAppConfigurations())
 	r.Put("/configurations/:key", h.updateAppConfiguration())
+	r.Get("/configuration-histories", h.listAppConfigurationHistories())
+	r.Post("/configuration-histories/:version/rollback", h.rollbackAppConfiguration())
 	if h.loginIcons != nil {
 		r.Post("/login-icons", h.uploadLoginIcon())
 	}
@@ -94,6 +96,36 @@ func (h *handler) updateAppConfiguration() fiber.Handler {
 		e.Msg("configuration changed")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromAppConfigurationEntityToHTTPResponse(block))
+	}
+}
+
+func (h *handler) listAppConfigurationHistories() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		ctx, cancel := newContext(c)
+		defer cancel()
+		rs, err := h.appConfig.Histories(ctx)
+		if err != nil {
+			return appConfigError(c, err)
+		}
+		c.Set(_headerContentType, _mimeJSON)
+		return c.Send(mapper.FromAppConfigurationHistoriesEntityToHTTPResponse(rs))
+	}
+}
+
+func (h *handler) rollbackAppConfiguration() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		rq := mapper.FromHTTPRequestToRollbackAppConfigurationRequestEntity(c)
+		if rq == nil {
+			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+		rs, err := h.appConfig.Rollback(ctx, *rq)
+		if err != nil {
+			return appConfigError(c, err)
+		}
+		auditAdmin(c, audit.AdminConfigRollback).Int64("version", rq.Version).RawJSON("changes", rs.Changes).Msg("configuration rolled back")
+		return c.SendStatus(fiber.StatusNoContent)
 	}
 }
 

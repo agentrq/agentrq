@@ -23,7 +23,19 @@ type fakeAppConfig struct {
 	appconfig.Controller
 	err     error
 	rq      entity.UpdateAppConfigurationRequest
+	back    entity.RollbackAppConfigurationRequest
 	changes json.RawMessage
+}
+
+func (f *fakeAppConfig) Histories(context.Context) (*entity.AppConfigurationHistories, error) {
+	return &entity.AppConfigurationHistories{CurrentVersion: 2, Histories: []entity.AppConfigurationHistory{
+		{Version: 1, OverridenAt: time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC), OverridenBy: 1, OverrideReason: "why"},
+	}}, f.err
+}
+
+func (f *fakeAppConfig) Rollback(_ context.Context, rq entity.RollbackAppConfigurationRequest) (*entity.RollbackAppConfigurationResponse, error) {
+	f.back = rq
+	return &entity.RollbackAppConfigurationResponse{Changes: f.changes}, f.err
 }
 
 func (f *fakeAppConfig) List(context.Context) ([]entity.AppConfiguration, error) {
@@ -50,6 +62,8 @@ func TestAdminConfigNeedsTheAdminSession(t *testing.T) {
 	for _, r := range []struct{ method, url string }{
 		{http.MethodGet, "/admin/v1/configurations"},
 		{http.MethodPut, "/admin/v1/configurations/smtp"},
+		{http.MethodGet, "/admin/v1/configuration-histories"},
+		{http.MethodPost, "/admin/v1/configuration-histories/1/rollback"},
 	} {
 		if status, _ := hookRequest(t, app, r.method, r.url, []byte(`{"value":{}}`), nil); status != http.StatusUnauthorized {
 			t.Errorf("%s %s = %d", r.method, r.url, status)
@@ -73,11 +87,11 @@ func TestAdminConfigListsTheBlocks(t *testing.T) {
 func TestAdminConfigUpdatesABlock(t *testing.T) {
 	cfg := &fakeAppConfig{}
 	app, auth := adminConfigApp(cfg)
-	status, body := hookRequest(t, app, http.MethodPut, "/admin/v1/configurations/smtp", []byte(`{"value":{"port":2525}}`), auth)
+	status, body := hookRequest(t, app, http.MethodPut, "/admin/v1/configurations/smtp", []byte(`{"value":{"port":2525},"reason":"new relay"}`), auth)
 	if want := `{"key":"smtp","value":{"port":2525}}`; status != http.StatusOK || body != want {
 		t.Fatalf("update = %d %s, want %s", status, body, want)
 	}
-	if cfg.rq.Key != "smtp" || string(cfg.rq.Value) != `{"port":2525}` {
+	if cfg.rq.Key != "smtp" || string(cfg.rq.Value) != `{"port":2525}` || cfg.rq.Reason != "new relay" || cfg.rq.AdminID != entity.SuperAdminID {
 		t.Fatalf("the controller got %+v", cfg.rq)
 	}
 
@@ -85,6 +99,47 @@ func TestAdminConfigUpdatesABlock(t *testing.T) {
 		if status, _ := hookRequest(t, app, http.MethodPut, "/admin/v1/configurations/smtp", []byte(payload), auth); status != http.StatusBadRequest {
 			t.Errorf("update with %s = %d, want 400", payload, status)
 		}
+	}
+}
+
+func TestAdminConfigListsItsHistory(t *testing.T) {
+	app, auth := adminConfigApp(&fakeAppConfig{})
+	status, body := hookRequest(t, app, http.MethodGet, "/admin/v1/configuration-histories", nil, auth)
+	if want := `{"currentVersion":2,"histories":[{"version":1,"overridenAt":"2026-12-24T06:00:00Z","overridenBy":"00000000001","overrideReason":"why"}]}`; status != http.StatusOK || body != want {
+		t.Fatalf("histories = %d %s, want %s", status, body, want)
+	}
+	app, auth = adminConfigApp(&fakeAppConfig{err: errors.New("database unavailable")})
+	if status, _ := hookRequest(t, app, http.MethodGet, "/admin/v1/configuration-histories", nil, auth); status != http.StatusInternalServerError {
+		t.Fatalf("histories on a failing store = %d", status)
+	}
+}
+
+func TestAdminConfigRollsBack(t *testing.T) {
+	const url = "/admin/v1/configuration-histories/3/rollback"
+	trail := captureAudit(t)
+	cfg := &fakeAppConfig{changes: json.RawMessage(`{"smtp":[]}`)}
+	app, auth := adminConfigApp(cfg)
+	if status, body := hookRequest(t, app, http.MethodPost, url, []byte(`{"reason":"mail is down"}`), auth); status != http.StatusNoContent || body != "" {
+		t.Fatalf("rollback = %d %s", status, body)
+	}
+	if want := (entity.RollbackAppConfigurationRequest{Version: 3, Reason: "mail is down", AdminID: entity.SuperAdminID}); cfg.back != want {
+		t.Fatalf("the controller got %+v, want %+v", cfg.back, want)
+	}
+	line := trail.one(map[string]any{"action": "admin.config.rollback", "actor": "superadmin", "user_id": "00000000001", "version": float64(3)})
+	if got, _ := json.Marshal(line["changes"]); string(got) != `{"smtp":[]}` {
+		t.Errorf("audited the changes %s", got)
+	}
+	trail.never("mail is down")
+
+	if status, _ := hookRequest(t, app, http.MethodPost, url, []byte(`not json`), auth); status != http.StatusBadRequest {
+		t.Errorf("a body that is not JSON = %d", status)
+	}
+	if status, _ := hookRequest(t, app, http.MethodPost, "/admin/v1/configuration-histories/last/rollback", []byte(`{"reason":"x"}`), auth); status != http.StatusBadRequest {
+		t.Errorf("a version that is no number = %d", status)
+	}
+	app, auth = adminConfigApp(&fakeAppConfig{err: base.ErrNotFound})
+	if status, _ := hookRequest(t, app, http.MethodPost, url, []byte(`{"reason":"x"}`), auth); status != http.StatusNotFound {
+		t.Errorf("a version not kept = %d", status)
 	}
 }
 

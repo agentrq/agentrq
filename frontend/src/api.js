@@ -1978,17 +1978,41 @@ export async function fetchAdminLicense() {
 }
 
 // Replaces one block, which takes effect when the server next starts. A value
-// the server could not start with is refused, saying which setting. The block
-// as stored, or null once the admin session has ended.
-export async function updateAdminConfiguration(key, value) {
+// the server could not start with is refused, saying which setting. The reason,
+// which the server requires, is kept in the config's history. The block as
+// stored, or null once the admin session has ended.
+export async function updateAdminConfiguration(key, value, reason) {
   const res = await fetch(`${ADMIN_BASE_URL}/configurations/${encodeURIComponent(key)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ value })
+    body: JSON.stringify({ value, reason })
   });
   if (res.status === 401) return null;
   if (!res.ok) throw await responseError(res, 'Failed to save the config');
   return res.json();
+}
+
+// The config's version, and the ones it replaced that the server still keeps,
+// newest first: { currentVersion, histories }; null once the admin session
+// has ended.
+export async function fetchAdminConfigurationHistories() {
+  const res = await fetch(`${ADMIN_BASE_URL}/configuration-histories`);
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to fetch the history');
+  return res.json();
+}
+
+// Puts a replaced version of the config back, as a new version; false once
+// signed out.
+export async function rollbackAdminConfiguration(version, reason) {
+  const res = await fetch(`${ADMIN_BASE_URL}/configuration-histories/${version}/rollback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason })
+  });
+  if (res.status === 401) return false;
+  if (!res.ok) throw await responseError(res, 'Failed to roll back the config');
+  return true;
 }
 
 // Uploads a sign-in provider's icon, which the server crops square and

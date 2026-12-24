@@ -6,10 +6,12 @@ package api
 
 import (
 	"encoding/json"
+	"strconv"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 )
 
 // FromAppConfigurationEntitiesToHTTPResponse renders the stored config blocks.
@@ -46,7 +48,39 @@ func FromHTTPRequestToUpdateAppConfigurationRequestEntity(c fiber.Ctx) *entity.U
 	if err := json.Unmarshal(c.Body(), &rq); err != nil || len(rq.Value) == 0 || string(rq.Value) == "null" {
 		return nil
 	}
-	return &entity.UpdateAppConfigurationRequest{Key: c.Params("key"), Value: rq.Value}
+	return &entity.UpdateAppConfigurationRequest{Key: c.Params("key"), Value: rq.Value, Reason: rq.Reason, AdminID: adminID(c)}
+}
+
+// adminID is the admin signed in to the admin pages, whom the admin
+// middleware names.
+func adminID(c fiber.Ctx) int64 {
+	id, _ := c.Locals("user_id").(string)
+	return monoflake.IDFromBase62(id).Int64()
+}
+
+// FromAppConfigurationHistoriesEntityToHTTPResponse renders the replaced
+// versions of the config.
+func FromAppConfigurationHistoriesEntityToHTTPResponse(e *entity.AppConfigurationHistories) []byte {
+	out := view.ListAppConfigurationHistoriesResponse{CurrentVersion: e.CurrentVersion, Histories: make([]view.AppConfigurationHistory, len(e.Histories))}
+	for i, h := range e.Histories {
+		out.Histories[i] = view.AppConfigurationHistory{
+			Version: h.Version, OverridenAt: h.OverridenAt, OverridenBy: monoflake.ID(h.OverridenBy).String(), OverrideReason: h.OverrideReason,
+		}
+	}
+	b, _ := json.Marshal(out)
+	return b
+}
+
+// FromHTTPRequestToRollbackAppConfigurationRequestEntity reads the version
+// named by :version and the reason from the body; nil when the body is not
+// JSON or the version is no number.
+func FromHTTPRequestToRollbackAppConfigurationRequestEntity(c fiber.Ctx) *entity.RollbackAppConfigurationRequest {
+	var rq view.RollbackAppConfigurationRequest
+	version, err := strconv.ParseInt(c.Params("version"), 10, 64)
+	if err != nil || json.Unmarshal(c.Body(), &rq) != nil {
+		return nil
+	}
+	return &entity.RollbackAppConfigurationRequest{Version: version, Reason: rq.Reason, AdminID: adminID(c)}
 }
 
 // FromHTTPRequestToUploadLoginIconRequestEntity reads the image the body

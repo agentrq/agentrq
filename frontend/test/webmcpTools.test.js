@@ -202,6 +202,8 @@ describe('parity with the interface', () => {
     fetchAdminLicense: 'needs the operator session above; the same non-grant',
     fetchLicenseNotice: "the app's own lock check; the server's license is no agent's business",
     updateAdminConfiguration: 'needs the operator session above; the same non-grant',
+    fetchAdminConfigurationHistories: 'needs the operator session above; the same non-grant',
+    rollbackAdminConfiguration: 'needs the operator session above; the same non-grant',
     uploadAdminLoginIcon: 'needs the operator session above; the same non-grant',
   };
 

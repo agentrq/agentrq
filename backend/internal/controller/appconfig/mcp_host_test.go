@@ -45,7 +45,7 @@ func TestTheMCPHostIsShownAndNeverStored(t *testing.T) {
 			t.Errorf("mcp env = %v", b.Env)
 		}
 	}
-	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "mcp", Value: json.RawMessage(`{"openaiAppsChallenge":"d","host":"agents.example.com"}`)})
+	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "mcp", Value: json.RawMessage(`{"openaiAppsChallenge":"d","host":"agents.example.com"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

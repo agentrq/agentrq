@@ -4,7 +4,10 @@
 
 package crud
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // AppConfiguration is one block of the server's config, as stored: Value is
 // a JSON object.
@@ -42,10 +45,42 @@ type AppConfigurationAddOn struct {
 }
 
 // UpdateAppConfigurationRequest replaces the block Key with Value, a JSON
-// object.
+// object, for AdminID, who gives the Reason.
 type UpdateAppConfigurationRequest struct {
-	Key   string
-	Value json.RawMessage
+	Key     string
+	Value   json.RawMessage
+	Reason  string
+	AdminID int64
+}
+
+// AppConfigurationHistories are the versions of the config that were
+// replaced, newest first, and the version of the one in use.
+type AppConfigurationHistories struct {
+	CurrentVersion int64
+	Histories      []AppConfigurationHistory
+}
+
+// AppConfigurationHistory is a version of the whole config, and when, by
+// which admin and why it was replaced.
+type AppConfigurationHistory struct {
+	Version        int64
+	OverridenAt    time.Time
+	OverridenBy    int64
+	OverrideReason string
+}
+
+// RollbackAppConfigurationRequest puts Version back, for AdminID, who gives
+// the Reason.
+type RollbackAppConfigurationRequest struct {
+	Version int64
+	Reason  string
+	AdminID int64
+}
+
+// RollbackAppConfigurationResponse is what a rollback changed: Changes is
+// AppConfiguration.Changes of each block it changed, by key.
+type RollbackAppConfigurationResponse struct {
+	Changes json.RawMessage
 }
 
 // AppConfigurationError is a block refused, with a message for the operator.

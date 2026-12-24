@@ -54,6 +54,7 @@ const (
 // The operator's actions and the server's configuration.
 const (
 	AdminConfigUpdate    Action = "admin.config.update"
+	AdminConfigRollback  Action = "admin.config.rollback"
 	AdminLoginIconUpload Action = "admin.login_icon.upload"
 	AdminHookCreate      Action = "admin.hook.create"
 	AdminHookUpgrade     Action = "admin.hook.upgrade"

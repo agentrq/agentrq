@@ -4,7 +4,10 @@
 
 package api
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 type (
 	// AppConfiguration is one block of the server's config: Value is its
@@ -47,6 +50,26 @@ type (
 
 	UpdateAppConfigurationRequest struct {
 		Value json.RawMessage `json:"value"`
+		// Reason is why, in at most 255 characters.
+		Reason string `json:"reason"`
+	}
+
+	// AppConfigurationHistory is a replaced version of the whole config.
+	AppConfigurationHistory struct {
+		Version        int64     `json:"version"`
+		OverridenAt    time.Time `json:"overridenAt"`
+		OverridenBy    string    `json:"overridenBy"`
+		OverrideReason string    `json:"overrideReason"`
+	}
+
+	ListAppConfigurationHistoriesResponse struct {
+		CurrentVersion int64                     `json:"currentVersion"`
+		Histories      []AppConfigurationHistory `json:"histories"`
+	}
+
+	RollbackAppConfigurationRequest struct {
+		// Reason is why, in at most 244 characters.
+		Reason string `json:"reason"`
 	}
 )
 

@@ -14,6 +14,7 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ replace, push: vi.fn() }), us
 import { useToasts } from '../src/composables/useToasts'
 import AdminConfigView from '../src/views/AdminConfigView.vue'
 import AdminSetupView from '../src/views/AdminSetupView.vue'
+import { giveReason, reasonPart } from './configReason'
 
 const CONFIGS = '/admin/v1/configurations'
 const US = { id: 'us', name: 'United States' }
@@ -96,6 +97,7 @@ describe('the regions step of the setup', () => {
     await type(q(el, 'config-regions.list.1.name'), 'Europe')
 
     await click(q(el, 'setup-save'))
+    await giveReason()
     expect(q(el, 'setup-regions-error').textContent).toContain('"mcp" is reserved')
     expect(replace).not.toHaveBeenCalled()
 
@@ -104,7 +106,8 @@ describe('the regions step of the setup', () => {
     await type(q(el, 'config-regions.list.1.id'), 'eu')
     expect(q(el, 'setup-regions-error')).toBeNull()
     await click(q(el, 'setup-save'))
-    expect(seen[1]).toEqual({ url: `${CONFIGS}/regions`, body: { value: { list: [US, EU] } } })
+    await giveReason()
+    expect(seen[1]).toEqual({ url: `${CONFIGS}/regions`, body: { value: { list: [US, EU] }, reason: 'why' } })
     expect(toasts()).toEqual(['Saved the regions. They take effect when the server restarts.'])
     expect(replace).toHaveBeenCalledWith('/admin/hooks')
   })
@@ -123,6 +126,16 @@ describe('the regions step of the setup', () => {
     expect(q(el, 'setup-save').disabled).toBe(false)
   })
 
+  it('saves nothing when no reason is given', async () => {
+    serve({ list: [US] })
+    const el = await mount(AdminSetupView)
+    await type(q(el, 'config-regions.list.0.name'), 'USA')
+    await click(q(el, 'setup-save'))
+    await click(reasonPart('cancel'))
+    expect(reasonPart('modal')).toBeNull()
+    expect(seen).toEqual([])
+  })
+
   it('skips without saving', async () => {
     serve()
     const el = await mount(AdminSetupView)
@@ -137,6 +150,7 @@ describe('the regions step of the setup', () => {
     const el = await mount(AdminSetupView)
     await type(q(el, 'config-regions.list.0.name'), 'USA')
     await click(q(el, 'setup-save'))
+    await giveReason()
     expect(replace).toHaveBeenCalledWith('/admin/login')
     expect(toasts()).toEqual([])
   })
@@ -161,7 +175,8 @@ describe('the regions tab of the config page', () => {
     await type(q(el, 'config-regions.list.1.name'), 'United States')
     expect(q(el, 'region-missing')).toBeNull()
     await click(q(el, 'config-save'))
-    expect(seen[0].body).toEqual({ value: { list: [EU, US] } })
+    await giveReason()
+    expect(seen[0].body).toEqual({ value: { list: [EU, US] }, reason: 'why' })
     expect(toasts()).toEqual(['Saved Regions. It takes effect when the server restarts.'])
     expect(q(el, 'region-own').textContent).toContain('us')
   })

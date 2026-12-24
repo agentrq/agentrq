@@ -23,6 +23,7 @@ import { useToasts } from '../src/composables/useToasts'
 import AdminConfigView from '../src/views/AdminConfigView.vue'
 import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../src/utils/formStyles'
 import { expectButtonRow } from './buttonRow'
+import { giveReason } from './configReason'
 
 const CONFIGS = '/admin/v1/configurations'
 // What the server sends for a secret that is set.
@@ -72,8 +73,8 @@ describe('the admin config calls', () => {
 
   it('saves a block as its value', async () => {
     const seen = serve({ [`PUT ${CONFIGS}/smtp`]: [[{ key: 'smtp', value: { port: 2525 } }, 200]] })
-    expect(await updateAdminConfiguration('smtp', { port: 2525 })).toEqual({ key: 'smtp', value: { port: 2525 } })
-    expect(seen[0].init).toEqual({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"value":{"port":2525}}' })
+    expect(await updateAdminConfiguration('smtp', { port: 2525 }, 'new relay')).toEqual({ key: 'smtp', value: { port: 2525 } })
+    expect(seen[0].init).toEqual({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"value":{"port":2525},"reason":"new relay"}' })
   })
 
   it('is null once the admin session has ended', async () => {
@@ -124,12 +125,12 @@ describe('AdminConfigView', () => {
     const el = await mount()
     const tabs = [...el.querySelectorAll('[role="tab"]')]
     // In the sidebar's categories, a block none names under Other.
-    expect(tabs.map((t) => t.textContent.trim())).toEqual(['Auth', 'SMTP', 'Web push', 'Skills', 'Future'])
-    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Security', 'Messaging', 'Features', 'Other'])
+    expect(tabs.map((t) => t.textContent.trim())).toEqual(['Auth', 'SMTP', 'Web push', 'Skills', 'Future', 'History'])
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Security', 'Messaging', 'Features', 'Other', 'Versions'])
     expect(el.querySelector('[role="tablist"]').getAttribute('aria-orientation')).toBe('vertical')
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
-    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['auth', 'smtp', 'webPush', 'skills', 'future'])
-    expect([...q(el, 'config-tab-select').querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Security', 'Messaging', 'Features', 'Other'])
+    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['auth', 'smtp', 'webPush', 'skills', 'future', 'history'])
+    expect([...q(el, 'config-tab-select').querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Security', 'Messaging', 'Features', 'Other', 'Versions'])
     tabs[1].click()
     await nextTick()
 
@@ -179,7 +180,7 @@ describe('AdminConfigView', () => {
     ]
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: list }, 200]] })
     const el = await mount()
-    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Security', 'Messaging', 'Features', 'Add-ons', 'Other'])
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Security', 'Messaging', 'Features', 'Add-ons', 'Other', 'Versions'])
     // The server's own blocks carry no warning.
     expect(q(el, 'config-addon-license')).toBeNull()
 
@@ -254,9 +255,10 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-tab-select').options[1].textContent).toBe('SMTP •')
 
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
     await nextTick()
-    expect(JSON.parse(seen[1].init.body)).toEqual({ value: saved })
+    expect(JSON.parse(seen[1].init.body)).toEqual({ value: saved, reason: 'why' })
     expect(qa(el, 'settings-dirty')).toHaveLength(0)
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved SMTP. It takes effect when the server restarts.'])
   })
@@ -305,6 +307,7 @@ describe('AdminConfigView', () => {
     await type(input, 'n3w$%#!')
     expect(input.value).toBe('n3w$%#!')
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
     expect(JSON.parse(seen[1].init.body).value.password).toBe('n3w$%#!')
     await nextTick()
@@ -344,6 +347,7 @@ describe('AdminConfigView', () => {
     const generated = input.value
 
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
     const sent = JSON.parse(seen[1].init.body).value
     expect(sent.mcpJwtSecret).toBe(generated)
@@ -369,6 +373,7 @@ describe('AdminConfigView', () => {
     const generated = input.value
 
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
     expect(JSON.parse(seen[1].init.body).value).toEqual({ enabled: false, token: generated })
   })
@@ -381,8 +386,8 @@ describe('AdminConfigView', () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), ...sentry] }, 200]] })
     const el = await mount()
     const tabs = [...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim())
-    expect(tabs.slice(-3)).toEqual(['Sentry', 'Sentry (frontend)', 'Future'])
-    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim()).slice(-2)).toEqual(['Monitoring', 'Other'])
+    expect(tabs.slice(-4)).toEqual(['Sentry', 'Sentry (frontend)', 'Future', 'History'])
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim()).slice(-3)).toEqual(['Monitoring', 'Other', 'Versions'])
     for (const key of ['sentry', 'sentryFrontend']) {
       await openTab(el, key)
       const ids = [...el.querySelectorAll(`[data-test^="config-${key}."]`)].map((e) => e.dataset.test)
@@ -409,7 +414,7 @@ describe('AdminConfigView', () => {
       [`PUT ${CONFIGS}/telemetry`]: [[{ key: 'telemetry', value: { database: false, prometheus: true } }, 200]],
     })
     const el = await mount()
-    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim()).slice(-2)).toEqual(['Monitoring', 'Other'])
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim()).slice(-3)).toEqual(['Monitoring', 'Other', 'Versions'])
     expect(q(el, 'config-side-by-side')).toBeNull()
     await openTab(el, 'telemetry')
     const cards = q(el, 'config-side-by-side')
@@ -418,8 +423,9 @@ describe('AdminConfigView', () => {
     q(el, 'config-telemetry.database').click()
     await nextTick()
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
-    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { database: false, prometheus: true } })
+    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { database: false, prometheus: true }, reason: 'why' })
   })
 
   it("shows a refused save's reason and keeps the edit", async () => {
@@ -431,6 +437,7 @@ describe('AdminConfigView', () => {
     await openTab(el, 'smtp')
     await type(q(el, 'config-smtp.host'), 'other')
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
     await nextTick()
     expect(q(el, 'config-error').textContent.trim()).toBe('smtp: port must be a number')
@@ -532,6 +539,7 @@ describe('AdminConfigView sign-in providers', () => {
     await nextTick()
     expect(qa(el, 'config-list-item')).toHaveLength(1)
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
     const sent = JSON.parse(seen.find((s) => s.init.method === 'PUT').init.body).value.oauth2Providers
     expect(sent).toEqual([{ id: 'okta', name: 'Okta', clientId: '', clientSecret: '', authUrl: '', tokenUrl: '', userInfoUrl: '', scopes: ['openid', 'email', 'profile'], iconUrl: '' }])
@@ -576,6 +584,7 @@ describe('AdminConfigView sign-in providers', () => {
     name.dispatchEvent(new Event('input'))
     await settle()
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
     await openTab(el, 'auth')
     expect(callback()).toBe('https://us.app.example/api/v1/auth/oauth2/gitlab/callback')
@@ -619,6 +628,7 @@ describe('AdminConfigView sign-in providers', () => {
     name.dispatchEvent(new Event('input'))
     await settle()
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
     await openTab(el, 'auth')
     expect(shown().map(([, url]) => url)).toEqual([
@@ -758,8 +768,9 @@ describe('AdminConfigView base URL', () => {
     expect(input.placeholder).toBe("https://west.app.example (this region's address)")
     await type(q(el, 'config-app.port'), '3001')
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
-    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { baseUrl: '', port: 3001 } })
+    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { baseUrl: '', port: 3001 }, reason: 'why' })
     expect(q(el, 'config-app.baseUrl').placeholder).toBe("https://west.app.example (this region's address)")
   })
 

@@ -34,6 +34,13 @@ changing an env var does nothing, and settings are changed at `/admin/config`
 (signed in with the root access token), taking effect at the next restart.
 A setting added by a later release is copied in when that release first starts.
 
+Every change there asks for a reason, and the whole config as it was before is
+kept, encrypted alike, in the `_app_configuration_histories` table: the last 25
+versions, each with when, by which admin and why it was replaced. The **History**
+tab lists them and rolls one back, which is a new version itself and also takes
+effect at the next restart. A script that saves a block sends the reason too:
+`PUT /admin/v1/configurations/<block>` with `{"value": {...}, "reason": "..."}`.
+
 These stay in env vars and are never stored: the database (`AGENTRQ_POSTGRES_*`,
 `AGENTRQ_SQLITE_*`), the node id (`AGENTRQ_NODE_ID`), the server's own region
 (`AGENTRQ_REGION`, `AGENTRQ_REGION_HOME`), the root access token

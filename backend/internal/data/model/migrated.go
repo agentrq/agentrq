@@ -14,6 +14,7 @@ func Migrated() []any {
 		&Message{},
 		&Telemetry{},
 		&AppConfiguration{},
+		&AppConfigurationHistory{},
 		&ServerRegion{},
 		&AppAdmin{},
 		&AppAdminOIDC{},

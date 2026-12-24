@@ -30,6 +30,7 @@ import LicenseStatusNote from '../src/components/LicenseStatusNote.vue'
 import AdminLayout from '../src/components/AdminLayout.vue'
 import AdminSetupView from '../src/views/AdminSetupView.vue'
 import AdminConfigView from '../src/views/AdminConfigView.vue'
+import { giveReason } from './configReason'
 
 const LICENSE = '/admin/v1/license'
 const CONFIGS = '/admin/v1/configurations'
@@ -138,9 +139,10 @@ describe('AdminLicensePanel', () => {
     expect(q(el, 'license-edition-agplv3').querySelector('input').checked).toBe(true)
     expect(q(el, 'license-key')).toBeNull()
     q(el, 'license-save').click()
+    await giveReason()
     await settle()
     await nextTick()
-    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'agplv3', key: '' } })
+    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'agplv3', key: '' }, reason: 'why' })
     expect(saved).toHaveBeenCalledWith({ key: 'license', value: { edition: 'agplv3', key: '' } })
     expect(q(el, 'license-status').dataset.status).toBe('notNeeded')
     expect(q(el, 'license-cancel').disabled).toBe(true)
@@ -167,12 +169,14 @@ describe('AdminLicensePanel', () => {
     await pick(el, 'commercial')
     await typeKey(el, 'k2')
     q(el, 'license-save').click()
+    await giveReason()
     await settle()
     await nextTick()
     expect(q(el, 'license-cancel').disabled).toBe(true)
 
     // A stored block with nothing in it is the AGPLv3.
     q(el, 'license-save').click()
+    await giveReason()
     await settle()
     await nextTick()
     expect(q(el, 'license-cancel').disabled).toBe(false)
@@ -189,9 +193,10 @@ describe('AdminLicensePanel', () => {
     await typeKey(el, '  jwt  ')
     expect(q(el, 'license-save').disabled).toBe(false)
     q(el, 'license-save').click()
+    await giveReason()
     await settle()
     await nextTick()
-    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'commercial', key: 'jwt' } })
+    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'commercial', key: 'jwt' }, reason: 'why' })
     expect(q(el, 'license-error').textContent).toContain('not genuine')
   })
 
@@ -234,8 +239,9 @@ describe('AdminLicensePanel', () => {
     expect(q(el, 'license-cancel').disabled).toBe(true)
     expect(q(el, 'license-save').disabled).toBe(false)
     q(el, 'license-save').click()
+    await giveReason()
     await settle()
-    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'commercial', key: MASK } })
+    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'commercial', key: MASK }, reason: 'why' })
     // Without a stored key, emptied is empty.
     const fresh = await mount(AdminLicensePanel, { block: { edition: 'commercial' } })
     expect(q(fresh, 'license-key').placeholder).toBe('eyJhbGciOiJFZERTQSIs…')
@@ -246,6 +252,7 @@ describe('AdminLicensePanel', () => {
     const el = await mount(AdminLicensePanel, { block: { edition: 'polyform-noncommercial', key: 'k1' } })
     expect(q(el, 'license-key').value).toBe('k1')
     q(el, 'license-save').click()
+    await giveReason()
     await settle()
     expect(replace).toHaveBeenCalledWith('/admin/login')
   })
@@ -305,6 +312,7 @@ describe('AdminSetupView', () => {
     expect(q(el, 'license-save').textContent.trim()).toBe('Save and continue')
     expect(q(el, 'license-cancel')).toBeNull()
     q(el, 'license-save').click()
+    await giveReason()
     await settle()
     await nextTick()
     expect(push).toHaveBeenCalledWith({ path: '/admin/setup', query: { step: 'regions' } })
@@ -347,6 +355,7 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-save')).toBeNull()
     await pick(el, 'agplv3')
     q(el, 'license-save').click()
+    await giveReason()
     await settle()
     await nextTick()
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved the license. It takes effect now.'])

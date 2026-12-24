@@ -70,6 +70,7 @@
             <AdminLicensePanel v-if="current.key === 'license'" :block="current.value" @saved="licenseSaved" />
             <!-- Cluster mode is set in env vars on each instance: shown, never edited. -->
             <AdminClusterPanel v-else-if="current.key === CLUSTER" :status="cluster" :error="clusterError" @retry="loadCluster" />
+            <AdminConfigHistory v-else-if="current.key === HISTORY" :unsaved="unsaved" @rolled-back="load" @signed-out="router.replace('/admin/login')" />
             <template v-else>
               <AdminRegionFields v-if="current.key === REGIONS" :fields="drafts.regions" :original="current.value" :env="current.env" />
               <!-- The MCP servers' host is set in env vars, as the proxy in front is: shown, never edited. -->
@@ -85,7 +86,7 @@
                   :class="CANCEL_BUTTON">
                   Cancel
                 </button>
-                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="save(current.key)"
+                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="asking = true"
                   :class="PRIMARY_BUTTON">
                   Save
                 </button>
@@ -95,6 +96,10 @@
           </section>
         </div>
       </div>
+
+      <ConfigReasonModal v-model="reason" :show="asking" :title="`Save ${title(active)}`" @close="closeReason" @confirm="save(active)">
+        <p>The change takes effect when the server restarts.</p>
+      </ConfigReasonModal>
     </div>
   </AdminLayout>
 </template>
@@ -104,7 +109,7 @@
  * The operator's config: one vertical tab per block of the server's config,
  * each a form built from the block as the database holds it.
  */
-import { computed, onMounted, provide, reactive, ref } from 'vue'
+import { computed, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'
@@ -113,6 +118,8 @@ import StickyActions from '../components/StickyActions.vue'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
+import AdminConfigHistory from '../components/AdminConfigHistory.vue'
+import ConfigReasonModal from '../components/ConfigReasonModal.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
@@ -128,6 +135,10 @@ const drafts = reactive({})
 const active = ref('')
 const error = ref('')
 const busy = ref(false)
+// Asked for before a save, and kept through one that is refused.
+const asking = ref(false)
+const reason = ref('')
+watch(active, () => { reason.value = '' })
 
 /**
  * Cluster mode's tab, shown only when the server answers for it: off, its
@@ -137,6 +148,9 @@ const CLUSTER = 'cluster'
 const cluster = ref(null)
 const clusterError = ref('')
 const clusterShown = ref(false)
+
+/** The config's versions: a tab of its own, never a stored block. */
+const HISTORY = 'history'
 
 /** The regions block, whose tab also says which region this server is in. */
 const REGIONS = 'regions'
@@ -183,10 +197,12 @@ const CATEGORIES = [
 const groups = computed(() => {
   const byKey = new Map(blocks.value.map((b) => [b.key, b]))
   if (clusterShown.value) byKey.set(CLUSTER, { key: CLUSTER })
+  if (blocks.value.length) byKey.set(HISTORY, { key: HISTORY })
   const named = new Set(CATEGORIES.flatMap(([, keys]) => keys))
   const out = CATEGORIES.map(([name, keys]) => ({ name, blocks: keys.filter((k) => byKey.has(k)).map((k) => byKey.get(k)) }))
   out.push({ name: 'Add-ons', blocks: blocks.value.filter((b) => b.addon && !named.has(b.key)) })
   out.push({ name: 'Other', blocks: blocks.value.filter((b) => !b.addon && !named.has(b.key)) })
+  out.push({ name: 'Versions', blocks: byKey.has(HISTORY) ? [byKey.get(HISTORY)] : [] })
   return out.filter((g) => g.blocks.length)
 })
 
@@ -194,7 +210,12 @@ const navTabs = computed(() =>
   groups.value.flatMap((g) => g.blocks.map((b) => ({ id: b.key, label: title(b.key), group: g.name, dirty: dirty(b.key) }))),
 )
 
-const current = computed(() => (active.value === CLUSTER && clusterShown.value ? { key: CLUSTER } : blocks.value?.find((b) => b.key === active.value)))
+const unsaved = computed(() => navTabs.value.some((t) => t.dirty))
+
+const current = computed(() => {
+  if (active.value === HISTORY || (active.value === CLUSTER && clusterShown.value)) return { key: active.value }
+  return blocks.value?.find((b) => b.key === active.value)
+})
 
 // A list without the server's own region would be refused.
 const missingRegion = computed(() => (current.value.key === REGIONS ? missingOwnRegion(drafts.regions.list, current.value.env?.current) : ''))
@@ -212,7 +233,7 @@ provide('configSignInUrls', signInUrls)
 // server sends with the app block, as stored: the field's placeholder.
 provide('configDefaultBaseUrl', computed(() => blocks.value?.find((b) => b.key === 'app')?.defaultBaseUrl ?? ''))
 const stored = (key) => blocks.value.find((b) => b.key === key).value
-const dirty = (key) => key !== CLUSTER && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
+const dirty = (key) => key !== CLUSTER && key !== HISTORY && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))
 
 function reset(key) {
@@ -264,12 +285,20 @@ async function load() {
   blocks.value = list
   appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
   signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
-  active.value = groups.value[0]?.blocks[0].key ?? ''
+  // A rollback reads the blocks again, and stays on its tab.
+  active.value ||= groups.value[0]?.blocks[0].key ?? ''
+}
+
+function closeReason() {
+  asking.value = false
+  reason.value = ''
 }
 
 async function save(key) {
-  const saved = await act(() => updateAdminConfiguration(key, drafts[key]))
+  asking.value = false
+  const saved = await act(() => updateAdminConfiguration(key, drafts[key], reason.value))
   if (!saved) return
+  reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls
