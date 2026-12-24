@@ -179,8 +179,13 @@ func TestStart(t *testing.T) {
 		c.Start(ctx, Work{
 			Clear:       func(context.Context, int64) error { return nil },
 			EraseAdmins: func(context.Context) error { return nil },
-			RemoveFiles: func(context.Context) error { ran = append(ran, time.Now().UTC().Format("15:04")); return nil },
-			Close:       func(id int64) { mu.Lock(); defer mu.Unlock(); closed = append(closed, id) },
+			RemoveFiles: func(context.Context) error {
+				mu.Lock()
+				defer mu.Unlock()
+				ran = append(ran, time.Now().UTC().Format("15:04"))
+				return nil
+			},
+			Close: func(id int64) { mu.Lock(); defer mu.Unlock(); closed = append(closed, id) },
 		})
 		r.set(8, time.Now(), nil)
 		if synctest.Wait(); c.Has(key(8)) {
