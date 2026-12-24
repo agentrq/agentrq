@@ -179,6 +179,14 @@ describe('the lock on the Team side', () => {
 })
 
 describe('the Projects row without projects', () => {
+  it('draws the icon of the projects add-on\'s own row, on its 16 grid', async () => {
+    await mount(ProProjectsRow)
+    const svg = $('pro-projects').querySelector('svg')
+    expect(svg.getAttribute('viewBox')).toBe('0 0 16 16')
+    expect(svg.getAttribute('stroke-width')).toBe('1')
+    expect(svg.querySelector('path').getAttribute('d')).toBe('M3 1.5H8A1.5 1.5 0 0 1 8 4.5H3A1.5 1.5 0 0 1 3 1.5Z M7 6.5H13A1.5 1.5 0 0 1 13 9.5H7A1.5 1.5 0 0 1 7 6.5Z M5 11.5H9A1.5 1.5 0 0 1 9 14.5H5A1.5 1.5 0 0 1 5 11.5Z')
+  })
+
   it('is tagged Pro, and opens its note beside it', async () => {
     await mount(ProProjectsRow)
     const row = $('pro-projects')

@@ -17,7 +17,7 @@
             expanded ? '' : 'justify-center',
             open ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
           ]">
-    <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+    <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1">
       <path stroke-linecap="round" stroke-linejoin="round" :d="PROJECTS_ICON" />
     </svg>
     <template v-if="expanded">
