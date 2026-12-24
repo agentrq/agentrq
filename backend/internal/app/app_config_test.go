@@ -150,7 +150,7 @@ func TestLoadStoresTheConfigThenPrefersIt(t *testing.T) {
 
 			// What the admin page does: a change, checked like a start.
 			if _, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{
-				Key: "smtp", Value: json.RawMessage(`{"host":"smtp-from-admin","port":2525}`),
+				Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"smtp-from-admin","port":2525}`),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -164,13 +164,13 @@ func TestLoadStoresTheConfigThenPrefersIt(t *testing.T) {
 					t.Fatalf("%s sent a secret: %s", b.Key, b.Value)
 				}
 				if b.Key == "auth" {
-					if _, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "auth", Value: b.Value}); err != nil {
+					if _, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "auth", Value: b.Value}); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
 			_, err = cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{
-				Key: "memory", Value: json.RawMessage(`{"maxFileSize":-1}`),
+				Reason: "why", Key: "memory", Value: json.RawMessage(`{"maxFileSize":-1}`),
 			})
 			var refused *entity.AppConfigurationError
 			if !errors.As(err, &refused) || !strings.HasPrefix(refused.Message, "memory.maxFileSize: -1 bytes") {
@@ -209,7 +209,7 @@ func TestLoadTakesTheEncryptionKeyUnderEitherName(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(`{"host":"smtp-from-admin"}`)})
+			_, err = cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"smtp-from-admin"}`)})
 			cfg.DB.Close(context.Background())
 			if err != nil {
 				t.Fatal(err)
@@ -277,7 +277,7 @@ func TestLoadErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		unchecked, _ := appconfig.New(appconfig.Params{DB: db, Base: base, Key: testTokenKey, Check: func(config.Service) error { return nil }})
-		if _, err := unchecked.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(`{"port":"many"}`)}); err != nil {
+		if _, err := unchecked.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"port":"many"}`)}); err != nil {
 			t.Fatal(err)
 		}
 		db.Close(context.Background())
@@ -424,7 +424,7 @@ func TestTheConfigShowsTheBaseURLInEffect(t *testing.T) {
 				return
 			}
 			// The page sends the block back as it was shown.
-			saved, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "app", Value: app.Value})
+			saved, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "app", Value: app.Value})
 			if err != nil {
 				t.Fatal(err)
 			}

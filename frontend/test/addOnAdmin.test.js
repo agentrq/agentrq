@@ -18,6 +18,7 @@ vi.mock('../addons/index.js', async () => ({ default: [(await import('./addOnFix
 
 import AdminConfigView from '../src/views/AdminConfigView.vue'
 import { CONFIG_HELP } from '../src/utils/adminConfigHelp'
+import { giveReason } from './configReason'
 
 const CONFIGS = '/admin/v1/configurations'
 const RouterLink = { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) }
@@ -76,8 +77,8 @@ describe('an add-on\'s config block', () => {
       [`PUT ${CONFIGS}/boards`]: [[{ key: 'boards', value: { ...boards, enabled: false, maxPerTeam: 0 } }, 200]],
     })
     const el = await mount()
-    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Features'])
-    expect([...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim())).toEqual(['Skills', 'Boards'])
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Features', 'Versions'])
+    expect([...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim())).toEqual(['Skills', 'Boards', 'History'])
     q(el, 'config-tab-boards').click()
     await nextTick()
     expect(q(el, 'config-block-help').textContent).toContain('Boards for teams.')
@@ -96,8 +97,9 @@ describe('an add-on\'s config block', () => {
     expect(sections[0].querySelector('div').className).toContain('opacity-60')
     await type(q(el, 'config-boards.maxPerTeam'), '0')
     q(el, 'config-save').click()
+    await giveReason()
     await settle()
-    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { ...boards, enabled: false, maxPerTeam: 0 } })
+    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { ...boards, enabled: false, maxPerTeam: 0 }, reason: 'why' })
   })
 
   it('shows no sections when the block has none of their settings', async () => {

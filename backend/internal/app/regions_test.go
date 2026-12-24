@@ -36,7 +36,7 @@ func TestRegionsAcrossStarts(t *testing.T) {
 				return Load(bundledConfig(t))
 			}
 			save := func(cfg Config, list string) error {
-				_, err := cfg.AppConfig.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "regions", Value: json.RawMessage(`{"current":"hack","list":` + list + `}`)})
+				_, err := cfg.AppConfig.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "regions", Value: json.RawMessage(`{"current":"hack","list":` + list + `}`)})
 				return err
 			}
 			mustStart := func(own string) Config {
@@ -118,7 +118,7 @@ func TestRegionsAcrossStarts(t *testing.T) {
 			if err := save(cfg, both); err == nil || !strings.Contains(err.Error(), regionctrl.ErrChanged.Error()) {
 				t.Fatalf("a save under another region with accounts: %v", err)
 			}
-			if _, err := cfg.AppConfig.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "memory", Value: json.RawMessage(`{"maxFileSize":-1}`)}); err == nil {
+			if _, err := cfg.AppConfig.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "memory", Value: json.RawMessage(`{"maxFileSize":-1}`)}); err == nil {
 				t.Fatal("a block the server could not start with was saved")
 			}
 		})

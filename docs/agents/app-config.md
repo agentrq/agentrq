@@ -14,6 +14,15 @@
   on `/admin/config`, whose forms are built from the stored JSON. A new
   startup check goes in `checkConfig` too, or an admin save can stop the next
   start.
+- **Every write to `_app_configurations` but `Load`'s goes through
+  `appconfigs.Replace`**, which keeps the config it replaces in
+  `_app_configuration_histories`: a write beside it loses a version. `Check`
+  runs before that transaction, never in it, as it reads the database itself
+  and would wait forever for a server's only connection.
+- **The history's `val` is the rows as stored**, encrypted already. Changing
+  `auth.secretsEncryptionKey` leaves the versions unreadable, like the config.
+- **A rollback reconciles like a start**, so a version from an older release
+  never drops the settings added since.
 - Env-only, never stored: `postgres`, `sqlite`, `idgen` (`envOnlyBlocks`) and
   `auth.rootAccessToken`, `auth.secretsEncryptionKey`, `mcp.host`, `regions.current`,
   `regions.home` (`envOnlyFields`). The admin pages show the last three.

@@ -102,8 +102,8 @@ describe('the Cluster mode tab', () => {
     const el = await mount()
     // Under General, after the app block, and in the phone's select too.
     const tabs = [...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim())
-    expect(tabs).toEqual(['App', 'Cluster mode', 'SMTP'])
-    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['app', 'cluster', 'smtp'])
+    expect(tabs).toEqual(['App', 'Cluster mode', 'SMTP', 'History'])
+    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['app', 'cluster', 'smtp', 'history'])
     expect([...q(el, 'config-tab-select').options][1].textContent).toBe('Cluster mode')
     await openCluster(el)
 
@@ -172,7 +172,7 @@ describe('the Cluster mode tab', () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], [`GET ${CLUSTER}`]: [[{ error: 'Not Found' }, 404]] })
     const el = await mount()
     expect(q(el, 'config-tab-cluster')).toBeNull()
-    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['app', 'smtp'])
+    expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['app', 'smtp', 'history'])
     expect(q(el, 'config-error')).toBeNull()
     expect(q(el, 'cluster-panel')).toBeNull()
     expect(el.querySelector('[role="alert"]')).toBeNull()

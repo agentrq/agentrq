@@ -16,6 +16,7 @@ import { adminConfig } from '../addons';
 export const CONFIG_HELP = {
   // The add-ons' blocks first; core's own below.
   ...adminConfig().help,
+  history: 'The config in use and the last 25 versions it replaced, each with when, by whom and why. Rolling one back makes a new version.',
   license: 'The license the server runs under. A key, for a licensed edition, may limit the accounts and the agents each runs at once. A save takes effect at once, on this instance; the others take it when they restart.',
   app: 'Where the server listens and the addresses people and agents reach it at.',
   'app.port': 'The port each instance listens on for HTTP. 3000 by default.',

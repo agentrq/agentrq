@@ -40,7 +40,7 @@ func testDB(t *testing.T) *gorm.DB {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { sqlDB.Close() })
-	if err := db.AutoMigrate(&model.AppConfiguration{}); err != nil {
+	if err := db.AutoMigrate(&model.AppConfiguration{}, &model.AppConfigurationHistory{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -116,6 +116,9 @@ func TestTheTableName(t *testing.T) {
 	if got := (model.AppConfiguration{}).TableName(); got != "_app_configurations" {
 		t.Fatalf("TableName = %q", got)
 	}
+	if got := (model.AppConfigurationHistory{}).TableName(); got != "_app_configuration_histories" {
+		t.Fatalf("TableName = %q", got)
+	}
 }
 
 // The first start stores every block from yaml and env vars, encrypted, apart
@@ -168,7 +171,7 @@ func TestLoadPrefersTheStoredBlocks(t *testing.T) {
 	if _, err := first.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(`{"port":2525}`)}); err != nil {
+	if _, err := first.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"port":2525}`)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -198,7 +201,7 @@ func TestLoadBringsStoredBlocksUpToDate(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := newTestController(t, db, testBase(t, withGroup), nil)
-	if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(`{"host":"admin","port":2525,"tls":{"on":true}}`)}); err != nil {
+	if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"admin","port":2525,"tls":{"on":true}}`)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -389,7 +392,7 @@ func TestListAndUpdate(t *testing.T) {
 		t.Fatalf("List = %s", got)
 	}
 
-	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "auth", Value: json.RawMessage(`{"jwtSecret":"new","secretsEncryptionKey":"stolen","n":12345678901234567890}`)})
+	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "auth", Value: json.RawMessage(`{"jwtSecret":"new","secretsEncryptionKey":"stolen","n":12345678901234567890}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,19 +413,19 @@ func TestListAndUpdate(t *testing.T) {
 		t.Fatalf("Check saw auth = %+v", auth)
 	}
 
-	if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "memory", Value: json.RawMessage(`{"maxFileSize":-1}`)}); !isRefused(err, "memory.maxFileSize: negative") {
+	if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "memory", Value: json.RawMessage(`{"maxFileSize":-1}`)}); !isRefused(err, "memory.maxFileSize: negative") {
 		t.Fatalf("Update with a value Check refuses: %v", err)
 	}
 	if rows := plainRows(t, db); rows["memory"] != `{"maxFileSize":1048576}` {
 		t.Fatalf("a refused block was stored: %s", rows["memory"])
 	}
 	for _, v := range []string{`[1]`, `"x"`, `null`, `{`} {
-		if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(v)}); !isRefused(err, "smtp: the value must be a JSON object") {
+		if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(v)}); !isRefused(err, "smtp: the value must be a JSON object") {
 			t.Errorf("Update with %s: %v", v, err)
 		}
 	}
 	for _, key := range []string{"postgres", "sqlite", "idgen", "nope"} {
-		if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: key, Value: json.RawMessage(`{}`)}); !errors.Is(err, base.ErrNotFound) {
+		if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: key, Value: json.RawMessage(`{}`)}); !errors.Is(err, base.ErrNotFound) {
 			t.Errorf("Update %s: %v", key, err)
 		}
 	}
@@ -468,7 +471,7 @@ webhooks:
 
 	update := func(key, value string) string {
 		t.Helper()
-		got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: key, Value: json.RawMessage(value)})
+		got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: key, Value: json.RawMessage(value)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -535,7 +538,7 @@ auth:
 
 	update := func(value string) string {
 		t.Helper()
-		got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "auth", Value: json.RawMessage(value)})
+		got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "auth", Value: json.RawMessage(value)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -569,7 +572,7 @@ func isRefused(err error, msg string) bool {
 
 func TestUpdateErrors(t *testing.T) {
 	ctx := context.Background()
-	rq := entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(`{"port":1}`)}
+	rq := entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"port":1}`)}
 
 	t.Run("no table", func(t *testing.T) {
 		db := testDB(t)
@@ -630,7 +633,7 @@ func TestAnAddOnsBlockNamesItsAddOn(t *testing.T) {
 			t.Errorf("%s names %+v", b.Key, b.AddOn)
 		}
 	}
-	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(`{"host":"mail2"}`)})
+	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"mail2"}`)})
 	if err != nil || got.AddOn == nil || *got.AddOn != notes {
 		t.Fatalf("Update = %+v, %v", got, err)
 	}
@@ -655,7 +658,7 @@ func TestUpdateTellsSavedOfTheBlock(t *testing.T) {
 	if _, err := c.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "memory", Value: json.RawMessage(`{"maxFileSize":7}`)}); err != nil {
+	if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "memory", Value: json.RawMessage(`{"maxFileSize":7}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if key != "memory" || size != 7 {
@@ -671,7 +674,7 @@ func TestTheHomeRegionIsShownAsABoolean(t *testing.T) {
 		if _, err := c.Load(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		saved, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "regions", Value: json.RawMessage(`{"list":[]}`)})
+		saved, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "regions", Value: json.RawMessage(`{"list":[]}`)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -709,7 +712,7 @@ regions:
 			t.Errorf("regions env = %v", b.Env)
 		}
 	}
-	saved, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "regions", Value: json.RawMessage(`{"current":"eu","home":false,"list":[{"id":"us","name":"US"}]}`)})
+	saved, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "regions", Value: json.RawMessage(`{"current":"eu","home":false,"list":[{"id":"us","name":"US"}]}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -762,7 +765,7 @@ func TestTheAppURLFollowsTheStoredConfig(t *testing.T) {
 			t.Errorf("%s: sign-in URLs %q", b.Key, b.SignInURLs)
 		}
 	}
-	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "regions", Value: json.RawMessage(`{"list":[{"id":"us","name":"US"}]}`)})
+	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "regions", Value: json.RawMessage(`{"list":[{"id":"us","name":"US"}]}`)})
 	if err != nil || saved.AppURL != "https://1.example" || len(saved.SignInURLs) != 2 {
 		t.Fatalf("saved: %+v, %v", saved, err)
 	}
@@ -830,7 +833,7 @@ func TestTheAppBlockCarriesTheDefaultBaseURL(t *testing.T) {
 	if _, err := c.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "app", Value: json.RawMessage(`{"baseUrl":"http://localhost:3000","port":3000}`)})
+	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "app", Value: json.RawMessage(`{"baseUrl":"http://localhost:3000","port":3000}`)})
 	if err != nil || saved.DefaultBaseURL != "" || string(saved.Value) != `{"baseUrl":"http://localhost:3000","port":3000}` {
 		t.Fatalf("saved = %+v, %v", saved, err)
 	}

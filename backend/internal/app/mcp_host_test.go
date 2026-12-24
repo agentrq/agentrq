@@ -254,7 +254,8 @@ func TestMCPHostFollowsTheEnvAfterTheFirstStart(t *testing.T) {
 	t.Setenv("AGENTRQ_MCP_HOST", "agentrq.example.com")
 	cfg := load("https://agentrq.example.com/mcp")
 	_, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{
-		Key: "app", Value: json.RawMessage(`{"basePath":"/agentrq","baseUrl":"https://agentrq.example.com/agentrq","domain":"example.com"}`),
+		Reason: "why",
+		Key:    "app", Value: json.RawMessage(`{"basePath":"/agentrq","baseUrl":"https://agentrq.example.com/agentrq","domain":"example.com"}`),
 	})
 	var refused *entity.AppConfigurationError
 	if !errors.As(err, &refused) || !strings.Contains(refused.Message, `mcp.host: "agentrq.example.com" with app.basePath "/agentrq"`) {

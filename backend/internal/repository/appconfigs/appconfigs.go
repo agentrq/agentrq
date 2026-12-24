@@ -1,0 +1,89 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+// Package appconfigs keeps the server's config, in _app_configurations, and
+// the versions of it that were replaced, in _app_configuration_histories.
+package appconfigs
+
+import (
+	"context"
+	"slices"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// Repository reads and writes the config and its history.
+type Repository interface {
+	// List is every block of the config, by key.
+	List(ctx context.Context) ([]model.AppConfiguration, error)
+	// Replace writes the changed blocks and adds replaced to the history as
+	// its next version, keeping the newest keep. It writes nothing and
+	// reports false when the config is no longer current, as List gave it.
+	Replace(ctx context.Context, current, changed []model.AppConfiguration, replaced model.AppConfigurationHistory, keep int64) (bool, error)
+	// Histories is every version kept, newest first, without Val.
+	Histories(ctx context.Context) ([]model.AppConfigurationHistory, error)
+	// History is one version, or nil when it is not kept.
+	History(ctx context.Context, version int64) (*model.AppConfigurationHistory, error)
+}
+
+type repository struct {
+	db dbconn.DBConn
+}
+
+// New returns the repository on db.
+func New(db dbconn.DBConn) Repository {
+	return &repository{db: db}
+}
+
+func (r *repository) conn(ctx context.Context) *gorm.DB {
+	return r.db.Conn(ctx).WithContext(ctx)
+}
+
+func list(tx *gorm.DB) ([]model.AppConfiguration, error) {
+	var rows []model.AppConfiguration
+	err := tx.Order("config_key").Find(&rows).Error
+	return rows, err
+}
+
+func (r *repository) List(ctx context.Context) ([]model.AppConfiguration, error) {
+	return list(r.conn(ctx))
+}
+
+func (r *repository) Replace(ctx context.Context, current, changed []model.AppConfiguration, replaced model.AppConfigurationHistory, keep int64) (bool, error) {
+	ok := false
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// Postgres makes a second save wait here; SQLite, which has no row
+		// locks, at the transaction's start.
+		rows, err := list(tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}))
+		if err != nil || !slices.Equal(rows, current) {
+			return err
+		}
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&changed).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&replaced).Error; err != nil {
+			return err
+		}
+		ok = true
+		return tx.Where("version <= ?", replaced.Version-keep).Delete(&model.AppConfigurationHistory{}).Error
+	})
+	return ok && err == nil, err
+}
+
+func (r *repository) Histories(ctx context.Context) ([]model.AppConfigurationHistory, error) {
+	var rows []model.AppConfigurationHistory
+	err := r.conn(ctx).Omit("val").Order("version DESC").Find(&rows).Error
+	return rows, err
+}
+
+func (r *repository) History(ctx context.Context, version int64) (*model.AppConfigurationHistory, error) {
+	var rows []model.AppConfigurationHistory
+	if err := r.conn(ctx).Where("version = ?", version).Find(&rows).Error; err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
