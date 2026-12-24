@@ -83,7 +83,7 @@ beforeEach(() => {
   createAccountPreset.mockImplementation((name, body) => Promise.resolve({ preset: { name, body } }))
   getGitHubConnection.mockResolvedValue({ enabled: false, installations: [] })
   getGitLabConnection.mockResolvedValue({ enabled: false, host: 'gitlab.com' })
-  fetchUser.mockResolvedValue({ id: 'u1', name: 'Ada Lovelace', email: 'ada@example.com', deletedAccountRetentionDays: 365 })
+  fetchUser.mockResolvedValue({ id: 'u1', name: 'Ada Lovelace', email: 'ada@example.com' })
   exportAccountData.mockResolvedValue({ blob: new Blob(['{}'], { type: 'application/gzip' }), filename: 'agentrq-export-2026-11-28.json.gz' })
 })
 afterEach(() => {
@@ -322,8 +322,8 @@ describe('deleting the account', () => {
     const signOut = vi.fn()
     const { q } = await open({ signOut })
     expect(document.querySelector('[data-test=delete-account-kept]').textContent.replace(/\s+/g, ' ')).toContain(
-      'We need to keep your email address, masked, for audit records for 1 year.')
-    expect(document.querySelector('[role=dialog]').textContent).not.toContain('deleted_')
+      'Your name, email address and picture are erased too. Only an anonymous record that an account was deleted stays.')
+    expect(document.querySelector('[role=dialog]').textContent).not.toContain('@deleted')
     expect(confirm().disabled).toBe(true)
     await type('delete all my data')
     expect(confirm().disabled).toBe(true)
@@ -341,12 +341,6 @@ describe('deleting the account', () => {
     expect(deleteAccount).toHaveBeenCalledExactlyOnceWith('DELETE ALL MY DATA')
     expect(signOut).toHaveBeenCalledOnce()
     expect(useToasts().toasts.value.at(-1).message).toBe('Your account is deleted')
-  })
-
-  it.each([[730, '2 years'], [90, '90 days'], [400, '400 days']])('tells %d days as %s', async (days, says) => {
-    fetchUser.mockResolvedValue({ id: 'u1', email: 'ada@example.com', deletedAccountRetentionDays: days })
-    await open()
-    expect(document.querySelector('[data-test=delete-account-kept]').textContent).toContain(`for ${says}.`)
   })
 
   it('deletes nothing when cancelled', async () => {

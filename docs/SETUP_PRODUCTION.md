@@ -658,9 +658,8 @@ holds on the admin's License tab unlocks the server straight away.
 | Variable | Default | Description |
 |---|---|---|
 | `AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY` | `2` | How many times one account may download all its data in any 24 hours. `0` is no cap. |
-| `AGENTRQ_ACCOUNT_DELETED_RETENTION` | `1y` | How long the row of an account its owner deleted is kept for audit records. Years as `1y` (365 days) or days as `90d`; at least `30d`. |
 
-A person deletes their account in Settings › Danger Zone. They are signed out at once, and their workspaces, tasks, files, connections and everything else are deleted right after, from a queue in the storage directory that a restart does not lose. The account's row stays, holding only its id, dates and email as `deleted_<account id>_<email>`, so the audit log's ids still lead to an address; a daily job removes it after the time above. The same address can sign up again, as a new account.
+A person deletes their account in Settings › Danger Zone. They are signed out at once, and their workspaces, tasks, files, connections and everything else are deleted right after, from a queue in the storage directory that a restart does not lose. Their name, email address and picture are erased at once: the account's row stays with only its id, its dates and `<account id>@deleted` in place of the email. Backups and logs outside the server are yours to expire. The same address can sign up again, as a new account.
 
 ### Teams
 

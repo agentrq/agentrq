@@ -7,7 +7,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -15,18 +14,13 @@ import (
 )
 
 // newDeletedAccounts follows the deleted accounts, those there now read
-// before a request with one of their tokens is, and answers how long each
-// one's row is kept.
-func newDeletedAccounts(ctx context.Context, repo deletedaccounts.Repository, retention string) (deletedaccounts.Controller, time.Duration, error) {
-	kept, err := deletedaccounts.ParseRetention(retention)
-	if err != nil {
-		return nil, 0, err
-	}
-	c := deletedaccounts.New(deletedaccounts.Params{Repository: repo, Retention: kept})
+// before a request with one of their tokens is.
+func newDeletedAccounts(ctx context.Context, repo deletedaccounts.Repository) (deletedaccounts.Controller, error) {
+	c := deletedaccounts.New(deletedaccounts.Params{Repository: repo})
 	if err := c.Load(ctx); err != nil {
-		return nil, 0, fmt.Errorf("deleted accounts: %w", err)
+		return nil, fmt.Errorf("deleted accounts: %w", err)
 	}
-	return c, kept, nil
+	return c, nil
 }
 
 // closeAccount closes what this instance holds open for a deleted account:

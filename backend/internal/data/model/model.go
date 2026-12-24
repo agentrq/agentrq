@@ -763,12 +763,11 @@ type (
 		ID        int64 `gorm:"primaryKey;autoIncrement:false"`
 		CreatedAt time.Time
 		UpdatedAt time.Time
-		// Email is at most 255 characters, plus DeletedEmail's prefix.
-		Email   string `gorm:"type:varchar(320);uniqueIndex"`
-		Name    string `gorm:"type:varchar(255)"`
-		Picture string `gorm:"type:text"`
+		Email     string `gorm:"type:varchar(255);uniqueIndex"`
+		Name      string `gorm:"type:varchar(255)"`
+		Picture   string `gorm:"type:text"`
 		// DeletedAt is null until the account is deleted, and never changes
-		// after. Being gorm's type, it keeps a deleted account out of every
+		// after: the row stays, with nothing of the person in it. Being gorm's type, it keeps a deleted account out of every
 		// query that does not ask for it with Unscoped.
 		DeletedAt gorm.DeletedAt `gorm:"index:idx_users_deleted_at"`
 		// ClearedAt is when everything else of a deleted account was last

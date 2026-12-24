@@ -154,7 +154,6 @@ export const CONFIG_HELP = {
   'machines.maxSessions': 'The most agents one account may run on one machine. A machine page can set a lower cap, never a higher one. 0 is no cap. Counted in the database, so across all instances; agentrqd still applies its own --max-per-profile.',
   account: 'What an account may do with its own data.',
   'account.maxExportsPerDay': 'How many times one account may download all its data from Settings › Profile in any 24 hours. 0 is no cap. Counted in the database, so across all instances. Each download is emailed to the account when SMTP is set up.',
-  'account.deletedRetention': 'How long the email address of an account its owner deleted is kept, marked as deleted, for audit records. The rest of the account is deleted at once. Years as 1y or days as 90d, 30d at least. People are told it before they delete their account.',
 
   mcp: 'The MCP servers agents connect to.',
   'mcp.openaiAppsChallenge': 'The domain verification token for an OpenAI plugin submission, served at /.well-known/openai-apps-challenge. Empty serves 404.',

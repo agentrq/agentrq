@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -197,9 +196,9 @@ func TestAuthenticatedUserNamesItsRegionAndOrigins(t *testing.T) {
 		}, ""},
 		{"a region before its list is saved", fixedRegions{regions: entity.Regions{Current: "us"}}, home, []string{`"appOrigins":["https://us.app.example.com","https://app.example.com"]`}, `"region"`},
 		{"no regions", nil, hosts.Deployment{BaseURL: "http://localhost:3000"}, []string{`"appOrigins":["http://localhost:3000"]`}, `"region"`},
-		{"no origins", nil, hosts.Deployment{}, []string{`"appOrigins":[]`, `"deletedAccountRetentionDays":90`}, `"region"`},
+		{"no origins", nil, hosts.Deployment{}, []string{`"appOrigins":[]`}, `"region"`},
 	} {
-		h := &handler{regions: tc.regions, deployment: tc.d, deletedRetention: 90 * 24 * time.Hour}
+		h := &handler{regions: tc.regions, deployment: tc.d}
 		app := fiber.New()
 		app.Get("/auth/user", func(c fiber.Ctx) error {
 			c.Locals("user_id", "u1")

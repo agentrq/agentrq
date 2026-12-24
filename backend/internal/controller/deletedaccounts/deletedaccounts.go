@@ -3,14 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Package deletedaccounts is what happens after an account is deleted: its
-// tokens stop working at once, what a request under way wrote behind the
-// deletion is deleted too, and the row it left is purged once the admin's
-// retention is over.
+// tokens stop working at once, and what a request under way wrote behind the
+// deletion is deleted too.
 package deletedaccounts
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"sync"
 	"sync/atomic"
@@ -20,20 +18,11 @@ import (
 	"github.com/robfig/cron/v3"
 	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 )
 
 const (
-	// DefaultRetention is how long a deleted account's row is kept when the
-	// config does not say.
-	DefaultRetention = "1y"
-	// MinRetention is the least it may be kept: the row is what refuses the
-	// account's tokens, and a launch token lasts this long.
-	MinRetention = auth.SupervisorLaunchTokenTTL
-
 	// refreshEvery is how soon an instance hears of an account deleted on
 	// another one.
 	refreshEvery = 30 * time.Second
@@ -45,6 +34,10 @@ const (
 	// at each run, for what was written behind it. One never cleared is
 	// tried whatever its age.
 	clearWindow = 7 * 24 * time.Hour
+	// clearAgain is how long after its last clearing any deleted account is
+	// cleared once more: an add-on linked since, or one that learned to
+	// delete its rows, still holds some.
+	clearAgain = 30 * 24 * time.Hour
 	// daily is when Run runs, in UTC.
 	daily = "30 0 * * *"
 	// startDelay is when it first runs after a start: a server that is off
@@ -52,31 +45,10 @@ const (
 	startDelay = 5 * time.Minute
 )
 
-// ErrRetention refuses a retention the server cannot honor.
-const ErrRetention err = "account.deletedRetention"
-
-// ParseRetention reads account.deletedRetention: days as 90d, or years as
-// 1y. Empty is DefaultRetention.
-func ParseRetention(s string) (time.Duration, error) {
-	if s == "" {
-		s = DefaultRetention
-	}
-	d, err := cleanup.ParseDuration(s)
-	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrRetention, err)
-	}
-	if d < MinRetention {
-		return 0, fmt.Errorf("%w: %q is under %d days, the longest a deleted account's tokens last", ErrRetention, s, int(MinRetention/(24*time.Hour)))
-	}
-	return d, nil
-}
-
-// Repository is what the controller reads and purges.
+// Repository is what the controller reads.
 type Repository interface {
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
-	ListAccountsToClear(ctx context.Context, since time.Time) ([]int64, error)
-	ListAccountsDeletedBefore(ctx context.Context, before time.Time) ([]int64, error)
-	PurgeDeletedAccount(ctx context.Context, userID int64, before time.Time) (bool, error)
+	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
 }
 
 // Work is what the controller has done elsewhere.
@@ -105,17 +77,14 @@ type Controller interface {
 	// of, and calls Run soon and then once a day, until ctx is done.
 	Start(ctx context.Context, w Work)
 	// Run is the daily job: it clears the accounts whose data is still
-	// there, and again those deleted lately,
-	// purges the rows older than the retention, each cleared first, and
-	// removes the files left.
+	// there, and again those deleted lately and each other one monthly,
+	// then removes the files left.
 	Run(ctx context.Context, w Work)
 }
 
 // Params are the controller's dependencies.
 type Params struct {
 	Repository Repository
-	// Retention is how long a deleted account's row is kept.
-	Retention time.Duration
 	// RefreshEvery and Daily, a cron schedule, are the defaults when zero.
 	RefreshEvery time.Duration
 	Daily        string
@@ -125,7 +94,6 @@ type Params struct {
 
 type controller struct {
 	repo         Repository
-	retention    time.Duration
 	refreshEvery time.Duration
 	daily        string
 	now          func() time.Time
@@ -140,7 +108,7 @@ type controller struct {
 
 // New returns the controller.
 func New(p Params) Controller {
-	c := &controller{repo: p.Repository, retention: p.Retention, refreshEvery: p.RefreshEvery, daily: p.Daily, now: p.Now}
+	c := &controller{repo: p.Repository, refreshEvery: p.RefreshEvery, daily: p.Daily, now: p.Now}
 	if c.refreshEvery == 0 {
 		c.refreshEvery = refreshEvery
 	}
@@ -228,7 +196,7 @@ func (c *controller) Start(ctx context.Context, w Work) {
 
 	jobs := cron.New(cron.WithLogger(svclog.Cron{}), cron.WithLocation(time.UTC))
 	if _, err := jobs.AddFunc(c.daily, func() { c.Run(ctx, w) }); err != nil {
-		zlog.Error().Err(err).Msg("accounts: could not schedule the daily purge of deleted accounts")
+		zlog.Error().Err(err).Msg("accounts: could not schedule the daily clearing of deleted accounts")
 		return
 	}
 	jobs.Start()
@@ -239,10 +207,10 @@ func (c *controller) Start(ctx context.Context, w Work) {
 }
 
 // Run may run on every instance, and any number of times: clearing an account
-// twice finds nothing the second time, and a row is purged by one of them.
+// twice finds nothing the second time.
 func (c *controller) Run(ctx context.Context, w Work) {
 	now := c.now().UTC()
-	toClear, err := c.repo.ListAccountsToClear(ctx, now.Add(-clearWindow))
+	toClear, err := c.repo.ListAccountsToClear(ctx, now.Add(-clearWindow), now.Add(-clearAgain))
 	if err != nil {
 		zlog.Error().Err(err).Msg("accounts: listing the accounts to clear failed; retried tomorrow")
 	}
@@ -251,32 +219,7 @@ func (c *controller) Run(ctx context.Context, w Work) {
 			zlog.Error().Err(err).Str("user_id", key(id)).Msg("accounts: clearing a deleted account failed; retried tomorrow")
 		}
 	}
-
-	defer func() {
-		if err := w.RemoveFiles(ctx); err != nil {
-			zlog.Error().Err(err).Msg("accounts: removing the files deleted accounts left failed; retried tomorrow")
-		}
-	}()
-
-	before := now.Add(-c.retention)
-	old, err := c.repo.ListAccountsDeletedBefore(ctx, before)
-	if err != nil {
-		zlog.Error().Err(err).Msg("accounts: listing the accounts to purge failed; retried tomorrow")
-		return
-	}
-	for _, id := range old {
-		// Its row is what the rest is found and retried by, so it goes last.
-		if err := w.Clear(ctx, id); err != nil {
-			zlog.Error().Err(err).Str("user_id", key(id)).Msg("accounts: clearing an account to purge failed; retried tomorrow")
-			continue
-		}
-		purged, err := c.repo.PurgeDeletedAccount(ctx, id, before)
-		if err != nil {
-			zlog.Error().Err(err).Str("user_id", key(id)).Msg("accounts: purging a deleted account failed; retried tomorrow")
-			continue
-		}
-		if purged {
-			audit.SuccessFromContext(ctx, audit.AccountExpire).Str("user_id", key(id)).Msg("deleted account purged")
-		}
+	if err := w.RemoveFiles(ctx); err != nil {
+		zlog.Error().Err(err).Msg("accounts: removing the files deleted accounts left failed; retried tomorrow")
 	}
 }
