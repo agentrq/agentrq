@@ -235,8 +235,8 @@ type service struct {
 }
 
 // Names are the names a key's serverName must equal one of, for the server
-// at origin, the web app's URL, that a key may also name by also: in a region
-// the domain, so one key covers every region. Each is lowercase, with no
+// at origin, the web app's URL, that a key may also name by also: the domain,
+// so one key covers the proxy and every region. Each is lowercase, with no
 // port, and there once; origin's host is first. The server checks its key
 // against them, and gives them to add-ons to check theirs, so that both
 // accept the same keys.

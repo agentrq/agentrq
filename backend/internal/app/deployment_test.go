@@ -64,7 +64,9 @@ func TestLicenseNames(t *testing.T) {
 		regions region.Config
 		want    []string
 	}{
-		{"no regions", "https://app.example.com/", region.Config{}, []string{"app.example.com"}},
+		{"no regions, the app under the domain", "https://app.example.com/", region.Config{}, []string{"app.example.com", "example.com"}},
+		{"no regions, the app at the domain", "https://EXAMPLE.com:8443", region.Config{}, []string{"example.com"}},
+		{"no regions, the app at a host only ending like the domain", "https://notexample.com", region.Config{}, []string{"notexample.com"}},
 		{"no regions, a BaseURL of its own", "https://Agents.Example.org:8443/x", region.Config{}, []string{"agents.example.org"}},
 		{"the home region", defaultBaseURL, regions("us", true), []string{"us.app.example.com", "app.example.com", "us.mcp.example.com", "mcp.example.com", "example.com"}},
 		{"a region that is not home", defaultBaseURL, regions("west", false), []string{"west.app.example.com", "west.mcp.example.com", "example.com"}},
@@ -81,6 +83,32 @@ func TestLicenseNames(t *testing.T) {
 			h, err := (&addOnServices{cfg: cfg, deployment: d, storageDir: t.TempDir()}).host(addon.AddOn{Name: "probe"})
 			if err != nil || !slices.Equal(h.LicenseNames, tt.want) {
 				t.Errorf("add-ons check %q (%v), want %q", h.LicenseNames, err, tt.want)
+			}
+		})
+	}
+}
+
+// With no region, one key names the domain for the proxy and the server both,
+// one naming the app's host still holds, and any other locks the server.
+func TestLicenseServerNameWithNoRegion(t *testing.T) {
+	const app, elsewhere = "https://app.us.example.com", "https://agents.example.org"
+	for _, tt := range []struct {
+		name, base, domain, serverName string
+		want                           bool
+	}{
+		{"the domain", app, "us.example.com", "us.example.com", true},
+		{"the app's host", app, "us.example.com", "app.us.example.com", true},
+		{"another host in the domain", app, "us.example.com", "other.us.example.com", false},
+		{"the domain above", app, "us.example.com", "example.com", false},
+		{"the domain, the web app outside it", elsewhere, "us.example.com", "us.example.com", false},
+		{"the app's host, outside the domain", elsewhere, "us.example.com", "agents.example.org", true},
+		{"no name, with no domain", app, "", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var cfg Config
+			cfg.App.BaseURL, cfg.App.Domain = tt.base, tt.domain
+			if got := slices.Contains(licenseNames(newDeployment(cfg)), tt.serverName); got != tt.want {
+				t.Errorf("a key naming %q holds = %v, want %v", tt.serverName, got, tt.want)
 			}
 		})
 	}

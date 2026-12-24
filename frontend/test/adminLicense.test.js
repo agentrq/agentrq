@@ -344,6 +344,23 @@ describe('AdminSetupView', () => {
 })
 
 describe('AdminConfigView', () => {
+  it('drops the banner over the page once a key that holds is saved', async () => {
+    const other = { edition: 'commercial', status: 'otherServer', reason: 'it names another server', locked: true }
+    serve({
+      [`GET ${LICENSE}`]: [[other, 200], [other, 200], [OK, 200], [OK, 200]],
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'license', value: { edition: 'commercial', key: MASK } }] }, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: MASK } }, 200]],
+    })
+    const el = await mount(AdminConfigView)
+    expect(q(el, 'admin-license-banner').textContent).toContain('it names another server')
+    await typeKey(el, 'a-good-key')
+    q(el, 'license-save').click()
+    await giveReason()
+    await settle()
+    await nextTick()
+    expect(q(el, 'admin-license-banner')).toBeNull()
+  })
+
   it('lists the license first, and saves it from its own panel', async () => {
     serve({
       [`GET ${LICENSE}`]: [[OK, 200], [OK, 200], [OK, 200]],

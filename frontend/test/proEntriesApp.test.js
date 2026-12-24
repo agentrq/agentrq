@@ -14,7 +14,7 @@ import { createPinia } from 'pinia'
 
 const user = vi.hoisted(() => ({ value: null }))
 const route = vi.hoisted(() => ({ params: {}, path: '/pano', fullPath: '/pano', query: {}, meta: {}, matched: [] }))
-const router = vi.hoisted(() => ({ push: vi.fn(), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route } }))
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route }, options: { history: { location: '/' } } }))
 vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => router,

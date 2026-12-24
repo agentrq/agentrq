@@ -223,7 +223,9 @@ describe('the History tab', () => {
       [`GET ${CONFIGS}`]: [[{ configurations }], [{ configurations: [{ key: 'app', value: { port: 9 } }] }]],
       [`GET ${HISTORIES}`]: [[history], [after]],
       [`POST ${HISTORIES}/2/rollback`]: [[null, 204]],
+      'GET /admin/v1/license': [[{ status: 'otherServer', reason: 'it names another server' }], [{ status: 'ok' }]],
     })
+    expect(q(el, 'admin-license-banner')).not.toBeNull()
     await click(qa(el, 'config-rollback')[1])
     expect(text(reasonPart('modal').querySelector('h3'))).toBe('Roll back to version 2')
     expect(reasonPart().maxLength).toBe(244)
@@ -236,6 +238,7 @@ describe('the History tab', () => {
     await settle()
     expect(seen).toEqual([{ url: `${HISTORIES}/2/rollback`, body: { reason: 'oops' } }])
     expect(text(q(el, 'config-version-current'))).toBe('Version 5Current')
+    expect(q(el, 'admin-license-banner'), 'the license as it is now').toBeNull()
     expect(qa(el, 'config-version')).toHaveLength(4)
     expect(toasts()).toEqual(['Rolled back to version 2. It takes effect when the server restarts.'])
     expect(q(el, 'config-tab-history').getAttribute('aria-selected')).toBe('true')

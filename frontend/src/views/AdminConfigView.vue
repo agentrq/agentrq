@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <AdminLayout fill>
+  <AdminLayout ref="layout" fill>
     <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1">
@@ -70,7 +70,7 @@
             <AdminLicensePanel v-if="current.key === 'license'" :block="current.value" @saved="licenseSaved" />
             <!-- Cluster mode is set in env vars on each instance: shown, never edited. -->
             <AdminClusterPanel v-else-if="current.key === CLUSTER" :status="cluster" :error="clusterError" @retry="loadCluster" />
-            <AdminConfigHistory v-else-if="current.key === HISTORY" :unsaved="unsaved" @rolled-back="load" @signed-out="router.replace('/admin/login')" />
+            <AdminConfigHistory v-else-if="current.key === HISTORY" :unsaved="unsaved" @rolled-back="rolledBack" @signed-out="router.replace('/admin/login')" />
             <template v-else>
               <AdminRegionFields v-if="current.key === REGIONS" :fields="drafts.regions" :original="current.value" :env="current.env" />
               <!-- The MCP servers' host is set in env vars, as the proxy in front is: shown, never edited. -->
@@ -129,6 +129,7 @@ import { useToasts } from '../composables/useToasts'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
 const router = useRouter()
+const layout = ref(null)
 const { addToast } = useToasts()
 const blocks = ref(null)
 const drafts = reactive({})
@@ -306,7 +307,14 @@ async function save(key) {
   addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
 }
 
+// It may have put back another license.
+function rolledBack() {
+  load()
+  layout.value.loadLicense()
+}
+
 function licenseSaved(saved) {
+  layout.value.loadLicense()
   blocks.value = blocks.value.map((b) => (b.key === 'license' ? saved : b))
   drafts.license = copy(saved.value)
   addToast('Saved the license. It takes effect now.', 'success')

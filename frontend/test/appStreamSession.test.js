@@ -12,12 +12,12 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { createApp, h, inject, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
-const nav = vi.hoisted(() => ({ route: null, push: null }))
+const nav = vi.hoisted(() => ({ route: null, push: null, location: '/' }))
 vi.mock('vue-router', async () => {
   const { reactive } = await import('vue')
   nav.route = reactive({ params: {}, path: '/', fullPath: '/', query: {}, meta: {}, matched: [{ path: '/' }] })
   nav.push = vi.fn()
-  const router = { push: (...a) => nav.push(...a), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: nav.route } }
+  const router = { push: (...a) => nav.push(...a), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: nav.route }, options: { history: { get location() { return nav.location } } } }
   return {
     useRoute: () => nav.route,
     useRouter: () => router,
@@ -30,11 +30,12 @@ vi.mock('vue-router', async () => {
 vi.mock('../addons/index.js', () => ({ default: [{ name: 'rooms', shell: { signInPaths: ['/join'] } }] }))
 
 const reopenStreams = vi.hoisted(() => vi.fn())
+const connect = vi.hoisted(() => vi.fn())
 vi.mock('../src/useEventBus', async () => {
   const { ref } = await import('vue')
   return {
     reopenStreams,
-    useEventBus: () => ({ connect() {}, disconnect() {}, isConnected: ref(false), events: ref([]), onEvent: () => () => {} }),
+    useEventBus: () => ({ connect, disconnect() {}, isConnected: ref(false), events: ref([]), onEvent: () => () => {} }),
   }
 })
 
@@ -57,9 +58,12 @@ const shell = {}
 
 beforeEach(() => {
   reopenStreams.mockClear()
+  connect.mockClear()
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
   nav.route.meta = {}
   nav.route.path = '/'
+  nav.route.matched = [{ path: '/' }]
+  nav.location = '/'
 })
 
 afterEach(() => {
@@ -131,6 +135,27 @@ describe('the shell\'s streams and the session', () => {
 
     expect(reopenStreams).not.toHaveBeenCalled()
     expect(fetchUser).toHaveBeenCalled()
+  })
+
+  // A locked server refuses each of these, which would move the page to the lock.
+  it('makes no user call while it opens on an admin page, and all of them on leaving it', async () => {
+    const api = await import('../src/api')
+    const calls = [api.fetchWorkspaces, api.fetchAcpRegistryAgents, connect]
+    calls.forEach((c) => c.mockClear())
+    // Its page not loaded yet: the router knows no route, only the address.
+    nav.route.matched = []
+    nav.location = '/admin/config'
+    await mount()
+    nav.route.matched = [{ path: '/admin/config' }]
+    nav.route.path = '/admin/config'
+    nav.route.meta = { public: true }
+    await new Promise((r) => setTimeout(r, 0))
+    expect(calls.map((c) => c.mock.calls.length), 'workspaces, agent registry, stream').toEqual([0, 0, 0])
+
+    nav.route.path = '/tasks'
+    nav.route.meta = {}
+    await new Promise((r) => setTimeout(r, 0))
+    calls.forEach((c) => expect(c).toHaveBeenCalled())
   })
 
   it('leaves them alone moving between public pages', async () => {

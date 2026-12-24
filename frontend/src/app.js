@@ -22,6 +22,7 @@ import App from './App.vue'
 import { fetchUser } from './api'
 import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
+import { onAdminPage } from './utils/adminPages'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
 import { startSentry } from './utils/sentry'
 import { pageModeRoutes } from './pageModes'
@@ -248,9 +249,10 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     for (const part of shellParts()) part.visited?.(to)
   })
 
-  // A call refused by the lock mid-session: the locked page, from any other.
+  // A call refused by the lock mid-session: the locked page, from any other
+  // but the admin's, where a new key is saved.
   window.addEventListener(LOCKED_EVENT, () => {
-    if (router.currentRoute.value.path !== LOCKED_PATH) router.replace(LOCKED_PATH)
+    if (router.currentRoute.value.path !== LOCKED_PATH && !onAdminPage(router)) router.replace(LOCKED_PATH)
   })
 
   const pinia = createPinia()

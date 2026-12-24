@@ -27,7 +27,7 @@ docker exec "$pg" psql -U postgres -qc 'DROP DATABASE IF EXISTS agentrq WITH (FO
 # A static server for the container's Linux, on this machine's architecture.
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-(cd "$repo/backend/cmd/server" && CGO_ENABLED=0 GOOS=linux go build -o "$out/agentrq-server" .)
+(cd "$repo/backend/cmd/server" && CGO_ENABLED=0 GOOS=linux go build -tags agentrq_qa -o "$out/agentrq-server" .)
 # The hook specs upload the built-in hooks; the container has no Go to build them.
 (cd "$repo" && make wasm-hooks >/dev/null)
 

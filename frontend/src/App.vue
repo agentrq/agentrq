@@ -555,6 +555,7 @@ import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEM
 // function — naming each one here would be a second list to keep in step.
 import * as api from './api'
 import { addOnApi, addOnsOn, textLinks } from './addons'
+import { onAdminPage } from './utils/adminPages'
 import { ownOrigins } from './utils/regions'
 import { setTextLinks } from './utils/textLinks'
 import { useToasts } from './composables/useToasts'
@@ -662,7 +663,8 @@ const router = useRouter()
 const { addToast, notifySuccess, notifyInfo, notifyError, notifyEvent } = useToasts()
 // Public pages — the login, and the operator's admin pages — are drawn without
 // the app around them: there is no signed-in user to build it for.
-const isLoginPage = computed(() => route.meta.public === true)
+// An admin page is known by its address, before it has loaded.
+const isLoginPage = computed(() => route.meta.public === true || onAdminPage(router))
 const panoChatOpen = computed(() => isPanoChatRoute(route))
 const user = ref(null)
 const isUserMenuOpen = ref(false)
@@ -1266,12 +1268,13 @@ watch(
 
 onMounted(() => {
   themeStore.init()
-  loadUser()
   loadProfiles()
-  workspaceStore.fetchWorkspaces()
-  // The launch forms list these; loaded up front so opening one never waits.
-  stopAcpRegistry = startAcpRegistry()
-  connect() // Connect to global event stream
+  // The operator's pages have no user to load for, and a locked server refuses
+  // a user's calls. Leaving them for the app loads it (below).
+  if (!onAdminPage(router)) {
+    loadUser()
+    loadShell()
+  }
   refreshExtensions()
   // The host disables an extension after three failures, with no navigation
   // involved — so its row and its key would otherwise stay on screen until the
@@ -1322,6 +1325,14 @@ async function logout() {
 }
 
 const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
+
+/** What the shell keeps loaded for its user, on every page of theirs. */
+function loadShell() {
+  loadWorkspaces()
+  // The launch forms list these; loaded up front so opening one never waits.
+  stopAcpRegistry ??= startAcpRegistry()
+  connect() // Connect to global event stream
+}
 
 // The page mode on screen (pageModes.js), such as a team's, and the shell
 // parts (shellParts.js) of the add-ons that are on and of core's own code.
@@ -1446,7 +1457,7 @@ const SIGN_IN_PATHS = new Set(['/login', '/signup', '/admin/login', ...shellSign
 watch(() => [isLoginPage.value, route.path], ([val], [wasPublic, from]) => {
   if (val || !wasPublic) return
   loadUser()
-  loadWorkspaces()
+  loadShell()
   // Signed in without a reload: the streams opened before carry no session,
   // or the last person's. Every tab's are reopened, so only on a sign-in.
   if (SIGN_IN_PATHS.has(from)) reopenStreams()

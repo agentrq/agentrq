@@ -27,7 +27,8 @@ if (process.env.QA_BACKEND_CMD) {
 } else {
   command = join(dataDir, 'agentrq-qa-server')
   args = []
-  execFileSync('go', ['build', '-o', command, '.'], { stdio: 'inherit' })
+  // The tag makes it take the license keys in lib/license.js.
+  execFileSync('go', ['build', '-tags', 'agentrq_qa', '-o', command, '.'], { stdio: 'inherit' })
 }
 
 let child
