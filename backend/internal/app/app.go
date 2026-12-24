@@ -1157,7 +1157,7 @@ func idgenNodeFor(configured uint16, interfaces func() ([]net.Interface, error))
 	}
 	node, err := idgen.NodeFromMAC(interfaces)
 	if err != nil {
-		zlog.Warn().Err(err).Msg("idgen: no node id is configured and none could be derived; using 1, so set MONOFLAKE_NODE when running several instances")
+		zlog.Warn().Err(err).Msg("idgen: no node id is configured and none could be derived; using 1, so set AGENTRQ_NODE_ID when running several instances")
 		return 1
 	}
 	zlog.Info().Uint16("node", node).Msg("idgen: node id derived from the MAC address")

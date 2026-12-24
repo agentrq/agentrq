@@ -42,7 +42,7 @@ func TestIdgenNodeFor(t *testing.T) {
 	})
 }
 
-// The shipped config must leave the node unset when MONOFLAKE_NODE is, or
+// The shipped config must leave the node unset when AGENTRQ_NODE_ID is, or
 // idgenNodeFor never derives one.
 func TestBaseConfigIdgenNode(t *testing.T) {
 	t.Setenv("ENV", "development")
@@ -62,14 +62,14 @@ func TestBaseConfigIdgenNode(t *testing.T) {
 	}
 
 	t.Run("unset", func(t *testing.T) {
-		t.Setenv("MONOFLAKE_NODE", "")
-		os.Unsetenv("MONOFLAKE_NODE")
+		t.Setenv("AGENTRQ_NODE_ID", "")
+		os.Unsetenv("AGENTRQ_NODE_ID")
 		if got := load(t); got != 0 {
 			t.Errorf("node = %d, want 0 (unset)", got)
 		}
 	})
 	t.Run("set", func(t *testing.T) {
-		t.Setenv("MONOFLAKE_NODE", "42")
+		t.Setenv("AGENTRQ_NODE_ID", "42")
 		if got := load(t); got != 42 {
 			t.Errorf("node = %d, want 42", got)
 		}

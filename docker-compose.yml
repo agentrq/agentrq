@@ -120,6 +120,8 @@ services:
       AGENTRQ_APP_ATTACHMENT_RETENTION: ${AGENTRQ_APP_ATTACHMENT_RETENTION:-7d}
 
       # Instance identity
+      AGENTRQ_NODE_ID: ${AGENTRQ_NODE_ID:-}
+      # Its name up to v0.28.2, for a .env that still has it
       MONOFLAKE_NODE: ${MONOFLAKE_NODE:-}
       AGENTRQ_INSTANCE_ID: ${AGENTRQ_INSTANCE_ID:-}
       # Regions (optional): this server's region, served at <region>.app and

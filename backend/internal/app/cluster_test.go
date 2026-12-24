@@ -145,9 +145,9 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		{name: "local pano", change: map[string][]byte{"pano": []byte(`{"storage":""}`)}, want: "pano.storage must be s3: set it on /admin/config, Features, Pano (AGENTRQ_PANO_STORAGE"},
 		{name: "local hooks", change: map[string][]byte{"hooks": []byte(`{"storage":"local"}`)}, want: "hooks.storage must be s3: set it on /admin/config, Features, Hooks (AGENTRQ_HOOKS_STORAGE"},
 		{name: "no bucket", change: map[string][]byte{"s3": []byte(`{"endpoint":"http://127.0.0.1:1","bucket":""}`)}, want: "s3.bucket must be set"},
-		{name: "no node: one is leased", env: map[string]string{"MONOFLAKE_NODE": ""}},
-		{name: "the highest node", env: map[string]string{"MONOFLAKE_NODE": "1023"}},
-		{name: "a node past 1023", env: map[string]string{"MONOFLAKE_NODE": "1024"}, want: "idgen.node (MONOFLAKE_NODE) must be 1-1023, or unset to lease one: 1024"},
+		{name: "no node: one is leased", env: map[string]string{"AGENTRQ_NODE_ID": ""}},
+		{name: "the highest node", env: map[string]string{"AGENTRQ_NODE_ID": "1023"}},
+		{name: "a node past 1023", env: map[string]string{"AGENTRQ_NODE_ID": "1024"}, want: "idgen.node (AGENTRQ_NODE_ID) must be 1-1023, or unset to lease one: 1024"},
 		{name: "no secret", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": ""}, want: "cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least 32 bytes"},
 		{name: "short secret", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": strings.Repeat("s", 31)}, want: "cluster.secret (AGENTRQ_CLUSTER_SECRET)"},
 		{name: "short previous", env: map[string]string{"AGENTRQ_CLUSTER_SECRET_PREVIOUS": "old"}, want: "cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS)"},
@@ -224,7 +224,7 @@ func TestCheckClusterStoredSettingsPointToAdminConfig(t *testing.T) {
 func checkClusterWith(t *testing.T, env map[string]string, change map[string][]byte) error {
 	t.Helper()
 	setConfigEnv(t)
-	t.Setenv("MONOFLAKE_NODE", "7")
+	t.Setenv("AGENTRQ_NODE_ID", "7")
 	t.Setenv("AGENTRQ_CLUSTER_ENABLED", "true")
 	t.Setenv("AGENTRQ_INSTANCE_ID", "agentrq-0")
 	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")

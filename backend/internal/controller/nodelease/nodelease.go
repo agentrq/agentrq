@@ -38,19 +38,19 @@ const (
 	// ErrLeaseExpired is NextID refusing: the lease could have lapsed.
 	ErrLeaseExpired err = "idgen: this instance's node lease could have expired: refusing to mint an id"
 	// ErrConfiguredNode is an idgen.node past what a lease may hold.
-	ErrConfiguredNode err = "cluster: idgen.node (MONOFLAKE_NODE) must be 1-1023, or unset to lease one"
+	ErrConfiguredNode err = "cluster: idgen.node (AGENTRQ_NODE_ID) must be 1-1023, or unset to lease one"
 	// ErrNodeOutOfRange is a number outside 1-1023 about to reach idgen.
 	ErrNodeOutOfRange err = "cluster: the node number is out of range: it must be 1-1023"
 	// ErrNoHolder is a host with no name and no cluster.instanceId.
 	ErrNoHolder err = "cluster: name this host for its node lease: set cluster.instanceId (AGENTRQ_INSTANCE_ID)"
 	// ErrHeldBySibling is a configured number held live under this
 	// instance's own name, by another instance on the same host.
-	ErrHeldBySibling err = "cluster: idgen.node (MONOFLAKE_NODE) is held by another live instance with this instance's name: give each instance on this host its own cluster.instanceId (AGENTRQ_INSTANCE_ID)"
+	ErrHeldBySibling err = "cluster: idgen.node (AGENTRQ_NODE_ID) is held by another live instance with this instance's name: give each instance on this host its own cluster.instanceId (AGENTRQ_INSTANCE_ID)"
 	// ErrHeld is a configured number another live instance holds.
-	ErrHeld err = "cluster: idgen.node (MONOFLAKE_NODE) is held by a live instance: give every instance its own number, or leave it unset to lease one"
+	ErrHeld err = "cluster: idgen.node (AGENTRQ_NODE_ID) is held by a live instance: give every instance its own number, or leave it unset to lease one"
 	// ErrInQuarantine is a configured number another instance held until
 	// less than the quarantine ago.
-	ErrInQuarantine err = "cluster: idgen.node (MONOFLAKE_NODE) was held by another instance until recently: give this instance another number, or leave it unset to lease one"
+	ErrInQuarantine err = "cluster: idgen.node (AGENTRQ_NODE_ID) was held by another instance until recently: give this instance another number, or leave it unset to lease one"
 	// ErrNoFreeNode is every number held, pinned or in quarantine.
 	ErrNoFreeNode err = "cluster: no node number is free: all of 1-1023 are held, pinned by a configured idgen.node, or released within the quarantine. Stop an instance, or wait for a released number"
 	// ErrRefusedWhileClaimed is a free number the claim's own write refused,

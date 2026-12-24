@@ -17,6 +17,7 @@ const ErrRenamedEnvConflict err = "[config] an env var is set to different value
 // renamedEnv is each renamed env var's old name, by its new one. The old name
 // still works, or an upgrade would stop a server that sets it.
 var renamedEnv = map[string]string{
+	"AGENTRQ_NODE_ID":                "MONOFLAKE_NODE",
 	"AGENTRQ_SECRETS_ENCRYPTION_KEY": "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY",
 }
 

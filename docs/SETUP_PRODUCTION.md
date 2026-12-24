@@ -35,13 +35,14 @@ changing an env var does nothing, and settings are changed at `/admin/config`
 A setting added by a later release is copied in when that release first starts.
 
 These stay in env vars and are never stored: the database (`AGENTRQ_POSTGRES_*`,
-`AGENTRQ_SQLITE_*`), the node id (`MONOFLAKE_NODE`), the server's own region
+`AGENTRQ_SQLITE_*`), the node id (`AGENTRQ_NODE_ID`), the server's own region
 (`AGENTRQ_REGION`, `AGENTRQ_REGION_HOME`), the root access token
 (`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`) and the encryption key
 (`AGENTRQ_SECRETS_ENCRYPTION_KEY`, 32 bytes). Changing the encryption key
 leaves the stored settings unreadable, and the server refuses to start. Up to
 v0.28.2 it is named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, which later releases
-still accept: to rename it, keep the same value.
+still accept: to rename it, keep the same value. The node id is named
+`MONOFLAKE_NODE` up to v0.28.2, and that name still works too.
 
 ### 2. Enable PostgreSQL (Recommended)
 

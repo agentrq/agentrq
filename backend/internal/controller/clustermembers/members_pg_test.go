@@ -595,7 +595,7 @@ func TestRefuseALiveInstanceWithTheSameID(t *testing.T) {
 	}
 
 	err := start(entity.ClusterMember{ID: "x1", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "x1:9090"})
-	if err == nil || !strings.Contains(err.Error(), `cluster: another live instance uses the instance id "x1": give every instance its own idgen.node`) || !strings.Contains(err.Error(), "MONOFLAKE_NODE") {
+	if err == nil || !strings.Contains(err.Error(), `cluster: another live instance uses the instance id "x1": give every instance its own idgen.node`) || !strings.Contains(err.Error(), "AGENTRQ_NODE_ID") {
 		t.Errorf("another upstream address: %v", err)
 	}
 	if err := start(entity.ClusterMember{ID: "x1", UpstreamAddr: "x1:8080", InternalAddr: "10.0.0.6:9090"}); err == nil {

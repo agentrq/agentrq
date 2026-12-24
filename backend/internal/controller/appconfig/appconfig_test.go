@@ -151,8 +151,8 @@ func TestLoadSeedsTheBlocksFromYAML(t *testing.T) {
 	}
 
 	var auth struct {
-		JWTSecret         string `yaml:"jwtSecret"`
-		RootAccessToken   string `yaml:"rootAccessToken"`
+		JWTSecret            string `yaml:"jwtSecret"`
+		RootAccessToken      string `yaml:"rootAccessToken"`
 		SecretsEncryptionKey string `yaml:"secretsEncryptionKey"`
 	}
 	if err := svc.Populate("auth", &auth); err != nil || auth.JWTSecret != "jwt" || auth.RootAccessToken != "root" || auth.SecretsEncryptionKey != "key" {

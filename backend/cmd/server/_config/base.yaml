@@ -309,4 +309,4 @@ cluster:
 # start. A set number is registered too, and refused while another live
 # instance holds it; leasing never takes it.
 idgen:
-  node: ${MONOFLAKE_NODE:}
+  node: ${AGENTRQ_NODE_ID:}
