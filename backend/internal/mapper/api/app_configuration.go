@@ -64,7 +64,7 @@ func FromAppConfigurationHistoriesEntityToHTTPResponse(e *entity.AppConfiguratio
 	out := view.ListAppConfigurationHistoriesResponse{CurrentVersion: e.CurrentVersion, Histories: make([]view.AppConfigurationHistory, len(e.Histories))}
 	for i, h := range e.Histories {
 		out.Histories[i] = view.AppConfigurationHistory{
-			Version: h.Version, OverridenAt: h.OverridenAt, OverridenBy: monoflake.ID(h.OverridenBy).String(), OverrideReason: h.OverrideReason,
+			Version: h.Version, OverriddenAt: h.OverriddenAt, OverriddenBy: monoflake.ID(h.OverriddenBy).String(), OverrideReason: h.OverrideReason,
 		}
 	}
 	b, _ := json.Marshal(out)

@@ -64,8 +64,8 @@ type AppConfigurationHistories struct {
 // which admin and why it was replaced.
 type AppConfigurationHistory struct {
 	Version        int64
-	OverridenAt    time.Time
-	OverridenBy    int64
+	OverriddenAt   time.Time
+	OverriddenBy   int64
 	OverrideReason string
 }
 

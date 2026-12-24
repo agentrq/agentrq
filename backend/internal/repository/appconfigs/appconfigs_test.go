@@ -87,7 +87,7 @@ func smtp(val string) model.AppConfiguration {
 }
 
 func version(reason string) model.AppConfigurationHistory {
-	return model.AppConfigurationHistory{Val: []byte(`{"smtp":{}}`), OverridenAt: at, OverridenBy: 7, OverrideReason: reason}
+	return model.AppConfigurationHistory{Val: []byte(`{"smtp":{}}`), OverriddenAt: at, OverriddenBy: 7, OverrideReason: reason}
 }
 
 func mustList(t *testing.T, r Repository) []model.AppConfiguration {
@@ -131,7 +131,7 @@ func TestReplaceKeepsTheVersionItReplaced(t *testing.T) {
 		if err != nil || len(list) != 1 {
 			t.Fatalf("Histories = %+v, %v", list, err)
 		}
-		if h := list[0]; h.Version != 1 || h.Val != nil || !h.OverridenAt.Equal(at) || h.OverridenBy != 7 || h.OverrideReason != "why" {
+		if h := list[0]; h.Version != 1 || h.Val != nil || !h.OverriddenAt.Equal(at) || h.OverriddenBy != 7 || h.OverrideReason != "why" {
 			t.Errorf("Histories = %+v", h)
 		}
 		if h, err := r.History(ctx, 1); err != nil || h == nil || string(h.Val) != `{"smtp":{}}` {
