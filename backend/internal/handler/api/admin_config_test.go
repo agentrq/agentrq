@@ -29,7 +29,7 @@ type fakeAppConfig struct {
 
 func (f *fakeAppConfig) Histories(context.Context) (*entity.AppConfigurationHistories, error) {
 	return &entity.AppConfigurationHistories{CurrentVersion: 2, Histories: []entity.AppConfigurationHistory{
-		{Version: 1, OverridenAt: time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC), OverridenBy: 1, OverrideReason: "why"},
+		{Version: 1, OverriddenAt: time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC), OverriddenBy: 1, OverrideReason: "why"},
 	}}, f.err
 }
 
@@ -105,7 +105,7 @@ func TestAdminConfigUpdatesABlock(t *testing.T) {
 func TestAdminConfigListsItsHistory(t *testing.T) {
 	app, auth := adminConfigApp(&fakeAppConfig{})
 	status, body := hookRequest(t, app, http.MethodGet, "/admin/v1/configuration-histories", nil, auth)
-	if want := `{"currentVersion":2,"histories":[{"version":1,"overridenAt":"2026-12-24T06:00:00Z","overridenBy":"00000000001","overrideReason":"why"}]}`; status != http.StatusOK || body != want {
+	if want := `{"currentVersion":2,"histories":[{"version":1,"overriddenAt":"2026-12-24T06:00:00Z","overriddenBy":"00000000001","overrideReason":"why"}]}`; status != http.StatusOK || body != want {
 		t.Fatalf("histories = %d %s, want %s", status, body, want)
 	}
 	app, auth = adminConfigApp(&fakeAppConfig{err: errors.New("database unavailable")})

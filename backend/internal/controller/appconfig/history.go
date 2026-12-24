@@ -61,7 +61,7 @@ func (c *controller) replace(ctx context.Context, rows, changed []model.AppConfi
 	}
 	val, _ := json.Marshal(blocks) // plain data
 	ok, err := c.repo.Replace(ctx, rows, changed, model.AppConfigurationHistory{
-		Val: val, OverridenAt: time.Now().UTC(), OverridenBy: adminID, OverrideReason: reason,
+		Val: val, OverriddenAt: time.Now().UTC(), OverriddenBy: adminID, OverrideReason: reason,
 	}, maxHistories)
 	if err == nil && !ok {
 		return &entity.AppConfigurationError{Message: errChangedSince.Error()}
@@ -76,7 +76,7 @@ func (c *controller) Histories(ctx context.Context) (*entity.AppConfigurationHis
 	}
 	out := entity.AppConfigurationHistories{CurrentVersion: 1, Histories: make([]entity.AppConfigurationHistory, len(rows))}
 	for i, r := range rows {
-		out.Histories[i] = entity.AppConfigurationHistory{Version: r.Version, OverridenAt: r.OverridenAt.UTC(), OverridenBy: r.OverridenBy, OverrideReason: r.OverrideReason}
+		out.Histories[i] = entity.AppConfigurationHistory{Version: r.Version, OverriddenAt: r.OverriddenAt.UTC(), OverriddenBy: r.OverriddenBy, OverrideReason: r.OverrideReason}
 	}
 	if len(rows) > 0 {
 		out.CurrentVersion = rows[0].Version + 1

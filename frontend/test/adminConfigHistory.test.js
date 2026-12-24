@@ -35,9 +35,9 @@ const configurations = [{ key: 'app', value: { port: 1 } }, { key: 'smtp', value
 const history = {
   currentVersion: 4,
   histories: [
-    { version: 3, overridenAt: '2026-12-24T06:00:00Z', overridenBy: '00000000001', overrideReason: 'new relay' },
-    { version: 2, overridenAt: '2026-12-23T06:00:00Z', overridenBy: '0o7udHIWRkH', overrideReason: '[ROLLBACK] mail is down' },
-    { version: 1, overridenAt: '2026-12-22T06:00:00Z', overridenBy: '0gone', overrideReason: 'first' },
+    { version: 3, overriddenAt: '2026-12-24T06:00:00Z', overriddenBy: '00000000001', overrideReason: 'new relay' },
+    { version: 2, overriddenAt: '2026-12-23T06:00:00Z', overriddenBy: '0o7udHIWRkH', overrideReason: '[ROLLBACK] mail is down' },
+    { version: 1, overriddenAt: '2026-12-22T06:00:00Z', overriddenBy: '0gone', overrideReason: 'first' },
   ],
 }
 const admins = { admins: [{ id: '0o7udHIWRkH', email: 'ada@example.com' }] }
@@ -218,7 +218,7 @@ describe('the History tab', () => {
   })
 
   it('rolls back for a reason, then shows the config and the versions as they are now', async () => {
-    const after = { currentVersion: 5, histories: [{ version: 4, overridenAt: '2026-12-24T07:00:00Z', overridenBy: '00000000001', overrideReason: '[ROLLBACK] oops' }, ...history.histories] }
+    const after = { currentVersion: 5, histories: [{ version: 4, overriddenAt: '2026-12-24T07:00:00Z', overriddenBy: '00000000001', overrideReason: '[ROLLBACK] oops' }, ...history.histories] }
     const { el, seen } = await openHistory({
       [`GET ${CONFIGS}`]: [[{ configurations }], [{ configurations: [{ key: 'app', value: { port: 9 } }] }]],
       [`GET ${HISTORIES}`]: [[history], [after]],

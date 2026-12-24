@@ -88,6 +88,9 @@ func migrateSchema(conn *gorm.DB) error {
 	if err := renameTeamTables(conn); err != nil {
 		return err
 	}
+	if err := renameHistoryColumns(conn); err != nil {
+		return err
+	}
 	if err := conn.AutoMigrate(migratedModels()...); err != nil {
 		return err
 	}
@@ -100,6 +103,22 @@ func migrateSchema(conn *gorm.DB) error {
 	m := conn.Migrator()
 	if m.HasColumn(&model.HookRegistration{}, "token") {
 		return m.DropColumn(&model.HookRegistration{}, "token")
+	}
+	return nil
+}
+
+// renameHistoryColumns corrects the spelling of two columns of the config's
+// history, which builds of main had before any release did. It runs before
+// AutoMigrate, which would otherwise add the new ones beside them.
+func renameHistoryColumns(conn *gorm.DB) error {
+	m, table := conn.Migrator(), &model.AppConfigurationHistory{}
+	for _, names := range [][2]string{{"overriden_at", "overridden_at"}, {"overriden_by", "overridden_by"}} {
+		if !m.HasColumn(table, names[0]) {
+			continue
+		}
+		if err := m.RenameColumn(table, names[0], names[1]); err != nil {
+			return fmt.Errorf("rename %s to %s: %w", names[0], names[1], err)
+		}
 	}
 	return nil
 }

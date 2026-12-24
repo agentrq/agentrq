@@ -57,8 +57,8 @@ type (
 	// AppConfigurationHistory is a replaced version of the whole config.
 	AppConfigurationHistory struct {
 		Version        int64     `json:"version"`
-		OverridenAt    time.Time `json:"overridenAt"`
-		OverridenBy    string    `json:"overridenBy"`
+		OverriddenAt   time.Time `json:"overriddenAt"`
+		OverriddenBy   string    `json:"overriddenBy"`
 		OverrideReason string    `json:"overrideReason"`
 	}
 

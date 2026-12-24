@@ -97,6 +97,73 @@ func TestMigrateDropsThePlainHookToken(t *testing.T) {
 	}
 }
 
+// misspeltHistory is the config's history as #2121 made it, with one row.
+func misspeltHistory(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	type history struct {
+		Version        int64     `gorm:"primaryKey;autoIncrement"`
+		Val            []byte    `gorm:"not null"`
+		OverridenAt    time.Time `gorm:"not null"`
+		OverridenBy    int64     `gorm:"not null"`
+		OverrideReason string    `gorm:"type:varchar(255);not null"`
+	}
+	table := db.Table("_app_configuration_histories")
+	if err := table.AutoMigrate(&history{}); err != nil {
+		t.Fatal(err)
+	}
+	row := history{Val: []byte("{}"), OverridenAt: time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC), OverridenBy: 7, OverrideReason: "why"}
+	if err := db.Table("_app_configuration_histories").Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A history with the misspelt columns keeps its rows under the right names,
+// and takes new ones.
+func TestMigrateRenamesTheHistoryColumns(t *testing.T) {
+	check := func(t *testing.T, db *gorm.DB) {
+		misspeltHistory(t, db)
+		// The second run finds nothing to rename.
+		for range 2 {
+			if err := migrateSchema(db); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := db.Create(&model.AppConfigurationHistory{Val: []byte("{}"), OverriddenAt: time.Now(), OverriddenBy: 8, OverrideReason: "again"}).Error; err != nil {
+			t.Fatalf("insert after migrating: %v", err)
+		}
+		var rows []model.AppConfigurationHistory
+		if err := db.Order("version").Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 2 || rows[0].Version != 1 || rows[0].OverriddenBy != 7 || rows[0].OverrideReason != "why" ||
+			!rows[0].OverriddenAt.Equal(time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)) || rows[1].Version != 2 {
+			t.Errorf("rows = %+v", rows)
+		}
+		for _, old := range []string{"overriden_at", "overriden_by"} {
+			if db.Migrator().HasColumn(&model.AppConfigurationHistory{}, old) {
+				t.Errorf("%s is still there", old)
+			}
+		}
+	}
+	t.Run("sqlite", func(t *testing.T) { check(t, oldServerDB(t)) })
+	t.Run("postgres", func(t *testing.T) { check(t, openPostgres(t, freshPostgres(t))) })
+}
+
+// A column that cannot be renamed stops the migration.
+func TestMigrateFailsWhenAHistoryColumnCannotBeRenamed(t *testing.T) {
+	failing := errors.New("injected")
+	db := oldServerDB(t)
+	misspeltHistory(t, db)
+	_ = db.Callback().Raw().Before("gorm:raw").Register("fail", func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "RENAME COLUMN") {
+			_ = tx.AddError(failing)
+		}
+	})
+	if err := migrateSchema(db); !errors.Is(err, failing) {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // The webhooks tables v0.22.10 made are dropped, with their rows.
 func TestMigrateDropsTheWebhooksTables(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})

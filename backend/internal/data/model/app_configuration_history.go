@@ -14,8 +14,8 @@ type AppConfigurationHistory struct {
 	// Val is every AppConfiguration row, as a JSON object by ConfigKey. Its
 	// contents are encrypted already, as the rows are.
 	Val            []byte    `gorm:"not null"`
-	OverridenAt    time.Time `gorm:"not null"`
-	OverridenBy    int64     `gorm:"not null"`
+	OverriddenAt   time.Time `gorm:"not null"`
+	OverriddenBy   int64     `gorm:"not null"`
 	OverrideReason string    `gorm:"type:varchar(255);not null"`
 }
 

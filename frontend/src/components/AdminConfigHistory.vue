@@ -15,7 +15,7 @@
       <li v-for="h in history.histories" :key="h.version" data-test="config-version" :class="ROW">
         <div class="min-w-0 flex-1">
           <p :class="NAME">Version {{ h.version }}</p>
-          <p :class="HELP">Replaced {{ when(h.overridenAt) }} by <span class="break-all [font-feature-settings:'calt'_0]">{{ who(h.overridenBy) }}</span></p>
+          <p :class="HELP">Replaced {{ when(h.overriddenAt) }} by <span class="break-all [font-feature-settings:'calt'_0]">{{ who(h.overriddenBy) }}</span></p>
           <p class="mt-1 text-xs text-gray-700 dark:text-zinc-300 whitespace-pre-wrap break-words">{{ h.overrideReason }}</p>
         </div>
         <button type="button" data-test="config-rollback" :aria-label="`Roll back to version ${h.version}`" :disabled="busy" :class="CHAT_SECONDARY_BUTTON"

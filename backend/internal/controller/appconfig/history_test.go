@@ -63,8 +63,8 @@ func TestASaveKeepsTheVersionItReplaced(t *testing.T) {
 		t.Fatalf("after a save: %+v", h)
 	}
 	got := h.Histories[0]
-	if got.Version != 1 || got.OverridenBy != 7 || got.OverrideReason != `why {"host":"mail2","port":587}` ||
-		time.Since(got.OverridenAt) > time.Minute || got.OverridenAt.Location() != time.UTC {
+	if got.Version != 1 || got.OverriddenBy != 7 || got.OverrideReason != `why {"host":"mail2","port":587}` ||
+		time.Since(got.OverriddenAt) > time.Minute || got.OverriddenAt.Location() != time.UTC {
 		t.Errorf("history = %+v", got)
 	}
 
@@ -172,7 +172,7 @@ func TestARollbackPutsAVersionBackAsANewOne(t *testing.T) {
 		t.Errorf("Saved was told of %v", saved)
 	}
 	h := histories(t, c)
-	if h.CurrentVersion != 4 || h.Histories[0].Version != 3 || h.Histories[0].OverridenBy != 9 || h.Histories[0].OverrideReason != "[ROLLBACK] mail is down" {
+	if h.CurrentVersion != 4 || h.Histories[0].Version != 3 || h.Histories[0].OverriddenBy != 9 || h.Histories[0].OverrideReason != "[ROLLBACK] mail is down" {
 		t.Errorf("histories = %+v", h)
 	}
 
