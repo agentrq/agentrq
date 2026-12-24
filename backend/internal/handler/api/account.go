@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/gofiber/fiber/v3"
@@ -37,7 +38,8 @@ func (h *handler) registerAccountRoutes() {
 
 // deleteAccount deletes the signed-in person's account, with everything it
 // owns, and signs them out. Its other sessions and its agents are refused by
-// the token service from then on; the connections open here are closed.
+// the token service from then on, and deletedaccounts closes what they hold
+// open.
 func (h *handler) deleteAccount() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
@@ -55,17 +57,32 @@ func (h *handler) deleteAccount() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
-		if h.machineRegistry != nil {
-			for _, id := range rs.MachineIDs {
-				h.machineRegistry.Drop(id)
-			}
-		}
-		for _, id := range rs.WorkspaceIDs {
-			h.mcpManager.Remove(id)
-		}
+		h.stopMachines(rs)
 		h.clearSession(c)
 		return c.SendStatus(http.StatusNoContent)
 	}
+}
+
+// machineDropDelay is how long a deleted account's machine keeps its socket
+// once told to stop its agents: closing it at once can lose what was sent.
+const machineDropDelay = 5 * time.Second
+
+// stopMachines stops what runs on a deleted account's machines, then closes
+// their sockets. Agentrqd keeps its agents through a lost connection, so
+// closing alone would leave them running with nobody able to stop them. A
+// machine that is offline cannot be told.
+func (h *handler) stopMachines(rs *entity.DeleteAccountResponse) {
+	for _, s := range rs.Sessions {
+		_ = machinectrl.KillSession(h.machineRegistry, s.MachineID, s.ID)
+	}
+	if h.machineRegistry == nil {
+		return
+	}
+	time.AfterFunc(machineDropDelay, func() {
+		for _, id := range rs.MachineIDs {
+			h.machineRegistry.Drop(id)
+		}
+	})
 }
 
 // exportAccountData answers everything the account owns as a gzipped JSON

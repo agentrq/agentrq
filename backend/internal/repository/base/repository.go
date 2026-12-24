@@ -325,6 +325,8 @@ type Repository interface {
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
 	ListAccountsDeletedBefore(ctx context.Context, before time.Time) ([]int64, error)
 	PurgeDeletedAccount(ctx context.Context, userID int64, before time.Time) (bool, error)
+	ListDeletedFiles(ctx context.Context, after model.DeletedFile, limit int) ([]model.DeletedFile, error)
+	ForgetDeletedFile(ctx context.Context, f model.DeletedFile) error
 	SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
@@ -1636,22 +1638,17 @@ type storedAttachment struct {
 // GetWorkspaceAttachments lists the attachments of every task in a workspace
 // and of its messages, each with the task it belongs to.
 func (r *repository) GetWorkspaceAttachments(ctx context.Context, workspaceID int64) ([]model.TaskAttachment, error) {
-	return workspaceAttachments(r.conn(ctx), workspaceID)
-}
-
-// workspaceAttachments is GetWorkspaceAttachments on db, a transaction or not.
-func workspaceAttachments(db *gorm.DB, workspaceID int64) ([]model.TaskAttachment, error) {
 	type row struct {
 		TaskID      int64
 		Attachments string
 	}
 	var rows []row
-	if err := db.Model(&model.Task{}).Select("id AS task_id, attachments").
+	if err := r.conn(ctx).Model(&model.Task{}).Select("id AS task_id, attachments").
 		Where("workspace_id = ?", workspaceID).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	var msgRows []row
-	if err := db.Model(&model.Message{}).Select("messages.task_id, messages.attachments").
+	if err := r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, messages.attachments").
 		Joins("JOIN tasks ON tasks.id = messages.task_id").
 		Where("tasks.workspace_id = ?", workspaceID).Scan(&msgRows).Error; err != nil {
 		return nil, err

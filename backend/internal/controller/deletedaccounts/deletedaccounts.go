@@ -42,10 +42,13 @@ const (
 	// token lasts longer, and stops with its workspace.
 	tokenWindow = auth.SupervisorLaunchTokenTTL + time.Hour
 	// clearWindow is how long after its deletion an account is cleared again
-	// each day: two runs, should one be missed.
-	clearWindow = 48*time.Hour + time.Hour
+	// at each run: long enough for a week of failures, or of nights off.
+	clearWindow = 7 * 24 * time.Hour
 	// daily is when Run runs, in UTC.
 	daily = "30 0 * * *"
+	// startDelay is when it first runs after a start: a server that is off
+	// at that time every night has no other.
+	startDelay = 5 * time.Minute
 )
 
 // ErrRetention refuses a retention the server cannot honor.
@@ -74,20 +77,34 @@ type Repository interface {
 	PurgeDeletedAccount(ctx context.Context, userID int64, before time.Time) (bool, error)
 }
 
+// Work is what the controller has done elsewhere.
+type Work struct {
+	// Clear deletes what was written for an account after its deletion.
+	Clear func(ctx context.Context, userID int64) error
+	// RemoveFiles removes the files deleted accounts left in storage.
+	RemoveFiles func(ctx context.Context) error
+	// Close closes the connections this instance holds for an account, each
+	// of which checked its token only when it opened.
+	Close func(userID int64)
+}
+
 // Controller follows an account after its deletion.
 type Controller interface {
 	// Has reports whether the account, by its base62 id, was deleted. It
 	// reads no database: every request with a token asks.
 	Has(userID string) bool
-	// Add remembers an account this instance just deleted.
+	// Add remembers an account this instance just deleted, and closes what
+	// it holds open.
 	Add(userID int64)
 	// Load reads the accounts deleted lately, before the first request.
 	Load(ctx context.Context) error
-	// Start keeps them current, and calls Run once a day, until ctx is done.
-	Start(ctx context.Context, clear func(ctx context.Context, userID int64) error)
+	// Start keeps them current, closing what is open for each one it hears
+	// of, and calls Run soon and then once a day, until ctx is done.
+	Start(ctx context.Context, w Work)
 	// Run is the daily job: it clears what was written for the accounts
-	// deleted lately, and purges the rows older than the retention.
-	Run(ctx context.Context, clear func(ctx context.Context, userID int64) error)
+	// deleted lately, removes the files left, and purges the rows older than
+	// the retention.
+	Run(ctx context.Context, w Work)
 }
 
 // Params are the controller's dependencies.
@@ -113,6 +130,8 @@ type controller struct {
 	// one, under mu, so Has is one atomic read.
 	mu  sync.Mutex
 	ids atomic.Pointer[map[string]struct{}]
+	// close is Work.Close once started, under mu too.
+	close func(userID int64)
 }
 
 // New returns the controller.
@@ -149,10 +168,23 @@ func (c *controller) Add(userID int64) {
 // not lose it.
 func (c *controller) publish(userIDs []int64) {
 	next := maps.Clone(*c.ids.Load())
+	var heard []int64
 	for _, id := range userIDs {
-		next[key(id)] = struct{}{}
+		if _, known := next[key(id)]; !known {
+			next[key(id)] = struct{}{}
+			heard = append(heard, id)
+		}
 	}
 	c.ids.Store(&next)
+	// Only now, so what is closed cannot open again; and not waited for, as
+	// an agent's connection may take seconds to end.
+	if c.close != nil && len(heard) > 0 {
+		go func(close func(int64)) {
+			for _, id := range heard {
+				close(id)
+			}
+		}(c.close)
+	}
 }
 
 func (c *controller) Load(ctx context.Context) error {
@@ -166,14 +198,20 @@ func (c *controller) Load(ctx context.Context) error {
 	return nil
 }
 
-func (c *controller) Start(ctx context.Context, clear func(ctx context.Context, userID int64) error) {
+func (c *controller) Start(ctx context.Context, w Work) {
+	c.mu.Lock()
+	c.close = w.Close
+	c.mu.Unlock()
 	go func() {
-		tick := time.NewTicker(c.refreshEvery)
+		tick, first := time.NewTicker(c.refreshEvery), time.NewTimer(startDelay)
 		defer tick.Stop()
+		defer first.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-first.C:
+				go c.Run(ctx, w)
 			case <-tick.C:
 				// Those known stay known: only a newer deletion elsewhere is
 				// missed until the next one.
@@ -185,7 +223,7 @@ func (c *controller) Start(ctx context.Context, clear func(ctx context.Context, 
 	}()
 
 	jobs := cron.New(cron.WithLogger(svclog.Cron{}), cron.WithLocation(time.UTC))
-	if _, err := jobs.AddFunc(c.daily, func() { c.Run(ctx, clear) }); err != nil {
+	if _, err := jobs.AddFunc(c.daily, func() { c.Run(ctx, w) }); err != nil {
 		zlog.Error().Err(err).Msg("accounts: could not schedule the daily purge of deleted accounts")
 		return
 	}
@@ -198,16 +236,20 @@ func (c *controller) Start(ctx context.Context, clear func(ctx context.Context, 
 
 // Run may run on every instance, and any number of times: clearing an account
 // twice finds nothing the second time, and a row is purged by one of them.
-func (c *controller) Run(ctx context.Context, clear func(ctx context.Context, userID int64) error) {
+func (c *controller) Run(ctx context.Context, w Work) {
 	now := c.now().UTC()
 	recent, err := c.repo.ListAccountsDeletedSince(ctx, now.Add(-clearWindow))
 	if err != nil {
 		zlog.Error().Err(err).Msg("accounts: listing the accounts just deleted failed; retried tomorrow")
 	}
 	for _, id := range recent {
-		if err := clear(ctx, id); err != nil {
+		if err := w.Clear(ctx, id); err != nil {
 			zlog.Error().Err(err).Str("user_id", key(id)).Msg("accounts: clearing a deleted account failed; retried tomorrow")
 		}
+	}
+
+	if err := w.RemoveFiles(ctx); err != nil {
+		zlog.Error().Err(err).Msg("accounts: removing the files deleted accounts left failed; retried tomorrow")
 	}
 
 	before := now.Add(-c.retention)

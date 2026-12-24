@@ -631,6 +631,7 @@
 import { ref, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
+import { DANGER_TAB } from '../utils/settingsTabs';
 import { useRoute, useRouter } from 'vue-router';
 import { useAddOns, workspaceSettingsTabs, workspaceTextNotices } from '../addons';
 import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
@@ -897,7 +898,6 @@ const navItems = [
 // Extensions follow a divider, always below the built-in tabs, so nothing the
 // application owns moves when something is installed.
 const EXTENSION_ICON = 'M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z';
-const DANGER_TAB = { id: 'danger', label: 'Danger Zone', divider: true, danger: true, icon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' };
 // Git Sync is offered only once an admin has set up GitHub or GitLab.
 const canGitSync = ref(false);
 gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });

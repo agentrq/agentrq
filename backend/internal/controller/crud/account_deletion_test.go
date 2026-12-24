@@ -7,7 +7,9 @@ package crud
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,102 +19,101 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/service/avatar"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
-// deletes is a store recording the keys deleted from it.
+// deletes is a store recording the keys deleted from it, refusing those in
+// fail.
 type deletes struct {
 	storage.Service
 	keys []string
+	fail map[string]error
 }
 
-func (d *deletes) Delete(key string) error { d.keys = append(d.keys, key); return nil }
-
-type removedAvatars struct {
-	avatar.Service
-	links []string
-	err   error
-}
-
-func (a *removedAvatars) Remove(_ context.Context, _ int64, link string) error {
-	a.links = append(a.links, link)
-	return a.err
-}
+func (d *deletes) Delete(key string) error { d.keys = append(d.keys, key); return d.fail[key] }
 
 type deletionEnv struct {
 	*machineTelemetryEnv
-	c                          *controller
-	files, skills, pano, hooks *deletes
-	avatars                    *removedAvatars
-	gitlab                     *fakeGitLabApp
-	told                       []int64
+	c                                   *controller
+	files, skills, pano, hooks, avatars *deletes
+	gitlab                              *fakeGitLabApp
+	told                                []int64
+	// left are the files still to remove, as the repository holds them.
+	left []model.DeletedFile
 }
 
 func newDeletionEnv(t *testing.T) *deletionEnv {
 	t.Helper()
-	e := &deletionEnv{machineTelemetryEnv: newMachineTelemetryEnv(t), files: &deletes{}, skills: &deletes{}, pano: &deletes{}, hooks: &deletes{},
-		avatars: &removedAvatars{}, gitlab: &fakeGitLabApp{}}
+	e := &deletionEnv{machineTelemetryEnv: newMachineTelemetryEnv(t), files: &deletes{}, skills: &deletes{}, pano: &deletes{}, hooks: &deletes{}, avatars: &deletes{}, gitlab: &fakeGitLabApp{}}
 	c := e.controller.(*controller)
-	c.storage, c.skillStorage, c.panoStorage, c.hookStorage = e.files, e.skills, e.pano, e.hooks
-	c.avatars, c.gitlabApp, c.tokenKey = e.avatars, e.gitlab, testTokenKey
+	c.storage, c.skillStorage, c.panoStorage, c.hookStorage, c.avatarStorage = e.files, e.skills, e.pano, e.hooks, e.avatars
+	c.gitlabApp, c.tokenKey = e.gitlab, testTokenKey
 	c.accountDeleted = func(id int64) { e.told = append(e.told, id) }
 	c.detach = func(f func()) { f() }
 	e.c = c
+	e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), deletedFilesPage).DoAndReturn(func(_ context.Context, after model.DeletedFile, _ int) ([]model.DeletedFile, error) {
+		// Pages of two, whatever is asked: the caller must go on past each.
+		i := slices.Index(e.left, after) + 1
+		return slices.Clone(e.left[i:min(i+2, len(e.left))]), nil
+	}).AnyTimes()
 	return e
 }
 
-// leftovers is what the repository answers for an account that had one of
-// each thing kept outside the database.
-func leftovers(t *testing.T) model.DeletedAccount {
+// forgetting lets files be forgotten, each leaving left at the end, as pages
+// are still read by position.
+func (e *deletionEnv) forgetting(forgotten *[]model.DeletedFile) {
+	e.repo.EXPECT().ForgetDeletedFile(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, f model.DeletedFile) error {
+		*forgotten = append(*forgotten, f)
+		return nil
+	}).AnyTimes()
+}
+
+func gitlabRow(t *testing.T) *model.GitLabConnection {
 	t.Helper()
 	token, nonce, err := security.Encrypt("r1", testTokenKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return model.DeletedAccount{
-		WorkspaceIDs: []int64{7, 8}, MachineIDs: []int64{9},
-		Attachments: map[int64][]model.TaskAttachment{7: {{TaskID: 70, ID: "f1"}}},
-		SkillFiles:  []string{"skill-1"}, PanoFiles: []string{"pano-1"}, HookModules: []string{"u-1/hook-2/x.wasm"},
-		Picture: "https://cdn/avatars/u-1/0123456789abcdef.png",
-		GitLab:  &model.GitLabConnection{Host: e2eGitLabHost, RefreshToken: token, RefreshNonce: nonce},
-	}
+	return &model.GitLabConnection{Host: "gitlab.example", RefreshToken: token, RefreshNonce: nonce}
 }
 
-const e2eGitLabHost = "gitlab.example"
-
-func (e *deletionEnv) wantPurged(t *testing.T) {
-	t.Helper()
-	for name, got := range map[string][]string{
-		storage.AttachmentKey(7, 70, "f1"): e.files.keys, "skill-1": e.skills.keys, "pano-1": e.pano.keys, "u-1/hook-2/x.wasm": e.hooks.keys,
-		"https://cdn/avatars/u-1/0123456789abcdef.png": e.avatars.links, "r1": e.gitlab.revoked,
-	} {
-		if !slices.Equal(got, []string{name}) {
-			t.Errorf("removed %v, want %s", got, name)
-		}
+func oneOfEachFile() []model.DeletedFile {
+	return []model.DeletedFile{
+		{Store: model.FileStoreAttachments, StorageKey: "w-1/2/f"}, {Store: model.FileStoreAvatars, StorageKey: "a"},
+		{Store: model.FileStoreHooks, StorageKey: "h"}, {Store: model.FileStorePano, StorageKey: "p"}, {Store: model.FileStoreSkills, StorageKey: "s"},
 	}
 }
 
 func TestDeleteAccount(t *testing.T) {
 	e := newDeletionEnv(t)
 	l := captureAudit(t)
+	e.left = oneOfEachFile()
+	var forgotten []model.DeletedFile
+	e.forgetting(&forgotten)
 	var at time.Time
 	e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).DoAndReturn(func(_ context.Context, _ int64, when time.Time) (model.DeletedAccount, error) {
 		at = when
-		return leftovers(t), nil
+		return model.DeletedAccount{Workspaces: 2, MachineIDs: []int64{9}, Sessions: []model.MachineSession{{MachineID: 9, ID: 90}}, GitLab: gitlabRow(t)}, nil
 	})
 	rs, err := e.c.DeleteAccount(context.Background(), entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: "DELETE ALL MY DATA"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(rs.WorkspaceIDs, []int64{7, 8}) || !slices.Equal(rs.MachineIDs, []int64{9}) {
+	if !slices.Equal(rs.MachineIDs, []int64{9}) || !slices.Equal(rs.Sessions, []entity.MachineSession{{MachineID: 9, ID: monoflake.ID(90).String()}}) {
 		t.Errorf("answered %+v", rs)
 	}
 	if at.Location() != time.UTC || time.Since(at) > time.Minute {
 		t.Errorf("deleted at %v, want now in UTC", at)
 	}
-	e.wantPurged(t)
+	for want, got := range map[string][]string{"w-1/2/f f": {strings.Join(e.files.keys, " ")}, "s": e.skills.keys, "p": e.pano.keys, "h": e.hooks.keys, "a": e.avatars.keys, "r1": e.gitlab.revoked} {
+		if !slices.Equal(got, []string{want}) {
+			t.Errorf("removed %v, want %s", got, want)
+		}
+	}
+	if !slices.Equal(forgotten, e.left) {
+		t.Errorf("forgot %v, want each file once it was removed", forgotten)
+	}
 	if !slices.Equal(e.told, []int64{testUserID}) {
 		t.Errorf("told of %v, want the account, so its tokens stop", e.told)
 	}
@@ -122,15 +123,18 @@ func TestDeleteAccount(t *testing.T) {
 	}
 }
 
-// The files go after the answer, on a context the request's end leaves alone.
+// The files go after the answer, on a context the request's end leaves
+// alone, and one that fails does not fail the deletion.
 func TestDeleteAccount_RemovesFilesBehindTheRequest(t *testing.T) {
-	e := newDeletionEnv(t)
-	e.c.detach = New(Params{}).(*controller).detach
+	e := newMachineTelemetryEnv(t)
 	done := make(chan error, 1)
-	e.c.avatars = avatarFunc(func(ctx context.Context) error { done <- ctx.Err(); return nil })
-	e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{Picture: "x"}, nil)
+	e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ model.DeletedFile, _ int) ([]model.DeletedFile, error) {
+		done <- ctx.Err()
+		return nil, errDBDown
+	})
+	e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{}, nil)
 	ctx, cancel := context.WithCancel(context.Background())
-	if _, err := e.c.DeleteAccount(ctx, entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: entity.AccountDeletionPhrase}); err != nil {
+	if _, err := e.controller.DeleteAccount(ctx, entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: entity.AccountDeletionPhrase}); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
@@ -144,10 +148,38 @@ func TestDeleteAccount_RemovesFilesBehindTheRequest(t *testing.T) {
 	}
 }
 
-type avatarFunc func(ctx context.Context) error
+func TestRemoveDeletedFiles_KeepsWhatFails(t *testing.T) {
+	e := newDeletionEnv(t)
+	e.left = oneOfEachFile()
+	down := errors.New("bucket down")
+	e.hooks.fail = map[string]error{"h": down}
+	e.c.panoStorage = nil // not on this server
+	var forgotten []model.DeletedFile
+	e.forgetting(&forgotten)
+	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, down) {
+		t.Errorf("err = %v, want the first failure", err)
+	}
+	if want := []model.DeletedFile{e.left[0], e.left[1], e.left[4]}; !slices.Equal(forgotten, want) {
+		t.Errorf("forgot %v, want %v: a file still there keeps its row", forgotten, want)
+	}
+	if errNoFileStore.Error() == "" {
+		t.Error("a missing store says nothing")
+	}
+}
 
-func (f avatarFunc) Mirror(context.Context, int64, string, string) (string, error) { return "", nil }
-func (f avatarFunc) Remove(ctx context.Context, _ int64, _ string) error           { return f(ctx) }
+func TestRemoveDeletedFiles_StopsWhenTheStoreIsDown(t *testing.T) {
+	e := newDeletionEnv(t)
+	down := errors.New("bucket down")
+	e.skills.fail = map[string]error{}
+	for i := range 2 * deletedFilesGiveUp {
+		key := fmt.Sprintf("s%03d", i)
+		e.left = append(e.left, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: key})
+		e.skills.fail[key] = down
+	}
+	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, down) || len(e.skills.keys) != deletedFilesGiveUp {
+		t.Errorf("tried %d files, %v; want it to stop at %d", len(e.skills.keys), err, deletedFilesGiveUp)
+	}
+}
 
 func TestDeleteAccount_Refusals(t *testing.T) {
 	e := newDeletionEnv(t)
@@ -176,12 +208,13 @@ func TestClearDeletedAccount(t *testing.T) {
 	e := newDeletionEnv(t)
 	l := captureAudit(t)
 	ctx := context.Background()
-	e.avatars.err = errDBDown // logged, and the rest still goes
-	e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).Return(leftovers(t), nil)
+	e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{GitLab: gitlabRow(t)}, nil)
 	if err := e.c.ClearDeletedAccount(ctx, testUserID); err != nil {
 		t.Fatal(err)
 	}
-	e.wantPurged(t)
+	if !slices.Equal(e.gitlab.revoked, []string{"r1"}) {
+		t.Errorf("revoked %v", e.gitlab.revoked)
+	}
 	l.none(t)
 	for _, tc := range []struct{ err, want error }{{entity.ErrNotFound, nil}, {errDBDown, errDBDown}} {
 		e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{}, tc.err)
@@ -189,12 +222,46 @@ func TestClearDeletedAccount(t *testing.T) {
 			t.Errorf("the repository's %v came back as %v", tc.err, err)
 		}
 	}
+}
 
-	// A server with no store of its own for hooks and pictures, and an
-	// account that had nothing, has nothing to remove.
-	e.c.hookStorage, e.c.avatars, e.c.accountDeleted = nil, nil, nil
-	e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{Picture: "x", HookModules: []string{"y"}}, nil)
-	if _, err := e.c.DeleteAccount(ctx, entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: entity.AccountDeletionPhrase}); err != nil {
-		t.Errorf("with nothing to remove: %v", err)
+// swapped mirrors every picture to link.
+type swapped struct{ link string }
+
+func (s swapped) Mirror(context.Context, int64, string, string) (string, error) { return s.link, nil }
+
+// A picture a sign-in replaces is removed, or it would outlive the account;
+// a sign-in whose save fails, as when the account is just deleted, removes
+// the new one instead.
+func TestASignInRemovesThePictureItReplaces(t *testing.T) {
+	const old, now = "https://cdn/u/0000000000000001.png", "https://cdn/u/0000000000000002.png"
+	key := func(link string) string { return storage.AvatarKey(testUserID, link) }
+	for name, tc := range map[string]struct {
+		had    string
+		saved  error
+		remove []string
+		fail   error
+	}{
+		"replaced":           {had: old, remove: []string{key(old)}},
+		"could not remove":   {had: old, remove: []string{key(old)}, fail: errDBDown},
+		"the same":           {had: now},
+		"the provider's own": {had: "https://lh3/photo"},
+		"account deleted":    {had: old, saved: entity.ErrNotFound, remove: []string{key(now)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newDeletionEnv(t)
+			e.c.avatars = swapped{now}
+			e.avatars.fail = map[string]error{key(old): tc.fail}
+			e.repo.EXPECT().FindUserByEmail(gomock.Any(), "a@x").Return(model.User{ID: testUserID, Email: "a@x", Picture: tc.had}, nil)
+			e.repo.EXPECT().UpdateUser(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, u model.User) (model.User, error) {
+				if tc.saved != nil {
+					return model.User{}, tc.saved
+				}
+				return u, nil
+			})
+			_, err := e.c.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{Email: "a@x", Name: "New name", Picture: "https://p/x"})
+			if !errors.Is(err, tc.saved) || !slices.Equal(e.avatars.keys, tc.remove) {
+				t.Errorf("%v, removed %v, want %v", err, e.avatars.keys, tc.remove)
+			}
+		})
 	}
 }

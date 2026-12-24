@@ -167,3 +167,20 @@ func TestListening(t *testing.T) {
 		t.Error("on: wrong answer for a user elsewhere, or one owned here with no stream")
 	}
 }
+
+func TestCloseUserEndsTheirStreamsAlone(t *testing.T) {
+	b := New()
+	one, two, other := b.Subscribe(0, "u"), b.Subscribe(0, "u"), b.Subscribe(0, "v")
+	b.CloseUser("u")
+	for _, ch := range []chan []byte{one, two} {
+		if _, open := <-ch; open {
+			t.Error("a stream of the user's is still open")
+		}
+		b.Unsubscribe(0, "u", ch) // as its handler does on the way out
+	}
+	b.Publish(0, "u", Event{})
+	b.Publish(0, "v", Event{})
+	if _, open := <-other; !open || b.UserSubscribed("u") || !b.UserSubscribed("v") {
+		t.Error("another user's stream closed, or the user still counts as subscribed")
+	}
+}

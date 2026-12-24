@@ -161,7 +161,7 @@ describe('the account settings page', () => {
   })
 
   it('opens General for a tab it does not have', async () => {
-    route.query = { tab: 'danger' }
+    route.query = { tab: 'nonsense' }
     const { q } = await mount()
     expect(q('settings-tab-general').getAttribute('aria-selected')).toBe('true')
   })
@@ -311,7 +311,7 @@ describe('deleting the account', () => {
     await settle()
   }
   const open = async (opts) => {
-    route.query = { tab: 'profile' }
+    route.query = { tab: 'danger' }
     const page = await mount(opts)
     page.q('delete-account').click()
     await settle()
@@ -322,7 +322,8 @@ describe('deleting the account', () => {
     const signOut = vi.fn()
     const { q } = await open({ signOut })
     expect(document.querySelector('[data-test=delete-account-kept]').textContent.replace(/\s+/g, ' ')).toContain(
-      'We need to keep your email address for audit records, masked as deleted_u1_ada@example.com, for 1 year.')
+      'We need to keep your email address, masked, for audit records for 1 year.')
+    expect(document.querySelector('[role=dialog]').textContent).not.toContain('deleted_')
     expect(confirm().disabled).toBe(true)
     await type('delete all my data')
     expect(confirm().disabled).toBe(true)
@@ -368,9 +369,24 @@ describe('deleting the account', () => {
     expect(q('delete-account').disabled).toBe(false)
   })
 
+  it('has a Danger Zone of its own, last, which points to the export in Profile', async () => {
+    route.query = { tab: 'profile' }
+    const { q, el } = await mount()
+    expect(q('delete-account')).toBeNull()
+    const tabs = [...el.querySelectorAll('[role=tab]')]
+    expect(tabs.at(-1).textContent).toContain('Danger Zone')
+    tabs.at(-1).click()
+    await settle()
+    expect(replace).toHaveBeenLastCalledWith({ path: '/settings', query: { tab: 'danger' } })
+    expect(q('delete-account')).not.toBeNull()
+    q('danger-export').click()
+    await settle()
+    expect(q('export-data')).not.toBeNull()
+  })
+
   it('is not offered before the page knows whose account it is', async () => {
     fetchUser.mockResolvedValue(null)
-    route.query = { tab: 'profile' }
+    route.query = { tab: 'danger' }
     const { q } = await mount()
     expect(q('delete-account').disabled).toBe(true)
   })

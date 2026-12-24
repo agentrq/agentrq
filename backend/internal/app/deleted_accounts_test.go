@@ -7,11 +7,13 @@ package app
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/deletedaccounts"
@@ -99,5 +101,27 @@ func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
 	var u model.User
 	if err := db.Unscoped().First(&u, 6).Error; err != nil || u.Email != model.DeletedEmail(6, "ada@example.com") || u.Name != "" || !u.DeletedAt.Valid {
 		t.Errorf("the row kept: %+v, %v", u, err)
+	}
+}
+
+// closes records what closeAccount closed, in order.
+type closes struct{ got []string }
+
+func (c *closes) CloseAccount(id, _ string) int { c.got = append(c.got, "acp "+id); return 0 }
+func (c *closes) RemoveAccount(id string) int   { c.got = append(c.got, "mcp "+id); return 0 }
+func (c *closes) CloseUser(id string)           { c.got = append(c.got, "pages "+id) }
+
+type closesBrowsers struct{ *closes }
+
+func (c closesBrowsers) CloseAccount(id int64) {
+	c.got = append(c.got, "browsers "+monoflake.ID(id).String())
+}
+
+func TestCloseAccount(t *testing.T) {
+	c := &closes{}
+	closeAccount(c, c, closesBrowsers{c}, c)(5)
+	id := monoflake.ID(5).String()
+	if want := []string{"acp " + id, "mcp " + id, "browsers " + id, "pages " + id}; !slices.Equal(c.got, want) {
+		t.Errorf("closed %v, want %v", c.got, want)
 	}
 }

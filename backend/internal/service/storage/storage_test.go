@@ -6,9 +6,12 @@ package storage
 
 import (
 	"encoding/base64"
+	"errors"
 	"github.com/mustafaturan/monoflake"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -289,5 +292,107 @@ func TestWithFallback(t *testing.T) {
 	}
 	if link, err := SaveAttachment(s, 1, 2, "a", enc("x"), "text/plain"); err != nil || link != "" {
 		t.Errorf("plain primary: %q, %v", link, err)
+	}
+}
+
+// failingStore refuses every delete with err.
+type failingStore struct {
+	Service
+	err  error
+	keys []string
+}
+
+func (f *failingStore) Delete(id string) error { f.keys = append(f.keys, id); return f.err }
+
+func TestAttachmentKeys(t *testing.T) {
+	here := AttachmentKey(2, 7, "f")
+	for link, want := range map[string][]string{
+		"":                  {here},
+		"https://x/" + here: {here},
+		"https://x/storage/artifacts/" + AttachmentKey(1, 7, "f"): {here, AttachmentKey(1, 7, "f")},
+		// Another task's file is never named, whatever the link says.
+		"https://x/" + AttachmentKey(1, 99, "secret"): {here, AttachmentKey(1, 7, "f")},
+	} {
+		if got := AttachmentKeys(2, 7, "f", link); !slices.Equal(got, want) {
+			t.Errorf("%q: %v, want %v", link, got, want)
+		}
+	}
+}
+
+func TestStorable(t *testing.T) {
+	for key, want := range map[string]bool{"a/b": true, "": false, "a//b": false, "../a": false, "a\x00b": false, "\xff": false, strings.Repeat("a", 1025): false} {
+		if got := Storable(key); got != want {
+			t.Errorf("Storable(%q) = %v", key, got)
+		}
+	}
+}
+
+func TestRemove(t *testing.T) {
+	nested, flat := t.TempDir(), t.TempDir()
+	primary, err := NewNested(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := New(flat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := WithFallback(primary, old)
+	key := AttachmentKey(1, 7, "f")
+	if err := svc.Save(key, "aGk="); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Save("legacy", "aGk="); err != nil {
+		t.Fatal(err)
+	}
+	// The second time each is gone already, which is as good.
+	for range 2 {
+		for _, k := range []string{key, AttachmentKey(1, 7, "legacy"), AttachmentKey(1, 7, "a.db")} {
+			if err := RemoveAttachment(svc, k); err != nil {
+				t.Errorf("RemoveAttachment(%s) = %v", k, err)
+			}
+		}
+	}
+	if _, err := svc.LoadRaw(key); err == nil {
+		t.Error("the file is still there")
+	}
+	if _, err := old.LoadRaw("legacy"); err == nil {
+		t.Error("the file kept flat is still there")
+	}
+	down := &failingStore{err: errors.New("bucket down")}
+	for name, err := range map[string]error{
+		"Remove": Remove(down, "k"), "RemoveAttachment": RemoveAttachment(down, "k"), "with a fallback": Remove(WithFallback(down, old), key),
+	} {
+		if !errors.Is(err, down.err) {
+			t.Errorf("%s = %v, want the store's own failure", name, err)
+		}
+	}
+}
+
+// A bucket reports a key it never held as deleted, which must not leave the
+// copy kept before it took over.
+func TestRemoveAttachment_FlatFileBehindABucket(t *testing.T) {
+	old, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Save("legacy", "aGk="); err != nil {
+		t.Fatal(err)
+	}
+	bucket := &failingStore{}
+	if err := RemoveAttachment(WithFallback(bucket, old), AttachmentKey(1, 7, "legacy")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.LoadRaw("legacy"); err == nil || !slices.Equal(bucket.keys, []string{AttachmentKey(1, 7, "legacy"), "legacy"}) {
+		t.Errorf("the flat file is still there, or the bucket was asked for %v", bucket.keys)
+	}
+}
+
+func TestAvatarKey(t *testing.T) {
+	want := AvatarPrefix(42) + "0123456789abcdef.png"
+	for link, want := range map[string]string{"https://cdn/avatars/" + want: want, "https://lh3.example/photo.png": "", "": "", "https://cdn/0123456789abcdef.png?x": ""} {
+		if got := AvatarKey(42, link); got != want {
+			t.Errorf("AvatarKey(%q) = %q, want %q", link, got, want)
+		}
 	}
 }

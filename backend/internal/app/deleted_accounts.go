@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/deletedaccounts"
 )
 
@@ -25,4 +27,24 @@ func newDeletedAccounts(ctx context.Context, repo deletedaccounts.Repository, re
 		return nil, 0, fmt.Errorf("deleted accounts: %w", err)
 	}
 	return c, kept, nil
+}
+
+// closeAccount closes what this instance holds open for a deleted account:
+// its native ACP links, its workspaces' MCP servers, its browsers' sockets
+// and its pages' streams. The links go first, as they work on the servers.
+func closeAccount(
+	acp interface {
+		CloseAccount(userID, reason string) int
+	},
+	mcps interface{ RemoveAccount(userID string) int },
+	browsers interface{ CloseAccount(userID int64) },
+	pages interface{ CloseUser(userID string) },
+) func(userID int64) {
+	return func(userID int64) {
+		id := monoflake.ID(userID).String()
+		acp.CloseAccount(id, "the account was deleted")
+		mcps.RemoveAccount(id)
+		browsers.CloseAccount(userID)
+		pages.CloseUser(id)
+	}
 }

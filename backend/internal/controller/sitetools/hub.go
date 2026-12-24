@@ -100,6 +100,22 @@ func (h *Hub) Remove(userID int64, browserID string, c Conn) {
 	}
 }
 
+// CloseAccount closes the sockets of the user's browsers held here. Each
+// one's handler then removes it, as when the browser goes.
+func (h *Hub) CloseAccount(userID int64) {
+	h.mu.Lock()
+	var conns []Conn
+	for k, c := range h.conns {
+		if k.userID == userID {
+			conns = append(conns, c)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
 // Online reports whether this instance holds the browser's socket.
 func (h *Hub) Online(userID int64, browserID string) bool {
 	h.mu.Lock()

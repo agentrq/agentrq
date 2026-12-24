@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -163,9 +164,8 @@ func (s *service) sweepAttachments(cutoff time.Time) int {
 	return deleted
 }
 
-// maxDays is the longest retention in days: 100 years, far under what a
-// time.Duration holds.
-const maxDays = 100 * 365
+// maxDays is the most whole days a time.Duration holds, about 292 years.
+const maxDays = int(math.MaxInt64 / (24 * time.Hour))
 
 // ParseDuration extends time.ParseDuration with a "d" (days) and a "y" (years
 // of 365 days) suffix, the form every retention setting takes.

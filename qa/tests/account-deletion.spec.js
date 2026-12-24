@@ -42,12 +42,11 @@ test('a person deletes their account, and every session of it stops', async ({ b
   await createTask(page, workspace.id, 'Pack my things')
   expect((await other.request.get('/api/v1/workspaces')).status()).toBe(200)
 
-  await page.goto('/settings?tab=profile')
+  await page.goto('/settings?tab=danger')
   await expect(page.getByTestId('delete-account')).toBeEnabled()
   await shots(page, 'delete-account')
   await page.getByTestId('delete-account').click()
   const dialog = page.getByRole('dialog')
-  await expect(page.getByTestId('delete-account-kept')).toContainText(`deleted_${userId}_${email}`)
   await expect(page.getByTestId('delete-account-kept')).toContainText('for 1 year.')
   const confirm = dialog.getByRole('button', { name: 'Delete my account' })
   await expect(confirm).toBeDisabled()

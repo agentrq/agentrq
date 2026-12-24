@@ -22,10 +22,16 @@ type (
 		Confirmation string
 	}
 
-	// DeleteAccountResponse names what the caller still holds open for the
-	// account: its workspaces' MCP servers and its machines' connections.
+	// DeleteAccountResponse is what still runs or is open on the account's
+	// machines: the terminals, agents among them, and the machines.
 	DeleteAccountResponse struct {
-		WorkspaceIDs []int64
-		MachineIDs   []int64
+		Sessions   []MachineSession
+		MachineIDs []int64
+	}
+
+	// MachineSession names a session by the machine it runs on.
+	MachineSession struct {
+		MachineID int64
+		ID        string
 	}
 )

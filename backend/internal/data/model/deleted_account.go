@@ -4,7 +4,11 @@
 
 package model
 
-import "github.com/mustafaturan/monoflake"
+import (
+	"time"
+
+	"github.com/mustafaturan/monoflake"
+)
 
 // DeletedEmail is what a deleted account's email becomes: deleted_<base62
 // id>_<email>. It frees the address for a new account while the audit log's
@@ -14,20 +18,38 @@ func DeletedEmail(userID int64, email string) string {
 }
 
 // DeletedAccount is what deleting an account's rows leaves outside the
-// database: the files to delete, the connections to close and the GitLab
-// token to revoke.
+// database, beside its files (DeletedFile): the agents to stop, the
+// connections to close and the GitLab token to revoke.
 type DeletedAccount struct {
-	WorkspaceIDs []int64
-	MachineIDs   []int64
-	// Attachments are the tasks' files by the workspace they are kept under:
-	// a fork's are under its parent.
-	Attachments map[int64][]TaskAttachment
-	// SkillFiles, PanoFiles and HookModules are keys in their own stores.
-	SkillFiles  []string
-	PanoFiles   []string
-	HookModules []string
-	// Picture is the sign-in picture's link; empty when there was none.
-	Picture string
+	Workspaces int
+	MachineIDs []int64
+	// Sessions are the terminals still running, agents among them.
+	Sessions []MachineSession
 	// GitLab is nil when the account had connected none.
 	GitLab *GitLabConnection
 }
+
+// MachineSession names a session by the machine it runs on.
+type MachineSession struct {
+	MachineID int64
+	ID        int64
+}
+
+// DeletedFile is a file a deleted account left in storage, written with the
+// deletion and removed once the file is: a restart, or a bucket that fails,
+// would otherwise leave it at its public link with no row that names it.
+type DeletedFile struct {
+	// Store is one of the FileStore names below.
+	Store      string    `gorm:"primaryKey;type:varchar(16)"`
+	StorageKey string    `gorm:"primaryKey;type:varchar(1024)"`
+	CreatedAt  time.Time `gorm:"not null"`
+}
+
+// The stores a DeletedFile may be in.
+const (
+	FileStoreAttachments = "attachments"
+	FileStoreSkills      = "skills"
+	FileStorePano        = "pano"
+	FileStoreHooks       = "hooks"
+	FileStoreAvatars     = "avatars"
+)

@@ -15,7 +15,17 @@
   holds in memory: at once here, within 30 seconds on another instance. The
   row is what the list is read from, so `account.deletedRetention` is never
   under a launch token's 30 days.
-- **The daily job clears an account again for two days**: telemetry is written
-  in batches, and another instance may not have heard yet.
+- **The job clears an account again for a week**: telemetry is written in
+  batches, and another instance may not have heard yet. It also runs soon after
+  a start: a server that is off every night has no other time.
+- **A file's key goes in `deleted_files` in the same transaction**, and leaves
+  it only once the file is gone. Deleted straight from memory, a restart or a
+  failing bucket would leave the file at its public link with nothing naming it.
+- **A moved task's files stay under its old workspace's key**, so both keys are
+  removed, and a task is found by its account, not by its workspace.
+- **Agents are told to stop before the machine's socket closes**: agentrqd keeps
+  them running through a lost connection.
+- **The account's tasks are locked first, and a foreign key failure retried**:
+  an agent writing a message meanwhile would fail the whole deletion.
 - **The purge checks `deleted_at IS NOT NULL` in the DELETE itself**, not only
   in the list before it. It runs on every instance; one removes each row.

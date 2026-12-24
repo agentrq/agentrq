@@ -109,7 +109,7 @@ func TestParseRetention(t *testing.T) {
 			t.Errorf("ParseRetention(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"29d", "0d", "-1y", "1w", "soon", "101y", "12"} {
+	for _, in := range []string{"29d", "0d", "-1y", "1w", "soon", "293y", "12"} {
 		if _, err := ParseRetention(in); !errors.Is(err, ErrRetention) || !strings.HasPrefix(err.Error(), "account.deletedRetention: ") {
 			t.Errorf("ParseRetention(%q) = %v, want it refused by name", in, err)
 		}
@@ -144,21 +144,30 @@ func TestHas(t *testing.T) {
 
 func TestRun(t *testing.T) {
 	r := &fakeRepo{goneFirst: 3, deletedAt: map[int64]time.Time{
-		1: ago(400 * day), 2: ago(365 * day), 3: ago(500 * day), 4: ago(364 * day), 5: ago(day), 6: ago(47 * time.Hour), 7: ago(72 * time.Hour),
+		1: ago(400 * day), 2: ago(365 * day), 3: ago(500 * day), 4: ago(364 * day), 5: ago(day), 6: ago(7 * day), 7: ago(8 * day),
 	}}
 	logs := captureLog(t)
 	c := newTest(r)
 	var cleared []int64
-	clear := func(_ context.Context, id int64) error {
+	removed := 0
+	work := Work{Clear: func(_ context.Context, id int64) error {
 		cleared = append(cleared, id)
 		if id == 5 {
 			return errDown
 		}
 		return nil
+	}, RemoveFiles: func(context.Context) error {
+		if removed = len(cleared); removed == 2 {
+			return errDown // which stops nothing below
+		}
+		return nil
+	}}
+	c.Run(context.Background(), work)
+	if removed != 2 {
+		t.Errorf("the files were removed after %d accounts were cleared, want 2: clearing finds more", removed)
 	}
-	c.Run(context.Background(), clear)
 	if !slices.Equal(cleared, []int64{5, 6}) {
-		t.Errorf("cleared %v, want those deleted in the last two days", cleared)
+		t.Errorf("cleared %v, want those deleted in the last week", cleared)
 	}
 	if !slices.Equal(r.purged, []int64{1, 2}) {
 		t.Errorf("purged %v, want those older than the retention", r.purged)
@@ -170,30 +179,35 @@ func TestRun(t *testing.T) {
 
 	// One that fails does not stop the others, nor does a failed listing.
 	r.purged, r.fail = nil, map[string]error{"purge": errDown, "since": errDown}
-	c.Run(context.Background(), clear)
+	c.Run(context.Background(), work)
 	if !slices.Equal(r.purged, []int64{2}) {
 		t.Errorf("purged %v past a failure, want 2", r.purged)
 	}
 	r.purged, r.fail = nil, map[string]error{"before": errDown}
-	c.Run(context.Background(), clear)
+	c.Run(context.Background(), work)
 	if len(r.purged) != 0 {
 		t.Errorf("purged %v with no list to go by", r.purged)
 	}
 }
 
 // On a clock of the test's own: an account deleted on another instance is
-// heard of at the next refresh, the daily job runs at 00:30 UTC, and both
-// stop with the server.
+// heard of at the next refresh and what it holds here closed, once; the job
+// runs soon after the start and at 00:30 UTC, and all of it stops with the
+// server.
 func TestStart(t *testing.T) {
 	logs := captureLog(t)
 	synctest.Test(t, func(t *testing.T) {
 		r := &fakeRepo{deletedAt: map[int64]time.Time{}}
 		ctx, cancel := context.WithCancel(t.Context())
 		c := New(Params{Repository: r, Retention: 365 * day})
-		var ran []time.Time
-		c.Start(ctx, func(_ context.Context, id int64) error {
-			ran = append(ran, time.Now().UTC())
-			return nil
+		var ran []string
+		var mu sync.Mutex
+		var closed []int64
+		c.Add(1) // nothing is open before the start
+		c.Start(ctx, Work{
+			Clear:       func(context.Context, int64) error { return nil },
+			RemoveFiles: func(context.Context) error { ran = append(ran, time.Now().UTC().Format("15:04")); return nil },
+			Close:       func(id int64) { mu.Lock(); defer mu.Unlock(); closed = append(closed, id) },
 		})
 		r.set(8, time.Now(), nil)
 		if synctest.Wait(); c.Has(key(8)) {
@@ -209,10 +223,16 @@ func TestStart(t *testing.T) {
 			t.Errorf("a failed refresh forgot an account, or went unsaid: %s", logs)
 		}
 		r.set(9, time.Now(), nil)
+		c.Add(2)
+		c.Add(2)
 		time.Sleep(day)
 		synctest.Wait()
-		if len(ran) != 2 || ran[0].Format("15:04") != "00:30" {
-			t.Errorf("the daily job cleared accounts at %v, want the two at 00:30", ran)
+		slices.Sort(closed)
+		if !slices.Equal(closed, []int64{2, 8, 9}) {
+			t.Errorf("closed what %v held, want each account once", closed)
+		}
+		if !slices.Equal(ran, []string{"00:05", "00:30"}) {
+			t.Errorf("ran at %v, want soon after the start and at 00:30", ran)
 		}
 		cancel()
 		synctest.Wait()
@@ -223,7 +243,7 @@ func TestStartWithAScheduleThatDoesNotParse(t *testing.T) {
 	logs := captureLog(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	New(Params{Daily: "never"}).Start(ctx, nil)
+	New(Params{Daily: "never"}).Start(ctx, Work{})
 	if !strings.Contains(logs.String(), "could not schedule") {
 		t.Error("went unsaid")
 	}

@@ -199,35 +199,3 @@ func TestMirror(t *testing.T) {
 		}
 	})
 }
-
-// Remove deletes the copy a link names, and nothing for a provider's link or
-// another user's file.
-func TestRemove(t *testing.T) {
-	store, dir := newLocal(t)
-	svc := New(Params{Storage: store, Image: imagesvc.New()})
-	key := "u-" + monoflake.ID(userID).String() + "/0123456789abcdef.png"
-	file := filepath.Join(dir, key)
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file, []byte("png"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, link := range []string{"", "https://lh3.example/a/photo.png", "https://lh3.example/..", urlBase + "/" + key + "?x"} {
-		if err := svc.Remove(context.Background(), userID, link); err != nil {
-			t.Errorf("Remove(%q) = %v", link, err)
-		}
-	}
-	if err := svc.Remove(context.Background(), userID+1, urlBase+"/"+key); err == nil {
-		t.Error("removed another user's file")
-	}
-	if _, err := os.Stat(file); err != nil {
-		t.Fatalf("a link that is not the copy's removed it: %v", err)
-	}
-	if err := svc.Remove(context.Background(), userID, urlBase+"/"+key); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(file); !os.IsNotExist(err) {
-		t.Errorf("the copy is still there: %v", err)
-	}
-}

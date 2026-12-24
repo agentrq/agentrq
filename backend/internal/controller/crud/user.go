@@ -16,6 +16,7 @@ import (
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -58,6 +59,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 			u.Email = req.Email
 			updated = true
 		}
+		old := u.Picture
 		if pic := c.mirrorPicture(ctx, u.ID, req.Picture, u.Picture); pic != "" {
 			updated = updated || pic != u.Picture
 			u.Picture = pic
@@ -72,10 +74,13 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 
 		if updated {
 			u.UpdatedAt = time.Now()
-			u, err = c.repository.UpdateUser(ctx, u)
+			saved, err := c.repository.UpdateUser(ctx, u)
 			if err != nil {
+				c.forgetPicture(u.ID, u.Picture, old)
 				return nil, err
 			}
+			u = saved
+			c.forgetPicture(u.ID, old, u.Picture)
 			c.emitEvent(ctx, entity.CRUDEvent{
 				Action:       entity.ActionUserUpdate,
 				WorkspaceID:  0,
@@ -167,6 +172,19 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 			Picture:   created.Picture,
 		},
 	}, nil
+}
+
+// forgetPicture removes the copy of a picture no longer the account's, when
+// kept is another: nothing names it any more, and it would outlive the
+// account at its public link.
+func (c *controller) forgetPicture(userID int64, gone, kept string) {
+	key := storage.AvatarKey(userID, gone)
+	if c.avatarStorage == nil || key == "" || key == storage.AvatarKey(userID, kept) {
+		return
+	}
+	if err := storage.Remove(c.avatarStorage, key); err != nil {
+		zlog.Warn().Err(err).Msg("Could not remove a replaced sign-in picture")
+	}
 }
 
 // mirrorPicture is the link to the copy of the sign-in picture at src kept

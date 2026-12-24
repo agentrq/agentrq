@@ -612,7 +612,6 @@ func New(cfg Config) (*App, error) {
 	moveLegacySkills(context.Background(), crudCtrl)
 	startPanoSweep(appCtx, crudCtrl, panoSweepInterval, sweepJitter)
 	startMachineSweep(appCtx, crudCtrl, machineSweepInterval, sweepJitter)
-	deletedAccounts.Start(appCtx, crudCtrl.ClearDeletedAccount)
 	go backfillPanoDocTasks(appCtx, repo, crudCtrl)
 
 	// ── Scheduler ─────────────────────────────────────────────────────────────
@@ -1051,6 +1050,11 @@ func New(cfg Config) (*App, error) {
 		mcpURL:       deployment.WorkspaceMCPURL(),
 		coreMCPHosts: deployment.CoreMCPHosts(),
 		appVersion:   strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
+	})
+
+	deletedAccounts.Start(appCtx, deletedaccounts.Work{
+		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles,
+		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
 	})
 
 	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, tokenSvc))

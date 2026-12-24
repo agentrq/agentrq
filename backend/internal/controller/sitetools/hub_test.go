@@ -208,3 +208,22 @@ func TestToolFailedErrorIsThePagesMessage(t *testing.T) {
 		t.Errorf("Error() = %q", got)
 	}
 }
+
+type closingConn struct {
+	fakeConn
+	closed bool
+}
+
+func (c *closingConn) Close() error { c.closed = true; return nil }
+
+func TestCloseAccountClosesItsBrowsersAlone(t *testing.T) {
+	h := NewHub("i", nil)
+	one, two, other := &closingConn{}, &closingConn{}, &closingConn{}
+	h.Add(1, "a", one)
+	h.Add(1, "b", two)
+	h.Add(2, "a", other)
+	h.CloseAccount(1)
+	if !one.closed || !two.closed || other.closed {
+		t.Errorf("closed %v, %v and another account's %v", one.closed, two.closed, other.closed)
+	}
+}

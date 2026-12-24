@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
 const (
@@ -30,6 +31,7 @@ const (
 // here or DeleteAccount deletes from it.
 var notTheAccounts = map[string]string{
 	"User":                    "the row kept for the audit log, without name or picture",
+	"DeletedFile":             "the files still to remove, by storage key; each goes with its file",
 	"RevokedWorkspace":        "what refuses a deleted workspace's tokens; ids only",
 	"SlackEventClaim":         "Slack's event ids, dropped by age",
 	"OAuthCodeRedemption":     "a used code's hash, dropped by age",
@@ -85,7 +87,7 @@ func tablesCleared(t *testing.T, db *gorm.DB) (cleared, kept []string) {
 			t.Fatal(err)
 		}
 		name := reflect.TypeOf(m).Elem().Name()
-		if n == 2 {
+		if n == 2 || name == "DeletedFile" {
 			kept = append(kept, name)
 		} else if n == 1 {
 			cleared = append(cleared, name)
@@ -94,6 +96,20 @@ func tablesCleared(t *testing.T, db *gorm.DB) (cleared, kept []string) {
 		}
 	}
 	return cleared, kept
+}
+
+// filesLeft are the files still to remove, as "store key", in order.
+func filesLeft(t *testing.T, r Repository) []string {
+	t.Helper()
+	files, err := r.ListDeletedFiles(context.Background(), model.DeletedFile{}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range files {
+		got = append(got, f.Store+" "+f.StorageKey)
+	}
+	return got
 }
 
 func userRow(t *testing.T, db *gorm.DB, id int64) (model.User, bool) {
@@ -120,10 +136,19 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 		migrateAll(t, db)
 		seedAccount(t, db, delUser, "a")
 		seedAccount(t, db, delOther, "b")
+		if err := db.Model(&model.Session{}).Where("1 = 1").Update("status", "running").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Where("1 = 1").Delete(&model.DeletedFile{}).Error; err != nil {
+			t.Fatal(err)
+		}
 		at := dbT0.Add(time.Hour)
 		gone, err := r.DeleteAccount(context.Background(), delUser, at)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got := filesLeft(t, r); !slices.Equal(got, []string{"hooks a", "pano a", "skills a"}) {
+			t.Errorf("files to remove: %v", got)
 		}
 		_, kept := tablesCleared(t, db)
 		for _, name := range kept {
@@ -147,9 +172,8 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 		if other, _ := userRow(t, db, delOther); other.Email != "b" || other.Name != "b" || other.DeletedAt.Valid {
 			t.Errorf("another account changed: %+v", other)
 		}
-		if !slices.Equal(gone.WorkspaceIDs, []int64{delUser}) || !slices.Equal(gone.MachineIDs, []int64{delUser}) ||
-			!slices.Equal(gone.SkillFiles, []string{"a"}) || !slices.Equal(gone.PanoFiles, []string{"a"}) || !slices.Equal(gone.HookModules, []string{"a"}) ||
-			gone.Picture != "a" || gone.GitLab == nil || gone.GitLab.UserID != delUser {
+		if gone.Workspaces != 1 || !slices.Equal(gone.MachineIDs, []int64{delUser}) || !slices.Equal(gone.Sessions, []model.MachineSession{{MachineID: delUser, ID: delUser}}) ||
+			gone.GitLab == nil || gone.GitLab.UserID != delUser {
 			t.Errorf("left to undo: %+v", gone)
 		}
 
@@ -175,12 +199,14 @@ func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
 	rec := &hookRec{}
 	db, r := hooked(t, rec)
 	file := datatypes.JSON(`[{"id":"f1","filename":"a.png"}]`)
-	mustCreate(t, db, &model.User{ID: 10, Email: "ada@example.com"},
+	// Moved here from 100, where its file stayed.
+	moved := datatypes.JSON(`[{"id":"f2","url":"https://x/storage/artifacts/` + storage.AttachmentKey(100, 2, "f2") + `"},{"id":"../up"}]`)
+	mustCreate(t, db, &model.User{ID: 10, Email: "ada@example.com", Picture: "https://cdn/avatars/u-1/0123456789abcdef.png"},
 		&model.Workspace{ID: 102, UserID: 10, Name: "fork", ForkOfID: 100},
 		&model.Task{ID: 1, UserID: 10, WorkspaceID: 102, Attachments: file},
 		&model.Task{ID: 2, UserID: 10, WorkspaceID: 101},
-		&model.Message{ID: 5, TaskID: 2, UserID: 10, Attachments: file},
-		&model.Task{ID: 3, UserID: 10, WorkspaceID: 999},
+		&model.Message{ID: 5, TaskID: 2, UserID: 10, Attachments: moved},
+		&model.Task{ID: 3, UserID: 10, WorkspaceID: 999, Attachments: file},
 		&model.Message{ID: 6, TaskID: 3, UserID: 10},
 		&model.PanoDoc{ID: 8, UserID: 10})
 	at := dbT0
@@ -188,11 +214,18 @@ func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(gone.WorkspaceIDs, []int64{102, 100, 101}) {
-		t.Errorf("workspaces %v, want the fork first", gone.WorkspaceIDs)
+	if gone.Workspaces != 3 {
+		t.Errorf("%d workspaces, want 3", gone.Workspaces)
 	}
-	if len(gone.Attachments) != 2 || len(gone.Attachments[100]) != 1 || gone.Attachments[100][0].TaskID != 1 || len(gone.Attachments[101]) != 1 {
-		t.Errorf("files %+v, want the fork's under its parent 100", gone.Attachments)
+	want := []string{
+		"attachments " + storage.AttachmentKey(100, 1, "f1"), // the fork's, under its parent
+		"attachments " + storage.AttachmentKey(100, 2, "f2"), // where the move left it
+		"attachments " + storage.AttachmentKey(101, 2, "f2"),
+		"attachments " + storage.AttachmentKey(999, 3, "f1"), // its workspace is gone
+		"avatars " + storage.AvatarPrefix(10) + "0123456789abcdef.png",
+	}
+	if got := filesLeft(t, r); !slices.Equal(got, want) {
+		t.Errorf("files to remove\n%v, want\n%v", got, want)
 	}
 	if n := countRows(db, &model.Task{}, "1 = 1") + countRows(db, &model.Message{}, "1 = 1"); n != 0 {
 		t.Errorf("%d tasks and messages left", n)
@@ -202,6 +235,9 @@ func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("hooks ran %q, without %q", got, want)
 		}
+	}
+	if strings.Index(got, "WorkspaceDeleted 102") > strings.Index(got, "WorkspaceDeleted 100") {
+		t.Errorf("the parent went before its fork: %q", got)
 	}
 	if strings.Index(got, "AccountDeleted 10") < strings.Index(got, "PanoDocDeleted 8") {
 		t.Errorf("AccountDeleted ran before the account's rows were gone: %q", got)
@@ -242,10 +278,10 @@ func TestDeleteAccount_IsAllOrNothing(t *testing.T) {
 			}
 			break
 		}
-		if err == nil || gone.WorkspaceIDs != nil {
+		if err == nil || gone.MachineIDs != nil {
 			t.Fatalf("statement %d failed and DeleteAccount answered %+v, %v", n, gone, err)
 		}
-		if u, _ := userRow(t, db, delUser); u.DeletedAt.Valid || countRows(db, &model.Task{}, "1 = 1") != 1 {
+		if u, _ := userRow(t, db, delUser); u.DeletedAt.Valid || countRows(db, &model.Task{}, "1 = 1") != 1 || countRows(db, &model.DeletedFile{}, "1 = 1") != 1 {
 			t.Fatalf("statement %d failed and left it half deleted", n)
 		}
 	}
@@ -269,7 +305,7 @@ func TestClearDeletedAccount(t *testing.T) {
 		}
 		mustCreate(t, db, &model.Telemetry{UserID: delUser, WorkspaceID: 1}, &model.Workspace{ID: 1001, UserID: delUser, Name: "late"})
 		gone, err := r.ClearDeletedAccount(ctx, delUser, dbT0)
-		if err != nil || !slices.Equal(gone.WorkspaceIDs, []int64{1001}) {
+		if err != nil || gone.Workspaces != 1 {
 			t.Fatalf("cleared %+v, %v", gone, err)
 		}
 		if n := countRows(db, &model.Telemetry{}, "1 = 1") + countRows(db, &model.Workspace{}, "1 = 1"); n != 0 {
@@ -369,6 +405,100 @@ func TestUsersTableUpgrades(t *testing.T) {
 		mustCreate(t, db, &model.User{ID: 1 << 62, Email: long})
 		if _, err := r.DeleteAccount(context.Background(), 1<<62, dbT0); err != nil {
 			t.Errorf("the longest email: %v", err)
+		}
+	})
+}
+
+// Files are listed a page at a time past the last, and forgotten one by one.
+func TestDeletedFiles(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		for _, f := range []model.DeletedFile{{Store: "b", StorageKey: "1"}, {Store: "a", StorageKey: "2"}, {Store: "a", StorageKey: "1"}} {
+			f.CreatedAt = dbT0
+			mustCreate(t, db, &f)
+		}
+		page, err := r.ListDeletedFiles(ctx, model.DeletedFile{}, 2)
+		if err != nil || len(page) != 2 {
+			t.Fatalf("first page %+v, %v", page, err)
+		}
+		next, err := r.ListDeletedFiles(ctx, page[1], 2)
+		if err != nil || len(next) != 1 || next[0].Store != "b" {
+			t.Errorf("next page %+v, %v", next, err)
+		}
+		if err := r.ForgetDeletedFile(ctx, page[0]); err != nil {
+			t.Fatal(err)
+		}
+		if got := filesLeft(t, r); !slices.Equal(got, []string{"a 2", "b 1"}) {
+			t.Errorf("left %v", got)
+		}
+	})
+}
+
+// An agent at work when its account is deleted cannot make the deletion
+// fail: a write refused by a foreign key is tried again, not forever.
+func TestDeleteAccount_TriesAgainBehindAWorkingAgent(t *testing.T) {
+	for refusals, want := range map[int]error{2: nil, 3: gorm.ErrForeignKeyViolated} {
+		db, r := crudDB(t)
+		migrateAll(t, db)
+		seedAccount(t, db, delUser, "a")
+		left := refusals
+		if err := db.Callback().Delete().Before("gorm:delete").Register("test:fk", func(tx *gorm.DB) {
+			if tx.Statement.Table == "tasks" && left > 0 {
+				left--
+				_ = tx.AddError(gorm.ErrForeignKeyViolated)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := r.DeleteAccount(context.Background(), delUser, dbT0)
+		if !errors.Is(err, want) || left != 0 {
+			t.Errorf("refused %d times: %v with %d refusals left, want %v", refusals, err, left, want)
+		}
+		if u, _ := userRow(t, db, delUser); u.DeletedAt.Valid != (want == nil) {
+			t.Errorf("refused %d times: deleted %v", refusals, u.DeletedAt.Valid)
+		}
+	}
+}
+
+// The same with a real agent: messages keep landing on the account's tasks
+// while it is deleted, from another connection.
+func TestDeleteAccount_WhileAnAgentWrites(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has one writer")
+		}
+		migrateAll(t, db)
+		ctx := context.Background()
+		mustCreate(t, db, &model.User{ID: 10, Email: "a"}, &model.Workspace{ID: 100, UserID: 10})
+		for id := int64(1); id <= 50; id++ {
+			mustCreate(t, db, &model.Task{ID: id, UserID: 10, WorkspaceID: 100})
+		}
+		stop, done := make(chan struct{}), make(chan struct{})
+		started := make(chan struct{})
+		go func() {
+			defer close(done)
+			for id := int64(1000); ; id++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = db.Create(&model.Message{ID: id, TaskID: id%50 + 1, UserID: 10}).Error
+				if id == 1020 {
+					close(started)
+				}
+			}
+		}()
+		<-started
+		_, err := r.DeleteAccount(ctx, 10, dbT0)
+		close(stop)
+		<-done
+		if err != nil {
+			t.Errorf("deleting while an agent writes: %v", err)
+		}
+		if n := countRows(db, &model.Message{}, "1 = 1"); n != 0 {
+			t.Errorf("%d messages left", n)
 		}
 	})
 }

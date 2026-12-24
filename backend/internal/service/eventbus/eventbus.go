@@ -129,6 +129,17 @@ func (b *Bus) Unsubscribe(workspaceID int64, userID string, ch chan []byte) {
 	}
 }
 
+// CloseUser ends the user's account streams: their account is deleted, and a
+// stream checks its session only when it opens.
+func (b *Bus) CloseUser(userID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, ch := range b.userSubs[userID] {
+		close(ch)
+	}
+	delete(b.userSubs, userID)
+}
+
 // Publish sends an event to all subscribers of the given workspace and the specific user's global stream.
 func (b *Bus) Publish(workspaceID int64, userID string, evt Event) {
 	b.publish(workspaceID, userID, evt, false)

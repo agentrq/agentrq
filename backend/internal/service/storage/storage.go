@@ -6,10 +6,15 @@ package storage
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mustafaturan/monoflake"
 )
@@ -36,10 +41,14 @@ func (s *fallbackService) LoadRaw(id string) ([]byte, error) {
 }
 
 func (s *fallbackService) Delete(id string) error {
-	if s.primary.Delete(id) == nil {
+	// Both, always: a bucket says a key it never held is deleted.
+	err, old := s.primary.Delete(id), s.fallback.Delete(id)
+	if errors.Is(err, fs.ErrNotExist) && old == nil {
 		return nil
 	}
-	return s.fallback.Delete(id)
+	// The primary's: the fallback often takes no key of this shape, which
+	// says nothing of whether the file is gone.
+	return err
 }
 
 // AttachmentKey is where an attachment is kept, w-<workspace>/<task>/<id>,
@@ -70,6 +79,66 @@ func LoadAttachment(svc Service, workspaceID, taskID int64, id string) ([]byte, 
 		return svc.LoadRaw(id)
 	}
 	return data, nil
+}
+
+// attachmentWorkspace finds the workspace part of an attachment's link.
+var attachmentWorkspace = regexp.MustCompile(`/(w-[0-9A-Za-z]{11}/)`)
+
+// AttachmentKeys are the keys a task's attachment may be kept under: that of
+// the workspace the task is in, and that of the one its link names, where it
+// stayed if the task was moved since. The task's own id is in both, so a link
+// a client wrote reaches no other task's file.
+func AttachmentKeys(workspaceID, taskID int64, id, link string) []string {
+	key := AttachmentKey(workspaceID, taskID, id)
+	if m := attachmentWorkspace.FindStringSubmatch(link); m != nil && m[1] != AttachmentPrefix(workspaceID) {
+		return []string{key, m[1] + monoflake.ID(taskID).String() + "/" + id}
+	}
+	return []string{key}
+}
+
+// Storable reports whether a file can be kept under key: no store takes
+// another, so nothing is ever there.
+func Storable(key string) bool {
+	return len(key) <= maxKey && utf8.ValidString(key) && !strings.ContainsRune(key, 0) && validKey(key) == nil
+}
+
+// maxKey is the longest key S3 takes, in bytes.
+const maxKey = 1024
+
+// Remove deletes the file at key. One that is not there is removed already;
+// any other failure is worth trying again.
+func Remove(svc Service, key string) error {
+	if err := svc.Delete(key); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// RemoveAttachment is Remove for a key AttachmentKeys gave, and for the bare
+// id LoadAttachment falls back to.
+func RemoveAttachment(svc Service, key string) error {
+	if err := Remove(svc, key); err != nil {
+		return err
+	}
+	if id := path.Base(key); legacyID(id) {
+		return Remove(svc, id)
+	}
+	return nil
+}
+
+// AvatarPrefix starts the key of every sign-in picture kept for a user.
+func AvatarPrefix(userID int64) string { return "u-" + monoflake.ID(userID).String() + "/" }
+
+// avatarName is the last part of a kept picture's key: a hash of its content.
+var avatarName = regexp.MustCompile(`^[0-9a-f]{16}\.png$`)
+
+// AvatarKey is the key of the user's picture kept at link, or "" for a link
+// that is not to one, such as the sign-in provider's own.
+func AvatarKey(userID int64, link string) string {
+	if name := path.Base(link); avatarName.MatchString(name) {
+		return AvatarPrefix(userID) + name
+	}
+	return ""
 }
 
 // DeleteAttachment removes an attachment of a task, wherever LoadAttachment
