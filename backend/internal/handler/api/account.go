@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
-	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/gofiber/fiber/v3"
@@ -36,8 +35,8 @@ func (h *handler) registerAccountRoutes() {
 	r.Delete("", h.deleteAccount())
 }
 
-// deleteAccount deletes the signed-in person's account, with everything it
-// owns, and signs them out. Its other sessions and its agents are refused by
+// deleteAccount deletes the signed-in person's account and signs them out;
+// what it owns is deleted behind the answer. Its other sessions and its agents are refused by
 // the token service from then on, and deletedaccounts closes what they hold
 // open.
 func (h *handler) deleteAccount() fiber.Handler {
@@ -51,38 +50,14 @@ func (h *handler) deleteAccount() fiber.Handler {
 		rq.UserID = c.Locals("user_id").(string)
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.DeleteAccount(ctx, *rq)
-		if err != nil {
+		if err := h.crud.DeleteAccount(ctx, *rq); err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
 			return c.Send(e)
 		}
-		h.stopMachines(rs)
 		h.clearSession(c)
 		return c.SendStatus(http.StatusNoContent)
 	}
-}
-
-// machineDropDelay is how long a deleted account's machine keeps its socket
-// once told to stop its agents: closing it at once can lose what was sent.
-const machineDropDelay = 5 * time.Second
-
-// stopMachines stops what runs on a deleted account's machines, then closes
-// their sockets. Agentrqd keeps its agents through a lost connection, so
-// closing alone would leave them running with nobody able to stop them. A
-// machine that is offline cannot be told.
-func (h *handler) stopMachines(rs *entity.DeleteAccountResponse) {
-	for _, s := range rs.Sessions {
-		_ = machinectrl.KillSession(h.machineRegistry, s.MachineID, s.ID)
-	}
-	if h.machineRegistry == nil {
-		return
-	}
-	time.AfterFunc(machineDropDelay, func() {
-		for _, id := range rs.MachineIDs {
-			h.machineRegistry.Drop(id)
-		}
-	})
 }
 
 // exportAccountData answers everything the account owns as a gzipped JSON

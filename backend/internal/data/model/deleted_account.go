@@ -21,7 +21,6 @@ func DeletedEmail(userID int64, email string) string {
 // database, beside its files (DeletedFile): the agents to stop, the
 // connections to close and the GitLab token to revoke.
 type DeletedAccount struct {
-	Workspaces int
 	MachineIDs []int64
 	// Sessions are the terminals still running, agents among them.
 	Sessions []MachineSession

@@ -12,13 +12,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/daemon/wire"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -47,12 +44,12 @@ func (a *accountCrud) UpdateAccountSettings(_ context.Context, req entity.Update
 	return &entity.AccountSettingsResponse{Settings: req.Settings}, nil
 }
 
-func (a *accountCrud) DeleteAccount(_ context.Context, req entity.DeleteAccountRequest) (*entity.DeleteAccountResponse, error) {
+func (a *accountCrud) DeleteAccount(_ context.Context, req entity.DeleteAccountRequest) error {
 	a.sawDeleteAccount = req
 	if a.deleteErr != nil {
-		return nil, a.deleteErr
+		return a.deleteErr
 	}
-	return &entity.DeleteAccountResponse{Sessions: []entity.MachineSession{{MachineID: 9, ID: "0000000001S"}}, MachineIDs: []int64{9}}, nil
+	return nil
 }
 
 func accountRequest(t *testing.T, c crud.Controller, method, path, body string) (int, string) {
@@ -147,64 +144,30 @@ func TestAccountPresets_ReachTheControllerWithNoWorkspace(t *testing.T) {
 	}
 }
 
-// droppedConn is a machine's connection, recording what it was told, and
-// how much of it before it was closed.
-type droppedConn struct {
-	told   []wire.Frame
-	closed bool
-}
-
-func (d *droppedConn) Send(f wire.Frame) error {
-	if !d.closed {
-		d.told = append(d.told, f)
-	}
-	return nil
-}
-func (d *droppedConn) Close() error { d.closed = true; return nil }
-
-// The account's machines are told to stop its agents before their sockets
-// close: agentrqd keeps them running through a lost connection.
 func TestDeleteAccount(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, conn, other, machines := &accountCrud{}, &droppedConn{}, &droppedConn{}, machinectrl.NewRegistry("one")
-		machines.Add(9, conn)
-		machines.Add(10, other)
-		h := &handler{crud: c, machineRegistry: machines}
-		app := fiber.New()
-		app.Use(func(ctx fiber.Ctx) error {
-			ctx.Locals("user_id", "user-1")
-			return ctx.Next()
-		})
-		h.router = app.Group("")
-		h.registerAccountRoutes()
-		res, err := app.Test(httptest.NewRequest(http.MethodDelete, "/account", strings.NewReader(`{"confirmation":"DELETE ALL MY DATA"}`)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.StatusCode != http.StatusNoContent || c.sawDeleteAccount != (entity.DeleteAccountRequest{UserID: "user-1", Confirmation: "DELETE ALL MY DATA"}) {
-			t.Errorf("answered %d, asked for %+v", res.StatusCode, c.sawDeleteAccount)
-		}
-		if len(conn.told) != 1 || !strings.Contains(string(conn.told[0].Payload), string(wire.OpKillSession)) || conn.closed {
-			t.Errorf("told %v, closed %v; want the agent stopped first", conn.told, conn.closed)
-		}
-		time.Sleep(machineDropDelay)
-		synctest.Wait()
-		if !conn.closed || other.closed || len(other.told) != 0 {
-			t.Errorf("closed %v, and another account's machine %v", conn.closed, other.closed)
-		}
-		expired := 0
-		for _, k := range res.Cookies() {
-			if k.Value == "" && k.Expires.Before(time.Now()) {
-				expired++
-			}
-		}
-		if expired != 2 {
-			t.Errorf("cookies %v, want both cleared", res.Cookies())
-		}
+	c := &accountCrud{}
+	app := fiber.New()
+	app.Use(func(ctx fiber.Ctx) error {
+		ctx.Locals("user_id", "user-1")
+		return ctx.Next()
 	})
-	// A server holding no daemon sockets.
-	if status, body := accountRequest(t, &accountCrud{}, http.MethodDelete, "/account", `{}`); status != http.StatusNoContent {
-		t.Errorf("with no machines: %d %s", status, body)
+	h := &handler{crud: c, router: app.Group("")}
+	h.registerAccountRoutes()
+	res, err := app.Test(httptest.NewRequest(http.MethodDelete, "/account", strings.NewReader(`{"confirmation":"DELETE ALL MY DATA"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusNoContent || c.sawDeleteAccount != (entity.DeleteAccountRequest{UserID: "user-1", Confirmation: "DELETE ALL MY DATA"}) {
+		t.Errorf("answered %d, asked for %+v", res.StatusCode, c.sawDeleteAccount)
+	}
+	expired := 0
+	for _, k := range res.Cookies() {
+		if k.Value == "" && k.Expires.Before(time.Now()) {
+			expired++
+		}
+	}
+	if expired != 2 {
+		t.Errorf("cookies %v, want both cleared", res.Cookies())
 	}
 }
 

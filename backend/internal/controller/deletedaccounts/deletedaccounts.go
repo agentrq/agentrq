@@ -79,7 +79,8 @@ type Repository interface {
 
 // Work is what the controller has done elsewhere.
 type Work struct {
-	// Clear deletes what was written for an account after its deletion.
+	// Clear deletes what a deleted account still has: what was written
+	// after its deletion, or all of it when that never finished.
 	Clear func(ctx context.Context, userID int64) error
 	// RemoveFiles removes the files deleted accounts left in storage.
 	RemoveFiles func(ctx context.Context) error
@@ -101,9 +102,9 @@ type Controller interface {
 	// Start keeps them current, closing what is open for each one it hears
 	// of, and calls Run soon and then once a day, until ctx is done.
 	Start(ctx context.Context, w Work)
-	// Run is the daily job: it clears what was written for the accounts
-	// deleted lately, removes the files left, and purges the rows older than
-	// the retention.
+	// Run is the daily job: it clears again the accounts deleted lately,
+	// purges the rows older than the retention, each cleared first, and
+	// removes the files left.
 	Run(ctx context.Context, w Work)
 }
 
@@ -248,9 +249,11 @@ func (c *controller) Run(ctx context.Context, w Work) {
 		}
 	}
 
-	if err := w.RemoveFiles(ctx); err != nil {
-		zlog.Error().Err(err).Msg("accounts: removing the files deleted accounts left failed; retried tomorrow")
-	}
+	defer func() {
+		if err := w.RemoveFiles(ctx); err != nil {
+			zlog.Error().Err(err).Msg("accounts: removing the files deleted accounts left failed; retried tomorrow")
+		}
+	}()
 
 	before := now.Add(-c.retention)
 	old, err := c.repo.ListAccountsDeletedBefore(ctx, before)
@@ -259,6 +262,11 @@ func (c *controller) Run(ctx context.Context, w Work) {
 		return
 	}
 	for _, id := range old {
+		// Its row is what the rest is found and retried by, so it goes last.
+		if err := w.Clear(ctx, id); err != nil {
+			zlog.Error().Err(err).Str("user_id", key(id)).Msg("accounts: clearing an account to purge failed; retried tomorrow")
+			continue
+		}
 		purged, err := c.repo.PurgeDeletedAccount(ctx, id, before)
 		if err != nil {
 			zlog.Error().Err(err).Str("user_id", key(id)).Msg("accounts: purging a deleted account failed; retried tomorrow")

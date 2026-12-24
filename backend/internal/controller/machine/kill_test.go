@@ -8,9 +8,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -73,4 +76,31 @@ func TestRemoveForkDir(t *testing.T) {
 	if err := RemoveForkDir(r, 1, 20); !errors.Is(err, ErrUnreachable) {
 		t.Errorf("send fails: err = %v", err)
 	}
+}
+
+// A deleted account's machines are told to stop its agents before their
+// sockets close, as agentrqd keeps them through a lost connection. Another
+// account's machine is left alone.
+func TestStopAll(t *testing.T) {
+	StopAll(nil, []model.MachineSession{{MachineID: 1, ID: 500}}, []int64{1})
+	synctest.Test(t, func(t *testing.T) {
+		r, mine, other := NewRegistry("pod-a"), &fakeConn{}, &fakeConn{}
+		r.Add(1, mine)
+		r.Add(2, other)
+		StopAll(r, []model.MachineSession{{MachineID: 1, ID: 500}, {MachineID: 3, ID: 501}}, []int64{1, 3})
+		if ctl, err := wire.ParseControl(mine.sent[0]); err != nil || ctl.Op != wire.OpKillSession || !strings.Contains(string(ctl.Body), "500") {
+			t.Errorf("sent %+v, %v; want a kill of session 500", ctl, err)
+		}
+		if _, err := r.Get(1); err != nil {
+			t.Error("the socket closed before what was sent could arrive")
+		}
+		time.Sleep(dropDelay)
+		synctest.Wait()
+		if _, err := r.Get(1); err == nil {
+			t.Error("the machine's socket is still open")
+		}
+		if _, err := r.Get(2); err != nil || other.count() != 0 {
+			t.Error("another account's machine was told something, or closed")
+		}
+	})
 }

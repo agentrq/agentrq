@@ -112,6 +112,14 @@ func filesLeft(t *testing.T, r Repository) []string {
 	return got
 }
 
+// deleteWhole deletes the account as the server does: marked, then cleared.
+func deleteWhole(r Repository, id int64, at time.Time) (model.DeletedAccount, error) {
+	if err := r.DeleteAccount(context.Background(), id, at); err != nil {
+		return model.DeletedAccount{}, err
+	}
+	return r.ClearDeletedAccount(context.Background(), id, at)
+}
+
 func userRow(t *testing.T, db *gorm.DB, id int64) (model.User, bool) {
 	t.Helper()
 	var us []model.User
@@ -143,7 +151,14 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		at := dbT0.Add(time.Hour)
-		gone, err := r.DeleteAccount(context.Background(), delUser, at)
+		if err := r.DeleteAccount(context.Background(), delUser, at); err != nil {
+			t.Fatal(err)
+		}
+		// Nothing but its row changes while its owner waits.
+		if cleared, _ := tablesCleared(t, db); len(cleared) != 0 {
+			t.Errorf("marking the account deleted cleared %v", cleared)
+		}
+		gone, err := r.ClearDeletedAccount(context.Background(), delUser, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +168,7 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 		_, kept := tablesCleared(t, db)
 		for _, name := range kept {
 			if notTheAccounts[name] == "" {
-				t.Errorf("%s keeps the account's row: delete it in DeleteAccount, or say in notTheAccounts why it stays", name)
+				t.Errorf("%s keeps the account's row: delete it in ClearDeletedAccount, or say in notTheAccounts why it stays", name)
 			}
 		}
 		for name := range notTheAccounts {
@@ -172,7 +187,7 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 		if other, _ := userRow(t, db, delOther); other.Email != "b" || other.Name != "b" || other.DeletedAt.Valid {
 			t.Errorf("another account changed: %+v", other)
 		}
-		if gone.Workspaces != 1 || !slices.Equal(gone.MachineIDs, []int64{delUser}) || !slices.Equal(gone.Sessions, []model.MachineSession{{MachineID: delUser, ID: delUser}}) ||
+		if !slices.Equal(gone.MachineIDs, []int64{delUser}) || !slices.Equal(gone.Sessions, []model.MachineSession{{MachineID: delUser, ID: delUser}}) ||
 			gone.GitLab == nil || gone.GitLab.UserID != delUser {
 			t.Errorf("left to undo: %+v", gone)
 		}
@@ -181,7 +196,7 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 		if _, err := r.SystemGetUser(context.Background(), delUser); !errors.Is(err, ErrNotFound) {
 			t.Errorf("a deleted account is still found: %v", err)
 		}
-		if _, err := r.DeleteAccount(context.Background(), delUser, at.Add(time.Hour)); !errors.Is(err, ErrNotFound) {
+		if err := r.DeleteAccount(context.Background(), delUser, at.Add(time.Hour)); !errors.Is(err, ErrNotFound) {
 			t.Errorf("deleted twice: %v", err)
 		}
 		if again, _ := userRow(t, db, delUser); again.Email != u.Email || !again.DeletedAt.Time.Equal(at) {
@@ -210,12 +225,8 @@ func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
 		&model.Message{ID: 6, TaskID: 3, UserID: 10},
 		&model.PanoDoc{ID: 8, UserID: 10})
 	at := dbT0
-	gone, err := r.DeleteAccount(context.Background(), 10, at)
-	if err != nil {
+	if _, err := deleteWhole(r, 10, at); err != nil {
 		t.Fatal(err)
-	}
-	if gone.Workspaces != 3 {
-		t.Errorf("%d workspaces, want 3", gone.Workspaces)
 	}
 	want := []string{
 		"attachments " + storage.AttachmentKey(100, 1, "f1"), // the fork's, under its parent
@@ -244,47 +255,63 @@ func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
 	}
 }
 
-func TestDeleteAccount_AHookThatRefusesUndoesIt(t *testing.T) {
+func TestClearDeletedAccount_AHookThatRefusesUndoesIt(t *testing.T) {
 	rec := &hookRec{}
 	db, r := hooked(t, rec)
 	mustCreate(t, db, &model.User{ID: 10, Email: "ada@example.com"}, &model.PanoDoc{ID: 8, UserID: 10})
+	if err := r.DeleteAccount(context.Background(), 10, dbT0); err != nil {
+		t.Fatal(err)
+	}
 	for _, fail := range []string{"PanoDocDeleted", "AccountDeleted", "WorkspaceDeleted"} {
 		rec.fail = fail
-		if _, err := r.DeleteAccount(context.Background(), 10, dbT0); !errors.Is(err, errHook) {
+		if _, err := r.ClearDeletedAccount(context.Background(), 10, dbT0); !errors.Is(err, errHook) {
 			t.Errorf("%s: %v", fail, err)
 		}
-		if u, _ := userRow(t, db, 10); u.DeletedAt.Valid || countRows(db, &model.Workspace{}, "1 = 1") != 2 {
-			t.Errorf("%s: half deleted: %+v", fail, u)
+		if countRows(db, &model.Workspace{}, "1 = 1") != 2 || countRows(db, &model.PanoDoc{}, "1 = 1") != 1 {
+			t.Errorf("%s: half deleted", fail)
 		}
 	}
 }
 
-// Whichever statement fails, nothing is deleted and the error comes back.
+// Whichever statement fails, nothing is done and the error comes back.
 func TestDeleteAccount_IsAllOrNothing(t *testing.T) {
 	db, r := crudDB(t)
 	migrateAll(t, db)
 	seedAccount(t, db, delUser, "a")
-	for n := 1; ; n++ {
-		if n > 200 {
-			t.Fatal("DeleteAccount never succeeded")
-		}
-		ran := failNth(db, n)
-		gone, err := r.DeleteAccount(context.Background(), delUser, dbT0)
-		reached := *ran >= n
-		failNth(db, 0)
-		if !reached {
-			if err != nil {
-				t.Fatalf("with no failure: %v", err)
+	if err := db.Model(&model.User{}).Where("id = ?", delUser).Update("picture", "https://cdn/0123456789abcdef.png").Error; err != nil {
+		t.Fatal(err)
+	}
+	untilItWorks := func(name string, run func() error, untouched func() bool) {
+		t.Helper()
+		for n := 1; ; n++ {
+			if n > 200 {
+				t.Fatalf("%s never succeeded", name)
 			}
-			break
-		}
-		if err == nil || gone.MachineIDs != nil {
-			t.Fatalf("statement %d failed and DeleteAccount answered %+v, %v", n, gone, err)
-		}
-		if u, _ := userRow(t, db, delUser); u.DeletedAt.Valid || countRows(db, &model.Task{}, "1 = 1") != 1 || countRows(db, &model.DeletedFile{}, "1 = 1") != 1 {
-			t.Fatalf("statement %d failed and left it half deleted", n)
+			ran := failNth(db, n)
+			err := run()
+			reached := *ran >= n
+			failNth(db, 0)
+			if !reached {
+				if err != nil {
+					t.Fatalf("%s with no failure: %v", name, err)
+				}
+				return
+			}
+			if err == nil || !untouched() {
+				t.Fatalf("statement %d of %s failed: %v, untouched %v", n, name, err, untouched())
+			}
 		}
 	}
+	untilItWorks("DeleteAccount", func() error { return r.DeleteAccount(context.Background(), delUser, dbT0) }, func() bool {
+		u, _ := userRow(t, db, delUser)
+		return !u.DeletedAt.Valid && u.Email == "a" && countRows(db, &model.DeletedFile{}, "1 = 1") == 1
+	})
+	untilItWorks("ClearDeletedAccount", func() error {
+		_, err := r.ClearDeletedAccount(context.Background(), delUser, dbT0)
+		return err
+	}, func() bool {
+		return countRows(db, &model.Task{}, "1 = 1") == 1 && countRows(db, &model.DeletedFile{}, "1 = 1") == 2
+	})
 }
 
 // What a request under way wrote after the deletion goes too; an account
@@ -300,13 +327,12 @@ func TestClearDeletedAccount(t *testing.T) {
 		if countRows(db, &model.Workspace{}, "1 = 1") != 1 {
 			t.Fatal("an account that is not deleted lost its workspace")
 		}
-		if _, err := r.DeleteAccount(ctx, delUser, dbT0); err != nil {
+		if _, err := deleteWhole(r, delUser, dbT0); err != nil {
 			t.Fatal(err)
 		}
 		mustCreate(t, db, &model.Telemetry{UserID: delUser, WorkspaceID: 1}, &model.Workspace{ID: 1001, UserID: delUser, Name: "late"})
-		gone, err := r.ClearDeletedAccount(ctx, delUser, dbT0)
-		if err != nil || gone.Workspaces != 1 {
-			t.Fatalf("cleared %+v, %v", gone, err)
+		if _, err := r.ClearDeletedAccount(ctx, delUser, dbT0); err != nil {
+			t.Fatal(err)
 		}
 		if n := countRows(db, &model.Telemetry{}, "1 = 1") + countRows(db, &model.Workspace{}, "1 = 1"); n != 0 {
 			t.Errorf("%d late rows left", n)
@@ -371,7 +397,7 @@ func TestUpdateUser_NeverBringsADeletedAccountBack(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.DeleteAccount(ctx, 7, dbT0); err != nil {
+		if err := r.DeleteAccount(ctx, 7, dbT0); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.UpdateUser(ctx, u); !errors.Is(err, ErrNotFound) {
@@ -403,7 +429,7 @@ func TestUsersTableUpgrades(t *testing.T) {
 		}
 		long := strings.Repeat("a", 255)
 		mustCreate(t, db, &model.User{ID: 1 << 62, Email: long})
-		if _, err := r.DeleteAccount(context.Background(), 1<<62, dbT0); err != nil {
+		if err := r.DeleteAccount(context.Background(), 1<<62, dbT0); err != nil {
 			t.Errorf("the longest email: %v", err)
 		}
 	})
@@ -437,7 +463,7 @@ func TestDeletedFiles(t *testing.T) {
 
 // An agent at work when its account is deleted cannot make the deletion
 // fail: a write refused by a foreign key is tried again, not forever.
-func TestDeleteAccount_TriesAgainBehindAWorkingAgent(t *testing.T) {
+func TestClearDeletedAccount_TriesAgainBehindAWorkingAgent(t *testing.T) {
 	for refusals, want := range map[int]error{2: nil, 3: gorm.ErrForeignKeyViolated} {
 		db, r := crudDB(t)
 		migrateAll(t, db)
@@ -451,25 +477,24 @@ func TestDeleteAccount_TriesAgainBehindAWorkingAgent(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		_, err := r.DeleteAccount(context.Background(), delUser, dbT0)
+		_, err := deleteWhole(r, delUser, dbT0)
 		if !errors.Is(err, want) || left != 0 {
 			t.Errorf("refused %d times: %v with %d refusals left, want %v", refusals, err, left, want)
 		}
-		if u, _ := userRow(t, db, delUser); u.DeletedAt.Valid != (want == nil) {
-			t.Errorf("refused %d times: deleted %v", refusals, u.DeletedAt.Valid)
+		if n := countRows(db, &model.Task{}, "1 = 1"); (n == 0) != (want == nil) {
+			t.Errorf("refused %d times: %d tasks left", refusals, n)
 		}
 	}
 }
 
 // The same with a real agent: messages keep landing on the account's tasks
 // while it is deleted, from another connection.
-func TestDeleteAccount_WhileAnAgentWrites(t *testing.T) {
+func TestClearDeletedAccount_WhileAnAgentWrites(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		if db.Name() != "postgres" {
 			t.Skip("SQLite has one writer")
 		}
 		migrateAll(t, db)
-		ctx := context.Background()
 		mustCreate(t, db, &model.User{ID: 10, Email: "a"}, &model.Workspace{ID: 100, UserID: 10})
 		for id := int64(1); id <= 50; id++ {
 			mustCreate(t, db, &model.Task{ID: id, UserID: 10, WorkspaceID: 100})
@@ -491,7 +516,7 @@ func TestDeleteAccount_WhileAnAgentWrites(t *testing.T) {
 			}
 		}()
 		<-started
-		_, err := r.DeleteAccount(ctx, 10, dbT0)
+		_, err := deleteWhole(r, 10, dbT0)
 		close(stop)
 		<-done
 		if err != nil {

@@ -104,7 +104,7 @@
 
     <DeleteModal :show="confirmingDelete" title="Delete your account?" :confirm-text="DELETE_ACCOUNT_PHRASE" confirm-label="Delete my account"
                  @close="confirmingDelete = false" @confirm="removeAccount">
-      <p>Your workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted now, for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
+      <p>Your workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
       <p data-test="delete-account-kept">
         We need to keep your email address, masked, for audit records for {{ keptFor }}. Then it is deleted too.
       </p>

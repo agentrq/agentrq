@@ -77,9 +77,9 @@ type GitSyncController interface {
 	GitSyncChanged(ctx context.Context, userID int64)
 }
 
-// GitSyncQueues is the queue a git sync keeps the queued accounts in, for
-// the fq.FileQueue it is given.
-var GitSyncQueues = []fq.QueueConfig{{ID: gitSyncQueueID, Name: "git-sync"}}
+// Queues are the queues the controller keeps on disk, for the fq.FileQueue
+// it is given: the accounts a git sync is to push, and those just deleted.
+var Queues = []fq.QueueConfig{{ID: gitSyncQueueID, Name: "git-sync"}, {ID: accountDeletionQueueID, Name: "account-deletion"}}
 
 // gitBreaker holds an account's pushes to a host back until a time, after
 // the host rate limited them; wait is how long it held them last.
@@ -234,7 +234,7 @@ func (c *controller) DeleteGitSync(ctx context.Context, req entity.GitSyncReques
 }
 
 func (c *controller) StartGitSync(ctx context.Context) error {
-	if c.gitQueue == nil || c.gitSync == nil {
+	if c.queue == nil || c.gitSync == nil {
 		return nil
 	}
 	c.gitSyncStarted.Store(true)
@@ -316,7 +316,7 @@ func (c *controller) GitSyncChanged(ctx context.Context, userID int64) {
 	if _, queued := c.gitSyncPending.LoadOrStore(userID, struct{}{}); queued {
 		return
 	}
-	if err := c.gitQueue.Push(ctx, gitSyncQueueID, binary.BigEndian.AppendUint64(nil, uint64(userID))); err != nil {
+	if err := c.queue.Push(ctx, gitSyncQueueID, binary.BigEndian.AppendUint64(nil, uint64(userID))); err != nil {
 		c.gitSyncPending.Delete(userID)
 		zlog.Warn().Err(err).Int64("user", userID).Msg("[git sync] queue a push")
 		return
@@ -331,7 +331,7 @@ func (c *controller) GitSyncChanged(ctx context.Context, userID int64) {
 // What is still queued then stays on disk, for the next start.
 func (c *controller) runGitSync(ctx context.Context) {
 	for {
-		data, err := c.gitQueue.Pop(ctx, gitSyncQueueID)
+		data, err := c.queue.Pop(ctx, gitSyncQueueID)
 		switch {
 		case err == nil && len(data) == 8:
 			if err := c.handleGitSync(ctx, int64(binary.BigEndian.Uint64(data))); err != nil {

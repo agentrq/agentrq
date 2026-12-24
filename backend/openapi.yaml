@@ -876,8 +876,8 @@ paths:
         good: workspaces, tasks, messages, memories, skills, Pano docs,
         machines, connections and files. Only the email address is kept, as
         deleted_<account id>_<email>, for account.deletedRetention, for audit
-        records. Every session and token of the account stops working, and the
-        cookies are cleared.
+        records. Every session and token of the account stops working at once
+        and the cookies are cleared; the rest is deleted behind the answer.
       requestBody:
         required: true
         content:

@@ -320,7 +320,7 @@ type Repository interface {
 	SystemGetUser(ctx context.Context, id int64) (model.User, error)
 
 	// Account deletion
-	DeleteAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error)
+	DeleteAccount(ctx context.Context, userID int64, at time.Time) error
 	ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error)
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
 	ListAccountsDeletedBefore(ctx context.Context, before time.Time) ([]int64, error)

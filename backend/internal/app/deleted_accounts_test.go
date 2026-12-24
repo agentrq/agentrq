@@ -49,7 +49,8 @@ func TestNewDeletedAccountsRefusesARetention(t *testing.T) {
 }
 
 // Over the whole server: an account deleted before the start is refused, and
-// one deleted now is refused from its next request, its workspace gone.
+// one deleted now is refused from its next request, its workspace gone soon
+// after.
 func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
 	cfg := testConfig(t)
 	db, err := gorm.Open(sqlite.Open(filepath.Join(cfg.Storage.StorageDir, "agentrq.db")), &gorm.Config{})
@@ -94,9 +95,14 @@ func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
 	if code, _ := signedIn(t, a, 6, "GET", "/api/v1/workspaces", nil); code != 401 {
 		t.Errorf("a session of the deleted account: %d, want 401", code)
 	}
-	var left int64
-	if err := db.Model(&model.Workspace{}).Where("user_id = ?", 6).Count(&left).Error; err != nil || left != 0 {
-		t.Errorf("%d workspaces left, %v", left, err)
+	left := int64(1)
+	for deadline := time.Now().Add(10 * time.Second); left != 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if err := db.Model(&model.Workspace{}).Where("user_id = ?", 6).Count(&left).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left != 0 {
+		t.Errorf("%d workspaces left", left)
 	}
 	var u model.User
 	if err := db.Unscoped().First(&u, 6).Error; err != nil || u.Email != model.DeletedEmail(6, "ada@example.com") || u.Name != "" || !u.DeletedAt.Valid {

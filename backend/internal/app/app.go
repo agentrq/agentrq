@@ -275,9 +275,9 @@ type (
 		probes *health.Handler
 		// memq holds the queued emails, sent before shutdown returns.
 		memq memq.Service
-		// gitQueue holds the queued git sync pushes, on disk, closed on
-		// shutdown once its workers stopped.
-		gitQueue fq.FileQueue
+		// queue holds the queued git sync pushes and account deletions, on
+		// disk, closed on shutdown once its workers stopped.
+		queue fq.FileQueue
 		// addOns are the add-ons that are on, stopped on shutdown once the
 		// app context is cancelled.
 		addOns []builtAddOn
@@ -520,9 +520,17 @@ func New(cfg Config) (*App, error) {
 		rateLimiter, gitSyncDelay = nil, time.Millisecond
 	}
 
-	gitQueue, err := newGitSyncQueue(cfg.Storage.StorageDir)
+	// The daemon sockets this process holds. Created up here because
+	// four things need it: the controller (deleting an account stops its
+	// agents), the API handler (revoking a machine has to close its
+	// socket, and only the process holding it can), the daemon mount below, and
+	// each workspace's MCP server, which sends /clear down a session's terminal
+	// before pushing a task that asked for a clean context.
+	machineRegistry := machine.NewRegistry(processID)
+
+	queue, err := newQueues(cfg.Storage.StorageDir)
 	if err != nil {
-		return nil, fmt.Errorf("git sync queue: %w", err)
+		return nil, fmt.Errorf("queues: %w", err)
 	}
 	// The add-ons that are on: none unless one registered. They are built
 	// before the controller, which runs their parts; their host reads it
@@ -570,7 +578,8 @@ func New(cfg Config) (*App, error) {
 		TokenKey:         cfg.Auth.SecretsEncryptionKey,
 		TaskAgents:       taskAgentCtrl,
 		GitSync:          gitsync.New(),
-		GitQueue:         gitQueue,
+		Queue:            queue,
+		Machines:         machineRegistry,
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		GitSyncDelay:       gitSyncDelay,
@@ -628,12 +637,6 @@ func New(cfg Config) (*App, error) {
 	githubAuthSvc := auth.NewGitHub(cfg.Auth.GitHub.ClientID, cfg.Auth.GitHub.ClientSecret, fmt.Sprintf("%s/api/v1/auth/github/callback", cfg.App.BaseURL))
 	oauth2Logins := newOAuth2Logins(cfg.App.BaseURL, cfg.Auth.OAuth2Providers)
 
-	// The daemon sockets this process holds. Created up here because three
-	// things need it: the API handler (revoking a machine has to close its
-	// socket, and only the process holding it can), the daemon mount below, and
-	// each workspace's MCP server, which sends /clear down a session's terminal
-	// before pushing a task that asked for a clean context.
-	machineRegistry := machine.NewRegistry(processID)
 	// The browsers whose sockets this process holds. Call ids must be
 	// unguessable: a result is matched to its call by id alone.
 	siteHub := sitetools.NewHub(processID, rand.Text)
@@ -1052,6 +1055,7 @@ func New(cfg Config) (*App, error) {
 		appVersion:   strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
 	})
 
+	crudCtrl.StartAccountDeletions(appCtx)
 	deletedAccounts.Start(appCtx, deletedaccounts.Work{
 		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles,
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
@@ -1144,7 +1148,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1463,8 +1467,8 @@ func (a *App) Shutdown(ctx context.Context) error {
 			zlog.Warn().Err(qerr).Msg("shutdown: queued emails not all sent")
 		}
 	}
-	if a.gitQueue != nil {
-		a.gitQueue.Close(ctx)
+	if a.queue != nil {
+		a.queue.Close(ctx)
 	}
 	if aerr := stopAddOns(ctx, a.addOns); aerr != nil {
 		zlog.Warn().Err(aerr).Msg("shutdown: an add-on did not stop")

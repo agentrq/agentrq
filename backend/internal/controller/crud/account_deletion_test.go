@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/fq"
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
@@ -85,27 +87,50 @@ func oneOfEachFile() []model.DeletedFile {
 	}
 }
 
+var confirmed = entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: "DELETE ALL MY DATA"}
+
+// The request marks the account and queues the rest, which the worker deletes.
 func TestDeleteAccount(t *testing.T) {
 	e := newDeletionEnv(t)
 	l := captureAudit(t)
+	q := &fakeFQ{}
+	e.c.queue = q
+	detached := false
+	e.c.detach = func(func()) { detached = true }
 	e.left = oneOfEachFile()
 	var forgotten []model.DeletedFile
 	e.forgetting(&forgotten)
 	var at time.Time
-	e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).DoAndReturn(func(_ context.Context, _ int64, when time.Time) (model.DeletedAccount, error) {
+	e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).DoAndReturn(func(_ context.Context, _ int64, when time.Time) error {
 		at = when
-		return model.DeletedAccount{Workspaces: 2, MachineIDs: []int64{9}, Sessions: []model.MachineSession{{MachineID: 9, ID: 90}}, GitLab: gitlabRow(t)}, nil
+		return nil
 	})
-	rs, err := e.c.DeleteAccount(context.Background(), entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: "DELETE ALL MY DATA"})
-	if err != nil {
+	if err := e.c.DeleteAccount(context.Background(), confirmed); err != nil {
 		t.Fatal(err)
-	}
-	if !slices.Equal(rs.MachineIDs, []int64{9}) || !slices.Equal(rs.Sessions, []entity.MachineSession{{MachineID: 9, ID: monoflake.ID(90).String()}}) {
-		t.Errorf("answered %+v", rs)
 	}
 	if at.Location() != time.UTC || time.Since(at) > time.Minute {
 		t.Errorf("deleted at %v, want now in UTC", at)
 	}
+	if !slices.Equal(e.told, []int64{testUserID}) {
+		t.Errorf("told of %v, want the account, so its tokens stop", e.told)
+	}
+	l.only(t, audit.AccountDelete, map[string]any{"user_id": monoflake.ID(testUserID).String()})
+	if ev := *e.events; len(ev) != 1 || ev[0].Action != entity.ActionAccountDelete || ev[0].UserID != testUserID || ev[0].WorkspaceID != 0 {
+		t.Errorf("events %+v", ev)
+	}
+	if got := q.queued(); !slices.Equal(got, []int64{testUserID}) || detached || len(e.c.deletionNotify) != 1 {
+		t.Errorf("queued %v, deleted beside the queue %v, the worker woken %d times", got, detached, len(e.c.deletionNotify))
+	}
+	// A second account while the worker is still to wake waits its turn.
+	e.c.queueAccountDeletion(context.Background(), 8)
+	if got := q.queued(); len(got) != 2 {
+		t.Errorf("queued %v", got)
+	}
+
+	e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{MachineIDs: []int64{9}, GitLab: gitlabRow(t)}, nil)
+	e.c.machines = machine.NewRegistry("one")
+	q.pops = []fakePop{{data: account(testUserID)}, {err: fq.ErrClosed}}
+	e.c.runAccountDeletions(context.Background())
 	for want, got := range map[string][]string{"w-1/2/f f": {strings.Join(e.files.keys, " ")}, "s": e.skills.keys, "p": e.pano.keys, "h": e.hooks.keys, "a": e.avatars.keys, "r1": e.gitlab.revoked} {
 		if !slices.Equal(got, []string{want}) {
 			t.Errorf("removed %v, want %s", got, want)
@@ -114,38 +139,118 @@ func TestDeleteAccount(t *testing.T) {
 	if !slices.Equal(forgotten, e.left) {
 		t.Errorf("forgot %v, want each file once it was removed", forgotten)
 	}
-	if !slices.Equal(e.told, []int64{testUserID}) {
-		t.Errorf("told of %v, want the account, so its tokens stop", e.told)
-	}
-	l.only(t, audit.AccountDelete, map[string]any{"user_id": monoflake.ID(testUserID).String(), "workspaces": float64(2), "machines": float64(1)})
-	if ev := *e.events; len(ev) != 1 || ev[0].Action != entity.ActionAccountDelete || ev[0].UserID != testUserID || ev[0].WorkspaceID != 0 {
-		t.Errorf("events %+v", ev)
+}
+
+// A queue that cannot take the account, or none, does not keep its data: it
+// is deleted behind the request, on a context the request's end leaves alone.
+func TestDeleteAccount_WithoutAQueue(t *testing.T) {
+	for name, q := range map[string]fq.FileQueue{"none": nil, "one that is full": &fakeFQ{pushErr: errDBDown}} {
+		t.Run(name, func(t *testing.T) {
+			e := newMachineTelemetryEnv(t)
+			c := e.controller.(*controller)
+			c.queue = q
+			done := make(chan error, 1)
+			release := make(chan struct{})
+			e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).Return(nil)
+			e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).DoAndReturn(func(ctx context.Context, _ int64, _ time.Time) (model.DeletedAccount, error) {
+				<-release
+				return model.DeletedAccount{}, nil
+			})
+			e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ model.DeletedFile, _ int) ([]model.DeletedFile, error) {
+				done <- ctx.Err()
+				return nil, errDBDown
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			if err := c.DeleteAccount(ctx, confirmed); err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			close(release)
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("the request's end stopped the deletion: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the data was never deleted")
+			}
+		})
 	}
 }
 
-// The files go after the answer, on a context the request's end leaves
-// alone, and one that fails does not fail the deletion.
-func TestDeleteAccount_RemovesFilesBehindTheRequest(t *testing.T) {
-	e := newMachineTelemetryEnv(t)
-	done := make(chan error, 1)
-	e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ model.DeletedFile, _ int) ([]model.DeletedFile, error) {
-		done <- ctx.Err()
-		return nil, errDBDown
+// The worker skips what is not an account, carries on after a failed read,
+// and stops when the queue closes or ctx ends.
+func TestAccountDeletionWorker(t *testing.T) {
+	e := newDeletionEnv(t)
+	e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{}, nil)
+	q := &fakeFQ{pops: []fakePop{
+		{data: []byte("bad")},
+		{err: errors.New("disk")}, // waits, woken at once
+		{data: account(testUserID)},
+		{err: fq.ErrEmpty}, // waits a poll
+		{err: fq.ErrClosed},
+	}}
+	e.c.queue = q
+	e.c.deletionNotify <- struct{}{}
+	e.c.runAccountDeletions(context.Background())
+	if len(q.pops) != 0 {
+		t.Errorf("stopped with %d left", len(q.pops))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	e.c.runAccountDeletions(ctx)
+
+	// Started, it is the same worker; without a queue there is none.
+	done := make(chan struct{})
+	e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), int64(8), gomock.Any()).DoAndReturn(func(context.Context, int64, time.Time) (model.DeletedAccount, error) {
+		close(done)
+		return model.DeletedAccount{}, entity.ErrNotFound
 	})
-	e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{}, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	if _, err := e.controller.DeleteAccount(ctx, entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: entity.AccountDeletionPhrase}); err != nil {
-		t.Fatal(err)
-	}
-	cancel()
+	started := &fakeFQ{pops: []fakePop{{data: account(8)}, {err: fq.ErrClosed}}}
+	e.c.queue = started
+	e.c.StartAccountDeletions(context.Background())
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("the request's end stopped the clean-up: %v", err)
-		}
+	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Error("the files were never removed")
+		t.Fatal("the worker did not start")
 	}
+	e.c.queue = nil
+	e.c.StartAccountDeletions(context.Background())
+}
+
+// A failure is tried again, then left to the daily job, its files with it.
+func TestFinishAccountDeletion_TriesAgain(t *testing.T) {
+	for failures, want := range map[int]int{1: 2, deletionAttempts: deletionAttempts} {
+		e := newMachineTelemetryEnv(t)
+		c := e.controller.(*controller)
+		c.deletionRetry = time.Millisecond
+		tries := 0
+		e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).DoAndReturn(func(context.Context, int64, time.Time) (model.DeletedAccount, error) {
+			if tries++; tries <= failures {
+				return model.DeletedAccount{}, errDBDown
+			}
+			return model.DeletedAccount{}, nil
+		}).AnyTimes()
+		listed := 0
+		e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, model.DeletedFile, int) ([]model.DeletedFile, error) {
+			listed++
+			return nil, nil
+		}).AnyTimes()
+		c.finishAccountDeletion(context.Background(), testUserID)
+		if tries != want || (listed == 1) != (failures < deletionAttempts) {
+			t.Errorf("%d failures: tried %d times, want %d; files looked at %d times", failures, tries, want, listed)
+		}
+	}
+	// A shutdown does not wait for the next try.
+	e := newMachineTelemetryEnv(t)
+	c := e.controller.(*controller)
+	c.deletionRetry = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).DoAndReturn(func(context.Context, int64, time.Time) (model.DeletedAccount, error) {
+		cancel()
+		return model.DeletedAccount{}, errDBDown
+	})
+	c.finishAccountDeletion(ctx, testUserID)
 }
 
 func TestRemoveDeletedFiles_KeepsWhatFails(t *testing.T) {
@@ -185,17 +290,17 @@ func TestDeleteAccount_Refusals(t *testing.T) {
 	e := newDeletionEnv(t)
 	l := captureAudit(t)
 	for _, typed := range []string{"", "delete all my data", "DELETE ALL MY DATA ", "DELETE"} {
-		_, err := e.c.DeleteAccount(context.Background(), entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: typed})
+		err := e.c.DeleteAccount(context.Background(), entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: typed})
 		var refused *entity.AccountDeletionError
 		if !errors.As(err, &refused) || refused.Error() != "Type DELETE ALL MY DATA to delete your account" {
 			t.Errorf("typed %q: %v", typed, err)
 		}
 	}
-	if _, err := e.c.DeleteAccount(context.Background(), entity.DeleteAccountRequest{Confirmation: entity.AccountDeletionPhrase}); !errors.Is(err, errInvalidAccount) || err.Error() != "invalid account" {
+	if err := e.c.DeleteAccount(context.Background(), entity.DeleteAccountRequest{Confirmation: entity.AccountDeletionPhrase}); !errors.Is(err, errInvalidAccount) || err.Error() != "invalid account" {
 		t.Errorf("no account: %v", err)
 	}
-	e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).Return(model.DeletedAccount{}, errDBDown)
-	if _, err := e.c.DeleteAccount(context.Background(), entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: entity.AccountDeletionPhrase}); !errors.Is(err, errDBDown) {
+	e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).Return(errDBDown)
+	if err := e.c.DeleteAccount(context.Background(), entity.DeleteAccountRequest{UserID: testUserIDStr, Confirmation: entity.AccountDeletionPhrase}); !errors.Is(err, errDBDown) {
 		t.Errorf("a failed deletion: %v", err)
 	}
 	l.none(t)

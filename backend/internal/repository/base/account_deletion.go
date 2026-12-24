@@ -35,76 +35,71 @@ var userIDTables = []any{
 // liveSessions are the statuses of a session whose process may still run.
 var liveSessions = []string{"starting", "running", "away"}
 
-// deleteAttempts is how many times an account's deletion is tried when an
-// agent at work writes a row behind it.
-const deleteAttempts = 3
+// clearAttempts is how many times an account's rows are deleted when a task
+// written behind them refuses it.
+const clearAttempts = 3
 
-// DeleteAccount deletes everything an account owns and marks its own row
-// deleted at at, all in one transaction: the row stays, with the email under
-// DeletedEmail and neither name nor picture, for the audit log. It is
-// ErrNotFound for an account that is not there or already deleted, and
-// answers what is left to undo outside the database; its files are kept as
-// DeletedFile rows.
-func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error) {
-	for attempt := 1; ; attempt++ {
-		gone, err := r.clearAccount(ctx, userID, at, func(tx *gorm.DB) (model.User, error) {
-			var u model.User
-			// Held, so of two deletions at once one finds the account gone.
-			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", userID).Take(&u).Error
-			return u, err
-		}, func(tx *gorm.DB, u model.User) error {
-			return tx.Model(&model.User{}).Where("id = ?", userID).UpdateColumns(map[string]any{
-				"email": model.DeletedEmail(u.ID, u.Email), "name": "", "picture": "", "updated_at": at, "deleted_at": at,
-			}).Error
-		})
-		// Its agents work on until it commits: a task made and written to
-		// meanwhile is refused the delete by its own messages.
-		if errors.Is(err, gorm.ErrForeignKeyViolated) && attempt < deleteAttempts {
-			continue
-		}
-		return gone, err
-	}
-}
-
-// ClearDeletedAccount deletes what was written for an account after it was
-// deleted, by a request then under way or an instance that had not heard. It
-// is ErrNotFound for an account that is not deleted, and touches nothing.
-func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error) {
-	return r.clearAccount(ctx, userID, at, func(tx *gorm.DB) (model.User, error) {
+// DeleteAccount marks the account deleted at at: its row stays for the audit
+// log, with the email under DeletedEmail and neither name nor picture. It
+// touches nothing else, so its owner does not wait: ClearDeletedAccount
+// deletes the rest. It is ErrNotFound for an account that is not there or
+// already deleted.
+func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Time) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
 		var u model.User
-		err := tx.Unscoped().Where("id = ? AND deleted_at IS NOT NULL", userID).Take(&u).Error
-		return u, err
-	}, func(*gorm.DB, model.User) error { return nil })
-}
-
-// clearAccount deletes the rows of the account take finds, then runs then,
-// in one transaction.
-func (r *repository) clearAccount(ctx context.Context, userID int64, at time.Time,
-	take func(tx *gorm.DB) (model.User, error), then func(tx *gorm.DB, u model.User) error) (model.DeletedAccount, error) {
-	var out model.DeletedAccount
-	err := r.change(ctx, func(tx *gorm.DB) error {
-		u, err := take(tx)
+		// Held, so of two deletions at once one finds the account gone.
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", userID).Take(&u).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if out, err = deleteAccountRows(tx, u, at); err != nil {
+		// The row is the only one that names the picture.
+		if err := keepFiles(tx, at, map[string][]string{model.FileStoreAvatars: {storage.AvatarKey(u.ID, u.Picture)}}); err != nil {
 			return err
 		}
-		return then(tx, u)
+		return tx.Model(&model.User{}).Where("id = ?", userID).UpdateColumns(map[string]any{
+			"email": model.DeletedEmail(u.ID, u.Email), "name": "", "picture": "", "updated_at": at, "deleted_at": at,
+		}).Error
 	})
-	if err != nil {
-		return model.DeletedAccount{}, err
+}
+
+// ClearDeletedAccount deletes everything a deleted account owns but its row,
+// in one transaction, and answers what is left to undo outside the database;
+// its files are kept as DeletedFile rows. Again, it deletes what a request
+// then under way, or an instance that had not heard, wrote since. It is
+// ErrNotFound for an account that is not deleted, and touches nothing.
+func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error) {
+	for attempt := 1; ; attempt++ {
+		var out model.DeletedAccount
+		err := r.change(ctx, func(tx *gorm.DB) error {
+			var u model.User
+			// Held, so two at once do not lock each other's rows.
+			err := tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND deleted_at IS NOT NULL", userID).Take(&u).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
+			out, err = deleteAccountRows(tx, userID, at)
+			return err
+		})
+		if err == nil {
+			return out, nil
+		}
+		// A task made and written to meanwhile is refused the delete by its
+		// own messages.
+		if !errors.Is(err, gorm.ErrForeignKeyViolated) || attempt == clearAttempts {
+			return model.DeletedAccount{}, err
+		}
 	}
-	return out, nil
 }
 
 // deleteAccountRows deletes every row of the account but its own in users,
 // inside tx.
-func deleteAccountRows(tx *gorm.DB, u model.User, at time.Time) (model.DeletedAccount, error) {
-	userID := u.ID
+func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) (model.DeletedAccount, error) {
 	var out model.DeletedAccount
 	mine := func(m any) *gorm.DB { return tx.Model(m).Where("user_id = ?", userID) }
 	ids := func(m any) *gorm.DB { return mine(m).Select("id") }
@@ -117,7 +112,6 @@ func deleteAccountRows(tx *gorm.DB, u model.User, at time.Time) (model.DeletedAc
 	if err := tx.Select("id", "fork_of_id").Where("user_id = ?", userID).Order("fork_of_id DESC, id").Find(&workspaces).Error; err != nil {
 		return out, err
 	}
-	out.Workspaces = len(workspaces)
 	var held, docIDs []int64
 	var gitlab []model.GitLabConnection
 	for _, read := range []*gorm.DB{
@@ -134,7 +128,11 @@ func deleteAccountRows(tx *gorm.DB, u model.User, at time.Time) (model.DeletedAc
 	if len(gitlab) > 0 {
 		out.GitLab = &gitlab[0]
 	}
-	if err := keepFiles(tx, u, workspaces, at); err != nil {
+	files, err := accountFiles(tx, userID, workspaces)
+	if err != nil {
+		return out, err
+	}
+	if err := keepFiles(tx, at, files); err != nil {
 		return out, err
 	}
 
@@ -190,23 +188,21 @@ func deleteAccountRows(tx *gorm.DB, u model.User, at time.Time) (model.DeletedAc
 	return out, runHooks(hooks.accountDeleted, func(f func(*gorm.DB, int64, time.Time) error) error { return f(tx, userID, at) })
 }
 
-// keepFiles writes a DeletedFile for each file the account's rows name, for
-// the server to remove once the deletion commits.
-func keepFiles(tx *gorm.DB, u model.User, workspaces []model.Workspace, at time.Time) error {
-	mine := func(m any) *gorm.DB { return tx.Model(m).Select("id").Where("user_id = ?", u.ID) }
+// accountFiles are the keys of the files the account's rows name, by store.
+func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[string][]string, error) {
+	mine := func(m any) *gorm.DB { return tx.Model(m).Select("id").Where("user_id = ?", userID) }
 	keys := map[string][]string{}
 	var skills, pano, hooked []string
 	for _, read := range []*gorm.DB{
 		tx.Model(&model.SkillFile{}).Where("skill_id IN (?)", mine(&model.Skill{})).Pluck("storage_id", &skills),
 		tx.Model(&model.PanoFile{}).Where("doc_id IN (?)", mine(&model.PanoDoc{})).Pluck("storage_id", &pano),
-		tx.Model(&model.Hook{}).Where("user_id = ?", u.ID).Pluck("blob_key", &hooked),
+		tx.Model(&model.Hook{}).Where("user_id = ?", userID).Pluck("blob_key", &hooked),
 	} {
 		if read.Error != nil {
-			return read.Error
+			return nil, read.Error
 		}
 	}
 	keys[model.FileStoreSkills], keys[model.FileStorePano], keys[model.FileStoreHooks] = skills, pano, hooked
-	keys[model.FileStoreAvatars] = []string{storage.AvatarKey(u.ID, u.Picture)}
 
 	// The tasks', by account and not by workspace: one written behind the
 	// deletion has no workspace left. A fork's files are its parent's.
@@ -220,12 +216,12 @@ func keepFiles(tx *gorm.DB, u model.User, workspaces []model.Workspace, at time.
 	}
 	var ofTasks, ofMessages []row
 	if err := tx.Model(&model.Task{}).Select("id AS task_id, workspace_id, attachments").
-		Where("user_id = ?", u.ID).Scan(&ofTasks).Error; err != nil {
-		return err
+		Where("user_id = ?", userID).Scan(&ofTasks).Error; err != nil {
+		return nil, err
 	}
 	if err := tx.Model(&model.Message{}).Select("messages.task_id, tasks.workspace_id, messages.attachments").
-		Joins("JOIN tasks ON tasks.id = messages.task_id").Where("tasks.user_id = ?", u.ID).Scan(&ofMessages).Error; err != nil {
-		return err
+		Joins("JOIN tasks ON tasks.id = messages.task_id").Where("tasks.user_id = ?", userID).Scan(&ofMessages).Error; err != nil {
+		return nil, err
 	}
 	for _, rw := range append(ofTasks, ofMessages...) {
 		var atts []storedAttachment
@@ -240,7 +236,12 @@ func keepFiles(tx *gorm.DB, u model.User, workspaces []model.Workspace, at time.
 			keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], storage.AttachmentKeys(ws, rw.TaskID, a.ID, a.URL)...)
 		}
 	}
+	return keys, nil
+}
 
+// keepFiles writes a DeletedFile for each of keys, by store, for the server
+// to remove once the transaction commits.
+func keepFiles(tx *gorm.DB, at time.Time, keys map[string][]string) error {
 	var files []model.DeletedFile
 	for store, ks := range keys {
 		for _, k := range ks {

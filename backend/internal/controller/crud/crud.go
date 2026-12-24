@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -63,11 +64,16 @@ type (
 		GitLabApp gitlabapp.Service
 		// TokenKey encrypts the GitLab tokens kept for a connection.
 		TokenKey string
-		// GitSync pushes workspaces' skills and memory to GitHub or GitLab,
-		// and GitQueue keeps the pushes their changes queue, on disk, with
-		// GitSyncQueues. Nil turns that off.
-		GitSync  gitsync.Service
-		GitQueue fq.FileQueue
+		// GitSync pushes workspaces' skills and memory to GitHub or GitLab.
+		// Nil turns that off.
+		GitSync gitsync.Service
+		// Queue keeps Queues on disk: the pushes changes queue, off when nil,
+		// and the accounts to delete the rest of, deleted from memory when
+		// nil.
+		Queue fq.FileQueue
+		// Machines are the daemon sockets this instance holds, to stop a
+		// deleted account's agents. May be nil.
+		Machines *machine.Registry
 		// GitSyncRetryOnJoin, in cluster mode, leaves the accounts whose
 		// last push failed out of StartGitSync: each is queued by
 		// GitSyncJoined on the one instance it is routed to instead.
@@ -176,7 +182,7 @@ type (
 		taskAgents    TaskAgentNames
 
 		gitSync        gitsync.Service
-		gitQueue       fq.FileQueue
+		queue          fq.FileQueue
 		gitSyncStarted atomic.Bool
 		gitSyncOnJoin  bool
 		// gitSyncJoined holds the accounts GitSyncJoined has checked: as
@@ -194,6 +200,11 @@ type (
 		addOns         AddOns
 
 		accountDeleted func(userID int64)
+		machines       *machine.Registry
+		// deletionNotify wakes the worker clearing deleted accounts, and
+		// deletionRetry is how long it waits after a failure.
+		deletionNotify chan struct{}
+		deletionRetry  time.Duration
 		// detach runs work a request does not wait for; a test waits.
 		detach func(func())
 	}
@@ -233,7 +244,7 @@ func New(p Params) Controller {
 		tokenKey:         p.TokenKey,
 		taskAgents:       p.TaskAgents,
 		gitSync:          p.GitSync,
-		gitQueue:         p.GitQueue,
+		queue:            p.Queue,
 		gitSyncOnJoin:    p.GitSyncRetryOnJoin,
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     cmp.Or(p.GitSyncDelay, gitSyncDelay),
@@ -245,6 +256,9 @@ func New(p Params) Controller {
 		license:          p.License,
 		region:           p.Region,
 		accountDeleted:   p.AccountDeleted,
+		machines:         p.Machines,
+		deletionNotify:   make(chan struct{}, 1),
+		deletionRetry:    deletionRetry,
 		detach:           func(f func()) { go f() },
 	}
 }

@@ -144,7 +144,7 @@ func TestHas(t *testing.T) {
 
 func TestRun(t *testing.T) {
 	r := &fakeRepo{goneFirst: 3, deletedAt: map[int64]time.Time{
-		1: ago(400 * day), 2: ago(365 * day), 3: ago(500 * day), 4: ago(364 * day), 5: ago(day), 6: ago(7 * day), 7: ago(8 * day),
+		1: ago(400 * day), 2: ago(365 * day), 3: ago(500 * day), 4: ago(364 * day), 5: ago(day), 6: ago(7 * day), 7: ago(8 * day), 8: ago(600 * day),
 	}}
 	logs := captureLog(t)
 	c := newTest(r)
@@ -152,25 +152,23 @@ func TestRun(t *testing.T) {
 	removed := 0
 	work := Work{Clear: func(_ context.Context, id int64) error {
 		cleared = append(cleared, id)
-		if id == 5 {
+		if id == 5 || id == 8 {
 			return errDown
 		}
 		return nil
 	}, RemoveFiles: func(context.Context) error {
-		if removed = len(cleared); removed == 2 {
-			return errDown // which stops nothing below
-		}
-		return nil
+		removed = len(cleared)
+		return errDown
 	}}
 	c.Run(context.Background(), work)
-	if removed != 2 {
-		t.Errorf("the files were removed after %d accounts were cleared, want 2: clearing finds more", removed)
+	if !slices.Equal(cleared, []int64{5, 6, 1, 2, 3, 8}) {
+		t.Errorf("cleared %v, want those deleted in the last week, then each to purge", cleared)
 	}
-	if !slices.Equal(cleared, []int64{5, 6}) {
-		t.Errorf("cleared %v, want those deleted in the last week", cleared)
+	if removed != len(cleared) {
+		t.Errorf("the files were removed after %d accounts were cleared, want them last: clearing finds more", removed)
 	}
 	if !slices.Equal(r.purged, []int64{1, 2}) {
-		t.Errorf("purged %v, want those older than the retention", r.purged)
+		t.Errorf("purged %v, want those older than the retention whose data is gone", r.purged)
 	}
 	// One audit line for each row this instance removed, and only those.
 	if got := logs.String(); strings.Count(got, `"account.expire"`) != 2 || !strings.Contains(got, `"user_id":"`+key(1)+`"`) || strings.Contains(got, `"user_id":"`+key(3)+`"`) {

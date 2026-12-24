@@ -6,10 +6,12 @@ package machine
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
@@ -40,4 +42,26 @@ func KillSession(r *Registry, machineID int64, sessionID string) error {
 		return ErrUnreachable
 	}
 	return nil
+}
+
+// dropDelay is how long a machine keeps its socket once told to stop its
+// agents: closing it at once can lose what was sent.
+const dropDelay = 5 * time.Second
+
+// StopAll stops what runs on a deleted account's machines, then closes their
+// sockets. Agentrqd keeps its agents through a lost connection, so closing
+// alone would leave them running with nobody able to stop them. A machine
+// that is offline cannot be told. r may be nil.
+func StopAll(r *Registry, sessions []model.MachineSession, machineIDs []int64) {
+	if r == nil {
+		return
+	}
+	for _, s := range sessions {
+		_ = KillSession(r, s.MachineID, monoflake.ID(s.ID).String())
+	}
+	time.AfterFunc(dropDelay, func() {
+		for _, id := range machineIDs {
+			r.Drop(id)
+		}
+	})
 }

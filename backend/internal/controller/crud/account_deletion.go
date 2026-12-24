@@ -6,13 +6,16 @@ package crud
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"time"
 
+	"github.com/mustafaturan/fq"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
@@ -26,6 +29,15 @@ const errInvalidAccount err = "invalid account"
 const errNoFileStore err = "no storage for a deleted account's file"
 
 const (
+	accountDeletionQueueID = uint8(2)
+	// deletionPoll is how often the worker looks at the queue, when nothing
+	// wakes it.
+	deletionPoll = time.Second
+	// deletionAttempts is how many times an account is cleared, deletionRetry
+	// apart, before it waits for the daily job.
+	deletionAttempts = 3
+	deletionRetry    = 10 * time.Second
+
 	// deletedFilesPage is how many files are read at a time.
 	deletedFilesPage = 500
 	// deletedFilesGiveUp is how many removals may fail in a row before the
@@ -35,31 +47,33 @@ const (
 
 // AccountDeletionController deletes an account with everything it owns.
 type AccountDeletionController interface {
-	DeleteAccount(ctx context.Context, req entity.DeleteAccountRequest) (*entity.DeleteAccountResponse, error)
+	// DeleteAccount marks the account deleted and queues the rest.
+	DeleteAccount(ctx context.Context, req entity.DeleteAccountRequest) error
+	// StartAccountDeletions starts the worker that deletes the rest of the
+	// queued accounts, those queued before a restart too, until ctx ends.
+	StartAccountDeletions(ctx context.Context)
 	ClearDeletedAccount(ctx context.Context, userID int64) error
 	RemoveDeletedFiles(ctx context.Context) error
 }
 
-// DeleteAccount deletes every row and file of the account, once its owner
-// typed AccountDeletionPhrase. Only its row in users stays, with the email
-// marked as deleted, until the daily purge removes that too.
-func (c *controller) DeleteAccount(ctx context.Context, req entity.DeleteAccountRequest) (*entity.DeleteAccountResponse, error) {
+// DeleteAccount marks the account deleted, once its owner typed
+// AccountDeletionPhrase, and queues the rest: its rows, files and agents. Its
+// tokens are refused from here on, so nobody reads what is still there.
+func (c *controller) DeleteAccount(ctx context.Context, req entity.DeleteAccountRequest) error {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if uid <= 0 {
-		return nil, errInvalidAccount
+		return errInvalidAccount
 	}
 	if req.Confirmation != entity.AccountDeletionPhrase {
-		return nil, &entity.AccountDeletionError{Message: "Type " + entity.AccountDeletionPhrase + " to delete your account"}
+		return &entity.AccountDeletionError{Message: "Type " + entity.AccountDeletionPhrase + " to delete your account"}
 	}
-	gone, err := c.repository.DeleteAccount(ctx, uid, time.Now().UTC())
-	if err != nil {
-		return nil, err
+	if err := c.repository.DeleteAccount(ctx, uid, time.Now().UTC()); err != nil {
+		return err
 	}
 	if c.accountDeleted != nil {
 		c.accountDeleted(uid)
 	}
-	auditedFor(ctx, audit.AccountDelete, uid).Int("workspaces", gone.Workspaces).Int("machines", len(gone.MachineIDs)).
-		Msg("account deleted")
+	auditedFor(ctx, audit.AccountDelete, uid).Msg("account deleted")
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionAccountDelete,
 		UserID:       uid,
@@ -67,26 +81,86 @@ func (c *controller) DeleteAccount(ctx context.Context, req entity.DeleteAccount
 		ResourceID:   uid,
 		Actor:        entity.ActorHuman,
 	})
-	// An account may have thousands of files, each a call to the bucket: the
-	// person does not wait, and their request ending does not stop it. What a
-	// restart or a failure leaves, the daily job removes.
-	c.detach(func() {
-		ctx := context.WithoutCancel(ctx)
-		c.forgetGitLab(ctx, gone)
-		if err := c.RemoveDeletedFiles(ctx); err != nil {
-			zlog.Warn().Err(err).Msg("Could not remove every file of a deleted account; tried again daily")
-		}
-	})
-	rs := &entity.DeleteAccountResponse{MachineIDs: gone.MachineIDs}
-	for _, s := range gone.Sessions {
-		rs.Sessions = append(rs.Sessions, entity.MachineSession{MachineID: s.MachineID, ID: monoflake.ID(s.ID).String()})
-	}
-	return rs, nil
+	c.queueAccountDeletion(context.WithoutCancel(ctx), uid)
+	return nil
 }
 
-// ClearDeletedAccount deletes what was written for an account after its
-// deletion, leaving its files to RemoveDeletedFiles. One that is not deleted,
-// or whose row is purged, has nothing.
+// queueAccountDeletion fails open: an account the queue cannot take is
+// deleted from memory, and by the daily job should a restart lose it.
+func (c *controller) queueAccountDeletion(ctx context.Context, userID int64) {
+	if c.queue != nil {
+		err := c.queue.Push(ctx, accountDeletionQueueID, binary.BigEndian.AppendUint64(nil, uint64(userID)))
+		if err == nil {
+			select {
+			case c.deletionNotify <- struct{}{}:
+			default:
+			}
+			return
+		}
+		zlog.Warn().Err(err).Msg("Could not queue an account to delete; deleting it now")
+	}
+	c.detach(func() { c.finishAccountDeletion(ctx, userID) })
+}
+
+func (c *controller) StartAccountDeletions(ctx context.Context) {
+	if c.queue != nil {
+		go c.runAccountDeletions(ctx)
+	}
+}
+
+// runAccountDeletions works the queue one account at a time, until ctx ends
+// or the queue closes.
+func (c *controller) runAccountDeletions(ctx context.Context) {
+	for {
+		data, err := c.queue.Pop(ctx, accountDeletionQueueID)
+		switch {
+		case err == nil && len(data) == 8:
+			c.finishAccountDeletion(ctx, int64(binary.BigEndian.Uint64(data)))
+			continue
+		case err == nil:
+			continue
+		case ctx.Err() != nil, errors.Is(err, fq.ErrClosed):
+			return
+		case !errors.Is(err, fq.ErrEmpty):
+			zlog.Warn().Err(err).Msg("Could not read the queue of accounts to delete")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.deletionNotify:
+		case <-time.After(deletionPoll):
+		}
+	}
+}
+
+// finishAccountDeletion deletes what a deleted account left. What still fails
+// after deletionAttempts, or a shutdown cuts short, the daily job does, which
+// also runs soon after each start.
+func (c *controller) finishAccountDeletion(ctx context.Context, userID int64) {
+	for attempt := 1; ; attempt++ {
+		err := c.ClearDeletedAccount(ctx, userID)
+		if err == nil {
+			break
+		}
+		zlog.Error().Err(err).Str("user_id", monoflake.ID(userID).String()).Int("attempt", attempt).Msg("Could not delete a deleted account's data")
+		if attempt == deletionAttempts {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(c.deletionRetry):
+		}
+	}
+	if err := c.RemoveDeletedFiles(ctx); err != nil {
+		zlog.Warn().Err(err).Msg("Could not remove every file of a deleted account; tried again daily")
+	}
+}
+
+// ClearDeletedAccount deletes every row a deleted account still has but its
+// own, stops the agents on its machines and revokes its GitLab token, leaving
+// its files to RemoveDeletedFiles. One that is not deleted, or whose row is
+// purged, has nothing.
 func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) error {
 	gone, err := c.repository.ClearDeletedAccount(ctx, userID, time.Now().UTC())
 	if errors.Is(err, entity.ErrNotFound) {
@@ -95,14 +169,13 @@ func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) erro
 	if err != nil {
 		return err
 	}
-	c.forgetGitLab(ctx, gone)
-	return nil
-}
-
-func (c *controller) forgetGitLab(ctx context.Context, gone model.DeletedAccount) {
+	// Only once their rows are gone, or a daemon whose socket closed would
+	// be let back in.
+	machine.StopAll(c.machines, gone.Sessions, gone.MachineIDs)
 	if gone.GitLab != nil {
 		c.revokeGitLab(ctx, *gone.GitLab)
 	}
+	return nil
 }
 
 // RemoveDeletedFiles removes the files deleted accounts left, each with its
