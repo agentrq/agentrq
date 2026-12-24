@@ -456,14 +456,45 @@ func TestListAccountsToClear(t *testing.T) {
 		if _, err := deleteWhole(r, 3, dbT0); err != nil {
 			t.Fatal(err)
 		}
-		if ids, err := r.ListAccountsToClear(ctx, dbT0); err != nil || !slices.Equal(ids, []int64{2, 3}) {
+		if ids, err := r.ListAccountsToClear(ctx, dbT0, dbT0.AddDate(0, 0, -30)); err != nil || !slices.Equal(ids, []int64{2, 3}) {
 			t.Errorf("to clear: %v, %v; want the one never cleared too", ids, err)
 		}
 		if _, err := r.ClearDeletedAccount(ctx, 2, dbT0); err != nil {
 			t.Fatal(err)
 		}
-		if ids, err := r.ListAccountsToClear(ctx, dbT0); err != nil || !slices.Equal(ids, []int64{3}) {
+		if ids, err := r.ListAccountsToClear(ctx, dbT0, dbT0.AddDate(0, 0, -30)); err != nil || !slices.Equal(ids, []int64{3}) {
 			t.Errorf("to clear after it was: %v, %v", ids, err)
+		}
+	})
+}
+
+// One cleared long ago is cleared again, for an add-on that holds rows since;
+// and one whose row still names its address, from a build that kept it, loses
+// it.
+func TestListAccountsToClear_ComesBackToTheOldOnes(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		month, long := dbT0.AddDate(0, 0, -30), gorm.DeletedAt{Time: dbT0.AddDate(-1, 0, 0), Valid: true}
+		recent := dbT0.AddDate(0, 0, -29)
+		mustCreate(t, db,
+			&model.User{ID: 1, Email: "active", ClearedAt: &month},
+			&model.User{ID: 2, Email: model.DeletedEmail(2), DeletedAt: long, ClearedAt: &month},
+			&model.User{ID: 3, Email: model.DeletedEmail(3), DeletedAt: long, ClearedAt: &recent},
+			&model.User{ID: 4, Email: "deleted_4_ada@example.com", DeletedAt: long, ClearedAt: &recent})
+		if ids, err := r.ListAccountsToClear(ctx, dbT0, month); err != nil || !slices.Equal(ids, []int64{2, 4}) {
+			t.Errorf("to clear: %v, %v; want the one cleared a month ago and the one with an address", ids, err)
+		}
+		for _, id := range []int64{2, 4} {
+			if _, err := r.ClearDeletedAccount(ctx, id, dbT0); err != nil {
+				t.Fatal(err)
+			}
+			if u, _ := userRow(t, db, id); u.Email != model.DeletedEmail(id) {
+				t.Errorf("the row still says %q", u.Email)
+			}
+		}
+		if ids, err := r.ListAccountsToClear(ctx, dbT0, month); err != nil || len(ids) != 0 {
+			t.Errorf("to clear after they were: %v, %v", ids, err)
 		}
 	})
 }

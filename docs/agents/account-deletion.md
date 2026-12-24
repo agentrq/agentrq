@@ -23,7 +23,8 @@
   what says its data is gone: the daily job, which also runs soon after a
   start, clears whoever has none, whatever their age. It clears everyone again
   for a week, as telemetry is written in batches and another instance may not
-  have heard yet.
+  have heard yet, and monthly after that: an add-on linked later, or one that
+  gains its hook, still holds the rows of people who are gone.
 - **A file's key goes in `deleted_files` in the same transaction**, and leaves
   it only once the file is gone. Deleted straight from memory, a restart or a
   failing bucket would leave the file at its public link with nothing naming it.

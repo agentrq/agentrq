@@ -323,7 +323,7 @@ type Repository interface {
 	DeleteAccount(ctx context.Context, userID int64, at time.Time) error
 	ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error)
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
-	ListAccountsToClear(ctx context.Context, since time.Time) ([]int64, error)
+	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
 	ListDeletedFiles(ctx context.Context, store, after string, limit int) ([]model.DeletedFile, error)
 	ForgetDeletedFile(ctx context.Context, f model.DeletedFile) error
 	SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error)

@@ -10,9 +10,12 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
+// DeletedEmailSuffix ends every DeletedEmail, and no address: it has no dot.
+const DeletedEmailSuffix = "@deleted"
+
 // DeletedEmail is what a deleted account's email becomes: <base62 id>@deleted.
 // It holds nothing of the address, and frees it for a new account.
-func DeletedEmail(userID int64) string { return monoflake.ID(userID).String() + "@deleted" }
+func DeletedEmail(userID int64) string { return monoflake.ID(userID).String() + DeletedEmailSuffix }
 
 // DeletedAccount is what deleting an account's rows leaves outside the
 // database, beside its files (DeletedFile): the agents to stop, the

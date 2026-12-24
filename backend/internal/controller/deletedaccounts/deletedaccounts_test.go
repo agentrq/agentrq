@@ -31,6 +31,8 @@ type fakeRepo struct {
 	fail      map[string]error
 	// uncleared are the accounts whose data is still there.
 	uncleared []int64
+	// clearedBefore is what the last listing asked for.
+	clearedBefore time.Time
 }
 
 func (r *fakeRepo) list(keep func(time.Time) bool) []int64 {
@@ -50,9 +52,10 @@ func (r *fakeRepo) ListAccountsDeletedSince(_ context.Context, since time.Time) 
 	return r.list(func(at time.Time) bool { return !at.Before(since) }), r.fail["since"]
 }
 
-func (r *fakeRepo) ListAccountsToClear(_ context.Context, since time.Time) ([]int64, error) {
+func (r *fakeRepo) ListAccountsToClear(_ context.Context, since, clearedBefore time.Time) ([]int64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.clearedBefore = clearedBefore
 	return append(r.list(func(at time.Time) bool { return !at.Before(since) }), r.uncleared...), r.fail["clear"]
 }
 
@@ -137,6 +140,9 @@ func TestRun(t *testing.T) {
 	c.Run(context.Background(), work)
 	if !slices.Equal(cleared, []int64{5, 6, 7}) {
 		t.Errorf("cleared %v, want those deleted in the last week and the one never cleared, past a failure", cleared)
+	}
+	if !r.clearedBefore.Equal(ago(30 * day)) {
+		t.Errorf("asked again for those cleared before %v, want a month ago", r.clearedBefore)
 	}
 	if removed != 3 {
 		t.Errorf("the files were removed after %d accounts were cleared, want them last: clearing finds more", removed)

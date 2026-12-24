@@ -34,6 +34,10 @@ const (
 	// at each run, for what was written behind it. One never cleared is
 	// tried whatever its age.
 	clearWindow = 7 * 24 * time.Hour
+	// clearAgain is how long after its last clearing any deleted account is
+	// cleared once more: an add-on linked since, or one that learned to
+	// delete its rows, still holds some.
+	clearAgain = 30 * 24 * time.Hour
 	// daily is when Run runs, in UTC.
 	daily = "30 0 * * *"
 	// startDelay is when it first runs after a start: a server that is off
@@ -44,7 +48,7 @@ const (
 // Repository is what the controller reads.
 type Repository interface {
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
-	ListAccountsToClear(ctx context.Context, since time.Time) ([]int64, error)
+	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
 }
 
 // Work is what the controller has done elsewhere.
@@ -73,7 +77,8 @@ type Controller interface {
 	// of, and calls Run soon and then once a day, until ctx is done.
 	Start(ctx context.Context, w Work)
 	// Run is the daily job: it clears the accounts whose data is still
-	// there, and again those deleted lately, then removes the files left.
+	// there, and again those deleted lately and each other one monthly,
+	// then removes the files left.
 	Run(ctx context.Context, w Work)
 }
 
@@ -204,7 +209,8 @@ func (c *controller) Start(ctx context.Context, w Work) {
 // Run may run on every instance, and any number of times: clearing an account
 // twice finds nothing the second time.
 func (c *controller) Run(ctx context.Context, w Work) {
-	toClear, err := c.repo.ListAccountsToClear(ctx, c.now().UTC().Add(-clearWindow))
+	now := c.now().UTC()
+	toClear, err := c.repo.ListAccountsToClear(ctx, now.Add(-clearWindow), now.Add(-clearAgain))
 	if err != nil {
 		zlog.Error().Err(err).Msg("accounts: listing the accounts to clear failed; retried tomorrow")
 	}

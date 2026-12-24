@@ -97,7 +97,9 @@ func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at t
 			if out, err = deleteAccountRows(tx, userID, at); err != nil {
 				return err
 			}
-			return tx.Unscoped().Model(&model.User{}).Where("id = ?", userID).UpdateColumn("cleared_at", at).Error
+			// The email again: a build before this one kept the address in it.
+			return tx.Unscoped().Model(&model.User{}).Where("id = ?", userID).
+				UpdateColumns(map[string]any{"cleared_at": at, "email": model.DeletedEmail(userID)}).Error
 		}, snapshot(r.conn(ctx))...)
 		if err == nil {
 			return out, nil
@@ -302,12 +304,14 @@ func (r *repository) ListAccountsDeletedSince(ctx context.Context, since time.Ti
 	return ids, err
 }
 
-// ListAccountsToClear lists the deleted accounts whose data is still there,
-// however long ago they were deleted, and those deleted at since or later.
-func (r *repository) ListAccountsToClear(ctx context.Context, since time.Time) ([]int64, error) {
+// ListAccountsToClear lists the deleted accounts whose data is still there, or
+// whose row still names an address, those deleted at since or later, and those
+// last cleared at clearedBefore or earlier.
+func (r *repository) ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error) {
 	ids := []int64{}
 	err := r.conn(ctx).Unscoped().Model(&model.User{}).
-		Where("deleted_at IS NOT NULL AND (cleared_at IS NULL OR deleted_at >= ?)", since).
+		Where("deleted_at IS NOT NULL AND (cleared_at IS NULL OR deleted_at >= ? OR cleared_at <= ? OR email NOT LIKE ?)",
+			since, clearedBefore, "%"+model.DeletedEmailSuffix).
 		Order("id").Pluck("id", &ids).Error
 	return ids, err
 }
