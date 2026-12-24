@@ -46,6 +46,7 @@ func FromErrorToStatus(err error) (int, string) {
 	var handOffErr *entity.HandOffError
 	var exportErr *entity.AccountExportThrottled
 	var triggerErr *entity.TriggerError
+	var adminErr *entity.AppAdminError
 	if errors.Is(err, entity.ErrLicenseUserLimit) {
 		return http.StatusForbidden, err.Error()
 	}
@@ -93,6 +94,12 @@ func FromErrorToStatus(err error) (int, string) {
 			code = http.StatusConflict
 		}
 		msg = presetErr.Message
+	} else if errors.As(err, &adminErr) {
+		code = http.StatusUnprocessableEntity
+		if adminErr.Conflict {
+			code = http.StatusConflict
+		}
+		msg = adminErr.Message
 	} else if errors.As(err, &settingsErr) {
 		code = http.StatusUnprocessableEntity
 		msg = settingsErr.Message

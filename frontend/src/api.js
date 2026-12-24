@@ -1825,6 +1825,76 @@ export async function adminLogout() {
   await fetch(`${cleanBase}/auth/admin/logout`, { method: 'POST' });
 }
 
+// What the admin sign-in page offers besides the root token: the admins' OIDC
+// provider, { name, icon }, or null while it is off.
+export async function fetchAdminSignIn() {
+  const res = await fetch(`${cleanBase}/auth/admin/config`);
+  if (!res.ok) throw await responseError(res, 'Failed to fetch the sign-in options');
+  return (await res.json()).oidc;
+}
+
+// Where a sign-in with that provider starts.
+export const ADMIN_OIDC_LOGIN_URL = `${cleanBase}/auth/admin/oidc/login`;
+
+// Who is signed in to the admin pages, { id, role }: superadmin or admin; null
+// once the admin session has ended, as for every call below.
+export async function fetchAdminSession() {
+  const res = await fetch(`${ADMIN_BASE_URL}/session`);
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to fetch the session');
+  return res.json();
+}
+
+// The admins who sign in with OIDC, the deleted ones too.
+export async function fetchAdmins() {
+  const res = await fetch(`${ADMIN_BASE_URL}/admins`);
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to fetch the admins');
+  return (await res.json()).admins;
+}
+
+// Adds an admin; only the superadmin can.
+export async function createAdmin(email) {
+  const res = await fetch(`${ADMIN_BASE_URL}/admins`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email })
+  });
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to add the admin');
+  return res.json();
+}
+
+// Deletes an admin, which ends its sessions at once; false once signed out.
+export async function deleteAdmin(id) {
+  const res = await fetch(`${ADMIN_BASE_URL}/admins/${id}`, { method: 'DELETE' });
+  if (res.status === 401) return false;
+  if (!res.ok) throw await responseError(res, 'Failed to delete the admin');
+  return true;
+}
+
+// The OIDC provider admins sign in with. Its client secret is never sent,
+// only whether one is set.
+export async function fetchAdminOidc() {
+  const res = await fetch(`${ADMIN_BASE_URL}/oidc`);
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to fetch the provider');
+  return res.json();
+}
+
+// Replaces the provider, which takes effect at once. An empty clientSecret
+// keeps the stored one.
+export async function updateAdminOidc(provider) {
+  const res = await fetch(`${ADMIN_BASE_URL}/oidc`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(provider)
+  });
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to save the provider');
+  return res.json();
+}
+
 // The built-in hooks every account can register; null once the admin session
 // has ended.
 export async function fetchAdminHooks() {

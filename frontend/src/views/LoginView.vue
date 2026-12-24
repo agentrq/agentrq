@@ -47,7 +47,7 @@
         </div>
         <div class="hidden lg:block mb-8">
           <h1 class="text-[26px] font-bold leading-tight tracking-tight text-gray-900 dark:text-zinc-50 mb-2">{{ admin ? 'Admin sign in' : signUp ? 'Create your account' : 'Sign in' }}</h1>
-          <p class="text-sm text-gray-500 dark:text-zinc-400">{{ admin ? 'Paste the root access token of this server.' : signUp ? 'Set up your workspaces and agents.' : 'Continue to your workspaces and agents.' }}</p>
+          <p class="text-sm text-gray-500 dark:text-zinc-400">{{ admin ? (adminOidc ? 'Continue with your admin account, or paste the root access token.' : 'Paste the root access token of this server.') : signUp ? 'Set up your workspaces and agents.' : 'Continue to your workspaces and agents.' }}</p>
         </div>
 
         <h1 v-if="signUp" class="mb-6 text-center text-lg font-bold text-gray-900 dark:text-zinc-50 lg:hidden">Create your account</h1>
@@ -106,7 +106,7 @@
               You last used {{ elsewhere.name }}. <a :href="`${elsewhere.appUrl}/login`" :class="TEXT_LINK" @click="openRegion($event, elsewhere, '/login')">Sign in there</a>
             </p>
 
-            <p v-if="!admin && signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}</p>
+            <p v-if="signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}</p>
 
             <p v-if="noSignIn" data-test="no-sign-in" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
               No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.
@@ -142,7 +142,16 @@
               </a>
             </template>
 
-            <div v-if="!admin && rootLoginEnabled" class="relative py-4">
+            <a v-if="admin && adminOidc" data-test="admin-oidc-login" :href="ADMIN_OIDC_LOGIN_URL"
+              class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
+              <img v-if="adminOidc.icon" :src="adminOidc.icon" alt="" width="20" height="20" class="h-5 w-5 object-contain" />
+              <svg v-else class="h-5 w-5 text-gray-900 dark:text-zinc-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" />
+              </svg>
+              Continue with {{ adminOidc.name }}
+            </a>
+
+            <div v-if="admin ? adminOidc : rootLoginEnabled" class="relative py-4">
               <div class="absolute inset-0 flex items-center">
                 <div class="w-full border-t border-gray-100 dark:border-zinc-800"></div>
               </div>
@@ -194,15 +203,16 @@
 <script setup>
 import { ref, reactive, computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { API_BASE_URL, adminLogin } from '../api'
+import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, adminLogin, fetchAdminSignIn } from '../api'
 import { usePlatformStore } from '../stores/platformStore'
 import RegionChooser from '../components/RegionChooser.vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
 import { noAutofill } from '../utils/secretFields'
 
-// The operator's sign-in at /admin/login: the same page, with only the root
-// token form, opening an admin session rather than a user's. At /signup it
+// The operator's sign-in at /admin/login: the same page, with only the admins'
+// OIDC provider and the root token form, opening an admin session rather than
+// a user's. At /signup it
 // makes an account, in a region chosen first when the server has regions.
 const props = defineProps({ admin: { type: Boolean, default: false }, signUp: { type: Boolean, default: false } })
 
@@ -226,6 +236,8 @@ const googleLoginEnabled = ref(true)
 const oauth2Providers = ref([])
 // Icons that failed to load, such as in the desktop app, show a key instead.
 const brokenIcons = reactive(new Set())
+// The provider admins sign in with, { name, icon }; null while it is off.
+const adminOidc = ref(null)
 const loadingConfig = ref(true)
 // A server with no provider and no root sign-in: nothing to offer but why.
 const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !googleLoginEnabled.value && !githubLoginEnabled.value && !oauth2Providers.value.length)
@@ -324,6 +336,10 @@ const loggingIn = ref(false)
 const errorMsg = ref('')
 
 onMounted(async () => {
+  if (props.admin) {
+    // Unread, the root access token still signs in.
+    adminOidc.value = await fetchAdminSignIn().catch(() => null)
+  }
   try {
     const res = await fetch(`${API_BASE_URL}/auth/config`)
     const data = await res.json()

@@ -148,13 +148,15 @@ routes.push(...pageModeRoutes(routes))
 
 /**
  * The operator's pages, in the web build only. Public to the user guard: they
- * sign in with the root access token, as an admin session of their own.
+ * sign in with the root access token or the admins' OIDC provider, as an
+ * admin session of their own.
  */
 export const adminRoutes = [
   { path: '/admin', redirect: '/admin/hooks' },
   { path: '/admin/login', component: () => import('./views/LoginView.vue'), props: { admin: true }, meta: { public: true } },
   { path: '/admin/hooks', component: () => import('./views/AdminHooksView.vue'), meta: { public: true } },
   { path: '/admin/config', component: () => import('./views/AdminConfigView.vue'), meta: { public: true } },
+  { path: '/admin/admins', component: () => import('./views/AdminUsersView.vue'), meta: { public: true } },
   { path: '/admin/setup', component: () => import('./views/AdminSetupView.vue'), meta: { public: true } }
 ]
 

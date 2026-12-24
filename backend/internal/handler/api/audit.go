@@ -19,6 +19,7 @@ const (
 	_methodGoogle = "google"
 	_methodGitHub = "github"
 	_methodOAuth2 = "oauth2"
+	_methodOIDC   = "oidc"
 )
 
 // auditOK starts the audit line of an action a person took with the request
@@ -37,6 +38,13 @@ func auditFailed(c fiber.Ctx, a audit.Action, reason string) *zerolog.Event {
 // auditAs is auditOK for an action someone other than a person took.
 func auditAs(c fiber.Ctx, a audit.Action, actor string) *zerolog.Event {
 	return withRequest(c, audit.Success(a, actor, audit.RequestSourceAPI))
+}
+
+// auditAdmin is auditOK for the admin signed in to the admin pages, by its
+// role and id (setAdmin).
+func auditAdmin(c fiber.Ctx, a audit.Action) *zerolog.Event {
+	actor, _ := c.Locals(_localAuditActor).(string)
+	return auditAs(c, a, actor)
 }
 
 // auditFailedAs is auditFailed for someone other than a person.
@@ -72,7 +80,7 @@ func signInFailed(c fiber.Ctx, method, provider, reason string) {
 }
 
 // _localAuditActor is the actor a middleware names for its requests: the
-// admin session's. Unset, the request is the signed-in person's.
+// admin's role. Unset, the request is the signed-in person's.
 const _localAuditActor = "audit_actor"
 
 // auditClient is the REST request's client, for the controllers it calls

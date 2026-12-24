@@ -1,0 +1,97 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+-->
+
+<template>
+  <AdminLayout>
+    <div class="flex flex-col w-full">
+      <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-wrap items-start justify-between gap-4">
+        <div class="flex flex-col min-w-0 flex-1 basis-60">
+          <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Admins</h1>
+          <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
+            Who may sign in to these pages, and the provider they sign in with.
+          </p>
+        </div>
+        <SegmentedControl v-model="tab" :options="TABS" uppercase aria-label="Admins section" />
+      </div>
+
+      <div class="px-4 flex flex-col gap-4 pb-10">
+        <div v-if="error" data-test="admins-error" role="alert"
+          class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-red-700 dark:text-red-300 break-words">
+          {{ error }}
+        </div>
+        <p v-if="session && !superadmin" data-test="admins-readonly" role="note" :class="HELP">
+          Only the superadmin, who signs in with the root access token, can change this page.
+        </p>
+
+        <LoadingState v-if="loading" class="py-8" />
+        <template v-else-if="session">
+          <AdminOidcForm v-if="tab === OIDC && provider" :provider="provider" :readonly="!superadmin" @saved="saved" @signed-out="signedOut" />
+          <AdminUserList v-if="tab === USERS && admins" :admins="admins" :session="session" :readonly="!superadmin"
+            @added="admins = [...admins, $event]" @deleted="load" @signed-out="signedOut" />
+        </template>
+      </div>
+    </div>
+  </AdminLayout>
+</template>
+
+<script setup>
+/**
+ * Who may sign in to the admin pages: the OIDC provider they sign in with, and
+ * the admins themselves. Every admin sees both; only the superadmin changes
+ * them, which the server enforces.
+ */
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import AdminLayout from '../components/AdminLayout.vue'
+import AdminOidcForm from '../components/AdminOidcForm.vue'
+import AdminUserList from '../components/AdminUserList.vue'
+import LoadingState from '../components/LoadingState.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
+import { useToasts } from '../composables/useToasts'
+import { fetchAdminOidc, fetchAdmins, fetchAdminSession } from '../api'
+import { HELP } from '../utils/formStyles'
+
+const OIDC = 'oidc'
+const USERS = 'users'
+const TABS = [
+  { value: OIDC, label: 'OIDC Config', test: 'admins-tab-oidc' },
+  { value: USERS, label: 'Admin Users', test: 'admins-tab-users' },
+]
+
+const router = useRouter()
+const { addToast } = useToasts()
+const tab = ref(OIDC)
+const session = ref(null)
+const provider = ref(null)
+const admins = ref(null)
+const error = ref('')
+const loading = ref(true)
+const superadmin = computed(() => session.value?.role === 'superadmin')
+
+const signedOut = () => router.replace('/admin/login')
+
+async function load() {
+  error.value = ''
+  try {
+    const [who, oidc, list] = await Promise.all([fetchAdminSession(), fetchAdminOidc(), fetchAdmins()])
+    if (!who || !oidc || !list) return signedOut()
+    session.value = who
+    provider.value = oidc
+    admins.value = list
+  } catch (err) {
+    error.value = err.message
+  } finally {
+    loading.value = false
+  }
+}
+
+function saved(next) {
+  provider.value = next
+  addToast(next.enabled ? `Saved. Admins can sign in with ${next.name}.` : 'Saved. Admins who signed in with the provider are signed out.', 'success')
+}
+
+onMounted(load)
+</script>

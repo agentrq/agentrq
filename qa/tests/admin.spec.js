@@ -63,7 +63,7 @@ test('the operator signs in with the root token and sees Hooks and Config', asyn
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).toHaveURL(/\/admin\/hooks$/)
   await page.getByTestId('admin-collapse').click()
-  await expect(page.getByTestId('admin-nav').getByRole('link')).toHaveText(['Hooks', 'Config'])
+  await expect(page.getByTestId('admin-nav').getByRole('link')).toHaveText(['Hooks', 'Config', 'Admins'])
   await page.screenshot({ path: test.info().outputPath('admin-panel.png'), animations: 'disabled' })
 
   await page.getByTestId('admin-logout').click()

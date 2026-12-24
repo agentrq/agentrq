@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
@@ -167,7 +168,7 @@ func TestAdminLogout_ExpiresTheCookieAtItsPath(t *testing.T) {
 
 func TestAdminMiddleware_RefusesWithoutAnAdminToken(t *testing.T) {
 	signer := &handler{rootToken: "s3cret"}
-	valid := signer.adminToken(time.Now().Add(time.Minute))
+	valid := signer.adminToken(entity.AdminSession{ID: entity.SuperAdminID}, time.Now().Add(time.Minute))
 	sign := func(method jwt.SigningMethod, key any, claims jwt.RegisteredClaims) string {
 		s, err := jwt.NewWithClaims(method, claims).SignedString(key)
 		if err != nil {
@@ -185,14 +186,14 @@ func TestAdminMiddleware_RefusesWithoutAnAdminToken(t *testing.T) {
 		"the raw root token":          {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer s3cret"}},
 		"a token but not as a bearer": {rootToken: "s3cret", header: map[string]string{"Authorization": valid}},
 		"not a jwt":                   {rootToken: "s3cret", header: map[string]string{"Cookie": _adminCookie + "=abc"}},
-		"expired":                     {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer " + signer.adminToken(time.Now().Add(-time.Minute))}},
+		"expired":                     {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer " + signer.adminToken(entity.AdminSession{ID: entity.SuperAdminID}, time.Now().Add(-time.Minute))}},
 		"no expiry":                   {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer " + sign(jwt.SigningMethodHS256, signer.adminKey(), jwt.RegisteredClaims{Audience: admin})}},
 		"another audience":            {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer " + sign(jwt.SigningMethodHS256, signer.adminKey(), jwt.RegisteredClaims{Audience: jwt.ClaimStrings{"users"}, ExpiresAt: soon})}},
 		"another algorithm":           {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer " + sign(jwt.SigningMethodHS512, signer.adminKey(), jwt.RegisteredClaims{Audience: admin, ExpiresAt: soon})}},
 		"signed with the raw token":   {rootToken: "s3cret", header: map[string]string{"Cookie": _adminCookie + "=" + sign(jwt.SigningMethodHS256, []byte("s3cret"), jwt.RegisteredClaims{Audience: admin, ExpiresAt: soon})}},
 		"signed with an old token":    {rootToken: "rotated", header: map[string]string{"Authorization": "Bearer " + valid}},
-		"signed in another region":    {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer " + (&handler{rootToken: "s3cret", deployment: hosts.Deployment{Region: "us"}}).adminToken(time.Now().Add(time.Minute))}},
-		"no root token is set":        {header: map[string]string{"Authorization": "Bearer " + (&handler{}).adminToken(time.Now().Add(time.Minute))}},
+		"signed in another region":    {rootToken: "s3cret", header: map[string]string{"Authorization": "Bearer " + (&handler{rootToken: "s3cret", deployment: hosts.Deployment{Region: "us"}}).adminToken(entity.AdminSession{ID: entity.SuperAdminID}, time.Now().Add(time.Minute))}},
+		"no root token is set":        {header: map[string]string{"Authorization": "Bearer " + (&handler{}).adminToken(entity.AdminSession{ID: entity.SuperAdminID}, time.Now().Add(time.Minute))}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			resp, body := adminRequest(t, adminApp(tc.rootToken), http.MethodGet, "/admin/v1/hooks", "", tc.header)

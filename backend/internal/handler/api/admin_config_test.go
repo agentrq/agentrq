@@ -42,7 +42,7 @@ func adminConfigApp(cfg appconfig.Controller) (*fiber.App, map[string]string) {
 	app := fiber.New()
 	h := &handler{rootToken: "s3cret", appConfig: cfg}
 	h.registerAdminRoutes(app)
-	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(time.Now().Add(time.Minute))}
+	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(entity.AdminSession{ID: entity.SuperAdminID}, time.Now().Add(time.Minute))}
 }
 
 func TestAdminConfigNeedsTheAdminSession(t *testing.T) {
@@ -136,7 +136,7 @@ func loginIconApp(icons *fakeLoginIcons) (*fiber.App, map[string]string) {
 		h.loginIcons = icons
 	}
 	h.registerAdminRoutes(app)
-	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(time.Now().Add(time.Minute)), "Content-Type": "image/png"}
+	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(entity.AdminSession{ID: entity.SuperAdminID}, time.Now().Add(time.Minute)), "Content-Type": "image/png"}
 }
 
 func TestAdminUploadsALoginIcon(t *testing.T) {

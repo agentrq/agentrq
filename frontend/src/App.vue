@@ -1420,6 +1420,7 @@ watch(() => route.fullPath, (fullPath) => {
   else if (path === '/signup') document.title = 'Sign up | AgentRQ';
   else if (path === '/admin/login') document.title = 'Admin | AgentRQ';
   else if (path === '/admin/hooks') document.title = 'Admin hooks | AgentRQ';
+  else if (path === '/admin/admins') document.title = 'Admins | AgentRQ';
   else if (path.startsWith('/kanban')) document.title = 'Kanban | AgentRQ';
   else if (path.startsWith('/events')) document.title = 'Events | AgentRQ';
   else if (path.startsWith('/workflows')) document.title = 'Workflows | AgentRQ';
