@@ -50,12 +50,16 @@ type Hooks struct {
 	// PanoDocDeleted follows a Pano doc deleted, after its row is gone,
 	// whose lock an add-on's link to it may wait on.
 	PanoDocDeleted func(tx *gorm.DB, docID int64) error
+	// AccountDeleting runs as a person deletes their account, before its
+	// email address is erased: erase the address, email, from every row that
+	// holds it, such as an invitation to it. Nothing knows it afterwards.
+	// The person waits for it, so leave the rest to AccountDeleted.
+	AccountDeleting func(tx *gorm.DB, userID int64, email string, at time.Time) error
 	// AccountDeleted deletes every row the add-on keeps on the account
-	// userID, deleted at at: its memberships, its invitations by email,
-	// what it wrote. The person was told that everything but their email
-	// address, in the account's own row, is deleted. It runs once the
+	// userID, deleted at at: its memberships, what it wrote. The person was
+	// told that only an anonymous record stays. It runs once the
 	// account's workspaces, docs and other rows are gone and their hooks have run,
-	// and again in the days after, for what a request under way wrote
+	// and again in the days after and monthly, for what a request under way wrote
 	// behind the first: it must find nothing to do then, not fail.
 	AccountDeleted func(tx *gorm.DB, userID int64, at time.Time) error
 }

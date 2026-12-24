@@ -264,8 +264,21 @@ func TestClearDeletedAccount_AHookThatRefusesUndoesIt(t *testing.T) {
 	rec := &hookRec{}
 	db, r := hooked(t, rec)
 	mustCreate(t, db, &model.User{ID: 10, Email: "ada@example.com"}, &model.PanoDoc{ID: 8, UserID: 10})
+	rec.fail = "AccountDeleting"
+	if err := r.DeleteAccount(context.Background(), 10, dbT0); !errors.Is(err, errHook) {
+		t.Errorf("AccountDeleting: %v", err)
+	}
+	if u, _ := userRow(t, db, 10); u.Email != "ada@example.com" || u.DeletedAt.Valid {
+		t.Errorf("a refused deletion changed the row: %+v", u)
+	}
+	rec.fail = ""
+	rec.took()
 	if err := r.DeleteAccount(context.Background(), 10, dbT0); err != nil {
 		t.Fatal(err)
+	}
+	// An add-on hears of the address while it is still there.
+	if got := rec.took(); !strings.Contains(got, "AccountDeleting 10 ada@example.com") || strings.Contains(got, "AccountDeleted") {
+		t.Errorf("hooks ran %q", got)
 	}
 	for _, fail := range []string{"PanoDocDeleted", "AccountDeleted", "WorkspaceDeleted"} {
 		rec.fail = fail

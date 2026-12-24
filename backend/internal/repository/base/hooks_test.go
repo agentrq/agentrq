@@ -72,6 +72,9 @@ func (r *hookRec) hooks() addon.Hooks {
 			return r.call(tx, "WorkspaceIDReset", userID, " ", oldID, " ", newID)
 		},
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error { return r.call(tx, "PanoDocDeleted", docID) },
+		AccountDeleting: func(tx *gorm.DB, userID int64, email string, at time.Time) error {
+			return r.call(tx, "AccountDeleting", userID, " ", email)
+		},
 		AccountDeleted: func(tx *gorm.DB, userID int64, at time.Time) error { return r.call(tx, "AccountDeleted", userID) },
 	}
 }
@@ -414,6 +417,7 @@ func TestHooksRunsEveryAddOns(t *testing.T) {
 			func() error { return all.WorkspaceDeleted(tx, 4) },
 			func() error { return all.WorkspaceIDReset(tx, 3, 4, 5) },
 			func() error { return all.PanoDocDeleted(tx, 8) },
+			func() error { return all.AccountDeleting(tx, 3, "ada@example.com", at) },
 			func() error { return all.AccountDeleted(tx, 3, at) },
 		} {
 			if err := run(); err != nil {
@@ -424,8 +428,8 @@ func TestHooksRunsEveryAddOns(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(first.calls) != 20 || len(second.calls) != 20 {
-		t.Errorf("the add-ons heard %d and %d calls, and what ran after; want 10 and 10 each", len(first.calls), len(second.calls))
+	if len(first.calls) != 22 || len(second.calls) != 22 {
+		t.Errorf("the add-ons heard %d and %d calls, and what ran after; want 11 and 11 each", len(first.calls), len(second.calls))
 	}
 	first.calls, second.calls = nil, nil
 	first.fail = "WorkspaceDeleted"

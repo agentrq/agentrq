@@ -43,7 +43,8 @@ const clearAttempts = 10
 
 // DeleteAccount marks the account deleted at at: its row stays, with
 // DeletedEmail for its email and neither name nor picture. It
-// touches nothing else, so its owner does not wait: ClearDeletedAccount
+// touches nothing else but what add-ons keep under the address, so its owner
+// does not wait: ClearDeletedAccount
 // deletes the rest. It is ErrNotFound for an account that is not there or
 // already deleted.
 func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Time) error {
@@ -59,6 +60,10 @@ func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Ti
 		}
 		// The row is the only one that names the picture.
 		if err := keepFiles(tx, at, map[string][]string{model.FileStoreAvatars: {storage.AvatarKey(u.ID, u.Picture)}}); err != nil {
+			return err
+		}
+		// The last anyone knows of the address.
+		if err := runHooks(hooks.accountDeleting, func(f func(*gorm.DB, int64, string, time.Time) error) error { return f(tx, u.ID, u.Email, at) }); err != nil {
 			return err
 		}
 		return tx.Model(&model.User{}).Where("id = ?", userID).UpdateColumns(map[string]any{

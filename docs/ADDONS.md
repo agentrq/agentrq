@@ -189,10 +189,14 @@ func init() {
   it rolls back. With the add-on off, `Build` has not run: `f` has no
   `Host` to tell through then, and should do nothing.
   `PanoDocDeleted` follows a deleted Pano doc, after its row is gone.
-  `AccountDeleted` follows a person deleting their account, once everything
-  core keeps on it is gone, and runs again in the two days after for what was
-  written meanwhile. Delete every row the add-on has on the account there:
-  the person was told that only their email address is kept.
+  `AccountDeleting` runs as a person deletes their account, with its email
+  address: erase the address there from every row that holds it, such as an
+  invitation, as it is erased from the account with the same change and no
+  later hook can give it.
+  `AccountDeleted` follows in the background, once everything core keeps on
+  the account is gone, and runs again for a week after and then monthly, for
+  what was written meanwhile. Delete every row the add-on has on the account
+  there: the person was told that only an anonymous record stays.
   Each add-on's hooks run in the order the add-ons registered.
   An add-on others build on gives them a Go API of its own: Teams'
   (agentrq-pro's `teams` package) has the hooks its changes run and reads and
