@@ -63,7 +63,7 @@ const baseYAML = `
 auth:
   jwtSecret: jwt
   rootAccessToken: root
-  workspaceTokenKey: key
+  secretsEncryptionKey: key
 smtp:
   host: mail
   port: 587
@@ -153,9 +153,9 @@ func TestLoadSeedsTheBlocksFromYAML(t *testing.T) {
 	var auth struct {
 		JWTSecret         string `yaml:"jwtSecret"`
 		RootAccessToken   string `yaml:"rootAccessToken"`
-		WorkspaceTokenKey string `yaml:"workspaceTokenKey"`
+		SecretsEncryptionKey string `yaml:"secretsEncryptionKey"`
 	}
-	if err := svc.Populate("auth", &auth); err != nil || auth.JWTSecret != "jwt" || auth.RootAccessToken != "root" || auth.WorkspaceTokenKey != "key" {
+	if err := svc.Populate("auth", &auth); err != nil || auth.JWTSecret != "jwt" || auth.RootAccessToken != "root" || auth.SecretsEncryptionKey != "key" {
 		t.Fatalf("auth = %+v, %v", auth, err)
 	}
 }
@@ -268,7 +268,7 @@ func TestLoadErrors(t *testing.T) {
 		val, nonce, _ := security.Encrypt(`{}`, "fedcba9876543210fedcba9876543210")
 		db.Create(&model.AppConfiguration{ConfigKey: "smtp", Val: val, Nonce: nonce})
 		_, err := newTestController(t, db, testBase(t, baseYAML), nil).Load(ctx)
-		if err == nil || !strings.Contains(err.Error(), "config smtp: cannot decrypt it with auth.workspaceTokenKey") {
+		if err == nil || !strings.Contains(err.Error(), "config smtp: cannot decrypt it with auth.secretsEncryptionKey") {
 			t.Fatalf("Load: %v", err)
 		}
 	})
@@ -389,7 +389,7 @@ func TestListAndUpdate(t *testing.T) {
 		t.Fatalf("List = %s", got)
 	}
 
-	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "auth", Value: json.RawMessage(`{"jwtSecret":"new","workspaceTokenKey":"stolen","n":12345678901234567890}`)})
+	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "auth", Value: json.RawMessage(`{"jwtSecret":"new","secretsEncryptionKey":"stolen","n":12345678901234567890}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

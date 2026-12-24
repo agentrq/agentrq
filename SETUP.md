@@ -54,9 +54,10 @@ AGENTRQ_POSTGRES_DBNAME=agentrq
 
 # ── Authentication ───────────────────────────────────────
 AGENTRQ_AUTH_JWT_SECRET=CHANGE-ME-TO-A-LONG-RANDOM-SECRET-32-CHARS-MIN
-# Encrypts MCP workspace tokens (AES-256-GCM). Must be exactly 32 bytes.
-# CRITICAL: If you change this, all existing MCP tokens become unreadable.
-AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
+# Encrypts the secrets the server stores (AES-256-GCM). Must be exactly 32 bytes.
+# CRITICAL: Never change it once the server has run: it then refuses to start.
+# Up to v0.28.2 it is named AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY.
+AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
 # Root login for initial setup (disable after first use)
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME-ROOT-TOKEN
@@ -346,7 +347,7 @@ docker logs --tail 100 agentrq
 
 - **File attachments** are stored in `_storage/` regardless of database choice — always back up this directory.
 - **`AGENTRQ_AUTH_JWT_SECRET`** signs user session JWTs. Changing it invalidates all active sessions.
-- **`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`** encrypts MCP tokens via AES-256-GCM. Must be exactly 32 bytes. **If you change it, all existing workspace MCP tokens become unreadable and must be regenerated.** Back it up along with your database.
+- **`AGENTRQ_SECRETS_ENCRYPTION_KEY`** encrypts the secrets the server stores, via AES-256-GCM: its settings, and the Slack, GitLab and webhook credentials. Must be exactly 32 bytes. **Never change it once the server has run: the stored settings become unreadable and the server refuses to start.** Back it up, apart from the database: a backup of the database can't be read without it. It was named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2; later releases still accept that name, so to rename it, keep the same value.
 - **Never commit `.env`** to version control — it contains secrets. Add it to `.gitignore`.
 
 ---
@@ -386,7 +387,7 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_POSTGRES_SSL_MODE` | No | `disable` | TLS to PostgreSQL: `disable`, `require` (TLS, any certificate), `verify-ca` or `verify-full` (TLS, and the certificate checked; `verify-full` also checks the host name). A bad value stops startup |
 | `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | No | — | CA file to check the server's certificate with; empty uses the system's CAs |
 | `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Secret for signing session JWTs (32+ chars) |
-| `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` | Yes | — | AES-256-GCM key for MCP token encryption (exactly 32 bytes) |
+| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; never change it). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Enable root login bypass for initial setup |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | If root | — | Root login token |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Yes | — | Google OAuth2 Client ID |

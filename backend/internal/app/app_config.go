@@ -79,7 +79,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	regions := regionctrl.New(regionrepo.New(db))
 	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
-		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: check, AddOns: addOnBlocks(), AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
+		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, Check: check, AddOns: addOnBlocks(), AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
 		Saved: func(key string, next config.Service) { licenseSaved(lic, key, next) },
 	})
 	if err == nil {

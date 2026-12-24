@@ -75,6 +75,10 @@ func NewFS(fsys fs.FS) (Service, error) {
 		return nil, err
 	}
 
+	if err := checkRenamedEnv(); err != nil {
+		return nil, err
+	}
+
 	merged := mergeMaps(baseCfg, envCfg)
 
 	content := make(map[string][]byte, len(merged))
@@ -275,18 +279,32 @@ func expandNode(n *yaml.Node) {
 	}
 }
 
-// lookupEnv resolves VAR or VAR:default. One pair of surrounding quotes is
-// dropped, as `docker run --env-file` passes them through verbatim.
+// lookupEnv resolves VAR or VAR:default. A renamed variable that is unset or
+// empty takes its old name's value: Compose passes one missing from .env on
+// as empty.
 func lookupEnv(placeholder string) string {
 	name, def, _ := strings.Cut(placeholder, ":")
-	val, ok := os.LookupEnv(name)
+	val, ok := envValue(name)
+	if old, renamed := renamedEnv[name]; renamed && val == "" {
+		if oldVal, oldOK := envValue(old); oldOK {
+			val, ok = oldVal, true
+		}
+	}
 	if !ok {
 		return def
 	}
-	if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
-		return val[1 : len(val)-1]
-	}
 	return val
+}
+
+// envValue is a variable's value, and whether it is set. One pair of
+// surrounding quotes is dropped, as `docker run --env-file` passes them
+// through verbatim.
+func envValue(name string) (string, bool) {
+	val, ok := os.LookupEnv(name)
+	if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+		val = val[1 : len(val)-1]
+	}
+	return val, ok
 }
 
 func mergeMaps(a, b map[string]any) map[string]any {
