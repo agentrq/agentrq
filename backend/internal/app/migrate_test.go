@@ -164,6 +164,70 @@ func TestMigrateFailsWhenAHistoryColumnCannotBeRenamed(t *testing.T) {
 	}
 }
 
+// An admin deleted on v0.28.3 kept its address after a prefix: it goes, and
+// the row stays. One who is not deleted keeps theirs.
+func TestMigrateErasesTheDeletedAdminsEmails(t *testing.T) {
+	check := func(t *testing.T, db *gorm.DB) {
+		if err := migrateSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+		if err := db.Create([]model.AppAdmin{
+			{ID: 8, Email: "deleted_00000000008_ada@example.com", CreatedAt: at, DeletedAt: &at},
+			{ID: 9, Email: "bob@example.com", CreatedAt: at},
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		// The second run finds nothing to erase.
+		for range 2 {
+			if err := migrateSchema(db); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var rows []model.AppAdmin
+		if err := db.Order("id").Find(&rows).Error; err != nil || len(rows) != 2 {
+			t.Fatalf("rows = %+v, %v", rows, err)
+		}
+		if rows[0].Email != "00000000008@deleted" || rows[0].DeletedAt == nil || !rows[0].DeletedAt.Equal(at) {
+			t.Errorf("the deleted admin = %+v", rows[0])
+		}
+		if rows[1].Email != "bob@example.com" || rows[1].DeletedAt != nil {
+			t.Errorf("the other admin = %+v", rows[1])
+		}
+	}
+	t.Run("sqlite", func(t *testing.T) { check(t, oldServerDB(t)) })
+	t.Run("postgres", func(t *testing.T) { check(t, openPostgres(t, freshPostgres(t))) })
+}
+
+// A server that cannot erase them does not start as if it had.
+func TestMigrateFailsWhenADeletedAdminCannotBeErased(t *testing.T) {
+	failing := errors.New("injected")
+	for name, fail := range map[string]func(*gorm.DB, func(*gorm.DB)){
+		"reading": func(db *gorm.DB, f func(*gorm.DB)) {
+			_ = db.Callback().Query().Before("gorm:query").Register("fail", f)
+		},
+		"erasing": func(db *gorm.DB, f func(*gorm.DB)) {
+			_ = db.Callback().Update().Before("gorm:update").Register("fail", f)
+		},
+	} {
+		db, at := oldServerDB(t), time.Now()
+		if err := migrateSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.AppAdmin{ID: 8, Email: "deleted_00000000008_ada@example.com", CreatedAt: at, DeletedAt: &at}).Error; err != nil {
+			t.Fatal(err)
+		}
+		fail(db, func(tx *gorm.DB) {
+			if tx.Statement.Table == (model.AppAdmin{}).TableName() {
+				_ = tx.AddError(failing)
+			}
+		})
+		if err := migrateSchema(db); !errors.Is(err, failing) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
 // The webhooks tables v0.22.10 made are dropped, with their rows.
 func TestMigrateDropsTheWebhooksTables(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})

@@ -121,7 +121,7 @@ func (c *controller) Create(ctx context.Context, rq entity.CreateAppAdminRequest
 
 func (c *controller) Delete(ctx context.Context, rq entity.DeleteAppAdminRequest) error {
 	id := monoflake.ID(rq.ID).String()
-	deleted, err := c.repo.Delete(ctx, rq.ID, "deleted_"+id+"_", time.Now().UTC())
+	deleted, err := c.repo.Delete(ctx, rq.ID, time.Now().UTC())
 	if err != nil {
 		return err
 	}

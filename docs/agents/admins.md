@@ -21,8 +21,8 @@
 - **A stored client secret is never kept for another issuer or client ID**, or
   the old provider's would be sent to the new one.
 - **No root token, no admin sign-in at all**: it signs the sessions.
-- **A row is never removed.** Deleting one sets `deleted_at`, once, and puts
-  `deleted_<base62 id>_` before the email, which frees the address; the audit
-  log's ids keep naming a row.
+- **A row is never removed.** Deleting one sets `deleted_at`, once, and makes
+  the email `<base62 id>@deleted`, which keeps no part of the address (GDPR,
+  CCPA) and frees it; the audit log's ids keep naming a row.
 - **The provider takes effect at once**, on every instance: it is read from
   the database at each sign-in, not at start as the users' providers are.

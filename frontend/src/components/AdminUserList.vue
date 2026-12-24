@@ -41,7 +41,7 @@
     </ul>
 
     <DeleteModal :show="!!deleting" title="Delete admin"
-      :message="deleting ? `Delete ${deleting.email}? They are signed out of the admin pages at once and can no longer sign in. The record is kept for the audit log.` : ''"
+      :message="deleting ? `Delete ${deleting.email}? They are signed out of the admin pages at once and can no longer sign in. Their email address is erased. A record with only their ID and dates stays for the audit log.` : ''"
       @close="deleting = null" @confirm="remove" />
   </div>
 </template>

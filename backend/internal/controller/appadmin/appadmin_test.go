@@ -156,7 +156,7 @@ func TestAddingAndDeletingAnAdmin(t *testing.T) {
 		t.Error("a deleted admin is active")
 	}
 	list, err := c.List(ctx)
-	if err != nil || len(list) != 1 || list[0].Email != "deleted_"+id+"_ada@example.com" || list[0].DeletedAt == nil {
+	if err != nil || len(list) != 1 || list[0].Email != id+"@deleted" || list[0].DeletedAt == nil {
 		t.Errorf("list = %+v, %v", list, err)
 	}
 	buf.Reset()

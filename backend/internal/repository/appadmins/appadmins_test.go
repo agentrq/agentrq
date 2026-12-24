@@ -110,19 +110,19 @@ func TestAnAdminsLife(t *testing.T) {
 			t.Fatalf("a stranger's sign in = %d, %v; want 0", id, err)
 		}
 
-		if ok, err := r.Delete(ctx, 10, "deleted_X_", at.Add(2*time.Hour)); !ok || err != nil {
+		if ok, err := r.Delete(ctx, 10, at.Add(2*time.Hour)); !ok || err != nil {
 			t.Fatalf("delete = %v, %v", ok, err)
 		}
 		if ok, _ := r.Active(ctx, 10, 5); ok {
 			t.Error("a deleted admin is active")
 		}
-		for _, email := range []string{"ada@example.com", "deleted_X_ada@example.com"} {
+		for _, email := range []string{"ada@example.com", model.DeletedEmail(10)} {
 			if id, _ := r.SignIn(ctx, email, at); id != 0 {
 				t.Errorf("a deleted admin signed in as %s", email)
 			}
 		}
 		// A deleted row never changes, and its address is free again.
-		if ok, err := r.Delete(ctx, 10, "deleted_X_", at.Add(9*time.Hour)); ok || err != nil {
+		if ok, err := r.Delete(ctx, 10, at.Add(9*time.Hour)); ok || err != nil {
 			t.Errorf("a second delete = %v, %v; want false", ok, err)
 		}
 		if !create(12, "ada@example.com") {
@@ -134,7 +134,7 @@ func TestAnAdminsLife(t *testing.T) {
 			t.Fatalf("list = %v, %v", got, err)
 		}
 		old := got[0]
-		if old.ID != 10 || old.Email != "deleted_X_ada@example.com" || !old.CreatedAt.Equal(at) ||
+		if old.ID != 10 || old.Email != model.DeletedEmail(10) || !old.CreatedAt.Equal(at) ||
 			old.DeletedAt == nil || !old.DeletedAt.Equal(at.Add(2*time.Hour)) || old.LastSignedInAt == nil || !old.LastSignedInAt.Equal(at.Add(time.Hour)) {
 			t.Errorf("the deleted row = %+v", old)
 		}
@@ -176,7 +176,7 @@ func TestSignInLosesToADelete(t *testing.T) {
 			return
 		}
 		fired = true
-		if _, err := r.Delete(ctx, 10, "deleted_X_", time.Now()); err != nil {
+		if _, err := r.Delete(ctx, 10, time.Now()); err != nil {
 			t.Error(err)
 		}
 	}); err != nil {

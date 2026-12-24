@@ -8,12 +8,12 @@ import "time"
 
 // AppAdmin is a person who may sign in to the admin pages with the admins'
 // OIDC provider. A row is never removed: deleting an admin sets DeletedAt and
-// prefixes Email with deleted_<base62 id>_, which frees the address while the
-// audit trail's ids still name a row. The superadmin, who signs in with the
+// replaces Email with DeletedEmail, which keeps nothing of the address and
+// frees it, while the audit trail's ids still name a row. The superadmin, who signs in with the
 // root access token, has no row; its id is 1.
 type AppAdmin struct {
 	ID int64 `gorm:"primaryKey;autoIncrement:false"`
-	// Email is in lower case. At most 254 characters, plus the prefix.
+	// Email is in lower case, at most 254 characters.
 	Email          string `gorm:"type:varchar(320);not null;uniqueIndex"`
 	LastSignedInAt *time.Time
 	CreatedAt      time.Time `gorm:"<-:create;not null"`
