@@ -15,7 +15,7 @@ type (
 	// AppAdmin is a person who may sign in to the admin pages with OIDC.
 	AppAdmin struct {
 		ID int64
-		// Email starts with deleted_<base62 id>_ once the admin is deleted.
+		// Email is <base62 id>@deleted once the admin is deleted.
 		Email          string
 		LastSignedInAt *time.Time
 		CreatedAt      time.Time

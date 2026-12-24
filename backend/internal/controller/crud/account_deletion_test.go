@@ -160,7 +160,7 @@ func TestDeleteAccount_WithoutAQueue(t *testing.T) {
 			e := newMachineTelemetryEnv(t)
 			c := e.controller.(*controller)
 			c.queue = q
-			done := make(chan error, 1)
+			done := make(chan error, len(model.FileStores))
 			release := make(chan struct{})
 			e.repo.EXPECT().DeleteAccount(gomock.Any(), testUserID, gomock.Any()).Return(nil)
 			e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), testUserID, gomock.Any()).DoAndReturn(func(ctx context.Context, _ int64, _ time.Time) (model.DeletedAccount, error) {
@@ -168,10 +168,7 @@ func TestDeleteAccount_WithoutAQueue(t *testing.T) {
 				return model.DeletedAccount{}, nil
 			})
 			e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _, _ string, _ int) ([]model.DeletedFile, error) {
-				select {
-				case done <- ctx.Err():
-				default: // each store fails
-				}
+				done <- ctx.Err()
 				return nil, errDBDown
 			}).Times(len(model.FileStores))
 			ctx, cancel := context.WithCancel(context.Background())
@@ -180,13 +177,16 @@ func TestDeleteAccount_WithoutAQueue(t *testing.T) {
 			}
 			cancel()
 			close(release)
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Errorf("the request's end stopped the deletion: %v", err)
+			// Every store's: the test must not end with the deletion under way.
+			for range model.FileStores {
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Errorf("the request's end stopped the deletion: %v", err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("the data was never deleted")
 				}
-			case <-time.After(5 * time.Second):
-				t.Error("the data was never deleted")
 			}
 		})
 	}
@@ -235,8 +235,7 @@ func TestAccountDeletionWorker(t *testing.T) {
 		t.Fatal("the workers did not start")
 	}
 	stop()
-	e.c.queue = nil
-	e.c.StartAccountDeletions(context.Background())
+	newDeletionEnv(t).c.StartAccountDeletions(context.Background())
 }
 
 // An account queued before a restart waits for its machines to come back, as

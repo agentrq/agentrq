@@ -6,6 +6,7 @@ package appadmins
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -110,19 +111,19 @@ func TestAnAdminsLife(t *testing.T) {
 			t.Fatalf("a stranger's sign in = %d, %v; want 0", id, err)
 		}
 
-		if ok, err := r.Delete(ctx, 10, "deleted_X_", at.Add(2*time.Hour)); !ok || err != nil {
+		if ok, err := r.Delete(ctx, 10, at.Add(2*time.Hour)); !ok || err != nil {
 			t.Fatalf("delete = %v, %v", ok, err)
 		}
 		if ok, _ := r.Active(ctx, 10, 5); ok {
 			t.Error("a deleted admin is active")
 		}
-		for _, email := range []string{"ada@example.com", "deleted_X_ada@example.com"} {
+		for _, email := range []string{"ada@example.com", model.DeletedEmail(10)} {
 			if id, _ := r.SignIn(ctx, email, at); id != 0 {
 				t.Errorf("a deleted admin signed in as %s", email)
 			}
 		}
 		// A deleted row never changes, and its address is free again.
-		if ok, err := r.Delete(ctx, 10, "deleted_X_", at.Add(9*time.Hour)); ok || err != nil {
+		if ok, err := r.Delete(ctx, 10, at.Add(9*time.Hour)); ok || err != nil {
 			t.Errorf("a second delete = %v, %v; want false", ok, err)
 		}
 		if !create(12, "ada@example.com") {
@@ -134,7 +135,7 @@ func TestAnAdminsLife(t *testing.T) {
 			t.Fatalf("list = %v, %v", got, err)
 		}
 		old := got[0]
-		if old.ID != 10 || old.Email != "deleted_X_ada@example.com" || !old.CreatedAt.Equal(at) ||
+		if old.ID != 10 || old.Email != model.DeletedEmail(10) || !old.CreatedAt.Equal(at) ||
 			old.DeletedAt == nil || !old.DeletedAt.Equal(at.Add(2*time.Hour)) || old.LastSignedInAt == nil || !old.LastSignedInAt.Equal(at.Add(time.Hour)) {
 			t.Errorf("the deleted row = %+v", old)
 		}
@@ -142,6 +143,57 @@ func TestAnAdminsLife(t *testing.T) {
 			t.Errorf("the new row = %+v", got[1])
 		}
 	})
+}
+
+// An admin deleted on v0.28.3 kept its address after a prefix: it goes, and
+// the row stays. One who is not deleted keeps theirs.
+func TestEraseDeleted(t *testing.T) {
+	onBoth(t, func(t *testing.T, db *gorm.DB) {
+		r, ctx := New(gormConn{db}), context.Background()
+		at := time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC)
+		if err := db.Create([]model.AppAdmin{
+			{ID: 8, Email: "deleted_00000000008_ada@example.com", CreatedAt: at, DeletedAt: &at},
+			{ID: 9, Email: "bob@example.com", CreatedAt: at},
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		// The second time finds nothing to erase.
+		for range 2 {
+			if err := r.EraseDeleted(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rows, err := r.List(ctx)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("rows = %+v, %v", rows, err)
+		}
+		if rows[0].Email != "00000000008@deleted" || rows[0].DeletedAt == nil || !rows[0].DeletedAt.Equal(at) {
+			t.Errorf("the deleted admin = %+v", rows[0])
+		}
+		if rows[1].Email != "bob@example.com" || rows[1].DeletedAt != nil {
+			t.Errorf("the other admin = %+v", rows[1])
+		}
+	})
+}
+
+func TestEraseDeletedSaysWhenItCannot(t *testing.T) {
+	failing := errors.New("injected")
+	fail := func(tx *gorm.DB) { _ = tx.AddError(failing) }
+	for name, register := range map[string]func(db *gorm.DB) error{
+		"reading": func(db *gorm.DB) error { return db.Callback().Query().Before("gorm:query").Register("fail", fail) },
+		"erasing": func(db *gorm.DB) error { return db.Callback().Update().Before("gorm:update").Register("fail", fail) },
+	} {
+		db, at := sqliteDB(t), time.Now()
+		if err := db.Create(&model.AppAdmin{ID: 8, Email: "deleted_00000000008_ada@example.com", CreatedAt: at, DeletedAt: &at}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := register(db); err != nil {
+			t.Fatal(err)
+		}
+		if err := New(gormConn{db}).EraseDeleted(context.Background()); !errors.Is(err, failing) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
 }
 
 // created_at is written once: no later save through the model moves it.
@@ -176,7 +228,7 @@ func TestSignInLosesToADelete(t *testing.T) {
 			return
 		}
 		fired = true
-		if _, err := r.Delete(ctx, 10, "deleted_X_", time.Now()); err != nil {
+		if _, err := r.Delete(ctx, 10, time.Now()); err != nil {
 			t.Error(err)
 		}
 	}); err != nil {

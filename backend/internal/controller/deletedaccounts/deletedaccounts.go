@@ -58,6 +58,10 @@ type Work struct {
 	Clear func(ctx context.Context, userID int64) error
 	// RemoveFiles removes the files deleted accounts left in storage.
 	RemoveFiles func(ctx context.Context) error
+	// EraseAdmins erases the addresses an older build kept of deleted
+	// admins. Not once in a migration: an instance not yet upgraded writes
+	// more behind it.
+	EraseAdmins func(ctx context.Context) error
 	// Close closes the connections this instance holds for an account, each
 	// of which checked its token only when it opened.
 	Close func(userID int64)
@@ -78,7 +82,7 @@ type Controller interface {
 	Start(ctx context.Context, w Work)
 	// Run is the daily job: it clears the accounts whose data is still
 	// there, and again those deleted lately and each other one monthly,
-	// then removes the files left.
+	// then removes the files left and the deleted admins' addresses.
 	Run(ctx context.Context, w Work)
 }
 
@@ -218,6 +222,9 @@ func (c *controller) Run(ctx context.Context, w Work) {
 		if err := w.Clear(ctx, id); err != nil {
 			zlog.Error().Err(err).Str("user_id", key(id)).Msg("accounts: clearing a deleted account failed; retried tomorrow")
 		}
+	}
+	if err := w.EraseAdmins(ctx); err != nil {
+		zlog.Error().Err(err).Msg("accounts: erasing the deleted admins' addresses failed; retried tomorrow")
 	}
 	if err := w.RemoveFiles(ctx); err != nil {
 		zlog.Error().Err(err).Msg("accounts: removing the files deleted accounts left failed; retried tomorrow")

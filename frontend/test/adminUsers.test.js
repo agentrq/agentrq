@@ -27,7 +27,7 @@ const API = '/admin/v1'
 const SUPER = { id: '00000000001', role: 'superadmin' }
 const ADA = { id: '00000000007', email: 'ada@example.com', lastSignedInAt: '2026-12-24T06:00:00Z', createdAt: '2026-12-01T06:00:00Z', deletedAt: null }
 const BOB = { id: '00000000008', email: 'bob@example.com', lastSignedInAt: null, createdAt: '2026-12-02T06:00:00Z', deletedAt: null }
-const GONE = { ...BOB, id: '00000000009', email: 'deleted_00000000009_eve@example.com', deletedAt: '2026-12-03T06:00:00Z' }
+const GONE = { ...BOB, id: '00000000009', email: '00000000009@deleted', deletedAt: '2026-12-03T06:00:00Z' }
 const OKTA = {
   enabled: true, name: 'Okta', issuer: 'https://id.example', clientId: 'cid', hasClientSecret: true, scopes: 'openid email profile',
   icon: 'data:image/png;base64,AA==', callbackUrls: ['https://app.example/auth/admin/oidc/callback'],
@@ -160,14 +160,14 @@ describe('AdminUsersView', () => {
 
   it('lists the admins, adds one and deletes one', async () => {
     const replies = { ...page(SUPER, OKTA, [ADA, GONE]), [`POST ${API}/admins`]: [[{ error: { message: 'An admin with this email already exists.' } }, 409], [BOB, 201]], [`DELETE ${API}/admins/${ADA.id}`]: [[undefined, 204]] }
-    replies[`GET ${API}/admins`].push([{ admins: [{ ...ADA, email: 'deleted_x', deletedAt: BOB.createdAt }, GONE, BOB] }, 200])
+    replies[`GET ${API}/admins`].push([{ admins: [{ ...ADA, email: `${ADA.id}@deleted`, deletedAt: BOB.createdAt }, GONE, BOB] }, 200])
     const seen = serve(replies)
     const el = await mount(AdminUsersView)
     await users(el)
     expect(q(el, 'superadmin-row').textContent).toContain('You')
     const rows = all(el, 'admin-row')
     expect(rows[0].textContent).toContain('Last signed in')
-    expect(rows[1].textContent).toMatch(/eve@example.com\s*Deleted/)
+    expect(rows[1].textContent).toMatch(/00000000009@deleted\s*Deleted/)
     // A deleted admin cannot be deleted again.
     expect(all(el, 'admin-delete')).toHaveLength(1)
 
@@ -187,9 +187,10 @@ describe('AdminUsersView', () => {
     expect(seen.some((s) => s.key.startsWith('DELETE'))).toBe(false)
     await click(all(el, 'admin-delete')[0])
     expect(el.querySelector('[role=dialog]').textContent).toContain('Delete ada@example.com?')
+    expect(el.querySelector('[role=dialog]').textContent).toContain('Their email address is erased.')
     await click(button('Delete'))
     expect(lastToast()).toBe('Deleted ada@example.com.')
-    expect(all(el, 'admin-row')[0].textContent).toContain('deleted_x')
+    expect(all(el, 'admin-row')[0].textContent).toContain(`${ADA.id}@deleted`)
   })
 
   it('shows an admin everything, with nothing to change', async () => {

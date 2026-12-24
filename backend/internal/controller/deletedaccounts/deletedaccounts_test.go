@@ -136,7 +136,7 @@ func TestRun(t *testing.T) {
 	}, RemoveFiles: func(context.Context) error {
 		removed = len(cleared)
 		return errDown
-	}}
+	}, EraseAdmins: func(context.Context) error { return errDown }}
 	c.Run(context.Background(), work)
 	if !slices.Equal(cleared, []int64{5, 6, 7}) {
 		t.Errorf("cleared %v, want those deleted in the last week and the one never cleared, past a failure", cleared)
@@ -147,7 +147,7 @@ func TestRun(t *testing.T) {
 	if removed != 3 {
 		t.Errorf("the files were removed after %d accounts were cleared, want them last: clearing finds more", removed)
 	}
-	for _, says := range []string{"clearing a deleted account failed", "removing the files deleted accounts left failed"} {
+	for _, says := range []string{"clearing a deleted account failed", "removing the files deleted accounts left failed", "erasing the deleted admins' addresses failed"} {
 		if !strings.Contains(logs.String(), says) {
 			t.Errorf("logged %s, want %q", logs, says)
 		}
@@ -178,8 +178,14 @@ func TestStart(t *testing.T) {
 		c.Add(1) // nothing is open before the start
 		c.Start(ctx, Work{
 			Clear:       func(context.Context, int64) error { return nil },
-			RemoveFiles: func(context.Context) error { ran = append(ran, time.Now().UTC().Format("15:04")); return nil },
-			Close:       func(id int64) { mu.Lock(); defer mu.Unlock(); closed = append(closed, id) },
+			EraseAdmins: func(context.Context) error { return nil },
+			RemoveFiles: func(context.Context) error {
+				mu.Lock()
+				defer mu.Unlock()
+				ran = append(ran, time.Now().UTC().Format("15:04"))
+				return nil
+			},
+			Close: func(id int64) { mu.Lock(); defer mu.Unlock(); closed = append(closed, id) },
 		})
 		r.set(8, time.Now(), nil)
 		if synctest.Wait(); c.Has(key(8)) {

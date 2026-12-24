@@ -26,9 +26,12 @@ type Repository interface {
 	// Create writes admin unless its email is taken, and reports whether it
 	// did.
 	Create(ctx context.Context, admin model.AppAdmin) (bool, error)
-	// Delete marks an active admin deleted at at and puts prefix before its
+	// Delete marks an active admin deleted at at, with DeletedEmail for its
 	// email, and reports whether there was one: a deleted one never changes.
-	Delete(ctx context.Context, id int64, prefix string, at time.Time) (bool, error)
+	Delete(ctx context.Context, id int64, at time.Time) (bool, error)
+	// EraseDeleted erases the addresses v0.28.3 kept, after a prefix, in the
+	// rows of the admins it deleted.
+	EraseDeleted(ctx context.Context) error
 	// Active reports whether id is an admin that is not deleted, and the
 	// provider is on and still the one of signInID.
 	Active(ctx context.Context, id, signInID int64) (bool, error)
@@ -64,10 +67,26 @@ func (r *repository) Create(ctx context.Context, admin model.AppAdmin) (bool, er
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *repository) Delete(ctx context.Context, id int64, prefix string, at time.Time) (bool, error) {
+func (r *repository) Delete(ctx context.Context, id int64, at time.Time) (bool, error) {
 	res := r.conn(ctx).Model(&model.AppAdmin{}).Where("id = ? AND deleted_at IS NULL", id).
-		UpdateColumns(map[string]any{"email": gorm.Expr("? || email", prefix), "deleted_at": at})
+		UpdateColumns(map[string]any{"email": model.DeletedEmail(id), "deleted_at": at})
 	return res.RowsAffected == 1, res.Error
+}
+
+func (r *repository) EraseDeleted(ctx context.Context) error {
+	var deleted []model.AppAdmin
+	if err := r.conn(ctx).Where("deleted_at IS NOT NULL").Find(&deleted).Error; err != nil {
+		return err
+	}
+	for _, a := range deleted {
+		if a.Email == model.DeletedEmail(a.ID) {
+			continue
+		}
+		if err := r.conn(ctx).Model(&model.AppAdmin{}).Where("id = ?", a.ID).UpdateColumn("email", model.DeletedEmail(a.ID)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *repository) Active(ctx context.Context, id, signInID int64) (bool, error) {
