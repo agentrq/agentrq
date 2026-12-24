@@ -10,10 +10,12 @@
 
 import { describe, it, expect, afterEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { PROJECTS_ENTRY, PRO_ASK_LABEL, TEAMS_ENTRY, proEntryShown, proMailto } from '../src/proEntries'
 import ProTeamSwitch from '../src/components/ProTeamSwitch.vue'
 import ProProjectsRow from '../src/components/ProProjectsRow.vue'
+import { useTooltipStore } from '../src/stores/tooltipStore'
 
 describe('whether an entry shows', () => {
   it('shows only while the server has no such add-on, on or off', () => {
@@ -136,6 +138,43 @@ describe('the Me | Team switch without teams', () => {
     await settle()
     expect($('pro-team-note')).toBeNull()
     expect(document.activeElement).toBe(icon)
+  })
+})
+
+describe('the lock on the Team side', () => {
+  const point = (type, pointerType = 'mouse') => Object.assign(new MouseEvent(type), { pointerType })
+
+  for (const [where, trigger, collapsed] of [['open', 'pro-switch-team', false], ['folded', 'pro-team-icon', true]]) {
+    it(`in the ${where} sidebar, says on hover that Teams is only in AgentRQ Pro`, async () => {
+      setActivePinia(createPinia())
+      const tooltip = useTooltipStore()
+      await mount(ProTeamSwitch, { collapsed })
+      const team = $(trigger)
+      expect(team.contains($('pro-team-lock'))).toBe(true)
+      expect(team.getAttribute('aria-description')).toBe('Teams is only available in the AgentRQ Pro edition')
+
+      team.dispatchEvent(point('pointerenter'))
+      expect(tooltip.visible).toBe(true)
+      expect(tooltip.text).toBe('Teams is only available in the AgentRQ Pro edition')
+      team.dispatchEvent(point('pointerleave'))
+      expect(tooltip.visible).toBe(false)
+
+      // The click that opens the note puts the tip away, and none shows over it.
+      team.dispatchEvent(point('pointerenter'))
+      team.click()
+      await settle()
+      expect(tooltip.visible).toBe(false)
+      expect($('pro-team-note')).not.toBeNull()
+      team.dispatchEvent(point('pointerenter'))
+      expect(tooltip.visible).toBe(false)
+    })
+  }
+
+  it('shows no tip for a tap, which opens the note', async () => {
+    setActivePinia(createPinia())
+    await mount(ProTeamSwitch)
+    $('pro-switch-team').dispatchEvent(point('pointerenter', 'touch'))
+    expect(useTooltipStore().visible).toBe(false)
   })
 })
 

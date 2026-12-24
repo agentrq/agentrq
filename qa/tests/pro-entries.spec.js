@@ -46,11 +46,18 @@ test('on a server without Teams or Projects, the Me | Team switch and a Projects
   await expect(page.getByTestId('team-switcher')).toHaveCount(0)
   await expect(page.getByTestId('pro-switch-me')).toHaveAttribute('aria-current', 'true')
 
-  // Team opens the note in place, focus on its mail link; nothing navigates.
+  // Team is locked, and says why on hover.
   const team = page.getByTestId('pro-switch-team')
+  await expect(team.getByTestId('pro-team-lock')).toBeVisible()
+  const tip = page.getByText('Teams is only available in the AgentRQ Pro edition', { exact: true })
+  await team.hover()
+  await expect(tip).toBeVisible()
+
+  // Team opens the note in place, focus on its mail link; nothing navigates.
   await team.click()
   const teamNote = page.getByRole('dialog', { name: 'Team', exact: true })
   await expect(teamNote).toContainText('Teams and Projects are part of AgentRQ Pro')
+  await expect(tip).toBeHidden()
   const teamAsk = teamNote.getByRole('link', { name: 'Ask about AgentRQ Pro' })
   await expect(teamAsk).toBeFocused()
   expect(await mailOf(teamAsk)).toEqual({ protocol: 'mailto:', to: 'hi@agentrq.com', subject: 'AgentRQ Pro: teams and projects' })

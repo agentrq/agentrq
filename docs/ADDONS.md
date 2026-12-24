@@ -287,8 +287,9 @@ web bundle cannot tell which a server has (the desktop app bundles every
 add-on and connects to any server), so the app asks `linkedAddons`. Core reads
 it in one place, `frontend/src/proEntries.js`, the one place it names two
 add-ons: on a server that lacks `teams`, it draws the Me | Team switch itself,
-its Team side opening a note on AgentRQ Pro; on one that lacks `projects`, a
-Projects row in the sidebar, tagged Pro, opening another. Neither adds a page.
+its Team side locked and opening a note on AgentRQ Pro; on one that lacks
+`projects`, a Projects row in the sidebar, tagged Pro, opening another. Neither
+adds a page.
 A server that has the add-on draws neither: on, the add-on's own UI takes the
 place; off, nothing shows, as for any feature turned off. An older server,
 which sends no `linkedAddons`, gets neither.
