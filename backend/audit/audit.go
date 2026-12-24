@@ -59,6 +59,10 @@ const (
 	AdminHookUpgrade     Action = "admin.hook.upgrade"
 	AdminHookEnable      Action = "admin.hook.enable"
 	AdminHookDelete      Action = "admin.hook.delete"
+	// Who may sign in to the admin pages, and the provider they do it with.
+	AdminUserCreate Action = "admin.user.create"
+	AdminUserDelete Action = "admin.user.delete"
+	AdminOidcUpdate Action = "admin.oidc.update"
 )
 
 // Data leaving the server or being destroyed.
@@ -113,7 +117,11 @@ const (
 // for a person (user_id says whom), a machine, or the server itself.
 const (
 	ActorUser = "user"
-	// ActorAdmin is the operator, signed in with the root access token.
+	// ActorSuperAdmin is the operator, signed in with the root access token:
+	// user_id 00000000001.
+	ActorSuperAdmin = "superadmin"
+	// ActorAdmin is an admin the superadmin added, signed in with OIDC;
+	// user_id is its id in _app_admins.
 	ActorAdmin = "admin"
 	// ActorAgent is an agent, through MCP, acting for the user in user_id.
 	ActorAgent = "agent"

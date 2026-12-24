@@ -13,9 +13,13 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 )
 
 const (
@@ -78,22 +82,56 @@ func (h *handler) registerAdminRoutes(root fiber.Router) {
 	login := root.Group("/auth/admin")
 	login.Post("/login", h.adminLogin())
 	login.Post("/logout", h.adminLogout())
+	h.registerAdminOIDCLoginRoutes(login)
 
 	r := root.Group("/admin/v1", h.adminMiddleware())
+	h.registerAdminUserRoutes(r)
 	h.registerAdminHookRoutes(r)
 	h.registerAdminConfigRoutes(r)
 	h.registerAdminClusterRoutes(r)
 }
 
-// adminMiddleware refuses a request without an admin session.
+// adminMiddleware refuses a request without an admin session, and names the
+// admin to the audit trail: actor is the role, user_id the id.
 func (h *handler) adminMiddleware() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if !h.isAdmin(c) {
+		id, err := h.adminSession(c)
+		if err != nil {
+			zlog.Error().Err(err).Msg("admin session")
+			return sendError(c, err)
+		}
+		if id == 0 {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "admin session required"})
 		}
-		c.Locals(_localAuditActor, audit.ActorAdmin)
+		setAdmin(c, id)
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
 		return c.Next()
+	}
+}
+
+// adminRole is the role of the admin id, as the audit trail names it.
+func adminRole(id int64) string {
+	if id == entity.SuperAdminID {
+		return audit.ActorSuperAdmin
+	}
+	return audit.ActorAdmin
+}
+
+// setAdmin makes id who the request's audit lines are from.
+func setAdmin(c fiber.Ctx, id int64) {
+	c.Locals(_localAuditActor, adminRole(id))
+	c.Locals("user_id", monoflake.ID(id).String())
+}
+
+// superAdminOnly refuses action to every admin but the superadmin.
+func superAdminOnly(action audit.Action) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if c.Locals(_localAuditActor) == audit.ActorSuperAdmin {
+			return c.Next()
+		}
+		auditFailedAs(c, action, audit.ActorAdmin, "superadmin_required").Msg("admin change refused")
+		c.Set(_headerContentType, _mimeJSON)
+		return c.Status(fiber.StatusForbidden).Send(mapper.FromMessageToHTTPResponse("Only the superadmin can do this.", fiber.StatusForbidden))
 	}
 }
 
@@ -112,9 +150,11 @@ func (h *handler) adminKey() []byte {
 	return mac.Sum(nil)
 }
 
-// adminToken mints a short-lived admin JWT expiring at expiresAt.
-func (h *handler) adminToken(expiresAt time.Time) string {
+// adminToken mints a short-lived admin JWT for the admin id, expiring at
+// expiresAt.
+func (h *handler) adminToken(id int64, expiresAt time.Time) string {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+		Subject:   monoflake.ID(id).String(),
 		Audience:  jwt.ClaimStrings{_adminAudience},
 		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ExpiresAt: jwt.NewNumericDate(expiresAt),
@@ -124,49 +164,71 @@ func (h *handler) adminToken(expiresAt time.Time) string {
 	return signed
 }
 
-// isAdmin reports whether the request carries an unexpired admin token, as a
-// bearer or as the admin cookie. Never true when no root token is configured.
-func (h *handler) isAdmin(c fiber.Ctx) bool {
+// adminSession is the id of the admin whose unexpired token the request
+// carries, as a bearer or as the admin cookie; 0 for none, and always when no
+// root token is configured. An admin other than the superadmin is looked up
+// at every request, so deleting one ends its sessions at once.
+func (h *handler) adminSession(c fiber.Ctx) (int64, error) {
 	if h.rootToken == "" {
-		return false
+		return 0, nil
 	}
 	token, ok := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
 	if !ok {
 		token = c.Cookies(_adminCookie)
 	}
-	_, err := jwt.Parse(token, func(*jwt.Token) (any, error) { return h.adminKey(), nil },
+	var claims jwt.RegisteredClaims
+	if _, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return h.adminKey(), nil },
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
 		jwt.WithAudience(_adminAudience),
 		jwt.WithExpirationRequired(),
-	)
-	return err == nil
+	); err != nil {
+		return 0, nil
+	}
+	id := monoflake.IDFromBase62(claims.Subject).Int64()
+	if id == entity.SuperAdminID {
+		return id, nil
+	}
+	if h.appAdmins == nil {
+		return 0, nil
+	}
+	if active, err := h.appAdmins.Active(c.Context(), id); err != nil || !active {
+		return 0, err
+	}
+	return id, nil
 }
 
-// adminLogin exchanges the root access token for a short-lived admin JWT, set
+// startAdminSession signs the admin id in, by method, and returns the token
+// it also set as the admin cookie.
+func (h *handler) startAdminSession(c fiber.Ctx, id int64, method string) string {
+	expiresAt := time.Now().Add(_adminSessionTTL)
+	token := h.adminToken(id, expiresAt)
+	h.setSession(c, _adminCookie, token, expiresAt, h.adminCookiePath())
+	setAdmin(c, id)
+	auditAdmin(c, audit.AdminLogin).Str("method", method).Msg("admin signed in")
+	return token
+}
+
+// adminLogin exchanges the root access token for the superadmin's JWT, set
 // as the admin cookie and returned for scripts to send as a bearer.
 func (h *handler) adminLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if ok, wait := h.adminLogins.allow(clientIP(c), time.Now(), _adminLoginWindow); !ok {
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(wait.Seconds())+1))
-			auditFailedAs(c, audit.AdminLogin, audit.ActorAdmin, "rate_limited").Msg("admin sign-in refused")
+			auditFailedAs(c, audit.AdminLogin, audit.ActorSuperAdmin, "rate_limited").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "too many attempts"})
 		}
 		var req struct {
 			RootToken string `json:"rootToken"`
 		}
 		if err := c.Bind().Body(&req); err != nil {
-			auditFailedAs(c, audit.AdminLogin, audit.ActorAdmin, "invalid_payload").Msg("admin sign-in refused")
+			auditFailedAs(c, audit.AdminLogin, audit.ActorSuperAdmin, "invalid_payload").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
 		}
 		if h.rootToken == "" || !security.SecureCompare(req.RootToken, h.rootToken) {
-			auditFailedAs(c, audit.AdminLogin, audit.ActorAdmin, "invalid_token").Msg("admin sign-in refused")
+			auditFailedAs(c, audit.AdminLogin, audit.ActorSuperAdmin, "invalid_token").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid root token"})
 		}
-		expiresAt := time.Now().Add(_adminSessionTTL)
-		token := h.adminToken(expiresAt)
-		h.setSession(c, _adminCookie, token, expiresAt, h.adminCookiePath())
-		auditAs(c, audit.AdminLogin, audit.ActorAdmin).Msg("admin signed in")
-		return c.JSON(fiber.Map{"token": token})
+		return c.JSON(fiber.Map{"token": h.startAdminSession(c, entity.SuperAdminID, _methodRoot)})
 	}
 }
 
@@ -175,8 +237,9 @@ func (h *handler) adminLogout() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		// Only a session that was there ends: the route is public, so anyone
 		// could otherwise write admin sign-outs into the trail.
-		if h.isAdmin(c) {
-			auditAs(c, audit.AdminLogout, audit.ActorAdmin).Msg("admin signed out")
+		if id, _ := h.adminSession(c); id != 0 {
+			setAdmin(c, id)
+			auditAdmin(c, audit.AdminLogout).Msg("admin signed out")
 		}
 		h.setSession(c, _adminCookie, "", time.Now().Add(-time.Hour), h.adminCookiePath())
 		return c.JSON(fiber.Map{"status": "ok"})

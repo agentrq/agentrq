@@ -345,7 +345,7 @@ describe('createAgentRQApp', () => {
   })
 
   it("adds the operator's pages, public and lazy-loaded, in the web build only", async () => {
-    expect(adminRoutes.map((r) => r.path)).toEqual(['/admin', '/admin/login', '/admin/hooks', '/admin/config', '/admin/setup'])
+    expect(adminRoutes.map((r) => r.path)).toEqual(['/admin', '/admin/login', '/admin/hooks', '/admin/config', '/admin/admins', '/admin/setup'])
     expect(adminRoutes[0].redirect).toBe('/admin/hooks')
     for (const route of adminRoutes.slice(1)) {
       expect(route.meta.public).toBe(true)

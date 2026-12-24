@@ -110,6 +110,9 @@ Each line says what the note will stop you getting wrong.
   each one gets a zlog line labelled `"audit":1`, from its controller, never
   left to its row. Why the entry point, not the controller, names the
   client, and what must never be in a line.
+- **[Admins](docs/agents/admins.md)** — the superadmin, the admins and their
+  OIDC sign-in. Why only the superadmin picks the provider, why an admin is
+  looked up at every request, and why a deleted one keeps its row.
 - **[Telemetry](docs/agents/telemetry.md)** — a new action is four places or it
   reads as zero, and the machine actions carry no workspace on purpose.
 - **[Events](docs/agents/events.md)** — experimental. Named signals that let one

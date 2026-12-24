@@ -53,6 +53,10 @@ export function providerLoginUrl(route, redirect, region = '') {
  * else shows nothing, so a crafted link cannot put its own words on the page.
  */
 const LOGIN_ERRORS = {
+  adminNotAllowed: 'This account is not an admin of this server. Ask its superadmin to add you.',
+  adminOidcOff: 'Signing in with a provider is off. Use the root access token.',
+  adminSignInFailed: "The sign-in provider didn't confirm who you are. Try again.",
+  adminStateExpired: "This sign-in can't be finished: it took too long, or wasn't started on this page. Start again.",
   githubEmailUnverified: 'Verify an email address on GitHub, then sign in again.',
   googleEmailUnverified: 'Verify your email address with Google, then sign in again.',
   licenseUserLimit: "This server's license has no room for another account. Ask the server's admin.",

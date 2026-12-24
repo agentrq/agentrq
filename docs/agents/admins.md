@@ -1,0 +1,22 @@
+# The admins, and their sign-in
+
+> Read before changing `/auth/admin`, `/admin/v1/admins`, `/admin/v1/oidc` or
+> what an admin may do.
+
+- **Two roles.** The superadmin signs in with the root access token, has the
+  id 1 (`00000000001`) and no row. An admin is a row of `_app_admins` and
+  signs in with OIDC. The role is worked out from the id, never stored.
+- **Only the superadmin adds or deletes admins, or changes the provider**
+  (`superAdminOnly`). The provider counts because whoever picks it can sign in
+  as any email on the list; that is also why it has a table of its own rather
+  than a block of `/admin/config`, which every admin may save.
+- **Signing in at the provider is not enough**: the email it has verified must
+  be an active row's. Emails are ASCII and in lower case, as some letters
+  outside ASCII turn into ASCII ones in lower case and would match another's.
+- **An admin is looked up at every request**, so deleting one ends its open
+  sessions. Never trust the token alone.
+- **A row is never removed.** Deleting one sets `deleted_at`, once, and puts
+  `deleted_<base62 id>_` before the email, which frees the address; the audit
+  log's ids keep naming a row.
+- **The provider takes effect at once**, on every instance: it is read from
+  the database at each sign-in, not at start as the users' providers are.

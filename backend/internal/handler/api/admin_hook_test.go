@@ -68,7 +68,7 @@ func adminHookApp(hooks *fakeHooks) (*fiber.App, map[string]string) {
 	h := &handler{rootToken: "s3cret", hooks: hooks, basePath: "/base"}
 	h.registerAdminRoutes(app)
 	app.Use(func(c fiber.Ctx) error { return c.SendStatus(http.StatusForbidden) })
-	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(time.Now().Add(time.Minute))}
+	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(entity.SuperAdminID, time.Now().Add(time.Minute))}
 }
 
 func hookRequest(t *testing.T, app *fiber.App, method, url string, body []byte, header map[string]string) (int, string) {

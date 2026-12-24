@@ -29,6 +29,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentworkspace"
+	"github.com/agentrq/agentrq/backend/internal/controller/appadmin"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/claudeterminal"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusteraccounts"
@@ -63,6 +64,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
 	handlermcp "github.com/agentrq/agentrq/backend/internal/handler/mcp"
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
+	appadminsrepo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
@@ -910,7 +912,11 @@ func New(cfg Config) (*App, error) {
 		License:          cfg.LicenseSvc,
 		Regions:          cfg.RegionCtrl,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
-		OAuth2Logins:     oauth2Logins,
+		AppAdmins: appadmin.New(appadmin.Params{
+			Repository: appadminsrepo.New(db), IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
+			CallbackURL: cfg.App.BaseURL + handlerapi.AdminOIDCCallbackPath,
+		}),
+		OAuth2Logins: oauth2Logins,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api handler: %w", err)

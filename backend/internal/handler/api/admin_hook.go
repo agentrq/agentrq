@@ -54,7 +54,7 @@ func (h *handler) createBuiltInHook() fiber.Handler {
 		if err != nil {
 			return hookError(c, err)
 		}
-		auditAs(c, audit.AdminHookCreate, audit.ActorAdmin).Str("hook_id", monoflake.ID(hook.ID).String()).Msg("built-in hook created")
+		auditAdmin(c, audit.AdminHookCreate).Str("hook_id", monoflake.ID(hook.ID).String()).Msg("built-in hook created")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusCreated).Send(mapper.FromHookEntityToHTTPResponse(hook))
 	}
@@ -73,7 +73,7 @@ func (h *handler) upgradeBuiltInHook() fiber.Handler {
 		if err != nil {
 			return hookError(c, err)
 		}
-		auditAs(c, audit.AdminHookUpgrade, audit.ActorAdmin).Str("hook_id", c.Params("id")).Msg("built-in hook upgraded")
+		auditAdmin(c, audit.AdminHookUpgrade).Str("hook_id", c.Params("id")).Msg("built-in hook upgraded")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromHookEntityToHTTPResponse(hook))
 	}
@@ -92,7 +92,7 @@ func (h *handler) setBuiltInHookEnabled() fiber.Handler {
 		if err != nil {
 			return hookError(c, err)
 		}
-		auditAs(c, audit.AdminHookEnable, audit.ActorAdmin).Str("hook_id", c.Params("id")).Bool("enabled", *req.Enabled).Msg("built-in hook turned on or off")
+		auditAdmin(c, audit.AdminHookEnable).Str("hook_id", c.Params("id")).Bool("enabled", *req.Enabled).Msg("built-in hook turned on or off")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromHookEntityToHTTPResponse(hook))
 	}
@@ -109,7 +109,7 @@ func (h *handler) deleteBuiltInHook() fiber.Handler {
 		if err := h.hooks.DeleteBuiltIn(ctx, id); err != nil {
 			return hookError(c, err)
 		}
-		auditAs(c, audit.AdminHookDelete, audit.ActorAdmin).Str("hook_id", c.Params("id")).Msg("built-in hook deleted")
+		auditAdmin(c, audit.AdminHookDelete).Str("hook_id", c.Params("id")).Msg("built-in hook deleted")
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/appadmin"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
@@ -111,6 +112,9 @@ type (
 		// LoginIcons keeps sign-in providers' icons; nil, the admin page
 		// cannot upload one.
 		LoginIcons loginicon.Controller
+		// AppAdmins are the admins besides the superadmin and the provider
+		// they sign in with; nil, there are none.
+		AppAdmins appadmin.Controller
 		// OAuth2Logins are the sign-in providers the operator added.
 		OAuth2Logins []OAuth2Login
 		// Sentry is where the web app reports its errors; zero, nowhere.
@@ -178,6 +182,7 @@ type (
 		license          license.Service
 		regions          regionctrl.Controller
 		loginIcons       loginicon.Controller
+		appAdmins        appadmin.Controller
 		oauth2Logins     []OAuth2Login
 		sentry           sentryRelay
 	}
@@ -236,6 +241,7 @@ func New(p Params) (Handler, error) {
 		license:          p.License,
 		regions:          p.Regions,
 		loginIcons:       p.LoginIcons,
+		appAdmins:        p.AppAdmins,
 		oauth2Logins:     p.OAuth2Logins,
 		sentry:           newSentryRelay(p.Sentry),
 	}

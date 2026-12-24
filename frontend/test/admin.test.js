@@ -145,7 +145,7 @@ describe('AdminLayout', () => {
     const seen = serve({ [LOGOUT]: [{ status: 'ok' }, 200] })
     const el = await mount(AdminLayout)
     expect(el.querySelector('a[href="/admin/hooks"]').className).toContain('bg-gray-200')
-    expect([...el.querySelectorAll('nav a')].map((a) => a.getAttribute('href'))).toEqual(['/admin/hooks', '/admin/config'])
+    expect([...el.querySelectorAll('nav a')].map((a) => a.getAttribute('href'))).toEqual(['/admin/hooks', '/admin/config', '/admin/admins'])
 
     q(el, 'admin-logout').dispatchEvent(new MouseEvent('click'))
     await settle()

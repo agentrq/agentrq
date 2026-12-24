@@ -15,6 +15,8 @@ func Migrated() []any {
 		&Telemetry{},
 		&AppConfiguration{},
 		&ServerRegion{},
+		&AppAdmin{},
+		&AppAdminOIDC{},
 		&MCPClient{},
 		&Agent{},
 		&AgentModel{},
