@@ -28,6 +28,14 @@ func FromHTTPRequestToUpdateAccountSettingsRequestEntity(c fiber.Ctx) *entity.Up
 	return &entity.UpdateAccountSettingsRequest{Settings: settings}
 }
 
+func FromHTTPRequestToDeleteAccountRequestEntity(c fiber.Ctx) *entity.DeleteAccountRequest {
+	var payload view.DeleteAccountRequest
+	if err := json.Unmarshal(c.Body(), &payload); err != nil {
+		return nil
+	}
+	return &entity.DeleteAccountRequest{Confirmation: payload.Confirmation}
+}
+
 func FromAccountSettingsResponseEntityToHTTPResponse(rs *entity.AccountSettingsResponse) []byte {
 	display := rs.Settings[entity.SettingsDisplay]
 	payload, _ := json.Marshal(view.AccountSettingsResponse{Settings: view.AccountSettings{

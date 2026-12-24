@@ -9,8 +9,8 @@
      device for a while, the presets every workspace
      offers, the GitHub and GitLab accounts skills are imported from (a tab
      only when the admin set up either), and who the account is, with its
-     region on a server with regions and the
-     download of all its data. The tab is the route's ?tab=, so a link opens
+     region on a server with regions and the download of all its data. The
+     Danger Zone, last, deletes the account. The tab is the route's ?tab=, so a link opens
      one. Each change applies at once; there is no Save. -->
 <template>
   <div class="flex flex-col h-full w-full min-w-0 bg-transparent overflow-y-auto custom-scrollbar" data-test="account-settings">
@@ -83,23 +83,47 @@
                 </button>
               </section>
             </div>
+
+            <div v-else data-test="settings-danger" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
+              <div class="p-6 border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/10 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm">
+                <div class="flex-1 min-w-0">
+                  <h2 class="text-sm font-bold text-red-600 dark:text-red-500">Delete Account</h2>
+                  <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">
+                    Permanently delete your account and all of its data. This action is irreversible. If you want a copy, export your data from
+                    <button type="button" data-test="danger-export" class="font-bold underline underline-offset-2 text-gray-900 dark:text-zinc-100" @click="select('profile')">Profile</button> first.
+                  </p>
+                </div>
+                <button type="button" data-test="delete-account" :disabled="!user || deleting" @click="confirmingDelete = true"
+                        :class="['whitespace-nowrap', DANGER_BUTTON]">{{ deleting ? 'Deleting…' : 'Delete my account' }}</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     </div>
+
+    <DeleteModal :show="confirmingDelete" title="Delete your account?" :confirm-text="DELETE_ACCOUNT_PHRASE" confirm-label="Delete my account"
+                 @close="confirmingDelete = false" @confirm="removeAccount">
+      <p>Your workspaces, tasks, messages, files, memories, skills, Pano docs, machines and connections are deleted for good. Agents on your machines that are online stop, and you are signed out everywhere.</p>
+      <p data-test="delete-account-kept">
+        We need to keep your email address, masked, for audit records for {{ keptFor }}. Then it is deleted too.
+      </p>
+    </DeleteModal>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, inject, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { exportAccountData, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
+import { deleteAccount, exportAccountData, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
+import DeleteModal from '../components/DeleteModal.vue';
 import GitHubConnection from '../components/GitHubConnection.vue';
 import GitLabConnection from '../components/GitLabConnection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import ToastSilence from '../components/ToastSilence.vue';
-import { HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
+import { DANGER_BUTTON, HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
+import { DANGER_TAB } from '../utils/settingsTabs';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
 import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
@@ -113,11 +137,15 @@ const ALL_TABS = [
   { id: 'presets', label: 'Presets', icon: 'M7 20l4-16m2 16l4-16M6 9h14M4 15h14' },
   { id: 'connections', label: 'Connections', icon: 'M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1' },
   { id: 'profile', label: 'Profile', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
+  DANGER_TAB,
 ];
 
 // How long the saved file's address outlives the click: long enough for the
 // browser to start reading it.
 const REVOKE_DELAY_MS = 40_000;
+
+// What the server asks to be typed: entity.AccountDeletionPhrase.
+const DELETE_ACCOUNT_PHRASE = 'DELETE ALL MY DATA';
 
 const TIME_FORMAT_OPTIONS = [
   { value: TIME_FORMAT_BROWSER, label: 'Browser', test: 'time-format-browser' },
@@ -187,6 +215,31 @@ async function exportData() {
     notifyError(e?.retryAt ? `${message}. Try again after ${retryTime(e.retryAt)}.` : message);
   } finally {
     exporting.value = false;
+  }
+}
+
+const signOut = inject('signOut', () => {});
+const confirmingDelete = ref(false);
+const deleting = ref(false);
+
+// Whole years as the admin sets them, 1y; days otherwise.
+const keptFor = computed(() => {
+  const days = user.value.deletedAccountRetentionDays;
+  const [n, unit] = days % 365 === 0 ? [days / 365, 'year'] : [days, 'day'];
+  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+});
+
+async function removeAccount() {
+  confirmingDelete.value = false;
+  deleting.value = true;
+  try {
+    await deleteAccount(DELETE_ACCOUNT_PHRASE);
+    notifySuccess('Your account is deleted');
+    await signOut();
+  } catch (e) {
+    notifyError(e.message);
+  } finally {
+    deleting.value = false;
   }
 }
 

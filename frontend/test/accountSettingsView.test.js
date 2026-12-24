@@ -7,8 +7,8 @@
  * picked and saved at once (and put back when refused), Notifications
  * silences toasts on this device, the Presets tab
  * keeps the account's own presets, Connections is there only when the admin
- * set up GitHub or GitLab, and Profile shows who the account is and downloads
- * its data.
+ * set up GitHub or GitLab, and Profile shows who the account is, downloads
+ * its data and deletes it.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -27,6 +27,7 @@ const getGitHubConnection = vi.fn()
 const getGitLabConnection = vi.fn()
 const fetchUser = vi.fn()
 const exportAccountData = vi.fn()
+const deleteAccount = vi.fn()
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchAccountSettings: (...a) => fetchAccountSettings(...a),
@@ -37,6 +38,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   getGitLabConnection: (...a) => getGitLabConnection(...a),
   fetchUser: (...a) => fetchUser(...a),
   exportAccountData: (...a) => exportAccountData(...a),
+  deleteAccount: (...a) => deleteAccount(...a),
   listWorkspacePresets: () => { throw new Error('the account page asked for a workspace\'s presets') },
 }))
 
@@ -48,12 +50,13 @@ const { useToasts } = await import('../src/composables/useToasts')
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app
 
-async function mount() {
+async function mount({ signOut } = {}) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   app = createApp({ render: () => h(AccountSettingsView) })
   app.use(createPinia())
   app.directive('click-outside', {})
+  if (signOut) app.provide('signOut', signOut)
   app.mount(el)
   await settle()
   const q = (t) => el.querySelector(`[data-test=${t}]`)
@@ -80,7 +83,7 @@ beforeEach(() => {
   createAccountPreset.mockImplementation((name, body) => Promise.resolve({ preset: { name, body } }))
   getGitHubConnection.mockResolvedValue({ enabled: false, installations: [] })
   getGitLabConnection.mockResolvedValue({ enabled: false, host: 'gitlab.com' })
-  fetchUser.mockResolvedValue({ id: 'u1', name: 'Ada Lovelace', email: 'ada@example.com' })
+  fetchUser.mockResolvedValue({ id: 'u1', name: 'Ada Lovelace', email: 'ada@example.com', deletedAccountRetentionDays: 365 })
   exportAccountData.mockResolvedValue({ blob: new Blob(['{}'], { type: 'application/gzip' }), filename: 'agentrq-export-2026-11-28.json.gz' })
 })
 afterEach(() => {
@@ -158,7 +161,7 @@ describe('the account settings page', () => {
   })
 
   it('opens General for a tab it does not have', async () => {
-    route.query = { tab: 'danger' }
+    route.query = { tab: 'nonsense' }
     const { q } = await mount()
     expect(q('settings-tab-general').getAttribute('aria-selected')).toBe('true')
   })
@@ -295,5 +298,105 @@ describe('the account settings page', () => {
     q('export-data').click()
     await settle()
     expect(useToasts().toasts.value.at(-1).message).toBe('Your data can be exported 2 times a day. Try again after Sun 14:05.')
+  })
+})
+
+describe('deleting the account', () => {
+  const dialog = () => document.querySelector('[role=dialog]')
+  const confirm = () => [...dialog().querySelectorAll('button')].find((b) => b.textContent.includes('Delete my account'))
+  const type = async (text) => {
+    const input = dialog().querySelector('[data-test=confirm-text]')
+    input.value = text
+    input.dispatchEvent(new Event('input'))
+    await settle()
+  }
+  const open = async (opts) => {
+    route.query = { tab: 'danger' }
+    const page = await mount(opts)
+    page.q('delete-account').click()
+    await settle()
+    return page
+  }
+
+  it('says what goes and what is kept, and waits for the sentence', async () => {
+    const signOut = vi.fn()
+    const { q } = await open({ signOut })
+    expect(document.querySelector('[data-test=delete-account-kept]').textContent.replace(/\s+/g, ' ')).toContain(
+      'We need to keep your email address, masked, for audit records for 1 year.')
+    expect(document.querySelector('[role=dialog]').textContent).not.toContain('deleted_')
+    expect(confirm().disabled).toBe(true)
+    await type('delete all my data')
+    expect(confirm().disabled).toBe(true)
+    await type('DELETE ALL MY DATA')
+    let finish
+    deleteAccount.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    confirm().click()
+    await settle()
+    expect(dialog()).toBeNull()
+    expect(q('delete-account').disabled).toBe(true)
+    expect(q('delete-account').textContent).toContain('Deleting')
+    expect(signOut).not.toHaveBeenCalled()
+    finish()
+    await settle()
+    expect(deleteAccount).toHaveBeenCalledExactlyOnceWith('DELETE ALL MY DATA')
+    expect(signOut).toHaveBeenCalledOnce()
+    expect(useToasts().toasts.value.at(-1).message).toBe('Your account is deleted')
+  })
+
+  it.each([[730, '2 years'], [90, '90 days'], [400, '400 days']])('tells %d days as %s', async (days, says) => {
+    fetchUser.mockResolvedValue({ id: 'u1', email: 'ada@example.com', deletedAccountRetentionDays: days })
+    await open()
+    expect(document.querySelector('[data-test=delete-account-kept]').textContent).toContain(`for ${says}.`)
+  })
+
+  it('deletes nothing when cancelled', async () => {
+    await open()
+    dialog().querySelector('[data-test=modal-close]').click()
+    await settle()
+    expect(dialog()).toBeNull()
+    expect(deleteAccount).not.toHaveBeenCalled()
+  })
+
+  it('says why when it fails, and leaves the person signed in', async () => {
+    const signOut = vi.fn()
+    deleteAccount.mockRejectedValue(new Error('database unavailable'))
+    const { q } = await open({ signOut })
+    await type('DELETE ALL MY DATA')
+    confirm().click()
+    await settle()
+    expect(useToasts().toasts.value.at(-1).message).toBe('database unavailable')
+    expect(signOut).not.toHaveBeenCalled()
+    expect(q('delete-account').disabled).toBe(false)
+  })
+
+  it('has a Danger Zone of its own, last, which points to the export in Profile', async () => {
+    route.query = { tab: 'profile' }
+    const { q, el } = await mount()
+    expect(q('delete-account')).toBeNull()
+    const tabs = [...el.querySelectorAll('[role=tab]')]
+    expect(tabs.at(-1).textContent).toContain('Danger Zone')
+    tabs.at(-1).click()
+    await settle()
+    expect(replace).toHaveBeenLastCalledWith({ path: '/settings', query: { tab: 'danger' } })
+    expect(q('delete-account')).not.toBeNull()
+    q('danger-export').click()
+    await settle()
+    expect(q('export-data')).not.toBeNull()
+  })
+
+  it('is not offered before the page knows whose account it is', async () => {
+    fetchUser.mockResolvedValue(null)
+    route.query = { tab: 'danger' }
+    const { q } = await mount()
+    expect(q('delete-account').disabled).toBe(true)
+  })
+
+  it('works on a page with no shell around it', async () => {
+    deleteAccount.mockResolvedValue()
+    await open()
+    await type('DELETE ALL MY DATA')
+    confirm().click()
+    await settle()
+    expect(useToasts().toasts.value.at(-1).message).toBe('Your account is deleted')
   })
 })

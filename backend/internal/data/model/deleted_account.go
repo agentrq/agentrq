@@ -1,0 +1,57 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package model
+
+import (
+	"time"
+
+	"github.com/mustafaturan/monoflake"
+)
+
+// DeletedEmail is what a deleted account's email becomes: deleted_<base62
+// id>_<email>. It frees the address for a new account while the audit log's
+// ids still lead to who it was, until the row is purged.
+func DeletedEmail(userID int64, email string) string {
+	return "deleted_" + monoflake.ID(userID).String() + "_" + email
+}
+
+// DeletedAccount is what deleting an account's rows leaves outside the
+// database, beside its files (DeletedFile): the agents to stop, the
+// connections to close and the GitLab token to revoke.
+type DeletedAccount struct {
+	MachineIDs []int64
+	// Sessions are the terminals still running, agents among them.
+	Sessions []MachineSession
+	// GitLab is nil when the account had connected none.
+	GitLab *GitLabConnection
+}
+
+// MachineSession names a session by the machine it runs on.
+type MachineSession struct {
+	MachineID int64
+	ID        int64
+}
+
+// DeletedFile is a file a deleted account left in storage, written with the
+// deletion and removed once the file is: a restart, or a bucket that fails,
+// would otherwise leave it at its public link with no row that names it.
+type DeletedFile struct {
+	// Store is one of the FileStore names below.
+	Store      string    `gorm:"primaryKey;type:varchar(16)"`
+	StorageKey string    `gorm:"primaryKey;type:varchar(1024)"`
+	CreatedAt  time.Time `gorm:"not null"`
+}
+
+// The stores a DeletedFile may be in.
+const (
+	FileStoreAttachments = "attachments"
+	FileStoreSkills      = "skills"
+	FileStorePano        = "pano"
+	FileStoreHooks       = "hooks"
+	FileStoreAvatars     = "avatars"
+)
+
+// FileStores are all of them.
+var FileStores = []string{FileStoreAttachments, FileStoreSkills, FileStorePano, FileStoreHooks, FileStoreAvatars}

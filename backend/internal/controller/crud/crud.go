@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -39,6 +40,9 @@ type (
 		// PanoStorage holds Pano docs and their files. Nil falls back to
 		// Storage.
 		PanoStorage storage.Service
+		// HookStorage holds hook modules, which the hook controller writes:
+		// a deleted account's are removed from it. Nil removes none.
+		HookStorage storage.Service
 		// LoginIconStorage holds sign-in providers' icons. Nil serves none.
 		LoginIconStorage storage.Service
 		// AvatarStorage holds sign-in pictures, written by Avatars. Nil
@@ -60,11 +64,16 @@ type (
 		GitLabApp gitlabapp.Service
 		// TokenKey encrypts the GitLab tokens kept for a connection.
 		TokenKey string
-		// GitSync pushes workspaces' skills and memory to GitHub or GitLab,
-		// and GitQueue keeps the pushes their changes queue, on disk, with
-		// GitSyncQueues. Nil turns that off.
-		GitSync  gitsync.Service
-		GitQueue fq.FileQueue
+		// GitSync pushes workspaces' skills and memory to GitHub or GitLab.
+		// Nil turns that off.
+		GitSync gitsync.Service
+		// Queue keeps Queues on disk: the pushes changes queue, off when nil,
+		// and the accounts to delete the rest of, deleted from memory when
+		// nil.
+		Queue fq.FileQueue
+		// Machines are the daemon sockets this instance holds, to stop a
+		// deleted account's agents. May be nil.
+		Machines *machine.Registry
 		// GitSyncRetryOnJoin, in cluster mode, leaves the accounts whose
 		// last push failed out of StartGitSync: each is queued by
 		// GitSyncJoined on the one instance it is routed to instead.
@@ -99,6 +108,9 @@ type (
 		// Region is the one this server is in, where an account is made only
 		// for who chose it; empty without regions.
 		Region string
+		// AccountDeleted hears of an account deleted here, as soon as it is:
+		// its tokens stop working. Nil tells nobody.
+		AccountDeleted func(userID int64)
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -121,6 +133,7 @@ type (
 		PresetController
 		AccountSettingsController
 		AccountExportController
+		AccountDeletionController
 		SkillController
 		GitHubController
 		GitLabController
@@ -155,6 +168,7 @@ type (
 
 		skillStorage storage.Service
 		panoStorage  storage.Service
+		hookStorage  storage.Service
 		// loginIconStorage is read by the public file route only; the
 		// admin page writes it through the loginicon controller.
 		loginIconStorage storage.Service
@@ -168,7 +182,7 @@ type (
 		taskAgents    TaskAgentNames
 
 		gitSync        gitsync.Service
-		gitQueue       fq.FileQueue
+		queue          fq.FileQueue
 		gitSyncStarted atomic.Bool
 		gitSyncOnJoin  bool
 		// gitSyncJoined holds the accounts GitSyncJoined has checked: as
@@ -184,6 +198,20 @@ type (
 		gitLegacyBy    string
 		gitSyncAddOns  []*GitSyncAddOn
 		addOns         AddOns
+
+		accountDeleted func(userID int64)
+		machines       *machine.Registry
+		// deletionNotify wakes the worker clearing deleted accounts, and
+		// deletionRetry is how long it waits after a failure.
+		deletionNotify chan struct{}
+		deletionRetry  time.Duration
+		reconnectGrace time.Duration
+		// deletionsHere are the accounts queued since this process started,
+		// and filesNotify wakes the worker removing their files.
+		deletionsHere sync.Map
+		filesNotify   chan struct{}
+		// detach runs work a request does not wait for; a test waits.
+		detach func(func())
 	}
 
 	// MemoryPeers lists the workspaces whose memory userID's workspace
@@ -212,6 +240,7 @@ func New(p Params) Controller {
 
 		skillStorage:     skillStorage,
 		panoStorage:      panoStorage,
+		hookStorage:      p.HookStorage,
 		loginIconStorage: p.LoginIconStorage,
 		avatarStorage:    p.AvatarStorage,
 		skillImport:      p.SkillImport,
@@ -220,7 +249,7 @@ func New(p Params) Controller {
 		tokenKey:         p.TokenKey,
 		taskAgents:       p.TaskAgents,
 		gitSync:          p.GitSync,
-		gitQueue:         p.GitQueue,
+		queue:            p.Queue,
 		gitSyncOnJoin:    p.GitSyncRetryOnJoin,
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     cmp.Or(p.GitSyncDelay, gitSyncDelay),
@@ -231,6 +260,13 @@ func New(p Params) Controller {
 		addOns:           p.AddOns,
 		license:          p.License,
 		region:           p.Region,
+		accountDeleted:   p.AccountDeleted,
+		machines:         p.Machines,
+		deletionNotify:   make(chan struct{}, 1),
+		deletionRetry:    deletionRetry,
+		reconnectGrace:   reconnectGrace,
+		filesNotify:      make(chan struct{}, 1),
+		detach:           func(f func()) { go f() },
 	}
 }
 

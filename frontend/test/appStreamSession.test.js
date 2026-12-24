@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { createApp, h, nextTick } from 'vue'
+import { createApp, h, inject, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 const nav = vi.hoisted(() => ({ route: null, push: null }))
@@ -52,6 +52,8 @@ const { default: App } = await import('../src/App.vue')
 
 let app
 let el
+// What the shell hands the pages inside it.
+const shell = {}
 
 beforeEach(() => {
   reopenStreams.mockClear()
@@ -72,7 +74,7 @@ async function mount() {
   document.body.appendChild(el)
   app = createApp({ render: () => h(App) })
   app.use(pinia)
-  app.component('RouterView', { render: () => null })
+  app.component('RouterView', { setup() { shell.signOut = inject('signOut') }, render: () => null })
   app.component('RouterLink', { render: () => null })
   app.directive('click-outside', {})
   app.config.globalProperties.$route = nav.route
@@ -91,6 +93,13 @@ describe('the shell\'s streams and the session', () => {
     logOut.click()
     await new Promise((r) => setTimeout(r, 30))
 
+    expect(reopenStreams).toHaveBeenCalledOnce()
+    expect(nav.push).toHaveBeenCalledWith('/login')
+  })
+
+  it('signs out the same way for a page that asks, as after deleting the account', async () => {
+    await mount()
+    await shell.signOut()
     expect(reopenStreams).toHaveBeenCalledOnce()
     expect(nav.push).toHaveBeenCalledWith('/login')
   })

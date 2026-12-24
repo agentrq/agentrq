@@ -7,3 +7,6 @@ package auth
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// ErrAccountDeleted refuses a token of an account that was deleted.
+const ErrAccountDeleted err = "the account was deleted"

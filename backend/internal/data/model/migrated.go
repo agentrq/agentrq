@@ -25,6 +25,7 @@ func Migrated() []any {
 		&AgentMode{},
 		&AgentNote{},
 		&User{},
+		&DeletedFile{},
 		&SlackWorkspaceLink{},
 		&SlackTaskThread{},
 		&SlackEventClaim{},

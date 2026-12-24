@@ -19,7 +19,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/service/image"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
-	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -80,7 +79,7 @@ func (s *service) Mirror(ctx context.Context, userID int64, src, current string)
 
 	// Keyed by content, so a new picture gets a new link that no cache holds.
 	sum := sha256.Sum256(pic)
-	key := "u-" + monoflake.ID(userID).String() + "/" + hex.EncodeToString(sum[:8]) + ".png"
+	key := storage.AvatarPrefix(userID) + hex.EncodeToString(sum[:8]) + ".png"
 	if link := storage.PublicURL(s.storage, key); link != "" && link == current {
 		return link, nil
 	}

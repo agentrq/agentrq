@@ -1124,6 +1124,18 @@ export async function exportAccountData() {
   return { blob: await res.blob(), filename: named?.[1] || 'agentrq-export.json.gz' };
 }
 
+// Deletes the account with everything it owns, for good. `confirmation` is what
+// the person typed, which the server checks too. Every session of the account
+// stops working, this one included.
+export async function deleteAccount(confirmation) {
+  const res = await apiFetch(`${API_BASE_URL}/account`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirmation }),
+  });
+  if (!res.ok) throw await responseError(res, 'Failed to delete your account');
+}
+
 // Skills belong to the account. Read through a workspace, each also says
 // whether it is on there (`workspaceEnabled`).
 // A skill's name is one URL segment and a file's path several, each encoded on

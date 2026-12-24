@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -20,6 +21,8 @@ import (
 
 type accountCrud struct {
 	presetCrud
+	deleteErr         error
+	sawDeleteAccount  entity.DeleteAccountRequest
 	settingsErr       error
 	sawGetSettings    entity.GetAccountSettingsRequest
 	sawUpdateSettings entity.UpdateAccountSettingsRequest
@@ -39,6 +42,14 @@ func (a *accountCrud) UpdateAccountSettings(_ context.Context, req entity.Update
 		return nil, a.settingsErr
 	}
 	return &entity.AccountSettingsResponse{Settings: req.Settings}, nil
+}
+
+func (a *accountCrud) DeleteAccount(_ context.Context, req entity.DeleteAccountRequest) error {
+	a.sawDeleteAccount = req
+	if a.deleteErr != nil {
+		return a.deleteErr
+	}
+	return nil
 }
 
 func accountRequest(t *testing.T, c crud.Controller, method, path, body string) (int, string) {
@@ -130,5 +141,50 @@ func TestAccountPresets_ReachTheControllerWithNoWorkspace(t *testing.T) {
 	}
 	if c.sawDelete != (entity.DeletePresetRequest{UserID: "user-1", Name: "standup"}) {
 		t.Errorf("delete asked for %+v", c.sawDelete)
+	}
+}
+
+func TestDeleteAccount(t *testing.T) {
+	c := &accountCrud{}
+	app := fiber.New()
+	app.Use(func(ctx fiber.Ctx) error {
+		ctx.Locals("user_id", "user-1")
+		return ctx.Next()
+	})
+	h := &handler{crud: c, router: app.Group("")}
+	h.registerAccountRoutes()
+	res, err := app.Test(httptest.NewRequest(http.MethodDelete, "/account", strings.NewReader(`{"confirmation":"DELETE ALL MY DATA"}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusNoContent || c.sawDeleteAccount != (entity.DeleteAccountRequest{UserID: "user-1", Confirmation: "DELETE ALL MY DATA"}) {
+		t.Errorf("answered %d, asked for %+v", res.StatusCode, c.sawDeleteAccount)
+	}
+	expired := 0
+	for _, k := range res.Cookies() {
+		if k.Value == "" && k.Expires.Before(time.Now()) {
+			expired++
+		}
+	}
+	if expired != 2 {
+		t.Errorf("cookies %v, want both cleared", res.Cookies())
+	}
+}
+
+func TestDeleteAccount_Refusals(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		err  error
+		want int
+		says string
+	}{
+		{`{`, nil, http.StatusUnprocessableEntity, ""},
+		{`{"confirmation":"no"}`, &entity.AccountDeletionError{Message: "Type it"}, http.StatusUnprocessableEntity, "Type it"},
+		{`{}`, entity.ErrNotFound, http.StatusNotFound, ""},
+		{`{}`, errors.New("database unavailable"), http.StatusInternalServerError, ""},
+	} {
+		if status, body := accountRequest(t, &accountCrud{deleteErr: tc.err}, http.MethodDelete, "/account", tc.body); status != tc.want || !strings.Contains(body, tc.says) {
+			t.Errorf("%s with %v: answered %d %s, want %d", tc.body, tc.err, status, body, tc.want)
+		}
 	}
 }

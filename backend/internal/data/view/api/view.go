@@ -898,6 +898,12 @@ type (
 		TimeFormat string `json:"timeFormat"`
 	}
 
+	// DeleteAccountRequest deletes the account; Confirmation is the sentence
+	// the person typed.
+	DeleteAccountRequest struct {
+		Confirmation string `json:"confirmation"`
+	}
+
 	// UpdateAccountSettingsRequest saves the fields it carries; a group or
 	// field left out keeps its value.
 	UpdateAccountSettingsRequest struct {

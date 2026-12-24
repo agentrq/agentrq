@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -66,5 +67,12 @@ func TestFromErrorToHTTPResponse_AFullLicense(t *testing.T) {
 	body, code := FromErrorToHTTPResponse(fmt.Errorf("sign in: %w", entity.ErrLicenseUserLimit))
 	if want := `{"error":{"message":"sign in: this server's license has no room for another account","code":403}}`; code != http.StatusForbidden || string(body) != want {
 		t.Fatalf("= %d %s", code, body)
+	}
+}
+
+func TestFromErrorToHTTPResponse_ARefusedAccountDeletion(t *testing.T) {
+	body, status := FromErrorToHTTPResponse(fmt.Errorf("delete: %w", &entity.AccountDeletionError{Message: "type the sentence"}))
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "type the sentence") {
+		t.Errorf("answered %d %s, want 422 with the sentence", status, body)
 	}
 }

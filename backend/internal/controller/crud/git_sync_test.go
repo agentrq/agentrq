@@ -646,7 +646,7 @@ func TestGitSync_Queue(t *testing.T) {
 	q := &fakeFQ{}
 	stopped, stop := context.WithCancel(e.ctx)
 	t.Cleanup(stop)
-	e.c.gitQueue, e.c.gitSyncNotify = q, make(chan struct{}, 1)
+	e.c.queue, e.c.gitSyncNotify = q, make(chan struct{}, 1)
 	if err := e.c.StartGitSync(stopped); err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +702,7 @@ func TestGitSync_Worker(t *testing.T) {
 		{err: fq.ErrEmpty}, // waits a poll
 		{err: fq.ErrClosed},
 	}}
-	e.c.gitQueue, e.c.gitSyncNotify = q, notify
+	e.c.queue, e.c.gitSyncNotify = q, notify
 	done := make(chan struct{})
 	go func() { e.c.runGitSync(e.ctx); close(done) }()
 	select {
@@ -730,13 +730,13 @@ func TestGitSync_RealQueuePushesAfterAChange(t *testing.T) {
 	e := newGitSyncEnv(t)
 	e.install(t, "acme", 9)
 	e.saveGitHub(t)
-	q, err := fq.New(fq.Params{Path: t.TempDir(), Queues: GitSyncQueues})
+	q, err := fq.New(fq.Params{Path: t.TempDir(), Queues: Queues})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(e.ctx)
 	defer func() { cancel(); q.Close(e.ctx) }()
-	e.c.gitQueue, e.c.gitSyncNotify, e.c.gitSyncDelay = q, make(chan struct{}, 1), time.Millisecond
+	e.c.queue, e.c.gitSyncNotify, e.c.gitSyncDelay = q, make(chan struct{}, 1), time.Millisecond
 	if err := e.c.StartGitSync(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -758,7 +758,7 @@ func TestGitSync_Breaker(t *testing.T) {
 	e.install(t, "acme", 9)
 	e.saveGitHub(t)
 	q := &fakeFQ{}
-	e.c.gitQueue = q
+	e.c.queue = q
 	e.c.gitSyncStarted.Store(true)
 
 	e.pusher.err = &gitsync.RateLimitedError{RetryAfter: 100 * time.Millisecond}
@@ -939,7 +939,7 @@ func TestGitSync_ClusterRetriesOnJoinOnly(t *testing.T) {
 	t.Cleanup(stop)
 	node := func() (Controller, *fakeFQ) {
 		q := &fakeFQ{}
-		return New(Params{Repository: e.c.repository, GitSync: e.pusher, GitQueue: q, GitSyncRetryOnJoin: true, GitSyncAddOns: e.groupPart()}), q
+		return New(Params{Repository: e.c.repository, GitSync: e.pusher, Queue: q, GitSyncRetryOnJoin: true, GitSyncAddOns: e.groupPart()}), q
 	}
 	a, qa := node()
 	b, qb := node()
@@ -1221,7 +1221,7 @@ func TestGitSync_StartQueuesAnAddOnsFailedSyncs(t *testing.T) {
 	q := &fakeFQ{}
 	ctx, stop := context.WithCancel(e.ctx)
 	t.Cleanup(stop)
-	e.c.gitQueue, e.c.gitSyncNotify = q, make(chan struct{}, 1)
+	e.c.queue, e.c.gitSyncNotify = q, make(chan struct{}, 1)
 	if err := e.c.StartGitSync(ctx); err != nil {
 		t.Fatal(err)
 	}

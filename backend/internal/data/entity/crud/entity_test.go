@@ -113,6 +113,7 @@ func TestActionString(t *testing.T) {
 		{ActionOAuthConsentAllowReadOnly, "oauth_consent_allow_read_only"},
 		{ActionHookRegister, "hook_register"},
 		{ActionHookReceive, "hook_receive"},
+		{ActionAccountDelete, "account_delete"},
 		{ActionHookReject, "hook_reject"},
 		{ActionHookPublish, "hook_publish"},
 		{ActionTeamCreate, "team_create"},
@@ -263,5 +264,11 @@ func TestSiteToolReadOnly(t *testing.T) {
 		if got := (SiteTool{Annotations: c.ann}).ReadOnly(); got != c.want {
 			t.Errorf("%s: ReadOnly() = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestAccountDeletionErrorSaysItsMessage(t *testing.T) {
+	if got := (&AccountDeletionError{Message: "type it"}).Error(); got != "type it" {
+		t.Errorf("says %q", got)
 	}
 }

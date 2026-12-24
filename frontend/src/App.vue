@@ -867,6 +867,8 @@ const loadTaskOverview = coalesce(async () => {
 })
 // The workspace page's header dot reads the same counts, so it agrees with the sidebar.
 provide('taskOverview', taskOverview)
+// The settings page ends the session here too, once the account is deleted.
+provide('signOut', () => logout())
 const OVERVIEW_EVENTS = new Set(['task.created', 'task.updated', 'task.deleted', 'status.updated', 'respond.ack', 'reply.received'])
 // The installed web app's icon shows how many wait on the person. The desktop
 // shell has its own icon to manage.

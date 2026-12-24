@@ -85,6 +85,30 @@ func TestLimitsDefaultWhenNoEnvIsSet(t *testing.T) {
 	}
 }
 
+func TestAccountDeletedRetention(t *testing.T) {
+	for _, tc := range []struct {
+		env, want string
+		refused   bool
+	}{{"", "1y", false}, {"90d", "90d", false}, {"3y", "3y", false}, {"7d", "7d", true}, {"soon", "soon", true}} {
+		resetLimits(t)
+		t.Setenv("ENV", "development")
+		t.Setenv("AGENTRQ_ACCOUNT_DELETED_RETENTION", tc.env)
+		if tc.env == "" {
+			os.Unsetenv("AGENTRQ_ACCOUNT_DELETED_RETENTION")
+		}
+		cfg, err := loadLimits(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Account.DeletedRetention != tc.want {
+			t.Errorf("AGENTRQ_ACCOUNT_DELETED_RETENTION=%q reads %q, want %q", tc.env, cfg.Account.DeletedRetention, tc.want)
+		}
+		if err := checkLimits(cfg); (err != nil) != tc.refused {
+			t.Errorf("%q: checkLimits = %v, want refused %v", tc.env, err, tc.refused)
+		}
+	}
+}
+
 // 0 is no cap, not "use the default".
 func TestAccountMaxExportsPerDayIsReadFromItsEnvVar(t *testing.T) {
 	for _, n := range []string{"5", "0"} {

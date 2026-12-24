@@ -203,9 +203,11 @@ func (c *controller) primeHook(hook string) {
 
 // notStored are the actions counted on Prometheus only, never written to the
 // database: ones so frequent that a row each would outgrow what they tell,
-// and a failed git sync push, so a stored push is always one that happened.
+// a failed git sync push, so a stored push is always one that happened, and
+// an account's deletion, whose row would be the account's.
 var notStored = map[fmt.Stringer]struct{}{
-	entity.ActionHookReceive: {},
+	entity.ActionHookReceive:   {},
+	entity.ActionAccountDelete: {},
 	crudSubAction{entity.ActionGitSyncPush, entity.GitSyncPushFailed}:     {},
 	crudSubAction{entity.ActionTeamGitSyncPush, entity.GitSyncPushFailed}: {},
 }
@@ -629,6 +631,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDAccountSettingsUpdate
 	case entity.ActionAccountExport:
 		action = model.ActionIDAccountExport
+	case entity.ActionAccountDelete:
+		action = model.ActionIDAccountDelete
 	case entity.ActionUISessionRestart:
 		action = model.ActionIDUISessionRestart
 	case entity.ActionTeamWorkspaceTextsSave:

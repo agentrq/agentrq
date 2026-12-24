@@ -2179,6 +2179,9 @@ const (
 	// An add-on's own action, under the sub-action <add-on>.<action> the
 	// add-on lists; emitted by the backend, through the add-on's Host.Count.
 	ActionAddOn Action = 176
+	// An account deleted from its settings page. Emitted by the backend; no
+	// workspace, and never stored: the account's rows are gone.
+	ActionAccountDelete Action = 177
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2534,6 +2537,8 @@ func (a Action) String() string {
 		return "account_settings_update"
 	case ActionAccountExport:
 		return "account_export"
+	case ActionAccountDelete:
+		return "account_delete"
 	case ActionUISessionRestart:
 		return "ui_session_restart"
 	case ActionTeamWorkspaceTextsSave:

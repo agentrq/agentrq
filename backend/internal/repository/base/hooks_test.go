@@ -72,6 +72,7 @@ func (r *hookRec) hooks() addon.Hooks {
 			return r.call(tx, "WorkspaceIDReset", userID, " ", oldID, " ", newID)
 		},
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error { return r.call(tx, "PanoDocDeleted", docID) },
+		AccountDeleted: func(tx *gorm.DB, userID int64, at time.Time) error { return r.call(tx, "AccountDeleted", userID) },
 	}
 }
 
@@ -107,7 +108,7 @@ func TestSetHooksLeavesOutWhatIsNil(t *testing.T) {
 	t.Cleanup(func() { SetHooks(nil) })
 	rec := &hookRec{}
 	SetHooks([]addon.Hooks{{}, rec.hooks(), {WorkspaceDeleted: rec.hooks().WorkspaceDeleted}})
-	if len(hooks.taskChanged) != 1 || len(hooks.workspaceDeleted) != 2 || len(hooks.panoDocDeleted) != 1 {
+	if len(hooks.taskChanged) != 1 || len(hooks.workspaceDeleted) != 2 || len(hooks.panoDocDeleted) != 1 || len(hooks.accountDeleted) != 1 {
 		t.Errorf("hooks set: %+v", hooks)
 	}
 	SetHooks(nil)
@@ -413,6 +414,7 @@ func TestHooksRunsEveryAddOns(t *testing.T) {
 			func() error { return all.WorkspaceDeleted(tx, 4) },
 			func() error { return all.WorkspaceIDReset(tx, 3, 4, 5) },
 			func() error { return all.PanoDocDeleted(tx, 8) },
+			func() error { return all.AccountDeleted(tx, 3, at) },
 		} {
 			if err := run(); err != nil {
 				return err
@@ -422,8 +424,8 @@ func TestHooksRunsEveryAddOns(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(first.calls) != 18 || len(second.calls) != 18 {
-		t.Errorf("the add-ons heard %d and %d calls, and what ran after; want 9 and 9 each", len(first.calls), len(second.calls))
+	if len(first.calls) != 20 || len(second.calls) != 20 {
+		t.Errorf("the add-ons heard %d and %d calls, and what ran after; want 10 and 10 each", len(first.calls), len(second.calls))
 	}
 	first.calls, second.calls = nil, nil
 	first.fail = "WorkspaceDeleted"

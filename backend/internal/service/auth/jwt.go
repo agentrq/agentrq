@@ -139,6 +139,10 @@ type TokenConfig struct {
 	APISecret string
 	MCPSecret string
 	Region    Region
+	// AccountDeleted reports whether the account a token names, by its
+	// base62 id, was deleted: every token of it is then refused, whatever
+	// its kind, though it has not expired. Nil refuses none.
+	AccountDeleted func(userID string) bool
 }
 
 type Claims struct {
@@ -232,6 +236,7 @@ type tokenService struct {
 	// token verifies as a session id.
 	sessionKey []byte
 	region     Region
+	deleted    func(userID string) bool
 }
 
 func NewTokenService(cfg TokenConfig) TokenService {
@@ -245,6 +250,7 @@ func NewTokenService(cfg TokenConfig) TokenService {
 		mcpSecret:  []byte(cfg.MCPSecret),
 		sessionKey: deriveKey([]byte(cfg.MCPSecret), mcpSessionKeyLabel),
 		region:     cfg.Region,
+		deleted:    cfg.AccountDeleted,
 	}
 }
 
@@ -600,8 +606,9 @@ func (s *tokenService) ValidateToken(tokenStr string) (*Claims, error) {
 	return s.validate(s.mcpSecret, tokenStr)
 }
 
-// validate checks a token's signature and its region, so every kind of token is
-// refused in another region.
+// validate checks a token's signature, its region and that its account was not
+// deleted, so every kind of token is refused in another region, and with its
+// account.
 func (s *tokenService) validate(secret []byte, tokenStr string) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(token *jwt.Token) (interface{}, error) {
 		// Validate the signing method to prevent algorithm confusion attacks
@@ -623,6 +630,9 @@ func (s *tokenService) validate(secret []byte, tokenStr string) (*Claims, error)
 	if claims, ok := token.Claims.(*Claims); ok && token.Valid {
 		if err := s.region.check(claims); err != nil {
 			return nil, err
+		}
+		if s.deleted != nil && s.deleted(claims.Subject) {
+			return nil, ErrAccountDeleted
 		}
 		return claims, nil
 	}

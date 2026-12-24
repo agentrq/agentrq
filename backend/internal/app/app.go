@@ -35,6 +35,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/clusteraccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterstatus"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/deletedaccounts"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
@@ -212,6 +213,9 @@ type (
 			// How many times one account may download its data in any 24
 			// hours; 0 is no cap.
 			MaxExportsPerDay int `yaml:"maxExportsPerDay"`
+			// DeletedRetention is how long the row of a deleted account,
+			// its email marked as deleted, is kept: 1y, or 90d.
+			DeletedRetention string `yaml:"deletedRetention"`
 		} `yaml:"account"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -271,9 +275,9 @@ type (
 		probes *health.Handler
 		// memq holds the queued emails, sent before shutdown returns.
 		memq memq.Service
-		// gitQueue holds the queued git sync pushes, on disk, closed on
-		// shutdown once its workers stopped.
-		gitQueue fq.FileQueue
+		// queue holds the queued git sync pushes and account deletions, on
+		// disk, closed on shutdown once its workers stopped.
+		queue fq.FileQueue
 		// addOns are the add-ons that are on, stopped on shutdown once the
 		// app context is cancelled.
 		addOns []builtAddOn
@@ -500,10 +504,15 @@ func New(cfg Config) (*App, error) {
 		clusterStats = newClusterMetrics(metricsRegisterer)
 		clusterNodeLeaseMetrics(clusterStats, lease)
 	}
+	deletedAccounts, deletedRetention, err := newDeletedAccounts(appCtx, repo, cfg.Account.DeletedRetention)
+	if err != nil {
+		return nil, err
+	}
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
-		APISecret: cfg.Auth.APIJWTSecret,
-		MCPSecret: cfg.Auth.MCPJWTSecret,
-		Region:    tokenRegion(hostsConfig(cfg, deployment)),
+		APISecret:      cfg.Auth.APIJWTSecret,
+		MCPSecret:      cfg.Auth.MCPJWTSecret,
+		Region:         tokenRegion(hostsConfig(cfg, deployment)),
+		AccountDeleted: deletedAccounts.Has,
 	})
 
 	rateLimiter, gitSyncDelay := svclimit.New(), time.Duration(0)
@@ -511,9 +520,17 @@ func New(cfg Config) (*App, error) {
 		rateLimiter, gitSyncDelay = nil, time.Millisecond
 	}
 
-	gitQueue, err := newGitSyncQueue(cfg.Storage.StorageDir)
+	// The daemon sockets this process holds. Created up here because
+	// four things need it: the controller (deleting an account stops its
+	// agents), the API handler (revoking a machine has to close its
+	// socket, and only the process holding it can), the daemon mount below, and
+	// each workspace's MCP server, which sends /clear down a session's terminal
+	// before pushing a task that asked for a clean context.
+	machineRegistry := machine.NewRegistry(processID)
+
+	queue, err := newQueues(cfg.Storage.StorageDir)
 	if err != nil {
-		return nil, fmt.Errorf("git sync queue: %w", err)
+		return nil, fmt.Errorf("queues: %w", err)
 	}
 	// The add-ons that are on: none unless one registered. They are built
 	// before the controller, which runs their parts; their host reads it
@@ -561,7 +578,8 @@ func New(cfg Config) (*App, error) {
 		TokenKey:         cfg.Auth.SecretsEncryptionKey,
 		TaskAgents:       taskAgentCtrl,
 		GitSync:          gitsync.New(),
-		GitQueue:         gitQueue,
+		Queue:            queue,
+		Machines:         machineRegistry,
 		// In cluster mode a failed push is retried by its account's owner.
 		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
 		GitSyncDelay:       gitSyncDelay,
@@ -572,6 +590,8 @@ func New(cfg Config) (*App, error) {
 		AddOns:             addOnCrud(addOns),
 		License:            cfg.LicenseSvc,
 		Region:             signUpRegion(cfg.Regions),
+		HookStorage:        hookStorageSvc,
+		AccountDeleted:     deletedAccounts.Add,
 	})
 	// Before Git Sync, whose workers call the add-ons.
 	addOnSvc.workspaces = crudCtrl
@@ -617,12 +637,6 @@ func New(cfg Config) (*App, error) {
 	githubAuthSvc := auth.NewGitHub(cfg.Auth.GitHub.ClientID, cfg.Auth.GitHub.ClientSecret, fmt.Sprintf("%s/api/v1/auth/github/callback", cfg.App.BaseURL))
 	oauth2Logins := newOAuth2Logins(cfg.App.BaseURL, cfg.Auth.OAuth2Providers)
 
-	// The daemon sockets this process holds. Created up here because three
-	// things need it: the API handler (revoking a machine has to close its
-	// socket, and only the process holding it can), the daemon mount below, and
-	// each workspace's MCP server, which sends /clear down a session's terminal
-	// before pushing a task that asked for a clean context.
-	machineRegistry := machine.NewRegistry(processID)
 	// The browsers whose sockets this process holds. Call ids must be
 	// unguessable: a result is matched to its call by id alone.
 	siteHub := sitetools.NewHub(processID, rand.Text)
@@ -916,7 +930,8 @@ func New(cfg Config) (*App, error) {
 			Repository: appadminsrepo.New(db), IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			CallbackURL: cfg.App.BaseURL + handlerapi.AdminOIDCCallbackPath,
 		}),
-		OAuth2Logins: oauth2Logins,
+		OAuth2Logins:            oauth2Logins,
+		DeletedAccountRetention: deletedRetention,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api handler: %w", err)
@@ -1040,6 +1055,12 @@ func New(cfg Config) (*App, error) {
 		appVersion:   strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
 	})
 
+	crudCtrl.StartAccountDeletions(appCtx)
+	deletedAccounts.Start(appCtx, deletedaccounts.Work{
+		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles,
+		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
+	})
+
 	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, tokenSvc))
 	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, tokenSvc))
 	fiberHandler := adaptor.FiberApp(fiberApp)
@@ -1127,7 +1148,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1446,8 +1467,8 @@ func (a *App) Shutdown(ctx context.Context) error {
 			zlog.Warn().Err(qerr).Msg("shutdown: queued emails not all sent")
 		}
 	}
-	if a.gitQueue != nil {
-		a.gitQueue.Close(ctx)
+	if a.queue != nil {
+		a.queue.Close(ctx)
 	}
 	if aerr := stopAddOns(ctx, a.addOns); aerr != nil {
 		zlog.Warn().Err(aerr).Msg("shutdown: an add-on did not stop")
@@ -1552,7 +1573,8 @@ func checkLimits(cfg Config) error {
 	case cfg.Account.MaxExportsPerDay < 0:
 		return fmt.Errorf("account.maxExportsPerDay: %d is negative", cfg.Account.MaxExportsPerDay)
 	}
-	return nil
+	_, err := deletedaccounts.ParseRetention(cfg.Account.DeletedRetention)
+	return err
 }
 
 // effectiveCookieSecure is the auth cookie's Secure flag: app.cookieSecure
