@@ -49,17 +49,19 @@ type Controller interface {
 	Create(ctx context.Context, rq entity.CreateAppAdminRequest) (*entity.AppAdmin, error)
 	// Delete ends the admin's access at once, open sessions too.
 	Delete(ctx context.Context, rq entity.DeleteAppAdminRequest) error
-	// Active reports whether id is an admin that is not deleted.
-	Active(ctx context.Context, id int64) (bool, error)
+	// Active reports whether the session still holds: its admin is not
+	// deleted, and the provider it came from is on and unchanged.
+	Active(ctx context.Context, s entity.AdminSession) (bool, error)
 	OIDC(ctx context.Context) (*entity.AdminOIDC, error)
-	// UpdateOIDC replaces the provider, which takes effect at once. One that
-	// is on must answer with its discovery document.
+	// UpdateOIDC replaces the provider, which takes effect at once: turned
+	// off or replaced, the sessions it opened end. One that is on must answer
+	// with its discovery document.
 	UpdateOIDC(ctx context.Context, rq entity.UpdateAdminOIDCRequest) (*entity.AdminOIDC, error)
 	// SignInURL is the provider's page a sign-in with state starts at, which
 	// sends it back to callbackURL, or with "" to the server's own.
 	SignInURL(ctx context.Context, state, callbackURL string) (string, error)
-	// SignIn is the id of the active admin the provider signed in.
-	SignIn(ctx context.Context, rq entity.AdminSignInRequest) (int64, error)
+	// SignIn is the session of the active admin the provider signed in.
+	SignIn(ctx context.Context, rq entity.AdminSignInRequest) (entity.AdminSession, error)
 }
 
 // Params are the controller's dependencies.
@@ -130,8 +132,8 @@ func (c *controller) Delete(ctx context.Context, rq entity.DeleteAppAdminRequest
 	return nil
 }
 
-func (c *controller) Active(ctx context.Context, id int64) (bool, error) {
-	return c.repo.Active(ctx, id)
+func (c *controller) Active(ctx context.Context, s entity.AdminSession) (bool, error) {
+	return c.repo.Active(ctx, s.ID, s.SignInID)
 }
 
 func (c *controller) OIDC(ctx context.Context) (*entity.AdminOIDC, error) {
@@ -158,7 +160,12 @@ func (c *controller) UpdateOIDC(ctx context.Context, rq entity.UpdateAdminOIDCRe
 			return nil, refused("A setting is longer than %d bytes.", _maxField)
 		}
 	}
-	if secret := strings.TrimSpace(rq.ClientSecret); secret != "" {
+	secret := strings.TrimSpace(rq.ClientSecret)
+	if secret == "" && (next.Issuer != old.Issuer || next.ClientID != old.ClientID) {
+		// The stored secret is the old provider's: never sent to another.
+		next.ClientSecret, next.Nonce = "", ""
+	}
+	if secret != "" {
 		if next.ClientSecret, next.Nonce, err = security.Encrypt(secret, c.key); err != nil {
 			return nil, err
 		}
@@ -170,6 +177,9 @@ func (c *controller) UpdateOIDC(ctx context.Context, rq entity.UpdateAdminOIDCRe
 		if err := c.checkOIDC(ctx, &next); err != nil {
 			return nil, err
 		}
+	}
+	if next.Enabled != old.Enabled || next.Issuer != old.Issuer || next.ClientID != old.ClientID || next.ClientSecret != old.ClientSecret {
+		next.SignInID = c.ids.NextID()
 	}
 	if err := c.repo.SaveOIDC(ctx, next); err != nil {
 		return nil, err
@@ -219,57 +229,58 @@ func (c *controller) icon(ctx context.Context, sent, stored string) (string, err
 }
 
 func (c *controller) SignInURL(ctx context.Context, state, callbackURL string) (string, error) {
-	svc, err := c.provider(ctx)
+	svc, _, err := c.provider(ctx)
 	if err != nil {
 		return "", err
 	}
 	return svc.GetAuthURL(state, callbackURL), nil
 }
 
-func (c *controller) SignIn(ctx context.Context, rq entity.AdminSignInRequest) (int64, error) {
-	svc, err := c.provider(ctx)
+func (c *controller) SignIn(ctx context.Context, rq entity.AdminSignInRequest) (entity.AdminSession, error) {
+	var none entity.AdminSession
+	svc, signInID, err := c.provider(ctx)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	user, err := svc.Exchange(ctx, rq.Code, rq.CallbackURL)
 	if errors.Is(err, auth.ErrEmailNotVerified) {
-		return 0, entity.ErrAdminEmailUnverified
+		return none, entity.ErrAdminEmailUnverified
 	}
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	email, ok := normalEmail(user.Email)
 	if !ok {
-		return 0, entity.ErrAdminNotAllowed
+		return none, entity.ErrAdminNotAllowed
 	}
 	id, err := c.repo.SignIn(ctx, email, time.Now().UTC())
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	if id == 0 {
-		return 0, entity.ErrAdminNotAllowed
+		return none, entity.ErrAdminNotAllowed
 	}
-	return id, nil
+	return entity.AdminSession{ID: id, SignInID: signInID}, nil
 }
 
 // provider signs in with the provider as it is stored now, so a change needs
-// no restart, on any instance.
-func (c *controller) provider(ctx context.Context) (auth.Service, error) {
+// no restart, on any instance; with its SignInID.
+func (c *controller) provider(ctx context.Context) (auth.Service, int64, error) {
 	row, err := c.repo.OIDC(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if !row.Enabled {
-		return nil, entity.ErrAdminOIDCOff
+		return nil, 0, entity.ErrAdminOIDCOff
 	}
 	secret, err := security.Decrypt(row.ClientSecret, c.key, row.Nonce)
 	if err != nil {
-		return nil, fmt.Errorf("admin OIDC client secret: %w", err)
+		return nil, 0, fmt.Errorf("admin OIDC client secret: %w", err)
 	}
 	return auth.NewOAuth2(auth.OAuth2Provider{
 		ID: _provider, ClientID: row.ClientID, ClientSecret: secret, Scopes: strings.Fields(row.Scopes),
 		AuthURL: row.AuthURL, TokenURL: row.TokenURL, UserInfoURL: row.UserInfoURL,
-	}, c.callbackURL), nil
+	}, c.callbackURL), row.SignInID, nil
 }
 
 // normalEmail is the address as it is stored and compared, in lower case. An

@@ -54,7 +54,7 @@ export function providerLoginUrl(route, redirect, region = '') {
  */
 const LOGIN_ERRORS = {
   adminNotAllowed: 'This account is not an admin of this server. Ask its superadmin to add you.',
-  adminOidcOff: 'Signing in with a provider is off. Use the root access token.',
+  adminOidcOff: 'Signing in with a provider is off on this server.',
   adminSignInFailed: "The sign-in provider didn't confirm who you are. Try again.",
   adminStateExpired: "This sign-in can't be finished: it took too long, or wasn't started on this page. Start again.",
   githubEmailUnverified: 'Verify an email address on GitHub, then sign in again.',

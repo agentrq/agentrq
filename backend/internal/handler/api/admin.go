@@ -150,14 +150,24 @@ func (h *handler) adminKey() []byte {
 	return mac.Sum(nil)
 }
 
-// adminToken mints a short-lived admin JWT for the admin id, expiring at
+// adminClaims are an admin token's: the subject is the admin's id.
+type adminClaims struct {
+	jwt.RegisteredClaims
+	// SignInID is the provider's, see entity.AdminSession.
+	SignInID string `json:"signInId"`
+}
+
+// adminToken mints a short-lived admin JWT for the session, expiring at
 // expiresAt.
-func (h *handler) adminToken(id int64, expiresAt time.Time) string {
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		Subject:   monoflake.ID(id).String(),
-		Audience:  jwt.ClaimStrings{_adminAudience},
-		IssuedAt:  jwt.NewNumericDate(time.Now()),
-		ExpiresAt: jwt.NewNumericDate(expiresAt),
+func (h *handler) adminToken(s entity.AdminSession, expiresAt time.Time) string {
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, adminClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   monoflake.ID(s.ID).String(),
+			Audience:  jwt.ClaimStrings{_adminAudience},
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ExpiresAt: jwt.NewNumericDate(expiresAt),
+		},
+		SignInID: monoflake.ID(s.SignInID).String(),
 	})
 	// HS256 with a byte key cannot fail to sign.
 	signed, _ := token.SignedString(h.adminKey())
@@ -167,7 +177,8 @@ func (h *handler) adminToken(id int64, expiresAt time.Time) string {
 // adminSession is the id of the admin whose unexpired token the request
 // carries, as a bearer or as the admin cookie; 0 for none, and always when no
 // root token is configured. An admin other than the superadmin is looked up
-// at every request, so deleting one ends its sessions at once.
+// at every request, so deleting one, or turning off or replacing the provider,
+// ends the sessions at once.
 func (h *handler) adminSession(c fiber.Ctx) (int64, error) {
 	if h.rootToken == "" {
 		return 0, nil
@@ -176,7 +187,7 @@ func (h *handler) adminSession(c fiber.Ctx) (int64, error) {
 	if !ok {
 		token = c.Cookies(_adminCookie)
 	}
-	var claims jwt.RegisteredClaims
+	var claims adminClaims
 	if _, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return h.adminKey(), nil },
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
 		jwt.WithAudience(_adminAudience),
@@ -191,19 +202,19 @@ func (h *handler) adminSession(c fiber.Ctx) (int64, error) {
 	if h.appAdmins == nil {
 		return 0, nil
 	}
-	if active, err := h.appAdmins.Active(c.Context(), id); err != nil || !active {
+	if active, err := h.appAdmins.Active(c.Context(), entity.AdminSession{ID: id, SignInID: monoflake.IDFromBase62(claims.SignInID).Int64()}); err != nil || !active {
 		return 0, err
 	}
 	return id, nil
 }
 
-// startAdminSession signs the admin id in, by method, and returns the token
-// it also set as the admin cookie.
-func (h *handler) startAdminSession(c fiber.Ctx, id int64, method string) string {
+// startAdminSession opens the session s, by method, and returns the token it
+// also set as the admin cookie.
+func (h *handler) startAdminSession(c fiber.Ctx, s entity.AdminSession, method string) string {
 	expiresAt := time.Now().Add(_adminSessionTTL)
-	token := h.adminToken(id, expiresAt)
+	token := h.adminToken(s, expiresAt)
 	h.setSession(c, _adminCookie, token, expiresAt, h.adminCookiePath())
-	setAdmin(c, id)
+	setAdmin(c, s.ID)
 	auditAdmin(c, audit.AdminLogin).Str("method", method).Msg("admin signed in")
 	return token
 }
@@ -228,7 +239,7 @@ func (h *handler) adminLogin() fiber.Handler {
 			auditFailedAs(c, audit.AdminLogin, audit.ActorSuperAdmin, "invalid_token").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid root token"})
 		}
-		return c.JSON(fiber.Map{"token": h.startAdminSession(c, entity.SuperAdminID, _methodRoot)})
+		return c.JSON(fiber.Map{"token": h.startAdminSession(c, entity.AdminSession{ID: entity.SuperAdminID}, _methodRoot)})
 	}
 }
 

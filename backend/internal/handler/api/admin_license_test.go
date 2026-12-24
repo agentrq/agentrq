@@ -28,7 +28,7 @@ func adminLicenseApp(l license.Service) (*fiber.App, map[string]string) {
 	app := fiber.New()
 	h := &handler{rootToken: "s3cret", license: l}
 	h.registerAdminRoutes(app)
-	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(entity.SuperAdminID, time.Now().Add(time.Minute))}
+	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(entity.AdminSession{ID: entity.SuperAdminID}, time.Now().Add(time.Minute))}
 }
 
 func TestAdminLicense(t *testing.T) {

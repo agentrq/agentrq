@@ -30,7 +30,8 @@ const (
 )
 
 // registerAdminOIDCLoginRoutes adds the admins' sign-in, which needs no
-// session.
+// session. It is off while no root token is set: that token signs the
+// sessions, so none could be opened.
 func (h *handler) registerAdminOIDCLoginRoutes(r fiber.Router) {
 	if h.appAdmins == nil {
 		return
@@ -58,11 +59,14 @@ func (h *handler) registerAdminUserRoutes(r fiber.Router) {
 // adminAuthConfig is what the admin sign-in page offers.
 func (h *handler) adminAuthConfig() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		if h.rootToken == "" {
+			return c.Send(mapper.FromAdminOIDCEntityToAuthConfigHTTPResponse(nil))
+		}
 		oidc, err := h.appAdmins.OIDC(c.Context())
 		if err != nil {
 			return appAdminError(c, err)
 		}
-		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromAdminOIDCEntityToAuthConfigHTTPResponse(oidc))
 	}
 }
@@ -71,6 +75,9 @@ func (h *handler) adminSignInCookiePath() string { return h.basePath + "/auth/ad
 
 func (h *handler) adminOIDCLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		if h.rootToken == "" {
+			return h.refuseAdminSignIn(c, "adminOidcOff")
+		}
 		nonce := rand.Text()
 		state, err := h.tokenSvc.CreateOAuthStateToken("/admin", boundTo(_adminOIDCState, nonce))
 		if err != nil {
@@ -97,7 +104,10 @@ func (h *handler) adminOIDCCallback() fiber.Handler {
 		if _, err := h.tokenSvc.ValidateOAuthStateToken(c.Query("state"), boundTo(_adminOIDCState, nonce)); err != nil {
 			return h.failAdminSignIn(c, "state_expired", "adminStateExpired")
 		}
-		id, err := h.appAdmins.SignIn(c.Context(), entity.AdminSignInRequest{Code: c.Query("code"), CallbackURL: h.callbackURL(c, AdminOIDCCallbackPath)})
+		if h.rootToken == "" {
+			return h.failAdminSignIn(c, "oidc_off", "adminOidcOff")
+		}
+		session, err := h.appAdmins.SignIn(c.Context(), entity.AdminSignInRequest{Code: c.Query("code"), CallbackURL: h.callbackURL(c, AdminOIDCCallbackPath)})
 		switch {
 		case errors.Is(err, entity.ErrAdminNotAllowed):
 			return h.failAdminSignIn(c, "not_an_admin", "adminNotAllowed")
@@ -109,7 +119,7 @@ func (h *handler) adminOIDCCallback() fiber.Handler {
 			zlog.Error().Err(err).Msg("admin OIDC sign-in failed")
 			return h.failAdminSignIn(c, "exchange_failed", "adminSignInFailed")
 		}
-		h.startAdminSession(c, id, _methodOIDC)
+		h.startAdminSession(c, session, _methodOIDC)
 		return c.Redirect().Status(fiber.StatusFound).To(h.basePath + "/admin/hooks")
 	}
 }

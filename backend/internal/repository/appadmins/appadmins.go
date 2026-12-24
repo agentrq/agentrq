@@ -29,8 +29,9 @@ type Repository interface {
 	// Delete marks an active admin deleted at at and puts prefix before its
 	// email, and reports whether there was one: a deleted one never changes.
 	Delete(ctx context.Context, id int64, prefix string, at time.Time) (bool, error)
-	// Active reports whether id is an admin that is not deleted.
-	Active(ctx context.Context, id int64) (bool, error)
+	// Active reports whether id is an admin that is not deleted, and the
+	// provider is on and still the one of signInID.
+	Active(ctx context.Context, id, signInID int64) (bool, error)
 	// SignIn stamps the active admin with email as signed in at at, and
 	// returns its id, or 0 when there is none.
 	SignIn(ctx context.Context, email string, at time.Time) (int64, error)
@@ -69,9 +70,11 @@ func (r *repository) Delete(ctx context.Context, id int64, prefix string, at tim
 	return res.RowsAffected == 1, res.Error
 }
 
-func (r *repository) Active(ctx context.Context, id int64) (bool, error) {
+func (r *repository) Active(ctx context.Context, id, signInID int64) (bool, error) {
 	var n int64
-	err := r.conn(ctx).Model(&model.AppAdmin{}).Where("id = ? AND deleted_at IS NULL", id).Count(&n).Error
+	err := r.conn(ctx).Model(&model.AppAdmin{}).Where("id = ? AND deleted_at IS NULL", id).
+		Where("EXISTS (SELECT 1 FROM _app_admin_oidc p WHERE p.id = ? AND p.enabled = ? AND p.sign_in_id = ?)", _oidcID, true, signInID).
+		Count(&n).Error
 	return n == 1, err
 }
 

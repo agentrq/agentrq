@@ -63,6 +63,15 @@ test('the superadmin adds an admin, who signs in with OIDC until deleted', async
     expect((await admin.request.post('/admin/v1/admins', { data: { email: 'eve@example.com' } })).status(), 'an admin adding one').toBe(403)
     expect((await admin.request.get('/admin/v1/configurations')).status(), "the server's config, as an admin").toBe(200)
 
+    // Turned off, the provider's sessions end, and turning it on brings none back.
+    const settings = { name: 'Example ID', issuer: provider.issuer, clientId: 'agentrq-admin' }
+    for (const enabled of [false, true]) {
+      expect((await page.request.put('/admin/v1/oidc', { data: { ...settings, enabled } })).status()).toBe(200)
+      expect((await admin.request.get('/admin/v1/session')).status(), `provider on: ${enabled}`).toBe(401)
+    }
+    await signIn()
+    await expect(admin).toHaveURL(/\/admin\/hooks$/)
+
     // Deleted, the session they have open ends, and they cannot sign in again.
     await page.reload()
     await page.getByTestId('admins-tab-users').click()

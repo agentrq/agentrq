@@ -90,7 +90,7 @@ async function load() {
 
 function saved(next) {
   provider.value = next
-  addToast(next.enabled ? `Saved. Admins can sign in with ${next.name}.` : 'Saved. Admins can no longer sign in with a provider.', 'success')
+  addToast(next.enabled ? `Saved. Admins can sign in with ${next.name}.` : 'Saved. Admins who signed in with the provider are signed out.', 'success')
 }
 
 onMounted(load)

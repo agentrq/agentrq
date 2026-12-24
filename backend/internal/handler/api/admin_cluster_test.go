@@ -21,7 +21,7 @@ func adminClusterApp(st clusterstatus.Controller) (*fiber.App, map[string]string
 	app := fiber.New()
 	h := &handler{rootToken: "s3cret", clusterStatus: st}
 	h.registerAdminRoutes(app)
-	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(entity.SuperAdminID, time.Now().Add(time.Minute))}
+	return app, map[string]string{"Authorization": "Bearer " + h.adminToken(entity.AdminSession{ID: entity.SuperAdminID}, time.Now().Add(time.Minute))}
 }
 
 // Off, the route is absent: not found, even to an admin.

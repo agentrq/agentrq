@@ -46,6 +46,9 @@ type AppAdminOIDC struct {
 	UserInfoURL string `gorm:"type:text;not null"`
 	// Icon is a PNG in base64, "" for none.
 	Icon string `gorm:"type:text;not null"`
+	// SignInID is a new id whenever the provider is turned on or off or
+	// replaced. A session keeps the one it was opened under, and ends with it.
+	SignInID int64 `gorm:"not null"`
 }
 
 // TableName names the table beside _app_admins.

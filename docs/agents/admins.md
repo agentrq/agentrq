@@ -11,10 +11,16 @@
   as any email on the list; that is also why it has a table of its own rather
   than a block of `/admin/config`, which every admin may save.
 - **Signing in at the provider is not enough**: the email it has verified must
-  be an active row's. Emails are ASCII and in lower case, as some letters
+  be an active row's. Entra ID sends no `email_verified`, so it is refused;
+  trusting it anyway would let a tenant user take an admin's address. Emails are ASCII and in lower case, as some letters
   outside ASCII turn into ASCII ones in lower case and would match another's.
 - **An admin is looked up at every request**, so deleting one ends its open
-  sessions. Never trust the token alone.
+  sessions. Never trust the token alone. The same lookup matches `sign_in_id`,
+  new whenever the provider is turned on or off or replaced: a session ends
+  with the provider that opened it.
+- **A stored client secret is never kept for another issuer or client ID**, or
+  the old provider's would be sent to the new one.
+- **No root token, no admin sign-in at all**: it signs the sessions.
 - **A row is never removed.** Deleting one sets `deleted_at`, once, and puts
   `deleted_<base62 id>_` before the email, which frees the address; the audit
   log's ids keep naming a row.

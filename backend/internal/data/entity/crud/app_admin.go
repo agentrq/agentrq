@@ -57,6 +57,13 @@ type (
 		Icon string
 	}
 
+	// AdminSession is a signed-in admin: its id, and the provider's SignInID
+	// it came in under, 0 for the superadmin.
+	AdminSession struct {
+		ID       int64
+		SignInID int64
+	}
+
 	// AdminSignInRequest finishes a sign-in the provider sent back with code.
 	// CallbackURL is where it was asked to, "" for the server's own.
 	AdminSignInRequest struct {

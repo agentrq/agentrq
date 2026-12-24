@@ -30,7 +30,7 @@
           <FormField v-for="f in FIELDS" :key="f.key" :label="f.label" :description="describe(f)" :required="f.key !== 'scopes'">
             <template #default="field">
               <input :id="field.id" v-model="draft[f.key]" :data-test="`oidc-${f.key}`" :type="f.secret ? 'password' : 'text'" :disabled="off"
-                :placeholder="f.secret && provider.hasClientSecret ? SECRET_MASK : f.placeholder" :aria-describedby="field.describedBy"
+                :placeholder="f.secret && keepsSecret ? SECRET_MASK : f.placeholder" :aria-describedby="field.describedBy"
                 v-bind="noAutofill(f.secret)" spellcheck="false" :class="FIELD" />
             </template>
           </FormField>
@@ -85,12 +85,11 @@ const emit = defineEmits(['saved', 'signed-out'])
 
 const FIELDS = [
   { key: 'name', label: 'Name', placeholder: 'Okta', help: 'The button reads "Continue with" this name.' },
-  { key: 'issuer', label: 'Issuer URL', placeholder: 'https://id.example.com', help: "The provider's address. Its endpoints are read from its discovery document when you save." },
+  { key: 'issuer', label: 'Issuer URL', placeholder: 'https://id.example.com', help: 'Must publish a discovery document, and confirm that each email is verified. Microsoft Entra ID does not confirm it, so it does not work here.' },
   { key: 'clientId', label: 'Client ID', placeholder: '' },
   { key: 'clientSecret', label: 'Client secret', placeholder: '', secret: true, help: 'Stored encrypted, and never shown again.' },
   { key: 'scopes', label: 'Scopes', placeholder: 'openid email profile', help: 'Separated by spaces. openid and email are needed.' },
 ]
-const describe = (f) => (f.secret && props.provider.hasClientSecret ? 'Leave empty to keep the stored one.' : f.help)
 
 const stored = () => ({
   enabled: props.provider.enabled, name: props.provider.name, issuer: props.provider.issuer, clientId: props.provider.clientId,
@@ -100,6 +99,12 @@ const draft = ref(stored())
 const busy = ref(false)
 const error = ref('')
 const off = computed(() => props.readonly || busy.value)
+// The stored secret is only for the provider it was entered with.
+const keepsSecret = computed(() => props.provider.hasClientSecret && draft.value.issuer.trim() === props.provider.issuer && draft.value.clientId.trim() === props.provider.clientId)
+const describe = (f) => {
+  if (!f.secret || !props.provider.hasClientSecret) return f.help
+  return keepsSecret.value ? 'Leave empty to keep the stored one.' : 'Another issuer or client ID needs its own secret.'
+}
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(stored()))
 
 function reset() {

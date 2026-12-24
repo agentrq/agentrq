@@ -144,6 +144,9 @@ describe('AdminUsersView', () => {
     serve({ ...page(SUPER, OKTA, []), [`PUT ${API}/oidc`]: [[{ ...OKTA, enabled: false }, 200]] })
     const el = await mount(AdminUsersView)
     expect(el.textContent).toContain('Leave empty to keep the stored one.')
+    await type(q(el, 'oidc-clientId'), 'other')
+    expect(el.textContent).toContain('Another issuer or client ID needs its own secret.')
+    expect(q(el, 'oidc-clientSecret').placeholder).toBe('')
     await click(q(el, 'oidc-icon-remove'))
     expect(q(el, 'oidc-icon')).toBeNull()
     q(el, 'oidc-icon-file').dispatchEvent(new Event('change'))
@@ -152,7 +155,7 @@ describe('AdminUsersView', () => {
     expect([q(el, 'oidc-scopes').value, q(el, 'oidc-icon').getAttribute('src')]).toEqual(['openid email profile', OKTA.icon])
     await click(q(el, 'oidc-enabled'))
     await click(q(el, 'oidc-save'))
-    expect(lastToast()).toBe('Saved. Admins can no longer sign in with a provider.')
+    expect(lastToast()).toBe('Saved. Admins who signed in with the provider are signed out.')
   })
 
   it('lists the admins, adds one and deletes one', async () => {

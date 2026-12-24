@@ -90,8 +90,18 @@ func TestAnAdminsLife(t *testing.T) {
 		if !create(10, "ada@example.com") || create(11, "ada@example.com") {
 			t.Fatal("an email is one admin's: want the first created and the second not")
 		}
-		if ok, err := r.Active(ctx, 10); !ok || err != nil {
-			t.Fatalf("active = %v, %v", ok, err)
+		if ok, err := r.Active(ctx, 10, 0); ok || err != nil {
+			t.Fatalf("active with no provider = %v, %v", ok, err)
+		}
+		for _, p := range []model.AppAdminOIDC{{SignInID: 5}, {Enabled: true, SignInID: 5}} {
+			if err := r.SaveOIDC(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+			for signInID, want := range map[int64]bool{4: false, 5: p.Enabled} {
+				if ok, err := r.Active(ctx, 10, signInID); ok != want || err != nil {
+					t.Fatalf("provider on %v, a session of %d: active = %v, %v", p.Enabled, signInID, ok, err)
+				}
+			}
 		}
 		if id, err := r.SignIn(ctx, "ada@example.com", at.Add(time.Hour)); id != 10 || err != nil {
 			t.Fatalf("sign in = %d, %v; want 10", id, err)
@@ -103,7 +113,7 @@ func TestAnAdminsLife(t *testing.T) {
 		if ok, err := r.Delete(ctx, 10, "deleted_X_", at.Add(2*time.Hour)); !ok || err != nil {
 			t.Fatalf("delete = %v, %v", ok, err)
 		}
-		if ok, _ := r.Active(ctx, 10); ok {
+		if ok, _ := r.Active(ctx, 10, 5); ok {
 			t.Error("a deleted admin is active")
 		}
 		for _, email := range []string{"ada@example.com", "deleted_X_ada@example.com"} {

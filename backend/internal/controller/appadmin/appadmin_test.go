@@ -152,7 +152,7 @@ func TestAddingAndDeletingAnAdmin(t *testing.T) {
 	if !strings.Contains(buf.String(), `"action":"admin.user.delete"`) || !strings.Contains(buf.String(), `"admin_id":"`+id+`"`) || strings.Contains(buf.String(), "example.com") {
 		t.Errorf("audited %s", buf)
 	}
-	if ok, _ := c.Active(ctx, admin.ID); ok {
+	if ok, _ := c.Active(ctx, entity.AdminSession{ID: admin.ID}); ok {
 		t.Error("a deleted admin is active")
 	}
 	list, err := c.List(ctx)
@@ -201,13 +201,13 @@ func TestSigningIn(t *testing.T) {
 		}
 	}
 
-	signIn := func(code string, info map[string]any) (int64, error) {
+	signIn := func(code string, info map[string]any) (entity.AdminSession, error) {
 		p.info = info
 		return c.SignIn(ctx, entity.AdminSignInRequest{Code: code})
 	}
 	ada := map[string]any{"sub": "1", "email": "ADA@example.com", "email_verified": true}
-	if id, err := signIn("good", ada); id != admin.ID || err != nil || p.secret != "s3cret-value" {
-		t.Fatalf("signed in %d, %v with secret %q", id, err, p.secret)
+	if s, err := signIn("good", ada); s.ID != admin.ID || err != nil || p.secret != "s3cret-value" {
+		t.Fatalf("signed in %+v, %v with secret %q", s, err, p.secret)
 	}
 	if list, _ := c.List(ctx); list[0].LastSignedInAt == nil || time.Since(*list[0].LastSignedInAt) > time.Minute {
 		t.Errorf("last signed in at %v", list[0].LastSignedInAt)
@@ -283,13 +283,82 @@ func TestSavingTheProvider(t *testing.T) {
 	}
 
 	// Turned off, nothing is checked, and the settings are kept.
-	rq.Enabled, rq.Icon, rq.Issuer = false, "", ""
+	rq.Enabled, rq.Icon, rq.Name = false, "", ""
 	off, err := c.UpdateOIDC(ctx, rq)
 	if err != nil || off.Enabled || off.Icon != "" || !off.HasClientSecret {
 		t.Errorf("turned off = %+v, %v", off, err)
 	}
 	if _, err := c.SignInURL(ctx, "st", ""); !errors.Is(err, entity.ErrAdminOIDCOff) {
 		t.Errorf("turned off, a sign-in: err = %v", err)
+	}
+}
+
+// A session lasts only as long as the provider it came from: turned off,
+// replaced or given a new secret, it ends, and turning it on again brings
+// none back.
+func TestASessionEndsWithItsProvider(t *testing.T) {
+	c, _ := newController(t)
+	ctx, p, other := asSuperAdmin(), newProvider(t), newProvider(t)
+	if _, err := c.Create(ctx, entity.CreateAppAdminRequest{Email: "ada@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	rq := p.config()
+	save := func() {
+		t.Helper()
+		if _, err := c.UpdateOIDC(ctx, rq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, step := range map[string]struct {
+		edit func()
+		ends bool
+	}{
+		"renamed":     {func() { rq.Name = "Other" }, false},
+		"turned off":  {func() { rq.Enabled = false }, true},
+		"off and on":  {func() { rq.Enabled = false; save(); rq.Enabled = true }, true},
+		"new secret":  {func() { rq.ClientSecret = "another" }, true},
+		"another one": {func() { rq.Issuer, rq.ClientSecret = other.URL, "another" }, true},
+	} {
+		rq = p.config()
+		save()
+		p.info = map[string]any{"email": "ada@example.com", "email_verified": true}
+		s, err := c.SignIn(ctx, entity.AdminSignInRequest{Code: "good"})
+		if ok, _ := c.Active(ctx, s); err != nil || !ok {
+			t.Fatalf("%s: signed in %+v, %v, active %v", name, s, err, ok)
+		}
+		rq.ClientSecret = ""
+		step.edit()
+		save()
+		if ok, err := c.Active(ctx, s); ok == step.ends || err != nil {
+			t.Errorf("%s: active = %v, %v", name, ok, err)
+		}
+	}
+}
+
+// The stored secret is for the provider it was entered with, and is never
+// sent to another.
+func TestAnotherProviderNeedsItsOwnSecret(t *testing.T) {
+	p, other := newProvider(t), newProvider(t)
+	for name, edit := range map[string]func(*entity.UpdateAdminOIDCRequest){
+		"issuer":    func(r *entity.UpdateAdminOIDCRequest) { r.Issuer = other.URL },
+		"client ID": func(r *entity.UpdateAdminOIDCRequest) { r.ClientID = "other" },
+	} {
+		c, _ := newController(t)
+		if _, err := c.UpdateOIDC(asSuperAdmin(), p.config()); err != nil {
+			t.Fatal(err)
+		}
+		rq := p.config()
+		rq.ClientSecret = ""
+		edit(&rq)
+		var refused *entity.AppAdminError
+		if _, err := c.UpdateOIDC(asSuperAdmin(), rq); !errors.As(err, &refused) || refused.Message != "Enter the client secret." {
+			t.Errorf("another %s: err = %v", name, err)
+		}
+		// Saved while off, the old secret is dropped rather than kept for it.
+		rq.Enabled = false
+		if got, err := c.UpdateOIDC(asSuperAdmin(), rq); err != nil || got.HasClientSecret {
+			t.Errorf("another %s, off: %+v, %v", name, got, err)
+		}
 	}
 }
 

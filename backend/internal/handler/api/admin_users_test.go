@@ -28,6 +28,7 @@ import (
 type fakeAppAdmins struct {
 	appadmin.Controller
 	deleted  bool
+	signInID int64
 	off      bool
 	err      error
 	signIn   error
@@ -57,8 +58,8 @@ func (f *fakeAppAdmins) Delete(_ context.Context, rq entity.DeleteAppAdminReques
 	return nil
 }
 
-func (f *fakeAppAdmins) Active(_ context.Context, id int64) (bool, error) {
-	return id == 7 && !f.deleted, f.err
+func (f *fakeAppAdmins) Active(_ context.Context, s entity.AdminSession) (bool, error) {
+	return s.ID == 7 && s.SignInID == f.signInID && !f.deleted, f.err
 }
 
 func (f *fakeAppAdmins) OIDC(context.Context) (*entity.AdminOIDC, error) {
@@ -78,11 +79,11 @@ func (f *fakeAppAdmins) SignInURL(_ context.Context, state, callback string) (st
 	return "https://id.example/authorize?state=" + url.QueryEscape(state), f.err
 }
 
-func (f *fakeAppAdmins) SignIn(_ context.Context, rq entity.AdminSignInRequest) (int64, error) {
+func (f *fakeAppAdmins) SignIn(_ context.Context, rq entity.AdminSignInRequest) (entity.AdminSession, error) {
 	if rq.Code != "good" {
-		return 0, errors.New("bad code")
+		return entity.AdminSession{}, errors.New("bad code")
 	}
-	return 7, f.signIn
+	return entity.AdminSession{ID: 7, SignInID: f.signInID}, f.signIn
 }
 
 func appAdminsApp(f *fakeAppAdmins) (*fiber.App, *handler) {
@@ -94,7 +95,7 @@ func appAdminsApp(f *fakeAppAdmins) (*fiber.App, *handler) {
 }
 
 func bearer(h *handler, id int64) map[string]string {
-	return map[string]string{"Authorization": "Bearer " + h.adminToken(id, time.Now().Add(time.Minute))}
+	return map[string]string{"Authorization": "Bearer " + h.adminToken(entity.AdminSession{ID: id}, time.Now().Add(time.Minute))}
 }
 
 func TestAdminSessionSaysWhoIsSignedIn(t *testing.T) {
@@ -234,7 +235,8 @@ func TestAdminOIDCSignIn(t *testing.T) {
 		{name: "another browser", code: "good", noCookie: true, to: "/base/admin/login?error=adminStateExpired", reason: "state_expired"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app, _ := appAdminsApp(&fakeAppAdmins{signIn: tc.signIn})
+			f := &fakeAppAdmins{signIn: tc.signIn, signInID: 41}
+			app, _ := appAdminsApp(f)
 			state, cookie := startAdminSignIn(t, app)
 			trail := captureAudit(t)
 			header := map[string]string{}
@@ -260,6 +262,11 @@ func TestAdminOIDCSignIn(t *testing.T) {
 			resp, body := adminRequest(t, app, "GET", "/admin/v1/session", "", map[string]string{"Cookie": session.Name + "=" + session.Value})
 			if resp.StatusCode != 200 || body != `{"id":"00000000007","role":"admin"}` {
 				t.Errorf("the session answered %d %s", resp.StatusCode, body)
+			}
+			// The provider turned off or replaced, the session it opened ends.
+			f.signInID = 42
+			if resp, _ := adminRequest(t, app, "GET", "/admin/v1/session", "", map[string]string{"Cookie": session.Name + "=" + session.Value}); resp.StatusCode != 401 {
+				t.Errorf("under another provider the session answered %d, want 401", resp.StatusCode)
 			}
 		})
 	}
@@ -288,6 +295,26 @@ func TestAdminOIDCLoginRefusals(t *testing.T) {
 	if resp, _ := adminRequest(t, app, "GET", "/auth/admin/oidc/login", "", nil); resp.StatusCode != 500 {
 		t.Errorf("a state that cannot be signed: answered %d", resp.StatusCode)
 	}
+}
+
+// The root token signs the sessions, so without one a sign-in could only end
+// back at the login page: it is off, and none is audited as a success.
+func TestAdminOIDCIsOffWithoutARootToken(t *testing.T) {
+	app, h := appAdminsApp(&fakeAppAdmins{})
+	state, cookie := startAdminSignIn(t, app)
+	h.rootToken = ""
+	if resp, body := adminRequest(t, app, "GET", "/auth/admin/config", "", nil); resp.StatusCode != 200 || body != `{"oidc":null}` {
+		t.Errorf("config answered %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := adminRequest(t, app, "GET", "/auth/admin/oidc/login", "", nil); resp.Header.Get("Location") != "/base/admin/login?error=adminOidcOff" {
+		t.Errorf("login sent to %q", resp.Header.Get("Location"))
+	}
+	trail := captureAudit(t)
+	resp, _ := adminRequest(t, app, "GET", "/auth/admin/oidc/callback?code=good&state="+url.QueryEscape(state), "", map[string]string{"Cookie": cookie.Name + "=" + cookie.Value})
+	if resp.Header.Get("Location") != "/base/admin/login?error=adminOidcOff" || adminCookie(resp) != nil {
+		t.Errorf("callback sent to %q", resp.Header.Get("Location"))
+	}
+	trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": "oidc_off"})
 }
 
 // Every admin's change names who made it: the point of the ids.
