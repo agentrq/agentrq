@@ -42,7 +42,8 @@ const (
 	// token lasts longer, and stops with its workspace.
 	tokenWindow = auth.SupervisorLaunchTokenTTL + time.Hour
 	// clearWindow is how long after its deletion an account is cleared again
-	// at each run: long enough for a week of failures, or of nights off.
+	// at each run, for what was written behind it. One never cleared is
+	// tried whatever its age.
 	clearWindow = 7 * 24 * time.Hour
 	// daily is when Run runs, in UTC.
 	daily = "30 0 * * *"
@@ -73,6 +74,7 @@ func ParseRetention(s string) (time.Duration, error) {
 // Repository is what the controller reads and purges.
 type Repository interface {
 	ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error)
+	ListAccountsToClear(ctx context.Context, since time.Time) ([]int64, error)
 	ListAccountsDeletedBefore(ctx context.Context, before time.Time) ([]int64, error)
 	PurgeDeletedAccount(ctx context.Context, userID int64, before time.Time) (bool, error)
 }
@@ -102,7 +104,8 @@ type Controller interface {
 	// Start keeps them current, closing what is open for each one it hears
 	// of, and calls Run soon and then once a day, until ctx is done.
 	Start(ctx context.Context, w Work)
-	// Run is the daily job: it clears again the accounts deleted lately,
+	// Run is the daily job: it clears the accounts whose data is still
+	// there, and again those deleted lately,
 	// purges the rows older than the retention, each cleared first, and
 	// removes the files left.
 	Run(ctx context.Context, w Work)
@@ -239,11 +242,11 @@ func (c *controller) Start(ctx context.Context, w Work) {
 // twice finds nothing the second time, and a row is purged by one of them.
 func (c *controller) Run(ctx context.Context, w Work) {
 	now := c.now().UTC()
-	recent, err := c.repo.ListAccountsDeletedSince(ctx, now.Add(-clearWindow))
+	toClear, err := c.repo.ListAccountsToClear(ctx, now.Add(-clearWindow))
 	if err != nil {
-		zlog.Error().Err(err).Msg("accounts: listing the accounts just deleted failed; retried tomorrow")
+		zlog.Error().Err(err).Msg("accounts: listing the accounts to clear failed; retried tomorrow")
 	}
-	for _, id := range recent {
+	for _, id := range toClear {
 		if err := w.Clear(ctx, id); err != nil {
 			zlog.Error().Err(err).Str("user_id", key(id)).Msg("accounts: clearing a deleted account failed; retried tomorrow")
 		}

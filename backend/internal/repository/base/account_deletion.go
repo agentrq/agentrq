@@ -6,10 +6,12 @@ package base
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -35,9 +37,9 @@ var userIDTables = []any{
 // liveSessions are the statuses of a session whose process may still run.
 var liveSessions = []string{"starting", "running", "away"}
 
-// clearAttempts is how many times an account's rows are deleted when a task
-// written behind them refuses it.
-const clearAttempts = 3
+// clearAttempts is how many times an account's rows are deleted when a write
+// under way refuses it.
+const clearAttempts = 10
 
 // DeleteAccount marks the account deleted at at: its row stays for the audit
 // log, with the email under DeletedEmail and neither name nor picture. It
@@ -75,6 +77,15 @@ func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at t
 		var out model.DeletedAccount
 		err := r.change(ctx, func(tx *gorm.DB) error {
 			var u model.User
+			// The tasks are held, and first, as this is when the snapshot is
+			// taken: an agent's message to one either is in it or waits, then
+			// fails, instead of refusing the task its delete.
+			var held []int64
+			deleted := tx.Unscoped().Model(&model.User{}).Select("id").Where("id = ? AND deleted_at IS NOT NULL", userID)
+			if err := tx.Model(&model.Task{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id IN (?)", deleted).
+				Order("id").Pluck("id", &held).Error; err != nil {
+				return err
+			}
 			// Held, so two at once do not lock each other's rows.
 			err := tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND deleted_at IS NOT NULL", userID).Take(&u).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -83,18 +94,37 @@ func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at t
 			if err != nil {
 				return err
 			}
-			out, err = deleteAccountRows(tx, userID, at)
-			return err
-		})
+			if out, err = deleteAccountRows(tx, userID, at); err != nil {
+				return err
+			}
+			return tx.Unscoped().Model(&model.User{}).Where("id = ?", userID).UpdateColumn("cleared_at", at).Error
+		}, snapshot(r.conn(ctx))...)
 		if err == nil {
 			return out, nil
 		}
-		// A task made and written to meanwhile is refused the delete by its
-		// own messages.
-		if !errors.Is(err, gorm.ErrForeignKeyViolated) || attempt == clearAttempts {
+		if !writtenMeanwhile(err) || attempt == clearAttempts {
 			return model.DeletedAccount{}, err
 		}
 	}
+}
+
+// snapshot makes a Postgres transaction see one moment: a row written after
+// it began stays, for the next clear, instead of being deleted with its file
+// never listed. SQLite's always does.
+func snapshot(db *gorm.DB) []*sql.TxOptions {
+	if db.Dialector.Name() == "postgres" {
+		return []*sql.TxOptions{{Isolation: sql.LevelRepeatableRead}}
+	}
+	return nil
+}
+
+// writtenMeanwhile reports whether err is another write's doing, which a new
+// transaction gets past: a message added to a task being deleted, or a row
+// changed since the snapshot.
+func writtenMeanwhile(err error) bool {
+	var pg *pgconn.PgError
+	return errors.Is(err, gorm.ErrForeignKeyViolated) ||
+		errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01") // serialization failure, deadlock
 }
 
 // deleteAccountRows deletes every row of the account but its own in users,
@@ -105,17 +135,15 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) (model.DeletedAc
 	ids := func(m any) *gorm.DB { return mine(m).Select("id") }
 
 	// 1. What names files, processes, connections and a token, read before
-	//    it goes. The tasks are held: an agent's write to one waits, then
-	//    fails, instead of landing between its messages' delete and its own.
+	//    it goes.
 	var workspaces []model.Workspace
 	// Forks first: each is deleted before the parent it is a fork of.
 	if err := tx.Select("id", "fork_of_id").Where("user_id = ?", userID).Order("fork_of_id DESC, id").Find(&workspaces).Error; err != nil {
 		return out, err
 	}
-	var held, docIDs []int64
+	var docIDs []int64
 	var gitlab []model.GitLabConnection
 	for _, read := range []*gorm.DB{
-		mine(&model.Task{}).Clauses(clause.Locking{Strength: "UPDATE"}).Order("id").Pluck("id", &held),
 		mine(&model.PanoDoc{}).Pluck("id", &docIDs),
 		mine(&model.Machine{}).Pluck("id", &out.MachineIDs),
 		mine(&model.Session{}).Select("machine_id", "id").Where("status IN ?", liveSessions).Scan(&out.Sessions),
@@ -253,12 +281,11 @@ func keepFiles(tx *gorm.DB, at time.Time, keys map[string][]string) error {
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(files, 200).Error
 }
 
-// ListDeletedFiles lists the files deleted accounts left, up to limit, past
-// after in the order they are listed.
-func (r *repository) ListDeletedFiles(ctx context.Context, after model.DeletedFile, limit int) ([]model.DeletedFile, error) {
+// ListDeletedFiles lists the files deleted accounts left in store, up to
+// limit, past the key after in the order they are listed.
+func (r *repository) ListDeletedFiles(ctx context.Context, store, after string, limit int) ([]model.DeletedFile, error) {
 	var files []model.DeletedFile
-	err := r.conn(ctx).Where("store > ? OR (store = ? AND storage_key > ?)", after.Store, after.Store, after.StorageKey).
-		Order("store, storage_key").Limit(limit).Find(&files).Error
+	err := r.conn(ctx).Where("store = ? AND storage_key > ?", store, after).Order("storage_key").Limit(limit).Find(&files).Error
 	return files, err
 }
 
@@ -271,6 +298,16 @@ func (r *repository) ForgetDeletedFile(ctx context.Context, f model.DeletedFile)
 func (r *repository) ListAccountsDeletedSince(ctx context.Context, since time.Time) ([]int64, error) {
 	ids := []int64{}
 	err := r.conn(ctx).Unscoped().Model(&model.User{}).Where("deleted_at IS NOT NULL AND deleted_at >= ?", since).
+		Order("id").Pluck("id", &ids).Error
+	return ids, err
+}
+
+// ListAccountsToClear lists the deleted accounts whose data is still there,
+// however long ago they were deleted, and those deleted at since or later.
+func (r *repository) ListAccountsToClear(ctx context.Context, since time.Time) ([]int64, error) {
+	ids := []int64{}
+	err := r.conn(ctx).Unscoped().Model(&model.User{}).
+		Where("deleted_at IS NOT NULL AND (cleared_at IS NULL OR deleted_at >= ?)", since).
 		Order("id").Pluck("id", &ids).Error
 	return ids, err
 }

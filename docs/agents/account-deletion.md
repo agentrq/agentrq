@@ -18,10 +18,11 @@
   holds in memory: at once here, within 30 seconds on another instance. The
   row is what the list is read from, so `account.deletedRetention` is never
   under a launch token's 30 days.
-- **The daily job clears an account again for a week, and once more before its
-  row is purged**: telemetry is written in batches, another instance may not
-  have heard yet, and the worker may have failed. The row is what the rest is
-  found by, so it goes last. It also runs soon after a start.
+- **The queue forgets an account once it is taken**, so `users.cleared_at` is
+  what says its data is gone: the daily job, which also runs soon after a
+  start, clears whoever has none, whatever their age. It clears everyone again
+  for a week, as telemetry is written in batches and another instance may not
+  have heard yet, and once more before the row is purged.
 - **A file's key goes in `deleted_files` in the same transaction**, and leaves
   it only once the file is gone. Deleted straight from memory, a restart or a
   failing bucket would leave the file at its public link with nothing naming it.
@@ -29,8 +30,11 @@
   removed, and a task is found by its account, not by its workspace.
 - **Agents are told to stop, then the machine's socket closes, both after its
   row is gone**: agentrqd keeps agents running through a lost connection, and
-  would be let back in by its token while the row is there.
-- **The account's tasks are locked first, and a foreign key failure retried**:
-  an agent writing a message meanwhile would fail the whole deletion.
+  would be let back in by its token while the row is there. So an account
+  queued before a restart waits until the machines are back.
+- **On Postgres the deletion reads one snapshot, locks the tasks in its first
+  statement, and retries what a write under way refuses.** Without the
+  snapshot a task written meanwhile is deleted with its file never listed;
+  without the lock and the retry an agent's message fails the whole deletion.
 - **The purge checks `deleted_at IS NOT NULL` in the DELETE itself**, not only
   in the list before it. It runs on every instance; one removes each row.

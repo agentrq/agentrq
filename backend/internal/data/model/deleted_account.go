@@ -52,3 +52,6 @@ const (
 	FileStoreHooks       = "hooks"
 	FileStoreAvatars     = "avatars"
 )
+
+// FileStores are all of them.
+var FileStores = []string{FileStoreAttachments, FileStoreSkills, FileStorePano, FileStoreHooks, FileStoreAvatars}

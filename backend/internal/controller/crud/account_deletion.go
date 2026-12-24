@@ -37,11 +37,15 @@ const (
 	// apart, before it waits for the daily job.
 	deletionAttempts = 3
 	deletionRetry    = 10 * time.Second
+	// reconnectGrace is how long an account queued before a restart waits:
+	// its machines come back within a minute, and only one that is
+	// connected can be told to stop its agents.
+	reconnectGrace = 2 * time.Minute
 
 	// deletedFilesPage is how many files are read at a time.
 	deletedFilesPage = 500
 	// deletedFilesGiveUp is how many removals may fail in a row before the
-	// rest wait for the next day: the store itself is failing.
+	// rest of a store waits for the next day: the store itself is failing.
 	deletedFilesGiveUp = 20
 )
 
@@ -89,6 +93,7 @@ func (c *controller) DeleteAccount(ctx context.Context, req entity.DeleteAccount
 // deleted from memory, and by the daily job should a restart lose it.
 func (c *controller) queueAccountDeletion(ctx context.Context, userID int64) {
 	if c.queue != nil {
+		c.deletionsHere.Store(userID, struct{}{})
 		err := c.queue.Push(ctx, accountDeletionQueueID, binary.BigEndian.AppendUint64(nil, uint64(userID)))
 		if err == nil {
 			select {
@@ -99,23 +104,64 @@ func (c *controller) queueAccountDeletion(ctx context.Context, userID int64) {
 		}
 		zlog.Warn().Err(err).Msg("Could not queue an account to delete; deleting it now")
 	}
-	c.detach(func() { c.finishAccountDeletion(ctx, userID) })
+	c.detach(func() {
+		if c.finishAccountDeletion(ctx, userID) {
+			c.removeDeletedFiles(ctx)
+		}
+	})
 }
 
 func (c *controller) StartAccountDeletions(ctx context.Context) {
 	if c.queue != nil {
 		go c.runAccountDeletions(ctx)
+		go c.runFileRemovals(ctx)
+	}
+}
+
+// runFileRemovals removes files whenever the worker cleared an account, apart
+// from it: one person's thousands of files must not hold up the next one's
+// deletion.
+func (c *controller) runFileRemovals(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.filesNotify:
+			c.removeDeletedFiles(ctx)
+		}
+	}
+}
+
+func (c *controller) removeDeletedFiles(ctx context.Context) {
+	if err := c.RemoveDeletedFiles(ctx); err != nil {
+		zlog.Warn().Err(err).Msg("Could not remove every file of a deleted account; tried again daily")
 	}
 }
 
 // runAccountDeletions works the queue one account at a time, until ctx ends
 // or the queue closes.
 func (c *controller) runAccountDeletions(ctx context.Context) {
+	reconnected := time.After(c.reconnectGrace)
+	held := true
 	for {
 		data, err := c.queue.Pop(ctx, accountDeletionQueueID)
 		switch {
 		case err == nil && len(data) == 8:
-			c.finishAccountDeletion(ctx, int64(binary.BigEndian.Uint64(data)))
+			userID := int64(binary.BigEndian.Uint64(data))
+			if _, here := c.deletionsHere.LoadAndDelete(userID); !here && held {
+				select {
+				case <-ctx.Done():
+					return
+				case <-reconnected:
+					held = false
+				}
+			}
+			if c.finishAccountDeletion(ctx, userID) {
+				select {
+				case c.filesNotify <- struct{}{}:
+				default:
+				}
+			}
 			continue
 		case err == nil:
 			continue
@@ -133,27 +179,25 @@ func (c *controller) runAccountDeletions(ctx context.Context) {
 	}
 }
 
-// finishAccountDeletion deletes what a deleted account left. What still fails
-// after deletionAttempts, or a shutdown cuts short, the daily job does, which
-// also runs soon after each start.
-func (c *controller) finishAccountDeletion(ctx context.Context, userID int64) {
+// finishAccountDeletion deletes what a deleted account left, but its files,
+// and reports whether it did. What still fails after deletionAttempts, or a
+// shutdown cuts short, the daily job does, which also runs soon after each
+// start.
+func (c *controller) finishAccountDeletion(ctx context.Context, userID int64) bool {
 	for attempt := 1; ; attempt++ {
 		err := c.ClearDeletedAccount(ctx, userID)
 		if err == nil {
-			break
+			return true
 		}
 		zlog.Error().Err(err).Str("user_id", monoflake.ID(userID).String()).Int("attempt", attempt).Msg("Could not delete a deleted account's data")
 		if attempt == deletionAttempts {
-			return
+			return false
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(c.deletionRetry):
 		}
-	}
-	if err := c.RemoveDeletedFiles(ctx); err != nil {
-		zlog.Warn().Err(err).Msg("Could not remove every file of a deleted account; tried again daily")
 	}
 }
 
@@ -180,22 +224,37 @@ func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) erro
 
 // RemoveDeletedFiles removes the files deleted accounts left, each with its
 // row once it is gone. One that fails keeps its row, and is tried at the next
-// call; it answers the first failure. Two at once do the same work twice, and
-// no harm.
+// call; it answers the first failure. A store that is down, or not on this
+// server, does not keep the others' files. Two at once do the same work
+// twice, and no harm.
 func (c *controller) RemoveDeletedFiles(ctx context.Context) error {
-	var after model.DeletedFile
 	var failed error
-	inARow := 0
+	for _, store := range model.FileStores {
+		if err := c.removeDeletedFilesIn(ctx, store); err != nil && failed == nil {
+			failed = err
+		}
+	}
+	return failed
+}
+
+func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) error {
+	remove := c.fileRemover(store)
+	var failed error
+	after, inARow := "", 0
 	for {
-		files, err := c.repository.ListDeletedFiles(ctx, after, deletedFilesPage)
+		files, err := c.repository.ListDeletedFiles(ctx, store, after, deletedFilesPage)
 		if err != nil {
 			return err
 		}
 		if len(files) == 0 {
 			return failed
 		}
+		if remove == nil {
+			return errNoFileStore
+		}
 		for _, f := range files {
-			err := c.removeDeletedFile(f)
+			after = f.StorageKey
+			err := remove(f.StorageKey)
 			if err == nil {
 				err = c.repository.ForgetDeletedFile(ctx, f)
 			}
@@ -210,22 +269,24 @@ func (c *controller) RemoveDeletedFiles(ctx context.Context) error {
 				return failed
 			}
 		}
-		after = files[len(files)-1]
 	}
 }
 
-func (c *controller) removeDeletedFile(f model.DeletedFile) error {
-	if f.Store == model.FileStoreAttachments {
-		return storage.RemoveAttachment(c.storage, f.StorageKey)
+// fileRemover removes a file of store by its key; nil when this server has no
+// such store.
+func (c *controller) fileRemover(store string) func(key string) error {
+	svc := map[string]storage.Service{
+		model.FileStoreAttachments: c.storage,
+		model.FileStoreSkills:      c.skillStorage,
+		model.FileStorePano:        c.panoStorage,
+		model.FileStoreHooks:       c.hookStorage,
+		model.FileStoreAvatars:     c.avatarStorage,
+	}[store]
+	if svc == nil {
+		return nil
 	}
-	store := map[string]storage.Service{
-		model.FileStoreSkills:  c.skillStorage,
-		model.FileStorePano:    c.panoStorage,
-		model.FileStoreHooks:   c.hookStorage,
-		model.FileStoreAvatars: c.avatarStorage,
-	}[f.Store]
-	if store == nil {
-		return errNoFileStore
+	if store == model.FileStoreAttachments {
+		return func(key string) error { return storage.RemoveAttachment(svc, key) }
 	}
-	return storage.Remove(store, f.StorageKey)
+	return func(key string) error { return storage.Remove(svc, key) }
 }

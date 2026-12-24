@@ -8,6 +8,7 @@ package eventbus
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 	"sync/atomic"
 )
@@ -23,9 +24,15 @@ type Event struct {
 	Scope string `json:"teamId,omitempty"`
 }
 
+// workspaceSub is a stream on one workspace, and whose it is.
+type workspaceSub struct {
+	ch     chan []byte
+	userID string
+}
+
 type Bus struct {
 	mu            sync.RWMutex
-	workspaceSubs map[int64][]chan []byte  // workspaceID → channels
+	workspaceSubs map[int64][]workspaceSub // workspaceID → channels
 	userSubs      map[string][]chan []byte // userID → channels
 	// forward takes a user's event when the user has no account stream
 	// here; unset unless cluster mode is on. Atomic: it is set while
@@ -49,7 +56,7 @@ type forwarder struct{ Forwarder }
 
 func New() *Bus {
 	return &Bus{
-		workspaceSubs: make(map[int64][]chan []byte),
+		workspaceSubs: make(map[int64][]workspaceSub),
 		userSubs:      make(map[string][]chan []byte),
 	}
 }
@@ -62,7 +69,7 @@ func (b *Bus) Subscribe(workspaceID int64, userID string) chan []byte {
 	if workspaceID == 0 {
 		b.userSubs[userID] = append(b.userSubs[userID], ch)
 	} else {
-		b.workspaceSubs[workspaceID] = append(b.workspaceSubs[workspaceID], ch)
+		b.workspaceSubs[workspaceID] = append(b.workspaceSubs[workspaceID], workspaceSub{ch, userID})
 	}
 	b.mu.Unlock()
 	return ch
@@ -120,7 +127,7 @@ func (b *Bus) Unsubscribe(workspaceID int64, userID string, ch chan []byte) {
 	} else {
 		subs := b.workspaceSubs[workspaceID]
 		for i, s := range subs {
-			if s == ch {
+			if s.ch == ch {
 				b.workspaceSubs[workspaceID] = append(subs[:i], subs[i+1:]...)
 				close(ch)
 				return
@@ -129,8 +136,9 @@ func (b *Bus) Unsubscribe(workspaceID int64, userID string, ch chan []byte) {
 	}
 }
 
-// CloseUser ends the user's account streams: their account is deleted, and a
-// stream checks its session only when it opens.
+// CloseUser ends every stream of the user's, on the account or a workspace:
+// their account is deleted, and a stream checks its session only when it
+// opens.
 func (b *Bus) CloseUser(userID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -138,6 +146,14 @@ func (b *Bus) CloseUser(userID string) {
 		close(ch)
 	}
 	delete(b.userSubs, userID)
+	for id, subs := range b.workspaceSubs {
+		b.workspaceSubs[id] = slices.DeleteFunc(subs, func(s workspaceSub) bool {
+			if s.userID == userID {
+				close(s.ch)
+			}
+			return s.userID == userID
+		})
+	}
 }
 
 // Publish sends an event to all subscribers of the given workspace and the specific user's global stream.
@@ -192,8 +208,8 @@ func (b *Bus) deliver(workspaceID int64, userID string, data []byte, transient b
 
 	// Send to specific workspace subscribers
 	if workspaceID != 0 {
-		for _, ch := range b.workspaceSubs[workspaceID] {
-			send(ch, line, transient)
+		for _, s := range b.workspaceSubs[workspaceID] {
+			send(s.ch, line, transient)
 		}
 	}
 

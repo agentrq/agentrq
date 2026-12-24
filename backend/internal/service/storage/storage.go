@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/mustafaturan/monoflake"
@@ -43,11 +44,14 @@ func (s *fallbackService) LoadRaw(id string) ([]byte, error) {
 func (s *fallbackService) Delete(id string) error {
 	// Both, always: a bucket says a key it never held is deleted.
 	err, old := s.primary.Delete(id), s.fallback.Delete(id)
-	if errors.Is(err, fs.ErrNotExist) && old == nil {
+	switch {
+	case err != nil && !holdsNone(err):
+		return err
+	case old != nil && !holdsNone(old):
+		return old
+	case old == nil:
 		return nil
 	}
-	// The primary's: the fallback often takes no key of this shape, which
-	// says nothing of whether the file is gone.
 	return err
 }
 
@@ -105,10 +109,23 @@ func Storable(key string) bool {
 // maxKey is the longest key S3 takes, in bytes.
 const maxKey = 1024
 
+// errInvalidID refuses an id no file is kept under.
+const errInvalidID err = "invalid storage id"
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+// holdsNone reports whether a delete failed because the store has no such
+// file: none is there, or none could be under that name.
+func holdsNone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, errInvalidID) || errors.Is(err, syscall.ENAMETOOLONG)
+}
+
 // Remove deletes the file at key. One that is not there is removed already;
 // any other failure is worth trying again.
 func Remove(svc Service, key string) error {
-	if err := svc.Delete(key); !errors.Is(err, fs.ErrNotExist) {
+	if err := svc.Delete(key); err != nil && !holdsNone(err) {
 		return err
 	}
 	return nil
@@ -261,10 +278,10 @@ func (s *service) fullPath(id string) (string, error) {
 // validID accepts a flat name only, on every store, so an id cannot traverse.
 func validID(id string) error {
 	if id == "" || id == "." || id == ".." {
-		return fmt.Errorf("invalid storage id")
+		return errInvalidID
 	}
 	if filepath.Base(id) != id {
-		return fmt.Errorf("invalid storage id: path traversal detected or invalid format")
+		return fmt.Errorf("%w: path traversal detected or invalid format", errInvalidID)
 	}
 	return nil
 }

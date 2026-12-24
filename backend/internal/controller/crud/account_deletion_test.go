@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/golang/mock/gomock"
@@ -54,10 +56,15 @@ func newDeletionEnv(t *testing.T) *deletionEnv {
 	c.accountDeleted = func(id int64) { e.told = append(e.told, id) }
 	c.detach = func(f func()) { f() }
 	e.c = c
-	e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), deletedFilesPage).DoAndReturn(func(_ context.Context, after model.DeletedFile, _ int) ([]model.DeletedFile, error) {
+	e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any(), deletedFilesPage).DoAndReturn(func(_ context.Context, store, after string, _ int) ([]model.DeletedFile, error) {
 		// Pages of two, whatever is asked: the caller must go on past each.
-		i := slices.Index(e.left, after) + 1
-		return slices.Clone(e.left[i:min(i+2, len(e.left))]), nil
+		var page []model.DeletedFile
+		for _, f := range e.left {
+			if f.Store == store && f.StorageKey > after && len(page) < 2 {
+				page = append(page, f)
+			}
+		}
+		return page, nil
 	}).AnyTimes()
 	return e
 }
@@ -82,8 +89,8 @@ func gitlabRow(t *testing.T) *model.GitLabConnection {
 
 func oneOfEachFile() []model.DeletedFile {
 	return []model.DeletedFile{
-		{Store: model.FileStoreAttachments, StorageKey: "w-1/2/f"}, {Store: model.FileStoreAvatars, StorageKey: "a"},
-		{Store: model.FileStoreHooks, StorageKey: "h"}, {Store: model.FileStorePano, StorageKey: "p"}, {Store: model.FileStoreSkills, StorageKey: "s"},
+		{Store: model.FileStoreAttachments, StorageKey: "w-1/2/f"}, {Store: model.FileStoreSkills, StorageKey: "s"},
+		{Store: model.FileStorePano, StorageKey: "p"}, {Store: model.FileStoreHooks, StorageKey: "h"}, {Store: model.FileStoreAvatars, StorageKey: "a"},
 	}
 }
 
@@ -131,6 +138,10 @@ func TestDeleteAccount(t *testing.T) {
 	e.c.machines = machine.NewRegistry("one")
 	q.pops = []fakePop{{data: account(testUserID)}, {err: fq.ErrClosed}}
 	e.c.runAccountDeletions(context.Background())
+	if len(e.files.keys) != 0 || len(e.c.filesNotify) != 1 {
+		t.Errorf("the worker removed %v itself, and woke the files' %d times: the next account waits for them", e.files.keys, len(e.c.filesNotify))
+	}
+	e.c.removeDeletedFiles(context.Background())
 	for want, got := range map[string][]string{"w-1/2/f f": {strings.Join(e.files.keys, " ")}, "s": e.skills.keys, "p": e.pano.keys, "h": e.hooks.keys, "a": e.avatars.keys, "r1": e.gitlab.revoked} {
 		if !slices.Equal(got, []string{want}) {
 			t.Errorf("removed %v, want %s", got, want)
@@ -156,10 +167,13 @@ func TestDeleteAccount_WithoutAQueue(t *testing.T) {
 				<-release
 				return model.DeletedAccount{}, nil
 			})
-			e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ model.DeletedFile, _ int) ([]model.DeletedFile, error) {
-				done <- ctx.Err()
+			e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _, _ string, _ int) ([]model.DeletedFile, error) {
+				select {
+				case done <- ctx.Err():
+				default: // each store fails
+				}
 				return nil, errDBDown
-			})
+			}).Times(len(model.FileStores))
 			ctx, cancel := context.WithCancel(context.Background())
 			if err := c.DeleteAccount(ctx, confirmed); err != nil {
 				t.Fatal(err)
@@ -191,7 +205,9 @@ func TestAccountDeletionWorker(t *testing.T) {
 		{err: fq.ErrClosed},
 	}}
 	e.c.queue = q
+	e.c.reconnectGrace = time.Millisecond
 	e.c.deletionNotify <- struct{}{}
+	e.c.filesNotify <- struct{}{} // a wake already waiting is enough
 	e.c.runAccountDeletions(context.Background())
 	if len(q.pops) != 0 {
 		t.Errorf("stopped with %d left", len(q.pops))
@@ -200,25 +216,60 @@ func TestAccountDeletionWorker(t *testing.T) {
 	defer cancel()
 	e.c.runAccountDeletions(ctx)
 
-	// Started, it is the same worker; without a queue there is none.
+	// Started, it is the same worker, and removes the files behind it;
+	// without a queue there is none.
+	e.left = oneOfEachFile()[:1]
 	done := make(chan struct{})
-	e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), int64(8), gomock.Any()).DoAndReturn(func(context.Context, int64, time.Time) (model.DeletedAccount, error) {
+	e.repo.EXPECT().ForgetDeletedFile(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, model.DeletedFile) error {
 		close(done)
-		return model.DeletedAccount{}, entity.ErrNotFound
+		return nil
 	})
-	started := &fakeFQ{pops: []fakePop{{data: account(8)}, {err: fq.ErrClosed}}}
-	e.c.queue = started
-	e.c.StartAccountDeletions(context.Background())
+	e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), int64(8), gomock.Any()).Return(model.DeletedAccount{}, entity.ErrNotFound)
+	<-e.c.filesNotify
+	e.c.queue = &fakeFQ{pops: []fakePop{{data: account(8)}, {err: fq.ErrClosed}}}
+	started, stop := context.WithCancel(context.Background())
+	e.c.StartAccountDeletions(started)
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the worker did not start")
+		t.Fatal("the workers did not start")
 	}
+	stop()
 	e.c.queue = nil
 	e.c.StartAccountDeletions(context.Background())
 }
 
-// A failure is tried again, then left to the daily job, its files with it.
+// An account queued before a restart waits for its machines to come back, as
+// none can be told to stop its agents before; one queued since does not.
+func TestAccountDeletionWorker_WaitsForMachinesAfterARestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newDeletionEnv(t)
+		start := time.Now()
+		cleared := map[int64]time.Duration{}
+		e.repo.EXPECT().ClearDeletedAccount(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, id int64, _ time.Time) (model.DeletedAccount, error) {
+			cleared[id] = time.Since(start)
+			return model.DeletedAccount{}, nil
+		}).AnyTimes()
+		q := &fakeFQ{}
+		e.c.queue = q
+		e.c.queueAccountDeletion(context.Background(), 1)
+		q.pops = []fakePop{{data: account(1)}, {data: account(2)}, {data: account(3)}, {err: fq.ErrClosed}}
+		e.c.runAccountDeletions(context.Background())
+		if want := map[int64]time.Duration{1: 0, 2: reconnectGrace, 3: reconnectGrace}; !maps.Equal(cleared, want) {
+			t.Errorf("cleared after %v, want %v", cleared, want)
+		}
+		// A shutdown does not wait: the daily job finds the account.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		q.pops = []fakePop{{data: account(4)}}
+		e.c.runAccountDeletions(ctx)
+		if _, ok := cleared[4]; ok {
+			t.Error("cleared before its machines were back")
+		}
+	})
+}
+
+// A failure is tried again, then left to the daily job.
 func TestFinishAccountDeletion_TriesAgain(t *testing.T) {
 	for failures, want := range map[int]int{1: 2, deletionAttempts: deletionAttempts} {
 		e := newMachineTelemetryEnv(t)
@@ -231,14 +282,9 @@ func TestFinishAccountDeletion_TriesAgain(t *testing.T) {
 			}
 			return model.DeletedAccount{}, nil
 		}).AnyTimes()
-		listed := 0
-		e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, model.DeletedFile, int) ([]model.DeletedFile, error) {
-			listed++
-			return nil, nil
-		}).AnyTimes()
-		c.finishAccountDeletion(context.Background(), testUserID)
-		if tries != want || (listed == 1) != (failures < deletionAttempts) {
-			t.Errorf("%d failures: tried %d times, want %d; files looked at %d times", failures, tries, want, listed)
+		done := c.finishAccountDeletion(context.Background(), testUserID)
+		if tries != want || done != (failures < deletionAttempts) {
+			t.Errorf("%d failures: tried %d times, want %d; done %v", failures, tries, want, done)
 		}
 	}
 	// A shutdown does not wait for the next try.
@@ -250,7 +296,9 @@ func TestFinishAccountDeletion_TriesAgain(t *testing.T) {
 		cancel()
 		return model.DeletedAccount{}, errDBDown
 	})
-	c.finishAccountDeletion(ctx, testUserID)
+	if c.finishAccountDeletion(ctx, testUserID) {
+		t.Error("a deletion cut short counts as done")
+	}
 }
 
 func TestRemoveDeletedFiles_KeepsWhatFails(t *testing.T) {
@@ -261,7 +309,7 @@ func TestRemoveDeletedFiles_KeepsWhatFails(t *testing.T) {
 	e.c.panoStorage = nil // not on this server
 	var forgotten []model.DeletedFile
 	e.forgetting(&forgotten)
-	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, down) {
+	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, errNoFileStore) {
 		t.Errorf("err = %v, want the first failure", err)
 	}
 	if want := []model.DeletedFile{e.left[0], e.left[1], e.left[4]}; !slices.Equal(forgotten, want) {
@@ -281,8 +329,16 @@ func TestRemoveDeletedFiles_StopsWhenTheStoreIsDown(t *testing.T) {
 		e.left = append(e.left, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: key})
 		e.skills.fail[key] = down
 	}
+	// The other stores' files go all the same.
+	pano := model.DeletedFile{Store: model.FileStorePano, StorageKey: "p"}
+	e.left = append(e.left, pano)
+	var forgotten []model.DeletedFile
+	e.forgetting(&forgotten)
 	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, down) || len(e.skills.keys) != deletedFilesGiveUp {
 		t.Errorf("tried %d files, %v; want it to stop at %d", len(e.skills.keys), err, deletedFilesGiveUp)
+	}
+	if !slices.Equal(forgotten, []model.DeletedFile{pano}) {
+		t.Errorf("forgot %v, want the pano file: only one store is down", forgotten)
 	}
 }
 

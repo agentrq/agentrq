@@ -30,6 +30,8 @@ type fakeRepo struct {
 	deletedAt map[int64]time.Time
 	fail      map[string]error
 	purged    []int64
+	// uncleared are the accounts whose data is still there.
+	uncleared []int64
 	// goneFirst is an account another instance purges between the list and
 	// the purge.
 	goneFirst int64
@@ -50,6 +52,12 @@ func (r *fakeRepo) ListAccountsDeletedSince(_ context.Context, since time.Time) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.list(func(at time.Time) bool { return !at.Before(since) }), r.fail["since"]
+}
+
+func (r *fakeRepo) ListAccountsToClear(_ context.Context, since time.Time) ([]int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append(r.list(func(at time.Time) bool { return !at.Before(since) }), r.uncleared...), r.fail["clear"]
 }
 
 func (r *fakeRepo) ListAccountsDeletedBefore(_ context.Context, before time.Time) ([]int64, error) {
@@ -143,7 +151,7 @@ func TestHas(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
-	r := &fakeRepo{goneFirst: 3, deletedAt: map[int64]time.Time{
+	r := &fakeRepo{goneFirst: 3, uncleared: []int64{7}, deletedAt: map[int64]time.Time{
 		1: ago(400 * day), 2: ago(365 * day), 3: ago(500 * day), 4: ago(364 * day), 5: ago(day), 6: ago(7 * day), 7: ago(8 * day), 8: ago(600 * day),
 	}}
 	logs := captureLog(t)
@@ -161,8 +169,8 @@ func TestRun(t *testing.T) {
 		return errDown
 	}}
 	c.Run(context.Background(), work)
-	if !slices.Equal(cleared, []int64{5, 6, 1, 2, 3, 8}) {
-		t.Errorf("cleared %v, want those deleted in the last week, then each to purge", cleared)
+	if !slices.Equal(cleared, []int64{5, 6, 7, 1, 2, 3, 8}) {
+		t.Errorf("cleared %v, want those deleted in the last week, the one never cleared, then each to purge", cleared)
 	}
 	if removed != len(cleared) {
 		t.Errorf("the files were removed after %d accounts were cleared, want them last: clearing finds more", removed)
@@ -176,7 +184,7 @@ func TestRun(t *testing.T) {
 	}
 
 	// One that fails does not stop the others, nor does a failed listing.
-	r.purged, r.fail = nil, map[string]error{"purge": errDown, "since": errDown}
+	r.purged, r.fail = nil, map[string]error{"purge": errDown, "clear": errDown}
 	c.Run(context.Background(), work)
 	if !slices.Equal(r.purged, []int64{2}) {
 		t.Errorf("purged %v past a failure, want 2", r.purged)

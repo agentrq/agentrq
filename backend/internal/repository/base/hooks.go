@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"database/sql"
 	"reflect"
 	"time"
 
@@ -116,9 +117,9 @@ func runHooks[F any](fs []F, call func(F) error) error {
 // change runs fn in a transaction whose hooks may queue work with
 // addon.AfterCommit: it runs once the transaction commits, never if it rolls
 // back. Inside another change, it waits for that one to commit too.
-func (r *repository) change(ctx context.Context, fn func(tx *gorm.DB) error) error {
+func (r *repository) change(ctx context.Context, fn func(tx *gorm.DB) error, opts ...*sql.TxOptions) error {
 	ctx, done := addon.WithAfterCommit(ctx)
-	err := r.conn(ctx).Transaction(fn)
+	err := r.conn(ctx).Transaction(fn, opts...)
 	done(err)
 	return err
 }

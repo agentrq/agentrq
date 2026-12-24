@@ -205,6 +205,11 @@ type (
 		// deletionRetry is how long it waits after a failure.
 		deletionNotify chan struct{}
 		deletionRetry  time.Duration
+		reconnectGrace time.Duration
+		// deletionsHere are the accounts queued since this process started,
+		// and filesNotify wakes the worker removing their files.
+		deletionsHere sync.Map
+		filesNotify   chan struct{}
 		// detach runs work a request does not wait for; a test waits.
 		detach func(func())
 	}
@@ -259,6 +264,8 @@ func New(p Params) Controller {
 		machines:         p.Machines,
 		deletionNotify:   make(chan struct{}, 1),
 		deletionRetry:    deletionRetry,
+		reconnectGrace:   reconnectGrace,
+		filesNotify:      make(chan struct{}, 1),
 		detach:           func(f func()) { go f() },
 	}
 }

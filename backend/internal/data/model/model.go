@@ -771,6 +771,9 @@ type (
 		// after. Being gorm's type, it keeps a deleted account out of every
 		// query that does not ask for it with Unscoped.
 		DeletedAt gorm.DeletedAt `gorm:"index:idx_users_deleted_at"`
+		// ClearedAt is when everything else of a deleted account was last
+		// deleted; null while that has yet to finish.
+		ClearedAt *time.Time
 	}
 
 	// SlackWorkspaceLink stores the Slack channel assigned to a workspace.

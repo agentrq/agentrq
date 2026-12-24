@@ -8,12 +8,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
@@ -101,14 +103,17 @@ func tablesCleared(t *testing.T, db *gorm.DB) (cleared, kept []string) {
 // filesLeft are the files still to remove, as "store key", in order.
 func filesLeft(t *testing.T, r Repository) []string {
 	t.Helper()
-	files, err := r.ListDeletedFiles(context.Background(), model.DeletedFile{}, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var got []string
-	for _, f := range files {
-		got = append(got, f.Store+" "+f.StorageKey)
+	for _, store := range model.FileStores {
+		files, err := r.ListDeletedFiles(context.Background(), store, "", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			got = append(got, f.Store+" "+f.StorageKey)
+		}
 	}
+	slices.Sort(got)
 	return got
 }
 
@@ -435,36 +440,115 @@ func TestUsersTableUpgrades(t *testing.T) {
 	})
 }
 
-// Files are listed a page at a time past the last, and forgotten one by one.
+// Files are listed a store and a page at a time past the last, and forgotten
+// one by one.
 func TestDeletedFiles(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		ctx := context.Background()
-		for _, f := range []model.DeletedFile{{Store: "b", StorageKey: "1"}, {Store: "a", StorageKey: "2"}, {Store: "a", StorageKey: "1"}} {
+		for _, f := range []model.DeletedFile{{Store: "pano", StorageKey: "1"}, {Store: "skills", StorageKey: "3"}, {Store: "skills", StorageKey: "2"}, {Store: "skills", StorageKey: "1"}} {
 			f.CreatedAt = dbT0
 			mustCreate(t, db, &f)
 		}
-		page, err := r.ListDeletedFiles(ctx, model.DeletedFile{}, 2)
-		if err != nil || len(page) != 2 {
+		page, err := r.ListDeletedFiles(ctx, "skills", "", 2)
+		if err != nil || len(page) != 2 || page[1].StorageKey != "2" {
 			t.Fatalf("first page %+v, %v", page, err)
 		}
-		next, err := r.ListDeletedFiles(ctx, page[1], 2)
-		if err != nil || len(next) != 1 || next[0].Store != "b" {
+		next, err := r.ListDeletedFiles(ctx, "skills", "2", 2)
+		if err != nil || len(next) != 1 || next[0].StorageKey != "3" {
 			t.Errorf("next page %+v, %v", next, err)
 		}
 		if err := r.ForgetDeletedFile(ctx, page[0]); err != nil {
 			t.Fatal(err)
 		}
-		if got := filesLeft(t, r); !slices.Equal(got, []string{"a 2", "b 1"}) {
+		if got := filesLeft(t, r); !slices.Equal(got, []string{"pano 1", "skills 2", "skills 3"}) {
 			t.Errorf("left %v", got)
 		}
 	})
 }
 
+// An account whose data was never deleted is listed however long ago it was,
+// until it is; one deleted lately is, either way; and one not deleted never.
+func TestListAccountsToClear(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		mustCreate(t, db, &model.User{ID: 1, Email: "active"}, &model.User{ID: 2, Email: "old"}, &model.User{ID: 3, Email: "lately"})
+		if err := r.DeleteAccount(ctx, 2, dbT0.AddDate(-1, 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := deleteWhole(r, 3, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		if ids, err := r.ListAccountsToClear(ctx, dbT0); err != nil || !slices.Equal(ids, []int64{2, 3}) {
+			t.Errorf("to clear: %v, %v; want the one never cleared too", ids, err)
+		}
+		if _, err := r.ClearDeletedAccount(ctx, 2, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		if ids, err := r.ListAccountsToClear(ctx, dbT0); err != nil || !slices.Equal(ids, []int64{3}) {
+			t.Errorf("to clear after it was: %v, %v", ids, err)
+		}
+	})
+}
+
+// A task written while its account is cleared, after the files were listed,
+// must not go without its file: it stays for the next clear, or its file is
+// listed with it.
+func TestClearDeletedAccount_KeepsTheFileOfALateTask(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has one writer")
+		}
+		migrateAll(t, db)
+		ctx := context.Background()
+		mustCreate(t, db, &model.User{ID: 10, Email: "a"}, &model.Workspace{ID: 100, UserID: 10})
+		if err := r.DeleteAccount(ctx, 10, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		late := false
+		if err := db.Callback().Delete().Before("gorm:delete").Register("test:late", func(tx *gorm.DB) {
+			if late {
+				return
+			}
+			late = true
+			if err := db.Session(&gorm.Session{NewDB: true}).Create(&model.Task{ID: 7, UserID: 10, WorkspaceID: 100, Attachments: datatypes.JSON(`[{"id":"f1"}]`)}).Error; err != nil {
+				t.Error(err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if _, err := r.ClearDeletedAccount(ctx, 10, dbT0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := filesLeft(t, r); !late || !slices.Equal(got, []string{"attachments " + storage.AttachmentKey(100, 7, "f1")}) {
+			t.Errorf("files to remove %v, want the late task's", got)
+		}
+		if n := countRows(db, &model.Task{}, "1 = 1"); n != 0 {
+			t.Errorf("%d tasks left", n)
+		}
+	})
+}
+
+func TestWrittenMeanwhile(t *testing.T) {
+	for want, errs := range map[bool][]error{
+		true:  {gorm.ErrForeignKeyViolated, &pgconn.PgError{Code: "40001"}, fmt.Errorf("commit: %w", &pgconn.PgError{Code: "40P01"})},
+		false: {nil, errInjected, &pgconn.PgError{Code: "23505"}},
+	} {
+		for _, err := range errs {
+			if got := writtenMeanwhile(err); got != want {
+				t.Errorf("writtenMeanwhile(%v) = %v", err, got)
+			}
+		}
+	}
+}
+
 // An agent at work when its account is deleted cannot make the deletion
 // fail: a write refused by a foreign key is tried again, not forever.
 func TestClearDeletedAccount_TriesAgainBehindAWorkingAgent(t *testing.T) {
-	for refusals, want := range map[int]error{2: nil, 3: gorm.ErrForeignKeyViolated} {
+	for refusals, want := range map[int]error{clearAttempts - 1: nil, clearAttempts: gorm.ErrForeignKeyViolated} {
 		db, r := crudDB(t)
 		migrateAll(t, db)
 		seedAccount(t, db, delUser, "a")
@@ -510,7 +594,8 @@ func TestClearDeletedAccount_WhileAnAgentWrites(t *testing.T) {
 				default:
 				}
 				_ = db.Create(&model.Message{ID: id, TaskID: id%50 + 1, UserID: 10}).Error
-				if id == 1020 {
+				time.Sleep(10 * time.Millisecond)
+				if id == 1005 {
 					close(started)
 				}
 			}

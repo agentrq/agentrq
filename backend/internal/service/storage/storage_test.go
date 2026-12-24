@@ -359,9 +359,15 @@ func TestRemove(t *testing.T) {
 	if _, err := old.LoadRaw("legacy"); err == nil {
 		t.Error("the file kept flat is still there")
 	}
+	if err := Remove(primary, strings.Repeat("a", 300)); err != nil {
+		t.Errorf("a name no disk takes: %v, want it gone", err)
+	}
 	down := &failingStore{err: errors.New("bucket down")}
 	for name, err := range map[string]error{
 		"Remove": Remove(down, "k"), "RemoveAttachment": RemoveAttachment(down, "k"), "with a fallback": Remove(WithFallback(down, old), key),
+		// Its copy is still there, whatever the bucket says.
+		"the fallback behind a bucket": Remove(WithFallback(&failingStore{}, down), key),
+		"the fallback behind a disk":   Remove(WithFallback(primary, down), key),
 	} {
 		if !errors.Is(err, down.err) {
 			t.Errorf("%s = %v, want the store's own failure", name, err)
