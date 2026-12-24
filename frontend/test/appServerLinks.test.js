@@ -13,7 +13,7 @@ import { createPinia } from 'pinia'
 import { usePlatformStore } from '../src/stores/platformStore'
 
 const route = vi.hoisted(() => ({ params: { id: 'w1' }, path: '/workspaces/w1', fullPath: '/workspaces/w1', query: {}, meta: {}, matched: [] }))
-const router = vi.hoisted(() => ({ push: vi.fn(), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route } }))
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route }, options: { history: { location: '/' } } }))
 vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => router,

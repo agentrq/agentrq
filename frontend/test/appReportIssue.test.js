@@ -12,7 +12,7 @@ import { createApp, h, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 const route = vi.hoisted(() => ({ params: { id: 'w1' }, path: '/workspaces/w1', fullPath: '/workspaces/w1', query: {}, meta: {}, matched: [] }))
-const router = vi.hoisted(() => ({ push: () => {}, replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route } }))
+const router = vi.hoisted(() => ({ push: () => {}, replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route }, options: { history: { location: '/' } } }))
 vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => router,

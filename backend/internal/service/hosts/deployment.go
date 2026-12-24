@@ -176,6 +176,9 @@ func (d Deployment) LicenseDomain() string {
 	return strings.ToLower(d.Domain)
 }
 
+// AppInDomain reports whether the web app's host is the domain or under it.
+func (d Deployment) AppInDomain() bool { return d.inDomain(d.baseHost()) }
+
 // DefaultAppURL is the web app's at its region's host, for a deployment in a
 // region that was given no BaseURL; none for any other.
 func (d Deployment) DefaultAppURL() string {

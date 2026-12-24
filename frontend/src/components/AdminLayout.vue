@@ -121,14 +121,17 @@ const license = ref(null)
 const licenseProblem = computed(() => ['missing', 'invalid', 'expired', 'otherServer'].includes(license.value?.status))
 
 // Until an admin has chosen the license, setup comes before every other page.
-onMounted(async () => {
+async function loadLicense() {
   try {
     license.value = await fetchAdminLicense()
   } catch {
     return // the page says what went wrong with its own calls
   }
   if (license.value?.setupRequired && route.path !== SETUP) router.replace(SETUP)
-})
+}
+onMounted(loadLicense)
+// For a page that changed the license: it takes effect at once.
+defineExpose({ loadLicense })
 
 async function signOut() {
   emit('sign-out')

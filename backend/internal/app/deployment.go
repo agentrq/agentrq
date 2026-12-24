@@ -87,12 +87,17 @@ func newLicense(cfg Config, d hosts.Deployment) license.Service {
 }
 
 // licenseNames are the names a key may give the server at d: its web app's
-// host and, in a region, its hosts and the domain: one key covers every
-// region, and one from before the regions, for the app's host with none, still
-// holds in the home region. The server checks its own key against them, and
-// gives add-ons the same list (addon.Host.LicenseNames) to check theirs.
+// host and the domain, so that one key covers the reverse proxy and every
+// server behind it. With no region the domain counts only while the web app is
+// in it. In a region its hosts count too: a key from before the regions, for
+// the app's host with none, still holds in the home region. The server checks
+// its own key against them, and gives add-ons the same list
+// (addon.Host.LicenseNames) to check theirs.
 func licenseNames(d hosts.Deployment) []string {
 	if d.Region == "" {
+		if d.AppInDomain() {
+			return license.Names(d.AppURL(), d.Domain)
+		}
 		return license.Names(d.AppURL())
 	}
 	return license.Names(d.AppURL(), append(d.OwnHosts(), d.Domain)...)

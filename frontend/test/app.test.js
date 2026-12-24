@@ -338,6 +338,22 @@ describe('createAgentRQApp', () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
+  // Where the admin saves the key that unlocks the server.
+  it.each(['/admin/login', '/admin/config'])('leaves %s open when a call meets the lock, on screen or still opening', async (path) => {
+    const history = createMemoryHistory()
+    history.replace(path)
+    const { router } = createAgentRQApp({ history })
+    const replace = vi.spyOn(router, 'replace')
+    window.dispatchEvent(new CustomEvent('agentrq:license-locked'))
+    expect(router.currentRoute.value.matched).toHaveLength(0)
+    expect(replace).not.toHaveBeenCalled()
+
+    await router.push(path)
+    window.dispatchEvent(new CustomEvent('agentrq:license-locked'))
+    expect(replace).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe(path)
+  })
+
   it('records the platform it was created for', () => {
     const { pinia } = createAgentRQApp({ history: createMemoryHistory(), platform: 'desktop' })
 

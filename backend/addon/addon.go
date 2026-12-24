@@ -119,8 +119,8 @@ type Host struct {
 	Domain string
 	// LicenseNames are the names a license key's serverName must equal one
 	// of, the very names the server checks its own key against: its web app's
-	// host and, in a region, the region's hosts and Domain. Each is lowercase,
-	// with no port, and there once.
+	// host, Domain when that host is in it, and, in a region, always Domain
+	// and the region's hosts. Each is lowercase, with no port, and there once.
 	LicenseNames []string
 	// LicenseKey is the server's own license key, as its admin saved it:
 	// the key an add-on whose own key is empty checks instead.

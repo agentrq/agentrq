@@ -147,6 +147,24 @@ func TestLicenseDomain(t *testing.T) {
 	}
 }
 
+func TestAppInDomain(t *testing.T) {
+	for _, tt := range []struct {
+		domain, baseURL string
+		want            bool
+	}{
+		{"Example.com", "https://app.EXAMPLE.com:8443/x", true},
+		{"example.com", "https://example.com", true},
+		{"example.com", "https://notexample.com", false},
+		{"example.com", "https://agents.example.org", false},
+		{"example.com", "://", false},
+		{"", "https://example.com", false},
+	} {
+		if got := (Deployment{Domain: tt.domain, BaseURL: tt.baseURL}).AppInDomain(); got != tt.want {
+			t.Errorf("%q in %q = %v, want %v", tt.baseURL, tt.domain, got, tt.want)
+		}
+	}
+}
+
 func TestDefaultAppURL(t *testing.T) {
 	for _, tt := range []struct {
 		d    Deployment
