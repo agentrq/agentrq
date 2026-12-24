@@ -168,7 +168,7 @@ func TestNewFailures(t *testing.T) {
 		"Postgres 13": {stubRepository{version: 130022}, "cluster: cluster mode needs Postgres 14 or later; this server is 130022", ErrServerTooOld},
 		"no tables":   {stubRepository{version: 140000, migrate: errFlaky}, "cluster: create the membership tables: flaky: refused", ErrCreateTables},
 		"no beat":     {stubRepository{version: 140000, beatErr: errFlaky}, "cluster: the first heartbeat: flaky: refused", ErrFirstHeartbeat},
-		"a taken id":  {stubRepository{version: 140000}, `cluster: another live instance uses the instance id "x1": give every instance its own idgen.node (MONOFLAKE_NODE), and its own cluster.instanceId (AGENTRQ_INSTANCE_ID) if one is set`, ErrIDInUse},
+		"a taken id":  {stubRepository{version: 140000}, `cluster: another live instance uses the instance id "x1": give every instance its own idgen.node (AGENTRQ_NODE_ID), and its own cluster.instanceId (AGENTRQ_INSTANCE_ID) if one is set`, ErrIDInUse},
 	} {
 		if err := start(c.r); err == nil || err.Error() != c.want || !errors.Is(err, c.is) {
 			t.Errorf("%s: %v", name, err)

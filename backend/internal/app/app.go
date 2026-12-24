@@ -143,11 +143,11 @@ type (
 			} `yaml:"github"`
 			// APIJWTSecret signs a person's session; MCPJWTSecret what agents
 			// and MCP clients hold.
-			APIJWTSecret      string `yaml:"apiJwtSecret"`
-			MCPJWTSecret      string `yaml:"mcpJwtSecret"`
-			RootAccessToken   string `yaml:"rootAccessToken"`
-			RootLoginEnabled  bool   `yaml:"rootLoginEnabled"`
-			WorkspaceTokenKey string `yaml:"workspaceTokenKey"`
+			APIJWTSecret         string `yaml:"apiJwtSecret"`
+			MCPJWTSecret         string `yaml:"mcpJwtSecret"`
+			RootAccessToken      string `yaml:"rootAccessToken"`
+			RootLoginEnabled     bool   `yaml:"rootLoginEnabled"`
+			SecretsEncryptionKey string `yaml:"secretsEncryptionKey"`
 			// Hosts besides baseUrl's a sign-in may return to via redirect_url.
 			AllowedRedirectDomains handlerapi.RedirectDomains `yaml:"allowedRedirectDomains"`
 			// OAuth2Providers are sign-in providers besides Google and GitHub.
@@ -311,6 +311,7 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("network.trustedProxies: %w", err)
 	}
 	warnCloudflareToken()
+	warnOldEnv()
 	certStore, err := newCertStore(cfg.SSL.S3)
 	if err != nil {
 		return nil, err
@@ -517,7 +518,7 @@ func New(cfg Config) (*App, error) {
 	// once it exists.
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
-		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.WorkspaceTokenKey,
+		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey,
 	}
 	addOns, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
 	if err != nil {
@@ -555,7 +556,7 @@ func New(cfg Config) (*App, error) {
 		SkillImport:      skillimport.New(cfg.GitLabApp.Host),
 		GitHubApp:        githubapp.New(cfg.GitHubApp),
 		GitLabApp:        gitlabapp.New(cfg.GitLabApp, cfg.App.BaseURL),
-		TokenKey:         cfg.Auth.WorkspaceTokenKey,
+		TokenKey:         cfg.Auth.SecretsEncryptionKey,
 		TaskAgents:       taskAgentCtrl,
 		GitSync:          gitsync.New(),
 		GitQueue:         gitQueue,
@@ -586,7 +587,7 @@ func New(cfg Config) (*App, error) {
 		PubSub:     pubsubSvc,
 		// Off, an account's own hooks can be neither registered nor run.
 		AllowUserHooks:    hookSettings.AllowUserHooks,
-		TokenKey:          cfg.Auth.WorkspaceTokenKey,
+		TokenKey:          cfg.Auth.SecretsEncryptionKey,
 		BaseURL:           cfg.App.BaseURL,
 		DeliveryRetention: hookSettings.DeliveryRetention,
 		OnLabelRead:       clusterStats.HookLabelReads(),
@@ -716,7 +717,7 @@ func New(cfg Config) (*App, error) {
 		MCPManager: mcpManager,
 		PubSub:     pubsubSvc,
 		TokenSvc:   tokenSvc,
-		TokenKey:   cfg.Auth.WorkspaceTokenKey,
+		TokenKey:   cfg.Auth.SecretsEncryptionKey,
 		BaseURL:    cfg.App.BaseURL,
 	})
 	if err := slackCtrl.Start(context.Background()); err != nil {
@@ -1156,7 +1157,7 @@ func idgenNodeFor(configured uint16, interfaces func() ([]net.Interface, error))
 	}
 	node, err := idgen.NodeFromMAC(interfaces)
 	if err != nil {
-		zlog.Warn().Err(err).Msg("idgen: no node id is configured and none could be derived; using 1, so set MONOFLAKE_NODE when running several instances")
+		zlog.Warn().Err(err).Msg("idgen: no node id is configured and none could be derived; using 1, so set AGENTRQ_NODE_ID when running several instances")
 		return 1
 	}
 	zlog.Info().Uint16("node", node).Msg("idgen: node id derived from the MAC address")

@@ -2,17 +2,20 @@
 
 - **After the first start the database wins over yaml and env vars.** `app.Load`
   seeds each block of base.yaml into `_app_configurations` (encrypted with
-  `auth.workspaceTokenKey`) only when its row is missing, then lays the rows
+  `auth.secretsEncryptionKey`) only when its row is missing, then lays the rows
   over yaml. A new env var default does nothing on a server already running;
   a new *field* is added to the stored row with its yaml value at the next
   start, and a field removed from yaml is dropped from it, so the admin page
   lists exactly what the server reads.
+- **A renamed env var keeps its old name working** (`config.renamedEnv`), and
+  two different values stop the start. A renamed *stored* field also needs its
+  rows rewritten before `reconcile`, which drops the old field and its value.
 - **A new block or setting needs no admin page work**: it is seeded and shows
   on `/admin/config`, whose forms are built from the stored JSON. A new
   startup check goes in `checkConfig` too, or an admin save can stop the next
   start.
 - Env-only, never stored: `postgres`, `sqlite`, `idgen` (`envOnlyBlocks`) and
-  `auth.rootAccessToken`, `auth.workspaceTokenKey`, `mcp.host`, `regions.current`,
+  `auth.rootAccessToken`, `auth.secretsEncryptionKey`, `mcp.host`, `regions.current`,
   `regions.home` (`envOnlyFields`). The admin pages show the last three.
   `mcp.host` is env-only because the cluster proxy hands it to every
   instance: a stored value would outlive a change there.

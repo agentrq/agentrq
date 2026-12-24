@@ -43,7 +43,7 @@ Open **http://localhost:2026** in your browser.
 | `AGENTRQ_REGION` | Optional. This server's region, such as `us`: it is then served at `us.app.<domain>` and `us.mcp.<domain>`; leave `AGENTRQ_BASE_URL` unset. See [Regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#regions-optional) |
 | `AGENTRQ_REGION_HOME` | Optional. `true` in the one region that also answers at `app.<domain>` and `mcp.<domain>` |
 | `AGENTRQ_AUTH_JWT_SECRET` | Secret for signing session JWTs — use a random 32+ character string |
-| `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` | AES-256-GCM key for MCP token encryption — must be **exactly 32 bytes** |
+| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | AES-256-GCM key for the secrets the server stores — must be **exactly 32 bytes**, and never change. `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |
 
@@ -139,7 +139,7 @@ AGENTRQ_SQLITE_ENABLED=true
 AGENTRQ_SQLITE_DSN=./_storage/agentrq.db
 
 AGENTRQ_AUTH_JWT_SECRET=CHANGE-ME-TO-A-LONG-RANDOM-SECRET-32-CHARS-MIN
-AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
+AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME-ROOT-TOKEN
 

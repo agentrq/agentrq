@@ -200,7 +200,7 @@ serves, and the signed calls it accepts.
 - **Node leases** (`controller/nodelease` on `repository/nodelease`; `app`
   only claims before `idgen.New`, starts, and releases at shutdown), on
   Postgres only: every host runs the same config, so `idgen.node`
-  (`MONOFLAKE_NODE`) is optional.
+  (`AGENTRQ_NODE_ID`) is optional.
   - Unset, the instance leases a number from the logged
     `cluster_node_leases` before `idgen.New`; set, it registers exactly that
     one, `pinned`, and is refused while another holder has it live or in

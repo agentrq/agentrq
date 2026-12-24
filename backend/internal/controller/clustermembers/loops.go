@@ -94,7 +94,7 @@ func (ms *membership) beat(ctx context.Context) error {
 	case errors.Is(err, ErrInstanceIDTaken):
 		// Its row went stale, and another instance took the id: beat no more
 		// over it, and let the watchdog fence this one.
-		zlog.Error().Str("instance", ms.self.ID).Msg("[cluster] another live instance took this instance id: fencing; give every instance its own idgen.node (MONOFLAKE_NODE)")
+		zlog.Error().Str("instance", ms.self.ID).Msg("[cluster] another live instance took this instance id: fencing; give every instance its own idgen.node (AGENTRQ_NODE_ID)")
 		return err
 	case err != nil:
 		zlog.Warn().Err(err).Msg("[cluster] a heartbeat failed")

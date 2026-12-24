@@ -28,7 +28,11 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-const testTokenKey = "0123456789abcdef0123456789abcdef"
+const (
+	testTokenKey = "0123456789abcdef0123456789abcdef"
+	newKeyEnv    = "AGENTRQ_SECRETS_ENCRYPTION_KEY"
+	oldKeyEnv    = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY"
+)
 
 // bundledConfig reads the server's own base.yaml with the env set.
 func bundledConfig(t *testing.T) config.Service {
@@ -111,7 +115,7 @@ func freshDatabase(t *testing.T, parts map[string]string) string {
 func setConfigEnv(t *testing.T) {
 	t.Setenv("ENV", "development")
 	t.Setenv("AGENTRQ_AUTH_JWT_SECRET", "jwt-from-env")
-	t.Setenv("AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", testTokenKey)
+	t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", testTokenKey)
 	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", "root-1")
 	t.Setenv("AGENTRQ_SMTP_HOST", "smtp-from-env")
 }
@@ -185,8 +189,40 @@ func TestLoadStoresTheConfigThenPrefersIt(t *testing.T) {
 			if cfg.SMTP.Host != "smtp-from-admin" || cfg.SMTP.Port != 2525 || cfg.Auth.APIJWTSecret != "jwt-from-env" || cfg.Auth.MCPJWTSecret != "jwt-from-env" {
 				t.Fatalf("second start: smtp %q:%d, jwt %q", cfg.SMTP.Host, cfg.SMTP.Port, cfg.Auth.APIJWTSecret)
 			}
-			if cfg.Auth.RootAccessToken != "root-2" || cfg.Auth.WorkspaceTokenKey != testTokenKey {
-				t.Fatalf("the env-only settings: root %q, key %q", cfg.Auth.RootAccessToken, cfg.Auth.WorkspaceTokenKey)
+			if cfg.Auth.RootAccessToken != "root-2" || cfg.Auth.SecretsEncryptionKey != testTokenKey {
+				t.Fatalf("the env-only settings: root %q, key %q", cfg.Auth.RootAccessToken, cfg.Auth.SecretsEncryptionKey)
+			}
+		})
+	}
+}
+
+// A server set up with the encryption key's old name starts again with the
+// same value under the new one, and reads what it stored.
+func TestLoadTakesTheEncryptionKeyUnderEitherName(t *testing.T) {
+	for name, useDB := range configDatabases(t) {
+		t.Run(name, func(t *testing.T) {
+			setConfigEnv(t)
+			useDB(t)
+			t.Setenv(newKeyEnv, "")
+			t.Setenv(oldKeyEnv, testTokenKey)
+			cfg, err := Load(bundledConfig(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(`{"host":"smtp-from-admin"}`)})
+			cfg.DB.Close(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			t.Setenv(oldKeyEnv, "")
+			t.Setenv(newKeyEnv, testTokenKey)
+			if cfg, err = Load(bundledConfig(t)); err != nil {
+				t.Fatal(err)
+			}
+			defer cfg.DB.Close(context.Background())
+			if cfg.SMTP.Host != "smtp-from-admin" || cfg.Auth.SecretsEncryptionKey != testTokenKey {
+				t.Fatalf("under the new name: smtp %q, key %q", cfg.SMTP.Host, cfg.Auth.SecretsEncryptionKey)
 			}
 		})
 	}
@@ -212,8 +248,8 @@ func TestLoadErrors(t *testing.T) {
 	t.Run("a key AES cannot use", func(t *testing.T) {
 		setConfigEnv(t)
 		t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
-		t.Setenv("AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", "short")
-		if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "config: auth.workspaceTokenKey") {
+		t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "short")
+		if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "config: auth.secretsEncryptionKey") {
 			t.Fatalf("Load: %v", err)
 		}
 	})
@@ -226,8 +262,8 @@ func TestLoadErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.DB.Close(context.Background())
-		t.Setenv("AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY", "fedcba9876543210fedcba9876543210")
-		if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "cannot decrypt it with auth.workspaceTokenKey") {
+		t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "fedcba9876543210fedcba9876543210")
+		if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "cannot decrypt it with auth.secretsEncryptionKey") {
 			t.Fatalf("Load: %v", err)
 		}
 	})

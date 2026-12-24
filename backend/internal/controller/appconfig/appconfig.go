@@ -44,7 +44,7 @@ var (
 	// regions this server is in, which differs where the list is the same,
 	// and the MCP servers' host, which the proxy in front is set up with too
 	// and hands every instance in env vars.
-	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "workspaceTokenKey"}, "mcp": {"host"}, "regions": {"current", "home"}}
+	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "secretsEncryptionKey"}, "mcp": {"host"}, "regions": {"current", "home"}}
 )
 
 // SecretMask stands in for a secret that is set: a secret is never sent out,
@@ -77,7 +77,7 @@ type (
 		DB dbconn.DBConn
 		// Base is the config read from yaml and env vars.
 		Base config.Service
-		// Key encrypts the rows: auth.workspaceTokenKey, 32 bytes.
+		// Key encrypts the rows: auth.secretsEncryptionKey, 32 bytes.
 		Key string
 		// Check refuses a config the server could not start with.
 		Check func(config.Service) error
@@ -113,7 +113,7 @@ type (
 // New returns the controller, refusing a key AES-256 cannot use.
 func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
-		return nil, fmt.Errorf("auth.workspaceTokenKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
+		return nil, fmt.Errorf("auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
 	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
@@ -328,7 +328,7 @@ func (c *controller) stored(ctx context.Context) (map[string][]byte, error) {
 	for _, r := range rows {
 		plain, err := security.Decrypt(r.Val, c.key, r.Nonce)
 		if err != nil {
-			return nil, fmt.Errorf("config %s: cannot decrypt it with auth.workspaceTokenKey: %w", r.ConfigKey, err)
+			return nil, fmt.Errorf("config %s: cannot decrypt it with auth.secretsEncryptionKey: %w", r.ConfigKey, err)
 		}
 		block, err := decodeObject([]byte(plain))
 		if err != nil {

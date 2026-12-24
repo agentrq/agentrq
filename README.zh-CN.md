@@ -218,7 +218,7 @@ AGENTRQ_SQLITE_ENABLED=true
 AGENTRQ_SQLITE_DSN=./_storage/agentrq.db
 
 AGENTRQ_AUTH_JWT_SECRET=CHANGE-ME-TO-A-LONG-RANDOM-SECRET-32-CHARS-MIN
-AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
+AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME-ROOT-TOKEN
 
@@ -228,7 +228,7 @@ AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=your-client-secret
 
 注意：
 
-- `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` 必须正好是 32 bytes。修改它会导致已有 Workspace MCP token 无法解密。
+- `AGENTRQ_SECRETS_ENCRYPTION_KEY` 必须正好是 32 bytes。服务器运行过后不要修改它，否则已存储的设置无法解密，服务器会拒绝启动。v0.28.2 及更早版本中名为 `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`。
 - 本地可以临时开启 root login，生产环境应关闭。
 - Google OAuth 回调地址本地通常是 `http://localhost:2026/api/v1/auth/google/callback`。
 
@@ -293,7 +293,7 @@ npm run dev
 | `AGENTRQ_BASE_URL` | 当前 AgentRQ 对外访问地址，例如 `http://localhost:2026` |
 | `AGENTRQ_DOMAIN` | 域名，不带协议，例如 `localhost` |
 | `AGENTRQ_AUTH_JWT_SECRET` | 签发会话 JWT 的密钥，建议 32 字符以上随机值 |
-| `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` | MCP workspace token 加密密钥，必须正好 32 bytes |
+| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | 服务器所存储机密的加密密钥，必须正好 32 bytes |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | 是否启用 root login，建议仅本地初始化使用 |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | root login 使用的访问令牌 |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |

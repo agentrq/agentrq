@@ -178,7 +178,7 @@ func newMembership(ctx context.Context, p Params) (*membership, error) {
 	// The first beat, here, so a start under a live instance's id stops.
 	if err := ms.write(ctx); err != nil {
 		if errors.Is(err, ErrInstanceIDTaken) {
-			return nil, fmt.Errorf("%w %q: give every instance its own idgen.node (MONOFLAKE_NODE), and its own cluster.instanceId (AGENTRQ_INSTANCE_ID) if one is set", ErrIDInUse, p.Self.ID)
+			return nil, fmt.Errorf("%w %q: give every instance its own idgen.node (AGENTRQ_NODE_ID), and its own cluster.instanceId (AGENTRQ_INSTANCE_ID) if one is set", ErrIDInUse, p.Self.ID)
 		}
 		return nil, fmt.Errorf("%w: %w", ErrFirstHeartbeat, err)
 	}

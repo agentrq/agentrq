@@ -6,7 +6,7 @@ package model
 
 // AppConfiguration is one block of the server's config, as the operator
 // last saved it: Val is the block's JSON, encrypted with AES-256-GCM under
-// auth.workspaceTokenKey, hex encoded; Nonce is its nonce, hex encoded.
+// auth.secretsEncryptionKey, hex encoded; Nonce is its nonce, hex encoded.
 type AppConfiguration struct {
 	ConfigKey string `gorm:"type:varchar(64);primaryKey"`
 	Val       string `gorm:"type:text;not null"`

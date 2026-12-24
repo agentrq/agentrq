@@ -134,23 +134,21 @@ docker compose logs agentrq | grep -i "memory\|OOM"
 
 **Solution**: Restore from backup or regenerate and clear sessions
 
-### Invalid Token Key
+### Wrong Encryption Key
 
-**Error**: "invalid token key" when connecting MCP
+**Error**: the server stops at start with one of
 
-**Cause**: `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` not exactly 32 bytes
+- `auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes`
+- `cannot decrypt it with auth.secretsEncryptionKey`
+- `an env var is set to different values under its new and old names`
 
-**Solution**:
-```bash
-# Generate correct key
-openssl rand -hex 16
+**Cause**: `AGENTRQ_SECRETS_ENCRYPTION_KEY` (`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`
+up to v0.28.2) is not exactly 32 bytes, or is not the key the database was
+first started with.
 
-# Update .env
-AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY=<new-key>
-
-# Regenerate workspace tokens
-docker compose restart agentrq
-```
+**Solution**: put the original key back in `.env`, under the new name only, and
+run `docker compose up -d`. A new key can't read what is stored. Generate one,
+with `openssl rand -hex 16`, only for a server that has never run.
 
 ## File System Issues
 

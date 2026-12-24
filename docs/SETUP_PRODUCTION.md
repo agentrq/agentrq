@@ -29,17 +29,20 @@ Will prompt you for:
 
 The first time the server starts, it copies its settings from the yaml config
 and env vars into its database, in the `_app_configurations` table, encrypted
-with `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`. From then on **the database wins**:
+with `AGENTRQ_SECRETS_ENCRYPTION_KEY`. From then on **the database wins**:
 changing an env var does nothing, and settings are changed at `/admin/config`
 (signed in with the root access token), taking effect at the next restart.
 A setting added by a later release is copied in when that release first starts.
 
 These stay in env vars and are never stored: the database (`AGENTRQ_POSTGRES_*`,
-`AGENTRQ_SQLITE_*`), the node id (`MONOFLAKE_NODE`), the server's own region
+`AGENTRQ_SQLITE_*`), the node id (`AGENTRQ_NODE_ID`), the server's own region
 (`AGENTRQ_REGION`, `AGENTRQ_REGION_HOME`), the root access token
 (`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`) and the encryption key
-(`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, 32 bytes). Changing the encryption key
-leaves the stored settings unreadable, and the server refuses to start.
+(`AGENTRQ_SECRETS_ENCRYPTION_KEY`, 32 bytes). Changing the encryption key
+leaves the stored settings unreadable, and the server refuses to start. Up to
+v0.28.2 it is named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, which later releases
+still accept: to rename it, keep the same value. The node id is named
+`MONOFLAKE_NODE` up to v0.28.2, and that name still works too.
 
 ### 2. Enable PostgreSQL (Recommended)
 
@@ -212,7 +215,7 @@ AGENTRQ_REGION_HOME=true       # in the home region only; false elsewhere
   server hands out `http://` addresses. With `AGENTRQ_SSL_ENABLED=true` it
   already uses `https://`.
 - **Give each region secrets of its own** (`AGENTRQ_AUTH_JWT_SECRET`,
-  `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`, `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`), its
+  `AGENTRQ_SECRETS_ENCRYPTION_KEY`, `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`), its
   own database and its own storage. `scripts/setup.sh production` asks for the
   region, and generates fresh secrets on each run.
 - **`AGENTRQ_REGION` can't change once the region has accounts.** The server
