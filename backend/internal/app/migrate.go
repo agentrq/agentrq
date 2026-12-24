@@ -97,33 +97,12 @@ func migrateSchema(conn *gorm.DB) error {
 	if err := handOverTeamSkills(conn); err != nil {
 		return err
 	}
-	if err := eraseDeletedAdmins(conn); err != nil {
-		return err
-	}
 	// hook_registrations.token held the plain token before it was hashed, and
 	// is NOT NULL: left in place, every new registration would fail to insert.
 	// No release had it, so nothing in it is worth keeping.
 	m := conn.Migrator()
 	if m.HasColumn(&model.HookRegistration{}, "token") {
 		return m.DropColumn(&model.HookRegistration{}, "token")
-	}
-	return nil
-}
-
-// eraseDeletedAdmins erases the address v0.28.3 kept in a deleted admin's row,
-// after a prefix.
-func eraseDeletedAdmins(conn *gorm.DB) error {
-	var deleted []model.AppAdmin
-	if err := conn.Where("deleted_at IS NOT NULL").Find(&deleted).Error; err != nil {
-		return fmt.Errorf("read the deleted admins: %w", err)
-	}
-	for _, a := range deleted {
-		if a.Email == model.DeletedEmail(a.ID) {
-			continue
-		}
-		if err := conn.Model(&model.AppAdmin{}).Where("id = ?", a.ID).UpdateColumn("email", model.DeletedEmail(a.ID)).Error; err != nil {
-			return fmt.Errorf("erase a deleted admin's email: %w", err)
-		}
 	}
 	return nil
 }

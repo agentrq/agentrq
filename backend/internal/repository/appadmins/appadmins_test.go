@@ -6,6 +6,7 @@ package appadmins
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -142,6 +143,57 @@ func TestAnAdminsLife(t *testing.T) {
 			t.Errorf("the new row = %+v", got[1])
 		}
 	})
+}
+
+// An admin deleted on v0.28.3 kept its address after a prefix: it goes, and
+// the row stays. One who is not deleted keeps theirs.
+func TestEraseDeleted(t *testing.T) {
+	onBoth(t, func(t *testing.T, db *gorm.DB) {
+		r, ctx := New(gormConn{db}), context.Background()
+		at := time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC)
+		if err := db.Create([]model.AppAdmin{
+			{ID: 8, Email: "deleted_00000000008_ada@example.com", CreatedAt: at, DeletedAt: &at},
+			{ID: 9, Email: "bob@example.com", CreatedAt: at},
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		// The second time finds nothing to erase.
+		for range 2 {
+			if err := r.EraseDeleted(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rows, err := r.List(ctx)
+		if err != nil || len(rows) != 2 {
+			t.Fatalf("rows = %+v, %v", rows, err)
+		}
+		if rows[0].Email != "00000000008@deleted" || rows[0].DeletedAt == nil || !rows[0].DeletedAt.Equal(at) {
+			t.Errorf("the deleted admin = %+v", rows[0])
+		}
+		if rows[1].Email != "bob@example.com" || rows[1].DeletedAt != nil {
+			t.Errorf("the other admin = %+v", rows[1])
+		}
+	})
+}
+
+func TestEraseDeletedSaysWhenItCannot(t *testing.T) {
+	failing := errors.New("injected")
+	fail := func(tx *gorm.DB) { _ = tx.AddError(failing) }
+	for name, register := range map[string]func(db *gorm.DB) error{
+		"reading": func(db *gorm.DB) error { return db.Callback().Query().Before("gorm:query").Register("fail", fail) },
+		"erasing": func(db *gorm.DB) error { return db.Callback().Update().Before("gorm:update").Register("fail", fail) },
+	} {
+		db, at := sqliteDB(t), time.Now()
+		if err := db.Create(&model.AppAdmin{ID: 8, Email: "deleted_00000000008_ada@example.com", CreatedAt: at, DeletedAt: &at}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := register(db); err != nil {
+			t.Fatal(err)
+		}
+		if err := New(gormConn{db}).EraseDeleted(context.Background()); !errors.Is(err, failing) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
 }
 
 // created_at is written once: no later save through the model moves it.

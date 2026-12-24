@@ -888,6 +888,7 @@ func New(cfg Config) (*App, error) {
 
 	// API Handler
 	apiGroup := fiberApp.Group("/api/v1")
+	appAdmins := appadminsrepo.New(db)
 	apiHandler, err := handlerapi.New(handlerapi.Params{
 		ClusterStatus:    clusterState,
 		Crud:             crudCtrl,
@@ -924,7 +925,7 @@ func New(cfg Config) (*App, error) {
 		Regions:          cfg.RegionCtrl,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		AppAdmins: appadmin.New(appadmin.Params{
-			Repository: appadminsrepo.New(db), IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
+			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			CallbackURL: cfg.App.BaseURL + handlerapi.AdminOIDCCallbackPath,
 		}),
 		OAuth2Logins: oauth2Logins,
@@ -1053,7 +1054,7 @@ func New(cfg Config) (*App, error) {
 
 	crudCtrl.StartAccountDeletions(appCtx)
 	deletedAccounts.Start(appCtx, deletedaccounts.Work{
-		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles,
+		Clear: crudCtrl.ClearDeletedAccount, RemoveFiles: crudCtrl.RemoveDeletedFiles, EraseAdmins: appAdmins.EraseDeleted,
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
 	})
 
