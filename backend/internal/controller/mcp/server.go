@@ -1747,7 +1747,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 		}
 		ps.takeUp(req, updated)
 	} else {
-		ps.offerSessionTask(ctx, sessionIDOf(req), updated)
+		ps.offerSessionTask(ctx, sessionIDOf(req), updated, true)
 	}
 
 	// Push SSE event to human subscribers
@@ -2375,7 +2375,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		header = "Next assigned task:"
 
 		// Not started yet: an agent still on a task is only looking ahead.
-		ps.offerIfIdle(ctx, sessionIDOf(req), task)
+		ps.offerSessionTask(ctx, sessionIDOf(req), task, false)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
 		if id == 0 {
