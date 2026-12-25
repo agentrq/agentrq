@@ -953,3 +953,22 @@ func TestTheFallbackPrefersAnOngoingTaskToTheHumansBlockedOne(t *testing.T) {
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
 }
+
+// A reconnected agent that closes or blocks a side task is still on the ongoing
+// one that names it. Closing one that names it as well says it was on that.
+func TestClosingASideTaskAfterAReconnectKeepsTheOngoingOne(t *testing.T) {
+	for _, status := range []string{"completed", "blocked"} {
+		for _, tc := range []struct {
+			side entity.Task
+			want int64
+		}{
+			{agentTask(taskB, "ongoing"), taskA},
+			{namedTask(taskB, "ongoing", "claude-code"), taskB},
+		} {
+			b := boardBesideCodex(t, tc.side, namedTask(taskA, "ongoing", "claude-code"))
+			b.setStatus(t, taskB, status)
+			b.runCommand(t)
+			b.wantAsked(t, tc.want)
+		}
+	}
+}

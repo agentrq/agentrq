@@ -78,13 +78,18 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 		ps.replaceSessionTask(sessID, from, taskID)
 		return
 	}
-	ps.offerIfIdle(ctx, sessID, t)
+	ps.offerSessionTask(ctx, sessID, t, false)
 }
 
-// offerIfIdle is offerSessionTask for a task the agent did not just close: a
-// note, or the next one it asked for. That says nothing while it has a task
-// ongoing that names it, unless another live session of the agent is on that.
-func (ps *WorkspaceServer) offerIfIdle(ctx context.Context, sessID string, t entity.Task) {
+// offerSessionTask gives a session whose own task is not open one that passed
+// through its agent's hands: closed, handed to it, or noted on. With none, the
+// next request would reach nobody.
+//
+// Not while the agent has a task ongoing that names it, unless another live
+// session of its is on that, or t is one it closed that names it as well. Never
+// another attached agent's, and the human's only while it is ongoing or once
+// the agent took it up, and with no ongoing one of the agent's own.
+func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, t entity.Task, closed bool) {
 	from, keeps := ps.keepsTask(ctx, sessID)
 	if keeps {
 		return
@@ -93,31 +98,19 @@ func (ps *WorkspaceServer) offerIfIdle(ctx context.Context, sessID string, t ent
 	if err != nil && !errors.Is(err, entity.ErrNotFound) {
 		return
 	}
-	if on.Status == "ongoing" && ps.names(sessID, on) && !ps.onAnotherSession(sessID, on.ID) {
+	ongoing := on.Status == "ongoing" && on.ID != t.ID
+	if ongoing && ps.names(sessID, on) && !ps.onAnotherSession(sessID, on.ID) && !(closed && ps.names(sessID, t)) {
 		if from != 0 {
 			ps.replaceSessionTask(sessID, from, on.ID) // off the closed one
 		}
 		return
 	}
-	ps.offerSessionTask(ctx, sessID, t)
-}
-
-// offerSessionTask gives a session whose own task is not open one its agent
-// closed, was handed, or replied in once closed: with none, the next request
-// would reach nobody. Never another attached agent's, and the human's only
-// while it is ongoing or once the agent took it up, and with no ongoing one of
-// the agent's own.
-func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, t entity.Task) {
-	from, keeps := ps.keepsTask(ctx, sessID)
-	if keeps || !ps.notAnothers(sessID, t) {
+	if !ps.notAnothers(sessID, t) {
 		return
 	}
-	if t.Assignee == "human" {
-		own, err := ps.fallbackTask(ctx, sessID)
-		if t.Status != "ongoing" && !ps.names(sessID, t) || err != nil && !errors.Is(err, entity.ErrNotFound) ||
-			own.Assignee == "agent" && own.Status == "ongoing" && ps.mayRun(ps.sessionClient(sessID), own) {
-			return
-		}
+	if t.Assignee == "human" && (t.Status != "ongoing" && !ps.names(sessID, t) ||
+		ongoing && on.Assignee == "agent" && ps.mayRun(ps.sessionClient(sessID), on)) {
+		return
 	}
 	ps.replaceSessionTask(sessID, from, t.ID)
 }
