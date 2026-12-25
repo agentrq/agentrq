@@ -160,7 +160,7 @@ func TestTheWarningLeavesOutProvidersTakenOver(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := signInAddOn()
-			a.Defaults = []byte("enabled: false\ngoogle: {}\ngithub: {}\noauth2Providers: []\n")
+			a.Defaults = []byte("enabled: false\ngoogle: {clientId: null}\ngithub: {clientId: null}\noauth2Providers: []\n")
 			a.Adopts = tc.adopts
 			withAddOns(t, a)
 			log := captureLog(t)
