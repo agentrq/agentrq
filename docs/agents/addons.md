@@ -24,6 +24,8 @@ are in agentrq-pro.
 - **An adopted value the add-on's `Check` refuses is skipped, not stored**
   (`adoptAll`): stored, it stops every start, and the admin page with it. That
   `Check` runs in `Load`'s transaction, so it must never read the database.
+- **Adopted settings move by group, never one by one** (`unit`): half a client
+  taken over leaves its id beside another client's secret.
 - **The login page's `signIn` slot never asks which add-ons are on**: that
   list is the signed-in user's. `offered` reads `/auth/config` instead.
 - **Build runs only when it is on**, at start: the config is read once, so
