@@ -31,6 +31,17 @@ are in agentrq-pro.
 - **Build runs only when it is on**, at start: the config is read once, so
   turning one on or off takes a restart, like any other block. **Start runs
   last in `New`**: an earlier failure would leave its work running unstopped.
+- **`EnabledEnv` turns an add-on on in the config the server makes, never in
+  the row** (`appconfig.overlay`): stored, it would outlive the variable, which
+  is why `Defaults` may not hold it either. Every config goes through `overlay`,
+  or a save is checked against an add-on that looks off.
+- **An add-on its variable turns on, off when the server last ran, is held off
+  when its `Check` refuses its block**, or another add-on's does with it on
+  (`settled`): what was stored while it was off, unchecked, would stop every
+  start and the admin page. One that was on stops the start instead: a sign-in
+  or permission check must never go quietly. That it ran is a record of its own
+  (`ranKey`): what it owns does not tell. The last instance to start writes it
+  for all, so every instance must have the same variables.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
 - **Its routes are described in its own `openapi.yaml`, never in
