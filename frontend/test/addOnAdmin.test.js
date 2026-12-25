@@ -85,6 +85,79 @@ describe('settings an add-on took over', () => {
   })
 })
 
+describe('an add-on an env var turned on', () => {
+  const value = { enabled: false, maxPerTeam: 10 }
+  const addon = { name: 'boards', enabledEnv: 'AGENTRQ_BOARDS_ENABLED' }
+
+  it('is shown on, by the variable, and its switch can\'t be changed', async () => {
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value, addon }] }, 200]],
+      [`PUT ${CONFIGS}/boards`]: [[{ key: 'boards', value: { ...value, maxPerTeam: 5 }, addon }, 200]],
+    })
+    const el = await mount()
+    const enabled = () => q(el, 'config-boards.enabled')
+    expect([enabled().getAttribute('aria-checked'), enabled().disabled]).toEqual(['true', true])
+    expect(q(el, 'config-by-env').textContent).toBe('Set by AGENTRQ_BOARDS_ENABLED')
+    expect(enabled().getAttribute('aria-describedby')).toBe(q(el, 'config-by-env').id)
+    expect(q(el, 'config-addon-env').textContent).toContain('Turned on by AGENTRQ_BOARDS_ENABLED in the server\'s environment')
+    expect(q(el, 'config-addon-env').textContent).toContain('Without the variable it is off')
+    // On, so its settings apply now.
+    expect(q(el, 'config-sections-off')).toBeNull()
+    enabled().click()
+    await nextTick()
+    expect(q(el, 'config-save').disabled).toBe(true)
+
+    // Any other setting is saved, beside enabled as it is stored.
+    await type(q(el, 'config-boards.maxPerTeam'), '5')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ enabled: false, maxPerTeam: 5 })
+    expect(enabled().getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('says it stays on without the variable when it is saved on', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value: { enabled: true }, addon }] }, 200]] })
+    expect(q(await mount(), 'config-addon-env').textContent).toContain('Without the variable it is on')
+  })
+
+  it('is nothing the page says of one an admin turns on', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value, addon: { name: 'boards' } }] }, 200]] })
+    const el = await mount()
+    expect([q(el, 'config-addon-env'), q(el, 'config-by-env'), q(el, 'config-addon-off')]).toEqual([null, null, null])
+    expect(q(el, 'config-boards.enabled').disabled).toBe(false)
+  })
+})
+
+describe('an add-on the server could not run', () => {
+  it('says why', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value: { enabled: true }, addon: { name: 'boards', offReason: 'the server runs as agplv3: not licensed' } }] }, 200]] })
+    const text = q(await mount(), 'config-addon-off').textContent
+    expect(text).toContain('This add-on is not running.')
+    expect(text).toContain('could not run: the server runs as agplv3: not licensed. The server tries it again')
+  })
+})
+
+describe('the notice that sign-in providers move', () => {
+  const auth = { google: { clientId: 'g' }, github: { clientId: 'gh' }, oauth2Providers: [{ id: 'okta' }] }
+  const open = async (tookOver, value = auth) => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'auth', value }, { key: 'boards', value: { enabled: true, ...auth }, addon: { name: 'boards', tookOver } }] }, 200]] })
+    const el = await mount()
+    const said = { auth: qa(el, 'config-sign-in-moves').length }
+    q(el, 'config-tab-boards').click()
+    await nextTick()
+    return { ...said, boards: qa(el, 'config-sign-in-moves').length }
+  }
+
+  it('is about those no add-on has taken over, and never in the add-on\'s block', async () => {
+    expect(await open(undefined)).toEqual({ auth: 1, boards: 0 })
+    expect(await open(['auth.google', 'auth.github'])).toEqual({ auth: 1, boards: 0 })
+    expect(await open(['auth.google', 'auth.oauth2Providers'])).toEqual({ auth: 1, boards: 0 })
+    expect(await open(['auth.google.clientId', 'auth.github', 'auth.oauth2Providers'])).toEqual({ auth: 0, boards: 0 })
+    expect(await open(['auth.goo', 'auth.github', 'auth.oauth2Providers'])).toEqual({ auth: 1, boards: 0 })
+  })
+})
+
 describe('an add-on\'s config block', () => {
   const boards = { enabled: true, maxFuture: 1, maxPerTeam: 10, maxCardsPerBoard: 500, maxListsPerBoard: 20 }
 

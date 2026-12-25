@@ -65,6 +65,21 @@
                       class="font-bold underline underline-offset-2">{{ current.addon.licenseEmail }}</a>.</template>
                 </span>
               </div>
+              <!-- Turned on, and yet the server runs without it. -->
+              <div v-if="current.addon?.offReason" data-test="config-addon-off" role="note"
+                class="mt-4 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
+                <svg class="mt-0.5 w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
+                <div class="min-w-0">
+                  <p class="font-bold">This add-on is not running.</p>
+                  <p class="mt-1 break-words">It was turned on when the server started, but could not run: {{ current.addon.offReason }}. The server tries it again when it restarts.</p>
+                </div>
+              </div>
+              <!-- An env var holds the add-on on: its switch below says so too. -->
+              <p v-if="current.addon?.enabledEnv" data-test="config-addon-env" role="note"
+                class="mt-4 rounded-md border border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02] px-3 py-2.5 text-xs/5 text-gray-600 dark:text-zinc-300">
+                Turned on by <code class="font-mono font-semibold break-all text-gray-900 dark:text-white">{{ current.addon.enabledEnv }}</code> in the server's environment, read at every start, so it can't be turned off here.
+                Without the variable it is {{ current.value.enabled ? 'on' : 'off' }}, as saved here, from the next restart.
+              </p>
             </header>
             <!-- The license is chosen from its editions, and takes effect at once. -->
             <AdminLicensePanel v-if="current.key === 'license'" :block="current.value" @saved="licenseSaved" />
@@ -79,7 +94,7 @@
                 The MCP servers are at <code class="font-mono font-semibold text-gray-900 dark:text-white">{{ current.env.host || 'mcp.<domain>' }}</code>.
                 That is set by <code class="font-mono">AGENTRQ_MCP_HOST</code> in the server's environment, read at every start, not here.
               </p>
-              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" />
+              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
               <StickyActions v-if="current.key !== REGIONS || current.env?.current">
                 <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
@@ -233,6 +248,8 @@ provide('configSignInUrls', signInUrls)
 // In a region, the address app.baseUrl left empty stands for, which the
 // server sends with the app block, as stored: the field's placeholder.
 provide('configDefaultBaseUrl', computed(() => blocks.value?.find((b) => b.key === 'app')?.defaultBaseUrl ?? ''))
+// The server's own settings the add-ons that are on have taken over.
+provide('configTookOver', computed(() => blocks.value.flatMap((b) => b.addon?.tookOver ?? [])))
 const stored = (key) => blocks.value.find((b) => b.key === key).value
 const dirty = (key) => key !== CLUSTER && key !== HISTORY && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))
