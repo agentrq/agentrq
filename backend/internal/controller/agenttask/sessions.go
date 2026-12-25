@@ -134,7 +134,20 @@ func markedTurn(m model.TaskAgentSession) agentlink.CutTurn {
 	if m.CarriedOnAt != nil {
 		t.CarriedOnAt = *m.CarriedOnAt
 	}
+	if m.PromptedAt != nil {
+		t.PromptedAt = *m.PromptedAt
+	}
 	return t
+}
+
+// MarkedTurns lists every turn marked in the workspace, and whose it is.
+func (s Sessions) MarkedTurns(ctx context.Context) ([]agentlink.MarkedTurn, error) {
+	rows, err := s.c.Repo.ListMarkedTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid())
+	marked := make([]agentlink.MarkedTurn, 0, len(rows))
+	for _, m := range rows {
+		marked = append(marked, agentlink.MarkedTurn{Turn: markedTurn(m), AgentID: m.AgentID})
+	}
+	return marked, err
 }
 
 // Turn is the turn marked on a task's session, false when none is.
@@ -163,7 +176,7 @@ func (s Sessions) EndTurn(ctx context.Context, t agentlink.CutTurn) (bool, error
 // TurnCalls are the rows of the calls the agent made in the turn t, by its own
 // id for each.
 func (s Sessions) TurnCalls(ctx context.Context, t agentlink.CutTurn) (map[string][]agentlink.TakenCall, error) {
-	rows, err := s.c.Repo.ListTurnToolCalls(ctx, t.TaskID, s.c.workspaceID, t.StartedAt.UTC())
+	rows, err := s.c.Repo.ListTurnToolCalls(ctx, t.TaskID, s.c.workspaceID, t.Since().UTC())
 	calls := make(map[string][]agentlink.TakenCall, len(rows))
 	for _, r := range rows {
 		calls[r.CallID] = append(calls[r.CallID], agentlink.TakenCall{Row: r.ID, Status: r.Status})

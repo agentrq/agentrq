@@ -74,8 +74,8 @@ func (q *turnQueue) carryOn(t agentlink.CutTurn) {
 
 // takeOver puts a turn already running in the slot. Only on a queue that has
 // had nothing yet: the turn never waits.
-func (q *turnQueue) takeOver(t *takenTurn) {
-	q.queue(delivery{taskID: t.turn.TaskID, taken: t})
+func (q *turnQueue) takeOver(t *takenTurn) uint64 {
+	return q.queue(delivery{taskID: t.turn.TaskID, taken: t})
 }
 
 // deliverWritten queues a message the person wrote at at, before there was a
@@ -84,7 +84,8 @@ func (q *turnQueue) deliverWritten(taskID int64, content, typed string, at time.
 	q.queue(delivery{taskID: taskID, content: content, command: typed, at: at, attachments: attachments})
 }
 
-func (q *turnQueue) queue(d delivery) {
+// queue reports the delivery's place, 0 for a repeat dropped.
+func (q *turnQueue) queue(d delivery) uint64 {
 	if d.at.IsZero() {
 		d.at = time.Now()
 	}
@@ -94,7 +95,7 @@ func (q *turnQueue) queue(d delivery) {
 	ch := q.chains[taskID]
 	if ch != nil && ch.last == content {
 		q.mu.Unlock()
-		return
+		return 0
 	}
 	q.seq++
 	d.seq = q.seq
@@ -102,13 +103,14 @@ func (q *turnQueue) queue(d delivery) {
 		ch.last = content
 		ch.parked = append(ch.parked, d)
 		q.mu.Unlock()
-		return
+		return d.seq
 	}
 	q.chains[taskID] = &chain{last: content}
 	q.waiting.PushBack(d)
 	toStart := q.fillLocked()
 	q.mu.Unlock()
 	q.launch(toStart)
+	return d.seq
 }
 
 // restartAfter queues a restart of a task's session behind whatever the task
@@ -172,6 +174,15 @@ func (q *turnQueue) cancel(taskID int64) bool {
 	q.seq++
 	ch.cancelled = q.seq
 	return true
+}
+
+// cancelTurn records a cancel for the delivery seq and none queued after it.
+func (q *turnQueue) cancelTurn(taskID int64, seq uint64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if ch := q.chains[taskID]; ch != nil {
+		ch.cancelled = max(ch.cancelled, seq+1)
+	}
 }
 
 // cancelledSince reports whether the task was cancelled after delivery seq.

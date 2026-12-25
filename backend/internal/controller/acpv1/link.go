@@ -29,12 +29,17 @@ func (l *link) DeliverTask(_ context.Context, taskID int64, content string, atta
 func (l *link) CancelTask(_ context.Context, taskID int64) bool {
 	had := l.e.q.cancel(taskID)
 	if s := l.e.busySession(taskID); s != nil {
-		_ = l.e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
-		l.e.settlePermissions(s.id)
-		l.e.settleAfterCancel(s)
+		l.e.cancelTurn(s)
 		had = true
 	}
 	return had
+}
+
+// cancelTurn asks the agent to stop the session's running turn.
+func (e *engineV1) cancelTurn(s *session) {
+	_ = e.peer.notify(methodSessionCancel, sessionIDParams{SessionID: s.id})
+	e.settlePermissions(s.id)
+	e.settleAfterCancel(s)
 }
 
 // ReleaseTask forgets the task's session; a turn still running on it is to
@@ -62,6 +67,14 @@ func (l *link) SetMode(_ context.Context, acpSessionID, modeID string) bool {
 // Holds is false for a turn that goes on on another connection: an answer to
 // one of its cards is then kept for that one.
 func (l *link) Holds(taskID int64) bool { return l.e.q.owns(taskID) && !l.e.leaves(taskID) }
+
+// Replays says whether the task's turn was taken over and is still being
+// replayed: a request of it may be yet to arrive, so an answer nobody waits
+// for is kept on its card.
+func (l *link) Replays(taskID int64) bool {
+	s := l.e.busySession(taskID)
+	return s != nil && l.e.pastOf(s) != nil
+}
 
 func (l *link) Dispatch(taskID int64) (bool, int) {
 	if l.e.q.owns(taskID) || l.e.ownsTask(taskID) {

@@ -5,8 +5,11 @@
 package agentlink
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 // Session is the agent session a task last ran on: enough for the same agent
@@ -27,6 +30,25 @@ type CutTurn struct {
 	StartedAt   time.Time // when its message was handed over
 	CarryOns    int
 	CarriedOnAt time.Time
+	PromptedAt  time.Time // when its message was sent to the agent, having waited behind another turn; zero when not known
+}
+
+// MarkedTurn is a turn marked in a workspace, and the agent it is marked for.
+type MarkedTurn struct {
+	Turn    CutTurn
+	AgentID int64
+}
+
+// Since is when the prompt the agent is working on was sent: what the task
+// shows from before is another turn's.
+func (t CutTurn) Since() time.Time {
+	since := t.StartedAt
+	for _, at := range []time.Time{t.PromptedAt, t.CarriedOnAt} {
+		if at.After(since) {
+			since = at
+		}
+	}
+	return since
 }
 
 // Token names the prompt the agent is working on, for a bridge to offer the turn
@@ -51,8 +73,8 @@ type TurnHolder int
 
 const (
 	TurnMine   TurnHolder = iota // still the caller's, or nobody can say
-	TurnOver                     // no turn is marked
-	TurnOthers                   // another turn, or this one taken over or carried on
+	TurnOver                     // not marked any more: over, or a later turn is
+	TurnOthers                   // this turn, taken over or carried on by another
 )
 
 // TakenTurn is what a task already shows of a turn taken over while it runs,
@@ -61,6 +83,20 @@ type TakenTurn struct {
 	Turn  CutTurn                // as it is counted now
 	Calls map[string][]TakenCall // by the agent's id for the call, oldest first: some agents use one twice
 	Said  []TelemetryReport      // its reasoning and notices
+}
+
+// maxCallID is the most characters of a call's id its row holds.
+const maxCallID = 255
+
+// CallKey is what a call's row is filed and found under: the agent's id for the
+// call, or its hash when the id is too long to keep. Cut short, it could be
+// another call's.
+func CallKey(id string) string {
+	if utf8.RuneCountInString(id) <= maxCallID {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 // TakenCall is a tool call's row.

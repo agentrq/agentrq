@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -43,6 +44,8 @@ type cardMetadata struct {
 	Content       map[string]any `json:"content"`
 	TurnStartedAt string         `json:"turnStartedAt"`
 	Held          bool           `json:"heldForAgent"`
+	Native        bool           `json:"nativeAgent"`
+	Schema        map[string]any `json:"requestedSchema"`
 }
 
 func cardOf(m entity.Message) cardMetadata {
@@ -84,7 +87,7 @@ func (ps *WorkspaceServer) TakeOverTurn(ctx context.Context, linkID string, t ag
 		switch {
 		case c.Type == MessageTypeAgentUsage:
 			footer = &task.Messages[i]
-		case m.CreatedAt.Before(t.StartedAt):
+		case m.CreatedAt.Before(t.Since()):
 		case c.Type == MessageTypeAgentThought:
 			taken.Said = append(taken.Said, agentlink.TelemetryReport{Kind: agentTelemetryKindThought, Text: c.Text})
 		case c.Type == MessageTypeAgentNotice:
@@ -108,7 +111,12 @@ func oldestFirst(t entity.Task) []entity.Message {
 // answer given while nobody ran the turn, "" for none yet. key is the
 // request's id without the link's own part. The card must ask about the very
 // same call: an agent may use an id twice, and a person approves what they read.
-func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest) (id, behavior string) {
+//
+// An answer the agent was sent is given again when the call did not act on it
+// (p.Answered): it was lost with the connection, or the agent would not wait.
+func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string) {
+	ps.takingMu.Lock()
+	defer ps.takingMu.Unlock()
 	m, c, ok := ps.lastCard(ctx, t, messageTypePermission, func(c cardMetadata) bool {
 		return requestKey(c.RequestID) == key && c.ToolName == p.ToolName && c.Description == p.Description && c.InputPreview == p.InputPreview
 	})
@@ -117,9 +125,16 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 		return "", ""
 	case c.Status == "pending":
 		ps.restoreRequest(linkID, t.TaskID, m.ID, c)
+		if p.ToolCallRowID != 0 {
+			ps.toolCallIDsMu.Lock()
+			ps.toolCallIDs[c.RequestID] = p.ToolCallRowID
+			ps.toolCallIDsMu.Unlock()
+		}
+		wait(c.RequestID)
+		go ps.recheckAllowAll(context.WithoutCancel(ctx), t.TaskID, c.RequestID)
 		return c.RequestID, ""
-	case !c.Held:
-		return "", "" // the agent had that answer
+	case !c.Held && !p.Answered, c.Status == "cancelled":
+		return "", "" // the agent had that answer, or there was none
 	}
 	ps.unhold(ctx, t.TaskID, m.ID)
 	ps.cleanupRequest(c.RequestID)
@@ -142,15 +157,19 @@ func requestKey(requestID string) string {
 // TakenQuestion finds the card of a question asked in the turn t, taken over
 // since, that the agent still waits on; nil for none.
 func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTurn, q agentlink.Question) *agentlink.TakenQuestion {
+	ps.takingMu.Lock()
+	defer ps.takingMu.Unlock()
 	m, c, ok := ps.lastCard(ctx, t, messageTypeElicitation, func(c cardMetadata) bool {
-		return c.Mode == q.Mode && c.Message == q.Message && c.URL == q.URL
+		// Never one another question waits on: two may ask the same.
+		return c.Mode == q.Mode && c.Message == q.Message && c.URL == q.URL && sameSchema(c.Schema, q.RequestedSchema) && !ps.awaitsAnswer(c.RequestID)
 	})
 	if !ok {
 		return nil
 	}
 	taken := &agentlink.TakenQuestion{MessageID: m.ID, ID: c.RequestID, ExpiresAt: c.ExpiresAt}
 	switch {
-	case c.Status == "pending" && !ps.awaitsAnswer(c.RequestID) && time.Now().Before(c.ExpiresAt):
+	case c.Status == "pending" && time.Now().Before(c.ExpiresAt):
+		ps.awaitAnswer(c.RequestID) // an answer from here on waits for AskHuman
 		return taken
 	case c.Held:
 		ps.unhold(ctx, t.TaskID, m.ID)
@@ -158,6 +177,27 @@ func (ps *WorkspaceServer) TakenQuestion(ctx context.Context, t agentlink.CutTur
 		return taken
 	}
 	return nil
+}
+
+// sameSchema reports whether two forms ask for the same, one of them read back
+// from its card.
+func sameSchema(card, asked map[string]any) bool {
+	a, _ := json.Marshal(card)
+	b, _ := json.Marshal(asked)
+	return len(card) == 0 && len(asked) == 0 || bytes.Equal(a, b)
+}
+
+// awaitAnswer is where the answer to a question arrives, from now on.
+func (ps *WorkspaceServer) awaitAnswer(requestID string) chan elicitationResponse {
+	ps.elicitationsMu.Lock()
+	defer ps.elicitationsMu.Unlock()
+	if ps.elicitations == nil {
+		ps.elicitations = make(map[string]chan elicitationResponse)
+	}
+	if ps.elicitations[requestID] == nil {
+		ps.elicitations[requestID] = make(chan elicitationResponse, 1)
+	}
+	return ps.elicitations[requestID]
 }
 
 // lastCard is the newest card of a type asked in the turn t that match picks.
@@ -168,7 +208,7 @@ func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, me
 		return entity.Message{}, cardMetadata{}, false
 	}
 	for _, m := range slices.Backward(oldestFirst(task)) {
-		if m.CreatedAt.Before(t.StartedAt) {
+		if m.CreatedAt.Before(t.Since()) {
 			break
 		}
 		if c := cardOf(m); c.Type == messageType && match(c) {
@@ -181,6 +221,34 @@ func (ps *WorkspaceServer) lastCard(ctx context.Context, t agentlink.CutTurn, me
 // messageMetadataHeld marks an answer given while its turn was on its way to
 // another connection, until the agent has it.
 const messageMetadataHeld = "heldForAgent"
+
+// messageMetadataNative marks a question of a native agent's, whose turn another
+// connection can take over. An MCP agent's dies with its session.
+const messageMetadataNative = "nativeAgent"
+
+// nativeRequest reports whether a permission request is a native agent's.
+func nativeRequest(requestID string) bool { return strings.HasPrefix(requestID, "acp1:") }
+
+// mcpAgentHas reports whether an agent streaming over MCP works on the task,
+// which nothing here can stop.
+func (ps *WorkspaceServer) mcpAgentHas(taskID int64) bool {
+	ps.sessionTasksMu.RLock()
+	var on []string
+	for sessID, id := range ps.sessionTasks {
+		if id == taskID {
+			on = append(on, sessID)
+		}
+	}
+	ps.sessionTasksMu.RUnlock()
+	return slices.ContainsFunc(on, ps.isStreaming)
+}
+
+// askedBy is the session waiting on a permission request, "" for none.
+func (ps *WorkspaceServer) askedBy(requestID string) string {
+	ps.permissionRequestsMu.RLock()
+	defer ps.permissionRequestsMu.RUnlock()
+	return ps.permissionRequests[requestID]
+}
 
 // unhold marks a held answer as handed to the agent, so it is given once.
 func (ps *WorkspaceServer) unhold(ctx context.Context, taskID, msgID int64) {
@@ -237,7 +305,15 @@ func (ps *WorkspaceServer) LeaveTurn(linkID string, taskID int64) {
 	key := agentTelemetryMessageKey(taskID, agentTelemetryKindUsage)
 	ps.agentUsageMessagesMu.Lock()
 	delete(ps.agentUsageMessages[linkID], key)
+	others := false // another link here revises it since
+	for _, byKey := range ps.agentUsageMessages {
+		_, has := byKey[key]
+		others = others || has
+	}
 	ps.agentUsageMessagesMu.Unlock()
+	if others {
+		return
+	}
 	ps.agentTelemetryMessagesMu.Lock()
 	delete(ps.agentTelemetryMessages, key)
 	ps.agentTelemetryMessagesMu.Unlock()
@@ -253,7 +329,7 @@ func (ps *WorkspaceServer) HolderOfTurn(ctx context.Context, t agentlink.CutTurn
 	case err != nil:
 		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not read who runs a task's turn")
 		return agentlink.TurnMine
-	case !marked:
+	case !marked, !now.StartedAt.Equal(t.StartedAt): // over, or replaced by a later turn
 		return agentlink.TurnOver
 	case !t.Held(now):
 		return agentlink.TurnOthers
@@ -303,14 +379,54 @@ func (ps *WorkspaceServer) WrittenSince(ctx context.Context, taskID int64, after
 	return written, nil
 }
 
+// CloseLeftTurns closes the marked turns nobody here runs or is to carry on:
+// their agent never came back, or their task moved on without it. One whose
+// task is still ongoing keeps its mark, for its agent to carry on some day.
+func (ps *WorkspaceServer) CloseLeftTurns(ctx context.Context) {
+	if ps.agentSessions == nil {
+		return
+	}
+	marked, err := ps.agentSessions.MarkedTurns(ctx)
+	if err != nil {
+		zlog.Warn().Err(err).Msg("could not list the turns left running")
+	}
+	here := map[int64]bool{}
+	for _, l := range ps.agentLinks() {
+		if info := ps.reportedAgent(l.ID()); info != nil && info.Name != "" {
+			here[ps.agentSessions.AgentID(info.Name)] = true
+		}
+	}
+	for _, m := range marked {
+		if _, held := ps.linkHolding(m.Turn.TaskID); held {
+			continue
+		}
+		task, err := ps.getTask(ctx, m.Turn.TaskID)
+		if err != nil {
+			continue
+		}
+		waits := task.Status == "ongoing" && task.Assignee == "agent"
+		if waits && here[m.AgentID] || ps.HolderOfTurn(ctx, m.Turn) != agentlink.TurnMine {
+			continue
+		}
+		ps.CloseCutTurn(ctx, m.Turn, true)
+		if !waits {
+			ps.EndAgentTurn(ctx, m.Turn)
+		}
+	}
+}
+
 // turnMoves reports whether a task's turn is marked as running and no link
-// here runs it: its agent is on its way, or may be.
+// here runs it, or one is still being told it: what it waits on is on its way,
+// or may be.
 func (ps *WorkspaceServer) turnMoves(ctx context.Context, taskID int64) bool {
 	if ps.agentSessions == nil || taskID == 0 {
 		return false
 	}
-	if _, held := ps.linkHolding(taskID); held {
-		return false
+	if l, held := ps.linkHolding(taskID); held {
+		r, ok := l.(interface{ Replays(taskID int64) bool })
+		if !ok || !r.Replays(taskID) {
+			return false
+		}
 	}
 	_, marked, err := ps.agentSessions.Turn(ctx, taskID)
 	return err == nil && marked
@@ -334,8 +450,13 @@ func (ps *WorkspaceServer) pendingCard(ctx context.Context, taskID int64, messag
 // waits in a task whose turn is on its way here: the answer is then kept on
 // the card for whoever takes the turn over.
 func (ps *WorkspaceServer) restoreMovingRequest(ctx context.Context, taskID int64, requestID string) bool {
-	if !ps.turnMoves(ctx, taskID) {
+	if !nativeRequest(requestID) || !ps.turnMoves(ctx, taskID) {
 		return false
+	}
+	ps.takingMu.Lock()
+	defer ps.takingMu.Unlock()
+	if ps.askedBy(requestID) != "" {
+		return true // taken over a moment ago
 	}
 	msgID, c, ok := ps.pendingCard(ctx, taskID, messageTypePermission, requestID)
 	if ok {
@@ -351,8 +472,13 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	if ps.updateMessageMetadata == nil || !ps.turnMoves(ctx, taskID) {
 		return false
 	}
+	ps.takingMu.Lock()
+	defer ps.takingMu.Unlock()
+	if ps.RespondToElicitation(requestID, action, content) == nil {
+		return true // its turn was taken over a moment ago
+	}
 	msgID, c, ok := ps.pendingCard(ctx, taskID, messageTypeElicitation, requestID)
-	if !ok || time.Now().After(c.ExpiresAt) {
+	if !ok || !c.Native || time.Now().After(c.ExpiresAt) {
 		return false
 	}
 	update := map[string]any{"status": action, messageMetadataHeld: true}
@@ -382,7 +508,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 		switch {
 		case c.Type == MessageTypeAgentUsage:
 			footer, marked = m.ID, c.TurnStartedAt != ""
-		case c.Status != "pending" || m.CreatedAt.Before(t.StartedAt):
+		case c.Status != "pending" || m.CreatedAt.Before(t.Since()):
 		case c.Type == messageTypePermission:
 			asked = true
 			ps.cleanupRequest(c.RequestID)

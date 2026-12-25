@@ -5,8 +5,10 @@
 package acpv1
 
 import (
+	"bytes"
 	"container/list"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -44,6 +46,8 @@ type session struct {
 	draft       draft              // what of the running turn's answer the pages were sent
 	turn        *agentlink.CutTurn // the running turn as marked; nil when none is, or it could not be
 	taken       bool               // the running turn was taken over
+	posting     bool               // the running turn has ended, and its end is being posted
+	promptID    json.RawMessage    // the id its prompt is asked under; nil between turns
 	past        *past              // what the task shows of the turn being replayed; nil otherwise
 }
 
@@ -643,6 +647,19 @@ func (e *engineV1) sessionByID(acpSessionID string) *session {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.sessions.byID[acpSessionID]
+}
+
+// promptedSession is the session whose running prompt was asked under id, nil
+// for none: a question may name the prompt it is about and no session.
+func (e *engineV1) promptedSession(id json.RawMessage) *session {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.sessions.byID {
+		if len(id) > 0 && s.busy && bytes.Equal(s.promptID, id) {
+			return s
+		}
+	}
+	return nil
 }
 
 // busySession is the task's session while a turn runs on it, else nil.

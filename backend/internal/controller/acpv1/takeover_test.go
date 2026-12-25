@@ -432,9 +432,12 @@ func TestTakenRequests(t *testing.T) {
 		a, l := takenOver(t, rec)
 		a.write(ask)
 		a.caughtUp() // the bridge does not wait for the request to be read
-		if p := rec.permissionRequests(t, 1)[0]; p.RequestID != "acp1:gone:old-1:c9" || p.ToolCallRowID != 7 {
-			t.Fatalf("asked as %q on row %d, want the open card's id and row", p.RequestID, p.ToolCallRowID)
-		}
+		rec.wait(t, func() bool { return len(rec.takenAsks) == 1 })
+		rec.read(func() {
+			if rec.takenAsks[0].ToolCallRowID != 7 || rec.takenAsks[0].Answered || len(rec.permissions) != 0 {
+				t.Fatalf("looked for %+v and asked %+v; want the row it has, and no second card", rec.takenAsks, rec.permissions)
+			}
+		})
 		if !l.DeliverVerdict(context.Background(), "acp1:gone:old-1:c9", "allow") {
 			t.Fatal("the answer to the open card reached nobody")
 		}

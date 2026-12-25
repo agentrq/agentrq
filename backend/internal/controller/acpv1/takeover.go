@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ type takenTurn struct {
 	s     *session
 	await func(ctx context.Context, result any) error // the agent's answer to its prompt
 	ready chan struct{}                               // closed once the bridge is told
+	seq   uint64                                      // its place in the queue
 }
 
 // said is a piece of reasoning or a notice, as the task shows it.
@@ -184,7 +186,7 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 	if len(offer.Session) > 0 {
 		_ = json.Unmarshal(offer.Session, &opened)
 	}
-	s := &session{id: kept.SessionID, taskID: taskID, busy: true, modes: opened.Modes, turn: &taken.Turn, taken: true,
+	s := &session{id: kept.SessionID, taskID: taskID, busy: true, modes: opened.Modes, turn: &taken.Turn, taken: true, promptID: json.RawMessage("0"), // takenCallID
 		pickModel: kept.Model, pickEffort: kept.Effort,
 		proj: newProjector(e.lim.reply, e.lim.thought, e.lim.tool),
 		past: &past{calls: taken.Calls, said: map[said]int{}}}
@@ -197,7 +199,7 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 		return nil, err
 	}
 	t := &takenTurn{turn: taken.Turn, s: s, await: e.peer.adopt(), ready: make(chan struct{})}
-	e.q.takeOver(t)
+	t.seq = e.q.takeOver(t)
 	return t, nil
 }
 
@@ -211,7 +213,9 @@ func (e *engineV1) heedStop(t *takenTurn) {
 		return
 	}
 	if e.ws.HolderOfTurn(e.ctx, t.turn) == agentlink.TurnOver {
-		e.link.CancelTask(e.ctx, t.turn.TaskID)
+		// This turn alone: what waits behind it may be newer than the Stop.
+		e.q.cancelTurn(t.turn.TaskID, t.seq)
+		e.cancelTurn(t.s)
 	}
 }
 
@@ -332,11 +336,12 @@ func (e *engineV1) alreadySaid(s *session, kind, text string) bool {
 func (e *engineV1) adoptRow(s *session, callID string) { s.proj.adoptFrom(e.pastOf(s), callID) }
 
 func (pr *projector) adoptFrom(p *past, callID string) {
-	if p == nil || len(p.calls[callID]) == 0 || pr.toolCall(callID).row != 0 {
+	key := agentlink.CallKey(callID)
+	if p == nil || len(p.calls[key]) == 0 || pr.toolCall(callID).row != 0 {
 		return
 	}
-	c := p.calls[callID][0]
-	p.calls[callID] = p.calls[callID][1:]
+	c := p.calls[key][0]
+	p.calls[key] = p.calls[key][1:]
 	pr.adopt(callID, c)
 }
 
@@ -346,9 +351,10 @@ func (pr *projector) adoptFrom(p *past, callID string) {
 func (e *engineV1) leavingTurn(cause error) *session {
 	e.mu.Lock()
 	var s *session
+	var turn agentlink.CutTurn
 	for _, c := range e.sessions.byID {
-		if c.busy && !c.restarting && c.turn != nil {
-			s = c
+		if c.busy && !c.restarting && c.turn != nil && !c.posting {
+			s, turn = c, *c.turn
 		}
 	}
 	e.mu.Unlock()
@@ -356,19 +362,26 @@ func (e *engineV1) leavingTurn(cause error) *session {
 		return nil
 	}
 	moved := errors.Is(cause, errServerShutdown) || errors.Is(cause, errAccountReleased) || errors.Is(cause, errReplaced)
-	switch e.ws.HolderOfTurn(context.Background(), *s.turn) {
+	switch e.ws.HolderOfTurn(context.Background(), turn) {
 	case agentlink.TurnOthers:
 		return s
 	case agentlink.TurnOver: // ended elsewhere, unless it was stopped here
-		if !e.q.cancelledSince(s.turn.TaskID, 0) {
+		if !e.q.cancelledSince(turn.TaskID, 0) {
 			return s
 		}
 	case agentlink.TurnMine:
-		if moved {
+		if moved && e.movable(turn) {
 			return s
 		}
 	}
 	return nil
+}
+
+// movable reports whether another connection could take the turn over: not
+// once its task is done, blocked or somebody else's, and its end is then ours.
+func (e *engineV1) movable(t agentlink.CutTurn) bool {
+	cut, err := e.ws.CutAgentTurns(context.Background(), e.linkID, e.agent.Name)
+	return err != nil || slices.ContainsFunc(cut, func(c agentlink.CutTurn) bool { return c.TaskID == t.TaskID && t.Held(c) })
 }
 
 // leaves reports whether the task's turn goes on on another connection.
@@ -376,6 +389,20 @@ func (e *engineV1) leaves(taskID int64) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.leaving != nil && e.leaving.taskID == taskID
+}
+
+// waiting is ctx for what a session waits on the person for: it ends when ctx
+// does, but only the session whose turn goes on elsewhere hears that it moves.
+func (e *engineV1) waiting(ctx context.Context, taskID int64) (context.Context, context.CancelFunc) {
+	own, end := context.WithCancelCause(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		cause := context.Cause(ctx)
+		if errors.Is(cause, agentlink.ErrTurnMoves) && !e.leaves(taskID) {
+			cause = errPeerClosed
+		}
+		end(cause)
+	})
+	return own, func() { stop(); end(nil) }
 }
 
 // turnOf is the session's running turn as marked, nil for none.

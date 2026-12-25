@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -276,6 +277,12 @@ func (e *engineV1) loginRequired() error {
 // belonging to no live session), then a task if the agent has none.
 func (e *engineV1) attach() {
 	e.ws.AttachAgentLink(e.link)
+	// By then an agent whose turn was left running is back with it, or gone.
+	time.AfterFunc(e.c.timing.grace+e.lim.turnOffer, func() {
+		if !e.isEnding() && !e.c.serverClosing() {
+			e.ws.CloseLeftTurns(e.ctx)
+		}
+	})
 	e.mu.Lock()
 	e.attached = true
 	idle, commands := e.idle, e.commands
@@ -375,7 +382,8 @@ func (e *engineV1) ending(cause error) {
 			why = agentlink.ErrTurnMoves
 			e.mu.Lock()
 			e.leaving = s
-			clear(e.permissions) // an answer from now on is kept on its card
+			// An answer from now on is kept on its card.
+			maps.DeleteFunc(e.permissions, func(_ string, p *pendingPermission) bool { return p.sessionID == s.id })
 			e.mu.Unlock()
 		}
 		e.peer.close(errPeerClosed, why)
@@ -501,7 +509,7 @@ func (e *engineV1) blockEndedTasks(ctx context.Context, tasks map[int64]bool) {
 // other client method is refused, the file system and the terminal among
 // them: AgentRQ declared neither, and cannot reach the agent's machine.
 func (e *engineV1) request(ctx context.Context, method string, params json.RawMessage) (any, *rpcError) {
-	if !e.startWriting() {
+	if !e.startWriting(nil) {
 		return nil, &rpcError{Code: codeInternalError, Message: errPeerClosed.Error()}
 	}
 	defer e.writing.Done()
@@ -539,12 +547,16 @@ func (e *engineV1) notification(method string, params json.RawMessage) {
 }
 
 // startWriting reports whether the connection still stands, and if so holds its
-// teardown until e.writing.Done.
-func (e *engineV1) startWriting() bool {
+// teardown until e.writing.Done. ending is the session whose turn's end is
+// written, nil for anything else.
+func (e *engineV1) startWriting(ending *session) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cause != nil {
 		return false
+	}
+	if ending != nil {
+		ending.posting = true
 	}
 	e.writing.Add(1)
 	return true

@@ -279,6 +279,13 @@ func (c *connection) Err() error {
 	return c.err
 }
 
+// reaches reports whether a frame sent now goes out on a socket.
+func (c *connection) reaches() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.ended && c.ws != nil
+}
+
 // Send queues one ACP frame for the bridge. It never blocks: while detached the
 // frame waits in the ring, and a socket that cannot keep up is dropped into
 // the grace window rather than allowed to stall the engine.

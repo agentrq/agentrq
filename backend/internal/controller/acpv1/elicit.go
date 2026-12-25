@@ -48,9 +48,13 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 		}()
 	}
 	cancel := createElicitationResponse{Action: "cancel"}
-	question := agentlink.Question{Mode: req.Mode, Message: req.Message, RequestedSchema: req.RequestedSchema, URL: req.URL}
+	question := agentlink.Question{Mode: req.Mode, Message: req.Message, RequestedSchema: req.RequestedSchema, URL: req.URL, Reaches: e.c.reaches}
 	var taskID int64
-	if s := e.sessionByID(req.SessionID); s != nil {
+	s := e.sessionByID(req.SessionID)
+	if s == nil && req.SessionID == "" {
+		s = e.promptedSession(req.RequestID)
+	}
+	if s != nil {
 		taskID = e.taskOf(s)
 		if turn := e.turnOf(s); turn != nil && isReplayed(ctx) {
 			question.Card = e.ws.TakenQuestion(ctx, *turn, question)
@@ -68,6 +72,8 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 	}
 	// A completion notice ends the wait with agentlink.ErrQuestionCompleted,
 	// and AskHuman answers it as accepted.
+	ctx, done := e.waiting(ctx, taskID)
+	defer done()
 	ans, err := e.ws.AskHuman(ctx, taskID, question)
 	if err != nil {
 		return cancel, nil

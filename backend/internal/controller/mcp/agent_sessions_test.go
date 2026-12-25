@@ -43,6 +43,7 @@ type fakeSessions struct {
 	claimErr error              // TakeOver and EndTurn fail with it
 	calls    map[string][]agentlink.TakenCall
 	callsErr error
+	marked   []agentlink.MarkedTurn
 }
 
 // AgentID files a name as the real store does: one id per name, none for
@@ -96,6 +97,10 @@ func (f *fakeSessions) Turn(context.Context, int64) (agentlink.CutTurn, bool, er
 		return agentlink.CutTurn{}, false, f.fail
 	}
 	return *f.running, true, f.fail
+}
+
+func (f *fakeSessions) MarkedTurns(context.Context) ([]agentlink.MarkedTurn, error) {
+	return f.marked, f.fail
 }
 
 func (f *fakeSessions) TakeOver(_ context.Context, t agentlink.CutTurn) (bool, error) {

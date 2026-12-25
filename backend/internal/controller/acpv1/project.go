@@ -477,7 +477,11 @@ func (e *engineV1) runTurn(d delivery) {
 	}
 	ended = true
 	e.awaitTurn(s, d, func(ctx context.Context, result any) error {
-		return e.peer.call(ctx, methodSessionPrompt, req, result)
+		return e.peer.callAs(ctx, methodSessionPrompt, req, result, func(id json.RawMessage) {
+			e.mu.Lock()
+			s.promptID = id
+			e.mu.Unlock()
+		})
 	})
 }
 
@@ -505,7 +509,7 @@ func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Con
 		resp.StopReason, err = "cancelled", nil
 	}
 	streamed := e.endDraft(s)
-	if e.startWriting() {
+	if e.startWriting(s) {
 		defer e.writing.Done()
 		if !e.endTurn(s, d.taskID, resp.StopReason, err) {
 			e.ws.LeaveTurn(e.linkID, d.taskID)
@@ -678,7 +682,7 @@ func (e *engineV1) setIdle(s *session) {
 func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err error) bool {
 	e.mu.Lock()
 	turn, taken := s.turn, s.taken
-	s.busy, s.turn, s.taken = false, nil, false
+	s.busy, s.turn, s.taken, s.posting, s.promptID = false, nil, false, false, nil
 	e.mu.Unlock()
 	switch {
 	case turn != nil && !e.ws.EndAgentTurn(e.ctx, *turn):

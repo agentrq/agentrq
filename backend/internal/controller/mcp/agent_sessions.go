@@ -31,6 +31,7 @@ type AgentSessionStore interface {
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error)
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int) error
 	Turn(ctx context.Context, taskID int64) (agentlink.CutTurn, bool, error)
+	MarkedTurns(ctx context.Context) ([]agentlink.MarkedTurn, error)
 	TakeOver(ctx context.Context, t agentlink.CutTurn) (bool, error)
 	EndTurn(ctx context.Context, t agentlink.CutTurn) (bool, error)
 	TurnCalls(ctx context.Context, t agentlink.CutTurn) (map[string][]agentlink.TakenCall, error)

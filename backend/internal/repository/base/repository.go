@@ -299,6 +299,7 @@ type Repository interface {
 	DeleteTaskAgentSession(ctx context.Context, taskID int64) error
 	SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error
 	ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error)
+	ListMarkedTaskAgentTurns(ctx context.Context, workspaceID, userID int64) ([]model.TaskAgentSession, error)
 	StartTaskAgentCarryOn(ctx context.Context, taskID, workspaceID, userID int64, carryOns int, at time.Time) (bool, error)
 	RaiseTaskAgentCarryOns(ctx context.Context, taskID, workspaceID, userID int64, atLeast int) error
 	TakeOverTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error)
@@ -1623,8 +1624,23 @@ func (r *repository) DeleteTaskAgentSession(ctx context.Context, taskID int64) e
 // of the turn before. A task with no session kept is left as it is.
 func (r *repository) SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error {
 	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
+	var promptedAt *time.Time
+	if startedAt != nil {
+		now := time.Now().UTC()
+		promptedAt = &now
+	}
 	return r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?)", task).
-		Updates(map[string]any{"turn_started_at": startedAt, "carry_ons": 0, "carried_on_at": nil}).Error
+		Updates(map[string]any{"turn_started_at": startedAt, "carry_ons": 0, "carried_on_at": nil, "prompted_at": promptedAt}).Error
+}
+
+// ListMarkedTaskAgentTurns lists the agent sessions of every task of
+// workspaceID that userID owns with a turn marked started, whatever became of
+// the task since.
+func (r *repository) ListMarkedTaskAgentTurns(ctx context.Context, workspaceID, userID int64) ([]model.TaskAgentSession, error) {
+	tasks := r.conn(ctx).Model(&model.Task{}).Select("id").Where("workspace_id = ? AND user_id = ?", workspaceID, userID)
+	var marked []model.TaskAgentSession
+	err := r.conn(ctx).Where("turn_started_at IS NOT NULL AND id IN (?)", tasks).Order("turn_started_at").Find(&marked).Error
+	return marked, err
 }
 
 // ListCutTaskAgentTurns lists the ongoing tasks of workspaceID that userID
@@ -1674,7 +1690,7 @@ func (r *repository) TakeOverTaskAgentTurn(ctx context.Context, taskID, workspac
 func (r *repository) EndTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error) {
 	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
 	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at = ? AND carry_ons = ?", task, startedAt, carryOns).
-		Updates(map[string]any{"turn_started_at": nil, "carry_ons": 0, "carried_on_at": nil})
+		Updates(map[string]any{"turn_started_at": nil, "carry_ons": 0, "carried_on_at": nil, "prompted_at": nil})
 	return res.RowsAffected == 1, res.Error
 }
 

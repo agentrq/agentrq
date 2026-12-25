@@ -96,8 +96,26 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), ToolCallRowID: row,
 		RuleName: title,
 	}
+	answer := make(chan permissionOutcome, 1)
+	var once sync.Once
+	p := &pendingPermission{sessionID: req.SessionID, options: req.Options,
+		settle: func(o permissionOutcome) { once.Do(func() { answer <- o }) }}
+	// wait has the verdict on requestID reach this request.
+	wait := func(requestID string) {
+		e.mu.Lock()
+		earlier := e.permissions[requestID]
+		e.permissions[requestID] = p
+		e.mu.Unlock()
+		if earlier != nil {
+			// Asked again for the same call: the new question takes the card over.
+			earlier.settle(cancelled.Outcome)
+		}
+	}
+	open := false // its card is open already
 	if turn := e.turnOf(s); turn != nil && isReplayed(ctx) {
-		id, behavior := e.ws.TakenRequest(ctx, e.linkID, *turn, key, ask)
+		shown := s.proj.toolCall(req.ToolCall.ToolCallID).shown
+		ask.Answered = shown == "allowed" || shown == "denied"
+		id, behavior := e.ws.TakenRequest(ctx, e.linkID, *turn, key, ask, wait)
 		if behavior != "" {
 			o := outcomeFor(req.Options, behavior)
 			status := "denied"
@@ -109,21 +127,14 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 			return requestPermissionResponse{Outcome: o}, nil
 		}
 		if id != "" {
-			ask.RequestID = id // its card is open already
+			ask.RequestID, open = id, true
 		}
 	}
 	requestID := ask.RequestID
-	answer := make(chan permissionOutcome, 1)
-	var once sync.Once
-	p := &pendingPermission{sessionID: req.SessionID, options: req.Options,
-		settle: func(o permissionOutcome) { once.Do(func() { answer <- o }) }}
-	e.mu.Lock()
-	earlier := e.permissions[requestID]
-	e.permissions[requestID] = p
-	e.mu.Unlock()
-	if earlier != nil {
-		// Asked again for the same call: the new question takes the card over.
-		earlier.settle(cancelled.Outcome)
+	ctx, done := e.waiting(ctx, e.taskOf(s))
+	defer done()
+	if !open {
+		wait(requestID)
 	}
 	defer func() {
 		e.mu.Lock()
@@ -133,11 +144,13 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		e.mu.Unlock()
 	}()
 
-	e.ws.HandlePermissionRequest(ctx, e.linkID, ask)
+	if !open {
+		e.ws.HandlePermissionRequest(ctx, e.linkID, ask)
+	}
 
 	var timeout <-chan time.Time
-	if wait := e.permissionWait(); wait > 0 {
-		t := time.NewTimer(wait)
+	if d := e.permissionWait(); d > 0 {
+		t := time.NewTimer(d)
 		defer t.Stop()
 		timeout = t.C
 	}

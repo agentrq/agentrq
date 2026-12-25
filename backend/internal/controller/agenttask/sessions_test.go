@@ -197,6 +197,12 @@ func TestAgentSessionStoreRunningTurn(t *testing.T) {
 			t.Errorf("row error %v: marked %v, %v; want no turn", c.rowErr, marked, err)
 		}
 	}
+	prompted := at.Add(time.Second)
+	repo.EXPECT().ListMarkedTaskAgentTurns(ctx, memParent, memUser).Return([]model.TaskAgentSession{{ID: 101, AgentID: 5, TurnStartedAt: &at, PromptedAt: &prompted}}, nil)
+	marked, err := s.MarkedTurns(ctx)
+	if err != nil || len(marked) != 1 || marked[0] != (agentlink.MarkedTurn{AgentID: 5, Turn: agentlink.CutTurn{TaskID: 101, StartedAt: at, PromptedAt: prompted}}) {
+		t.Fatalf("MarkedTurns = %+v, %v", marked, err)
+	}
 	repo.EXPECT().TakeOverTaskAgentTurn(ctx, int64(101), memParent, memUser, at, 1).Return(true, nil)
 	if ok, err := s.TakeOver(ctx, want); err != nil || !ok {
 		t.Fatalf("TakeOver = %v, %v", ok, err)

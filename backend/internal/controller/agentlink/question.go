@@ -17,6 +17,9 @@ type Question struct {
 	URL             string         // url only
 	Timeout         time.Duration  // <= 0 means an hour; capped at an hour
 	Card            *TakenQuestion // the card already asking it, nil for none
+	// Reaches says whether an answer still gets to the agent; nil for always. One
+	// that does not is kept on the card for whoever takes the turn over.
+	Reaches func() bool
 }
 
 // Answer is what came back.

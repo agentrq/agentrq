@@ -83,9 +83,12 @@ type recorder struct {
 	unmarked     bool                // MarkAgentTurn cannot mark a turn started
 	past         agentlink.TakenTurn // what TakeOverTurn says the task shows already
 	takeovers    int
-	openRequest  string   // the card TakenRequest finds, "" for none
-	heldVerdict  string   // and the answer held on it
-	keysAsked    []string // what TakenRequest was asked for
+	openRequest  string                        // the card TakenRequest finds, "" for none
+	heldVerdict  string                        // and the answer held on it
+	keysAsked    []string                      // what TakenRequest was asked for
+	takenAsks    []agentlink.PermissionRequest // as TakenRequest was asked for them
+	leftClosed   int                           // times CloseLeftTurns was called
+	unmovable    bool                          // CutAgentTurns lists nothing: the tasks are not ongoing
 	openQuestion *agentlink.TakenQuestion
 	left         []int64 // tasks whose turn was left to another connection
 	cutClosed    []int64 // tasks CloseCutTurn was asked about
@@ -411,10 +414,14 @@ func (r *recorder) TakeOverTurn(_ context.Context, _ string, t agentlink.CutTurn
 	return past, true
 }
 
-func (r *recorder) TakenRequest(_ context.Context, _ string, _ agentlink.CutTurn, key string, _ agentlink.PermissionRequest) (string, string) {
+func (r *recorder) TakenRequest(_ context.Context, _ string, _ agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(string)) (string, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.keysAsked = append(r.keysAsked, key)
+	r.takenAsks = append(r.takenAsks, p)
+	if r.openRequest != "" && r.heldVerdict == "" {
+		wait(r.openRequest)
+	}
 	return r.openRequest, r.heldVerdict
 }
 
@@ -436,6 +443,12 @@ func (r *recorder) CloseCutTurn(_ context.Context, t agentlink.CutTurn, _ bool) 
 	r.cutClosed = append(r.cutClosed, t.TaskID)
 }
 
+func (r *recorder) CloseLeftTurns(context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.leftClosed++
+}
+
 func (r *recorder) WrittenSince(_ context.Context, _ int64, after, _ time.Time) ([]agentlink.Message, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -449,6 +462,9 @@ func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlin
 	r.cutAsked = agent
 	if r.cutErr != nil {
 		return nil, r.cutErr
+	}
+	if r.unmovable {
+		return nil, nil
 	}
 	return slices.Clone(r.cut), nil
 }

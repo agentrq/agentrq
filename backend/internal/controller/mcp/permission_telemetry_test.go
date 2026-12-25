@@ -290,7 +290,7 @@ func TestStopRefusingOutstandingRequestsCountsAsManual(t *testing.T) {
 	// The return value counts refusals actually delivered to an agent, and this
 	// harness has no live session; the verdict is still recorded, which is what
 	// this test is about.
-	ps.denyOutstandingRequests(context.Background(), 42)
+	ps.denyOutstandingRequests(context.Background(), 42, nil)
 
 	if got := rec.count("permission_manual_deny"); got != 1 {
 		t.Errorf("expected 1 manual denial, got %d (all: %v)", got, rec.snapshot())

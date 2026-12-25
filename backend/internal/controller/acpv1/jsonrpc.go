@@ -81,6 +81,11 @@ func newPeer(send func([]byte) error, h rpcHandler) *peer {
 // call sends a request and waits for its answer. Giving up through ctx tells
 // the agent with $/cancel_request and returns ctx's error.
 func (p *peer) call(ctx context.Context, method string, params, result any) error {
+	return p.callAs(ctx, method, params, result, func(json.RawMessage) {})
+}
+
+// callAs is call, telling as the request's id before it is sent.
+func (p *peer) callAs(ctx context.Context, method string, params, result any, as func(id json.RawMessage)) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
@@ -102,6 +107,7 @@ func (p *peer) call(ctx context.Context, method string, params, result any) erro
 	p.mu.Unlock()
 
 	idRaw := json.RawMessage(strconv.FormatInt(id, 10))
+	as(idRaw)
 	frame, _ := json.Marshal(rpcMessage{JSONRPC: "2.0", ID: idRaw, Method: method, Params: raw})
 	if err := p.send(frame); err != nil {
 		p.forget(id)

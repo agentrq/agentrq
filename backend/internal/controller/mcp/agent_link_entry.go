@@ -110,7 +110,7 @@ func (ps *WorkspaceServer) AskHuman(ctx context.Context, taskID int64, q agentli
 	if q.Message == "" {
 		return agentlink.Answer{}, ErrBadQuestion
 	}
-	metadata := map[string]any{"type": "elicitation_request", "message": q.Message, "mode": q.Mode, "status": "pending"}
+	metadata := map[string]any{"type": "elicitation_request", "message": q.Message, "mode": q.Mode, "status": "pending", messageMetadataNative: true}
 	switch q.Mode {
 	case "form":
 		if len(q.RequestedSchema) == 0 {
@@ -128,7 +128,7 @@ func (ps *WorkspaceServer) AskHuman(ctx context.Context, taskID int64, q agentli
 	default:
 		return agentlink.Answer{}, ErrBadQuestion
 	}
-	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card)
+	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.Reaches)
 	if err != nil {
 		return agentlink.Answer{}, err
 	}

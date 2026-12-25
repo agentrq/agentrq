@@ -163,6 +163,8 @@ type (
 	// connection, the server or the agent cut off is still known after it.
 	// CarryOns counts the times that turn was handed back to the agent, and
 	// CarriedOnAt is the last of them; both are cleared with the mark.
+	// PromptedAt is when the turn's prompt was sent, which its message may
+	// have waited for: what the turn did came after it.
 	TaskAgentSession struct {
 		ID            int64 `gorm:"primaryKey;autoIncrement:false"`
 		UpdatedAt     time.Time
@@ -173,6 +175,7 @@ type (
 		TurnStartedAt *time.Time
 		CarryOns      int `gorm:"not null;default:0"`
 		CarriedOnAt   *time.Time
+		PromptedAt    *time.Time
 	}
 
 	// Event defines a named event that agents can publish after completing a task.

@@ -20,6 +20,9 @@ type PermissionRequest struct {
 	// ("Execute"), and a rule on that would allow every command. Its title
 	// goes here instead, so a rule allows only the command it was given for.
 	RuleName string `json:"-"`
+	// Answered says the call's row has a verdict the call did not act on: one a
+	// lost connection may have kept from the agent.
+	Answered bool `json:"-"`
 	// CallID is the agent's own id for the call, kept on its row.
 	CallID string `json:"-"`
 }

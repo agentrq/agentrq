@@ -103,7 +103,7 @@ func (m *moving) card(t *testing.T, id int64) map[string]any {
 
 const (
 	lsCard   = `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"pending"}`
-	whichOne = `{"type":"elicitation_request","requestId":"q1","mode":"form","message":"Which?","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`
+	whichOne = `{"type":"elicitation_request","requestId":"q1","mode":"form","message":"Which?","requestedSchema":{"properties":{"a":{"type":"string"}},"type":"object"},"nativeAgent":true,"status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`
 	footer   = `{"type":"agent_usage","text":"","turnStartedAt":"2026-12-25T06:00:00Z"}`
 )
 
@@ -215,13 +215,12 @@ func TestTakenRequest(t *testing.T) {
 		m := newMoving(t)
 		m.says(5, 1, "agent", lsCard)
 		link := attachLink(m.ps, "acp1:new")
-		id, behavior := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall)
-		if id != "acp1:old:s1:c1" || behavior != "" {
-			t.Fatalf("TakenRequest = %q, %q", id, behavior)
+		p, waits := lsCall, ""
+		p.ToolCallRowID = 7
+		id, behavior := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, func(id string) { waits = id })
+		if id != "acp1:old:s1:c1" || waits != id || behavior != "" {
+			t.Fatalf("TakenRequest = %q, %q, waiting on %q", id, behavior, waits)
 		}
-		p := lsCall
-		p.RequestID, p.TaskID, p.ToolCallRowID = id, task42ID, 7
-		m.ps.HandlePermissionRequest(ctx, "acp1:new", p)
 		if n := len(m.postedMessages()); n != 0 {
 			t.Fatalf("%d more cards were posted", n)
 		}
@@ -240,10 +239,10 @@ func TestTakenRequest(t *testing.T) {
 			if err := m.ps.SendPermissionVerdict(ctx, 42, "acp1:old:s1:c1", behavior); err != nil {
 				t.Fatalf("%s: %v", behavior, err)
 			}
-			if _, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall); got != want {
+			if _, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); got != want {
 				t.Errorf("%s was handed over as %q", behavior, got)
 			}
-			if _, again := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall); again != "" {
+			if _, again := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); again != "" {
 				t.Errorf("%s was handed over twice", behavior)
 			}
 		}
@@ -254,19 +253,19 @@ func TestTakenRequest(t *testing.T) {
 		m.says(5, 1, "agent", lsCard)
 		rm := lsCall
 		rm.InputPreview = `{"command":"rm -rf /"}`
-		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", rm); id != "" {
+		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", rm, func(string) {}); id != "" {
 			t.Error("a card asking about another command was reused under its id")
 		}
 		m.msgs[0].MetadataJSON = []byte(`{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"allow"}`)
-		if id, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall); id != "" || got != "" {
+		if id, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); id != "" || got != "" {
 			t.Error("an approval the agent had already was given again")
 		}
 		m.msgs[0].CreatedAt = m.turn.StartedAt.Add(-time.Second)
-		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall); id != "" {
+		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); id != "" {
 			t.Error("an older turn's card was reused")
 		}
 		m.readErr = errNoDatabase
-		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall); id != "" {
+		if id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); id != "" {
 			t.Error("a card was found in an unreadable task")
 		}
 	})
@@ -288,7 +287,6 @@ func TestTakenRequest(t *testing.T) {
 		m := newMoving(t)
 		m.says(5, 1, "agent", lsCard)
 		link := attachLink(m.ps, "acp1:new")
-		id, _ := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall)
 		read := m.ps.getTask
 		m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
 			task, err := read(ctx, id)
@@ -296,8 +294,8 @@ func TestTakenRequest(t *testing.T) {
 			return task, err
 		}
 		p := lsCall
-		p.RequestID, p.TaskID, p.ToolCallRowID = id, task42ID, 7
-		m.ps.HandlePermissionRequest(ctx, "acp1:new", p)
+		p.ToolCallRowID = 7
+		m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, func(string) {})
 		deadline := time.Now().Add(2 * time.Second)
 		for {
 			link.mu.Lock()
@@ -360,7 +358,7 @@ func TestTakenQuestion(t *testing.T) {
 		if held(m) {
 			t.Error("held with no such card")
 		}
-		m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","status":"pending","expiresAt":"2020-01-01T00:00:00Z"}`)
+		m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","nativeAgent":true,"status":"pending","expiresAt":"2020-01-01T00:00:00Z"}`)
 		if held(m) {
 			t.Error("held past the question's deadline")
 		}

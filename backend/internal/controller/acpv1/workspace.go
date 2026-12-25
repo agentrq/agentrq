@@ -81,14 +81,19 @@ type Workspace interface {
 	TakeOverTurn(ctx context.Context, linkID string, t agentlink.CutTurn) (agentlink.TakenTurn, bool)
 	// TakenRequest is the card of a request the agent still waits on in a turn
 	// taken over: the id it goes on under, "" for none, and the answer given
-	// meanwhile, "" for none yet. TakenQuestion is the same for a question.
-	TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest) (id, behavior string)
+	// meanwhile, "" for none yet. With none yet, wait is called with the id
+	// before any answer to it is looked for. TakenQuestion is the same for a
+	// question, whose card AskHuman then waits on.
+	TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string)
 	TakenQuestion(ctx context.Context, t agentlink.CutTurn, q agentlink.Question) *agentlink.TakenQuestion
 	// LeaveTurn lets go of a turn that goes on elsewhere, before the detach.
 	LeaveTurn(linkID string, taskID int64)
 	// CloseCutTurn closes the cards of a cut turn nobody takes over, and with
 	// ended its footer.
 	CloseCutTurn(ctx context.Context, t agentlink.CutTurn, ended bool)
+	// CloseLeftTurns closes the turns marked in the workspace that no agent
+	// here runs or is to carry on.
+	CloseLeftTurns(ctx context.Context)
 	// WrittenSince is what the person wrote in the task between two times.
 	WrittenSince(ctx context.Context, taskID int64, after, until time.Time) ([]agentlink.Message, error)
 	CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error)

@@ -474,3 +474,36 @@ func assign(t *testing.T, db *gorm.DB, to string) {
 		t.Fatal(err)
 	}
 }
+
+// Every marked turn of the account's workspace is listed with when it was
+// prompted, whatever became of its task; an ended one is not.
+func TestListMarkedTaskAgentTurns(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo)
+			assign(t, d.db, "human")
+			if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil {
+				t.Fatal(err)
+			}
+			got, err := repo.ListMarkedTaskAgentTurns(ctx, dtWorkspaceID, dtUserID)
+			if err != nil || len(got) != 1 || got[0].AgentID != 11 || got[0].PromptedAt == nil || !got[0].PromptedAt.After(at) {
+				t.Fatalf("marked = %+v, %v; want the turn, prompted after its message", got, err)
+			}
+			if got, err := repo.ListMarkedTaskAgentTurns(ctx, dtWorkspaceID, dtUserID+1); err != nil || len(got) != 0 {
+				t.Fatalf("another account read %+v, %v", got, err)
+			}
+			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := repo.ListMarkedTaskAgentTurns(ctx, dtWorkspaceID, dtUserID); err != nil || len(got) != 0 {
+				t.Fatalf("after its end: %+v, %v", got, err)
+			}
+		})
+	}
+}
