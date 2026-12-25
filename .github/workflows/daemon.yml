@@ -21,11 +21,14 @@ jobs:
     # Windows has ConPTY instead of openpty, no SIGWINCH, and different signal
     # semantics. A mocked PTY proves nothing about any of that, so the real
     # thing has to run on every platform we ship to.
+    #
+    # macOS only when the workflow is started by hand, as before a release:
+    # GitHub often has no Mac runner free, and the job then fails unrun.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     permissions:
       contents: read
 

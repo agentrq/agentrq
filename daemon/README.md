@@ -327,9 +327,12 @@ child process — it is the one program that exists and behaves the same on all
 three operating systems. A mocked PTY would prove nothing about ConPTY, which is
 the only part anyone has reason to doubt.
 
-CI therefore runs this suite on **ubuntu, macOS and windows** (see
+CI therefore runs this suite on **ubuntu and windows** (see
 `.github/workflows/daemon.yml`), and cross-compiles all six release targets from
-one runner, since the daemon uses no cgo.
+one runner, since the daemon uses no cgo. **macOS runs only when the workflow is
+started by hand**, because GitHub often has no Mac runner free: start it before a
+release, and for a change to the terminals, with `gh workflow run daemon.yml
+--ref <branch>`.
 
 ## Enter is CR, and the platforms disagree about it afterwards
 
