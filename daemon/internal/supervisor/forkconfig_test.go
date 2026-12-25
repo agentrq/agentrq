@@ -18,6 +18,7 @@ const parentMCPConfig = `{
     "zeta": {"type": "http", "url": "https://zeta.example/mcp", "headers": {"X": "1"}},
     "agentrq-workspace": {"type": "http", "url": "https://agentrq.example/mcp?token=parent"},
     "agentrq-0mgCzDI46EN": {"type": "http", "url": "https://agentrq.example/mcp?token=old"},
+    "agentrq": {"type": "http", "url": "https://agentrq.example/mcp?token=supervisor"},
     "agentrq-docs": {"command": "docs-mcp", "args": ["--stdio"]}
   },
   "other": true
@@ -97,6 +98,27 @@ func TestAForkOfAPlainFolderGetsTheStrippedMCPConfig(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(dir, MCPConfigName)); got != strippedMCPConfig {
 		t.Errorf(".mcp.json =\n%s", got)
+	}
+}
+
+// The account-wide server added by hand signs in on its own, so a fork keeps
+// it. One with a token, or a URL nobody can read, is left out.
+func TestAForkKeepsOnlyAnAccountWideServerWithNoToken(t *testing.T) {
+	for url, kept := range map[string]bool{
+		"https://agentrq.example/mcp":              true,
+		"https://agentrq.example/mcp?token=parent": false,
+		"https://agentrq.example/%zz":              false,
+	} {
+		from := t.TempDir()
+		writeFile(t, filepath.Join(from, MCPConfigName), `{"mcpServers":{"agentrq":{"type":"http","url":"`+url+`"},"zeta":{"type":"http","url":"https://zeta.example"}}}`)
+		dir, err := PrepareForkDir(t.Context(), forksIn(t.TempDir()), from, forkID, nil)
+		if err != nil {
+			t.Fatalf("PrepareForkDir: %v", err)
+		}
+		servers := readConfig(t, filepath.Join(dir, MCPConfigName)).Servers
+		if _, ok := servers["agentrq"]; ok != kept || len(servers) == 0 {
+			t.Errorf("%s: the fork's servers are %v, want agentrq kept: %v", url, servers, kept)
+		}
 	}
 }
 

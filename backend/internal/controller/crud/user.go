@@ -210,7 +210,7 @@ func (c *controller) createSupervisorWorkspace(ctx context.Context, userID int64
 		CreatedAt:             at,
 		UpdatedAt:             at,
 		UserID:                userID,
-		Name:                  supervisorWorkspaceName,
+		Name:                  model.SupervisorWorkspaceName,
 		Description:           defaultSupervisorWorkspaceDescription,
 		ClearContextDefault:   true,
 		SelfLearningLoopNote:  defaultSupervisorWorkspaceSelfLearningLoopNote,
@@ -258,7 +258,7 @@ func (c *controller) findSupervisorWorkspace(ctx context.Context, userID int64) 
 		return model.Workspace{}, false, err
 	}
 	for _, w := range workspaces {
-		if w.Name == supervisorWorkspaceName {
+		if w.IsSupervisor() {
 			return w, true, nil
 		}
 	}
@@ -266,12 +266,16 @@ func (c *controller) findSupervisorWorkspace(ctx context.Context, userID int64) 
 }
 
 // asSupervisor puts what a request of the supervisor's task tool writes down
-// to the account's supervisor workspace, and answers it: its token names the
-// account, not the calling workspace. Any other request's context is answered
+// to the workspace whose agent calls, and answers it: the supervisor or the
+// fork of it the token names, else, for a token that names only the account,
+// the account's supervisor workspace. Any other request's context is answered
 // as it is, with 0, and so is one of an account with no supervisor workspace.
 func (c *controller) asSupervisor(ctx context.Context, bySupervisor bool, userID int64) (context.Context, int64, error) {
 	if !bySupervisor {
 		return ctx, 0, nil
+	}
+	if id := entity.GetCallingSupervisor(ctx); id != 0 {
+		return entity.WithAgentWorkspace(ctx, id), id, nil
 	}
 	sup, found, err := c.findSupervisorWorkspace(ctx, userID)
 	if err != nil || !found {

@@ -52,6 +52,15 @@ describe('workspaceStore', () => {
       expect(store.workspaces.map(w => w.name)).toEqual(['supervisor', 'alpha', 'Supervisor-2', 'zeta'])
     })
 
+    it('does not lead with a fork that took the supervisor\'s name', async () => {
+      fetchWorkspaces.mockResolvedValue({ workspaces: [{ ...ws('f', 'supervisor'), forkOfId: 'a' }, ws('a', 'alpha'), ws('s', 'supervisor')] })
+      const store = useWorkspaceStore()
+
+      await store.fetchWorkspaces()
+
+      expect(store.workspaces.map(w => w.id)).toEqual(['s', 'a', 'f'])
+    })
+
     it('treats a response with no list as an empty one', async () => {
       fetchWorkspaces.mockResolvedValue({})
       const store = useWorkspaceStore()

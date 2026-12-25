@@ -388,7 +388,7 @@ func (r *recorder) ToolNames() map[string]struct{} {
 	return map[string]struct{}{"reply": {}, "task": {}, "updateTaskStatus": {}}
 }
 
-func (r *recorder) Supervisor() bool { return r.super }
+func (r *recorder) Supervisor(context.Context) bool { return r.super }
 
 // read runs fn under the recorder's lock.
 func (r *recorder) read(fn func()) {

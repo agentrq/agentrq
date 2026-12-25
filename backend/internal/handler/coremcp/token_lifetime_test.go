@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/mustafaturan/monoflake"
@@ -135,20 +137,34 @@ func signLaunchToken(t *testing.T, workspace string, exp time.Time) string {
 	return tok
 }
 
+// launchCrud knows which workspaces are user-1's supervisor or a fork of it.
+type launchCrud struct {
+	crud.Controller
+	supervisors map[int64]bool
+	err         error
+	asked       int
+}
+
+func (c *launchCrud) IsSupervisorWorkspace(_ context.Context, id int64, userID string) (bool, error) {
+	c.asked++
+	return userID == "user-1" && c.supervisors[id], c.err
+}
+
 // The token agentrqd writes for a launched supervisor lasts 30 days, and only
-// that kind does: an access token as long is still refused. It stops working
-// once the workspace it names is revoked: deleted, or its id reset.
-func TestSupervisorStreamable_ALaunchTokenLastsThirtyDaysUntilItsWorkspaceIsRevoked(t *testing.T) {
+// that kind does: an access token as long is still refused. It works while the
+// workspace it names is the supervisor or a fork of it.
+func TestSupervisorStreamable_ALaunchTokenLastsThirtyDaysWhileItsWorkspaceIsASupervisor(t *testing.T) {
 	h := supervisorStreamHandler()
-	const workspace, revoked = int64(1000), int64(1001)
-	h.revoked = newRevokedWorkspaces(func(context.Context, time.Time) ([]int64, error) { return []int64{revoked}, nil })
+	const workspace, gone = int64(1000), int64(1001)
+	h.crud = &launchCrud{supervisors: map[int64]bool{workspace: true}}
 	id := monoflake.ID(workspace).String()
 	for name, tc := range map[string]struct {
 		token string
 		want  int
 	}{
 		"a launch token":              {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", id)), http.StatusOK},
-		"one for a revoked workspace": {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", monoflake.ID(revoked).String())), http.StatusUnauthorized},
+		"one for a workspace gone":    {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", monoflake.ID(gone).String())), http.StatusUnauthorized},
+		"another account's":           {mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-2", id)), http.StatusUnauthorized},
 		"one naming no workspace":     {signSupervisorToken(t, auth.SupervisorLaunchToken, time.Now().Add(time.Hour)), http.StatusUnauthorized},
 		"one naming an unreadable id": {signLaunchToken(t, "", time.Now().Add(time.Hour)), http.StatusUnauthorized},
 		"one past 30 days":            {signLaunchToken(t, id, time.Now().Add(30*24*time.Hour+2*time.Minute)), http.StatusUnauthorized},
@@ -160,6 +176,49 @@ func TestSupervisorStreamable_ALaunchTokenLastsThirtyDaysUntilItsWorkspaceIsRevo
 		if w.Code != tc.want {
 			t.Errorf("%s: answered %d, want %d", name, w.Code, tc.want)
 		}
+	}
+}
+
+// A launch token is checked at every call, so it ends with its workspace and
+// not up to a list's reload later.
+func TestSupervisorStreamable_ALaunchTokenEndsAtOnceWithItsWorkspace(t *testing.T) {
+	const fork = int64(1002)
+	c := &launchCrud{supervisors: map[int64]bool{fork: true}}
+	h := supervisorStreamHandler()
+	h.crud = c
+	token := mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", monoflake.ID(fork).String()))
+	call := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(token))
+		return w
+	}
+	if w := call(); w.Code != http.StatusOK {
+		t.Fatalf("before the merge: answered %d: %s", w.Code, w.Body)
+	}
+	delete(c.supervisors, fork)
+	if w := call(); w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") == "" {
+		t.Errorf("after the merge: answered %d, want a 401 challenge", w.Code)
+	}
+}
+
+// A database that is away is not a token refused: the agent would sign in
+// again over it. An OAuth token names no workspace, so nothing is looked up.
+func TestSupervisorStreamable_ALaunchTokenThatCannotBeCheckedIsNotChallenged(t *testing.T) {
+	c := &launchCrud{err: errors.New("database unavailable")}
+	h := supervisorStreamHandler()
+	h.crud = c
+	w := httptest.NewRecorder()
+	h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(mustMint(t)(supervisorTokens.CreateSupervisorLaunchToken("user-1", monoflake.ID(1000).String()))))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("WWW-Authenticate") != "" ||
+		!strings.Contains(w.Body.String(), msgTokenUnchecked) || strings.Contains(w.Body.String(), "database unavailable") {
+		t.Errorf("answered %d %s", w.Code, w.Body)
+	}
+
+	c.asked = 0
+	w = httptest.NewRecorder()
+	h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(signSupervisorToken(t, "access", time.Now().Add(time.Hour))))
+	if w.Code != http.StatusOK || c.asked != 0 {
+		t.Errorf("an access token answered %d after %d lookups, want 200 and none", w.Code, c.asked)
 	}
 }
 

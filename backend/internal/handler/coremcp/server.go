@@ -28,6 +28,7 @@ import (
 
 const (
 	errForkNameTooLong err = "the fork's name is longer than 128 characters"
+	errMergeSelf       err = "you work in this fork, and merging it stops you: ask the human, or an agent in another workspace, to merge it"
 	errBodyRequired    err = "body is required"
 )
 
@@ -553,6 +554,11 @@ func (s *WorkspaceServer) handleForkWorkspace(ctx context.Context, req *mcp.Call
 
 func (s *WorkspaceServer) handleMergeFork(ctx context.Context, req *mcp.CallToolRequest, args MergeForkParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "mergeFork", parseID(args.WorkspaceID))
+	// The merge first stops the fork's agent, and this call would end with it,
+	// half way.
+	if id := parseID(args.WorkspaceID); id != 0 && id == entity.GetCallingSupervisor(ctx) {
+		return errorResponse(errMergeSelf), nil, nil
+	}
 	res, err := s.forks.Merge(ctx, entity.MergeForkRequest{
 		UserID:       getUserID(ctx),
 		WorkspaceID:  parseID(args.WorkspaceID),

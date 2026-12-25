@@ -30,8 +30,8 @@ describe('workspaceMenuItems', () => {
     ]);
   });
 
-  it('offers nothing on the supervisor or an archived workspace', () => {
-    expect(workspaceMenuItems({ id: 's', name: 'supervisor' })).toEqual([]);
+  it('offers Fork on the supervisor, and nothing on an archived workspace', () => {
+    expect(workspaceMenuItems({ id: 's', name: 'supervisor' })).toEqual([{ key: 'fork', label: 'Fork workspace' }]);
     expect(workspaceMenuItems({ ...parent, archivedAt: 'x' })).toEqual([]);
     expect(workspaceMenuItems(null)).toEqual([]);
   });
@@ -51,9 +51,9 @@ describe('useWorkspaceContextMenu', () => {
 
   it('never opens an empty menu', () => {
     const menu = useWorkspaceContextMenu();
-    expect(menu.open({ clientX: 0, clientY: 0 }, { id: 's', name: 'supervisor' })).toBe(false);
+    expect(menu.open({ clientX: 0, clientY: 0 }, { ...parent, archivedAt: 'x' })).toBe(false);
     expect(menu.menu.value.show).toBe(false);
-    expect(menu.openAt(null, { id: 's', name: 'supervisor' })).toBe(false);
+    expect(menu.openAt(null, { ...parent, archivedAt: 'x' })).toBe(false);
   });
 
   it('opens under the element from the keyboard, and asks for the focus', () => {

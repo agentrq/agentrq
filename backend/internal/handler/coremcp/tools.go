@@ -115,7 +115,7 @@ func (s *WorkspaceServer) workspaceActions() []mcpevent.ToolAction {
 			WithExample(`{"id": "0ZzhYQG2qtl", "range": "7d"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("fork", "Fork a workspace: its own queue and agent, sharing the parent's settings, memory and skills.", s.handleForkWorkspace).
-			WithDetails("Move tasks into the fork to have a second agent work on them; merge it back with mergeFork when they are done. A fork, the supervisor workspace and an archived workspace cannot be forked.").
+			WithDetails("Move tasks into the fork to have a second agent work on them; merge it back with mergeFork when they are done. A fork and an archived workspace cannot be forked.").
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "name": "release-notes-fork"}`),
 		mcpevent.NewToolAction("mergeFork", "Merge a fork back into its parent and remove it.", s.handleMergeFork).
 			WithDetails("The fork's agent is stopped and every task moves to the parent with its thread. Its folder on the machine is left unless deleteFolder is true. Refused while any task in the fork is not completed or rejected.").

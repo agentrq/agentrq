@@ -17,8 +17,9 @@ import { fetchWorkspaces as apiFetchWorkspaces, getWorkspace as apiGetWorkspace 
  * ever showed, so the indicator went stale the moment an agent connected and
  * stayed stale until that view was mounted again.
  */
-// The account's supervisor workspace leads the list; the rest follow by name.
-const isSupervisor = (w) => w.name === 'supervisor';
+/** Whether this is the account's supervisor workspace: a fork may take its name. */
+export const isSupervisor = (w) => w.name === 'supervisor' && !w.forkOfId;
+// It leads the list; the rest follow by name.
 export const byName = (a, b) => isSupervisor(b) - isSupervisor(a)
   || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 

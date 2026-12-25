@@ -58,6 +58,13 @@ func New(d Deps, workspaceID, contentID int64, owner string, started model.Works
 
 func (c Controller) uid() int64 { return monoflake.IDFromBase62(c.owner).Int64() }
 
+// Supervisor is whether the workspace is its account's supervisor or a fork of
+// it, as it is now. One that cannot be read is not.
+func (c Controller) Supervisor(ctx context.Context) bool {
+	ok, err := c.Repo.IsSupervisorWorkspace(ctx, c.workspaceID, c.uid())
+	return err == nil && ok
+}
+
 // Resolve reads the workspace an MCP server is being built for, and
 // returns it with the account it belongs to and the workspace whose memory,
 // skills, site shares and attachment files it uses — its parent, for a fork.

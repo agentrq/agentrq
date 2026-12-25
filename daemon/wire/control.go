@@ -374,10 +374,10 @@ type StartSession struct {
 	// CoreMCPURL points the agent at the account-wide server as well, under
 	// [CoreMCPServerName].
 	//
-	// Sent only for the "supervisor" workspace, and that decision is the
-	// backend's alone: the daemon writes the entry when it is given a URL and
-	// nothing else about the workspace tells it to. Like MCPURL it carries a
-	// token, the supervisor's, as a query parameter, so it is never logged.
+	// Sent only for the "supervisor" workspace and its forks, and that decision
+	// is the backend's alone: the daemon writes the entry when it is given a URL
+	// and nothing else about the workspace tells it to. Like MCPURL it carries a
+	// token, that workspace's own, as a query parameter, so it is never logged.
 	CoreMCPURL string `json:"coreMcpUrl,omitempty"`
 	// Workspace is what claude-code reports itself as.
 	Workspace string `json:"workspace,omitempty"`

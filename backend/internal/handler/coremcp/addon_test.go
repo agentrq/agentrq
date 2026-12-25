@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
@@ -57,8 +56,8 @@ func (c *supervisorCrud) UpdateEventTrigger(_ context.Context, req entity.Update
 // one named the same, which is not it.
 func withSupervisor() *supervisorCrud {
 	return &supervisorCrud{workspaces: []entity.Workspace{
-		{ID: 1, Name: agentlaunch.SupervisorWorkspaceName, ForkOfID: supervisorID},
-		{ID: supervisorID, Name: agentlaunch.SupervisorWorkspaceName},
+		{ID: 1, Name: entity.SupervisorWorkspaceName, ForkOfID: supervisorID},
+		{ID: supervisorID, Name: entity.SupervisorWorkspaceName},
 	}}
 }
 

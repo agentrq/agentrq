@@ -26,13 +26,13 @@ describe('canSpinUp', () => {
     }
   });
 
-  it('is not offered on work an agent has started, finished work, a schedule, a fork or the supervisor', () => {
+  it('is not offered on work an agent has started, finished work, a schedule or a fork', () => {
     expect(canSpinUp({ ...task, status: 'ongoing' }, parent)).toBe(false);
     expect(canSpinUp({ ...task, status: 'completed' }, parent)).toBe(false);
     expect(canSpinUp({ ...task, status: 'rejected' }, parent)).toBe(false);
     expect(canSpinUp({ ...task, status: 'cron' }, parent)).toBe(false);
     expect(canSpinUp(task, { ...parent, forkOfId: 'x' })).toBe(false);
-    expect(canSpinUp(task, { id: 's', name: 'supervisor' })).toBe(false);
+    expect(canSpinUp(task, { id: 's', name: 'supervisor' })).toBe(true);
     expect(canSpinUp(null, parent)).toBe(false);
   });
 });
@@ -268,12 +268,12 @@ describe('useSpinUp: running', () => {
   it('reports a failed fork with no fork', async () => {
     const { spin } = setup({
       fetchMachines: vi.fn(() => Promise.resolve({ machines: [M1] })),
-      forkWorkspace: vi.fn(() => Promise.reject(new Error('the supervisor workspace cannot be forked'))),
+      forkWorkspace: vi.fn(() => Promise.reject(new Error('an archived workspace cannot be forked'))),
     });
     await spin.open(task, parent);
     const result = await spin.run();
     expect(result).toEqual({ task, fork: null, failedStep: 'fork' });
-    expect(spin.error.value).toBe('Could not fork the workspace: the supervisor workspace cannot be forked');
+    expect(spin.error.value).toBe('Could not fork the workspace: an archived workspace cannot be forked');
     // With no fork made, trying again is harmless.
     expect(spin.canRun.value).toBe(true);
     await spin.open(task, parent);
