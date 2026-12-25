@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
 	"gorm.io/datatypes"
@@ -486,9 +487,13 @@ func (r *repository) CheckWorkspaceAccess(ctx context.Context, id int64, userID 
 // a fork of it: the ones whose agent has the account-wide server. One that is
 // gone, or another account's, is not.
 func (r *repository) IsSupervisorWorkspace(ctx context.Context, id int64, userID int64) (bool, error) {
-	w, err := r.supervisorFields(ctx, id, userID)
+	return isSupervisor(r.conn(ctx), id, userID)
+}
+
+func isSupervisor(tx *gorm.DB, id, userID int64) (bool, error) {
+	w, err := supervisorFields(tx, id, userID)
 	if err == nil && w.ForkOfID != 0 {
-		w, err = r.supervisorFields(ctx, w.ForkOfID, userID)
+		w, err = supervisorFields(tx, w.ForkOfID, userID)
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
@@ -498,9 +503,9 @@ func (r *repository) IsSupervisorWorkspace(ctx context.Context, id int64, userID
 
 // supervisorFields reads what model.Workspace.IsSupervisor looks at, and not
 // the icon and texts: every call to the account-wide server asks.
-func (r *repository) supervisorFields(ctx context.Context, id, userID int64) (model.Workspace, error) {
+func supervisorFields(tx *gorm.DB, id, userID int64) (model.Workspace, error) {
 	var w model.Workspace
-	err := r.conn(ctx).Select("id", "name", "fork_of_id").Where("id = ? AND user_id = ?", id, userID).Take(&w).Error
+	err := tx.Select("id", "name", "fork_of_id").Where("id = ? AND user_id = ?", id, userID).Take(&w).Error
 	return w, err
 }
 
@@ -647,11 +652,18 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 		if err := movePanoAssignees(tx, fork, parentID); err != nil {
 			return err
 		}
-		// What a supervisor's fork delegated, in any workspace, is the
-		// parent's to follow up: it asks for its own by this id.
+		// What a supervisor's fork delegated and wrote, in any workspace, is
+		// the parent's: it follows its own up, and leaves them out of what
+		// changed, by this id.
 		if err := tx.Model(&model.Task{}).Where("created_by_workspace_id = ?", forkID).
 			UpdateColumn("created_by_workspace_id", parentID).Error; err != nil {
 			return err
+		}
+		for _, m := range []any{&model.Message{}, &model.TaskStateTransition{}} {
+			if err := tx.Model(m).Where("user_id = ? AND by_workspace_id = ?", fork.UserID, forkID).
+				UpdateColumn("by_workspace_id", parentID).Error; err != nil {
+				return err
+			}
 		}
 		// Its statistics too, or the stats page shows them under a deleted
 		// workspace.
@@ -805,7 +817,10 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 		return err
 	}
 
-	// 3. Delete the workspace itself.
+	// 3. Delete the workspace itself, revoking a supervisor's launch tokens.
+	if err := revokeSupervisorID(tx, id, userID); err != nil {
+		return err
+	}
 	res := tx.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Workspace{})
 	if res.Error != nil {
 		return res.Error
@@ -815,6 +830,23 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	}
 	// 4. After the workspace's row, whose lock an add-on's rows may wait on.
 	return runHooks(hooks.workspaceDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, id) })
+}
+
+// revokeSupervisorID records, inside tx, that id is about to name no workspace
+// any more when it is userID's supervisor or a fork of it, whose agents hold
+// launch tokens. Nothing here reads it: it is for an instance on an older
+// version, which would take the token until it is updated too. It drops the
+// records no launch token can still name, older than its lifetime and an hour
+// for clocks that disagree.
+func revokeSupervisorID(tx *gorm.DB, id, userID int64) error {
+	if ok, err := isSupervisor(tx, id, userID); err != nil || !ok {
+		return err
+	}
+	now := time.Now()
+	if err := tx.Where("revoked_at < ?", now.Add(-auth.SupervisorLaunchTokenTTL-time.Hour)).Delete(&model.RevokedWorkspace{}).Error; err != nil {
+		return err
+	}
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.RevokedWorkspace{ID: id, RevokedAt: now}).Error
 }
 
 // ListWorkspaceIDResets lists the workspace id resets since since, oldest
@@ -850,6 +882,9 @@ func freshModel(m any) any {
 // alone, so nothing reorders.
 func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) error {
 	return r.change(ctx, func(tx *gorm.DB) error {
+		if err := revokeSupervisorID(tx, oldID, userID); err != nil {
+			return err
+		}
 		res := tx.Model(&model.Workspace{}).Where("id = ? AND user_id = ?", oldID, userID).UpdateColumn("id", newID)
 		if res.Error != nil {
 			return res.Error

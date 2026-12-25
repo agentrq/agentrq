@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"github.com/agentrq/agentrq/daemon/wire"
 )
 
 // claudeDirName is the folder claude-code keeps a project's settings, skills
@@ -26,8 +29,8 @@ var parentServerName = regexp.MustCompile(`^agentrq-(workspace|[A-Za-z0-9]{11})$
 // folder. Nothing already in the fork is overwritten, since a tracked file is
 // the fork's branch's.
 //
-// The parent's workspace entry is dropped from .mcp.json, or the fork's agent
-// would also connect as the parent; the launch writes the fork's own.
+// The entries that connect as the parent are dropped from .mcp.json, or the
+// fork's agent would too; the launch writes the fork's own.
 //
 // Best effort: a fork without them still works, so a failure is a notice.
 func copyAgentConfig(from, dir string, out Progress) {
@@ -41,20 +44,32 @@ func copyAgentConfig(from, dir string, out Progress) {
 	}
 }
 
-// copyMCPConfig writes the parent's .mcp.json, less its workspace entry, into
-// a fork folder that has none. A file with no other server is left out.
+// connectsAsParent is whether an entry holds the parent's own token: its
+// workspace's, or a supervisor's for the account-wide server. That server added
+// by hand has no token in its URL, and is the fork's to use as well.
+func connectsAsParent(name string, srv MCPServer) bool {
+	if name == wire.CoreMCPServerName {
+		u, err := url.Parse(srv.URL)
+		return err != nil || u.Query().Has("token")
+	}
+	return parentServerName.MatchString(name)
+}
+
+// copyMCPConfig writes the parent's .mcp.json, less what connects as the
+// parent, into a fork folder that has none. A file with no other server is left
+// out.
 func copyMCPConfig(from, dir string) error {
 	dst := filepath.Join(dir, MCPConfigName)
 	if _, err := os.Lstat(dst); err == nil {
 		return nil
 	}
-	_, raw, existed, err := loadMCPConfig(filepath.Join(from, MCPConfigName))
+	cfg, raw, existed, err := loadMCPConfig(filepath.Join(from, MCPConfigName))
 	if err != nil || !existed {
 		return err
 	}
 	var order []string
 	for _, name := range raw.order {
-		if parentServerName.MatchString(name) {
+		if connectsAsParent(name, cfg.Servers[name]) {
 			delete(raw.servers, name)
 			continue
 		}

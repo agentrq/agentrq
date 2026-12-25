@@ -41,7 +41,9 @@ refresh, 30d for the `launch` token agentrqd writes, which an agent reads only
 at start), never `CreateMCPToken`, whose year is for workspace tokens.** A
 launch token names the workspace launched (`workspace:<id>`), the supervisor or
 its fork, and every call looks that up (`IsSupervisorWorkspace`): merged,
-deleted, renamed or given another id, it ends at once. Never cache the answer. A
+deleted, renamed or given another id, it ends at once. Never cache the answer.
+`revoked_workspaces` is only written, for an instance on an older version during a
+rolling update, which checks nothing else. A
 `subscriptions/listen` is one call, so it is looked up again each minute. A
 failed lookup answers 503, not a challenge, or the agent signs in again over a
 database that is only away. Tokens are stateless, so the endpoint also refuses

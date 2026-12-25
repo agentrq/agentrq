@@ -92,9 +92,9 @@ func TestIsSupervisorWorkspace_EndsWithTheID(t *testing.T) {
 	want("deleted", wfParent, false)
 }
 
-// A supervisor's fork delegates tasks in other workspaces; merged, they are
-// its parent's to follow up, and nobody else's change.
-func TestMergeForkIntoParent_GivesTheParentWhatTheForkDelegated(t *testing.T) {
+// A supervisor's fork delegates tasks and writes in other workspaces; merged,
+// they are its parent's to follow up, and nobody else's change.
+func TestMergeForkIntoParent_GivesTheParentWhatTheForkDidElsewhere(t *testing.T) {
 	db, repo := forkDB(t)
 	now := time.Now()
 	if err := db.Create(&model.Workspace{ID: wfOther, CreatedAt: now, UserID: wfUser, Name: "api"}).Error; err != nil {
@@ -105,8 +105,27 @@ func TestMergeForkIntoParent_GivesTheParentWhatTheForkDelegated(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	since := now.Add(-time.Minute)
+	for _, r := range []any{
+		&model.Message{ID: 601, CreatedAt: now, TaskID: 501, UserID: wfUser, Sender: "human", Text: "by the fork", ByWorkspaceID: wfFork},
+		&model.Message{ID: 602, CreatedAt: now, TaskID: 503, UserID: wfUser, Sender: "human", Text: "by another", ByWorkspaceID: wfOther},
+		&model.TaskStateTransition{UserID: wfUser, WorkspaceID: wfOther, TaskID: 502, ToState: model.TaskStateFromStatus("ongoing"), CreatedAt: now, ByWorkspaceID: wfFork},
+	} {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := repo.MergeForkIntoParent(context.Background(), wfFork, wfParent); err != nil {
 		t.Fatal(err)
+	}
+	// What the parent asks for as the others' changes has none of its fork's.
+	counts, err := repo.CountNewMessages(context.Background(), []int64{501, 502, 503}, since, wfParent)
+	if err != nil || len(counts) != 1 || counts[503] != 1 {
+		t.Errorf("the others' new messages: %v, %v; want one, on 503", counts, err)
+	}
+	moves, _, err := repo.ListStatusChanges(context.Background(), []int64{502}, since, wfParent)
+	if err != nil || len(moves) != 0 {
+		t.Errorf("the others' moves: %v, %v; want none", moves, err)
 	}
 	for id, want := range map[int64]int64{501: wfParent, 502: wfParent, 503: wfOther, 504: 0} {
 		var got model.Task
