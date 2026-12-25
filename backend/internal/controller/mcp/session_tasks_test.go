@@ -95,6 +95,7 @@ func newTaskBoard(t *testing.T, tasks ...entity.Task) *taskBoard {
 		return tc, nil
 	}
 	b.ss = namedSession(t, ps, "sess-agent")
+	ps.streaming = map[string]int{"sess-agent": 1}
 	b.link = verdictLink{fakeLink: &fakeLink{id: "sess-agent"}, delivered: make(chan string, 1)}
 	ps.AttachAgentLink(b.link)
 	return b
@@ -385,6 +386,7 @@ func TestSessionClient(t *testing.T) {
 	if got := b.ps.sessionClient("sess-agent"); got == nil || got.Name != "claude-code" {
 		t.Errorf("the session's agent is %+v, want claude-code", got)
 	}
+	b.ps.streaming["sess-gone"] = 1
 	if got := b.ps.sessionClient("sess-gone"); got != nil {
 		t.Errorf("a session that is gone has the agent %+v, want none", got)
 	}
@@ -549,6 +551,96 @@ func TestAReplyInATaskThatCannotBeRead(t *testing.T) {
 	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
 	b.ps.setSessionTask("sess-agent", taskA)
 	b.replyTo(t, taskB)
+	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
+		t.Errorf("the session is on %d, want %d", id, taskA)
+	}
+}
+
+// With its last task closed, a session goes back to the one its agent still has
+// ongoing, not to whatever else passes through its hands.
+func TestAfterClosingOneTaskTheSessionGoesBackToTheOngoingOne(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskB, "ongoing"), agentTask(taskA, "ongoing"))
+	b.setStatus(t, taskA, "ongoing")
+	b.setStatus(t, taskB, "ongoing")
+	b.setStatus(t, taskB, "completed")
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// Another live session of the same agent has the ongoing task: this one keeps
+// what it closed. A session gone quiet is the same agent before it reconnected.
+func TestATaskAnotherLiveSessionIsOnIsNoSureSign(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		b := newTaskBoard(t, agentTask(taskA, "ongoing"), agentTask(taskB, "ongoing"))
+		b.ps.setSessionTask("sess-other", taskA)
+		if live {
+			b.ps.streaming["sess-other"] = 1
+		}
+		b.setStatus(t, taskB, "completed")
+		want := taskA
+		if live {
+			want = taskB
+		}
+		b.runCommand(t)
+		b.wantAsked(t, want)
+	}
+}
+
+// An ongoing task naming no agent is a better sign than a blocked one naming
+// this one.
+func TestTheFallbackPrefersAnOngoingTaskToABlockedOne(t *testing.T) {
+	b := boardBesideCodex(t, namedTask(taskB, "blocked", "claude-code"), agentTask(taskA, "ongoing"))
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// A human's task the agent itself set ongoing is what it works on, until it is
+// closed.
+func TestATaskTakenUpFromTheHumanIsKept(t *testing.T) {
+	b := newTaskBoard(t, humanTask(taskA, "notstarted"), agentTask(taskB, "ongoing"))
+	b.setStatus(t, taskA, "ongoing")
+	b.setStatus(t, taskB, "completed")
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// A failed read of the session's task is no sign it is closed; a deleted task is.
+func TestASessionStaysWhenItsTaskCannotBeRead(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int64
+	}{{errNotTheRealThing, taskA}, {entity.ErrNotFound, taskB}} {
+		b := newTaskBoard(t, agentTask(taskB, "completed"))
+		b.ps.setSessionTask("sess-agent", taskA)
+		read := b.ps.getTask
+		b.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			if id == taskA {
+				return entity.Task{}, tc.err
+			}
+			return read(ctx, id)
+		}
+		b.replyTo(t, taskB)
+		if id, _ := sessionTask(b.ps, "sess-agent"); id != tc.want {
+			t.Errorf("%v: the session is on %d, want %d", tc.err, id, tc.want)
+		}
+	}
+}
+
+// A note on the task of an agent that is offline is not work on it either.
+func TestAReplyInAnOfflineAgentsTaskLeavesTheSession(t *testing.T) {
+	b := boardBesideCodex(t, namedTask(taskB, "ongoing", "gemini"), namedTask(taskA, "ongoing", "claude-code"))
+	b.ps.setSessionTask("sess-agent", taskA)
+	b.replyTo(t, taskB)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// A client that opens no stream may be a native agent under another name, so
+// its name says nothing: any task of an agent's may be its own.
+func TestASessionWithNoStreamIsNoKnownAgent(t *testing.T) {
+	b := boardBesideCodex(t, namedTask(taskA, "ongoing", "codex"))
+	b.ps.streaming = map[string]int{}
+	b.replyTo(t, taskA)
 	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
 		t.Errorf("the session is on %d, want %d", id, taskA)
 	}

@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -66,34 +67,45 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 	if err != nil {
 		return
 	}
-	if isOpen(t) && ps.isSessionAgents(sessID, t) {
+	if isOpen(t) && t.Assignee != "human" && ps.mayRun(ps.sessionClient(sessID), t) {
 		ps.setSessionTask(sessID, taskID)
 		return
 	}
 	ps.offerSessionTask(ctx, sessID, t)
 }
 
-// offerSessionTask puts a session with nothing open on a task its agent closed,
+// offerSessionTask gives a session with nothing open a task its agent closed,
 // was handed, or replied in once closed: with none, the next request would
-// reach nobody. Never on the human's task, or another attached agent's.
+// reach nobody. Another task its agent has ongoing comes first. Never the
+// human's task, or another attached agent's.
 func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, t entity.Task) {
-	if sessID == "" || !ps.isSessionAgents(sessID, t) {
+	if sessID == "" {
 		return
 	}
 	from, mapped := ps.mappedTask(sessID)
 	if mapped {
-		if on, err := ps.getTask(ctx, from); err == nil && isOpen(on) && ps.isSessionAgents(sessID, on) {
+		on, err := ps.getTask(ctx, from)
+		if err != nil && !errors.Is(err, entity.ErrNotFound) {
 			return
 		}
-	} else if on, ok := ps.fallbackTask(ctx, sessID); ok && ps.isSure(sessID, on) {
-		return
+		// One the agent took up is its own, whoever it is assigned to, until
+		// it is handed to another agent here.
+		if err == nil && isOpen(on) && ps.notAnothers(sessID, on) {
+			return
+		}
 	}
-	ps.replaceSessionTask(sessID, from, t.ID)
+	if on, ok := ps.fallbackTask(ctx, sessID); ok && ps.isSure(sessID, on) {
+		t = on
+	}
+	if t.Assignee != "human" && ps.notAnothers(sessID, t) {
+		ps.replaceSessionTask(sessID, from, t.ID)
+	}
 }
 
 // fallbackTask is the open task of the agent's that a session on none most
-// likely works on: one naming its agent, else one naming none, else one whose
-// agent has gone. Never one another attached agent is on, nor the human's.
+// likely works on: an ongoing one naming its agent, else one naming it or none,
+// else one whose agent has gone. Never one another attached agent is on, nor
+// the human's.
 func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (entity.Task, bool) {
 	open, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Assignee: "agent"})
 	if err != nil {
@@ -102,7 +114,7 @@ func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (ent
 	}
 	agent := ps.sessionClient(sessID)
 	for _, likely := range []func(entity.Task) bool{
-		func(t entity.Task) bool { return t.ChosenAgentID != 0 && ps.mayRun(agent, t) },
+		func(t entity.Task) bool { return t.Status != "blocked" && t.ChosenAgentID != 0 && ps.mayRun(agent, t) },
 		func(t entity.Task) bool { return ps.mayRun(agent, t) },
 		func(t entity.Task) bool { return !ps.agentAttached(t.ChosenAgentID) },
 	} {
@@ -114,18 +126,29 @@ func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (ent
 }
 
 // isSure reports whether a fallback task is one the session can be put on. A
-// blocked one, or a gone agent's, may be old: it is only a guess.
+// blocked one, or a gone agent's, may be old, and one another live session is
+// on may be that one's: each is only a guess.
 func (ps *WorkspaceServer) isSure(sessID string, t entity.Task) bool {
-	return t.Status != "blocked" && ps.mayRun(ps.sessionClient(sessID), t)
+	if t.Status == "blocked" || !ps.mayRun(ps.sessionClient(sessID), t) {
+		return false
+	}
+	ps.sessionTasksMu.RLock()
+	var others []string
+	for id, on := range ps.sessionTasks {
+		if on == t.ID && id != sessID {
+			others = append(others, id)
+		}
+	}
+	ps.sessionTasksMu.RUnlock()
+	return !slices.ContainsFunc(others, ps.isStreaming)
 }
 
 // isOpen reports whether a task is being worked on.
 func isOpen(t entity.Task) bool { return t.Status == "ongoing" || t.Status == "blocked" }
 
-// isSessionAgents reports whether a task is one for the session's agent: not
-// the human's, nor one that names another agent attached here.
-func (ps *WorkspaceServer) isSessionAgents(sessID string, t entity.Task) bool {
-	return t.Assignee != "human" && (ps.mayRun(ps.sessionClient(sessID), t) || !ps.agentAttached(t.ChosenAgentID))
+// notAnothers reports whether a task names no other agent attached here.
+func (ps *WorkspaceServer) notAnothers(sessID string, t entity.Task) bool {
+	return ps.mayRun(ps.sessionClient(sessID), t) || !ps.agentAttached(t.ChosenAgentID)
 }
 
 // mayRun reports whether a task names agent or none; any task does for an
@@ -134,20 +157,13 @@ func (ps *WorkspaceServer) mayRun(agent *agentlink.ClientInfo, t entity.Task) bo
 	return agent == nil || ps.runsAgent(agent, t.ChosenAgentID)
 }
 
-// sessionClient is the agent behind a session: what it reported, the native
-// agent that opened it for its tools, else its client's own name. nil when it
-// is not known, or is agentrq-ws, which acts for any.
+// sessionClient is the agent behind a session: what it reported, else its
+// client's own name while it holds a stream, as Agents lists it. nil when that
+// is not known: a client that only POSTs, or that an attached native agent
+// opened for its tools, may go by another name than its tasks do.
 func (ps *WorkspaceServer) sessionClient(sessID string) *agentlink.ClientInfo {
-	if reported := ps.reportedAgent(sessID); reported != nil || ps.mcpServer == nil {
+	if reported := ps.reportedAgent(sessID); reported != nil || !ps.isStreaming(sessID) || ps.mcpServer == nil {
 		return reported
-	}
-	ps.streamingMu.RLock()
-	token := ps.streamTokens[sessID]
-	ps.streamingMu.RUnlock()
-	for _, l := range ps.agentLinks() {
-		if token != "" && l.Token() == token {
-			return ps.reportedAgent(l.ID())
-		}
 	}
 	for sess := range ps.mcpServer.Sessions() {
 		if sess.ID() == sessID {
