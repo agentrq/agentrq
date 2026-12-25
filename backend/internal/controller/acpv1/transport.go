@@ -20,6 +20,12 @@ import (
 // acp-gateway's native mode. A change to the control frames is a new name.
 const bridgeSubprotocol = "agentrq.bridge.1"
 
+// takeoverSubprotocol is bridgeSubprotocol with a "turn" frame each way after a
+// welcome that resumed nothing: the bridge says what turn its agent is in the
+// middle of, if any, and the server whether it takes that turn over. A bridge
+// offers both names, and either side falls back to the older one.
+const takeoverSubprotocol = "agentrq.bridge.2"
+
 // controlPrefix starts every control frame and no ACP frame. AgentRQ writes
 // its ACP frames with "jsonrpc" first, and the bridge refuses to forward an
 // agent line that starts with this prefix, so the agent cannot forge one.
@@ -51,6 +57,15 @@ type control struct {
 	Reason       string   `json:"reason,omitempty"`
 	Error        string   `json:"error,omitempty"`
 	Message      string   `json:"message,omitempty"`
+
+	// On a "turn" frame. From the bridge, the turn: the task, the agent's
+	// session, the server's name for the turn, and what the agent answered as
+	// the session opened. From the server, whether it took the turn over.
+	TaskID    string          `json:"taskId,omitempty"`
+	SessionID string          `json:"sessionId,omitempty"`
+	Turn      string          `json:"turn,omitempty"`
+	Session   json.RawMessage `json:"session,omitempty"`
+	Accepted  *bool           `json:"accepted,omitempty"`
 }
 
 func encodeControl(c control) []byte { b, _ := json.Marshal(c); return b }
@@ -165,6 +180,8 @@ type connection struct {
 	timing      timing
 	hubClosing  <-chan struct{} // the hub's, closed as the server shuts down
 	hub         *Hub            // the hub that admitted it; nil in tests that build one
+	takesOver   bool            // the bridge speaks takeoverSubprotocol
+	replaced    *connection     // the connection this one was put in the place of
 
 	// deliverMu makes counting a frame and handing it to the engine one step,
 	// which a resume waits for: a frame read on a dropping socket is either
@@ -260,6 +277,13 @@ func (c *connection) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.err
+}
+
+// reaches reports whether a frame sent now goes out on a socket.
+func (c *connection) reaches() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.ended && c.ws != nil
 }
 
 // Send queues one ACP frame for the bridge. It never blocks: while detached the

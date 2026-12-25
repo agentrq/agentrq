@@ -61,17 +61,19 @@ type peer struct {
 	send   func([]byte) error
 	h      rpcHandler
 	ctx    context.Context
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 
 	mu     sync.Mutex
 	nextID int64
 	calls  map[int64]chan rpcMessage
 	served map[string]context.CancelCauseFunc // by the id's raw JSON
 	closed error
+
+	replaying bool // a turn taken over is being replayed
 }
 
 func newPeer(send func([]byte) error, h rpcHandler) *peer {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	return &peer{send: send, h: h, ctx: ctx, cancel: cancel,
 		calls: map[int64]chan rpcMessage{}, served: map[string]context.CancelCauseFunc{}}
 }
@@ -79,6 +81,11 @@ func newPeer(send func([]byte) error, h rpcHandler) *peer {
 // call sends a request and waits for its answer. Giving up through ctx tells
 // the agent with $/cancel_request and returns ctx's error.
 func (p *peer) call(ctx context.Context, method string, params, result any) error {
+	return p.callAs(ctx, method, params, result, func(json.RawMessage) {})
+}
+
+// callAs is call, telling as the request's id before it is sent.
+func (p *peer) callAs(ctx context.Context, method string, params, result any, as func(id json.RawMessage)) error {
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
@@ -100,11 +107,36 @@ func (p *peer) call(ctx context.Context, method string, params, result any) erro
 	p.mu.Unlock()
 
 	idRaw := json.RawMessage(strconv.FormatInt(id, 10))
+	as(idRaw)
 	frame, _ := json.Marshal(rpcMessage{JSONRPC: "2.0", ID: idRaw, Method: method, Params: raw})
 	if err := p.send(frame); err != nil {
 		p.forget(id)
 		return err
 	}
+	return p.await(ctx, id, ch, result)
+}
+
+// takenCallID is the id a taken over session/prompt is answered under: the
+// bridge maps the agent's answer to it. Our own calls count from 1.
+const takenCallID = 0
+
+// adopt awaits the answer to a call made on an earlier connection, from now:
+// the function returned waits for it as call does.
+func (p *peer) adopt() func(ctx context.Context, result any) error {
+	ch := make(chan rpcMessage, 1)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed != nil {
+		close(ch)
+	} else {
+		p.calls[takenCallID] = ch
+		p.replaying = true // nothing of the turn arrives before the bridge is told
+	}
+	return func(ctx context.Context, result any) error { return p.await(ctx, takenCallID, ch, result) }
+}
+
+// await waits for the answer to call id.
+func (p *peer) await(ctx context.Context, id int64, ch chan rpcMessage, result any) error {
 	select {
 	case msg, ok := <-ch:
 		if !ok {
@@ -119,7 +151,7 @@ func (p *peer) call(ctx context.Context, method string, params, result any) erro
 		return json.Unmarshal(msg.Result, result)
 	case <-ctx.Done():
 		p.forget(id)
-		_ = p.notify(methodCancelRequest, cancelRequestNotification{RequestID: idRaw})
+		_ = p.notify(methodCancelRequest, cancelRequestNotification{RequestID: json.RawMessage(strconv.FormatInt(id, 10))})
 		return ctx.Err()
 	}
 }
@@ -160,6 +192,11 @@ func (p *peer) receive(frame []byte) {
 	case len(msg.ID) > 0:
 		p.serve(msg)
 	default:
+		if msg.Method == methodCaughtUp {
+			p.mu.Lock()
+			p.replaying = false
+			p.mu.Unlock()
+		}
 		p.h.notification(msg.Method, msg.Params)
 	}
 }
@@ -189,6 +226,9 @@ func (p *peer) serve(msg rpcMessage) {
 		return
 	}
 	p.served[key] = cancel
+	if p.replaying {
+		ctx = context.WithValue(ctx, replayedCtx{}, true)
+	}
 	p.mu.Unlock()
 	go func() {
 		defer func() {
@@ -226,8 +266,8 @@ func (p *peer) forget(id int64) {
 }
 
 // close ends the conversation for good: waiting calls fail with err, and every
-// request we are still answering sees its context end.
-func (p *peer) close(err error) {
+// request we are still answering sees its context end, with cause.
+func (p *peer) close(err, cause error) {
 	p.mu.Lock()
 	if p.closed != nil {
 		p.mu.Unlock()
@@ -237,7 +277,7 @@ func (p *peer) close(err error) {
 	calls := p.calls
 	p.calls = map[int64]chan rpcMessage{}
 	p.mu.Unlock()
-	p.cancel()
+	p.cancel(cause)
 	for _, ch := range calls {
 		close(ch)
 	}

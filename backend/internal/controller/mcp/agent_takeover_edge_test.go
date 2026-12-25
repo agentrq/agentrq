@@ -1,0 +1,354 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+package mcp
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+)
+
+// replayingLink holds task 42, whose turn it is still being told.
+type replayingLink struct {
+	*fakeLink
+	waits bool   // the request is waited on by now
+	asked func() // called once, as an answer looks whether the turn is being replayed
+}
+
+func (l *replayingLink) Holds(int64) bool { return true }
+func (l *replayingLink) Replays(int64) bool {
+	if asked := l.asked; asked != nil {
+		l.asked = nil
+		asked()
+	}
+	return true
+}
+func (l *replayingLink) DeliverVerdict(ctx context.Context, id, behavior string) bool {
+	return l.waits && l.fakeLink.DeliverVerdict(ctx, id, behavior)
+}
+
+func noWait(string) {}
+
+// An answer the agent was sent and did not act on is given again; one it acted
+// on, or a card closed without one, is not.
+func TestAnswerLostWithTheConnection(t *testing.T) {
+	ctx := context.Background()
+	for status, want := range map[string]string{"allow": "allow", "allow_always": "allow", "deny": "deny", "reject": "deny", "cancelled": ""} {
+		m := newMoving(t)
+		m.says(5, 1, "agent", `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"`+status+`"}`)
+		if _, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, noWait); got != "" {
+			t.Errorf("%s: handed over %q to a call that acted on it", status, got)
+		}
+		p := lsCall
+		p.Answered = true
+		if _, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", p, noWait); got != want {
+			t.Errorf("%s: handed over %q, want %q", status, got, want)
+		}
+	}
+}
+
+// A question answered while no socket carries the answer keeps it on its card.
+func TestQuestionAnsweredWithNoSocket(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.says(6, 1, "agent", whichOne)
+	q := agentlink.Question{Mode: "form", Message: "Which?", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "string"}}}}
+	asked := q
+	asked.Card = m.ps.TakenQuestion(ctx, m.turn, q)
+	asked.Reaches = func() bool { return false }
+	if err := m.ps.RespondToElicitation("q1", "accept", map[string]any{"a": "b"}); err != nil {
+		t.Fatalf("an answer given before AskHuman waits is lost: %v", err)
+	}
+	if a, err := m.ps.AskHuman(ctx, 42, asked); err != nil || a.Action != "accept" {
+		t.Fatalf("AskHuman = %+v, %v", a, err)
+	}
+	if c := m.ps.TakenQuestion(ctx, m.turn, q); c == nil || c.Answer == nil || c.Answer.Content["a"] != "b" {
+		t.Fatalf("card = %+v, want the answer the agent never got", c)
+	}
+}
+
+// Two questions asking the same never share a card, nor do two whose forms
+// differ.
+func TestOneCardForOneQuestion(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.says(6, 1, "agent", whichOne)
+	q := agentlink.Question{Mode: "form", Message: "Which?", RequestedSchema: map[string]any{"type": "object"}}
+	if c := m.ps.TakenQuestion(ctx, m.turn, q); c != nil {
+		t.Fatalf("another form was given the card: %+v", c)
+	}
+	q.RequestedSchema["properties"] = map[string]any{"a": map[string]any{"type": "string"}}
+	if m.ps.TakenQuestion(ctx, m.turn, q) == nil || m.ps.TakenQuestion(ctx, m.turn, q) != nil {
+		t.Fatal("want the card for the first question, and none for the second")
+	}
+}
+
+// An answer given while the turn is being replayed is kept for the request
+// still to come, or reaches the one that just came.
+func TestAnswerDuringTheReplay(t *testing.T) {
+	ctx := context.Background()
+	const id = "acp1:old:s1:c1"
+	server := func() (*moving, *replayingLink) {
+		m := newMoving(t)
+		m.says(5, 1, "agent", lsCard)
+		m.says(6, 1, "agent", whichOne)
+		l := &replayingLink{fakeLink: &fakeLink{id: "acp1:new"}}
+		m.ps.AttachAgentLink(l)
+		return m, l
+	}
+
+	t.Run("before the request", func(t *testing.T) {
+		m, _ := server()
+		if err := m.ps.SendPermissionVerdict(ctx, 42, id, "allow"); err != nil {
+			t.Fatal(err)
+		}
+		if _, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, noWait); got != "allow" {
+			t.Fatalf("handed over %q, want the answer", got)
+		}
+	})
+
+	t.Run("as the request arrives", func(t *testing.T) {
+		m, l := server()
+		// The verdict found no link waiting, and the request is filed meanwhile.
+		l.asked = func() {
+			m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) { l.waits = true })
+		}
+		if err := m.ps.SendPermissionVerdict(ctx, 42, id, "allow"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, got := l.recorded(); !slices.Equal(got, []string{id + "=allow"}) || m.card(t, 5)["heldForAgent"] != nil {
+			t.Fatalf("verdicts %q, card %v; want it delivered, not held", got, m.card(t, 5))
+		}
+	})
+
+	t.Run("to a request asked anew by then", func(t *testing.T) {
+		m, l := server()
+		m.ps.restoreRequest("", 42, 5, cardOf(m.msgs[0]))
+		l.waits = true
+		deliver := m.ps.getTask
+		m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+			m.ps.permissionRequestsMu.Lock()
+			m.ps.permissionRequests["acp1:old:s1:c1"] = "acp1:new"
+			m.ps.permissionRequestsMu.Unlock()
+			return deliver(ctx, id)
+		}
+		if err := m.ps.SendPermissionVerdict(ctx, 42, id, "deny"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, got := l.recorded(); !slices.Equal(got, []string{id + "=deny"}) {
+			t.Fatalf("verdicts %q, want it delivered", got)
+		}
+	})
+
+	t.Run("to a question just waited on again", func(t *testing.T) {
+		m, _ := server()
+		ch := m.ps.awaitAnswer("q1")
+		if !m.ps.HoldElicitationAnswer(ctx, 42, "q1", "decline", nil) || (<-ch).Action != "decline" || m.card(t, 6)["status"] != "pending" {
+			t.Fatalf("card %v; want the answer handed to who waits", m.card(t, 6))
+		}
+	})
+}
+
+// A mark a native agent left does not make an MCP agent's requests wait for a
+// take-over that is not coming.
+func TestMarkLeftBehindAnMCPAgent(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("its approvals are refused by a Stop", func(t *testing.T) {
+		m := newMoving(t)
+		l := attachLink(m.ps, "sess-1")
+		m.ps.permissionRequests["req-7"], m.ps.requestTaskIDs["req-7"] = "sess-1", 42
+		m.ps.requestTaskIDs["acp1:old:s1:c1"] = 42
+		o := m.ps.SendCancelNotification(ctx, 42)
+		if _, _, got := l.recorded(); o.Stopped || o.ApprovalsDenied != 1 || !slices.Equal(got, []string{"req-7=deny"}) {
+			t.Fatalf("outcome %+v, verdicts %q; want its one request refused", o, got)
+		}
+	})
+
+	t.Run("nor is it said to have stopped", func(t *testing.T) {
+		m := newMoving(t)
+		m.ps.sessionTasks["sess-1"], m.ps.sessionTasks["sess-2"] = 42, 43
+		m.ps.streaming = map[string]int{"sess-1": 1}
+		if o := m.ps.SendCancelNotification(ctx, 42); o.Acted() || m.store.running != nil {
+			t.Fatalf("outcome %+v, mark %v; want the mark gone and nothing claimed", o, m.store.running)
+		}
+	})
+
+	t.Run("a verdict it missed is kept for it, not on the card", func(t *testing.T) {
+		m := newMoving(t)
+		m.ps.permissionRequests["req-7"] = "gone"
+		if m.ps.SendPermissionVerdict(ctx, 42, "req-7", "allow") == nil || m.ps.undeliveredVerdicts["req-7"] != "allow" {
+			t.Fatal("the verdict was not remembered for the session to come back")
+		}
+	})
+
+	t.Run("nor is the answer to its question held", func(t *testing.T) {
+		m := newMoving(t)
+		m.says(6, 1, "agent", `{"type":"elicitation_request","requestId":"q1","status":"pending","expiresAt":"2999-01-01T00:00:00Z"}`)
+		if m.ps.HoldElicitationAnswer(ctx, 42, "q1", "accept", nil) {
+			t.Fatal("held for an agent that will not come back for it")
+		}
+	})
+}
+
+// A turn replaced by a later one is over, its end still its runner's to post,
+// and leaving it does not take the later one's footer.
+func TestTurnReplacedByAnother(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	mine := m.turn
+	later := m.turn
+	later.StartedAt = later.StartedAt.Add(time.Second)
+	m.store.running = &later
+	if h := m.ps.HolderOfTurn(ctx, mine); h != agentlink.TurnOver || !m.ps.EndAgentTurn(ctx, mine) || m.store.running == nil {
+		t.Fatalf("holder %v; want the turn over, its end to post, and the later one marked", h)
+	}
+	key := agentTelemetryMessageKey(42, agentTelemetryKindUsage)
+	m.ps.agentTelemetryMessages[key] = 9
+	m.ps.rememberUsageMessage("acp1:old", 42, 9)
+	m.ps.rememberUsageMessage("acp1:new", 42, 9)
+	m.ps.LeaveTurn("acp1:old", 42)
+	if m.ps.agentTelemetryMessages[key] != 9 {
+		t.Fatal("the later turn lost its footer")
+	}
+	m.ps.LeaveTurn("acp1:new", 42)
+	if _, kept := m.ps.agentTelemetryMessages[key]; kept {
+		t.Fatal("a footer nobody revises is still the task's")
+	}
+}
+
+// What a queued turn is shown to have done starts at its own prompt.
+func TestTakenTurnStartsAtItsPrompt(t *testing.T) {
+	m := newMoving(t)
+	m.turn.PromptedAt = m.turn.StartedAt.Add(10 * time.Second)
+	m.says(2, 5, "agent", `{"type":"agent_thought","text":"the turn before"}`)
+	m.says(3, 15, "agent", `{"type":"agent_thought","text":"this turn"}`)
+	got, ok := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
+	if !ok || len(got.Said) != 1 || got.Said[0].Text != "this turn" {
+		t.Fatalf("took %+v, %v; want this turn's reasoning alone", got.Said, ok)
+	}
+}
+
+func TestCloseLeftTurns(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		agent, status string
+		holds         bool
+		closed        bool // its card and footer are closed
+		marked        bool // it is still there for its agent to carry on
+	}{
+		"its agent never came back":         {"other", "ongoing", false, true, true},
+		"its agent is here, to carry it on": {"claude-acp", "ongoing", false, false, true},
+		"its task is done":                  {"claude-acp", "completed", false, true, false},
+		"a link here runs it":               {"other", "ongoing", true, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoving(t)
+			m.says(2, -8, "agent", footer)
+			m.says(5, 1, "agent", lsCard)
+			m.store.marked = []agentlink.MarkedTurn{{Turn: m.turn, AgentID: m.store.AgentID(c.agent)}}
+			read := m.ps.getTask
+			m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+				task, err := read(ctx, id)
+				task.Status, task.Assignee = c.status, "agent"
+				return task, err
+			}
+			l := attachLink(m.ps, "acp1:here")
+			l.holds = map[int64]bool{42: c.holds}
+			attachLink(m.ps, "acp1:unnamed")
+			m.ps.HandleAgentIdentity(ctx, "acp1:here", agentlink.IdentityReport{Name: "claude-acp"})
+			m.ps.CloseLeftTurns(ctx)
+			if closed := m.card(t, 5)["status"] == "cancelled" && m.card(t, 2)["turnStartedAt"] == nil; closed != c.closed || (m.store.running != nil) != c.marked {
+				t.Fatalf("closed %v, marked %v; want %v, %v", closed, m.store.running != nil, c.closed, c.marked)
+			}
+		})
+	}
+
+	t.Run("one that cannot be read is left", func(t *testing.T) {
+		m := newMoving(t)
+		m.says(5, 1, "agent", lsCard)
+		m.store.marked = []agentlink.MarkedTurn{{Turn: m.turn}}
+		m.store.fail, m.readErr = errNoDatabase, errNoDatabase
+		m.ps.CloseLeftTurns(ctx)
+		if m.card(t, 5)["status"] != "pending" {
+			t.Fatal("its card was closed")
+		}
+		m.ps.SetAgentSessions(nil)
+		m.ps.CloseLeftTurns(ctx)
+	})
+}
+
+// Closing a turn a native agent left does not touch what an MCP agent, on the
+// task since, waits for.
+func TestCloseCutTurnLeavesAnMCPAgents(t *testing.T) {
+	m := newMoving(t)
+	m.says(2, -8, "agent", footer)
+	m.says(5, 1, "agent", lsCard)
+	m.says(6, 1, "agent", `{"type":"permission_request","requestId":"req-7","status":"pending"}`)
+	m.ps.sessionTasks["sess-1"] = 42
+	m.ps.streaming = map[string]int{"sess-1": 1}
+	m.ps.CloseCutTurn(context.Background(), m.turn, true)
+	if m.card(t, 5)["status"] != "cancelled" || m.card(t, 6)["status"] != "pending" || m.card(t, 2)["turnStartedAt"] != nil {
+		t.Fatalf("cards %v and %v, footer %v; want the native one closed, and the turn over", m.card(t, 5), m.card(t, 6), m.card(t, 2))
+	}
+}
+
+// A message that started a turn is not one written since it.
+func TestWrittenSinceItsOwnMessage(t *testing.T) {
+	m := newMoving(t)
+	m.says(4, 1, "human", `{}`)
+	at := m.msgs[len(m.msgs)-1].CreatedAt.Truncate(time.Microsecond)
+	m.msgs[len(m.msgs)-1].CreatedAt = at.Add(789)
+	if got, err := m.ps.WrittenSince(context.Background(), 42, at, at.Add(time.Second)); err != nil || len(got) != 0 {
+		t.Fatalf("read %+v, %v; want not the turn's own message", got, err)
+	}
+}
+
+// A turn on a task with no session kept is not marked, and is known not to be.
+func TestMarkWithNoSession(t *testing.T) {
+	m := newMoving(t)
+	m.store.unkept = true
+	if m.ps.MarkAgentTurn(context.Background(), 42, time.Now()) {
+		t.Fatal("reported a mark nobody will find")
+	}
+	if m.ps.RunsTask(42) {
+		t.Fatal("no agent is attached")
+	}
+}
+
+// A link that only has the task queued is in no turn of it.
+type queuedLink struct {
+	*fakeLink
+	runs bool
+}
+
+func (l *queuedLink) Holds(int64) bool { return true }
+func (l *queuedLink) Runs(int64) bool  { return l.runs }
+
+func TestRunsTask(t *testing.T) {
+	m := newMoving(t)
+	l := &queuedLink{fakeLink: &fakeLink{id: "acp1:new"}}
+	m.ps.AttachAgentLink(l)
+	if m.ps.RunsTask(42) {
+		t.Fatal("a queued task is not being run")
+	}
+	l.runs = true
+	if !m.ps.RunsTask(42) {
+		t.Fatal("the task is being run")
+	}
+}
+
+// What a card asked about is told apart from what the agent only reported.
+func TestTakenTurnKnowsWhatWasAsked(t *testing.T) {
+	m := newMoving(t)
+	m.says(5, 1, "agent", lsCard)
+	got, ok := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
+	if !ok || len(got.Asked) != 1 || !got.Asked["s1:c1"] {
+		t.Fatalf("asked %v, %v; want s1:c1", got.Asked, ok)
+	}
+}

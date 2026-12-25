@@ -16,6 +16,10 @@ type Question struct {
 	RequestedSchema map[string]any // form only
 	URL             string         // url only
 	Timeout         time.Duration  // <= 0 means an hour; capped at an hour
+	Card            *TakenQuestion // the card already asking it, nil for none
+	// Reaches says whether an answer still gets to the agent; nil for always. One
+	// that does not is kept on the card for whoever takes the turn over.
+	Reaches func() bool
 }
 
 // Answer is what came back.
@@ -28,3 +32,8 @@ type Answer struct {
 // when the agent finished what it asked by itself — a login it completed while
 // the card was open. AskHuman then closes the card and answers "accept".
 const ErrQuestionCompleted err = "the agent completed the question itself"
+
+// ErrTurnMoves is the cause a waiting request or question is cancelled with
+// when its turn goes on elsewhere: its card stays open for whoever takes the
+// turn over.
+const ErrTurnMoves err = "the turn goes on on another connection"

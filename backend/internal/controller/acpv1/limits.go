@@ -59,6 +59,7 @@ var (
 	draftEvery            = 150 * time.Millisecond // one session's draft, at most this often
 	toolActivityEvery     = 500 * time.Millisecond // see toolActivityGrowth
 	releaseWait           = 10 * time.Second       // a released account's links' teardown
+	turnOfferWait         = 5 * time.Second        // the bridge's word on its agent's running turn
 
 	maxSessions      = 32        // ACP sessions per connection before LRU eviction
 	maxReplyBytes    = 1 << 20   // one turn's answer, cut with a marker past it

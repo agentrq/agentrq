@@ -92,7 +92,9 @@ func TestHub(t *testing.T) {
 		}
 		conns[0].End(errReplaced)
 		fresh := h.replace(conns[0], "t", bridgeMeta{Agent: "codex"})
-		h.remove(conns[0]) // what the old connection's own watcher does
+		h.mu.Lock()
+		h.removeLocked(conns[0]) // what the old connection's own watcher does
+		h.mu.Unlock()
 		if all, ws, user := h.count(); all != maxConnsPerWS || ws != maxConnsPerWS || user != maxConnsPerWS {
 			t.Fatalf("after a replace the hub held %d (%d in the workspace, %d for the user), want %d each", all, ws, user, maxConnsPerWS)
 		}
@@ -133,6 +135,12 @@ func TestHub(t *testing.T) {
 		}
 		if took := time.Since(started); took > 2*time.Second {
 			t.Fatalf("CloseAccount waited %v for a stuck teardown", took)
+		}
+		stuck, _ = h.admit(100, "user-3", "t", bridgeMeta{})
+		stuck.engineRunning()
+		h.CloseAll("bye") // nor does a shutdown wait for one
+		if took := time.Since(started); took > 2*time.Second {
+			t.Fatalf("CloseAll waited %v for a stuck teardown", took)
 		}
 		if loose := newConnection("x", 100, "user-1", bridgeMeta{}); loose.accountReleases() != 0 {
 			t.Fatal("a connection no hub admitted counts releases")

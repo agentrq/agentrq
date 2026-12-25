@@ -68,7 +68,34 @@ type Workspace interface {
 	// it by either.
 	AgentChoice(ctx context.Context, taskID int64, names ...string) (agentlink.Choice, bool)
 	HandleAgentSessionState(ctx context.Context, linkID string, taskID int64, state string)
-	MarkAgentTurn(ctx context.Context, taskID int64, running bool)
+	// MarkAgentTurn marks the turn whose message was handed over at at, and
+	// reports whether it could.
+	MarkAgentTurn(ctx context.Context, taskID int64, at time.Time) bool
+	// EndAgentTurn marks a turn ended, false when another link or server took
+	// it, whose end is then theirs to post.
+	EndAgentTurn(ctx context.Context, t agentlink.CutTurn) bool
+	// HolderOfTurn is who the task's turn is marked as run by.
+	HolderOfTurn(ctx context.Context, t agentlink.CutTurn) agentlink.TurnHolder
+	// TakeOverTurn moves a running turn to the link, false when it is not the
+	// link's to take.
+	TakeOverTurn(ctx context.Context, linkID string, t agentlink.CutTurn) (agentlink.TakenTurn, bool)
+	// TakenRequest is the card of a request the agent still waits on in a turn
+	// taken over: the id it goes on under, "" for none, and the answer given
+	// meanwhile, "" for none yet. With none yet, wait is called with the id
+	// before any answer to it is looked for. TakenQuestion is the same for a
+	// question, whose card AskHuman then waits on.
+	TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string)
+	TakenQuestion(ctx context.Context, t agentlink.CutTurn, q agentlink.Question) *agentlink.TakenQuestion
+	// LeaveTurn lets go of a turn that goes on elsewhere, before the detach.
+	LeaveTurn(linkID string, taskID int64)
+	// CloseCutTurn closes the cards of a cut turn nobody takes over, and with
+	// ended its footer.
+	CloseCutTurn(ctx context.Context, t agentlink.CutTurn, ended bool)
+	// CloseLeftTurns closes the turns marked in the workspace that no agent
+	// here runs or is to carry on.
+	CloseLeftTurns(ctx context.Context)
+	// WrittenSince is what the person wrote in the task between two times.
+	WrittenSince(ctx context.Context, taskID int64, after, until time.Time) ([]agentlink.Message, error)
 	CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error)
 	// StartCarryOn counts a carry-on of a cut turn, false when it is not to
 	// be run: the turn has ended, or another link or server took it.

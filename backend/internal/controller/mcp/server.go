@@ -172,6 +172,9 @@ type WorkspaceServer struct {
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
 	permissionResponsesMu sync.RWMutex
 	permissionResponses   map[string]int64 // requestID -> messageID
+	// takingMu makes finding a card of a turn taken over, and waiting on it, one
+	// step for an answer to that card.
+	takingMu              sync.Mutex
 	verdictsInFlightMu    sync.Mutex
 	verdictsInFlight      map[string]struct{} // requestID -> a verdict being delivered
 	undeliveredVerdictsMu sync.RWMutex
@@ -984,15 +987,27 @@ func (o StopOutcome) Acted() bool { return o.Stopped || o.ApprovalsDenied > 0 }
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
-	ps.MarkAgentTurn(ctx, taskID, false)
+	var cut agentlink.CutTurn
+	moving := ps.turnMoves(ctx, taskID)
+	if moving {
+		cut, _, _ = ps.agentSessions.Turn(ctx, taskID)
+	}
+	ps.MarkAgentTurn(ctx, taskID, time.Time{})
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {
 			sent++
 		}
 	}
+	if sent == 0 && moving {
+		// Its agent is on its way, and is told to stop as it arrives. An MCP
+		// agent may have the task since, and is refused what it waits on.
+		denied := ps.denyOutstandingRequests(ctx, taskID, func(id string) bool { return !nativeRequest(id) })
+		ps.CloseCutTurn(ctx, cut, true)
+		return StopOutcome{Stopped: denied == 0 && !ps.mcpAgentHas(taskID), ApprovalsDenied: denied}
+	}
 	if sent == 0 {
-		denied := ps.denyOutstandingRequests(ctx, taskID)
+		denied := ps.denyOutstandingRequests(ctx, taskID, nil)
 		zlog.Info().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Int("approvals_denied", denied).
 			Msg("nothing connected can stop a task; refused what it was waiting on instead")
 		idle := denied == 0 && ps.hasAgentLinks() && ps.agentConnections.Load() == 0
@@ -1034,9 +1049,12 @@ func (ps *WorkspaceServer) outstandingRequestIDs(taskID int64) []string {
 // command it was about to run does not run. Unlike closing the request, the
 // verdict is genuinely delivered, so the agent is answered rather than left
 // holding a question whose reply would never arrive.
-func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID int64) int {
+func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID int64, which func(requestID string) bool) int {
 	denied := 0
 	for _, requestID := range ps.outstandingRequestIDs(taskID) {
+		if which != nil && !which(requestID) {
+			continue
+		}
 		if err := ps.SendPermissionVerdict(ctx, taskID, requestID, "deny"); err != nil {
 			zlog.Warn().Err(err).Str("request_id", requestID).Int64("task_id", taskID).
 				Msg("could not refuse the approval a task was waiting on")
@@ -2132,33 +2150,43 @@ const errAskStopping err = "the server is restarting, so the question was closed
 // human's answer. A timeout is the answer "cancel", not an error; the error
 // is a failed post, errAskCancelled or errAskStopping.
 func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration) (elicitationResponse, error) {
+	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, nil)
+}
+
+// askOnCard is askHuman, or with a card that already asks the question, of a
+// turn taken over, waits for the answer to that one.
+func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, reaches func() bool) (elicitationResponse, error) {
 	select {
 	case <-ps.stopping:
 		return elicitationResponse{}, errAskStopping
 	default:
 	}
-	requestID := monoflake.ID(ps.idgen.NextID()).String()
+	var requestID string
+	if card != nil {
+		requestID, timeout = card.ID, time.Until(card.ExpiresAt)
+	} else {
+		requestID = monoflake.ID(ps.idgen.NextID()).String()
+	}
 	metadata["requestId"] = requestID
 	// Any instance can read the deadline, so the one the human's answer lands
 	// on can close a question nobody is waiting for any more.
 	metadata["expiresAt"] = time.Now().Add(timeout).UTC().Format(time.RFC3339)
 
-	ch := make(chan elicitationResponse, 1)
-	ps.elicitationsMu.Lock()
-	if ps.elicitations == nil {
-		ps.elicitations = make(map[string]chan elicitationResponse)
-	}
-	ps.elicitations[requestID] = ch
-	ps.elicitationsMu.Unlock()
+	ch := ps.awaitAnswer(requestID)
 	defer func() {
 		ps.elicitationsMu.Lock()
 		delete(ps.elicitations, requestID)
 		ps.elicitationsMu.Unlock()
 	}()
 
-	msgID, err := ps.reply(ctx, monoflake.ID(taskID).String(), message, nil, metadata)
-	if err != nil {
-		return elicitationResponse{}, err
+	var msgID int64
+	if card != nil {
+		msgID = card.MessageID
+	} else {
+		var err error
+		if msgID, err = ps.reply(ctx, monoflake.ID(taskID).String(), message, nil, metadata); err != nil {
+			return elicitationResponse{}, err
+		}
 	}
 	if metadata["mode"] == elicitModeA2UI {
 		ps.emitA2UI(ctx, entity.ActionA2UIElicit, msgID)
@@ -2174,6 +2202,9 @@ func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message s
 			metaUpdate := map[string]any{"status": resp.Action}
 			if resp.Content != nil {
 				metaUpdate["content"] = resp.Content
+			}
+			if reaches != nil && !reaches() {
+				metaUpdate[messageMetadataHeld] = true
 			}
 			_ = ps.updateMessageMetadata(context.Background(), taskID, msgID, metaUpdate)
 		}
@@ -2191,16 +2222,30 @@ func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message s
 		// The agent stopped waiting (its own tool-call timeout, or it was
 		// stopped). Left pending, the question could never be answered or
 		// dismissed, and the task would show as needing input for good.
-		ps.closeQuestion(taskID, msgID, "cancel")
+		ps.dropQuestion(ctx, taskID, msgID)
 		return elicitationResponse{}, errAskCancelled
 	case <-mcp.CallerGone(ctx):
 		// The agent's connection dropped, and no answer can reach it there.
 		ps.closeQuestion(taskID, msgID, "cancel")
 		return elicitationResponse{}, errAskCancelled
 	case <-ps.stopping:
-		ps.closeQuestion(taskID, msgID, "cancel")
+		ps.dropQuestion(ctx, taskID, msgID)
 		return elicitationResponse{}, errAskStopping
 	}
+}
+
+// dropQuestion closes a question nobody waits on any more, unless the turn
+// asking it goes on on another connection, which then does.
+func (ps *WorkspaceServer) dropQuestion(ctx context.Context, taskID, msgID int64) {
+	if !turnMoving(ctx) {
+		ps.closeQuestion(taskID, msgID, "cancel")
+	}
+}
+
+// turnMoving reports whether ctx ended because the turn asking goes on on
+// another connection, which leaves its cards open for that one.
+func turnMoving(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), agentlink.ErrTurnMoves)
 }
 
 // closeQuestion marks an elicitation nobody is waiting on any more with
@@ -2737,6 +2782,7 @@ func (ps *WorkspaceServer) storeToolCall(ctx context.Context, taskID int64, p ag
 		InputPreview: truncateForStorage(p.InputPreview, toolCallInputPreviewMaxLen),
 		Status:       status,
 		Output:       output,
+		CallID:       agentlink.CallKey(p.CallID),
 	})
 	if err != nil {
 		zlog.Error().Err(err).Str("request_id", p.RequestID).Str("tool", p.ToolName).Msg("failed to record tool call")
@@ -2896,7 +2942,7 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 	sessID, ok := ps.permissionRequests[requestID]
 	ps.permissionRequestsMu.RUnlock()
 
-	if !ok {
+	if !ok && !ps.restoreMovingRequest(ctx, taskID, requestID) {
 		return fmt.Errorf("unknown request ID (expired): %s", requestID)
 	}
 
@@ -3021,14 +3067,29 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		}
 	}
 
+	held := false
 	if !ps.deliverVerdict(ctx, sessID, requestID, effectiveBehavior) {
 		// The agent's connection went away between asking and being answered —
 		// a reconnection mints a new session id, and this verdict is addressed
 		// to the old one. Keep it: if the agent re-sends the same request on its
 		// new session, the answer is already here and the human is not asked the
 		// same question twice.
-		ps.rememberUndeliveredVerdict(requestID, effectiveBehavior)
-		return fmt.Errorf("session %s not found", sessID)
+		// Unless its turn is on its way to another connection, maybe on
+		// another server, which reads the answer off the card.
+		native := nativeRequest(requestID)
+		if native {
+			ps.takingMu.Lock()
+			defer ps.takingMu.Unlock()
+		}
+		switch {
+		case native && ps.deliverVerdict(ctx, ps.askedBy(requestID), requestID, effectiveBehavior):
+			// Taken over a moment ago: its new link waits on it by now.
+		case native && ps.turnMoves(ctx, taskID):
+			held = true
+		default:
+			ps.rememberUndeliveredVerdict(requestID, effectiveBehavior)
+			return fmt.Errorf("session %s not found", sessID)
+		}
 	}
 
 	// Update the original permission request message metadata with the verdict
@@ -3045,6 +3106,9 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 			// be a value every existing message lacks and every reader would
 			// have to special-case anyway.
 			update := map[string]any{"status": behavior}
+			if held {
+				update[messageMetadataHeld] = true
+			}
 			if decidedBy != "" {
 				update["decidedBy"] = decidedBy
 			}

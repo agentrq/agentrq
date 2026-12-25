@@ -25,7 +25,7 @@ import (
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  32 << 10,
 	WriteBufferSize: 32 << 10,
-	Subprotocols:    []string{bridgeSubprotocol},
+	Subprotocols:    []string{takeoverSubprotocol, bridgeSubprotocol},
 	CheckOrigin:     func(*http.Request) bool { return true },
 }
 
@@ -73,7 +73,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this endpoint only speaks WebSocket", http.StatusUpgradeRequired)
 		return
 	}
-	if !slices.Contains(websocket.Subprotocols(r), bridgeSubprotocol) {
+	if !slices.ContainsFunc(websocket.Subprotocols(r), func(p string) bool { return p == bridgeSubprotocol || p == takeoverSubprotocol }) {
 		http.Error(w, "the bridge must offer the "+bridgeSubprotocol+" subprotocol", http.StatusBadRequest)
 		return
 	}
@@ -117,6 +117,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		resumeFrom.End(errReplaced)
 		fresh = h.Hub.replace(resumeFrom, token, meta)
 	}
+	fresh.takesOver = ws.Subprotocol() == takeoverSubprotocol
 	h.start(fresh, ws)
 }
 

@@ -33,9 +33,10 @@ const terminalOutput = "Output stayed in the agent's terminal."
 type toolCall struct {
 	id, title, name string
 	rawInput        json.RawMessage
-	row             int64 // the tool_calls row recorded for it, 0 for none yet
-	gated           bool  // a permission request asked about it, and owns its row
-	allowed         bool  // that request was answered with an allow option
+	row             int64  // the tool_calls row recorded for it, 0 for none yet
+	gated           bool   // a permission request asked about it, and owns its row
+	allowed         bool   // that request was answered with an allow option
+	shown           string // the status its row had when its turn was taken over
 	kind            string
 	status          string // its last ACP status
 	locations       []toolLocation
@@ -352,6 +353,46 @@ func (p *projector) setRow(id string, row int64) {
 	}
 }
 
+// adopt remembers a call of a turn taken over with the row it has. A request
+// owns the row unless its status is one the agent's own reports give; only an
+// allowed call can have failed after one, and is then as good as reported. A
+// cancelled one nobody was asked about was closed while its agent was away, and
+// is the agent's again.
+func (p *projector) adopt(id string, c agentlink.TakenCall, asked bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.calls[id] == nil {
+		p.keep(&toolCall{id: id, activity: &activityStream{}})
+	}
+	tc := p.calls[id].Value.(*toolCall)
+	tc.row, tc.shown = c.Row, c.Status
+	switch {
+	case c.Status == "running", c.Status == "completed", c.Status == "failed", c.Status == "cancelled" && !asked:
+	default:
+		tc.gated, tc.allowed = true, c.Status == "allowed" || c.Status == "auto_allowed"
+	}
+}
+
+// nowShown remembers the status a call's row was given.
+func (p *projector) nowShown(id, status string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if el := p.calls[id]; el != nil {
+		el.Value.(*toolCall).shown = status
+	}
+}
+
+// running are the calls still in flight, oldest first.
+func (p *projector) running() []toolCall {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]toolCall, 0, p.callOrder.Len())
+	for el := p.callOrder.Front(); el != nil; el = el.Next() {
+		out = append(out, *el.Value.(*toolCall))
+	}
+	return out
+}
+
 // toolCall is what is known of an unfinished call, zero when nothing is.
 func (p *projector) toolCall(id string) toolCall {
 	p.mu.Lock()
@@ -375,10 +416,15 @@ func (e *engineV1) runTurn(d delivery) {
 		e.restartSession(d.taskID) // no footer: it is not a turn the person sent
 		return
 	}
+	if d.taken != nil {
+		e.runTaken(d)
+		return
+	}
 	var s *session
 	started := d.cut == nil // a carry-on not started has no footer: another link may be running it
+	ended := false          // the turn was prompted, and awaitTurn saw to its end
 	defer func() {
-		if started {
+		if started && !ended {
 			e.markTurnEnd(d.taskID, s)
 		}
 	}()
@@ -387,6 +433,9 @@ func (e *engineV1) runTurn(d delivery) {
 	}
 	if e.q.cancelledSince(d.taskID, d.seq) {
 		return // stopped before it started
+	}
+	if d.command != "" && e.isCommand(d.taskID, d.command) {
+		d.content = d.command
 	}
 	if isLogout(d.content) && supported(e.caps.Auth.Logout) {
 		e.logout(d.taskID)
@@ -421,25 +470,42 @@ func (e *engineV1) runTurn(d delivery) {
 		zlog.Warn().Err(err).Int64("task_id", d.taskID).Msg("acp v1: could not mark the task ongoing; prompting anyway")
 	}
 	if d.cut == nil {
-		e.markTurn(d.taskID, true)
+		e.markTurn(s, agentlink.CutTurn{TaskID: d.taskID, StartedAt: d.at})
 	} else {
 		d.content = e.carryOnContent(d.taskID, fresh)
+		e.mu.Lock()
+		s.turn = e.carrying
+		e.mu.Unlock()
 	}
 	// Every turn's start is marked on the footer its end revises: one the
 	// person did not start with a message is otherwise invisible to the
 	// composer, which then posts into it instead of queuing.
 	e.ws.HandleAgentTelemetry(e.ctx, e.linkID, agentlink.TelemetryReport{TaskID: b62(d.taskID), SessionID: s.id, Kind: "turn"})
+	e.openDraft(s)
+	req := promptRequest{SessionID: s.id, Prompt: promptOf(d)}
+	if s.turn != nil && e.c.takesOver {
+		req.Meta = &promptMeta{Turn: promptTurn{TaskID: b62(s.turn.TaskID), Turn: s.turn.Token()}}
+	}
+	ended = true
+	e.awaitTurn(s, d, func(ctx context.Context, result any) error {
+		return e.peer.callAs(ctx, methodSessionPrompt, req, result, func(id json.RawMessage) {
+			e.mu.Lock()
+			s.promptID = id
+			e.mu.Unlock()
+		})
+	})
+}
+
+// awaitTurn waits for the agent's answer to a turn's prompt, and posts what
+// the turn produced, its footer last.
+func (e *engineV1) awaitTurn(s *session, d delivery, answer func(ctx context.Context, result any) error) {
 	var resp promptResponse
 	turnCtx, stopTurn := context.WithCancel(e.ctx)
 	defer stopTurn()
 	e.mu.Lock()
 	s.stopTurn = stopTurn
 	e.mu.Unlock()
-	e.openDraft(s)
-	err = e.peer.call(turnCtx, methodSessionPrompt, promptRequest{
-		SessionID: s.id,
-		Prompt:    promptOf(d),
-	}, &resp)
+	err := answer(turnCtx, &resp)
 	e.mu.Lock()
 	s.stopTurn = nil
 	e.mu.Unlock()
@@ -453,18 +519,31 @@ func (e *engineV1) runTurn(d delivery) {
 		// The human's Stop, answered with an error: still their own Stop.
 		resp.StopReason, err = "cancelled", nil
 	}
-	e.endTurn(s, d.taskID, resp.StopReason, err)
-	if e.deps.OnTurn != nil {
-		e.deps.OnTurn(e.ctx, e.c.WorkspaceID(), e.c.UserID())
+	streamed := e.endDraft(s)
+	if e.startWriting(s) {
+		defer e.writing.Done()
+		if !e.endTurn(s, d.taskID, resp.StopReason, err) {
+			e.ws.LeaveTurn(e.linkID, d.taskID)
+			return
+		}
+		e.postTurnEnd(d.taskID, s)
+	} else if e.leaves(d.taskID) {
+		return // counted where it ends
 	}
+	// A turn cut off is still busy: teardown sees to it.
+	if streamed {
+		e.counted(e.deps.OnStreamed)
+	}
+	e.counted(e.deps.OnTurn)
 }
 
-// markTurn records a turn starting on a task's kept session, or ending, so a
-// turn cut off by the connection, the server or the agent going is known to
+// markTurn records a turn starting on a task's kept session, so a turn cut off by the connection, the server or the agent going is known to
 // the next connection. Only a session the agent can take up again is kept.
-func (e *engineV1) markTurn(taskID int64, running bool) {
-	if e.keepsSessions() {
-		e.ws.MarkAgentTurn(e.ctx, taskID, running)
+func (e *engineV1) markTurn(s *session, t agentlink.CutTurn) {
+	if e.keepsSessions() && e.ws.MarkAgentTurn(e.ctx, t.TaskID, t.StartedAt) {
+		e.mu.Lock()
+		s.turn = &t
+		e.mu.Unlock()
 	}
 }
 
@@ -532,12 +611,13 @@ func (e *engineV1) carryOnContent(taskID int64, fresh bool) string {
 // anything, so one that takes the agent or the server down is counted too. It
 // reports false for one not to be run.
 func (e *engineV1) startCarryOn(t agentlink.CutTurn) bool {
-	now := time.Now()
+	now := time.Now().UTC().Truncate(time.Microsecond) // as every database keeps it
 	if !e.ws.StartCarryOn(e.ctx, t, now) {
 		return false
 	}
+	e.ws.CloseCutTurn(e.ctx, t, false) // nobody took it over, so nobody waits on its cards
 	e.mu.Lock()
-	e.carrying = &agentlink.CutTurn{TaskID: t.TaskID, CarryOns: t.CarryOns + 1, CarriedOnAt: now}
+	e.carrying = &agentlink.CutTurn{TaskID: t.TaskID, StartedAt: t.StartedAt, CarryOns: t.CarryOns + 1, CarriedOnAt: now}
 	e.mu.Unlock()
 	return true
 }
@@ -608,22 +688,23 @@ func (e *engineV1) setIdle(s *session) {
 }
 
 // endTurn posts what the turn produced, in the order the human reads it:
-// reasoning, the answer, the usage footer, then why the turn ended early. A
-// turn the connection's end cut off posts nothing: teardown notes it.
-func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err error) {
-	if e.endDraft(s) {
-		e.counted(e.deps.OnStreamed)
-	}
+// reasoning, the answer, then why the turn ended early. It reports false, and
+// posts nothing, for a turn another connection took over or carried on.
+func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err error) bool {
 	e.mu.Lock()
-	ending := e.cause != nil
-	if !ending {
-		s.busy = false // still busy when cut off, so teardown sees the turn
-	}
+	turn, taken := s.turn, s.taken
+	s.busy, s.turn, s.taken, s.posting, s.promptID = false, nil, false, false, nil
 	e.mu.Unlock()
-	if ending {
-		return // the mark stays: the next connection carries the task on
+	switch {
+	case turn != nil && !e.ws.EndAgentTurn(e.ctx, *turn):
+		s.proj.takeReply()
+		s.proj.takeThought()
+		return false
+	case turn != nil && taken:
+		e.ws.CloseCutTurn(e.ctx, *turn, false) // cards of requests the agent withdrew as the turn moved
+	case turn == nil && e.keepsSessions():
+		e.ws.MarkAgentTurn(e.ctx, taskID, time.Time{}) // one that could not be marked leaves no older mark
 	}
-	e.markTurn(taskID, false)
 	e.flushThought(s)
 	reply, duplicate, toolReplied := s.proj.takeReply()
 	if reply != "" && !duplicate {
@@ -647,6 +728,7 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 	case stopNote(stopReason) != "":
 		e.note(taskID, stopNote(stopReason))
 	}
+	return true
 }
 
 // markTurnEnd revises the task's usage footer, whose reportedAt is what tells
@@ -692,7 +774,7 @@ func (e *engineV1) taskOf(s *session) int64 {
 func (e *engineV1) flushThought(s *session) {
 	thought := s.proj.takeThought()
 	taskID := e.taskOf(s)
-	if strings.TrimSpace(thought) == "" || taskID == 0 {
+	if strings.TrimSpace(thought) == "" || taskID == 0 || e.alreadySaid(s, "thought", thought) {
 		return
 	}
 	e.ws.HandleAgentTelemetry(e.ctx, e.linkID, agentlink.TelemetryReport{
@@ -704,8 +786,12 @@ func (e *engineV1) flushThought(s *session) {
 func (e *engineV1) sendPlan(s *session, text string, data map[string]any) {
 	e.flushThought(s)
 	if taskID := e.taskOf(s); taskID != 0 {
-		e.ws.HandleAgentTelemetry(e.ctx, e.linkID, agentlink.TelemetryReport{
-			TaskID: b62(taskID), SessionID: s.id, Kind: "plan", Text: text, Data: data})
+		r := agentlink.TelemetryReport{TaskID: b62(taskID), SessionID: s.id, Kind: "plan", Text: text, Data: data}
+		if p := e.pastOf(s); p != nil {
+			p.plan = &r // the task shows a later one already, maybe: only the last goes out
+			return
+		}
+		e.ws.HandleAgentTelemetry(e.ctx, e.linkID, r)
 	}
 }
 
@@ -789,6 +875,9 @@ func (e *engineV1) sendNotice(s *session, u notice) {
 	if description != "" {
 		text += "\n\n" + description
 	}
+	if e.alreadySaid(s, "notice", text) {
+		return
+	}
 	e.ws.HandleAgentTelemetry(e.ctx, e.linkID, agentlink.TelemetryReport{
 		TaskID: b62(taskID), SessionID: s.id, Kind: "notice", Text: text,
 		Data: map[string]any{"severity": u.Severity, "title": u.Title, "description": description}})
@@ -804,6 +893,7 @@ func (e *engineV1) toolCallUpdate(s *session, raw json.RawMessage) {
 		return
 	}
 	s.proj.rows.Lock()
+	e.adoptRow(s, u.ToolCallID)
 	tc := s.proj.rememberCall(u)
 	tool, ours := e.ownTool(tc.title, tc.name)
 	if !ours {
@@ -850,16 +940,19 @@ func (e *engineV1) recordCall(s *session, tc toolCall, status string) int64 {
 	}
 	switch {
 	case tc.gated:
-		if tc.allowed && tc.row != 0 && status == "failed" {
+		if tc.allowed && tc.row != 0 && status == "failed" && status != tc.shown {
 			e.ws.SetToolCallStatus(e.ctx, tc.row, status, output)
 		}
 	case status == "" || taskID == 0:
 	case tc.row == 0:
 		row := e.ws.RecordToolCall(e.ctx, taskID, agentlink.ToolCall{
-			ToolName: tc.toolName(), Description: tc.label(), InputPreview: inputPreview(tc.rawInput), Status: status, Output: output})
+			ToolName: tc.toolName(), Description: tc.label(), InputPreview: inputPreview(tc.rawInput), Status: status, Output: output, ID: tc.id})
 		s.proj.setRow(tc.id, row)
 		return row
-	case status != "running":
+	case tc.shown == "cancelled":
+		e.ws.SetToolCallStatus(e.ctx, tc.row, status, output)
+		s.proj.nowShown(tc.id, status)
+	case status != "running" && status != tc.shown:
 		e.ws.SetToolCallStatus(e.ctx, tc.row, status, output)
 	}
 	return tc.row
@@ -871,8 +964,8 @@ func (e *engineV1) recordCall(s *session, tc toolCall, status string) int64 {
 // goes at once, and what waits goes when the window ends. s.proj.rows is held.
 func (e *engineV1) streamActivity(s *session, tc toolCall, final bool) {
 	a := tc.activity
-	if tc.row == 0 || a == nil {
-		return
+	if tc.row == 0 || a == nil || e.pastOf(s) != nil {
+		return // the pages have what a replay says
 	}
 	a.unsent++
 	since := time.Since(a.sentAt)

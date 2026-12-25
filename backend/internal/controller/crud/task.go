@@ -860,6 +860,7 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		return nil, err
 	}
 
+	left := c.markedTurn(ctx, req.TaskID, req.WorkspaceID, uid) // read as the old workspace's
 	m.WorkspaceID = req.DestinationWorkspaceID
 	m.UpdatedAt = time.Now()
 
@@ -898,7 +899,7 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		Actor:        entity.ActorHuman,
 	})
 
-	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
+	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), LeftTurn: left}, nil
 }
 
 func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {

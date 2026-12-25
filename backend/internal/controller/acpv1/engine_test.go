@@ -79,6 +79,22 @@ type recorder struct {
 	chosen      map[int64]chosenFor // what each task was created to run on
 	choiceReads int
 	modes       []agentlink.ModeReport
+
+	unmarked     bool                // MarkAgentTurn cannot mark a turn started
+	past         agentlink.TakenTurn // what TakeOverTurn says the task shows already
+	takeovers    int
+	openRequest  string                        // the card TakenRequest finds, "" for none
+	heldVerdict  string                        // and the answer held on it
+	keysAsked    []string                      // what TakenRequest was asked for
+	takenAsks    []agentlink.PermissionRequest // as TakenRequest was asked for them
+	leftClosed   int                           // times CloseLeftTurns was called
+	unmovable    bool                          // CutAgentTurns lists nothing: the tasks are not ongoing
+	openQuestion *agentlink.TakenQuestion
+	left         []int64 // tasks whose turn was left to another connection
+	cutClosed    []int64 // tasks CloseCutTurn was asked about
+	written      []agentlink.Message
+	writtenAfter time.Time
+	writtenErr   error
 }
 
 // chosenFor is a task's choice, and the agent it was made for.
@@ -339,14 +355,105 @@ func (r *recorder) HandleAgentSessionState(_ context.Context, _ string, taskID i
 	r.states = append(r.states, fmt.Sprintf("%d|%s", taskID, state))
 }
 
-func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, running bool) {
+func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, at time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|%v", taskID, running))
-	r.cut = slices.DeleteFunc(r.cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID })
-	if running {
-		r.cut = append(r.cut, agentlink.CutTurn{TaskID: taskID})
+	if r.unmarked && !at.IsZero() {
+		return false
 	}
+	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|%v", taskID, !at.IsZero()))
+	r.cut = slices.DeleteFunc(r.cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID })
+	if !at.IsZero() {
+		r.cut = append(r.cut, agentlink.CutTurn{TaskID: taskID, StartedAt: at})
+	}
+	return true
+}
+
+// marked is the index of the turn marked on a task, -1 for none. r.mu is held.
+func (r *recorder) marked(taskID int64) int {
+	return slices.IndexFunc(r.cut, func(c agentlink.CutTurn) bool { return c.TaskID == taskID })
+}
+
+func (r *recorder) EndAgentTurn(_ context.Context, t agentlink.CutTurn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := r.marked(t.TaskID)
+	if i >= 0 && !t.Held(r.cut[i]) {
+		return false
+	}
+	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|false", t.TaskID))
+	if i >= 0 {
+		r.cut = slices.Delete(r.cut, i, i+1)
+	}
+	return true
+}
+
+func (r *recorder) HolderOfTurn(_ context.Context, t agentlink.CutTurn) agentlink.TurnHolder {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch i := r.marked(t.TaskID); {
+	case i < 0:
+		return agentlink.TurnOver
+	case !t.Held(r.cut[i]):
+		return agentlink.TurnOthers
+	}
+	return agentlink.TurnMine
+}
+
+func (r *recorder) TakeOverTurn(_ context.Context, _ string, t agentlink.CutTurn) (agentlink.TakenTurn, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := r.marked(t.TaskID)
+	if i < 0 || r.taken || !t.Held(r.cut[i]) {
+		return agentlink.TakenTurn{}, false
+	}
+	r.cut[i].CarryOns++
+	r.takeovers++
+	past := r.past
+	past.Turn = r.cut[i]
+	return past, true
+}
+
+func (r *recorder) TakenRequest(_ context.Context, _ string, _ agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(string)) (string, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.keysAsked = append(r.keysAsked, key)
+	r.takenAsks = append(r.takenAsks, p)
+	if r.openRequest != "" && r.heldVerdict == "" {
+		wait(r.openRequest)
+	}
+	return r.openRequest, r.heldVerdict
+}
+
+func (r *recorder) TakenQuestion(context.Context, agentlink.CutTurn, agentlink.Question) *agentlink.TakenQuestion {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.openQuestion
+}
+
+func (r *recorder) LeaveTurn(_ string, taskID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.left = append(r.left, taskID)
+}
+
+func (r *recorder) CloseCutTurn(_ context.Context, t agentlink.CutTurn, _ bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cutClosed = append(r.cutClosed, t.TaskID)
+}
+
+func (r *recorder) CloseLeftTurns(context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.leftClosed++
+}
+
+func (r *recorder) WrittenSince(_ context.Context, _ int64, after, _ time.Time) ([]agentlink.Message, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.writtenAfter = after
+	return r.written, r.writtenErr
 }
 
 func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlink.CutTurn, error) {
@@ -355,6 +462,9 @@ func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlin
 	r.cutAsked = agent
 	if r.cutErr != nil {
 		return nil, r.cutErr
+	}
+	if r.unmovable {
+		return nil, nil
 	}
 	return slices.Clone(r.cut), nil
 }
@@ -426,9 +536,11 @@ type agent struct {
 	controls []control
 	syncs    int
 	hub      *Hub
+	newer    bool
 }
 
 type agentOpts struct {
+	newer  bool // the bridge offers takeoverSubprotocol too
 	header map[string]string
 	deps   func(*EngineDeps)
 }
@@ -455,14 +567,43 @@ func startAgentWith(t *testing.T, rec *recorder, o agentOpts) *agent {
 	for k, v := range o.header {
 		hdr.Set(k, v)
 	}
-	ws, resp, err := dialWith(srv, hdr)
-	if err != nil {
-		t.Fatalf("dial failed: %v (status %v)", err, resp)
-	}
-	a := &agent{t: t, srv: srv, hdr: hdr, ws: ws, hub: h.Hub}
-	t.Cleanup(func() { _ = a.ws.Close() })
-	a.connID = welcomeOf(t, readFrame(t, ws)).ConnectionID
+	a := &agent{t: t, srv: srv, hdr: hdr, hub: h.Hub, newer: o.newer}
+	a.connect()
 	return a
+}
+
+// connect opens the bridge's first socket on a connection of its own.
+func (a *agent) connect() {
+	a.t.Helper()
+	d := websocket.Dialer{Subprotocols: []string{bridgeSubprotocol}}
+	if a.newer {
+		d.Subprotocols = []string{takeoverSubprotocol, bridgeSubprotocol}
+	}
+	ws, resp, err := d.Dial(wsURL(a.srv), a.hdr)
+	if err != nil {
+		a.t.Fatalf("dial failed: %v (status %v)", err, resp)
+	}
+	a.ws = ws
+	a.t.Cleanup(func() { _ = a.ws.Close() })
+	a.connID = welcomeOf(a.t, readFrame(a.t, ws)).ConnectionID
+}
+
+// again is the same bridge on a new connection to the same server.
+func (a *agent) again() *agent {
+	a.t.Helper()
+	b := &agent{t: a.t, srv: a.srv, hdr: a.hdr, hub: a.hub, newer: a.newer}
+	b.connect()
+	return b
+}
+
+// decodeFrame reads one ACP frame.
+func decodeFrame(t *testing.T, frame string) rpcMessage {
+	t.Helper()
+	var m rpcMessage
+	if err := json.Unmarshal([]byte(frame), &m); err != nil {
+		t.Fatalf("frame %s is not JSON-RPC: %v", frame, err)
+	}
+	return m
 }
 
 // next returns the next ACP frame, keeping control frames aside and skipping
@@ -478,11 +619,7 @@ func (a *agent) next() rpcMessage {
 			continue
 		}
 		a.received++
-		var m rpcMessage
-		if err := json.Unmarshal([]byte(f), &m); err != nil {
-			a.t.Fatalf("frame %s is not JSON-RPC: %v", f, err)
-		}
-		return m
+		return decodeFrame(a.t, f)
 	}
 }
 
@@ -2121,7 +2258,7 @@ func TestEngine(t *testing.T) {
 		b.expect("session/prompt")
 		b.control(`{"agentrqBridge":"bye"}`)
 		cut.wait(t, func() bool { return len(cut.detached) == 1 })
-		// The bridge starting over on a new connection carries on there.
+		// Nor does the bridge starting over on a new connection, for that window.
 		over := &recorder{}
 		c := startAgent(t, over)
 		n := c.ready(over, `{"sessionId":"idle-1"}`)

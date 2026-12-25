@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -25,6 +26,7 @@ import (
 type mockCrudHandOff struct {
 	crud.Controller
 	asked   entity.HandOffTaskRequest
+	left    *agentlink.CutTurn
 	err     error
 	ongoing []entity.Task
 }
@@ -34,7 +36,7 @@ func (m *mockCrudHandOff) HandOffTask(_ context.Context, req entity.HandOffTaskR
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &entity.HandOffTaskResponse{Task: entity.Task{ID: req.TaskID, WorkspaceID: req.WorkspaceID, Assignee: "agent",
+	return &entity.HandOffTaskResponse{LeftTurn: m.left, Task: entity.Task{ID: req.TaskID, WorkspaceID: req.WorkspaceID, Assignee: "agent",
 		Status: "notstarted", Body: "Review the poller", ChosenAgent: req.Agent}}, nil
 }
 
@@ -157,5 +159,28 @@ func TestHandOffTask_Refused(t *testing.T) {
 				t.Errorf("stopped %v and sent %v for a refused handoff", srv.cancelled, srv.calls)
 			}
 		})
+	}
+}
+
+// What a turn between two connections left open is closed as its task goes to
+// another agent or workspace, unless an agent is on it still.
+func TestLeftTurnIsClosed(t *testing.T) {
+	left := &agentlink.CutTurn{TaskID: 2}
+	for name, c := range map[string]struct {
+		runs bool
+		turn *agentlink.CutTurn
+		want int
+	}{"moving": {false, left, 1}, "still run here": {true, left, 0}, "none": {false, nil, 0}} {
+		srv := &fakeWorkspaceServer{runs: c.runs}
+		handOff(t, &mockCrudHandOff{left: c.turn}, &fakeMCPManager{server: srv}, `{"agent":"codex-acp"}`)
+		if len(srv.closed) != c.want {
+			t.Errorf("%s, handed over: closed %+v, want %d", name, srv.closed, c.want)
+		}
+		srv = &fakeWorkspaceServer{runs: c.runs}
+		app := errPathTaskApp(&handler{crud: &errPathCrud{task: entity.Task{ID: 2, WorkspaceID: 3}, left: c.turn}, bus: eventbus.New(), mcpManager: &fakeMCPManager{server: srv}})
+		errPathDo(t, app, http.MethodPatch, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+"/workspace", `{"workspace":{"value":"`+errPathOther+`"}}`)
+		if len(srv.closed) != c.want {
+			t.Errorf("%s, moved: closed %+v, want %d", name, srv.closed, c.want)
+		}
 	}
 }

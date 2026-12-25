@@ -663,6 +663,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDUIIssueReport
 	case entity.ActionAgentModeSelect:
 		action = model.ActionIDAgentModeSelect
+	case entity.ActionACPV1TurnTakeOver:
+		action = model.ActionIDACPV1TurnTakeOver
 	default:
 		return 0, false
 	}

@@ -99,6 +99,8 @@ type fakeWorkspaceServer struct {
 
 	// elicitErr is RespondToElicitation's answer: nobody waiting, when set.
 	elicitErr error
+	// elicitHeld: the question's turn is on its way to another connection.
+	elicitHeld bool
 	// elicitAction and elicitContent are the answer it was given.
 	elicitAction  string
 	elicitContent map[string]any
@@ -130,6 +132,9 @@ type fakeWorkspaceServer struct {
 	forkRoomAsked []int64
 	// released lists the tasks ReleaseTask was asked to forget.
 	released []int64
+	// runs has a native agent on every task; closed lists the turns closed.
+	runs   bool
+	closed []agentlink.CutTurn
 }
 
 func (f *fakeWorkspaceServer) HasRoomFor(ctx context.Context, taskID int64) bool {
@@ -144,6 +149,12 @@ func (f *fakeWorkspaceServer) HasRoomForFork(ctx context.Context, sourceID int64
 
 func (f *fakeWorkspaceServer) ReleaseTask(ctx context.Context, taskID int64) {
 	f.released = append(f.released, taskID)
+}
+
+func (f *fakeWorkspaceServer) RunsTask(int64) bool { return f.runs }
+
+func (f *fakeWorkspaceServer) CloseCutTurn(_ context.Context, t agentlink.CutTurn, _ bool) {
+	f.closed = append(f.closed, t)
 }
 
 func (f *fakeWorkspaceServer) SetAgentModel(ctx context.Context, agent, modelID string) error {
@@ -200,6 +211,10 @@ func (f *fakeWorkspaceServer) SendPermissionVerdictFrom(ctx context.Context, tas
 func (f *fakeWorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
 	f.elicitAction, f.elicitContent = action, content
 	return f.elicitErr
+}
+
+func (f *fakeWorkspaceServer) HoldElicitationAnswer(context.Context, int64, string, string, map[string]any) bool {
+	return f.elicitHeld
 }
 
 func (f *fakeWorkspaceServer) UpdateArchivedAt(at *time.Time) {

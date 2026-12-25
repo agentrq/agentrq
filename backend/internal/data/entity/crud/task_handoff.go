@@ -4,6 +4,10 @@
 
 package crud
 
+import (
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+)
+
 type (
 	// HandOffTaskRequest hands a task to another agent, to run on Model at
 	// Effort, with Text, if any, for it to read first.
@@ -19,6 +23,8 @@ type (
 
 	HandOffTaskResponse struct {
 		Task Task
+		// LeftTurn is the turn that was marked as running on the task, nil for none.
+		LeftTurn *agentlink.CutTurn
 	}
 
 	// HandOffError is a handoff the server refuses, with the sentence to
