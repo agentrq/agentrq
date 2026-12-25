@@ -7,6 +7,7 @@ package agenttask
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -107,9 +108,19 @@ func TestAgentSessionStoreTurns(t *testing.T) {
 	if err := s.SetTurn(ctx, 101, false); err != nil {
 		t.Fatal(err)
 	}
-	repo.EXPECT().ListCutTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]int64{101}, nil)
-	if ids, err := s.CutTurns(ctx, "claude-acp"); err != nil || len(ids) != 1 || ids[0] != 101 {
-		t.Fatalf("CutTurns = %v, %v; want [101]", ids, err)
+	at := time.Now().UTC()
+	repo.EXPECT().ListCutTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]model.TaskAgentSession{{ID: 101}, {ID: 102, CarryOns: 2, CarriedOnAt: &at}}, nil)
+	cut, err := s.CutTurns(ctx, "claude-acp")
+	if want := []agentlink.CutTurn{{TaskID: 101}, {TaskID: 102, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
+		t.Fatalf("CutTurns = %v, %v; want %v", cut, err, want)
+	}
+	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, 2, at).Return(true, nil)
+	if ok, err := s.StartCarryOn(ctx, cut[1], at); err != nil || !ok {
+		t.Fatalf("StartCarryOn = %v, %v; want it counted", ok, err)
+	}
+	repo.EXPECT().RaiseTaskAgentCarryOns(ctx, int64(102), memParent, memUser, 5).Return(nil)
+	if err := s.RaiseCarryOns(ctx, 102, 5); err != nil {
+		t.Fatal(err)
 	}
 }
 

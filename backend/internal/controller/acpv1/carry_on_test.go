@@ -6,9 +6,11 @@ package acpv1
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -48,13 +50,12 @@ func TestCarryOn(t *testing.T) {
 	})
 
 	t.Run("a new connection carries the cut turns on, in the restored session, with nothing in the chat", func(t *testing.T) {
-		rec := &recorder{cut: []int64{42}, kept: keptFor(42, agentlink.Session{Agent: "example-agent", SessionID: "old-1"})}
+		rec := &recorder{cut: cutOff(42), kept: keptFor(42, agentlink.Session{Agent: "example-agent", SessionID: "old-1"})}
 		a := startAgent(t, rec)
 		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
 		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
 		a.answer(a.expectParams("session/resume", `{"sessionId":"old-1","mcpServers":`+workspaceServers+`}`), `{}`)
-		want := fmt.Sprintf(carryOnPrompt, b62(42))
-		p := a.expectParams("session/prompt", `{"sessionId":"old-1","prompt":[{"type":"text","text":"`+want+`"}]}`)
+		p := a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
 		a.chunk("old-1", "agent_message_chunk", "Back on it.")
 		a.answer(p, `{"stopReason":"end_turn"}`)
 		rec.wait(t, func() bool { return rec.ends(42) == 1 })
@@ -67,17 +68,16 @@ func TestCarryOn(t *testing.T) {
 				t.Fatalf("turn starts were %+v, want the carrying on's", rec.turnStarts)
 			}
 		})
-		// Tried once: the mark goes before the carrying on, which sets none, so
-		// a carrying on cut off again is not handed back on the next connect.
+		// The mark stays until the carrying on ends, which clears it.
 		rec.read(func() {
-			if !slices.Equal(rec.turnMarks, []string{"42|false", "42|false"}) {
-				t.Fatalf("marks were %q, want cleared, and never set by the carrying on", rec.turnMarks)
+			if !slices.Equal(rec.turnMarks, []string{"42|false"}) || len(rec.cut) != 0 {
+				t.Fatalf("marks were %q with %+v still cut, want it cleared by the turn's end alone", rec.turnMarks, rec.cut)
 			}
 		})
 	})
 
 	t.Run("an agent that cannot take a session up again marks no turns and carries nothing on", func(t *testing.T) {
-		rec := &recorder{cut: []int64{42}}
+		rec := &recorder{cut: cutOff(42)}
 		a := startAgent(t, rec)
 		l := a.readyWith(rec, `{"protocolVersion":1,"agentInfo":{"name":"example-agent"}}`, `{"sessionId":"idle-1"}`)
 		a.turn(rec, l, 7, "idle-1", "end_turn")
@@ -89,36 +89,198 @@ func TestCarryOn(t *testing.T) {
 	})
 }
 
-func TestCarryOnWithoutItsSession(t *testing.T) {
-	t.Run("a cut turn whose session cannot be taken up again is left to the person", func(t *testing.T) {
-		var n restoreCounts
-		rec := &recorder{cut: []int64{42}, kept: keptFor(42, agentlink.Session{Agent: "example-agent", SessionID: "old-1"})}
-		a := startAgentWith(t, rec, withRestoreCounts(rec, &n))
-		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
-		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
-		a.fail(a.expect("session/resume"), codeNotFound, "session not found")
-		rec.wait(t, func() bool { return rec.ends(42) == 1 })
-		a.quiet() // no prompt, in the idle session or a new one
+// cutOff is one cut turn per task, none carried on yet.
+func cutOff(taskIDs ...int64) []agentlink.CutTurn {
+	var cut []agentlink.CutTurn
+	for _, id := range taskIDs {
+		cut = append(cut, agentlink.CutTurn{TaskID: id})
+	}
+	return cut
+}
+
+// expectPrompt is the next prompt, checked to be text in sessionID.
+func (a *agent) expectPrompt(sessionID, text string) rpcMessage {
+	a.t.Helper()
+	m := a.expect("session/prompt")
+	var p promptRequest
+	if err := json.Unmarshal(m.Params, &p); err != nil || p.SessionID != sessionID || len(p.Prompt) != 1 || p.Prompt[0].Text != text {
+		a.t.Fatalf("prompted %s, want %q in %s", m.Params, text, sessionID)
+	}
+	return m
+}
+
+// back connects the agent again to the workspace rec keeps, as after a cut.
+func back(t *testing.T, rec *recorder) *agent {
+	t.Helper()
+	a := startAgent(t, rec)
+	a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+	a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
+	return a
+}
+
+// carriedOn is back with the cut turn of task 42 handed over in its session.
+func carriedOn(t *testing.T, rec *recorder) (*agent, rpcMessage) {
+	t.Helper()
+	a := back(t, rec)
+	a.answer(a.expectParams("session/resume", `{"sessionId":"old-1","mcpServers":`+workspaceServers+`}`), `{}`)
+	return a, a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+}
+
+func keptOld() map[int64]agentlink.Session {
+	return keptFor(42, agentlink.Session{Agent: "example-agent", SessionID: "old-1"})
+}
+
+func TestCarryOnAfterEveryCut(t *testing.T) {
+	// The account moves to one server, then to another seconds later.
+	t.Run("a carrying on that a server cuts off too is carried on by the next", func(t *testing.T) {
+		for name, cutOffBy := range map[string]func(a *agent){
+			"account moved":   func(a *agent) { a.hub.CloseAccount("user-1", "the account moved to another instance") },
+			"server shutdown": func(a *agent) { a.hub.CloseAll("the server is shutting down") },
+		} {
+			t.Run(name, func(t *testing.T) {
+				rec := &recorder{cut: cutOff(42), kept: keptOld()}
+				for i := range 3 {
+					a, _ := carriedOn(t, rec)
+					cutOffBy(a)
+					rec.wait(t, func() bool { return len(rec.detached) == i+1 })
+				}
+				a, p := carriedOn(t, rec)
+				a.chunk("old-1", "agent_message_chunk", "Finished.")
+				a.answer(p, `{"stopReason":"end_turn"}`)
+				rec.wait(t, func() bool { return len(rec.cut) == 0 })
+				rec.read(func() {
+					if !slices.Contains(rec.log, "reply:Finished.") || len(rec.ended) != 0 {
+						t.Fatalf("the human read %q and %v ended, want the task finished and never blocked", rec.log, rec.ended)
+					}
+				})
+			})
+		}
+	})
+
+	t.Run("tasks still waiting their turn are kept for the next connection", func(t *testing.T) {
+		rec := &recorder{cut: cutOff(42, 43), kept: keptOld()}
+		a, _ := carriedOn(t, rec)
+		a.hub.CloseAccount("user-1", "the account moved to another instance")
 		rec.read(func() {
-			if !slices.Equal(rec.log, []string{"usage:"}) {
-				t.Fatalf("the human read %q, want only the footer", rec.log)
-			}
-			if n.failed != 1 || rec.kept[42].SessionID != "old-1" {
-				t.Fatalf("failed %d, kept %+v; want the failure counted and old-1 still kept", n.failed, rec.kept[42])
+			want := []agentlink.CutTurn{{TaskID: 42, CarryOns: 1, CarriedOnAt: rec.cut[0].CarriedOnAt}, {TaskID: 43}}
+			if !slices.Equal(rec.cut, want) {
+				t.Fatalf("still cut %+v, want %+v", rec.cut, want)
 			}
 		})
 	})
 
-	t.Run("a cut turn with no session of this agent's to take up is left to the person", func(t *testing.T) {
-		rec := &recorder{cut: []int64{42}}
-		a := startAgent(t, rec)
-		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
-		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
-		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+	t.Run("an agent that exits while carrying on waits, and the note says so", func(t *testing.T) {
+		shrink(t, &carryOnWaits, []time.Duration{400 * time.Millisecond})
+		rec := &recorder{cut: cutOff(42), kept: keptOld()}
+		a, _ := carriedOn(t, rec)
+		a.control(`{"agentrqBridge":"exit","code":1}`)
+		rec.wait(t, func() bool { return len(rec.detached) == 1 })
+		rec.read(func() {
+			if want := []string{"42|" + noteProcessExited + " It carries on by itself in about a minute."}; !slices.Equal(rec.replies, want) {
+				t.Fatalf("the human read %q, want %q", rec.replies, want)
+			}
+			if len(rec.cut) != 1 || rec.cut[0].CarryOns != quickCarryOns {
+				t.Fatalf("kept %+v, want the quick carry-ons used up", rec.cut)
+			}
+		})
+		a = back(t, rec)
+		a.quiet()
+		a.answer(a.expect("session/resume"), `{}`)
+		a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+	})
+
+	t.Run("one cut off by a move too often waits as well, and says why", func(t *testing.T) {
+		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, CarryOns: quickCarryOns, CarriedOnAt: time.Now().Add(-2 * time.Hour)}}, kept: keptOld()}
+		a, _ := carriedOn(t, rec) // the last one was long ago
+		a.hub.CloseAccount("user-1", "the account moved to another instance")
+		rec.read(func() {
+			if want := []string{"42|" + noteMoved + " It carries on by itself in about 5 minutes."}; !slices.Equal(rec.replies, want) {
+				t.Fatalf("the human read %q, want %q", rec.replies, want)
+			}
+		})
+	})
+
+	t.Run("a message meanwhile goes on with the task, and nothing is carried on after it", func(t *testing.T) {
+		shrink(t, &carryOnWaits, []time.Duration{200 * time.Millisecond})
+		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, CarryOns: quickCarryOns, CarriedOnAt: time.Now()}}, kept: keptOld()}
+		a := back(t, rec)
+		l := rec.link(t)
+		l.DeliverTask(context.Background(), 42, "go on")
+		a.answer(a.expect("session/resume"), `{}`)
+		p := a.expectPrompt("old-1", "go on")
+		time.Sleep(300 * time.Millisecond) // the wait is over during its turn
+		a.answer(p, `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return len(rec.cut) == 0 })
+		a.quiet()
+	})
+
+	t.Run("one that another server took is left to it, footer and all", func(t *testing.T) {
+		rec := &recorder{cut: cutOff(42), kept: keptOld(), taken: true}
+		a := back(t, rec)
+		rec.wait(t, func() bool { return rec.offers > 0 }) // the queue came free again
 		a.quiet()
 		rec.read(func() {
-			if !slices.Equal(rec.log, []string{"usage:"}) {
-				t.Fatalf("the human read %q, want only the footer", rec.log)
+			if len(rec.log) != 0 {
+				t.Fatalf("the human read %q, want nothing", rec.log)
+			}
+		})
+	})
+}
+
+func TestCarryOnWait(t *testing.T) {
+	e := &engineV1{lim: currentLimits()}
+	for _, c := range []struct {
+		carryOns int
+		ago      time.Duration
+		want     time.Duration
+	}{
+		{0, 0, 0}, {quickCarryOns - 1, 0, 0},
+		{quickCarryOns, 0, time.Minute}, {quickCarryOns + 1, 0, 5 * time.Minute},
+		{quickCarryOns + 2, 0, 15 * time.Minute}, {quickCarryOns + 3, 0, time.Hour}, {quickCarryOns + 50, 0, time.Hour},
+		{quickCarryOns + 1, 4 * time.Minute, time.Minute}, {quickCarryOns, 2 * time.Minute, -time.Minute},
+	} {
+		got := e.carryOnWait(agentlink.CutTurn{CarryOns: c.carryOns, CarriedOnAt: time.Now().Add(-c.ago)})
+		if d := got - c.want; d > 0 || d < -time.Second {
+			t.Errorf("after %d carry-ons, the last %v ago: waits %v, want %v", c.carryOns, c.ago, got, c.want)
+		}
+	}
+}
+
+func TestCarryOnWithoutItsSession(t *testing.T) {
+	t.Run("a cut turn whose session cannot be taken up again goes on in a new one, told to read the task", func(t *testing.T) {
+		var n restoreCounts
+		rec := &recorder{cut: cutOff(42), kept: keptOld()}
+		a := startAgentWith(t, rec, withRestoreCounts(rec, &n))
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
+		a.fail(a.expect("session/resume"), codeNotFound, "session not found")
+		p := a.expectPrompt("idle-1", fmt.Sprintf(carryOnAfreshPrompt, b62(42)))
+		a.answer(p, `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return len(rec.cut) == 0 })
+		rec.read(func() {
+			if n.failed != 1 || rec.kept[42].SessionID != "idle-1" {
+				t.Fatalf("failed %d, kept %+v; want the failure counted and the new session kept", n.failed, rec.kept[42])
+			}
+		})
+	})
+
+	t.Run("one with no session kept goes on in a new one too", func(t *testing.T) {
+		rec := &recorder{cut: cutOff(42)}
+		a := back(t, rec)
+		a.expectPrompt("idle-1", fmt.Sprintf(carryOnAfreshPrompt, b62(42)))
+	})
+
+	t.Run("one that gets no session at all is told, and kept for the next connection", func(t *testing.T) {
+		rec := &recorder{cut: cutOff(42), kept: keptOld()}
+		a := startAgent(t, rec)
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		a.fail(a.expect("session/new"), codeInternalError, "no disk")
+		a.fail(a.expect("session/resume"), codeNotFound, "session not found")
+		a.fail(a.expect("session/new"), codeInternalError, "no disk")
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		rec.read(func() {
+			if len(rec.replies) != 1 || len(rec.cut) != 1 || rec.cut[0].CarryOns != 1 {
+				t.Fatalf("the human read %q and %+v is cut, want one note and the turn still cut", rec.replies, rec.cut)
 			}
 		})
 	})

@@ -376,7 +376,12 @@ func (e *engineV1) runTurn(d delivery) {
 		return
 	}
 	var s *session
-	defer func() { e.markTurnEnd(d.taskID, s) }()
+	started := true
+	defer func() {
+		if started {
+			e.markTurnEnd(d.taskID, s)
+		}
+	}()
 	if e.isEnding() {
 		return
 	}
@@ -387,9 +392,16 @@ func (e *engineV1) runTurn(d delivery) {
 		e.logout(d.taskID)
 		return
 	}
-	s, err := e.sessionFor(e.ctx, d.taskID, d.carryOn)
+	if d.cut != nil {
+		// Not started, it has no footer: another link may be running it.
+		if started = e.startCarryOn(*d.cut); !started {
+			return
+		}
+		defer e.endCarryOn()
+	}
+	s, fresh, err := e.sessionFor(e.ctx, d.taskID)
 	if err != nil {
-		if e.isEnding() || errors.Is(err, errNoSessionToCarryOn) {
+		if e.isEnding() {
 			return // the person has the note from when the turn was cut
 		}
 		if errors.Is(err, errAuthUnavailable) {
@@ -409,8 +421,11 @@ func (e *engineV1) runTurn(d delivery) {
 	if err := e.ws.MarkTaskOngoing(e.ctx, e.linkID, d.taskID); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", d.taskID).Msg("acp v1: could not mark the task ongoing; prompting anyway")
 	}
-	if !d.carryOn {
+	switch {
+	case d.cut == nil:
 		e.markTurn(d.taskID, true)
+	case fresh:
+		d.content = fmt.Sprintf(carryOnAfreshPrompt, b62(d.taskID))
 	}
 	// Every turn's start is marked on the footer its end revises: one the
 	// person did not start with a message is otherwise invisible to the
@@ -456,20 +471,93 @@ func (e *engineV1) markTurn(taskID int64, running bool) {
 }
 
 // carryOn hands the agent back the ongoing tasks whose turn was cut off
-// before it could end, and that no other link is running. Taken up again, the
-// session has what the agent was doing, so a word to go on is all it needs;
-// nothing is posted in the chat. It is tried once: the mark is cleared first,
-// and a carrying-on turn sets none, so a task that cuts the agent off again is
-// left to the person, not handed back on every reconnect. Nor is one whose
-// session cannot be taken up again: a new session would know nothing of it.
+// before it could end, and that no other link is running. Nothing is posted in
+// the chat. The mark stays until the carrying on ends, so one cut off too, by a
+// second server move say, is handed back again. One cut off too often waits
+// first (carryOnWaits), and is looked at again then.
 func (e *engineV1) carryOn() {
 	if !e.keepsSessions() {
 		return
 	}
-	for _, taskID := range e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name) {
-		e.ws.MarkAgentTurn(e.ctx, taskID, false)
-		e.q.carryOn(taskID, fmt.Sprintf(carryOnPrompt, b62(taskID)))
+	var next time.Duration
+	for _, t := range e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name) {
+		if e.q.owns(t.TaskID) {
+			continue // a message's turn is running or queued: it goes on in that
+		}
+		if wait := e.carryOnWait(t); wait > 0 {
+			if next == 0 || wait < next {
+				next = wait
+			}
+			continue
+		}
+		e.q.carryOn(t, fmt.Sprintf(carryOnPrompt, b62(t.TaskID)))
 	}
+	if next == 0 {
+		return
+	}
+	go func() {
+		select {
+		case <-e.ctx.Done():
+		case <-time.After(next):
+			e.carryOn()
+		}
+	}()
+}
+
+// carryOnWait is how long a cut turn still waits to be carried on, 0 or less
+// for not at all. It counts from the last carry-on's start, so one that ran
+// for longer than the wait is no loop, and waits for nothing.
+func (e *engineV1) carryOnWait(t agentlink.CutTurn) time.Duration {
+	if t.CarryOns < quickCarryOns {
+		return 0
+	}
+	wait := e.lim.carryOns[min(t.CarryOns-quickCarryOns, len(e.lim.carryOns)-1)]
+	return wait - time.Since(t.CarriedOnAt)
+}
+
+// startCarryOn counts a carry-on as it starts, before the agent is asked
+// anything, so one that takes the agent or the server down is counted too. It
+// reports false for one not to be run.
+func (e *engineV1) startCarryOn(t agentlink.CutTurn) bool {
+	now := time.Now()
+	if !e.ws.StartCarryOn(e.ctx, t, now) {
+		return false
+	}
+	e.mu.Lock()
+	e.carrying = &agentlink.CutTurn{TaskID: t.TaskID, CarryOns: t.CarryOns + 1, CarriedOnAt: now}
+	e.mu.Unlock()
+	return true
+}
+
+// endCarryOn is a carry-on that ended, not one cut off, which teardown reads.
+func (e *engineV1) endCarryOn() {
+	e.mu.Lock()
+	if e.cause == nil {
+		e.carrying = nil
+	}
+	e.mu.Unlock()
+}
+
+// slowCarryOn is the task of the carry-on the connection's end cut off and how
+// long it now waits, 0 for a task that does not. An agent whose process exited
+// has used up its quick ones: the task may be what took it down.
+func (e *engineV1) slowCarryOn(exited bool) (int64, time.Duration) {
+	e.mu.Lock()
+	carrying := e.carrying
+	e.mu.Unlock()
+	if carrying == nil {
+		return 0, 0
+	}
+	t := *carrying
+	if exited && t.CarryOns < quickCarryOns {
+		t.CarryOns = quickCarryOns
+		e.ws.RaiseCarryOns(e.ctx, t.TaskID, quickCarryOns)
+	}
+	wait := e.carryOnWait(t)
+	if wait <= 0 {
+		return 0, 0
+	}
+	return t.TaskID, wait
 }
 
 // promptOf is a delivery as prompt content: its text, then each file it

@@ -9,6 +9,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -26,7 +27,18 @@ const (
 	noteErrorPrefix     = "⚠️ The agent hit an error: "
 	noteLoggedOut       = "⚠️ The agent logged out: its next session asks for a login again."
 	noteSessionEnded    = "⚠️ The agent stopped: its session ended before the task was closed, so it is marked blocked. Reply to start it again."
+	noteMoved           = "⚠️ The agent stopped: AgentRQ moved to another server."
 )
+
+// carriesOnIn follows a note on a turn that is not carried on at once: the
+// agent keeps being cut off, so it is left a while.
+func carriesOnIn(wait time.Duration) string {
+	minutes := int(math.Ceil(wait.Minutes()))
+	if minutes == 1 {
+		return " It carries on by itself in about a minute."
+	}
+	return fmt.Sprintf(" It carries on by itself in about %d minutes.", minutes)
+}
 
 // noticeContextLost titles the notice a task gets when the agent could not
 // take its session up again, and the task goes on in a new one.
@@ -34,8 +46,15 @@ const noticeContextLost = "The agent's earlier context could not be restored"
 
 // carryOnPrompt is what the agent is sent, with the task's id, to carry on
 // with a task whose turn was cut off. It is the agent's alone: the person
-// already has the note saying the agent stopped.
-const carryOnPrompt = "[Reply to task %s] The connection to AgentRQ was lost while you were working on this task. Carry on from where you stopped."
+// already has the note saying the agent stopped. A message sent while the agent
+// was away reached nobody, so it is told to read the conversation.
+const carryOnPrompt = "[Reply to task %[1]s] The connection to AgentRQ was lost while you were working on this task. " + readTaskFirst + "Then check what is already done and carry on from where you stopped."
+
+// carryOnAfreshPrompt is carryOnPrompt for a new session, which remembers
+// nothing of the task.
+const carryOnAfreshPrompt = "[Reply to task %[1]s] You were working on this task when the connection to AgentRQ was lost, and your earlier session could not be restored. " + readTaskFirst + "Then check what is already done, in the files too, and finish the rest."
+
+const readTaskFirst = "First read the task and its latest messages, as some may not have reached you: task {\"action\": \"get\", \"payload\": {\"taskId\": \"%[1]s\", \"includeConversation\": true}}. "
 
 // maxNoteErrorRunes is how much of an agent's error message a note quotes.
 const maxNoteErrorRunes = 200

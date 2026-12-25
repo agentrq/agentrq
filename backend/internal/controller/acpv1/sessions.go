@@ -487,9 +487,9 @@ func (e *engineV1) logout(taskID int64) {
 // busy so it cannot be evicted: the task's own, else the one it last ran on,
 // taken up again, else the idle session (waiting for it while it is still
 // opening), else a new one. A task whose session could not be taken up again
-// is told so, in the new one. Carrying a cut turn on needs the session it was
-// cut from: without it, errNoSessionToCarryOn.
-func (e *engineV1) sessionFor(ctx context.Context, taskID int64, carryingOn bool) (*session, error) {
+// is told so, in the new one. fresh is whether the session is new to the task,
+// and so remembers nothing of it.
+func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (s *session, fresh bool, err error) {
 	e.mu.Lock()
 	pending := e.idlePending
 	e.mu.Unlock()
@@ -497,25 +497,23 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64, carryingOn bool
 		select {
 		case <-pending:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 	}
 	e.mu.Lock()
-	s := e.sessions.byTask[taskID]
+	s = e.sessions.byTask[taskID]
 	if s != nil {
 		s.busy = true
 		e.sessions.touch(s)
 	}
 	e.mu.Unlock()
 	if s != nil {
-		return s, nil
+		return s, false, nil
 	}
 	kept, ok := e.keptSession(ctx, taskID)
 	if !ok {
-		if carryingOn {
-			return nil, errNoSessionToCarryOn
-		}
-		return e.openFor(ctx, taskID, nil)
+		s, err = e.openFor(ctx, taskID, nil)
+		return s, true, err
 	}
 	e.sessionState(taskID, agentlink.SessionResuming)
 	defer e.sessionState(taskID, agentlink.SessionReady)
@@ -523,14 +521,10 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64, carryingOn bool
 	if lost == nil {
 		e.keep(s)
 		e.counted(e.deps.OnRestore)
-		return s, nil
+		return s, false, nil
 	}
-	if carryingOn && !e.isEnding() {
-		zlog.Info().Str("link", e.linkID).Err(lost).Int64("task_id", taskID).Msg("acp v1: could not take a cut turn's session up again; leaving the task to the person")
-		e.counted(e.deps.OnRestoreFail)
-		return nil, errNoSessionToCarryOn
-	}
-	return e.openFor(ctx, taskID, lost)
+	s, err = e.openFor(ctx, taskID, lost)
+	return s, true, err
 }
 
 // openFor gives a task a session of its own when it has none to take up: the
