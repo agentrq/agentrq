@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,7 +122,7 @@ func TestAnAdoptionIsOwnedSettingBySetting(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The copy, a secret among it, is gone once it tells nothing.
-		if got := plainRows(t, db)[adoptedKey]; got != `{"authn":{"google":{"own":true}}}` {
+		if got := plainRows(t, db)[adoptedKey]; got != `{"authn":{"":{"own":true},"google":{"own":true}},"other":{"":{"own":true}}}` {
 			t.Fatalf("adopted = %s", got)
 		}
 	}
@@ -132,8 +133,8 @@ func TestAnAdoptionIsOwnedSettingBySetting(t *testing.T) {
 		t.Errorf("authn = %s", got)
 	}
 
-	// None that adopts anything is on: nothing is even read.
-	if err := (&controller{adopts: []Adoption{adoptGoogle}}).AddOnsOn(ctx, []string{"other"}); err != nil {
+	// None is on: nothing is even read.
+	if err := (&controller{adopts: []Adoption{adoptGoogle}}).AddOnsOn(ctx, nil); err != nil {
 		t.Error(err)
 	}
 	fresh := testDB(t)
@@ -1294,5 +1295,88 @@ func TestSame(t *testing.T) {
 		if got := same(object(t, tc.a)["v"], object(t, tc.b)["v"]); got != tc.want {
 			t.Errorf("same(%s, %s) = %v", tc.a, tc.b, got)
 		}
+	}
+}
+
+// Add-ons an env var turns on are held back only while what they refuse is so:
+// one that refused another held back itself is on, and none is let on that
+// keeps another off.
+func TestHoldingBackSeveral(t *testing.T) {
+	const yaml = "\nauth:\n  secretsEncryptionKey: key\n  google: x\n" +
+		"ran:\n  enabled: true\none:\n  enabled: false\n  google: null\ntwo:\n  enabled: false\n  google: null\nthree:\n  enabled: false\n  google: null\n"
+	names := []string{"one", "two", "three"}
+	for name, tc := range map[string]struct {
+		// refuses says whether the add-on refuses to run beside those on.
+		refuses func(block string, on map[string]bool) bool
+		on      string
+	}{
+		"none refuses": {func(string, map[string]bool) bool { return false }, "one two three"},
+		"all refuse":   {func(string, map[string]bool) bool { return true }, ""},
+		"the first refuses one that is refused": {func(b string, on map[string]bool) bool {
+			return b == "one" && on["two"] || b == "two"
+		}, "one three"},
+		"let on, one is needed by another": {func(b string, on map[string]bool) bool {
+			return b == "one" && !on["two"] || b == "two" && on["three"] || b == "three"
+		}, "one two"},
+		"two that refuse each other": {func(b string, on map[string]bool) bool {
+			return b == "one" && on["two"] || b == "two" && on["one"]
+		}, "one three"},
+		"one makes another that is on refuse": {func(b string, on map[string]bool) bool {
+			return b == "one" && on["two"] || b == "two" || b == "ran" && on["one"]
+		}, "three"},
+		"one that has been on refuses whatever is off": {func(b string, on map[string]bool) bool { return b == "ran" }, "one two three"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addOns, adopts := map[string]entity.AppConfigurationAddOn{"ran": {Name: "ran"}}, []Adoption{}
+			for _, b := range names {
+				addOns[b] = entity.AppConfigurationAddOn{Name: b, EnabledEnv: "AGENTRQ_" + strings.ToUpper(b)}
+				adopts = append(adopts, Adoption{FromBlock: "auth", From: []string{"google"}, Block: b, To: []string{"google"}})
+			}
+			running := func(cfg config.Service) map[string]bool {
+				on := map[string]bool{"ran": true}
+				for _, b := range names {
+					var block struct{ Enabled bool }
+					if err := cfg.Populate(b, &block); err != nil {
+						t.Fatal(err)
+					}
+					on[b] = block.Enabled
+				}
+				return on
+			}
+			c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, yaml), Key: testKey, Check: func(config.Service) error { return nil }, Adopts: adopts, AddOns: addOns,
+				CheckAddOn: func(b string, cfg config.Service) error {
+					if on := running(cfg); on[b] && tc.refuses(b, on) {
+						return fmt.Errorf("%s refuses", b)
+					}
+					return nil
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := c.Load(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var on []string
+			for _, b := range names {
+				if running(cfg)[b] {
+					on = append(on, b)
+				}
+			}
+			if got := strings.Join(on, " "); got != tc.on {
+				t.Errorf("on: %q, want %q", got, tc.on)
+			}
+			c.AddOnsBuilt(nil, nil)
+			for _, b := range names {
+				if reason := c.(*controller).addOn(b).OffReason; (reason == "") != slices.Contains(on, b) {
+					t.Errorf("%s is off for %q", b, reason)
+				}
+			}
+			if name == "one makes another that is on refuse" {
+				if got := c.(*controller).addOn("one").OffReason; got != "with it on, ran refuses its settings: ran refuses" {
+					t.Errorf("one is off for %q", got)
+				}
+			}
+		})
 	}
 }

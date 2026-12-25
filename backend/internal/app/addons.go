@@ -46,16 +46,35 @@ func withAddOnDefaults(c config.Service) (config.Service, error) {
 }
 
 // addOnBlocks are the add-ons' blocks, by key, for the admin's config page:
-// which add-on reads each, and its license.
+// which add-on reads each, its license, and the env var that turns it on in
+// this start, which is read here alone.
 func addOnBlocks() map[string]entity.AppConfigurationAddOn {
 	out := map[string]entity.AppConfigurationAddOn{}
 	for _, a := range addon.Registered() {
 		out[a.Block] = entity.AppConfigurationAddOn{
 			Name: a.Name, License: a.License, LicenseURL: a.LicenseURL,
 			LicenseEmail: a.LicenseEmail, LicenseSubject: a.LicenseSubject,
+			EnabledEnv: enabledByEnv(a),
 		}
 	}
 	return out
+}
+
+// enabledByEnv is the add-on's EnabledEnv when it turns the add-on on, and
+// empty otherwise. One that can't be read turns nothing on: a typo there must
+// not stop the server.
+func enabledByEnv(a addon.AddOn) string {
+	if a.EnabledEnv == "" {
+		return ""
+	}
+	on, err := config.EnvSwitch(a.EnabledEnv)
+	if err != nil {
+		zlog.Warn().Err(err).Str("addon", a.Name).Str("env", a.EnabledEnv).Msg("[app] ignored the env var that turns the add-on on")
+	}
+	if !on {
+		return ""
+	}
+	return a.EnabledEnv
 }
 
 // addOnAdoptions are the settings the add-ons take over from other blocks.
@@ -112,6 +131,25 @@ func recordAddOnsOn(ctx context.Context, stored appconfig.Controller, built []bu
 		}
 		return nil
 	}
+}
+
+// addOnsBuilt tells the admin's config page what this start made of the
+// add-ons: the settings those on took over, and why one is off, by name.
+func addOnsBuilt(stored appconfig.Controller, built []builtAddOn, off map[string]string) {
+	if stored == nil {
+		return
+	}
+	tookOver, reasons := map[string][]string{}, map[string]string{}
+	for _, a := range addon.Registered() {
+		reasons[a.Block] = off[a.Name]
+		if !slices.Contains(addOnNames(built), a.Name) {
+			continue
+		}
+		for _, d := range a.Adopts {
+			tookOver[a.Block] = append(tookOver[a.Block], d.Block+"."+d.Path)
+		}
+	}
+	stored.AddOnsBuilt(tookOver, reasons)
 }
 
 // addOnModels are the add-ons' tables, migrated whether an add-on is on or
@@ -176,12 +214,13 @@ type builtAddOn struct {
 }
 
 // buildAddOns builds the add-ons that are on, once the config passes their
-// checks: one stored before an add-on was linked was never checked for it.
-func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) ([]builtAddOn, error) {
+// checks: one stored before an add-on was linked was never checked for it. off
+// is why each one that is turned on and the server starts without is off.
+func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (built []builtAddOn, off map[string]string, err error) {
 	if err := checkAddOns(c); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var built []builtAddOn
+	off = map[string]string{}
 	for _, a := range addon.Registered() {
 		// checkAddOns read it already.
 		if on, _ := addon.Enabled(c, a); !on {
@@ -189,27 +228,29 @@ func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (
 		}
 		h, err := host(a)
 		if err != nil {
-			return nil, fmt.Errorf("add-on %s: %w", a.Name, err)
+			return nil, nil, fmt.Errorf("add-on %s: %w", a.Name, err)
 		}
 		parts, err := a.Build(h)
 		if errors.Is(err, addon.ErrNotLicensed) {
 			zlog.Warn().Err(err).Str("addon", a.Name).Msg("[app] add-on off: the server's license does not cover it")
+			off[a.Name] = err.Error()
 			continue
 		}
 		if errors.Is(err, addon.ErrDependencyOff) {
 			zlog.Warn().Err(err).Str("addon", a.Name).Msg("[app] add-on off: an add-on it needs is off")
+			off[a.Name] = err.Error()
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("add-on %s: %w", a.Name, err)
+			return nil, nil, fmt.Errorf("add-on %s: %w", a.Name, err)
 		}
 		if err := checkAddOnParts(a.Name, parts, built); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		built = append(built, builtAddOn{name: a.Name, parts: parts})
 		zlog.Info().Str("addon", a.Name).Msg("[app] add-on on")
 	}
-	return built, nil
+	return built, off, nil
 }
 
 // addOnNames are the names of the add-ons that are on, which the web app

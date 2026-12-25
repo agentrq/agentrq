@@ -16,7 +16,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
 const (
@@ -149,7 +148,7 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 	if len(changed) == 0 {
 		return nil, &entity.AppConfigurationError{Message: errSameAsCurrent.Error()}
 	}
-	next, err := config.Overlay(c.base, stored)
+	next, err := c.overlay(stored)
 	if err == nil {
 		err = c.check(next)
 	}

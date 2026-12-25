@@ -338,3 +338,20 @@ func TestRunningNamesTheProReleaseWhenLicensed(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvSwitch(t *testing.T) {
+	const name = "AGENTRQ_TEST_SWITCH"
+	if on, err := EnvSwitch(name); on || err != nil {
+		t.Errorf("unset: %v, %v", on, err)
+	}
+	for val, want := range map[string]bool{"": false, " ": false, "true": true, "TRUE": true, "1": true, `"true"`: true, " true ": true, "false": false, "0": false} {
+		t.Setenv(name, val)
+		if on, err := EnvSwitch(name); on != want || err != nil {
+			t.Errorf("%q: %v, %v", val, on, err)
+		}
+	}
+	t.Setenv(name, "hunter2")
+	if on, err := EnvSwitch(name); on || err != ErrNotTrueOrFalse {
+		t.Errorf("unreadable: %v, %v", on, err)
+	}
+}

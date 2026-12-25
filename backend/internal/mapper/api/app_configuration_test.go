@@ -23,8 +23,8 @@ func TestAppConfigurationViews(t *testing.T) {
 	if string(list) != want {
 		t.Errorf("list = %s", list)
 	}
-	one := FromAppConfigurationEntityToHTTPResponse(&entity.AppConfiguration{Key: "quiet", Value: json.RawMessage(`{}`), AddOn: &entity.AppConfigurationAddOn{Name: "quiet"}})
-	if string(one) != `{"key":"quiet","value":{},"addon":{"name":"quiet"}}` {
+	one := FromAppConfigurationEntityToHTTPResponse(&entity.AppConfiguration{Key: "quiet", Value: json.RawMessage(`{}`), AddOn: &entity.AppConfigurationAddOn{Name: "quiet", EnabledEnv: "AGENTRQ_QUIET", OffReason: "not licensed", TookOver: []string{"auth.google"}}})
+	if string(one) != `{"key":"quiet","value":{},"addon":{"name":"quiet","enabledEnv":"AGENTRQ_QUIET","offReason":"not licensed","tookOver":["auth.google"]}}` {
 		t.Errorf("one = %s", one)
 	}
 }

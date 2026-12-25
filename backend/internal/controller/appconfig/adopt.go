@@ -27,6 +27,10 @@ const (
 	// adoptedKey holds, by add-on's block and the setting's path in it, how
 	// far each adoption is.
 	adoptedKey = "_adopted"
+	// ranKey is, beside the settings of a block there, Own once a server has
+	// run with its add-on on, whatever became of its adoptions, and Off when
+	// the last to run had it off again. No setting's path is empty.
+	ranKey = ""
 
 	errLacksOwn      err = "only yaml's defaults are set there, and the add-on has more"
 	errNotInDefaults err = "the add-on's defaults do not name it, or a setting in it"
@@ -52,6 +56,7 @@ type adopted struct {
 	Copied  any  `json:"copied,omitempty"`
 	Own     bool `json:"own,omitempty"`
 	Refused bool `json:"refused,omitempty"`
+	Off     bool `json:"off,omitempty"`
 	Unset   any  `json:"unset,omitempty"`
 }
 
@@ -67,7 +72,13 @@ func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any
 		before, stateBefore := blocks[block], maps.Clone(state[block])
 		m, tried := adopt(adopts, blocks, aside, was, yaml, state, skipped)
 		if len(m) > 0 && c.checkAddOn != nil {
-			if err := c.checkAddOn(block, c.overlaid(blocks)); err != nil {
+			err := c.checkAddOn(block, c.overlaid(blocks))
+			if err == nil && (state[block][ranKey].Own || c.enabledEnv(block) != "") {
+				// Off for now, or held back, it may be on at the next start,
+				// and would then refuse what it took over unchecked.
+				err = c.refusedOn(block, blocks)
+			}
+			if err != nil {
 				blocks[block], state[block] = before, stateBefore
 				if stateBefore == nil {
 					delete(state, block)
@@ -126,6 +137,53 @@ func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any
 	return moved, skipped
 }
 
+// judge says, by block, why each add-on that refuses the config refuses it, and
+// which may be held back: those an env var alone turns on, that take settings
+// over and were off when the server last ran. One that was on is relied on, so
+// the start stops instead.
+func (c *controller) judge(blocks map[string]map[string]any, state map[string]map[string]adopted) (refused map[string]string, mayHold []string) {
+	refused = map[string]string{}
+	if c.checkAddOn == nil {
+		return refused, nil
+	}
+	cfg := c.overlaid(blocks)
+	for block := range c.addOns {
+		if err := c.checkAddOn(block, cfg); err != nil {
+			refused[block] = err.Error()
+		}
+	}
+	for _, all := range grouped(c.adopts, func(a Adoption) []string { return []string{a.Block} }) {
+		block := all[0].Block
+		if ran := state[block][ranKey]; c.enabledEnv(block) != "" && (!ran.Own || ran.Off) {
+			mayHold = append(mayHold, block)
+		}
+	}
+	return refused, mayHold
+}
+
+// offAgain are the blocks of the add-ons that were on when the server last ran
+// and that this one runs without, those it was not built with among them.
+func offAgain(state map[string]map[string]adopted, on []string) []string {
+	var off []string
+	for block, settings := range state {
+		if ran := settings[ranKey]; ran.Own && !ran.Off && !slices.Contains(on, block) {
+			off = append(off, block)
+		}
+	}
+	return off
+}
+
+// refusedOn is why the add-on reading block refuses the config of blocks with
+// it on, whether or not it is.
+func (c *controller) refusedOn(block string, blocks map[string]map[string]any) error {
+	if c.checkAddOn == nil {
+		return nil
+	}
+	on := maps.Clone(blocks)
+	on[block] = put(on[block], []string{"enabled"}, true)
+	return c.checkAddOn(block, c.overlaid(on))
+}
+
 // setting is where the setting goes, its block first.
 func (a Adoption) setting() string { return a.Block + "." + strings.Join(a.To, ".") }
 
@@ -163,7 +221,7 @@ func (c *controller) overlaid(blocks map[string]map[string]any) config.Service {
 	for _, key := range c.keys() {
 		vals[key], _ = json.Marshal(blocks[key])
 	}
-	svc, _ := config.Overlay(c.base, vals)
+	svc, _ := c.overlay(vals)
 	return svc
 }
 
@@ -287,10 +345,11 @@ func leftOut(v, def any) map[string]any {
 }
 
 // AddOnsOn makes the settings the add-ons reading blocks took over their own,
-// but for those they refused and have run without.
+// but for those they refused and have run without, and records that they ran:
+// one that adopts nothing too, as a later release of it may. The others that
+// have run are off again.
 func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
-	on := slices.DeleteFunc(slices.Clone(c.adopts), func(a Adoption) bool { return !slices.Contains(blocks, a.Block) })
-	if len(on) == 0 {
+	if len(blocks) == 0 && !c.ranBefore {
 		return nil
 	}
 	own := func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
@@ -302,13 +361,29 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 		if err != nil {
 			return nil, err
 		}
+		config := map[string]map[string]any{}
+		for _, key := range c.keys() {
+			yaml, _ := c.yamlBlock(key) // Load read it
+			block, _ := decodeObject(stored[key])
+			config[key] = known(block, yaml)
+		}
+		for _, block := range offAgain(state, blocks) {
+			state[block][ranKey] = adopted{Own: true, Off: true}
+		}
+		// One that refuses what is stored loaded something else: another
+		// instance, still without its env var, has stored this since.
+		ran := slices.DeleteFunc(slices.Clone(blocks), func(block string) bool { return c.refusedOn(block, config) != nil })
+		for _, block := range ran {
+			if state[block] == nil {
+				state[block] = map[string]adopted{}
+			}
+			state[block][ranKey] = adopted{Own: true}
+		}
+		on := slices.DeleteFunc(slices.Clone(c.adopts), func(a Adoption) bool { return !slices.Contains(ran, a.Block) })
 		for _, all := range grouped(on, func(a Adoption) []string { return []string{a.Block} }) {
 			key := all[0].Block
 			yaml, _ := c.yamlBlock(key) // Load read it
-			block, _ := decodeObject(stored[key])
-			if state[key] == nil {
-				state[key] = map[string]adopted{}
-			}
+			block := config[key]
 			for _, group := range grouped(all, unit(yaml)) {
 				refused, ranWith := false, false
 				for _, a := range group {

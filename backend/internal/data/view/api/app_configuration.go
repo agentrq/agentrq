@@ -44,6 +44,15 @@ type (
 		LicenseURL     string `json:"licenseUrl,omitempty"`
 		LicenseEmail   string `json:"licenseEmail,omitempty"`
 		LicenseSubject string `json:"licenseSubject,omitempty"`
+		// EnabledEnv is the env var that turned the add-on on when the server
+		// started, whatever the block's enabled says: no save changes it.
+		EnabledEnv string `json:"enabledEnv,omitempty"`
+		// OffReason is why the server runs without the add-on although it is
+		// turned on.
+		OffReason string `json:"offReason,omitempty"`
+		// TookOver are the server's own settings the add-on, on, has taken
+		// over, such as auth.google.
+		TookOver []string `json:"tookOver,omitempty"`
 	}
 
 	ListAppConfigurationsResponse struct {

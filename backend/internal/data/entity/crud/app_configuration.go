@@ -44,6 +44,15 @@ type AppConfigurationAddOn struct {
 	LicenseURL     string
 	LicenseEmail   string
 	LicenseSubject string
+	// EnabledEnv is the env var that turned the add-on on when the server
+	// started, whatever the block's enabled says; empty when none did.
+	EnabledEnv string
+	// OffReason is why the server runs without the add-on although it is
+	// turned on, such as a license that does not cover it; empty otherwise.
+	OffReason string
+	// TookOver are the server's own settings the add-on, on, has taken over
+	// from other blocks, such as auth.google.
+	TookOver []string
 }
 
 // UpdateAppConfigurationRequest replaces the block Key with Value, a JSON

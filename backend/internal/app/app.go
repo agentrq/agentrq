@@ -536,10 +536,11 @@ func New(cfg Config) (*App, error) {
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
 		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey,
 	}
-	addOns, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
+	addOns, addOnsOff, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
 	if err != nil {
 		return nil, err
 	}
+	addOnsBuilt(cfg.AppConfig, addOns, addOnsOff)
 	warnSignInMoves(cfg, addOns)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
