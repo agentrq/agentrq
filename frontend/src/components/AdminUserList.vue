@@ -18,7 +18,7 @@
     <ul class="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-sm shadow-sm">
       <li data-test="superadmin-row" :class="ROW">
         <div class="min-w-0 flex-1">
-          <p :class="NAME">Superadmin<span v-if="session.role === 'superadmin'" :class="TAG">You</span></p>
+          <p :class="NAME">Superadmin<span v-if="session.role === 'sys_superadmin'" :class="TAG">You</span></p>
           <p :class="HELP">Signs in with the root access token. ID <span class="font-mono">{{ SUPERADMIN_ID }}</span></p>
         </div>
       </li>

@@ -14,9 +14,9 @@
   task's or a doc's deletion is, and so is memory, which every later run
   of the workspace's agents starts from. "Every write gets a line"
   buried the trail; `TestNoActionOutOfScope` lists what was taken out.
-- **An admin's line names the admin**: `actor` is the role (`superadmin` or
-  `admin`) and `user_id` its id, 1 for the superadmin. In an admin handler use
-  `auditAdmin`; `ActorAdmin` alone says a role and nobody.
+- **An admin's line names the admin**: `actor` is the role (`sys_superadmin` or
+  `sys_admin`) and `user_id` its id, 1 for the superadmin. In an admin handler use
+  `auditAdmin`; `ActorSysAdmin` alone says a role and nobody.
 - **An audited change gets a line of its own, never its row.** Write it in
   the **controller**, after the write succeeds, so REST, both MCP servers
   and add-ons share one line: `audit.SuccessFromContext(ctx, action)`.

@@ -10,7 +10,7 @@ type (
 	// AdminSession answers GET /admin/v1/session: who is signed in.
 	AdminSession struct {
 		ID string `json:"id"`
-		// Role is superadmin or admin.
+		// Role is sys_superadmin or sys_admin.
 		Role string `json:"role"`
 	}
 

@@ -467,7 +467,7 @@ docker compose logs --no-log-prefix agentrq | grep '"audit":1'
 Each line has:
 
 - `action`, such as `auth.login`, `admin.config.update` or `team.member.remove` (the domain that owns what changed, each level below it, then the verb), and `outcome`: `success`, or `failure` with a `reason`
-- `actor`: `user`, `admin` (the root-token admin session), `agent` (an app or agent working for the user in `user_id`), `machine` (an agentrqd enrolling), `service` (an outside service calling a hook URL) or `system`
+- `actor`: `user`, `sys_superadmin` (the admin session opened with the root access token), `sys_admin` (an admin signed in with OIDC), `agent` (an app or agent working for the user in `user_id`), `machine` (an agentrqd enrolling), `service` (an outside service calling a hook URL) or `system`
 - `request_source`: `api`, `mcp` (a workspace's MCP server), `coremcp` (the supervisor's), `webhook` (a hook URL), `event` (an event firing a trigger), `workflow_step` (a workflow's step), `scheduler` (a scheduled task's run), `slack`, or `internal` for the server's own work
 - `user_id`, the account's id as the app shows it, with the `ip` and `user_agent` of the request, and the ids of what was changed
 

@@ -69,7 +69,7 @@ func newController(t *testing.T) (Controller, *gorm.DB) {
 
 // asSuperAdmin is a context whose audit lines are the superadmin's.
 func asSuperAdmin() context.Context {
-	return audit.ContextWithClient(context.Background(), audit.Client{Actor: audit.ActorSuperAdmin, RequestSource: audit.RequestSourceAPI, UserID: monoflake.ID(entity.SuperAdminID).String()})
+	return audit.ContextWithClient(context.Background(), audit.Client{Actor: audit.ActorSysSuperAdmin, RequestSource: audit.RequestSourceAPI, UserID: monoflake.ID(entity.SuperAdminID).String()})
 }
 
 func captureLog(t *testing.T) *bytes.Buffer {
@@ -135,7 +135,7 @@ func TestAddingAndDeletingAnAdmin(t *testing.T) {
 		t.Fatalf("created %+v, %v", admin, err)
 	}
 	id := monoflake.ID(admin.ID).String()
-	line := `"action":"admin.user.create","outcome":"success","actor":"superadmin","request_source":"api","user_id":"00000000001","admin_id":"` + id + `"`
+	line := `"action":"admin.user.create","outcome":"success","actor":"sys_superadmin","request_source":"api","user_id":"00000000001","admin_id":"` + id + `"`
 	if !strings.Contains(buf.String(), line) {
 		t.Errorf("audited %s, want %s", buf, line)
 	}

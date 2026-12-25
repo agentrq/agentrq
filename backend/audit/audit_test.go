@@ -59,10 +59,10 @@ func TestSuccessIsLabelledAtInfo(t *testing.T) {
 
 func TestFailureIsLabelledAtWarnWithItsReason(t *testing.T) {
 	buf := capture(t)
-	Failure(AdminLogin, ActorAdmin, RequestSourceAPI, "invalid_token").Msg("admin sign-in refused")
+	Failure(AdminLogin, ActorSysAdmin, RequestSourceAPI, "invalid_token").Msg("admin sign-in refused")
 
 	got := decode(t, buf)
-	want := map[string]any{"level": "warn", "audit": float64(1), "action": "admin.login", "outcome": "failure", "reason": "invalid_token", "actor": "admin"}
+	want := map[string]any{"level": "warn", "audit": float64(1), "action": "admin.login", "outcome": "failure", "reason": "invalid_token", "actor": "sys_admin"}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("%s = %v, want %v (line %s)", k, got[k], v, buf.String())
@@ -110,7 +110,7 @@ func TestAnAuditLineAllocatesNothing(t *testing.T) {
 	r := &http.Request{RemoteAddr: "203.0.113.7:51234", Header: http.Header{"User-Agent": {"curl/8.5.0"}}}
 	allocs := testing.AllocsPerRun(1000, func() {
 		RequestSuccess(r, AuthLogin, ActorUser, RequestSourceAPI).Str("user_id", "0nuZI1O4JlV").Str("method", "google").Msg("signed in")
-		RequestFailure(r, AdminLogin, ActorAdmin, RequestSourceAPI, "rate_limited").Msg("admin sign-in refused")
+		RequestFailure(r, AdminLogin, ActorSysAdmin, RequestSourceAPI, "rate_limited").Msg("admin sign-in refused")
 		// A base62 id from an int64 costs nothing either: String is inlined
 		// and its text never leaves the call, so no helper is needed for it.
 		Success(AuthLogin, ActorUser, RequestSourceAPI).Str("team_id", monoflake.ID(7364582810243072).String()).Msg("team created")

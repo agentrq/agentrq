@@ -126,7 +126,7 @@ func (h *handler) adminOIDCCallback() fiber.Handler {
 
 // failAdminSignIn audits a sign-in refused for reason and sends it back.
 func (h *handler) failAdminSignIn(c fiber.Ctx, reason, code string) error {
-	auditFailedAs(c, audit.AdminLogin, audit.ActorAdmin, reason).Str("method", _methodOIDC).Msg("admin sign-in refused")
+	auditFailedAs(c, audit.AdminLogin, audit.ActorSysAdmin, reason).Str("method", _methodOIDC).Msg("admin sign-in refused")
 	return h.refuseAdminSignIn(c, code)
 }
 

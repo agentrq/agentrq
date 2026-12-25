@@ -43,7 +43,7 @@ func TestRefusalsPerClientAreBounded(t *testing.T) {
 	clock := freshLimits(t)
 	buf := capture(t)
 	for range maxRefusals + 10 {
-		ClientFailure("203.0.113.7", AdminLogin, ActorAdmin, RequestSourceAPI, "invalid_token").Msg("refused")
+		ClientFailure("203.0.113.7", AdminLogin, ActorSysAdmin, RequestSourceAPI, "invalid_token").Msg("refused")
 	}
 	got := lines(buf)
 	if len(got) != maxRefusals+1 {
@@ -57,14 +57,14 @@ func TestRefusalsPerClientAreBounded(t *testing.T) {
 	}
 
 	buf.Reset()
-	ClientFailure("198.51.100.1", AdminLogin, ActorAdmin, RequestSourceAPI, "invalid_token").Msg("refused")
+	ClientFailure("198.51.100.1", AdminLogin, ActorSysAdmin, RequestSourceAPI, "invalid_token").Msg("refused")
 	if len(lines(buf)) != 1 {
 		t.Error("another client's refusal was not written")
 	}
 
 	buf.Reset()
 	*clock = clock.Add(refusalWindow)
-	ClientFailure("203.0.113.7", AdminLogin, ActorAdmin, RequestSourceAPI, "invalid_token").Msg("refused")
+	ClientFailure("203.0.113.7", AdminLogin, ActorSysAdmin, RequestSourceAPI, "invalid_token").Msg("refused")
 	if len(lines(buf)) != 1 {
 		t.Error("a new window wrote nothing")
 	}
@@ -105,7 +105,7 @@ func TestAnIPv6NetworkIsOneClient(t *testing.T) {
 	freshLimits(t)
 	buf := capture(t)
 	for i := range maxRefusals + 1 {
-		ClientFailure(fmt.Sprintf("2001:db8:1:2::%x", i+1), AdminLogin, ActorAdmin, RequestSourceAPI, "invalid_token").Msg("")
+		ClientFailure(fmt.Sprintf("2001:db8:1:2::%x", i+1), AdminLogin, ActorSysAdmin, RequestSourceAPI, "invalid_token").Msg("")
 	}
 	got := lines(buf)
 	if len(got) != maxRefusals+1 || got[maxRefusals]["action"] != "audit.suppress" || len(refusals.peers) != 1 {

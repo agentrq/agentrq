@@ -1848,7 +1848,7 @@ export async function fetchAdminSignIn() {
 // Where a sign-in with that provider starts.
 export const ADMIN_OIDC_LOGIN_URL = `${cleanBase}/auth/admin/oidc/login`;
 
-// Who is signed in to the admin pages, { id, role }: superadmin or admin; null
+// Who is signed in to the admin pages, { id, role }: sys_superadmin or sys_admin; null
 // once the admin session has ended, as for every call below.
 export async function fetchAdminSession() {
   const res = await fetch(`${ADMIN_BASE_URL}/session`);

@@ -3,9 +3,9 @@
 > Read before changing `/auth/admin`, `/admin/v1/admins`, `/admin/v1/oidc` or
 > what an admin may do.
 
-- **Two roles.** The superadmin signs in with the root access token, has the
-  id 1 (`00000000001`) and no row. An admin is a row of `_app_admins` and
-  signs in with OIDC. The role is worked out from the id, never stored.
+- **Two roles.** The superadmin (`sys_superadmin`) signs in with the root access
+  token, has the id 1 (`00000000001`) and no row. An admin (`sys_admin`) is a row
+  of `_app_admins` and signs in with OIDC. The role is worked out from the id, never stored.
 - **Only the superadmin adds or deletes admins, or changes the provider**
   (`superAdminOnly`). The provider counts because whoever picks it can sign in
   as any email on the list; that is also why it has a table of its own rather
