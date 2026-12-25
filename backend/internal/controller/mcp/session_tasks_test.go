@@ -681,3 +681,68 @@ func TestASessionWithNoStreamIsNoKnownAgent(t *testing.T) {
 		t.Errorf("the session is on %d, want %d", id, taskA)
 	}
 }
+
+// A reconnected agent goes back to the human's task it set ongoing, which names
+// it, before an old blocked one, and after any it has ongoing itself. One that
+// does not name it is never the fallback.
+func TestTheFallbackFindsTheHumansTaskTheAgentTookUp(t *testing.T) {
+	humans := func(agent string) entity.Task {
+		task := namedTask(taskA, "ongoing", agent)
+		task.Assignee = "human"
+		return task
+	}
+	for _, tc := range []struct {
+		name  string
+		tasks []entity.Task
+		want  int64
+	}{
+		{"before a blocked one", []entity.Task{agentTask(taskB, "blocked"), humans("claude-code")}, taskA},
+		{"with nothing else", []entity.Task{humans("claude-code")}, taskA},
+		{"after its own ongoing", []entity.Task{humans("claude-code"), agentTask(taskB, "ongoing")}, taskB},
+		{"naming none", []entity.Task{humans("")}, 0},
+		{"naming another", []entity.Task{humans("gemini")}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := boardBesideCodex(t, tc.tasks...)
+			if got, _ := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); got != tc.want {
+				t.Errorf("resolved %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A listing that fails says nothing of what the agent has: the session stays on
+// none rather than on the human's task.
+func TestAFailedListingNeverPutsASessionOnTheHumansTask(t *testing.T) {
+	for _, assignee := range []string{"agent", "human"} {
+		b := boardBesideCodex(t, humanTask(taskB, "ongoing"))
+		list := b.ps.listTasks
+		b.ps.listTasks = func(ctx context.Context, f ListTasksFilter) ([]entity.Task, error) {
+			if f.Assignee == assignee {
+				return nil, errNotTheRealThing
+			}
+			return list(ctx, f)
+		}
+		b.replyTo(t, taskB)
+		if id, ok := sessionTask(b.ps, "sess-agent"); ok {
+			t.Errorf("%s listing failed: the session is on %d, want none", assignee, id)
+		}
+	}
+}
+
+// An edit to another ongoing task reorders the listing. The fallback stays on
+// the task it found first for as long as that is ongoing.
+func TestTheFallbackStaysOnTheTaskItFound(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "ongoing"), agentTask(taskB, "ongoing"))
+	resolve := func(want int64) {
+		t.Helper()
+		if got, _ := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); got != want {
+			t.Errorf("resolved %d, want %d", got, want)
+		}
+	}
+	resolve(taskA)
+	slices.Reverse(b.tasks)
+	resolve(taskA)
+	b.task(taskA).Status = "completed"
+	resolve(taskB)
+}

@@ -167,6 +167,7 @@ type WorkspaceServer struct {
 	requestParams        map[string]*agentlink.PermissionRequest
 	sessionTasksMu       sync.RWMutex
 	sessionTasks         map[string]int64 // sessionID -> taskID
+	sessionGuesses       map[string]int64 // sessionID -> the ongoing task fallbackTask last found
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -2679,8 +2680,11 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 	if taskID, ok := ps.mappedTask(sessID); ok {
 		return taskID, true
 	}
-	t, ok := ps.fallbackTask(ctx, sessID)
-	return t.ID, ok
+	t, err := ps.fallbackTask(ctx, sessID)
+	if err != nil && !errors.Is(err, entity.ErrNotFound) {
+		zlog.Warn().Err(err).Str("session_id", sessID).Msg("could not look up the task a session is on")
+	}
+	return t.ID, err == nil
 }
 
 // toolCallInputPreviewMaxLen caps how much of a tool call's input preview gets

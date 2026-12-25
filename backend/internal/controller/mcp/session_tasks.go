@@ -12,7 +12,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
-	zlog "github.com/rs/zerolog/log"
 )
 
 // The task an MCP session is on. Claude Code's permission requests name no
@@ -97,38 +96,74 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 		}
 	}
 	if t.Assignee == "human" {
-		own, ok := ps.fallbackTask(ctx, sessID)
-		if t.Status != "ongoing" || ok && own.Status == "ongoing" && ps.mayRun(ps.sessionClient(sessID), own) {
+		own, err := ps.fallbackTask(ctx, sessID)
+		if t.Status != "ongoing" || err != nil && !errors.Is(err, entity.ErrNotFound) ||
+			own.Assignee == "agent" && own.Status == "ongoing" && ps.mayRun(ps.sessionClient(sessID), own) {
 			return
 		}
 	}
 	ps.replaceSessionTask(sessID, from, t.ID)
 }
 
-// fallbackTask is the open task of the agent's that a session on none most
-// likely works on: an ongoing one naming its agent, else one naming it or none,
-// else one whose agent has gone. Never the human's, nor, when the session's
-// agent is known, one another attached agent is on. It is a guess, so it is
-// looked up each time and never remembered as the session's.
-func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (entity.Task, bool) {
+// fallbackTask is the open task that a session on none most likely works on,
+// ErrNotFound for none: an ongoing one naming its agent, else naming none, else
+// the human's that the agent set ongoing, which names it, else a blocked one,
+// else one whose agent has gone. Never, when the session's agent is known, one
+// another attached agent is on.
+//
+// It is a guess, so a task the agent names itself always beats it
+// (offerSessionTask). It holds only while that task is ongoing, or an edit to
+// another would send the next request there.
+func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (entity.Task, error) {
 	open, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Assignee: "agent"})
 	if err != nil {
-		zlog.Warn().Err(err).Str("session_id", sessID).Msg("could not look up the task a session is on")
-		return entity.Task{}, false
+		return entity.Task{}, err
 	}
 	agent := ps.sessionClient(sessID)
+	ongoing := func(t entity.Task) bool { return t.Status != "blocked" && ps.mayRun(agent, t) }
+	ps.sessionTasksMu.RLock()
+	before := ps.sessionGuesses[sessID]
+	ps.sessionTasksMu.RUnlock()
 	for _, likely := range []func(entity.Task) bool{
-		func(t entity.Task) bool {
-			return agent != nil && t.Status == "ongoing" && t.ChosenAgentID != 0 && ps.mayRun(agent, t)
-		},
+		func(t entity.Task) bool { return t.ID == before && ongoing(t) },
+		func(t entity.Task) bool { return agent != nil && t.ChosenAgentID != 0 && ongoing(t) },
+		ongoing,
+	} {
+		if i := slices.IndexFunc(open, likely); i >= 0 {
+			ps.rememberGuess(sessID, open[i].ID)
+			return open[i], nil
+		}
+	}
+	if agent != nil {
+		humans, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}, Assignee: "human"})
+		if err != nil {
+			return entity.Task{}, err
+		}
+		if i := slices.IndexFunc(humans, func(t entity.Task) bool { return t.ChosenAgentID != 0 && ps.mayRun(agent, t) }); i >= 0 {
+			return humans[i], nil
+		}
+	}
+	for _, likely := range []func(entity.Task) bool{
 		func(t entity.Task) bool { return ps.mayRun(agent, t) },
 		func(t entity.Task) bool { return !ps.agentAttached(t.ChosenAgentID) },
 	} {
 		if i := slices.IndexFunc(open, likely); i >= 0 {
-			return open[i], true
+			return open[i], nil
 		}
 	}
-	return entity.Task{}, false
+	return entity.Task{}, entity.ErrNotFound
+}
+
+func (ps *WorkspaceServer) rememberGuess(sessID string, taskID int64) {
+	if sessID == "" {
+		return
+	}
+	ps.sessionTasksMu.Lock()
+	defer ps.sessionTasksMu.Unlock()
+	if ps.sessionGuesses == nil {
+		ps.sessionGuesses = map[string]int64{}
+	}
+	ps.sessionGuesses[sessID] = taskID
 }
 
 // isOpen reports whether a task is being worked on.
