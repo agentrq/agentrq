@@ -5,6 +5,8 @@
 package machine
 
 import (
+	"cmp"
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -32,6 +34,9 @@ type Attachment struct {
 	WorkspaceID int64
 	// ViewerName is the display name the other viewers see.
 	ViewerName string
+	// KeptOut, when set, is asked while the terminal is open, and closes it
+	// once it says so.
+	KeptOut func(ctx context.Context) bool
 }
 
 // SessionLookup resolves a session to its machine, for the caller who owns the
@@ -98,6 +103,9 @@ type ViewerHandler struct {
 	// counting, which is what every test here does.
 	OnAttach func(r *http.Request, sessionID uint64, at Attachment)
 	OnDetach func(r *http.Request, sessionID uint64, at Attachment)
+
+	// askEvery is keptOutInterval in a test, which need not wait.
+	askEvery time.Duration
 }
 
 // ServeHTTP attaches a browser to a session.
@@ -177,7 +185,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	done := make(chan struct{})
 	defer close(done)
-	go h.ping(done, conn, ws)
+	go h.ping(r.Context(), done, conn, ws, at.KeptOut)
 
 	for {
 		typ, data, err := ws.ReadMessage()
@@ -205,13 +213,24 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *ViewerHandler) ping(done <-chan struct{}, conn *viewerConn, ws *websocket.Conn) {
+// keptOutInterval is how often an open terminal asks whether its person is
+// kept out.
+const keptOutInterval = 30 * time.Second
+
+func (h *ViewerHandler) ping(ctx context.Context, done <-chan struct{}, conn *viewerConn, ws *websocket.Conn, keptOut func(context.Context) bool) {
 	t := time.NewTicker(pingPeriod)
 	defer t.Stop()
+	ask := time.NewTicker(cmp.Or(h.askEvery, keptOutInterval))
+	defer ask.Stop()
 	for {
 		select {
 		case <-done:
 			return
+		case <-ask.C:
+			if keptOut != nil && keptOut(ctx) {
+				_ = conn.Close() // ends the read loop
+				return
+			}
 		case <-t.C:
 			conn.mu.Lock()
 			closed := conn.closed

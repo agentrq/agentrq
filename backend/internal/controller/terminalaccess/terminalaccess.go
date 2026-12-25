@@ -7,12 +7,15 @@
 package terminalaccess
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -92,8 +95,17 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	// contact details. A user with no name set is still someone, so they get
 	// a placeholder rather than an empty entry nobody can interpret.
 	name := "Someone"
-	if u, err := l.Repo.SystemGetUser(r.Context(), userID); err == nil && u.Name != "" {
-		name = u.Name
+	var keptOut func(context.Context) bool
+	if u, err := l.Repo.SystemGetUser(r.Context(), userID); err == nil {
+		if u.Name != "" {
+			name = u.Name
+		}
+		// By the account, not the request: a ticket says no more than an id,
+		// and root is known by its address.
+		who := auth.Identity{UserID: viewer, Email: u.Email, Name: u.Name, Picture: u.Picture}
+		keptOut = func(ctx context.Context) bool {
+			return errors.Is(l.Authn.Recheck(ctx, who), addon.ErrNotSignedIn)
+		}
 	}
 
 	return machine.Attachment{
@@ -102,5 +114,6 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 		UserID:      userID,
 		WorkspaceID: sess.WorkspaceID,
 		ViewerName:  name,
+		KeptOut:     keptOut,
 	}, nil
 }

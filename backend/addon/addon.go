@@ -60,6 +60,10 @@ type AddOn struct {
 	// whether the add-on is on or not, as its tables are there either way:
 	// its rows follow the server's even while it is off.
 	Hooks Hooks
+	// SignsIn says that Parts has Authn. One add-on that is on may: an admin
+	// cannot turn on a second. While one is on but does not run, by
+	// ErrNotLicensed or ErrDependencyOff, only root can sign in.
+	SignsIn bool
 	// Check refuses a config the add-on would not start with; nil accepts
 	// any. It runs whether the add-on is on or not, so an admin cannot save
 	// a block that would stop the next start.

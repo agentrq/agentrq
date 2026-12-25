@@ -46,6 +46,10 @@ func (i Identity) Claims() *Claims {
 // Every reader of that cookie asks one.
 type Authenticator interface {
 	Authenticate(ctx context.Context, token string) (Identity, error)
+	// Recheck asks about someone let in before, whose token may have expired
+	// since: before their session is renewed, and while a connection of
+	// theirs stays open. nil without an add-on that signs people in.
+	Recheck(ctx context.Context, who Identity) error
 }
 
 type sessionAuthenticator struct{ tokens TokenService }
@@ -70,16 +74,19 @@ func (a sessionAuthenticator) Authenticate(_ context.Context, token string) (Ide
 	return Identity{UserID: claims.Subject, Email: claims.Email, Name: claims.Name, Picture: claims.Picture}, nil
 }
 
+func (a sessionAuthenticator) Recheck(context.Context, Identity) error { return nil }
+
 type addOnAuthenticator struct {
-	own Authenticator
-	ask func(ctx context.Context, token string) (Identity, error)
+	own    Authenticator
+	tokens TokenService
+	ask    func(ctx context.Context, token string) (Identity, error)
 }
 
-// NewAddOnAuthenticator asks an add-on about each session own accepts: it may
-// refuse one or name its organization, but never let in a token own refuses,
-// turn it into another account, or keep root out.
-func NewAddOnAuthenticator(own Authenticator, ask func(ctx context.Context, token string) (Identity, error)) Authenticator {
-	return addOnAuthenticator{own: own, ask: ask}
+// NewAddOnAuthenticator asks an add-on about each session the server's own
+// check accepts: it may refuse one or name its organization, but never let in
+// a token the server refuses, turn it into another account, or keep root out.
+func NewAddOnAuthenticator(tokens TokenService, ask func(ctx context.Context, token string) (Identity, error)) Authenticator {
+	return addOnAuthenticator{own: NewAuthenticator(tokens), tokens: tokens, ask: ask}
 }
 
 func (a addOnAuthenticator) Authenticate(ctx context.Context, token string) (Identity, error) {
@@ -87,12 +94,30 @@ func (a addOnAuthenticator) Authenticate(ctx context.Context, token string) (Ide
 	if err != nil || own.IsRoot() {
 		return own, err
 	}
+	return a.askAbout(ctx, own, token)
+}
+
+func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token string) (Identity, error) {
 	theirs, err := a.ask(ctx, token)
 	if err != nil {
 		return Identity{}, err
 	}
-	if theirs.UserID != own.UserID {
+	if theirs.UserID != who.UserID {
 		return Identity{}, errAnotherAccount
 	}
 	return theirs, nil
+}
+
+// Recheck asks with a token of its own: the add-on knows a person by one, and
+// theirs may have expired.
+func (a addOnAuthenticator) Recheck(ctx context.Context, who Identity) error {
+	if who.IsRoot() {
+		return nil
+	}
+	token, err := a.tokens.CreateToken(who.UserID, who.Email, who.Name, who.Picture)
+	if err != nil {
+		return err
+	}
+	_, err = a.askAbout(ctx, who, token)
+	return err
 }

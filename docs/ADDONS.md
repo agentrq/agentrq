@@ -284,8 +284,8 @@ func init() {
 
 An add-on with `Parts.Authn` takes over signing in with a provider. The
 server's own Google, GitHub and OAuth2 routes are then not registered, and the
-add-on's answer in their place. One add-on may do this: a second stops the
-start.
+add-on's answer in their place. One add-on may do this, and says so with
+`AddOn.SignsIn`, so an admin cannot turn on a second.
 
 ```go
 Authn: &addon.Authn{
@@ -332,6 +332,13 @@ func callback(c fiber.Ctx) error {
   server has checked its token. It may refuse the session or name the person's
   organization, never let in a token the server refused or answer another
   account. `h.Identity(c)` is its answer in a signed-in route.
+- `addon.ErrNotSignedIn` from `Authenticate` keeps a person out: their session
+  is not renewed, and their open event streams and terminals close within a
+  minute. Any other error refuses only that request, so an add-on whose
+  database is down signs nobody out.
+- While the add-on is on but does not run, without its license or an add-on it
+  needs, only root can sign in. The server's own providers come back when an
+  admin turns the add-on off.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
   while `auth.rootLoginEnabled` is on, and its session is never asked about.

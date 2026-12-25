@@ -29,7 +29,7 @@ const (
 
 // Authn signs people in, in place of the server's own Google, GitHub and
 // OAuth2 sign-in: those routes are then not there, and the add-on's answer at
-// their paths. All three functions are needed.
+// their paths. All three functions are needed, and AddOn.SignsIn.
 //
 // Signing in with the root access token stays the server's, and a root
 // session holds whatever the add-on answers. So do the sessions themselves:
@@ -44,8 +44,11 @@ type Authn struct {
 	// that carries one: it runs several times in some, so it should be quick.
 	// The server has checked the token first, as Host.SignIn.Authenticate
 	// does, and never asks about root's. The answer names the same account: the
-	// add-on adds its organization, or refuses the session with an error,
-	// ErrNotSignedIn or any other. The person is then signed out.
+	// add-on adds its organization, or refuses the session with an error.
+	// ErrNotSignedIn keeps the person out: their session is not renewed, and
+	// the event streams and terminals they have open are closed within a
+	// minute. Any other refuses this request alone, as when the add-on's own
+	// database is down. It is asked about those too, with a token made for it.
 	Authenticate func(ctx context.Context, token string) (Identity, error)
 	// LoginPage is what the login page offers besides the root access token,
 	// read each time the page opens.

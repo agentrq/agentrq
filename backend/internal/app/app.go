@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -543,8 +544,8 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	// One check of a session for every reader of its cookie.
-	signInAddOn := addOnAuthn(addOns)
-	authn := newAuthenticator(addOnSvc.authn, signInAddOn)
+	signInAddOn := addOnAuthn(cfg.ConfigSvc, addOns)
+	authn := newAuthenticator(tokenSvc, signInAddOn)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)
@@ -1416,6 +1417,9 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 				_, _ = w.Write(data)
 				flusher.Flush()
 			case <-ticker.C:
+				if errors.Is(authn.Recheck(r.Context(), who), addon.ErrNotSignedIn) {
+					return
+				}
 				_, _ = w.Write(streamPing)
 				flusher.Flush()
 			case <-r.Context().Done():

@@ -488,7 +488,7 @@ func (h *handler) refreshSession() fiber.Handler {
 		case errors.Is(err, addon.ErrNotSignedIn):
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
 		case err != nil:
-			zlog.Error().Err(err).Msg("Failed to mint access token on refresh")
+			zlog.Error().Err(err).Msg("Failed to refresh session")
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "could not refresh session"})
 		}
 		return c.JSON(fiber.Map{"status": "ok"})
@@ -521,6 +521,16 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 	}
 
 	userID := monoflake.ID(user.ID).String()
+	// A session is not renewed for a person kept out. Only a clear refusal ends
+	// it: an add-on that fails to answer leaves the cookies for another try.
+	err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, auth.Identity{UserID: userID, Email: user.Email, Name: user.Name, Picture: user.Picture})
+	if errors.Is(err, addon.ErrNotSignedIn) {
+		h.clearSession(c)
+		return addon.ErrNotSignedIn
+	}
+	if err != nil {
+		return err
+	}
 	accessToken, err := h.tokenSvc.CreateToken(userID, user.Email, user.Name, user.Picture)
 	if err != nil {
 		return err
@@ -607,13 +617,18 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 // auth middleware and token generation now use internal/service/auth common logic
 
 func (h *handler) authMiddleware() fiber.Handler {
+	return signedInBy(auth.AuthenticatorOr(h.authn, h.tokenSvc))
+}
+
+// signedInBy lets in who authn does.
+func signedInBy(authn auth.Authenticator) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		tokenStr := c.Cookies("at")
 		if tokenStr == "" {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
 
-		who, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(c.Context(), tokenStr)
+		who, err := authn.Authenticate(c.Context(), tokenStr)
 		if errors.Is(err, auth.ErrOtherRegion) {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": err.Error()})
 		}

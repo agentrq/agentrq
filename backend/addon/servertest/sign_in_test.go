@@ -50,13 +50,15 @@ func provider(email *string) http.Handler {
 type signer struct {
 	email string
 	out   map[int64]bool
+	// down is how it fails to answer.
+	down error
 	// asked counts the sessions it was asked about.
 	asked int
 	host  addon.Host
 }
 
 func (g *signer) addOn() addon.AddOn {
-	return addon.AddOn{Name: "signer", Block: "signer", Build: func(h addon.Host) (addon.Parts, error) {
+	return addon.AddOn{Name: "signer", Block: "signer", SignsIn: true, Build: func(h addon.Host) (addon.Parts, error) {
 		g.host = h
 		return addon.Parts{
 			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, LoginPage: func(context.Context) addon.LoginPage {
@@ -74,6 +76,9 @@ func (g *signer) authenticate(ctx context.Context, token string) (addon.Identity
 	who, err := g.host.SignIn.Authenticate(ctx, token)
 	if err != nil {
 		return addon.Identity{}, err
+	}
+	if g.down != nil {
+		return addon.Identity{}, g.down
 	}
 	if g.out[who.UserID] {
 		return addon.Identity{}, addon.ErrNotSignedIn
@@ -435,6 +440,87 @@ func TestRootLoginStaysTheServers(t *testing.T) {
 				t.Errorf("root login while off: %d", status)
 			}
 		})
+	}
+}
+
+// A person the add-on keeps out loses their session at its next refresh. One
+// it cannot answer about keeps it, and either can sign out.
+func TestAPersonKeptOutLosesTheirSession(t *testing.T) {
+	g := &signer{email: "alice@example.com"}
+	s := g.start(t, nil)
+	post := func(b *http.Client, path string) int {
+		t.Helper()
+		res, err := b.Post(Origin+"/api/v1/auth"+path, "", nil)
+		body(t, res, err)
+		return res.StatusCode
+	}
+	signIn := func() *http.Client {
+		t.Helper()
+		g.down, g.out = nil, nil
+		b := s.Browser()
+		res, err := b.Get(Origin + "/api/v1/auth/google/login")
+		body(t, res, err)
+		return b
+	}
+
+	b := signIn()
+	g.down = io.ErrUnexpectedEOF
+	if got := post(b, "/refresh"); got != http.StatusInternalServerError || session(b) == "" {
+		t.Errorf("a refresh while the add-on fails: %d, session %q", got, session(b))
+	}
+	g.down = nil
+	if got := post(b, "/refresh"); got != http.StatusOK {
+		t.Errorf("a refresh once it answers again: %d", got)
+	}
+	g.out = map[int64]bool{alice: true}
+	for range 2 {
+		if got := post(b, "/refresh"); got != http.StatusUnauthorized || session(b) != "" {
+			t.Errorf("a refresh of a person kept out: %d, session %q", got, session(b))
+		}
+	}
+	g.out = nil
+	if got := post(b, "/refresh"); got != http.StatusUnauthorized {
+		t.Errorf("the ended session was renewed: %d", got)
+	}
+
+	for name, keep := range map[string]func(){
+		"kept out": func() { g.out = map[int64]bool{alice: true} },
+		"failing":  func() { g.down = io.ErrUnexpectedEOF },
+	} {
+		b := signIn()
+		keep()
+		if got := post(b, "/logout"); got != http.StatusNoContent || session(b) != "" {
+			t.Errorf("%s: signing out answered %d, session %q", name, got, session(b))
+		}
+		if got := post(b, "/logout"); got != http.StatusUnauthorized {
+			t.Errorf("%s: signing out twice answered %d", name, got)
+		}
+	}
+}
+
+// While the add-on that signs people in is on but unlicensed, the server's own
+// providers do not come back: only root is let in.
+func TestAnUnlicensedSignInAddOnLetsRootInAlone(t *testing.T) {
+	sso := (&signer{}).addOn()
+	sso.Build = func(addon.Host) (addon.Parts, error) { return addon.Parts{}, addon.ErrNotLicensed }
+	s := Start(t, Options{AddOns: []addon.AddOn{sso}, Config: map[string]string{
+		"auth": "github: {clientId: own-id, clientSecret: own-secret}\nrootAccessToken: " + rootToken + "\nrootLoginEnabled: true",
+	}})
+	s.AddUser(alice, "Alice")
+	if status, text := s.Call(alice, http.MethodGet, "/auth/user", ""); status != http.StatusUnauthorized {
+		t.Errorf("a person: %d %s", status, text)
+	}
+	if status, _ := s.Call(0, http.MethodGet, "/auth/github/login", ""); status != http.StatusUnauthorized {
+		t.Errorf("the server's own provider: %d", status)
+	}
+	if _, text := s.Call(0, http.MethodGet, "/auth/config", ""); !strings.Contains(text, `"githubLoginEnabled":false`) || !strings.Contains(text, `"rootLoginEnabled":true`) {
+		t.Errorf("the login page is told %s", text)
+	}
+	b := s.Browser()
+	res, err := b.Post(Origin+"/api/v1/auth/root/login", "application/json", strings.NewReader(rootSignIn))
+	body(t, res, err)
+	if got := s.at()("/api/v1/auth/user", session(b)); got.StatusCode != http.StatusOK {
+		t.Errorf("root: %d", got.StatusCode)
 	}
 }
 

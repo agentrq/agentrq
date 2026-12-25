@@ -60,7 +60,7 @@ func TestAddOnAuthenticator(t *testing.T) {
 		"root":            {root, Identity{}, refused, false, Identity{UserID: "0000000000B", Email: RootEmail, Name: "Root"}, nil},
 	} {
 		asked := false
-		a := NewAddOnAuthenticator(NewAuthenticator(tokens), func(_ context.Context, token string) (Identity, error) {
+		a := NewAddOnAuthenticator(tokens, func(_ context.Context, token string) (Identity, error) {
 			asked = token == tc.token
 			return tc.answer, tc.err
 		})
@@ -68,7 +68,7 @@ func TestAddOnAuthenticator(t *testing.T) {
 			t.Errorf("%s: %+v, %v, asked %v", name, got, err, asked)
 		}
 	}
-	a := NewAddOnAuthenticator(NewAuthenticator(tokens), func(context.Context, string) (Identity, error) {
+	a := NewAddOnAuthenticator(tokens, func(context.Context, string) (Identity, error) {
 		t.Error("asked about a token the server refuses")
 		return Identity{UserID: "0000000000A"}, nil
 	})
@@ -76,6 +76,45 @@ func TestAddOnAuthenticator(t *testing.T) {
 		t.Error("an invalid token was let in")
 	}
 }
+
+// Someone let in before is asked about by account, with a token of the
+// server's own, so an expired one of theirs does not stand in the way.
+func TestRecheck(t *testing.T) {
+	ctx, tokens := context.Background(), newAuthenticatorTokens()
+	ada := Identity{UserID: "0000000000A", Email: "a@b.com", Name: "A", Picture: "pic"}
+	if err := NewAuthenticator(tokens).Recheck(ctx, ada); err != nil {
+		t.Errorf("the server's own: %v", err)
+	}
+	refused := errors.New("refused")
+	for name, tc := range map[string]struct {
+		who    Identity
+		answer Identity
+		err    error
+		want   error
+	}{
+		"still in":        {ada, ada, nil, nil},
+		"refused":         {ada, Identity{}, refused, refused},
+		"another account": {ada, Identity{UserID: "0000000000C"}, nil, errAnotherAccount},
+		"root":            {Identity{UserID: "0000000000B", Email: RootEmail}, Identity{}, refused, nil},
+	} {
+		a := NewAddOnAuthenticator(tokens, func(ctx context.Context, token string) (Identity, error) {
+			if got, err := NewAuthenticator(tokens).Authenticate(ctx, token); err != nil || got != tc.who {
+				t.Errorf("%s: asked about %+v, %v", name, got, err)
+			}
+			return tc.answer, tc.err
+		})
+		if err := a.Recheck(ctx, tc.who); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+	if err := NewAddOnAuthenticator(unsigned{tokens}, nil).Recheck(ctx, ada); err != errNotSessionToken {
+		t.Errorf("a token that cannot be signed: %v", err)
+	}
+}
+
+type unsigned struct{ TokenService }
+
+func (unsigned) CreateToken(_, _, _, _ string) (string, error) { return "", errNotSessionToken }
 
 // Who a session stands for is the Authenticator's to say. A reader that asked
 // ValidateSessionToken itself would let in the people an add-on keeps out.

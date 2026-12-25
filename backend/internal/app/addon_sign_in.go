@@ -10,46 +10,74 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
-// checkAddOnAuthn refuses an add-on that signs people in when it lacks a part
-// of it, or when an add-on built before it does so already.
-func checkAddOnAuthn(name string, a *addon.Authn, before []builtAddOn) error {
-	if a == nil {
-		return nil
-	}
-	if a.Routes == nil || a.Authenticate == nil || a.LoginPage == nil {
-		return fmt.Errorf("add-on %s: Authn needs Routes, Authenticate and LoginPage", name)
-	}
-	for _, b := range before {
-		if b.parts.Authn != nil {
-			return fmt.Errorf("add-on %s: %s already signs people in", name, b.name)
+// checkOneSignsIn refuses a config with two add-ons on that sign people in.
+func checkOneSignsIn(c config.Service) error {
+	first := ""
+	for _, a := range addon.Registered() {
+		if on, _ := addon.Enabled(c, a); !on || !a.SignsIn {
+			continue
 		}
+		if first != "" {
+			return fmt.Errorf("add-on %s: %s already signs people in, turn one off", a.Name, first)
+		}
+		first = a.Name
 	}
 	return nil
 }
 
-// addOnAuthn is the add-on that signs people in; nil when the server does.
-func addOnAuthn(built []builtAddOn) *addon.Authn {
+// checkAddOnAuthn refuses an add-on that signs people in when it lacks a part
+// of it, or does not say so where checkOneSignsIn reads it.
+func checkAddOnAuthn(a addon.AddOn, authn *addon.Authn) error {
+	switch {
+	case (authn != nil) != a.SignsIn:
+		return fmt.Errorf("add-on %s: SignsIn and Parts.Authn go together", a.Name)
+	case authn != nil && (authn.Routes == nil || authn.Authenticate == nil || authn.LoginPage == nil):
+		return fmt.Errorf("add-on %s: Authn needs Routes, Authenticate and LoginPage", a.Name)
+	}
+	return nil
+}
+
+// errSignInClosed keeps people out while the add-on that signs them in cannot
+// run. It is not addon.ErrNotSignedIn, so their sessions are there when it can.
+const errSignInClosed err = "the add-on that signs people in is not running"
+
+// addOnAuthn is the add-on that signs people in; nil when the server does. One
+// that is on but could not be built still takes the server's place, with root
+// alone let in: falling back would let in the people it keeps out.
+func addOnAuthn(c config.Service, built []builtAddOn) *addon.Authn {
 	for _, b := range built {
 		if b.parts.Authn != nil {
 			return b.parts.Authn
 		}
 	}
+	for _, a := range addon.Registered() {
+		if on, _ := addon.Enabled(c, a); on && a.SignsIn {
+			zlog.Warn().Str("addon", a.Name).Msg("[app] only root can sign in: the add-on that signs people in is on but not running. Turn it off for the server's own sign-in")
+			return &addon.Authn{
+				Routes:       func(fiber.Router) {},
+				Authenticate: func(context.Context, string) (addon.Identity, error) { return addon.Identity{}, errSignInClosed },
+				LoginPage:    func(context.Context) addon.LoginPage { return addon.LoginPage{} },
+			}
+		}
+	}
 	return nil
 }
 
-// newAuthenticator says who a session stands for: own, and then the add-on
-// that signs people in, when there is one.
-func newAuthenticator(own auth.Authenticator, a *addon.Authn) auth.Authenticator {
+// newAuthenticator says who a session stands for: the server's own check, and
+// then the add-on that signs people in, when there is one.
+func newAuthenticator(tokens auth.TokenService, a *addon.Authn) auth.Authenticator {
 	if a == nil {
-		return own
+		return auth.NewAuthenticator(tokens)
 	}
-	return auth.NewAddOnAuthenticator(own, func(ctx context.Context, token string) (auth.Identity, error) {
+	return auth.NewAddOnAuthenticator(tokens, func(ctx context.Context, token string) (auth.Identity, error) {
 		id, err := a.Authenticate(ctx, token)
 		if err != nil {
 			return auth.Identity{}, err

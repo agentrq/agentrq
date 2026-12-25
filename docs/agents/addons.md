@@ -115,6 +115,13 @@ are in agentrq-pro.
 - **Root is let in before the add-on is asked, and `/auth`'s own routes are
   registered before the add-on's**: either the other way round, and a broken
   add-on locks everyone out, or takes the root token.
+- **A sign-in add-on that is on but not running leaves root alone let in**
+  (`addOnAuthn`), never the server's own providers: those would let in the
+  people it keeps out.
+- **`/auth/logout` never asks the add-on**, or a person it refuses, or cannot
+  answer about, leaves their session in the browser.
+- **What outlives a request asks `Recheck`**: a refresh, an event stream, a
+  terminal. Only `addon.ErrNotSignedIn` ends them, never an add-on's failure.
 - **`Host.SignIn.Account` and `Start` refuse root's address**: a session with
   it is root's, whoever's id it carries.
 - **Core's own tests name no add-on**: what an add-on gives is a stand-in's

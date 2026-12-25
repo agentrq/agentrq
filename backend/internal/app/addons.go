@@ -100,7 +100,7 @@ func checkAddOns(c config.Service) error {
 			}
 		}
 	}
-	return nil
+	return checkOneSignsIn(c)
 }
 
 // builtAddOn is an add-on that is on, and its parts.
@@ -138,6 +138,9 @@ func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (
 			return nil, fmt.Errorf("add-on %s: %w", a.Name, err)
 		}
 		if err := checkAddOnParts(a.Name, parts, built); err != nil {
+			return nil, err
+		}
+		if err := checkAddOnAuthn(a, parts.Authn); err != nil {
 			return nil, err
 		}
 		built = append(built, builtAddOn{name: a.Name, parts: parts})

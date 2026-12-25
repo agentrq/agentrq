@@ -6,6 +6,7 @@ package machine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -378,5 +379,48 @@ func TestAViewerNeedNotNameItsSession(t *testing.T) {
 	// stops a browser typing into another session by changing a number.
 	if got.SessionID != sessionID {
 		t.Errorf("the keystroke was addressed to session %d, want %d", got.SessionID, sessionID)
+	}
+}
+
+// An open terminal is closed once its person is kept out, not before.
+func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
+	reg := NewRegistry("pod-a")
+	reg.Add(11, &fakeConn{})
+	asked := make(chan struct{}, 1)
+	out := make(chan bool)
+	srv := httptest.NewServer(&ViewerHandler{
+		Relay: NewRelay(reg),
+		Lookup: fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3, KeptOut: func(context.Context) bool {
+			asked <- struct{}{}
+			return <-out
+		}}},
+		SessionID: func(*http.Request) uint64 { return 7 },
+		askEvery:  10 * time.Millisecond,
+	})
+	defer srv.Close()
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	// Still open after the first answer: it asks again.
+	for _, answer := range []bool{false, true} {
+		select {
+		case <-asked:
+			out <- answer
+		case <-time.After(5 * time.Second):
+			t.Fatal("the open terminal does not ask")
+		}
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		_, _, err := ws.ReadMessage()
+		if err == nil {
+			continue // presence
+		}
+		if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+			t.Error("the terminal stayed open")
+		}
+		break
 	}
 }
