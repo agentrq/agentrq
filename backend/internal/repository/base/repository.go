@@ -855,17 +855,18 @@ func revokeSupervisorID(tx *gorm.DB, id, userID int64) error {
 }
 
 // ListWorkspaceIDResets lists the workspace id resets since since, oldest
-// first.
+// first. SQLite compares times as text, and these are stored in UTC, so since
+// is read in it.
 func (r *repository) ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
 	out := []model.WorkspaceIDReset{}
-	err := r.conn(ctx).Where("reset_at >= ?", since).Order("reset_at asc, old_id asc").Find(&out).Error
+	err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Order("reset_at asc, old_id asc").Find(&out).Error
 	return out, err
 }
 
 // ListAccountIDResets lists the account id resets since since, oldest first.
 func (r *repository) ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error) {
 	out := []model.AccountIDReset{}
-	err := r.conn(ctx).Where("reset_at >= ?", since).Order("reset_at asc, old_id asc").Find(&out).Error
+	err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Order("reset_at asc, old_id asc").Find(&out).Error
 	return out, err
 }
 
