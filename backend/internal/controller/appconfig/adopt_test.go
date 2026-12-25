@@ -480,6 +480,16 @@ func TestARefusalLeavesTheAdminsSettingsAlone(t *testing.T) {
 			mustLoad(t, c)
 			on(t, c)
 		}, `"google":{"id":"first","secret":"first"}`},
+		"ran without the one it kept, set again": {func(t *testing.T, _, c Controller) {
+			const first = `{"enabled":true,"google":{"id":"first","secret":"first"}}`
+			mustSave(t, c, "auth", `{"google":{"id":"first","secret":"first"}}`)
+			mustLoad(t, c)
+			mustSave(t, c, "auth", refused)
+			mustLoad(t, c)
+			mustSave(t, c, "authn", `{"enabled":true,"google":{"id":"","secret":""}}`)
+			on(t, c)
+			mustSave(t, c, "authn", first)
+		}, `"google":{"id":"first","secret":"first"}`},
 		"ran with a part of it": {func(t *testing.T, _, c Controller) {
 			mustSave(t, c, "auth", `{"google":{"id":"first","secret":""}}`)
 			mustLoad(t, c)
