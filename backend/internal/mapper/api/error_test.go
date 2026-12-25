@@ -76,3 +76,11 @@ func TestFromErrorToHTTPResponse_ARefusedAccountDeletion(t *testing.T) {
 		t.Errorf("answered %d %s, want 422 with the sentence", status, body)
 	}
 }
+
+// The refusal says why, rather than an internal error: the person sees it.
+func TestFromErrorToHTTPResponse_RootAccountEmail(t *testing.T) {
+	body, code := FromErrorToHTTPResponse(fmt.Errorf("sign in: %w", entity.ErrRootAccountEmail))
+	if code != http.StatusForbidden || !strings.Contains(string(body), "root access token") {
+		t.Errorf("%d %s", code, body)
+	}
+}

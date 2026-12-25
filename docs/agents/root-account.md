@@ -23,9 +23,13 @@
   `accountids` as well. The queue of Git Sync does too.
 - **Root's account cannot be deleted**: its row would keep id 1, and root
   could never sign in again.
+- **Only the root access token signs root in**: `FindOrCreateUser` refuses
+  root's address without `Root`, as accounts are matched by email and a
+  provider can say any.
 - **An older instance left running loses root's rows**: it goes on writing the
   former id, and a later start does not move them. Upgrading a cluster past
-  this stops the older instances first; the setup guide says so.
+  this, or a rolling deploy of one server, stops the older ones first; the
+  setup guide says so.
 - **The account the cluster proxy stamps is never mapped here.** An owned set
   must not overlap another's: with a former id read as 1, two instances would
   each claim account 1 from the other. The proxy maps it before it picks one.

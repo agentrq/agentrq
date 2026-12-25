@@ -384,9 +384,13 @@ any domain that is not on the internet.
 
 The root account has id 1. A server whose root has another id is moved at its
 first start after the upgrade, with root's workspaces, agents, machines and
-files, and the tokens they hold keep working. If you run several instances on
-one database, stop every older one before you start the first new one: what an
-older one still writes for root would be lost.
+files, and the tokens they hold keep working. Stop every older instance on the
+database before you start the first new one: what an older one still writes for
+root would be lost. A rolling deploy starts the new one first, with a single
+instance too, so do not use one for this upgrade.
+
+The former id is in the server's log at the move, and in the `old_id` column
+of the `account_id_resets` table.
 
 Two things to know after the move:
 

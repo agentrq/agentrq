@@ -564,7 +564,9 @@ agentrqd new enough to offer it; an older one says to update.
 Both this and custom agents belong to the account that saved them. Enrolling a
 profile id for a different account, or on a different server, deletes them
 first, so the new account never runs a program the last one chose; the same
-account re-enrolling keeps them.
+account re-enrolling keeps them. A server's root account whose id became 1 in
+an upgrade counts as a different one: note its custom agents and keys down
+before you enrol its machine again.
 
 #### How many agents run here
 

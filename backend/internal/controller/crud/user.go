@@ -48,6 +48,11 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 	var u model.User
 	var err error
 
+	// Accounts are matched by email, and a provider of the server's own
+	// choosing can say any: none makes a person root.
+	if req.Email == rootaccount.Email && !req.Root {
+		return nil, entity.ErrRootAccountEmail
+	}
 	if req.Email != "" {
 		u, err = c.repository.FindUserByEmail(ctx, req.Email)
 	} else {
