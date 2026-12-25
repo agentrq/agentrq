@@ -8,7 +8,8 @@ package auth
 // sign-in providers. The admin config page (adminConfigHelp.js) and the setup
 // docs say the same.
 const SignInMovesNotice = "In the next minor release, signing in with Google, GitHub and other providers moves to AgentRQ Pro. " +
-	"After it, a server without AgentRQ Pro signs in with the root access token only. " +
+	"After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. " +
+	"That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. " +
 	"Accounts and their data stay in the database. " +
 	"To keep everyone signing in, move to AgentRQ Pro before that upgrade. " +
 	"A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. " +
