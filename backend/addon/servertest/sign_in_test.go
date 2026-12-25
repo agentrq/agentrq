@@ -589,6 +589,15 @@ func TestAPersonKeptOutLosesTheirSession(t *testing.T) {
 	if got := post(b, "/refresh"); got != http.StatusUnauthorized {
 		t.Errorf("a refresh after it: %d", got)
 	}
+
+	// Another site's page sends no cookies, and must not remove them either.
+	r := httptest.NewRequest(http.MethodPost, Origin+"/api/v1/auth/logout", nil)
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden || w.Header().Get("Set-Cookie") != "" {
+		t.Errorf("signed out by another site: %d %v", w.Code, w.Header())
+	}
 }
 
 // What a person has open is closed once the add-on keeps them out, and not

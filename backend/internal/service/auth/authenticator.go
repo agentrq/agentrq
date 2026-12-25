@@ -150,13 +150,17 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 	return who, nil
 }
 
-// AskAddOn is what the add-on that signs people in answers within wait, and
+// AskAddOn is what the add-on that signs people in answers within wait, or by
+// ctx's deadline if that comes first, and
 // ErrUnavailable when it panics or has not by then, even if it ignores ctx. Its
 // ctx ends askGrace before the wait does, to answer with what it has.
 func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx context.Context) (T, error)) (T, error) {
 	type answer struct {
 		v   T
 		err error
+	}
+	if by, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(by))
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait-min(askGrace, wait/2))
 	defer cancel()

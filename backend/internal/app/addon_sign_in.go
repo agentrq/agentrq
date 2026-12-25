@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -99,15 +100,37 @@ func keptOut(authn auth.Authenticator, accounts userFinder) func(ctx context.Con
 	}
 }
 
+const (
+	// sendWait is an add-on's to answer in before something is sent.
+	sendWait = 2 * time.Second
+	// sendRest is how long one that let it pass is not asked again.
+	sendRest = 30 * time.Second
+)
+
 // isKeptOut asks once, before an account is sent something; nil without an
-// add-on. One that only fails keeps nobody out.
-func isKeptOut(a *addon.Authn, authn auth.Authenticator, accounts userFinder) func(ctx context.Context, userID int64) bool {
+// add-on. One that only fails keeps nobody out. One that hangs is left alone
+// for a while: every account's email waits on the same two workers.
+func isKeptOut(a *addon.Authn, authn auth.Authenticator, accounts userFinder, wait time.Duration) func(ctx context.Context, userID int64) bool {
 	if a == nil {
 		return nil
 	}
+	var hung atomic.Int64 // when it last did, in Unix nanoseconds
 	return func(ctx context.Context, userID int64) bool {
+		if time.Since(time.Unix(0, hung.Load())) < sendRest {
+			return false
+		}
 		who, err := identityOf(ctx, accounts, userID)
-		return err == nil && errors.Is(authn.Recheck(ctx, who), addon.ErrNotSignedIn)
+		if err != nil {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		asked := time.Now()
+		err = authn.Recheck(ctx, who)
+		if errors.Is(err, auth.ErrUnavailable) && time.Since(asked) >= wait/2 {
+			hung.Store(time.Now().UnixNano())
+		}
+		return errors.Is(err, addon.ErrNotSignedIn)
 	}
 }
 

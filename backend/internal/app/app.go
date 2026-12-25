@@ -753,7 +753,7 @@ func New(cfg Config) (*App, error) {
 		BaseURL:    cfg.App.BaseURL,
 
 		SMTPEnabled: cfg.SMTP.Enabled && cfg.SMTP.Host != "",
-		KeptOut:     isKeptOut(signInAddOn, authn, crudCtrl),
+		KeptOut:     isKeptOut(signInAddOn, authn, crudCtrl, sendWait),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("notification: %w", err)
@@ -768,7 +768,7 @@ func New(cfg Config) (*App, error) {
 		PubSub:     pubsubSvc,
 		IDGen:      ids,
 		BasePath:   cfg.App.BasePath,
-		KeptOut:    isKeptOut(signInAddOn, authn, crudCtrl),
+		KeptOut:    isKeptOut(signInAddOn, authn, crudCtrl, sendWait),
 	})
 	if err := pushCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start push controller")

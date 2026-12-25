@@ -7,6 +7,7 @@ package app
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -164,5 +166,56 @@ func TestAnEventStreamOutlastsAnAddOnThatHangs(t *testing.T) {
 	close(hangs)
 	if _, err := io.Copy(io.Discard, r); err != nil {
 		t.Errorf("the stream of a person kept out ended with %v, want its end", err)
+	}
+}
+
+type anyUser struct{ err error }
+
+func (u anyUser) FindUserByID(_ context.Context, id int64) (entity.User, error) {
+	return entity.User{ID: id, Email: "a@example.com"}, u.err
+}
+
+// What is sent waits a moment on an add-on that hangs, and then not at all for
+// a while: the emails of every account share two workers.
+func TestIsKeptOut(t *testing.T) {
+	var asked atomic.Int32
+	answer := func(context.Context) error { return addon.ErrNotSignedIn }
+	a := wholeAuthn()
+	a.Authenticate = func(ctx context.Context, _ string) (addon.Identity, error) {
+		asked.Add(1)
+		return addon.Identity{UserID: 3}, answer(ctx)
+	}
+	authn := newAuthenticator(newTestTokenService(t), a, 0)
+	if isKeptOut(nil, authn, anyUser{}, sendWait) != nil {
+		t.Error("asked without an add-on")
+	}
+	if isKeptOut(a, authn, anyUser{err: errors.New("no database")}, sendWait)(context.Background(), 3) {
+		t.Error("kept out for an account that could not be read")
+	}
+	out := isKeptOut(a, authn, anyUser{}, 50*time.Millisecond)
+	if !out(context.Background(), 3) {
+		t.Error("not kept out")
+	}
+	// A quick failure is no reason to stop asking.
+	answer = func(context.Context) error { return errors.New("down") }
+	if out(context.Background(), 3) {
+		t.Error("kept out by a failure")
+	}
+	answer = func(context.Context) error { return addon.ErrNotSignedIn }
+	if !out(context.Background(), 3) {
+		t.Error("not asked after a failure")
+	}
+	stuck := make(chan struct{})
+	defer close(stuck)
+	answer = func(context.Context) error { <-stuck; return nil }
+	asked.Store(0)
+	began := time.Now()
+	for range 20 {
+		if out(context.Background(), 3) {
+			t.Error("kept out by an add-on that hangs")
+		}
+	}
+	if took := time.Since(began); asked.Load() != 1 || took > 5*time.Second {
+		t.Errorf("asked %d times, for %v", asked.Load(), took)
 	}
 }

@@ -58,7 +58,14 @@ func (h *handler) registerAddOnAuthRoutes(r fiber.Router) {
 	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser())
 	// Open to all, so the cookies always go: of a person the add-on refuses or
 	// cannot answer about, and of one whose access token has expired.
-	r.Post("/logout", h.logout())
+	// But not from another site's page, whose request carries no cookie and
+	// would still remove them.
+	r.Post("/logout", func(c fiber.Ctx) error {
+		if c.Get("Sec-Fetch-Site") == "cross-site" {
+			return c.SendStatus(fiber.StatusForbidden)
+		}
+		return c.Next()
+	}, h.logout())
 	// What the add-on changes is audited as the person's, from their address.
 	r.Use(func(c fiber.Ctx) error {
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
