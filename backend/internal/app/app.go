@@ -1095,6 +1095,7 @@ func New(cfg Config) (*App, error) {
 		}()
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
+		cluster.formerAccounts = accountIDs.All()
 		if err := joinClusterMembers(appCtx, cluster, db, cfg.Cluster); err != nil {
 			return nil, err
 		}

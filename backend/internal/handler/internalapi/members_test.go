@@ -52,7 +52,7 @@ func TestMembersAnswersCurrentAndNext(t *testing.T) {
 	var fail error
 	app := fiber.New()
 	_, routes := New(Params{Router: app, Auth: auth, InstanceID: "a"})
-	Members(routes, func(context.Context) (entity.ClusterMembers, error) { return answer, fail })
+	Members(routes, func(context.Context) (entity.ClusterMembers, error) { return answer, fail }, nil)
 
 	code, body := call(t, app, auth, http.MethodGet, MembersPath, "")
 	want := `{"now":"2026-12-14T20:00:00.123456789Z",` +
@@ -111,7 +111,7 @@ func TestAFencedInstanceRefusesOwnerOnlyWork(t *testing.T) {
 	})
 	// An owner's work, as a later route would be.
 	routes.Post("/work", func(c fiber.Ctx) error { worked++; return c.SendStatus(http.StatusNoContent) })
-	Members(routes, func(context.Context) (entity.ClusterMembers, error) { return entity.ClusterMembers{}, nil })
+	Members(routes, func(context.Context) (entity.ClusterMembers, error) { return entity.ClusterMembers{}, nil }, nil)
 
 	for _, path := range []string{Prefix + "/ping", MembersPath} {
 		if code, _ := call(t, app, auth, http.MethodGet, path, ""); code != http.StatusOK {
@@ -142,5 +142,20 @@ func TestAFencedInstanceRefusesOwnerOnlyWork(t *testing.T) {
 	fenced = true
 	if code, _ := call(t, app, nil, http.MethodPost, Prefix+"/work", "42"); code != http.StatusBadRequest {
 		t.Errorf("unsigned while fenced = %d", code)
+	}
+}
+
+// The accounts that got a new id are named beside the lists, before any list
+// is in force too; with none, the field is not there (above).
+func TestMembersNamesTheMovedAccounts(t *testing.T) {
+	auth := clusterauth.New(clusterauth.Params{Secret: "internalapi-test-secret-0123456789ab", From: "proxy:0"})
+	app := fiber.New()
+	_, routes := New(Params{Router: app, Auth: auth, InstanceID: "a"})
+	now := time.Date(2026, 12, 14, 21, 0, 0, 0, time.UTC)
+	Members(routes, func(context.Context) (entity.ClusterMembers, error) { return entity.ClusterMembers{Now: now}, nil },
+		[]entity.FormerAccount{{Former: 482467435371298817, Account: 1}})
+	want := `{"now":"2026-12-14T21:00:00Z","current":null,"next":null,"formerAccounts":[{"former":"482467435371298817","account":"1"}]}`
+	if code, body := call(t, app, auth, http.MethodGet, MembersPath, ""); code != http.StatusOK || body != want {
+		t.Errorf("members = %d %s", code, body)
 	}
 }

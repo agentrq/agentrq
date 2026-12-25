@@ -13,6 +13,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -30,11 +31,14 @@ type Controller interface {
 	CurrentBase62(id string) string
 	// Former are the ids the account id had before.
 	Former(id int64) []int64
+	// All are every former id on record, oldest reset first.
+	All() []entity.FormerAccount
 }
 
 type controller struct {
 	current map[int64]int64
 	base62  map[string]string
+	all     []entity.FormerAccount
 }
 
 // Load reads the record once: a reset happens only as a server starts,
@@ -48,6 +52,7 @@ func Load(ctx context.Context, repo Repository) (Controller, error) {
 	for _, r := range resets {
 		c.current[r.OldID] = r.NewID
 		c.base62[monoflake.ID(r.OldID).String()] = monoflake.ID(r.NewID).String()
+		c.all = append(c.all, entity.FormerAccount{Former: r.OldID, Account: r.NewID})
 	}
 	return c, nil
 }
@@ -68,10 +73,12 @@ func (c *controller) CurrentBase62(id string) string {
 
 func (c *controller) Former(id int64) []int64 {
 	var ids []int64
-	for old, now := range c.current {
-		if now == id {
-			ids = append(ids, old)
+	for _, f := range c.all {
+		if f.Account == id {
+			ids = append(ids, f.Former)
 		}
 	}
 	return ids
 }
+
+func (c *controller) All() []entity.FormerAccount { return c.all }

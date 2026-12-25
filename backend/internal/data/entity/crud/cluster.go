@@ -66,6 +66,15 @@ type ClusterMembers struct {
 	Now     time.Time
 	Current *ClusterMemberList
 	Next    *ClusterMemberList
+	// FormerAccounts are the accounts that got a new id, for the cluster
+	// proxy to read a former id as the one now.
+	FormerAccounts []FormerAccount
+}
+
+// FormerAccount is an id an account had, and the account's id now.
+type FormerAccount struct {
+	Former  int64
+	Account int64
 }
 
 // ClusterMemberList is one numbered list of live instances, in force from

@@ -13,6 +13,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -49,6 +50,9 @@ func TestOnlyARecordedIDIsMapped(t *testing.T) {
 	}
 	if got := ids.Former(1); !slices.Equal(got, []int64{old}) || len(ids.Former(old)) != 0 {
 		t.Errorf("Former(1) = %v, Former(old) = %v", got, ids.Former(old))
+	}
+	if got := ids.All(); !slices.Equal(got, []entity.FormerAccount{{Former: old, Account: 1}}) {
+		t.Errorf("All() = %+v", got)
 	}
 }
 
