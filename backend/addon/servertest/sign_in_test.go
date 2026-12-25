@@ -1,0 +1,521 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package servertest
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+)
+
+const (
+	acme       = 77 // Alice's organization
+	idHost     = "id.example.com"
+	rootToken  = "root-secret"
+	rootSignIn = `{"rootToken":"` + rootToken + `"}`
+)
+
+// provider is a pretend sign-in provider: it sends whoever comes straight
+// back, signed in as email.
+func provider(email *string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/authorize", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		http.Redirect(w, r, q.Get("redirect_uri")+"?"+url.Values{"code": {"c0de"}, "state": {q.Get("state")}}.Encode(), http.StatusFound)
+	})
+	mux.HandleFunc("/user", func(w http.ResponseWriter, r *http.Request) {
+		send(w, http.StatusOK, object{"email": *email, "name": "Alice A.", "code": r.URL.Query().Get("code")})
+	})
+	return mux
+}
+
+// signer is an add-on that signs people in with provider, and keeps out those
+// in out.
+type signer struct {
+	email string
+	out   map[int64]bool
+	// asked counts the sessions it was asked about.
+	asked int
+	host  addon.Host
+}
+
+func (g *signer) addOn() addon.AddOn {
+	return addon.AddOn{Name: "signer", Block: "signer", Build: func(h addon.Host) (addon.Parts, error) {
+		g.host = h
+		return addon.Parts{
+			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, LoginPage: func(context.Context) addon.LoginPage {
+				return addon.LoginPage{Google: true, Providers: []addon.LoginProvider{{ID: "acme", Name: "Acme"}}}
+			}},
+			Routes: func(r fiber.Router) {
+				r.Get("/me", func(c fiber.Ctx) error { return c.JSON(h.Identity(c)) })
+			},
+		}, nil
+	}}
+}
+
+func (g *signer) authenticate(ctx context.Context, token string) (addon.Identity, error) {
+	g.asked++
+	who, err := g.host.SignIn.Authenticate(ctx, token)
+	if err != nil {
+		return addon.Identity{}, err
+	}
+	if g.out[who.UserID] {
+		return addon.Identity{}, addon.ErrNotSignedIn
+	}
+	who.OrganizationID = acme
+	return who, nil
+}
+
+func (g *signer) routes(r fiber.Router) {
+	in := g.host.SignIn
+	r.Get("/google/login", func(c fiber.Ctx) error {
+		state, err := in.Begin(c, "google")
+		if err != nil {
+			return err
+		}
+		q := url.Values{"state": {state}, "redirect_uri": {in.CallbackURL(c, "/google/callback")}}
+		return c.Redirect().Status(http.StatusFound).To("https://" + idHost + "/authorize?" + q.Encode())
+	})
+	r.Get("/google/callback", func(c fiber.Ctx) error {
+		started, err := in.Finish(c, "google")
+		if err != nil {
+			return in.Refuse(c, addon.SignInRefusal{Method: "google", Reason: "state_expired", Code: "signInExpired"})
+		}
+		res, err := http.Get("https://" + idHost + "/user?code=" + url.QueryEscape(c.Query("code")))
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		var p struct{ Email, Name string }
+		if err := json.NewDecoder(res.Body).Decode(&p); err != nil {
+			return err
+		}
+		user, err := in.Account(c.Context(), addon.Person{Email: p.Email, Name: p.Name, SignUpRegion: started.SignUpRegion})
+		if err != nil {
+			return in.Refuse(c, addon.SignInRefusal{Method: "google", Reason: "no_account", Code: "licenseUserLimit", RedirectURL: started.RedirectURL})
+		}
+		if err := in.Start(c, addon.NewSession{User: user, Method: "google"}); err != nil {
+			return err
+		}
+		return c.Redirect().Status(http.StatusFound).To(started.RedirectURL)
+	})
+	r.Get("/bye", func(c fiber.Ctx) error {
+		in.End(c)
+		return c.SendStatus(http.StatusNoContent)
+	})
+	r.Post("/refresh/again", func(c fiber.Ctx) error {
+		if err := in.Refresh(c); err != nil {
+			return c.Status(http.StatusUnauthorized).SendString(err.Error())
+		}
+		return c.SendStatus(http.StatusNoContent)
+	})
+	// None of these may answer: the server's own come first.
+	taken := func(c fiber.Ctx) error { return c.SendString("taken over") }
+	r.All("/root/login", taken)
+	r.All("/config", taken)
+	r.All("/refresh", taken)
+	r.All("/user", taken)
+	r.All("/logout", taken)
+}
+
+func (g *signer) start(t *testing.T, config map[string]string) *Server {
+	t.Helper()
+	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}, Config: config, Hosts: map[string]http.Handler{idHost: provider(&g.email)}})
+	s.AddUser(alice, "Alice")
+	s.AddUser(bob, "Bob")
+	s.AddWorkspace(api, alice, "api")
+	s.addTerminal(alice)
+	return s
+}
+
+const (
+	machineID = 4200101
+	sessionID = 4200102
+)
+
+// addTerminal gives the account a session on a machine, whose terminal
+// answers 409 to its owner, the machine not being connected, and 404 to
+// anyone else.
+func (s *Server) addTerminal(userID int64) {
+	s.must(s.db.Create(&model.Machine{ID: machineID, UserID: userID, Name: "box"}).Error)
+	s.must(s.db.Create(&model.Session{ID: sessionID, UserID: userID, MachineID: machineID, WorkspaceID: api}).Error)
+}
+
+const consentQuery = "?client_id=someone&redirect_uri=http://localhost:9999/cb"
+
+// readers are everywhere a session's cookie is read: each answers in to a
+// person who is signed in, and out to one who is not.
+var readers = []struct {
+	name, path string
+	in, out    int
+}{
+	{"the REST API", "/api/v1/workspaces", 200, 401},
+	{"the account", "/api/v1/auth/user", 200, 401},
+	{"the event stream", "/api/v1/events/stream", 200, 401},
+	{"a workspace's event stream", "/api/v1/workspaces/" + b62(api) + "/events", 200, 401},
+	{"the workspace consent page", "/mcp/workspace/oauth2/authorize" + consentQuery, 200, 302},
+	{"the supervisor consent page", "/mcp/oauth2/authorize" + consentQuery, 200, 302},
+	{"the terminal", "/api/v1/sessions/" + b62(sessionID) + "/terminal", 409, 404},
+}
+
+// at is a function that asks the server for a path with a session token, over
+// a real connection: an event stream answers and then goes on.
+func (s *Server) at() func(path, token string) *http.Response {
+	s.t.Helper()
+	srv := httptest.NewServer(s)
+	s.t.Cleanup(srv.Close)
+	c := &http.Client{Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return func(path, token string) *http.Response {
+		s.t.Helper()
+		r, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		s.must(err)
+		r.Host = strings.TrimPrefix(Origin, "http://")
+		if token != "" {
+			r.AddCookie(&http.Cookie{Name: "at", Value: token})
+		}
+		res, err := c.Do(r)
+		s.must(err)
+		res.Body.Close()
+		return res
+	}
+}
+
+// session is the token of the session a browser holds.
+func session(b *http.Client) string {
+	at, _ := url.Parse(Origin)
+	for _, c := range b.Jar.Cookies(at) {
+		if c.Name == "at" {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+func body(t *testing.T, res *http.Response, err error) string {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// audited are the audit lines of an action, as method, user and reason.
+func (s *Server) audited(action string) []string {
+	var out []string
+	for _, l := range s.Log() {
+		if l["audit"] != nil && l["action"] == action {
+			var parts []string
+			for _, k := range []string{"outcome", "method", "user_id", "reason"} {
+				if v, _ := l[k].(string); v != "" {
+					parts = append(parts, v)
+				}
+			}
+			out = append(out, strings.Join(parts, " "))
+		}
+	}
+	return out
+}
+
+// An add-on signs a person in through its provider, and the session it
+// started works everywhere one is read, with the add-on asked each time.
+func TestAnAddOnSignsAPersonIn(t *testing.T) {
+	g := &signer{email: "alice@example.com", out: map[int64]bool{}}
+	s := g.start(t, nil)
+	b := s.Browser()
+
+	res, err := b.Get(Origin + "/api/v1/auth/google/login?redirect_url=/workspaces")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || res.Request.URL.String() != Origin+"/workspaces" {
+		t.Fatalf("signing in ended at %s: %d", res.Request.URL, res.StatusCode)
+	}
+	if got := s.audited("auth.login"); !slices.Equal(got, []string{"success google " + b62(alice)}) {
+		t.Errorf("audit lines %q", got)
+	}
+
+	res, err = b.Get(Origin + "/api/v1/me")
+	var who addon.Identity
+	if text := body(t, res, err); json.Unmarshal([]byte(text), &who) != nil ||
+		who != (addon.Identity{UserID: alice, OrganizationID: acme, Email: "alice@example.com", Name: "Alice"}) {
+		t.Errorf("who is signed in: %s", text)
+	}
+
+	at := s.at()
+	token := session(b)
+	for _, r := range readers {
+		g.asked = 0
+		if got := at(r.path, token); got.StatusCode != r.in || g.asked == 0 {
+			t.Errorf("%s: %d with the session, want %d; the add-on was asked %d times", r.name, got.StatusCode, r.in, g.asked)
+		}
+	}
+
+	// The add-on refuses the same session everywhere.
+	g.out[alice] = true
+	for _, r := range readers {
+		if got := at(r.path, token); got.StatusCode != r.out {
+			t.Errorf("%s: %d for a person the add-on refuses, want %d", r.name, got.StatusCode, r.out)
+		}
+	}
+	g.out[alice] = false
+
+	// The server's own refresh and the add-on's both renew the session.
+	for _, path := range []string{"/api/v1/auth/refresh", "/api/v1/auth/refresh/again"} {
+		if res, err := b.Post(Origin+path, "", nil); err != nil || res.StatusCode/100 != 2 {
+			t.Errorf("%s: %v %v", path, res, err)
+		}
+	}
+	if res, err := s.Browser().Post(Origin+"/api/v1/auth/refresh/again", "", nil); err != nil || res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a refresh with no session: %v %v", res, err)
+	}
+
+	// The add-on signs the person out, once.
+	for range 2 {
+		if res, err := b.Get(Origin + "/api/v1/auth/bye"); err != nil || res.StatusCode != http.StatusNoContent {
+			t.Fatalf("signing out: %v %v", res, err)
+		}
+	}
+	if session(b) != "" {
+		t.Error("the session's cookie is still there")
+	}
+	if got := s.audited("auth.logout"); !slices.Equal(got, []string{"success " + b62(alice)}) {
+		t.Errorf("sign-out lines %q", got)
+	}
+}
+
+// A token that is no session of this server's is refused everywhere one is
+// read, with an add-on that signs people in and without, and the add-on is
+// never asked about it.
+func TestOnlyASessionIsRead(t *testing.T) {
+	bad := func(s *Server) map[string]string {
+		sign := func(secret, region string, expires time.Duration, audience string) string {
+			c := auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: b62(alice), Audience: jwt.ClaimStrings{audience}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(expires))}}
+			c.WorkspaceClaims.Region = region
+			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(secret))
+			s.must(err)
+			return token
+		}
+		mint := func(token string, err error) string { s.must(err); return token }
+		return map[string]string{
+			"no":             "",
+			"an invalid":     "not.a.token",
+			"another key's":  sign("another-key", "", time.Hour, auth.ActorHumanAudience),
+			"an expired":     sign("servertest-api", "", -time.Minute, auth.ActorHumanAudience),
+			"another region": sign("servertest-api", "eu", time.Hour, auth.ActorHumanAudience),
+			"a refresh":      mint(s.tokens.CreateRefreshToken(b62(alice))),
+			"an MCP":         mint(s.tokens.CreateMCPToken(b62(alice), b62(api), "access")),
+			"a supervisor":   mint(s.tokens.CreateSupervisorToken(b62(alice), auth.SupervisorResource, "access")),
+			// As it would be with one secret for both keys.
+			"an MCP token with the session key": sign("servertest-api", "", time.Hour, b62(api)),
+		}
+	}
+	check := func(t *testing.T, s *Server) {
+		at := s.at()
+		good, err := s.tokens.CreateToken(b62(alice), "", "", "")
+		s.must(err)
+		for _, r := range readers {
+			if got := at(r.path, good); got.StatusCode != r.in {
+				t.Errorf("%s: %d with a session, want %d", r.name, got.StatusCode, r.in)
+			}
+			for name, token := range bad(s) {
+				if got := at(r.path, token); got.StatusCode != r.out {
+					t.Errorf("%s: %d with %s token, want %d", r.name, got.StatusCode, name, r.out)
+				}
+			}
+		}
+		// The rate limiter names an account only for a session.
+		if at("/", good).Header.Get("X-RateLimit-Limit-User") == "" {
+			t.Error("the rate limiter does not count a session as its account")
+		}
+		for name, token := range bad(s) {
+			if at("/", token).Header.Get("X-RateLimit-Limit-User") != "" {
+				t.Errorf("the rate limiter counts %s token as an account", name)
+			}
+		}
+	}
+	limited := map[string]string{"ratelimit": "enabled: true"}
+	t.Run("with the add-on", func(t *testing.T) {
+		g := &signer{}
+		s := g.start(t, limited)
+		check(t, s)
+		g.asked = 0
+		at := s.at()
+		for _, token := range bad(s) {
+			at("/api/v1/auth/user", token)
+		}
+		if g.asked != 0 {
+			t.Errorf("the add-on was asked about %d tokens the server refuses", g.asked)
+		}
+		good, err := s.tokens.CreateToken(b62(alice), "", "", "")
+		s.must(err)
+		g.out = map[int64]bool{alice: true}
+		if at("/", good).Header.Get("X-RateLimit-Limit-User") != "" {
+			t.Error("the rate limiter counts a person the add-on refuses as an account")
+		}
+	})
+	t.Run("without it", func(t *testing.T) {
+		s := Start(t, Options{Config: limited})
+		s.AddUser(alice, "Alice")
+		s.AddWorkspace(api, alice, "api")
+		s.addTerminal(alice)
+		check(t, s)
+	})
+}
+
+// Root signs in with its token whatever an add-on does, as long as root login
+// is on, and the add-on is not asked about root's session.
+func TestRootLoginStaysTheServers(t *testing.T) {
+	login := func(t *testing.T, s *Server, sent string) (int, *http.Client) {
+		b := s.Browser()
+		res, err := b.Post(Origin+"/api/v1/auth/root/login", "application/json", strings.NewReader(sent))
+		body(t, res, err)
+		return res.StatusCode, b
+	}
+	config := func(on string) map[string]string {
+		return map[string]string{"auth": "rootAccessToken: " + rootToken + "\nrootLoginEnabled: " + on}
+	}
+	for name, start := range map[string]func(t *testing.T, on string) (*Server, *signer){
+		"with the add-on": func(t *testing.T, on string) (*Server, *signer) {
+			g := &signer{}
+			return g.start(t, config(on)), g
+		},
+		"without it": func(t *testing.T, on string) (*Server, *signer) {
+			return Start(t, Options{Config: config(on)}), &signer{}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, g := start(t, "true")
+			if status, _ := login(t, s, `{"rootToken":"wrong"}`); status != http.StatusUnauthorized {
+				t.Errorf("a wrong root token: %d", status)
+			}
+			status, b := login(t, s, rootSignIn)
+			if status != http.StatusOK {
+				t.Fatalf("root login: %d", status)
+			}
+			// Kept out by the add-on, were it asked.
+			var root model.User
+			s.must(s.db.First(&root, "email = ?", auth.RootEmail).Error)
+			g.out = map[int64]bool{root.ID: true}
+			for range 2 { // before and after a refresh
+				if got := s.at()("/api/v1/auth/user", session(b)); got.StatusCode != http.StatusOK || g.asked != 0 {
+					t.Errorf("root's session: %d, the add-on asked %d times", got.StatusCode, g.asked)
+				}
+				if res, err := b.Post(Origin+"/api/v1/auth/refresh", "", nil); err != nil || res.StatusCode != http.StatusOK {
+					t.Fatalf("root's refresh: %v %v", res, err)
+				}
+			}
+			if res, err := b.Post(Origin+"/api/v1/auth/logout", "", nil); err != nil || res.StatusCode != http.StatusNoContent || session(b) != "" {
+				t.Errorf("root's sign-out: %v %v", res, err)
+			}
+		})
+		t.Run(name+", off", func(t *testing.T) {
+			s, _ := start(t, "false")
+			if status, b := login(t, s, rootSignIn); status != http.StatusForbidden || session(b) != "" {
+				t.Errorf("root login while off: %d", status)
+			}
+		})
+	}
+}
+
+// The login page is told what the add-on offers, whatever providers the
+// server's own config has, and those providers' routes are gone.
+func TestTheLoginPageOffersTheAddOnsProviders(t *testing.T) {
+	const own = "google: {clientId: ''}\ngithub: {clientId: own-id, clientSecret: own-secret}\nrootLoginEnabled: true"
+	s := (&signer{}).start(t, map[string]string{"auth": own})
+	var page struct {
+		Root   bool `json:"rootLoginEnabled"`
+		Google bool `json:"googleLoginEnabled"`
+		GitHub bool `json:"githubLoginEnabled"`
+		Others []struct {
+			ID, Name, IconURL string
+		} `json:"oauth2Providers"`
+	}
+	if _, text := s.Call(0, http.MethodGet, "/auth/config", ""); json.Unmarshal([]byte(text), &page) != nil ||
+		!page.Root || !page.Google || page.GitHub || len(page.Others) != 1 || page.Others[0].ID != "acme" {
+		t.Errorf("the login page is told %s", text)
+	}
+	for _, path := range []string{"/auth/github/login", "/auth/github/callback", "/auth/oauth2/acme/login"} {
+		if status, text := s.Call(0, http.MethodGet, path, ""); status != http.StatusUnauthorized {
+			t.Errorf("%s: %d %s, want no such public route", path, status, text)
+		}
+	}
+	if status, text := s.Call(0, http.MethodGet, "/auth/user", ""); status != http.StatusUnauthorized {
+		t.Errorf("/auth/user of nobody: %d %s", status, text)
+	}
+	if status, text := s.Call(alice, http.MethodGet, "/auth/user", ""); status != http.StatusOK || strings.Contains(text, "taken") {
+		t.Errorf("/auth/user: %d %s", status, text)
+	}
+}
+
+// What the add-on cannot do: finish a sign-in another browser started, or
+// make itself root.
+func TestWhatAnAddOnsSignInRefuses(t *testing.T) {
+	g := &signer{email: "alice@example.com"}
+	s := g.start(t, nil)
+
+	// Alice's callback link, opened in Mallory's browser.
+	b := s.Browser()
+	b.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
+		if strings.HasSuffix(r.URL.Path, "/callback") {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	res, err := b.Get(Origin + "/api/v1/auth/google/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := s.Browser()
+	res, err = other.Get(res.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Request.URL.String(); got != Origin+"/login?error=signInExpired" || session(other) != "" {
+		t.Errorf("another browser's sign-in ended at %s", got)
+	}
+	if got := s.audited("auth.login"); !slices.Equal(got, []string{"failure google state_expired"}) {
+		t.Errorf("audit lines %q", got)
+	}
+
+	// Root's address, however the provider writes it.
+	s.must(s.db.Create(&model.User{ID: 9, Email: auth.RootEmail}).Error)
+	in := s.Host("signer").SignIn
+	if who, err := in.Authenticate(context.Background(), "not.a.token"); err == nil || who != (addon.Identity{}) {
+		t.Errorf("an invalid token is %+v, %v", who, err)
+	}
+	if to := in.RedirectURL("https://evil.test/"); to != "/" {
+		t.Errorf("a person may be sent to %q", to)
+	}
+	for _, email := range []string{auth.RootEmail, " Root@AgentRQ.local "} {
+		if _, err := in.Account(context.Background(), addon.Person{Email: email}); err != addon.ErrRootAccount {
+			t.Errorf("the account of %q: %v", email, err)
+		}
+	}
+	g.email = auth.RootEmail
+	b = s.Browser()
+	if res, err := b.Get(Origin + "/api/v1/auth/google/login?redirect_url=/workspaces"); err != nil || session(b) != "" ||
+		res.Request.URL.Query().Get("redirect_url") != "/workspaces" {
+		t.Errorf("signing in as root: %v %v", res, err)
+	}
+}

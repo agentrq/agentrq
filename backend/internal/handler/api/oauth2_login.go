@@ -5,8 +5,10 @@
 package api
 
 import (
+	"context"
 	"errors"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -16,11 +18,24 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-// oauth2LoginViews are the sign-in buttons for the providers the operator
-// added; never null, so the login page can read it as a list.
-func (h *handler) oauth2LoginViews() []view.OAuth2LoginProvider {
-	out := make([]view.OAuth2LoginProvider, len(h.oauth2Logins))
-	for i, p := range h.oauth2Logins {
+// loginPage is what the login page offers besides the root access token: the
+// add-on's providers when one signs people in, else the server's own.
+func (h *handler) loginPage(ctx context.Context) addon.LoginPage {
+	if h.addOnAuthn != nil {
+		return h.addOnAuthn.LoginPage(ctx)
+	}
+	page := addon.LoginPage{Google: h.googleClientID != "", GitHub: h.githubClientID != ""}
+	for _, p := range h.oauth2Logins {
+		page.Providers = append(page.Providers, addon.LoginProvider{ID: p.ID, Name: p.Name, IconURL: p.IconURL})
+	}
+	return page
+}
+
+// oauth2LoginViews are the sign-in buttons for the providers besides Google
+// and GitHub; never null, so the login page can read it as a list.
+func oauth2LoginViews(providers []addon.LoginProvider) []view.OAuth2LoginProvider {
+	out := make([]view.OAuth2LoginProvider, len(providers))
+	for i, p := range providers {
 		out[i] = view.OAuth2LoginProvider{ID: p.ID, Name: p.Name, IconURL: p.IconURL}
 	}
 	return out

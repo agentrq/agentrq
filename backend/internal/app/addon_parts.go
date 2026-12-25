@@ -24,12 +24,15 @@ var lowerName = regexp.MustCompile(`^[a-z]{1,32}$`)
 
 // checkAddOnParts refuses the parts of add-on name that would clash with the
 // server's own, or with those of the add-ons built before it: a tool's name
-// on each server, and a trigger target's kind.
+// on each server, who signs people in, and a trigger target's kind.
 func checkAddOnParts(name string, p addon.Parts, before []builtAddOn) error {
 	if err := checkAddOnTools(name, "workspace", p.WorkspaceTools, before); err != nil {
 		return err
 	}
 	if err := checkAddOnTools(name, "supervisor", p.SupervisorTools, before); err != nil {
+		return err
+	}
+	if err := checkAddOnAuthn(name, p.Authn, before); err != nil {
 		return err
 	}
 	t := p.Triggers

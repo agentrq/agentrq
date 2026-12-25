@@ -108,6 +108,15 @@ are in agentrq-pro.
   still read both, so swapping them per test is a race under `-race`, which
   add-on repositories run. `FailDB`'s callbacks go in before `app.New` for
   the same reason: the server's start-up backfills are already querying.
+- **A session is read through one `auth.Authenticator`**, never
+  `ValidateSessionToken`, or the people an add-on refuses are let in there; a
+  test fails on a new caller. The server checks the token first, so an add-on
+  can only refuse or add an organization.
+- **Root is let in before the add-on is asked, and `/auth`'s own routes are
+  registered before the add-on's**: either the other way round, and a broken
+  add-on locks everyone out, or takes the root token.
+- **`Host.SignIn.Account` and `Start` refuse root's address**: a session with
+  it is root's, whoever's id it carries.
 - **Core's own tests name no add-on**: what an add-on gives is a stand-in's
   (`groupSkills` in `internal/app`). The team tables' moves are core's for
   good, since a server may be upgraded from one that had Teams, and tested on

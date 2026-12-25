@@ -45,6 +45,9 @@ type Params struct {
 	// Notifier sends a follow-up to an agent working on its task.
 	Notifier TaskNotifier
 	TokenSvc auth.TokenService
+	// Authn says who a session stands for; nil, the server's own check of
+	// TokenSvc's tokens.
+	Authn auth.Authenticator
 	// CIMD resolves Client ID Metadata Document URLs. Optional: a default
 	// network-backed resolver is used when nil.
 	CIMD auth.CIMDResolver
@@ -71,6 +74,7 @@ type handler struct {
 	coremcpServer *WorkspaceServer
 	crud          crud.Controller
 	tokenSvc      auth.TokenService
+	authn         auth.Authenticator
 	cimd          auth.CIMDResolver
 	baseURL       string
 	// deployment says which hosts answer MCP at every path, where the OAuth
@@ -121,6 +125,7 @@ func New(p Params) (Handler, error) {
 		coremcpServer: srv,
 		crud:          p.Crud,
 		tokenSvc:      p.TokenSvc,
+		authn:         p.Authn,
 		cimd:          cimd,
 		baseURL:       p.Deployment.AppURL(),
 		deployment:    p.Deployment,
@@ -590,9 +595,9 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var userID, email string
 		if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-			if claims, err := h.tokenSvc.ValidateSessionToken(cookie.Value); err == nil && claims != nil {
-				userID = claims.Subject
-				email = claims.Email
+			if who, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value); err == nil {
+				userID = who.UserID
+				email = who.Email
 			}
 		}
 

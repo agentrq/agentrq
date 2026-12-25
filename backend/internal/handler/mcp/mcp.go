@@ -73,6 +73,9 @@ type Params struct {
 	MCPManager *mcpctrl.Manager
 	Crud       crud.Controller
 	TokenSvc   auth.TokenService
+	// Authn says who a session stands for; nil, the server's own check of
+	// TokenSvc's tokens.
+	Authn auth.Authenticator
 	// CIMD resolves Client ID Metadata Document URLs. Optional: a default
 	// network-backed resolver is used when nil.
 	CIMD    auth.CIMDResolver
@@ -92,6 +95,7 @@ type handler struct {
 	mcpManager *mcpctrl.Manager
 	crud       crud.Controller
 	tokenSvc   auth.TokenService
+	authn      auth.Authenticator
 	cimd       auth.CIMDResolver
 	baseURL    string
 	deployment hosts.Deployment
@@ -122,6 +126,7 @@ func New(p Params) (Handler, error) {
 		mcpManager: p.MCPManager,
 		crud:       p.Crud,
 		tokenSvc:   p.TokenSvc,
+		authn:      p.Authn,
 		cimd:       cimd,
 		baseURL:    p.BaseURL,
 		deployment: p.Deployment,
@@ -424,9 +429,9 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 	// Is the person signed in?
 	var userID, email string
 	if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-		if claims, err := h.tokenSvc.ValidateSessionToken(cookie.Value); err == nil && claims != nil {
-			userID = claims.Subject
-			email = claims.Email
+		if who, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value); err == nil {
+			userID = who.UserID
+			email = who.Email
 		}
 	}
 

@@ -222,6 +222,7 @@ func init() {
     `Fire` makes the work when its event fires, and `Made` lists what it
     made under `Key` in the event's task listing (`made`). An add-on deletes
     the triggers into a target it deletes, from `addon.TriggersTable`.
+  - `Authn`, how people sign in: see [Signing people in](#signing-people-in).
   - `ReservedSeats`, the addresses holding one of the license's seats with no
     account yet, such as an open invitation's, so a stranger's sign-up does
     not take it. Sign-up counts each address once, across add-ons, and none
@@ -279,6 +280,63 @@ func init() {
     a type a page could run is downloaded, and what is shown inline is
     sandboxed.
 
+### Signing people in
+
+An add-on with `Parts.Authn` takes over signing in with a provider. The
+server's own Google, GitHub and OAuth2 routes are then not registered, and the
+add-on's answer in their place. One add-on may do this: a second stops the
+start.
+
+```go
+Authn: &addon.Authn{
+	Routes: func(r fiber.Router) { // public, under /api/v1/auth
+		r.Get("/google/login", login)
+		r.Get("/google/callback", callback)
+	},
+	Authenticate: func(ctx context.Context, token string) (addon.Identity, error) {
+		who, err := h.SignIn.Authenticate(ctx, token)
+		if err != nil {
+			return addon.Identity{}, err
+		}
+		who.OrganizationID, err = organizationOf(ctx, who.UserID)
+		return who, err
+	},
+	LoginPage: func(ctx context.Context) addon.LoginPage {
+		return addon.LoginPage{Google: true}
+	},
+},
+```
+
+`Host.SignIn` is what the server keeps of a sign-in: the session's cookies and
+signing key, the state that binds a sign-in to the browser that began it, and
+the check of where a person goes next. A provider's callback uses it like this:
+
+```go
+func callback(c fiber.Ctx) error {
+	started, err := h.SignIn.Finish(c, "google") // login called Begin(c, "google")
+	if err != nil {
+		return h.SignIn.Refuse(c, addon.SignInRefusal{Method: "google", Reason: "state_expired", Code: "signInExpired"})
+	}
+	person, err := exchange(c.Query("code"), h.SignIn.CallbackURL(c, "/google/callback"))
+	// ... refuse an address the provider did not verify
+	user, err := h.SignIn.Account(c.Context(), addon.Person{Email: person.Email, SignUpRegion: started.SignUpRegion})
+	// ... refuse ErrLicenseUserLimit, ErrNoAccountInRegion and ErrRootAccount
+	if err := h.SignIn.Start(c, addon.NewSession{User: user, Method: "google"}); err != nil {
+		return err
+	}
+	return c.Redirect().Status(fiber.StatusFound).To(started.RedirectURL)
+}
+```
+
+- `Authenticate` is asked about every session, wherever one is read, once the
+  server has checked its token. It may refuse the session or name the person's
+  organization, never let in a token the server refused or answer another
+  account. `h.Identity(c)` is its answer in a signed-in route.
+- `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
+  `/auth/logout` stay the server's. So does root: it signs in with its token
+  while `auth.rootLoginEnabled` is on, and its session is never asked about.
+- `h.SignIn.End(c)` signs a person out from a route of the add-on's.
+
 The web app side is an object, `{ name, ...slots }`, `name` the server
 add-on's. Its slots are listed in `frontend/src/addons.js`: a workspace
 settings tab (`workspaceSettingsTabs`, each `{ id, label, icon, component }`,
@@ -333,6 +391,20 @@ These are for an add-on's tests:
   skipping the test when it names none. `FailDB` makes a statement fail, by
   its table, its kind or its SQL, and `Log` is what the server logged. A call
   to any other host fails the test. Such tests cannot run in parallel.
+
+  An add-on that signs people in is tested with a pretend provider, given in
+  `Options.Hosts`, and `Browser`, an `http.Client` that keeps cookies and
+  follows redirects between the provider and the server:
+
+  ```go
+  s := servertest.Start(t, servertest.Options{
+  	AddOns: []addon.AddOn{sso.AddOn},
+  	Hosts:  map[string]http.Handler{"id.example.com": provider},
+  })
+  b := s.Browser()
+  b.Get(servertest.Origin + "/api/v1/auth/google/login")
+  res, err := b.Get(servertest.Origin + "/api/v1/auth/user") // signed in
+  ```
 
 - `backend/addon/apitest` holds what the server answers to an OpenAPI
   document. An add-on describes its routes in an `openapi.yaml` of its own, a
