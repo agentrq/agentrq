@@ -13,6 +13,7 @@ export const ADMIN_BASE_URL = `${cleanBase}/admin/v1`;
 import { createAuthedFetch } from './composables/useAuthedFetch';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
+import { tooManyAttempts } from './utils/tooManyAttempts';
 
 /**
  * Every call in this module goes through here rather than through fetch.
@@ -1825,10 +1826,7 @@ export async function adminLogin(rootToken) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ rootToken })
   });
-  if (res.status === 429) {
-    const minutes = Math.ceil(Number(res.headers.get('Retry-After') || 600) / 60);
-    throw new Error(`Too many attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`);
-  }
+  if (res.status === 429) throw new Error(tooManyAttempts(res));
   if (res.status === 401) throw new Error('Invalid root access token');
   if (!res.ok) throw new Error('Failed to sign in');
 }

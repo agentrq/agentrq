@@ -209,6 +209,7 @@ import RegionChooser from '../components/RegionChooser.vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
 import { noAutofill } from '../utils/secretFields'
+import { tooManyAttempts } from '../utils/tooManyAttempts'
 
 // The operator's sign-in at /admin/login: the same page, with only the admins'
 // OIDC provider and the root token form, opening an admin session rather than
@@ -398,6 +399,8 @@ const submitRootLogin = async () => {
       localStorage.setItem('request_fullscreen', 'true')
       if (redirect.value) window.location.assign(redirect.value)
       else router.push('/')
+    } else if (res.status === 429) {
+      errorMsg.value = tooManyAttempts(res)
     } else {
       const data = await res.json()
       errorMsg.value = data.error || 'Invalid Token'

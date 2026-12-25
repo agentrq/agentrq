@@ -68,6 +68,45 @@ func TestAnAuditLineNamesTheClientBehindTheProxy(t *testing.T) {
 	}
 }
 
+// Root sign-in's tries are counted for the address the trusted-proxy
+// middleware names, through the real router: another client behind the proxy
+// has its own, and a header from anyone else buys no new one.
+func TestRootSignInCountsTriesByTheTrustedAddress(t *testing.T) {
+	a := newTestApp(t, func(cfg *Config) {
+		cfg.Auth.RootAccessToken = testRootToken
+		cfg.Auth.RootLoginEnabled = true
+		cfg.Network.TrustedProxies = "127.0.0.1"
+	})
+	try := func(peer, realIP, forwardedFor, token string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/auth/root/login", strings.NewReader(`{"rootToken":"`+token+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = peer
+		req.Header.Set("X-Real-IP", realIP)
+		req.Header.Set("X-Forwarded-For", forwardedFor)
+		rec := httptest.NewRecorder()
+		a.server.(http.Handler).ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	const proxy, direct = "127.0.0.1:40000", "198.51.100.7:40000"
+	for _, tc := range []struct {
+		name, peer, realIP, forwardedFor, token string
+		want                                    int
+	}{
+		{"a wrong token through the proxy", proxy, "203.0.113.5", "203.0.113.5", "wrong", http.StatusUnauthorized},
+		{"the same client with the right one", proxy, "203.0.113.5", "203.0.113.5", testRootToken, http.StatusTooManyRequests},
+		{"the same client naming another in X-Forwarded-For", proxy, "203.0.113.5", "203.0.113.9", testRootToken, http.StatusTooManyRequests},
+		{"another client through the proxy", proxy, "203.0.113.6", "203.0.113.6", testRootToken, http.StatusOK},
+		{"a wrong token directly", direct, "203.0.113.7", "203.0.113.7", "wrong", http.StatusUnauthorized},
+		{"the same peer with new headers", direct, "203.0.113.8", "203.0.113.8", testRootToken, http.StatusTooManyRequests},
+	} {
+		if got := try(tc.peer, tc.realIP, tc.forwardedFor, tc.token); got != tc.want {
+			t.Errorf("%s = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
 // A write an agent makes over its workspace's MCP server is audited as the
 // agent's, through the real MCP handler: the client the server put in ctx
 // reaches the controller that writes, so the line names neither the server

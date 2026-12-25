@@ -395,6 +395,11 @@ AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
 After it the stored setting wins, so turn off **Root login enabled** at
 `/admin/config`, under Auth, and restart.
 
+While it is on, root sign-in is allowed once every 10 minutes per address,
+whether the token is right or wrong, as the admin sign-in is. Each keeps a
+count of its own, so using one leaves the other open. In cluster mode every
+instance counts for itself.
+
 ### 2. Where a Sign-in May Return To
 
 `/login?redirect_url=<address>` sends the person back to that address once they
@@ -735,7 +740,7 @@ reverse proxy in front all the same, it must:
 
 ### Client addresses
 
-The DDoS guard, the rate limiter and the admin sign-in throttle count each client by address. The server believes a proxy's client-address header only from the proxies in `AGENTRQ_TRUSTED_PROXIES` (comma-separated CIDRs or addresses). It is empty by default: no header is believed, and each client is the address that connected. That is right when clients connect to the server directly, and a client can never choose its own address by sending a header.
+The DDoS guard, the rate limiter and the limits on root sign-in and the admin sign-in count each client by address. The server believes a proxy's client-address header only from the proxies in `AGENTRQ_TRUSTED_PROXIES` (comma-separated CIDRs or addresses). It is empty by default: no header is believed, and each client is the address that connected. That is right when clients connect to the server directly, and a client can never choose its own address by sending a header.
 
 Behind a proxy, list the address the proxy connects from, or every client behind it shares one limit. The server logs `no proxy is trusted` once when it sees that. A blocked client then blocks everybody.
 

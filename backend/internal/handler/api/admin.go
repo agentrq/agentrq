@@ -30,13 +30,14 @@ const (
 	// _adminAudience marks an admin token, so no other token of the server's
 	// could pass for one even if it shared the key.
 	_adminAudience = "agentrq-admin"
-	// _adminLoginWindow is how often one client may try the root token: every
-	// try counts, right or wrong, since it is the only place it is accepted.
+	// _adminLoginWindow is how often one client may try the root token at each
+	// of the two places that accept it, here and rootLogin: every try counts,
+	// right or wrong.
 	_adminLoginWindow = 10 * time.Minute
 )
 
-// loginAttempts remembers each client's last admin sign-in attempt. The zero
-// value is ready to use.
+// loginAttempts remembers each client's last try of the root token at one
+// sign-in. The zero value is ready to use.
 type loginAttempts struct {
 	mu        sync.Mutex
 	last      map[string]time.Time

@@ -170,6 +170,7 @@ type (
 		rootLoginEnabled bool
 		rootToken        string
 		adminLogins      loginAttempts
+		rootLogins       loginAttempts
 		redirectDomains  []string
 		redirectHosts    map[string]struct{}
 		router           fiber.Router
@@ -631,6 +632,13 @@ func (h *handler) rootLogin() fiber.Handler {
 		if !h.rootLoginEnabled {
 			signInFailed(c, _methodRoot, "", "disabled")
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "root login disabled"})
+		}
+
+		// The admin sign-in's rule, on a count of its own: neither uses up the other's.
+		if ok, wait := h.rootLogins.allow(clientIP(c), time.Now(), _adminLoginWindow); !ok {
+			signInFailed(c, _methodRoot, "", "rate_limited")
+			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(wait.Seconds())+1))
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "too many attempts"})
 		}
 
 		type RootLoginRequest struct {

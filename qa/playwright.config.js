@@ -79,8 +79,8 @@ export default defineConfig({
         // Chosen, so the admin pages open without the setup step;
         // license.spec.js clears it to walk that step.
         AGENTRQ_LICENSE_EDITION: 'agplv3',
-        // The admin sign-in allows one try per client every ten minutes; each
-        // test names a client of its own with X-Real-IP, believed from here.
+        // Root sign-in and the admin sign-in each allow a client one try every
+        // ten minutes; each test names a client of its own with X-Real-IP, believed from here.
         AGENTRQ_TRUSTED_PROXIES: '127.0.0.1,::1',
         // A GitHub App the server offers private skill imports through. No
         // install reaches GitHub in a run: github-connect.spec.js stops at

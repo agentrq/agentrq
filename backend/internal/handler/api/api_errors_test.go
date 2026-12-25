@@ -14,8 +14,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
@@ -158,6 +160,69 @@ func TestRootLogin_ErrorPaths(t *testing.T) {
 				t.Errorf("a refused sign-in set a session: %s", setCookies(resp))
 			}
 		})
+	}
+}
+
+// Root sign-in has the admin sign-in's limit and gives its answer, on a count
+// of its own: using up either leaves the other open.
+func TestRootLogin_HasTheAdminSignInsLimitOnItsOwnCount(t *testing.T) {
+	const right, wrong = `{"rootToken":"s3cret"}`, `{"rootToken":"guess"}`
+	const root, admin = "/auth/root/login", "/auth/admin/login"
+	for _, tc := range []struct{ name, used, open string }{
+		{"root sign-in used up", root, admin},
+		{"the admin sign-in used up", admin, root},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &handler{rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{}}
+			app := authPathApp(h)
+			h.registerAdminRoutes(app)
+
+			if resp, body := errPathDo(t, app, http.MethodPost, tc.used, wrong); resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("a first wrong try answered %d %s, want 401", resp.StatusCode, body)
+			}
+			resp, body := errPathDo(t, app, http.MethodPost, tc.used, right)
+			if resp.StatusCode != http.StatusTooManyRequests || body != `{"error":"too many attempts"}` || setCookies(resp) != "" {
+				t.Errorf("the right token after the limit answered %d %s with cookies %q, want 429 and none", resp.StatusCode, body, setCookies(resp))
+			}
+			if after, _ := strconv.Atoi(resp.Header.Get("Retry-After")); after < 590 || after > 601 {
+				t.Errorf("Retry-After = %q, want about ten minutes", resp.Header.Get("Retry-After"))
+			}
+			if resp, body := errPathDo(t, app, http.MethodPost, tc.open, right); resp.StatusCode != http.StatusOK {
+				t.Errorf("%s answered %d %s, want 200: it has a count of its own", tc.open, resp.StatusCode, body)
+			}
+		})
+	}
+}
+
+// The limit ends: once the window since the last try has passed, the right
+// token signs in, and a sign-in is itself a try.
+func TestRootLogin_OpensAgainAfterTheWindow(t *testing.T) {
+	h := &handler{rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{}}
+	app := authPathApp(h)
+	for _, tc := range []struct {
+		ago  time.Duration
+		want int
+	}{
+		{_adminLoginWindow - time.Minute, http.StatusTooManyRequests},
+		{_adminLoginWindow, http.StatusOK},
+		{0, http.StatusTooManyRequests},
+	} {
+		if tc.ago > 0 {
+			h.rootLogins.last = map[string]time.Time{"0.0.0.0": time.Now().Add(-tc.ago)}
+		}
+		if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", `{"rootToken":"s3cret"}`); resp.StatusCode != tc.want {
+			t.Errorf("%v after the last try: %d %s, want %d", tc.ago, resp.StatusCode, body, tc.want)
+		}
+	}
+}
+
+// Off, root sign-in says so to every try rather than asking anyone to wait.
+func TestRootLogin_CountsNoTryWhileItIsOff(t *testing.T) {
+	app := authPathApp(&handler{rootToken: "s3cret"})
+	for range 2 {
+		if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", `{"rootToken":"s3cret"}`); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("answered %d %s, want 403", resp.StatusCode, body)
+		}
 	}
 }
 
