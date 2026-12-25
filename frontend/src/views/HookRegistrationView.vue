@@ -18,6 +18,7 @@ import {
   replayHookDelivery, rotateHookToken, updateHookRegistration,
 } from '../api'
 import { useToasts } from '../composables/useToasts'
+import CopiedIcon from '../components/CopiedIcon.vue'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
 import DetailActions from '../components/DetailActions.vue'
@@ -235,7 +236,7 @@ const heading = 'text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercas
             <div class="flex gap-2 shrink-0">
               <button data-test="reg-copy" type="button" @click="copy"
                 :class="['min-w-[6.5rem]', PRIMARY_BUTTON]">
-                <svg v-if="copied" class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z" clip-rule="evenodd" /></svg>
+                <CopiedIcon v-if="copied" class="w-3.5 h-3.5" />
                 <span aria-live="polite">{{ copied ? 'Copied' : 'Copy URL' }}</span>
               </button>
               <button data-test="reg-rotate" type="button" :disabled="busy" @click="confirmRotate = true"

@@ -56,9 +56,8 @@ describe('CopyField', () => {
   it('shows the line in a read-only box and copies it from the button inside', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-    const onCopied = vi.fn()
     const el = await mount(() =>
-      h(CopyField, { value: 'agentrqd enrol', label: 'Command', inputTest: 'line', buttonTest: 'copy', onCopied }),
+      h(CopyField, { value: 'agentrqd enrol', label: 'Command', inputTest: 'line', buttonTest: 'copy' }),
     )
     const input = el.querySelector('[data-test=line]')
     expect(input.value).toBe('agentrqd enrol')
@@ -71,7 +70,26 @@ describe('CopyField', () => {
     expect(writeText).toHaveBeenCalledWith('agentrqd enrol')
     expect(button.getAttribute('aria-label')).toBe('Copied')
     expect(button.dataset.copied).toBe('true')
-    expect(onCopied).toHaveBeenCalledTimes(1)
+  })
+
+  it('says Copied for a moment, counted from the last copy', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    const el = await mount(() => h(CopyField, { value: 'x' }))
+    const button = el.querySelector('button')
+    const label = () => button.getAttribute('aria-label')
+    vi.useFakeTimers()
+    try {
+      button.click()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(label()).toBe('Copied')
+      button.click()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(label()).toBe('Copied')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(label()).toBe('Copy')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('copies through the desktop bridge when there is one', async () => {
@@ -85,13 +103,11 @@ describe('CopyField', () => {
 
   it('stays uncopied, and selects the line on focus to copy by hand, when the clipboard refuses', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } })
-    const onCopied = vi.fn()
-    const el = await mount(() => h(CopyField, { value: 'x', copyLabel: 'Copy command', onCopied }))
+    const el = await mount(() => h(CopyField, { value: 'x', copyLabel: 'Copy command' }))
     const button = el.querySelector('button')
     button.click()
     await settle()
     expect(button.getAttribute('aria-label')).toBe('Copy command')
-    expect(onCopied).not.toHaveBeenCalled()
     const input = el.querySelector('input')
     input.select = vi.fn()
     input.dispatchEvent(new Event('focus'))
@@ -130,7 +146,7 @@ describe('CopyField', () => {
 })
 
 describe('MachinesView: the add-a-machine commands', () => {
-  it('puts each command in its own box with a copy button inside, and says which was copied', async () => {
+  it('puts each command in its own box with a copy button inside, which says it copied with no toast', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, userAgent: 'Linux', clipboard: { writeText } })
     const el = await mount(() => h(MachinesView))
@@ -147,7 +163,8 @@ describe('MachinesView: the add-a-machine commands', () => {
     buttons[1].click()
     await settle()
     expect(writeText).toHaveBeenCalledWith(inputs[1].textContent)
-    expect(useToasts().toasts.value.at(-1)).toMatchObject({ message: 'Enrol this machine copied', type: 'success' })
+    expect([...buttons].map((b) => b.getAttribute('aria-label'))).toEqual(['Copy command', 'Copied', 'Copy command'])
+    expect(useToasts().toasts.value).toEqual([])
   })
 
   it("picks the platform with the app's segmented pills, opening on the browser's own OS", async () => {

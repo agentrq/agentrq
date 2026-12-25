@@ -24,7 +24,6 @@ import {
 } from '../composables/useMachineFormat'
 import { useEventBus } from '../useEventBus'
 import { useStreamReconnect } from '../composables/useStreamReconnect'
-import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import {
   detectPlatform,
@@ -40,7 +39,6 @@ import PageActionButton from '../components/PageActionButton.vue'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
 
 const router = useRouter()
-const { notifySuccess } = useToasts()
 const {
   machines,
   loading,
@@ -151,7 +149,6 @@ onWebMCPChange(() => load({ quiet: true }))
                 :label="step.title"
                 wrap
                 copy-label="Copy command"
-                @copied="notifySuccess(`${step.title} copied`)"
               />
             </div>
           </li>

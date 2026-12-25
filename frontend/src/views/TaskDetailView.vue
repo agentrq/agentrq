@@ -156,7 +156,7 @@
                     <button type="button" @click.stop="copyTaskBodyText"
                             class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-colors p-0.5 rounded" title="Copy raw text">
                       <svg v-if="!taskBodyCopied" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                      <svg v-else class="w-2.5 h-2.5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                      <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                     </button>
                     <button type="button" @click.stop="isDescriptionCollapsed = true"
                             class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-colors p-0.5 rounded ml-1" title="Collapse details">
@@ -233,7 +233,7 @@
         <button type="button" @click="copySelection" title="Copy" aria-label="Copy" data-test="selection-copy"
                 class="p-1.5 rounded text-gray-500 hover:text-gray-900 hover:bg-gray-100 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-zinc-700 transition-colors">
           <svg v-if="!copiedMessages.has('selection')" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-          <svg v-else data-test="selection-copied" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg>
+          <CopiedIcon v-else data-test="selection-copied" class="w-3.5 h-3.5 text-gray-900 dark:text-white" />
         </button>
       </div>
 
@@ -367,7 +367,7 @@
                          <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolName)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-action')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                           <svg v-else class="w-2.5 h-2.5 text-green-600 dark:text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                           <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                          </button>
                        </div>
                      </div>
@@ -376,7 +376,7 @@
                        <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputPreview)"
                                class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                          <svg v-if="!copiedMessages.has(m.id + '-payload')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                         <svg v-else class="w-2.5 h-2.5 text-green-600 dark:text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                         <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                        </button>
                      </div>
 
@@ -432,7 +432,7 @@
                          <button type="button" @click.stop="copyMessageText(m.id + '-action', permMeta(m).toolName)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-action')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                           <svg v-else class="w-2.5 h-2.5 text-green-600 dark:text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                           <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                          </button>
                        </div>
                        <div v-if="permMeta(m).inputPreview" class="relative mb-2">
@@ -440,7 +440,7 @@
                          <button type="button" @click.stop="copyMessageText(m.id + '-payload', permMeta(m).inputPreview)"
                                  class="absolute top-1.5 right-1.5 p-1 rounded bg-white/80 hover:bg-gray-200 text-gray-500 hover:text-gray-900 dark:bg-black/40 dark:hover:bg-black/60 dark:text-zinc-400 dark:hover:text-white transition-colors" title="Copy">
                            <svg v-if="!copiedMessages.has(m.id + '-payload')" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                           <svg v-else class="w-2.5 h-2.5 text-green-600 dark:text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                           <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                          </button>
                        </div>
                      </div>
@@ -619,7 +619,7 @@
                      <button type="button" @click.stop="copyMessageText(m.id, m.text)"
                              class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-colors p-0.5 rounded" title="Copy raw text">
                        <svg v-if="!copiedMessages.has(m.id)" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                       <svg v-else class="w-2.5 h-2.5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                       <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                      </button>
                      <!-- A progress card pins over the conversation, under the timeline. -->
                      <button v-if="isProgressCard(m)" type="button" @click.stop="cardPins.togglePin(m.id)" :aria-pressed="cardPins.isPinned(m.id)"
@@ -691,7 +691,7 @@
                      <button type="button" @click.stop="copyMessageText(m.id, m.text)"
                              class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-colors p-0.5 rounded" title="Copy raw text">
                        <svg v-if="!copiedMessages.has(m.id)" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                       <svg v-else class="w-2.5 h-2.5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                       <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                      </button>
                      <button v-if="!readOnly" type="button" @click.stop="forkFromMessage(m)" :disabled="forkingMessageId !== null"
                              class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 disabled:opacity-40 transition-colors p-0.5 rounded" title="Fork into a new task from here">
@@ -796,7 +796,7 @@
                      <button type="button" @click.stop="copyMessageText(m.id, m.text)"
                              class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-colors p-0.5 rounded" title="Copy raw text">
                        <svg v-if="!copiedMessages.has(m.id)" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                       <svg v-else class="w-2.5 h-2.5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                       <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                      </button>
                      <button v-if="!m._pending && !m._queued && !readOnly" type="button" @click.stop="forkFromMessage(m)" :disabled="forkingMessageId !== null"
                              class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 disabled:opacity-40 transition-colors p-0.5 rounded" title="Fork into a new task from here">
@@ -1081,6 +1081,7 @@ import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
+import CopiedIcon from '../components/CopiedIcon.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
 import { useTooltipStore } from '../stores/tooltipStore';

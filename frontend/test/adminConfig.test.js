@@ -550,10 +550,15 @@ describe('AdminConfigView sign-in providers', () => {
     const writeText = vi.fn(() => Promise.resolve())
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     const { toasts } = useToasts()
-    q(q(el, 'config-list-item'), 'config-callback-copy').click()
+    const before = toasts.value.length
+    const button = q(q(el, 'config-list-item'), 'config-callback-copy')
+    expect(button.textContent.trim()).toBe('Copy')
+    button.click()
     await settle()
     expect(writeText).toHaveBeenCalledWith('https://app.example/api/v1/auth/oauth2/gitlab/callback')
-    expect(toasts.value.at(-1).message).toBe('Copied the callback URL.')
+    expect(button.textContent.trim()).toBe('Copied')
+    expect(toasts.value).toHaveLength(before)
+    await vi.waitFor(() => expect(button.textContent.trim()).toBe('Copy'), { timeout: 3000 })
 
     vi.stubGlobal('navigator', { clipboard: { writeText: () => Promise.reject(new Error('denied')) } })
     q(q(el, 'config-list-item'), 'config-callback-copy').click()
@@ -671,11 +676,15 @@ describe('AdminConfigView sign-in providers', () => {
     ])
     const writeText = vi.fn(() => Promise.resolve())
     vi.stubGlobal('navigator', { clipboard: { writeText } })
-    const { toasts } = useToasts()
     q(urls[1], 'config-callback-copy').click()
     await settle()
     expect(writeText).toHaveBeenCalledWith('https://app.example/slack/events')
-    expect(toasts.value.at(-1).message).toBe('Copied the events request URL.')
+    expect(urls.map((u) => q(u, 'config-callback-copy').textContent.trim())).toEqual(['Copy', 'Copied', 'Copy', 'Copy'])
+    // Another URL copied within the moment: the first one's timer leaves it be.
+    q(urls[2], 'config-callback-copy').click()
+    await settle()
+    expect(q(urls[2], 'config-callback-copy').textContent.trim()).toBe('Copied')
+    await vi.waitFor(() => expect(q(urls[2], 'config-callback-copy').textContent.trim()).toBe('Copy'), { timeout: 3000 })
   })
 
   it('shows no URLs on a block that registers with no provider', async () => {

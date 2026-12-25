@@ -5,6 +5,8 @@
 import { describe, it, expect, vi } from 'vitest';
 
 import {
+  COPIED_ATTR,
+  COPIED_MS,
   COPY_KIND_ATTR,
   COPY_KIND_CODE,
   COPY_TEXT_ATTR,
@@ -13,6 +15,7 @@ import {
   copyLinkTarget,
   copyTargetFromEvent,
   isCodeCopyEvent,
+  showCopied,
   writeClipboard,
   fileLinkAction,
   fileLinkFromEvent,
@@ -594,6 +597,28 @@ describe('copyLinkTarget for code', () => {
     });
 
     expect(result).toEqual({ tone: 'error', title: 'Could not copy code', message: '' });
+  });
+});
+
+describe('showCopied', () => {
+  it('marks the button for a moment, counted from the last copy, and gives it its label back', () => {
+    vi.useFakeTimers();
+    try {
+      const button = document.createElement('button');
+      button.setAttribute('aria-label', 'Copy code');
+      const shown = () => [button.hasAttribute(COPIED_ATTR), button.getAttribute('aria-label')];
+
+      showCopied(button);
+      expect(shown()).toEqual([true, 'Copied']);
+      vi.advanceTimersByTime(COPIED_MS - 1);
+      showCopied(button);
+      vi.advanceTimersByTime(COPIED_MS - 1);
+      expect(shown()).toEqual([true, 'Copied']);
+      vi.advanceTimersByTime(1);
+      expect(shown()).toEqual([false, 'Copy code']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

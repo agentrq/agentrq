@@ -228,7 +228,7 @@ html, body, #app {
 /* A diagram's controls keep the light look on the paper, whatever the theme. */
 .dark .pano-paper .rich-lang { background: rgba(24,24,27,0.05); color: #71717a; }
 .dark .pano-paper .rich-btn { color: #71717a; }
-.dark .pano-paper .rich-btn:hover, .dark .pano-paper .rich-btn:focus-visible { color: #18181b; background: rgba(24,24,27,0.06); }
+.dark .pano-paper .rich-btn:hover, .dark .pano-paper .rich-btn:focus-visible, .dark .pano-paper .rich-btn[data-just-copied] { color: #18181b; background: rgba(24,24,27,0.06); }
 .dark .pano-paper .rich-gutter { color: rgba(24,24,27,0.35); }
 .dark .pano-paper .segment-block { background: rgba(0,0,0,0.04); border-color: rgba(0,0,0,0.06); }
 .dark .pano-paper .segment-slide { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.05), 0 0 0 1px rgba(0,0,0,0.06); }
@@ -278,6 +278,11 @@ a.pano-assignee { cursor: pointer; }
 /* Inline code gets the same button. Its chip sits a little below the text, so
    the icon drops to the chip's centre rather than the text's. */
 .md-body .md-copy-inline-code { vertical-align: -0.2em; }
+/* A copy button that just copied (showCopied) shows CopiedIcon's double check
+   in its icon's place: drawn here, so the button's own nodes stay as they are. */
+[data-just-copied] > svg { background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 7 17l-5-5'/%3E%3Cpath d='m22 10-7.5 7.5L13 16'/%3E%3C/svg%3E") center / contain no-repeat; }
+[data-just-copied] > svg > * { display: none; }
+.md-body .md-copy-link[data-just-copied] { opacity: 1; }
 .md-body strong { font-weight: 700; }
 .md-body em { font-style: italic; }
 .md-body hr { border: none; border-top: 1px solid #e5e7eb; margin: 0.85em 0; }
@@ -296,9 +301,9 @@ a.pano-assignee { cursor: pointer; }
 .dark .rich-lang { background: rgba(255,255,255,0.06); color: #a1a1aa; }
 .rich-btn { display: inline-flex; align-items: center; gap: 0.3rem; height: 1.625rem; padding: 0 0.45rem; border: none; border-radius: 6px; background: none; color: #71717a; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: color 0.15s, background-color 0.15s; }
 .rich-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
-.rich-btn:hover, .rich-btn:focus-visible { color: #18181b; background: rgba(24,24,27,0.06); outline: none; }
+.rich-btn:hover, .rich-btn:focus-visible, .rich-btn[data-just-copied] { color: #18181b; background: rgba(24,24,27,0.06); outline: none; }
 .dark .rich-btn { color: #a1a1aa; }
-.dark .rich-btn:hover, .dark .rich-btn:focus-visible { color: #fff; background: rgba(255,255,255,0.08); }
+.dark .rich-btn:hover, .dark .rich-btn:focus-visible, .dark .rich-btn[data-just-copied] { color: #fff; background: rgba(255,255,255,0.08); }
 /* A narrow view keeps the buttons and drops their words: the nearest
    container's width (the task view, or an A2UI card), never the block's own.
    A block that is its own container stops sizing what holds it, and a block
