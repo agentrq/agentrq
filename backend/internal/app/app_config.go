@@ -127,7 +127,7 @@ func openMigratedDatabase(c config.Service) (dbconn.DBConn, error) {
 		return nil, errNoDatabase
 	}
 	// The migration runs the add-ons' AccountIDReset hooks.
-	base.SetHooks(addOnHooks(addon.Registered()))
+	base.SetHooks(migrationHooks(addon.Registered()))
 	if err := withMigrationLock(db.Conn(context.Background()), migrateSchema); err != nil {
 		db.Close(context.Background())
 		return nil, fmt.Errorf("migrate db: %w", err)

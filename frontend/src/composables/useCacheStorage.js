@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { cacheSettingKey, resetSharedCache, SETTING_OFF } from './useCachedTasks';
-import { clearWorkspace, deleteTasks, destroyCache, findCachedTaskById } from './useLocalCache';
+import { cachedUsers, clearWorkspace, deleteTasks, destroyCache, findCachedTaskById } from './useLocalCache';
 
 /**
  * Owning the local copy: turning it off, seeing what it costs, and getting rid
@@ -247,12 +247,18 @@ export async function forgetCachedCopy(db, record, options = {}) {
  * next, and there is no partial version of that guarantee worth having — so it
  * does not consult the per-workspace setting, and does not care whether the
  * delete was blocked by another tab. The connection is dropped either way.
+ *
+ * Every database here goes, not only the user's: an account whose id changed
+ * on the server left one under its former id, which nothing opens again.
+ *
+ * @returns {Promise<boolean>} whether the user's own was deleted
  */
 export async function forgetEverything({ userId, factory = globalThis.indexedDB, bridge } = {}) {
   resetSharedCache();
   // The desktop build keeps attachment bytes outside the database, so signing
   // out has to reach those too. A build without the bridge simply has none.
   await tellShellToForgetAll(bridge);
-  if (!userId) return false;
-  return destroyCache({ userId, factory });
+  const others = (await cachedUsers(factory)).filter((id) => id !== userId);
+  const [own] = await Promise.all([userId, ...others].map((id) => destroyCache({ userId: id, factory })));
+  return own;
 }

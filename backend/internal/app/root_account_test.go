@@ -29,6 +29,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -615,5 +617,38 @@ func TestAHookTokenThatCannotBeDroppedStopsTheMigration(t *testing.T) {
 	var n int64
 	if db.Model(&model.User{}).Where("id = ?", formerRoot).Count(&n); n != 1 {
 		t.Error("root was moved by a migration that failed")
+	}
+}
+
+type ownedItem struct {
+	ID         int64 `gorm:"primaryKey"`
+	LeadUserID int64
+}
+
+func (ownedItem) TableName() string { return "addon_owned_items" }
+
+// An add-on whose tables name accounts and that has no hook is named in the
+// log; one whose tables name none, or that has the hook, is not.
+func TestAnAddOnThatWouldMissARootMoveIsLogged(t *testing.T) {
+	var out bytes.Buffer
+	before := zlog.Logger
+	zlog.Logger = zerolog.New(&out)
+	defer func() { zlog.Logger = before }()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	for _, h := range migrationHooks([]addon.AddOn{
+		{Name: "missing", Models: []any{&probeItem{}, &ownedItem{}}},
+		{Name: "plain", Models: []any{&probeItem{}}},
+		{Name: "ready", Models: []any{&ownedItem{}}, Hooks: addon.Hooks{AccountIDReset: func(*gorm.DB, int64, int64) error { ran = true; return nil }}},
+	}) {
+		if err := h.AccountIDReset(db, formerRoot, rootaccount.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if log := out.String(); !ran || strings.Count(log, "\n") != 1 || !strings.Contains(log, `"addon":"missing"`) {
+		t.Errorf("hook ran %v, logged %s", ran, log)
 	}
 }

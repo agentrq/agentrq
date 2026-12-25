@@ -5,6 +5,7 @@
 package base
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,20 @@ const ErrRootIDTaken err = "account id 1 is the root account's, but another acco
 // test fails on an id column that neither this nor its own list knows.
 func namesAccount(f *schema.Field) bool {
 	return f.DataType == schema.Int && (f.DBName == "user_id" || strings.HasSuffix(f.DBName, "_user_id"))
+}
+
+// NamesAccounts is whether a column of models' tables holds an account's id.
+func NamesAccounts(conn *gorm.DB, models []any) (bool, error) {
+	for _, m := range models {
+		stmt := &gorm.Statement{DB: conn}
+		if err := stmt.Parse(m); err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(stmt.Schema.Fields, namesAccount) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // MoveRootAccount gives the server's root account rootaccount.ID when it has
@@ -52,7 +67,7 @@ func MoveRootAccount(conn *gorm.DB) error {
 			return err
 		}
 		oldID := root[0].ID
-		zlog.Info().Int64("from", oldID).Int64("to", rootaccount.ID).Msg("migrate: moving the root account to its fixed id")
+		zlog.Info().Int64("from", oldID).Int64("to", rootaccount.ID).Msg("migrate: moving the root account to its fixed id; an instance of an older version that still runs must be stopped, as what it writes for root is lost")
 		if err := tx.Model(&model.User{}).Where("id = ?", oldID).UpdateColumn("id", rootaccount.ID).Error; err != nil {
 			return err
 		}

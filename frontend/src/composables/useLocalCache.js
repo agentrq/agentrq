@@ -181,7 +181,19 @@ export function toAttachmentRecords(task, now = Date.now()) {
  * has exactly the web build's problem.
  */
 export function databaseName(userId) {
-  return `agentrq-cache:${userId}`;
+  return DATABASE_PREFIX + userId;
+}
+
+const DATABASE_PREFIX = 'agentrq-cache:';
+
+/** The users this browser holds a database for; none where it cannot list them. */
+export async function cachedUsers(factory) {
+  try {
+    const held = await factory.databases();
+    return held.filter(({ name }) => name.startsWith(DATABASE_PREFIX)).map(({ name }) => name.slice(DATABASE_PREFIX.length));
+  } catch {
+    return [];
+  }
 }
 
 /**

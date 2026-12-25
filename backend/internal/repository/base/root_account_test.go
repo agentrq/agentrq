@@ -309,6 +309,9 @@ func TestMoveRootAccountIsAllOrNothing(t *testing.T) {
 
 func TestMoveAccountRowsNeedsAModel(t *testing.T) {
 	db, _ := crudDB(t)
+	if _, err := NamesAccounts(db, []any{new(int)}); err == nil {
+		t.Error("a model that is none was read")
+	}
 	if err := moveAccountRows(db, []any{new(int)}, 2, 1); err == nil {
 		t.Error("a model that is none was moved")
 	}

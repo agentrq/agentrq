@@ -23,3 +23,9 @@
   `accountids` as well. The queue of Git Sync does too.
 - **Root's account cannot be deleted**: its row would keep id 1, and root
   could never sign in again.
+- **An older instance left running loses root's rows**: it goes on writing the
+  former id, and a later start does not move them. Upgrading a cluster past
+  this stops the older instances first; the setup guide says so.
+- **The account the cluster proxy stamps is never mapped here.** An owned set
+  must not overlap another's: with a former id read as 1, two instances would
+  each claim account 1 from the other. The proxy maps it before it picks one.

@@ -380,6 +380,14 @@ any domain that is not on the internet.
 - **Agents** are given their region's MCP URLs when they are started from a
   workspace's page.
 
+## The root account's id
+
+The root account has id 1. A server whose root has another id is moved at its
+first start after the upgrade, with root's workspaces, agents, machines and
+files, and the tokens they hold keep working. If you run several instances on
+one database, stop every older one before you start the first new one: what an
+older one still writes for root would be lost.
+
 ## Security Hardening
 
 ### 1. Disable Root Login

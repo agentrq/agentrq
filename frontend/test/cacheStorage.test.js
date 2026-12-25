@@ -496,6 +496,25 @@ describe('forgetEverything', () => {
     expect(sharedCache()).toBeNull()
   })
 
+  it('deletes a database left under a former id, and nothing that is not ours', async () => {
+    for (const id of ['former', 'u1']) (await openCache({ userId: id, factory })).close()
+    await new Promise((resolve) => {
+      const req = factory.open('someone-else')
+      req.onsuccess = () => resolve(req.result.close())
+    })
+
+    expect(await forgetEverything({ userId: 'u1', factory })).toBe(true)
+
+    expect((await factory.databases()).map((d) => d.name)).toEqual(['someone-else'])
+  })
+
+  it('deletes the user\'s own where the browser cannot list its databases', async () => {
+    const deleteDatabase = vi.fn((name) => factory.deleteDatabase(name))
+
+    expect(await forgetEverything({ userId: 'u1', factory: { deleteDatabase } })).toBe(true)
+    expect(deleteDatabase.mock.calls).toEqual([['agentrq-cache:u1']])
+  })
+
   it('runs safely when nothing was ever opened', async () => {
     expect(await forgetEverything()).toBe(false)
     expect(sharedCache()).toBeNull()
