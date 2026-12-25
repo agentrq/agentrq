@@ -46,9 +46,11 @@ type Authn struct {
 	// does, and never asks about root's. The answer names the same account: the
 	// add-on adds its organization, or refuses the session with an error.
 	// ErrNotSignedIn keeps the person out: their session is not renewed, and
-	// the event streams and terminals they have open are closed within a
-	// minute. Any other refuses this request alone, as when the add-on's own
-	// database is down. It is asked about those too, with a token made for it.
+	// what they have open, such as event streams and terminals, is closed
+	// within a minute. Any other refuses this request alone, with a 503, as
+	// when the add-on's own database is down; so does no answer in 10 s, when
+	// ctx ends. It is asked about open connections too, with a token made for
+	// the question.
 	Authenticate func(ctx context.Context, token string) (Identity, error)
 	// LoginPage is what the login page offers besides the root access token,
 	// read each time the page opens.

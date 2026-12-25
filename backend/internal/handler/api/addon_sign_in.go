@@ -56,9 +56,9 @@ func (h *handler) SignIn() addon.SignIn {
 // signed-in ones too, come first and stay the server's.
 func (h *handler) registerAddOnAuthRoutes(r fiber.Router) {
 	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser())
-	// By the server's check alone: a person the add-on refuses, or cannot
-	// answer about, can still sign out.
-	r.Post("/logout", signedInBy(auth.NewAuthenticator(h.tokenSvc)), h.logout())
+	// Open to all, so the cookies always go: of a person the add-on refuses or
+	// cannot answer about, and of one whose access token has expired.
+	r.Post("/logout", h.logout())
 	h.addOnAuthn.Routes(r)
 }
 

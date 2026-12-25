@@ -382,20 +382,24 @@ func TestAViewerNeedNotNameItsSession(t *testing.T) {
 	}
 }
 
-// An open terminal is closed once its person is kept out, not before.
+// An open terminal closes once its person is kept out, and is watched no
+// longer than it is open.
 func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
 	reg := NewRegistry("pod-a")
 	reg.Add(11, &fakeConn{})
-	asked := make(chan struct{}, 1)
-	out := make(chan bool)
+	out := make(chan struct{})
+	watched := make(chan context.Context, 1)
 	srv := httptest.NewServer(&ViewerHandler{
-		Relay: NewRelay(reg),
-		Lookup: fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3, KeptOut: func(context.Context) bool {
-			asked <- struct{}{}
-			return <-out
-		}}},
+		Relay:     NewRelay(reg),
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3}},
 		SessionID: func(*http.Request) uint64 { return 7 },
-		askEvery:  10 * time.Millisecond,
+		KeptOut: func(ctx context.Context, userID int64) <-chan struct{} {
+			if userID != 3 {
+				t.Errorf("watching over account %d", userID)
+			}
+			watched <- ctx
+			return out
+		},
 	})
 	defer srv.Close()
 	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
@@ -403,24 +407,21 @@ func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.Close()
-	// Still open after the first answer: it asks again.
-	for _, answer := range []bool{false, true} {
-		select {
-		case <-asked:
-			out <- answer
-		case <-time.After(5 * time.Second):
-			t.Fatal("the open terminal does not ask")
-		}
+	ctx := <-watched
+	if ctx.Err() != nil {
+		t.Error("the watch ended before the terminal")
 	}
+	close(out)
 	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
-	for {
-		_, _, err := ws.ReadMessage()
-		if err == nil {
-			continue // presence
-		}
-		if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
-			t.Error("the terminal stayed open")
-		}
-		break
+	for err == nil {
+		_, _, err = ws.ReadMessage()
+	}
+	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+		t.Error("the terminal stayed open")
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("still watching a terminal that closed")
 	}
 }

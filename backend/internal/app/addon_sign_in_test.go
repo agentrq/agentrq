@@ -117,8 +117,8 @@ func TestAddOnAuthn(t *testing.T) {
 		t.Errorf("the login page offers %+v", page)
 	}
 	tokens := newTestTokenService(t)
-	authn := newAuthenticator(tokens, closed)
-	if _, err := authn.Authenticate(context.Background(), newTestToken(t, tokens, "00000000003")); err != errSignInClosed {
+	authn := newAuthenticator(tokens, closed, 0)
+	if _, err := authn.Authenticate(context.Background(), newTestToken(t, tokens, "00000000003")); err != addon.ErrNotSignedIn {
 		t.Errorf("a person: %v", err)
 	}
 	root, _ := tokens.CreateToken("00000000001", auth.RootEmail, "Root", "")
@@ -127,39 +127,42 @@ func TestAddOnAuthn(t *testing.T) {
 	}
 }
 
-// An open event stream ends once the add-on keeps its person out, though
-// their token has expired since, and stays while the add-on only fails.
-func TestAnEventStreamEndsForAPersonKeptOut(t *testing.T) {
+// An add-on that hangs stalls nothing: an open stream keeps its events and
+// pings, and ends once the add-on does answer that its person is kept out.
+func TestAnEventStreamOutlastsAnAddOnThatHangs(t *testing.T) {
 	old := streamPingInterval
 	streamPingInterval = 20 * time.Millisecond
 	t.Cleanup(func() { streamPingInterval = old })
 	tokens := newTestTokenService(t)
-	for name, tc := range map[string]struct {
-		answer error
-		ends   bool
-	}{"kept out": {addon.ErrNotSignedIn, true}, "failing": {errFlaky, false}, "let in": {nil, false}} {
-		var asked atomic.Int32
-		authn := newAuthenticator(tokens, &addon.Authn{Authenticate: func(context.Context, string) (addon.Identity, error) {
-			if asked.Add(1) == 1 {
-				return addon.Identity{UserID: 3}, nil
-			}
-			return addon.Identity{UserID: 3}, tc.answer
-		}})
-		srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), authn))
-		resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokens, "00000000003"), 3*time.Second)
-		r := bufio.NewReader(resp.Body)
-		pings, err := 0, error(nil)
-		for pings < 5 && err == nil {
-			var line string
-			if line, err = r.ReadString('\n'); line == "event: ping\n" {
-				pings++
-			}
+	var asked atomic.Int32
+	hangs := make(chan struct{})
+	authn := newAuthenticator(tokens, &addon.Authn{Authenticate: func(context.Context, string) (addon.Identity, error) {
+		if asked.Add(1) == 1 {
+			return addon.Identity{UserID: 3}, nil
 		}
-		if ended := err == io.EOF; ended != tc.ends {
-			t.Errorf("%s: after %d pings the stream gave %v, want it to end: %v", name, pings, err, tc.ends)
+		<-hangs
+		return addon.Identity{}, addon.ErrNotSignedIn
+	}}, time.Millisecond)
+	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), authn))
+	defer srv.Close()
+	resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokens, "00000000003"), 5*time.Second)
+	defer cancel()
+	defer resp.Body.Close()
+	r := bufio.NewReader(resp.Body)
+	for pings := 0; pings < 5; {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("after %d pings: %v", pings, err)
 		}
-		cancel()
-		resp.Body.Close()
-		srv.Close()
+		if line == "event: ping\n" {
+			pings++
+		}
+	}
+	if asked.Load() != 2 {
+		t.Errorf("asked %d times while it hangs", asked.Load())
+	}
+	close(hangs)
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		t.Errorf("the stream of a person kept out ended with %v, want its end", err)
 	}
 }

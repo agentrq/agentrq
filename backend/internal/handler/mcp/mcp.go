@@ -429,7 +429,12 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req 
 	// Is the person signed in?
 	var userID, email string
 	if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-		if who, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value); err == nil {
+		who, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value)
+		if errors.Is(err, auth.ErrUnavailable) {
+			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+			return oauthconsent.Request{}, "", false
+		}
+		if err == nil {
 			userID = who.UserID
 			email = who.Email
 		}

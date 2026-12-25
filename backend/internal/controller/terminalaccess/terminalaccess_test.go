@@ -5,7 +5,6 @@
 package terminalaccess
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +13,6 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 
-	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -281,46 +279,4 @@ func newTestToken(t *testing.T, svc auth.TokenService, userID string) string {
 		t.Fatalf("CreateToken: %v", err)
 	}
 	return token
-}
-
-// keepsOut lets a session in, and then answers what it holds.
-type keepsOut struct {
-	auth.Authenticator
-	err  error
-	seen auth.Identity
-}
-
-func (k *keepsOut) Recheck(_ context.Context, who auth.Identity) error {
-	k.seen = who
-	return k.err
-}
-
-// An open terminal asks about the account itself, by its address too, which
-// root is known by. Only a clear refusal closes it.
-func TestLookupKeepsOut(t *testing.T) {
-	const userID int64 = 3
-	repo := mock_repository.NewMockRepository(gomock.NewController(t))
-	repo.EXPECT().GetSession(gomock.Any(), int64(500), userID).Return(model.Session{ID: 500, UserID: userID, MachineID: 11}, nil)
-	repo.EXPECT().GetMachine(gomock.Any(), int64(11), userID).Return(model.Machine{ID: 11, UserID: userID}, nil)
-	repo.EXPECT().SystemGetUser(gomock.Any(), userID).Return(model.User{ID: userID, Email: "a@b.com"}, nil)
-	tokens := newTestTokenService(t)
-	k := &keepsOut{Authenticator: auth.NewAuthenticator(tokens)}
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, "00000000003")})
-	at, err := Lookup{Repo: repo, Tokens: tokens, Authn: k}.LookupSession(r, 500)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		err  error
-		want bool
-	}{{nil, false}, {errors.New("the add-on is down"), false}, {addon.ErrNotSignedIn, true}} {
-		k.err = tc.err
-		if got := at.KeptOut(context.Background()); got != tc.want {
-			t.Errorf("%v: kept out %v, want %v", tc.err, got, tc.want)
-		}
-	}
-	if k.seen != (auth.Identity{UserID: "00000000003", Email: "a@b.com"}) {
-		t.Errorf("asked about %+v", k.seen)
-	}
 }

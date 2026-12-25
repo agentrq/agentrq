@@ -333,9 +333,13 @@ func callback(c fiber.Ctx) error {
   organization, never let in a token the server refused or answer another
   account. `h.Identity(c)` is its answer in a signed-in route.
 - `addon.ErrNotSignedIn` from `Authenticate` keeps a person out: their session
-  is not renewed, and their open event streams and terminals close within a
-  minute. Any other error refuses only that request, so an add-on whose
+  is not renewed, and what they have open (event streams, terminals, the
+  Chrome extension) closes within a minute. Any other error, and no answer
+  within 10 seconds, refuses only that request, with a 503: an add-on whose
   database is down signs nobody out.
+- MCP and agent tokens are not sessions, and the add-on is not asked about
+  them: an MCP client a person connected goes on working after the person is
+  kept out, until it is disconnected.
 - While the add-on is on but does not run, without its license or an add-on it
   needs, only root can sign in. The server's own providers come back when an
   admin turns the add-on off.

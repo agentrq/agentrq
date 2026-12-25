@@ -249,7 +249,8 @@ type (
 		Web fs.FS `yaml:"-"`
 		// InTest is a server started inside a test (addon/servertest), where
 		// calls come all at once: nothing limits how fast an account writes,
-		// and a Git Sync push waits for no more changes. It logs to the
+		// a Git Sync push waits for no more changes, and the add-on that signs
+		// people in is soon asked again about an open connection. It logs to the
 		// process's logger as it is, which the test has set up.
 		InTest bool `yaml:"-"`
 	}
@@ -514,9 +515,9 @@ func New(cfg Config) (*App, error) {
 		AccountDeleted: deletedAccounts.Has,
 	})
 
-	rateLimiter, gitSyncDelay := svclimit.New(), time.Duration(0)
+	rateLimiter, gitSyncDelay, recheckEvery := svclimit.New(), time.Duration(0), time.Duration(0)
 	if cfg.InTest {
-		rateLimiter, gitSyncDelay = nil, time.Millisecond
+		rateLimiter, gitSyncDelay, recheckEvery = nil, time.Millisecond, 50*time.Millisecond
 	}
 
 	// The daemon sockets this process holds. Created up here because
@@ -545,7 +546,7 @@ func New(cfg Config) (*App, error) {
 	}
 	// One check of a session for every reader of its cookie.
 	signInAddOn := addOnAuthn(cfg.ConfigSvc, addOns)
-	authn := newAuthenticator(tokenSvc, signInAddOn)
+	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)
@@ -1033,8 +1034,9 @@ func New(cfg Config) (*App, error) {
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
-		Relay:  machineRelay,
-		Lookup: terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn},
+		Relay:   machineRelay,
+		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn},
+		KeptOut: keptOut(authn, crudCtrl),
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
 		},
@@ -1050,6 +1052,7 @@ func New(cfg Config) (*App, error) {
 		Hub:       siteHub,
 		Store:     siteshare.Store{Repo: repo, IDs: ids},
 		Auth:      browserTicketAuth(tokenSvc),
+		KeptOut:   keptOut(authn, crudCtrl),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),
 	})
@@ -1362,6 +1365,10 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 			return
 		}
 		who, err := authn.Authenticate(r.Context(), cookie.Value)
+		if errors.Is(err, auth.ErrUnavailable) {
+			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		if err != nil {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
@@ -1407,9 +1414,12 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 
 		ticker := time.NewTicker(streamPingInterval)
 		defer ticker.Stop()
+		keptOut := authn.Watch(r.Context(), func(context.Context) (auth.Identity, error) { return who, nil })
 
 		for {
 			select {
+			case <-keptOut:
+				return
 			case data, ok := <-ch:
 				if !ok {
 					return
@@ -1417,9 +1427,6 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 				_, _ = w.Write(data)
 				flusher.Flush()
 			case <-ticker.C:
-				if errors.Is(authn.Recheck(r.Context(), who), addon.ErrNotSignedIn) {
-					return
-				}
 				_, _ = w.Write(streamPing)
 				flusher.Flush()
 			case <-r.Context().Done():

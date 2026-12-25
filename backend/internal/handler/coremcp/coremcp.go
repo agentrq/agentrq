@@ -595,7 +595,12 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var userID, email string
 		if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-			if who, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value); err == nil {
+			who, err := auth.AuthenticatorOr(h.authn, h.tokenSvc).Authenticate(r.Context(), cookie.Value)
+			if errors.Is(err, auth.ErrUnavailable) {
+				http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			if err == nil {
 				userID = who.UserID
 				email = who.Email
 			}

@@ -5,9 +5,16 @@
 package auth
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 // RootEmail is the address of root's account, which signs in with the root
@@ -42,14 +49,30 @@ func (i Identity) Claims() *Claims {
 	}
 }
 
+// ErrUnavailable is a session the add-on that signs people in could not answer
+// about: the person is not signed out, and may try again. One it keeps out is
+// addon.ErrNotSignedIn.
+const ErrUnavailable err = "cannot tell who is signed in right now, try again"
+
+const (
+	// askWait bounds each question to the add-on.
+	askWait = 10 * time.Second
+	// recheckEvery is how often Watch asks, unless told.
+	recheckEvery = 30 * time.Second
+)
+
 // Authenticator says who the session token of the `at` cookie stands for.
 // Every reader of that cookie asks one.
 type Authenticator interface {
 	Authenticate(ctx context.Context, token string) (Identity, error)
 	// Recheck asks about someone let in before, whose token may have expired
-	// since: before their session is renewed, and while a connection of
-	// theirs stays open. nil without an add-on that signs people in.
+	// since, as before their session is renewed. nil without an add-on that
+	// signs people in.
 	Recheck(ctx context.Context, who Identity) error
+	// Watch rechecks the person of an open connection every so often until ctx
+	// ends, and closes the channel once the add-on keeps them out. nil without
+	// an add-on.
+	Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{}
 }
 
 type sessionAuthenticator struct{ tokens TokenService }
@@ -76,17 +99,23 @@ func (a sessionAuthenticator) Authenticate(_ context.Context, token string) (Ide
 
 func (a sessionAuthenticator) Recheck(context.Context, Identity) error { return nil }
 
+func (a sessionAuthenticator) Watch(context.Context, func(context.Context) (Identity, error)) <-chan struct{} {
+	return nil
+}
+
 type addOnAuthenticator struct {
 	own    Authenticator
 	tokens TokenService
+	every  time.Duration
 	ask    func(ctx context.Context, token string) (Identity, error)
 }
 
 // NewAddOnAuthenticator asks an add-on about each session the server's own
 // check accepts: it may refuse one or name its organization, but never let in
 // a token the server refuses, turn it into another account, or keep root out.
-func NewAddOnAuthenticator(tokens TokenService, ask func(ctx context.Context, token string) (Identity, error)) Authenticator {
-	return addOnAuthenticator{own: NewAuthenticator(tokens), tokens: tokens, ask: ask}
+// every is how often Watch asks, 0 for 30 s.
+func NewAddOnAuthenticator(tokens TokenService, every time.Duration, ask func(ctx context.Context, token string) (Identity, error)) Authenticator {
+	return addOnAuthenticator{own: NewAuthenticator(tokens), tokens: tokens, every: every, ask: ask}
 }
 
 func (a addOnAuthenticator) Authenticate(ctx context.Context, token string) (Identity, error) {
@@ -98,12 +127,18 @@ func (a addOnAuthenticator) Authenticate(ctx context.Context, token string) (Ide
 }
 
 func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token string) (Identity, error) {
-	theirs, err := a.ask(ctx, token)
-	if err != nil {
+	ctx, cancel := context.WithTimeout(ctx, askWait)
+	defer cancel()
+	// A copy: Fiber reuses a cookie's memory after the request, and an add-on
+	// that kept the token, in a cache say, would find another's in its place.
+	theirs, err := a.ask(ctx, strings.Clone(token))
+	switch {
+	case errors.Is(err, addon.ErrNotSignedIn):
 		return Identity{}, err
-	}
-	if theirs.UserID != who.UserID {
-		return Identity{}, errAnotherAccount
+	case err != nil:
+		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	case theirs.UserID != who.UserID:
+		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, errAnotherAccount)
 	}
 	return theirs, nil
 }
@@ -120,4 +155,27 @@ func (a addOnAuthenticator) Recheck(ctx context.Context, who Identity) error {
 	}
 	_, err = a.askAbout(ctx, who, token)
 	return err
+}
+
+// Watch asks apart from the connection's own work, which a slow add-on would
+// stall.
+func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{} {
+	out := make(chan struct{})
+	go func() {
+		t := time.NewTicker(cmp.Or(a.every, recheckEvery))
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			id, err := who(ctx)
+			if err == nil && errors.Is(a.Recheck(ctx, id), addon.ErrNotSignedIn) {
+				close(out)
+				return
+			}
+		}
+	}()
+	return out
 }

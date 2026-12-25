@@ -100,7 +100,8 @@ are in agentrq-pro.
   address is erased and matches nothing.
 - **`addon/servertest` starts the released server in a test**, not one put
   together for it: what it changes goes through `app.Config.InTest` and is
-  only what paces people (write limits, the Git Sync wait) and the logger.
+  only what paces people (write limits, the Git Sync wait, how soon an add-on is asked
+  again about an open connection) and the logger.
   Never add a way to skip a check there: a test would pass on what no server
   does.
 - **`servertest` sets the process's logger and default transport once**, and
@@ -118,10 +119,12 @@ are in agentrq-pro.
 - **A sign-in add-on that is on but not running leaves root alone let in**
   (`addOnAuthn`), never the server's own providers: those would let in the
   people it keeps out.
-- **`/auth/logout` never asks the add-on**, or a person it refuses, or cannot
-  answer about, leaves their session in the browser.
-- **What outlives a request asks `Recheck`**: a refresh, an event stream, a
-  terminal. Only `addon.ErrNotSignedIn` ends them, never an add-on's failure.
+- **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
+  or cannot answer about, leaves their session in the browser.
+- **A connection that stays open is watched (`Authenticator.Watch`)**, apart
+  from its own loop, which a slow add-on would stall. Only
+  `addon.ErrNotSignedIn` ends it or a session; the add-on failing is
+  `auth.ErrUnavailable`, a 503, since the web app takes a 401 for signed out.
 - **`Host.SignIn.Account` and `Start` refuse root's address**: a session with
   it is root's, whoever's id it carries.
 - **Core's own tests name no add-on**: what an add-on gives is a stand-in's

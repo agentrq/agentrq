@@ -487,6 +487,9 @@ func (h *handler) refreshSession() fiber.Handler {
 		switch err := h.renewSession(c); {
 		case errors.Is(err, addon.ErrNotSignedIn):
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
+		case errors.Is(err, auth.ErrUnavailable):
+			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
 		case err != nil:
 			zlog.Error().Err(err).Msg("Failed to refresh session")
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "could not refresh session"})
@@ -617,11 +620,7 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 // auth middleware and token generation now use internal/service/auth common logic
 
 func (h *handler) authMiddleware() fiber.Handler {
-	return signedInBy(auth.AuthenticatorOr(h.authn, h.tokenSvc))
-}
-
-// signedInBy lets in who authn does.
-func signedInBy(authn auth.Authenticator) fiber.Handler {
+	authn := auth.AuthenticatorOr(h.authn, h.tokenSvc)
 	return func(c fiber.Ctx) error {
 		tokenStr := c.Cookies("at")
 		if tokenStr == "" {
@@ -631,6 +630,11 @@ func signedInBy(authn auth.Authenticator) fiber.Handler {
 		who, err := authn.Authenticate(c.Context(), tokenStr)
 		if errors.Is(err, auth.ErrOtherRegion) {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": err.Error()})
+		}
+		if errors.Is(err, auth.ErrUnavailable) {
+			// Not a 401, which the web app takes for signed out.
+			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
 		}
 		if err != nil {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})

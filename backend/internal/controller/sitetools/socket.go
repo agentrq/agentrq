@@ -49,6 +49,9 @@ type Handler struct {
 	Auth      func(r *http.Request) (userID int64, err error)
 	OnShare   func(userID, workspaceID int64, origin string)
 	OnUnshare func(userID, workspaceID int64, origin string)
+	// KeptOut closes its channel once a person with a browser connected may no
+	// longer be here, which closes the socket. Optional.
+	KeptOut func(ctx context.Context, userID int64) <-chan struct{}
 	// PingPeriod defaults to 30 s.
 	PingPeriod time.Duration
 }
@@ -157,7 +160,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ws.SetPongHandler(func(string) error {
 		return ws.SetReadDeadline(time.Now().Add(pongWait))
 	})
-	go keepalive(ctx, conn, pingPeriod)
+	var keptOut <-chan struct{}
+	if h.KeptOut != nil {
+		keptOut = h.KeptOut(ctx, userID)
+	}
+	go keepalive(ctx, keptOut, conn, pingPeriod)
 
 	s := &socket{h: h, conn: conn, userID: userID, browserID: browserID}
 	for {
@@ -187,12 +194,15 @@ func (h *Handler) sendShares(ctx context.Context, conn *wsConn, userID int64) er
 	return conn.Send(Frame{Type: FrameShares, Shares: states})
 }
 
-func keepalive(ctx context.Context, conn *wsConn, every time.Duration) {
+func keepalive(ctx context.Context, keptOut <-chan struct{}, conn *wsConn, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-keptOut:
+			_ = conn.Close() // ends the read loop
 			return
 		case <-t.C:
 			if conn.ping() != nil {

@@ -7,13 +7,19 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 func newAuthenticatorTokens() TokenService {
@@ -60,7 +66,7 @@ func TestAddOnAuthenticator(t *testing.T) {
 		"root":            {root, Identity{}, refused, false, Identity{UserID: "0000000000B", Email: RootEmail, Name: "Root"}, nil},
 	} {
 		asked := false
-		a := NewAddOnAuthenticator(tokens, func(_ context.Context, token string) (Identity, error) {
+		a := NewAddOnAuthenticator(tokens, 0, func(_ context.Context, token string) (Identity, error) {
 			asked = token == tc.token
 			return tc.answer, tc.err
 		})
@@ -68,7 +74,7 @@ func TestAddOnAuthenticator(t *testing.T) {
 			t.Errorf("%s: %+v, %v, asked %v", name, got, err, asked)
 		}
 	}
-	a := NewAddOnAuthenticator(tokens, func(context.Context, string) (Identity, error) {
+	a := NewAddOnAuthenticator(tokens, 0, func(context.Context, string) (Identity, error) {
 		t.Error("asked about a token the server refuses")
 		return Identity{UserID: "0000000000A"}, nil
 	})
@@ -97,7 +103,7 @@ func TestRecheck(t *testing.T) {
 		"another account": {ada, Identity{UserID: "0000000000C"}, nil, errAnotherAccount},
 		"root":            {Identity{UserID: "0000000000B", Email: RootEmail}, Identity{}, refused, nil},
 	} {
-		a := NewAddOnAuthenticator(tokens, func(ctx context.Context, token string) (Identity, error) {
+		a := NewAddOnAuthenticator(tokens, 0, func(ctx context.Context, token string) (Identity, error) {
 			if got, err := NewAuthenticator(tokens).Authenticate(ctx, token); err != nil || got != tc.who {
 				t.Errorf("%s: asked about %+v, %v", name, got, err)
 			}
@@ -107,8 +113,99 @@ func TestRecheck(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
-	if err := NewAddOnAuthenticator(unsigned{tokens}, nil).Recheck(ctx, ada); err != errNotSessionToken {
+	if err := NewAddOnAuthenticator(unsigned{tokens}, 0, nil).Recheck(ctx, ada); err != errNotSessionToken {
 		t.Errorf("a token that cannot be signed: %v", err)
+	}
+}
+
+// Only addon.ErrNotSignedIn keeps a person out. Anything else, no answer in
+// time too, is the add-on failing, and says so.
+func TestTheAddOnFailing(t *testing.T) {
+	tokens := newAuthenticatorTokens()
+	mine, _ := tokens.CreateToken("0000000000A", "a@b.com", "A", "")
+	for name, tc := range map[string]struct {
+		answer Identity
+		err    error
+		fails  bool
+	}{
+		"kept out":        {Identity{}, fmt.Errorf("left: %w", addon.ErrNotSignedIn), false},
+		"down":            {Identity{}, errors.New("no database"), true},
+		"another account": {Identity{UserID: "0000000000C"}, nil, true},
+	} {
+		a := NewAddOnAuthenticator(tokens, 0, func(ctx context.Context, _ string) (Identity, error) {
+			if by, ok := ctx.Deadline(); !ok || time.Until(by) > askWait {
+				t.Errorf("%s: asked with no time limit", name)
+			}
+			return tc.answer, tc.err
+		})
+		if _, err := a.Authenticate(context.Background(), mine); err == nil || errors.Is(err, ErrUnavailable) != tc.fails || errors.Is(err, addon.ErrNotSignedIn) == tc.fails {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Fiber writes the next request over a token's memory. The add-on may keep it.
+func TestTheAddOnMayKeepTheToken(t *testing.T) {
+	tokens := newAuthenticatorTokens()
+	mine, _ := tokens.CreateToken("0000000000A", "a@b.com", "A", "")
+	memory := []byte(mine)
+	var kept string
+	a := NewAddOnAuthenticator(tokens, 0, func(_ context.Context, token string) (Identity, error) {
+		kept = token
+		return Identity{UserID: "0000000000A"}, nil
+	})
+	if _, err := a.Authenticate(context.Background(), unsafe.String(&memory[0], len(memory))); err != nil {
+		t.Fatal(err)
+	}
+	copy(memory, "overwritten")
+	if kept != mine {
+		t.Errorf("the token kept became %q", kept)
+	}
+}
+
+// An open connection is watched until it ends or its person is kept out. A
+// failure to read who they are, or to answer, is asked about again.
+func TestWatch(t *testing.T) {
+	tokens := newAuthenticatorTokens()
+	ada := Identity{UserID: "0000000000A", Email: "a@b.com"}
+	if NewAuthenticator(tokens).Watch(context.Background(), nil) != nil {
+		t.Error("the server's own check watches")
+	}
+	answers := []error{nil, errors.New("no database"), addon.ErrNotSignedIn}
+	reads, asked := 0, 0
+	a := NewAddOnAuthenticator(tokens, time.Millisecond, func(context.Context, string) (Identity, error) {
+		asked++
+		return ada, answers[asked-1]
+	})
+	out := a.Watch(context.Background(), func(context.Context) (Identity, error) {
+		if reads++; reads == 1 {
+			return Identity{}, errors.New("no database")
+		}
+		return ada, nil
+	})
+	select {
+	case <-out:
+		if asked != len(answers) || reads != len(answers)+1 {
+			t.Errorf("read %d times and asked %d", reads, asked)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("never told that the person is kept out")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var after atomic.Int32
+	out = a.Watch(ctx, func(context.Context) (Identity, error) { after.Add(1); return ada, errors.New("no database") })
+	cancel()
+	time.Sleep(20 * time.Millisecond)
+	n := after.Load()
+	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-out:
+		t.Error("the end of the connection was told as its person kept out")
+	default:
+	}
+	if after.Load() != n {
+		t.Error("still watching a connection that ended")
 	}
 }
 

@@ -5,7 +5,6 @@
 package machine
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 	"sync"
@@ -34,9 +33,6 @@ type Attachment struct {
 	WorkspaceID int64
 	// ViewerName is the display name the other viewers see.
 	ViewerName string
-	// KeptOut, when set, is asked while the terminal is open, and closes it
-	// once it says so.
-	KeptOut func(ctx context.Context) bool
 }
 
 // SessionLookup resolves a session to its machine, for the caller who owns the
@@ -103,9 +99,9 @@ type ViewerHandler struct {
 	// counting, which is what every test here does.
 	OnAttach func(r *http.Request, sessionID uint64, at Attachment)
 	OnDetach func(r *http.Request, sessionID uint64, at Attachment)
-
-	// askEvery is keptOutInterval in a test, which need not wait.
-	askEvery time.Duration
+	// KeptOut closes its channel once a person with a terminal open may no
+	// longer be here, which closes the terminal. Optional too.
+	KeptOut func(ctx context.Context, userID int64) <-chan struct{}
 }
 
 // ServeHTTP attaches a browser to a session.
@@ -185,7 +181,13 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	done := make(chan struct{})
 	defer close(done)
-	go h.ping(r.Context(), done, conn, ws, at.KeptOut)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	var keptOut <-chan struct{}
+	if h.KeptOut != nil {
+		keptOut = h.KeptOut(ctx, at.UserID)
+	}
+	go h.ping(done, keptOut, conn, ws)
 
 	for {
 		typ, data, err := ws.ReadMessage()
@@ -213,24 +215,16 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// keptOutInterval is how often an open terminal asks whether its person is
-// kept out.
-const keptOutInterval = 30 * time.Second
-
-func (h *ViewerHandler) ping(ctx context.Context, done <-chan struct{}, conn *viewerConn, ws *websocket.Conn, keptOut func(context.Context) bool) {
+func (h *ViewerHandler) ping(done, keptOut <-chan struct{}, conn *viewerConn, ws *websocket.Conn) {
 	t := time.NewTicker(pingPeriod)
 	defer t.Stop()
-	ask := time.NewTicker(cmp.Or(h.askEvery, keptOutInterval))
-	defer ask.Stop()
 	for {
 		select {
 		case <-done:
 			return
-		case <-ask.C:
-			if keptOut != nil && keptOut(ctx) {
-				_ = conn.Close() // ends the read loop
-				return
-			}
+		case <-keptOut:
+			_ = conn.Close() // ends the read loop
+			return
 		case <-t.C:
 			conn.mu.Lock()
 			closed := conn.closed

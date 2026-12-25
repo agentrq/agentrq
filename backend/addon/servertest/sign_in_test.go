@@ -13,13 +13,17 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/gorilla/websocket"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -49,12 +53,32 @@ func provider(email *string) http.Handler {
 // in out.
 type signer struct {
 	email string
-	out   map[int64]bool
+	host  addon.Host
+
+	mu  sync.Mutex
+	out map[int64]bool
 	// down is how it fails to answer.
 	down error
-	// asked counts the sessions it was asked about.
-	asked int
-	host  addon.Host
+	// asked is how often it was asked about each session token.
+	asked map[string]int
+}
+
+// keepOut changes whom it keeps out, and how it fails to answer.
+func (g *signer) keepOut(down error, ids ...int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.down, g.out = down, map[int64]bool{}
+	for _, id := range ids {
+		g.out[id] = true
+	}
+}
+
+// askedAbout is how often it was asked about token since the last time.
+func (g *signer) askedAbout(token string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	defer delete(g.asked, token)
+	return g.asked[token]
 }
 
 func (g *signer) addOn() addon.AddOn {
@@ -72,7 +96,12 @@ func (g *signer) addOn() addon.AddOn {
 }
 
 func (g *signer) authenticate(ctx context.Context, token string) (addon.Identity, error) {
-	g.asked++
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.asked == nil {
+		g.asked = map[string]int{}
+	}
+	g.asked[token]++
 	who, err := g.host.SignIn.Authenticate(ctx, token)
 	if err != nil {
 		return addon.Identity{}, err
@@ -245,7 +274,7 @@ func (s *Server) audited(action string) []string {
 // An add-on signs a person in through its provider, and the session it
 // started works everywhere one is read, with the add-on asked each time.
 func TestAnAddOnSignsAPersonIn(t *testing.T) {
-	g := &signer{email: "alice@example.com", out: map[int64]bool{}}
+	g := &signer{email: "alice@example.com"}
 	s := g.start(t, nil)
 	b := s.Browser()
 
@@ -270,20 +299,31 @@ func TestAnAddOnSignsAPersonIn(t *testing.T) {
 	at := s.at()
 	token := session(b)
 	for _, r := range readers {
-		g.asked = 0
-		if got := at(r.path, token); got.StatusCode != r.in || g.asked == 0 {
-			t.Errorf("%s: %d with the session, want %d; the add-on was asked %d times", r.name, got.StatusCode, r.in, g.asked)
+		if got, asked := at(r.path, token), g.askedAbout(token); got.StatusCode != r.in || asked == 0 {
+			t.Errorf("%s: %d with the session, want %d; the add-on was asked %d times", r.name, got.StatusCode, r.in, asked)
+		}
+	}
+
+	// One it cannot answer about is not taken for signed out.
+	g.keepOut(io.ErrUnexpectedEOF)
+	for _, r := range readers {
+		want := http.StatusServiceUnavailable
+		if r.out == http.StatusNotFound {
+			want = r.out // the terminal says no more
+		}
+		if got := at(r.path, token); got.StatusCode != want {
+			t.Errorf("%s: %d while the add-on fails, want %d", r.name, got.StatusCode, want)
 		}
 	}
 
 	// The add-on refuses the same session everywhere.
-	g.out[alice] = true
+	g.keepOut(nil, alice)
 	for _, r := range readers {
 		if got := at(r.path, token); got.StatusCode != r.out {
 			t.Errorf("%s: %d for a person the add-on refuses, want %d", r.name, got.StatusCode, r.out)
 		}
 	}
-	g.out[alice] = false
+	g.keepOut(nil)
 
 	// The server's own refresh and the add-on's both renew the session.
 	for _, path := range []string{"/api/v1/auth/refresh", "/api/v1/auth/refresh/again"} {
@@ -364,17 +404,16 @@ func TestOnlyASessionIsRead(t *testing.T) {
 		g := &signer{}
 		s := g.start(t, limited)
 		check(t, s)
-		g.asked = 0
 		at := s.at()
-		for _, token := range bad(s) {
+		for name, token := range bad(s) {
 			at("/api/v1/auth/user", token)
-		}
-		if g.asked != 0 {
-			t.Errorf("the add-on was asked about %d tokens the server refuses", g.asked)
+			if g.askedAbout(token) != 0 {
+				t.Errorf("the add-on was asked about %s token", name)
+			}
 		}
 		good, err := s.tokens.CreateToken(b62(alice), "", "", "")
 		s.must(err)
-		g.out = map[int64]bool{alice: true}
+		g.keepOut(nil, alice)
 		if at("/", good).Header.Get("X-RateLimit-Limit-User") != "" {
 			t.Error("the rate limiter counts a person the add-on refuses as an account")
 		}
@@ -421,10 +460,10 @@ func TestRootLoginStaysTheServers(t *testing.T) {
 			// Kept out by the add-on, were it asked.
 			var root model.User
 			s.must(s.db.First(&root, "email = ?", auth.RootEmail).Error)
-			g.out = map[int64]bool{root.ID: true}
+			g.keepOut(nil, root.ID)
 			for range 2 { // before and after a refresh
-				if got := s.at()("/api/v1/auth/user", session(b)); got.StatusCode != http.StatusOK || g.asked != 0 {
-					t.Errorf("root's session: %d, the add-on asked %d times", got.StatusCode, g.asked)
+				if got, asked := s.at()("/api/v1/auth/user", session(b)), g.askedAbout(session(b)); got.StatusCode != http.StatusOK || asked != 0 {
+					t.Errorf("root's session: %d, the add-on asked %d times", got.StatusCode, asked)
 				}
 				if res, err := b.Post(Origin+"/api/v1/auth/refresh", "", nil); err != nil || res.StatusCode != http.StatusOK {
 					t.Fatalf("root's refresh: %v %v", res, err)
@@ -456,7 +495,7 @@ func TestAPersonKeptOutLosesTheirSession(t *testing.T) {
 	}
 	signIn := func() *http.Client {
 		t.Helper()
-		g.down, g.out = nil, nil
+		g.keepOut(nil)
 		b := s.Browser()
 		res, err := b.Get(Origin + "/api/v1/auth/google/login")
 		body(t, res, err)
@@ -464,36 +503,124 @@ func TestAPersonKeptOutLosesTheirSession(t *testing.T) {
 	}
 
 	b := signIn()
-	g.down = io.ErrUnexpectedEOF
-	if got := post(b, "/refresh"); got != http.StatusInternalServerError || session(b) == "" {
+	g.keepOut(io.ErrUnexpectedEOF)
+	if got := post(b, "/refresh"); got != http.StatusServiceUnavailable || session(b) == "" {
 		t.Errorf("a refresh while the add-on fails: %d, session %q", got, session(b))
 	}
-	g.down = nil
+	g.keepOut(nil)
 	if got := post(b, "/refresh"); got != http.StatusOK {
 		t.Errorf("a refresh once it answers again: %d", got)
 	}
-	g.out = map[int64]bool{alice: true}
+	g.keepOut(nil, alice)
 	for range 2 {
 		if got := post(b, "/refresh"); got != http.StatusUnauthorized || session(b) != "" {
 			t.Errorf("a refresh of a person kept out: %d, session %q", got, session(b))
 		}
 	}
-	g.out = nil
+	g.keepOut(nil)
 	if got := post(b, "/refresh"); got != http.StatusUnauthorized {
 		t.Errorf("the ended session was renewed: %d", got)
 	}
 
 	for name, keep := range map[string]func(){
-		"kept out": func() { g.out = map[int64]bool{alice: true} },
-		"failing":  func() { g.down = io.ErrUnexpectedEOF },
+		"kept out": func() { g.keepOut(nil, alice) },
+		"failing":  func() { g.keepOut(io.ErrUnexpectedEOF) },
 	} {
 		b := signIn()
 		keep()
 		if got := post(b, "/logout"); got != http.StatusNoContent || session(b) != "" {
 			t.Errorf("%s: signing out answered %d, session %q", name, got, session(b))
 		}
-		if got := post(b, "/logout"); got != http.StatusUnauthorized {
+		if got := post(b, "/logout"); got != http.StatusNoContent {
 			t.Errorf("%s: signing out twice answered %d", name, got)
+		}
+	}
+
+	// Signing out ends a session whose access token has expired: its refresh
+	// cookie goes with it.
+	b = signIn()
+	origin, _ := url.Parse(Origin)
+	b.Jar.SetCookies(origin, []*http.Cookie{{Name: "at", MaxAge: -1, Path: "/"}})
+	if got := post(b, "/logout"); got != http.StatusNoContent {
+		t.Errorf("signing out with no access token answered %d", got)
+	}
+	if got := post(b, "/refresh"); got != http.StatusUnauthorized {
+		t.Errorf("a refresh after it: %d", got)
+	}
+}
+
+// What a person has open is closed once the add-on keeps them out, and not
+// while it only fails: an event stream, a terminal and the Chrome extension.
+func TestAPersonKeptOutLosesWhatTheyHaveOpen(t *testing.T) {
+	const daemon = "machine-token"
+	g := &signer{email: "alice@example.com"}
+	s := g.start(t, nil)
+	s.must(s.db.Model(&model.Machine{}).Where("id = ?", machineID).Update("token_hash", machine.HashSecret(daemon)).Error)
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	cookie, err := s.tokens.CreateToken(b62(alice), "alice@example.com", "Alice", "")
+	s.must(err)
+	ticket := func(path string) string {
+		t.Helper()
+		_, text := s.Call(alice, http.MethodPost, path, "")
+		var got struct{ Ticket string }
+		if json.Unmarshal([]byte(text), &got) != nil || got.Ticket == "" {
+			t.Fatalf("%s: %s", path, text)
+		}
+		return url.QueryEscape(got.Ticket)
+	}
+	dial := func(path string, h http.Header) *websocket.Conn {
+		t.Helper()
+		ws, res, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1"+path, h)
+		if err != nil {
+			t.Fatalf("%s: %v %v", path, res, err)
+		}
+		t.Cleanup(func() { ws.Close() })
+		return ws
+	}
+	// ended is closed when next fails: the connection is over.
+	ended := func(next func() error) <-chan struct{} {
+		over := make(chan struct{})
+		go func() {
+			defer close(over)
+			for next() == nil {
+			}
+		}()
+		return over
+	}
+	reads := func(ws *websocket.Conn) func() error {
+		return func() error { _, _, err := ws.ReadMessage(); return err }
+	}
+
+	dial("/daemon/connect", http.Header{"Authorization": {"Bearer " + daemon}})
+	terminal := "/sessions/" + b62(sessionID) + "/terminal"
+	r, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/events/stream", nil)
+	s.must(err)
+	r.AddCookie(&http.Cookie{Name: "at", Value: cookie})
+	stream, err := (&http.Client{Transport: &http.Transport{}}).Do(r)
+	s.must(err)
+	defer stream.Body.Close()
+	open := map[string]<-chan struct{}{
+		"the event stream": ended(func() error { _, err := stream.Body.Read(make([]byte, 1<<10)); return err }),
+		"the terminal":     ended(reads(dial(terminal+"?ticket="+ticket(terminal+"/ticket"), nil))),
+		"the extension":    ended(reads(dial("/browser/connect?browser=b1&ticket="+ticket("/browser/ticket"), nil))),
+	}
+
+	g.keepOut(io.ErrUnexpectedEOF)
+	time.Sleep(300 * time.Millisecond) // it is asked every 50 ms
+	for name, over := range open {
+		select {
+		case <-over:
+			t.Errorf("%s closed while the add-on failed", name)
+		default:
+		}
+	}
+	g.keepOut(nil, alice)
+	for name, over := range open {
+		select {
+		case <-over:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s is still open for a person kept out", name)
 		}
 	}
 }
@@ -557,6 +684,7 @@ func TestTheLoginPageOffersTheAddOnsProviders(t *testing.T) {
 // What the add-on cannot do: finish a sign-in another browser started, or
 // make itself root.
 func TestWhatAnAddOnsSignInRefuses(t *testing.T) {
+	audit.ResetRefusalLimits()
 	g := &signer{email: "alice@example.com"}
 	s := g.start(t, nil)
 

@@ -7,12 +7,14 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -45,10 +47,6 @@ func checkAddOnAuthn(a addon.AddOn, authn *addon.Authn) error {
 	return nil
 }
 
-// errSignInClosed keeps people out while the add-on that signs them in cannot
-// run. It is not addon.ErrNotSignedIn, so their sessions are there when it can.
-const errSignInClosed err = "the add-on that signs people in is not running"
-
 // addOnAuthn is the add-on that signs people in; nil when the server does. One
 // that is on but could not be built still takes the server's place, with root
 // alone let in: falling back would let in the people it keeps out.
@@ -63,7 +61,7 @@ func addOnAuthn(c config.Service, built []builtAddOn) *addon.Authn {
 			zlog.Warn().Str("addon", a.Name).Msg("[app] only root can sign in: the add-on that signs people in is on but not running. Turn it off for the server's own sign-in")
 			return &addon.Authn{
 				Routes:       func(fiber.Router) {},
-				Authenticate: func(context.Context, string) (addon.Identity, error) { return addon.Identity{}, errSignInClosed },
+				Authenticate: func(context.Context, string) (addon.Identity, error) { return addon.Identity{}, addon.ErrNotSignedIn },
 				LoginPage:    func(context.Context) addon.LoginPage { return addon.LoginPage{} },
 			}
 		}
@@ -72,12 +70,13 @@ func addOnAuthn(c config.Service, built []builtAddOn) *addon.Authn {
 }
 
 // newAuthenticator says who a session stands for: the server's own check, and
-// then the add-on that signs people in, when there is one.
-func newAuthenticator(tokens auth.TokenService, a *addon.Authn) auth.Authenticator {
+// then the add-on that signs people in, when there is one, asked again every
+// recheckEvery about a connection that stays open.
+func newAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery time.Duration) auth.Authenticator {
 	if a == nil {
 		return auth.NewAuthenticator(tokens)
 	}
-	return auth.NewAddOnAuthenticator(tokens, func(ctx context.Context, token string) (auth.Identity, error) {
+	return auth.NewAddOnAuthenticator(tokens, recheckEvery, func(ctx context.Context, token string) (auth.Identity, error) {
 		id, err := a.Authenticate(ctx, token)
 		if err != nil {
 			return auth.Identity{}, err
@@ -87,6 +86,20 @@ func newAuthenticator(tokens auth.TokenService, a *addon.Authn) auth.Authenticat
 			Email: id.Email, Name: id.Name, Picture: id.Picture,
 		}, nil
 	})
+}
+
+// keptOut watches over an account's open connection, and closes the channel
+// once the add-on that signs people in keeps the account out. The account is
+// read each time: a ticket names it by id alone, and root is known by address.
+func keptOut(authn auth.Authenticator, accounts interface {
+	FindUserByID(ctx context.Context, id int64) (entity.User, error)
+}) func(ctx context.Context, userID int64) <-chan struct{} {
+	return func(ctx context.Context, userID int64) <-chan struct{} {
+		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) {
+			u, err := accounts.FindUserByID(ctx, userID)
+			return auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}, err
+		})
+	}
 }
 
 func toAddOnIdentity(id auth.Identity) addon.Identity {
