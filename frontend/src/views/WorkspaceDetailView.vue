@@ -194,7 +194,7 @@
                   started again rather than set up anew. -->
              <CopyField v-if="offlineMachine" data-test="start-machine-again"
                class="w-full max-w-[420px] text-left" :value="SERVE_COMMAND" label="Start agentrqd" wrap
-               copy-label="Copy command" @copied="notifySuccess('Command copied')" />
+               copy-label="Copy command" />
              <router-link v-else-if="noMachine" to="/machines" data-test="set-up-machine"
                :class="['w-full max-w-[420px]', PRIMARY_BUTTON]">
                Set up a machine

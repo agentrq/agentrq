@@ -9,7 +9,7 @@ import { useTaskOptions } from './useTaskOptions'
 import { useClearContext } from './useClearContext'
 import { withClock } from './useTimeFormat'
 import { useToasts } from './useToasts'
-import { writeClipboard } from './useMarkdownLinks'
+import { showCopied, writeClipboard } from './useMarkdownLinks'
 import { isSupervisor } from '../stores/workspaceStore'
 
 /**
@@ -265,7 +265,7 @@ export function onPanoImageClick(event, { serverOrigin, copyText, notify, copyIm
       if (copying) {
         try {
           await copying
-          notify.success('Image copied')
+          showCopied(button)
           return
         } catch {
           await copyText(href)
@@ -274,7 +274,7 @@ export function onPanoImageClick(event, { serverOrigin, copyText, notify, copyIm
         }
       }
       await copyText(href)
-      notify.success('Link copied')
+      showCopied(button)
     } catch (err) {
       notify.error(err.message || 'Could not copy')
     }
@@ -283,8 +283,8 @@ export function onPanoImageClick(event, { serverOrigin, copyText, notify, copyIm
 
 /** The click handler a doc page gives its body, with the app's clipboard and toasts. */
 export function usePanoImageClick(serverOrigin) {
-  const { notifySuccess, notifyError, notifyInfo } = useToasts()
-  const notify = { success: notifySuccess, error: notifyError, info: notifyInfo }
+  const { notifyError, notifyInfo } = useToasts()
+  const notify = { error: notifyError, info: notifyInfo }
   const copyText = (text) => writeClipboard(text, { bridge: window.agentrq?.clipboard, clipboard: navigator.clipboard })
   return (event) => onPanoImageClick(event, { serverOrigin, copyText, notify })
 }

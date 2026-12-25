@@ -19,6 +19,7 @@ import { ACTIONS, CANCEL_BUTTON, FORM_CARD, HELP, LABEL, PRIMARY_BUTTON, fieldCl
 import { focusFirstInvalid, formKeyAction, submitHint } from '../utils/forms'
 import { noAutofill } from '../utils/secretFields'
 import ChoiceCards from './ChoiceCards.vue'
+import CopiedIcon from './CopiedIcon.vue'
 import FormField from './FormField.vue'
 import HookIcon from './HookIcon.vue'
 import SegmentedControl from './SegmentedControl.vue'
@@ -228,7 +229,7 @@ const INLINE_BUTTON = 'inline-flex items-center justify-center gap-1.5 px-3 text
                     @click="generate(input)">Generate</button>
                   <button v-if="values[input.name]" type="button" :data-test="`reg-copy-${input.name}`" :class="INLINE_BUTTON" class="flex-1 sm:flex-none py-2.5 min-w-[5.5rem]"
                     @click="copySecret(input)">
-                    <svg v-if="copied === input.name" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z" clip-rule="evenodd" /></svg>
+                    <CopiedIcon v-if="copied === input.name" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     <span aria-live="polite">{{ copied === input.name ? 'Copied' : 'Copy' }}</span>
                   </button>
                 </div>

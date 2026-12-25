@@ -425,7 +425,6 @@ function confirmSession() {
             label="Start agentrqd"
             wrap
             copy-label="Copy command"
-            @copied="notifySuccess('Command copied')"
           />
         </div>
 

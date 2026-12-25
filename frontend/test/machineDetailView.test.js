@@ -470,7 +470,7 @@ describe('MachineDetailView: an offline machine', () => {
       panel.querySelector('button[aria-label="Copy command"]').click()
       await settle()
       expect(writeText).toHaveBeenCalledWith('agentrqd serve')
-      expect(useToasts().toasts.value.at(-1)).toMatchObject({ message: 'Command copied', type: 'success' })
+      expect(panel.querySelector('button').getAttribute('aria-label')).toBe('Copied')
 
       stream.handler({ type: 'machine.updated', payload: { id: 'm1', version: '0.9.5', online: true } })
       await settle()

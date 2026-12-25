@@ -278,6 +278,11 @@ a.pano-assignee { cursor: pointer; }
 /* Inline code gets the same button. Its chip sits a little below the text, so
    the icon drops to the chip's centre rather than the text's. */
 .md-body .md-copy-inline-code { vertical-align: -0.2em; }
+/* A copy button that just copied (showCopied) shows CopiedIcon's double check
+   in its icon's place: drawn here, so the button's own nodes stay as they are. */
+[data-just-copied] > svg { background: #22c55e; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 7 17l-5-5'/%3E%3Cpath d='m22 10-7.5 7.5L13 16'/%3E%3C/svg%3E") center / contain no-repeat; }
+[data-just-copied] > svg > * { display: none; }
+.md-body .md-copy-link[data-just-copied] { opacity: 1; }
 .md-body strong { font-weight: 700; }
 .md-body em { font-style: italic; }
 .md-body hr { border: none; border-top: 1px solid #e5e7eb; margin: 0.85em 0; }
