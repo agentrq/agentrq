@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
 // Two rows beside the blocks, encrypted like them, which are no block: they
@@ -44,13 +45,66 @@ type adopted struct {
 	Own    bool `json:"own,omitempty"`
 }
 
-// adopt brings each setting an add-on takes over, and has not made its own,
+// adoptAll adopts, for each add-on's block, the settings it takes over, but
+// for those its add-on refuses: copied, they would stop every start, and the
+// admin page with it. They keep the value they have, and are tried again at
+// the next start. It reports the adoptions that changed a block, and why each
+// refused one was.
+func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted) (moved []Adoption, refused map[string]error) {
+	refused = map[string]error{}
+	try := func(adopts []Adoption) error {
+		block := adopts[0].Block
+		before, stateBefore := blocks[block], maps.Clone(state[block])
+		m := adopt(adopts, blocks, aside, was, yaml, state)
+		if len(m) > 0 && c.checkAddOn != nil {
+			if err := c.checkAddOn(block, c.overlaid(blocks)); err != nil {
+				blocks[block], state[block] = before, stateBefore
+				if stateBefore == nil {
+					delete(state, block)
+				}
+				return err
+			}
+		}
+		moved = append(moved, m...)
+		return nil
+	}
+	tried := map[string]bool{}
+	for _, a := range c.adopts {
+		if tried[a.Block] {
+			continue
+		}
+		tried[a.Block] = true
+		// Together first, as one may need another; then one by one.
+		of := slices.DeleteFunc(slices.Clone(c.adopts), func(b Adoption) bool { return b.Block != a.Block })
+		if try(of) == nil {
+			continue
+		}
+		for _, one := range of {
+			if err := try([]Adoption{one}); err != nil {
+				refused[one.Block+"."+strings.Join(one.To, ".")] = err
+			}
+		}
+	}
+	return moved, refused
+}
+
+// overlaid is the config with blocks laid over yaml's, which was read before.
+func (c *controller) overlaid(blocks map[string]map[string]any) config.Service {
+	vals := map[string][]byte{}
+	for _, key := range c.keys() {
+		vals[key], _ = json.Marshal(blocks[key])
+	}
+	svc, _ := config.Overlay(c.base, vals)
+	return svc
+}
+
+// adopt brings each setting of adopts that the add-on has not made its own
 // up to its source in blocks or, where the server no longer has it, in aside.
 // was are the add-ons' blocks as they were stored, yaml as yaml has them. It
 // reports the adoptions that changed a block.
-func (c *controller) adopt(blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted) []Adoption {
+func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted) []Adoption {
 	var moved []Adoption
-	for _, a := range c.adopts {
+	for _, a := range adopts {
 		to := strings.Join(a.To, ".")
 		st, known := state[a.Block][to]
 		src, ok := source(blocks[a.FromBlock], aside[a.FromBlock], a.From)
@@ -102,6 +156,25 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 		}
 		return c.changedRow(nil, stored, adoptedKey, state), nil
 	})
+}
+
+// rollBackAdoptions gives state what the adoptions into block had copied in a
+// version, old and then, that is put back: its settings go on following their
+// source if they did then. One the add-on has made its own stays so.
+func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted, block string, old map[string]any) {
+	for _, a := range c.adopts {
+		to := strings.Join(a.To, ".")
+		if _, put := at(old, a.To); a.Block != block || !put || state[block][to].Own {
+			continue
+		}
+		next := map[string]adopted{}
+		maps.Copy(next, state[block])
+		delete(next, to)
+		if st, ok := then[block][to]; ok {
+			next[to] = st
+		}
+		state[block] = next
+	}
 }
 
 // adoptions reads the adoptedKey row.

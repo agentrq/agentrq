@@ -100,7 +100,16 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 	if err != nil {
 		return nil, fmt.Errorf("config version %d %w: %w", rq.Version, errHistoryUnread, err)
 	}
+	then, err := adoptions(was)
+	if err != nil {
+		return nil, fmt.Errorf("config version %d %w: %w", rq.Version, errHistoryUnread, err)
+	}
 	rows, stored, err := c.stored(ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, _ := c.decrypt(rows) // stored did already
+	state, err := adoptions(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +127,7 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 			return nil, err
 		}
 		old, _ := decodeObject(val)
+		c.rollBackAdoptions(state, then, key, old)
 		current := map[string]any{}
 		if val, ok := stored[key]; ok {
 			current, _ = decodeObject(val)
@@ -144,6 +154,9 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 	}
 	if err != nil {
 		return nil, &entity.AppConfigurationError{Message: err.Error()}
+	}
+	if _, ok := raw[adoptedKey]; ok {
+		changed = c.changedRow(changed, raw, adoptedKey, state)
 	}
 	if err := c.replace(ctx, rows, changed, rq.AdminID, reason); err != nil {
 		return nil, err

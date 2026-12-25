@@ -132,10 +132,18 @@ func checkAddOns(c config.Service) error {
 		if err := checkFilesLike(a); err != nil {
 			return err
 		}
-		if a.Check != nil {
-			if err := a.Check(c); err != nil {
-				return err
-			}
+		if err := checkAddOnBlock(a.Block, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkAddOnBlock is the own check of the add-on that reads block.
+func checkAddOnBlock(block string, c config.Service) error {
+	for _, a := range addon.Registered() {
+		if a.Block == block && a.Check != nil {
+			return a.Check(c)
 		}
 	}
 	return nil

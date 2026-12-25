@@ -71,9 +71,11 @@
  *   after the server's own, given `config`, `redirect` (where to go after,
  *   checked, or null), `region` (the id signed up in, or undefined) and
  *   `signUp`.
- * - `adminConfig`: `{ features, sections, help }` for the server config's
+ * - `adminConfig`: `{ features, sections, help, like }` for the server config's
  *   blocks: `features` are listed under Features, `sections[block]` is
  *   `{ off, sections: [{ title, help, keys }] }`, `help[path]` a line of help.
+ *   `like[path]` names the server's own setting one is edited like, with its
+ *   list editor, callback URLs and help: for a setting it takes over.
  *   Every bundled add-on's, on or off: the admin turns it on there.
  * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
  * - `triggerTargets`: where else an event's trigger may create its work, see
@@ -223,6 +225,7 @@ export function adminConfig(all = registeredAddOns()) {
     features: parts.flatMap((c) => c.features ?? []),
     sections: Object.assign({}, ...parts.map((c) => c.sections ?? {})),
     help: Object.assign({}, ...parts.map((c) => c.help ?? {})),
+    like: Object.assign({}, ...parts.map((c) => c.like ?? {})),
   }
 }
 

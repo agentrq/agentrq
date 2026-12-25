@@ -75,7 +75,9 @@ export const boards = {
         ],
       },
     },
+    like: { 'boards.providers': 'auth.oauth2Providers', 'boards.google': 'auth.google' },
     help: {
+      'boards.google.clientId': 'The boards\' own client.',
       boards: 'Boards for teams.',
       'boards.enabled': 'Lets teams have boards.',
       'boards.maxPerTeam': 'The most boards one team may have. 0 is no cap.',

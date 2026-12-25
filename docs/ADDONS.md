@@ -52,7 +52,11 @@ func init() {
   add-on on, the block is the add-on's own and is never copied over again,
   even while it is off. A setting a release drops is set aside, encrypted, and
   is adopted from there too: by a server that skipped the releases in between,
-  or that links the add-on later. It also stays in the database for an older
+  or that links the add-on later. A value `Check` refuses is not taken over,
+  and the log says so: the add-on keeps the one it has, and the server starts.
+  In the web app's part, `adminConfig.like` has such a setting edited as the
+  server's own is: `{ 'authn.oauth2Providers': 'auth.oauth2Providers' }`.
+  A setting dropped also stays in the database for an older
   release: going back to one signs in with what an admin saved, and a change
   made there is adopted at the next upgrade, until the add-on has been on. Only
   a release from before the setting existed drops it: a later one then fills it
@@ -309,7 +313,9 @@ drawn.
 pages, after the server's own buttons; the root token form and the admins'
 page stay the server's. Nobody is signed in there, so the app cannot tell
 which add-ons are on: `offered(config)` says whether the add-on has a way in,
-from the server's public answer to `GET /api/v1/auth/config`. `component` is
+from the server's public answer to `GET /api/v1/auth/config`. An add-on can't
+add to that answer yet, nor serve a route to someone signed out, so for now a
+button can only follow what the server says of itself. `component` is
 given that `config`, `redirect` (where to go after, already checked, or null),
 `region` (the id of the region signed up in, if any) and `signUp`.
 

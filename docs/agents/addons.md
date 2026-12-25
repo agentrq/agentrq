@@ -21,6 +21,9 @@ are in agentrq-pro.
 - **What it `Adopts` is its own only once a server listened with it built**
   (`recordAddOnsOn`), not when `enabled` is saved: an unlicensed add-on, or a
   start that failed, left sign-in on the old settings, which must still count.
+- **An adopted value the add-on's `Check` refuses is skipped, not stored**
+  (`adoptAll`): stored, it stops every start, and the admin page with it. That
+  `Check` runs in `Load`'s transaction, so it must never read the database.
 - **The login page's `signIn` slot never asks which add-ons are on**: that
   list is the signed-in user's. `offered` reads `/auth/config` instead.
 - **Build runs only when it is on**, at start: the config is read once, so

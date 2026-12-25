@@ -95,6 +95,10 @@ type (
 		AddOns map[string]entity.AppConfigurationAddOn
 		// Adopts are the settings the add-ons take over, in or out of use.
 		Adopts []Adoption
+		// CheckAddOn, if set, refuses a config the add-on reading block would
+		// not start with. Unlike Check it runs in a transaction, so it never
+		// reads the database.
+		CheckAddOn func(block string, next config.Service) error
 		// AppURL, if set, is the web app's address under a config.
 		AppURL func(config.Service) string
 		// SignInURLs, if set, are the web app's addresses a sign-in finishes
@@ -117,6 +121,9 @@ type (
 		check  func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
 		adopts []Adoption
+		// checkAddOn is Params.CheckAddOn.
+		checkAddOn func(string, config.Service) error
+
 		appURL func(config.Service) string
 		signIn func(config.Service) []string
 		defURL func(config.Service) (string, bool)
@@ -129,7 +136,7 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, adopts: p.Adopts, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
+	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, adopts: p.Adopts, checkAddOn: p.CheckAddOn, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -209,7 +216,7 @@ func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfigu
 		}
 		blocks[key] = reconcile(was[key], yaml[key])
 	}
-	moved := c.adopt(blocks, aside, was, yaml, state)
+	moved, refused := c.adoptAll(blocks, aside, was, yaml, state)
 
 	var changed []model.AppConfiguration
 	var logs []func()
@@ -228,6 +235,11 @@ func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfigu
 		logs = append(logs, func() {
 			zlog.Info().Str("block", a.Block).Str("setting", strings.Join(a.To, ".")).Str("from", a.FromBlock+"."+strings.Join(a.From, ".")).
 				Msg("config: the add-on's block took a setting over")
+		})
+	}
+	for setting, err := range refused {
+		logs = append(logs, func() {
+			zlog.Warn().Err(err).Str("setting", setting).Msg("config: the add-on refuses the setting it would take over: it keeps the one it has")
 		})
 	}
 	if len(aside) > 0 {

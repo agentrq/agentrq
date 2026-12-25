@@ -341,6 +341,45 @@ func TestAnAddOnFollowsTheProvidersUntilItHasBeenOn(t *testing.T) {
 	})
 }
 
+// What the add-on refuses to start with is not taken over, since the server
+// would never start again, nor its admin page with it: the add-on keeps what
+// it has of that one, takes the others, and takes it too once it is mended.
+func TestASettingTheAddOnRefusesNeverStopsTheServer(t *testing.T) {
+	a := signInAddOn()
+	a.Check = func(c addon.Config) error {
+		var p providers
+		if err := c.Populate("authn", &p); err != nil || (p.Google.ClientID == "") != (p.Google.ClientSecret == "") {
+			return fmt.Errorf("authn.google needs both, %v", err)
+		}
+		return nil
+	}
+	linked := []addon.AddOn{a}
+	onEachDatabase(t, func(u *upgrade) {
+		u.start(bundledConfig, linked, func(cfg Config) {
+			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
+		})
+		const others = "google env-id/env-secret github gh-id/gh-secret okta/okta-secret"
+		var first []model.AppConfiguration
+		u.start(bundledConfig, linked, func(cfg Config) {
+			if err := checkAddOns(cfg.ConfigSvc); err != nil {
+				u.t.Errorf("the server would not start: %v", err)
+			}
+			u.want(cfg, "authn", others)
+			first = u.rows(cfg)
+		})
+		if !strings.Contains(u.log.String(), `"setting":"authn.google"`) {
+			u.t.Errorf("the log does not name it:\n%s", u.log)
+		}
+		u.start(bundledConfig, linked, func(cfg Config) {
+			if !slices.Equal(u.rows(cfg), first) {
+				u.t.Error("the next start wrote to the config")
+			}
+			u.save(cfg, "auth", savedAuth)
+		})
+		u.start(withoutProviders, linked, func(cfg Config) { u.want(cfg, "authn", fromAdmin) })
+	})
+}
+
 // Two instances starting at once on the release that drops the providers
 // both run with them, and leave the rows one start would.
 func TestTwoInstancesStartingTogetherAdoptOnce(t *testing.T) {

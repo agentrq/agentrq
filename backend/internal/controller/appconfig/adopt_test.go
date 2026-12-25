@@ -218,6 +218,112 @@ func TestADroppedSettingStaysInItsRowUnread(t *testing.T) {
 	unread("after a rollback", "false")
 }
 
+// A setting that followed its source in a version goes on following it once
+// that version is put back; one an admin had edited by then is an edit again,
+// and one the add-on has made its own since stays its own.
+func TestARollbackPutsBackWhatFollowed(t *testing.T) {
+	ctx := context.Background()
+	rollback := func(t *testing.T, c Controller, version int64) {
+		t.Helper()
+		if _, err := c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Version: version, Reason: "why"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const google = `{"google":{"clientId":"%s","clientSecret":null}}`
+	for name, tc := range map[string]struct {
+		do   func(t *testing.T, c Controller)
+		want string
+	}{
+		"it follows again": {func(t *testing.T, c Controller) {
+			mustSave(t, c, "auth", fmt.Sprintf(google, "b"))
+			mustSave(t, c, "auth", fmt.Sprintf(google, "c")) // version 2 has b, and authn yaml's
+			mustLoad(t, c)
+			rollback(t, c, 2)
+		}, `"clientId":"b"`},
+		"an edit is one again": {func(t *testing.T, c Controller) {
+			mustSave(t, c, "authn", fmt.Sprintf(google, "mine"))
+			mustSave(t, c, "authn", fmt.Sprintf(google, "yaml")) // version 2 has mine
+			mustSave(t, c, "auth", fmt.Sprintf(google, "b"))
+			mustLoad(t, c)
+			rollback(t, c, 2)
+		}, `"clientId":"mine"`},
+		"its own stays so": {func(t *testing.T, c Controller) {
+			mustSave(t, c, "authn", `{"enabled":true,"google":{"clientId":"yaml","clientSecret":null}}`)
+			if err := c.AddOnsOn(ctx, []string{"authn"}); err != nil {
+				t.Fatal(err)
+			}
+			rollback(t, c, 1)
+			mustSave(t, c, "auth", fmt.Sprintf(google, "b"))
+		}, `"clientId":"yaml"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testDB(t)
+			c := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+			mustLoad(t, c)
+			tc.do(t, c)
+			mustLoad(t, c)
+			if got := plainRows(t, db)["authn"]; !strings.Contains(got, tc.want) {
+				t.Errorf("authn = %s, want %s", got, tc.want)
+			}
+		})
+	}
+
+	// A version from before the add-on adopted anything holds yaml's value,
+	// or an edit; and one from before the block had the setting changes none.
+	for name, tc := range map[string]struct{ block, saved, want string }{
+		"yaml's then":      {authnBlock, `{"enabled":true,"google":{"clientId":"env","clientSecret":null}}`, `"clientId":"next"`},
+		"edited then":      {authnBlock, `{"enabled":true,"google":{"clientId":"mine","clientSecret":null}}`, `"clientId":"mine"`},
+		"not there at all": {"\nauthn:\n  enabled: false\n", `{"enabled":true}`, `"clientId":"next"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testDB(t)
+			before := adopting(t, db, withGoogle+tc.block)
+			mustLoad(t, before)
+			mustSave(t, before, "authn", tc.saved)
+			mustSave(t, before, "authn", `{"enabled":false}`) // version 2 has saved
+			c := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+			mustLoad(t, c)
+			rollback(t, c, 2)
+			mustSave(t, c, "auth", fmt.Sprintf(google, "next"))
+			mustLoad(t, c)
+			if got := plainRows(t, db)["authn"]; !strings.Contains(got, tc.want) || !strings.Contains(got, `"enabled":true`) {
+				t.Errorf("authn = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// Settings the add-on accepts only together go over together, and one it
+// refuses on its own leaves no trace of an adoption.
+func TestAnAddOnsCheckSeesTheAdoptedSettings(t *testing.T) {
+	db := testDB(t)
+	c := adopting(t, db, withGoogle+authnBlock,
+		Adoption{FromBlock: "auth", From: []string{"google", "clientId"}, Block: "authn", To: []string{"google", "clientId"}},
+		Adoption{FromBlock: "auth", From: []string{"google", "clientSecret"}, Block: "authn", To: []string{"google", "clientSecret"}}).(*controller)
+	c.checkAddOn = func(block string, next config.Service) error {
+		var b struct {
+			Google struct {
+				ID     string `yaml:"clientId"`
+				Secret string `yaml:"clientSecret"`
+			}
+		}
+		if err := next.Populate(block, &b); err != nil || (b.Google.ID == "env") != (b.Google.Secret == "") {
+			return fmt.Errorf("both or neither, %v", err)
+		}
+		return nil
+	}
+	mustLoad(t, c)
+	rows := plainRows(t, db)
+	if !strings.Contains(rows["authn"], `"clientId":"env"`) || strings.Contains(rows[adoptedKey], `"yaml"`) {
+		t.Errorf("authn = %s, adopted = %s", rows["authn"], rows[adoptedKey])
+	}
+	mustSave(t, c, "auth", `{"google":{"clientId":"next","clientSecret":"s"}}`)
+	mustLoad(t, c)
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"next","clientSecret":"s"`) {
+		t.Errorf("authn = %s", got)
+	}
+}
+
 // The rows beside the blocks are no blocks: not listed, not in the config,
 // and an admin's save and rollback leave them as they are.
 func TestTheSetAsideRowIsNoBlock(t *testing.T) {
@@ -273,6 +379,21 @@ func TestAnAdoptedRowThatCannotBeRead(t *testing.T) {
 	}
 	if err := c.AddOnsOn(ctx, []string{"authn"}); err == nil || !strings.Contains(err.Error(), "cannot decrypt it") {
 		t.Errorf("AddOnsOn: %v", err)
+	}
+}
+
+func TestARollbackNeedsTheAdoptionsItCanRead(t *testing.T) {
+	db := testDB(t)
+	c := adopting(t, db, withGoogle+authnBlock, adoptGoogle).(*controller)
+	mustLoad(t, c)
+	mustSave(t, c, "auth", `{"google":{"clientId":"b"}}`)
+	row := c.row(adoptedKey, map[string]any{"authn": "text"})
+	db.Save(&row)
+	mustSave(t, c, "auth", `{"google":{"clientId":"c"}}`)
+	for version, want := range map[int64]string{1: "config _adopted: ", 2: "config version 2 cannot be read: config _adopted: "} {
+		if _, err := c.Rollback(context.Background(), entity.RollbackAppConfigurationRequest{Version: version, Reason: "why"}); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("Rollback to %d: %v", version, err)
+		}
 	}
 }
 
