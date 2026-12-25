@@ -6,10 +6,16 @@ package servertest
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
@@ -31,6 +38,7 @@ import (
 const (
 	acme       = 77 // Alice's organization
 	idHost     = "id.example.com"
+	pushHost   = "push.example.com"
 	rootToken  = "root-secret"
 	rootSignIn = `{"rootToken":"` + rootToken + `"}`
 )
@@ -59,6 +67,8 @@ type signer struct {
 	out map[int64]bool
 	// down is how it fails to answer.
 	down error
+	// push is told of each push notification sent to pushHost.
+	push chan struct{}
 	// asked is how often it was asked about each session token.
 	asked map[string]int
 }
@@ -170,7 +180,13 @@ func (g *signer) routes(r fiber.Router) {
 
 func (g *signer) start(t *testing.T, config map[string]string) *Server {
 	t.Helper()
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}, Config: config, Hosts: map[string]http.Handler{idHost: provider(&g.email)}})
+	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}, Config: config, Hosts: map[string]http.Handler{
+		idHost: provider(&g.email),
+		pushHost: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			g.push <- struct{}{}
+			w.WriteHeader(http.StatusCreated)
+		}),
+	}})
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
 	s.AddWorkspace(api, alice, "api")
@@ -659,6 +675,107 @@ func TestAPersonKeptOutLosesWhatTheyHaveOpen(t *testing.T) {
 			t.Errorf("%s is still open for a person kept out", name)
 		}
 	}
+}
+
+// A person kept out is told nothing more of what their agents do, by push or by
+// email, and still is while the add-on only fails.
+func TestAPersonKeptOutIsSentNothing(t *testing.T) {
+	private, public, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mails, port := mailbox(t)
+	g := &signer{email: "alice@example.com", push: make(chan struct{}, 10)}
+	s := g.start(t, map[string]string{
+		"smtp":    fmt.Sprintf("{enabled: true, host: 127.0.0.1, port: %d, username: u, password: p, from: hi@example.com}", port),
+		"webPush": fmt.Sprintf("{vapidPublicKey: %s, vapidPrivateKey: %s, subscriber: hi@example.com}", public, private),
+	})
+	s.must(s.db.Model(&model.Workspace{}).Where("id = ?", api).Update("notification_settings", `{"taskCreated":true,"channels":["email"]}`).Error)
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	s.must(err)
+	s.must(s.db.Create(&model.PushSubscription{
+		ID: 1, UserID: alice, WorkspaceID: api, Endpoint: "https://" + pushHost + "/alice", Types: "task_create",
+		P256dh: base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), Auth: base64.RawURLEncoding.EncodeToString(make([]byte, 16)),
+	}).Error)
+
+	agent := s.Agent(alice, api)
+	// told is whether a task the agent makes reaches its owner, both ways.
+	told := func(title string, wait time.Duration) (mailed, pushed bool) {
+		t.Helper()
+		if text, refused := agent.Tool("task", "create", map[string]any{"title": title, "body": "b"}); refused {
+			t.Fatalf("%s: %s", title, text)
+		}
+		over := time.After(wait)
+		for !mailed || !pushed {
+			select {
+			case m := <-mails:
+				mailed = mailed || strings.Contains(m, title)
+			case <-g.push:
+				pushed = true
+			case <-over:
+				return mailed, pushed
+			}
+		}
+		return mailed, pushed
+	}
+	if mailed, pushed := told("first", 10*time.Second); !mailed || !pushed {
+		t.Fatalf("someone signed in: mailed %v, pushed %v", mailed, pushed)
+	}
+	g.keepOut(nil, alice)
+	if mailed, pushed := told("second", time.Second); mailed || pushed {
+		t.Errorf("someone kept out: mailed %v, pushed %v", mailed, pushed)
+	}
+	g.keepOut(io.ErrUnexpectedEOF)
+	if mailed, pushed := told("third", 10*time.Second); !mailed || !pushed {
+		t.Errorf("while the add-on fails: mailed %v, pushed %v", mailed, pushed)
+	}
+}
+
+// mailbox is a mail server that takes whatever is sent to it.
+func mailbox(t *testing.T) (mails <-chan string, port int) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	got := make(chan string, 10)
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				c := textproto.NewConn(conn)
+				_ = c.PrintfLine("220 ready")
+				for {
+					line, err := c.ReadLine()
+					if err != nil {
+						return
+					}
+					switch strings.ToUpper(strings.Fields(line + " x")[0]) {
+					case "EHLO":
+						_ = c.PrintfLine("250-here\r\n250 AUTH PLAIN")
+					case "AUTH":
+						_ = c.PrintfLine("235 ok")
+					case "DATA":
+						_ = c.PrintfLine("354 go on")
+						text, _ := c.ReadDotBytes()
+						got <- string(text)
+						_ = c.PrintfLine("250 ok")
+					case "QUIT":
+						_ = c.PrintfLine("221 bye")
+						return
+					default:
+						_ = c.PrintfLine("250 ok")
+					}
+				}
+			}()
+		}
+	}()
+	return got, l.Addr().(*net.TCPAddr).Port
 }
 
 // While the add-on that signs people in is on but unlicensed, the server's own

@@ -48,7 +48,8 @@ type Authn struct {
 	// session with an error.
 	// ErrNotSignedIn keeps the person out: their session is not renewed, and
 	// what they have open, such as event streams and terminals, is closed
-	// within a minute. Any other refuses this request alone, with a 503, as
+	// within a minute, and their workspaces send them no push or email
+	// notifications. Any other refuses this request alone, with a 503, as
 	// when the add-on's own database is down; so does no answer in 10 s, when
 	// ctx ends. It is asked about open connections too, with a token made for
 	// the question.

@@ -425,6 +425,17 @@ describe('the sign-in providers', () => {
     expect(google(await open('/login', { googleLoginEnabled: false, rootLoginEnabled: true, addOnSignIn: true }))).toBe(0)
   })
 
+  it('leads back once the server could not tell who is signed in', async () => {
+    const again = (el) => el.querySelector('[data-test="try-again"]')?.getAttribute('href')
+    const back = '/workspaces/x/tasks/y?tab=files'
+    expect(again(await open(`/login?error=signInUnavailable&redirect_url=${encodeURIComponent(back)}`))).toBe(window.location.origin + back)
+    app.unmount()
+    // Never to another site, whatever the address says.
+    expect(again(await open('/login?error=signInUnavailable&redirect_url=https://evil.example/'))).toBe('/')
+    app.unmount()
+    expect(again(await open('/login?error=signInFailed'))).toBeUndefined()
+  })
+
   it('says why only root can sign in while the sign-in add-on is not running', async () => {
     const off = (el) => el.querySelector('[data-test="sign-in-off"]')
     const config = { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [], addOnSignIn: true }

@@ -334,7 +334,8 @@ func callback(c fiber.Ctx) error {
   token the server refused or answer another account. `h.Identity(c)` is its answer in a signed-in route.
 - `addon.ErrNotSignedIn` from `Authenticate` keeps a person out: their session
   is not renewed, and what they have open (event streams, terminals, the
-  Chrome extension) closes within a minute. Any other error, and no answer
+  Chrome extension) closes within a minute, and their workspaces send them no
+  push or email notifications. Any other error, and no answer
   within 10 seconds, refuses only that request, with a 503: an add-on whose
   database is down signs nobody out.
 - `LoginPage` has 5 seconds: root signs in on the same page. While root login is

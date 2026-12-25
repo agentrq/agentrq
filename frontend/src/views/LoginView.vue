@@ -106,7 +106,7 @@
               You last used {{ elsewhere.name }}. <a :href="`${elsewhere.appUrl}/login`" :class="TEXT_LINK" @click="openRegion($event, elsewhere, '/login')">Sign in there</a>
             </p>
 
-            <p v-if="signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}</p>
+            <p v-if="signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}<a v-if="unavailable" data-test="try-again" :href="redirect || `${BASE_PATH}/`" class="ml-1 underline">Try again</a></p>
 
             <p v-if="!admin && addOnSignInOff" data-test="sign-in-off" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
               Only root can sign in right now: the add-on that signs people in is on, but it isn't running. Ask this server's admin to check it.
@@ -207,10 +207,10 @@
 <script setup>
 import { ref, reactive, computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, adminLogin, fetchAdminSignIn } from '../api'
+import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, BASE_PATH, adminLogin, fetchAdminSignIn } from '../api'
 import { usePlatformStore } from '../stores/platformStore'
 import RegionChooser from '../components/RegionChooser.vue'
-import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
+import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION, SIGN_IN_UNAVAILABLE } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
 import { noAutofill } from '../utils/secretFields'
 
@@ -230,6 +230,9 @@ const route = useRoute()
 const rawRedirect = route.query.redirect_url
 // Why the server sent a provider sign-in back here, such as no verified email.
 const signInError = computed(() => (props.signUp ? '' : loginErrorMessage(route.query.error)))
+// The server could not tell who is signed in: they may still be, and this page
+// never asks again by itself.
+const unavailable = computed(() => route.query.error === SIGN_IN_UNAVAILABLE)
 const allowedRedirectDomains = ref([])
 const redirect = computed(() => loginRedirect(rawRedirect, window.location.origin, allowedRedirectDomains.value))
 const rootLoginEnabled = ref(false)

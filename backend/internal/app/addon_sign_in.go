@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -92,15 +93,31 @@ func newAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery tim
 // keptOut watches over an account's open connection, and closes the channel
 // once the add-on that signs people in keeps the account out. The account is
 // read each time: a ticket names it by id alone, and root is known by address.
-func keptOut(authn auth.Authenticator, accounts interface {
-	FindUserByID(ctx context.Context, id int64) (entity.User, error)
-}) func(ctx context.Context, userID int64) <-chan struct{} {
+func keptOut(authn auth.Authenticator, accounts userFinder) func(ctx context.Context, userID int64) <-chan struct{} {
 	return func(ctx context.Context, userID int64) <-chan struct{} {
-		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) {
-			u, err := accounts.FindUserByID(ctx, userID)
-			return auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}, err
-		})
+		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) { return identityOf(ctx, accounts, userID) })
 	}
+}
+
+// isKeptOut asks once, before an account is sent something; nil without an
+// add-on. One that only fails keeps nobody out.
+func isKeptOut(a *addon.Authn, authn auth.Authenticator, accounts userFinder) func(ctx context.Context, userID int64) bool {
+	if a == nil {
+		return nil
+	}
+	return func(ctx context.Context, userID int64) bool {
+		who, err := identityOf(ctx, accounts, userID)
+		return err == nil && errors.Is(authn.Recheck(ctx, who), addon.ErrNotSignedIn)
+	}
+}
+
+type userFinder interface {
+	FindUserByID(ctx context.Context, id int64) (entity.User, error)
+}
+
+func identityOf(ctx context.Context, accounts userFinder, userID int64) (auth.Identity, error) {
+	u, err := accounts.FindUserByID(ctx, userID)
+	return auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}, err
 }
 
 func toAddOnIdentity(id auth.Identity) addon.Identity {
