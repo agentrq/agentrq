@@ -892,7 +892,7 @@ paths:
         '204': { description: The account is deleted; no body. }
         '404': { $ref: '#/components/responses/NotFound' }
         '422':
-          description: The confirmation is missing or is not the sentence.
+          description: The confirmation is missing or is not the sentence, or the account is root's, which cannot be deleted.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

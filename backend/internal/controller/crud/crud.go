@@ -111,6 +111,15 @@ type (
 		// AccountDeleted hears of an account deleted here, as soon as it is:
 		// its tokens stop working. Nil tells nobody.
 		AccountDeleted func(userID int64)
+		// AccountIDs reads an account id kept outside the database, root's
+		// former one included. Nil knows of no former id.
+		AccountIDs AccountIDs
+	}
+
+	// AccountIDs is the part of the accountids controller this one reads.
+	AccountIDs interface {
+		Current(id int64) int64
+		Former(id int64) []int64
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -200,6 +209,7 @@ type (
 		addOns         AddOns
 
 		accountDeleted func(userID int64)
+		accountIDs     AccountIDs
 		machines       *machine.Registry
 		// deletionNotify wakes the worker clearing deleted accounts, and
 		// deletionRetry is how long it waits after a failure.
@@ -261,6 +271,7 @@ func New(p Params) Controller {
 		license:          p.License,
 		region:           p.Region,
 		accountDeleted:   p.AccountDeleted,
+		accountIDs:       p.AccountIDs,
 		machines:         p.Machines,
 		deletionNotify:   make(chan struct{}, 1),
 		deletionRetry:    deletionRetry,

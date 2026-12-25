@@ -25,6 +25,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/accountids"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
@@ -506,11 +507,16 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	accountIDs, err := accountids.Load(appCtx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("account ids: %w", err)
+	}
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
 		APISecret:      cfg.Auth.APIJWTSecret,
 		MCPSecret:      cfg.Auth.MCPJWTSecret,
 		Region:         tokenRegion(hostsConfig(cfg, deployment)),
 		AccountDeleted: deletedAccounts.Has,
+		CurrentAccount: accountIDs.CurrentBase62,
 	})
 
 	rateLimiter, gitSyncDelay := svclimit.New(), time.Duration(0)
@@ -590,6 +596,7 @@ func New(cfg Config) (*App, error) {
 		Region:             signUpRegion(cfg.Regions),
 		HookStorage:        hookStorageSvc,
 		AccountDeleted:     deletedAccounts.Add,
+		AccountIDs:         accountIDs,
 	})
 	// Before Git Sync, whose workers call the add-ons.
 	addOnSvc.workspaces = crudCtrl
@@ -1011,7 +1018,9 @@ func New(cfg Config) (*App, error) {
 	mux.Handle("/api/v1/daemon/connect", requireDaemonAccount(clusterStats, &machine.Handler{
 		Registry: machineRegistry,
 		Auth:     machine.StoreAuthenticator{Store: repo},
-		DecodeID: func(s string) int64 { return monoflake.IDFromBase62(s).Int64() },
+		// agentrqd sends the account id it was enrolled with, root's former
+		// one included.
+		DecodeID: func(s string) int64 { return accountIDs.Current(monoflake.IDFromBase62(s).Int64()) },
 		OnFrame: daemonFrames(machineRelay, crudCtrl, func(userID string, evt eventbus.Event) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.

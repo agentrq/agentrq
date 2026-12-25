@@ -334,7 +334,12 @@ func (c *controller) runGitSync(ctx context.Context) {
 		data, err := c.queue.Pop(ctx, gitSyncQueueID)
 		switch {
 		case err == nil && len(data) == 8:
-			if err := c.handleGitSync(ctx, int64(binary.BigEndian.Uint64(data))); err != nil {
+			userID := int64(binary.BigEndian.Uint64(data))
+			if c.accountIDs != nil {
+				// Queued before a restart that gave the account its id now.
+				userID = c.accountIDs.Current(userID)
+			}
+			if err := c.handleGitSync(ctx, userID); err != nil {
 				zlog.Warn().Err(err).Msg("[git sync] list the syncs to push")
 			}
 			continue

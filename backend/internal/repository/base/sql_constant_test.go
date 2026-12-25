@@ -48,6 +48,7 @@ var dynamicSQL = map[string]string{
 	"ListTaskChanges:order":                            "the per-database change-time order",
 	"CountNewMessages:clause":                          "the per-database conversation filter",
 	"ListNewestMessages:clause":                        "the per-database conversation filter",
+	"moveAccountRows:column":                           "a column name read from our own models",
 	"detailedStats:scopeClause":                        "a scope its three callers pass as a literal",
 	"detailedStats:dateExpr":                           "the per-database date buckets",
 	"detailedStats:bucketExpr":                         "the per-database date buckets",

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
@@ -102,7 +103,13 @@ func migrateSchema(conn *gorm.DB) error {
 	// No release had it, so nothing in it is worth keeping.
 	m := conn.Migrator()
 	if m.HasColumn(&model.HookRegistration{}, "token") {
-		return m.DropColumn(&model.HookRegistration{}, "token")
+		if err := m.DropColumn(&model.HookRegistration{}, "token"); err != nil {
+			return err
+		}
+	}
+	// Last, once every table, an add-on's too, is as its model has it.
+	if err := base.MoveRootAccount(conn); err != nil {
+		return fmt.Errorf("move the root account: %w", err)
 	}
 	return nil
 }

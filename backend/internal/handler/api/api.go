@@ -34,6 +34,7 @@ import (
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -649,7 +650,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		// Issue JWT for root user
 		dbUser, err := h.crud.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{
-			Email: "root@agentrq.local",
+			Email: rootaccount.Email,
 			Name:  "Root Administrator",
 			Root:  true,
 		})
@@ -664,7 +665,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		userID := monoflake.ID(dbUser.User.ID).String()
 
-		tokenString, err := h.tokenSvc.CreateToken(userID, "root@agentrq.local", "Root Administrator", "")
+		tokenString, err := h.tokenSvc.CreateToken(userID, rootaccount.Email, "Root Administrator", "")
 		if err != nil {
 			signInFailed(c, _methodRoot, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign root token")

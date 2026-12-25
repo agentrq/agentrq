@@ -1,0 +1,25 @@
+# Root is account 1
+
+> Read before adding a column that names an account, or changing how a token's
+> account is read.
+
+- **Root's account id is `rootaccount.ID`, 1, on every server.** Generated ids
+  are far larger. A server whose root has another id is moved at its start by
+  `base.MoveRootAccount`, under the migration lock and in one transaction.
+- **A column that names an account is `user_id` or ends in `_user_id`, and
+  is an integer**: that is how the move finds it. Any other name fails
+  `TestEveryAccountIDColumnIsKnown`, and a row it missed would be nobody's.
+  An add-on moves its own in the `AccountIDReset` hook.
+- **A key made from an account id is moved too, or its row is lost**: an agent
+  note's id is a hash of it (`rekeyAgentNotes`).
+- **Files are never moved.** Their rows hold the whole key, `u-<former id>/`
+  included, and the public link names it. Never rebuild a key from the
+  account's id to find a file; use the one on the row.
+- **Tokens of the former id work until they expire, and are read as account 1
+  in one place**, `readSubject` in `service/auth`, from the record in
+  `account_id_resets`, before the deleted check. Read a subject any other way
+  and root's agents are signed out. The record is never pruned.
+- **agentrqd sends the id it was enrolled with**, so its header goes through
+  `accountids` as well. The queue of Git Sync does too.
+- **Root's account cannot be deleted**: its row would keep id 1, and root
+  could never sign in again.
