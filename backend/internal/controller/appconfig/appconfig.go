@@ -319,7 +319,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	block = known(block, yaml)
 	// A page of a release that sent no revision may be as old.
 	for _, a := range c.adopts {
-		group := a.To[:max(1, len(a.To)-1)]
+		group := unit(yaml)(a)
 		sent, _ := at(block, group)
 		if has, _ := at(old, group); a.Block == rq.Key && rq.Revision == "" && mispaired(sent, has) {
 			return nil, &entity.AppConfigurationError{Message: errChangedSince.Error()}

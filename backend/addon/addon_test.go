@@ -221,6 +221,7 @@ func TestRegisterChecksAdoptions(t *testing.T) {
 		"a pair at the top": {[]Adoption{{"auth", "google.id", "google"}, {"auth", "google.secret", "top"}}, "the settings of auth.google apart"},
 		"a pair in two":     {[]Adoption{{"auth", "google.id", "more.b"}, {"auth", "google.secret", "other.b"}}, "the settings of auth.google apart"},
 		"two groups of one": {[]Adoption{{"auth", "login.google", "more"}, {"auth", "login.github", "other"}}, ""},
+		"a block's pair":    {[]Adoption{{"githubApp", "id", "google"}, {"githubApp", "secret", "top"}}, "the settings of githubApp apart"},
 		"one at the top":    {[]Adoption{{"auth", "google.id", "google"}}, ""},
 	} {
 		a := valid()

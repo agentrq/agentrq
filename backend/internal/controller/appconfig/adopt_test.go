@@ -429,7 +429,8 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 }
 
 // A refusal says nothing of the settings beside the refused one: an admin's
-// edit there stays one, and so does what the add-on made its own. One an
+// edit there stays one, and so does what the add-on made its own, neither
+// ever beside another client's secret. One an
 // admin sets after the refusal is the add-on's own once it has been on.
 func TestARefusalLeavesTheAdminsSettingsAlone(t *testing.T) {
 	ctx := context.Background()
@@ -457,14 +458,14 @@ func TestARefusalLeavesTheAdminsSettingsAlone(t *testing.T) {
 			mustSave(t, c, "authn", `{"enabled":false,"google":{"id":"mine","secret":null}}`)
 			mustSave(t, c, "auth", refused)
 			mustLoad(t, c)
-		}, `"google":{"id":"mine","secret":"good"}`},
+		}, `"google":{"id":"mine","secret":null}`},
 		"its own beside it": {func(t *testing.T, one, c Controller) {
 			mustSave(t, one, "auth", `{"google":{"id":"first","secret":null}}`)
 			mustLoad(t, one)
 			on(t, one)
 			mustSave(t, c, "auth", refused)
 			mustLoad(t, c)
-		}, `"google":{"id":"first","secret":"good"}`},
+		}, `"google":{"id":"first","secret":null}`},
 		"set after it, then cleared": {func(t *testing.T, _, c Controller) {
 			mustSave(t, c, "auth", refused)
 			mustLoad(t, c)
@@ -994,6 +995,79 @@ func TestBlank(t *testing.T) {
 		if got := blank(tc.v, tc.def); got != tc.blank {
 			t.Errorf("blank(%v, %v) = %t", tc.v, tc.def, got)
 		}
+	}
+}
+
+// Whether anybody ever set the source is told alike while yaml has it and once
+// it is dropped: a null or yaml's own "" is nobody's, whatever env var was set
+// since, and a "" where yaml has null is an admin's clearing.
+func TestASourceNobodySetIsToldFromOneCleared(t *testing.T) {
+	source := func(id string) string {
+		return "\nauth:\n  secretsEncryptionKey: key\n  google: {clientId: " + id + ", clientSecret: " + id + "}\n"
+	}
+	for name, tc := range map[string]struct{ seeded, now, saved, want string }{
+		"an env var set later":   {"null", "late", "", `"env"`},
+		"a default of nothing":   {`""`, `""`, "", `"env"`},
+		"cleared where null was": {"null", "null", `{"google":{"clientId":"","clientSecret":""}}`, `""`},
+		"cleared where text was": {"yaml", "yaml", `{"google":{"clientId":"","clientSecret":""}}`, `""`},
+		"set where nothing was":  {`""`, `""`, `{"google":{"clientId":"a","clientSecret":"b"}}`, `"a"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testDB(t)
+			before := adopting(t, db, source(tc.seeded))
+			mustLoad(t, before)
+			if tc.saved != "" {
+				mustSave(t, before, "auth", tc.saved)
+			}
+			for _, yaml := range []string{source(tc.now), withoutGoogle, withoutGoogle} {
+				mustLoad(t, adopting(t, db, yaml+authnBlock, adoptGoogle))
+				if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":`+tc.want) {
+					t.Errorf("with %s: authn = %s, want %s", yaml, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// What nobody had set at the last start that had it may be set after, by an
+// older release: then it is taken over.
+func TestASourceSetSinceIsTakenOver(t *testing.T) {
+	const yaml = "\nauth:\n  secretsEncryptionKey: key\n  google: {clientId: \"\", clientSecret: \"\"}\n"
+	db := testDB(t)
+	live := adopting(t, db, yaml+authnBlock, adoptGoogle)
+	mustLoad(t, live)
+	mustSave(t, live, "auth", `{"google":{"clientId":"set","clientSecret":"s"}}`)
+	mustLoad(t, adopting(t, db, withoutGoogle+authnBlock, adoptGoogle))
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"set","clientSecret":"s"`) {
+		t.Errorf("authn = %s", got)
+	}
+}
+
+// A client taken over setting by setting is one client: a null secret goes
+// over with its id. Two clients beside each other are two.
+func TestAClientIsTakenOverWhole(t *testing.T) {
+	pair := func(name string) (out []Adoption) {
+		for _, k := range []string{"id", "secret"} {
+			path := []string{name, k}
+			out = append(out, Adoption{FromBlock: "auth", From: path, Block: "authn", To: path})
+		}
+		return out
+	}
+	const target = "authn:\n  google: {id: env, secret: envsecret}\n  login:\n    github: {id: null}\n    gitlab: {id: null}\n"
+	db := testDB(t)
+	c := adopting(t, db, "\nauth:\n  secretsEncryptionKey: key\n  google: {id: yaml, secret: null}\n  github: {id: gh}\n  gitlab: {id: gl}\n"+target,
+		append(pair("google"),
+			Adoption{FromBlock: "auth", From: []string{"github"}, Block: "authn", To: []string{"login", "github"}},
+			Adoption{FromBlock: "auth", From: []string{"gitlab"}, Block: "authn", To: []string{"login", "gitlab"}})...)
+	mustLoad(t, c)
+	if got, want := plainRows(t, db)["authn"], `{"google":{"id":"yaml","secret":null},"login":{"github":{"id":"gh"},"gitlab":{"id":"gl"}}}`; got != want {
+		t.Errorf("authn = %s, want %s", got, want)
+	}
+	mustSave(t, c, "authn", `{"google":{"id":"yaml","secret":null},"login":{"github":{"id":"mine"},"gitlab":{"id":"gl"}}}`)
+	mustSave(t, c, "auth", `{"google":{"id":"yaml","secret":null},"github":{"id":"next"},"gitlab":{"id":"next"}}`)
+	mustLoad(t, c)
+	if got, want := plainRows(t, db)["authn"], `"login":{"github":{"id":"mine"},"gitlab":{"id":"next"}}`; !strings.Contains(got, want) {
+		t.Errorf("authn = %s, want %s", got, want)
 	}
 }
 

@@ -60,9 +60,9 @@ func init() {
   Of a group only the settings `Defaults` names are taken over; the log names
   any other that has a value. Settings of one group listed one by one must go
   into one group, so a client id is never parted from its secret.
-  Settings of one group are refused together, but one an admin changed is
-  kept beside them: list the whole group as one when its settings only work
-  together, as a client id and its secret do. Add `Adopts` in the release that
+  Settings of one group are taken over, refused or kept together, as a client
+  id and its secret are one client: an admin's change to one keeps them all.
+  Add `Adopts` in the release that
   adds the setting: later, one filled in from an env var that has changed since
   can't be told from an admin's, and is kept, as the log says too.
   In the web app's part, `adminConfig.like` has such a setting edited as the

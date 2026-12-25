@@ -47,20 +47,20 @@ func checkAdopts(a AddOn, def map[string]any) error {
 		if isGroup && len(group) == 0 {
 			return fmt.Errorf("%s adopts %s as %s, whose settings its defaults do not name", a.Name, from, d.To)
 		}
-		// A client id is taken over, refused and saved with its secret, which
-		// is found in the same group.
-		if !isGroup && strings.Contains(d.Path, ".") {
-			source := from[:strings.LastIndex(from, ".")]
-			parent := d.To[:strings.LastIndex(d.To, ".")+1]
-			if other, ok := into[source]; ok && (parent == "" || parent != other) {
-				return fmt.Errorf("%s adopts the settings of %s apart: put them in one group", a.Name, source)
-			}
-			into[source] = parent
-		}
 		for _, to := range tos {
 			if strings.HasPrefix(d.To+".", to+".") || strings.HasPrefix(to+".", d.To+".") {
 				return fmt.Errorf("%s adopts two settings as %s and %s", a.Name, to, d.To)
 			}
+		}
+		// A client id is taken over, refused and saved with its secret, which
+		// is found in the same group.
+		if _, isList := target.([]any); !isGroup && !isList {
+			source := from[:strings.LastIndex(from, ".")]
+			parent := d.To[:strings.LastIndex(d.To, ".")+1]
+			if other, ok := into[source]; ok && (parent == "" || parent != other) {
+				return fmt.Errorf("%s adopts the settings of %s apart: put them in one group, or name those of a group in its defaults", a.Name, source)
+			}
+			into[source] = parent
 		}
 		tos = append(tos, d.To)
 	}

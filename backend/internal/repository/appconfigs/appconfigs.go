@@ -58,23 +58,31 @@ func (r *repository) List(ctx context.Context) ([]model.AppConfiguration, error)
 	return list(r.conn(ctx))
 }
 
-// changeLockKey is the Postgres advisory lock Change holds. It must never
+// changeLockKey is the Postgres advisory lock lock takes. It must never
 // change: instances of two releases have to agree on it.
 const changeLockKey int64 = 0x61707063666773 // "appcfgs"
 
+// lock keeps every other change to the config waiting until tx ends. Row locks
+// alone would miss the rows another instance is adding. On SQLite a write that
+// changes nothing takes the one writer's lock: a transaction that reads first
+// can't wait for it later.
+func lock(tx *gorm.DB) error {
+	take := func() error { return tx.Exec("UPDATE _app_configurations SET nonce = nonce WHERE 1 = 0").Error }
+	if tx.Name() == "postgres" {
+		take = func() error { return tx.Exec("SELECT pg_advisory_xact_lock(?)", changeLockKey).Error }
+	}
+	if err := take(); err != nil {
+		return fmt.Errorf("take the config lock: %w", err)
+	}
+	return nil
+}
+
 func (r *repository) Change(ctx context.Context, change func(current []model.AppConfiguration) ([]model.AppConfiguration, error)) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		// Row locks alone would miss the rows another instance is adding. On
-		// SQLite a write that changes nothing takes the one writer's lock: a
-		// transaction that reads first can't wait for it later.
-		take := func() error { return tx.Exec("UPDATE _app_configurations SET nonce = nonce WHERE 1 = 0").Error }
-		if tx.Name() == "postgres" {
-			take = func() error { return tx.Exec("SELECT pg_advisory_xact_lock(?)", changeLockKey).Error }
+		if err := lock(tx); err != nil {
+			return err
 		}
-		if err := take(); err != nil {
-			return fmt.Errorf("take the config lock: %w", err)
-		}
-		// An admin's save waits for these, in Replace.
+		// An older release's save waits for these alone, in Replace.
 		rows, err := list(tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}))
 		if err != nil {
 			return fmt.Errorf("read config: %w", err)
@@ -95,8 +103,9 @@ func (r *repository) Change(ctx context.Context, change func(current []model.App
 func (r *repository) Replace(ctx context.Context, current, changed []model.AppConfiguration, replaced model.AppConfigurationHistory, keep int64) (bool, error) {
 	ok := false
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		// Postgres makes a second save wait here; SQLite, which has no row
-		// locks, at the transaction's start.
+		if err := lock(tx); err != nil {
+			return err
+		}
 		rows, err := list(tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}))
 		if err != nil || !slices.Equal(rows, current) {
 			return err

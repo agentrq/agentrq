@@ -44,11 +44,13 @@ type Adoption struct {
 // which tells an admin's edit from it; with Own, the add-on has been on, and
 // its block is never written again. With Refused, the add-on refused the
 // source's value and Copied is the one it kept: where that is nothing, it is
-// tried again even once the add-on has been on.
+// tried again even once the add-on has been on. Unset is the source's value
+// where nobody has set it, which nothing tells once yaml has dropped it.
 type adopted struct {
 	Copied  any  `json:"copied,omitempty"`
 	Own     bool `json:"own,omitempty"`
 	Refused bool `json:"refused,omitempty"`
+	Unset   any  `json:"unset,omitempty"`
 }
 
 // adoptAll adopts, for each add-on's block, the settings it takes over, but
@@ -76,11 +78,11 @@ func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any
 	}
 	// Together first, as one group may need another; then group by group,
 	// never a client id without its secret.
-	for _, all := range grouped(c.adopts, func(a Adoption) string { return a.Block }) {
+	for _, all := range grouped(c.adopts, func(a Adoption) []string { return []string{a.Block} }) {
 		if _, err := try(all); err == nil {
 			continue
 		}
-		groups := grouped(all, Adoption.group)
+		groups := grouped(all, unit(yaml[all[0].Block]))
 		// All but one, as the others may need each other.
 		for i := range groups {
 			if rest := slices.Concat(slices.Delete(slices.Clone(groups), i, i+1)...); len(rest) > 0 {
@@ -125,15 +127,25 @@ func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any
 // setting is where the setting goes, its block first.
 func (a Adoption) setting() string { return a.Block + "." + strings.Join(a.To, ".") }
 
-// group is the group in the add-on's block the setting goes to, or, for one
-// at its top, the setting itself.
-func (a Adoption) group() string { return strings.Join(a.To[:max(1, len(a.To)-1)], ".") }
+// unit gives the path in block, yaml's, of what an adoption's setting is taken
+// over with, kept with and refused with: the group it is in, as a client id
+// is with its secret, or itself, for a whole group, a list or one at the top.
+func unit(block map[string]any) func(Adoption) []string {
+	return func(a Adoption) []string {
+		def, _ := at(block, a.To)
+		switch def.(type) {
+		case map[string]any, []any:
+			return a.To
+		}
+		return a.To[:max(1, len(a.To)-1)]
+	}
+}
 
 // grouped is adopts by key, in order.
-func grouped(adopts []Adoption, key func(Adoption) string) [][]Adoption {
+func grouped(adopts []Adoption, key func(Adoption) []string) [][]Adoption {
 	var out [][]Adoption
 	for _, a := range adopts {
-		i := slices.IndexFunc(out, func(g []Adoption) bool { return key(g[0]) == key(a) })
+		i := slices.IndexFunc(out, func(g []Adoption) bool { return slices.Equal(key(g[0]), key(a)) })
 		if i < 0 {
 			out = append(out, []Adoption{a})
 			continue
@@ -153,63 +165,88 @@ func (c *controller) overlaid(blocks map[string]map[string]any) config.Service {
 	return svc
 }
 
-// adopt brings each setting of adopts that the add-on has not made its own
-// up to its source in blocks or, where the server no longer has it, in aside.
-// was are the add-ons' blocks as they were stored, yaml as yaml has them. It
-// reports the adoptions it took over, tried, and those that changed a block.
+// adopt brings the settings of adopts, all into one block, up to their sources
+// in blocks or, where the server no longer has one, in aside. A unit with one
+// the add-on has made its own, or an admin has changed, stays whole as it is:
+// half of it would be another client's. was are the add-ons' blocks as they
+// were stored, yaml as yaml has them. It reports the adoptions it took over,
+// tried, and those that changed a block.
 func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted, skipped map[string]error) (moved, tried []Adoption) {
-	for _, a := range adopts {
-		to := strings.Join(a.To, ".")
-		st, known := state[a.Block][to]
-		src, ok := source(blocks[a.FromBlock], aside[a.FromBlock], a.From)
-		if st.Own || !ok {
-			continue
-		}
-		def, _ := at(yaml[a.Block], a.To)
-		untouched := def
-		if known {
-			untouched = fit(st.Copied, def)
-		}
-		// A value that is neither yaml's nor the one copied is an admin's.
-		if cur, ok := at(was[a.Block], a.To); ok && !same(fit(cur, def), untouched) {
+	block := adopts[0].Block
+	if state[block] == nil {
+		state[block] = map[string]adopted{}
+	}
+	for _, group := range grouped(adopts, unit(yaml[block])) {
+		srcs := map[string]any{}
+		keep, set, filled := false, false, false
+		for _, a := range group {
+			to := strings.Join(a.To, ".")
+			st, known := state[block][to]
+			known = known && st.Unset == nil
+			src, ok := source(blocks[a.FromBlock], aside[a.FromBlock], a.From)
+			def, _ := at(yaml[block], a.To)
+			untouched := def
 			if known {
-				continue
+				untouched = fit(st.Copied, def)
 			}
-			if !same(fit(cur, def), fit(src, def)) {
-				skipped[a.setting()] = errOwnValue
-				continue
-			}
-			// The source's own, from an env var that has changed since.
-		}
-		// A source nobody ever filled in, not even to clear it, takes nothing
-		// from the add-on's own defaults and env vars.
-		srcDef, live := at(yaml[a.FromBlock], a.From)
-		if !known && (live && blank(srcDef, srcDef) && blank(src, srcDef) || !live && neverSet(src)) {
-			if cur, _ := at(blocks[a.Block], a.To); !unset(cur) {
-				continue
-			}
-		}
-		if group, ok := src.(map[string]any); ok {
-			if defGroup, ok := def.(map[string]any); ok {
-				for k, left := range setAside(nil, group, defGroup) {
-					if !neverSet(left) {
-						skipped[a.setting()+"."+k] = errNotInDefaults
-					}
+			// A value that is neither yaml's nor the one copied is an admin's,
+			// but for the source's own, from an env var changed since.
+			if cur, stored := at(was[block], a.To); st.Own || stored && !same(fit(cur, def), untouched) && (known || !ok || !same(fit(cur, def), fit(src, def))) {
+				keep = true
+				if !known && !st.Own {
+					skipped[a.setting()] = errOwnValue
 				}
 			}
+			if !ok {
+				continue
+			}
+			srcs[to] = src
+			srcDef, live := at(yaml[a.FromBlock], a.From)
+			set = set || known || !neverSet(src, srcDef, live) && (live || !equal(src, st.Unset))
+			cur, _ := at(blocks[block], a.To)
+			filled = filled || !unset(cur)
 		}
-		src = fit(src, def)
-		tried = append(tried, a)
-		if cur, _ := at(blocks[a.Block], a.To); !same(cur, src) {
-			moved = append(moved, a)
+		for _, a := range group {
+			to := strings.Join(a.To, ".")
+			src, ok := srcs[to]
+			if keep || !ok {
+				continue
+			}
+			// A source nobody ever filled in, not even to clear it, takes
+			// nothing from the add-on's own defaults and env vars.
+			if !set && filled {
+				state[block][to] = adopted{Unset: src}
+				continue
+			}
+			def, _ := at(yaml[block], a.To)
+			for k, left := range leftOut(src, def) {
+				if !neverSet(left, nil, false) {
+					skipped[a.setting()+"."+k] = errNotInDefaults
+				}
+			}
+			src = fit(src, def)
+			tried = append(tried, a)
+			if cur, _ := at(blocks[block], a.To); !same(cur, src) {
+				moved = append(moved, a)
+			}
+			blocks[block] = put(blocks[block], a.To, src)
+			state[block][to] = adopted{Copied: src}
 		}
-		blocks[a.Block] = put(blocks[a.Block], a.To, src)
-		if state[a.Block] == nil {
-			state[a.Block] = map[string]adopted{}
-		}
-		state[a.Block][to] = adopted{Copied: src}
+	}
+	if len(state[block]) == 0 {
+		delete(state, block)
 	}
 	return moved, tried
+}
+
+// leftOut is what fit leaves of v.
+func leftOut(v, def any) map[string]any {
+	group, ok := v.(map[string]any)
+	defGroup, defOK := def.(map[string]any)
+	if !ok || !defOK {
+		return nil
+	}
+	return setAside(nil, group, defGroup)
 }
 
 // AddOnsOn makes the settings the add-ons reading blocks took over their own,
@@ -228,25 +265,29 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 		if err != nil {
 			return nil, err
 		}
-		for _, a := range on {
-			to := strings.Join(a.To, ".")
-			yaml, _ := c.yamlBlock(a.Block) // Load read it
-			def, _ := at(yaml, a.To)
-			if st := state[a.Block][to]; st.Refused && blank(st.Copied, def) {
-				block, _ := decodeObject(stored[a.Block])
-				// A client id alone is one the add-on ran with too.
-				if !slices.ContainsFunc(c.adopts, func(b Adoption) bool {
-					cur, _ := at(block, b.To)
-					def, _ := at(yaml, b.To)
-					return b.Block == a.Block && b.group() == a.group() && !blank(cur, def)
-				}) {
+		for _, all := range grouped(on, func(a Adoption) []string { return []string{a.Block} }) {
+			key := all[0].Block
+			yaml, _ := c.yamlBlock(key) // Load read it
+			block, _ := decodeObject(stored[key])
+			if state[key] == nil {
+				state[key] = map[string]adopted{}
+			}
+			for _, group := range grouped(all, unit(yaml)) {
+				refused, ranWith := false, false
+				for _, a := range group {
+					st := state[key][strings.Join(a.To, ".")]
+					def, _ := at(yaml, a.To)
+					cur, _ := at(block, a.To)
+					refused = refused || st.Refused
+					ranWith = ranWith || !blank(st.Copied, def) || !blank(cur, def)
+				}
+				if refused && !ranWith {
 					continue
 				}
+				for _, a := range group {
+					state[key][strings.Join(a.To, ".")] = adopted{Own: true}
+				}
 			}
-			if state[a.Block] == nil {
-				state[a.Block] = map[string]adopted{}
-			}
-			state[a.Block][to] = adopted{Own: true}
 		}
 		return c.changedRow(nil, stored, adoptedKey, state), nil
 	})
@@ -263,6 +304,7 @@ func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted
 		to := strings.Join(a.To, ".")
 		back, put := at(old, a.To)
 		has, known := state[block][to]
+		known = known && has.Unset == nil
 		if a.Block != block || !put || has.Own {
 			continue
 		}
@@ -476,26 +518,35 @@ func blank(v, def any) bool {
 	return true
 }
 
-// neverSet is a setting of a source yaml has dropped that nobody, an admin
-// clearing it either, ever set: the admin page saves a cleared text as "". A
-// number or a true may be yaml's default or an admin's, and counts as set.
-func neverSet(v any) bool {
+// neverSet is a source's setting that nobody, an admin clearing it either, has
+// set: the admin page saves a cleared text as "", so a null is none. While
+// yaml has the setting, live, neither is one still at def, yaml's value, that
+// is nothing. Without it a true, a number or a "" counts as set.
+func neverSet(v, def any, live bool) bool {
 	switch v := v.(type) {
 	case nil:
 		return true
+	case string:
+		return v == "" && live && def == ""
 	case bool:
-		return !v
-	case []any:
-		return len(v) == 0
+		return !live && !v || live && v == def
 	case map[string]any:
-		for _, item := range v {
-			if !neverSet(item) {
+		defGroup, _ := def.(map[string]any)
+		for k, item := range v {
+			if !neverSet(item, defGroup[k], live) {
 				return false
 			}
 		}
 		return true
 	}
-	return false
+	return blank(v, def) && (!live || equal(v, def))
+}
+
+// equal is whether two settings are stored alike, null apart from "".
+func equal(a, b any) bool {
+	aj, _ := json.Marshal(a)
+	bj, _ := json.Marshal(b)
+	return bytes.Equal(aj, bj)
 }
 
 // isTextOrNumber is whether v may be a client id.

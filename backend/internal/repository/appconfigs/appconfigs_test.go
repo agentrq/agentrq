@@ -167,6 +167,40 @@ func TestReplaceKeepsTheNewestVersions(t *testing.T) {
 	})
 }
 
+// A start waits for a save under way, and sees the rows it added too.
+func TestAChangeSeesTheRowsASaveAdds(t *testing.T) {
+	onBoth(t, func(t *testing.T, db *gorm.DB) {
+		r, ctx := New(gormConn{db}), context.Background()
+		db.Create(&[]model.AppConfiguration{smtp("0")})
+		saving := make(chan struct{})
+		if err := db.Callback().Create().Before("gorm:create").Register("hold", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*model.AppConfigurationHistory); ok {
+				close(saving)
+				time.Sleep(200 * time.Millisecond)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			ok, err := r.Replace(ctx, mustList(t, r), []model.AppConfiguration{smtp("1"), {ConfigKey: "_adopted", Val: "own", Nonce: "n"}}, version("why"), 25)
+			if !ok || err != nil {
+				t.Errorf("Replace = %t, %v", ok, err)
+			}
+		})
+		<-saving
+		if err := r.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
+			if len(rows) != 2 {
+				t.Errorf("the start sees %+v", rows)
+			}
+			return nil, nil
+		}); err != nil {
+			t.Errorf("Change = %v", err)
+		}
+		wg.Wait()
+	})
+}
+
 // Saves made from the same config: one is stored, the others are told.
 func TestOneOfManyReplacesAtOnceIsStored(t *testing.T) {
 	onBoth(t, func(t *testing.T, db *gorm.DB) {
