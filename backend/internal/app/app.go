@@ -1083,7 +1083,9 @@ func New(cfg Config) (*App, error) {
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
 	// Inside the throttles, so a locked server still counts what it refuses.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
-	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc, authn)(finalRouter)
+	// By the server's own check, never the add-on's: this runs on every request,
+	// static files too, and only asks whose it is.
+	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc, addOnSvc.authn)(finalRouter)
 	floodGuard := ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)
 	finalRouter = floodGuard(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)

@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
 )
@@ -157,6 +159,19 @@ func (a addOnAuthenticator) Recheck(ctx context.Context, who Identity) error {
 	return err
 }
 
+// keptOut survives an add-on that panics: on a request the server recovers, but
+// in Watch's goroutine the whole process would end.
+func (a addOnAuthenticator) keptOut(ctx context.Context, who func(ctx context.Context) (Identity, error)) (out bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			zlog.Error().Interface("panic", r).Bytes("stack", debug.Stack()).Msg("the add-on that signs people in panicked")
+			out = false
+		}
+	}()
+	id, err := who(ctx)
+	return err == nil && errors.Is(a.Recheck(ctx, id), addon.ErrNotSignedIn)
+}
+
 // Watch asks apart from the connection's own work, which a slow add-on would
 // stall.
 func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{} {
@@ -170,8 +185,7 @@ func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Cont
 				return
 			case <-t.C:
 			}
-			id, err := who(ctx)
-			if err == nil && errors.Is(a.Recheck(ctx, id), addon.ErrNotSignedIn) {
+			if a.keptOut(ctx, who) {
 				close(out)
 				return
 			}

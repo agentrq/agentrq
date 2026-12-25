@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -158,5 +159,20 @@ func TestAddOnStateIsItsOwn(t *testing.T) {
 	}
 	if got := in.RedirectURL("https://evil.test/"); got != "/base/" {
 		t.Errorf("RedirectURL let %q through", got)
+	}
+}
+
+// The login page waits only so long for an add-on's providers: root signs in
+// on it too.
+func TestTheLoginPageWaitsOnlySoLong(t *testing.T) {
+	var left time.Duration
+	h := &handler{rootLoginEnabled: true, addOnAuthn: &addon.Authn{LoginPage: func(ctx context.Context) addon.LoginPage {
+		by, _ := ctx.Deadline()
+		left = time.Until(by)
+		return addon.LoginPage{}
+	}}}
+	resp := during(t, httptest.NewRequest(http.MethodGet, "/", nil), h.authConfig())
+	if resp.StatusCode != http.StatusOK || left <= 0 || left > loginPageWait {
+		t.Errorf("%d, with %v to answer", resp.StatusCode, left)
 	}
 }

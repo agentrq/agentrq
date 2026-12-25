@@ -119,6 +119,20 @@ describe('createAuthedFetch', () => {
     expect(fetchImpl).toHaveBeenCalledOnce()
   })
 
+  // A 401 sends the person to the login page. A server that cannot tell who
+  // is signed in right now has not signed them out.
+  it('passes on a refresh the server could not answer, to each caller', async () => {
+    const fetchImpl = vi.fn(async (input) =>
+      input === REFRESH ? new Response('{"error":"try again"}', { status: 503 }) : res(401))
+
+    const authed = build(fetchImpl)
+    const results = await Promise.all([authed('/a'), authed('/b')])
+
+    expect(results.map((r) => r.status)).toEqual([503, 503])
+    expect(await Promise.all(results.map((r) => r.json()))).toEqual([{ error: 'try again' }, { error: 'try again' }])
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
   it('copes with a fetch that resolves to nothing', async () => {
     const fetchImpl = vi.fn().mockResolvedValue(undefined)
 

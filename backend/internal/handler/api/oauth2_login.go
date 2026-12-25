@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -18,10 +19,16 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
+// loginPageWait bounds an add-on's answer: the page waits for it, and root
+// signs in there too.
+const loginPageWait = 5 * time.Second
+
 // loginPage is what the login page offers besides the root access token: the
 // add-on's providers when one signs people in, else the server's own.
 func (h *handler) loginPage(ctx context.Context) addon.LoginPage {
 	if h.addOnAuthn != nil {
+		ctx, cancel := context.WithTimeout(ctx, loginPageWait)
+		defer cancel()
 		return h.addOnAuthn.LoginPage(ctx)
 	}
 	page := addon.LoginPage{Google: h.googleClientID != "", GitHub: h.githubClientID != ""}

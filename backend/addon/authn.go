@@ -53,7 +53,8 @@ type Authn struct {
 	// the question.
 	Authenticate func(ctx context.Context, token string) (Identity, error)
 	// LoginPage is what the login page offers besides the root access token,
-	// read each time the page opens.
+	// read each time the page opens. ctx ends after 5 s: answer what there is
+	// then, since root signs in on the same page.
 	LoginPage func(ctx context.Context) LoginPage
 }
 

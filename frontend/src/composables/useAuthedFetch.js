@@ -34,10 +34,9 @@ export function createAuthedFetch({ fetchImpl, refreshUrl }) {
   function refreshOnce() {
     if (!inFlight) {
       inFlight = fetchImpl(refreshUrl, { method: 'POST' })
-        .then((res) => Boolean(res?.ok))
         // A refresh that cannot even be attempted is a failed refresh, not an
         // error to propagate: the caller still has its original 401 to return.
-        .catch(() => false)
+        .catch(() => null)
         .finally(() => {
           inFlight = null;
         });
@@ -52,8 +51,11 @@ export function createAuthedFetch({ fetchImpl, refreshUrl }) {
     // Refreshing the refresh call would be a loop with extra steps.
     if (input === refreshUrl) return res;
 
-    const renewed = await refreshOnce();
-    if (!renewed) return res;
+    const refreshed = await refreshOnce();
+    // The server cannot tell right now, which is not signed out: the callers
+    // take a 401 for that and leave the page. Each gets a body of its own.
+    if (refreshed?.status === 503) return refreshed.clone();
+    if (!refreshed?.ok) return res;
 
     return fetchImpl(input, init);
   };

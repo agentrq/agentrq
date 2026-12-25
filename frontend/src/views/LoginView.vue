@@ -112,7 +112,7 @@
               No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.
             </p>
 
-            <a v-if="!admin && !rootLoginEnabled && googleLoginEnabled" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
+            <a v-if="!admin && googleLoginEnabled && (addOnSignIn || !rootLoginEnabled)" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
               <svg width="20" height="20" viewBox="0 0 24 24">
                 <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -229,6 +229,8 @@ const signInError = computed(() => (props.signUp ? '' : loginErrorMessage(route.
 const allowedRedirectDomains = ref([])
 const redirect = computed(() => loginRedirect(rawRedirect, window.location.origin, allowedRedirectDomains.value))
 const rootLoginEnabled = ref(false)
+// An add-on signs people in, whose Google button stays beside root's form.
+const addOnSignIn = ref(false)
 const githubLoginEnabled = ref(false)
 // Shown unless the server says Google has no client: an older one says nothing.
 const googleLoginEnabled = ref(true)
@@ -343,6 +345,7 @@ onMounted(async () => {
   try {
     const res = await fetch(`${API_BASE_URL}/auth/config`)
     const data = await res.json()
+    addOnSignIn.value = data?.addOnSignIn === true
     if (data && typeof data.rootLoginEnabled === 'boolean') {
       rootLoginEnabled.value = data.rootLoginEnabled
     }

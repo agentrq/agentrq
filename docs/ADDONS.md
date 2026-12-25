@@ -337,6 +337,8 @@ func callback(c fiber.Ctx) error {
   Chrome extension) closes within a minute. Any other error, and no answer
   within 10 seconds, refuses only that request, with a 503: an add-on whose
   database is down signs nobody out.
+- `LoginPage` has 5 seconds: root signs in on the same page. While root login is
+  on, an add-on's Google button stays, though the server's own is hidden.
 - MCP and agent tokens are not sessions, and the add-on is not asked about
   them: an MCP client a person connected goes on working after the person is
   kept out, until it is disconnected.

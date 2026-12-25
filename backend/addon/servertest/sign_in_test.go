@@ -413,9 +413,10 @@ func TestOnlyASessionIsRead(t *testing.T) {
 		}
 		good, err := s.tokens.CreateToken(b62(alice), "", "", "")
 		s.must(err)
-		g.keepOut(nil, alice)
-		if at("/", good).Header.Get("X-RateLimit-Limit-User") != "" {
-			t.Error("the rate limiter counts a person the add-on refuses as an account")
+		// The rate limiter runs on every request, so it asks the server alone.
+		g.askedAbout(good)
+		if at("/", good).Header.Get("X-RateLimit-Limit-User") == "" || g.askedAbout(good) != 0 {
+			t.Error("a page anyone may open waits on the add-on")
 		}
 	})
 	t.Run("without it", func(t *testing.T) {
@@ -479,6 +480,31 @@ func TestRootLoginStaysTheServers(t *testing.T) {
 				t.Errorf("root login while off: %d", status)
 			}
 		})
+	}
+}
+
+// An account made through the add-on is audited as its person's doing, from
+// their address, like one made through the server's own sign-in.
+func TestASignUpThroughAnAddOnIsAuditedAsThePersons(t *testing.T) {
+	s := (&signer{email: "new@example.com"}).start(t, nil)
+	b := s.Browser()
+	res, err := b.Get(Origin + "/api/v1/auth/google/login")
+	body(t, res, err)
+	if session(b) == "" {
+		t.Fatal("the new person is not signed in")
+	}
+	made := 0
+	for _, l := range s.Log() {
+		if l["audit"] == nil || l["action"] == "auth.login" {
+			continue
+		}
+		made++
+		if l["actor"] != "user" || l["request_source"] != "api" || l["ip"] == nil || l["ip"] == "" {
+			t.Errorf("audited as %v from %v at %v: %v", l["actor"], l["request_source"], l["ip"], l)
+		}
+	}
+	if made == 0 {
+		t.Error("nothing the sign-up made was audited")
 	}
 }
 
@@ -659,13 +685,14 @@ func TestTheLoginPageOffersTheAddOnsProviders(t *testing.T) {
 	var page struct {
 		Root   bool `json:"rootLoginEnabled"`
 		Google bool `json:"googleLoginEnabled"`
+		AddOn  bool `json:"addOnSignIn"`
 		GitHub bool `json:"githubLoginEnabled"`
 		Others []struct {
 			ID, Name, IconURL string
 		} `json:"oauth2Providers"`
 	}
 	if _, text := s.Call(0, http.MethodGet, "/auth/config", ""); json.Unmarshal([]byte(text), &page) != nil ||
-		!page.Root || !page.Google || page.GitHub || len(page.Others) != 1 || page.Others[0].ID != "acme" {
+		!page.Root || !page.Google || !page.AddOn || page.GitHub || len(page.Others) != 1 || page.Others[0].ID != "acme" {
 		t.Errorf("the login page is told %s", text)
 	}
 	for _, path := range []string{"/auth/github/login", "/auth/github/callback", "/auth/oauth2/acme/login"} {

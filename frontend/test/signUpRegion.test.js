@@ -411,6 +411,20 @@ describe('the sign-in providers', () => {
     expect(google(await open('/login', {})).length).toBe(1)
   })
 
+  it('hides the server\'s own Google button while root login is on, and not an add-on\'s', async () => {
+    const google = (el) => providers(el).filter((h) => h.includes('/auth/google/')).length
+    for (const [config, buttons] of [
+      [{ rootLoginEnabled: true }, 0],
+      [{ rootLoginEnabled: true, addOnSignIn: false }, 0],
+      [{ rootLoginEnabled: true, addOnSignIn: true }, 1],
+      [{ rootLoginEnabled: false, addOnSignIn: true }, 1],
+    ]) {
+      expect(google(await open('/login', { googleLoginEnabled: true, ...config }))).toBe(buttons)
+      app.unmount()
+    }
+    expect(google(await open('/login', { googleLoginEnabled: false, rootLoginEnabled: true, addOnSignIn: true }))).toBe(0)
+  })
+
   it('says so when the server offers no way to sign in', async () => {
     const el = await open('/login', { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [] })
     expect(text(el.querySelector('[data-test="no-sign-in"]'))).toBe('No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.')

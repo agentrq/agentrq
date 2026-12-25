@@ -662,7 +662,9 @@ func (h *handler) authConfig() fiber.Handler {
 			"githubLoginEnabled": page.GitHub,
 			"googleLoginEnabled": page.Google,
 			"oauth2Providers":    oauth2LoginViews(page.Providers),
-			"basePath":           h.basePath,
+			// Root sign-in hides the server's own Google button, not an add-on's.
+			"addOnSignIn": h.addOnAuthn != nil,
+			"basePath":    h.basePath,
 			// Never null, so the login page can read it as a list.
 			"allowedRedirectDomains": append([]string{}, h.redirectDomains...),
 			// The regions there are, and this server's own: [] and "" with none.

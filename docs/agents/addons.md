@@ -121,6 +121,8 @@ are in agentrq-pro.
   people it keeps out.
 - **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
   or cannot answer about, leaves their session in the browser.
+- **The rate limiter asks the server's own check, never the add-on**: it runs on
+  every request, static files too, and a slow add-on would hold up the app.
 - **A connection that stays open is watched (`Authenticator.Watch`)**, apart
   from its own loop, which a slow add-on would stall. Only
   `addon.ErrNotSignedIn` ends it or a session; the add-on failing is

@@ -67,13 +67,16 @@ paths:
                     description: False when Google sign-in has no client ID, so the login page shows no Google button.
                   oauth2Providers:
                     type: array
-                    description: Sign-in providers besides Google and GitHub, added by the operator.
+                    description: Sign-in providers besides Google and GitHub, added by the operator, or offered by the add-on that signs people in.
                     items:
                       type: object
                       properties:
                         id: { type: string }
                         name: { type: string }
                         iconUrl: { type: string }
+                  addOnSignIn:
+                    type: boolean
+                    description: An add-on signs people in, in place of the server's own providers. Its Google button stays while root sign-in is on.
                   basePath:
                     type: string
                     description: Path prefix the app is served under, if any.
@@ -325,6 +328,11 @@ paths:
                   status: { type: string, example: ok }
         '401':
           description: Session expired
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '503':
+          description: The add-on that signs people in did not answer. The session is kept; try again.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }

@@ -209,6 +209,22 @@ func TestWatch(t *testing.T) {
 	}
 }
 
+// Nothing recovers a panic in a watch but the watch: it would end the server.
+func TestWatchSurvivesAnAddOnThatPanics(t *testing.T) {
+	asked := 0
+	a := NewAddOnAuthenticator(newAuthenticatorTokens(), time.Millisecond, func(context.Context, string) (Identity, error) {
+		if asked++; asked == 1 {
+			panic("no such member")
+		}
+		return Identity{}, addon.ErrNotSignedIn
+	})
+	select {
+	case <-a.Watch(context.Background(), func(context.Context) (Identity, error) { return Identity{UserID: "0000000000A"}, nil }):
+	case <-time.After(5 * time.Second):
+		t.Fatal("not asked again after a panic")
+	}
+}
+
 type unsigned struct{ TokenService }
 
 func (unsigned) CreateToken(_, _, _, _ string) (string, error) { return "", errNotSessionToken }
