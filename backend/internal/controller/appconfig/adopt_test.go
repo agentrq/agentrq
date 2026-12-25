@@ -905,6 +905,8 @@ func TestAPageWithoutARevisionPairsNoClientWithAnothersSecret(t *testing.T) {
 	}{
 		{fmt.Sprintf(block, "true", "h", SecretMask, "a", SecretMask, "Okta", SecretMask), "", true},
 		{fmt.Sprintf(block, "true", "h", SecretMask, "b", SecretMask, "Other", SecretMask), "", true},
+		{`{"google":{"id":"a"}}`, "", true},
+		{`{"list":[{"id":"okta","name":"Other"}]}`, "", true},
 		{fmt.Sprintf(block, "true", "h2", SecretMask, "b", SecretMask, "Okta", SecretMask), "", false},
 		{fmt.Sprintf(block, "true", "h2", SecretMask, "a", "sa", "Other", "s2"), "", false},
 	} {
@@ -1060,14 +1062,61 @@ func TestAClientIsTakenOverWhole(t *testing.T) {
 			Adoption{FromBlock: "auth", From: []string{"github"}, Block: "authn", To: []string{"login", "github"}},
 			Adoption{FromBlock: "auth", From: []string{"gitlab"}, Block: "authn", To: []string{"login", "gitlab"}})...)
 	mustLoad(t, c)
-	if got, want := plainRows(t, db)["authn"], `{"google":{"id":"yaml","secret":null},"login":{"github":{"id":"gh"},"gitlab":{"id":"gl"}}}`; got != want {
+	// Half a client nobody set takes no whole one from the add-on.
+	if got, want := plainRows(t, db)["authn"], `{"google":{"id":"env","secret":"envsecret"},"login":{"github":{"id":"gh"},"gitlab":{"id":"gl"}}}`; got != want {
 		t.Errorf("authn = %s, want %s", got, want)
 	}
-	mustSave(t, c, "authn", `{"google":{"id":"yaml","secret":null},"login":{"github":{"id":"mine"},"gitlab":{"id":"gl"}}}`)
-	mustSave(t, c, "auth", `{"google":{"id":"yaml","secret":null},"github":{"id":"next"},"gitlab":{"id":"next"}}`)
+	mustSave(t, c, "authn", `{"google":{"id":"env","secret":"envsecret"},"login":{"github":{"id":"mine"},"gitlab":{"id":"gl"}}}`)
+	mustSave(t, c, "auth", `{"google":{"id":"set","secret":null},"github":{"id":"next"},"gitlab":{"id":"next"}}`)
 	mustLoad(t, c)
-	if got, want := plainRows(t, db)["authn"], `"login":{"github":{"id":"mine"},"gitlab":{"id":"next"}}`; !strings.Contains(got, want) {
+	if got, want := plainRows(t, db)["authn"], `{"google":{"id":"set","secret":null},"login":{"github":{"id":"mine"},"gitlab":{"id":"next"}}`; !strings.Contains(got, want) {
 		t.Errorf("authn = %s, want %s", got, want)
+	}
+}
+
+// A source at yaml's defaults, a host and no client, leaves the add-on the
+// client it has, listed as a group or one by one, and once dropped too; set
+// by an admin, it is taken over. A client the add-on lacks is taken over.
+func TestDefaultsBesideNoClientTakeNothing(t *testing.T) {
+	const target = "authn:\n  app: {host: gitlab.com, port: 587, id: env, secret: envs}\n"
+	source := func(id string) string {
+		return "\nauth:\n  secretsEncryptionKey: key\n  app: {host: gitlab.com, port: 587, id: " + id + ", secret: " + id + "}\n"
+	}
+	one := []Adoption{{FromBlock: "auth", From: []string{"app"}, Block: "authn", To: []string{"app"}}}
+	var four []Adoption
+	for _, k := range []string{"host", "port", "id", "secret"} {
+		four = append(four, Adoption{FromBlock: "auth", From: []string{"app", k}, Block: "authn", To: []string{"app", k}})
+	}
+	for name, adopts := range map[string][]Adoption{"a group": one, "one by one": four} {
+		for _, id := range []string{`""`, "null"} {
+			t.Run(name+" of "+id, func(t *testing.T) {
+				want := func(db *gorm.DB, when, want string) {
+					t.Helper()
+					if got := plainRows(t, db)["authn"]; got != `{"app":{"host":"gitlab.com",`+want+`}}` {
+						t.Errorf("%s: authn = %s, want %s", when, got, want)
+					}
+				}
+				const env = `"id":"env","port":587,"secret":"envs"`
+				db := testDB(t)
+				c := adopting(t, db, source(id)+target, adopts...)
+				mustLoad(t, c)
+				mustLoad(t, c)
+				want(db, "at the defaults", env)
+				mustLoad(t, adopting(t, db, withoutGoogle+target, adopts...))
+				want(db, "dropped", env)
+
+				db = testDB(t)
+				c = adopting(t, db, source(id)+target, adopts...)
+				mustLoad(t, c)
+				mustSave(t, c, "auth", `{"app":{"host":"gitlab.com","port":587,"id":"admin","secret":"admins"}}`)
+				mustLoad(t, c)
+				want(db, "set", `"id":"admin","port":587,"secret":"admins"`)
+
+				db = testDB(t)
+				mustLoad(t, adopting(t, db, source("src")+strings.NewReplacer("envs", "null", "env", "null").Replace(target), adopts...))
+				want(db, "a client the add-on lacks", `"id":"src","port":587,"secret":"src"`)
+			})
+		}
 	}
 }
 

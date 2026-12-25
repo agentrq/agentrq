@@ -179,6 +179,7 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 	for _, group := range grouped(adopts, unit(yaml[block])) {
 		srcs := map[string]any{}
 		keep, set, filled := false, false, false
+		atDefault, lacks, adds := true, false, false
 		for _, a := range group {
 			to := strings.Join(a.To, ".")
 			st, known := state[block][to]
@@ -202,9 +203,18 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 			}
 			srcs[to] = src
 			srcDef, live := at(yaml[a.FromBlock], a.From)
-			set = set || known || !neverSet(src, srcDef, live) && (live || !equal(src, st.Unset))
+			never := neverSet(src, srcDef, live) || !live && equal(src, st.Unset)
+			set = set || known || !never
+			atDefault = atDefault && !known && (never || live && equal(src, srcDef))
 			cur, _ := at(blocks[block], a.To)
 			filled = filled || !unset(cur)
+			less, more := compare(src, cur)
+			lacks, adds = lacks || less, adds || more
+		}
+		// One still at yaml's defaults, a host say, counts as nobody's where
+		// all it would do is take away the client the add-on has.
+		if atDefault && lacks && !adds {
+			set = false
 		}
 		for _, a := range group {
 			to := strings.Join(a.To, ".")
@@ -215,7 +225,10 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 			// A source nobody ever filled in, not even to clear it, takes
 			// nothing from the add-on's own defaults and env vars.
 			if !set && filled {
-				state[block][to] = adopted{Unset: src}
+				delete(state[block], to)
+				if src != nil { // a null is nobody's, recorded or not
+					state[block][to] = adopted{Unset: src}
+				}
 				continue
 			}
 			def, _ := at(yaml[block], a.To)
@@ -237,6 +250,22 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 		delete(state, block)
 	}
 	return moved, tried
+}
+
+// compare is whether src has nothing where cur, the add-on's, has something,
+// and something where cur has nothing.
+func compare(src, cur any) (lacks, adds bool) {
+	group, ok := cur.(map[string]any)
+	if !ok {
+		has, had := !blank(src, src), !blank(cur, cur)
+		return !has && had, has && !had
+	}
+	srcGroup, _ := src.(map[string]any)
+	for k, item := range group {
+		less, more := compare(srcGroup[k], item)
+		lacks, adds = lacks || less, adds || more
+	}
+	return lacks, adds
 }
 
 // leftOut is what fit leaves of v.
@@ -558,8 +587,9 @@ func isTextOrNumber(v any) bool {
 	return true
 }
 
-// mispaired is whether v, sent for old, has a masked secret beside a text or a
-// number that is not old's: the secret may be another client's.
+// mispaired is whether v, sent for old, has a masked secret, or lacks one old
+// has, which keepSecrets fills in alike, beside a text or a number that is not
+// old's: the secret may be another client's.
 func mispaired(v, old any) bool {
 	if list, ok := v.([]any); ok {
 		oldList, _ := old.([]any)
@@ -574,6 +604,10 @@ func mispaired(v, old any) bool {
 	}
 	oldGroup, _ := old.(map[string]any)
 	masked, changed := false, false
+	for k, item := range oldGroup {
+		_, isSent := group[k]
+		masked = masked || !isSent && isSecret(k) && !unset(item)
+	}
 	for k, item := range group {
 		if item == SecretMask {
 			masked = true

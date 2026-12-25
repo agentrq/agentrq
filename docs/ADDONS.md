@@ -56,7 +56,8 @@ func init() {
   and the log says so: the add-on keeps the one it has, the server starts, and
   the value is tried again at each start, once the add-on has been on only
   where it had nothing.
-  Where the old setting was never filled in, the add-on keeps its `Defaults`.
+  Where the old setting was never filled in, or has only yaml's defaults and
+  not the client the add-on has, the add-on keeps its `Defaults`.
   Of a group only the settings `Defaults` names are taken over; the log names
   any other that has a value. Settings of one group listed one by one must go
   into one group, so a client id is never parted from its secret.
