@@ -1731,8 +1731,8 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	if params.Status == "ongoing" {
 		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
 		ps.setSessionTask(sessionIDOf(req), taskID)
-	} else if updated.Assignee != "human" && (from == "ongoing" || from == "blocked") {
-		ps.keepClosedTask(ctx, sessionIDOf(req), taskID)
+	} else {
+		ps.offerSessionTask(ctx, sessionIDOf(req), updated)
 	}
 
 	// Push SSE event to human subscribers
@@ -2359,11 +2359,8 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		task = t
 		header = "Next assigned task:"
 
-		// Handed over but not started, it is the session's only when the agent
-		// has nothing open: one still on a task is only looking ahead.
-		if sessID := sessionIDOf(req); sessID != "" && !ps.onOpenTask(ctx, sessID) {
-			ps.setSessionTask(sessID, task.ID)
-		}
+		// Not started yet: an agent still on a task is only looking ahead.
+		ps.offerSessionTask(ctx, sessionIDOf(req), task)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
 		if id == 0 {
@@ -2669,9 +2666,8 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 // resolveTaskID finds which task a permission request/tool call belongs to:
 // first the payload's own taskID, then the session->task mapping, then (falling
-// back) the agent's open task in the database (currentTask). Populates the
-// session mapping on the DB fallback so subsequent requests on the same session
-// resolve without another query.
+// back) the agent's open task in the database (fallbackTask), which it maps to
+// the session when it is no guess, so later requests need no query.
 func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTaskID string) (int64, bool) {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
@@ -2681,11 +2677,14 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 		}
 	}
 
-	taskID, ok := ps.currentTask(ctx, sessID)
-	if ok {
-		ps.setSessionTaskIfNone(sessID, taskID)
+	if taskID, ok := ps.mappedTask(sessID); ok {
+		return taskID, true
 	}
-	return taskID, ok
+	t, ok := ps.fallbackTask(ctx, sessID)
+	if ok && ps.isSure(sessID, t) {
+		ps.replaceSessionTask(sessID, 0, t.ID)
+	}
+	return t.ID, ok
 }
 
 // toolCallInputPreviewMaxLen caps how much of a tool call's input preview gets
@@ -2924,7 +2923,7 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 
 	// Else the task its session is on.
 	if !okTask {
-		taskID, okTask = ps.currentTask(ctx, sessID)
+		taskID, okTask = ps.resolveTaskID(ctx, sessID, "")
 	}
 
 	effectiveBehavior := behavior

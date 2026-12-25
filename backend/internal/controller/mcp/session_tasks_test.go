@@ -324,12 +324,12 @@ func TestTheFallbackWithAWorkspaceThatCannotBeRead(t *testing.T) {
 func TestALookedUpTaskNeverReplacesOneTakenUp(t *testing.T) {
 	b := newTaskBoard(t)
 	b.ps.setSessionTask("sess-agent", taskA)
-	b.ps.setSessionTaskIfNone("sess-agent", taskB)
+	b.ps.replaceSessionTask("sess-agent", 0, taskB)
 	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
 		t.Errorf("the session is on %d, want %d", id, taskA)
 	}
 	b.ps.setSessionTask("", taskA)
-	b.ps.setSessionTaskIfNone("", taskA)
+	b.ps.replaceSessionTask("", 0, taskA)
 	if id, ok := sessionTask(b.ps, ""); ok {
 		t.Errorf("task %d is kept under the empty key", id)
 	}
@@ -447,5 +447,109 @@ func TestGettingTheNextTaskAfterAHandOff(t *testing.T) {
 	}
 	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskB {
 		t.Errorf("the session is on %d, want %d", id, taskB)
+	}
+}
+
+// boardBesideCodex is a board whose session is Claude Code's, with an attached
+// Codex beside it.
+func boardBesideCodex(t *testing.T, tasks ...entity.Task) *taskBoard {
+	t.Helper()
+	b := newTaskBoard(t, tasks...)
+	b.ps.SetAgentSessions(&fakeSessions{})
+	b.ps.agentIdentities = map[string]agentlink.ClientInfo{"acp1:x": {Agent: "codex", Name: "Codex CLI"}}
+	b.ps.AttachAgentLink(&fakeLink{id: "acp1:x", token: "codex-token"})
+	return b
+}
+
+func namedTask(id int64, status, agent string) entity.Task {
+	task := agentTask(id, status)
+	task.ChosenAgentID = (&fakeSessions{}).AgentID(agent)
+	return task
+}
+
+// A note on a task another attached agent is on is not work on it, on a
+// session with a task or without.
+func TestAReplyInAnotherAgentsTaskLeavesTheSession(t *testing.T) {
+	for _, mapped := range []bool{true, false} {
+		b := boardBesideCodex(t, namedTask(taskB, "ongoing", "codex"), namedTask(taskA, "ongoing", "claude-code"))
+		if mapped {
+			b.ps.setSessionTask("sess-agent", taskA)
+		}
+		b.replyTo(t, taskB)
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+	}
+}
+
+// Nor does closing it put a session on it.
+func TestClosingAnotherAgentsTaskLeavesTheSession(t *testing.T) {
+	b := boardBesideCodex(t, namedTask(taskB, "ongoing", "codex"))
+	b.setStatus(t, taskB, "completed")
+	if id, ok := sessionTask(b.ps, "sess-agent"); ok {
+		t.Errorf("the session is on %d, want none", id)
+	}
+}
+
+// An old blocked task a request once fell back to is not one the session took
+// up: the next task it is handed is.
+func TestAGuessedBlockedTaskIsNotTheSessions(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskB, "blocked"), agentTask(taskA, "notstarted"))
+	if id, ok := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); !ok || id != taskB {
+		t.Fatalf("resolved %d (%v), want the blocked task %d", id, ok, taskB)
+	}
+	if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(b.ss), GetTaskParams{}); res.IsError {
+		t.Fatalf("get failed: %s", toolResultText(res))
+	}
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// The MCP session a native agent opens for its tools is that agent's, whatever
+// its client calls itself.
+func TestALinksOwnMCPSessionFindsItsTask(t *testing.T) {
+	b := boardBesideCodex(t, namedTask(taskA, "ongoing", "codex"))
+	b.ps.streamTokens = map[string]string{"sess-agent": "codex-token"}
+	if id, ok := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); !ok || id != taskA {
+		t.Errorf("resolved %d (%v), want Codex's own task %d", id, ok, taskA)
+	}
+}
+
+// A task naming the session's agent comes before one naming none, which may be
+// another's.
+func TestTheFallbackPrefersATaskNamingTheAgent(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskB, "ongoing"), namedTask(taskA, "ongoing", "claude-code"))
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// A task closed without ever being started is still the last the agent had.
+func TestClosingANotStartedTaskOnAFreshSession(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "notstarted"))
+	b.setStatus(t, taskA, "completed")
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// Once its own task is closed, a session follows the next one it closes or
+// blocks.
+func TestASessionLeavesAClosedTaskForTheNextItCloses(t *testing.T) {
+	for _, status := range []string{"completed", "blocked"} {
+		finished := agentTask(taskB, "completed")
+		finished.AllowAllCommands = true
+		b := newTaskBoard(t, finished, agentTask(taskA, "ongoing"))
+		b.ps.setSessionTask("sess-agent", taskB)
+		b.setStatus(t, taskA, status)
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+	}
+}
+
+// A reply whose task cannot be read back leaves the session where it is.
+func TestAReplyInATaskThatCannotBeRead(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
+	b.ps.setSessionTask("sess-agent", taskA)
+	b.replyTo(t, taskB)
+	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
+		t.Errorf("the session is on %d, want %d", id, taskA)
 	}
 }
