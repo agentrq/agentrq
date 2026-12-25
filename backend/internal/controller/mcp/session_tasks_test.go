@@ -226,8 +226,7 @@ func TestClosingTheSessionsOwnTaskKeepsIt(t *testing.T) {
 	}
 }
 
-// Closing a task a fresh session was never on gives it none: not one of the
-// human's, and not one while another is ongoing.
+// Closing a task gives a fresh session that one, unless it is the human's.
 func TestClosingATaskOnAFreshSession(t *testing.T) {
 	t.Run("the human's", func(t *testing.T) {
 		b := newTaskBoard(t, humanTask(taskB, "ongoing"))
@@ -236,9 +235,12 @@ func TestClosingATaskOnAFreshSession(t *testing.T) {
 			t.Errorf("the session is on %d, want none", id)
 		}
 	})
+	// Which of the two it was on is not known: the one it named is asked on.
 	t.Run("while another is ongoing", func(t *testing.T) {
-		b := newTaskBoard(t, agentTask(taskB, "ongoing"), agentTask(taskA, "ongoing"))
-		b.setStatus(t, taskB, "completed")
+		other := agentTask(taskB, "ongoing")
+		other.AllowAllCommands = true
+		b := newTaskBoard(t, other, agentTask(taskA, "ongoing"))
+		b.setStatus(t, taskA, "completed")
 		b.runCommand(t)
 		b.wantAsked(t, taskA)
 	})
@@ -420,15 +422,10 @@ func TestAFreshSessionPrefersTheTaskItNamesOverAnOldBlockedOne(t *testing.T) {
 }
 
 // A reply in a closed task still gives a fresh session a task when nothing is
-// open, or its next request would reach nobody; one with a task ongoing keeps it.
+// open, or its next request would reach nobody.
 func TestAReplyInAClosedTaskOnAFreshSession(t *testing.T) {
 	b := newTaskBoard(t, agentTask(taskA, "completed"))
 	b.replyTo(t, taskA)
-	b.runCommand(t)
-	b.wantAsked(t, taskA)
-
-	b = newTaskBoard(t, agentTask(taskB, "completed"), agentTask(taskA, "ongoing"))
-	b.replyTo(t, taskB)
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
 }
@@ -556,34 +553,63 @@ func TestAReplyInATaskThatCannotBeRead(t *testing.T) {
 	}
 }
 
-// With its last task closed, a session goes back to the one its agent still has
-// ongoing, not to whatever else passes through its hands.
-func TestAfterClosingOneTaskTheSessionGoesBackToTheOngoingOne(t *testing.T) {
-	b := newTaskBoard(t, agentTask(taskB, "ongoing"), agentTask(taskA, "ongoing"))
+// What an agent runs right after closing its task is still that task's, not one
+// it left ongoing some time ago.
+func TestClosingATaskKeepsTheSessionOffAnOldOngoingOne(t *testing.T) {
+	old := agentTask(taskB, "ongoing")
+	old.AllowAllCommands = true
+	b := newTaskBoard(t, old, agentTask(taskA, "ongoing"))
 	b.setStatus(t, taskA, "ongoing")
-	b.setStatus(t, taskB, "ongoing")
-	b.setStatus(t, taskB, "completed")
+	b.setStatus(t, taskA, "completed")
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
 }
 
-// Another live session of the same agent has the ongoing task: this one keeps
-// what it closed. A session gone quiet is the same agent before it reconnected.
-func TestATaskAnotherLiveSessionIsOnIsNoSureSign(t *testing.T) {
-	for _, live := range []bool{true, false} {
-		b := newTaskBoard(t, agentTask(taskA, "ongoing"), agentTask(taskB, "ongoing"))
-		b.ps.setSessionTask("sess-other", taskA)
-		if live {
+// A task looked up for a session is remembered as its own only when it is
+// likely to be: not when another live session or a link has it, nor when it
+// names an agent and the session's is not known.
+func TestOnlyALikelyTaskIsRemembered(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setUp func(*taskBoard)
+		want  bool
+	}{
+		{"its own", func(*taskBoard) {}, true},
+		{"on another live session", func(b *taskBoard) {
+			b.ps.setSessionTask("sess-other", taskA)
 			b.ps.streaming["sess-other"] = 1
-		}
-		b.setStatus(t, taskB, "completed")
-		want := taskA
-		if live {
-			want = taskB
-		}
-		b.runCommand(t)
-		b.wantAsked(t, want)
+		}, false},
+		{"on the session it reconnected from", func(b *taskBoard) { b.ps.setSessionTask("sess-other", taskA) }, true},
+		{"held by a link", func(b *taskBoard) {
+			b.ps.AttachAgentLink(&fakeLink{id: "acp1:y", holds: map[int64]bool{taskA: true}})
+		}, false},
+		{"for an unknown agent", func(b *taskBoard) { b.ps.streaming = map[string]int{} }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := boardBesideCodex(t, namedTask(taskA, "ongoing", "claude-code"))
+			tc.setUp(b)
+			if id, ok := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); !ok || id != taskA {
+				t.Fatalf("resolved %d (%v), want %d", id, ok, taskA)
+			}
+			if _, got := sessionTask(b.ps, "sess-agent"); got != tc.want {
+				t.Errorf("remembered = %v, want %v", got, tc.want)
+			}
+		})
 	}
+}
+
+// A reconnected agent that replies in the human's ongoing task it works on gets
+// that one, but only with nothing of its own to go back to.
+func TestAReplyInTheHumansOngoingTaskOnAFreshSession(t *testing.T) {
+	b := newTaskBoard(t, humanTask(taskA, "ongoing"))
+	b.replyTo(t, taskA)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+
+	b = newTaskBoard(t, humanTask(taskB, "ongoing"), agentTask(taskA, "ongoing"))
+	b.replyTo(t, taskB)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
 }
 
 // An ongoing task naming no agent is a better sign than a blocked one naming

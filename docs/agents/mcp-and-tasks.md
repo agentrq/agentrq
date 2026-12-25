@@ -246,8 +246,9 @@ it works on** (`session_tasks.go`). Claude Code's permission requests name no
 task and belong to the session's, or they show up where nobody works. Only
 `updateStatus` ongoing, or a reply in an open task of that agent's, moves a
 session that has one open. A reply starts a not started agent task, so it counts.
-The fallback for a session with none is never the human's task, nor one another
-attached agent is on. A task the agent only created is never it, even with
+The fallback for a session with none is a guess: it never replaces a task the
+agent names itself, and is never the human's, nor one another attached agent is
+on. A task the agent only created is never it, even with
 nothing open: that request is not relayed.
 
 **A reply records its writer's agent, model and level as IDs, from the

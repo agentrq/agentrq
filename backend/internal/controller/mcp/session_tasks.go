@@ -18,8 +18,9 @@ import (
 // The task an MCP session is on. Claude Code's permission requests name no
 // task, so this decides which one they belong to. Two things move it: the
 // agent works on a task (sets it ongoing, or replies in one it has open), and,
-// only while it has nothing open, a task of its own that passes through its
-// hands (offerSessionTask). A session on none falls back to fallbackTask.
+// only while the one it is on is not open, a task of its own that passes
+// through its hands (offerSessionTask). A session on none falls back to
+// fallbackTask, a guess: a task the agent itself names always beats it.
 
 func sessionIDOf(req *mcp.CallToolRequest) string {
 	if req == nil || req.GetSession() == nil {
@@ -74,12 +75,12 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 	ps.offerSessionTask(ctx, sessID, t)
 }
 
-// offerSessionTask gives a session with nothing open a task its agent closed,
-// was handed, or replied in once closed: with none, the next request would
-// reach nobody. Another task its agent has ongoing comes first. Never the
-// human's task, or another attached agent's.
+// offerSessionTask gives a session whose own task is not open one its agent
+// closed, was handed, or replied in once closed: with none, the next request
+// would reach nobody. Never another attached agent's, and the human's only
+// while it is ongoing and the agent has none of its own to go back to.
 func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, t entity.Task) {
-	if sessID == "" {
+	if sessID == "" || !ps.notAnothers(sessID, t) {
 		return
 	}
 	from, mapped := ps.mappedTask(sessID)
@@ -94,12 +95,12 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 			return
 		}
 	}
-	if on, ok := ps.fallbackTask(ctx, sessID); ok && ps.isSure(sessID, on) {
-		t = on
+	if t.Assignee == "human" {
+		if _, ok := ps.fallbackTask(ctx, sessID); ok || t.Status != "ongoing" {
+			return
+		}
 	}
-	if t.Assignee != "human" && ps.notAnothers(sessID, t) {
-		ps.replaceSessionTask(sessID, from, t.ID)
-	}
+	ps.replaceSessionTask(sessID, from, t.ID)
 }
 
 // fallbackTask is the open task of the agent's that a session on none most
@@ -125,11 +126,16 @@ func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (ent
 	return entity.Task{}, false
 }
 
-// isSure reports whether a fallback task is one the session can be put on. A
-// blocked one, or a gone agent's, may be old, and one another live session is
-// on may be that one's: each is only a guess.
+// isSure reports whether a fallback task is likely enough the session's to be
+// remembered. A blocked one, or a gone agent's, may be old; one another live
+// session or a link has is that one's; and one naming an agent may be anyone's
+// when the session's is not known.
 func (ps *WorkspaceServer) isSure(sessID string, t entity.Task) bool {
-	if t.Status == "blocked" || !ps.mayRun(ps.sessionClient(sessID), t) {
+	agent := ps.sessionClient(sessID)
+	if t.Status == "blocked" || !ps.mayRun(agent, t) || agent == nil && t.ChosenAgentID != 0 {
+		return false
+	}
+	if _, held := ps.linkHolding(t.ID); held {
 		return false
 	}
 	ps.sessionTasksMu.RLock()
