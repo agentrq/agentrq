@@ -17,7 +17,9 @@
   add-on's older copy looks like an admin's edit and stops following. `own`
   stays: it says what a server did, not what the config was.
 - **`Load` runs in `appconfigs.Change`, under one lock**: row locks alone miss
-  the rows another instance is adding, and it would adopt from half a move.
+  the rows another instance is adding, and it would adopt from half a move. On
+  SQLite its first statement writes: an operator's own `_pragma` DSN has no
+  `_txlock=immediate`, and a read first ends in "database is locked".
 - **A renamed env var keeps its old name working** (`config.renamedEnv`), and
   two different values stop the start. A renamed *stored* field also needs its
   rows rewritten before `reconcile`, which leaves the old field out.

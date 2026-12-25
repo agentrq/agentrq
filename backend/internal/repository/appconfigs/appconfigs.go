@@ -64,12 +64,15 @@ const changeLockKey int64 = 0x61707063666773 // "appcfgs"
 
 func (r *repository) Change(ctx context.Context, change func(current []model.AppConfiguration) ([]model.AppConfiguration, error)) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		// Row locks alone would miss the rows another instance is adding.
-		// SQLite lets one writer in at a time already.
+		// Row locks alone would miss the rows another instance is adding. On
+		// SQLite a write that changes nothing takes the one writer's lock: a
+		// transaction that reads first can't wait for it later.
+		take := func() error { return tx.Exec("UPDATE _app_configurations SET nonce = nonce WHERE 1 = 0").Error }
 		if tx.Name() == "postgres" {
-			if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", changeLockKey).Error; err != nil {
-				return fmt.Errorf("take the config lock: %w", err)
-			}
+			take = func() error { return tx.Exec("SELECT pg_advisory_xact_lock(?)", changeLockKey).Error }
+		}
+		if err := take(); err != nil {
+			return fmt.Errorf("take the config lock: %w", err)
 		}
 		// An admin's save waits for these, in Replace.
 		rows, err := list(tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}))

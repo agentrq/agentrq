@@ -293,7 +293,7 @@ func TestLoadErrors(t *testing.T) {
 		db := testDB(t)
 		db.Migrator().DropTable(&model.AppConfiguration{})
 		_, err := newTestController(t, db, testBase(t, baseYAML), nil).Load(ctx)
-		if err == nil || !strings.HasPrefix(err.Error(), "read config: ") {
+		if err == nil || !strings.HasPrefix(err.Error(), "take the config lock: ") {
 			t.Fatalf("Load: %v", err)
 		}
 	})

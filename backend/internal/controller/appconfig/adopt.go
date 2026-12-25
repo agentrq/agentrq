@@ -26,6 +26,8 @@ const (
 	// adoptedKey holds, by add-on's block and the setting's path in it, how
 	// far each adoption is.
 	adoptedKey = "_adopted"
+
+	errOwnValue err = "it has a value of its own, saved by an admin or from an older env var"
 )
 
 // Adoption is a setting an add-on's block takes over from another block.
@@ -39,23 +41,26 @@ type Adoption struct {
 
 // adopted is how far an adoption is: Copied is the value last taken over,
 // which tells an admin's edit from it; with Own, the add-on has been on, and
-// its block is never written again.
+// its block is never written again. With Refused, the add-on refused the
+// source's value and Copied is the one it kept: it is tried again even once
+// the add-on has been on.
 type adopted struct {
-	Copied any  `json:"copied,omitempty"`
-	Own    bool `json:"own,omitempty"`
+	Copied  any  `json:"copied,omitempty"`
+	Own     bool `json:"own,omitempty"`
+	Refused bool `json:"refused,omitempty"`
 }
 
 // adoptAll adopts, for each add-on's block, the settings it takes over, but
 // for those its add-on refuses: copied, they would stop every start, and the
 // admin page with it. They keep the value they have, and are tried again at
 // the next start. It reports the adoptions that changed a block, and why each
-// refused one was.
-func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted) (moved []Adoption, refused map[string]error) {
-	refused = map[string]error{}
+// skipped one was, by setting.
+func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted) (moved []Adoption, skipped map[string]error) {
+	skipped = map[string]error{}
 	try := func(adopts []Adoption) error {
 		block := adopts[0].Block
 		before, stateBefore := blocks[block], maps.Clone(state[block])
-		m := adopt(adopts, blocks, aside, was, yaml, state)
+		m := adopt(adopts, blocks, aside, was, yaml, state, skipped)
 		if len(m) > 0 && c.checkAddOn != nil {
 			if err := c.checkAddOn(block, c.overlaid(blocks)); err != nil {
 				blocks[block], state[block] = before, stateBefore
@@ -68,24 +73,49 @@ func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any
 		moved = append(moved, m...)
 		return nil
 	}
-	tried := map[string]bool{}
-	for _, a := range c.adopts {
-		if tried[a.Block] {
+	// Together first, as one group may need another; then group by group,
+	// never a client id without its secret.
+	for _, all := range grouped(c.adopts, func(a Adoption) string { return a.Block }) {
+		if try(all) == nil {
 			continue
 		}
-		tried[a.Block] = true
-		// Together first, as one may need another; then one by one.
-		of := slices.DeleteFunc(slices.Clone(c.adopts), func(b Adoption) bool { return b.Block != a.Block })
-		if try(of) == nil {
-			continue
-		}
-		for _, one := range of {
-			if err := try([]Adoption{one}); err != nil {
-				refused[one.Block+"."+strings.Join(one.To, ".")] = err
+		for _, group := range grouped(all, Adoption.group) {
+			err := try(group)
+			if err == nil {
+				continue
+			}
+			for _, a := range group {
+				if state[a.Block] == nil {
+					state[a.Block] = map[string]adopted{}
+				}
+				has, _ := at(blocks[a.Block], a.To)
+				state[a.Block][strings.Join(a.To, ".")] = adopted{Copied: has, Refused: true}
+				skipped[a.setting()] = err
 			}
 		}
 	}
-	return moved, refused
+	return moved, skipped
+}
+
+// setting is where the setting goes, its block first.
+func (a Adoption) setting() string { return a.Block + "." + strings.Join(a.To, ".") }
+
+// group is the group in the add-on's block the setting goes to, or, for one
+// at its top, the setting itself.
+func (a Adoption) group() string { return strings.Join(a.To[:max(1, len(a.To)-1)], ".") }
+
+// grouped is adopts by key, in order.
+func grouped(adopts []Adoption, key func(Adoption) string) [][]Adoption {
+	var out [][]Adoption
+	for _, a := range adopts {
+		i := slices.IndexFunc(out, func(g []Adoption) bool { return key(g[0]) == key(a) })
+		if i < 0 {
+			out = append(out, []Adoption{a})
+			continue
+		}
+		out[i] = append(out[i], a)
+	}
+	return out
 }
 
 // overlaid is the config with blocks laid over yaml's, which was read before.
@@ -102,7 +132,7 @@ func (c *controller) overlaid(blocks map[string]map[string]any) config.Service {
 // up to its source in blocks or, where the server no longer has it, in aside.
 // was are the add-ons' blocks as they were stored, yaml as yaml has them. It
 // reports the adoptions that changed a block.
-func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted) []Adoption {
+func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted, skipped map[string]error) []Adoption {
 	var moved []Adoption
 	for _, a := range adopts {
 		to := strings.Join(a.To, ".")
@@ -118,6 +148,9 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 		}
 		// A value that is neither yaml's nor the one copied is an admin's.
 		if cur, ok := at(was[a.Block], a.To); ok && !same(fit(cur, def), untouched) {
+			if !known && !same(fit(cur, def), fit(src, def)) {
+				skipped[a.setting()] = errOwnValue
+			}
 			continue
 		}
 		src = fit(src, def)
@@ -133,7 +166,8 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 	return moved
 }
 
-// AddOnsOn makes the settings the add-ons reading blocks took over their own.
+// AddOnsOn makes the settings the add-ons reading blocks took over their own,
+// but for those they refused.
 func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 	on := slices.DeleteFunc(slices.Clone(c.adopts), func(a Adoption) bool { return !slices.Contains(blocks, a.Block) })
 	if len(on) == 0 {
@@ -149,10 +183,14 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 			return nil, err
 		}
 		for _, a := range on {
+			to := strings.Join(a.To, ".")
+			if state[a.Block][to].Refused {
+				continue
+			}
 			if state[a.Block] == nil {
 				state[a.Block] = map[string]adopted{}
 			}
-			state[a.Block][strings.Join(a.To, ".")] = adopted{Own: true}
+			state[a.Block][to] = adopted{Own: true}
 		}
 		return c.changedRow(nil, stored, adoptedKey, state), nil
 	})

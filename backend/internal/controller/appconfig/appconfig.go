@@ -216,7 +216,7 @@ func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfigu
 		}
 		blocks[key] = reconcile(was[key], yaml[key])
 	}
-	moved, refused := c.adoptAll(blocks, aside, was, yaml, state)
+	moved, skipped := c.adoptAll(blocks, aside, was, yaml, state)
 
 	var changed []model.AppConfiguration
 	var logs []func()
@@ -237,9 +237,9 @@ func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfigu
 				Msg("config: the add-on's block took a setting over")
 		})
 	}
-	for setting, err := range refused {
+	for setting, err := range skipped {
 		logs = append(logs, func() {
-			zlog.Warn().Err(err).Str("setting", setting).Msg("config: the add-on refuses the setting it would take over: it keeps the one it has")
+			zlog.Warn().Err(err).Str("setting", setting).Msg("config: the add-on did not take the setting over: it keeps the one it has")
 		})
 	}
 	if len(aside) > 0 {

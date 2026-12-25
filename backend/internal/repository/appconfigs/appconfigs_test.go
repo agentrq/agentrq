@@ -255,9 +255,10 @@ func TestADatabaseErrorIsReturned(t *testing.T) {
 }
 
 // Each caller of Change sees what the one before it wrote, a row only just
-// added too.
+// added too, also on SQLite opened with an operator's own pragmas, whose
+// transactions do not start immediate.
 func TestChangesRunOneAfterTheOther(t *testing.T) {
-	onBoth(t, func(t *testing.T, db *gorm.DB) {
+	test := func(t *testing.T, db *gorm.DB) {
 		r, ctx := New(gormConn{db}), context.Background()
 		var wg sync.WaitGroup
 		for range 8 {
@@ -281,6 +282,10 @@ func TestChangesRunOneAfterTheOther(t *testing.T) {
 		if got := versions(t, r); len(got) != 0 {
 			t.Errorf("versions %v, want none", got)
 		}
+	}
+	onBoth(t, test)
+	t.Run("sqlite, own pragmas", func(t *testing.T) {
+		test(t, migrated(t, open(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "own.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"))))
 	})
 }
 
@@ -301,11 +306,11 @@ func TestAFailedChangeWritesNothing(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), "store config smtp: ") || len(mustList(t, r)) != 0 {
 		t.Errorf("Change = %v, left %+v", err, mustList(t, r))
 	}
-	if err := db.Migrator().DropTable(&model.AppConfiguration{}); err != nil {
+	if err := db.Callback().Query().Before("gorm:query").Register("refuse", func(tx *gorm.DB) { tx.AddError(refused) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Change(ctx, nil); err == nil || !strings.HasPrefix(err.Error(), "read config: ") {
-		t.Errorf("Change with no table = %v", err)
+	if err := r.Change(ctx, nil); err == nil || err.Error() != "read config: refused" {
+		t.Errorf("Change that cannot read = %v", err)
 	}
 	// SQLite under Postgres's name has no such lock to take.
 	named := open(t, postgresNamed{sqlite.Open(":memory:")})

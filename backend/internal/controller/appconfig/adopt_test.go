@@ -5,6 +5,7 @@
 package appconfig
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -379,6 +382,75 @@ func TestAnAdoptedRowThatCannotBeRead(t *testing.T) {
 	}
 	if err := c.AddOnsOn(ctx, []string{"authn"}); err == nil || !strings.Contains(err.Error(), "cannot decrypt it") {
 		t.Errorf("AddOnsOn: %v", err)
+	}
+}
+
+// A setting the add-on refused is not its own once it has been on: mended,
+// it is taken over; and a group is refused without the next one.
+func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
+	ctx := context.Background()
+	const yaml = "\nauth:\n  secretsEncryptionKey: key\n  google: {id: null, secret: null}\n  github: {id: null, secret: null}\n" +
+		"authn:\n  enabled: false\n  google: {id: null, secret: null}\n  github: {id: null, secret: null}\n"
+	var adopts []Adoption
+	for _, path := range [][]string{{"google", "id"}, {"github", "id"}, {"google", "secret"}, {"github", "secret"}} {
+		adopts = append(adopts, Adoption{FromBlock: "auth", From: path, Block: "authn", To: path})
+	}
+	db := testDB(t)
+	c := adopting(t, db, yaml, adopts...).(*controller)
+	c.checkAddOn = func(block string, next config.Service) error {
+		var b struct{ Google, Github struct{ ID, Secret string } }
+		if err := next.Populate(block, &b); err != nil || (b.Google.ID == "") != (b.Google.Secret == "") || (b.Github.ID == "") != (b.Github.Secret == "") {
+			return fmt.Errorf("both or neither, %v", err)
+		}
+		return nil
+	}
+	want := func(when, want string) {
+		t.Helper()
+		mustLoad(t, c)
+		if got := plainRows(t, db)["authn"]; got != want {
+			t.Errorf("%s: authn = %s, want %s", when, got, want)
+		}
+	}
+	mustLoad(t, c)
+	mustSave(t, c, "auth", `{"google":{"id":"g","secret":"gs"},"github":{"id":"gh","secret":""}}`)
+	const googleOnly = `{"enabled":false,"github":{"id":null,"secret":null},"google":{"id":"g","secret":"gs"}}`
+	want("GitHub half set", googleOnly)
+	if err := c.AddOnsOn(ctx, []string{"authn"}); err != nil {
+		t.Fatal(err)
+	}
+	want("once on", googleOnly)
+	mustSave(t, c, "auth", `{"google":{"id":"stale","secret":"stale"},"github":{"id":"gh","secret":"ghs"}}`)
+	want("mended", `{"enabled":false,"github":{"id":"gh","secret":"ghs"},"google":{"id":"g","secret":"gs"}}`)
+	mustSave(t, c, "auth", `{"google":{"id":"stale","secret":"stale"},"github":{"id":"x","secret":"y"}}`)
+	if err := c.AddOnsOn(ctx, []string{"authn"}); err != nil {
+		t.Fatal(err)
+	}
+	want("its own from then on", `{"enabled":false,"github":{"id":"gh","secret":"ghs"},"google":{"id":"g","secret":"gs"}}`)
+}
+
+// A value the block has from an older env var reads as an admin's edit: it is
+// kept, and the log says which setting was not taken over.
+func TestAnAdoptionThatFindsAnotherValueIsLogged(t *testing.T) {
+	var log bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&log)
+	t.Cleanup(func() { zlog.Logger = old })
+	db := testDB(t)
+	mustLoad(t, adopting(t, db, withGoogle+authnBlock))
+	c := adopting(t, db, withGoogle+strings.Replace(authnBlock, "clientId: env", "clientId: null", 1), adoptGoogle)
+	mustLoad(t, c)
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"env"`) {
+		t.Errorf("authn = %s", got)
+	}
+	if got := log.String(); !strings.Contains(got, `"setting":"authn.google"`) || !strings.Contains(got, errOwnValue.Error()) {
+		t.Errorf("the log is %s", got)
+	}
+	// The same value needs no word.
+	log.Reset()
+	mustSave(t, c, "auth", `{"google":{"clientId":"env","clientSecret":null}}`)
+	mustLoad(t, c)
+	if log.Len() > 0 {
+		t.Errorf("the log is %s", &log)
 	}
 }
 
