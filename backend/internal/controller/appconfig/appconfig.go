@@ -312,7 +312,18 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	row, _ := decodeObject(raw[rq.Key])
 	yaml, _ := c.yamlBlock(rq.Key) // a bad one stops config.Overlay
 	if takeDropped(strip(rq.Key, block), row, yaml) {
-		return nil, &entity.AppConfigurationError{Message: errChangedSince.Error()}
+		return nil, &entity.AppConfigurationError{Message: errDropped.Error()}
+	}
+	// One neither has is not stored: it would look like a dropped one, which
+	// no page shows and no save removes.
+	block = known(block, yaml)
+	// A page of a release that sent no revision may be as old.
+	for _, a := range c.adopts {
+		group := a.To[:max(1, len(a.To)-1)]
+		sent, _ := at(block, group)
+		if has, _ := at(old, group); a.Block == rq.Key && rq.Revision == "" && mispaired(sent, has) {
+			return nil, &entity.AppConfigurationError{Message: errChangedSince.Error()}
+		}
 	}
 	keepSecrets(block, old)
 	val, _ := json.Marshal(block)

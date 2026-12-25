@@ -30,6 +30,7 @@ const (
 	errNoReason      err = "say why: a change to the config needs a reason"
 	errReasonTooLong err = "the reason is too long"
 	errChangedSince  err = "the config was changed meanwhile, by another save or a restart: reload the page and try again"
+	errDropped       err = "the server no longer has a setting this save changes: reload the page and try again"
 	errSameAsCurrent err = "the config in use is already the same"
 	errHistoryUnread err = "cannot be read"
 )

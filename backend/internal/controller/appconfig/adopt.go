@@ -182,7 +182,8 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 		}
 		// A source nobody ever filled in, not even to clear it, takes nothing
 		// from the add-on's own defaults and env vars.
-		if srcDef, live := at(yaml[a.FromBlock], a.From); !known && live && blank(srcDef, srcDef) && blank(src, srcDef) {
+		srcDef, live := at(yaml[a.FromBlock], a.From)
+		if !known && (live && blank(srcDef, srcDef) && blank(src, srcDef) || !live && neverSet(src)) {
 			if cur, _ := at(blocks[a.Block], a.To); !unset(cur) {
 				continue
 			}
@@ -266,8 +267,12 @@ func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted
 		_, live := at(yaml, a.From)
 		st, followed := then[block][to]
 		if !same(dropped(was), dropped(now)) || !live && !followed {
-			// Nothing recorded tells yaml's value from one put back.
-			if cur, _ := at(current, a.To); !known && !same(back, cur) {
+			// Nothing recorded tells yaml's value from one put back, nor does
+			// the last copy tell itself.
+			target, _ := c.yamlBlock(block)
+			def, _ := at(target, a.To)
+			cur, _ := at(current, a.To)
+			if !same(back, cur) && (!known || same(fit(back, def), fit(has.Copied, def))) {
 				next[to] = adopted{Own: true}
 				state[block] = next
 			}
@@ -460,6 +465,56 @@ func blank(v, def any) bool {
 		}
 	}
 	return true
+}
+
+// neverSet is a setting of a source yaml has dropped that nobody, an admin
+// clearing it either, ever set: the admin page saves a cleared text as "".
+func neverSet(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return true
+	case bool:
+		return !v
+	case map[string]any:
+		for _, item := range v {
+			if !neverSet(item) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// mispaired is whether v, sent for old, has a masked secret beside a text that
+// is not old's: the secret may be another client's.
+func mispaired(v, old any) bool {
+	if list, ok := v.([]any); ok {
+		oldList, _ := old.([]any)
+		return slices.ContainsFunc(list, func(item any) bool {
+			group, ok := item.(map[string]any)
+			return ok && mispaired(group, byID(oldList, group["id"]))
+		})
+	}
+	group, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	oldGroup, _ := old.(map[string]any)
+	masked, changed := false, false
+	for k, item := range group {
+		if item == SecretMask {
+			masked = true
+			continue
+		}
+		if _, isText := item.(string); isText && !same(item, oldGroup[k]) {
+			changed = true
+		}
+		if mispaired(item, oldGroup[k]) {
+			return true
+		}
+	}
+	return masked && changed
 }
 
 // unset is a setting nobody filled in: null, "", or a list or group with

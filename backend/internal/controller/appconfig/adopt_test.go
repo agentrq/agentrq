@@ -822,7 +822,7 @@ func TestAnEditToADroppedSettingIsRefused(t *testing.T) {
 		fmt.Sprintf(page, "false", "x", "mine", "typed"),
 		fmt.Sprintf(page, "false", "typed", "mine", SecretMask),
 	} {
-		if _, err := save(edit); !isRefused(err, errChangedSince.Error()) {
+		if _, err := save(edit); !isRefused(err, errDropped.Error()) {
 			t.Errorf("%s: %v", edit, err)
 		}
 	}
@@ -838,6 +838,122 @@ func TestAnEditToADroppedSettingIsRefused(t *testing.T) {
 		if got, want := plainRows(t, db)["auth"], strings.Replace(before, `"root":false`, `"root":`+root, 1); got != want {
 			t.Errorf("auth = %s, want %s", got, want)
 		}
+	}
+}
+
+// Dropped or not, a source nobody ever set leaves the add-on its defaults; one
+// an admin cleared or set is taken over.
+func TestADroppedEmptySourceLeavesTheAddOnsOwnDefaults(t *testing.T) {
+	for source, want := range map[string]string{
+		`{"clientId":null,"clientSecret":null,"on":false}`: `"env"`,
+		`{"clientId":"","clientSecret":null,"on":false}`:   `""`,
+		`{"clientId":null,"clientSecret":null,"on":true}`:  `null`,
+	} {
+		db := testDB(t)
+		before := adopting(t, db, "\nauth:\n  secretsEncryptionKey: key\n  google: {clientId: null, clientSecret: null, on: false}\n")
+		mustLoad(t, before)
+		mustSave(t, before, "auth", `{"google":`+source+`}`)
+		c := adopting(t, db, withoutGoogle+authnBlock, adoptGoogle)
+		mustLoad(t, c)
+		mustLoad(t, c)
+		if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":`+want) {
+			t.Errorf("%s: authn = %s, want %s", source, got, want)
+		}
+	}
+}
+
+// A setting the server never had, a typo in a script, is not stored, so the
+// next save of it is no edit to a dropped one.
+func TestASettingTheServerNeverHadIsNotStored(t *testing.T) {
+	db := testDB(t)
+	c := adopting(t, db, withGoogle)
+	mustLoad(t, c)
+	for _, typo := range []string{"1", "2"} {
+		got, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "auth", Value: json.RawMessage(`{"google":{"clientId":"` + typo + `","typo":` + typo + `},"typo":` + typo + `}`)})
+		if err != nil || strings.Contains(string(got.Value)+string(got.Changes), "typo") {
+			t.Errorf("saved %+v, %v", got, err)
+		}
+		mustLoad(t, c)
+	}
+	for key, row := range plainRows(t, db) {
+		if strings.Contains(row, "typo") {
+			t.Errorf("%s = %s", key, row)
+		}
+	}
+}
+
+// A page that sends no revision is refused a masked secret beside a changed
+// client in what an add-on takes over; a new secret, or one beside the client
+// it is of, is saved, and so is any other setting.
+func TestAPageWithoutARevisionPairsNoClientWithAnothersSecret(t *testing.T) {
+	const yaml = "\nauth:\n  secretsEncryptionKey: key\n  smtp: {host: null, password: null}\n  google: {id: null, secret: null}\n  list: []\n" +
+		"authn:\n  on: false\n  smtp: {host: null, password: null}\n  google: {id: null, secret: null}\n  list: []\n"
+	db := testDB(t)
+	var adopts []Adoption
+	for _, path := range [][]string{{"google", "id"}, {"google", "secret"}, {"list"}} {
+		adopts = append(adopts, Adoption{FromBlock: "auth", From: path, Block: "authn", To: path})
+	}
+	c := adopting(t, db, yaml, adopts...)
+	mustLoad(t, c)
+	const block = `{"on":%s,"smtp":{"host":"%s","password":"%s"},"google":{"id":"%s","secret":"%s"},"list":[{"id":"okta","name":"%s","clientSecret":"%s"}]}`
+	mustSave(t, c, "authn", fmt.Sprintf(block, "false", "h", "p", "b", "sb", "Okta", "so"))
+	for _, tc := range []struct {
+		value, revision string
+		refused         bool
+	}{
+		{fmt.Sprintf(block, "true", "h", SecretMask, "a", SecretMask, "Okta", SecretMask), "", true},
+		{fmt.Sprintf(block, "true", "h", SecretMask, "b", SecretMask, "Other", SecretMask), "", true},
+		{fmt.Sprintf(block, "true", "h2", SecretMask, "b", SecretMask, "Okta", SecretMask), "", false},
+		{fmt.Sprintf(block, "true", "h2", SecretMask, "a", "sa", "Other", "s2"), "", false},
+	} {
+		_, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "authn", Value: json.RawMessage(tc.value)})
+		if refused := isRefused(err, errChangedSince.Error()); refused != tc.refused || !refused && err != nil {
+			t.Errorf("%s: %v", tc.value, err)
+		}
+	}
+	// Seen as it is now, a change of the client alone is the admin's to make.
+	blocks, err := c.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{
+		Reason: "why", Key: "authn", Value: json.RawMessage(fmt.Sprintf(block, "true", "h2", SecretMask, "c", SecretMask, "Other", SecretMask)), Revision: blocks[1].Revision,
+	}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestMispairedInAGroupOfClients(t *testing.T) {
+	client := func(id string) map[string]any {
+		return map[string]any{"google": map[string]any{"id": id, "secret": SecretMask}, "on": true}
+	}
+	if !mispaired(client("a"), client("b")) || mispaired(client("a"), client("a")) {
+		t.Error("a client in a group is not told from another")
+	}
+}
+
+// A rollback to the very value last copied stays too, once an admin's edit was
+// in between and yaml has dropped the source.
+func TestARollbackToTheLastCopyIsNotUndone(t *testing.T) {
+	const google = `{"google":{"clientId":"%s","clientSecret":null}}`
+	db := testDB(t)
+	before := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, before)
+	mustSave(t, before, "auth", fmt.Sprintf(google, "a"))
+	mustLoad(t, before)
+	mustSave(t, before, "authn", fmt.Sprintf(google, "mine")) // version 2 has a in both
+	mustSave(t, before, "auth", fmt.Sprintf(google, "b"))
+	c := adopting(t, db, withoutGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, c)
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"mine"`) {
+		t.Fatalf("after the upgrade: authn = %s", got)
+	}
+	if _, err := c.Rollback(context.Background(), entity.RollbackAppConfigurationRequest{Version: 2, Reason: "why"}); err != nil {
+		t.Fatal(err)
+	}
+	mustLoad(t, c)
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"a"`) {
+		t.Errorf("authn = %s, want a", got)
 	}
 }
 

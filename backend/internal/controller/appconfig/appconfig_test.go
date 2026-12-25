@@ -366,7 +366,7 @@ func TestListAndUpdate(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
 	var checked config.Service
-	c := newTestController(t, db, testBase(t, baseYAML), func(svc config.Service) error {
+	c := newTestController(t, db, testBase(t, strings.Replace(baseYAML, "  jwtSecret: jwt\n", "  jwtSecret: jwt\n  n: null\n", 1)), func(svc config.Service) error {
 		checked = svc
 		var mem struct {
 			MaxFileSize int `yaml:"maxFileSize"`
@@ -391,7 +391,7 @@ func TestListAndUpdate(t *testing.T) {
 	for _, b := range list {
 		keys = append(keys, b.Key+"="+string(b.Value))
 	}
-	if got := strings.Join(keys, " "); got != `auth={"jwtSecret":"••••••••"} memory={"maxFileSize":1048576} smtp={"host":"mail","port":587}` {
+	if got := strings.Join(keys, " "); got != `auth={"jwtSecret":"••••••••","n":null} memory={"maxFileSize":1048576} smtp={"host":"mail","port":587}` {
 		t.Fatalf("List = %s", got)
 	}
 
@@ -492,14 +492,14 @@ webhooks:
 		t.Fatalf("left out: %s", got)
 	}
 	// A mask with nothing behind it is unset, never stored as the mask.
-	if got := update("smtp", `{"host":"mail3","otherToken":"••••••••"}`); got != `{"host":"mail3","otherToken":"","password":"pw$%#!","unsetToken":""}` {
+	if got := update("smtp", `{"host":"mail3","unsetToken":"••••••••"}`); got != `{"host":"mail3","password":"pw$%#!","unsetToken":""}` {
 		t.Fatalf("mask over nothing: %s", got)
 	}
 	// A new value replaces it; an empty one clears it.
-	if got := update("smtp", `{"password":"new-pw"}`); got != `{"otherToken":"","password":"new-pw","unsetToken":""}` {
+	if got := update("smtp", `{"password":"new-pw"}`); got != `{"password":"new-pw","unsetToken":""}` {
 		t.Fatalf("new value: %s", got)
 	}
-	if got := update("smtp", `{"password":""}`); got != `{"otherToken":"","password":"","unsetToken":""}` {
+	if got := update("smtp", `{"password":""}`); got != `{"password":"","unsetToken":""}` {
 		t.Fatalf("cleared: %s", got)
 	}
 	// Nested: kept when its group is sent masked, or left out.
@@ -529,13 +529,14 @@ auth:
     - id: okta
       clientSecret: ""
     - plain
+  other: []
 `
 	c := newTestController(t, db, testBase(t, yaml), nil)
 	if _, err := c.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := c.List(ctx)
-	if got := string(list[0].Value); got != `{"oauth2Providers":[{"clientSecret":"••••••••","id":"gitlab","tokenUrl":"https://gl/token"},{"clientSecret":"","id":"okta"},"plain"]}` {
+	if got := string(list[0].Value); got != `{"oauth2Providers":[{"clientSecret":"••••••••","id":"gitlab","tokenUrl":"https://gl/token"},{"clientSecret":"","id":"okta"},"plain"],"other":[]}` {
 		t.Fatalf("List = %s", got)
 	}
 
