@@ -583,7 +583,7 @@ func TestAPersonKeptOutLosesWhatTheyHaveOpen(t *testing.T) {
 	s := g.start(t, nil)
 	s.must(s.db.Model(&model.Machine{}).Where("id = ?", machineID).Update("token_hash", machine.HashSecret(daemon)).Error)
 	srv := httptest.NewServer(s)
-	defer srv.Close()
+	t.Cleanup(srv.Close) // after the streams are closed, which it waits for
 	cookie, err := s.tokens.CreateToken(b62(alice), "alice@example.com", "Alice", "")
 	s.must(err)
 	ticket := func(path string) string {
@@ -620,16 +620,26 @@ func TestAPersonKeptOutLosesWhatTheyHaveOpen(t *testing.T) {
 
 	dial("/daemon/connect", http.Header{"Authorization": {"Bearer " + daemon}})
 	terminal := "/sessions/" + b62(sessionID) + "/terminal"
-	r, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/events/stream", nil)
-	s.must(err)
-	r.AddCookie(&http.Cookie{Name: "at", Value: cookie})
-	stream, err := (&http.Client{Transport: &http.Transport{}}).Do(r)
-	s.must(err)
-	defer stream.Body.Close()
+	stream := func(path string) <-chan struct{} {
+		t.Helper()
+		r, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1"+path, nil)
+		s.must(err)
+		r.AddCookie(&http.Cookie{Name: "at", Value: cookie})
+		res, err := (&http.Client{Transport: &http.Transport{}}).Do(r)
+		s.must(err)
+		t.Cleanup(func() { res.Body.Close() })
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", path, res.StatusCode)
+		}
+		return ended(func() error { _, err := res.Body.Read(make([]byte, 1<<10)); return err })
+	}
+	events := "/workspaces/" + b62(api) + "/events"
 	open := map[string]<-chan struct{}{
-		"the event stream": ended(func() error { _, err := stream.Body.Read(make([]byte, 1<<10)); return err }),
-		"the terminal":     ended(reads(dial(terminal+"?ticket="+ticket(terminal+"/ticket"), nil))),
-		"the extension":    ended(reads(dial("/browser/connect?browser=b1&ticket="+ticket("/browser/ticket"), nil))),
+		"the event stream":  stream("/events/stream"),
+		"a workspace's":     stream(events),
+		"the one Fiber has": stream(events + "/"),
+		"the terminal":      ended(reads(dial(terminal+"?ticket="+ticket(terminal+"/ticket"), nil))),
+		"the extension":     ended(reads(dial("/browser/connect?browser=b1&ticket="+ticket("/browser/ticket"), nil))),
 	}
 
 	g.keepOut(io.ErrUnexpectedEOF)
