@@ -344,7 +344,6 @@ func New(cfg Config) (*App, error) {
 	if !cfg.InTest {
 		svclog.Setup(cfg.ConfigSvc, licensed)
 	}
-	warnSignInMoves(cfg)
 	if err := startSentry(cfg.Sentry, cfg.ConfigSvc); err != nil {
 		return nil, err
 	}
@@ -541,6 +540,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	warnSignInMoves(cfg, addOns)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)

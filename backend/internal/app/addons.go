@@ -69,6 +69,16 @@ func addOnAdoptions() []appconfig.Adoption {
 	return out
 }
 
+// takenOver is whether an add-on that is on adopts the setting at path of
+// block, by itself or in a group.
+func takenOver(on []builtAddOn, block, path string) bool {
+	return slices.ContainsFunc(addon.Registered(), func(a addon.AddOn) bool {
+		return slices.Contains(addOnNames(on), a.Name) && slices.ContainsFunc(a.Adopts, func(d addon.Adoption) bool {
+			return d.Block == block && strings.HasPrefix(path+".", d.Path+".")
+		})
+	})
+}
+
 // recordAddOnsOn is what records, once the server listens, that it runs with
 // the built add-ons on; nil with no stored config.
 func recordAddOnsOn(ctx context.Context, stored appconfig.Controller, built []builtAddOn) func() error {
@@ -77,7 +87,7 @@ func recordAddOnsOn(ctx context.Context, stored appconfig.Controller, built []bu
 	}
 	var blocks []string
 	for _, a := range addon.Registered() {
-		if slices.ContainsFunc(built, func(b builtAddOn) bool { return b.name == a.Name }) {
+		if slices.Contains(addOnNames(built), a.Name) {
 			blocks = append(blocks, a.Block)
 		}
 	}

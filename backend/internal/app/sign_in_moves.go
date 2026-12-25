@@ -11,9 +11,20 @@ import (
 )
 
 // warnSignInMoves tells the operator of a server people sign in to with a
-// provider that this sign-in moves to AgentRQ Pro.
-func warnSignInMoves(cfg Config) {
-	names := auth.SignInProviders(cfg.Auth.Google.ClientID, cfg.Auth.GitHub.ClientID, cfg.Auth.OAuth2Providers)
+// provider that this sign-in moves to AgentRQ Pro, but for the providers an
+// add-on that is on has taken over.
+func warnSignInMoves(cfg Config, on []builtAddOn) {
+	google, github, others := cfg.Auth.Google.ClientID, cfg.Auth.GitHub.ClientID, cfg.Auth.OAuth2Providers
+	if takenOver(on, "auth", "google.clientId") {
+		google = ""
+	}
+	if takenOver(on, "auth", "github.clientId") {
+		github = ""
+	}
+	if takenOver(on, "auth", "oauth2Providers") {
+		others = nil
+	}
+	names := auth.SignInProviders(google, github, others)
 	if len(names) > 0 {
 		zlog.Warn().Strs("providers", names).Msg(auth.SignInMovesNotice)
 	}
