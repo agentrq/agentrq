@@ -76,6 +76,10 @@ func (l *link) Replays(taskID int64) bool {
 	return s != nil && l.e.pastOf(s) != nil
 }
 
+// Runs says whether the agent is in the middle of a turn of the task, which
+// Holds is also true of one only queued.
+func (l *link) Runs(taskID int64) bool { return l.e.busySession(taskID) != nil && !l.e.leaves(taskID) }
+
 func (l *link) Dispatch(taskID int64) (bool, int) {
 	if l.e.q.owns(taskID) || l.e.ownsTask(taskID) {
 		return true, 0

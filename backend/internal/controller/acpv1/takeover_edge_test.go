@@ -298,3 +298,35 @@ func TestSupersedeWaitsForOneAlreadyOver(t *testing.T) {
 	waitFor(t, func() bool { _, ok := h.stillEnding(old.ID(), 100, "user-1"); return !ok })
 	h.supersede(c, "unknown")
 }
+
+// A call whose request was withdrawn keeps its verdict through a move.
+func TestWithdrawnCallKeepsItsVerdict(t *testing.T) {
+	rec := running()
+	rec.past.Calls = map[string][]agentlink.TakenCall{"c1": {{Row: 7, Status: "cancelled"}}}
+	rec.past.Asked = map[string]bool{"old-1:c1": true, "other:c2": true}
+	a, l := takenOver(t, rec)
+	a.write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old-1","update":{"sessionUpdate":"tool_call","toolCallId":"c1","title":"make","kind":"execute","status":"failed"}}}`)
+	a.sync(l)
+	rec.read(func() {
+		if len(rec.callStatus) != 0 {
+			t.Fatalf("moved %q, want the row left cancelled", rec.callStatus)
+		}
+	})
+	if !l.(*link).Runs(42) || l.(*link).Runs(43) {
+		t.Fatal("want task 42, and it alone, to be run")
+	}
+}
+
+// The idle tasks of a connection its bridge replaced are settled once the
+// bridge had time to be back.
+func TestReplacedConnectionSettlesItsIdleTasks(t *testing.T) {
+	shrink(t, &graceWindow, 30*time.Millisecond)
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"s1"}`)
+	l.DeliverTask(context.Background(), 42, "go")
+	a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+	waitFor(t, func() bool { return l.(*link).e.busySession(42) == nil })
+	l.(*link).e.c.End(errReplaced)
+	rec.wait(t, func() bool { return len(rec.ended) == 1 })
+}

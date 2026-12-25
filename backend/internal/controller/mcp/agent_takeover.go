@@ -79,7 +79,7 @@ func (ps *WorkspaceServer) TakeOverTurn(ctx context.Context, linkID string, t ag
 	if err != nil || !ok {
 		return agentlink.TakenTurn{}, false
 	}
-	taken := agentlink.TakenTurn{Turn: t, Calls: calls}
+	taken := agentlink.TakenTurn{Turn: t, Calls: calls, Asked: map[string]bool{}}
 	taken.Turn.CarryOns++
 	var footer *entity.Message
 	for i, m := range oldestFirst(task) {
@@ -88,6 +88,8 @@ func (ps *WorkspaceServer) TakeOverTurn(ctx context.Context, linkID string, t ag
 		case c.Type == MessageTypeAgentUsage:
 			footer = &task.Messages[i]
 		case m.CreatedAt.Before(t.Since()):
+		case c.Type == messageTypePermission:
+			taken.Asked[requestKey(c.RequestID)] = true
 		case c.Type == MessageTypeAgentThought:
 			taken.Said = append(taken.Said, agentlink.TelemetryReport{Kind: agentTelemetryKindThought, Text: c.Text})
 		case c.Type == MessageTypeAgentNotice:
@@ -518,7 +520,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 			update(m.ID, map[string]any{"status": "cancel"})
 		}
 	}
-	if ended && marked && !ps.mcpAgentHas(t.TaskID) {
+	if ended && marked { // only a native agent's turn marks it
 		update(footer, map[string]any{MessageMetadataTurnStartedAt: nil, MessageMetadataReportedAt: nowFunc().UTC().Format(time.RFC3339Nano)})
 	}
 	if !asked && !ended || ps.agentSessions == nil {

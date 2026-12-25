@@ -356,8 +356,9 @@ func (p *projector) setRow(id string, row int64) {
 // adopt remembers a call of a turn taken over with the row it has. A request
 // owns the row unless its status is one the agent's own reports give; only an
 // allowed call can have failed after one, and is then as good as reported. A
-// cancelled one was closed while its agent was away, and is the agent's again.
-func (p *projector) adopt(id string, c agentlink.TakenCall) {
+// cancelled one nobody was asked about was closed while its agent was away, and
+// is the agent's again.
+func (p *projector) adopt(id string, c agentlink.TakenCall, asked bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.calls[id] == nil {
@@ -365,8 +366,8 @@ func (p *projector) adopt(id string, c agentlink.TakenCall) {
 	}
 	tc := p.calls[id].Value.(*toolCall)
 	tc.row, tc.shown = c.Row, c.Status
-	switch c.Status {
-	case "running", "completed", "failed", "cancelled":
+	switch {
+	case c.Status == "running", c.Status == "completed", c.Status == "failed", c.Status == "cancelled" && !asked:
 	default:
 		tc.gated, tc.allowed = true, c.Status == "allowed" || c.Status == "auto_allowed"
 	}

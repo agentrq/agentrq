@@ -292,10 +292,9 @@ func TestCloseCutTurnLeavesAnMCPAgents(t *testing.T) {
 	m.says(6, 1, "agent", `{"type":"permission_request","requestId":"req-7","status":"pending"}`)
 	m.ps.sessionTasks["sess-1"] = 42
 	m.ps.streaming = map[string]int{"sess-1": 1}
-	before := m.card(t, 2)["turnStartedAt"]
 	m.ps.CloseCutTurn(context.Background(), m.turn, true)
-	if m.card(t, 5)["status"] != "cancelled" || m.card(t, 6)["status"] != "pending" || m.card(t, 2)["turnStartedAt"] != before {
-		t.Fatalf("cards %v and %v, footer %v; want the native one alone closed", m.card(t, 5), m.card(t, 6), m.card(t, 2))
+	if m.card(t, 5)["status"] != "cancelled" || m.card(t, 6)["status"] != "pending" || m.card(t, 2)["turnStartedAt"] != nil {
+		t.Fatalf("cards %v and %v, footer %v; want the native one closed, and the turn over", m.card(t, 5), m.card(t, 6), m.card(t, 2))
 	}
 }
 
@@ -319,5 +318,37 @@ func TestMarkWithNoSession(t *testing.T) {
 	}
 	if m.ps.RunsTask(42) {
 		t.Fatal("no agent is attached")
+	}
+}
+
+// A link that only has the task queued is in no turn of it.
+type queuedLink struct {
+	*fakeLink
+	runs bool
+}
+
+func (l *queuedLink) Holds(int64) bool { return true }
+func (l *queuedLink) Runs(int64) bool  { return l.runs }
+
+func TestRunsTask(t *testing.T) {
+	m := newMoving(t)
+	l := &queuedLink{fakeLink: &fakeLink{id: "acp1:new"}}
+	m.ps.AttachAgentLink(l)
+	if m.ps.RunsTask(42) {
+		t.Fatal("a queued task is not being run")
+	}
+	l.runs = true
+	if !m.ps.RunsTask(42) {
+		t.Fatal("the task is being run")
+	}
+}
+
+// What a card asked about is told apart from what the agent only reported.
+func TestTakenTurnKnowsWhatWasAsked(t *testing.T) {
+	m := newMoving(t)
+	m.says(5, 1, "agent", lsCard)
+	got, ok := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
+	if !ok || len(got.Asked) != 1 || !got.Asked["s1:c1"] {
+		t.Fatalf("asked %v, %v; want s1:c1", got.Asked, ok)
 	}
 }

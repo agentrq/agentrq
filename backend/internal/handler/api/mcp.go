@@ -81,7 +81,8 @@ type (
 		// ReleaseTask has the native agents forget their session for a task
 		// handed to another agent.
 		ReleaseTask(ctx context.Context, taskID int64)
-		// RunsTask reports whether a native agent connected here has the task.
+		// RunsTask reports whether a native agent connected here is in a turn
+		// of the task.
 		RunsTask(taskID int64) bool
 		// CloseCutTurn closes the cards, and with ended the footer, of a turn
 		// no agent will take up again.

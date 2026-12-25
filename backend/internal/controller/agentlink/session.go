@@ -83,6 +83,7 @@ type TakenTurn struct {
 	Turn  CutTurn                // as it is counted now
 	Calls map[string][]TakenCall // by the agent's id for the call, oldest first: some agents use one twice
 	Said  []TelemetryReport      // its reasoning and notices
+	Asked map[string]bool        // what a card asked about, as "<session id>:<call id>"
 }
 
 // maxCallID is the most characters of a call's id its row holds.

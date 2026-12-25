@@ -50,6 +50,7 @@ type said struct{ kind, text string }
 // proj.rows guards calls; the rest is the update loop's alone.
 type past struct {
 	calls map[string][]agentlink.TakenCall
+	asked map[string]bool // the calls a card asked about
 	said  map[said]int
 	plan  *agentlink.TelemetryReport // the last plan replayed, not saved yet
 	over  bool                       // caught up; only a request of the replay, still on its way in, looks here
@@ -201,7 +202,12 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 	s := &session{id: kept.SessionID, taskID: taskID, busy: true, modes: opened.Modes, turn: &taken.Turn, taken: true, promptID: json.RawMessage("0"), // takenCallID
 		pickModel: kept.Model, pickEffort: kept.Effort,
 		proj: newProjector(e.lim.reply, e.lim.thought, e.lim.tool),
-		past: &past{calls: taken.Calls, said: map[said]int{}}}
+		past: &past{calls: taken.Calls, asked: map[string]bool{}, said: map[said]int{}}}
+	for key := range taken.Asked {
+		if callID, ok := strings.CutPrefix(key, s.id+":"); ok {
+			s.past.asked[callID] = true
+		}
+	}
 	for _, r := range taken.Said {
 		s.past.said[said{r.Kind, r.Text}]++
 	}
@@ -358,7 +364,7 @@ func (pr *projector) adoptFrom(p *past, callID string) {
 	}
 	c := p.calls[key][0]
 	p.calls[key] = p.calls[key][1:]
-	pr.adopt(callID, c)
+	pr.adopt(callID, c, p.asked[callID])
 }
 
 // leavingTurn decides whether the turn the connection's end cuts off

@@ -464,9 +464,10 @@ func (e *engineV1) teardown() {
 		}
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {
-		case errors.Is(cause, errServerShutdown), errors.Is(cause, errReplaced), released, len(idle) == 0:
-		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited):
-			// Often a relaunch: the tasks stay ongoing for a grace window,
+		case errors.Is(cause, errServerShutdown), released, len(idle) == 0:
+		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited), errors.Is(cause, errReplaced):
+			// Often a relaunch, or the bridge is back already and its new
+			// link, once attached, is left the tasks: they stay ongoing for a grace window,
 			// for the agent to come back to. Not once the server is going,
 			// nor once the account has moved: the agent comes back there.
 			releases := e.c.accountReleases()
@@ -486,9 +487,8 @@ func (e *engineV1) teardown() {
 // running on them, from ongoing to blocked, each with a note: the agent that
 // had them is gone, so nobody works on them until the person answers. A cut
 // turn's task stays ongoing, for the next connection to carry on with, and so
-// does every task when the server itself is going away, the bridge has
-// already started over on a new connection, or the agent came back within
-// the grace window (BlockEndedTask's to say). It may run after the engine
+// does every task when the server itself is going away, or the agent came back
+// within the grace window (BlockEndedTask's to say). It may run after the engine
 // stopped, so it works in ctx, which names the agent, not the engine's.
 func (e *engineV1) blockEndedTasks(ctx context.Context, tasks map[int64]bool) {
 	for taskID := range tasks {

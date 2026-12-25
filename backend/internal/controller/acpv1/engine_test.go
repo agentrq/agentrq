@@ -2258,7 +2258,7 @@ func TestEngine(t *testing.T) {
 		b.expect("session/prompt")
 		b.control(`{"agentrqBridge":"bye"}`)
 		cut.wait(t, func() bool { return len(cut.detached) == 1 })
-		// The bridge starting over on a new connection carries on there.
+		// Nor does the bridge starting over on a new connection, for that window.
 		over := &recorder{}
 		c := startAgent(t, over)
 		n := c.ready(over, `{"sessionId":"idle-1"}`)

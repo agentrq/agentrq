@@ -110,10 +110,15 @@ func (ps *WorkspaceServer) linkHolding(taskID int64) (agentlink.Link, bool) {
 	return nil, false
 }
 
-// RunsTask reports whether a native agent attached here has the task.
+// RunsTask reports whether a native agent attached here is in the middle of a
+// turn of the task.
 func (ps *WorkspaceServer) RunsTask(taskID int64) bool {
-	_, held := ps.linkHolding(taskID)
-	return held
+	l, held := ps.linkHolding(taskID)
+	if !held {
+		return false
+	}
+	r, ok := l.(interface{ Runs(taskID int64) bool })
+	return !ok || r.Runs(taskID)
 }
 
 // refreshConnected publishes agent.connected when the combined answer — any
