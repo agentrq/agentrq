@@ -160,20 +160,6 @@ func (c *controller) EnrolMachine(ctx context.Context, req entity.EnrolMachineRe
 	}, nil
 }
 
-// firstAccountID is the id the account was made with, for what is kept
-// outside the server under it. agentrqd is one: it deletes a profile's
-// custom agents, gateway and agent keys when the id it is told is not the
-// one it has saved, and sends it back only in the connect header, which is
-// read as the account's id now. Git Sync's folders are another.
-func (c *controller) firstAccountID(userID int64) int64 {
-	if c.accountIDs != nil {
-		if former := c.accountIDs.Former(userID); len(former) > 0 {
-			return former[0]
-		}
-	}
-	return userID
-}
-
 // trim bounds a reported string to what its column holds.
 //
 // The daemon sends these, and a daemon is not necessarily one of ours. A

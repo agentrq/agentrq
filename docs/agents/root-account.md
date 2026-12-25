@@ -24,10 +24,10 @@
 - **An enrolment answers root's former id, never 1, on a moved server**
   (`firstAccountID`): agentrqd deletes a profile's custom agents and keys when
   the id differs from the one it saved.
-- **Git Sync's folders never name root 1** (`gitAccount`): they keep the
-  former id, or the last push's copies stay on the branch for good, and on a
-  new server name when root was made, or two servers' roots overwrite each
-  other on a shared branch.
+- **Git Sync's folders and the browser's cache never name root 1**
+  (`AccountName`, the user's `cacheKey`): every new server's root is 1, so two
+  would share them. The former id, or when root was made, names them; the new
+  id would also leave the last push's copies on the branch for good.
 - **Root's account cannot be deleted**: its row would keep id 1, and root
   could never sign in again.
 - **Only the root access token signs root in**: `FindOrCreateUser` refuses

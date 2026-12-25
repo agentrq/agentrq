@@ -22,7 +22,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
@@ -645,7 +644,7 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 		peers = []addon.MemoryPeer{{UserID: row.UserID, WorkspaceID: row.WorkspaceID}}
 	}
 	mems := []gitMemory{}
-	account, err := c.gitAccount(ctx, row.UserID)
+	account, err := c.AccountName(ctx, row.UserID)
 	if err != nil {
 		return gitsync.Snapshot{}, "", err
 	}
@@ -655,7 +654,7 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 		if err != nil {
 			return gitsync.Snapshot{}, "", err
 		}
-		peer, err := c.gitAccount(ctx, p.UserID)
+		peer, err := c.AccountName(ctx, p.UserID)
 		if err != nil {
 			return gitsync.Snapshot{}, "", err
 		}
@@ -702,25 +701,8 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 	return snap, digest, err
 }
 
-// gitAccount names the account's folders on a branch: the id it was made
-// with, so a push after its id changed goes on in the folders the last one
-// wrote. Root is 1 on every new server, and several servers may push to one
-// branch, so there it is the moment root was made, which no other server's
-// root shares.
-func (c *controller) gitAccount(ctx context.Context, userID int64) (string, error) {
-	id := c.firstAccountID(userID)
-	if id == rootaccount.ID {
-		root, err := c.repository.SystemGetUser(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		id = root.CreatedAt.UnixMicro()
-	}
-	return monoflake.ID(id).String(), nil
-}
-
 // gitMemoryDir is the folder a push writes the memory of account's
-// workspace in; account is gitAccount's.
+// workspace in; account is AccountName's.
 func gitMemoryDir(account string, workspaceID int64) string {
 	return gitsync.Folder + "/memories/" + account + "/" + monoflake.ID(workspaceID).String()
 }

@@ -569,6 +569,15 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			// A link at any of them is to this server, the app's own page.
 			"appOrigins": h.appOrigins(),
 		}
+		// Root has one id on every server, and one browser may hold the caches
+		// of several. Unnamed, the app keeps none.
+		if id := monoflake.IDFromBase62(userID).Int64(); id == rootaccount.ID {
+			name, err := h.crud.AccountName(c.Context(), id)
+			if err != nil {
+				zlog.Error().Err(err).Msg("Failed to name root's browser cache")
+			}
+			out["cacheKey"] = name
+		}
 		if r := h.accountRegion(); r != nil {
 			out["region"] = r
 		}

@@ -3893,6 +3893,12 @@ components:
         email: { type: string }
         name: { type: string }
         picture: { type: string }
+        cacheKey:
+          type: string
+          description: >-
+            Given for the root account, whose id is the same on every server:
+            what a client names the data it keeps for the account, empty when
+            it must keep none. Any other account's is its id.
         addons:
           type: array
           items: { type: string }

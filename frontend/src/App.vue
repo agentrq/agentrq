@@ -616,6 +616,7 @@ import { watchOverlays } from './composables/useOverlayOpen'
 import ProfileList from './components/ProfileList.vue'
 import { cacheTaskEvent, cacheToolCallEvent, connectCache, sharedCache } from './composables/useCachedTasks'
 import { forgetCachedTask, forgetEverything } from './composables/useCacheStorage'
+import { cacheUser } from './composables/useLocalCache'
 import { SWEEP_INTERVAL_MS, sweepIfDue, whenIdle } from './composables/useCacheRetention'
 import CommandPalette from './components/CommandPalette.vue'
 import ShortcutsHelp from './components/ShortcutsHelp.vue'
@@ -1322,7 +1323,7 @@ async function logout() {
   // not leave one person's task titles readable by the next, and that has to
   // hold even if the sign-out call itself fails. The push DELETE needs the
   // cookie, so it too goes before; the two do not wait on each other.
-  await Promise.all([unsubscribePush(), forgetEverything({ userId: user.value?.id })])
+  await Promise.all([unsubscribePush(), forgetEverything({ userId: cacheUser(user.value) })])
   // Clears the icon's badge too: the next person's count is not this one's.
   taskOverview.value = new Map()
   await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST' })
@@ -1377,7 +1378,7 @@ const loadUser = async () => {
       loadTimeFormat()
       // Bare text the add-ons that are on recognise, such as an issue key, links to its page.
       setTextLinks(textLinks(addOnsOn(user.value)))
-      const db = await connectCache(user.value.id)
+      const db = await connectCache(cacheUser(user.value))
       startRetentionSweep(db)
       offerWebMCPTools()
       if (platformStore.isWeb) offerHomeScreen((message) => addToast(message, 'info', null, 0))
