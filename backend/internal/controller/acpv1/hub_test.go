@@ -92,7 +92,9 @@ func TestHub(t *testing.T) {
 		}
 		conns[0].End(errReplaced)
 		fresh := h.replace(conns[0], "t", bridgeMeta{Agent: "codex"})
-		h.remove(conns[0]) // what the old connection's own watcher does
+		h.mu.Lock()
+		h.removeLocked(conns[0]) // what the old connection's own watcher does
+		h.mu.Unlock()
 		if all, ws, user := h.count(); all != maxConnsPerWS || ws != maxConnsPerWS || user != maxConnsPerWS {
 			t.Fatalf("after a replace the hub held %d (%d in the workspace, %d for the user), want %d each", all, ws, user, maxConnsPerWS)
 		}

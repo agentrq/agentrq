@@ -44,6 +44,7 @@ type fakeSessions struct {
 	calls    map[string][]agentlink.TakenCall
 	callsErr error
 	marked   []agentlink.MarkedTurn
+	unkept   bool // no session is kept to mark a turn on
 }
 
 // AgentID files a name as the real store does: one id per name, none for
@@ -81,15 +82,15 @@ func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agent
 	return k, ok
 }
 
-func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, at time.Time) error {
+func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, at time.Time) (bool, error) {
 	if f.fail != nil {
-		return f.fail
+		return false, f.fail
 	}
 	f.turns = append(f.turns, fmt.Sprintf("%d|%v", taskID, !at.IsZero()))
 	if at.IsZero() {
 		f.running = nil
 	}
-	return nil
+	return !f.unkept, nil
 }
 
 func (f *fakeSessions) Turn(context.Context, int64) (agentlink.CutTurn, bool, error) {

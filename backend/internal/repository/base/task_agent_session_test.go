@@ -140,7 +140,7 @@ func TestTaskAgentSession_Failures(t *testing.T) {
 	if _, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("read with no table: err = %v, want the database's error", err)
 	}
-	if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, nil); err == nil {
+	if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, nil); err == nil || ok {
 		t.Error("marking a turn with no table: no error, want the database's")
 	}
 	if _, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 1); err == nil {
@@ -174,7 +174,7 @@ func TestTakeOverAndEndTaskAgentTurn(t *testing.T) {
 				t.Fatal(err)
 			}
 			at := time.Now().UTC().Truncate(time.Microsecond)
-			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil {
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil || !ok {
 				t.Fatal(err)
 			}
 			rows, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 11)
@@ -246,7 +246,8 @@ func TestListTurnToolCalls(t *testing.T) {
 				{ID: 1, CreatedAt: at.Add(-time.Second), CallID: "older"},
 				{ID: 2, CreatedAt: at, CallID: "c1", Status: "completed"},
 				{ID: 3, CreatedAt: at.Add(time.Second)},
-				{ID: 4, CreatedAt: at.Add(time.Second), CallID: "c1", Status: "running"},
+				{ID: 4, CreatedAt: at.Add(time.Second).In(time.FixedZone("west", -8*3600)), CallID: "c1", Status: "running"},
+				{ID: 5, CreatedAt: at.Add(-time.Second).In(time.FixedZone("east", 9*3600)), CallID: "older too"},
 			} {
 				tc.TaskID, tc.WorkspaceID = dtTaskID, dtWorkspaceID
 				if _, err := repo.CreateToolCall(ctx, tc, dtUserID); err != nil {
@@ -294,13 +295,13 @@ func TestTaskAgentTurns(t *testing.T) {
 				t.Fatalf("cut before any turn: %v, want none", ids)
 			}
 			now := time.Now().UTC()
-			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID+1, &now); err != nil {
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID+1, &now); err != nil || ok {
 				t.Fatal(err)
 			}
 			if ids := cut(dtWorkspaceID, dtUserID, 11); len(ids) != 0 {
 				t.Fatalf("another user marked the turn: %v", ids)
 			}
-			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &now); err != nil {
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &now); err != nil || !ok {
 				t.Fatal(err)
 			}
 			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
@@ -327,7 +328,7 @@ func TestTaskAgentTurns(t *testing.T) {
 			if err := d.db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("status", "ongoing").Error; err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, nil); err != nil {
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, nil); err != nil || !ok {
 				t.Fatal(err)
 			}
 			if ids := cut(dtWorkspaceID, dtUserID, 11); len(ids) != 0 {
@@ -434,7 +435,7 @@ func TestTaskAgentCarryOns(t *testing.T) {
 			start(dtUserID, 0, false, "no turn was cut")
 			raise(5)
 			count(0)
-			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil {
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil || !ok {
 				t.Fatal(err)
 			}
 			start(dtUserID+1, 0, false, "another user's task")
@@ -459,7 +460,7 @@ func TestTaskAgentCarryOns(t *testing.T) {
 			}
 			assign(t, d.db, "agent")
 			start(dtUserID, 5, true, "the next one")
-			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil {
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil || !ok {
 				t.Fatal(err)
 			}
 			count(0)
@@ -488,7 +489,7 @@ func TestListMarkedTaskAgentTurns(t *testing.T) {
 				t.Fatal(err)
 			}
 			at := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
-			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil {
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil || !ok {
 				t.Fatal(err)
 			}
 			got, err := repo.ListMarkedTaskAgentTurns(ctx, dtWorkspaceID, dtUserID)
@@ -498,7 +499,7 @@ func TestListMarkedTaskAgentTurns(t *testing.T) {
 			if got, err := repo.ListMarkedTaskAgentTurns(ctx, dtWorkspaceID, dtUserID+1); err != nil || len(got) != 0 {
 				t.Fatalf("another account read %+v, %v", got, err)
 			}
-			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, nil); err != nil {
+			if ok, err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, nil); err != nil || !ok {
 				t.Fatal(err)
 			}
 			if got, err := repo.ListMarkedTaskAgentTurns(ctx, dtWorkspaceID, dtUserID); err != nil || len(got) != 0 {

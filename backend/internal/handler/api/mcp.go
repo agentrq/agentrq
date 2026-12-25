@@ -81,6 +81,11 @@ type (
 		// ReleaseTask has the native agents forget their session for a task
 		// handed to another agent.
 		ReleaseTask(ctx context.Context, taskID int64)
+		// RunsTask reports whether a native agent connected here has the task.
+		RunsTask(taskID int64) bool
+		// CloseCutTurn closes the cards, and with ended the footer, of a turn
+		// no agent will take up again.
+		CloseCutTurn(ctx context.Context, t agentlink.CutTurn, ended bool)
 		RespondToElicitation(requestID, action string, content map[string]any) error
 		HoldElicitationAnswer(ctx context.Context, taskID int64, requestID, action string, content map[string]any) bool
 		UpdateArchivedAt(at *time.Time)

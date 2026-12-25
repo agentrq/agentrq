@@ -27,11 +27,12 @@ type Hub struct {
 	byID      map[string]*connection
 	perWS     map[int64]int
 	perUser   map[string]int
-	releases  map[string]uint64 // CloseAccount calls so far, by account
+	releases  map[string]uint64      // CloseAccount calls so far, by account
+	ending    map[string]*connection // over, their engines still writing; for supersede
 }
 
 func NewHub() *Hub {
-	return &Hub{closing: make(chan struct{}), byID: map[string]*connection{}, perWS: map[int64]int{}, perUser: map[string]int{}, releases: map[string]uint64{}}
+	return &Hub{closing: make(chan struct{}), byID: map[string]*connection{}, perWS: map[int64]int{}, perUser: map[string]int{}, releases: map[string]uint64{}, ending: map[string]*connection{}}
 }
 
 // admit creates and registers a connection, or refuses past the limits. The
@@ -65,6 +66,9 @@ func (h *Hub) supersede(c *connection, id string) {
 	old := c.replaced
 	if old == nil {
 		held, ok := h.lookup(id, c.workspaceID, c.userID)
+		if !ok {
+			held, ok = h.stillEnding(id, c.workspaceID, c.userID)
+		}
 		if !ok || held == c {
 			return
 		}
@@ -100,7 +104,16 @@ func (h *Hub) registerLocked(workspaceID int64, userID, token string, meta bridg
 	h.perUser[userID]++
 	go func() {
 		<-c.Done()
-		h.remove(c)
+		h.mu.Lock()
+		h.ending[c.id] = c
+		h.removeLocked(c)
+		h.mu.Unlock()
+		if stopped := c.engineStopped(); stopped != nil {
+			<-stopped
+		}
+		h.mu.Lock()
+		delete(h.ending, c.id)
+		h.mu.Unlock()
 	}()
 	return c
 }
@@ -117,10 +130,13 @@ func (h *Hub) lookup(id string, workspaceID int64, userID string) (*connection, 
 	return c, true
 }
 
-func (h *Hub) remove(c *connection) {
+// stillEnding finds, as lookup does, a connection that is over while its engine
+// may still be writing the end of its turn.
+func (h *Hub) stillEnding(id string, workspaceID int64, userID string) (*connection, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.removeLocked(c)
+	c, ok := h.ending[id]
+	return c, ok && c.workspaceID == workspaceID && c.userID == userID
 }
 
 // removeLocked forgets c, once: replace may have done so already.

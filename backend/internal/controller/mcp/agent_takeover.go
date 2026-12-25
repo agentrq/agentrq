@@ -138,10 +138,10 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 	}
 	ps.unhold(ctx, t.TaskID, m.ID)
 	ps.cleanupRequest(c.RequestID)
-	if c.Status == "deny" {
-		return c.RequestID, "deny"
+	if c.Status == "allow" || c.Status == "allow_always" {
+		return c.RequestID, "allow"
 	}
-	return c.RequestID, "allow"
+	return c.RequestID, "deny" // as a verdict of any other name is taken live
 }
 
 // requestKey is a native request's id without its link's part, "acp1:<id>:",
@@ -361,7 +361,8 @@ func (ps *WorkspaceServer) WrittenSince(ctx context.Context, taskID int64, after
 	}
 	var written []agentlink.Message
 	for _, m := range oldestFirst(t) {
-		if m.Sender == "agent" || !m.CreatedAt.After(after) || m.CreatedAt.After(until) {
+		// A turn's start is its message's time as a queue keeps it.
+		if m.Sender == "agent" || !m.CreatedAt.Truncate(time.Microsecond).After(after) || m.CreatedAt.After(until) {
 			continue
 		}
 		text := m.Text
@@ -509,7 +510,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 		case c.Type == MessageTypeAgentUsage:
 			footer, marked = m.ID, c.TurnStartedAt != ""
 		case c.Status != "pending" || m.CreatedAt.Before(t.Since()):
-		case c.Type == messageTypePermission:
+		case c.Type == messageTypePermission && nativeRequest(c.RequestID): // an MCP agent waits on its own
 			asked = true
 			ps.cleanupRequest(c.RequestID)
 			update(m.ID, map[string]any{"status": "cancelled"})
@@ -517,7 +518,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 			update(m.ID, map[string]any{"status": "cancel"})
 		}
 	}
-	if ended && marked {
+	if ended && marked && !ps.mcpAgentHas(t.TaskID) {
 		update(footer, map[string]any{MessageMetadataTurnStartedAt: nil, MessageMetadataReportedAt: nowFunc().UTC().Format(time.RFC3339Nano)})
 	}
 	if !asked && !ended || ps.agentSessions == nil {

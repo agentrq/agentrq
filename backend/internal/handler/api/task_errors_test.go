@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -43,6 +44,7 @@ var (
 // make: with err when it is set, otherwise with task. Anything else panics
 // through the nil embedded interface, which is the point.
 type errPathCrud struct {
+	left *agentlink.CutTurn
 	crud.Controller
 	err  error
 	task entity.Task
@@ -121,7 +123,7 @@ func (m *errPathCrud) MoveTask(context.Context, entity.MoveTaskRequest) (*entity
 	if m.err != nil {
 		return nil, m.err
 	}
-	return &entity.MoveTaskResponse{Task: m.task}, nil
+	return &entity.MoveTaskResponse{Task: m.task, LeftTurn: m.left}, nil
 }
 
 func (m *errPathCrud) UpdateTaskAllowAllCommands(context.Context, entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {

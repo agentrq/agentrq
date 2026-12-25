@@ -95,17 +95,17 @@ func TestAgentSessionStoreTurns(t *testing.T) {
 	s, repo, names := newAgentSessionStore(t)
 	ctx := context.Background()
 	repo.EXPECT().SetTaskAgentTurn(ctx, int64(101), memParent, memUser, gomock.Any()).DoAndReturn(
-		func(_ context.Context, _, _, _ int64, at *time.Time) error {
+		func(_ context.Context, _, _, _ int64, at *time.Time) (bool, error) {
 			if at == nil || time.Since(*at) > time.Minute {
 				t.Errorf("started at %v, want now", at)
 			}
-			return nil
+			return true, nil
 		})
-	repo.EXPECT().SetTaskAgentTurn(ctx, int64(101), memParent, memUser, (*time.Time)(nil)).Return(nil)
-	if err := s.SetTurn(ctx, 101, time.Now()); err != nil {
+	repo.EXPECT().SetTaskAgentTurn(ctx, int64(101), memParent, memUser, (*time.Time)(nil)).Return(false, nil)
+	if ok, err := s.SetTurn(ctx, 101, time.Now()); err != nil || !ok {
 		t.Fatal(err)
 	}
-	if err := s.SetTurn(ctx, 101, time.Time{}); err != nil {
+	if ok, err := s.SetTurn(ctx, 101, time.Time{}); err != nil || ok {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC()

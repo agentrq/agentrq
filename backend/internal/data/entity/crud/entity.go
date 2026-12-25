@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 )
@@ -730,6 +731,8 @@ type (
 
 	MoveTaskResponse struct {
 		Task Task
+		// LeftTurn is the turn that was marked as running on the task, nil for none.
+		LeftTurn *agentlink.CutTurn
 	}
 
 	UpdateTaskAllowAllCommandsRequest struct {

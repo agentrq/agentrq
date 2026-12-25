@@ -979,6 +979,8 @@ func TestMoveTask_Success(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(source, nil)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(dest, nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+	at := time.Now().UTC()
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{ID: 10, TurnStartedAt: &at}, nil)
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
 		if m.WorkspaceID != 2 {
 			return model.Task{}, fmt.Errorf("expected task to be reassigned to workspace 2, got %d", m.WorkspaceID)
@@ -994,6 +996,9 @@ func TestMoveTask_Success(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.LeftTurn == nil || !resp.LeftTurn.StartedAt.Equal(at) {
+		t.Errorf("left %+v, want the turn that was running", resp.LeftTurn)
 	}
 	if resp.Task.WorkspaceID != 2 {
 		t.Errorf("expected task moved to workspace 2, got %d", resp.Task.WorkspaceID)
@@ -1016,6 +1021,7 @@ func TestMoveTask_UpdateToolCallsWorkspaceIDError(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID").Return(updated, nil)
 	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(fmt.Errorf("database unavailable"))
 
@@ -1043,6 +1049,7 @@ func TestMoveTask_UpdateSlackTaskThreadWorkspaceIDError(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID").Return(updated, nil)
 	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
 	e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(fmt.Errorf("database unavailable"))
@@ -1069,6 +1076,7 @@ func TestMoveTask_DeleteTaskAgentSessionError(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID").Return(updated, nil)
 	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
 	e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
@@ -1145,6 +1153,7 @@ func TestMoveTask_UpdateTaskError(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID").Return(model.Task{}, fmt.Errorf("database unavailable"))
 
 	resp, err := e.controller.MoveTask(context.Background(), entity.MoveTaskRequest{

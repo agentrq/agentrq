@@ -734,6 +734,7 @@ func (h *handler) handOffTask() fiber.Handler {
 			return c.Send(e)
 		}
 		if srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID); srv != nil {
+			closeLeftTurn(ctx, srv, srv, rs.LeftTurn)
 			srv.SendCancelNotification(ctx, rq.TaskID)
 			srv.ReleaseTask(ctx, rq.TaskID)
 			if h.agentHasRoom(ctx, rq.WorkspaceID, rq.UserID, rq.TaskID) {
@@ -743,6 +744,15 @@ func (h *handler) handOffTask() fiber.Handler {
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromHandOffTaskResponseEntityToHTTPResponse(rs))
 	}
+}
+
+// closeLeftTurn closes what a turn between two connections left open on a task
+// its agent has lost, now in to. One an agent is still on is its own to end.
+func closeLeftTurn(ctx context.Context, from, to workspaceServer, t *agentlink.CutTurn) {
+	if t == nil || to == nil || from != nil && from.RunsTask(t.TaskID) {
+		return
+	}
+	to.CloseCutTurn(ctx, *t, true)
 }
 
 func (h *handler) moveTask() fiber.Handler {
@@ -763,6 +773,10 @@ func (h *handler) moveTask() fiber.Handler {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
 			return c.Send(e)
+		}
+
+		if rs.LeftTurn != nil {
+			closeLeftTurn(ctx, h.mcpManager.Get(rq.WorkspaceID, rq.UserID), h.mcpManager.Get(rq.DestinationWorkspaceID, rq.UserID), rs.LeftTurn)
 		}
 
 		// The task leaves the source workspace and appears in the destination one.

@@ -78,6 +78,10 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		s.proj.adoptFrom(past, req.ToolCall.ToolCallID)
 	}
 	row := s.proj.gate(req.ToolCall.ToolCallID)
+	if e.stoppedReplay(ctx, s) {
+		s.proj.rows.Unlock()
+		return cancelled, nil
+	}
 	if taskID := e.taskOf(s); row == 0 && taskID != 0 {
 		row = e.ws.RecordToolCall(ctx, taskID, agentlink.ToolCall{
 			ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), Status: "pending", ID: req.ToolCall.ToolCallID})

@@ -197,3 +197,104 @@ func TestConnectionWithNoOfferEndsTheOneBefore(t *testing.T) {
 		}
 	})
 }
+
+// A turn stopped on its way here is asked nothing again as it is replayed.
+func TestStoppedTurnIsAskedNothingAgain(t *testing.T) {
+	rec := running()
+	rec.past.Calls = map[string][]agentlink.TakenCall{"c9": {{Row: 7, Status: "cancelled"}}}
+	rec.onAttach = func(agentlink.Link) { rec.MarkAgentTurn(context.Background(), 42, time.Time{}) }
+	a, _ := takenOver(t, rec)
+	a.write(`{"jsonrpc":"2.0","id":"1:5","method":"session/request_permission",` + askLs)
+	a.write(`{"jsonrpc":"2.0","id":"1:6","method":"elicitation/create","params":{"sessionId":"old-1","mode":"form","message":"Which?","requestedSchema":{"type":"object"}}}`)
+	got := map[string]string{}
+	for len(got) < 2 {
+		if m := a.next(); m.Method == "" {
+			got[string(m.ID)] = string(m.Result)
+		}
+	}
+	if got[`"1:5"`] != `{"outcome":{"outcome":"cancelled"}}` || got[`"1:6"`] != `{"action":"cancel"}` {
+		t.Fatalf("answered %v, want both cancelled", got)
+	}
+	rec.read(func() {
+		if len(rec.permissions) != 0 || len(rec.questions) != 0 || len(rec.takenAsks) != 0 {
+			t.Fatalf("asked %+v and %+v, want nothing", rec.permissions, rec.questions)
+		}
+	})
+}
+
+// A call closed while its agent was away is running again, and then ends.
+func TestCallClosedMeanwhileGoesOn(t *testing.T) {
+	rec := running()
+	rec.past.Calls = map[string][]agentlink.TakenCall{"c1": {{Row: 7, Status: "cancelled"}}}
+	a, _ := takenOver(t, rec)
+	update := func(kind, status string) {
+		a.write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old-1","update":{"sessionUpdate":"` + kind + `","toolCallId":"c1","title":"make","kind":"execute","status":"` + status + `"}}}`)
+	}
+	update("tool_call", "in_progress")
+	update("tool_call_update", "in_progress")
+	a.caughtUp()
+	update("tool_call_update", "completed")
+	rec.wait(t, func() bool { return slices.Equal(rec.callStatus, []string{"7|running", "7|completed"}) })
+}
+
+// An offer that came as the wait for it ran out is still answered.
+func TestOfferAsTheWaitRunsOut(t *testing.T) {
+	rec := &recorder{}
+	a := startAgentWith(t, rec, agentOpts{newer: true})
+	a.control(`{"agentrqBridge":"turn"}`)
+	a.ready(rec, `{"sessionId":"s1"}`)
+	e := rec.link(t).(*link).e
+	e.mu.Lock()
+	e.offerDecided = false
+	e.mu.Unlock()
+	a.control(offerOf("gone"))
+	waitFor(t, func() bool { return len(e.offers) == 1 })
+	e.decideOffer("")
+	if a.told() {
+		t.Fatal("an offer nobody waited for was taken")
+	}
+}
+
+// A turn whose own end is being posted as the connection ends gets no second
+// one.
+func TestTurnBeingPostedEndsOnce(t *testing.T) {
+	rec := &recorder{}
+	a := askingMidTurn(t, rec, true)
+	e, s := engineOf(t, rec)
+	if !e.startWriting(s) {
+		t.Fatal("the connection does not stand")
+	}
+	endAll(errServerShutdown)(a.hub)
+	time.AfterFunc(20*time.Millisecond, e.writing.Done)
+	rec.gone(t)
+	rec.read(func() {
+		if len(rec.replies) != 0 || rec.ends(42) != 0 {
+			t.Fatalf("teardown posted %q and %d footers", rec.replies, rec.ends(42))
+		}
+	})
+}
+
+// A connection that is over is waited for until its engine has stopped, and
+// found by its own account alone.
+func TestSupersedeWaitsForOneAlreadyOver(t *testing.T) {
+	h := NewHub()
+	old, _ := h.admit(100, "user-1", "t", bridgeMeta{})
+	c, _ := h.admit(100, "user-1", "t", bridgeMeta{})
+	stopped := old.engineRunning()
+	old.End(errGraceExpired)
+	waitFor(t, func() bool { _, ok := h.lookup(old.ID(), 100, "user-1"); return !ok })
+	if _, ok := h.stillEnding(old.ID(), 100, "user-2"); ok {
+		t.Fatal("another account found it")
+	}
+	done := make(chan struct{})
+	go func() { h.supersede(c, old.ID()); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("did not wait for the engine to stop")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(stopped)
+	<-done
+	waitFor(t, func() bool { _, ok := h.stillEnding(old.ID(), 100, "user-1"); return !ok })
+	h.supersede(c, "unknown")
+}

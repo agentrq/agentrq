@@ -60,12 +60,14 @@ type past struct {
 func (e *engineV1) offerFrom(ctl control) {
 	e.mu.Lock()
 	decided, taken := e.offerDecided, e.offerTaken
-	e.mu.Unlock()
 	if !decided {
 		select {
 		case e.offers <- ctl:
 		default: // the same offer again; the answer goes out on the newest socket
 		}
+	}
+	e.mu.Unlock()
+	if !decided {
 		return
 	}
 	if ctl.Turn != "" {
@@ -82,11 +84,19 @@ func (e *engineV1) answerOffer(accepted bool) {
 }
 
 // decideOffer settles what every later offer is answered: the turn taken, ""
-// for none.
+// for none. One that came as the wait for it ran out is answered here.
 func (e *engineV1) decideOffer(taken string) {
 	e.mu.Lock()
 	e.offerDecided, e.offerTaken = true, taken
+	var late control
+	select {
+	case late = <-e.offers:
+	default:
+	}
 	e.mu.Unlock()
+	if late.Turn != "" {
+		e.offerFrom(late)
+	}
 }
 
 // takeOver waits for the bridge to say what turn its agent is in the middle
@@ -237,9 +247,9 @@ func (e *engineV1) redeliver(t agentlink.CutTurn, until time.Time) {
 	}
 }
 
-// isCommand reports whether text opens with a slash command the agent
-// advertised, or one of AgentRQ's own.
-func (e *engineV1) isCommand(text string) bool {
+// isCommand reports whether text, typed in a task, opens with a slash command
+// the agent advertised, or one of AgentRQ's own.
+func (e *engineV1) isCommand(taskID int64, text string) bool {
 	name, ok := strings.CutPrefix(text, "/")
 	fields := strings.Fields(name)
 	if !ok || len(fields) == 0 || !strings.HasPrefix(name, fields[0]) {
@@ -247,15 +257,19 @@ func (e *engineV1) isCommand(text string) bool {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.commands == nil {
-		return false
+	var commands []agentlink.Command
+	if e.commands != nil {
+		commands = e.commands.Commands
 	}
-	for _, c := range e.commands.Commands {
-		if c.Name == fields[0] {
-			return true
-		}
-	}
-	return false
+	// An agent that advertises none of its own has AgentRQ's all the same.
+	commands = e.withOwnCommands(e.sessions.byTask[taskID], commands)
+	return slices.ContainsFunc(commands, func(c agentlink.Command) bool { return c.Name == fields[0] })
+}
+
+// stoppedReplay reports whether a request of s comes from the replay of a turn
+// that was stopped as it moved: the person is not to be asked it again.
+func (e *engineV1) stoppedReplay(ctx context.Context, s *session) bool {
+	return isReplayed(ctx) && e.turnOf(s) != nil && e.q.cancelledSince(e.taskOf(s), 0)
 }
 
 // runTaken waits for the end of a turn taken over, and ends it as its own.

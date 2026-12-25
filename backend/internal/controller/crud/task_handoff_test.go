@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/golang/mock/gomock"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 )
 
@@ -46,6 +48,8 @@ func TestHandOffTask_GivesTheTaskToTheNewAgent(t *testing.T) {
 		saved = m
 		return m, nil
 	})
+	at := time.Now().UTC()
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{ID: 10, TurnStartedAt: &at}, nil)
 	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
 
 	res, err := e.controller.HandOffTask(context.Background(), handOffRequest())
@@ -54,6 +58,9 @@ func TestHandOffTask_GivesTheTaskToTheNewAgent(t *testing.T) {
 	}
 	if saved.Status != "notstarted" || saved.AgentID != codex.ChosenAgentID || saved.AgentModelID != codex.ChosenModelID || saved.AgentEffortID != codex.ChosenEffortID {
 		t.Errorf("saved %+v, want notstarted for codex-acp on gpt-5 at high", saved)
+	}
+	if res.LeftTurn == nil || res.LeftTurn.TaskID != 10 || !res.LeftTurn.StartedAt.Equal(at) {
+		t.Errorf("left %+v, want the turn that was running", res.LeftTurn)
 	}
 	if got := res.Task; got.Status != "notstarted" || got.ChosenAgent != "codex-acp" || got.ChosenModel != "gpt-5" || got.ChosenEffort != "high" {
 		t.Errorf("answered %+v, want the task for codex-acp on gpt-5 at high", got)
@@ -91,6 +98,7 @@ func TestHandOffTask_FromNobodyWithoutText(t *testing.T) {
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 		return m, nil
 	})
+	e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
 
 	req := handOffRequest()
@@ -144,6 +152,7 @@ func TestHandOffTask_Refuses(t *testing.T) {
 		"session not forgotten": {expect: func(e *testEnv) {
 			handedOver(e)
 			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{ID: 10}, nil)
+			e.repo.EXPECT().GetTaskAgentSession(gomock.Any(), int64(10), int64(1), testUserID).Return(model.TaskAgentSession{}, base.ErrNotFound)
 			e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(errFollowUpDBDown)
 		}, want: errFollowUpDBDown},
 	} {

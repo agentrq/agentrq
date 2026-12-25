@@ -107,8 +107,8 @@ func (s Sessions) NameTaskAgent(ctx context.Context, taskID, from int64, agent s
 }
 
 // SetTurn marks a turn started at at on a task's session, or with a zero at
-// ended.
-func (s Sessions) SetTurn(ctx context.Context, taskID int64, at time.Time) error {
+// ended, and reports whether the task has a session to mark.
+func (s Sessions) SetTurn(ctx context.Context, taskID int64, at time.Time) (bool, error) {
 	var startedAt *time.Time
 	if !at.IsZero() {
 		at = at.UTC()
@@ -123,13 +123,13 @@ func (s Sessions) CutTurns(ctx context.Context, agent string) ([]agentlink.CutTu
 	rows, err := s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent))
 	cut := make([]agentlink.CutTurn, 0, len(rows))
 	for _, m := range rows {
-		cut = append(cut, markedTurn(m))
+		cut = append(cut, MarkedTurn(m))
 	}
 	return cut, err
 }
 
-// markedTurn is the turn marked on a session.
-func markedTurn(m model.TaskAgentSession) agentlink.CutTurn {
+// MarkedTurn is the turn marked on a session.
+func MarkedTurn(m model.TaskAgentSession) agentlink.CutTurn {
 	t := agentlink.CutTurn{TaskID: m.ID, StartedAt: *m.TurnStartedAt, CarryOns: m.CarryOns}
 	if m.CarriedOnAt != nil {
 		t.CarriedOnAt = *m.CarriedOnAt
@@ -145,7 +145,7 @@ func (s Sessions) MarkedTurns(ctx context.Context) ([]agentlink.MarkedTurn, erro
 	rows, err := s.c.Repo.ListMarkedTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid())
 	marked := make([]agentlink.MarkedTurn, 0, len(rows))
 	for _, m := range rows {
-		marked = append(marked, agentlink.MarkedTurn{Turn: markedTurn(m), AgentID: m.AgentID})
+		marked = append(marked, agentlink.MarkedTurn{Turn: MarkedTurn(m), AgentID: m.AgentID})
 	}
 	return marked, err
 }
@@ -159,7 +159,7 @@ func (s Sessions) Turn(ctx context.Context, taskID int64) (agentlink.CutTurn, bo
 	if err != nil || m.TurnStartedAt == nil {
 		return agentlink.CutTurn{}, false, err
 	}
-	return markedTurn(m), true, nil
+	return MarkedTurn(m), true, nil
 }
 
 // TakeOver moves the running turn t to the caller, false when it is not the

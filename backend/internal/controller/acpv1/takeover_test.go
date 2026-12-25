@@ -6,6 +6,7 @@ package acpv1
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -388,15 +389,21 @@ func TestTakeOverCutShort(t *testing.T) {
 }
 
 func TestIsCommand(t *testing.T) {
-	e := &engineV1{}
-	if e.isCommand("/compact") {
+	e := &engineV1{sessions: newSessionSet()}
+	if e.isCommand(42, "/compact") {
 		t.Error("a command of an agent that advertised none")
 	}
 	e.commands = &agentlink.CommandsReport{Commands: []agentlink.Command{{Name: "compact"}}}
 	for text, want := range map[string]bool{"/compact": true, "/compact now": true, "/other": false, "/": false, "/ compact": false, "compact": false, "/compactor": false} {
-		if got := e.isCommand(text); got != want {
+		if got := e.isCommand(42, text); got != want {
 			t.Errorf("isCommand(%q) = %v, want %v", text, got, want)
 		}
+	}
+	// An agent that advertises none still has AgentRQ's own.
+	e.commands = nil
+	e.caps.Auth.Logout = json.RawMessage("{}")
+	if !e.isCommand(42, "/logout") || e.isCommand(42, "/mode") {
+		t.Error("want /logout alone, for an agent that can log out")
 	}
 }
 

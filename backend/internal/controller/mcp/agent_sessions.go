@@ -26,7 +26,7 @@ import (
 type AgentSessionStore interface {
 	Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	Save(ctx context.Context, taskID int64, s agentlink.Session) error
-	SetTurn(ctx context.Context, taskID int64, at time.Time) error
+	SetTurn(ctx context.Context, taskID int64, at time.Time) (bool, error)
 	CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error)
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error)
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int) error
@@ -104,16 +104,17 @@ func (ps *WorkspaceServer) HandleAgentSessionState(_ context.Context, _ string, 
 
 // MarkAgentTurn records a turn on a task's session, whose message was handed
 // over at at, or with a zero its end. Best-effort: a mark not written only
-// loses a cut turn's carrying on. It reports whether it was written.
+// loses a cut turn's carrying on. It reports whether it was written: not for a
+// task with no session kept.
 func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, at time.Time) bool {
 	if ps.agentSessions == nil {
 		return false
 	}
-	if err := ps.agentSessions.SetTurn(ctx, taskID, at); err != nil {
+	kept, err := ps.agentSessions.SetTurn(ctx, taskID, at)
+	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Bool("running", !at.IsZero()).Msg("could not mark the task's agent turn")
-		return false
 	}
-	return true
+	return kept
 }
 
 // CutAgentTurns lists the ongoing tasks whose turn on agent's sessions was cut

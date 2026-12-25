@@ -297,7 +297,7 @@ type Repository interface {
 	NameTaskAgent(ctx context.Context, taskID, workspaceID, userID, from, agentID int64) error
 	GetTaskAgentSession(ctx context.Context, taskID, workspaceID, userID int64) (model.TaskAgentSession, error)
 	DeleteTaskAgentSession(ctx context.Context, taskID int64) error
-	SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error
+	SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) (bool, error)
 	ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error)
 	ListMarkedTaskAgentTurns(ctx context.Context, workspaceID, userID int64) ([]model.TaskAgentSession, error)
 	StartTaskAgentCarryOn(ctx context.Context, taskID, workspaceID, userID int64, carryOns int, at time.Time) (bool, error)
@@ -1519,9 +1519,11 @@ func (r *repository) ListToolCalls(ctx context.Context, taskID, before int64, li
 // ListTurnToolCalls lists the calls a native agent made on a task since since,
 // those with an id of the agent's own, oldest first.
 func (r *repository) ListTurnToolCalls(ctx context.Context, taskID, workspaceID int64, since time.Time) ([]model.ToolCall, error) {
+	// SQLite compares times as text, zone and all: the query only narrows, by
+	// more than any two zones differ.
 	var tcs []model.ToolCall
-	err := r.conn(ctx).Where("task_id = ? AND workspace_id = ? AND created_at >= ? AND call_id <> ''", taskID, workspaceID, since).Order("id").Find(&tcs).Error
-	return tcs, err
+	err := r.conn(ctx).Where("task_id = ? AND workspace_id = ? AND created_at >= ? AND call_id <> ''", taskID, workspaceID, since.Add(-48*time.Hour)).Order("id").Find(&tcs).Error
+	return slices.DeleteFunc(tcs, func(tc model.ToolCall) bool { return tc.CreatedAt.Before(since) }), err
 }
 
 // UpdateToolCallStatus sets a tool call's status and output and returns the
@@ -1648,16 +1650,17 @@ func (r *repository) DeleteTaskAgentSession(ctx context.Context, taskID int64) e
 
 // SetTaskAgentTurn marks a turn started on the agent session of a task of
 // workspaceID that userID owns, or with nil ended, and forgets the carry-ons
-// of the turn before. A task with no session kept is left as it is.
-func (r *repository) SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error {
+// of the turn before. False for a task with no session kept.
+func (r *repository) SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) (bool, error) {
 	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
 	var promptedAt *time.Time
 	if startedAt != nil {
 		now := time.Now().UTC()
 		promptedAt = &now
 	}
-	return r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?)", task).
-		Updates(map[string]any{"turn_started_at": startedAt, "carry_ons": 0, "carried_on_at": nil, "prompted_at": promptedAt}).Error
+	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?)", task).
+		Updates(map[string]any{"turn_started_at": startedAt, "carry_ons": 0, "carried_on_at": nil, "prompted_at": promptedAt})
+	return res.RowsAffected > 0, res.Error
 }
 
 // ListMarkedTaskAgentTurns lists the agent sessions of every task of

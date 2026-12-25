@@ -110,6 +110,12 @@ func (ps *WorkspaceServer) linkHolding(taskID int64) (agentlink.Link, bool) {
 	return nil, false
 }
 
+// RunsTask reports whether a native agent attached here has the task.
+func (ps *WorkspaceServer) RunsTask(taskID int64) bool {
+	_, held := ps.linkHolding(taskID)
+	return held
+}
+
 // refreshConnected publishes agent.connected when the combined answer — any
 // MCP stream, or any link — changes, and only then. Holding connectedMu while
 // recomputing is what keeps a stream ending and a link attaching at the same

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
@@ -101,6 +103,7 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	}
 	// Another agent cannot take the session up, and the one that left it is
 	// to start afresh when the task comes back to it.
+	left := c.markedTurn(ctx, updated.ID, req.WorkspaceID, uid)
 	if err := c.repository.DeleteTaskAgentSession(ctx, updated.ID); err != nil {
 		return nil, err
 	}
@@ -109,7 +112,18 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 
 	task := modelMapper.FromTaskModelToTaskEntity(updated)
 	takeTaskChoice(&task, to)
-	return &entity.HandOffTaskResponse{Task: task}, nil
+	return &entity.HandOffTaskResponse{Task: task, LeftTurn: left}, nil
+}
+
+// markedTurn is the turn marked as running on a task's agent session, nil for
+// none. One that cannot be read only leaves its cards open.
+func (c *controller) markedTurn(ctx context.Context, taskID, workspaceID, userID int64) *agentlink.CutTurn {
+	s, err := c.repository.GetTaskAgentSession(ctx, taskID, workspaceID, userID)
+	if err != nil || s.TurnStartedAt == nil {
+		return nil
+	}
+	t := agenttask.MarkedTurn(s)
+	return &t
 }
 
 // handOffText is the divider as text, for wherever cards are not drawn:

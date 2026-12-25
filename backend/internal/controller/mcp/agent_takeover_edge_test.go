@@ -38,7 +38,7 @@ func noWait(string) {}
 // on, or a card closed without one, is not.
 func TestAnswerLostWithTheConnection(t *testing.T) {
 	ctx := context.Background()
-	for status, want := range map[string]string{"allow": "allow", "deny": "deny", "cancelled": ""} {
+	for status, want := range map[string]string{"allow": "allow", "allow_always": "allow", "deny": "deny", "reject": "deny", "cancelled": ""} {
 		m := newMoving(t)
 		m.says(5, 1, "agent", `{"type":"permission_request","requestId":"acp1:old:s1:c1","toolName":"Bash","description":"ls","inputPreview":"{}","status":"`+status+`"}`)
 		if _, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, noWait); got != "" {
@@ -281,4 +281,43 @@ func TestCloseLeftTurns(t *testing.T) {
 		m.ps.SetAgentSessions(nil)
 		m.ps.CloseLeftTurns(ctx)
 	})
+}
+
+// Closing a turn a native agent left does not touch what an MCP agent, on the
+// task since, waits for.
+func TestCloseCutTurnLeavesAnMCPAgents(t *testing.T) {
+	m := newMoving(t)
+	m.says(2, -8, "agent", footer)
+	m.says(5, 1, "agent", lsCard)
+	m.says(6, 1, "agent", `{"type":"permission_request","requestId":"req-7","status":"pending"}`)
+	m.ps.sessionTasks["sess-1"] = 42
+	m.ps.streaming = map[string]int{"sess-1": 1}
+	before := m.card(t, 2)["turnStartedAt"]
+	m.ps.CloseCutTurn(context.Background(), m.turn, true)
+	if m.card(t, 5)["status"] != "cancelled" || m.card(t, 6)["status"] != "pending" || m.card(t, 2)["turnStartedAt"] != before {
+		t.Fatalf("cards %v and %v, footer %v; want the native one alone closed", m.card(t, 5), m.card(t, 6), m.card(t, 2))
+	}
+}
+
+// A message that started a turn is not one written since it.
+func TestWrittenSinceItsOwnMessage(t *testing.T) {
+	m := newMoving(t)
+	m.says(4, 1, "human", `{}`)
+	at := m.msgs[len(m.msgs)-1].CreatedAt.Truncate(time.Microsecond)
+	m.msgs[len(m.msgs)-1].CreatedAt = at.Add(789)
+	if got, err := m.ps.WrittenSince(context.Background(), 42, at, at.Add(time.Second)); err != nil || len(got) != 0 {
+		t.Fatalf("read %+v, %v; want not the turn's own message", got, err)
+	}
+}
+
+// A turn on a task with no session kept is not marked, and is known not to be.
+func TestMarkWithNoSession(t *testing.T) {
+	m := newMoving(t)
+	m.store.unkept = true
+	if m.ps.MarkAgentTurn(context.Background(), 42, time.Now()) {
+		t.Fatal("reported a mark nobody will find")
+	}
+	if m.ps.RunsTask(42) {
+		t.Fatal("no agent is attached")
+	}
 }

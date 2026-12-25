@@ -56,6 +56,9 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 	}
 	if s != nil {
 		taskID = e.taskOf(s)
+		if e.stoppedReplay(ctx, s) {
+			return cancel, nil
+		}
 		if turn := e.turnOf(s); turn != nil && isReplayed(ctx) {
 			question.Card = e.ws.TakenQuestion(ctx, *turn, question)
 		}

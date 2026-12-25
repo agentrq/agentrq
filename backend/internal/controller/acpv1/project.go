@@ -355,7 +355,8 @@ func (p *projector) setRow(id string, row int64) {
 
 // adopt remembers a call of a turn taken over with the row it has. A request
 // owns the row unless its status is one the agent's own reports give; only an
-// allowed call can have failed after one, and is then as good as reported.
+// allowed call can have failed after one, and is then as good as reported. A
+// cancelled one was closed while its agent was away, and is the agent's again.
 func (p *projector) adopt(id string, c agentlink.TakenCall) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -365,9 +366,18 @@ func (p *projector) adopt(id string, c agentlink.TakenCall) {
 	tc := p.calls[id].Value.(*toolCall)
 	tc.row, tc.shown = c.Row, c.Status
 	switch c.Status {
-	case "running", "completed", "failed":
+	case "running", "completed", "failed", "cancelled":
 	default:
 		tc.gated, tc.allowed = true, c.Status == "allowed" || c.Status == "auto_allowed"
+	}
+}
+
+// nowShown remembers the status a call's row was given.
+func (p *projector) nowShown(id, status string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if el := p.calls[id]; el != nil {
+		el.Value.(*toolCall).shown = status
 	}
 }
 
@@ -423,7 +433,7 @@ func (e *engineV1) runTurn(d delivery) {
 	if e.q.cancelledSince(d.taskID, d.seq) {
 		return // stopped before it started
 	}
-	if d.command != "" && e.isCommand(d.command) {
+	if d.command != "" && e.isCommand(d.taskID, d.command) {
 		d.content = d.command
 	}
 	if isLogout(d.content) && supported(e.caps.Auth.Logout) {
@@ -938,6 +948,9 @@ func (e *engineV1) recordCall(s *session, tc toolCall, status string) int64 {
 			ToolName: tc.toolName(), Description: tc.label(), InputPreview: inputPreview(tc.rawInput), Status: status, Output: output, ID: tc.id})
 		s.proj.setRow(tc.id, row)
 		return row
+	case tc.shown == "cancelled":
+		e.ws.SetToolCallStatus(e.ctx, tc.row, status, output)
+		s.proj.nowShown(tc.id, status)
 	case status != "running" && status != tc.shown:
 		e.ws.SetToolCallStatus(e.ctx, tc.row, status, output)
 	}

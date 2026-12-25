@@ -402,10 +402,11 @@ func (e *engineV1) teardown() {
 	for _, s := range e.sessions.byID {
 		switch {
 		case s == leaving:
-		case s.busy && !s.restarting:
+		case s.busy && !s.restarting && !s.posting:
 			cut[s.taskID] = s
 		case s.taskID != 0 && !s.restarting:
-			// A restart is no turn, and teardown says nothing of it.
+			// A restart is no turn, and teardown says nothing of it; nor of a
+			// turn whose own end is being posted.
 			idle[s.taskID] = true
 		}
 	}
