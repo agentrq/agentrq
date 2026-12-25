@@ -155,9 +155,23 @@ func (c *controller) EnrolMachine(ctx context.Context, req entity.EnrolMachineRe
 
 	return &entity.EnrolMachineResponse{
 		MachineID:    monoflake.ID(created.ID).String(),
-		UserID:       monoflake.ID(created.UserID).String(),
+		UserID:       monoflake.ID(c.enrolledAccount(created.UserID)).String(),
 		MachineToken: token,
 	}, nil
+}
+
+// enrolledAccount is the id agentrqd is told the account has: its first one,
+// always. agentrqd deletes a profile's custom agents, gateway and agent keys
+// when the id it is told is not the one it has saved, so an account whose id
+// changed keeps the first here, on every machine and agentrqd version. The id
+// comes back only in the connect header, which is read as the account's id now.
+func (c *controller) enrolledAccount(userID int64) int64 {
+	if c.accountIDs != nil {
+		if former := c.accountIDs.Former(userID); len(former) > 0 {
+			return former[0]
+		}
+	}
+	return userID
 }
 
 // trim bounds a reported string to what its column holds.

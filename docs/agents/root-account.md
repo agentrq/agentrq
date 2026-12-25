@@ -21,6 +21,9 @@
   and root's agents are signed out. The record is never pruned.
 - **agentrqd sends the id it was enrolled with**, so its header goes through
   `accountids` as well. The queue of Git Sync does too.
+- **An enrolment answers root's former id, never 1, on a moved server**
+  (`enrolledAccount`): agentrqd deletes a profile's custom agents and keys when
+  the id differs from the one it saved.
 - **Root's account cannot be deleted**: its row would keep id 1, and root
   could never sign in again.
 - **Only the root access token signs root in**: `FindOrCreateUser` refuses

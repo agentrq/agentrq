@@ -436,6 +436,29 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 			t.Errorf("the browser's ticket is answered %d", got)
 		}
 	})
+	// agentrqd deletes a profile's custom agents and agent keys when it is
+	// told another account id than the one it saved: root's machines are told
+	// the former one, before the move and after it, and connect with it.
+	t.Run("a machine enrolled again is told the same account", func(t *testing.T) {
+		for user, want := range map[int64]string{formerRoot: b62(formerRoot), adaUser: b62(adaUser)} {
+			_, body := api(a, must(tokens.CreateToken(b62(user), "x@example.com", "X", "")), http.MethodPost, "/machines/codes", "{}")
+			var code struct{ Code string }
+			if err := json.Unmarshal([]byte(body), &code); err != nil || code.Code == "" {
+				t.Fatalf("no code: %s", body)
+			}
+			rec := asRequest(a, http.MethodPost, "/api/v1/machines/enroll", `{"code":"`+code.Code+`","name":"box"}`, nil)
+			var enrolled struct{ MachineID, UserID, MachineToken string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &enrolled); err != nil || enrolled.UserID != want {
+				t.Fatalf("enrol = %d %s, want account %s", rec.Code, rec.Body, want)
+			}
+			ws, res, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/daemon/connect", http.Header{
+				"Authorization": {"Bearer " + enrolled.MachineToken}, "X-Agentrq-Machine-Id": {enrolled.MachineID}, "X-Agentrq-User-Id": {enrolled.UserID}})
+			if err != nil {
+				t.Fatalf("it does not connect: %v, %+v", err, res)
+			}
+			ws.Close()
+		}
+	})
 	t.Run("root signs in, and exports it all", func(t *testing.T) {
 		rec := asRequest(a, http.MethodPost, "/api/v1/auth/root/login", `{"rootToken":"let-root-in"}`, nil)
 		if rec.Code != http.StatusOK {

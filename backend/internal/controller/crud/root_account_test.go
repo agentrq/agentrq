@@ -88,8 +88,10 @@ func TestGitSyncQueuedUnderAFormerIDIsPushed(t *testing.T) {
 // root has an account yet or not: nothing is read or made.
 func TestAProviderCannotSignAnyoneInAsRoot(t *testing.T) {
 	e := newTestController(t)
-	res, err := e.controller.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{Email: rootaccount.Email, Name: "Mallory"})
-	if res != nil || !errors.Is(err, entity.ErrRootAccountEmail) {
-		t.Errorf("signed in as %+v, %v", res, err)
+	for _, email := range []string{rootaccount.Email, " Root@AgentRQ.local"} {
+		res, err := e.controller.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{Email: email, Name: "Mallory"})
+		if res != nil || !errors.Is(err, entity.ErrRootAccountEmail) {
+			t.Errorf("%q signed in as %+v, %v", email, res, err)
+		}
 	}
 }
