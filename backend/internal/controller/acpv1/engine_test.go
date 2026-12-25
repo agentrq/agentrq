@@ -72,13 +72,9 @@ type recorder struct {
 	turnMarks   []string            // "taskID|running", as turns were marked
 	cut         []agentlink.CutTurn // the turns marked running, as the store keeps them
 	taken       bool                // another link or server takes every carry-on first
-	heard       []int64             // tasks whose agent was heard, per turn
-	missed      []agentlink.Message // what MissedMessages answers
-	missedErr   error
-	missedAfter time.Time // as MissedMessages was last asked
-	missedUntil time.Time
-	cutErr      error  // CutAgentTurns fails with it
-	cutAsked    string // the agent CutAgentTurns was asked about
+	taskErr     error               // CarryOnTask fails with it
+	cutErr      error               // CutAgentTurns fails with it
+	cutAsked    string              // the agent CutAgentTurns was asked about
 	drafts      []draftFrame
 	chosen      map[int64]chosenFor // what each task was created to run on
 	choiceReads int
@@ -334,11 +330,6 @@ func (r *recorder) SaveAgentSession(_ context.Context, taskID int64, k agentlink
 	if r.kept == nil {
 		r.kept = map[int64]agentlink.Session{}
 	}
-	for i := range r.cut {
-		if r.cut[i].TaskID == taskID && r.kept[taskID].SessionID != k.SessionID {
-			r.cut[i].Heard = false
-		}
-	}
 	r.kept[taskID] = k
 }
 
@@ -348,31 +339,14 @@ func (r *recorder) HandleAgentSessionState(_ context.Context, _ string, taskID i
 	r.states = append(r.states, fmt.Sprintf("%d|%s", taskID, state))
 }
 
-func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, at time.Time) {
-	running := !at.IsZero()
+func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, running bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|%v", taskID, running))
 	r.cut = slices.DeleteFunc(r.cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID })
 	if running {
-		r.cut = append(r.cut, agentlink.CutTurn{TaskID: taskID, StartedAt: at})
+		r.cut = append(r.cut, agentlink.CutTurn{TaskID: taskID})
 	}
-}
-
-func (r *recorder) MarkAgentHeard(_ context.Context, taskID int64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.heard = append(r.heard, taskID)
-	for i := range r.cut {
-		r.cut[i].Heard = r.cut[i].Heard || r.cut[i].TaskID == taskID
-	}
-}
-
-func (r *recorder) MissedMessages(_ context.Context, _ int64, after, until time.Time) ([]agentlink.Message, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.missedAfter, r.missedUntil = after, until
-	return r.missed, r.missedErr
 }
 
 func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlink.CutTurn, error) {
@@ -394,6 +368,10 @@ func (r *recorder) StartCarryOn(_ context.Context, t agentlink.CutTurn, at time.
 	}
 	r.cut[i].CarryOns, r.cut[i].CarriedOnAt = t.CarryOns+1, at
 	return true
+}
+
+func (r *recorder) CarryOnTask(_ context.Context, taskID int64) (string, error) {
+	return fmt.Sprintf("task %d as it is now", taskID), r.taskErr
 }
 
 func (r *recorder) RaiseCarryOns(_ context.Context, taskID int64, atLeast int) {

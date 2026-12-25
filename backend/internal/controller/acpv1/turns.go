@@ -7,7 +7,6 @@ package acpv1
 import (
 	"container/list"
 	"sync"
-	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -21,7 +20,6 @@ type delivery struct {
 	content     string
 	attachments []agentlink.Attachment
 	seq         uint64
-	at          time.Time // when it was handed over
 	restart     bool
 	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
 }
@@ -64,9 +62,10 @@ func (q *turnQueue) deliver(taskID int64, content string, attachments ...agentli
 	q.queue(delivery{taskID: taskID, content: content, attachments: attachments})
 }
 
-// carryOn queues a cut turn's carrying on, as deliver queues a message.
-func (q *turnQueue) carryOn(t agentlink.CutTurn, content string) {
-	q.queue(delivery{taskID: t.TaskID, content: content, cut: &t})
+// carryOn queues a cut turn's carrying on, as deliver queues a message. Its
+// prompt is made when it comes up; until then this tells it from a message.
+func (q *turnQueue) carryOn(t agentlink.CutTurn) {
+	q.queue(delivery{taskID: t.TaskID, content: "carry on", cut: &t})
 }
 
 func (q *turnQueue) queue(d delivery) {
@@ -78,7 +77,7 @@ func (q *turnQueue) queue(d delivery) {
 		return
 	}
 	q.seq++
-	d.seq, d.at = q.seq, time.Now()
+	d.seq = q.seq
 	if ch != nil {
 		ch.last = content
 		ch.parked = append(ch.parked, d)

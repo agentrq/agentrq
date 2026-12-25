@@ -297,7 +297,6 @@ type Repository interface {
 	GetTaskAgentSession(ctx context.Context, taskID, workspaceID, userID int64) (model.TaskAgentSession, error)
 	DeleteTaskAgentSession(ctx context.Context, taskID int64) error
 	SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error
-	SetTaskAgentHeard(ctx context.Context, taskID, workspaceID, userID int64) error
 	ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error)
 	StartTaskAgentCarryOn(ctx context.Context, taskID, workspaceID, userID int64, carryOns int, at time.Time) (bool, error)
 	RaiseTaskAgentCarryOns(ctx context.Context, taskID, workspaceID, userID int64, atLeast int) error
@@ -1562,12 +1561,11 @@ func (r *repository) GetTaskPlan(ctx context.Context, taskID int64) (model.TaskP
 
 // SaveTaskAgentSession writes or replaces the agent session of a task of
 // workspaceID that userID owns, in one statement; ErrNotFound for any other
-// task. Another session has heard nothing of the task yet.
+// task.
 func (r *repository) SaveTaskAgentSession(ctx context.Context, s model.TaskAgentSession, workspaceID, userID int64) error {
 	res := r.conn(ctx).Exec(`INSERT INTO task_agent_sessions (id, updated_at, agent_id, session_id, model_id, effort_id)
 		SELECT id, ?, ?, ?, ?, ? FROM tasks WHERE id = ? AND workspace_id = ? AND user_id = ?
 		ON CONFLICT (id) DO UPDATE SET updated_at = excluded.updated_at, agent_id = excluded.agent_id,
-			heard = (task_agent_sessions.heard AND task_agent_sessions.session_id = excluded.session_id),
 			session_id = excluded.session_id, model_id = excluded.model_id, effort_id = excluded.effort_id`,
 		s.UpdatedAt, s.AgentID, s.SessionID, s.ModelID, s.EffortID, s.ID, workspaceID, userID)
 	if res.Error != nil {
@@ -1615,14 +1613,7 @@ func (r *repository) DeleteTaskAgentSession(ctx context.Context, taskID int64) e
 func (r *repository) SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error {
 	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
 	return r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?)", task).
-		Updates(map[string]any{"turn_started_at": startedAt, "heard": false, "carry_ons": 0, "carried_on_at": nil}).Error
-}
-
-// SetTaskAgentHeard records that the agent answered something in the turn
-// marked on a task's session.
-func (r *repository) SetTaskAgentHeard(ctx context.Context, taskID, workspaceID, userID int64) error {
-	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
-	return r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at IS NOT NULL", task).Update("heard", true).Error
+		Updates(map[string]any{"turn_started_at": startedAt, "carry_ons": 0, "carried_on_at": nil}).Error
 }
 
 // ListCutTaskAgentTurns lists the ongoing tasks of workspaceID that userID

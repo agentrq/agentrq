@@ -45,27 +45,22 @@ func carriesOnIn(wait time.Duration) string {
 const noticeContextLost = "The agent's earlier context could not be restored"
 
 // carryOnPrompt is what the agent is sent, with the task's id, to carry on
-// with a task whose turn was cut off. It is the agent's alone: the person
-// already has the note saying the agent stopped. A message sent while the agent
-// was away reached nobody: missedMessages adds it, so nothing is read again.
-const carryOnPrompt = "[Reply to task %[1]s] The connection to AgentRQ was lost while you were working on this task. Check whether your last step finished, then carry on from where you stopped. No need to read the task again: "
-
-const (
-	nothingMissed  = "nothing was written in it meanwhile."
-	missedMessages = "what the person wrote meanwhile, oldest first, is below, and you may have seen some of it."
-)
-
-// carryOnUnreadPrompt is carryOnPrompt for an agent that answered nothing yet,
-// so that it may know neither the last message nor the task, and for when the
-// messages could not be read.
-const carryOnUnreadPrompt = "[Reply to task %[1]s] The connection to AgentRQ was lost while you were working on this task. " + readTaskFirst + "Then check what is already done and carry on from where you stopped."
+// with a task whose turn was cut off; taskBelow or readTaskFirst goes in it. It
+// is the agent's alone: the person already has the note saying the agent
+// stopped.
+const carryOnPrompt = "[Reply to task %[1]s] The connection to AgentRQ was lost while you were working on this task. %[2]sCheck what is already done, then carry on from where you stopped."
 
 // carryOnAfreshPrompt is carryOnPrompt for a new session, which remembers
 // nothing of the task.
-const carryOnAfreshPrompt = "[Reply to task %[1]s] You were working on this task when the connection to AgentRQ was lost, and your earlier session could not be restored. " + readTaskFirst + "Then check what is already done, in the files too, and finish the rest."
+const carryOnAfreshPrompt = "[Reply to task %[1]s] You were working on this task when the connection to AgentRQ was lost, and your earlier session could not be restored. %[2]sCheck what is already done, in the files too, then finish the rest."
 
-// readTaskFirst spells out both calls: get answers the oldest messages first,
-// and what the agent missed is the newest.
+// taskBelow is for a prompt the task and its newest messages follow: a message
+// sent while the agent was away reached nobody.
+const taskBelow = "The task and its newest messages are below, so there is no need to get them. Some may not have reached you, and one may still be sent to you again: act on it once. "
+
+// readTaskFirst is for when they could not be read. It spells out both calls:
+// get answers the oldest messages first, and what the agent missed is the
+// newest.
 const readTaskFirst = "First read the task and its newest messages, as some may not have reached you: " +
 	"task {\"action\": \"get\", \"payload\": {\"taskId\": \"%[1]s\", \"includeConversation\": true}} answers the oldest 5 messages and the total; " +
 	"call it again with \"cursor\": <total minus 10> and \"limit\": 10 for the newest. "

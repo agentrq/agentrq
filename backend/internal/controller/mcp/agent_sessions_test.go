@@ -7,11 +7,12 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,17 +74,12 @@ func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agent
 	return k, ok
 }
 
-func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, at time.Time) error {
+func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, running bool) error {
 	if f.fail != nil {
 		return f.fail
 	}
-	f.turns = append(f.turns, fmt.Sprintf("%d|%v", taskID, !at.IsZero()))
+	f.turns = append(f.turns, fmt.Sprintf("%d|%v", taskID, running))
 	return nil
-}
-
-func (f *fakeSessions) SetHeard(_ context.Context, taskID int64) error {
-	f.turns = append(f.turns, fmt.Sprintf("%d|heard", taskID))
-	return f.fail
 }
 
 func (f *fakeSessions) CutTurns(_ context.Context, agent string) ([]agentlink.CutTurn, error) {
@@ -186,8 +182,7 @@ func TestAgentTurnMarks(t *testing.T) {
 
 	t.Run("with no store, nothing is marked and nothing was cut", func(t *testing.T) {
 		ps := &WorkspaceServer{}
-		ps.MarkAgentTurn(ctx, 1, time.Now())
-		ps.MarkAgentHeard(ctx, 1)
+		ps.MarkAgentTurn(ctx, 1, true)
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
@@ -222,10 +217,9 @@ func TestAgentTurnMarks(t *testing.T) {
 		store := &fakeSessions{cut: cutTasks(7, 9)}
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
-		ps.MarkAgentTurn(ctx, 1, time.Now())
-		ps.MarkAgentHeard(ctx, 1)
-		ps.MarkAgentTurn(ctx, 1, time.Time{})
-		if !slices.Equal(store.turns, []string{"1|true", "1|heard", "1|false"}) {
+		ps.MarkAgentTurn(ctx, 1, true)
+		ps.MarkAgentTurn(ctx, 1, false)
+		if !slices.Equal(store.turns, []string{"1|true", "1|false"}) {
 			t.Fatalf("marked %q, want started then ended", store.turns)
 		}
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); !slices.Equal(ids, cutTasks(7, 9)) || store.asked != "claude-acp" {
@@ -237,8 +231,7 @@ func TestAgentTurnMarks(t *testing.T) {
 		store := &fakeSessions{fail: errors.New("database unavailable")}
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
-		ps.MarkAgentTurn(ctx, 1, time.Now())
-		ps.MarkAgentHeard(ctx, 1)
+		ps.MarkAgentTurn(ctx, 1, true)
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); len(ids) != 0 {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
@@ -300,64 +293,68 @@ func TestStatusCheckLeavesACutTurnToItsCarryOn(t *testing.T) {
 	}
 }
 
-// What was missed is what a person wrote since the turn's own message, as the
-// agent is told of it live.
-func TestMissedMessages(t *testing.T) {
+// An agent carrying a task on is given the task and its newest messages, the
+// person's from further back, and none of what a turn reports of itself.
+func TestCarryOnTask(t *testing.T) {
 	ctx := context.Background()
-	at := time.Now()
-	person := func(id int64, text string, d time.Duration) entity.Message {
-		return entity.Message{ID: id, Sender: "human", Text: text, CreatedAt: at.Add(d)}
+	var msgs []entity.Message
+	add := func(sender, text, metadata string) {
+		msgs = append(msgs, entity.Message{ID: int64(len(msgs) + 1), Sender: sender, Text: text, MetadataJSON: []byte(metadata)})
 	}
-	agent := func(id int64, d time.Duration) entity.Message {
-		return entity.Message{ID: id, Sender: "agent", Text: "working", CreatedAt: at.Add(d)}
+	for i := range 12 {
+		add("human", fmt.Sprintf("person %d", i), "")
 	}
-	files := entity.Message{ID: 9, Sender: "slack", CreatedAt: at.Add(time.Minute), Attachments: []entity.Attachment{
-		{ID: "f1", Filename: "a.png", MimeType: "image/png", URL: "https://files/a.png"}, {ID: "f2", Filename: "b.txt", MimeType: "text/plain"}}}
-	click := person(9, "Submit", time.Minute)
-	click.MetadataJSON = []byte(`{"a2uiAction":{"name":"send","context":{"env":"prod"}}}`)
+	for i := range 12 {
+		add("agent", fmt.Sprintf("progress %d", i), "")
+		for _, typ := range []string{"permission_request", MessageTypeAgentThought, MessageTypeAgentUsage, MessageTypeAgentNotice} {
+			add("agent", "not to be read", `{"type":"`+typ+`"}`)
+		}
+	}
+	add("agent", "Which region?", `{"type":"elicitation_request","status":"accept","content":{"region":"eu-west-1"}}`)
+	add("human", "Submit", `{"a2uiAction":{"name":"send","context":{"env":"prod"}}}`)
+	msgs = append(msgs, entity.Message{ID: 999, Sender: "slack", Text: "stop using X", Attachments: []entity.Attachment{{ID: "f1", Filename: "a.png"}}})
+	slices.Reverse(msgs) // in no order to rely on
 
-	for name, c := range map[string]struct {
-		msgs []entity.Message
-		want []agentlink.Message
-	}{
-		"nothing but the turn's own message":        {msgs: []entity.Message{person(1, "older", -time.Hour), agent(2, -time.Minute), person(3, "go", -time.Millisecond), agent(4, time.Second)}},
-		"nothing in a turn the task itself started": {msgs: []entity.Message{agent(1, time.Second)}},
-		"what came later, but not what is handed over after": {
-			msgs: []entity.Message{person(9, "queued behind", 3*time.Minute), person(4, "stop using X", time.Minute), agent(3, time.Second), person(2, "go", -time.Millisecond)},
-			want: []agentlink.Message{{Text: "stop using X"}},
-		},
-		"what came later in a turn the task itself started": {
-			msgs: []entity.Message{agent(1, time.Second), person(2, "stop using X", time.Minute)},
-			want: []agentlink.Message{{Text: "stop using X"}},
-		},
-		"one written while the turn's own was handed over, with it": {
-			msgs: []entity.Message{agent(1, -time.Minute), person(2, "go", -60*time.Millisecond), person(3, "not X", -30*time.Millisecond), agent(4, time.Second)},
-			want: []agentlink.Message{{Text: "go"}, {Text: "not X"}},
-		},
-		"files": {
-			msgs: []entity.Message{files},
-			want: []agentlink.Message{{Text: "\nAttachments:\n  - id=f1 name=a.png type=image/png url=https://files/a.png\n  - id=f2 name=b.txt type=text/plain",
-				Attachments: []agentlink.Attachment{{Name: "a.png", MimeType: "image/png", URL: "https://files/a.png"}}}},
-		},
-		"a click on a card, with what was entered": {
-			msgs: []entity.Message{click},
-			want: []agentlink.Message{{Text: "Submit\n[A2UI action] {\"name\":\"send\",\"context\":{\"env\":\"prod\"}}"}},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			ps := &WorkspaceServer{getTask: func(_ context.Context, id int64) (entity.Task, error) {
-				return entity.Task{ID: id, Messages: c.msgs}, nil
-			}}
-			if got, err := ps.MissedMessages(ctx, 42, at, at.Add(2*time.Minute)); err != nil || !reflect.DeepEqual(got, c.want) {
-				t.Fatalf("MissedMessages = %+v, %v; want %+v", got, err, c.want)
-			}
-		})
-	}
-
-	ps := &WorkspaceServer{getTask: func(context.Context, int64) (entity.Task, error) {
-		return entity.Task{}, errors.New("database unavailable")
+	ps := &WorkspaceServer{getTask: func(_ context.Context, id int64) (entity.Task, error) {
+		return entity.Task{ID: id, Status: "ongoing", Body: "Build it", Messages: msgs}, nil
 	}}
-	if _, err := ps.MissedMessages(ctx, 42, at, at); err == nil {
-		t.Fatal("an unreadable task was taken for nothing missed")
+	got, err := ps.CarryOnTask(ctx, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, list, _ := strings.Cut(got, "\n\nNewest messages:\n")
+	if want := taskIDLine(entity.Task{ID: 42}) + "\nStatus: ongoing\nDetails: Build it"; task != want {
+		t.Errorf("the task is %q, want %q", task, want)
+	}
+	var items []struct{ Text, Metadata string }
+	if err := json.Unmarshal([]byte(list), &items); err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, i := range items {
+		texts = append(texts, i.Text)
+	}
+	var want []string
+	for i := 4; i < 12; i++ {
+		want = append(want, fmt.Sprintf("person %d", i))
+	}
+	for i := 5; i < 12; i++ {
+		want = append(want, fmt.Sprintf("progress %d", i))
+	}
+	want = append(want, "Which region?", "Submit", "stop using X")
+	if !slices.Equal(texts, want) {
+		t.Fatalf("given %q, want %q", texts, want)
+	}
+	for _, s := range []string{"eu-west-1", "prod", "a.png"} {
+		if !strings.Contains(list, s) {
+			t.Errorf("%q is missing from %s", s, list)
+		}
+	}
+
+	ps.getTask = func(context.Context, int64) (entity.Task, error) {
+		return entity.Task{}, errors.New("database unavailable")
+	}
+	if _, err := ps.CarryOnTask(ctx, 42); err == nil {
+		t.Fatal("an unreadable task was handed over")
 	}
 }

@@ -23,8 +23,7 @@ import (
 type AgentSessionStore interface {
 	Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	Save(ctx context.Context, taskID int64, s agentlink.Session) error
-	SetTurn(ctx context.Context, taskID int64, at time.Time) error
-	SetHeard(ctx context.Context, taskID int64) error
+	SetTurn(ctx context.Context, taskID int64, running bool) error
 	CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error)
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error)
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int) error
@@ -95,26 +94,14 @@ func (ps *WorkspaceServer) HandleAgentSessionState(_ context.Context, _ string, 
 	})
 }
 
-// MarkAgentTurn records a turn on a task's session, whose message was handed
-// over at at, or with a zero at its end. Best-effort: a mark not written only
-// loses a cut turn's carrying on.
-func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, at time.Time) {
+// MarkAgentTurn records a turn starting on a task's session, or ending.
+// Best-effort: a mark not written only loses a cut turn's carrying on.
+func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, running bool) {
 	if ps.agentSessions == nil {
 		return
 	}
-	if err := ps.agentSessions.SetTurn(ctx, taskID, at); err != nil {
-		zlog.Warn().Err(err).Int64("task_id", taskID).Bool("running", !at.IsZero()).Msg("could not mark the task's agent turn")
-	}
-}
-
-// MarkAgentHeard records that the agent answered something in a task's turn.
-// Best-effort: not written, a cut turn's agent is told to read the task.
-func (ps *WorkspaceServer) MarkAgentHeard(ctx context.Context, taskID int64) {
-	if ps.agentSessions == nil {
-		return
-	}
-	if err := ps.agentSessions.SetHeard(ctx, taskID); err != nil {
-		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not mark the task's agent turn as heard")
+	if err := ps.agentSessions.SetTurn(ctx, taskID, running); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Bool("running", running).Msg("could not mark the task's agent turn")
 	}
 }
 
@@ -175,56 +162,53 @@ func (ps *WorkspaceServer) StartCarryOn(ctx context.Context, t agentlink.CutTurn
 	return ok
 }
 
-// MissedMessages is what the person wrote in a task until until that the agent
-// may not have seen, oldest first, as a message is handed to a link. started
-// is when the running turn's own message was handed over; the agent has that.
-//
-// Another message can be written while that one is saved and handed over, and
-// by another server's clock, so which of several is the turn's own is not
-// known: then all of them since the agent's last message are given.
-func (ps *WorkspaceServer) MissedMessages(ctx context.Context, taskID int64, started, until time.Time) ([]agentlink.Message, error) {
+// carryOnMessages is how many of a task's newest messages, and of the
+// person's own, an agent carrying it on is given.
+const carryOnMessages = 10
+
+// CarryOnTask is a task and its newest messages, as get answers them, for an
+// agent that carries it on. It is all of them, with no attempt to leave out what
+// the agent has: what reached it before it was cut off is not known.
+func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (string, error) {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	msgs := t.Messages
-	slices.SortFunc(msgs, func(a, b entity.Message) int { return cmp.Compare(a.ID, b.ID) })
-	from, before := 0, 0 // the person's last messages by started: the first, and how many
-	for i, m := range msgs {
-		if m.CreatedAt.After(started) {
+	slices.SortFunc(t.Messages, func(a, b entity.Message) int { return cmp.Compare(b.ID, a.ID) }) // newest first
+	var newest []entity.Message
+	all, persons := 0, 0
+	for _, m := range t.Messages {
+		person := m.Sender != "agent"
+		if !person && !inConversation(m) {
 			continue
 		}
-		switch {
-		case m.Sender == "agent":
-			from, before = i+1, 0
-		default:
-			before++
+		// The person's go further back, or an agent that reports often
+		// pushes one it never got out of the list.
+		if all < carryOnMessages || (person && persons < carryOnMessages) {
+			newest = append(newest, m)
+		}
+		all++
+		if person {
+			persons++
 		}
 	}
-	var missed []agentlink.Message
-	for _, m := range msgs[from:] {
-		if m.Sender == "agent" || m.CreatedAt.After(until) || (before == 1 && !m.CreatedAt.After(started)) {
-			continue
-		}
-		missed = append(missed, agentlink.Message{Text: missedText(m), Attachments: ps.linkAttachments(taskID, m.Attachments)})
-	}
-	return missed, nil
+	slices.Reverse(newest)
+	b, _ := json.Marshal(conversationItems(newest))
+	return taskIDLine(t) + ps.taskDetails(ctx, t) + "\n\nNewest messages:\n" + string(b), nil
 }
 
-// missedText is a person's message as the agent is told of it live: with its
-// files, and for a click on a card what was clicked and entered.
-func missedText(m entity.Message) string {
-	text := m.Text
-	if atts := formatAttachments(m.Attachments); atts != "" {
-		text += "\n" + atts
+// inConversation is whether an agent's message is one to read, rather than a
+// permission request or what a turn reports of itself.
+func inConversation(m entity.Message) bool {
+	var meta struct {
+		Type string `json:"type"`
 	}
-	var click struct {
-		Action json.RawMessage `json:"a2uiAction"`
+	_ = json.Unmarshal(m.MetadataJSON, &meta)
+	switch meta.Type {
+	case "permission_request", MessageTypeAgentThought, MessageTypeAgentUsage, MessageTypeAgentNotice:
+		return false
 	}
-	if json.Unmarshal(m.MetadataJSON, &click) == nil && len(click.Action) > 0 {
-		text += "\n[A2UI action] " + string(click.Action)
-	}
-	return text
+	return true
 }
 
 // RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.

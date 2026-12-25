@@ -17,13 +17,10 @@ type Session struct {
 }
 
 // CutTurn is a turn that was cut off before it could end, or one still
-// running: its task, when its message was handed over, whether the agent's
-// session answered anything in it, how many times it was handed back to the
-// agent, and when it last was.
+// running: its task, how many times it was handed back to the agent, and when
+// it last was.
 type CutTurn struct {
 	TaskID      int64
-	StartedAt   time.Time
-	Heard       bool
 	CarryOns    int
 	CarriedOnAt time.Time
 }

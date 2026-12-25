@@ -41,7 +41,6 @@ type session struct {
 	restarting  bool               // busy being restarted between turns: no turn of the person's runs on it
 	pickModel   string             // the model the human last picked for it, which a restart puts it on
 	pickEffort  string             // the same for its reasoning level
-	unheard     bool               // the agent has answered nothing yet in a turn that is marked
 	draft       draft              // what of the running turn's answer the pages were sent
 }
 

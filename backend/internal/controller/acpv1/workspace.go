@@ -68,18 +68,14 @@ type Workspace interface {
 	// it by either.
 	AgentChoice(ctx context.Context, taskID int64, names ...string) (agentlink.Choice, bool)
 	HandleAgentSessionState(ctx context.Context, linkID string, taskID int64, state string)
-	// MarkAgentTurn marks the turn whose message was handed over at at, or
-	// with a zero at its end.
-	MarkAgentTurn(ctx context.Context, taskID int64, at time.Time)
+	MarkAgentTurn(ctx context.Context, taskID int64, running bool)
 	CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error)
 	// StartCarryOn counts a carry-on of a cut turn, false when it is not to
 	// be run: the turn has ended, or another link or server took it.
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) bool
-	// MarkAgentHeard records that the agent answered something in the turn.
-	MarkAgentHeard(ctx context.Context, taskID int64)
-	// MissedMessages is what the person wrote in a task until until that
-	// the agent may not have seen, its turn's message handed over at started.
-	MissedMessages(ctx context.Context, taskID int64, started, until time.Time) ([]agentlink.Message, error)
+	// CarryOnTask is a task and its newest messages, for an agent that
+	// carries it on.
+	CarryOnTask(ctx context.Context, taskID int64) (string, error)
 	// RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int)
 	ToolNames() map[string]struct{}
