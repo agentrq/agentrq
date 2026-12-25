@@ -85,6 +85,7 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 		{"after a reconnect, its only ongoing one", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskB, "ongoing", codex)}, nil, taskA, true},
 		{"after a reconnect, that one once replied in", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude))},
 			func(t *testing.T, b *taskBoard) { b.replyTo(t, taskA) }, taskA, true},
+		{"after a reconnect, the only ongoing one, of an agent that left", []entity.Task{allowingAll(namedTask(taskA, "ongoing", gemini))}, nil, taskA, false},
 		{"after a reconnect, one of two ongoing", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskB, "ongoing", claude)}, nil, taskA, false},
 		{"after a reconnect, beside another session of the agent", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude))},
 			func(t *testing.T, b *taskBoard) { b.secondClaude(t) }, taskA, false},
