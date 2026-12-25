@@ -122,6 +122,7 @@ type WorkspaceServer struct {
 	getTask            GetTaskFunc
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
+	supervisor         func(context.Context) bool
 	memoryHelp         MemoryHelp
 	skillGroups        addon.WorkspaceSkills
 	// a2ui validates cards; nil uses sharedA2UI.

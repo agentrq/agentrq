@@ -34,7 +34,6 @@ const (
 var notTheAccounts = map[string]string{
 	"User":                    "the row kept, with no email, name or picture",
 	"DeletedFile":             "the files still to remove, by storage key; each goes with its file",
-	"RevokedWorkspace":        "what refuses a deleted workspace's tokens; ids only",
 	"SlackEventClaim":         "Slack's event ids, dropped by age",
 	"OAuthCodeRedemption":     "a used code's hash, dropped by age",
 	"AppConfiguration":        "the server's",

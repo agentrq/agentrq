@@ -39,12 +39,19 @@ read rather than leaking a write.
 **Supervisor tokens are minted by `CreateSupervisorToken` (8h access, 7d
 refresh, 30d for the `launch` token agentrqd writes, which an agent reads only
 at start), never `CreateMCPToken`, whose year is for workspace tokens.** A
-launch token names its supervisor workspace (`workspace:<id>`); deleting it or
-resetting its id writes the id to `revoked_workspaces` (supervisors only, 30
-days kept), which each instance holds as a map reloaded every 15 minutes. Tokens
-are stateless, so the endpoint also refuses one expiring further out than that
-(`outlivesTTL`): without it, every year-long token signed before the limits
-would keep working.
+launch token names the workspace launched (`workspace:<id>`), the supervisor or
+its fork, and every call looks that up (`IsSupervisorWorkspace`): merged,
+deleted, renamed or given another id, it ends at once. Never cache the answer. A
+`subscriptions/listen` is one call, so it is looked up again each minute. A
+failed lookup answers 503, not a challenge, or the agent signs in again over a
+database that is only away. Tokens are stateless, so the endpoint also refuses
+one expiring further out than its limit (`outlivesTTL`): without it, every
+year-long token signed before the limits would keep working.
+
+**Who is calling is `entity.GetCallingSupervisor`**, set from the launch token;
+an OAuth token names only the account, and counts as its supervisor. Take the
+account's supervisor for a launch token's caller and what its fork does is
+recorded as the parent's.
 
 **Adding a *resource* or *prompt* trips none of the above.** Those parity
 tests match only `mcp.AddTool(s.server, &mcp.Tool{Name: "..."` — an

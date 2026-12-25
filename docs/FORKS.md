@@ -13,7 +13,7 @@ There are two ways to make a fork:
 
 Forks appear under their parent in the sidebar, with a fork mark. In the desktop app on macOS, the title bar also shows the open workspace and its forks as tabs, each with its status dot; click a tab to switch to it. To give a fork more work, move tasks into it with **Move**, one or several at a time. The Move dialog lists forks under their parent.
 
-You can fork any active workspace, with three exceptions: a fork cannot be forked again, the `supervisor` workspace cannot be forked, and neither can an archived workspace.
+You can fork any active workspace, with two exceptions: a fork cannot be forked again, and neither can an archived workspace.
 
 ## What a fork shares with its parent
 
@@ -26,6 +26,12 @@ You can fork any active workspace, with three exceptions: a fork cannot be forke
 | Notifications, auto-allowed tools, allow-all-commands, clear-context default, self-learning note, message send delay | Inherited. Change them on the parent, and every fork follows. A fork's settings page shows them read-only |
 | Name, icon, description | The fork's own |
 | Tasks, queue, agent, MCP token | The fork's own |
+
+### Forking the supervisor
+
+A fork of the `supervisor` workspace is a supervisor too: its agent works across every workspace on the account, as the supervisor's does. What it does is recorded as the fork's, and the tasks it creates in other workspaces are its own to follow up. A fork of any other workspace is not a supervisor, whatever you name it.
+
+The fork's agent has a token of its own for the account-wide server. It stops working when the fork is merged, and the tasks the fork created in other workspaces become the supervisor's to follow up. A fork's agent cannot merge its own fork, because the merge stops it.
 
 ## The fork's folder
 

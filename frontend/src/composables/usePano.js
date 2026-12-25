@@ -10,6 +10,7 @@ import { useClearContext } from './useClearContext'
 import { withClock } from './useTimeFormat'
 import { useToasts } from './useToasts'
 import { writeClipboard } from './useMarkdownLinks'
+import { isSupervisor } from '../stores/workspaceStore'
 
 /**
  * The Pano: the account's board of markdown docs, written by every workspace's
@@ -986,7 +987,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
 
 /** The workspace the Pano's chat talks to: the account's supervisor. */
 export function panoSupervisor(workspaces = []) {
-  return workspaces.find((w) => w.name === 'supervisor')
+  return workspaces.find(isSupervisor)
 }
 
 /** Whether a route shows a Pano chat: the one whose page has a `chat` view. */

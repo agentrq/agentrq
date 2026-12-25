@@ -504,8 +504,7 @@ paths:
       description: |
         Makes a workspace fork: a workspace of its own, with its own queue and
         agent, that inherits the parent's settings and is merged back into it.
-        A fork of a fork, of the `supervisor` workspace or of an archived
-        workspace is refused.
+        A fork of a fork or of an archived workspace is refused.
       requestBody:
         required: false
         content:

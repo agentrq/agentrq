@@ -35,15 +35,6 @@ import (
 // pointing at the same place.
 const mcpServerName = "agentrq-workspace"
 
-// SupervisorWorkspaceName is the workspace that also gets the account-wide
-// server, matching the one created for every new account in
-// `controller/crud/user.go` and the same exact-name rule the setup tab applies.
-//
-// A person can rename a workspace to this, and that is allowed: what it buys
-// them is a second entry pointing at a server their own account already owns
-// and which authenticates them separately.
-const SupervisorWorkspaceName = "supervisor"
-
 type (
 	// Crud is the part of crud.Controller a launch or a stop uses.
 	Crud interface {
@@ -211,7 +202,11 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		return nil, busy("this workspace already has " + agentWord(key.agent) + " " + active.Status + " on a machine")
 	}
 
-	dir, fork, err := l.folder(ctx, ws, rq.UserID)
+	root, err := l.root(ctx, ws, rq.UserID)
+	if err != nil {
+		return nil, err
+	}
+	dir, fork, err := folder(ws.Workspace, root)
 	if err != nil {
 		return nil, err
 	}
@@ -321,11 +316,13 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	// travels in a frame and never in an argv or a log line.
 	start.MCPURL = l.URLs.WorkspaceMCPURL() + "?token=" + token
 
-	// The supervisor workspace works across every other one, so its agent
-	// gets the account-wide server as well, with a token of its own. Decided
-	// here and nowhere else: the daemon writes the entry when it is given a
-	// URL and works none of this out from the workspace's name.
-	if ws.Workspace.Name == SupervisorWorkspaceName {
+	// The supervisor workspace works across every other one, and so does a
+	// fork of it, so their agents get the account-wide server as well. The
+	// token names the workspace launched, the fork and not its parent, and
+	// ends with it. Decided here and nowhere else: the daemon writes the entry
+	// when it is given a URL and works none of this out from the workspace's
+	// name.
+	if root.IsSupervisor() {
 		coreToken, err := l.Tokens.CreateSupervisorLaunchToken(rq.UserID, rq.WorkspaceID)
 		if err != nil {
 			zlog.Error().Err(err).Msg("[launch] mint supervisor token")
@@ -381,30 +378,38 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	return session, nil
 }
 
-// folder is where a workspace's agent runs. Empty means the person has to
-// choose one — never guessed, and never defaulted to wherever the daemon
-// happens to live.
+// root is the parent of a fork, and any other workspace itself.
+func (l *Launcher) root(ctx context.Context, ws *entity.GetWorkspaceResponse, userID string) (entity.Workspace, error) {
+	if ws.Workspace.ForkOfID == 0 {
+		return ws.Workspace, nil
+	}
+	parent, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: ws.Workspace.ForkOfID, UserID: userID})
+	if err != nil {
+		return entity.Workspace{}, err
+	}
+	return parent.Workspace, nil
+}
+
+// folder is where the agent of ws, whose root is root, runs. Empty means the
+// person has to choose one — never guessed, and never defaulted to wherever
+// the daemon happens to live.
 //
 // A fork runs in a folder the daemon makes from its parent's, so it is the
 // parent's that has to be set; fork names the folder to make.
-func (l *Launcher) folder(ctx context.Context, ws *entity.GetWorkspaceResponse, userID string) (string, *wire.ForkSpec, error) {
-	if ws.Workspace.ForkOfID != 0 {
-		parent, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: ws.Workspace.ForkOfID, UserID: userID})
-		if err != nil {
-			return "", nil, err
-		}
-		if parent.Workspace.WorkingDirectory == "" {
+func folder(ws, root entity.Workspace) (string, *wire.ForkSpec, error) {
+	dir := root.WorkingDirectory
+	if ws.ForkOfID != 0 {
+		if dir == "" {
 			return "", nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
-				"set "+parent.Workspace.Name+"'s working directory before launching an agent in its fork")
+				"set "+root.Name+"'s working directory before launching an agent in its fork")
 		}
-		dir := parent.Workspace.WorkingDirectory
-		return dir, &wire.ForkSpec{ID: monoflake.ID(ws.Workspace.ID).String(), From: dir}, nil
+		return dir, &wire.ForkSpec{ID: monoflake.ID(ws.ID).String(), From: dir}, nil
 	}
-	if ws.Workspace.WorkingDirectory == "" {
+	if dir == "" {
 		return "", nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
 			"set this workspace's working directory before launching an agent")
 	}
-	return ws.Workspace.WorkingDirectory, nil, nil
+	return dir, nil, nil
 }
 
 // agentWord names the agent a refusal is about: the one asked for, or any.

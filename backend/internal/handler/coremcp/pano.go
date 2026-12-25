@@ -5,11 +5,11 @@
 package coremcp
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
@@ -22,21 +22,21 @@ func (s *WorkspaceServer) registerPanoTools() {
 }
 
 // handlePano runs the workspace server's pano tool for the supervisor, which
-// writes as the account's supervisor workspace.
+// writes as the account's supervisor workspace. For a fork of it, as on the
+// workspace server, the parent is the author, and a doc is linked to the
+// fork's own task.
 func (s *WorkspaceServer) handlePano(ctx context.Context, req *mcp.CallToolRequest, args mcpevent.PanoParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "pano", 0)
 	userID := getUserID(ctx)
 	if userID == "" {
 		return errorResponse(context.Canceled), nil, nil
 	}
-	res, err := s.crud.ListWorkspaces(ctx, entity.ListWorkspacesRequest{UserID: userID, IncludeArchived: true})
+	w, err := s.supervisor(ctx, userID, true)
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	for _, w := range res.Workspaces {
-		if w.Name == agentlaunch.SupervisorWorkspaceName && w.ForkOfID == 0 {
-			return mcpevent.RunPano(entity.WithAgentWorkspace(ctx, w.ID), s.pano, userID, w.ID, args), nil, nil
-		}
+	if w.ID == 0 {
+		return errorResponse(errNoSupervisorWorkspace), nil, nil
 	}
-	return errorResponse(errNoSupervisorWorkspace), nil, nil
+	return mcpevent.RunPano(entity.WithAgentWorkspace(ctx, w.ID), s.pano, userID, cmp.Or(w.ForkOfID, w.ID), args), nil, nil
 }

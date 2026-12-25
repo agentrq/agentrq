@@ -47,6 +47,7 @@ const PARENT = { id: 'p1', name: 'ops', workingDirectory: '/srv/ops' }
 const WEB = { id: 'w1', name: 'web' }
 const FORK = { id: 'f1', name: 'ops try', forkOfId: 'p1', forkOf: { id: 'p1', name: 'ops' }, unfinishedTasks: 0, workingDirectory: '/home/me/.agentrq/forks/f1' }
 const SUPERVISOR = { id: 's1', name: 'supervisor' }
+const ARCHIVED = { id: 's1', name: 'old', archivedAt: '2026-01-01' }
 
 let apps = []
 function mount(component, props = {}, workspaces = [PARENT, FORK, WEB, SUPERVISOR]) {
@@ -313,16 +314,20 @@ describe('the sidebar', () => {
     expect(document.body.querySelector('#fork-name').value).toBe('ops-fork005')
   })
 
-  it('offers nothing on the supervisor workspace', async () => {
+  it('forks the supervisor workspace as any other', async () => {
     const { el } = sidebar()
     await settle()
-    expect(el.querySelector('[aria-label="supervisor actions"]')).toBe(null)
     const rows = el.querySelectorAll('[data-test=sidebar-workspace] a')
-    rows[rows.length - 1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    rows[rows.length - 1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }))
     rows[rows.length - 1].dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
     await settle()
     expect(menuButtons()).toHaveLength(0)
+
+    el.querySelector('[aria-label="supervisor actions"]').click()
+    await settle()
+    expect(menuButtons().map(text)).toEqual(['Fork workspace'])
+    menuButtons()[0].click()
+    await settle()
+    expect(document.body.querySelector('#fork-name').value).toBe('supervisor-fork001')
   })
 })
 
@@ -464,7 +469,7 @@ describe('the Move dialog', () => {
   })
 
   it('lists everything with no switch when the workspace has no forks to offer', async () => {
-    const { dialog } = await open('s1')
+    const { dialog } = await open('s1', [PARENT, FORK, WEB, ARCHIVED])
     expect(dialog().querySelector('[data-test=move-tabs]')).toBe(null)
     expect(dialog().querySelector('[data-test=move-family]')).toBe(null)
     expect(rows(dialog, 'others')).toEqual(['ops', 'try', 'web'])
@@ -518,7 +523,7 @@ describe('the Move dialog', () => {
   })
 
   it('has nothing to offer when there is nowhere else', async () => {
-    const { dialog } = await open('s1', [SUPERVISOR])
+    const { dialog } = await open('s1', [ARCHIVED])
     expect(text(dialog())).toMatch(/No other workspaces available/)
   })
 })

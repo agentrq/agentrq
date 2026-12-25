@@ -316,8 +316,8 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'forkWorkspace',
       description:
         'Fork a workspace: a workspace of its own, with its own queue and agent, that shares the ' +
-        "parent's settings, memory and skills and is merged back when its tasks are done. A fork, " +
-        'the supervisor workspace and an archived workspace cannot be forked.',
+        "parent's settings, memory and skills and is merged back when its tasks are done. A fork " +
+        'and an archived workspace cannot be forked.',
       properties: {
         workspaceId: WORKSPACE_ID,
         name: str('Name for the fork, in kebab-case like other workspace names. Defaults to "<parent>-fork".'),

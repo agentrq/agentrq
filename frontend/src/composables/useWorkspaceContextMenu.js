@@ -10,9 +10,8 @@ import { canFork, isFork, mergeBlockedReason, parentName } from './useWorkspaceF
  *
  * The same shape as `useTaskContextMenu`, so `ContextMenu.vue` draws both. A
  * workspace offers Fork; a fork offers Merge instead, because a fork cannot
- * have forks of its own and merging is the only way out of one. The supervisor
- * workspace is account-wide by name and offers neither, so its menu is empty
- * and never opens.
+ * have forks of its own and merging is the only way out of one. An archived
+ * workspace offers neither, so its menu is empty and never opens.
  */
 
 /** The items AgentRQ itself offers on a workspace. */

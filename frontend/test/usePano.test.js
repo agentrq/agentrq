@@ -1247,6 +1247,8 @@ describe('the chat with the supervisor', () => {
   it('finds the supervisor among the workspaces, by its name', () => {
     expect(panoSupervisor([{ id: 'a', name: 'website' }, { id: 's', name: 'supervisor' }])).toEqual({ id: 's', name: 'supervisor' });
     expect(panoSupervisor([{ id: 'a', name: 'website' }])).toBeUndefined();
+    // A fork may take the name, and is not it.
+    expect(panoSupervisor([{ id: 'f', name: 'supervisor', forkOfId: 'a' }, { id: 's', name: 'supervisor' }])).toEqual({ id: 's', name: 'supervisor' });
     expect(panoSupervisor()).toBeUndefined();
   });
 

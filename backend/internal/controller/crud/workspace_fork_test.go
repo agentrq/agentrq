@@ -148,8 +148,6 @@ func TestForkWorkspace_Refusals(t *testing.T) {
 	archived := parentWorkspace()
 	now := time.Now()
 	archived.ArchivedAt = &now
-	supervisor := parentWorkspace()
-	supervisor.Name = "supervisor"
 
 	for _, tc := range []struct {
 		name   string
@@ -157,7 +155,6 @@ func TestForkWorkspace_Refusals(t *testing.T) {
 		msg    string
 	}{
 		{"a fork cannot be forked", forkWorkspace(), "a fork cannot be forked"},
-		{"the supervisor cannot be forked", supervisor, "the supervisor workspace cannot be forked"},
 		{"an archived workspace cannot be forked", archived, "an archived workspace cannot be forked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -654,7 +654,7 @@ func launchInto(t *testing.T, workspaceName string) wire.StartSession {
 // The supervisor workspace works across every other one, so its agent is given
 // the account-wide server as well as its own, with a supervisor launch token.
 func TestLaunchAgent_TheSupervisorGetsTheCoreServer(t *testing.T) {
-	start := launchInto(t, agentlaunch.SupervisorWorkspaceName)
+	start := launchInto(t, entity.SupervisorWorkspaceName)
 	base, token, ok := strings.Cut(start.CoreMCPURL, "?token=")
 	if !ok || base != "https://agentrq.example/mcp" {
 		t.Fatalf("coreMcpUrl = %q, want the account-wide server with a token", start.CoreMCPURL)

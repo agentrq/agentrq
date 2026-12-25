@@ -5,12 +5,12 @@
 package coremcp
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -50,28 +50,42 @@ func (s *WorkspaceServer) registerAddOns() {
 	}
 }
 
+// supervisor is the workspace whose agent calls: the supervisor or the fork of
+// it the token names, else, for a token that names only the account, the
+// account's supervisor workspace. The zero workspace is an account with none.
+func (s *WorkspaceServer) supervisor(ctx context.Context, userID string, archived bool) (entity.Workspace, error) {
+	if id := entity.GetCallingSupervisor(ctx); id != 0 {
+		res, err := s.crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: id, UserID: userID})
+		if err != nil {
+			return entity.Workspace{}, err
+		}
+		return res.Workspace, nil
+	}
+	res, err := s.crud.ListWorkspaces(ctx, entity.ListWorkspacesRequest{UserID: userID, IncludeArchived: archived})
+	if err != nil {
+		return entity.Workspace{}, err
+	}
+	if i := slices.IndexFunc(res.Workspaces, entity.Workspace.IsSupervisor); i >= 0 {
+		return res.Workspaces[i], nil
+	}
+	return entity.Workspace{}, nil
+}
+
 // asSupervisor is ctx as a change made over MCP by the account's supervisor
-// agent, in the supervisor workspace, as the agent the calling client is,
-// and the call an add-on's tool is given: its workspace is the
-// supervisor's, 0 when the account has none.
+// agent, in the workspace it calls from, as the agent the calling client is,
+// and the call an add-on's tool is given: its workspace is the supervisor's
+// or its fork's, 0 when the account has none.
 func (s *WorkspaceServer) asSupervisor(ctx context.Context, req *mcp.CallToolRequest) (context.Context, addon.ToolCall, error) {
 	ctx = entity.WithOrigin(ctx, entity.OriginMCP)
 	userID := getUserID(ctx)
 	call := addon.ToolCall{UserID: parseID(userID)}
-	res, err := s.crud.ListWorkspaces(ctx, entity.ListWorkspacesRequest{UserID: userID})
-	if err != nil {
+	w, err := s.supervisor(ctx, userID, false)
+	if err != nil || w.ID == 0 {
 		return ctx, call, err
 	}
-	i := slices.IndexFunc(res.Workspaces, func(w entity.Workspace) bool {
-		return w.Name == agentlaunch.SupervisorWorkspaceName && w.ForkOfID == 0
-	})
-	if i < 0 {
-		return ctx, call, nil
-	}
-	call.WorkspaceID, call.ContentID = res.Workspaces[i].ID, res.Workspaces[i].ID
+	call.WorkspaceID, call.ContentID = w.ID, cmp.Or(w.ForkOfID, w.ID)
 	ctx = entity.WithAgentWorkspace(ctx, call.WorkspaceID)
-	// The calling client's name, else the agent connected to the
-	// supervisor workspace.
+	// The calling client's name, else the agent connected to that workspace.
 	agent := entity.TaskAgent{Name: clientName(req)}
 	if s.agents != nil {
 		if c := s.agents.AgentClient(call.WorkspaceID); agent.Name == "" && c != nil {

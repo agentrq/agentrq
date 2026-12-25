@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -70,7 +71,6 @@ type handler struct {
 	coremcpServer *WorkspaceServer
 	crud          crud.Controller
 	tokenSvc      auth.TokenService
-	revoked       *revokedWorkspaces
 	cimd          auth.CIMDResolver
 	baseURL       string
 	// deployment says which hosts answer MCP at every path, where the OAuth
@@ -126,9 +126,6 @@ func New(p Params) (Handler, error) {
 		deployment:    p.Deployment,
 		addOns:        p.AddOns,
 	}
-	h.revoked = newRevokedWorkspaces(func(ctx context.Context, since time.Time) ([]int64, error) {
-		return h.crud.ListRevokedWorkspaceIDs(ctx, since)
-	})
 
 	p.Mux.Handle("/mcp", corsWrapper(h.streamableHandler()))
 
@@ -482,14 +479,32 @@ func (h *handler) streamableHandler() http.Handler {
 		if launch {
 			ttl = auth.SupervisorLaunchTokenTTL
 		}
-		if resource == "" || hasRestricted || claims.Subject == "" || outlivesTTL(claims, ttl) ||
-			(launch && h.launchRevoked(r.Context(), claims)) {
+		if resource == "" || hasRestricted || claims.Subject == "" || outlivesTTL(claims, ttl) {
 			h.challengeUnauthorized(w, r, "unauthorized")
 			return
 		}
 
 		userID := claims.Subject
 		ctx := context.WithValue(r.Context(), "user_id", userID)
+		// A launch token is worth what its workspace is now, looked up at every
+		// call as a workspace token's is: nothing once that is merged, deleted,
+		// given another id, or no longer the supervisor or a fork of it.
+		if launch {
+			id := monoflake.IDFromBase62(auth.LaunchWorkspaceID(claims)).Int64()
+			ok, err := h.crud.IsSupervisorWorkspace(ctx, id, userID)
+			if err != nil {
+				// Not a challenge, which would have the agent sign in again
+				// over a database that is only away.
+				zlog.Error().Err(err).Msg("could not look up a launch token's workspace")
+				sendJSONRPCError(w, msgTokenUnchecked, jsonrpc.CodeInternalError, http.StatusServiceUnavailable)
+				return
+			}
+			if !ok {
+				h.challengeUnauthorized(w, r, "unauthorized")
+				return
+			}
+			ctx = entity.WithCallingSupervisor(ctx, id)
+		}
 		ctx = context.WithValue(ctx, auth.CtxKeyMCPClaims, claims)
 		// Every write a tool makes is audited as the supervisor's agent's.
 		ctx = audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceCoreMCP, userID))
@@ -503,12 +518,8 @@ func (h *handler) streamableHandler() http.Handler {
 	})
 }
 
-// launchRevoked reports whether a launch token's workspace has been deleted
-// or its id reset since the token was minted, or the token names none.
-func (h *handler) launchRevoked(ctx context.Context, claims *auth.Claims) bool {
-	id := monoflake.IDFromBase62(auth.LaunchWorkspaceID(claims)).Int64()
-	return id <= 0 || h.revoked.has(ctx, id)
-}
+// msgTokenUnchecked answers a call whose token could not be checked.
+const msgTokenUnchecked = "could not check this token just now: try again"
 
 func (h *handler) oauthMetadataHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

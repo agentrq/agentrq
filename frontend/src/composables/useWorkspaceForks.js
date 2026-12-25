@@ -20,9 +20,6 @@ import { byName } from '../stores/workspaceStore';
 
 const { toKebabCase } = useFormat();
 
-/** The account-wide workspace, which is never forked. */
-export const SUPERVISOR_WORKSPACE = 'supervisor';
-
 /** The width of a workspace's name on the server, in characters. */
 export const MAX_WORKSPACE_NAME = 128;
 
@@ -30,9 +27,9 @@ export function isFork(ws) {
   return !!ws?.forkOfId;
 }
 
-/** Whether this workspace may be forked: not a fork, not the supervisor, not archived. */
+/** Whether this workspace may be forked: not a fork, not archived. */
 export function canFork(ws) {
-  return !!ws && !isFork(ws) && ws.name !== SUPERVISOR_WORKSPACE && !ws.archivedAt;
+  return !!ws && !isFork(ws) && !ws.archivedAt;
 }
 
 /**

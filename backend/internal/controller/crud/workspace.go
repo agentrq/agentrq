@@ -144,10 +144,10 @@ func (c *controller) CheckWorkspaceAccess(ctx context.Context, id int64, userID 
 	return c.repository.CheckWorkspaceAccess(ctx, id, uid)
 }
 
-// ListRevokedWorkspaceIDs lists the ids of the workspaces deleted, or reset
-// to a new id, since since.
-func (c *controller) ListRevokedWorkspaceIDs(ctx context.Context, since time.Time) ([]int64, error) {
-	return c.repository.ListRevokedWorkspaceIDs(ctx, since)
+// IsSupervisorWorkspace reports whether a workspace is the user's supervisor or
+// a fork of it, as it is now.
+func (c *controller) IsSupervisorWorkspace(ctx context.Context, id int64, userID string) (bool, error) {
+	return c.repository.IsSupervisorWorkspace(ctx, id, monoflake.IDFromBase62(userID).Int64())
 }
 
 func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspacesRequest) (*entity.ListWorkspacesResponse, error) {

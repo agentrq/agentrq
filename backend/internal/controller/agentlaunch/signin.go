@@ -131,7 +131,11 @@ func (l *Launcher) SignIn(ctx context.Context, rq SignInRequest) (*entity.Create
 	if err != nil {
 		return nil, err
 	}
-	dir, _, err := l.folder(ctx, ws, rq.UserID)
+	root, err := l.root(ctx, ws, rq.UserID)
+	if err != nil {
+		return nil, err
+	}
+	dir, _, err := folder(ws.Workspace, root)
 	if err != nil {
 		return nil, err
 	}
