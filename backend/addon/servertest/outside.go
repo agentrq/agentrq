@@ -437,12 +437,23 @@ func (r *Repos) gitlab(route func(string, http.HandlerFunc)) {
 			send(w, http.StatusForbidden, object{"message": "403 Forbidden"})
 			return
 		}
+		// Another push got there first: the branch to make is there by then,
+		// or a file to create is, or one to change is not.
+		moved := func() { send(w, http.StatusBadRequest, object{"message": "400 Bad Request"}) }
 		from := repo.branches[asked.Branch]
+		if from != "" && asked.Start != "" {
+			moved()
+			return
+		}
 		if from == "" {
 			from = repo.branches[asked.Start]
 		}
 		files := maps.Clone(r.commits[from].files)
 		for _, a := range asked.Actions {
+			if _, there := files[a.Path]; there == (a.Action == "create") {
+				moved()
+				return
+			}
 			if a.Action == "delete" {
 				delete(files, a.Path)
 				continue

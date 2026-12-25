@@ -329,6 +329,8 @@ func TestTheHostsRefusals(t *testing.T) {
 		s.GitHub.Commit("acme/notes", "main", map[string]string{"a": "1"})
 		s.ConnectGitHub(alice, "acme")
 		ours := s.GitHub.token(grant{account: "acme", repo: "notes", write: true})
+		s.GitLab.Commit("grp/notes", "main", map[string]string{"a": "1"})
+		theirs, commits := s.GitLab.token(grant{write: true}), "https://gitlab.com/api/v4/projects/grp%2Fnotes/repository/commits"
 		for _, c := range []struct {
 			method, url, token, body string
 			want                     int
@@ -348,6 +350,11 @@ func TestTheHostsRefusals(t *testing.T) {
 			// then, or moves one from where it no longer is.
 			{"POST", "https://api.github.com/repos/acme/notes/git/refs", ours, `{"ref":"refs/heads/main","sha":"x"}`, 422},
 			{"PATCH", "https://api.github.com/repos/acme/notes/git/refs/heads/main", ours, `{"sha":"x"}`, 422},
+			{"POST", commits, theirs, `{"branch":"new","start_branch":"main","actions":[{"action":"create","file_path":"b"}]}`, 201},
+			{"POST", commits, theirs, `{"branch":"new","start_branch":"main","actions":[{"action":"create","file_path":"c"}]}`, 400},
+			{"POST", commits, theirs, `{"branch":"new","actions":[{"action":"create","file_path":"b"}]}`, 400},
+			{"POST", commits, theirs, `{"branch":"new","actions":[{"action":"update","file_path":"c"}]}`, 400},
+			{"POST", commits, theirs, `{"branch":"new","actions":[{"action":"delete","file_path":"c"}]}`, 400},
 			{"GET", "https://api.github.com/zen", "", "", 501},
 		} {
 			req, _ := http.NewRequest(c.method, c.url, strings.NewReader(c.body))
@@ -356,6 +363,9 @@ func TestTheHostsRefusals(t *testing.T) {
 			if err != nil || res.StatusCode != c.want {
 				t.Errorf("%s %s answered %v, %v, want %d", c.method, c.url, res, err, c.want)
 			}
+		}
+		if n := s.GitLab.Commits("grp/notes", "new"); n != 2 {
+			t.Errorf("the refused pushes left the branch with %d commits, want 2", n)
 		}
 		if _, err := http.Get("https://example.com/x"); err == nil {
 			t.Error("the server reached example.com")
