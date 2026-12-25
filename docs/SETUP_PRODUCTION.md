@@ -388,6 +388,15 @@ files, and the tokens they hold keep working. If you run several instances on
 one database, stop every older one before you start the first new one: what an
 older one still writes for root would be lost.
 
+Two things to know after the move:
+
+- Do not enrol a machine of root's again just for this: it stays connected. If
+  you do, agentrqd takes root for another account and deletes the custom agents
+  and agent keys saved on that machine, so note them down first.
+- In cluster mode, the cluster proxy must read root's former id as 1 too.
+  Until it does, root's agents and pages may be served by different instances
+  and miss each other's updates.
+
 ## Security Hardening
 
 ### 1. Disable Root Login
