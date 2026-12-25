@@ -56,7 +56,7 @@ func TestCarryOn(t *testing.T) {
 		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
 		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
 		a.answer(a.expectParams("session/resume", `{"sessionId":"old-1","mcpServers":`+workspaceServers+`}`), `{}`)
-		p := a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+		p := a.expectPrompt("old-1", carryOnAlone)
 		a.chunk("old-1", "agent_message_chunk", "Back on it.")
 		a.answer(p, `{"stopReason":"end_turn"}`)
 		rec.wait(t, func() bool { return rec.ends(42) == 1 })
@@ -119,12 +119,15 @@ func back(t *testing.T, rec *recorder) *agent {
 	return a
 }
 
+// carryOnAlone is what carries task 42 on when nothing was written meanwhile.
+var carryOnAlone = fmt.Sprintf(carryOnPrompt, b62(42)) + nothingMissed
+
 // carriedOn is back with the cut turn of task 42 handed over in its session.
 func carriedOn(t *testing.T, rec *recorder) (*agent, rpcMessage) {
 	t.Helper()
 	a := back(t, rec)
 	a.answer(a.expectParams("session/resume", `{"sessionId":"old-1","mcpServers":`+workspaceServers+`}`), `{}`)
-	return a, a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+	return a, a.expectPrompt("old-1", carryOnAlone)
 }
 
 func keptOld() map[int64]agentlink.Session {
@@ -191,7 +194,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 		a = back(t, rec)
 		a.quiet()
 		a.answer(a.expect("session/resume"), `{}`)
-		a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+		a.expectPrompt("old-1", carryOnAlone)
 	})
 
 	t.Run("one cut off by a move too often waits as well, and says why", func(t *testing.T) {
@@ -233,7 +236,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 				a.quiet()
 				rec.read(func() { c.mend(rec) })
 				a.answer(a.expect("session/resume"), `{}`)
-				a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+				a.expectPrompt("old-1", carryOnAlone)
 			})
 		}
 	})
@@ -251,7 +254,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 		a.fail(resume, codeNotFound, "session not found")
 		a.fail(a.expect("session/new"), codeInternalError, "no disk")
 		a.answer(a.expect("session/resume"), `{}`)
-		a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+		a.expectPrompt("old-1", carryOnAlone)
 	})
 
 	t.Run("one that another server took is left to it, footer and all", func(t *testing.T) {
@@ -323,5 +326,64 @@ func TestCarryOnWithoutItsSession(t *testing.T) {
 				t.Fatalf("the human read %q and %+v is cut, want one note and the turn still cut", rec.replies, rec.cut)
 			}
 		})
+	})
+}
+
+// Task 42's agent is told what was written while it was away, and only that.
+func TestCarryOnWithWhatWasMissed(t *testing.T) {
+	started := time.Now().Add(-time.Hour)
+	resumed := func(t *testing.T, rec *recorder) promptRequest {
+		t.Helper()
+		rec.cut, rec.kept = []agentlink.CutTurn{{TaskID: 42, StartedAt: started}}, keptOld()
+		a := back(t, rec)
+		a.answer(a.expect("session/resume"), `{}`)
+		var p promptRequest
+		if err := json.Unmarshal(a.expect("session/prompt").Params, &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	t.Run("every message written since the turn's own was handed over, with its files", func(t *testing.T) {
+		before := time.Now()
+		rec := &recorder{missed: []agentlink.Message{{Text: "use the new API"}, {Text: "like this", Attachments: []agentlink.Attachment{{Name: "a.png", MimeType: "image/png", URL: "https://files/a.png"}}}}}
+		p := resumed(t, rec)
+		want := fmt.Sprintf(carryOnPrompt, b62(42)) + missedMessages + "\n\n[Message 1 of 2]\nuse the new API\n\n[Message 2 of 2]\nlike this"
+		if len(p.Prompt) != 2 || p.Prompt[0].Text != want || p.Prompt[1].URI != "https://files/a.png" {
+			t.Fatalf("prompted %+v, want %q and its file", p.Prompt, want)
+		}
+		rec.read(func() {
+			if !rec.missedAfter.Equal(started) || rec.missedUntil.Before(before) || rec.missedUntil.After(time.Now()) {
+				t.Fatalf("asked for %v to %v, want from the turn's start until the link was there", rec.missedAfter, rec.missedUntil)
+			}
+		})
+	})
+
+	t.Run("told to read the task when they cannot be read", func(t *testing.T) {
+		p := resumed(t, &recorder{missedErr: errors.New("database unavailable")})
+		if want := fmt.Sprintf(carryOnUnreadPrompt, b62(42)); p.Prompt[0].Text != want {
+			t.Fatalf("prompted %q, want %q", p.Prompt[0].Text, want)
+		}
+	})
+}
+
+// A message queued behind another task's turn is marked with when it was
+// handed over: one written while it waited is not taken for one it had.
+func TestTurnIsMarkedFromItsHandOver(t *testing.T) {
+	rec := &recorder{}
+	a := startAgent(t, rec)
+	l := a.ready(rec, `{"sessionId":"idle-1"}`)
+	l.DeliverTask(context.Background(), 42, "go")
+	p := a.expect("session/prompt")
+	l.DeliverTask(context.Background(), 43, "go")
+	handed := time.Now()
+	time.Sleep(20 * time.Millisecond)
+	a.answer(p, `{"stopReason":"end_turn"}`)
+	a.answer(a.expect("session/new"), `{"sessionId":"s-43"}`)
+	a.expect("session/prompt")
+	rec.read(func() {
+		if len(rec.cut) != 1 || rec.cut[0].TaskID != 43 || rec.cut[0].StartedAt.After(handed) {
+			t.Fatalf("marked %+v, want 43 from before %v", rec.cut, handed)
+		}
 	})
 }

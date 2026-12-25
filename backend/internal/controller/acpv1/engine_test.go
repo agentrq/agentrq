@@ -72,8 +72,12 @@ type recorder struct {
 	turnMarks   []string            // "taskID|running", as turns were marked
 	cut         []agentlink.CutTurn // the turns marked running, as the store keeps them
 	taken       bool                // another link or server takes every carry-on first
-	cutErr      error               // CutAgentTurns fails with it
-	cutAsked    string              // the agent CutAgentTurns was asked about
+	missed      []agentlink.Message // what MissedMessages answers
+	missedErr   error
+	missedAfter time.Time // as MissedMessages was last asked
+	missedUntil time.Time
+	cutErr      error  // CutAgentTurns fails with it
+	cutAsked    string // the agent CutAgentTurns was asked about
 	drafts      []draftFrame
 	chosen      map[int64]chosenFor // what each task was created to run on
 	choiceReads int
@@ -338,14 +342,22 @@ func (r *recorder) HandleAgentSessionState(_ context.Context, _ string, taskID i
 	r.states = append(r.states, fmt.Sprintf("%d|%s", taskID, state))
 }
 
-func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, running bool) {
+func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, at time.Time) {
+	running := !at.IsZero()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|%v", taskID, running))
 	r.cut = slices.DeleteFunc(r.cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID })
 	if running {
-		r.cut = append(r.cut, agentlink.CutTurn{TaskID: taskID})
+		r.cut = append(r.cut, agentlink.CutTurn{TaskID: taskID, StartedAt: at})
 	}
+}
+
+func (r *recorder) MissedMessages(_ context.Context, _ int64, after, until time.Time) ([]agentlink.Message, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.missedAfter, r.missedUntil = after, until
+	return r.missed, r.missedErr
 }
 
 func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlink.CutTurn, error) {

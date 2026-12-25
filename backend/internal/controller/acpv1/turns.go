@@ -7,6 +7,7 @@ package acpv1
 import (
 	"container/list"
 	"sync"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -20,6 +21,7 @@ type delivery struct {
 	content     string
 	attachments []agentlink.Attachment
 	seq         uint64
+	at          time.Time // when it was handed over
 	restart     bool
 	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
 }
@@ -76,7 +78,7 @@ func (q *turnQueue) queue(d delivery) {
 		return
 	}
 	q.seq++
-	d.seq = q.seq
+	d.seq, d.at = q.seq, time.Now()
 	if ch != nil {
 		ch.last = content
 		ch.parked = append(ch.parked, d)

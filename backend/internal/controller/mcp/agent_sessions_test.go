@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -72,11 +73,11 @@ func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agent
 	return k, ok
 }
 
-func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, running bool) error {
+func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, at time.Time) error {
 	if f.fail != nil {
 		return f.fail
 	}
-	f.turns = append(f.turns, fmt.Sprintf("%d|%v", taskID, running))
+	f.turns = append(f.turns, fmt.Sprintf("%d|%v", taskID, !at.IsZero()))
 	return nil
 }
 
@@ -180,7 +181,7 @@ func TestAgentTurnMarks(t *testing.T) {
 
 	t.Run("with no store, nothing is marked and nothing was cut", func(t *testing.T) {
 		ps := &WorkspaceServer{}
-		ps.MarkAgentTurn(ctx, 1, true)
+		ps.MarkAgentTurn(ctx, 1, time.Now())
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
@@ -215,8 +216,8 @@ func TestAgentTurnMarks(t *testing.T) {
 		store := &fakeSessions{cut: cutTasks(7, 9)}
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
-		ps.MarkAgentTurn(ctx, 1, true)
-		ps.MarkAgentTurn(ctx, 1, false)
+		ps.MarkAgentTurn(ctx, 1, time.Now())
+		ps.MarkAgentTurn(ctx, 1, time.Time{})
 		if !slices.Equal(store.turns, []string{"1|true", "1|false"}) {
 			t.Fatalf("marked %q, want started then ended", store.turns)
 		}
@@ -229,7 +230,7 @@ func TestAgentTurnMarks(t *testing.T) {
 		store := &fakeSessions{fail: errors.New("database unavailable")}
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
-		ps.MarkAgentTurn(ctx, 1, true)
+		ps.MarkAgentTurn(ctx, 1, time.Now())
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); len(ids) != 0 {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
@@ -288,5 +289,37 @@ func TestStatusCheckLeavesACutTurnToItsCarryOn(t *testing.T) {
 				t.Fatalf("sent %q, want %d status checks", l.tasks, c.want)
 			}
 		})
+	}
+}
+
+// What was missed is what a person wrote while the agent was away: not its own
+// messages, nor those handed over before or after.
+func TestMissedMessages(t *testing.T) {
+	ctx := context.Background()
+	at := time.Now()
+	ps := &WorkspaceServer{getTask: func(_ context.Context, id int64) (entity.Task, error) {
+		return entity.Task{ID: id, Messages: []entity.Message{
+			{ID: 6, Sender: "human", Text: "after it was back", CreatedAt: at.Add(3 * time.Minute)},
+			{ID: 5, Sender: "slack", CreatedAt: at.Add(2 * time.Minute), Attachments: []entity.Attachment{{ID: "f1", Filename: "a.png", MimeType: "image/png", URL: "https://files/a.png"}, {ID: "f2", Filename: "b.txt", MimeType: "text/plain"}}},
+			{ID: 4, Sender: "human", Text: "stop using X", CreatedAt: at.Add(time.Minute)},
+			{ID: 3, Sender: "agent", Text: "working", CreatedAt: at.Add(time.Second)},
+			{ID: 2, Sender: "human", Text: "the turn's own", CreatedAt: at},
+		}}, nil
+	}}
+	got, err := ps.MissedMessages(ctx, 42, at, at.Add(2*time.Minute))
+	want := []agentlink.Message{
+		{Text: "stop using X"},
+		{Text: "\nAttachments:\n  - id=f1 name=a.png type=image/png url=https://files/a.png\n  - id=f2 name=b.txt type=text/plain",
+			Attachments: []agentlink.Attachment{{Name: "a.png", MimeType: "image/png", URL: "https://files/a.png"}}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("MissedMessages = %+v, %v; want %+v", got, err, want)
+	}
+
+	ps.getTask = func(context.Context, int64) (entity.Task, error) {
+		return entity.Task{}, errors.New("database unavailable")
+	}
+	if _, err := ps.MissedMessages(ctx, 42, at, at); err == nil {
+		t.Fatal("an unreadable task was taken for nothing missed")
 	}
 }

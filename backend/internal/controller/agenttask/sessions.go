@@ -106,12 +106,13 @@ func (s Sessions) NameTaskAgent(ctx context.Context, taskID, from int64, agent s
 	return s.c.Repo.NameTaskAgent(ctx, taskID, s.c.workspaceID, s.c.uid(), from, named.ID)
 }
 
-// SetTurn marks a turn started on a task's session, or ended.
-func (s Sessions) SetTurn(ctx context.Context, taskID int64, running bool) error {
+// SetTurn marks a turn started at at on a task's session, or with a zero at
+// ended.
+func (s Sessions) SetTurn(ctx context.Context, taskID int64, at time.Time) error {
 	var startedAt *time.Time
-	if running {
-		now := time.Now().UTC()
-		startedAt = &now
+	if !at.IsZero() {
+		at = at.UTC()
+		startedAt = &at
 	}
 	return s.c.Repo.SetTaskAgentTurn(ctx, taskID, s.c.workspaceID, s.c.uid(), startedAt)
 }
@@ -122,7 +123,7 @@ func (s Sessions) CutTurns(ctx context.Context, agent string) ([]agentlink.CutTu
 	rows, err := s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent))
 	cut := make([]agentlink.CutTurn, 0, len(rows))
 	for _, m := range rows {
-		t := agentlink.CutTurn{TaskID: m.ID, CarryOns: m.CarryOns}
+		t := agentlink.CutTurn{TaskID: m.ID, StartedAt: *m.TurnStartedAt, CarryOns: m.CarryOns}
 		if m.CarriedOnAt != nil {
 			t.CarriedOnAt = *m.CarriedOnAt
 		}

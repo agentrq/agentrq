@@ -56,3 +56,10 @@ type Attachment struct {
 	MimeType string
 	URL      string
 }
+
+// Message is one a person wrote in a task: its text, which names its files,
+// and those with a public URL.
+type Message struct {
+	Text        string
+	Attachments []Attachment
+}

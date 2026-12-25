@@ -156,8 +156,9 @@ type (
 	// restart: at most one per task, so its ID is the task's. The agent is
 	// kept since another agent cannot restore it; the agent, model and
 	// reasoning level are IDs in Agent, AgentModel and AgentEffort, 0 for
-	// none. TurnStartedAt is set while a turn runs on it, so a turn the
-	// connection, the server or the agent cut off is still known after it.
+	// none. TurnStartedAt is set while a turn runs on it, to when the turn's
+	// message was handed over, so a turn the connection, the server or the
+	// agent cut off is still known after it, and what was written since.
 	// CarryOns counts the times that turn was handed back to the agent, and
 	// CarriedOnAt is the last of them; both are cleared with the mark.
 	TaskAgentSession struct {

@@ -22,7 +22,7 @@ import (
 type AgentSessionStore interface {
 	Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	Save(ctx context.Context, taskID int64, s agentlink.Session) error
-	SetTurn(ctx context.Context, taskID int64, running bool) error
+	SetTurn(ctx context.Context, taskID int64, at time.Time) error
 	CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error)
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error)
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int) error
@@ -93,14 +93,15 @@ func (ps *WorkspaceServer) HandleAgentSessionState(_ context.Context, _ string, 
 	})
 }
 
-// MarkAgentTurn records a turn starting on a task's session, or ending.
-// Best-effort: a mark not written only loses a cut turn's carrying on.
-func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, running bool) {
+// MarkAgentTurn records a turn on a task's session, whose message was handed
+// over at at, or with a zero at its end. Best-effort: a mark not written only
+// loses a cut turn's carrying on.
+func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, at time.Time) {
 	if ps.agentSessions == nil {
 		return
 	}
-	if err := ps.agentSessions.SetTurn(ctx, taskID, running); err != nil {
-		zlog.Warn().Err(err).Int64("task_id", taskID).Bool("running", running).Msg("could not mark the task's agent turn")
+	if err := ps.agentSessions.SetTurn(ctx, taskID, at); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Bool("running", !at.IsZero()).Msg("could not mark the task's agent turn")
 	}
 }
 
@@ -159,6 +160,28 @@ func (ps *WorkspaceServer) StartCarryOn(ctx context.Context, t agentlink.CutTurn
 		return false
 	}
 	return ok
+}
+
+// MissedMessages is what the person wrote in a task after after and until
+// until, oldest first, as a message is handed to a link.
+func (ps *WorkspaceServer) MissedMessages(ctx context.Context, taskID int64, after, until time.Time) ([]agentlink.Message, error) {
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(t.Messages, func(a, b entity.Message) int { return cmp.Compare(a.ID, b.ID) })
+	var missed []agentlink.Message
+	for _, m := range t.Messages {
+		if m.Sender == "agent" || !m.CreatedAt.After(after) || m.CreatedAt.After(until) {
+			continue
+		}
+		text := m.Text
+		if atts := formatAttachments(m.Attachments); atts != "" {
+			text += "\n" + atts
+		}
+		missed = append(missed, agentlink.Message{Text: text, Attachments: ps.linkAttachments(taskID, m.Attachments)})
+	}
+	return missed, nil
 }
 
 // RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.

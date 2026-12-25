@@ -422,9 +422,11 @@ func (e *engineV1) runTurn(d delivery) {
 	}
 	switch {
 	case d.cut == nil:
-		e.markTurn(d.taskID, true)
+		e.markTurn(d.taskID, d.at)
 	case fresh:
 		d.content = fmt.Sprintf(carryOnAfreshPrompt, b62(d.taskID))
+	default:
+		d.content, d.attachments = e.carryOnContent(*d.cut)
 	}
 	// Every turn's start is marked on the footer its end revises: one the
 	// person did not start with a message is otherwise invisible to the
@@ -460,12 +462,12 @@ func (e *engineV1) runTurn(d delivery) {
 	}
 }
 
-// markTurn records a turn starting on a task's kept session, or ending, so a
-// turn cut off by the connection, the server or the agent going is known to
+// markTurn records a turn on a task's kept session, whose message was handed
+// over at at, or with a zero at its end, so a turn cut off by the connection, the server or the agent going is known to
 // the next connection. Only a session the agent can take up again is kept.
-func (e *engineV1) markTurn(taskID int64, running bool) {
+func (e *engineV1) markTurn(taskID int64, at time.Time) {
 	if e.keepsSessions() {
-		e.ws.MarkAgentTurn(e.ctx, taskID, running)
+		e.ws.MarkAgentTurn(e.ctx, taskID, at)
 	}
 }
 
@@ -511,6 +513,31 @@ func (e *engineV1) carryOnWait(t agentlink.CutTurn) time.Duration {
 	}
 	wait := e.lim.carryOns[min(t.CarryOns-quickCarryOns, len(e.lim.carryOns)-1)]
 	return wait - time.Since(t.CarriedOnAt)
+}
+
+// carryOnContent is the prompt that carries t on in its own session, with the
+// files that go with it: what the person wrote from when the cut turn's
+// message was handed over until this link was there to be handed the next.
+func (e *engineV1) carryOnContent(t agentlink.CutTurn) (string, []agentlink.Attachment) {
+	e.mu.Lock()
+	until := e.attachedAt
+	e.mu.Unlock()
+	missed, err := e.ws.MissedMessages(e.ctx, t.TaskID, t.StartedAt, until)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("acp v1: could not read what was written while the agent was away; it is told to read the task")
+		return fmt.Sprintf(carryOnUnreadPrompt, b62(t.TaskID)), nil
+	}
+	content := fmt.Sprintf(carryOnPrompt, b62(t.TaskID))
+	if len(missed) == 0 {
+		return content + nothingMissed, nil
+	}
+	content += missedMessages
+	var files []agentlink.Attachment
+	for i, m := range missed {
+		content += fmt.Sprintf("\n\n[Message %d of %d]\n%s", i+1, len(missed), m.Text)
+		files = append(files, m.Attachments...)
+	}
+	return content, files
 }
 
 // startCarryOn counts a carry-on as it starts, before the agent is asked
@@ -608,7 +635,7 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 	if ending {
 		return // the mark stays: the next connection carries the task on
 	}
-	e.markTurn(taskID, false)
+	e.markTurn(taskID, time.Time{})
 	e.flushThought(s)
 	reply, duplicate, toolReplied := s.proj.takeReply()
 	if reply != "" && !duplicate {

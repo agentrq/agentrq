@@ -983,7 +983,7 @@ func (o StopOutcome) Acted() bool { return o.Stopped || o.ApprovalsDenied > 0 }
 // A turn cut off earlier ends here too, or a stopped task would carry on once
 // its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
-	ps.MarkAgentTurn(ctx, taskID, false)
+	ps.MarkAgentTurn(ctx, taskID, time.Time{})
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {

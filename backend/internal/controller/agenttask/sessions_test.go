@@ -94,24 +94,25 @@ func TestAgentSessionStoreGetMisses(t *testing.T) {
 func TestAgentSessionStoreTurns(t *testing.T) {
 	s, repo, names := newAgentSessionStore(t)
 	ctx := context.Background()
+	started := time.Now().Add(-time.Minute).UTC()
 	repo.EXPECT().SetTaskAgentTurn(ctx, int64(101), memParent, memUser, gomock.Any()).DoAndReturn(
 		func(_ context.Context, _, _, _ int64, at *time.Time) error {
-			if at == nil || time.Since(*at) > time.Minute {
-				t.Errorf("started at %v, want now", at)
+			if at == nil || !at.Equal(started) {
+				t.Errorf("started at %v, want %v", at, started)
 			}
 			return nil
 		})
 	repo.EXPECT().SetTaskAgentTurn(ctx, int64(101), memParent, memUser, (*time.Time)(nil)).Return(nil)
-	if err := s.SetTurn(ctx, 101, true); err != nil {
+	if err := s.SetTurn(ctx, 101, started); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetTurn(ctx, 101, false); err != nil {
+	if err := s.SetTurn(ctx, 101, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC()
-	repo.EXPECT().ListCutTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]model.TaskAgentSession{{ID: 101}, {ID: 102, CarryOns: 2, CarriedOnAt: &at}}, nil)
+	repo.EXPECT().ListCutTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]model.TaskAgentSession{{ID: 101, TurnStartedAt: &started}, {ID: 102, TurnStartedAt: &started, CarryOns: 2, CarriedOnAt: &at}}, nil)
 	cut, err := s.CutTurns(ctx, "claude-acp")
-	if want := []agentlink.CutTurn{{TaskID: 101}, {TaskID: 102, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
+	if want := []agentlink.CutTurn{{TaskID: 101, StartedAt: started}, {TaskID: 102, StartedAt: started, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
 		t.Fatalf("CutTurns = %v, %v; want %v", cut, err, want)
 	}
 	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, 2, at).Return(true, nil)

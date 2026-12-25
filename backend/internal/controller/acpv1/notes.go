@@ -47,8 +47,16 @@ const noticeContextLost = "The agent's earlier context could not be restored"
 // carryOnPrompt is what the agent is sent, with the task's id, to carry on
 // with a task whose turn was cut off. It is the agent's alone: the person
 // already has the note saying the agent stopped. A message sent while the agent
-// was away reached nobody, so it is told to read the conversation.
-const carryOnPrompt = "[Reply to task %[1]s] The connection to AgentRQ was lost while you were working on this task. " + readTaskFirst + "Then check what is already done and carry on from where you stopped."
+// was away reached nobody: missedMessages adds it, so nothing is read again.
+const carryOnPrompt = "[Reply to task %[1]s] The connection to AgentRQ was lost while you were working on this task. Check whether your last step finished, then carry on from where you stopped. No need to read the task again: "
+
+const (
+	nothingMissed  = "nothing was written in it meanwhile."
+	missedMessages = "what the person wrote meanwhile, oldest first, is below, and you may have seen some of it."
+)
+
+// carryOnUnreadPrompt is carryOnPrompt when the messages could not be read.
+const carryOnUnreadPrompt = "[Reply to task %[1]s] The connection to AgentRQ was lost while you were working on this task. " + readTaskFirst + "Then check what is already done and carry on from where you stopped."
 
 // carryOnAfreshPrompt is carryOnPrompt for a new session, which remembers
 // nothing of the task.
