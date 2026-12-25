@@ -248,8 +248,8 @@ task and belong to the session's, or they show up where nobody works. Only
 session that has one open. A reply starts a not started agent task, so it counts.
 The fallback for a session with none is a guess: it never replaces a task the
 agent names itself, and is never the human's, unless this agent set it ongoing,
-nor one another attached agent is on. A task the agent only created is never it, even with
-nothing open: that request is not relayed.
+nor one another attached agent is on. A task the agent only created is never it,
+even with nothing open: that request is not relayed.
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the

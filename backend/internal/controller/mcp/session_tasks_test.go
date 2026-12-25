@@ -807,3 +807,67 @@ func TestLookingAheadAfterAReconnectKeepsTheOngoingTask(t *testing.T) {
 		})
 	}
 }
+
+func (b *taskBoard) getNext(t *testing.T) {
+	t.Helper()
+	if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(b.ss), GetTaskParams{}); res.IsError {
+		t.Fatalf("get failed: %s", toolResultText(res))
+	}
+}
+
+// While its agent has a task ongoing that names it, a session with none open
+// is not moved by a note on a closed task or by looking ahead.
+func TestASessionIsNotMovedWhileItsAgentHasATaskOngoing(t *testing.T) {
+	t.Run("a note after a reconnect", func(t *testing.T) {
+		b := boardBesideCodex(t, agentTask(taskB, "completed"), namedTask(taskA, "ongoing", "claude-code"))
+		b.replyTo(t, taskB)
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+	})
+	t.Run("looking ahead from a closed task", func(t *testing.T) {
+		const closed = int64(60)
+		b := boardBesideCodex(t, agentTask(taskB, "notstarted"), agentTask(closed, "completed"), namedTask(taskA, "ongoing", "claude-code"))
+		b.ps.setSessionTask("sess-agent", closed)
+		b.getNext(t)
+		if id, _ := sessionTask(b.ps, "sess-agent"); id == taskB {
+			t.Error("the session is on the task it was only handed")
+		}
+	})
+	t.Run("a failed listing", func(t *testing.T) {
+		b := boardBesideCodex(t, agentTask(taskB, "notstarted"))
+		b.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, errNotTheRealThing }
+		b.getNext(t)
+		if id, ok := sessionTask(b.ps, "sess-agent"); ok {
+			t.Errorf("the session is on %d, want none", id)
+		}
+	})
+}
+
+// The ongoing task is another live session's of the same agent: this one takes
+// what it is handed.
+func TestASessionIsNotKeptFromATaskByAnotherSessions(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskB, "notstarted"), namedTask(taskA, "ongoing", "claude-code"))
+	b.ps.setSessionTask("sess-other", taskA)
+	b.ps.streaming["sess-other"] = 1
+	b.getNext(t)
+	b.runCommand(t)
+	b.wantAsked(t, taskB)
+}
+
+// A task naming the agent beats one a request fell back to before.
+func TestATaskNamingTheAgentBeatsAnEarlierGuess(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskB, "ongoing"))
+	if id, _ := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); id != taskB {
+		t.Fatalf("resolved %d, want %d", id, taskB)
+	}
+	b.tasks = append(b.tasks, namedTask(taskA, "ongoing", "claude-code"))
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// An ongoing task whose agent has gone is a better guess than a blocked one.
+func TestTheFallbackPrefersAGoneAgentsOngoingTaskToABlockedOne(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskB, "blocked"), namedTask(taskA, "ongoing", "gemini"))
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}

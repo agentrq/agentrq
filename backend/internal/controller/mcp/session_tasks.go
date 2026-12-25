@@ -72,6 +72,23 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 		ps.replaceSessionTask(sessID, from, taskID)
 		return
 	}
+	ps.offerIfIdle(ctx, sessID, t)
+}
+
+// offerIfIdle is offerSessionTask for a task the agent did not just close: a
+// note, or the next one it asked for. That says nothing while it has a task
+// ongoing that names it, unless another live session of the agent is on that.
+func (ps *WorkspaceServer) offerIfIdle(ctx context.Context, sessID string, t entity.Task) {
+	if sessID == "" {
+		return
+	}
+	on, err := ps.fallbackTask(ctx, sessID)
+	if err != nil && !errors.Is(err, entity.ErrNotFound) {
+		return
+	}
+	if err == nil && on.Status == "ongoing" && ps.names(sessID, on) && !slices.ContainsFunc(ps.sessionsOn(on.ID), func(id string) bool { return id != sessID && ps.isStreaming(id) }) {
+		return
+	}
 	ps.offerSessionTask(ctx, sessID, t)
 }
 
@@ -95,12 +112,6 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 		if err == nil && isOpen(on) && ps.notAnothers(sessID, on) {
 			return
 		}
-	} else if t.Status == "notstarted" {
-		// After a reconnect, one still on a task may only be looking ahead.
-		on, err := ps.fallbackTask(ctx, sessID)
-		if err == nil && on.Status == "ongoing" && ps.names(sessID, on) {
-			return
-		}
 	}
 	if t.Assignee == "human" {
 		own, err := ps.fallbackTask(ctx, sessID)
@@ -114,8 +125,8 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 
 // fallbackTask is the open task that a session on none most likely works on,
 // ErrNotFound for none: an ongoing one naming its agent, else naming none, else
-// the human's that the agent took up, which names it, else a blocked one,
-// else one whose agent has gone. Never, when the session's agent is known, one
+// the human's that the agent took up, which names it, else one whose agent has
+// gone, else a blocked one. Never, when the session's agent is known, one
 // another attached agent is on.
 //
 // It is a guess, so a task the agent names itself always beats it
@@ -131,9 +142,11 @@ func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (ent
 	ps.sessionTasksMu.RLock()
 	before := ps.sessionGuesses[sessID]
 	ps.sessionTasksMu.RUnlock()
+	named := func(t entity.Task) bool { return agent != nil && t.ChosenAgentID != 0 && ongoing(t) }
 	for _, likely := range []func(entity.Task) bool{
+		func(t entity.Task) bool { return t.ID == before && named(t) },
+		named,
 		func(t entity.Task) bool { return t.ID == before && ongoing(t) },
-		func(t entity.Task) bool { return agent != nil && t.ChosenAgentID != 0 && ongoing(t) },
 		ongoing,
 	} {
 		if i := slices.IndexFunc(open, likely); i >= 0 {
@@ -151,6 +164,7 @@ func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (ent
 		}
 	}
 	for _, likely := range []func(entity.Task) bool{
+		func(t entity.Task) bool { return t.Status == "ongoing" && !ps.agentAttached(t.ChosenAgentID) },
 		func(t entity.Task) bool { return ps.mayRun(agent, t) },
 		func(t entity.Task) bool { return !ps.agentAttached(t.ChosenAgentID) },
 	} {
