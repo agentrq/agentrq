@@ -2666,8 +2666,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 // resolveTaskID finds which task a permission request/tool call belongs to:
 // first the payload's own taskID, then the session->task mapping, then (falling
-// back) the agent's open task in the database (fallbackTask), which it maps to
-// the session when it is no guess, so later requests need no query.
+// back) the agent's open task in the database (fallbackTask).
 func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTaskID string) (int64, bool) {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
@@ -2681,9 +2680,6 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 		return taskID, true
 	}
 	t, ok := ps.fallbackTask(ctx, sessID)
-	if ok && ps.isSure(sessID, t) {
-		ps.replaceSessionTask(sessID, 0, t.ID)
-	}
 	return t.ID, ok
 }
 

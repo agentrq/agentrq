@@ -565,37 +565,41 @@ func TestClosingATaskKeepsTheSessionOffAnOldOngoingOne(t *testing.T) {
 	b.wantAsked(t, taskA)
 }
 
-// A task looked up for a session is remembered as its own only when it is
-// likely to be: not when another live session or a link has it, nor when it
-// names an agent and the session's is not known.
-func TestOnlyALikelyTaskIsRemembered(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		setUp func(*taskBoard)
-		want  bool
-	}{
-		{"its own", func(*taskBoard) {}, true},
-		{"on another live session", func(b *taskBoard) {
-			b.ps.setSessionTask("sess-other", taskA)
-			b.ps.streaming["sess-other"] = 1
-		}, false},
-		{"on the session it reconnected from", func(b *taskBoard) { b.ps.setSessionTask("sess-other", taskA) }, true},
-		{"held by a link", func(b *taskBoard) {
-			b.ps.AttachAgentLink(&fakeLink{id: "acp1:y", holds: map[int64]bool{taskA: true}})
-		}, false},
-		{"for an unknown agent", func(b *taskBoard) { b.ps.streaming = map[string]int{} }, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := boardBesideCodex(t, namedTask(taskA, "ongoing", "claude-code"))
-			tc.setUp(b)
-			if id, ok := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); !ok || id != taskA {
-				t.Fatalf("resolved %d (%v), want %d", id, ok, taskA)
-			}
-			if _, got := sessionTask(b.ps, "sess-agent"); got != tc.want {
-				t.Errorf("remembered = %v, want %v", got, tc.want)
-			}
-		})
+// A task looked up for a session is not remembered as its own: the one it
+// closes next is what it was on.
+func TestALookedUpTaskIsNotRemembered(t *testing.T) {
+	old := agentTask(taskB, "ongoing")
+	old.AllowAllCommands = true
+	b := newTaskBoard(t, old, agentTask(taskA, "ongoing"))
+	if id, ok := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); !ok || id != taskB {
+		t.Fatalf("resolved %d (%v), want the first ongoing task %d", id, ok, taskB)
 	}
+	b.setStatus(t, taskA, "completed")
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// A task taken up while a reply was being looked up is not undone by it.
+func TestAReplyNeverUndoesATaskTakenUpMeanwhile(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "notstarted"), agentTask(taskB, "ongoing"))
+	read := b.ps.getTask
+	b.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		b.ps.setSessionTask("sess-agent", taskA)
+		return read(ctx, id)
+	}
+	b.replyTo(t, taskB)
+	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
+		t.Errorf("the session is on %d, want %d", id, taskA)
+	}
+}
+
+// For a session whose agent is not known, the first ongoing task is as good a
+// guess as one that names some agent.
+func TestTheFallbackForAnUnknownAgentKeepsTheListsOrder(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskA, "ongoing"), namedTask(taskB, "ongoing", "codex"))
+	b.ps.streaming = map[string]int{}
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
 }
 
 // A reconnected agent that replies in the human's ongoing task it works on gets
@@ -608,6 +612,12 @@ func TestAReplyInTheHumansOngoingTaskOnAFreshSession(t *testing.T) {
 
 	b = newTaskBoard(t, humanTask(taskB, "ongoing"), agentTask(taskA, "ongoing"))
 	b.replyTo(t, taskB)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+
+	// An old blocked task is nothing to go back to.
+	b = newTaskBoard(t, humanTask(taskA, "ongoing"), agentTask(taskB, "blocked"))
+	b.replyTo(t, taskA)
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
 }

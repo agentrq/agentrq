@@ -134,7 +134,6 @@ func TestToolsRememberTheSessionsTask(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		ps.getNextTask = func(context.Context) (entity.Task, error) { return entity.Task{ID: 77, Title: "next"}, nil }
-		ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 		ss := namedSession(t, ps, "session-next")
 
 		res, _, _ := ps.handleGetTask(context.Background(), callOn(ss), GetTaskParams{})
@@ -260,8 +259,7 @@ func TestTruncateForStorage_CutsALongInput(t *testing.T) {
 }
 
 // With no session mapping, the task a request belongs to is the workspace's
-// ongoing one, and it is remembered for the session that asked — but never
-// under the empty key every sessionless caller shares.
+// ongoing one. It is a guess, so it is not remembered as the session's.
 func TestResolveTaskID_FallsBackToTheOngoingTask(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
@@ -270,8 +268,8 @@ func TestResolveTaskID_FallsBackToTheOngoingTask(t *testing.T) {
 	if id, ok := ps.resolveTaskID(context.Background(), "session-x", ""); !ok || id != 42 {
 		t.Fatalf("resolved %d (%v), want the ongoing task 42", id, ok)
 	}
-	if id, _ := sessionTask(ps, "session-x"); id != 42 {
-		t.Errorf("the session was mapped to %d, want 42", id)
+	if id, ok := sessionTask(ps, "session-x"); ok {
+		t.Errorf("the session was mapped to %d, want none", id)
 	}
 
 	if id, ok := ps.resolveTaskID(context.Background(), "", ""); !ok || id != 42 {

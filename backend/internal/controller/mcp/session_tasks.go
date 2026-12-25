@@ -46,7 +46,7 @@ func (ps *WorkspaceServer) setSessionTask(sessID string, taskID int64) {
 }
 
 // replaceSessionTask is setSessionTask while the session is still on from (0:
-// none), so what was looked up never undoes a task taken up meanwhile.
+// none), so a slow call never undoes a task taken up meanwhile.
 func (ps *WorkspaceServer) replaceSessionTask(sessID string, from, taskID int64) {
 	if sessID == "" {
 		return
@@ -61,7 +61,8 @@ func (ps *WorkspaceServer) replaceSessionTask(sessID string, from, taskID int64)
 // followReply puts a session on the task it replied in when that is one its
 // agent has open. A note on any other is not work on it.
 func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskID int64) {
-	if id, ok := ps.mappedTask(sessID); sessID == "" || ok && id == taskID {
+	from, ok := ps.mappedTask(sessID)
+	if sessID == "" || ok && from == taskID {
 		return
 	}
 	t, err := ps.getTask(ctx, taskID)
@@ -69,7 +70,7 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 		return
 	}
 	if isOpen(t) && t.Assignee != "human" && ps.mayRun(ps.sessionClient(sessID), t) {
-		ps.setSessionTask(sessID, taskID)
+		ps.replaceSessionTask(sessID, from, taskID)
 		return
 	}
 	ps.offerSessionTask(ctx, sessID, t)
@@ -78,7 +79,7 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 // offerSessionTask gives a session whose own task is not open one its agent
 // closed, was handed, or replied in once closed: with none, the next request
 // would reach nobody. Never another attached agent's, and the human's only
-// while it is ongoing and the agent has none of its own to go back to.
+// while it is ongoing and the agent has no ongoing one of its own.
 func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, t entity.Task) {
 	if sessID == "" || !ps.notAnothers(sessID, t) {
 		return
@@ -96,7 +97,8 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 		}
 	}
 	if t.Assignee == "human" {
-		if _, ok := ps.fallbackTask(ctx, sessID); ok || t.Status != "ongoing" {
+		own, ok := ps.fallbackTask(ctx, sessID)
+		if t.Status != "ongoing" || ok && own.Status == "ongoing" && ps.mayRun(ps.sessionClient(sessID), own) {
 			return
 		}
 	}
@@ -105,8 +107,9 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 
 // fallbackTask is the open task of the agent's that a session on none most
 // likely works on: an ongoing one naming its agent, else one naming it or none,
-// else one whose agent has gone. Never one another attached agent is on, nor
-// the human's.
+// else one whose agent has gone. Never the human's, nor, when the session's
+// agent is known, one another attached agent is on. It is a guess, so it is
+// looked up each time and never remembered as the session's.
 func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (entity.Task, bool) {
 	open, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Assignee: "agent"})
 	if err != nil {
@@ -115,7 +118,9 @@ func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (ent
 	}
 	agent := ps.sessionClient(sessID)
 	for _, likely := range []func(entity.Task) bool{
-		func(t entity.Task) bool { return t.Status != "blocked" && t.ChosenAgentID != 0 && ps.mayRun(agent, t) },
+		func(t entity.Task) bool {
+			return agent != nil && t.Status == "ongoing" && t.ChosenAgentID != 0 && ps.mayRun(agent, t)
+		},
 		func(t entity.Task) bool { return ps.mayRun(agent, t) },
 		func(t entity.Task) bool { return !ps.agentAttached(t.ChosenAgentID) },
 	} {
@@ -124,29 +129,6 @@ func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (ent
 		}
 	}
 	return entity.Task{}, false
-}
-
-// isSure reports whether a fallback task is likely enough the session's to be
-// remembered. A blocked one, or a gone agent's, may be old; one another live
-// session or a link has is that one's; and one naming an agent may be anyone's
-// when the session's is not known.
-func (ps *WorkspaceServer) isSure(sessID string, t entity.Task) bool {
-	agent := ps.sessionClient(sessID)
-	if t.Status == "blocked" || !ps.mayRun(agent, t) || agent == nil && t.ChosenAgentID != 0 {
-		return false
-	}
-	if _, held := ps.linkHolding(t.ID); held {
-		return false
-	}
-	ps.sessionTasksMu.RLock()
-	var others []string
-	for id, on := range ps.sessionTasks {
-		if on == t.ID && id != sessID {
-			others = append(others, id)
-		}
-	}
-	ps.sessionTasksMu.RUnlock()
-	return !slices.ContainsFunc(others, ps.isStreaming)
 }
 
 // isOpen reports whether a task is being worked on.
