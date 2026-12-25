@@ -1,0 +1,391 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp"
+	"github.com/mustafaturan/monoflake"
+)
+
+const (
+	taskA = int64(42)
+	taskB = int64(55)
+)
+
+// taskBoard is a workspace's tasks, stored and listed as the database does as
+// far as a session's task depends on it.
+type taskBoard struct {
+	ps     *WorkspaceServer
+	ss     *mcp.ServerSession
+	link   verdictLink
+	tasks  []entity.Task // in listing order
+	asked  []string      // the task each card was posted to
+	calls  recordedToolCalls
+	create entity.Task // what the workspace gives a task it creates
+}
+
+func (b *taskBoard) task(id int64) *entity.Task {
+	if i := slices.IndexFunc(b.tasks, func(t entity.Task) bool { return t.ID == id }); i >= 0 {
+		return &b.tasks[i]
+	}
+	return nil
+}
+
+// newTaskBoard is a workspace holding tasks, with the agent's session on none.
+func newTaskBoard(t *testing.T, tasks ...entity.Task) *taskBoard {
+	t.Helper()
+	replies := 0
+	b := &taskBoard{ps: permissionServer(t, &replies), tasks: tasks}
+	ps := b.ps
+	ps.sessionTasks = map[string]int64{}
+	ps.idgen = fixedIDs(t, taskB)
+	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+		if found := b.task(id); found != nil {
+			return *found, nil
+		}
+		return entity.Task{}, entity.ErrNotFound
+	}
+	ps.listTasks = func(_ context.Context, f ListTasksFilter) ([]entity.Task, error) {
+		var out []entity.Task
+		for _, s := range f.Status {
+			for _, task := range b.tasks {
+				if task.Status == s && (f.Assignee == "" || f.Assignee == task.Assignee) {
+					out = append(out, task)
+				}
+			}
+		}
+		if f.Limit > 0 && len(out) > f.Limit {
+			out = out[:f.Limit]
+		}
+		return out, nil
+	}
+	ps.getNextTask = func(context.Context) (entity.Task, error) {
+		for _, task := range b.tasks {
+			if task.Status == "notstarted" && task.Assignee == "agent" {
+				return task, nil
+			}
+		}
+		return entity.Task{}, entity.ErrNotFound
+	}
+	ps.createTask = func(_ context.Context, task entity.Task) (entity.Task, error) {
+		task.AllowAllCommands = b.create.AllowAllCommands
+		b.tasks = append([]entity.Task{task}, b.tasks...)
+		return task, nil
+	}
+	ps.updateStatus = func(_ context.Context, id int64, status string) (entity.Task, error) {
+		b.task(id).Status = status
+		return *b.task(id), nil
+	}
+	ps.reply = func(_ context.Context, chatID, _ string, _ []entity.Attachment, metadata any) (int64, error) {
+		if metadata != nil {
+			b.asked = append(b.asked, chatID)
+		}
+		return 700, nil
+	}
+	ps.recordToolCall = func(_ context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
+		b.calls.add(tc)
+		return tc, nil
+	}
+	b.ss = namedSession(t, ps, "sess-agent")
+	b.link = verdictLink{fakeLink: &fakeLink{id: "sess-agent"}, delivered: make(chan string, 1)}
+	ps.AttachAgentLink(b.link)
+	return b
+}
+
+func (b *taskBoard) setStatus(t *testing.T, id int64, status string) {
+	t.Helper()
+	res, _, _ := b.ps.handleUpdateTaskStatus(context.Background(), callOn(b.ss), UpdateTaskStatusParams{TaskID: monoflake.ID(id).String(), Status: status})
+	if res.IsError {
+		t.Fatalf("updateStatus %s failed: %s", status, toolResultText(res))
+	}
+}
+
+func (b *taskBoard) replyTo(t *testing.T, id int64) {
+	t.Helper()
+	res, _, _ := b.ps.handleReply(context.Background(), callOn(b.ss), ReplyParams{TaskID: monoflake.ID(id).String(), Text: "a note"})
+	if res.IsError {
+		t.Fatalf("reply failed: %s", toolResultText(res))
+	}
+}
+
+// runCommand sends a permission request as Claude Code does: naming no task.
+func (b *taskBoard) runCommand(t *testing.T) {
+	t.Helper()
+	relayThroughMiddleware(t, b.ps, middlewareRequest(b.ss, agentlink.PermissionRequest{RequestID: "req-1", ToolName: "Bash"}))
+}
+
+// wantAsked is the person asked about the command on id alone, where it is
+// recorded as waiting.
+func (b *taskBoard) wantAsked(t *testing.T, id int64) {
+	t.Helper()
+	if want := []string{monoflake.ID(id).String()}; !slices.Equal(b.asked, want) {
+		t.Errorf("the person was asked on %v, want %v", b.asked, want)
+	}
+	b.wantRecorded(t, id, "pending")
+}
+
+func (b *taskBoard) wantRecorded(t *testing.T, id int64, status string) {
+	t.Helper()
+	b.calls.mu.Lock()
+	defer b.calls.mu.Unlock()
+	if len(b.calls.rows) != 1 || b.calls.rows[0].TaskID != id || b.calls.rows[0].Status != status {
+		t.Errorf("recorded %+v, want one %s call on task %d", b.calls.rows, status, id)
+	}
+}
+
+func agentTask(id int64, status string) entity.Task {
+	return entity.Task{ID: id, Status: status, Assignee: "agent"}
+}
+
+func humanTask(id int64, status string) entity.Task {
+	return entity.Task{ID: id, Status: status, Assignee: "human"}
+}
+
+// Creating a task is not working on it: the next command still belongs to the
+// task the agent is on, whoever the new one is for.
+func TestCreatingATaskLeavesTheSessionOnItsOwn(t *testing.T) {
+	for name, params := range map[string]CreateTaskParams{
+		"for the human": {Title: "t", Body: "b", Assignee: "human"},
+		"for the agent": {Title: "t", Body: "b", Assignee: "agent"},
+		"scheduled":     {Title: "t", Body: "b", CronSchedule: "0 9 * * *"},
+	} {
+		for _, allowA := range []bool{false, true} {
+			t.Run(name, func(t *testing.T) {
+				a := agentTask(taskA, "notstarted")
+				a.AllowAllCommands = allowA
+				b := newTaskBoard(t, a)
+				b.create.AllowAllCommands = !allowA
+				b.setStatus(t, taskA, "ongoing")
+
+				if res, _, _ := b.ps.handleCreateTask(context.Background(), callOn(b.ss), params); res.IsError {
+					t.Fatalf("create failed: %s", toolResultText(res))
+				}
+				b.runCommand(t)
+
+				if allowA {
+					awaitVerdict(t, b.link, "req-1=allow")
+					b.wantRecorded(t, taskA, "auto_allowed")
+				} else {
+					b.wantAsked(t, taskA)
+				}
+				if b.ps.held(taskB) {
+					t.Error("the new task counts as held by the agent that only created it")
+				}
+			})
+		}
+	}
+}
+
+// With no task of its own yet, a session that creates one gets the ongoing task.
+func TestCreatingATaskOnAFreshSessionFallsBackToTheOngoingTask(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
+	b.create.AllowAllCommands = true
+	if res, _, _ := b.ps.handleCreateTask(context.Background(), callOn(b.ss), CreateTaskParams{Title: "t", Body: "b"}); res.IsError {
+		t.Fatalf("create failed: %s", toolResultText(res))
+	}
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// Only taking a task up moves the session: closing or blocking another does not.
+func TestClosingAnotherTaskLeavesTheSessionOnItsOwn(t *testing.T) {
+	for _, status := range []string{"completed", "rejected", "blocked", "notstarted"} {
+		t.Run(status, func(t *testing.T) {
+			other := agentTask(taskB, "ongoing")
+			other.AllowAllCommands = true
+			b := newTaskBoard(t, other, agentTask(taskA, "notstarted"))
+			b.setStatus(t, taskA, "ongoing")
+			b.setStatus(t, taskB, status)
+			b.runCommand(t)
+			b.wantAsked(t, taskA)
+		})
+	}
+}
+
+// An agent that finishes its own task still has it for what it runs next, also
+// when it reconnected in between and its session was on none.
+func TestClosingTheSessionsOwnTaskKeepsIt(t *testing.T) {
+	for _, reconnected := range []bool{false, true} {
+		b := newTaskBoard(t, agentTask(taskA, "notstarted"))
+		b.setStatus(t, taskA, "ongoing")
+		if reconnected {
+			b.ps.sessionTasks = map[string]int64{}
+		}
+		b.setStatus(t, taskA, "completed")
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+	}
+}
+
+// Closing a task a fresh session was never on gives it none: not one of the
+// human's, and not one while another is ongoing.
+func TestClosingATaskOnAFreshSession(t *testing.T) {
+	t.Run("the human's", func(t *testing.T) {
+		b := newTaskBoard(t, humanTask(taskB, "ongoing"))
+		b.setStatus(t, taskB, "completed")
+		if id, ok := sessionTask(b.ps, "sess-agent"); ok {
+			t.Errorf("the session is on %d, want none", id)
+		}
+	})
+	t.Run("while another is ongoing", func(t *testing.T) {
+		b := newTaskBoard(t, agentTask(taskB, "ongoing"), agentTask(taskA, "ongoing"))
+		b.setStatus(t, taskB, "completed")
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+	})
+}
+
+// A reply moves the session to another task the agent has open, and to no
+// other: a note on the human's task, or on a closed one, is not work on it.
+func TestAReplyMovesTheSessionOnlyToAnOpenAgentTask(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		to   entity.Task
+		want int64
+	}{
+		{"the agent's, ongoing", agentTask(taskB, "ongoing"), taskB},
+		{"the agent's, blocked", agentTask(taskB, "blocked"), taskB},
+		{"the agent's, completed", agentTask(taskB, "completed"), taskA},
+		{"the agent's, scheduled", agentTask(taskB, "cron"), taskA},
+		{"the human's, not started", humanTask(taskB, "notstarted"), taskA},
+		{"the human's, ongoing", humanTask(taskB, "ongoing"), taskA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newTaskBoard(t, tc.to, agentTask(taskA, "notstarted"))
+			b.setStatus(t, taskA, "ongoing")
+			b.replyTo(t, taskB)
+			b.runCommand(t)
+			b.wantAsked(t, tc.want)
+		})
+	}
+}
+
+// Asking for the next task takes it up only with nothing open: until then the
+// agent is still on the one it has.
+func TestGettingTheNextTaskTakesItUpOnlyWithNothingOpen(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first string // task A's status once the agent has it
+		want  int64
+	}{
+		{"while on an ongoing task", "ongoing", taskA},
+		{"while on a blocked task", "blocked", taskA},
+		{"after completing one", "completed", taskB},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newTaskBoard(t, agentTask(taskB, "notstarted"), agentTask(taskA, "ongoing"))
+			b.setStatus(t, taskA, "ongoing")
+			b.setStatus(t, taskA, tc.first)
+			if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(b.ss), GetTaskParams{}); res.IsError {
+				t.Fatalf("get failed: %s", toolResultText(res))
+			}
+			b.runCommand(t)
+			b.wantAsked(t, tc.want)
+		})
+	}
+}
+
+// The task a session with none of its own falls back to is the agent's, never
+// the human's, however recent.
+func TestTheFallbackIsNeverTheHumansTask(t *testing.T) {
+	mine, theirs := agentTask(taskA, "blocked"), humanTask(taskB, "ongoing")
+	theirs.AllowAllCommands = true
+	b := newTaskBoard(t, theirs, mine)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+
+	b = newTaskBoard(t, theirs)
+	b.runCommand(t)
+	if len(b.asked) != 0 || b.calls.len() != 0 {
+		t.Errorf("asked on %v with %d calls recorded, want neither with only the human's task ongoing", b.asked, b.calls.len())
+	}
+}
+
+// A workspace that cannot be read gives a session no task, rather than a guess.
+func TestTheFallbackWithAWorkspaceThatCannotBeRead(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
+	b.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, errNotTheRealThing }
+	b.runCommand(t)
+	if id, ok := sessionTask(b.ps, "sess-agent"); ok || len(b.asked) != 0 {
+		t.Errorf("on task %d and asked on %v, want neither", id, b.asked)
+	}
+}
+
+// A task looked up for a session never replaces one taken up meanwhile, and a
+// caller with no session is remembered under no key.
+func TestALookedUpTaskNeverReplacesOneTakenUp(t *testing.T) {
+	b := newTaskBoard(t)
+	b.ps.setSessionTask("sess-agent", taskA)
+	b.ps.setSessionTaskIfNone("sess-agent", taskB)
+	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
+		t.Errorf("the session is on %d, want %d", id, taskA)
+	}
+	b.ps.setSessionTask("", taskA)
+	b.ps.setSessionTaskIfNone("", taskA)
+	if id, ok := sessionTask(b.ps, ""); ok {
+		t.Errorf("task %d is kept under the empty key", id)
+	}
+}
+
+// With several agents attached, a session falls back to its own agent's task,
+// then to one whose agent has gone, never to one another agent here is on.
+func TestTheFallbackIsNeverAnotherAttachedAgentsTask(t *testing.T) {
+	store := &fakeSessions{}
+	named := func(id int64, agent string) entity.Task {
+		task := agentTask(id, "ongoing")
+		task.ChosenAgentID = store.AgentID(agent)
+		return task
+	}
+	for _, tc := range []struct {
+		name  string
+		tasks []entity.Task
+		want  int64 // 0 for none
+	}{
+		{"its own after another's", []entity.Task{named(taskB, "codex"), named(taskA, "claude-code")}, taskA},
+		{"its own before a gone agent's", []entity.Task{named(taskB, "gemini"), named(taskA, "claude-code")}, taskA},
+		{"a gone agent's", []entity.Task{named(taskB, "codex"), named(taskA, "gemini")}, taskA},
+		{"only another's", []entity.Task{named(taskB, "codex")}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newTaskBoard(t, tc.tasks...)
+			b.ps.SetAgentSessions(store)
+			b.ps.agentIdentities = map[string]agentlink.ClientInfo{"acp1:x": {Agent: "codex", Name: "codex"}}
+			b.ps.AttachAgentLink(&fakeLink{id: "acp1:x"})
+
+			got, _ := b.ps.resolveTaskID(context.Background(), "sess-agent", "")
+			if got != tc.want {
+				t.Errorf("resolved task %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A fresh session with nothing open takes up the task it is handed.
+func TestGettingTheNextTaskOnAFreshSession(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskB, "notstarted"))
+	if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(b.ss), GetTaskParams{}); res.IsError {
+		t.Fatalf("get failed: %s", toolResultText(res))
+	}
+	b.runCommand(t)
+	b.wantAsked(t, taskB)
+}
+
+// The agent behind a session is its client's own name, and nobody's for a
+// session that is gone.
+func TestSessionClient(t *testing.T) {
+	b := newTaskBoard(t)
+	if got := b.ps.sessionClient("sess-agent"); got == nil || got.Name != "claude-code" {
+		t.Errorf("the session's agent is %+v, want claude-code", got)
+	}
+	if got := b.ps.sessionClient("sess-gone"); got != nil {
+		t.Errorf("a session that is gone has the agent %+v, want none", got)
+	}
+}

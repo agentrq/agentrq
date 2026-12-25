@@ -112,28 +112,13 @@ func sessionTask(ps *WorkspaceServer, sessID string) (int64, bool) {
 	return id, ok
 }
 
-// Every tool that names a task remembers it as the session's, so a permission
+// A tool that takes a task up remembers it as the session's, so a permission
 // request on that session is filed under it.
 func TestToolsRememberTheSessionsTask(t *testing.T) {
-	t.Run("createTask", func(t *testing.T) {
-		replies := 0
-		ps := permissionServer(t, &replies)
-		ps.idgen = fixedIDs(t, 55)
-		ps.createTask = func(_ context.Context, task entity.Task) (entity.Task, error) { return task, nil }
-		ss := namedSession(t, ps, "session-create")
-
-		res, _, _ := ps.handleCreateTask(context.Background(), callOn(ss), CreateTaskParams{Title: "t", Body: "b"})
-		if res.IsError {
-			t.Fatalf("create failed: %s", toolResultText(res))
-		}
-		if id, _ := sessionTask(ps, "session-create"); id != 55 {
-			t.Errorf("the session's task is %d, want 55", id)
-		}
-	})
-
 	t.Run("reply", func(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
+		ps.getTask = func(_ context.Context, id int64) (entity.Task, error) { return agentTask(id, "ongoing"), nil }
 		ss := namedSession(t, ps, "session-reply")
 
 		res, _, _ := ps.handleReply(context.Background(), callOn(ss), ReplyParams{TaskID: monoflake.ID(66).String(), Text: "done"})

@@ -241,6 +241,14 @@ claimed follow-up would rename it for good. Only agent tasks hold a lane, as
 the poller counts them; a fork asks for its source's agent (`HasRoomForFork`).
 With one agent the workspace is one lane, as before.
 
+**Only taking a task up moves an MCP session to it** (`session_tasks.go`):
+`updateStatus` ongoing, a reply in a task the agent has open, or the next task
+from `get` while it has none open. Claude Code's permission requests name no
+task and belong to the session's: never move it for a task the agent only
+created, closed or wrote a note on, or they show up there. The fallback for a
+session with none is never the human's task, nor one another attached agent is
+on.
+
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the
 reply's own events name them (`MessageWriters`). The page keeps a reply's

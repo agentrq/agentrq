@@ -1667,14 +1667,8 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		}, nil, nil
 	}
 
-	// Update session-to-task mapping for context-aware routing (like permissions)
-	if req != nil && req.GetSession() != nil {
-		sessID := req.GetSession().ID()
-		ps.sessionTasksMu.Lock()
-		ps.sessionTasks[sessID] = created.ID
-		ps.sessionTasksMu.Unlock()
-	}
-
+	// The session stays on its own task: creating one is not working on it.
+	//
 	// No task.created here: the create callback's CRUD event is what reaches
 	// the live stream, once.
 	return &mcp.CallToolResult{
@@ -1736,14 +1730,9 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	}
 	if params.Status == "ongoing" {
 		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
-	}
-
-	// Update session-to-task mapping for context-aware routing (like permissions)
-	if req != nil && req.GetSession() != nil {
-		sessID := req.GetSession().ID()
-		ps.sessionTasksMu.Lock()
-		ps.sessionTasks[sessID] = taskID
-		ps.sessionTasksMu.Unlock()
+		ps.setSessionTask(sessionIDOf(req), taskID)
+	} else {
+		ps.keepClosedTask(ctx, sessionIDOf(req), from, updated)
 	}
 
 	// Push SSE event to human subscribers
@@ -1844,22 +1833,11 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		ps.emitA2UIResource(ctx, params, msgID)
 		ps.emitA2UIComponents(ctx, metadata, msgID)
 	}
-	ps.noteSessionTask(req, taskID)
+	ps.followReply(ctx, sessionIDOf(req), taskID)
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: sent}},
 	}, nil, nil
-}
-
-// noteSessionTask maps the request's session to the task it replied in, for
-// context-aware routing (like permissions).
-func (ps *WorkspaceServer) noteSessionTask(req *mcp.CallToolRequest, taskID int64) {
-	if req != nil && req.GetSession() != nil {
-		sessID := req.GetSession().ID()
-		ps.sessionTasksMu.Lock()
-		ps.sessionTasks[sessID] = taskID
-		ps.sessionTasksMu.Unlock()
-	}
 }
 
 func (ps *WorkspaceServer) handleGetAttachment(ctx context.Context, req *mcp.CallToolRequest, params GetAttachmentParams) (*mcp.CallToolResult, any, error) {
@@ -2281,9 +2259,9 @@ func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, conten
 // paramTaskID is the task the agent says it is completing, copied out of that
 // task's own publishEvent instruction. It is preferred over session lookup
 // because it is the only source that names the run rather than reconstructing
-// it: the session→task map is mutated as a side effect by createTask, reply and
-// updateTaskStatus, so an agent that creates a follow-up task before publishing
-// would otherwise be resolved against that new task and lose its workflow.
+// it: the session→task map follows the task the agent last took up or replied
+// in, so an agent with two open would otherwise be resolved against the other
+// and lose its workflow.
 //
 // Falling back to session resolution keeps agents that omit the ID working, but
 // that path stays a guess — its last resort is "whichever task is ongoing" —
@@ -2381,13 +2359,10 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		task = t
 		header = "Next assigned task:"
 
-		// Associate session with the task ID for context-aware routing (like permissions)
-		if req != nil && req.GetSession() != nil {
-			sessID := req.GetSession().ID()
-			ps.sessionTasksMu.Lock()
-			ps.sessionTasks[sessID] = task.ID
-			ps.sessionTasksMu.Unlock()
-			zlog.Debug().Str("session_id", sessID).Int64("task_id", task.ID).Msg("Associated session with task in getTask")
+		// Handed over but not started, it is the session's only when the agent
+		// has nothing open: one still on a task is only looking ahead.
+		if sessID := sessionIDOf(req); sessID != "" && !ps.onOpenTask(ctx, sessID) {
+			ps.setSessionTask(sessID, task.ID)
 		}
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
@@ -2694,9 +2669,9 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 // resolveTaskID finds which task a permission request/tool call belongs to:
 // first the payload's own taskID, then the session->task mapping, then (falling
-// back) the workspace's current ongoing/blocked task. Populates the session
-// mapping on the DB fallback so subsequent requests on the same session resolve
-// without another query.
+// back) the agent's open task in the database (currentTask). Populates the
+// session mapping on the DB fallback so subsequent requests on the same session
+// resolve without another query.
 func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTaskID string) (int64, bool) {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
@@ -2706,31 +2681,11 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 		}
 	}
 
-	if sessID != "" {
-		ps.sessionTasksMu.RLock()
-		taskID, ok := ps.sessionTasks[sessID]
-		ps.sessionTasksMu.RUnlock()
-		if ok {
-			return taskID, true
-		}
+	taskID, ok := ps.currentTask(ctx, sessID)
+	if ok {
+		ps.setSessionTaskIfNone(sessID, taskID)
 	}
-
-	if tasks, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Limit: 1}); err == nil {
-		for _, t := range tasks {
-			// Only cache under a real session key: a caller with no session
-			// would otherwise write an entry that every later sessionless
-			// caller reads back as its own task.
-			if sessID != "" {
-				ps.sessionTasksMu.Lock()
-				ps.sessionTasks[sessID] = t.ID
-				ps.sessionTasksMu.Unlock()
-			}
-			zlog.Debug().Str("session_id", sessID).Int64("task_id", t.ID).Msg("Session not found; resolved task from DB")
-			return t.ID, true
-		}
-	}
-
-	return 0, false
+	return taskID, ok
 }
 
 // toolCallInputPreviewMaxLen caps how much of a tool call's input preview gets
@@ -2967,24 +2922,9 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		ps.requestTaskIDsMu.RUnlock()
 	}
 
-	// Fallback to session-based lookup
+	// Else the task its session is on.
 	if !okTask {
-		ps.sessionTasksMu.RLock()
-		taskID, okTask = ps.sessionTasks[sessID]
-		ps.sessionTasksMu.RUnlock()
-	}
-
-	// Fallback: if still not found, query the DB
-	// for the first ongoing or blocked task in the workspace.
-	if !okTask {
-		if tasks, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Limit: 1}); err == nil {
-			for _, t := range tasks {
-				taskID = t.ID
-				okTask = true
-				zlog.Debug().Int64("task_id", taskID).Str("session_id", sessID).Msg("SendPermissionVerdict: resolved task from DB fallback")
-				break
-			}
-		}
+		taskID, okTask = ps.currentTask(ctx, sessID)
 	}
 
 	effectiveBehavior := behavior
