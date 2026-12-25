@@ -25,7 +25,7 @@ func TestAdminsAreRenderedWithBase62IDs(t *testing.T) {
 		got  []byte
 		want string
 	}{
-		"session": {FromAdminSessionToHTTPResponse("00000000001", "superadmin"), `{"id":"00000000001","role":"superadmin"}`},
+		"session": {FromAdminSessionToHTTPResponse("00000000001", "sys_superadmin"), `{"id":"00000000001","role":"sys_superadmin"}`},
 		"one":     {FromAppAdminEntityToHTTPResponse(&admin), one},
 		"list":    {FromAppAdminEntitiesToHTTPResponse([]entity.AppAdmin{admin}), `{"admins":[` + one + `]}`},
 		"none":    {FromAppAdminEntitiesToHTTPResponse(nil), `{"admins":[]}`},

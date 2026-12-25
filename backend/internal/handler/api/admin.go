@@ -112,9 +112,9 @@ func (h *handler) adminMiddleware() fiber.Handler {
 // adminRole is the role of the admin id, as the audit trail names it.
 func adminRole(id int64) string {
 	if id == entity.SuperAdminID {
-		return audit.ActorSuperAdmin
+		return audit.ActorSysSuperAdmin
 	}
-	return audit.ActorAdmin
+	return audit.ActorSysAdmin
 }
 
 // setAdmin makes id who the request's audit lines are from.
@@ -126,10 +126,10 @@ func setAdmin(c fiber.Ctx, id int64) {
 // superAdminOnly refuses action to every admin but the superadmin.
 func superAdminOnly(action audit.Action) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if c.Locals(_localAuditActor) == audit.ActorSuperAdmin {
+		if c.Locals(_localAuditActor) == audit.ActorSysSuperAdmin {
 			return c.Next()
 		}
-		auditFailedAs(c, action, audit.ActorAdmin, "superadmin_required").Msg("admin change refused")
+		auditFailedAs(c, action, audit.ActorSysAdmin, "sys_superadmin_required").Msg("admin change refused")
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusForbidden).Send(mapper.FromMessageToHTTPResponse("Only the superadmin can do this.", fiber.StatusForbidden))
 	}
@@ -225,18 +225,18 @@ func (h *handler) adminLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if ok, wait := h.adminLogins.allow(clientIP(c), time.Now(), _adminLoginWindow); !ok {
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(wait.Seconds())+1))
-			auditFailedAs(c, audit.AdminLogin, audit.ActorSuperAdmin, "rate_limited").Msg("admin sign-in refused")
+			auditFailedAs(c, audit.AdminLogin, audit.ActorSysSuperAdmin, "rate_limited").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "too many attempts"})
 		}
 		var req struct {
 			RootToken string `json:"rootToken"`
 		}
 		if err := c.Bind().Body(&req); err != nil {
-			auditFailedAs(c, audit.AdminLogin, audit.ActorSuperAdmin, "invalid_payload").Msg("admin sign-in refused")
+			auditFailedAs(c, audit.AdminLogin, audit.ActorSysSuperAdmin, "invalid_payload").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid payload"})
 		}
 		if h.rootToken == "" || !security.SecureCompare(req.RootToken, h.rootToken) {
-			auditFailedAs(c, audit.AdminLogin, audit.ActorSuperAdmin, "invalid_token").Msg("admin sign-in refused")
+			auditFailedAs(c, audit.AdminLogin, audit.ActorSysSuperAdmin, "invalid_token").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid root token"})
 		}
 		return c.JSON(fiber.Map{"token": h.startAdminSession(c, entity.AdminSession{ID: entity.SuperAdminID}, _methodRoot)})

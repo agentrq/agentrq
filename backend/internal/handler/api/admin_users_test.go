@@ -101,8 +101,8 @@ func bearer(h *handler, id int64) map[string]string {
 func TestAdminSessionSaysWhoIsSignedIn(t *testing.T) {
 	app, h := appAdminsApp(&fakeAppAdmins{})
 	for id, want := range map[int64]string{
-		entity.SuperAdminID: `{"id":"00000000001","role":"superadmin"}`,
-		7:                   `{"id":"00000000007","role":"admin"}`,
+		entity.SuperAdminID: `{"id":"00000000001","role":"sys_superadmin"}`,
+		7:                   `{"id":"00000000007","role":"sys_admin"}`,
 	} {
 		if resp, body := adminRequest(t, app, http.MethodGet, "/admin/v1/session", "", bearer(h, id)); resp.StatusCode != 200 || body != want {
 			t.Errorf("%d: answered %d %s, want %s", id, resp.StatusCode, body, want)
@@ -155,7 +155,7 @@ func TestOnlyTheSuperAdminChangesWhoCanSignIn(t *testing.T) {
 		if resp.StatusCode != 403 || !strings.Contains(body, "Only the superadmin") || f.deleted || f.saved != nil {
 			t.Errorf("%s: an admin answered %d %s", tc.action, resp.StatusCode, body)
 		}
-		trail.one(map[string]any{"action": tc.action, "outcome": "failure", "reason": "superadmin_required", "actor": "admin", "user_id": "00000000007"})
+		trail.one(map[string]any{"action": tc.action, "outcome": "failure", "reason": "sys_superadmin_required", "actor": "sys_admin", "user_id": "00000000007"})
 		if resp, body := adminRequest(t, app, tc.method, tc.path, tc.body, bearer(h, entity.SuperAdminID)); resp.StatusCode >= 300 {
 			t.Errorf("%s: the superadmin answered %d %s", tc.action, resp.StatusCode, body)
 		}
@@ -252,15 +252,15 @@ func TestAdminOIDCSignIn(t *testing.T) {
 				if session != nil {
 					t.Error("a refused sign-in set a session")
 				}
-				line := trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": tc.reason, "actor": "admin", "method": "oidc"})
+				line := trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": tc.reason, "actor": "sys_admin", "method": "oidc"})
 				if _, ok := line["user_id"]; ok {
 					t.Errorf("a refused sign-in names an admin: %v", line)
 				}
 				return
 			}
-			trail.one(map[string]any{"action": "admin.login", "outcome": "success", "actor": "admin", "user_id": monoflake.ID(7).String(), "method": "oidc"})
+			trail.one(map[string]any{"action": "admin.login", "outcome": "success", "actor": "sys_admin", "user_id": monoflake.ID(7).String(), "method": "oidc"})
 			resp, body := adminRequest(t, app, "GET", "/admin/v1/session", "", map[string]string{"Cookie": session.Name + "=" + session.Value})
-			if resp.StatusCode != 200 || body != `{"id":"00000000007","role":"admin"}` {
+			if resp.StatusCode != 200 || body != `{"id":"00000000007","role":"sys_admin"}` {
 				t.Errorf("the session answered %d %s", resp.StatusCode, body)
 			}
 			// The provider turned off or replaced, the session it opened ends.
@@ -320,8 +320,8 @@ func TestAdminOIDCIsOffWithoutARootToken(t *testing.T) {
 // Every admin's change names who made it: the point of the ids.
 func TestAnAdminsChangeNamesThem(t *testing.T) {
 	for id, want := range map[int64]map[string]any{
-		entity.SuperAdminID: {"actor": "superadmin", "user_id": "00000000001"},
-		7:                   {"actor": "admin", "user_id": "00000000007"},
+		entity.SuperAdminID: {"actor": "sys_superadmin", "user_id": "00000000001"},
+		7:                   {"actor": "sys_admin", "user_id": "00000000007"},
 	} {
 		trail := captureAudit(t)
 		h := &handler{rootToken: "s3cret", appConfig: &fakeAppConfig{}, appAdmins: &fakeAppAdmins{}}

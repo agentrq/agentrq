@@ -69,7 +69,7 @@ const provider = ref(null)
 const admins = ref(null)
 const error = ref('')
 const loading = ref(true)
-const superadmin = computed(() => session.value?.role === 'superadmin')
+const superadmin = computed(() => session.value?.role === 'sys_superadmin')
 
 const signedOut = () => router.replace('/admin/login')
 

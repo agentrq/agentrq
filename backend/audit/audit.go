@@ -120,12 +120,12 @@ const (
 // for a person (user_id says whom), a machine, or the server itself.
 const (
 	ActorUser = "user"
-	// ActorSuperAdmin is the operator, signed in with the root access token:
+	// ActorSysSuperAdmin is the operator, signed in with the root access token:
 	// user_id 00000000001.
-	ActorSuperAdmin = "superadmin"
-	// ActorAdmin is an admin the superadmin added, signed in with OIDC;
+	ActorSysSuperAdmin = "sys_superadmin"
+	// ActorSysAdmin is an admin the superadmin added, signed in with OIDC;
 	// user_id is its id in _app_admins.
-	ActorAdmin = "admin"
+	ActorSysAdmin = "sys_admin"
 	// ActorAgent is an agent, through MCP, acting for the user in user_id.
 	ActorAgent = "agent"
 	// ActorMachine is an agentrqd, enrolling with a code.

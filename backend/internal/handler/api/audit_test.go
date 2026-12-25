@@ -213,16 +213,16 @@ func TestAdminSignInIsAudited(t *testing.T) {
 	fresh := func() *fiber.App { return adminApp("root-secret") }
 
 	adminRequest(t, fresh(), http.MethodPost, "/auth/admin/login", `{`, nil)
-	trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": "invalid_payload", "actor": "superadmin"})
+	trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": "invalid_payload", "actor": "sys_superadmin"})
 
 	trail.buf.Reset()
 	adminRequest(t, fresh(), http.MethodPost, "/auth/admin/login", `{"rootToken":"guess"}`, nil)
-	trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": "invalid_token", "actor": "superadmin"})
+	trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": "invalid_token", "actor": "sys_superadmin"})
 
 	trail.buf.Reset()
 	app := fresh()
 	_, body := adminRequest(t, app, http.MethodPost, "/auth/admin/login", `{"rootToken":"root-secret"}`, nil)
-	trail.one(map[string]any{"action": "admin.login", "outcome": "success", "actor": "superadmin", "user_id": "00000000001", "method": "root"})
+	trail.one(map[string]any{"action": "admin.login", "outcome": "success", "actor": "sys_superadmin", "user_id": "00000000001", "method": "root"})
 	var signedIn struct{ Token string }
 	if err := json.Unmarshal([]byte(body), &signedIn); err != nil || signedIn.Token == "" {
 		t.Fatalf("sign-in answered %s", body)
@@ -232,7 +232,7 @@ func TestAdminSignInIsAudited(t *testing.T) {
 	if resp, _ := adminRequest(t, app, http.MethodPost, "/auth/admin/login", `{"rootToken":"root-secret"}`, nil); resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("status = %d, want 429", resp.StatusCode)
 	}
-	trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": "rate_limited", "actor": "superadmin"})
+	trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": "rate_limited", "actor": "sys_superadmin"})
 
 	// The sign-out route is public: one with no admin session writes nothing,
 	// so nobody can fill the trail with admin sign-outs.
@@ -242,7 +242,7 @@ func TestAdminSignInIsAudited(t *testing.T) {
 		t.Errorf("a sign-out with no session was audited: %s", trail.buf.String())
 	}
 	adminRequest(t, app, http.MethodPost, "/auth/admin/logout", "", map[string]string{"Authorization": "Bearer " + signedIn.Token})
-	trail.one(map[string]any{"action": "admin.logout", "outcome": "success", "actor": "superadmin", "user_id": "00000000001", "request_source": "api"})
+	trail.one(map[string]any{"action": "admin.logout", "outcome": "success", "actor": "sys_superadmin", "user_id": "00000000001", "request_source": "api"})
 	trail.never("root-secret", "guess")
 }
 
@@ -260,7 +260,7 @@ func TestAdminConfigChangesAreAudited(t *testing.T) {
 			trail := captureAudit(t)
 			app, auth := adminConfigApp(&fakeAppConfig{changes: tc.changes})
 			_, body := hookRequest(t, app, http.MethodPut, "/admin/v1/configurations/smtp", []byte(`{"value":{"port":2525}}`), auth)
-			line := trail.one(map[string]any{"action": "admin.config.update", "actor": "superadmin", "request_source": "api", "key": "smtp"})
+			line := trail.one(map[string]any{"action": "admin.config.update", "actor": "sys_superadmin", "request_source": "api", "key": "smtp"})
 			if got, _ := json.Marshal(line["changes"]); string(got) != func() string { b, _ := json.Marshal(tc.want); return string(b) }() {
 				t.Errorf("changes = %s, want %v", got, tc.want)
 			}

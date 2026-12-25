@@ -24,7 +24,7 @@ import AdminUsersView from '../src/views/AdminUsersView.vue'
 import LoginView from '../src/views/LoginView.vue'
 
 const API = '/admin/v1'
-const SUPER = { id: '00000000001', role: 'superadmin' }
+const SUPER = { id: '00000000001', role: 'sys_superadmin' }
 const ADA = { id: '00000000007', email: 'ada@example.com', lastSignedInAt: '2026-12-24T06:00:00Z', createdAt: '2026-12-01T06:00:00Z', deletedAt: null }
 const BOB = { id: '00000000008', email: 'bob@example.com', lastSignedInAt: null, createdAt: '2026-12-02T06:00:00Z', deletedAt: null }
 const GONE = { ...BOB, id: '00000000009', email: '00000000009@deleted', deletedAt: '2026-12-03T06:00:00Z' }
@@ -194,7 +194,7 @@ describe('AdminUsersView', () => {
   })
 
   it('shows an admin everything, with nothing to change', async () => {
-    serve(page({ id: ADA.id, role: 'admin' }, OKTA, [ADA]))
+    serve(page({ id: ADA.id, role: 'sys_admin' }, OKTA, [ADA]))
     const el = await mount(AdminUsersView)
     expect(q(el, 'admins-readonly').textContent).toContain('Only the superadmin')
     expect([q(el, 'oidc-save'), q(el, 'oidc-icon-file')]).toEqual([null, null])

@@ -125,7 +125,7 @@ func TestAdminConfigRollsBack(t *testing.T) {
 	if want := (entity.RollbackAppConfigurationRequest{Version: 3, Reason: "mail is down", AdminID: entity.SuperAdminID}); cfg.back != want {
 		t.Fatalf("the controller got %+v, want %+v", cfg.back, want)
 	}
-	line := trail.one(map[string]any{"action": "admin.config.rollback", "actor": "superadmin", "user_id": "00000000001", "version": float64(3)})
+	line := trail.one(map[string]any{"action": "admin.config.rollback", "actor": "sys_superadmin", "user_id": "00000000001", "version": float64(3)})
 	if got, _ := json.Marshal(line["changes"]); string(got) != `{"smtp":[]}` {
 		t.Errorf("audited the changes %s", got)
 	}
