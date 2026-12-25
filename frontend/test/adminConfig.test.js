@@ -9,6 +9,8 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 const replace = vi.fn()
 vi.mock('vue-router', () => ({
@@ -24,6 +26,7 @@ import AdminConfigView from '../src/views/AdminConfigView.vue'
 import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../src/utils/formStyles'
 import { expectButtonRow } from './buttonRow'
 import { giveReason } from './configReason'
+import { SIGN_IN_MOVES } from '../src/utils/adminConfigHelp'
 
 const CONFIGS = '/admin/v1/configurations'
 // What the server sends for a secret that is set.
@@ -692,6 +695,59 @@ describe('AdminConfigView sign-in providers', () => {
     const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
     await openTab(el, 'smtp')
     expect(q(el, 'config-urls')).toBeNull()
+  })
+
+  it('says, above the providers, that this sign-in moves to AgentRQ Pro, only while one is set', async () => {
+    const none = { github: { clientId: '' }, google: { clientId: null }, oauth2Providers: [] }
+    for (const [set, shown] of [
+      [{}, false],
+      [{ google: { clientId: 'g' } }, true],
+      [{ github: { clientId: 'gh' } }, true],
+      [{ oauth2Providers: [provider] }, true],
+      [{ google: { clientId: 'g' }, github: { clientId: 'gh' }, oauth2Providers: [provider] }, true],
+    ]) {
+      const configs = withProviders([])
+      Object.assign(configs[1].value, none, set)
+      const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
+      const notices = qa(el, 'config-sign-in-moves')
+      expect(notices, JSON.stringify(set)).toHaveLength(shown ? 1 : 0)
+      if (!shown) continue
+      const text = notices[0].textContent
+      for (const part of Object.values(SIGN_IN_MOVES)) expect(text).toContain(part)
+      expect(text).toContain('To get AgentRQ Pro, email hi@agentrq.com.')
+      const ask = new URL(q(el, 'config-sign-in-moves-ask').getAttribute('href'))
+      expect([ask.protocol, ask.pathname, ask.searchParams.get('subject')]).toEqual(['mailto:', 'hi@agentrq.com', 'AgentRQ Pro: sign-in providers'])
+      // Right above the first provider, after the settings that are not one.
+      const after = (node) => Boolean(notices[0].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)
+      expect(after(q(el, 'config-auth.mcpJwtSecret'))).toBe(false)
+      expect(after(qa(el, 'config-group')[0])).toBe(true)
+    }
+  })
+
+  it('says it with no Google or GitHub settings, and not on another block', async () => {
+    const configs = [...withProviders([provider]), { key: 'githubApp', value: { clientId: 'x', enabled: true } }]
+    delete configs[1].value.github
+    const { el } = await openAuth({ [`GET ${CONFIGS}`]: [[{ configurations: configs }, 200]] })
+    expect(qa(el, 'config-sign-in-moves')).toHaveLength(1)
+    await openTab(el, 'githubApp')
+    expect(q(el, 'config-sign-in-moves')).toBeNull()
+  })
+
+  // The server logs the same words at each start.
+  it('says what the server logs', () => {
+    const go = readFileSync(resolve(__dirname, '../../backend/internal/service/auth/sign_in_moves.go'), 'utf8')
+    const logged = [...go.slice(go.indexOf('const SignInMovesNotice')).split('\n\n')[0].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('')
+    expect(logged).toBe(Object.values(SIGN_IN_MOVES).join(' '))
+    expect(logged).toContain('A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade.')
+  })
+
+  it('is said by the setup docs too, with how to get AgentRQ Pro', () => {
+    for (const doc of ['DOCKER.md', 'SETUP.md', 'docs/SETUP_PRODUCTION.md']) {
+      const text = readFileSync(resolve(__dirname, '../..', doc), 'utf8')
+      expect(text, doc).toContain(SIGN_IN_MOVES.text)
+      expect(text, doc).toContain(SIGN_IN_MOVES.unaffected)
+      expect(text, doc).toContain('To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com).')
+    }
   })
 
   it('uploads an icon into the provider, or says why not', async () => {

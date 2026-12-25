@@ -27,6 +27,18 @@
         </div>
       </div>
       <template v-for="key in orderedKeys" :key="key">
+        <div v-if="key === signInMovesAbove" class="py-5 first:pt-0">
+          <div data-test="config-sign-in-moves" role="note"
+            class="flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
+            <svg class="mt-0.5 w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
+            <div class="min-w-0">
+              <p class="font-bold">{{ SIGN_IN_MOVES.title }}</p>
+              <p class="mt-1">{{ SIGN_IN_MOVES.text }}</p>
+              <p class="mt-1">{{ SIGN_IN_MOVES.unaffected }}</p>
+              <p class="mt-1">To get AgentRQ Pro, email <a :href="proMailto(SIGN_IN_ASK)" data-test="config-sign-in-moves-ask" class="font-bold underline underline-offset-2">{{ PRO_EMAIL }}</a>.</p>
+            </div>
+          </div>
+        </div>
         <fieldset v-if="isGroup(fields[key])" data-test="config-group" class="py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
             <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</span>
@@ -132,7 +144,8 @@ import ToggleSwitch from './ToggleSwitch.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import { isSecretSetting, noAutofill, SECRET_MASK } from '../utils/secretFields'
 import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
-import { CONFIG_HELP } from '../utils/adminConfigHelp'
+import { CONFIG_HELP, SIGN_IN_ASK, SIGN_IN_MOVES } from '../utils/adminConfigHelp'
+import { PRO_EMAIL, proMailto } from '../proEntries'
 import { adminConfig } from '../addons'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
@@ -221,6 +234,17 @@ const orderedKeys = computed(() => {
     keys.splice(keys.indexOf(anchor) + 1, 0, key)
   }
   return keys
+})
+
+/**
+ * The first sign-in provider setting, which the notice that they move to
+ * AgentRQ Pro goes above while the stored block has a provider set.
+ */
+const signInMovesAbove = computed(() => {
+  if (props.path !== 'auth') return ''
+  const { google, github, oauth2Providers } = props.original
+  if (!google?.clientId && !github?.clientId && !oauth2Providers?.length) return ''
+  return orderedKeys.value.find((k) => ['google', 'github', 'oauth2Providers'].includes(k))
 })
 
 /**

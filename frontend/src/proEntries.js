@@ -19,7 +19,8 @@
  * `linkedAddons`, gets nothing either.
  */
 
-const PRO_EMAIL = 'hi@agentrq.com';
+/** Where to ask about Pro. */
+export const PRO_EMAIL = 'hi@agentrq.com';
 
 /** The words of the link that asks about Pro. */
 export const PRO_ASK_LABEL = 'Ask about AgentRQ Pro';
