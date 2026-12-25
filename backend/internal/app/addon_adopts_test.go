@@ -281,17 +281,34 @@ func TestAnAddOnAdoptsProvidersSetAsideEarlier(t *testing.T) {
 	})
 }
 
-// An older release run in between stores the providers empty again; that
-// takes nothing from those set aside.
-func TestAnOlderReleaseInBetweenLosesNoProviders(t *testing.T) {
-	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
-		u.start(withoutProviders, nil, nil)
-		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID", "")
-		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET", "")
-		u.start(bundledConfig, nil, func(cfg Config) { u.want(cfg, "auth", noProvider) })
-		u.start(withoutProviders, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", fromAdmin) })
-	})
+// An older release run in between signs in with the providers an admin saved,
+// not with those in env vars, and what an admin changes or clears there is
+// what the add-on takes over next; one that already followed them too.
+func TestAnOlderReleaseInBetweenKeepsTheAdminsProviders(t *testing.T) {
+	const cleared = `{"apiJwtSecret":"••••••••","mcpJwtSecret":"••••••••","google":{"clientId":"late-id","clientSecret":"late-secret"},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`
+	for name, linked := range map[string][]addon.AddOn{"without the add-on": nil, "with it": onlySignIn()} {
+		for change, tc := range map[string]struct{ saved, want string }{
+			"unchanged": {"", fromAdmin},
+			"changed":   {cleared, "google late-id/late-secret github /"},
+		} {
+			t.Run(name+", "+change, func(t *testing.T) {
+				onEachDatabase(t, func(u *upgrade) {
+					u.start(bundledConfig, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+					// An admin's save on the newer release leaves them too.
+					u.start(withoutProviders, linked, func(cfg Config) {
+						u.save(cfg, "auth", `{"apiJwtSecret":"••••••••","mcpJwtSecret":"••••••••","rootLoginEnabled":true}`)
+					})
+					u.start(bundledConfig, nil, func(cfg Config) {
+						u.want(cfg, "auth", fromAdmin)
+						if tc.saved != "" {
+							u.save(cfg, "auth", tc.saved)
+						}
+					})
+					u.start(withoutProviders, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", tc.want) })
+				})
+			})
+		}
+	}
 }
 
 // Until the add-on has been on, its block follows the providers sign-in

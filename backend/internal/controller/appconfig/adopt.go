@@ -120,8 +120,8 @@ func adoptions(stored map[string][]byte) (map[string]map[string]adopted, error) 
 }
 
 // setAside is kept, the settings of a block set aside so far, with those
-// stored has and yaml no longer does. A setting nobody filled in never takes
-// the place of one kept: an older release, run in between, stores it empty.
+// stored has and yaml no longer does. The stored one counts, cleared or not:
+// it is what an older release, run in between, last used.
 func setAside(kept, stored, yaml map[string]any) map[string]any {
 	out := maps.Clone(kept)
 	if out == nil {
@@ -130,9 +130,7 @@ func setAside(kept, stored, yaml map[string]any) map[string]any {
 	for k, sv := range stored {
 		yv, inYAML := yaml[k]
 		if !inYAML {
-			if old, ok := out[k]; !ok || !unset(sv) || unset(old) {
-				out[k] = fill(sv, old)
-			}
+			out[k] = fill(sv, out[k])
 			continue
 		}
 		sg, sIsGroup := sv.(map[string]any)
@@ -145,6 +143,11 @@ func setAside(kept, stored, yaml map[string]any) map[string]any {
 		}
 	}
 	return out
+}
+
+// withDropped is block with the settings old has and yaml no longer does.
+func withDropped(block, old, yaml map[string]any) any {
+	return fill(block, setAside(nil, old, yaml))
 }
 
 // source is the setting at path: the block's, a group with what was set

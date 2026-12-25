@@ -123,7 +123,7 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 			current, _ = decodeObject(val)
 		}
 		// As at a start: a setting added since that version keeps its value,
-		// and one the server no longer reads is dropped.
+		// and one the server no longer reads stays as it is, unread.
 		block := reconcile(old, reconcile(current, yaml))
 		next, _ := json.Marshal(block)
 		if bytes.Equal(next, stored[key]) {
@@ -131,7 +131,7 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 		}
 		stored[key] = next
 		block, _ = decodeObject(next)
-		changed = append(changed, c.row(key, block))
+		changed = append(changed, c.blockRow(rows, key, block))
 		keys = append(keys, key)
 		diffs[key] = changes(current, block)
 	}

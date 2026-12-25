@@ -168,9 +168,9 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 
 // upToDate is the rows that bring the stored config up to date with yaml,
 // and the log lines to write once they are stored. A block not stored yet is
-// yaml's. A stored one takes the settings added to yaml since and gives up
-// the ones removed, so the admin page shows exactly the settings the server
-// reads; those removed are set aside, for an add-on that adopts them.
+// yaml's. A stored one takes the settings added to yaml since. Those removed
+// are set aside, for an add-on that adopts them, and stay in the row, unread,
+// for an older release run again: one missing there it takes from env vars.
 func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfiguration, []func(), error) {
 	stored, err := c.decrypt(rows)
 	if err != nil {
@@ -215,7 +215,7 @@ func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfigu
 	var logs []func()
 	for _, key := range keys {
 		before := len(changed)
-		if changed = c.changedRow(changed, stored, key, blocks[key]); len(changed) == before {
+		if changed = c.changedRow(changed, stored, key, withDropped(blocks[key], aside[key], yaml[key])); len(changed) == before {
 			continue
 		}
 		msg := "config: stored the block from yaml and env vars"
@@ -300,7 +300,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 
 	// A save that changes nothing makes no version.
 	if !same {
-		if err := c.replace(ctx, rows, []model.AppConfiguration{c.row(rq.Key, block)}, rq.AdminID, reason); err != nil {
+		if err := c.replace(ctx, rows, []model.AppConfiguration{c.blockRow(rows, rq.Key, block)}, rq.AdminID, reason); err != nil {
 			return nil, err
 		}
 	}
@@ -410,17 +410,39 @@ func mask(block map[string]any) {
 	}
 }
 
-// stored reads every row, and each block in them as decrypt gives it. The
-// rows that are no block are among the rows alone.
+// stored reads every row, and each block in them as decrypt gives it, with
+// the settings the server reads. The others, and the rows that are no block,
+// are among the rows alone.
 func (c *controller) stored(ctx context.Context) ([]model.AppConfiguration, map[string][]byte, error) {
 	rows, err := c.repo.List(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read config: %w", err)
 	}
 	blocks, err := c.decrypt(rows)
+	if err != nil {
+		return nil, nil, err
+	}
 	delete(blocks, setAsideKey)
 	delete(blocks, adoptedKey)
-	return rows, blocks, err
+	for _, key := range c.keys() {
+		if val, ok := blocks[key]; ok {
+			// A yaml block that can't be read stops config.Overlay, which
+			// every caller goes on to.
+			yaml, _ := c.yamlBlock(key)
+			block, _ := decodeObject(val)
+			blocks[key], _ = json.Marshal(known(block, yaml))
+		}
+	}
+	return rows, blocks, nil
+}
+
+// blockRow is the row a block an admin changed is stored as, with the
+// settings its row in rows, read by stored, has and yaml no longer does.
+func (c *controller) blockRow(rows []model.AppConfiguration, key string, block map[string]any) model.AppConfiguration {
+	was, _ := c.decrypt(slices.DeleteFunc(slices.Clone(rows), func(r model.AppConfiguration) bool { return r.ConfigKey != key }))
+	old, _ := decodeObject(was[key])
+	yaml, _ := c.yamlBlock(key)
+	return c.row(key, withDropped(block, old, yaml))
 }
 
 // decrypt is each row's block, by key, without the fields kept in env vars.
@@ -464,20 +486,24 @@ func decodeObject(raw []byte) (map[string]any, error) {
 }
 
 // reconcile is the stored block with yaml's settings: one only yaml has is
-// added with yaml's value, one yaml no longer has is left out (setAside), and a group is
+// added with yaml's value, one yaml no longer has is left out, and a group is
 // reconciled alike. Every other stored value is kept.
 func reconcile(stored, yaml map[string]any) map[string]any {
-	out := make(map[string]any, len(yaml))
-	for k, yv := range yaml {
-		sv, ok := stored[k]
+	return fill(known(stored, yaml), yaml).(map[string]any)
+}
+
+// known is the stored block without the settings yaml no longer has.
+func known(stored, yaml map[string]any) map[string]any {
+	out := make(map[string]any, len(stored))
+	for k, sv := range stored {
+		yv, ok := yaml[k]
 		if !ok {
-			out[k] = yv
 			continue
 		}
 		sg, sIsGroup := sv.(map[string]any)
 		yg, yIsGroup := yv.(map[string]any)
 		if sIsGroup && yIsGroup {
-			sv = reconcile(sg, yg)
+			sv = known(sg, yg)
 		}
 		out[k] = sv
 	}

@@ -52,7 +52,11 @@ func init() {
   add-on on, the block is the add-on's own and is never copied over again,
   even while it is off. A setting a release drops is set aside, encrypted, and
   is adopted from there too: by a server that skipped the releases in between,
-  or that links the add-on later.
+  or that links the add-on later. It also stays in the database for an older
+  release: going back to one signs in with what an admin saved, and a change
+  made there is adopted at the next upgrade, until the add-on has been on. Only
+  a release from before the setting existed drops it: a later one then fills it
+  from env vars again.
 - `Build` runs only when the add-on is on. `Parts` adds routes under the
   signed-in `/api/v1`, after the server's own, so a path the server already
   serves stays the server's; and work started and stopped with the server.

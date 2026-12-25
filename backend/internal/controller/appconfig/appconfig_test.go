@@ -191,7 +191,7 @@ func TestLoadPrefersTheStoredBlocks(t *testing.T) {
 }
 
 // A stored block gains the settings yaml added since, with yaml's value, and
-// loses the ones yaml dropped; a stored value is kept, in a group too. An
+// keeps the ones yaml dropped, unread; a stored value is kept, in a group too. An
 // up-to-date block is not written again.
 func TestLoadBringsStoredBlocksUpToDate(t *testing.T) {
 	ctx := context.Background()
@@ -217,7 +217,7 @@ func TestLoadBringsStoredBlocksUpToDate(t *testing.T) {
 	}
 	rows := plainRows(t, db)
 	for k, want := range map[string]string{
-		"auth":   `{"apiJwtSecret":"api","mcpJwtSecret":"mcp"}`,
+		"auth":   `{"apiJwtSecret":"api","jwtSecret":"jwt","mcpJwtSecret":"mcp"}`,
 		"smtp":   `{"host":"admin","port":2525,"tls":{"ca":"pem","on":true}}`,
 		"memory": `{"maxFileSize":1048576}`,
 	} {

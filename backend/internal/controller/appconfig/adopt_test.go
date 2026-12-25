@@ -7,6 +7,8 @@ package appconfig
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -176,6 +178,46 @@ func TestAdoptingFromAWholeBlockThatIsGone(t *testing.T) {
 	}
 }
 
+// A setting yaml no longer has stays in its row, for an older release run
+// again, and is neither listed nor in the config; an admin's save and rollback
+// leave it there.
+func TestADroppedSettingStaysInItsRowUnread(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	dropped := "\nauth:\n  secretsEncryptionKey: key\n  login:\n    root: %s\n%s"
+	old := adopting(t, db, fmt.Sprintf(dropped, "false", "    code: yaml\n  google:\n    clientId: yaml\n"))
+	mustLoad(t, old)
+	mustSave(t, old, "auth", `{"login":{"root":false,"code":"mine"},"google":{"clientId":"mine"}}`)
+
+	c := adopting(t, db, fmt.Sprintf(dropped, "false", ""))
+	unread := func(when, root string) {
+		t.Helper()
+		if got, want := plainRows(t, db)["auth"], `{"google":{"clientId":"mine"},"login":{"code":"mine","root":`+root+`}}`; got != want {
+			t.Errorf("%s: the row is %s, want %s", when, got, want)
+		}
+		svc, err := c.Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var auth map[string]any
+		if err := svc.Populate("auth", &auth); err != nil || auth["google"] != nil || strings.Contains(fmt.Sprint(auth), "mine") {
+			t.Errorf("%s: the config has %v, %v", when, auth, err)
+		}
+		list, err := c.List(ctx)
+		if err != nil || string(list[0].Value) != `{"login":{"root":`+root+`}}` {
+			t.Errorf("%s: List = %+v, %v", when, list, err)
+		}
+	}
+	mustLoad(t, c)
+	unread("after the start", "false")
+	mustSave(t, c, "auth", `{"login":{"root":true}}`)
+	unread("after a save", "true")
+	if _, err := c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Version: 2, Reason: "why"}); err != nil {
+		t.Fatal(err)
+	}
+	unread("after a rollback", "false")
+}
+
 // The rows beside the blocks are no blocks: not listed, not in the config,
 // and an admin's save and rollback leave them as they are.
 func TestTheSetAsideRowIsNoBlock(t *testing.T) {
@@ -226,8 +268,31 @@ func TestAnAdoptedRowThatCannotBeRead(t *testing.T) {
 		t.Errorf("AddOnsOn: %v", err)
 	}
 	db.Model(&row).Update("nonce", "00")
+	if _, err := c.List(ctx); err == nil || !strings.Contains(err.Error(), "cannot decrypt it") {
+		t.Errorf("List: %v", err)
+	}
 	if err := c.AddOnsOn(ctx, []string{"authn"}); err == nil || !strings.Contains(err.Error(), "cannot decrypt it") {
 		t.Errorf("AddOnsOn: %v", err)
+	}
+}
+
+// A start with another encryption key, on the release that drops settings,
+// stops and writes nothing: with the key back, nothing is lost.
+func TestAnotherEncryptionKeyLosesNothing(t *testing.T) {
+	db := testDB(t)
+	mustLoad(t, adopting(t, db, withGoogle))
+	before := plainRows(t, db)
+	c := adopting(t, db, withoutGoogle+authnBlock, adoptGoogle)
+	c.(*controller).key = strings.Repeat("x", 32)
+	if _, err := c.Load(context.Background()); err == nil || !strings.Contains(err.Error(), "cannot decrypt it with auth.secretsEncryptionKey") {
+		t.Fatalf("Load: %v", err)
+	}
+	if after := plainRows(t, db); !maps.Equal(after, before) {
+		t.Errorf("the config is %v, was %v", after, before)
+	}
+	mustLoad(t, adopting(t, db, withoutGoogle+authnBlock, adoptGoogle))
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"yaml"`) {
+		t.Errorf("authn = %s", got)
 	}
 }
 
@@ -248,7 +313,7 @@ func TestSetAside(t *testing.T) {
 		"the rest of its group":     {`{"g":{"y":2}}`, `{"g":{"x":1}}`, `{}`, `{"g":{"x":1,"y":2}}`},
 		"a newer value":             {`{"b":1}`, `{"b":2}`, `{}`, `{"b":2}`},
 		"an empty one":              {`{}`, `{"g":{"x":"","l":[]}}`, `{}`, `{"g":{"l":[],"x":""}}`},
-		"an empty one over a value": {`{"g":{"x":"a"},"l":[1]}`, `{"g":{"x":""},"l":[]}`, `{}`, `{"g":{"x":"a"},"l":[1]}`},
+		"an empty one over a value": {`{"g":{"x":"a"},"l":[1]}`, `{"g":{"x":""},"l":[]}`, `{}`, `{"g":{"x":""},"l":[]}`},
 		"false over a value":        {`{"b":true}`, `{"b":false}`, `{}`, `{"b":false}`},
 	} {
 		got, _ := json.Marshal(setAside(object(t, tc.kept), object(t, tc.stored), object(t, tc.yaml)))
