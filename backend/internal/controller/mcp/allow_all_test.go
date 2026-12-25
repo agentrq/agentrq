@@ -73,7 +73,7 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 			func(t *testing.T, b *taskBoard) {
 				b.setStatus(t, taskA, "ongoing")
 				b.secondClaude(t)
-				b.ps.takeSessionTask(callOn(b.session(t, "sess-two")), *b.task(taskA))
+				b.ps.takeUp(callOn(b.session(t, "sess-two")), *b.task(taskA))
 			}, taskA, false},
 		{"a blocked one it replied in", []entity.Task{allowingAll(agentTask(taskB, "blocked")), agentTask(taskA, "notstarted")},
 			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.replyTo(t, taskB) }, taskB, false},
@@ -167,7 +167,7 @@ func TestTurningAllowAllOnLeavesARequestOnlyShownThere(t *testing.T) {
 // A task deleted since is no session's: the request is shown on the one open.
 func TestARequestOfASessionWhoseTaskIsDeleted(t *testing.T) {
 	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
-	b.ps.setSessionTask("sess-agent", taskB)
+	putOn(b.ps, "sess-agent", taskB)
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
 }
@@ -186,13 +186,13 @@ func TestSettingATaskOngoingRenamesItFromAnAgentThatLeft(t *testing.T) {
 	}
 }
 
-// Whatever task a session falls back to counts as held, so that it is not
-// given to a second agent.
-func TestAnyTaskASessionFellBackToIsHeld(t *testing.T) {
+// An ongoing task a request fell back to counts as held, whoever's it was, so
+// that it is not given to a second agent.
+func TestAnOngoingTaskASessionFellBackToIsHeld(t *testing.T) {
 	theirs := namedTask(taskA, "ongoing", "claude-code")
 	theirs.Assignee = "human"
 	for name, task := range map[string]entity.Task{
-		"an agent's that left": namedTask(taskA, "ongoing", "gemini"), "the human's": theirs, "a blocked one": agentTask(taskA, "blocked"),
+		"an agent's that left": namedTask(taskA, "ongoing", "gemini"), "the human's": theirs,
 	} {
 		b := boardBesideCodex(t, task)
 		b.runCommand(t)
@@ -217,7 +217,7 @@ func TestAnUnknownAgentFindsTheHumansTaskAnAgentTookUp(t *testing.T) {
 // A caller with no session takes no task up.
 func TestTakingATaskUpWithNoSession(t *testing.T) {
 	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
-	b.ps.takeSessionTask(nil, *b.task(taskA))
+	b.ps.takeUp(nil, *b.task(taskA))
 	if len(b.ps.sessionTaken) != 0 {
 		t.Errorf("taken %v, want none", b.ps.sessionTaken)
 	}

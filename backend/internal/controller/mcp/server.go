@@ -166,9 +166,9 @@ type WorkspaceServer struct {
 	requestParamsMu      sync.RWMutex
 	requestParams        map[string]*agentlink.PermissionRequest
 	sessionTasksMu       sync.RWMutex
-	sessionTasks         map[string]int64     // sessionID -> taskID
-	sessionGuesses       map[string]int64     // sessionID -> the task fallbackTask last found
-	sessionTaken         map[string]takenTask // sessionID -> the task it last set ongoing itself
+	sessionTasks         map[string]int64        // sessionID -> taskID
+	sessionGuesses       map[string]sessionGuess // sessionID -> the task its last request fell back to
+	sessionTaken         map[string]takenTask    // sessionID -> the task it last set ongoing itself
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -1745,7 +1745,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 		if gone != 0 {
 			updated.ChosenAgentID = ps.taskAgentID(ctx, taskID)
 		}
-		ps.takeSessionTask(req, updated)
+		ps.takeUp(req, updated)
 	} else {
 		ps.offerSessionTask(ctx, sessionIDOf(req), updated)
 	}
@@ -2375,7 +2375,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		header = "Next assigned task:"
 
 		// Not started yet: an agent still on a task is only looking ahead.
-		ps.offerSessionTask(ctx, sessionIDOf(req), task)
+		ps.offerIfIdle(ctx, sessionIDOf(req), task)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
 		if id == 0 {
@@ -2700,6 +2700,9 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 	t, err := ps.fallbackTask(ctx, sessID)
 	if err != nil && !errors.Is(err, entity.ErrNotFound) {
 		zlog.Warn().Err(err).Str("session_id", sessID).Msg("could not look up the task a session is on")
+	}
+	if err == nil {
+		ps.rememberGuess(sessID, t)
 	}
 	return t.ID, err == nil
 }

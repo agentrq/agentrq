@@ -247,9 +247,9 @@ task and belong to the session's, or they show up where nobody works. Only
 `updateStatus` ongoing, or a reply in an open task of that agent's, moves a
 session that has one open. A reply starts a not started agent task, so it counts.
 The fallback for a session with none is a guess: it never replaces a task the
-agent names itself, and is never the human's, unless this agent set it ongoing,
-nor one another attached agent is on. A task the agent only created is never it, even with
-nothing open: that request is not relayed.
+agent names itself, and is never the human's, unless an agent set it ongoing,
+nor one another attached agent is on. A task the agent only created is never it,
+even with nothing open: that request is not relayed.
 
 **Where a request is shown and whether allow-all answers it are two questions**
 (`allowsAll`). Allow-all counts only for a task the request names, or one the

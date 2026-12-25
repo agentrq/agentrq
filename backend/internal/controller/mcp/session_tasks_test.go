@@ -326,12 +326,12 @@ func TestTheFallbackWithAWorkspaceThatCannotBeRead(t *testing.T) {
 // caller with no session is remembered under no key.
 func TestALookedUpTaskNeverReplacesOneTakenUp(t *testing.T) {
 	b := newTaskBoard(t)
-	b.ps.setSessionTask("sess-agent", taskA)
+	putOn(b.ps, "sess-agent", taskA)
 	b.ps.replaceSessionTask("sess-agent", 0, taskB)
 	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
 		t.Errorf("the session is on %d, want %d", id, taskA)
 	}
-	b.ps.setSessionTask("", taskA)
+	b.ps.takeUp(nil, entity.Task{ID: taskA})
 	b.ps.replaceSessionTask("", 0, taskA)
 	if id, ok := sessionTask(b.ps, ""); ok {
 		t.Errorf("task %d is kept under the empty key", id)
@@ -438,7 +438,7 @@ func TestGettingTheNextTaskAfterAHandOff(t *testing.T) {
 	b.ps.SetAgentSessions(store)
 	b.ps.agentIdentities = map[string]agentlink.ClientInfo{"acp1:x": {Agent: "codex", Name: "codex"}}
 	b.ps.AttachAgentLink(&fakeLink{id: "acp1:x"})
-	b.ps.setSessionTask("sess-agent", taskA)
+	putOn(b.ps, "sess-agent", taskA)
 	b.task(taskA).ChosenAgentID = store.AgentID("codex")
 
 	if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(b.ss), GetTaskParams{}); res.IsError {
@@ -472,7 +472,7 @@ func TestAReplyInAnotherAgentsTaskLeavesTheSession(t *testing.T) {
 	for _, mapped := range []bool{true, false} {
 		b := boardBesideCodex(t, namedTask(taskB, "ongoing", "codex"), namedTask(taskA, "ongoing", "claude-code"))
 		if mapped {
-			b.ps.setSessionTask("sess-agent", taskA)
+			putOn(b.ps, "sess-agent", taskA)
 		}
 		b.replyTo(t, taskB)
 		b.runCommand(t)
@@ -536,7 +536,7 @@ func TestASessionLeavesAClosedTaskForTheNextItCloses(t *testing.T) {
 		finished := agentTask(taskB, "completed")
 		finished.AllowAllCommands = true
 		b := newTaskBoard(t, finished, agentTask(taskA, "ongoing"))
-		b.ps.setSessionTask("sess-agent", taskB)
+		putOn(b.ps, "sess-agent", taskB)
 		b.setStatus(t, taskA, status)
 		b.runCommand(t)
 		b.wantAsked(t, taskA)
@@ -546,7 +546,7 @@ func TestASessionLeavesAClosedTaskForTheNextItCloses(t *testing.T) {
 // A reply whose task cannot be read back leaves the session where it is.
 func TestAReplyInATaskThatCannotBeRead(t *testing.T) {
 	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
-	b.ps.setSessionTask("sess-agent", taskA)
+	putOn(b.ps, "sess-agent", taskA)
 	b.replyTo(t, taskB)
 	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
 		t.Errorf("the session is on %d, want %d", id, taskA)
@@ -584,7 +584,7 @@ func TestAReplyNeverUndoesATaskTakenUpMeanwhile(t *testing.T) {
 	b := newTaskBoard(t, agentTask(taskA, "notstarted"), agentTask(taskB, "ongoing"))
 	read := b.ps.getTask
 	b.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
-		b.ps.setSessionTask("sess-agent", taskA)
+		putOn(b.ps, "sess-agent", taskA)
 		return read(ctx, id)
 	}
 	b.replyTo(t, taskB)
@@ -647,7 +647,7 @@ func TestASessionStaysWhenItsTaskCannotBeRead(t *testing.T) {
 		want int64
 	}{{errNotTheRealThing, taskA}, {entity.ErrNotFound, taskB}} {
 		b := newTaskBoard(t, agentTask(taskB, "completed"))
-		b.ps.setSessionTask("sess-agent", taskA)
+		putOn(b.ps, "sess-agent", taskA)
 		read := b.ps.getTask
 		b.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
 			if id == taskA {
@@ -665,7 +665,7 @@ func TestASessionStaysWhenItsTaskCannotBeRead(t *testing.T) {
 // A note on the task of an agent that is offline is not work on it either.
 func TestAReplyInAnOfflineAgentsTaskLeavesTheSession(t *testing.T) {
 	b := boardBesideCodex(t, namedTask(taskB, "ongoing", "gemini"), namedTask(taskA, "ongoing", "claude-code"))
-	b.ps.setSessionTask("sess-agent", taskA)
+	putOn(b.ps, "sess-agent", taskA)
 	b.replyTo(t, taskB)
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
@@ -806,4 +806,150 @@ func TestLookingAheadAfterAReconnectKeepsTheOngoingTask(t *testing.T) {
 			b.wantAsked(t, tc.want)
 		})
 	}
+}
+
+func (b *taskBoard) getNext(t *testing.T) {
+	t.Helper()
+	if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(b.ss), GetTaskParams{}); res.IsError {
+		t.Fatalf("get failed: %s", toolResultText(res))
+	}
+}
+
+// While its agent has a task ongoing that names it, a session with none open
+// is not moved by a note on a closed task or by looking ahead.
+func TestASessionIsNotMovedWhileItsAgentHasATaskOngoing(t *testing.T) {
+	t.Run("a note after a reconnect", func(t *testing.T) {
+		b := boardBesideCodex(t, agentTask(taskB, "completed"), namedTask(taskA, "ongoing", "claude-code"))
+		b.replyTo(t, taskB)
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+	})
+	t.Run("looking ahead from a closed task", func(t *testing.T) {
+		const closed = int64(60)
+		b := boardBesideCodex(t, agentTask(taskB, "notstarted"), agentTask(closed, "completed"), namedTask(taskA, "ongoing", "claude-code"))
+		putOn(b.ps, "sess-agent", closed)
+		b.getNext(t)
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+	})
+	t.Run("a failed listing", func(t *testing.T) {
+		b := boardBesideCodex(t, agentTask(taskB, "notstarted"))
+		b.ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, errNotTheRealThing }
+		b.getNext(t)
+		if id, ok := sessionTask(b.ps, "sess-agent"); ok {
+			t.Errorf("the session is on %d, want none", id)
+		}
+	})
+}
+
+// The ongoing task is another live session's of the same agent: this one takes
+// what it is handed.
+func TestASessionIsNotKeptFromATaskByAnotherSessions(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskB, "notstarted"), namedTask(taskA, "ongoing", "claude-code"))
+	putOn(b.ps, "sess-other", taskA)
+	b.ps.streaming["sess-other"] = 1
+	b.getNext(t)
+	b.runCommand(t)
+	b.wantAsked(t, taskB)
+}
+
+// A task naming the agent beats one a request fell back to before.
+func TestATaskNamingTheAgentBeatsAnEarlierGuess(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskB, "ongoing"))
+	if id, _ := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); id != taskB {
+		t.Fatalf("resolved %d, want %d", id, taskB)
+	}
+	b.tasks = append(b.tasks, namedTask(taskA, "ongoing", "claude-code"))
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// An ongoing task whose agent has gone is a better guess than a blocked one.
+func TestTheFallbackPrefersAGoneAgentsOngoingTaskToABlockedOne(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskB, "blocked"), namedTask(taskA, "ongoing", "gemini"))
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// putOn puts a session on a task it did not set ongoing itself.
+func putOn(ps *WorkspaceServer, sessID string, taskID int64) {
+	ps.sessionTasksMu.Lock()
+	defer ps.sessionTasksMu.Unlock()
+	ps.sessionTasks[sessID] = taskID
+}
+
+// Setting another agent's task ongoing leaves its name on it. The session stays
+// there until the task is given to yet another.
+func TestATaskTakenUpFromAnotherAgentKeepsItsSession(t *testing.T) {
+	b := boardBesideCodex(t, namedTask(taskA, "notstarted", "codex"), agentTask(taskB, "ongoing"))
+	b.setStatus(t, taskA, "ongoing")
+	b.setStatus(t, taskB, "completed")
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+func TestAReplyInTheHumansTaskTheAgentTookUpMovesTheSession(t *testing.T) {
+	h := namedTask(taskB, "ongoing", "claude-code")
+	h.Assignee = "human"
+	b := boardBesideCodex(t, h, agentTask(taskA, "ongoing"))
+	b.setStatus(t, taskA, "ongoing")
+	b.replyTo(t, taskB)
+	b.runCommand(t)
+	b.wantAsked(t, taskB)
+}
+
+// Looking up what an agent may be on holds nothing; a request that lands there
+// does, unless it names an agent and the session's is not known.
+func TestOnlyARequestHoldsTheTaskFallenBackTo(t *testing.T) {
+	b := boardBesideCodex(t, namedTask(taskA, "ongoing", "claude-code"), agentTask(taskB, "completed"))
+	b.replyTo(t, taskB)
+	if b.ps.held(taskA) {
+		t.Error("a lookup holds the task")
+	}
+	if id, _ := b.ps.resolveTaskID(context.Background(), "sess-unknown", ""); id != taskA || b.ps.held(taskA) {
+		t.Errorf("an unknown agent's request: resolved %d, held %v; want %d, not held", id, b.ps.held(taskA), taskA)
+	}
+	b.runCommand(t)
+	if !b.ps.held(taskA) {
+		t.Error("the agent's own request does not hold the task")
+	}
+}
+
+// Of two ongoing tasks that name an agent, a session on none is on the one its
+// other live session is not on.
+func TestTheFallbackSkipsATaskAnotherSessionIsOn(t *testing.T) {
+	const next = int64(60)
+	b := boardBesideCodex(t, namedTask(taskA, "ongoing", "claude-code"), namedTask(taskB, "ongoing", "claude-code"), agentTask(next, "notstarted"))
+	putOn(b.ps, "sess-other", taskA)
+	b.ps.streaming["sess-other"] = 1
+	b.getNext(t)
+	b.runCommand(t)
+	b.wantAsked(t, taskB)
+}
+
+// A request from an agent that is not known yet still reaches someone when the
+// only open task is a human's that an agent took up.
+func TestAnUnknownAgentFallsBackToTheHumansTaskAnAgentTookUp(t *testing.T) {
+	h := namedTask(taskA, "ongoing", "claude-code")
+	h.Assignee = "human"
+	b := boardBesideCodex(t, h)
+	resolve := func(want int64) {
+		t.Helper()
+		if id, _ := b.ps.resolveTaskID(context.Background(), "sess-unknown", ""); id != want {
+			t.Errorf("resolved %d, want %d", id, want)
+		}
+	}
+	resolve(taskA)
+	b.tasks = append(b.tasks, agentTask(taskB, "ongoing"))
+	resolve(taskB)
+	b.tasks = []entity.Task{humanTask(taskA, "ongoing")}
+	resolve(0)
+}
+
+func TestTheFallbackPrefersAnOngoingTaskToTheHumansBlockedOne(t *testing.T) {
+	h := namedTask(taskB, "blocked", "claude-code")
+	h.Assignee = "human"
+	b := boardBesideCodex(t, h, namedTask(taskA, "ongoing", "gemini"))
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
 }
