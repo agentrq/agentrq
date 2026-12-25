@@ -99,6 +99,9 @@ func TestRootSignInCountsTriesByTheTrustedAddress(t *testing.T) {
 		{"the same client naming another in X-Forwarded-For", proxy, "203.0.113.5", "203.0.113.9", testRootToken, http.StatusTooManyRequests},
 		{"another client through the proxy", proxy, "203.0.113.6", "203.0.113.6", testRootToken, http.StatusOK},
 		{"a wrong token directly", direct, "203.0.113.7", "203.0.113.7", "wrong", http.StatusUnauthorized},
+		{"a wrong token over IPv6", "[2001:db8:1:2::1]:40000", "", "", "wrong", http.StatusUnauthorized},
+		{"another address of the same IPv6 network", "[2001:db8:1:2::2]:40000", "", "", testRootToken, http.StatusTooManyRequests},
+		{"another IPv6 network", "[2001:db8:1:3::1]:40000", "", "", testRootToken, http.StatusOK},
 		{"the same peer with new headers", direct, "203.0.113.8", "203.0.113.8", testRootToken, http.StatusTooManyRequests},
 	} {
 		if got := try(tc.peer, tc.realIP, tc.forwardedFor, tc.token); got != tc.want {

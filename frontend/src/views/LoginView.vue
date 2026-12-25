@@ -384,7 +384,9 @@ async function submitAdminLogin() {
 }
 
 const submitRootLogin = async () => {
-  if (!rootToken.value) return
+  // A pasted space would use up the one try the server gives.
+  const token = rootToken.value.trim()
+  if (!token) return
   loggingIn.value = true
   errorMsg.value = ''
 
@@ -392,7 +394,7 @@ const submitRootLogin = async () => {
     const res = await fetch(`${API_BASE_URL}/auth/root/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rootToken: rootToken.value })
+      body: JSON.stringify({ rootToken: token })
     })
 
     if (res.ok) {

@@ -121,9 +121,9 @@ async function mount({ query = {}, config = {}, rootLogin = { ok: true } } = {})
 
 const links = (el) => [...el.querySelectorAll('a[href*="/auth/"]')].map((a) => a.getAttribute('href'))
 
-async function signInWithToken(el) {
+async function signInWithToken(el, token = 'root-token') {
   const input = el.querySelector('input[type=password]')
-  input.value = 'root-token'
+  input.value = token
   input.dispatchEvent(new Event('input'))
   el.querySelector('form').dispatchEvent(new Event('submit'))
   await settle()
@@ -251,6 +251,15 @@ describe('the login page', () => {
     await signInWithToken(el)
     expect(el.textContent).toContain('Too many attempts. Try again in 9 minutes.')
     expect(push).not.toHaveBeenCalled()
+  })
+
+  it('sends a pasted token without the spaces around it, and never an empty one', async () => {
+    const el = await mount({ config: { rootLoginEnabled: true } })
+    const sent = () => fetch.mock.calls.filter(([url]) => url.endsWith('/auth/root/login')).map(([, init]) => init.body)
+    await signInWithToken(el, '   ')
+    expect(sent()).toEqual([])
+    await signInWithToken(el, ' root-token\t')
+    expect(sent()).toEqual(['{"rootToken":"root-token"}'])
   })
 
   it('says why a root-token sign-in failed', async () => {

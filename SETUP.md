@@ -390,7 +390,7 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | No | — | CA file to check the server's certificate with; empty uses the system's CAs |
 | `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Secret for signing session JWTs (32+ chars) |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; never change it). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
-| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Enable root login bypass for initial setup, allowed once every 10 minutes per address. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
+| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Enable root login bypass for initial setup, allowed once every 10 minutes per address: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone shares that one try. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | `agentrq` (empty with `docker-compose.yml`) | Root login token, which also opens the admin pages with root login off: always set a strong one of your own |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Yes | — | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Yes | — | Google OAuth2 Client Secret |

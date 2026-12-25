@@ -398,7 +398,8 @@ After it the stored setting wins, so turn off **Root login enabled** at
 While it is on, root sign-in is allowed once every 10 minutes per address,
 whether the token is right or wrong, as the admin sign-in is. Each keeps a
 count of its own, so using one leaves the other open. In cluster mode every
-instance counts for itself.
+instance counts for itself. Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see
+[Client addresses](#client-addresses)), or everyone shares that one try.
 
 ### 2. Where a Sign-in May Return To
 

@@ -24,7 +24,7 @@
 - **Root sign-in (`rootLogin`) takes the same token, so it has the admin
   sign-in's limit on tries**, on a count of its own: with one count, signing in
   as root would lock the admin pages for ten minutes. Both counts are in
-  memory, one per instance.
+  memory, one per instance; root sign-in's takes an IPv6 /64 as one client.
 - **A row is never removed.** Deleting one sets `deleted_at`, once, and makes
   the email `<base62 id>@deleted`, which keeps no part of the address (GDPR,
   CCPA) and frees it; the audit log's ids keep naming a row.

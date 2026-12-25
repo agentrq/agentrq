@@ -634,8 +634,9 @@ func (h *handler) rootLogin() fiber.Handler {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "root login disabled"})
 		}
 
-		// The admin sign-in's rule, on a count of its own: neither uses up the other's.
-		if ok, wait := h.rootLogins.allow(clientIP(c), time.Now(), _adminLoginWindow); !ok {
+		// The admin sign-in's rule, on a count of its own: neither uses up the
+		// other's. An IPv6 client is its /64, which it can pick addresses from.
+		if ok, wait := h.rootLogins.allow(audit.ClientKey(clientIP(c)), time.Now(), _adminLoginWindow); !ok {
 			signInFailed(c, _methodRoot, "", "rate_limited")
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(wait.Seconds())+1))
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "too many attempts"})
