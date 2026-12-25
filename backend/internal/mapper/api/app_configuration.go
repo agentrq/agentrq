@@ -31,7 +31,7 @@ func FromAppConfigurationEntityToHTTPResponse(e *entity.AppConfiguration) []byte
 }
 
 func fromAppConfigurationEntityToView(e entity.AppConfiguration) view.AppConfiguration {
-	v := view.AppConfiguration{Key: e.Key, Value: e.Value, Env: e.Env, AppURL: e.AppURL, SignInURLs: e.SignInURLs, DefaultBaseURL: e.DefaultBaseURL}
+	v := view.AppConfiguration{Key: e.Key, Value: e.Value, Revision: e.Revision, Env: e.Env, AppURL: e.AppURL, SignInURLs: e.SignInURLs, DefaultBaseURL: e.DefaultBaseURL}
 	if e.AddOn != nil {
 		v.AddOn = &view.AppConfigurationAddOn{
 			Name: e.AddOn.Name, License: e.AddOn.License, LicenseURL: e.AddOn.LicenseURL,
@@ -48,7 +48,7 @@ func FromHTTPRequestToUpdateAppConfigurationRequestEntity(c fiber.Ctx) *entity.U
 	if err := json.Unmarshal(c.Body(), &rq); err != nil || len(rq.Value) == 0 || string(rq.Value) == "null" {
 		return nil
 	}
-	return &entity.UpdateAppConfigurationRequest{Key: c.Params("key"), Value: rq.Value, Reason: rq.Reason, AdminID: adminID(c)}
+	return &entity.UpdateAppConfigurationRequest{Key: c.Params("key"), Value: rq.Value, Revision: rq.Revision, Reason: rq.Reason, AdminID: adminID(c)}
 }
 
 // adminID is the admin signed in to the admin pages, whom the admin

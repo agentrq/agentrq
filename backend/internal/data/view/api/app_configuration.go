@@ -15,6 +15,8 @@ type (
 	AppConfiguration struct {
 		Key   string          `json:"key"`
 		Value json.RawMessage `json:"value"`
+		// Revision names the block as it is stored: a save sends it back.
+		Revision string `json:"revision,omitempty"`
 		// Env is the block's settings set in env vars, which a save can't
 		// change; absent for most blocks.
 		Env map[string]any `json:"env,omitempty"`
@@ -50,6 +52,8 @@ type (
 
 	UpdateAppConfigurationRequest struct {
 		Value json.RawMessage `json:"value"`
+		// Revision, if set, refuses the save once the block has another.
+		Revision string `json:"revision"`
 		// Reason is why, in at most 255 characters.
 		Reason string `json:"reason"`
 	}

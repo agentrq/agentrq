@@ -261,7 +261,7 @@ func (c *controller) changedRow(changed []model.AppConfiguration, stored map[str
 }
 
 func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error) {
-	_, stored, err := c.stored(ctx)
+	rows, stored, err := c.stored(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,9 @@ func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error
 	out := make([]entity.AppConfiguration, 0, len(stored))
 	for _, key := range c.keys() {
 		if val, ok := stored[key]; ok {
-			out = append(out, c.shown(key, val, cfg))
+			block := c.shown(key, val, cfg)
+			block.Revision = revision(rows, key)
+			out = append(out, block)
 		}
 	}
 	return out, nil
@@ -294,6 +296,12 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	if err != nil {
 		return nil, err
 	}
+	// A start may have moved settings into the block since the page was
+	// opened: its masked secrets would then stand for others.
+	rev := revision(rows, rq.Key)
+	if rq.Revision != "" && rq.Revision != rev {
+		return nil, &entity.AppConfigurationError{Message: errChangedSince.Error()}
+	}
 	old := map[string]any{}
 	if prev, ok := stored[rq.Key]; ok {
 		old, _ = decodeObject(prev)
@@ -312,15 +320,17 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 
 	// A save that changes nothing makes no version.
 	if !same {
-		if err := c.replace(ctx, rows, []model.AppConfiguration{c.blockRow(rows, rq.Key, block)}, rq.AdminID, reason); err != nil {
+		row := c.blockRow(rows, rq.Key, block)
+		if err := c.replace(ctx, rows, []model.AppConfiguration{row}, rq.AdminID, reason); err != nil {
 			return nil, err
 		}
+		rev = row.Nonce
 	}
 	if c.saved != nil {
 		c.saved(rq.Key, next)
 	}
 	shown := c.shown(rq.Key, val, next)
-	shown.Changes = changes(old, block)
+	shown.Changes, shown.Revision = changes(old, block), rev
 	return &shown, nil
 }
 
@@ -446,6 +456,17 @@ func (c *controller) stored(ctx context.Context) ([]model.AppConfiguration, map[
 		}
 	}
 	return rows, blocks, nil
+}
+
+// revision names the block key as it is stored now: its row's nonce, which is
+// new at every write and no secret.
+func revision(rows []model.AppConfiguration, key string) string {
+	for _, r := range rows {
+		if r.ConfigKey == key {
+			return r.Nonce
+		}
+	}
+	return ""
 }
 
 // blockRow is the row a block an admin changed is stored as, with the

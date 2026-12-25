@@ -13,6 +13,9 @@
   `blockRow`, and never give a dropped field's name a new meaning.
 - **`_setAside` and `_adopted` are rows but no blocks**: `stored` leaves them
   out, or they would be laid over the config.
+- **The config page saves a block with its `revision`**, its row's nonce: a
+  start can change an add-on's block under an open page, whose masked secret
+  would then stand for another client's.
 - **A config rollback puts `_adopted` back too** (`rollBackAdoptions`), or an
   add-on's older copy looks like an admin's edit and stops following. `own`
   stays: it says what a server did, not what the config was. Where yaml has

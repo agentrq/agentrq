@@ -580,6 +580,148 @@ func TestARollbackIsNotUndoneByASourceDroppedSince(t *testing.T) {
 	}
 }
 
+// A rollback stays where nothing was recorded of the setting too, an admin
+// having edited it before the add-on took any over.
+func TestARollbackToYAMLsValueIsNotUndone(t *testing.T) {
+	const saved = `{"enabled":false,"google":{"clientId":"%s","clientSecret":null}}`
+	db := testDB(t)
+	before := adopting(t, db, withGoogle+authnBlock)
+	mustLoad(t, before)
+	mustSave(t, before, "auth", `{"google":{"clientId":"admin","clientSecret":null}}`)
+	mustSave(t, before, "authn", fmt.Sprintf(saved, "mine")) // version 2 has env
+	c := adopting(t, db, withoutGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, c)
+	if got := plainRows(t, db)[adoptedKey]; got != "" {
+		t.Fatalf("adopted = %s", got)
+	}
+	if _, err := c.Rollback(context.Background(), entity.RollbackAppConfigurationRequest{Version: 2, Reason: "why"}); err != nil {
+		t.Fatal(err)
+	}
+	mustLoad(t, c)
+	if got, want := plainRows(t, db)["authn"], fmt.Sprintf(saved, "env"); got != want {
+		t.Errorf("authn = %s, want %s", got, want)
+	}
+}
+
+// Between two edits, with nothing recorded of either, there is none to put back.
+func TestARollbackBetweenEditsRecordsNoAdoption(t *testing.T) {
+	db := testDB(t)
+	before := adopting(t, db, withGoogle+authnBlock)
+	mustLoad(t, before)
+	mustSave(t, before, "authn", `{"google":{"clientId":"one"}}`)
+	mustSave(t, before, "authn", `{"google":{"clientId":"two"}}`) // version 2 has one
+	c := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, c)
+	if _, err := c.Rollback(context.Background(), entity.RollbackAppConfigurationRequest{Version: 2, Reason: "why"}); err != nil {
+		t.Fatal(err)
+	}
+	mustLoad(t, c)
+	if rows := plainRows(t, db); rows[adoptedKey] != "" || !strings.Contains(rows["authn"], `"clientId":"one"`) {
+		t.Errorf("authn = %s, adopted = %s", rows["authn"], rows[adoptedKey])
+	}
+}
+
+// A block that has its source's value already, though yaml has another by
+// now, follows the source.
+func TestASettingThatEqualsItsSourceFollowsIt(t *testing.T) {
+	db := testDB(t)
+	seeded := strings.Replace(withGoogle, "clientId: yaml", "clientId: env", 1)
+	mustLoad(t, adopting(t, db, seeded+authnBlock))
+	c := adopting(t, db, seeded+strings.Replace(authnBlock, "clientId: env", "clientId: null", 1), adoptGoogle)
+	mustLoad(t, c)
+	mustSave(t, c, "auth", `{"google":{"clientId":"next","clientSecret":null}}`)
+	mustLoad(t, c)
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"next"`) {
+		t.Errorf("authn = %s", got)
+	}
+}
+
+// A refused setting keeps no other from being taken over, whatever the order
+// they are listed in, and whichever of them need each other.
+func TestARefusedSettingKeepsNoOtherBack(t *testing.T) {
+	type values struct{ A, B, C, D string }
+	for name, tc := range map[string]struct {
+		check func(v values) bool
+		want  string
+	}{
+		"one needs a later one, two are bad": {
+			func(v values) bool { return (v.A == "" || v.B != "") && v.C == "" && v.D == "" }, `{"a":"1","b":"1","c":null,"d":null}`,
+		},
+		"two need each other": {
+			func(v values) bool { return (v.A == "") == (v.B == "") && v.C == "" }, `{"a":"1","b":"1","c":null,"d":"1"}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testDB(t)
+			var adopts []Adoption
+			for _, k := range []string{"a", "b", "c", "d"} {
+				adopts = append(adopts, Adoption{FromBlock: "auth", From: []string{k}, Block: "authn", To: []string{k}})
+			}
+			c := adopting(t, db, "\nauth: {secretsEncryptionKey: key, a: 1, b: 1, c: 1, d: 1}\nauthn: {a: null, b: null, c: null, d: null}\n", adopts...).(*controller)
+			c.checkAddOn = func(block string, next config.Service) error {
+				var v values
+				if err := next.Populate(block, &v); err != nil || !tc.check(v) {
+					return fmt.Errorf("refused, %v", err)
+				}
+				return nil
+			}
+			mustLoad(t, c)
+			rows := plainRows(t, db)
+			if got := strings.ReplaceAll(rows["authn"], ":1", `:"1"`); got != tc.want {
+				t.Errorf("authn = %s, want %s", got, tc.want)
+			}
+			if got := rows[adoptedKey]; strings.Contains(got, `"a":{"copied":null,"refused"`) || !strings.Contains(got, `"c":{"refused":true}`) || strings.Count(got, "refused") != strings.Count(tc.want, "null") {
+				t.Errorf("adopted = %s", got)
+			}
+		})
+	}
+}
+
+// A page open since before a start took a setting over can't save its masked
+// secret beside a client id it never belonged to.
+func TestASaveOfABlockChangedSinceIsRefused(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	c := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, c)
+	mustSave(t, c, "auth", `{"google":{"clientId":"a","clientSecret":"sa"}}`)
+	mustLoad(t, c)
+	revisions := func() map[string]string {
+		t.Helper()
+		blocks, err := c.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, b := range blocks {
+			out[b.Key] = b.Revision
+		}
+		return out
+	}
+	page := revisions()
+	save := func(key, value, revision string) (*entity.AppConfiguration, error) {
+		return c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: key, Value: json.RawMessage(value), Revision: revision})
+	}
+	saved, err := save("auth", `{"google":{"clientId":"b","clientSecret":"sb"}}`, page["auth"])
+	if err != nil || saved.Revision == page["auth"] || saved.Revision != revisions()["auth"] {
+		t.Fatalf("saved %+v, %v", saved, err)
+	}
+	mustLoad(t, c)
+	stale := `{"enabled":true,"google":{"clientId":"a","clientSecret":"` + SecretMask + `"}}`
+	if _, err := save("authn", stale, page["authn"]); !isRefused(err, errChangedSince.Error()) {
+		t.Errorf("a stale save: %v", err)
+	}
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"b","clientSecret":"sb"`) {
+		t.Errorf("authn = %s", got)
+	}
+	// A save that changes nothing leaves the page's revision good.
+	now := revisions()["authn"]
+	same := `{"enabled":false,"google":{"clientId":"b","clientSecret":"` + SecretMask + `"}}`
+	if again, err := save("authn", same, now); err != nil || again.Revision != now {
+		t.Errorf("saved again: %+v, %v", again, err)
+	}
+}
+
 func TestWithDropped(t *testing.T) {
 	const old, yaml = `{"g":{"a":1,"gone":2},"h":{"a":1},"gone":3}`, `{"g":{"a":0},"h":{"a":0}}`
 	for sent, want := range map[string]string{

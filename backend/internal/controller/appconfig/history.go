@@ -29,7 +29,7 @@ const (
 
 	errNoReason      err = "say why: a change to the config needs a reason"
 	errReasonTooLong err = "the reason is too long"
-	errChangedSince  err = "the config was changed by another save meanwhile: reload the page and try again"
+	errChangedSince  err = "the config was changed meanwhile, by another save or a restart: reload the page and try again"
 	errSameAsCurrent err = "the config in use is already the same"
 	errHistoryUnread err = "cannot be read"
 )
@@ -127,11 +127,11 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 			return nil, err
 		}
 		old, _ := decodeObject(val)
-		c.rollBackAdoptions(state, then, was, key, old)
 		current := map[string]any{}
 		if val, ok := stored[key]; ok {
 			current, _ = decodeObject(val)
 		}
+		c.rollBackAdoptions(state, then, was, key, old, current)
 		// As at a start: a setting added since that version keeps its value,
 		// and one the server no longer reads stays as it is, unread.
 		block := reconcile(old, reconcile(current, yaml))
@@ -155,7 +155,7 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 	if err != nil {
 		return nil, &entity.AppConfigurationError{Message: err.Error()}
 	}
-	if _, ok := raw[adoptedKey]; ok {
+	if _, ok := raw[adoptedKey]; ok || len(state) > 0 {
 		changed = c.changedRow(changed, raw, adoptedKey, state)
 	}
 	if err := c.replace(ctx, rows, changed, rq.AdminID, reason); err != nil {

@@ -79,20 +79,43 @@ func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any
 		if _, err := try(all); err == nil {
 			continue
 		}
-		for _, group := range grouped(all, Adoption.group) {
-			tried, err := try(group)
-			if err == nil {
+		groups := grouped(all, Adoption.group)
+		// All but one, as the others may need each other.
+		for i := range groups {
+			if rest := slices.Concat(slices.Delete(slices.Clone(groups), i, i+1)...); len(rest) > 0 {
+				if _, err := try(rest); err == nil {
+					break
+				}
+			}
+		}
+		// Again after each pass that took one over, which another may need.
+		refused := map[string]error{}
+		for before := -1; before < len(moved); {
+			before = len(moved)
+			clear(refused)
+			for _, group := range groups {
+				tried, err := try(group)
+				if err == nil {
+					continue
+				}
+				// Only what was tried: the add-on's own and an admin's edit
+				// stay so.
+				for _, a := range tried {
+					refused[a.setting()] = err
+				}
+			}
+		}
+		for _, a := range all {
+			err, ok := refused[a.setting()]
+			if !ok {
 				continue
 			}
-			// Only what was tried: the add-on's own and an admin's edit stay so.
-			for _, a := range tried {
-				if state[a.Block] == nil {
-					state[a.Block] = map[string]adopted{}
-				}
-				has, _ := at(blocks[a.Block], a.To)
-				state[a.Block][strings.Join(a.To, ".")] = adopted{Copied: has, Refused: true}
-				skipped[a.setting()] = err
+			if state[a.Block] == nil {
+				state[a.Block] = map[string]adopted{}
 			}
+			has, _ := at(blocks[a.Block], a.To)
+			state[a.Block][strings.Join(a.To, ".")] = adopted{Copied: has, Refused: true}
+			skipped[a.setting()] = err
 		}
 	}
 	return moved, skipped
@@ -148,10 +171,14 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 		}
 		// A value that is neither yaml's nor the one copied is an admin's.
 		if cur, ok := at(was[a.Block], a.To); ok && !same(fit(cur, def), untouched) {
-			if !known && !same(fit(cur, def), fit(src, def)) {
-				skipped[a.setting()] = errOwnValue
+			if known {
+				continue
 			}
-			continue
+			if !same(fit(cur, def), fit(src, def)) {
+				skipped[a.setting()] = errOwnValue
+				continue
+			}
+			// The source's own, from an env var that has changed since.
 		}
 		src = fit(src, def)
 		tried = append(tried, a)
@@ -209,22 +236,33 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 // source if they did then. One the add-on has made its own stays so, and one
 // whose source yaml has dropped is as an admin's edit: the source can't be put
 // back with it, and would replace it at the next start.
-func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted, was map[string][]byte, block string, old map[string]any) {
+func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted, was map[string][]byte, block string, old, current map[string]any) {
 	for _, a := range c.adopts {
 		to := strings.Join(a.To, ".")
-		if _, put := at(old, a.To); a.Block != block || !put || state[block][to].Own {
-			continue
-		}
-		yaml, _ := c.yamlBlock(a.FromBlock) // a bad one stops config.Overlay
-		from, _ := decodeObject(was[a.FromBlock])
-		_, live := at(yaml, a.From)
-		if _, dropped := at(setAside(nil, from, yaml), a.From); !live || dropped {
+		back, put := at(old, a.To)
+		has, known := state[block][to]
+		if a.Block != block || !put || has.Own {
 			continue
 		}
 		next := map[string]adopted{}
 		maps.Copy(next, state[block])
+		yaml, _ := c.yamlBlock(a.FromBlock) // a bad one stops config.Overlay
+		from, _ := decodeObject(was[a.FromBlock])
+		_, live := at(yaml, a.From)
+		if _, dropped := at(setAside(nil, from, yaml), a.From); !live || dropped {
+			// Nothing recorded tells yaml's value from one put back.
+			if cur, _ := at(current, a.To); !known && !same(back, cur) {
+				next[to] = adopted{Own: true}
+				state[block] = next
+			}
+			continue
+		}
+		st, followed := then[block][to]
+		if !known && !followed {
+			continue
+		}
 		delete(next, to)
-		if st, ok := then[block][to]; ok {
+		if followed {
 			next[to] = st
 		}
 		state[block] = next
