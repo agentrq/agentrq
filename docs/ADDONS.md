@@ -88,6 +88,8 @@ func init() {
     pictures (a picture an add-on reads from `users` itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
     `Seats`, the license's user limit and the accounts taken.
+  - `LockAccounts`, every account held as it is until a transaction ends, on
+    all instances, for an add-on that moves them (`Parts.Accounts`).
   - `Hooks`, every registered add-on's hooks, each kind running theirs in
     turn until one fails, as the server's own changes run them: an add-on's
     change the others must hear of, such as a team it deletes, runs the hook
@@ -197,6 +199,13 @@ func init() {
   the account is gone, and runs again for a week after and then monthly, for
   what was written meanwhile. Delete every row the add-on has on the account
   there: the person was told that only an anonymous record stays.
+  `AccountCreated` follows a sign-up, with the new account.
+  `ObjectCreated` follows a new workspace (a fork too), machine, Pano doc,
+  skill, event, workflow, hook or hook registration, with its type, id and
+  owner, however it was made; `addon.ObjectTypes()` lists the types. What is
+  inside one, such as a task, runs none, and neither does a built-in hook,
+  which is no one account's. An add-on that was not linked when some were
+  made reads those from the server's tables when it starts.
   Each add-on's hooks run in the order the add-ons registered.
   An add-on others build on gives them a Go API of its own: Teams'
   (agentrq-pro's `teams` package) has the hooks its changes run and reads and
@@ -205,6 +214,17 @@ func init() {
   add-on missed, on a server that ran without it linked, is in the reset log
   it reads at its next start (`Host.WorkspaceIDResets`).
 - `Parts` may also add:
+  - `Accounts`, the server's accounts kept in the add-on's own table: rows to
+    read and write, as `addon.Accounts` describes each method. Sign-up's rules
+    (seats, region, picture, first workspace, events, emails), deletion and
+    every hook stay the server's. Root's account is `addon.RootAccountID` on
+    every server and is never in the add-on's table: the server answers for it.
+    One add-on's alone; two refuse to start.
+    To take over the accounts a server has, `Build` opens a transaction, calls
+    `Host.LockAccounts` in it first, copies `addon.AccountsTable` with every id
+    as it is, the deleted accounts too and root's row left out, then drops that
+    table. When the table is not there, they are moved already. Once dropped it
+    is never made again: with the add-on off, only root can sign in.
   - `Messages`, each message saved on a task: a reply, an edit, or a card
     updated in place, which carries only the card.
   - `WorkspaceTools` and `SupervisorTools`, MCP tools on every workspace's
