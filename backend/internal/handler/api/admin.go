@@ -68,6 +68,13 @@ func (l *loginAttempts) allow(key string, now time.Time, window time.Duration) (
 	return true, 0
 }
 
+// giveBack forgets key's last attempt, for one the server failed.
+func (l *loginAttempts) giveBack(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.last, key)
+}
+
 // clientIP names the client the sign-in throttle counts tries for: the peer,
 // which clientip's middleware has already replaced with the client a trusted
 // proxy names. No header is read here.

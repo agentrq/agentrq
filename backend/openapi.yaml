@@ -304,7 +304,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
         '403':
-          description: Root login disabled
+          description: Root login disabled, or the request came from another site's page
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }

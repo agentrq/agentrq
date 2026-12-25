@@ -216,6 +216,43 @@ func TestRootLogin_OpensAgainAfterTheWindow(t *testing.T) {
 	}
 }
 
+// The right token is not made to wait for the server's own failure.
+func TestRootLogin_GivesTheTryBackWhenTheServerFails(t *testing.T) {
+	const right = `{"rootToken":"s3cret"}`
+	for name, h := range map[string]*handler{
+		"the user cannot be synced":    {crud: &authPathCrud{err: errors.New("db down")}, tokenSvc: &authPathTokens{}},
+		"the session cannot be signed": {crud: &authPathCrud{}, tokenSvc: &authPathTokens{tokenErr: errors.New("no key")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h.rootLoginEnabled, h.rootToken = true, "s3cret"
+			app := authPathApp(h)
+			if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", right); resp.StatusCode != http.StatusInternalServerError {
+				t.Fatalf("answered %d %s, want 500", resp.StatusCode, body)
+			}
+			h.crud, h.tokenSvc = &authPathCrud{}, &authPathTokens{}
+			if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", right); resp.StatusCode != http.StatusOK {
+				t.Errorf("once the server is well: %d %s, want 200", resp.StatusCode, body)
+			}
+		})
+	}
+}
+
+// Another site's page cannot use up the tries of the person reading it.
+func TestRootLogin_RefusesAnotherSitesPageWithoutCountingIt(t *testing.T) {
+	app := authPathApp(&handler{rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{}})
+	for _, tc := range []struct {
+		site string
+		want int
+	}{{"cross-site", http.StatusForbidden}, {"same-origin", http.StatusOK}} {
+		req := httptest.NewRequest(http.MethodPost, "/auth/root/login", strings.NewReader(`{"rootToken":"s3cret"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Sec-Fetch-Site", tc.site)
+		if resp, err := app.Test(req); err != nil || resp.StatusCode != tc.want {
+			t.Errorf("%s: %v, %v; want %d", tc.site, resp, err, tc.want)
+		}
+	}
+}
+
 // Off, root sign-in says so to every try rather than asking anyone to wait.
 func TestRootLogin_CountsNoTryWhileItIsOff(t *testing.T) {
 	app := authPathApp(&handler{rootToken: "s3cret"})

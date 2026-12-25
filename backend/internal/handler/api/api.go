@@ -634,9 +634,16 @@ func (h *handler) rootLogin() fiber.Handler {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "root login disabled"})
 		}
 
+		// Another site's page could otherwise use up its visitor's tries.
+		if c.Get("Sec-Fetch-Site") == "cross-site" {
+			signInFailed(c, _methodRoot, "", "cross_site")
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "cross-site sign-in refused"})
+		}
+
 		// The admin sign-in's rule, on a count of its own: neither uses up the
 		// other's. An IPv6 client is its /64, which it can pick addresses from.
-		if ok, wait := h.rootLogins.allow(audit.ClientKey(clientIP(c)), time.Now(), _adminLoginWindow); !ok {
+		client := audit.ClientKey(clientIP(c))
+		if ok, wait := h.rootLogins.allow(client, time.Now(), _adminLoginWindow); !ok {
 			signInFailed(c, _methodRoot, "", "rate_limited")
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(wait.Seconds())+1))
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "too many attempts"})
@@ -663,6 +670,7 @@ func (h *handler) rootLogin() fiber.Handler {
 			Root:  true,
 		})
 		if err != nil {
+			h.rootLogins.giveBack(client)
 			signInFailed(c, _methodRoot, "", "user_sync_failed")
 			zlog.Error().Err(err).Msg("Failed to sync root user")
 			c.Set(_headerContentType, _mimeJSON)
@@ -675,6 +683,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		tokenString, err := h.tokenSvc.CreateToken(userID, "root@agentrq.local", "Root Administrator", "")
 		if err != nil {
+			h.rootLogins.giveBack(client)
 			signInFailed(c, _methodRoot, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign root token")
 			c.Set(_headerContentType, _mimeJSON)
