@@ -784,3 +784,26 @@ func TestTheTaskASessionFellBackToIsHeld(t *testing.T) {
 		t.Errorf("held: A %v, B %v; want B alone", b.ps.held(taskA), b.ps.held(taskB))
 	}
 }
+
+// A reconnected agent that asks for its next task is still on the ongoing one
+// that names it. One naming no agent, or an old blocked one, is no such sign.
+func TestLookingAheadAfterAReconnectKeepsTheOngoingTask(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    entity.Task
+		want int64
+	}{
+		{"ongoing, naming it", namedTask(taskA, "ongoing", "claude-code"), taskA},
+		{"ongoing, naming none", agentTask(taskA, "ongoing"), taskB},
+		{"blocked, naming it", namedTask(taskA, "blocked", "claude-code"), taskB},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := boardBesideCodex(t, agentTask(taskB, "notstarted"), tc.a)
+			if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(b.ss), GetTaskParams{}); res.IsError {
+				t.Fatalf("get failed: %s", toolResultText(res))
+			}
+			b.runCommand(t)
+			b.wantAsked(t, tc.want)
+		})
+	}
+}

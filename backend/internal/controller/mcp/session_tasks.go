@@ -95,6 +95,12 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 		if err == nil && isOpen(on) && ps.notAnothers(sessID, on) {
 			return
 		}
+	} else if t.Status == "notstarted" {
+		// After a reconnect, one still on a task may only be looking ahead.
+		on, err := ps.fallbackTask(ctx, sessID)
+		if err == nil && on.Status == "ongoing" && ps.names(sessID, on) {
+			return
+		}
 	}
 	if t.Assignee == "human" {
 		own, err := ps.fallbackTask(ctx, sessID)
