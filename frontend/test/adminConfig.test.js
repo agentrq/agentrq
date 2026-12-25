@@ -714,6 +714,9 @@ describe('AdminConfigView sign-in providers', () => {
       if (!shown) continue
       const text = notices[0].textContent
       for (const part of Object.values(SIGN_IN_MOVES)) expect(text).toContain(part)
+      expect(text).toContain('To get AgentRQ Pro, email hi@agentrq.com.')
+      const ask = new URL(q(el, 'config-sign-in-moves-ask').getAttribute('href'))
+      expect([ask.protocol, ask.pathname, ask.searchParams.get('subject')]).toEqual(['mailto:', 'hi@agentrq.com', 'AgentRQ Pro: sign-in providers'])
       // Right above the first provider, after the settings that are not one.
       const after = (node) => Boolean(notices[0].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)
       expect(after(q(el, 'config-auth.mcpJwtSecret'))).toBe(false)
@@ -735,6 +738,16 @@ describe('AdminConfigView sign-in providers', () => {
     const go = readFileSync(resolve(__dirname, '../../backend/internal/service/auth/sign_in_moves.go'), 'utf8')
     const logged = [...go.slice(go.indexOf('const SignInMovesNotice')).split('\n\n')[0].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('')
     expect(logged).toBe(Object.values(SIGN_IN_MOVES).join(' '))
+    expect(logged).toContain('A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade.')
+  })
+
+  it('is said by the setup docs too, with how to get AgentRQ Pro', () => {
+    for (const doc of ['DOCKER.md', 'SETUP.md', 'docs/SETUP_PRODUCTION.md']) {
+      const text = readFileSync(resolve(__dirname, '../..', doc), 'utf8')
+      expect(text, doc).toContain(SIGN_IN_MOVES.text)
+      expect(text, doc).toContain(SIGN_IN_MOVES.unaffected)
+      expect(text, doc).toContain('To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com).')
+    }
   })
 
   it('uploads an icon into the provider, or says why not', async () => {

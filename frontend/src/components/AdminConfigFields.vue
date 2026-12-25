@@ -35,6 +35,7 @@
               <p class="font-bold">{{ SIGN_IN_MOVES.title }}</p>
               <p class="mt-1">{{ SIGN_IN_MOVES.text }}</p>
               <p class="mt-1">{{ SIGN_IN_MOVES.unaffected }}</p>
+              <p class="mt-1">To get AgentRQ Pro, email <a :href="proMailto(SIGN_IN_ASK)" data-test="config-sign-in-moves-ask" class="font-bold underline underline-offset-2">{{ PRO_EMAIL }}</a>.</p>
             </div>
           </div>
         </div>
@@ -143,7 +144,8 @@ import ToggleSwitch from './ToggleSwitch.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import { isSecretSetting, noAutofill, SECRET_MASK } from '../utils/secretFields'
 import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
-import { CONFIG_HELP, SIGN_IN_MOVES } from '../utils/adminConfigHelp'
+import { CONFIG_HELP, SIGN_IN_ASK, SIGN_IN_MOVES } from '../utils/adminConfigHelp'
+import { PRO_EMAIL, proMailto } from '../proEntries'
 import { adminConfig } from '../addons'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'

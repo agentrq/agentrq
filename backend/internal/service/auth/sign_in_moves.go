@@ -11,6 +11,7 @@ const SignInMovesNotice = "In the next minor release, signing in with Google, Gi
 	"After it, a server without AgentRQ Pro signs in with the root access token only. " +
 	"Accounts and their data stay in the database. " +
 	"To keep everyone signing in, move to AgentRQ Pro before that upgrade. " +
+	"A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. " +
 	"The admin sign-in's own provider, MCP sign-in and agents are not affected."
 
 // SignInProviders names the providers people can sign in with, given the
