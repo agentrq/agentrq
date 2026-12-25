@@ -54,7 +54,11 @@ const carryOnPrompt = "[Reply to task %[1]s] The connection to AgentRQ was lost 
 // nothing of the task.
 const carryOnAfreshPrompt = "[Reply to task %[1]s] You were working on this task when the connection to AgentRQ was lost, and your earlier session could not be restored. " + readTaskFirst + "Then check what is already done, in the files too, and finish the rest."
 
-const readTaskFirst = "First read the task and its latest messages, as some may not have reached you: task {\"action\": \"get\", \"payload\": {\"taskId\": \"%[1]s\", \"includeConversation\": true}}. "
+// readTaskFirst spells out both calls: get answers the oldest messages first,
+// and what the agent missed is the newest.
+const readTaskFirst = "First read the task and its newest messages, as some may not have reached you: " +
+	"task {\"action\": \"get\", \"payload\": {\"taskId\": \"%[1]s\", \"includeConversation\": true}} answers the oldest 5 messages and the total; " +
+	"call it again with \"cursor\": <total minus 10> and \"limit\": 10 for the newest. "
 
 // maxNoteErrorRunes is how much of an agent's error message a note quotes.
 const maxNoteErrorRunes = 200

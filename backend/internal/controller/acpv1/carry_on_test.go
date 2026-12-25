@@ -7,6 +7,7 @@ package acpv1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -166,6 +167,10 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 			if !slices.Equal(rec.cut, want) {
 				t.Fatalf("still cut %+v, want %+v", rec.cut, want)
 			}
+			// Its new owner may be running 43 already: a footer would end that.
+			if rec.ends(42) != 1 || rec.ends(43) != 0 {
+				t.Fatalf("%d footers on the running turn's task and %d on the one not started, want 1 and 0", rec.ends(42), rec.ends(43))
+			}
 		})
 	})
 
@@ -212,6 +217,41 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 		a.answer(p, `{"stopReason":"end_turn"}`)
 		rec.wait(t, func() bool { return len(rec.cut) == 0 })
 		a.quiet()
+	})
+
+	t.Run("one that could not be read or counted is looked at again", func(t *testing.T) {
+		for name, c := range map[string]struct{ fail, mend func(r *recorder) }{
+			"not read":    {func(r *recorder) { r.cutErr = errors.New("database unavailable") }, func(r *recorder) { r.cutErr = nil }},
+			"not counted": {func(r *recorder) { r.taken = true }, func(r *recorder) { r.taken = false }},
+		} {
+			t.Run(name, func(t *testing.T) {
+				shrink(t, &carryOnLook, 50*time.Millisecond)
+				rec := &recorder{cut: cutOff(42), kept: keptOld()}
+				c.fail(rec)
+				a := back(t, rec)
+				rec.wait(t, func() bool { return rec.cutAsked != "" })
+				a.quiet()
+				rec.read(func() { c.mend(rec) })
+				a.answer(a.expect("session/resume"), `{}`)
+				a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+			})
+		}
+	})
+
+	t.Run("a message that ends with no turn does not replace the carrying on", func(t *testing.T) {
+		shrink(t, &carryOnWaits, []time.Duration{100 * time.Millisecond})
+		shrink(t, &carryOnLook, 50*time.Millisecond)
+		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, CarryOns: quickCarryOns, CarriedOnAt: time.Now()}}, kept: keptOld()}
+		a := startAgent(t, rec)
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		a.fail(a.expect("session/new"), codeInternalError, "no disk")
+		rec.link(t).DeliverTask(context.Background(), 42, "go on")
+		resume := a.expect("session/resume")
+		time.Sleep(200 * time.Millisecond) // the wait is over while the message holds the task
+		a.fail(resume, codeNotFound, "session not found")
+		a.fail(a.expect("session/new"), codeInternalError, "no disk")
+		a.answer(a.expect("session/resume"), `{}`)
+		a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
 	})
 
 	t.Run("one that another server took is left to it, footer and all", func(t *testing.T) {

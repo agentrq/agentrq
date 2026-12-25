@@ -108,9 +108,9 @@ func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, runn
 // off before it could end, for the link linkID to carry on with. A task
 // another attached link holds is still running there, not cut: a second
 // gateway, or the old connection in its grace window, keeps it.
-func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent string) []agentlink.CutTurn {
+func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error) {
 	if ps.agentSessions == nil {
-		return nil
+		return nil, nil
 	}
 	cut, err := ps.agentSessions.CutTurns(ctx, agent)
 	if err != nil {
@@ -124,7 +124,26 @@ func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent stri
 			}
 		}
 		return false
-	})
+	}), err
+}
+
+// waitsToCarryOn is whether an attached agent is to carry the task's cut turn
+// on by itself, having none queued or running for it yet.
+func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) bool {
+	if _, held := ps.linkHolding(taskID); held {
+		return false
+	}
+	for _, l := range ps.agentLinks() {
+		info := ps.reportedAgent(l.ID())
+		if info == nil || info.Name == "" {
+			continue
+		}
+		cut, _ := ps.CutAgentTurns(ctx, l.ID(), info.Name)
+		if slices.ContainsFunc(cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID }) {
+			return true
+		}
+	}
+	return false
 }
 
 // StartCarryOn counts a carry-on of the cut turn t, false when it is not to

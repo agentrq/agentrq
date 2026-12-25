@@ -72,6 +72,7 @@ type recorder struct {
 	turnMarks   []string            // "taskID|running", as turns were marked
 	cut         []agentlink.CutTurn // the turns marked running, as the store keeps them
 	taken       bool                // another link or server takes every carry-on first
+	cutErr      error               // CutAgentTurns fails with it
 	cutAsked    string              // the agent CutAgentTurns was asked about
 	drafts      []draftFrame
 	chosen      map[int64]chosenFor // what each task was created to run on
@@ -347,11 +348,14 @@ func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, running bool) 
 	}
 }
 
-func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) []agentlink.CutTurn {
+func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlink.CutTurn, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cutAsked = agent
-	return slices.Clone(r.cut)
+	if r.cutErr != nil {
+		return nil, r.cutErr
+	}
+	return slices.Clone(r.cut), nil
 }
 
 func (r *recorder) StartCarryOn(_ context.Context, t agentlink.CutTurn, at time.Time) bool {

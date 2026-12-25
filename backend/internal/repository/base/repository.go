@@ -1617,10 +1617,10 @@ func (r *repository) SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, 
 }
 
 // ListCutTaskAgentTurns lists the ongoing tasks of workspaceID that userID
-// owns whose agent session, agentID's, still has a turn marked started: a
-// turn that was cut off before it could end, or one still running.
+// owns, still assigned to the agent, whose agent session, agentID's, has a
+// turn marked started: one cut off before it could end, or still running.
 func (r *repository) ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error) {
-	tasks := r.conn(ctx).Model(&model.Task{}).Select("id").Where("workspace_id = ? AND user_id = ? AND status = ?", workspaceID, userID, "ongoing")
+	tasks := r.conn(ctx).Model(&model.Task{}).Select("id").Where("workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", workspaceID, userID, "ongoing", "agent")
 	var cut []model.TaskAgentSession
 	err := r.conn(ctx).Where("turn_started_at IS NOT NULL AND agent_id = ? AND id IN (?)", agentID, tasks).
 		Order("turn_started_at").Find(&cut).Error
@@ -1629,9 +1629,10 @@ func (r *repository) ListCutTaskAgentTurns(ctx context.Context, workspaceID, use
 
 // StartTaskAgentCarryOn counts one more carry-on of a task's cut turn, and
 // reports whether it is the caller's to run: not when the turn has ended, the
-// task is no longer ongoing, or somebody counted one since carryOns was read.
+// task is no longer the agent's or ongoing, or somebody counted one since
+// carryOns was read.
 func (r *repository) StartTaskAgentCarryOn(ctx context.Context, taskID, workspaceID, userID int64, carryOns int, at time.Time) (bool, error) {
-	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ? AND status = ?", taskID, workspaceID, userID, "ongoing")
+	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", taskID, workspaceID, userID, "ongoing", "agent")
 	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at IS NOT NULL AND carry_ons = ?", task, carryOns).
 		Updates(map[string]any{"carry_ons": carryOns + 1, "carried_on_at": at})
 	return res.RowsAffected == 1, res.Error

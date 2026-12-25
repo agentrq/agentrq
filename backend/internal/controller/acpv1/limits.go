@@ -40,6 +40,11 @@ const quickCarryOns = 5
 // the agent off does not loop.
 var carryOnWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
 
+// carryOnLook is how often a connection looks again at the turns still marked
+// cut: a carry-on may have been refused by a database error, or a message
+// that was to go on with the task may have ended with no turn.
+var carryOnLook = time.Minute
+
 var (
 	ackEvery              = time.Second      // acknowledge at least this often
 	pingEvery             = 25 * time.Second // keeps proxies from closing an idle socket

@@ -69,7 +69,7 @@ type Workspace interface {
 	AgentChoice(ctx context.Context, taskID int64, names ...string) (agentlink.Choice, bool)
 	HandleAgentSessionState(ctx context.Context, linkID string, taskID int64, state string)
 	MarkAgentTurn(ctx context.Context, taskID int64, running bool)
-	CutAgentTurns(ctx context.Context, linkID, agent string) []agentlink.CutTurn
+	CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error)
 	// StartCarryOn counts a carry-on of a cut turn, false when it is not to
 	// be run: the turn has ended, or another link or server took it.
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) bool

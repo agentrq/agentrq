@@ -376,7 +376,7 @@ func (e *engineV1) runTurn(d delivery) {
 		return
 	}
 	var s *session
-	started := true
+	started := d.cut == nil // a carry-on not started has no footer: another link may be running it
 	defer func() {
 		if started {
 			e.markTurnEnd(d.taskID, s)
@@ -393,7 +393,6 @@ func (e *engineV1) runTurn(d delivery) {
 		return
 	}
 	if d.cut != nil {
-		// Not started, it has no footer: another link may be running it.
 		if started = e.startCarryOn(*d.cut); !started {
 			return
 		}
@@ -474,26 +473,25 @@ func (e *engineV1) markTurn(taskID int64, running bool) {
 // before it could end, and that no other link is running. Nothing is posted in
 // the chat. The mark stays until the carrying on ends, so one cut off too, by a
 // second server move say, is handed back again. One cut off too often waits
-// first (carryOnWaits), and is looked at again then.
+// first (carryOnWaits). It looks again until none is marked any more.
 func (e *engineV1) carryOn() {
 	if !e.keepsSessions() {
 		return
 	}
-	var next time.Duration
-	for _, t := range e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name) {
+	cut, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
+	if err == nil && len(cut) == 0 {
+		return
+	}
+	next := e.lim.carryOnLook
+	for _, t := range cut {
 		if e.q.owns(t.TaskID) {
 			continue // a message's turn is running or queued: it goes on in that
 		}
 		if wait := e.carryOnWait(t); wait > 0 {
-			if next == 0 || wait < next {
-				next = wait
-			}
+			next = min(next, wait)
 			continue
 		}
 		e.q.carryOn(t, fmt.Sprintf(carryOnPrompt, b62(t.TaskID)))
-	}
-	if next == 0 {
-		return
 	}
 	go func() {
 		select {

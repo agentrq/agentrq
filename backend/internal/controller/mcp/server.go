@@ -1400,7 +1400,9 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		if time.Since(ps.lastUpdateCheckAt) > time.Hour {
 			checkReq := ongoingReq
 			checkReq.Limit = 1
-			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 {
+			// A cut turn waiting to be carried on is not asked about: the
+			// answer would end it, and the work with it.
+			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 && !ps.waitsToCarryOn(context.Background(), rows[0].ID) {
 				ongoingTask := rows[0]
 				msg := statusCheckMessage(ongoingTask)
 				ps.SendChannelNotification(context.Background(), ongoingTask.ID, msg)

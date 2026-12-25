@@ -163,6 +163,7 @@ func TestTaskAgentTurns(t *testing.T) {
 			ctx := context.Background()
 			repo := New(&mockDB{db: d.db})
 			seedPlanTask(t, repo) // ongoing
+			assign(t, d.db, "agent")
 			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
 			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
 				t.Fatal(err)
@@ -289,6 +290,7 @@ func TestTaskAgentCarryOns(t *testing.T) {
 			ctx := context.Background()
 			repo := New(&mockDB{db: d.db})
 			seedPlanTask(t, repo) // ongoing
+			assign(t, d.db, "agent")
 			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
 			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
 				t.Fatal(err)
@@ -340,11 +342,25 @@ func TestTaskAgentCarryOns(t *testing.T) {
 			status("completed")
 			start(dtUserID, 5, false, "a task no longer ongoing")
 			status("ongoing")
+			assign(t, d.db, "human")
+			start(dtUserID, 5, false, "a task the person took over")
+			if rows, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 11); err != nil || len(rows) != 0 {
+				t.Fatalf("cut = %+v, %v; want none on the person's own task", rows, err)
+			}
+			assign(t, d.db, "agent")
 			start(dtUserID, 5, true, "the next one")
 			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil {
 				t.Fatal(err)
 			}
 			count(0)
 		})
+	}
+}
+
+// assign hands the seeded task to the agent or the human.
+func assign(t *testing.T, db *gorm.DB, to string) {
+	t.Helper()
+	if err := db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("assignee", to).Error; err != nil {
+		t.Fatal(err)
 	}
 }
