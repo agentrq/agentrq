@@ -525,7 +525,7 @@ func (e *engineV1) carryOnContent(taskID int64, fresh bool) string {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("acp v1: could not read the task to carry on; the agent is told to")
 		return fmt.Sprintf(prompt, id, fmt.Sprintf(readTaskFirst, id))
 	}
-	return fmt.Sprintf(prompt, id, taskBelow) + "\n\n" + task
+	return fmt.Sprintf(prompt, id, fmt.Sprintf(taskBelow, id)) + "\n\n" + task
 }
 
 // startCarryOn counts a carry-on as it starts, before the agent is asked

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -310,6 +311,9 @@ func TestCarryOnTask(t *testing.T) {
 			add("agent", "not to be read", `{"type":"`+typ+`"}`)
 		}
 	}
+	for range 10 {
+		add("agent", "⚠️ The agent stopped: its process exited.", "")
+	}
 	add("agent", "Which region?", `{"type":"elicitation_request","status":"accept","content":{"region":"eu-west-1"}}`)
 	add("human", "Submit", `{"a2uiAction":{"name":"send","context":{"env":"prod"}}}`)
 	msgs = append(msgs, entity.Message{ID: 999, Sender: "slack", Text: "stop using X", Attachments: []entity.Attachment{{ID: "f1", Filename: "a.png"}}})
@@ -322,7 +326,7 @@ func TestCarryOnTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, list, _ := strings.Cut(got, "\n\nNewest messages:\n")
+	task, list, _ := strings.Cut(got, "\n\nNewest messages (9 older ones are left out: read them if you do not remember them):\n")
 	if want := taskIDLine(entity.Task{ID: 42}) + "\nStatus: ongoing\nDetails: Build it"; task != want {
 		t.Errorf("the task is %q, want %q", task, want)
 	}
@@ -356,5 +360,32 @@ func TestCarryOnTask(t *testing.T) {
 	}
 	if _, err := ps.CarryOnTask(ctx, 42); err == nil {
 		t.Fatal("an unreadable task was handed over")
+	}
+}
+
+// Nothing is left out unsaid: what is too long is cut, with how much is gone.
+func TestCarryOnTaskIsBounded(t *testing.T) {
+	long := strings.Repeat("é", carryOnBodyRunes+7)
+	ps := &WorkspaceServer{getTask: func(_ context.Context, id int64) (entity.Task, error) {
+		return entity.Task{ID: id, Body: long, Messages: []entity.Message{
+			{ID: 1, Sender: "human", Text: long, MetadataJSON: []byte(`{"a2uiAction":{"context":"` + long + `"}}`)},
+			{ID: 2, Sender: "human", Text: strings.Repeat("é", carryOnMessageRunes)}}}, nil
+	}}
+	got, err := ps.CarryOnTask(context.Background(), 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := utf8.RuneCountInString(got); n > carryOnBodyRunes+3*carryOnMessageRunes+1000 {
+		t.Errorf("the prompt is %d characters", n)
+	}
+	for _, s := range []string{
+		"\nDetails: " + strings.Repeat("é", carryOnBodyRunes) + "… [7 more characters left out]\n",
+		`"text":"` + strings.Repeat("é", carryOnMessageRunes) + fmt.Sprintf(`… [%d more characters left out]"`, carryOnBodyRunes+7-carryOnMessageRunes),
+		`"text":"` + strings.Repeat("é", carryOnMessageRunes) + `"`,
+		"\n\nNewest messages:\n",
+	} {
+		if !strings.Contains(got, s) {
+			t.Errorf("missing %.60q… of %d bytes", s, len(s))
+		}
 	}
 }

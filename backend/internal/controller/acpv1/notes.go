@@ -56,7 +56,8 @@ const carryOnAfreshPrompt = "[Reply to task %[1]s] You were working on this task
 
 // taskBelow is for a prompt the task and its newest messages follow: a message
 // sent while the agent was away reached nobody.
-const taskBelow = "The task and its newest messages are below, so there is no need to get them. Some may not have reached you, and one may still be sent to you again: act on it once. "
+const taskBelow = "The task and its newest messages are below, so there is no need to get those. Some may not have reached you, and one may still be sent to you again: act on it once. " +
+	"What is left out is marked: read it with task {\"action\": \"get\", \"payload\": {\"taskId\": \"%[1]s\", \"includeConversation\": true, \"limit\": 20}}, going on from its cursor. "
 
 // readTaskFirst is for when they could not be read. It spells out both calls:
 // get answers the oldest messages first, and what the agent missed is the

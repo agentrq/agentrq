@@ -39,3 +39,7 @@ const (
 	SessionResuming = "resuming"
 	SessionReady    = "ready"
 )
+
+// NotePrefix starts every note a link posts as the agent, about a turn that
+// did not end as it should. The page knows a note by it too.
+const NotePrefix = "⚠️ The agent "

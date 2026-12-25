@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,8 +113,8 @@ func (a *agent) expectPrompt(sessionID, text string) rpcMessage {
 
 // The prompts that carry task 42 on, in its session and in a new one.
 var (
-	carriesOn       = fmt.Sprintf(carryOnPrompt, b62(42), taskBelow) + "\n\ntask 42 as it is now"
-	carriesOnAfresh = fmt.Sprintf(carryOnAfreshPrompt, b62(42), taskBelow) + "\n\ntask 42 as it is now"
+	carriesOn       = fmt.Sprintf(carryOnPrompt, b62(42), fmt.Sprintf(taskBelow, b62(42))) + "\n\ntask 42 as it is now"
+	carriesOnAfresh = fmt.Sprintf(carryOnAfreshPrompt, b62(42), fmt.Sprintf(taskBelow, b62(42))) + "\n\ntask 42 as it is now"
 )
 
 // back connects the agent again to the workspace rec keeps, as after a cut.
@@ -343,4 +344,15 @@ func TestCarryOnWhenTheTaskCannotBeRead(t *testing.T) {
 		a := back(t, &recorder{cut: cutOff(42), taskErr: errors.New("database unavailable")})
 		a.expectPrompt("idle-1", fmt.Sprintf(carryOnAfreshPrompt, b62(42), first))
 	})
+}
+
+// The workspace leaves notes out of what an agent carrying on is given, and
+// knows them by their first words.
+func TestNotesStartTheSame(t *testing.T) {
+	for _, n := range []string{noteRefusal, noteMaxTokens, noteMaxTurnRequests, noteUnknownPrefix, noteProcessExited, noteConnectionLost,
+		noteGatewayShutDown, noteErrorPrefix, noteLoggedOut, noteSessionEnded, noteMoved} {
+		if !strings.HasPrefix(n, agentlink.NotePrefix) {
+			t.Errorf("%q does not start with %q", n, agentlink.NotePrefix)
+		}
+	}
 }
