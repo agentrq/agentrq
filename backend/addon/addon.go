@@ -56,7 +56,9 @@ type AddOn struct {
 	Defaults []byte
 	// Adopts are the settings the add-on takes over from other blocks. Until
 	// the server has run with the add-on on, its block follows them, but for
-	// one an admin has changed there; from then on its block is its own.
+	// one an admin has changed there; from then on its block is its own. Of a
+	// group it takes the settings Defaults names; settings taken one by one
+	// from one group go into one group.
 	Adopts []Adoption
 	// Models are the add-on's tables, migrated with core's.
 	Models []any

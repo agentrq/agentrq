@@ -27,6 +27,7 @@ type Adoption struct {
 // that would turn the add-on on. def is the add-on's Defaults.
 func checkAdopts(a AddOn, def map[string]any) error {
 	var tos []string
+	into := map[string]string{}
 	for _, d := range a.Adopts {
 		from := d.Block + "." + d.Path
 		if d.Block == "" || slices.Contains(strings.Split(d.Path, "."), "") {
@@ -38,8 +39,23 @@ func checkAdopts(a AddOn, def map[string]any) error {
 		if d.To == "enabled" {
 			return fmt.Errorf("%s adopts %s as its enabled: an admin turns it on", a.Name, from)
 		}
-		if !hasSetting(def, strings.Split(d.To, ".")) {
+		target, ok := settingAt(def, strings.Split(d.To, "."))
+		if !ok {
 			return fmt.Errorf("%s adopts %s as %q, which its defaults do not have", a.Name, from, d.To)
+		}
+		group, isGroup := target.(map[string]any)
+		if isGroup && len(group) == 0 {
+			return fmt.Errorf("%s adopts %s as %s, whose settings its defaults do not name", a.Name, from, d.To)
+		}
+		// A client id is taken over, refused and saved with its secret, which
+		// is found in the same group.
+		if !isGroup && strings.Contains(d.Path, ".") {
+			source := from[:strings.LastIndex(from, ".")]
+			parent := d.To[:strings.LastIndex(d.To, ".")+1]
+			if other, ok := into[source]; ok && (parent == "" || parent != other) {
+				return fmt.Errorf("%s adopts the settings of %s apart: put them in one group", a.Name, source)
+			}
+			into[source] = parent
 		}
 		for _, to := range tos {
 			if strings.HasPrefix(d.To+".", to+".") || strings.HasPrefix(to+".", d.To+".") {
@@ -51,12 +67,12 @@ func checkAdopts(a AddOn, def map[string]any) error {
 	return nil
 }
 
-// hasSetting is whether a block has a setting at path.
-func hasSetting(block map[string]any, path []string) bool {
+// settingAt is the setting a block has at path, if it has one.
+func settingAt(block map[string]any, path []string) (any, bool) {
 	v, ok := block[path[0]]
 	if len(path) == 1 || !ok {
-		return ok
+		return v, ok
 	}
 	group, _ := v.(map[string]any)
-	return hasSetting(group, path[1:])
+	return settingAt(group, path[1:])
 }

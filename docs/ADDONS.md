@@ -57,6 +57,9 @@ func init() {
   the value is tried again at each start, once the add-on has been on only
   where it had nothing.
   Where the old setting was never filled in, the add-on keeps its `Defaults`.
+  Of a group only the settings `Defaults` names are taken over; the log names
+  any other that has a value. Settings of one group listed one by one must go
+  into one group, so a client id is never parted from its secret.
   Settings of one group are refused together, but one an admin changed is
   kept beside them: list the whole group as one when its settings only work
   together, as a client id and its secret do. Add `Adopts` in the release that

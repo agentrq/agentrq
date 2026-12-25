@@ -845,12 +845,13 @@ func TestAnEditToADroppedSettingIsRefused(t *testing.T) {
 // an admin cleared or set is taken over.
 func TestADroppedEmptySourceLeavesTheAddOnsOwnDefaults(t *testing.T) {
 	for source, want := range map[string]string{
-		`{"clientId":null,"clientSecret":null,"on":false}`: `"env"`,
-		`{"clientId":"","clientSecret":null,"on":false}`:   `""`,
-		`{"clientId":null,"clientSecret":null,"on":true}`:  `null`,
+		`{"clientId":null,"clientSecret":null,"on":false}`:  `"env"`,
+		`{"clientId":"","clientSecret":null,"on":false}`:    `""`,
+		`{"clientId":null,"clientSecret":null,"scopes":[]}`: `"env"`,
+		`{"clientId":null,"clientSecret":null,"on":true}`:   `null`,
 	} {
 		db := testDB(t)
-		before := adopting(t, db, "\nauth:\n  secretsEncryptionKey: key\n  google: {clientId: null, clientSecret: null, on: false}\n")
+		before := adopting(t, db, "\nauth:\n  secretsEncryptionKey: key\n  google: {clientId: null, clientSecret: null, on: false, scopes: []}\n")
 		mustLoad(t, before)
 		mustSave(t, before, "auth", `{"google":`+source+`}`)
 		c := adopting(t, db, withoutGoogle+authnBlock, adoptGoogle)
@@ -924,8 +925,11 @@ func TestAPageWithoutARevisionPairsNoClientWithAnothersSecret(t *testing.T) {
 }
 
 func TestMispairedInAGroupOfClients(t *testing.T) {
-	client := func(id string) map[string]any {
+	client := func(id any) map[string]any {
 		return map[string]any{"google": map[string]any{"id": id, "secret": SecretMask}, "on": true}
+	}
+	if !mispaired(client(json.Number("111")), client(json.Number("222"))) || mispaired(client("222"), client(json.Number("222"))) {
+		t.Error("an id of digits is not told from another")
 	}
 	if !mispaired(client("a"), client("b")) || mispaired(client("a"), client("a")) {
 		t.Error("a client in a group is not told from another")
@@ -954,6 +958,42 @@ func TestARollbackToTheLastCopyIsNotUndone(t *testing.T) {
 	mustLoad(t, c)
 	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"a"`) {
 		t.Errorf("authn = %s, want a", got)
+	}
+}
+
+// A setting of the source the add-on's defaults do not name is left behind,
+// and the log says which; one nobody set needs no word.
+func TestAnAdoptionLogsWhatTheDefaultsDoNotName(t *testing.T) {
+	var log bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&log)
+	t.Cleanup(func() { zlog.Logger = old })
+	source := "\nauth:\n  secretsEncryptionKey: key\n  google: {clientId: a, clientSecret: hidden, unset: null, sub: {x: 1}}\n"
+	mustLoad(t, adopting(t, testDB(t), source+"authn:\n  google: {clientId: null, sub: {y: null}}\n", adoptGoogle))
+	got := log.String()
+	for _, k := range []string{"clientSecret", "sub"} {
+		if !strings.Contains(got, `"error":"`+errNotInDefaults.Error()+`","setting":"authn.google.`+k+`"`) {
+			t.Errorf("%s is not in the log %s", k, got)
+		}
+	}
+	if strings.Contains(got, "google.unset") || strings.Contains(got, "google.clientId") || strings.Contains(got, "hidden") {
+		t.Errorf("the log is %s", got)
+	}
+}
+
+func TestBlank(t *testing.T) {
+	for _, tc := range []struct {
+		v, def any
+		blank  bool
+	}{
+		{nil, "x", true}, {"", "x", true}, {"x", "x", false}, {"0", "0", false},
+		{json.Number("0"), 0, true}, {json.Number("222"), 222, false}, {222, 222, false},
+		{false, false, true}, {true, false, false}, {[]any{"openid"}, []any{"openid"}, true}, {[]any{"mine"}, []any{"openid"}, false},
+		{map[string]any{"id": json.Number("222")}, map[string]any{"id": 222}, false},
+	} {
+		if got := blank(tc.v, tc.def); got != tc.blank {
+			t.Errorf("blank(%v, %v) = %t", tc.v, tc.def, got)
+		}
 	}
 }
 

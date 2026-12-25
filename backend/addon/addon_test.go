@@ -206,20 +206,25 @@ func TestRegisterChecksAdoptions(t *testing.T) {
 		adopts []Adoption
 		want   string
 	}{
-		"fine":             {[]Adoption{{"auth", "google", "google"}, {"auth", "a.b", "more.b"}, {"auth", "a.c", "more.c"}}, ""},
-		"no block":         {[]Adoption{{"", "google", "google"}}, "names no setting"},
-		"no path":          {[]Adoption{{"auth", "", "google"}}, "names no setting"},
-		"half a path":      {[]Adoption{{"auth", "google.", "google"}}, "names no setting"},
-		"its own block":    {[]Adoption{{"notes", "google", "google"}}, "from its own block"},
-		"enabled":          {[]Adoption{{"auth", "google", "enabled"}}, "an admin turns it on"},
-		"no such setting":  {[]Adoption{{"auth", "google", "gogle"}}, `as "gogle", which its defaults do not have`},
-		"none in a value":  {[]Adoption{{"auth", "google", "google.id"}}, "which its defaults do not have"},
-		"nowhere":          {[]Adoption{{"auth", "google", ""}}, "which its defaults do not have"},
-		"two in one":       {[]Adoption{{"auth", "google", "google"}, {"auth", "github", "google"}}, "two settings as google and google"},
-		"one in the other": {[]Adoption{{"auth", "google", "more.b"}, {"auth", "github", "more"}}, "two settings as more.b and more"},
+		"fine":              {[]Adoption{{"auth", "google", "google"}, {"auth", "a.b", "more.b"}, {"auth", "a.c", "more.c"}}, ""},
+		"no block":          {[]Adoption{{"", "google", "google"}}, "names no setting"},
+		"no path":           {[]Adoption{{"auth", "", "google"}}, "names no setting"},
+		"half a path":       {[]Adoption{{"auth", "google.", "google"}}, "names no setting"},
+		"its own block":     {[]Adoption{{"notes", "google", "google"}}, "from its own block"},
+		"enabled":           {[]Adoption{{"auth", "google", "enabled"}}, "an admin turns it on"},
+		"no such setting":   {[]Adoption{{"auth", "google", "gogle"}}, `as "gogle", which its defaults do not have`},
+		"none in a value":   {[]Adoption{{"auth", "google", "google.id"}}, "which its defaults do not have"},
+		"nowhere":           {[]Adoption{{"auth", "google", ""}}, "which its defaults do not have"},
+		"two in one":        {[]Adoption{{"auth", "google", "google"}, {"auth", "github", "google"}}, "two settings as google and google"},
+		"one in the other":  {[]Adoption{{"auth", "google", "more.b"}, {"auth", "github", "more"}}, "two settings as more.b and more"},
+		"an empty group":    {[]Adoption{{"auth", "google", "none"}}, "as none, whose settings its defaults do not name"},
+		"a pair at the top": {[]Adoption{{"auth", "google.id", "google"}, {"auth", "google.secret", "top"}}, "the settings of auth.google apart"},
+		"a pair in two":     {[]Adoption{{"auth", "google.id", "more.b"}, {"auth", "google.secret", "other.b"}}, "the settings of auth.google apart"},
+		"two groups of one": {[]Adoption{{"auth", "login.google", "more"}, {"auth", "login.github", "other"}}, ""},
+		"one at the top":    {[]Adoption{{"auth", "google.id", "google"}}, ""},
 	} {
 		a := valid()
-		a.Defaults = []byte("enabled: false\ngoogle: x\nmore:\n  b: 1\n  c: 2\n")
+		a.Defaults = []byte("enabled: false\ngoogle: x\ntop: x\nnone: {}\nmore:\n  b: 1\n  c: 2\nother:\n  b: 1\n")
 		a.Adopts = tc.adopts
 		err := check(a, nil)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {

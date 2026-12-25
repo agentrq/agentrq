@@ -27,7 +27,8 @@ const (
 	// far each adoption is.
 	adoptedKey = "_adopted"
 
-	errOwnValue err = "it has a value of its own, saved by an admin or from an older env var"
+	errNotInDefaults err = "the add-on's defaults do not name it, or a setting in it"
+	errOwnValue      err = "it has a value of its own, saved by an admin or from an older env var"
 )
 
 // Adoption is a setting an add-on's block takes over from another block.
@@ -186,6 +187,15 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 		if !known && (live && blank(srcDef, srcDef) && blank(src, srcDef) || !live && neverSet(src)) {
 			if cur, _ := at(blocks[a.Block], a.To); !unset(cur) {
 				continue
+			}
+		}
+		if group, ok := src.(map[string]any); ok {
+			if defGroup, ok := def.(map[string]any); ok {
+				for k, left := range setAside(nil, group, defGroup) {
+					if !neverSet(left) {
+						skipped[a.setting()+"."+k] = errNotInDefaults
+					}
+				}
 			}
 		}
 		src = fit(src, def)
@@ -447,16 +457,15 @@ func same(a, b any) bool {
 }
 
 // blank is a setting with nothing of its own beside def, yaml's value for it:
-// a switch, a number or a list left as def has it is none, but a text is, as a
-// client id may come from an env var.
+// a switch, a 0 or a list left as def has it is none, but a text or a number
+// is, as a client id may come from an env var, which reads digits as a number.
 func blank(v, def any) bool {
 	if unset(v) {
 		return true
 	}
 	group, ok := v.(map[string]any)
 	if !ok {
-		_, isText := v.(string)
-		return !isText && same(v, def)
+		return !isTextOrNumber(v) && same(v, def) || v != "0" && fmt.Sprint(v) == "0"
 	}
 	defGroup, _ := def.(map[string]any)
 	for k, item := range group {
@@ -468,13 +477,16 @@ func blank(v, def any) bool {
 }
 
 // neverSet is a setting of a source yaml has dropped that nobody, an admin
-// clearing it either, ever set: the admin page saves a cleared text as "".
+// clearing it either, ever set: the admin page saves a cleared text as "". A
+// number or a true may be yaml's default or an admin's, and counts as set.
 func neverSet(v any) bool {
 	switch v := v.(type) {
 	case nil:
 		return true
 	case bool:
 		return !v
+	case []any:
+		return len(v) == 0
 	case map[string]any:
 		for _, item := range v {
 			if !neverSet(item) {
@@ -486,8 +498,17 @@ func neverSet(v any) bool {
 	return false
 }
 
-// mispaired is whether v, sent for old, has a masked secret beside a text that
-// is not old's: the secret may be another client's.
+// isTextOrNumber is whether v may be a client id.
+func isTextOrNumber(v any) bool {
+	switch v.(type) {
+	case nil, bool, []any, map[string]any:
+		return false
+	}
+	return true
+}
+
+// mispaired is whether v, sent for old, has a masked secret beside a text or a
+// number that is not old's: the secret may be another client's.
 func mispaired(v, old any) bool {
 	if list, ok := v.([]any); ok {
 		oldList, _ := old.([]any)
@@ -507,7 +528,7 @@ func mispaired(v, old any) bool {
 			masked = true
 			continue
 		}
-		if _, isText := item.(string); isText && !same(item, oldGroup[k]) {
+		if isTextOrNumber(item) && fmt.Sprint(item) != fmt.Sprint(oldGroup[k]) && !same(item, oldGroup[k]) {
 			changed = true
 		}
 		if mispaired(item, oldGroup[k]) {
