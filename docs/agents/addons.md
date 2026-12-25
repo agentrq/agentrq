@@ -94,6 +94,9 @@ are in agentrq-pro.
   and any other relative link is drawn as dead text on purpose.
 - **A `linkPaths` entry's `mark` names a key of `LINK_MARKS`**, never a
   path of its own: the panel draws only the marks core holds.
+- **An add-on with an account id in any column needs an `AccountIDReset`
+  hook**, which runs once, at start, before Build; one not linked then moves
+  its rows by `Host.AccountIDResets`, and what it keeps in `Files` always.
 - **An add-on with a `user_id` column needs an `AccountDeleted` hook, and one
   with an email address an `AccountDeleting` hook**: core deletes only its own
   tables, the person was told all their data goes, and by `AccountDeleted` the

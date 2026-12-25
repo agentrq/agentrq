@@ -276,6 +276,7 @@ type Repository interface {
 	RecordForkFolder(ctx context.Context, workspaceID, machineID, userID int64) error
 	ForkFolderMachines(ctx context.Context, workspaceID, userID int64) ([]int64, error)
 	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
+	ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error)
 	WorkspaceNamesByID(ctx context.Context, ids []int64, userID int64) (map[int64]string, error)
 	UpdateSessionState(ctx context.Context, id, machineID int64, status string, exitCode *int, endedAt *time.Time, restored bool) error
 	RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error
@@ -857,6 +858,13 @@ func revokeSupervisorID(tx *gorm.DB, id, userID int64) error {
 // first.
 func (r *repository) ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
 	out := []model.WorkspaceIDReset{}
+	err := r.conn(ctx).Where("reset_at >= ?", since).Order("reset_at asc, old_id asc").Find(&out).Error
+	return out, err
+}
+
+// ListAccountIDResets lists the account id resets since since, oldest first.
+func (r *repository) ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error) {
+	out := []model.AccountIDReset{}
 	err := r.conn(ctx).Where("reset_at >= ?", since).Order("reset_at asc, old_id asc").Find(&out).Error
 	return out, err
 }

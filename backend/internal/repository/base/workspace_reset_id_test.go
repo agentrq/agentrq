@@ -320,3 +320,17 @@ func TestResetWorkspaceID_ASecondResetMovesEveryRowToo(t *testing.T) {
 func resetTables() []any {
 	return append([]any{}, workspaceIDTables...)
 }
+
+// The accounts' reset log is read since a moment, oldest first.
+func TestListAccountIDResets(t *testing.T) {
+	db, repo := hooked(t, &hookRec{})
+	for _, r := range []model.AccountIDReset{{OldID: 7, NewID: 1, ResetAt: dbT0.Add(time.Hour)}, {OldID: 8, NewID: 1, ResetAt: dbT0}, {OldID: 9, NewID: 1, ResetAt: dbT0.Add(-time.Hour)}} {
+		if err := db.Create(&r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := repo.ListAccountIDResets(context.Background(), dbT0)
+	if err != nil || len(got) != 2 || got[0].OldID != 8 || got[1].OldID != 7 || got[1].NewID != 1 {
+		t.Fatalf("resets %+v, %v", got, err)
+	}
+}
