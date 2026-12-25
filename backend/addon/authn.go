@@ -177,7 +177,7 @@ type SignInRefusal struct {
 	// Reason is a fixed code for the audit line, such as email_unverified.
 	Reason string
 	// Code is what the login page says, one of its own: signInExpired,
-	// licenseUserLimit, noAccountInRegion, googleEmailUnverified,
+	// signInFailed (any other failure), licenseUserLimit, noAccountInRegion, googleEmailUnverified,
 	// githubEmailUnverified or oauth2EmailUnverified. It says nothing for
 	// another.
 	Code string

@@ -80,6 +80,7 @@ describe('loginErrorMessage', () => {
     expect(loginErrorMessage('googleEmailUnverified')).toBe('Verify your email address with Google, then sign in again.')
     expect(loginErrorMessage('oauth2EmailUnverified')).toBe('Verify your email address with the sign-in provider, then sign in again.')
     expect(loginErrorMessage('signInExpired')).toBe("This sign-in can't be finished: it took too long, or wasn't started on this page. Start again.")
+    expect(loginErrorMessage('signInFailed')).toBe('Sign-in failed. Try again.')
   })
 
   it.each([

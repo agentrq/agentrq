@@ -65,6 +65,7 @@ const LOGIN_ERRORS = {
   licenseUserLimit: "This server's license has no room for another account. Ask the server's admin.",
   oauth2EmailUnverified: 'Verify your email address with the sign-in provider, then sign in again.',
   signInExpired: "This sign-in can't be finished: it took too long, or wasn't started on this page. Start again.",
+  signInFailed: 'Sign-in failed. Try again.',
   [SIGN_IN_UNAVAILABLE]: "The server can't check who is signed in right now. You may still be signed in: open the page again in a moment.",
 }
 
