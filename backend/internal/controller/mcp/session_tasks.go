@@ -92,8 +92,12 @@ func (ps *WorkspaceServer) startedByReply(ctx context.Context, req *mcp.CallTool
 	}
 }
 
-// idle reports whether a session has no task open but t.
+// idle reports whether a session has no task open but t, which is no other
+// agent's. Nobody knows of one whose agent is not known.
 func (ps *WorkspaceServer) idle(ctx context.Context, sessID string, t entity.Task) bool {
+	if ps.sessionClient(sessID) == nil || t.ChosenAgentID != 0 && !ps.names(sessID, t) {
+		return false
+	}
 	_, keeps := ps.keepsTask(ctx, sessID)
 	return !keeps && !ps.maybeOnAnother(ctx, sessID, t)
 }
@@ -113,21 +117,21 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 	ps.sessionTasksMu.RLock()
 	taken := slices.Clone(ps.sessionTaken[sessID])
 	ps.sessionTasksMu.RUnlock()
-	if len(taken) == 0 {
-		return ps.surelyStillOn(ctx, sessID, t)
-	}
-	i := slices.IndexFunc(taken, func(k takenTask) bool { return k.id == t.ID })
-	if i < 0 || !taken[i].stillHas(t) {
-		return false
-	}
-	// Back on an earlier one, it may still run something for a later one.
-	for _, later := range taken[i+1:] {
-		on, err := ps.getTask(ctx, later.id)
-		if err != nil && !errors.Is(err, entity.ErrNotFound) || err == nil && later.stillHas(on) {
+	// The last one it still has is what runs: back on an earlier one, it may
+	// still run something for the later. One parked as blocked counts too.
+	for _, k := range slices.Backward(taken) {
+		on, err := t, error(nil)
+		if k.id != t.ID {
+			on, err = ps.getTask(ctx, k.id)
+		}
+		if err != nil && !errors.Is(err, entity.ErrNotFound) {
 			return false
 		}
+		if err == nil && k.stillHas(on) {
+			return k.id == t.ID
+		}
 	}
-	return true
+	return ps.surelyStillOn(ctx, sessID, t)
 }
 
 // allowsAllRequest is allowsAll for a request already filed.
@@ -141,8 +145,8 @@ func (ps *WorkspaceServer) allowsAllRequest(ctx context.Context, requestID strin
 	return ps.allowsAll(ctx, ps.askedBy(requestID), p, t)
 }
 
-// surelyStillOn reports whether a session that set no task ongoing, as after a
-// reconnect or a restart, can only be on t: t is ongoing, names its agent, and
+// surelyStillOn reports whether a session that has no open task it set ongoing,
+// as after a reconnect or a restart, can only be on t: t is ongoing, names its agent, and
 // is the only such task, and no other session of that agent is attached.
 // Without it a run left on allow-all would stop to ask after every restart.
 func (ps *WorkspaceServer) surelyStillOn(ctx context.Context, sessID string, t entity.Task) bool {
@@ -227,6 +231,14 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 		return
 	}
 	ps.offerSessionTask(ctx, sessID, t, false)
+}
+
+// claimNext names the agent on the next task it was handed when several are
+// attached, or the poller would give the task to another before it is started.
+func (ps *WorkspaceServer) claimNext(ctx context.Context, sessID string, t entity.Task) {
+	if len(ps.Agents()) > 1 {
+		ps.nameTaskAgent(ctx, t.ID, 0, ps.sessionClient(sessID))
+	}
 }
 
 // offerSessionTask gives a session whose own task is not open one that passed

@@ -2379,6 +2379,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		header = "Next assigned task:"
 
 		// Not started yet: an agent still on a task is only looking ahead.
+		ps.claimNext(ctx, sessionIDOf(req), task)
 		ps.offerSessionTask(ctx, sessionIDOf(req), task, false)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
@@ -2922,6 +2923,17 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 
 	if !ok && !ps.restoreMovingRequest(ctx, taskID, requestID) {
 		return fmt.Errorf("unknown request ID (expired): %s", requestID)
+	}
+
+	// An answer already given and not delivered yet stands: allow-all must not
+	// turn a person's deny into an allow.
+	if origin == verdictAutomatic {
+		ps.undeliveredVerdictsMu.RLock()
+		_, answered := ps.undeliveredVerdicts[requestID]
+		ps.undeliveredVerdictsMu.RUnlock()
+		if answered {
+			return fmt.Errorf("request already answered: %s", requestID)
+		}
 	}
 
 	var okTask bool
