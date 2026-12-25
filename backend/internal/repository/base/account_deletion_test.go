@@ -45,6 +45,7 @@ var notTheAccounts = map[string]string{
 	"AppAdmin":                "the server's",
 	"AppAdminOIDC":            "the server's",
 	"AccountDeletion":         "what refuses a deleted account's tokens; its id only",
+	"RootAccount":             "when root was made; root is never deleted",
 	"AccountIDReset":          "tokens of the old id are refused with the account by it",
 	"MCPClient":               "names every account shares",
 	"Agent":                   "names every account shares",

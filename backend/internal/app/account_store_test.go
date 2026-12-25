@@ -255,6 +255,22 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 		return names
 	}
 	want := []string{"mine", model.SupervisorWorkspaceName}
+	// cacheKey is root's name where servers meet: never another server's root's.
+	var cacheKey string
+	sameKey := func(a *App) {
+		t.Helper()
+		code, body := signedIn(t, a, rootaccount.ID, "GET", "/api/v1/auth/user", nil)
+		var user struct{ CacheKey string }
+		if err := json.Unmarshal([]byte(body), &user); code != 200 || err != nil || user.CacheKey == "" {
+			t.Fatalf("root's GET /auth/user = %d %s", code, body)
+		}
+		if cacheKey == "" {
+			cacheKey = user.CacheKey
+		}
+		if user.CacheKey != cacheKey {
+			t.Errorf("root's cache key is %s, was %s", user.CacheKey, cacheKey)
+		}
+	}
 
 	var ada, bob int64
 	during(false, func(a *App) {
@@ -262,6 +278,7 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 		if code, body := signedIn(t, a, rootaccount.ID, http.MethodPost, "/api/v1/workspaces", map[string]any{"workspace": map[string]any{"name": "mine"}}); code != 201 {
 			t.Fatalf("create a workspace: %d %s", code, body)
 		}
+		sameKey(a)
 		for email, id := range map[string]*int64{"ada@example.com": &ada, "bob@example.com": &bob} {
 			if res := p.signIn(t, a, email); !signedInTo(res) {
 				t.Fatalf("%s: %d %s", email, res.Code, res.Body)
@@ -282,6 +299,7 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 		if got := workspaces(a); !slices.Equal(got, want) {
 			t.Errorf("root's workspaces after the move: %v, want %v", got, want)
 		}
+		sameKey(a)
 		if res := p.signIn(t, a, "ada@example.com"); !signedInTo(res) {
 			t.Errorf("Ada after the move: %d %s", res.Code, res.Body)
 		}
@@ -302,9 +320,7 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 			if got := workspaces(a); !slices.Equal(got, want) {
 				t.Errorf("root's workspaces with the add-on off: %v, want %v", got, want)
 			}
-			if code, body := signedIn(t, a, rootaccount.ID, "GET", "/api/v1/auth/user", nil); code != 200 {
-				t.Errorf("root's GET /auth/user = %d %s", code, body)
-			}
+			sameKey(a)
 			if code, body := signedIn(t, a, rootaccount.ID, http.MethodDelete, "/api/v1/account", map[string]any{"confirmation": "DELETE ALL MY DATA"}); code < 400 {
 				t.Errorf("root deleted its account: %d %s", code, body)
 			}

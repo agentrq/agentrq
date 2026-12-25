@@ -48,6 +48,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/app"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -335,14 +336,17 @@ func (s *Server) Host(name string) addon.Host {
 func (s *Server) DB() *gorm.DB { return s.db }
 
 // AddUser makes an account, its address name@example.com, wherever the server
-// keeps them. It is a row and no sign-up: no hook runs. Root's account, 1, is
-// there already on a server whose accounts an add-on keeps.
+// keeps them. It is a row and no sign-up: no hook runs. Where an add-on keeps
+// the accounts, addon.RootAccountID makes root's, with root's own address.
 func (s *Server) AddUser(id int64, name string) {
 	s.t.Helper()
 	store, err := accounts.Choose(s.db, s.accounts)
 	s.must(err)
-	now := time.Now()
-	s.must(store.Create(s.db, addon.Account{ID: id, Name: name, Email: strings.ToLower(name) + "@example.com", CreatedAt: now, UpdatedAt: now}))
+	now, email := time.Now(), strings.ToLower(name)+"@example.com"
+	if s.accounts != nil && id == addon.RootAccountID {
+		email = rootaccount.Email
+	}
+	s.must(store.Create(s.db, addon.Account{ID: id, Name: name, Email: email, CreatedAt: now, UpdatedAt: now}))
 }
 
 // AddWorkspace makes a workspace of the account's.

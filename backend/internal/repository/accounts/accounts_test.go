@@ -87,7 +87,7 @@ func TestStoresPassOnAFailure(t *testing.T) {
 	for name, s := range map[string]addon.Accounts{"users": Users(), "add-on": WithRoot(addontest.Accounts{})} {
 		_, get := s.Get(db, 5)
 		_, list := s.List(db, []int64{1, 5})
-		_, count := s.CountEmails(db, []string{rootaccount.Email, "a"})
+		_, count := s.CountEmails(db, []string{"a"})
 		for what, err := range map[string]error{"Get": get, "List": list, "CountEmails": count, "Lock": s.Lock(db, 5), "Create": s.Create(db, addon.Account{ID: 5})} {
 			if err == nil || errors.Is(err, addon.ErrNotFound) {
 				t.Errorf("%s %s with no table: %v, want the database's error", name, what, err)
@@ -96,59 +96,134 @@ func TestStoresPassOnAFailure(t *testing.T) {
 	}
 }
 
-// Root is account 1 whatever the store holds, and takes no seat of it.
+// Root is account 1 whatever the store holds, once it is made, and takes no
+// seat of it.
 func TestRootAccount(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *gorm.DB) {
-		must(t, errors.Join(addontest.Accounts{}.Migrate(db), db.AutoMigrate(&model.ServerRegion{})))
+		must(t, errors.Join(addontest.Accounts{}.Migrate(db), db.AutoMigrate(&model.RootAccount{})))
 		kept := WithRoot(addontest.Accounts{})
 		must(t, kept.Create(db, addon.Account{ID: 5, Email: "ada@example.com"}))
-		for name, tc := range map[string]struct {
-			s      addon.Accounts
-			others int64
-		}{"add-on": {kept, 1}, "root only": {RootOnly(), 0}} {
-			for how, read := range map[string]func() (addon.Account, error){
-				"Get":         func() (addon.Account, error) { return tc.s.Get(db, addon.RootAccountID) },
-				"ByEmail":     func() (addon.Account, error) { return tc.s.ByEmail(db, rootaccount.Email) },
-				"ByEmailFold": func() (addon.Account, error) { return tc.s.ByEmailFold(db, "ROOT@agentrq.local") },
-			} {
-				if a, err := read(); err != nil || a.ID != 1 || a.Email != rootaccount.Email || a.Name != rootaccount.Name || !a.CreatedAt.IsZero() || a.DeletedAt != nil {
-					t.Errorf("%s, %s: %+v, %v", name, how, a, err)
+		made := time.Date(2026, 1, 2, 3, 4, 5, 678000, time.UTC)
+		for _, there := range []bool{false, true} {
+			if there {
+				must(t, kept.Create(db, addon.Account{ID: 1, Email: rootaccount.Email, Name: "x", CreatedAt: made}))
+				if err := kept.Create(db, addon.Account{ID: 1, Email: rootaccount.Email}); err == nil {
+					t.Error("root was made twice")
 				}
 			}
-			as, err := tc.s.List(db, []int64{1, 5})
-			if err != nil || int64(len(as)) != tc.others+1 || as[len(as)-1].ID != 1 {
-				t.Errorf("%s, List: %+v, %v", name, as, err)
+			var roots int64
+			if there {
+				roots = 1
 			}
-			if as, err := tc.s.List(db, []int64{1}); err != nil || len(as) != 1 {
-				t.Errorf("%s, List of root: %+v, %v", name, as, err)
-			}
-			if n, err := tc.s.Count(db); err != nil || n != tc.others {
-				t.Errorf("%s, Count: %d, %v", name, n, err)
-			}
-			if n, err := tc.s.CountEmails(db, []string{rootaccount.Email, "ada@example.com"}); err != nil || n != tc.others+1 {
-				t.Errorf("%s, CountEmails: %d, %v", name, n, err)
-			}
-			if n, err := tc.s.CountEmails(db, []string{rootaccount.Email}); err != nil || n != 1 {
-				t.Errorf("%s, CountEmails of root: %d, %v", name, n, err)
-			}
-			at := time.Now()
-			for what, err := range map[string]error{
-				"Create by id":             tc.s.Create(db, addon.Account{ID: 1, Email: "x"}),
-				"Create by address":        tc.s.Create(db, addon.Account{ID: 9, Email: "Root@AgentRQ.local"}),
-				"UpdateProfile":            tc.s.UpdateProfile(db, addon.Account{ID: 1, Email: "x"}),
-				"UpdateProfile to address": tc.s.UpdateProfile(db, addon.Account{ID: 5, Email: rootaccount.Email}),
-				"MarkDeleted":              tc.s.MarkDeleted(db, addon.Account{ID: 1, DeletedAt: &at}),
-			} {
-				if !errors.Is(err, ErrRootAccount) {
-					t.Errorf("%s, %s: %v, want ErrRootAccount", name, what, err)
+			for name, tc := range map[string]struct {
+				s      addon.Accounts
+				others int64
+			}{"add-on": {kept, 1}, "root only": {RootOnly(), 0}} {
+				name = fmt.Sprintf("%s, root made %v", name, there)
+				for how, read := range map[string]func() (addon.Account, error){
+					"Get":         func() (addon.Account, error) { return tc.s.Get(db, addon.RootAccountID) },
+					"ByEmail":     func() (addon.Account, error) { return tc.s.ByEmail(db, rootaccount.Email) },
+					"ByEmailFold": func() (addon.Account, error) { return tc.s.ByEmailFold(db, "ROOT@agentrq.local") },
+				} {
+					a, err := read()
+					if !there {
+						if !errors.Is(err, addon.ErrNotFound) {
+							t.Errorf("%s, %s: %+v, %v, want ErrNotFound", name, how, a, err)
+						}
+						continue
+					}
+					if err != nil || a.ID != 1 || a.Email != rootaccount.Email || a.Name != rootaccount.Name || !a.CreatedAt.Equal(made) || a.DeletedAt != nil {
+						t.Errorf("%s, %s: %+v, %v", name, how, a, err)
+					}
+				}
+				if as, err := tc.s.List(db, []int64{1, 5}); err != nil || int64(len(as)) != tc.others+roots {
+					t.Errorf("%s, List: %+v, %v", name, as, err)
+				}
+				if n, err := tc.s.Count(db); err != nil || n != tc.others {
+					t.Errorf("%s, Count: %d, %v", name, n, err)
+				}
+				if n, err := tc.s.CountEmails(db, []string{rootaccount.Email, "ada@example.com"}); err != nil || n != tc.others+roots {
+					t.Errorf("%s, CountEmails: %d, %v", name, n, err)
+				}
+				if n, err := tc.s.CountEmails(db, []string{rootaccount.Email}); err != nil || n != roots {
+					t.Errorf("%s, CountEmails of root: %d, %v", name, n, err)
+				}
+				at := time.Now()
+				for what, err := range map[string]error{
+					"Create by id":             tc.s.Create(db, addon.Account{ID: 1, Email: "x"}),
+					"Create by address":        tc.s.Create(db, addon.Account{ID: 9, Email: rootaccount.Email}),
+					"Create by another case":   tc.s.Create(db, addon.Account{ID: 1, Email: "Root@AgentRQ.local"}),
+					"UpdateProfile":            tc.s.UpdateProfile(db, addon.Account{ID: 1, Email: "x"}),
+					"UpdateProfile to address": tc.s.UpdateProfile(db, addon.Account{ID: 5, Email: rootaccount.Email}),
+					"MarkDeleted":              tc.s.MarkDeleted(db, addon.Account{ID: 1, DeletedAt: &at}),
+				} {
+					if !errors.Is(err, ErrRootAccount) {
+						t.Errorf("%s, %s: %v, want ErrRootAccount", name, what, err)
+					}
+				}
+				if _, err := tc.s.Deleted(db, 1); !errors.Is(err, addon.ErrNotFound) {
+					t.Errorf("%s, Deleted of root: %v", name, err)
+				}
+				if err := db.Transaction(func(tx *gorm.DB) error { return tc.s.Lock(tx, 1) }); (err == nil) != there || err != nil && !errors.Is(err, addon.ErrNotFound) {
+					t.Errorf("%s, Lock of root: %v", name, err)
 				}
 			}
-			if _, err := tc.s.Deleted(db, 1); !errors.Is(err, addon.ErrNotFound) {
-				t.Errorf("%s, Deleted of root: %v", name, err)
+		}
+	})
+	db := emptySQLite(t) // with no table
+	_, get := RootOnly().Get(db, 1)
+	_, list := RootOnly().List(db, []int64{1})
+	_, count := RootOnly().CountEmails(db, []string{rootaccount.Email})
+	for what, err := range map[string]error{"Get": get, "List": list, "CountEmails": count} {
+		if err == nil || errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("%s with no table: %v, want the database's error", what, err)
+		}
+	}
+}
+
+// Root was made when its row in the users table says, once that is gone too;
+// where nothing says, when a start finds it has a workspace, once.
+func TestRecordRoot(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		must(t, db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.RootAccount{}))
+		at := func() time.Time {
+			t.Helper()
+			must(t, RecordRoot(db))
+			a, err := RootOnly().Get(db, 1)
+			if err != nil && !errors.Is(err, addon.ErrNotFound) {
+				t.Fatal(err)
 			}
-			if err := db.Transaction(func(tx *gorm.DB) error { return tc.s.Lock(tx, 1) }); err != nil {
-				t.Errorf("%s, Lock of root: %v", name, err)
+			return a.CreatedAt
+		}
+		if got := at(); !got.IsZero() {
+			t.Errorf("no root, made %v", got)
+		}
+		made := time.Date(2026, 1, 2, 3, 4, 5, 678000, time.UTC)
+		must(t, Users().Create(db, addon.Account{ID: 1, Email: rootaccount.Email, CreatedAt: made}))
+		for range 2 {
+			if got := at(); !got.Equal(made) {
+				t.Errorf("made %v, want %v", got, made)
 			}
+		}
+		made = made.Add(time.Hour)
+		must(t, db.Model(&model.User{}).Where("id = 1").UpdateColumn("created_at", made).Error)
+		if got := at(); !got.Equal(made) {
+			t.Errorf("the row's time is %v, recorded %v", made, got)
+		}
+		must(t, db.Migrator().DropTable(&model.User{}))
+		if got := at(); !got.Equal(made) {
+			t.Errorf("with the table gone %v, want %v", got, made)
+		}
+
+		must(t, db.Where("id = 1").Delete(&model.RootAccount{}).Error)
+		must(t, db.Create(&model.Workspace{ID: 8, UserID: 5}).Error)
+		if got := at(); !got.IsZero() {
+			t.Errorf("only somebody else has a workspace, root made %v", got)
+		}
+		must(t, db.Create(&model.Workspace{ID: 9, UserID: 1}).Error)
+		first := at()
+		if again := at(); first.IsZero() || !again.Equal(first) {
+			t.Errorf("made %v, then %v", first, again)
 		}
 	})
 }
@@ -245,7 +320,7 @@ func TestAFailedReadIsNotAMissingTable(t *testing.T) {
 	_, choose := Choose(db, nil)
 	_, anyone := Any(db)
 	_, root := MoveRoot(db)
-	for what, err := range map[string]error{"Choose": choose, "Any": anyone, "MoveRoot": root, "Migrate": Migrate(db)} {
+	for what, err := range map[string]error{"Choose": choose, "Any": anyone, "MoveRoot": root, "Migrate": Migrate(db), "RecordRoot": RecordRoot(db)} {
 		if err == nil {
 			t.Errorf("%s on a closed database worked", what)
 		}

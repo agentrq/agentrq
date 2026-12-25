@@ -416,6 +416,7 @@ func TestAnAddOnKeepsTheAccounts(t *testing.T) {
 			if status, body := s.Call(alice, "GET", "/auth/user", ""); status != http.StatusOK {
 				t.Errorf("Alice is answered %d %s", status, body)
 			}
+			s.AddUser(addon.RootAccountID, "Root")
 			ctx, h := context.Background(), s.Host("probe")
 			people, err := h.Users(ctx, []int64{addon.RootAccountID, alice, 5})
 			if err != nil || len(people) != 2 {
