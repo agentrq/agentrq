@@ -221,6 +221,8 @@ docker run -d \
 
 ## Google OAuth2 Setup
 
+> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+
 This is required for user authentication. Follow these steps:
 
 1. Go to [Google Cloud Console → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials)
