@@ -173,3 +173,27 @@ func TestLeftTurnsAreClosedLater(t *testing.T) {
 	startAgent(t, rec).ready(rec, `{"sessionId":"s1"}`)
 	rec.wait(t, func() bool { return rec.leftClosed == 1 })
 }
+
+// A bridge that gave its turn up names the connection that still holds it, which
+// is ended at once, so that the task is carried on here rather than waited for.
+func TestConnectionWithNoOfferEndsTheOneBefore(t *testing.T) {
+	rec := &recorder{}
+	a := askingMidTurn(t, rec, true)
+	a.drop()
+	b := a.again()
+	b.control(`{"agentrqBridge":"turn","connectionId":"` + a.connID + `"}`)
+	b.answer(b.expect("initialize"), string(fixture(t, "initialize.response.json")))
+	rec.gone(t)
+	for {
+		if m := b.next(); m.Method == "session/prompt" {
+			break // carried on
+		} else if len(m.ID) > 0 && m.Method != "" {
+			b.answer(m, `{"sessionId":"old-1"}`)
+		}
+	}
+	rec.read(func() {
+		if len(rec.replies) != 0 {
+			t.Fatalf("posted %q, want no word of the move", rec.replies)
+		}
+	})
+}

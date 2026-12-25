@@ -104,6 +104,11 @@ func (e *engineV1) takeOver() bool {
 	case <-time.After(e.lim.turnOffer):
 	case <-e.c.Done():
 	}
+	if h := e.c.hub; h != nil && offer.ConnectionID != "" {
+		// Offered or not, a turn the bridge's last connection still holds here is
+		// this one's now: to take over, or to carry on.
+		h.supersede(e.c, offer.ConnectionID)
+	}
 	if offer.Turn == "" {
 		e.decideOffer("")
 		return false
@@ -155,9 +160,6 @@ func (e *engineV1) claim(offer control) (*takenTurn, error) {
 	taskID := taskIDOf(offer.TaskID)
 	if taskID == 0 || offer.SessionID == "" {
 		return nil, errBadOffer
-	}
-	if h := e.c.hub; h != nil {
-		h.supersede(e.c, offer.ConnectionID)
 	}
 	kept, ok := e.keptSession(e.ctx, taskID)
 	if !ok || kept.SessionID != offer.SessionID {
