@@ -676,8 +676,18 @@ func TestAnUnlicensedSignInAddOnLetsRootInAlone(t *testing.T) {
 	if status, _ := s.Call(0, http.MethodGet, "/auth/github/login", ""); status != http.StatusUnauthorized {
 		t.Errorf("the server's own provider: %d", status)
 	}
-	if _, text := s.Call(0, http.MethodGet, "/auth/config", ""); !strings.Contains(text, `"githubLoginEnabled":false`) || !strings.Contains(text, `"rootLoginEnabled":true`) {
+	if _, text := s.Call(0, http.MethodGet, "/auth/config", ""); !strings.Contains(text, `"githubLoginEnabled":false`) || !strings.Contains(text, `"rootLoginEnabled":true`) || !strings.Contains(text, `"addOnSignInOff":true`) {
 		t.Errorf("the login page is told %s", text)
+	}
+	// The start log says why, and what to do.
+	var license, root bool
+	for _, l := range s.Log() {
+		msg, _ := l["message"].(string)
+		license = license || l["addon"] == sso.Name && strings.Contains(msg, "the server's license does not cover it")
+		root = root || l["addon"] == sso.Name && strings.Contains(msg, "only root can sign in")
+	}
+	if !license || !root {
+		t.Errorf("the start log names the license: %v, and that only root signs in: %v", license, root)
 	}
 	b := s.Browser()
 	res, err := b.Post(Origin+"/api/v1/auth/root/login", "application/json", strings.NewReader(rootSignIn))
@@ -696,13 +706,14 @@ func TestTheLoginPageOffersTheAddOnsProviders(t *testing.T) {
 		Root   bool `json:"rootLoginEnabled"`
 		Google bool `json:"googleLoginEnabled"`
 		AddOn  bool `json:"addOnSignIn"`
+		Off    bool `json:"addOnSignInOff"`
 		GitHub bool `json:"githubLoginEnabled"`
 		Others []struct {
 			ID, Name, IconURL string
 		} `json:"oauth2Providers"`
 	}
 	if _, text := s.Call(0, http.MethodGet, "/auth/config", ""); json.Unmarshal([]byte(text), &page) != nil ||
-		!page.Root || !page.Google || !page.AddOn || page.GitHub || len(page.Others) != 1 || page.Others[0].ID != "acme" {
+		!page.Root || !page.Google || !page.AddOn || page.Off || page.GitHub || len(page.Others) != 1 || page.Others[0].ID != "acme" {
 		t.Errorf("the login page is told %s", text)
 	}
 	for _, path := range []string{"/auth/github/login", "/auth/github/callback", "/auth/oauth2/acme/login"} {

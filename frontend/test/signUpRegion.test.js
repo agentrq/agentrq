@@ -425,6 +425,20 @@ describe('the sign-in providers', () => {
     expect(google(await open('/login', { googleLoginEnabled: false, rootLoginEnabled: true, addOnSignIn: true }))).toBe(0)
   })
 
+  it('says why only root can sign in while the sign-in add-on is not running', async () => {
+    const off = (el) => el.querySelector('[data-test="sign-in-off"]')
+    const config = { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [], addOnSignIn: true }
+    for (const rootLoginEnabled of [true, false]) {
+      const el = await open('/login', { ...config, rootLoginEnabled, addOnSignInOff: true })
+      expect(text(off(el))).toContain("the add-on that signs people in is on, but it isn't running")
+      expect(el.querySelector('[data-test="no-sign-in"]')).toBeNull()
+      app.unmount()
+    }
+    expect(off(await open('/login', { ...config, rootLoginEnabled: true, addOnSignInOff: false }))).toBeNull()
+    app.unmount()
+    expect(off(await open('/admin/login', { ...config, addOnSignInOff: true }))).toBeNull()
+  })
+
   it('says so when the server offers no way to sign in', async () => {
     const el = await open('/login', { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [] })
     expect(text(el.querySelector('[data-test="no-sign-in"]'))).toBe('No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.')

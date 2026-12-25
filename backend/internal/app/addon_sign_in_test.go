@@ -102,15 +102,15 @@ func TestOneAddOnSignsPeopleIn(t *testing.T) {
 // sign-in would let in whom it keeps out.
 func TestAddOnAuthn(t *testing.T) {
 	withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: true, Build: probeBuild}, addon.AddOn{Name: "teams", Block: "teams", Build: probeBuild})
-	if a := addOnAuthn(addOnsOn(t, "teams"), []builtAddOn{{name: "teams"}}); a != nil {
+	if a, off := addOnAuthn(addOnsOn(t, "teams"), []builtAddOn{{name: "teams"}}); a != nil || off {
 		t.Error("an add-on that is off signs people in")
 	}
 	running := wholeAuthn()
-	if a := addOnAuthn(addOnsOn(t, "sso"), []builtAddOn{{name: "teams"}, {name: "sso", parts: addon.Parts{Authn: running}}}); a != running {
+	if a, off := addOnAuthn(addOnsOn(t, "sso"), []builtAddOn{{name: "teams"}, {name: "sso", parts: addon.Parts{Authn: running}}}); a != running || off {
 		t.Error("the add-on that runs does not sign people in")
 	}
-	closed := addOnAuthn(addOnsOn(t, "sso", "teams"), []builtAddOn{{name: "teams"}})
-	if closed == nil {
+	closed, off := addOnAuthn(addOnsOn(t, "sso", "teams"), []builtAddOn{{name: "teams"}})
+	if closed == nil || !off {
 		t.Fatal("the server signs people in for an add-on that does not run")
 	}
 	if page := closed.LoginPage(context.Background()); page.Google || page.GitHub || page.Providers != nil {

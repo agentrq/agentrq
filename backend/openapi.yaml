@@ -77,6 +77,9 @@ paths:
                   addOnSignIn:
                     type: boolean
                     description: An add-on signs people in, in place of the server's own providers. Its Google button stays while root sign-in is on.
+                  addOnSignInOff:
+                    type: boolean
+                    description: That add-on is on but not running, for want of its license or of an add-on it needs, so only root can sign in.
                   basePath:
                     type: string
                     description: Path prefix the app is served under, if any.

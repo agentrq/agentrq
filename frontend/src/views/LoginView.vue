@@ -108,7 +108,11 @@
 
             <p v-if="signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}</p>
 
-            <p v-if="noSignIn" data-test="no-sign-in" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
+            <p v-if="!admin && addOnSignInOff" data-test="sign-in-off" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
+              Only root can sign in right now: the add-on that signs people in is on, but it isn't running. Ask this server's admin to check it.
+            </p>
+
+            <p v-else-if="noSignIn" data-test="no-sign-in" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
               No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.
             </p>
 
@@ -231,6 +235,7 @@ const redirect = computed(() => loginRedirect(rawRedirect, window.location.origi
 const rootLoginEnabled = ref(false)
 // An add-on signs people in, whose Google button stays beside root's form.
 const addOnSignIn = ref(false)
+const addOnSignInOff = ref(false)
 const githubLoginEnabled = ref(false)
 // Shown unless the server says Google has no client: an older one says nothing.
 const googleLoginEnabled = ref(true)
@@ -346,6 +351,7 @@ onMounted(async () => {
     const res = await fetch(`${API_BASE_URL}/auth/config`)
     const data = await res.json()
     addOnSignIn.value = data?.addOnSignIn === true
+    addOnSignInOff.value = data?.addOnSignInOff === true
     if (data && typeof data.rootLoginEnabled === 'boolean') {
       rootLoginEnabled.value = data.rootLoginEnabled
     }

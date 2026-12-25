@@ -344,7 +344,7 @@ func callback(c fiber.Ctx) error {
   Slack in a workspace of theirs, go on working after the person is kept out,
   until they are disconnected.
 - While the add-on is on but does not run, without its license or an add-on it
-  needs, only root can sign in. The server's own providers come back when an
+  needs, only root can sign in, and the login page and the start log say why. The server's own providers come back when an
   admin turns the add-on off.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token

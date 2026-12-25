@@ -545,7 +545,7 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	// One check of a session for every reader of its cookie.
-	signInAddOn := addOnAuthn(cfg.ConfigSvc, addOns)
+	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns)
 	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
@@ -907,6 +907,7 @@ func New(cfg Config) (*App, error) {
 		TokenSvc:         tokenSvc,
 		Authn:            authn,
 		AddOnAuthn:       signInAddOn,
+		AddOnSignInOff:   signInOff,
 		MCPManager:       mcpManager,
 		MachineRegistry:  machineRegistry,
 		EventBus:         bus,

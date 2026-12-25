@@ -62,7 +62,10 @@ type (
 		// AddOnAuthn is the add-on that signs people in, in place of Google,
 		// GitHub and OAuth2Logins; nil, those do.
 		AddOnAuthn *addon.Authn
-		MCPManager *mcpctrl.Manager
+		// AddOnSignInOff is that add-on on but not running: only root signs in,
+		// and the login page says why.
+		AddOnSignInOff bool
+		MCPManager     *mcpctrl.Manager
 		// ClusterStatus is cluster mode as it is in effect here, for the
 		// admin; nil unless cluster mode is on, when its route is absent.
 		ClusterStatus clusterstatus.Controller
@@ -164,6 +167,7 @@ type (
 		// loginPageWait is the constant's in a test, which need not wait.
 		loginPageWait    time.Duration
 		addOnAuthn       *addon.Authn
+		addOnSignInOff   bool
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry
@@ -227,6 +231,7 @@ func New(p Params) (Handler, error) {
 		tokenSvc:         p.TokenSvc,
 		authn:            p.Authn,
 		addOnAuthn:       p.AddOnAuthn,
+		addOnSignInOff:   p.AddOnSignInOff,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
@@ -665,8 +670,9 @@ func (h *handler) authConfig() fiber.Handler {
 			"googleLoginEnabled": page.Google,
 			"oauth2Providers":    oauth2LoginViews(page.Providers),
 			// Root sign-in hides the server's own Google button, not an add-on's.
-			"addOnSignIn": h.addOnAuthn != nil,
-			"basePath":    h.basePath,
+			"addOnSignIn":    h.addOnAuthn != nil,
+			"addOnSignInOff": h.addOnSignInOff,
+			"basePath":       h.basePath,
 			// Never null, so the login page can read it as a list.
 			"allowedRedirectDomains": append([]string{}, h.redirectDomains...),
 			// The regions there are, and this server's own: [] and "" with none.
