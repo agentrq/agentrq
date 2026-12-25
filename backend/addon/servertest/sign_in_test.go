@@ -67,6 +67,8 @@ type signer struct {
 	out map[int64]bool
 	// down is how it fails to answer.
 	down error
+	// unlicensed is one that is on but does not run.
+	unlicensed bool
 	// push is told of each push notification sent to pushHost.
 	push chan struct{}
 	// asked is how often it was asked about each session token.
@@ -93,6 +95,9 @@ func (g *signer) askedAbout(token string) int {
 
 func (g *signer) addOn() addon.AddOn {
 	return addon.AddOn{Name: "signer", Block: "signer", SignsIn: true, Build: func(h addon.Host) (addon.Parts, error) {
+		if g.unlicensed {
+			return addon.Parts{}, addon.ErrNotLicensed
+		}
 		g.host = h
 		return addon.Parts{
 			Authn: &addon.Authn{Routes: g.routes, Authenticate: g.authenticate, LoginPage: func(context.Context) addon.LoginPage {
@@ -590,13 +595,11 @@ func TestAPersonKeptOutLosesTheirSession(t *testing.T) {
 		t.Errorf("a refresh after it: %d", got)
 	}
 
-	// Another site's page sends no cookies, and must not remove them either.
-	r := httptest.NewRequest(http.MethodPost, Origin+"/api/v1/auth/logout", nil)
-	r.Header.Set("Sec-Fetch-Site", "cross-site")
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, r)
-	if w.Code != http.StatusForbidden || w.Header().Get("Set-Cookie") != "" {
-		t.Errorf("signed out by another site: %d %v", w.Code, w.Header())
+	// Another site's form sends no cookies, and must not remove them either.
+	res, err := s.Browser().Post(Origin+"/api/v1/auth/logout", "application/x-www-form-urlencoded", nil)
+	s.must(err)
+	if res.StatusCode != http.StatusForbidden || res.Header.Get("Set-Cookie") != "" {
+		t.Errorf("signed out by another site: %d %v", res.StatusCode, res.Header)
 	}
 }
 
@@ -689,12 +692,40 @@ func TestAPersonKeptOutLosesWhatTheyHaveOpen(t *testing.T) {
 // A person kept out is told nothing more of what their agents do, by push or by
 // email, and still is while the add-on only fails.
 func TestAPersonKeptOutIsSentNothing(t *testing.T) {
+	g := &signer{email: "alice@example.com"}
+	told := g.telling(t)
+	if mailed, pushed := told("first", 10*time.Second); !mailed || !pushed {
+		t.Fatalf("someone signed in: mailed %v, pushed %v", mailed, pushed)
+	}
+	g.keepOut(nil, alice)
+	if mailed, pushed := told("second", time.Second); mailed || pushed {
+		t.Errorf("someone kept out: mailed %v, pushed %v", mailed, pushed)
+	}
+	g.keepOut(io.ErrUnexpectedEOF)
+	if mailed, pushed := told("third", 10*time.Second); !mailed || !pushed {
+		t.Errorf("while the add-on fails: mailed %v, pushed %v", mailed, pushed)
+	}
+}
+
+// An add-on on but not running has kept nobody out: agents that wait on their
+// owners still say so.
+func TestAnUnlicensedSignInAddOnSilencesNobody(t *testing.T) {
+	told := (&signer{unlicensed: true}).telling(t)
+	if mailed, pushed := told("approve this", 10*time.Second); !mailed || !pushed {
+		t.Errorf("mailed %v, pushed %v", mailed, pushed)
+	}
+}
+
+// telling starts a server that emails and pushes to Alice, and answers whether
+// a task Alice's agent makes reaches Alice, each way.
+func (g *signer) telling(t *testing.T) func(title string, wait time.Duration) (mailed, pushed bool) {
+	t.Helper()
 	private, public, err := webpush.GenerateVAPIDKeys()
 	if err != nil {
 		t.Fatal(err)
 	}
 	mails, port := mailbox(t)
-	g := &signer{email: "alice@example.com", push: make(chan struct{}, 10)}
+	g.push = make(chan struct{}, 10)
 	s := g.start(t, map[string]string{
 		"smtp":    fmt.Sprintf("{enabled: true, host: 127.0.0.1, port: %d, username: u, password: p, from: hi@example.com}", port),
 		"webPush": fmt.Sprintf("{vapidPublicKey: %s, vapidPrivateKey: %s, subscriber: hi@example.com}", public, private),
@@ -708,8 +739,7 @@ func TestAPersonKeptOutIsSentNothing(t *testing.T) {
 	}).Error)
 
 	agent := s.Agent(alice, api)
-	// told is whether a task the agent makes reaches its owner, both ways.
-	told := func(title string, wait time.Duration) (mailed, pushed bool) {
+	return func(title string, wait time.Duration) (mailed, pushed bool) {
 		t.Helper()
 		if text, refused := agent.Tool("task", "create", map[string]any{"title": title, "body": "b"}); refused {
 			t.Fatalf("%s: %s", title, text)
@@ -726,17 +756,6 @@ func TestAPersonKeptOutIsSentNothing(t *testing.T) {
 			}
 		}
 		return mailed, pushed
-	}
-	if mailed, pushed := told("first", 10*time.Second); !mailed || !pushed {
-		t.Fatalf("someone signed in: mailed %v, pushed %v", mailed, pushed)
-	}
-	g.keepOut(nil, alice)
-	if mailed, pushed := told("second", time.Second); mailed || pushed {
-		t.Errorf("someone kept out: mailed %v, pushed %v", mailed, pushed)
-	}
-	g.keepOut(io.ErrUnexpectedEOF)
-	if mailed, pushed := told("third", 10*time.Second); !mailed || !pushed {
-		t.Errorf("while the add-on fails: mailed %v, pushed %v", mailed, pushed)
 	}
 }
 
@@ -790,8 +809,7 @@ func mailbox(t *testing.T) (mails <-chan string, port int) {
 // While the add-on that signs people in is on but unlicensed, the server's own
 // providers do not come back: only root is let in.
 func TestAnUnlicensedSignInAddOnLetsRootInAlone(t *testing.T) {
-	sso := (&signer{}).addOn()
-	sso.Build = func(addon.Host) (addon.Parts, error) { return addon.Parts{}, addon.ErrNotLicensed }
+	sso := (&signer{unlicensed: true}).addOn()
 	s := Start(t, Options{AddOns: []addon.AddOn{sso}, Config: map[string]string{
 		"auth": "github: {clientId: own-id, clientSecret: own-secret}\nrootAccessToken: " + rootToken + "\nrootLoginEnabled: true",
 	}})

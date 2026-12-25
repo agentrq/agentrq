@@ -58,10 +58,11 @@ func (h *handler) registerAddOnAuthRoutes(r fiber.Router) {
 	r.Get("/user", h.authMiddleware(), h.getAuthenticatedUser())
 	// Open to all, so the cookies always go: of a person the add-on refuses or
 	// cannot answer about, and of one whose access token has expired.
-	// But not from another site's page, whose request carries no cookie and
-	// would still remove them.
+	// But not to another site's form, which carries no cookie and would still
+	// remove them. A form always names its content type and the app's request
+	// has none; Sec-Fetch-Site is not sent over plain HTTP.
 	r.Post("/logout", func(c fiber.Ctx) error {
-		if c.Get("Sec-Fetch-Site") == "cross-site" {
+		if c.Get(fiber.HeaderContentType) != "" {
 			return c.SendStatus(fiber.StatusForbidden)
 		}
 		return c.Next()
