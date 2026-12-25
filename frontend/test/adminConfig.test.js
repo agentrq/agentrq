@@ -742,6 +742,8 @@ describe('AdminConfigView sign-in providers', () => {
     const label = 'Root login enabled'
     expect([...el.querySelectorAll('label, span, p')].some((n) => n.textContent.trim() === label)).toBe(true)
     expect(q(el, 'config-sign-in-moves').textContent).toContain(`turn on ${label}, under Auth on the admin config page`)
+    // Its default is public, and the admin page and root sign-in both need one.
+    expect(q(el, 'config-sign-in-moves').textContent).toContain('Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first')
   })
 
   // The server logs the same words at each start.
