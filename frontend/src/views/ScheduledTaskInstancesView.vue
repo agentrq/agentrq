@@ -67,7 +67,7 @@
                     <button type="button" @click.stop="copyTaskBodyText"
                             class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-colors p-0.5 rounded" title="Copy raw text">
                       <svg v-if="!taskBodyCopied" class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-                      <CopiedIcon v-else class="w-2.5 h-2.5 text-green-500" />
+                      <CopiedIcon v-else class="w-2.5 h-2.5 text-gray-900 dark:text-white" />
                     </button>
                     <button type="button" @click.stop="isDescriptionCollapsed = true"
                             class="text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-colors p-0.5 rounded ml-1" title="Collapse details">

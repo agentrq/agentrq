@@ -20,7 +20,7 @@
             :class="['absolute right-0 flex items-center px-3', wrap ? 'top-px h-10' : 'inset-y-0']"
             class="text-gray-400 dark:text-zinc-500 hover:text-gray-900 dark:hover:text-white transition-colors">
       <svg v-if="!copied" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-      <CopiedIcon v-else class="w-4 h-4 text-green-500" />
+      <CopiedIcon v-else class="w-4 h-4 text-gray-900 dark:text-white" />
     </button>
   </div>
 </template>

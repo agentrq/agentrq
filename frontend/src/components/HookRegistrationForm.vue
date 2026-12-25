@@ -229,7 +229,7 @@ const INLINE_BUTTON = 'inline-flex items-center justify-center gap-1.5 px-3 text
                     @click="generate(input)">Generate</button>
                   <button v-if="values[input.name]" type="button" :data-test="`reg-copy-${input.name}`" :class="INLINE_BUTTON" class="flex-1 sm:flex-none py-2.5 min-w-[5.5rem]"
                     @click="copySecret(input)">
-                    <CopiedIcon v-if="copied === input.name" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <CopiedIcon v-if="copied === input.name" class="w-3.5 h-3.5 text-gray-900 dark:text-white" />
                     <span aria-live="polite">{{ copied === input.name ? 'Copied' : 'Copy' }}</span>
                   </button>
                 </div>
