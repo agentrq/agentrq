@@ -6,9 +6,11 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 
 	zlog "github.com/rs/zerolog/log"
@@ -92,7 +94,11 @@ func migrateSchema(conn *gorm.DB) error {
 	if err := renameHistoryColumns(conn); err != nil {
 		return err
 	}
-	if err := conn.AutoMigrate(migratedModels()...); err != nil {
+	if err := accounts.Migrate(conn); err != nil {
+		return err
+	}
+	others := slices.DeleteFunc(migratedModels(), func(m any) bool { _, users := m.(*model.User); return users })
+	if err := conn.AutoMigrate(others...); err != nil {
 		return err
 	}
 	if err := handOverTeamSkills(conn); err != nil {

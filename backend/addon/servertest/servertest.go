@@ -48,6 +48,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/app"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
@@ -85,6 +86,8 @@ type Server struct {
 	hosts   map[string]addon.Host
 	db      *gorm.DB
 	tokens  auth.TokenService
+	// accounts is the store of the add-on that keeps the accounts, if any.
+	accounts addon.Accounts
 	// outside are the hosts of the world the server reaches, by name.
 	outside map[string]http.Handler
 
@@ -158,7 +161,11 @@ func (s *Server) ownRegistry(all []addon.AddOn) {
 		build := a.Build
 		a.Build = func(h addon.Host) (addon.Parts, error) {
 			s.hosts[a.Name] = h
-			return build(h)
+			parts, err := build(h)
+			if parts.Accounts != nil {
+				s.accounts = parts.Accounts
+			}
+			return parts, err
 		}
 		own[i] = a
 	}
@@ -327,10 +334,15 @@ func (s *Server) Host(name string) addon.Host {
 // DB is the server's database.
 func (s *Server) DB() *gorm.DB { return s.db }
 
-// AddUser makes an account, its address name@example.com.
+// AddUser makes an account, its address name@example.com, wherever the server
+// keeps them. It is a row and no sign-up: no hook runs. Root's account, 1, is
+// there already on a server whose accounts an add-on keeps.
 func (s *Server) AddUser(id int64, name string) {
 	s.t.Helper()
-	s.must(s.db.Create(&model.User{ID: id, Name: name, Email: strings.ToLower(name) + "@example.com"}).Error)
+	store, err := accounts.Choose(s.db, s.accounts)
+	s.must(err)
+	now := time.Now()
+	s.must(store.Create(s.db, addon.Account{ID: id, Name: name, Email: strings.ToLower(name) + "@example.com", CreatedAt: now, UpdatedAt: now}))
 }
 
 // AddWorkspace makes a workspace of the account's.

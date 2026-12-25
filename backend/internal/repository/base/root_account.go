@@ -16,11 +16,12 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 )
 
 // ErrRootIDTaken stops a start on a database where another account has
 // root's id, which no server gives out.
-const ErrRootIDTaken err = "account id 1 is the root account's, but another account in the users table has it: give that account another id, or restore a backup, before starting"
+const ErrRootIDTaken = accounts.ErrRootIDTaken
 
 // namesAccount is whether a column holds an account's id, by its name. A
 // test fails on an id column that neither this nor its own list knows.
@@ -52,25 +53,11 @@ func NamesAccounts(conn *gorm.DB, models []any) (bool, error) {
 func MoveRootAccount(conn *gorm.DB) error {
 	ctx, done := addon.WithAfterCommit(conn.Statement.Context)
 	err := conn.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var first, root []model.User
-		// Unscoped: a deleted account keeps its id.
-		if err := tx.Unscoped().Where("id = ?", rootaccount.ID).Limit(1).Find(&first).Error; err != nil {
+		oldID, err := accounts.MoveRoot(tx)
+		if err != nil || oldID == 0 {
 			return err
 		}
-		if len(first) > 0 {
-			if first[0].Email != rootaccount.Email {
-				return ErrRootIDTaken
-			}
-			return nil
-		}
-		if err := tx.Where("email = ?", rootaccount.Email).Limit(1).Find(&root).Error; err != nil || len(root) == 0 {
-			return err
-		}
-		oldID := root[0].ID
 		zlog.Info().Int64("from", oldID).Int64("to", rootaccount.ID).Msg("migrate: moving the root account to its fixed id; an instance of an older version that still runs must be stopped, as what it writes for root is lost")
-		if err := tx.Model(&model.User{}).Where("id = ?", oldID).UpdateColumn("id", rootaccount.ID).Error; err != nil {
-			return err
-		}
 		if err := moveAccountRows(tx, model.Migrated(), oldID, rootaccount.ID); err != nil {
 			return err
 		}

@@ -6,14 +6,18 @@ package crud
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_avatar "github.com/agentrq/agentrq/backend/internal/service/mocks/avatar"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
@@ -289,6 +293,24 @@ func TestFindOrCreateUser_Avatars(t *testing.T) {
 		}
 	})
 
+	t.Run("an account that is not made leaves no copy", func(t *testing.T) {
+		e, avatars := newAvatarTestController(t)
+		gone := &deletes{}
+		e.controller.(*controller).avatarStorage = gone
+		copied, full := "https://cdn.example/"+storage.AvatarPrefix(testUserID)+"0123456789abcdef.png", errors.New("disk full")
+		e.repo.EXPECT().FindUserByEmail(gomock.Any(), req.Email).Return(model.User{}, base.ErrNotFound)
+		e.idgen.EXPECT().NextID().Return(testUserID)
+		avatars.EXPECT().Mirror(gomock.Any(), testUserID, req.Picture, "").Return(copied, nil)
+		e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).Return(model.User{}, full)
+
+		if _, err := e.controller.FindOrCreateUser(context.Background(), req); !errors.Is(err, full) {
+			t.Fatalf("err = %v", err)
+		}
+		if want := []string{storage.AvatarPrefix(testUserID) + "0123456789abcdef.png"}; !slices.Equal(gone.keys, want) {
+			t.Errorf("removed %v, want %v", gone.keys, want)
+		}
+	})
+
 	t.Run("a new user is created with the kept copy", func(t *testing.T) {
 		e, avatars := newAvatarTestController(t)
 		e.repo.EXPECT().FindUserByEmail(gomock.Any(), req.Email).Return(model.User{}, base.ErrNotFound)
@@ -335,4 +357,46 @@ func TestFindOrCreateUser_Avatars(t *testing.T) {
 			t.Fatalf("FindOrCreateUser returned %v", err)
 		}
 	})
+}
+
+// Where root's account is no row, nothing creates it, so its sign-in makes
+// the workspace a sign-up makes, when it has none.
+func TestFindOrCreateUser_RootWithNoRow(t *testing.T) {
+	boom := errors.New("boom")
+	req := entity.FindOrCreateUserRequest{Email: rootaccount.Email, Name: rootaccount.Name, Root: true}
+	row := model.User{ID: rootaccount.ID, Email: rootaccount.Email, Name: rootaccount.Name}
+	for name, tc := range map[string]struct {
+		row     model.User
+		has     []model.Workspace
+		listErr error
+		makes   bool
+		makeErr error
+		want    error
+	}{
+		"a row of its own":     {row: model.User{ID: rootaccount.ID, Email: rootaccount.Email, Name: rootaccount.Name, CreatedAt: time.Now()}},
+		"with a workspace":     {row: row, has: []model.Workspace{{ID: 5}}},
+		"with none":            {row: row, makes: true},
+		"none, and no writes":  {row: row, makes: true, makeErr: boom, want: boom},
+		"the list cannot read": {row: row, listErr: boom, want: boom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			e.repo.EXPECT().FindUserByEmail(gomock.Any(), req.Email).Return(tc.row, nil)
+			if tc.row.CreatedAt.IsZero() {
+				e.repo.EXPECT().ListWorkspaces(gomock.Any(), rootaccount.ID, true).Return(tc.has, tc.listErr)
+			}
+			if tc.makes {
+				e.idgen.EXPECT().NextID().Return(int64(99))
+				e.repo.EXPECT().CreateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, w model.Workspace) (model.Workspace, error) {
+					if w.UserID != rootaccount.ID || w.Name != model.SupervisorWorkspaceName || w.CreatedAt.IsZero() {
+						t.Errorf("made %+v", w)
+					}
+					return w, tc.makeErr
+				})
+			}
+			if _, err := e.controller.FindOrCreateUser(context.Background(), req); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
 }

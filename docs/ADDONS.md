@@ -87,7 +87,10 @@ func init() {
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures (a picture an add-on reads from `users` itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
-    `Seats`, the license's user limit and the accounts taken.
+    `Seats`, the license's user limit and the accounts taken. They answer from
+    wherever the accounts are kept: read them there, never from the `users`
+    table, and once the server runs, not in `Build`, when the add-on that keeps
+    them may not be built yet.
   - `LockAccounts`, every account held as it is until a transaction ends, on
     all instances, for an add-on that moves them (`Parts.Accounts`).
   - `Hooks`, every registered add-on's hooks, each kind running theirs in
@@ -223,8 +226,12 @@ func init() {
     To take over the accounts a server has, `Build` opens a transaction, calls
     `Host.LockAccounts` in it first, copies `addon.AccountsTable` with every id
     as it is, the deleted accounts too and root's row left out, then drops that
-    table. When the table is not there, they are moved already. Once dropped it
-    is never made again: with the add-on off, only root can sign in.
+    table. When the table is not there, they are moved already. The server
+    refuses to start while an add-on keeps the accounts and that table is still
+    there, on a new database too. Once dropped it is never made again: with the
+    add-on off, only root can sign in. In a cluster, stop the other instances
+    before the start that moves them: one still running reads the table that
+    is gone, and fails until it restarts.
   - `Messages`, each message saved on a task: a reply, an edit, or a card
     updated in place, which carries only the card.
   - `WorkspaceTools` and `SupervisorTools`, MCP tools on every workspace's
@@ -336,7 +343,10 @@ These are for an add-on's tests:
 
 - `backend/addon/addontest` makes the server's own tables in a test database,
   for a test of the add-on's queries. The test makes the add-on's, and those
-  of an add-on it reads.
+  of an add-on it reads. `addontest.CheckAccounts` fails a test where a
+  `Parts.Accounts` is not what `addon.Accounts` says, and
+  `addontest.AccountsAddOn` is an add-on that keeps the accounts: turn it on in
+  a `servertest` server to see yours work with the `users` table gone.
 - `backend/addon/servertest` starts the whole server in the test, with the
   add-ons it names on, for a test of what the server answers:
 

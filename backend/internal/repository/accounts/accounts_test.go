@@ -1,0 +1,385 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package accounts
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+)
+
+func open(t *testing.T, d gorm.Dialector) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(d, &gorm.Config{TranslateError: true, Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	return db
+}
+
+// eachDB runs fn on an empty SQLite file and, when AGENTRQ_TEST_POSTGRES_DSN
+// names a Postgres, on an empty database of it.
+func eachDB(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
+	t.Helper()
+	t.Run("sqlite", func(t *testing.T) { fn(t, emptySQLite(t)) })
+	dsn := os.Getenv("AGENTRQ_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		return
+	}
+	t.Run("postgres", func(t *testing.T) {
+		admin := open(t, postgres.Open(dsn))
+		name := fmt.Sprintf("accounts_%d", time.Now().UnixNano())
+		must(t, admin.Exec("CREATE DATABASE "+name).Error)
+		t.Cleanup(func() { admin.Exec("DROP DATABASE " + name + " WITH (FORCE)") })
+		fn(t, open(t, postgres.Open(dsn+" dbname="+name)))
+	})
+}
+
+func emptySQLite(t *testing.T) *gorm.DB {
+	t.Helper()
+	return open(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"))
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every store with rows is what addon.Accounts says, an add-on's with root's
+// account around it too.
+func TestStores(t *testing.T) {
+	for name, s := range map[string]addon.Accounts{"users": Users(), "add-on": addontest.Accounts{}, "add-on with root": WithRoot(addontest.Accounts{})} {
+		t.Run(name, func(t *testing.T) {
+			eachDB(t, func(t *testing.T, db *gorm.DB) {
+				must(t, errors.Join(db.AutoMigrate(&model.User{}), addontest.Accounts{}.Migrate(db)))
+				addontest.CheckAccounts(t, db, s)
+			})
+		})
+	}
+}
+
+func TestStoresPassOnAFailure(t *testing.T) {
+	db := emptySQLite(t) // no table of either
+	for name, s := range map[string]addon.Accounts{"users": Users(), "add-on": WithRoot(addontest.Accounts{})} {
+		_, get := s.Get(db, 5)
+		_, list := s.List(db, []int64{1, 5})
+		_, count := s.CountEmails(db, []string{rootaccount.Email, "a"})
+		for what, err := range map[string]error{"Get": get, "List": list, "CountEmails": count, "Lock": s.Lock(db, 5), "Create": s.Create(db, addon.Account{ID: 5})} {
+			if err == nil || errors.Is(err, addon.ErrNotFound) {
+				t.Errorf("%s %s with no table: %v, want the database's error", name, what, err)
+			}
+		}
+	}
+}
+
+// Root is account 1 whatever the store holds, and takes no seat of it.
+func TestRootAccount(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		must(t, errors.Join(addontest.Accounts{}.Migrate(db), db.AutoMigrate(&model.ServerRegion{})))
+		kept := WithRoot(addontest.Accounts{})
+		must(t, kept.Create(db, addon.Account{ID: 5, Email: "ada@example.com"}))
+		for name, tc := range map[string]struct {
+			s      addon.Accounts
+			others int64
+		}{"add-on": {kept, 1}, "root only": {RootOnly(), 0}} {
+			for how, read := range map[string]func() (addon.Account, error){
+				"Get":         func() (addon.Account, error) { return tc.s.Get(db, addon.RootAccountID) },
+				"ByEmail":     func() (addon.Account, error) { return tc.s.ByEmail(db, rootaccount.Email) },
+				"ByEmailFold": func() (addon.Account, error) { return tc.s.ByEmailFold(db, "ROOT@agentrq.local") },
+			} {
+				if a, err := read(); err != nil || a.ID != 1 || a.Email != rootaccount.Email || a.Name != rootaccount.Name || !a.CreatedAt.IsZero() || a.DeletedAt != nil {
+					t.Errorf("%s, %s: %+v, %v", name, how, a, err)
+				}
+			}
+			as, err := tc.s.List(db, []int64{1, 5})
+			if err != nil || int64(len(as)) != tc.others+1 || as[len(as)-1].ID != 1 {
+				t.Errorf("%s, List: %+v, %v", name, as, err)
+			}
+			if as, err := tc.s.List(db, []int64{1}); err != nil || len(as) != 1 {
+				t.Errorf("%s, List of root: %+v, %v", name, as, err)
+			}
+			if n, err := tc.s.Count(db); err != nil || n != tc.others {
+				t.Errorf("%s, Count: %d, %v", name, n, err)
+			}
+			if n, err := tc.s.CountEmails(db, []string{rootaccount.Email, "ada@example.com"}); err != nil || n != tc.others+1 {
+				t.Errorf("%s, CountEmails: %d, %v", name, n, err)
+			}
+			if n, err := tc.s.CountEmails(db, []string{rootaccount.Email}); err != nil || n != 1 {
+				t.Errorf("%s, CountEmails of root: %d, %v", name, n, err)
+			}
+			at := time.Now()
+			for what, err := range map[string]error{
+				"Create by id":             tc.s.Create(db, addon.Account{ID: 1, Email: "x"}),
+				"Create by address":        tc.s.Create(db, addon.Account{ID: 9, Email: "Root@AgentRQ.local"}),
+				"UpdateProfile":            tc.s.UpdateProfile(db, addon.Account{ID: 1, Email: "x"}),
+				"UpdateProfile to address": tc.s.UpdateProfile(db, addon.Account{ID: 5, Email: rootaccount.Email}),
+				"MarkDeleted":              tc.s.MarkDeleted(db, addon.Account{ID: 1, DeletedAt: &at}),
+			} {
+				if !errors.Is(err, ErrRootAccount) {
+					t.Errorf("%s, %s: %v, want ErrRootAccount", name, what, err)
+				}
+			}
+			if _, err := tc.s.Deleted(db, 1); !errors.Is(err, addon.ErrNotFound) {
+				t.Errorf("%s, Deleted of root: %v", name, err)
+			}
+			if err := db.Transaction(func(tx *gorm.DB) error { return tc.s.Lock(tx, 1) }); err != nil {
+				t.Errorf("%s, Lock of root: %v", name, err)
+			}
+		}
+	})
+}
+
+// With the accounts moved and the add-on off, nobody but root is there, and
+// nobody can sign up.
+func TestRootOnly(t *testing.T) {
+	s, at := RootOnly(), time.Now()
+	_, get := s.Get(nil, 5)
+	_, byEmail := s.ByEmail(nil, "a")
+	_, byEmailFold := s.ByEmailFold(nil, "a")
+	_, deleted := s.Deleted(nil, 5)
+	for what, err := range map[string]error{
+		"Get": get, "ByEmail": byEmail, "ByEmailFold": byEmailFold, "Deleted": deleted, "Lock": s.Lock(nil, 5),
+		"UpdateProfile": s.UpdateProfile(nil, addon.Account{ID: 5}), "MarkDeleted": s.MarkDeleted(nil, addon.Account{ID: 5, DeletedAt: &at}),
+		"MarkCleared": s.MarkCleared(nil, addon.Account{ID: 5, ClearedAt: &at}),
+	} {
+		if !errors.Is(err, addon.ErrNotFound) {
+			t.Errorf("%s: %v, want ErrNotFound", what, err)
+		}
+	}
+	if err := s.Create(nil, addon.Account{ID: 5, Email: "a"}); !errors.Is(err, dataerr.ErrNoSignUp) {
+		t.Errorf("Create: %v, want ErrNoSignUp", err)
+	}
+	if as, err := s.DeletedSince(nil, time.Time{}); err != nil || len(as) != 0 {
+		t.Errorf("DeletedSince: %v, %v", as, err)
+	}
+}
+
+// A database from its first start to the day its accounts moved: which store
+// it has, and that the table is made once and never again.
+func TestChooseAndMigrate(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		kept := addontest.Accounts{}
+		is := func(when string, byAddOn, want addon.Accounts) {
+			t.Helper()
+			got, err := Choose(db, byAddOn)
+			if err != nil || got != want {
+				t.Errorf("%s: %#v, %v, want %#v", when, got, err, want)
+			}
+		}
+		any := func(when string, want bool) {
+			t.Helper()
+			if got, err := Any(db); err != nil || got != want {
+				t.Errorf("%s: anyone here = %v, %v", when, got, err)
+			}
+		}
+		for range 2 {
+			must(t, Migrate(db))
+			must(t, db.AutoMigrate(&model.Workspace{}, &model.ServerRegion{}))
+		}
+		is("a new server", nil, Users())
+		any("a new server", false)
+		if _, err := Choose(db, kept); !errors.Is(err, ErrNotMoved) {
+			t.Errorf("an add-on beside the table: %v, want ErrNotMoved", err)
+		}
+		must(t, Users().Create(db, addon.Account{ID: 1, Email: rootaccount.Email}))
+		at := time.Now().UTC().Truncate(time.Millisecond)
+		must(t, Users().Create(db, addon.Account{ID: 5, Email: "deleted-5", DeletedAt: &at}))
+		must(t, Users().Create(db, addon.Account{ID: 6, Email: "ada@example.com"}))
+		any("with accounts", true)
+
+		must(t, kept.Migrate(db))
+		must(t, addontest.MoveAccounts(db, Hold))
+		must(t, addontest.MoveAccounts(db, Hold))
+		must(t, Migrate(db))
+		if db.Migrator().HasTable(addon.AccountsTable) {
+			t.Error("the table an add-on dropped was made again")
+		}
+		is("after the move", kept, WithRoot(kept))
+		is("with the add-on off", nil, RootOnly())
+		if n, err := kept.Count(db); err != nil || n != 1 {
+			t.Errorf("accounts moved: %d, %v, want Ada's alone", n, err)
+		}
+		if a, err := kept.Deleted(db, 5); err != nil || !a.DeletedAt.Equal(at) {
+			t.Errorf("the deleted account moved: %+v, %v", a, err)
+		}
+		any("moved, with no workspace", false)
+		must(t, db.Create(&model.Workspace{ID: 1, UserID: 6}).Error)
+		any("moved, with a workspace", true)
+		if id, err := MoveRoot(db); id != 0 || err != nil {
+			t.Errorf("MoveRoot with no table: %d, %v", id, err)
+		}
+	})
+}
+
+// A database that does not answer is not one whose accounts moved: that would
+// leave everybody but root without one.
+func TestAFailedReadIsNotAMissingTable(t *testing.T) {
+	db := emptySQLite(t)
+	sqlDB, err := db.DB()
+	must(t, err)
+	must(t, sqlDB.Close())
+	_, choose := Choose(db, nil)
+	_, anyone := Any(db)
+	_, root := MoveRoot(db)
+	for what, err := range map[string]error{"Choose": choose, "Any": anyone, "MoveRoot": root, "Migrate": Migrate(db)} {
+		if err == nil {
+			t.Errorf("%s on a closed database worked", what)
+		}
+	}
+}
+
+func TestMoveRoot(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		must(t, db.AutoMigrate(&model.User{}))
+		is := func(when string, want int64) {
+			t.Helper()
+			if id, err := MoveRoot(db); err != nil || id != want {
+				t.Errorf("%s: %d, %v, want %d", when, id, err, want)
+			}
+		}
+		is("no root", 0)
+		must(t, Users().Create(db, addon.Account{ID: 77, Email: rootaccount.Email}))
+		is("root with another id", 77)
+		is("root moved", 0)
+		must(t, db.Model(&model.User{}).Where("id = 1").UpdateColumn("email", "ada@example.com").Error)
+		if _, err := MoveRoot(db); !errors.Is(err, ErrRootIDTaken) {
+			t.Errorf("a taken id: %v", err)
+		}
+	})
+	db := emptySQLite(t)
+	must(t, db.Exec("CREATE TABLE users (id bigint)").Error)
+	if _, err := MoveRoot(db); err == nil {
+		t.Error("a table with no address was read")
+	}
+}
+
+// While an add-on holds the accounts no change to one lands, and it waits for
+// those under way; changes do not wait for each other.
+func TestHold(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}))
+		change := func(id int64) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				if err := Share(tx); err != nil {
+					return err
+				}
+				return Users().Create(tx, addon.Account{ID: id, Email: fmt.Sprint(id)})
+			})
+		}
+		waits := func(what string, run func() error, until func(started func()) error) {
+			t.Helper()
+			done := make(chan error, 1)
+			err := until(func() {
+				go func() { done <- run() }()
+				select {
+				case err := <-done:
+					t.Errorf("%s did not wait: %v", what, err)
+					done <- err
+				case <-time.After(300 * time.Millisecond):
+				}
+			})
+			must(t, err)
+			must(t, <-done)
+		}
+		waits("a sign-up behind the mover", func() error { return change(1) }, func(started func()) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				if err := Hold(tx); err != nil {
+					return err
+				}
+				started()
+				return nil
+			})
+		})
+		waits("the mover behind a sign-up", func() error { return db.Transaction(Hold) }, func(started func()) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				if err := Share(tx); err != nil {
+					return err
+				}
+				if err := Users().Create(tx, addon.Account{ID: 2, Email: "2"}); err != nil {
+					return err
+				}
+				started()
+				return nil
+			})
+		})
+		if db.Name() == "postgres" {
+			must(t, db.Transaction(func(tx *gorm.DB) error {
+				if err := Share(tx); err != nil {
+					return err
+				}
+				return change(3) // on another connection, beside this one
+			}))
+		}
+		var ids []int64
+		must(t, db.Model(&model.User{}).Order("id").Pluck("id", &ids).Error)
+		if !slices.Contains(ids, 1) || !slices.Contains(ids, 2) {
+			t.Errorf("accounts %v", ids)
+		}
+	})
+}
+
+func TestCurrent(t *testing.T) {
+	c := &Current{}
+	if c.Store() != Users() {
+		t.Errorf("before any is set: %#v", c.Store())
+	}
+	c.Set(RootOnly())
+	if c.Store() != RootOnly() {
+		t.Errorf("the one set: %#v", c.Store())
+	}
+}
+
+// What the add-on API says of root and of the table is what the server uses.
+func TestThePublicNames(t *testing.T) {
+	if addon.RootAccountID != rootaccount.ID {
+		t.Errorf("addon.RootAccountID is %d, the server's %d", addon.RootAccountID, rootaccount.ID)
+	}
+	db := emptySQLite(t)
+	must(t, db.AutoMigrate(&model.User{}))
+	if there, err := hasTable(db, addon.AccountsTable); err != nil || !there {
+		t.Errorf("addon.AccountsTable is no table of the server's: %v", err)
+	}
+}
+
+func TestModelsAndBack(t *testing.T) {
+	at := time.Now()
+	for _, a := range []addon.Account{{ID: 1, Email: "a", Name: "b", Picture: "c", CreatedAt: at, UpdatedAt: at}, {ID: 2, DeletedAt: &at, ClearedAt: &at}} {
+		back := FromModel(ToModel(a))
+		if back.DeletedAt != nil && a.DeletedAt != nil && back.DeletedAt.Equal(*a.DeletedAt) {
+			back.DeletedAt = a.DeletedAt
+		}
+		if back != a {
+			t.Errorf("%+v came back as %+v", a, back)
+		}
+	}
+}
+
+func TestErrors(t *testing.T) {
+	if ErrNotMoved.Error() != string(ErrNotMoved) {
+		t.Error(ErrNotMoved)
+	}
+}

@@ -10,17 +10,20 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/deletedaccounts"
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
+	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 )
 
-// newDeletedAccounts follows the deleted accounts, those there now read
-// before a request with one of their tokens is.
-func newDeletedAccounts(ctx context.Context, repo deletedaccounts.Repository) (deletedaccounts.Controller, error) {
-	c := deletedaccounts.New(deletedaccounts.Params{Repository: repo})
-	if err := c.Load(ctx); err != nil {
-		return nil, fmt.Errorf("deleted accounts: %w", err)
+// chooseAccounts sets the store the accounts are kept in: byAddOn, or the
+// server's own when no add-on keeps them.
+func chooseAccounts(ctx context.Context, db dbconn.DBConn, kept *accounts.Current, byAddOn addon.Accounts) error {
+	store, err := accounts.Choose(db.Conn(ctx).WithContext(ctx), byAddOn)
+	if err != nil {
+		return fmt.Errorf("accounts: %w", err)
 	}
-	return c, nil
+	kept.Set(store)
+	return nil
 }
 
 // closeAccount closes what this instance holds open for a deleted account:

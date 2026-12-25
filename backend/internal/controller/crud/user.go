@@ -97,6 +97,11 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 				Origin:       entity.OriginAPI,
 			})
 		}
+		if req.Root && u.CreatedAt.IsZero() {
+			if err := c.ensureRootWorkspace(ctx, u.ID); err != nil {
+				return nil, err
+			}
+		}
 
 		return &entity.FindOrCreateUserResponse{
 			User: entity.User{
@@ -153,6 +158,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 
 	created, err := c.repository.CreateUser(ctx, newUser)
 	if err != nil {
+		c.forgetPicture(id, picture, "")
 		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -181,6 +187,18 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 			Picture:   created.Picture,
 		},
 	}, nil
+}
+
+// ensureRootWorkspace makes the workspace a sign-up makes for root where its
+// account is no row, so nothing creates it: when root has none, archived ones
+// among them.
+func (c *controller) ensureRootWorkspace(ctx context.Context, userID int64) error {
+	has, err := c.repository.ListWorkspaces(ctx, userID, true)
+	if err != nil || len(has) > 0 {
+		return err
+	}
+	_, err = c.createSupervisorWorkspace(ctx, userID, time.Now())
+	return err
 }
 
 // forgetPicture removes the copy of a picture no longer the account's, when

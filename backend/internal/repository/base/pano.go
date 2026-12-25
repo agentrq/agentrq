@@ -15,6 +15,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -45,9 +46,12 @@ func (r *repository) GetPanoDoc(ctx context.Context, userID, id int64, now time.
 // next: a doc another writer got to first is ErrVersionConflict, one that is
 // gone ErrNotFound.
 func (r *repository) SavePanoDoc(ctx context.Context, d model.PanoDoc, create bool, add []model.PanoFile, drop []int64, links []model.PanoDocTask) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
 		if create {
 			if err := tx.Create(&d).Error; err != nil {
+				return err
+			}
+			if err := objectCreated(tx, addon.ObjectPano, d.ID, d.UserID); err != nil {
 				return err
 			}
 		} else {

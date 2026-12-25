@@ -30,6 +30,7 @@ import (
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -86,6 +87,8 @@ type addOnServices struct {
 	mailer smtp.Service
 	// names names the agents changes are put down to.
 	names addOnAgentNames
+	// accounts is where the accounts are kept.
+	accounts func() addon.Accounts
 	// storageDir holds each add-on's DataDir.
 	storageDir string
 	// tokenKey seals what the add-ons store.
@@ -146,11 +149,14 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		MailOn:      func() bool { return s.mailer != nil },
 		Users:       reads.Users,
 		UserByEmail: reads.UserByEmail,
-		LockUser:    lockUser,
-		Hooks:       base.Hooks(),
-		Seats:       reads.Seats,
-		Seal:        s.seal,
-		Open:        s.open,
+		LockUser: func(tx *gorm.DB, userID int64) error {
+			return s.accounts().Lock(tx, userID)
+		},
+		LockAccounts: accounts.Hold,
+		Hooks:        base.Hooks(),
+		Seats:        reads.Seats,
+		Seal:         s.seal,
+		Open:         s.open,
 		HTTPClient: func(o addon.HTTPOptions) *http.Client {
 			return egress.GuardedClient(o.Timeout, o.AllowPrivateNetworks)
 		},
@@ -471,15 +477,6 @@ func (s *addOnServices) mail(ctx context.Context, to, subject, body string) erro
 		return addon.ErrMailOff
 	}
 	return s.mailer.Send(ctx, smtp.SendRequest{To: []string{to}, Subject: subject, Body: body})
-}
-
-// lockUser holds an account's row until tx ends, as team code locks one.
-func lockUser(tx *gorm.DB, userID int64) error {
-	err := base.LockUser(tx, userID)
-	if errors.Is(err, base.ErrNotFound) {
-		return addon.ErrNotFound
-	}
-	return err
 }
 
 // seal encrypts a secret with the server's key, its nonce in front.

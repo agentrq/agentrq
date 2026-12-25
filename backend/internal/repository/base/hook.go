@@ -11,14 +11,24 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 // CreateHook stores a hook whose module is already in storage, and reports
 // false, storing nothing, when the account already has a hook of that name.
 func (r *repository) CreateHook(ctx context.Context, h model.Hook) (bool, error) {
-	res := r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&h)
-	return res.RowsAffected > 0, res.Error
+	created := false
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&h)
+		created = res.RowsAffected > 0
+		// A built-in is every account's, and no one's.
+		if res.Error != nil || !created || h.UserID == 0 {
+			return res.Error
+		}
+		return objectCreated(tx, addon.ObjectHook, h.ID, h.UserID)
+	})
+	return created && err == nil, err
 }
 
 // GetHook returns one of an account's hooks, or ErrNotFound. UserID 0 is a
@@ -85,7 +95,9 @@ func (r *repository) ListHookRegistrationRoutes(ctx context.Context, hookID int6
 
 // CreateHookRegistration stores a registration.
 func (r *repository) CreateHookRegistration(ctx context.Context, reg model.HookRegistration) error {
-	return r.conn(ctx).Create(&reg).Error
+	return r.create(ctx, &reg, func() addon.Object {
+		return addon.Object{Type: addon.ObjectHookRegistration, ID: reg.ID, UserID: reg.UserID}
+	})
 }
 
 // GetHookRegistration returns one of an account's registrations, or
