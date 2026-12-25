@@ -327,12 +327,12 @@ func TestTheFallbackWithAWorkspaceThatCannotBeRead(t *testing.T) {
 func TestALookedUpTaskNeverReplacesOneTakenUp(t *testing.T) {
 	b := newTaskBoard(t)
 	putOn(b.ps, "sess-agent", taskA)
-	b.ps.replaceSessionTask("sess-agent", 0, taskB)
+	b.ps.moveSession("sess-agent", sessionPlace{}, taskB)
 	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
 		t.Errorf("the session is on %d, want %d", id, taskA)
 	}
 	b.ps.takeUp("", entity.Task{ID: taskA})
-	b.ps.replaceSessionTask("", 0, taskA)
+	b.ps.moveSession("", sessionPlace{}, taskA)
 	if id, ok := sessionTask(b.ps, ""); ok {
 		t.Errorf("task %d is kept under the empty key", id)
 	}
@@ -888,14 +888,20 @@ func TestATaskTakenUpFromAnotherAgentKeepsItsSession(t *testing.T) {
 	b.wantAsked(t, taskA)
 }
 
-func TestAReplyInTheHumansTaskTheAgentTookUpMovesTheSession(t *testing.T) {
+// It may be a note as well as a return to it, so only setting it ongoing again
+// moves the session.
+func TestAReplyInTheHumansTaskTheAgentTookUpKeepsTheSession(t *testing.T) {
 	h := namedTask(taskB, "ongoing", "claude-code")
 	h.Assignee = "human"
 	b := boardBesideCodex(t, h, agentTask(taskA, "ongoing"))
 	b.setStatus(t, taskA, "ongoing")
 	b.replyTo(t, taskB)
 	b.runCommand(t)
-	b.wantAsked(t, taskB)
+	b.wantAsked(t, taskA)
+	b.setStatus(t, taskB, "ongoing")
+	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskB {
+		t.Errorf("the session is on %d, want %d", id, taskB)
+	}
 }
 
 // Looking up what an agent may be on holds nothing; a request that lands there
@@ -970,5 +976,44 @@ func TestClosingASideTaskAfterAReconnectKeepsTheOngoingOne(t *testing.T) {
 			b.runCommand(t)
 			b.wantAsked(t, tc.want)
 		}
+	}
+}
+
+// Closing the task a session is on leaves it there, even with an older one
+// ongoing that names its agent.
+func TestClosingItsOwnTaskNeverMovesASession(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskA, "ongoing"), namedTask(taskB, "ongoing", "claude-code"))
+	b.replyTo(t, taskA)
+	b.setStatus(t, taskA, "completed")
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// With its stream down an agent is not known, so a reply says nothing about a
+// task that names one.
+func TestAReplyWhileTheStreamIsDownKeepsTheSession(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskA, "ongoing"), namedTask(taskB, "ongoing", "codex"))
+	b.setStatus(t, taskA, "ongoing")
+	delete(b.ps.streaming, "sess-agent")
+	b.replyTo(t, taskB)
+	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
+		t.Errorf("the session is on %d, want %d", id, taskA)
+	}
+}
+
+// The agent reopens the task its session is on while a slower call, which read
+// it as closed, is still looking for another.
+func TestASlowCallNeverUndoesReopeningTheSameTask(t *testing.T) {
+	b := boardBesideCodex(t, agentTask(taskA, "completed"), agentTask(taskB, "ongoing"))
+	putOn(b.ps, "sess-agent", taskA)
+	list := b.ps.listTasks
+	b.ps.listTasks = func(ctx context.Context, f ListTasksFilter) ([]entity.Task, error) {
+		b.ps.listTasks = list
+		b.setStatus(t, taskA, "ongoing")
+		return list(ctx, f)
+	}
+	b.setStatus(t, taskB, "completed")
+	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
+		t.Errorf("the session is on %d, want %d", id, taskA)
 	}
 }

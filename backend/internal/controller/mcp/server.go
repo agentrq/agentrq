@@ -168,7 +168,8 @@ type WorkspaceServer struct {
 	sessionTasksMu       sync.RWMutex
 	sessionTasks         map[string]int64        // sessionID -> taskID
 	sessionGuesses       map[string]sessionGuess // sessionID -> the task its last request fell back to
-	sessionTookFrom      map[string]int64        // sessionID -> the agent its task named when taken up
+	sessionTakeUps       map[string]taskTakeUp   // sessionID -> how it took its task up, if it did
+	takeUps              uint64
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
