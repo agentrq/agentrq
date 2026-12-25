@@ -62,9 +62,10 @@ func (q *turnQueue) deliver(taskID int64, content string, attachments ...agentli
 	q.queue(delivery{taskID: taskID, content: content, attachments: attachments})
 }
 
-// carryOn queues a cut turn's carrying on, as deliver queues a message.
-func (q *turnQueue) carryOn(t agentlink.CutTurn, content string) {
-	q.queue(delivery{taskID: t.TaskID, content: content, cut: &t})
+// carryOn queues a cut turn's carrying on, as deliver queues a message. Its
+// prompt is made when it comes up; until then this tells it from a message.
+func (q *turnQueue) carryOn(t agentlink.CutTurn) {
+	q.queue(delivery{taskID: t.TaskID, content: "carry on", cut: &t})
 }
 
 func (q *turnQueue) queue(d delivery) {

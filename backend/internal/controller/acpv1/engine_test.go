@@ -72,6 +72,7 @@ type recorder struct {
 	turnMarks   []string            // "taskID|running", as turns were marked
 	cut         []agentlink.CutTurn // the turns marked running, as the store keeps them
 	taken       bool                // another link or server takes every carry-on first
+	taskErr     error               // CarryOnTask fails with it
 	cutErr      error               // CutAgentTurns fails with it
 	cutAsked    string              // the agent CutAgentTurns was asked about
 	drafts      []draftFrame
@@ -367,6 +368,10 @@ func (r *recorder) StartCarryOn(_ context.Context, t agentlink.CutTurn, at time.
 	}
 	r.cut[i].CarryOns, r.cut[i].CarriedOnAt = t.CarryOns+1, at
 	return true
+}
+
+func (r *recorder) CarryOnTask(_ context.Context, taskID int64) (string, error) {
+	return fmt.Sprintf("task %d as it is now", taskID), r.taskErr
 }
 
 func (r *recorder) RaiseCarryOns(_ context.Context, taskID int64, atLeast int) {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func TestCarryOn(t *testing.T) {
 		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
 		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
 		a.answer(a.expectParams("session/resume", `{"sessionId":"old-1","mcpServers":`+workspaceServers+`}`), `{}`)
-		p := a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+		p := a.expectPrompt("old-1", carriesOn)
 		a.chunk("old-1", "agent_message_chunk", "Back on it.")
 		a.answer(p, `{"stopReason":"end_turn"}`)
 		rec.wait(t, func() bool { return rec.ends(42) == 1 })
@@ -110,6 +111,12 @@ func (a *agent) expectPrompt(sessionID, text string) rpcMessage {
 	return m
 }
 
+// The prompts that carry task 42 on, in its session and in a new one.
+var (
+	carriesOn       = fmt.Sprintf(carryOnPrompt, b62(42), fmt.Sprintf(taskBelow, b62(42))) + "\n\ntask 42 as it is now"
+	carriesOnAfresh = fmt.Sprintf(carryOnAfreshPrompt, b62(42), fmt.Sprintf(taskBelow, b62(42))) + "\n\ntask 42 as it is now"
+)
+
 // back connects the agent again to the workspace rec keeps, as after a cut.
 func back(t *testing.T, rec *recorder) *agent {
 	t.Helper()
@@ -124,7 +131,7 @@ func carriedOn(t *testing.T, rec *recorder) (*agent, rpcMessage) {
 	t.Helper()
 	a := back(t, rec)
 	a.answer(a.expectParams("session/resume", `{"sessionId":"old-1","mcpServers":`+workspaceServers+`}`), `{}`)
-	return a, a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+	return a, a.expectPrompt("old-1", carriesOn)
 }
 
 func keptOld() map[int64]agentlink.Session {
@@ -191,7 +198,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 		a = back(t, rec)
 		a.quiet()
 		a.answer(a.expect("session/resume"), `{}`)
-		a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+		a.expectPrompt("old-1", carriesOn)
 	})
 
 	t.Run("one cut off by a move too often waits as well, and says why", func(t *testing.T) {
@@ -233,7 +240,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 				a.quiet()
 				rec.read(func() { c.mend(rec) })
 				a.answer(a.expect("session/resume"), `{}`)
-				a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+				a.expectPrompt("old-1", carriesOn)
 			})
 		}
 	})
@@ -251,7 +258,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 		a.fail(resume, codeNotFound, "session not found")
 		a.fail(a.expect("session/new"), codeInternalError, "no disk")
 		a.answer(a.expect("session/resume"), `{}`)
-		a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42)))
+		a.expectPrompt("old-1", carriesOn)
 	})
 
 	t.Run("one that another server took is left to it, footer and all", func(t *testing.T) {
@@ -294,7 +301,7 @@ func TestCarryOnWithoutItsSession(t *testing.T) {
 		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
 		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
 		a.fail(a.expect("session/resume"), codeNotFound, "session not found")
-		p := a.expectPrompt("idle-1", fmt.Sprintf(carryOnAfreshPrompt, b62(42)))
+		p := a.expectPrompt("idle-1", carriesOnAfresh)
 		a.answer(p, `{"stopReason":"end_turn"}`)
 		rec.wait(t, func() bool { return len(rec.cut) == 0 })
 		rec.read(func() {
@@ -307,7 +314,7 @@ func TestCarryOnWithoutItsSession(t *testing.T) {
 	t.Run("one with no session kept goes on in a new one too", func(t *testing.T) {
 		rec := &recorder{cut: cutOff(42)}
 		a := back(t, rec)
-		a.expectPrompt("idle-1", fmt.Sprintf(carryOnAfreshPrompt, b62(42)))
+		a.expectPrompt("idle-1", carriesOnAfresh)
 	})
 
 	t.Run("one that gets no session at all is told, and kept for the next connection", func(t *testing.T) {
@@ -324,4 +331,28 @@ func TestCarryOnWithoutItsSession(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestCarryOnWhenTheTaskCannotBeRead(t *testing.T) {
+	first := fmt.Sprintf(readTaskFirst, b62(42))
+	t.Run("in its session", func(t *testing.T) {
+		a := back(t, &recorder{cut: cutOff(42), kept: keptOld(), taskErr: errors.New("database unavailable")})
+		a.answer(a.expect("session/resume"), `{}`)
+		a.expectPrompt("old-1", fmt.Sprintf(carryOnPrompt, b62(42), first))
+	})
+	t.Run("in a new one", func(t *testing.T) {
+		a := back(t, &recorder{cut: cutOff(42), taskErr: errors.New("database unavailable")})
+		a.expectPrompt("idle-1", fmt.Sprintf(carryOnAfreshPrompt, b62(42), first))
+	})
+}
+
+// The workspace leaves notes out of what an agent carrying on is given, and
+// knows them by their first words.
+func TestNotesStartTheSame(t *testing.T) {
+	for _, n := range []string{noteRefusal, noteMaxTokens, noteMaxTurnRequests, noteUnknownPrefix, noteProcessExited, noteConnectionLost,
+		noteGatewayShutDown, noteErrorPrefix, noteLoggedOut, noteSessionEnded, noteMoved} {
+		if !strings.HasPrefix(n, agentlink.NotePrefix) {
+			t.Errorf("%q does not start with %q", n, agentlink.NotePrefix)
+		}
+	}
 }
