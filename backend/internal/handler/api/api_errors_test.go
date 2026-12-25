@@ -256,7 +256,7 @@ func TestRootLogin_RefusesAnotherSitesPageWithoutCountingIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			app := authPathApp(&handler{
 				rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{},
-				deployment: hosts.Deployment{Domain: "example.com", BaseURL: "https://app.example.com"},
+				deployment: hosts.Deployment{BaseURL: "http://192.168.1.10:3000"},
 			})
 			try := func(site, origin string) int {
 				req := httptest.NewRequest(http.MethodPost, "http://192.168.1.10:3000/auth/root/login", strings.NewReader(`{"rootToken":"s3cret"}`))

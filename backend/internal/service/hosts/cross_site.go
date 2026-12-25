@@ -12,23 +12,27 @@ import (
 
 // FromAnotherSite reports whether a post to host came from another site's
 // page, by its Sec-Fetch-Site and Origin headers. Browsers send the first to
-// HTTPS and localhost only. Without it the Origin is compared with host, but
-// not where host may be a proxy's name for the server (loopback, or one with
-// no dot): refusing there would refuse the server's own page.
+// HTTPS and localhost only. Without it the Origin is compared with host, where
+// host is one the web app is browsed at: any other, and localhost, may be a
+// proxy's name for the server, and refusing there would refuse its own page.
 func (d Deployment) FromAnotherSite(fetchSite, origin, host string) bool {
+	own := d.AppOrigins()
 	switch {
 	case fetchSite == "same-origin", fetchSite == "none", origin == "" && fetchSite == "":
 		return false
-	case slices.Contains(d.AppOrigins(), strings.ToLower(origin)):
+	case slices.Contains(own, strings.ToLower(origin)):
 		return false
 	case fetchSite != "":
 		return true
 	}
-	at := Name(host)
-	if isLoopback(at) || !strings.Contains(at, ".") {
-		return false
-	}
 	// A proxy may drop the port from host, so only the names are compared.
-	u, err := url.Parse(origin)
-	return err != nil || Name(u.Host) != at
+	at := nameIn("http://" + host)
+	return !isLoopback(at) && nameIn(origin) != at &&
+		slices.ContainsFunc(own, func(o string) bool { return nameIn(o) == at })
+}
+
+// nameIn is the host name in origin, in lower case; none in "null".
+func nameIn(origin string) string {
+	_, host, _ := strings.Cut(origin, "://")
+	return strings.ToLower((&url.URL{Host: host}).Hostname())
 }
