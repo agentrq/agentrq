@@ -428,6 +428,122 @@ func TestARefusedSettingIsTakenOverOnceMended(t *testing.T) {
 	want("its own from then on", `{"enabled":false,"github":{"id":"gh","secret":"ghs"},"google":{"id":"g","secret":"gs"}}`)
 }
 
+// A refusal says nothing of the settings beside the refused one: an admin's
+// edit there stays one, and so does what the add-on made its own. One an
+// admin sets after the refusal is the add-on's own once it has been on.
+func TestARefusalLeavesTheAdminsSettingsAlone(t *testing.T) {
+	ctx := context.Background()
+	const yaml = "\nauth:\n  secretsEncryptionKey: key\n  google: {id: null, secret: null}\n" +
+		"authn:\n  enabled: false\n  google: {id: null, secret: null}\n"
+	adoption := func(name string) Adoption {
+		path := []string{"google", name}
+		return Adoption{FromBlock: "auth", From: path, Block: "authn", To: path}
+	}
+	on := func(t *testing.T, c Controller) {
+		t.Helper()
+		if err := c.AddOnsOn(ctx, []string{"authn"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const (
+		refused = `{"google":{"id":"src","secret":"bad"}}`
+		mended  = `{"google":{"id":"src","secret":"good"}}`
+	)
+	for name, tc := range map[string]struct {
+		do   func(t *testing.T, one, both Controller)
+		want string
+	}{
+		"edited beside it": {func(t *testing.T, _, c Controller) {
+			mustSave(t, c, "authn", `{"enabled":false,"google":{"id":"mine","secret":null}}`)
+			mustSave(t, c, "auth", refused)
+			mustLoad(t, c)
+		}, `"google":{"id":"mine","secret":"good"}`},
+		"its own beside it": {func(t *testing.T, one, c Controller) {
+			mustSave(t, one, "auth", `{"google":{"id":"first","secret":null}}`)
+			mustLoad(t, one)
+			on(t, one)
+			mustSave(t, c, "auth", refused)
+			mustLoad(t, c)
+		}, `"google":{"id":"first","secret":"good"}`},
+		"set after it, then cleared": {func(t *testing.T, _, c Controller) {
+			mustSave(t, c, "auth", refused)
+			mustLoad(t, c)
+			mustSave(t, c, "authn", `{"enabled":true,"google":{"id":"mine","secret":"mine"}}`)
+			mustLoad(t, c)
+			on(t, c)
+			mustSave(t, c, "authn", `{"enabled":true,"google":{"id":"","secret":""}}`)
+		}, `"google":{"id":"","secret":""}`},
+		"only saved again": {func(t *testing.T, _, c Controller) {
+			mustSave(t, c, "auth", refused)
+			mustLoad(t, c)
+			mustSave(t, c, "authn", `{"enabled":true,"google":{"id":"","secret":""}}`)
+			on(t, c)
+		}, `"google":{"id":"src","secret":"good"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testDB(t)
+			one := adopting(t, db, yaml, adoption("id"))
+			both := adopting(t, db, yaml, adoption("id"), adoption("secret"))
+			both.(*controller).checkAddOn = func(block string, next config.Service) error {
+				var b struct{ Google struct{ Secret string } }
+				if err := next.Populate(block, &b); err != nil || b.Google.Secret == "bad" {
+					return fmt.Errorf("a bad secret, %v", err)
+				}
+				return nil
+			}
+			mustLoad(t, one)
+			tc.do(t, one, both)
+			mustSave(t, both, "auth", mended)
+			mustLoad(t, both)
+			if got := plainRows(t, db)["authn"]; !strings.Contains(got, tc.want) {
+				t.Errorf("authn = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// A config page opened before an upgrade still sends what the upgrade
+// dropped, its secrets masked: the row keeps the secrets themselves.
+func TestASaveFromAPageOpenSinceBeforeTheUpgradeKeepsTheSecrets(t *testing.T) {
+	const providers = "  oauth2Providers: []\n"
+	db := testDB(t)
+	old := adopting(t, db, withGoogle+"  other: a\n"+providers)
+	mustLoad(t, old)
+	mustSave(t, old, "auth", `{"google":{"clientId":"mine","clientSecret":"s1"},"other":"a","oauth2Providers":[{"id":"okta","clientSecret":"s2"}]}`)
+
+	c := adopting(t, db, withoutGoogle+"  other: a\n"+authnBlock, adoptGoogle)
+	mustLoad(t, c)
+	page := `{"google":{"clientId":"mine","clientSecret":"` + SecretMask + `"},"other":"%s","oauth2Providers":[{"id":"okta","clientSecret":"` + SecretMask + `"}]}`
+	mustSave(t, c, "auth", fmt.Sprintf(page, "b"))
+	const want = `{"google":{"clientId":"mine","clientSecret":"s1"},"oauth2Providers":[{"clientSecret":"s2","id":"okta"}],"other":"b"}`
+	if got := plainRows(t, db)["auth"]; got != want {
+		t.Errorf("auth = %s, want %s", got, want)
+	}
+	mustLoad(t, c)
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientSecret":"s1"`) {
+		t.Errorf("authn = %s", got)
+	}
+}
+
+func TestWithDropped(t *testing.T) {
+	const old, yaml = `{"g":{"a":1,"gone":2},"h":{"a":1},"gone":3}`, `{"g":{"a":0},"h":{"a":0}}`
+	for sent, want := range map[string]string{
+		`{"g":{"a":5,"gone":"mask"},"gone":"mask"}`: `{"g":{"a":5,"gone":2},"gone":3}`,
+		`{}`:                 `{"g":{"gone":2},"gone":3}`,
+		`{"g":null,"new":1}`: `{"g":null,"gone":3,"new":1}`,
+	} {
+		var blocks [3]map[string]any
+		for i, text := range []string{sent, old, yaml} {
+			if err := json.Unmarshal([]byte(text), &blocks[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, _ := json.Marshal(withDropped(blocks[0], blocks[1], blocks[2])); string(got) != want {
+			t.Errorf("%s: %s, want %s", sent, got, want)
+		}
+	}
+}
+
 // A value the block has from an older env var reads as an admin's edit: it is
 // kept, and the log says which setting was not taken over.
 func TestAnAdoptionThatFindsAnotherValueIsLogged(t *testing.T) {

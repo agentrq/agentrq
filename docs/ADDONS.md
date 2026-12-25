@@ -55,7 +55,9 @@ func init() {
   or that links the add-on later. A value `Check` refuses is not taken over,
   and the log says so: the add-on keeps the one it has, the server starts, and
   the value is tried again at each start, even once the add-on has been on.
-  Settings of one group are refused together. Add `Adopts` in the release that
+  Settings of one group are refused together, but one an admin changed is
+  kept beside them: list the whole group as one when its settings only work
+  together, as a client id and its secret do. Add `Adopts` in the release that
   adds the setting: later, one filled in from an env var that has changed since
   can't be told from an admin's, and is kept, as the log says too.
   In the web app's part, `adminConfig.like` has such a setting edited as the

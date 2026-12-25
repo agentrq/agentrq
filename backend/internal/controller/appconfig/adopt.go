@@ -57,34 +57,35 @@ type adopted struct {
 // skipped one was, by setting.
 func (c *controller) adoptAll(blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted) (moved []Adoption, skipped map[string]error) {
 	skipped = map[string]error{}
-	try := func(adopts []Adoption) error {
+	try := func(adopts []Adoption) (tried []Adoption, _ error) {
 		block := adopts[0].Block
 		before, stateBefore := blocks[block], maps.Clone(state[block])
-		m := adopt(adopts, blocks, aside, was, yaml, state, skipped)
+		m, tried := adopt(adopts, blocks, aside, was, yaml, state, skipped)
 		if len(m) > 0 && c.checkAddOn != nil {
 			if err := c.checkAddOn(block, c.overlaid(blocks)); err != nil {
 				blocks[block], state[block] = before, stateBefore
 				if stateBefore == nil {
 					delete(state, block)
 				}
-				return err
+				return tried, err
 			}
 		}
 		moved = append(moved, m...)
-		return nil
+		return tried, nil
 	}
 	// Together first, as one group may need another; then group by group,
 	// never a client id without its secret.
 	for _, all := range grouped(c.adopts, func(a Adoption) string { return a.Block }) {
-		if try(all) == nil {
+		if _, err := try(all); err == nil {
 			continue
 		}
 		for _, group := range grouped(all, Adoption.group) {
-			err := try(group)
+			tried, err := try(group)
 			if err == nil {
 				continue
 			}
-			for _, a := range group {
+			// Only what was tried: the add-on's own and an admin's edit stay so.
+			for _, a := range tried {
 				if state[a.Block] == nil {
 					state[a.Block] = map[string]adopted{}
 				}
@@ -131,9 +132,8 @@ func (c *controller) overlaid(blocks map[string]map[string]any) config.Service {
 // adopt brings each setting of adopts that the add-on has not made its own
 // up to its source in blocks or, where the server no longer has it, in aside.
 // was are the add-ons' blocks as they were stored, yaml as yaml has them. It
-// reports the adoptions that changed a block.
-func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted, skipped map[string]error) []Adoption {
-	var moved []Adoption
+// reports the adoptions it took over, tried, and those that changed a block.
+func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted, skipped map[string]error) (moved, tried []Adoption) {
 	for _, a := range adopts {
 		to := strings.Join(a.To, ".")
 		st, known := state[a.Block][to]
@@ -154,6 +154,7 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 			continue
 		}
 		src = fit(src, def)
+		tried = append(tried, a)
 		if cur, _ := at(blocks[a.Block], a.To); !same(cur, src) {
 			moved = append(moved, a)
 		}
@@ -163,11 +164,11 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 		}
 		state[a.Block][to] = adopted{Copied: src}
 	}
-	return moved
+	return moved, tried
 }
 
 // AddOnsOn makes the settings the add-ons reading blocks took over their own,
-// but for those they refused.
+// but for those they refused and no admin has set there since.
 func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 	on := slices.DeleteFunc(slices.Clone(c.adopts), func(a Adoption) bool { return !slices.Contains(blocks, a.Block) })
 	if len(on) == 0 {
@@ -184,8 +185,13 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 		}
 		for _, a := range on {
 			to := strings.Join(a.To, ".")
-			if state[a.Block][to].Refused {
-				continue
+			if st := state[a.Block][to]; st.Refused {
+				yaml, _ := c.yamlBlock(a.Block) // Load read it
+				block, _ := decodeObject(stored[a.Block])
+				def, _ := at(yaml, a.To)
+				if cur, _ := at(block, a.To); same(fit(cur, def), fit(st.Copied, def)) {
+					continue
+				}
 			}
 			if state[a.Block] == nil {
 				state[a.Block] = map[string]adopted{}
@@ -256,9 +262,31 @@ func setAside(kept, stored, yaml map[string]any) map[string]any {
 	return out
 }
 
-// withDropped is block with the settings old has and yaml no longer does.
-func withDropped(block, old, yaml map[string]any) any {
-	return fill(block, setAside(nil, old, yaml))
+// withDropped is block with the settings old has and yaml no longer does. Old's
+// count: a page opened before the upgrade still sends them, secrets masked.
+func withDropped(block, old, yaml map[string]any) map[string]any {
+	out := maps.Clone(block)
+	if out == nil {
+		out = map[string]any{}
+	}
+	for k, ov := range old {
+		yv, inYAML := yaml[k]
+		if !inYAML {
+			out[k] = ov
+			continue
+		}
+		sent, isSent := out[k]
+		bg, bIsGroup := sent.(map[string]any)
+		og, oIsGroup := ov.(map[string]any)
+		yg, yIsGroup := yv.(map[string]any)
+		if !oIsGroup || !yIsGroup || isSent && !bIsGroup {
+			continue
+		}
+		if sub := withDropped(bg, og, yg); isSent || len(sub) > 0 {
+			out[k] = sub
+		}
+	}
+	return out
 }
 
 // source is the setting at path: the block's, a group with what was set
