@@ -168,7 +168,7 @@ type WorkspaceServer struct {
 	sessionTasksMu       sync.RWMutex
 	sessionTasks         map[string]int64        // sessionID -> taskID
 	sessionGuesses       map[string]sessionGuess // sessionID -> the task its last request fell back to
-	sessionTaken         map[string]takenTask    // sessionID -> the task it last set ongoing itself
+	sessionTaken         map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -667,7 +667,7 @@ func NewWorkspaceServer(
 	streamOpts := &mcp.StreamableHTTPOptions{
 		CrossOriginProtection: cp,
 		TrustedHost:           hosts.IsOwnHost,
-		OnStreamOpen:          ps.deliverHeldVerdicts,
+		OnStreamOpen:          ps.streamOpened,
 		OnStreamChange: func(delta int64) {
 			if ps.openStreams != nil {
 				ps.openStreams.Add(delta)
@@ -1721,13 +1721,9 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	// Read before the update overwrites it: the status a task moves from is
 	// what makes the change worth announcing.
 	var from string
-	var gone int64 // the agent it names, when that one is not here
 	if ps.getTask != nil {
 		if prev, gErr := ps.getTask(ctx, taskID); gErr == nil {
 			from = prev.Status
-			if !ps.agentAttached(prev.ChosenAgentID) {
-				gone = prev.ChosenAgentID
-			}
 		}
 	}
 
@@ -1739,12 +1735,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 		}, nil, nil
 	}
 	if params.Status == "ongoing" {
-		// Taken over from an agent that left, it names the one that has it now,
-		// or after a reconnect nothing would tell whose it is.
-		ps.nameTaskAgent(ctx, taskID, gone, ps.callerInfo(req))
-		if gone != 0 {
-			updated.ChosenAgentID = ps.taskAgentID(ctx, taskID)
-		}
+		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
 		ps.takeUp(req, updated)
 	} else {
 		ps.offerSessionTask(ctx, sessionIDOf(req), updated, true)
@@ -1835,6 +1826,15 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		sent = ps.newCardSent(ctx, taskID, card.SurfaceID)
 	}
 
+	// Read first: the reply itself starts a not started task.
+	var before entity.Task
+	var starts, idle bool
+	if sessID := sessionIDOf(req); sessID != "" {
+		if t, err := ps.getTask(ctx, taskID); err == nil && t.Status == "notstarted" && t.Assignee != "human" {
+			before, starts, idle = t, true, ps.idle(ctx, sessID, t)
+		}
+	}
+
 	msgID, err := ps.reply(ps.withTaskAgent(ctx, req, taskID), params.TaskID, params.Text, atts, metadata)
 	if err != nil {
 		unsave()
@@ -1847,6 +1847,9 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		ps.emitA2UI(ctx, entity.ActionA2UIReply, msgID)
 		ps.emitA2UIResource(ctx, params, msgID)
 		ps.emitA2UIComponents(ctx, metadata, msgID)
+	}
+	if starts {
+		ps.startedByReply(ctx, req, before, idle)
 	}
 	ps.followReply(ctx, sessionIDOf(req), taskID)
 
@@ -3146,6 +3149,29 @@ func (ps *WorkspaceServer) notifySession(ctx context.Context, sessID, method str
 		return true
 	}
 	return false
+}
+
+// streamOpened settles what waited for a session's push stream: the verdicts
+// held for it, and the requests it sent before the stream was back, when its
+// agent was not known yet and so no allow-all could answer.
+func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
+	ps.deliverHeldVerdicts(ctx, sessID)
+	var waiting []string
+	ps.permissionRequestsMu.RLock()
+	for requestID, owner := range ps.permissionRequests {
+		if owner == sessID {
+			waiting = append(waiting, requestID)
+		}
+	}
+	ps.permissionRequestsMu.RUnlock()
+	for _, requestID := range waiting {
+		ps.requestTaskIDsMu.RLock()
+		taskID, filed := ps.requestTaskIDs[requestID]
+		ps.requestTaskIDsMu.RUnlock()
+		if filed {
+			ps.recheckAllowAll(ctx, taskID, requestID)
+		}
+	}
 }
 
 // deliverHeldVerdicts hands a session the verdicts it could not be given

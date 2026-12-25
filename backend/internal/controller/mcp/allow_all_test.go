@@ -79,6 +79,28 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.replyTo(t, taskB) }, taskB, false},
 		{"an ongoing one it replied in", []entity.Task{allowingAll(agentTask(taskB, "ongoing")), agentTask(taskA, "notstarted")},
 			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.replyTo(t, taskB) }, taskB, false},
+		{"one its reply started", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+			func(t *testing.T, b *taskBoard) { b.startByReply(t, taskA) }, taskA, true},
+		{"one its reply started, with another open", []entity.Task{allowingAll(agentTask(taskB, "notstarted")), agentTask(taskA, "notstarted")},
+			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.startByReply(t, taskB) }, taskB, false},
+		{"one its reply started after a reconnect, with another ongoing", []entity.Task{allowingAll(agentTask(taskB, "notstarted")), namedTask(taskA, "ongoing", claude)},
+			func(t *testing.T, b *taskBoard) { b.startByReply(t, taskB) }, taskB, false},
+		{"an earlier one it is back on, the later closed", []entity.Task{allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted")},
+			func(t *testing.T, b *taskBoard) {
+				b.setStatus(t, taskA, "ongoing")
+				b.setStatus(t, taskA, "completed")
+				b.setStatus(t, taskB, "ongoing")
+				b.setStatus(t, taskB, "completed")
+				b.task(taskA).Status = "ongoing" // the person followed up
+				b.replyTo(t, taskA)
+			}, taskA, true},
+		{"an earlier one it replied in, the later open", []entity.Task{allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted")},
+			func(t *testing.T, b *taskBoard) {
+				b.setStatus(t, taskA, "ongoing")
+				b.setStatus(t, taskB, "ongoing")
+				b.replyTo(t, taskA)
+			}, taskA, false},
+		{"after a reconnect, beside an ongoing one naming no agent", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), agentTask(taskB, "ongoing")}, nil, taskA, false},
 		{"a blocked one it falls back to", []entity.Task{allowingAll(namedTask(taskB, "blocked", claude))}, nil, taskB, false},
 		{"one of an agent that left", []entity.Task{allowingAll(namedTask(taskB, "blocked", gemini))}, nil, taskB, false},
 		{"one naming no agent it falls back to", []entity.Task{allowingAll(agentTask(taskB, "ongoing"))}, nil, taskB, false},
@@ -108,6 +130,18 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 			b.wantAsked(t, tc.on)
 		})
 	}
+}
+
+// startByReply replies in a not started task, which starts it.
+func (b *taskBoard) startByReply(t *testing.T, id int64) {
+	t.Helper()
+	post := b.ps.reply
+	b.ps.reply = func(ctx context.Context, chatID, text string, a []entity.Attachment, metadata any) (int64, error) {
+		b.task(id).Status = "ongoing"
+		return post(ctx, chatID, text, a, metadata)
+	}
+	b.replyTo(t, id)
+	b.ps.reply = post
 }
 
 // session is the server's side of an attached session.
@@ -173,17 +207,46 @@ func TestARequestOfASessionWhoseTaskIsDeleted(t *testing.T) {
 	b.wantAsked(t, taskA)
 }
 
-// A task taken over from an agent that left names the one that has it now, so
-// it is found again after a restart.
-func TestSettingATaskOngoingRenamesItFromAnAgentThatLeft(t *testing.T) {
-	for agent, want := range map[string]int64{"gemini": agentID("gemini"), "codex": 0} {
-		b := boardBesideCodex(t, namedTask(taskA, "blocked", agent))
-		store := &fakeSessions{}
-		b.ps.SetAgentSessions(store)
-		b.setStatus(t, taskA, "ongoing")
-		if store.namedFrom != want {
-			t.Errorf("%s's task was renamed from %d, want %d", agent, store.namedFrom, want)
-		}
+// A reply that starts a task names the agent on it, but not on the human's.
+func TestAReplyThatStartsATaskNamesItsAgent(t *testing.T) {
+	theirs := agentTask(taskB, "notstarted")
+	theirs.Assignee = "human"
+	b := boardBesideCodex(t, agentTask(taskA, "notstarted"), theirs)
+	store := &fakeSessions{}
+	b.ps.SetAgentSessions(store)
+	b.replyTo(t, taskA)
+	b.replyTo(t, taskB)
+	if len(store.named) != 1 || store.named[taskA] != "claude-code" {
+		t.Errorf("named %v, want only task %d", store.named, taskA)
+	}
+}
+
+// A request sent before the session's stream was back is answered once it is:
+// only then is its agent known.
+func TestARequestSentBeforeTheStreamReopened(t *testing.T) {
+	for name, waits := range map[string]entity.Task{
+		"its own":      allowingAll(namedTask(taskA, "ongoing", "claude-code")),
+		"only a guess": allowingAll(namedTask(taskA, "ongoing", "gemini")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := boardBesideCodex(t, waits)
+			b.ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { return nil }
+			b.ps.streaming = map[string]int{}
+			b.runCommand(t)
+			b.wantAsked(t, taskA)
+			b.ps.permissionRequests["unfiled"] = "sess-agent"
+			b.ps.permissionRequests["another's"] = "sess-other"
+			b.ps.requestTaskIDs["another's"] = taskA
+
+			b.ps.streaming["sess-agent"] = 1
+			b.ps.streamOpened(context.Background(), "sess-agent")
+			if name == "its own" {
+				awaitVerdict(t, b.link, "req-1=allow")
+			}
+			if n := len(b.link.delivered); n != 0 {
+				t.Errorf("%d more verdicts given, want none", n)
+			}
+		})
 	}
 }
 

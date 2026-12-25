@@ -582,10 +582,16 @@ func TestALookedUpTaskIsNotRemembered(t *testing.T) {
 // A task taken up while a reply was being looked up is not undone by it.
 func TestAReplyNeverUndoesATaskTakenUpMeanwhile(t *testing.T) {
 	b := newTaskBoard(t, agentTask(taskA, "notstarted"), agentTask(taskB, "ongoing"))
-	read := b.ps.getTask
+	read, posted := b.ps.getTask, false
 	b.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
-		putOn(b.ps, "sess-agent", taskA)
+		if posted {
+			putOn(b.ps, "sess-agent", taskA)
+		}
 		return read(ctx, id)
+	}
+	b.ps.reply = func(context.Context, string, string, []entity.Attachment, any) (int64, error) {
+		posted = true
+		return 700, nil
 	}
 	b.replyTo(t, taskB)
 	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskA {
@@ -700,7 +706,8 @@ func TestTheFallbackFindsTheHumansTaskTheAgentTookUp(t *testing.T) {
 		{"with nothing else", []entity.Task{humans("claude-code")}, taskA},
 		{"after its own ongoing", []entity.Task{humans("claude-code"), agentTask(taskB, "ongoing")}, taskB},
 		{"naming none", []entity.Task{humans("")}, 0},
-		{"naming another", []entity.Task{humans("gemini")}, 0},
+		{"naming another here", []entity.Task{humans("codex")}, 0},
+		{"naming one that left", []entity.Task{humans("gemini")}, taskA},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := boardBesideCodex(t, tc.tasks...)
