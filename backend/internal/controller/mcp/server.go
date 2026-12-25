@@ -170,6 +170,7 @@ type WorkspaceServer struct {
 	sessionGuesses       map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken         map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
 	takeUps              uint64
+	sessionSince         map[string]uint64 // sessionID -> takeUps when its stream first opened
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -1827,15 +1828,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		sent = ps.newCardSent(ctx, taskID, card.SurfaceID)
 	}
 
-	// Read first: the reply itself starts a not started task.
-	var before entity.Task
-	var starts, idle bool
-	if sessID := sessionIDOf(req); sessID != "" {
-		if t, err := ps.getTask(ctx, taskID); err == nil && t.Status == "notstarted" && t.Assignee != "human" {
-			before, starts, idle = t, true, ps.idle(ctx, sessID, t)
-		}
-	}
-
+	start := ps.beforeReply(ctx, req, taskID)
 	msgID, err := ps.reply(ps.withTaskAgent(ctx, req, taskID), params.TaskID, params.Text, atts, metadata)
 	if err != nil {
 		unsave()
@@ -1849,9 +1842,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		ps.emitA2UIResource(ctx, params, msgID)
 		ps.emitA2UIComponents(ctx, metadata, msgID)
 	}
-	if starts {
-		ps.startedByReply(ctx, req, before, idle)
-	}
+	ps.startedByReply(req, start)
 	ps.followReply(ctx, sessionIDOf(req), taskID)
 
 	return &mcp.CallToolResult{
@@ -2120,7 +2111,11 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 		}
 	}
 
+	start := ps.beforeReply(ctx, req, taskID)
 	resp, err := ps.askHuman(ctx, taskID, params.Message, metadata, timeout)
+	if err == nil {
+		ps.startedByReply(req, start) // as a question starts it too
+	}
 	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) {
 		return &mcp.CallToolResult{
 			IsError: true,
@@ -3168,6 +3163,7 @@ func (ps *WorkspaceServer) notifySession(ctx context.Context, sessID, method str
 // held for it, and the requests it sent before the stream was back, when its
 // agent was not known yet and so no allow-all could answer.
 func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
+	ps.streamedSince(sessID)
 	ps.deliverHeldVerdicts(ctx, sessID)
 	var waiting []string
 	ps.permissionRequestsMu.RLock()

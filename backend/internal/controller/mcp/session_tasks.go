@@ -26,10 +26,12 @@ import (
 // allow-all may answer it is allowsAll's to say, which asks for more.
 
 // takenTask is a task a session set ongoing itself, the agent it named then (0:
-// none), and which take up it was.
+// none), which take up it was, and whether a helper, such as agentrq-ws, took it
+// up for some agent here.
 type takenTask struct {
 	id, agentID int64
 	n           uint64
+	helper      bool
 }
 
 // stillHas reports whether the session that took a task up has it still: open,
@@ -54,20 +56,26 @@ func (ps *WorkspaceServer) mappedTask(sessID string) (int64, bool) {
 
 // takeUp puts a session on the task it set ongoing, noting the agent that has
 // it: naming another later is what hands it on. No other session has it any
-// more, unless this one is only an agent's helper, such as agentrq-ws, which
-// takes a task up for the agent.
+// more, unless this one is only an agent's helper.
 func (ps *WorkspaceServer) takeUp(req *mcp.CallToolRequest, t entity.Task) {
+	ps.takeUpFrom(req, t, nil)
+}
+
+// takeUpFrom is takeUp, but only while the session is still at from, if given.
+func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, from *sessionPlace) {
 	sessID := sessionIDOf(req)
 	if sessID == "" {
 		return // every sessionless caller would read it back as its own
 	}
-	taken := takenTask{id: t.ID, agentID: t.ChosenAgentID}
+	taken := takenTask{id: t.ID, agentID: t.ChosenAgentID, helper: ps.callerInfo(req) == nil}
 	if name := launchName(ps.callerInfo(req)); taken.agentID == 0 && name != "" && ps.agentSessions != nil {
 		taken.agentID = ps.agentSessions.AgentID(name) // named a moment ago
 	}
-	agent := ps.sessionClient(sessID)
 	ps.sessionTasksMu.Lock()
 	defer ps.sessionTasksMu.Unlock()
+	if from != nil && ps.placeLocked(sessID) != *from {
+		return
+	}
 	ps.sessionTasks[sessID] = t.ID
 	ps.takeUps++
 	taken.n = ps.takeUps
@@ -75,20 +83,42 @@ func (ps *WorkspaceServer) takeUp(req *mcp.CallToolRequest, t entity.Task) {
 		ps.sessionTaken = map[string][]takenTask{}
 	}
 	for id, tasks := range ps.sessionTaken {
-		if id == sessID || agent != nil {
+		if id == sessID || !taken.helper {
 			ps.sessionTaken[id] = slices.DeleteFunc(tasks, func(k takenTask) bool { return k.id == t.ID })
 		}
 	}
 	ps.sessionTaken[sessID] = append(ps.sessionTaken[sessID], taken)
 }
 
+// replyStart is a not started task as it was before a reply, which starts it,
+// and whether the session had nothing else open then. Its id is 0 when the
+// reply starts none.
+type replyStart struct {
+	task entity.Task
+	idle bool
+	from sessionPlace
+}
+
+func (ps *WorkspaceServer) beforeReply(ctx context.Context, req *mcp.CallToolRequest, taskID int64) replyStart {
+	sessID := sessionIDOf(req)
+	if sessID == "" {
+		return replyStart{}
+	}
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil || t.Status != "notstarted" || t.Assignee == "human" {
+		return replyStart{}
+	}
+	from := ps.placeOf(sessID)
+	return replyStart{task: t, idle: ps.idle(ctx, sessID, t), from: from}
+}
+
 // startedByReply takes up a task the agent started by replying in it, as setting
-// it ongoing would, when the session had nothing else open (idle). Otherwise
-// the reply may be only a note, and the task is not surely what runs.
-func (ps *WorkspaceServer) startedByReply(ctx context.Context, req *mcp.CallToolRequest, t entity.Task, idle bool) {
-	ps.nameTaskAgent(ctx, t.ID, 0, ps.callerInfo(req))
-	if idle {
-		ps.takeUp(req, t)
+// it ongoing would, when the session had nothing else open and took up nothing
+// meanwhile. Otherwise the reply may be only a note, and the task is not surely
+// what runs. It never names the agent on the task, which would hold it for it.
+func (ps *WorkspaceServer) startedByReply(req *mcp.CallToolRequest, start replyStart) {
+	if start.idle {
+		ps.takeUpFrom(req, start.task, &start.from)
 	}
 }
 
@@ -128,10 +158,53 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 			return false
 		}
 		if err == nil && k.stillHas(on) {
-			return k.id == t.ID
+			return k.id == t.ID && !ps.helperTookLater(ctx, sessID, k.n)
 		}
 	}
 	return ps.surelyStillOn(ctx, sessID, t)
+}
+
+// helperTookLater reports whether a helper, such as agentrq-ws, set a task
+// ongoing after take up n that is still ongoing and may be this session's: its
+// agent may be running that one now. True when that cannot be read.
+func (ps *WorkspaceServer) helperTookLater(ctx context.Context, sessID string, n uint64) bool {
+	later := map[int64]bool{}
+	ps.sessionTasksMu.RLock()
+	for id, tasks := range ps.sessionTaken {
+		for _, k := range tasks {
+			if id != sessID && k.helper && k.n > n {
+				later[k.id] = true
+			}
+		}
+	}
+	ps.sessionTasksMu.RUnlock()
+	return len(later) > 0 && ps.maybeOn(ctx, sessID, func(t entity.Task) bool { return later[t.ID] })
+}
+
+// streamedSince notes when a session was first seen, by the take ups so far.
+func (ps *WorkspaceServer) streamedSince(sessID string) {
+	ps.sessionTasksMu.Lock()
+	defer ps.sessionTasksMu.Unlock()
+	if ps.sessionSince == nil {
+		ps.sessionSince = map[string]uint64{}
+	}
+	if _, seen := ps.sessionSince[sessID]; !seen {
+		ps.sessionSince[sessID] = ps.takeUps
+	}
+}
+
+// takenByAnotherSince reports whether another session took a task up after this
+// one was first seen: then it is not one this session had before a reconnect.
+func (ps *WorkspaceServer) takenByAnotherSince(sessID string, taskID int64) bool {
+	ps.sessionTasksMu.RLock()
+	defer ps.sessionTasksMu.RUnlock()
+	since, seen := ps.sessionSince[sessID]
+	for id, tasks := range ps.sessionTaken {
+		if seen && id != sessID && slices.ContainsFunc(tasks, func(k takenTask) bool { return k.id == taskID && k.n > since && !k.helper }) {
+			return true
+		}
+	}
+	return false
 }
 
 // allowsAllRequest is allowsAll for a request already filed.
@@ -151,16 +224,22 @@ func (ps *WorkspaceServer) allowsAllRequest(ctx context.Context, requestID strin
 // Without it a run left on allow-all would stop to ask after every restart.
 func (ps *WorkspaceServer) surelyStillOn(ctx context.Context, sessID string, t entity.Task) bool {
 	return t.Status == "ongoing" && ps.names(sessID, t) && !ps.attachedElsewhere(sessID, t.ChosenAgentID) &&
-		!ps.maybeOnAnother(ctx, sessID, t)
+		!ps.takenByAnotherSince(sessID, t.ID) && !ps.maybeOnAnother(ctx, sessID, t)
 }
 
-// maybeOnAnother reports whether another ongoing task than t names the session's
-// agent, or is an agent's and names none, and so may be this one's. True when
-// that cannot be read.
+// maybeOnAnother reports whether another ongoing task than t may be the
+// session's.
 func (ps *WorkspaceServer) maybeOnAnother(ctx context.Context, sessID string, t entity.Task) bool {
+	return ps.maybeOn(ctx, sessID, func(o entity.Task) bool { return o.ID != t.ID })
+}
+
+// maybeOn reports whether an ongoing task among which names the session's agent,
+// or is an agent's and names none, and so may be this one's. True when that
+// cannot be read.
+func (ps *WorkspaceServer) maybeOn(ctx context.Context, sessID string, which func(entity.Task) bool) bool {
 	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}})
 	return err != nil || slices.ContainsFunc(ongoing, func(o entity.Task) bool {
-		return o.ID != t.ID && (ps.names(sessID, o) || o.Assignee != "human" && o.ChosenAgentID == 0)
+		return which(o) && (ps.names(sessID, o) || o.Assignee != "human" && o.ChosenAgentID == 0)
 	})
 }
 
@@ -235,8 +314,9 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 
 // claimNext names the agent on the next task it was handed when several are
 // attached, or the poller would give the task to another before it is started.
+// A busy one is only looking ahead: named, the task would wait for it.
 func (ps *WorkspaceServer) claimNext(ctx context.Context, sessID string, t entity.Task) {
-	if len(ps.Agents()) > 1 {
+	if len(ps.Agents()) > 1 && ps.idle(ctx, sessID, t) {
 		ps.nameTaskAgent(ctx, t.ID, 0, ps.sessionClient(sessID))
 	}
 }
