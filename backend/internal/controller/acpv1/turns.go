@@ -21,7 +21,7 @@ type delivery struct {
 	attachments []agentlink.Attachment
 	seq         uint64
 	restart     bool
-	carryOn     bool // a cut turn handed back to the agent: it is never marked, so it is tried once
+	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
 }
 
 // chain is a task's turns: one running or waiting for the slot, the rest
@@ -63,8 +63,8 @@ func (q *turnQueue) deliver(taskID int64, content string, attachments ...agentli
 }
 
 // carryOn queues a cut turn's carrying on, as deliver queues a message.
-func (q *turnQueue) carryOn(taskID int64, content string) {
-	q.queue(delivery{taskID: taskID, content: content, carryOn: true})
+func (q *turnQueue) carryOn(t agentlink.CutTurn, content string) {
+	q.queue(delivery{taskID: t.TaskID, content: content, cut: &t})
 }
 
 func (q *turnQueue) queue(d delivery) {

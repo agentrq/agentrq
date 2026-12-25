@@ -158,6 +158,8 @@ type (
 	// reasoning level are IDs in Agent, AgentModel and AgentEffort, 0 for
 	// none. TurnStartedAt is set while a turn runs on it, so a turn the
 	// connection, the server or the agent cut off is still known after it.
+	// CarryOns counts the times that turn was handed back to the agent, and
+	// CarriedOnAt is the last of them; both are cleared with the mark.
 	TaskAgentSession struct {
 		ID            int64 `gorm:"primaryKey;autoIncrement:false"`
 		UpdatedAt     time.Time
@@ -166,6 +168,8 @@ type (
 		ModelID       int64
 		EffortID      int64
 		TurnStartedAt *time.Time
+		CarryOns      int `gorm:"not null;default:0"`
+		CarriedOnAt   *time.Time
 	}
 
 	// Event defines a named event that agents can publish after completing a task.

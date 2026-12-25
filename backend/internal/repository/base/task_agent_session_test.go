@@ -146,6 +146,12 @@ func TestTaskAgentSession_Failures(t *testing.T) {
 	if _, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 1); err == nil {
 		t.Error("listing cut turns with no table: no error, want the database's")
 	}
+	if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, 0, time.Now()); err == nil || ok {
+		t.Error("counting a carry-on with no table: no error, want the database's")
+	}
+	if err := repo.RaiseTaskAgentCarryOns(ctx, dtTaskID, dtWorkspaceID, dtUserID, 5); err == nil {
+		t.Error("raising the carry-ons with no table: no error, want the database's")
+	}
 }
 
 // A turn marked started is listed as cut until it is marked ended, for its
@@ -157,15 +163,20 @@ func TestTaskAgentTurns(t *testing.T) {
 			ctx := context.Background()
 			repo := New(&mockDB{db: d.db})
 			seedPlanTask(t, repo) // ongoing
+			assign(t, d.db, "agent")
 			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
 			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
 				t.Fatal(err)
 			}
 			cut := func(workspaceID, userID, agentID int64) []int64 {
 				t.Helper()
-				ids, err := repo.ListCutTaskAgentTurns(ctx, workspaceID, userID, agentID)
+				rows, err := repo.ListCutTaskAgentTurns(ctx, workspaceID, userID, agentID)
 				if err != nil {
 					t.Fatal(err)
+				}
+				var ids []int64
+				for _, r := range rows {
+					ids = append(ids, r.ID)
 				}
 				return ids
 			}
@@ -268,5 +279,88 @@ func TestNameTaskAgent(t *testing.T) {
 				t.Errorf("err %v, agent %d; want 6, moved from 5", err, agentOf())
 			}
 		})
+	}
+}
+
+// A cut turn's carry-ons are counted one caller at a time, only while it is
+// cut and its task ongoing; a new turn, or its end, starts the count again.
+func TestTaskAgentCarryOns(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo) // ongoing
+			assign(t, d.db, "agent")
+			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
+			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().UTC().Truncate(time.Millisecond)
+			start := func(userID int64, carryOns int, want bool, why string) {
+				t.Helper()
+				if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, userID, carryOns, at); err != nil || ok != want {
+					t.Fatalf("%s: %v, %v; want %v", why, ok, err, want)
+				}
+			}
+			status := func(status string) {
+				t.Helper()
+				if err := d.db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("status", status).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			count := func(want int) {
+				t.Helper()
+				got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID)
+				if err != nil || got.CarryOns != want || (want > 0) != (got.CarriedOnAt != nil) {
+					t.Fatalf("carry-ons = %d, last %v, %v; want %d", got.CarryOns, got.CarriedOnAt, err, want)
+				}
+			}
+			raise := func(atLeast int) {
+				t.Helper()
+				if err := repo.RaiseTaskAgentCarryOns(ctx, dtTaskID, dtWorkspaceID, dtUserID, atLeast); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start(dtUserID, 0, false, "no turn was cut")
+			raise(5)
+			count(0)
+			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil {
+				t.Fatal(err)
+			}
+			start(dtUserID+1, 0, false, "another user's task")
+			start(dtUserID, 0, true, "the first carry-on")
+			start(dtUserID, 0, false, "a second caller that read the same count")
+			count(1)
+			rows, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 11)
+			if err != nil || len(rows) != 1 || rows[0].CarryOns != 1 || rows[0].CarriedOnAt == nil || !rows[0].CarriedOnAt.Equal(at) {
+				t.Fatalf("cut = %+v, %v; want it still cut, carried on once at %v", rows, err, at)
+			}
+			raise(5)
+			count(5)
+			raise(3)
+			count(5)
+			status("completed")
+			start(dtUserID, 5, false, "a task no longer ongoing")
+			status("ongoing")
+			assign(t, d.db, "human")
+			start(dtUserID, 5, false, "a task the person took over")
+			if rows, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 11); err != nil || len(rows) != 0 {
+				t.Fatalf("cut = %+v, %v; want none on the person's own task", rows, err)
+			}
+			assign(t, d.db, "agent")
+			start(dtUserID, 5, true, "the next one")
+			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil {
+				t.Fatal(err)
+			}
+			count(0)
+		})
+	}
+}
+
+// assign hands the seeded task to the agent or the human.
+func assign(t *testing.T, db *gorm.DB, to string) {
+	t.Helper()
+	if err := db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("assignee", to).Error; err != nil {
+		t.Fatal(err)
 	}
 }

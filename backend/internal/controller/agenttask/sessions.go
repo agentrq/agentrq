@@ -118,6 +118,26 @@ func (s Sessions) SetTurn(ctx context.Context, taskID int64, running bool) error
 
 // CutTurns lists the ongoing tasks whose turn on agent's session was cut off
 // before it could end, the longest cut first.
-func (s Sessions) CutTurns(ctx context.Context, agent string) ([]int64, error) {
-	return s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent))
+func (s Sessions) CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error) {
+	rows, err := s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent))
+	cut := make([]agentlink.CutTurn, 0, len(rows))
+	for _, m := range rows {
+		t := agentlink.CutTurn{TaskID: m.ID, CarryOns: m.CarryOns}
+		if m.CarriedOnAt != nil {
+			t.CarriedOnAt = *m.CarriedOnAt
+		}
+		cut = append(cut, t)
+	}
+	return cut, err
+}
+
+// StartCarryOn counts a carry-on of the cut turn t, false when it is not to
+// be run: the turn has ended since, or somebody else took it.
+func (s Sessions) StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error) {
+	return s.c.Repo.StartTaskAgentCarryOn(ctx, t.TaskID, s.c.workspaceID, s.c.uid(), t.CarryOns, at.UTC())
+}
+
+// RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.
+func (s Sessions) RaiseCarryOns(ctx context.Context, taskID int64, atLeast int) error {
+	return s.c.Repo.RaiseTaskAgentCarryOns(ctx, taskID, s.c.workspaceID, s.c.uid(), atLeast)
 }

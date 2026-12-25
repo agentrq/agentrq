@@ -979,7 +979,11 @@ func (o StopOutcome) Acted() bool { return o.Stopped || o.ApprovalsDenied > 0 }
 // An agent whose turn cannot be ended can still be refused the command it is
 // standing at, which is the nearest thing to a stop it can be given, so the
 // approvals the task is waiting on are denied instead.
+//
+// A turn cut off earlier ends here too, or a stopped task would carry on once
+// its agent is back.
 func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) StopOutcome {
+	ps.MarkAgentTurn(ctx, taskID, false)
 	sent := 0
 	for _, link := range ps.agentLinks() {
 		if link.CancelTask(ctx, taskID) {
@@ -1396,7 +1400,9 @@ func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 		if time.Since(ps.lastUpdateCheckAt) > time.Hour {
 			checkReq := ongoingReq
 			checkReq.Limit = 1
-			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 {
+			// A cut turn waiting to be carried on is not asked about: the
+			// answer would end it, and the work with it.
+			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 && !ps.waitsToCarryOn(context.Background(), rows[0].ID) {
 				ongoingTask := rows[0]
 				msg := statusCheckMessage(ongoingTask)
 				ps.SendChannelNotification(context.Background(), ongoingTask.ID, msg)

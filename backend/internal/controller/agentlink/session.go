@@ -4,6 +4,8 @@
 
 package agentlink
 
+import "time"
+
 // Session is the agent session a task last ran on: enough for the same agent
 // to take the conversation up again, and to put it back on the model and
 // reasoning level the task was using.
@@ -12,6 +14,15 @@ type Session struct {
 	SessionID string
 	Model     string
 	Effort    string
+}
+
+// CutTurn is a turn that was cut off before it could end, or one still
+// running: its task, how many times it was handed back to the agent, and when
+// it last was.
+type CutTurn struct {
+	TaskID      int64
+	CarryOns    int
+	CarriedOnAt time.Time
 }
 
 // Choice is the model and reasoning level a task was created to run on, ""

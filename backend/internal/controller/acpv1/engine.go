@@ -24,10 +24,6 @@ const (
 	errAuthUnavailable err = "the agent needs a login AgentRQ cannot run"
 	errProcessExited   err = "the agent process exited"
 	errNoSessionID     err = "the agent opened a session with no id"
-	// errNoSessionToCarryOn is a cut turn whose session could not be taken up
-	// again: a new one would know nothing of what the agent was doing.
-	errNoSessionToCarryOn err = "the cut turn's session could not be taken up again"
-
 	// What refuse tells the bridge, ahead of the detail.
 	errUnreadableInitialize err = "the agent's initialize answer could not be read"
 	errSpeaksACP            err = "this agent speaks ACP"
@@ -74,14 +70,16 @@ type update struct {
 // taken when it is created, so that a test shrinking one never races an
 // older connection.
 type engineLimits struct {
-	initialize, idleSession, call, permission, cancelSettle, draft, activity time.Duration
-	sessions, reply, thought, tool, early                                    int
+	initialize, idleSession, call, permission, cancelSettle, draft, activity, carryOnLook time.Duration
+	sessions, reply, thought, tool, early                                                 int
+	carryOns                                                                              []time.Duration
 }
 
 func currentLimits() engineLimits {
 	return engineLimits{initialize: initializeTimeout, idleSession: idleSessionWait, call: callTimeout, permission: defaultPermissionWait,
 		cancelSettle: cancelSettleWait, draft: draftEvery, activity: toolActivityEvery,
-		sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates}
+		sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates,
+		carryOns: carryOnWaits, carryOnLook: carryOnLook}
 }
 
 // engineV1 is the ACP client for one bridge connection: the agent behind it,
@@ -120,7 +118,8 @@ type engineV1 struct {
 	permissions     map[string]*pendingPermission      // by request id
 	urlQuestions    map[string]context.CancelCauseFunc // url questions still open, by elicitation id
 	stderr          []string
-	cause           error // why the connection is ending, once it is
+	carrying        *agentlink.CutTurn // the cut turn being carried on, as counted; nil for none
+	cause           error              // why the connection is ending, once it is
 }
 
 // NewEngineFactory is what app hands Handler.NewEngine.
@@ -374,9 +373,15 @@ func (e *engineV1) teardown() {
 	// on: no note says the connection was lost. The footer still ends the
 	// turn, as every turn's end must, or the composer stays locked.
 	released := errors.Is(cause, errAccountReleased)
+	slowed, wait := e.slowCarryOn(errors.Is(cause, errProcessExited))
 	for taskID, s := range cut {
 		e.endDraft(s)
-		if !released {
+		switch {
+		case taskID == slowed && released:
+			e.note(taskID, noteMoved+carriesOnIn(wait))
+		case taskID == slowed:
+			e.note(taskID, note+carriesOnIn(wait))
+		case !released:
 			e.note(taskID, note)
 		}
 		e.postTurnEnd(taskID, s)

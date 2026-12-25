@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -22,7 +23,9 @@ type AgentSessionStore interface {
 	Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	Save(ctx context.Context, taskID int64, s agentlink.Session) error
 	SetTurn(ctx context.Context, taskID int64, running bool) error
-	CutTurns(ctx context.Context, agent string) ([]int64, error)
+	CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error)
+	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error)
+	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int) error
 	Choice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool)
 	// AgentID is the id a task names an agent by: its name's.
 	AgentID(name string) int64
@@ -105,23 +108,67 @@ func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, runn
 // off before it could end, for the link linkID to carry on with. A task
 // another attached link holds is still running there, not cut: a second
 // gateway, or the old connection in its grace window, keeps it.
-func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent string) []int64 {
+func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent string) ([]agentlink.CutTurn, error) {
 	if ps.agentSessions == nil {
-		return nil
+		return nil, nil
 	}
-	ids, err := ps.agentSessions.CutTurns(ctx, agent)
+	cut, err := ps.agentSessions.CutTurns(ctx, agent)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("could not list the agent's cut turns")
 	}
 	links := ps.agentLinks()
-	return slices.DeleteFunc(ids, func(taskID int64) bool {
+	return slices.DeleteFunc(cut, func(t agentlink.CutTurn) bool {
 		for _, l := range links {
-			if owns, _ := l.Dispatch(taskID); owns && l.ID() != linkID {
+			if owns, _ := l.Dispatch(t.TaskID); owns && l.ID() != linkID {
 				return true
 			}
 		}
 		return false
-	})
+	}), err
+}
+
+// waitsToCarryOn is whether an attached agent is to carry the task's cut turn
+// on by itself, having none queued or running for it yet.
+func (ps *WorkspaceServer) waitsToCarryOn(ctx context.Context, taskID int64) bool {
+	if _, held := ps.linkHolding(taskID); held {
+		return false
+	}
+	for _, l := range ps.agentLinks() {
+		info := ps.reportedAgent(l.ID())
+		if info == nil || info.Name == "" {
+			continue
+		}
+		cut, _ := ps.CutAgentTurns(ctx, l.ID(), info.Name)
+		if slices.ContainsFunc(cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID }) {
+			return true
+		}
+	}
+	return false
+}
+
+// StartCarryOn counts a carry-on of the cut turn t, false when it is not to
+// be run: the turn has ended since, another link or server took it, or it
+// could not be counted, which would leave it to be retried without a limit.
+func (ps *WorkspaceServer) StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) bool {
+	if ps.agentSessions == nil {
+		return false
+	}
+	ok, err := ps.agentSessions.StartCarryOn(ctx, t, at)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("could not count a carry-on of the task's cut turn")
+		return false
+	}
+	return ok
+}
+
+// RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.
+func (ps *WorkspaceServer) RaiseCarryOns(ctx context.Context, taskID int64, atLeast int) {
+	if ps.agentSessions == nil {
+		return
+	}
+	if err := ps.agentSessions.RaiseCarryOns(ctx, taskID, atLeast); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not slow the carry-ons of the task's cut turn")
+	}
 }
 
 // taskAgentID is the agent a task names, by its name's id; 0 when it names

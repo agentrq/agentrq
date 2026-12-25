@@ -31,6 +31,20 @@ const (
 	maxToolLocations    = 50
 )
 
+// quickCarryOns is how many times a cut turn is handed back at once, before
+// carryOnWaits apply.
+const quickCarryOns = 5
+
+// carryOnWaits are the times left between a cut turn's carry-ons after its
+// quick ones, the last for every one after it, so a task that keeps cutting
+// the agent off does not loop.
+var carryOnWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
+
+// carryOnLook is how often a connection looks again at the turns still marked
+// cut: a carry-on may have been refused by a database error, or a message
+// that was to go on with the task may have ended with no turn.
+var carryOnLook = time.Minute
+
 var (
 	ackEvery              = time.Second      // acknowledge at least this often
 	pingEvery             = 25 * time.Second // keeps proxies from closing an idle socket

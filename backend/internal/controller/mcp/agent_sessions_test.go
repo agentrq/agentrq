@@ -12,10 +12,12 @@ import (
 	"hash/fnv"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // fakeSessions is an AgentSessionStore over a map, failing saves with fail.
@@ -24,7 +26,9 @@ type fakeSessions struct {
 	fail  error
 	asked string   // the agent the last Get or CutTurns asked for
 	turns []string // "taskID|running", as SetTurn marked them
-	cut   []int64
+	cut   []agentlink.CutTurn
+	taken bool                       // StartCarryOn reports another took it
+	carry []string                   // "start|taskID" and "raise|taskID|atLeast"
 	chose map[int64]agentlink.Choice // the choice each task was created with, for choiceFor
 	// choiceFor is the agent the choices are for: "claude-acp" when empty.
 	choiceFor string
@@ -76,9 +80,28 @@ func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, running bool) er
 	return nil
 }
 
-func (f *fakeSessions) CutTurns(_ context.Context, agent string) ([]int64, error) {
+func (f *fakeSessions) CutTurns(_ context.Context, agent string) ([]agentlink.CutTurn, error) {
 	f.asked = agent
 	return f.cut, f.fail
+}
+
+func (f *fakeSessions) StartCarryOn(_ context.Context, t agentlink.CutTurn, _ time.Time) (bool, error) {
+	f.carry = append(f.carry, fmt.Sprintf("start|%d", t.TaskID))
+	return !f.taken, f.fail
+}
+
+func (f *fakeSessions) RaiseCarryOns(_ context.Context, taskID int64, atLeast int) error {
+	f.carry = append(f.carry, fmt.Sprintf("raise|%d|%d", taskID, atLeast))
+	return f.fail
+}
+
+// cutTasks is one cut turn per task.
+func cutTasks(ids ...int64) []agentlink.CutTurn {
+	var cut []agentlink.CutTurn
+	for _, id := range ids {
+		cut = append(cut, agentlink.CutTurn{TaskID: id})
+	}
+	return cut
 }
 
 func (f *fakeSessions) Save(_ context.Context, taskID int64, s agentlink.Session) error {
@@ -158,13 +181,38 @@ func TestAgentTurnMarks(t *testing.T) {
 	t.Run("with no store, nothing is marked and nothing was cut", func(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.MarkAgentTurn(ctx, 1, true)
-		if ids := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
+		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
+		}
+		if ps.StartCarryOn(ctx, agentlink.CutTurn{TaskID: 1}, time.Now()) {
+			t.Fatal("a carry-on started with nowhere to count it")
+		}
+		ps.RaiseCarryOns(ctx, 1, 5)
+	})
+
+	t.Run("a carry-on is the caller's only when the store counted it", func(t *testing.T) {
+		store := &fakeSessions{}
+		ps := &WorkspaceServer{}
+		ps.SetAgentSessions(store)
+		if !ps.StartCarryOn(ctx, agentlink.CutTurn{TaskID: 1}, time.Now()) {
+			t.Fatal("a counted carry-on was refused")
+		}
+		store.taken = true
+		if ps.StartCarryOn(ctx, agentlink.CutTurn{TaskID: 2}, time.Now()) {
+			t.Fatal("a carry-on another took was started")
+		}
+		store.taken, store.fail = false, errors.New("database unavailable")
+		if ps.StartCarryOn(ctx, agentlink.CutTurn{TaskID: 3}, time.Now()) {
+			t.Fatal("a carry-on that could not be counted was started")
+		}
+		ps.RaiseCarryOns(ctx, 3, 5)
+		if !slices.Equal(store.carry, []string{"start|1", "start|2", "start|3", "raise|3|5"}) {
+			t.Fatalf("asked the store %q", store.carry)
 		}
 	})
 
 	t.Run("turns are marked in the store, and its cut ones listed for the agent", func(t *testing.T) {
-		store := &fakeSessions{cut: []int64{7, 9}}
+		store := &fakeSessions{cut: cutTasks(7, 9)}
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
 		ps.MarkAgentTurn(ctx, 1, true)
@@ -172,7 +220,7 @@ func TestAgentTurnMarks(t *testing.T) {
 		if !slices.Equal(store.turns, []string{"1|true", "1|false"}) {
 			t.Fatalf("marked %q, want started then ended", store.turns)
 		}
-		if ids := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); !slices.Equal(ids, []int64{7, 9}) || store.asked != "claude-acp" {
+		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); !slices.Equal(ids, cutTasks(7, 9)) || store.asked != "claude-acp" {
 			t.Fatalf("CutAgentTurns = %v for %q, want [7 9] for claude-acp", ids, store.asked)
 		}
 	})
@@ -182,7 +230,7 @@ func TestAgentTurnMarks(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
 		ps.MarkAgentTurn(ctx, 1, true)
-		if ids := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); len(ids) != 0 {
+		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); len(ids) != 0 {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
 	})
@@ -192,11 +240,53 @@ func TestAgentTurnMarks(t *testing.T) {
 // link; the asking link's own tasks are.
 func TestCutAgentTurnsSkipsOtherLinksTasks(t *testing.T) {
 	ps, _ := newLinkServer(t)
-	ps.SetAgentSessions(&fakeSessions{cut: []int64{7, 9, 11}})
+	ps.SetAgentSessions(&fakeSessions{cut: cutTasks(7, 9, 11)})
 	other, asking := &fakeLink{id: "acp1:OLD", owns: map[int64]bool{9: true}}, &fakeLink{id: "acp1:NEW", owns: map[int64]bool{11: true}}
 	ps.AttachAgentLink(other)
 	ps.AttachAgentLink(asking)
-	if ids := ps.CutAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, []int64{7, 11}) {
+	if ids, _ := ps.CutAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, cutTasks(7, 11)) {
 		t.Fatalf("CutAgentTurns = %v, want [7 11]: 9 runs on the other link", ids)
+	}
+}
+
+// A task stopped while its cut turn waits to be carried on is not started
+// again once its agent is back, even with no agent connected to stop.
+func TestStopEndsACutTurn(t *testing.T) {
+	ps, _ := newLinkServer(t)
+	store := &fakeSessions{}
+	ps.SetAgentSessions(store)
+	ps.SendCancelNotification(context.Background(), 5)
+	if !slices.Equal(store.turns, []string{"5|false"}) {
+		t.Fatalf("marked %q, want the turn ended", store.turns)
+	}
+}
+
+// A cut turn waiting to be carried on is not asked for an update: the answer
+// would end it. Any other ongoing task still is.
+func TestStatusCheckLeavesACutTurnToItsCarryOn(t *testing.T) {
+	for name, c := range map[string]struct {
+		cut   []agentlink.CutTurn
+		holds bool
+		agent string
+		want  int
+	}{
+		"waiting to be carried on":    {cut: cutTasks(5), agent: "codex", want: 0},
+		"being carried on":            {cut: cutTasks(5), agent: "codex", holds: true, want: 1},
+		"another task's turn was cut": {cut: cutTasks(6), agent: "codex", want: 1},
+		"an agent that gave no name":  {cut: cutTasks(5), want: 1},
+		"nothing was cut":             {agent: "codex", want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ps := pushServer(t)
+			ps.agentIdentities = make(map[string]agentlink.ClientInfo)
+			ps.SetAgentSessions(&fakeSessions{cut: c.cut})
+			l := &fakeLink{id: "acp1:a", free: 1, holds: map[int64]bool{5: c.holds}}
+			ps.AttachAgentLink(l)
+			ps.HandleAgentIdentity(context.Background(), "acp1:a", agentlink.IdentityReport{Name: c.agent})
+			ps.pollOnce(pendingTaskRepo(entity.Task{ID: 5, Status: "ongoing", Assignee: "agent"}))
+			if len(l.tasks) != c.want {
+				t.Fatalf("sent %q, want %d status checks", l.tasks, c.want)
+			}
+		})
 	}
 }

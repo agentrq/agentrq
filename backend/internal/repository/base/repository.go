@@ -297,7 +297,9 @@ type Repository interface {
 	GetTaskAgentSession(ctx context.Context, taskID, workspaceID, userID int64) (model.TaskAgentSession, error)
 	DeleteTaskAgentSession(ctx context.Context, taskID int64) error
 	SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error
-	ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]int64, error)
+	ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error)
+	StartTaskAgentCarryOn(ctx context.Context, taskID, workspaceID, userID int64, carryOns int, at time.Time) (bool, error)
+	RaiseTaskAgentCarryOns(ctx context.Context, taskID, workspaceID, userID int64, atLeast int) error
 	ListTaskStateTransitions(ctx context.Context, taskID int64) ([]model.TaskStateTransition, error)
 	ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]int64, error)
 	ListTaskHistories(ctx context.Context, taskIDs []int64) (map[int64][]model.TaskStateTransition, error)
@@ -1606,22 +1608,41 @@ func (r *repository) DeleteTaskAgentSession(ctx context.Context, taskID int64) e
 }
 
 // SetTaskAgentTurn marks a turn started on the agent session of a task of
-// workspaceID that userID owns, or with nil ended. A task with no session
-// kept is left as it is.
+// workspaceID that userID owns, or with nil ended, and forgets the carry-ons
+// of the turn before. A task with no session kept is left as it is.
 func (r *repository) SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error {
 	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
-	return r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?)", task).Update("turn_started_at", startedAt).Error
+	return r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?)", task).
+		Updates(map[string]any{"turn_started_at": startedAt, "carry_ons": 0, "carried_on_at": nil}).Error
 }
 
 // ListCutTaskAgentTurns lists the ongoing tasks of workspaceID that userID
-// owns whose agent session, agentID's, still has a turn marked started: a
-// turn that was cut off before it could end.
-func (r *repository) ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]int64, error) {
-	tasks := r.conn(ctx).Model(&model.Task{}).Select("id").Where("workspace_id = ? AND user_id = ? AND status = ?", workspaceID, userID, "ongoing")
-	var ids []int64
-	err := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("turn_started_at IS NOT NULL AND agent_id = ? AND id IN (?)", agentID, tasks).
-		Order("turn_started_at").Pluck("id", &ids).Error
-	return ids, err
+// owns, still assigned to the agent, whose agent session, agentID's, has a
+// turn marked started: one cut off before it could end, or still running.
+func (r *repository) ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error) {
+	tasks := r.conn(ctx).Model(&model.Task{}).Select("id").Where("workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", workspaceID, userID, "ongoing", "agent")
+	var cut []model.TaskAgentSession
+	err := r.conn(ctx).Where("turn_started_at IS NOT NULL AND agent_id = ? AND id IN (?)", agentID, tasks).
+		Order("turn_started_at").Find(&cut).Error
+	return cut, err
+}
+
+// StartTaskAgentCarryOn counts one more carry-on of a task's cut turn, and
+// reports whether it is the caller's to run: not when the turn has ended, the
+// task is no longer the agent's or ongoing, or somebody counted one since
+// carryOns was read.
+func (r *repository) StartTaskAgentCarryOn(ctx context.Context, taskID, workspaceID, userID int64, carryOns int, at time.Time) (bool, error) {
+	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", taskID, workspaceID, userID, "ongoing", "agent")
+	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at IS NOT NULL AND carry_ons = ?", task, carryOns).
+		Updates(map[string]any{"carry_ons": carryOns + 1, "carried_on_at": at})
+	return res.RowsAffected == 1, res.Error
+}
+
+// RaiseTaskAgentCarryOns counts a cut turn's carry-ons as at least atLeast.
+func (r *repository) RaiseTaskAgentCarryOns(ctx context.Context, taskID, workspaceID, userID int64, atLeast int) error {
+	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
+	return r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at IS NOT NULL AND carry_ons < ?", task, atLeast).
+		Update("carry_ons", atLeast).Error
 }
 
 // storedAttachment is an entry of a task's or message's attachments column.

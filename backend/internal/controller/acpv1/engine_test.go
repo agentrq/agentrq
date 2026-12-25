@@ -68,10 +68,12 @@ type recorder struct {
 	failCreate  error
 	kept        map[int64]agentlink.Session // the session each task last ran on
 	keptReads   int
-	states      []string // "taskID|state", as the session reported them
-	turnMarks   []string // "taskID|running", as turns were marked
-	cut         []int64  // the tasks CutAgentTurns answers with
-	cutAsked    string   // the agent CutAgentTurns was asked about
+	states      []string            // "taskID|state", as the session reported them
+	turnMarks   []string            // "taskID|running", as turns were marked
+	cut         []agentlink.CutTurn // the turns marked running, as the store keeps them
+	taken       bool                // another link or server takes every carry-on first
+	cutErr      error               // CutAgentTurns fails with it
+	cutAsked    string              // the agent CutAgentTurns was asked about
 	drafts      []draftFrame
 	chosen      map[int64]chosenFor // what each task was created to run on
 	choiceReads int
@@ -340,13 +342,41 @@ func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, running bool) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|%v", taskID, running))
+	r.cut = slices.DeleteFunc(r.cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID })
+	if running {
+		r.cut = append(r.cut, agentlink.CutTurn{TaskID: taskID})
+	}
 }
 
-func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) []int64 {
+func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) ([]agentlink.CutTurn, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cutAsked = agent
-	return r.cut
+	if r.cutErr != nil {
+		return nil, r.cutErr
+	}
+	return slices.Clone(r.cut), nil
+}
+
+func (r *recorder) StartCarryOn(_ context.Context, t agentlink.CutTurn, at time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.IndexFunc(r.cut, func(c agentlink.CutTurn) bool { return c.TaskID == t.TaskID && c.CarryOns == t.CarryOns })
+	if i < 0 || r.taken {
+		return false
+	}
+	r.cut[i].CarryOns, r.cut[i].CarriedOnAt = t.CarryOns+1, at
+	return true
+}
+
+func (r *recorder) RaiseCarryOns(_ context.Context, taskID int64, atLeast int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, c := range r.cut {
+		if c.TaskID == taskID && c.CarryOns < atLeast {
+			r.cut[i].CarryOns = atLeast
+		}
+	}
 }
 
 func (r *recorder) ToolNames() map[string]struct{} {
@@ -2411,7 +2441,7 @@ func TestEngineEdges(t *testing.T) {
 		e := bare(t, 1, `{}`)
 		e.idlePending = make(chan struct{})
 		e.stop()
-		if _, err := e.sessionFor(e.ctx, 1, false); !errors.Is(err, context.Canceled) {
+		if _, _, err := e.sessionFor(e.ctx, 1); !errors.Is(err, context.Canceled) {
 			t.Fatalf("sessionFor returned %v, want %v", err, context.Canceled)
 		}
 	})
