@@ -95,3 +95,19 @@ func TestAProviderCannotSignAnyoneInAsRoot(t *testing.T) {
 		}
 	}
 }
+
+// A machine is told the first id its account had, and any other account's
+// its own: agentrqd takes another id for another account.
+func TestAnEnrolmentIsToldTheAccountsFirstID(t *testing.T) {
+	const former = int64(482467435371298817)
+	c := &controller{}
+	if got := c.enrolledAccount(1); got != 1 {
+		t.Errorf("with no record: %d", got)
+	}
+	c.accountIDs = formerIDs{former: former, now: 1}
+	for id, want := range map[int64]int64{1: former, 7: 7} {
+		if got := c.enrolledAccount(id); got != want {
+			t.Errorf("account %d is told %d, want %d", id, got, want)
+		}
+	}
+}
