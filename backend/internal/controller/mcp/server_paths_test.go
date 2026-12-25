@@ -134,6 +134,7 @@ func TestToolsRememberTheSessionsTask(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		ps.getNextTask = func(context.Context) (entity.Task, error) { return entity.Task{ID: 77, Title: "next"}, nil }
+		ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 		ss := namedSession(t, ps, "session-next")
 
 		res, _, _ := ps.handleGetTask(context.Background(), callOn(ss), GetTaskParams{})

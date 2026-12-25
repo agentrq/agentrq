@@ -389,3 +389,63 @@ func TestSessionClient(t *testing.T) {
 		t.Errorf("a session that is gone has the agent %+v, want none", got)
 	}
 }
+
+// On a fresh session, an old blocked task is no sign the agent is on it: the
+// one it just closed, replied in or was handed is nearer.
+func TestAFreshSessionPrefersTheTaskItNamesOverAnOldBlockedOne(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    string // task A's status
+		act  func(*testing.T, *taskBoard)
+	}{
+		{"closing it", "ongoing", func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "completed") }},
+		{"replying in it once closed", "completed", func(t *testing.T, b *taskBoard) { b.replyTo(t, taskA) }},
+		{"being handed it", "notstarted", func(t *testing.T, b *taskBoard) {
+			if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(b.ss), GetTaskParams{}); res.IsError {
+				t.Fatalf("get failed: %s", toolResultText(res))
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := agentTask(taskB, "blocked")
+			old.AllowAllCommands = true
+			b := newTaskBoard(t, old, agentTask(taskA, tc.a))
+			tc.act(t, b)
+			b.runCommand(t)
+			b.wantAsked(t, taskA)
+		})
+	}
+}
+
+// A reply in a closed task still gives a fresh session a task when nothing is
+// open, or its next request would reach nobody; one with a task ongoing keeps it.
+func TestAReplyInAClosedTaskOnAFreshSession(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "completed"))
+	b.replyTo(t, taskA)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+
+	b = newTaskBoard(t, agentTask(taskB, "completed"), agentTask(taskA, "ongoing"))
+	b.replyTo(t, taskB)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// A task handed to another agent here is no longer the session's, so the next
+// one it is handed is.
+func TestGettingTheNextTaskAfterAHandOff(t *testing.T) {
+	store := &fakeSessions{}
+	b := newTaskBoard(t, agentTask(taskB, "notstarted"), agentTask(taskA, "ongoing"))
+	b.ps.SetAgentSessions(store)
+	b.ps.agentIdentities = map[string]agentlink.ClientInfo{"acp1:x": {Agent: "codex", Name: "codex"}}
+	b.ps.AttachAgentLink(&fakeLink{id: "acp1:x"})
+	b.ps.setSessionTask("sess-agent", taskA)
+	b.task(taskA).ChosenAgentID = store.AgentID("codex")
+
+	if res, _, _ := b.ps.handleGetTask(context.Background(), callOn(b.ss), GetTaskParams{}); res.IsError {
+		t.Fatalf("get failed: %s", toolResultText(res))
+	}
+	if id, _ := sessionTask(b.ps, "sess-agent"); id != taskB {
+		t.Errorf("the session is on %d, want %d", id, taskB)
+	}
+}

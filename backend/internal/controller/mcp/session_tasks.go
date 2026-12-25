@@ -73,7 +73,7 @@ func (ps *WorkspaceServer) currentTask(ctx context.Context, sessID string) (int6
 		return 0, false
 	}
 	agent := ps.sessionClient(sessID)
-	i := slices.IndexFunc(open, func(t entity.Task) bool { return agent == nil || ps.runsAgent(agent, t.ChosenAgentID) })
+	i := slices.IndexFunc(open, func(t entity.Task) bool { return ps.mayRun(agent, t) })
 	if i < 0 {
 		i = slices.IndexFunc(open, func(t entity.Task) bool { return !ps.agentAttached(t.ChosenAgentID) })
 	}
@@ -99,14 +99,30 @@ func (ps *WorkspaceServer) sessionClient(sessID string) *agentlink.ClientInfo {
 	return nil
 }
 
-// onOpenTask reports whether the task a session is on is still being worked on.
+// mayRun reports whether a task is agent's own or names none; any is, for an
+// agent that is not known.
+func (ps *WorkspaceServer) mayRun(agent *agentlink.ClientInfo, t entity.Task) bool {
+	return agent == nil || ps.runsAgent(agent, t.ChosenAgentID)
+}
+
+// hasOngoing reports whether a session on no task has one ongoing to go back
+// to. A blocked one, or a gone agent's, is no sign the agent is on it.
+func (ps *WorkspaceServer) hasOngoing(ctx context.Context, sessID string) bool {
+	ongoing, err := ps.ongoingTasks(ctx, 0)
+	agent := ps.sessionClient(sessID)
+	return err == nil && slices.ContainsFunc(ongoing, func(t entity.Task) bool { return ps.mayRun(agent, t) })
+}
+
+// onOpenTask reports whether a session is on a task still being worked on, and
+// not handed to another agent here since.
 func (ps *WorkspaceServer) onOpenTask(ctx context.Context, sessID string) bool {
-	id, ok := ps.currentTask(ctx, sessID)
+	id, ok := ps.mappedTask(sessID)
 	if !ok {
-		return false
+		return ps.hasOngoing(ctx, sessID)
 	}
 	t, err := ps.getTask(ctx, id)
-	return err == nil && openAgentTask(t)
+	return err == nil && openAgentTask(t) &&
+		(ps.mayRun(ps.sessionClient(sessID), t) || !ps.agentAttached(t.ChosenAgentID))
 }
 
 // followReply moves a session to the task it replied in, when that is another
@@ -115,21 +131,22 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 	if id, ok := ps.mappedTask(sessID); sessID == "" || ok && id == taskID {
 		return
 	}
-	if t, err := ps.getTask(ctx, taskID); err == nil && openAgentTask(t) {
+	t, err := ps.getTask(ctx, taskID)
+	switch {
+	case err != nil || t.Assignee == "human":
+	case openAgentTask(t):
 		ps.setSessionTask(sessID, taskID)
+	case t.Status == "completed" || t.Status == "rejected":
+		ps.keepClosedTask(ctx, sessID, taskID)
 	}
 }
 
-// keepClosedTask puts a session that is on no task on the one it just closed,
-// when nothing else is open: a request it makes next would otherwise have no
-// task, and reach nobody.
-func (ps *WorkspaceServer) keepClosedTask(ctx context.Context, sessID, from string, t entity.Task) {
-	was := t
-	was.Status = from
-	if sessID == "" || !openAgentTask(was) {
+// keepClosedTask puts a session that is on no task on a closed one of the
+// agent's, when it has none ongoing: a request it makes next would otherwise
+// have no task, and reach nobody.
+func (ps *WorkspaceServer) keepClosedTask(ctx context.Context, sessID string, taskID int64) {
+	if _, ok := ps.mappedTask(sessID); sessID == "" || ok || ps.hasOngoing(ctx, sessID) {
 		return
 	}
-	if _, ok := ps.currentTask(ctx, sessID); !ok {
-		ps.setSessionTaskIfNone(sessID, t.ID)
-	}
+	ps.setSessionTaskIfNone(sessID, taskID)
 }

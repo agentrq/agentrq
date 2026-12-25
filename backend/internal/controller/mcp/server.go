@@ -1731,8 +1731,8 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	if params.Status == "ongoing" {
 		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
 		ps.setSessionTask(sessionIDOf(req), taskID)
-	} else {
-		ps.keepClosedTask(ctx, sessionIDOf(req), from, updated)
+	} else if updated.Assignee != "human" && (from == "ongoing" || from == "blocked") {
+		ps.keepClosedTask(ctx, sessionIDOf(req), taskID)
 	}
 
 	// Push SSE event to human subscribers
