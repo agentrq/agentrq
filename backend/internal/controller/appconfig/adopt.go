@@ -180,6 +180,13 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 			}
 			// The source's own, from an env var that has changed since.
 		}
+		// A source nobody ever filled in, not even to clear it, takes nothing
+		// from the add-on's own defaults and env vars.
+		if srcDef, live := at(yaml[a.FromBlock], a.From); !known && live && blank(srcDef, srcDef) && blank(src, srcDef) {
+			if cur, _ := at(blocks[a.Block], a.To); !unset(cur) {
+				continue
+			}
+		}
 		src = fit(src, def)
 		tried = append(tried, a)
 		if cur, _ := at(blocks[a.Block], a.To); !same(cur, src) {
@@ -212,12 +219,15 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 		}
 		for _, a := range on {
 			to := strings.Join(a.To, ".")
-			if st := state[a.Block][to]; st.Refused && unset(st.Copied) {
+			yaml, _ := c.yamlBlock(a.Block) // Load read it
+			def, _ := at(yaml, a.To)
+			if st := state[a.Block][to]; st.Refused && blank(st.Copied, def) {
 				block, _ := decodeObject(stored[a.Block])
 				// A client id alone is one the add-on ran with too.
 				if !slices.ContainsFunc(c.adopts, func(b Adoption) bool {
 					cur, _ := at(block, b.To)
-					return b.Block == a.Block && b.group() == a.group() && !unset(cur)
+					def, _ := at(yaml, b.To)
+					return b.Block == a.Block && b.group() == a.group() && !blank(cur, def)
 				}) {
 					continue
 				}
@@ -234,9 +244,10 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 // rollBackAdoptions gives state what the adoptions into block had copied in a
 // version, old and then, that is put back: its settings go on following their
 // source if they did then. One the add-on has made its own stays so, and one
-// whose source yaml has dropped is as an admin's edit: the source can't be put
-// back with it, and would replace it at the next start.
-func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted, was map[string][]byte, block string, old, current map[string]any) {
+// whose source yaml has dropped, and which has changed since, is as an admin's
+// edit: the source can't be put back with it, and would replace it at the next
+// start. now are the rows in use.
+func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted, was, now map[string][]byte, block string, old, current map[string]any) {
 	for _, a := range c.adopts {
 		to := strings.Join(a.To, ".")
 		back, put := at(old, a.To)
@@ -247,9 +258,14 @@ func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted
 		next := map[string]adopted{}
 		maps.Copy(next, state[block])
 		yaml, _ := c.yamlBlock(a.FromBlock) // a bad one stops config.Overlay
-		from, _ := decodeObject(was[a.FromBlock])
+		dropped := func(rows map[string][]byte) any {
+			from, _ := decodeObject(rows[a.FromBlock])
+			v, _ := at(setAside(nil, from, yaml), a.From)
+			return v
+		}
 		_, live := at(yaml, a.From)
-		if _, dropped := at(setAside(nil, from, yaml), a.From); !live || dropped {
+		st, followed := then[block][to]
+		if !same(dropped(was), dropped(now)) || !live && !followed {
 			// Nothing recorded tells yaml's value from one put back.
 			if cur, _ := at(current, a.To); !known && !same(back, cur) {
 				next[to] = adopted{Own: true}
@@ -257,7 +273,6 @@ func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted
 			}
 			continue
 		}
-		st, followed := then[block][to]
 		if !known && !followed {
 			continue
 		}
@@ -337,6 +352,31 @@ func withDropped(block, old, yaml map[string]any) map[string]any {
 	return out
 }
 
+// takeDropped takes the settings old has and yaml no longer does out of block,
+// and reports whether any was sent with another value.
+func takeDropped(block, old, yaml map[string]any) bool {
+	changed := false
+	for k, ov := range old {
+		sent, isSent := block[k]
+		yv, inYAML := yaml[k]
+		if !isSent {
+			continue
+		}
+		if !inYAML {
+			changed = changed || !same(sent, ov)
+			delete(block, k)
+			continue
+		}
+		bg, bIsGroup := sent.(map[string]any)
+		og, oIsGroup := ov.(map[string]any)
+		yg, yIsGroup := yv.(map[string]any)
+		if bIsGroup && oIsGroup && yIsGroup && takeDropped(bg, og, yg) {
+			changed = true
+		}
+	}
+	return changed
+}
+
 // source is the setting at path: the block's, a group with what was set
 // aside of it, or else the one set aside.
 func source(block, aside map[string]any, path []string) (any, bool) {
@@ -392,6 +432,27 @@ func same(a, b any) bool {
 	}
 	for k := range bg {
 		if _, ok := ag[k]; !ok && !unset(bg[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+// blank is a setting with nothing of its own beside def, yaml's value for it:
+// a switch, a number or a list left as def has it is none, but a text is, as a
+// client id may come from an env var.
+func blank(v, def any) bool {
+	if unset(v) {
+		return true
+	}
+	group, ok := v.(map[string]any)
+	if !ok {
+		_, isText := v.(string)
+		return !isText && same(v, def)
+	}
+	defGroup, _ := def.(map[string]any)
+	for k, item := range group {
+		if !blank(item, defGroup[k]) {
 			return false
 		}
 	}

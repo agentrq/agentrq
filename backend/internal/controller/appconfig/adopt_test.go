@@ -722,6 +722,122 @@ func TestASaveOfABlockChangedSinceIsRefused(t *testing.T) {
 	}
 }
 
+// A part of the source dropped before both versions changes nothing: the
+// setting follows its source again, as it did.
+func TestARollbackFollowsASourceWithAPartDroppedLongAgo(t *testing.T) {
+	const google = `{"google":{"clientId":"%s","clientSecret":null}}`
+	db := testDB(t)
+	mustLoad(t, adopting(t, db, withGoogle+"    hostedDomain: example.com\n"+authnBlock))
+	c := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, c)
+	mustSave(t, c, "auth", fmt.Sprintf(google, "a"))
+	mustLoad(t, c)
+	mustSave(t, c, "auth", fmt.Sprintf(google, "b")) // version 2 has a in both
+	mustLoad(t, c)
+	if _, err := c.Rollback(context.Background(), entity.RollbackAppConfigurationRequest{Version: 2, Reason: "why"}); err != nil {
+		t.Fatal(err)
+	}
+	mustSave(t, c, "auth", fmt.Sprintf(google, "next"))
+	mustLoad(t, c)
+	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"next"`) {
+		t.Errorf("authn = %s", got)
+	}
+}
+
+// Defaults that are no client, a switch, a number or scopes, do not make a
+// refused setting the add-on's own once it has run; a client id does.
+func TestAMendedSettingIsTakenOverBesideDefaults(t *testing.T) {
+	for def, want := range map[string]string{
+		`{id: null, secret: null, on: false, max: 0, scopes: [openid]}`: `"id":"src"`,
+		`{id: env, secret: null, on: false, max: 0, scopes: [openid]}`:  `"id":"env"`,
+	} {
+		db := testDB(t)
+		c := adopting(t, db, "\nauth:\n  secretsEncryptionKey: key\n  google: {id: null, secret: null}\nauthn:\n  google: "+def+"\n", adoptGoogle).(*controller)
+		c.checkAddOn = func(block string, next config.Service) error {
+			var b struct{ Google struct{ ID, Secret string } }
+			if err := next.Populate(block, &b); err != nil || b.Google.ID == "src" && b.Google.Secret == "" {
+				return fmt.Errorf("no secret, %v", err)
+			}
+			return nil
+		}
+		mustLoad(t, c)
+		mustSave(t, c, "auth", `{"google":{"id":"src","secret":""}}`)
+		mustLoad(t, c)
+		if err := c.AddOnsOn(context.Background(), []string{"authn"}); err != nil {
+			t.Fatal(err)
+		}
+		mustSave(t, c, "auth", `{"google":{"id":"src","secret":"s"}}`)
+		mustLoad(t, c)
+		if got := plainRows(t, db)["authn"]; !strings.Contains(got, want) {
+			t.Errorf("%s: authn = %s, want %s", def, got, want)
+		}
+	}
+}
+
+// A source nobody filled in leaves the add-on what its own env vars give it,
+// until somebody does; one an admin cleared is cleared there too.
+func TestAnEmptySourceLeavesTheAddOnsOwnDefaults(t *testing.T) {
+	empty := strings.Replace(withGoogle, "clientId: yaml", "clientId: null", 1)
+	db := testDB(t)
+	c := adopting(t, db, empty+authnBlock, adoptGoogle)
+	want := func(when, want string) {
+		t.Helper()
+		mustLoad(t, c)
+		if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":`+want) {
+			t.Errorf("%s: authn = %s, want %s", when, got, want)
+		}
+	}
+	want("nobody filled it in", `"env"`)
+	mustSave(t, c, "auth", `{"google":{"clientId":"admin","clientSecret":null}}`)
+	want("an admin did", `"admin"`)
+	mustSave(t, c, "auth", `{"google":{"clientId":"","clientSecret":null}}`)
+	want("and cleared it", `""`)
+
+	db = testDB(t)
+	before := adopting(t, db, withGoogle)
+	mustLoad(t, before)
+	mustSave(t, before, "auth", `{"google":{"clientId":"","clientSecret":null}}`)
+	c = adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+	want("cleared before the add-on was there", `""`)
+}
+
+// An edit to a setting an upgrade dropped, on a page open since before it, is
+// refused rather than lost; sent as it was, it is no part of the answer.
+func TestAnEditToADroppedSettingIsRefused(t *testing.T) {
+	ctx := context.Background()
+	const page = `{"login":{"root":%s,"code":"%s"},"google":{"clientId":"%s","clientSecret":"%s"}}`
+	yaml := "\nauth:\n  secretsEncryptionKey: key\n  login:\n    root: false\n"
+	db := testDB(t)
+	old := adopting(t, db, yaml+"    code: x\n  google: {clientId: null, clientSecret: null}\n")
+	mustLoad(t, old)
+	mustSave(t, old, "auth", fmt.Sprintf(page, "false", "x", "mine", "s"))
+	c := adopting(t, db, yaml)
+	mustLoad(t, c)
+	before := plainRows(t, db)["auth"]
+	save := func(value string) (*entity.AppConfiguration, error) {
+		return c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "auth", Value: json.RawMessage(value)})
+	}
+	for _, edit := range []string{
+		fmt.Sprintf(page, "false", "x", "typed", SecretMask),
+		fmt.Sprintf(page, "false", "x", "mine", "typed"),
+		fmt.Sprintf(page, "false", "typed", "mine", SecretMask),
+	} {
+		if _, err := save(edit); !isRefused(err, errChangedSince.Error()) {
+			t.Errorf("%s: %v", edit, err)
+		}
+	}
+	if got := plainRows(t, db)["auth"]; got != before {
+		t.Errorf("auth = %s, want %s", got, before)
+	}
+	got, err := save(fmt.Sprintf(page, "true", "x", "mine", SecretMask))
+	if err != nil || string(got.Value) != `{"login":{"root":true}}` || strings.Contains(string(got.Changes), "google") {
+		t.Errorf("the answer is %+v, %v", got, err)
+	}
+	if got, want := plainRows(t, db)["auth"], strings.Replace(before, "false", "true", 1); got != want {
+		t.Errorf("auth = %s, want %s", got, want)
+	}
+}
+
 func TestWithDropped(t *testing.T) {
 	const old, yaml = `{"g":{"a":1,"gone":2},"h":{"a":1},"gone":3}`, `{"g":{"a":0},"h":{"a":0}}`
 	for sent, want := range map[string]string{

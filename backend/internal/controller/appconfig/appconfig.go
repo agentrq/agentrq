@@ -306,7 +306,15 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	if prev, ok := stored[rq.Key]; ok {
 		old, _ = decodeObject(prev)
 	}
-	keepSecrets(strip(rq.Key, block), old)
+	// A page opened before an upgrade still sends what yaml has dropped since:
+	// as it was, it stays in the row, and an edit to it would be lost.
+	raw, _ := c.decrypt(rows) // stored did already
+	row, _ := decodeObject(raw[rq.Key])
+	yaml, _ := c.yamlBlock(rq.Key) // a bad one stops config.Overlay
+	keepSecrets(strip(rq.Key, block), row)
+	if takeDropped(block, row, yaml) {
+		return nil, &entity.AppConfigurationError{Message: errChangedSince.Error()}
+	}
 	val, _ := json.Marshal(block)
 	same := bytes.Equal(val, stored[rq.Key])
 	stored[rq.Key] = val
