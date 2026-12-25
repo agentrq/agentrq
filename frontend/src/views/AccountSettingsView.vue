@@ -10,7 +10,8 @@
      offers, the GitHub and GitLab accounts skills are imported from (a tab
      only when the admin set up either), and who the account is, with its
      region on a server with regions and the download of all its data. The
-     Danger Zone, last, deletes the account. The tab is the route's ?tab=, so a link opens
+     add-ons that are on may add tabs of their own. The Danger Zone, last,
+     deletes the account. The tab is the route's ?tab=, so a link opens
      one. Each change applies at once; there is no Save. -->
 <template>
   <div class="flex flex-col h-full w-full min-w-0 bg-transparent overflow-y-auto custom-scrollbar" data-test="account-settings">
@@ -84,7 +85,7 @@
               </section>
             </div>
 
-            <div v-else data-test="settings-danger" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div v-else-if="tab === 'danger'" data-test="settings-danger" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div class="p-6 border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/10 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm">
                 <div class="flex-1 min-w-0">
                   <h2 class="text-sm font-bold text-red-600 dark:text-red-500">Delete Account</h2>
@@ -97,6 +98,8 @@
                         :class="['whitespace-nowrap', DANGER_BUTTON]">{{ deleting ? 'Deleting…' : 'Delete my account' }}</button>
               </div>
             </div>
+
+            <component :is="addOnTab.component" v-else-if="addOnTab" />
           </div>
         </div>
       </div>
@@ -113,8 +116,9 @@
 </template>
 
 <script setup>
-import { computed, inject, onMounted, ref } from 'vue';
+import { computed, inject, onMounted, ref, shallowRef } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { accountSettingsTabs, onAddOns } from '../addons';
 import { deleteAccount, exportAccountData, fetchUser, getGitHubConnection, getGitLabConnection } from '../api';
 import DeleteModal from '../components/DeleteModal.vue';
 import GitHubConnection from '../components/GitHubConnection.vue';
@@ -123,7 +127,7 @@ import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import ToastSilence from '../components/ToastSilence.vue';
 import { DANGER_BUTTON, HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
-import { DANGER_TAB } from '../utils/settingsTabs';
+import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
 import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
@@ -131,13 +135,12 @@ import {
   TIME_FORMAT_12H, TIME_FORMAT_24H, TIME_FORMAT_BROWSER, loadTimeFormat, saveTimeFormat, timeFormat, withClock,
 } from '../composables/useTimeFormat';
 
-const ALL_TABS = [
+const BUILT_IN_TABS = [
   { id: 'general', label: 'General', icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z' },
   { id: 'notifications', label: 'Notifications', icon: 'M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9' },
   { id: 'presets', label: 'Presets', icon: 'M7 20l4-16m2 16l4-16M6 9h14M4 15h14' },
   { id: 'connections', label: 'Connections', icon: 'M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1' },
   { id: 'profile', label: 'Profile', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
-  DANGER_TAB,
 ];
 
 // How long the saved file's address outlives the click: long enough for the
@@ -160,16 +163,25 @@ const { notifyError, notifySuccess } = useToasts();
 // null until both are read. A connection that fails to read counts as not
 // offered, as the components themselves take it.
 const connectionsOffered = ref(null);
-const TABS = computed(() => ALL_TABS.filter((t) => t.id !== 'connections' || connectionsOffered.value));
+// null until the server says which add-ons are on.
+const addOnTabs = shallowRef(null);
+onAddOns().then((on) => { addOnTabs.value = accountSettingsTabs(on); });
+const TABS = computed(() => [
+  ...withAddOnTabs(BUILT_IN_TABS, addOnTabs.value ?? []).filter((t) => t.id !== 'connections' || connectionsOffered.value),
+  DANGER_TAB,
+]);
 
 // ?tab=connections, as GitHub's and GitLab's returns come back, is kept while
-// the connections are still being read, so the page does not flash General.
+// the connections are still being read, and an add-on's tab while the add-ons
+// are, so the page does not flash General.
 const tab = computed(() => {
   const asked = route.query.tab;
   if (TABS.value.some((t) => t.id === asked)) return asked;
   if (asked === 'connections' && connectionsOffered.value === null) return asked;
+  if (addOnTabs.value === null && String(asked).startsWith('addon-')) return asked;
   return 'general';
 });
+const addOnTab = computed(() => addOnTabs.value?.find((t) => t.id === tab.value));
 const select = (id) => router.replace({ path: '/settings', query: { tab: id } });
 
 // A pick is shown at once and saved; a refusal puts the last one back.
