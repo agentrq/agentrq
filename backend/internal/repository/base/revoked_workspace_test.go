@@ -30,10 +30,11 @@ func revokeDB(t *testing.T, name string) (*gorm.DB, Repository) {
 	return db, New(&mockDB{db: db})
 }
 
-func revokedIDs(t *testing.T, repo Repository) []int64 {
+// revokedIDs is what an instance on an older version reads of the list.
+func revokedIDs(t *testing.T, db *gorm.DB) []int64 {
 	t.Helper()
-	ids, err := repo.ListRevokedWorkspaceIDs(context.Background(), time.Now().Add(-auth.SupervisorLaunchTokenTTL))
-	if err != nil {
+	var ids []int64
+	if err := db.Model(&model.RevokedWorkspace{}).Where("revoked_at >= ?", time.Now().Add(-auth.SupervisorLaunchTokenTTL)).Pluck("id", &ids).Error; err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	return ids
@@ -43,18 +44,35 @@ func revokedIDs(t *testing.T, repo Repository) []int64 {
 // records nothing, so the table holds supervisors only.
 func TestDeleteWorkspace_RevokesOnlyASupervisor(t *testing.T) {
 	for name, want := range map[string][]int64{
-		supervisorWorkspaceName: {dtWorkspaceID},
-		"app":                   nil,
+		model.SupervisorWorkspaceName: {dtWorkspaceID},
+		"app":                         nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, repo := revokeDB(t, name)
+			db, repo := revokeDB(t, name)
 			if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
 				t.Fatalf("DeleteWorkspace: %v", err)
 			}
-			if got := revokedIDs(t, repo); !slices.Equal(got, want) {
+			if got := revokedIDs(t, db); !slices.Equal(got, want) {
 				t.Errorf("revoked %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// Merging the supervisor's fork revokes the fork's id, and not the parent's;
+// merging another workspace's revokes nothing.
+func TestMergeForkIntoParent_RevokesOnlyASupervisorsFork(t *testing.T) {
+	for name, want := range map[string][]int64{model.SupervisorWorkspaceName: {wfFork}, "app": nil} {
+		db, repo := forkDB(t)
+		if err := db.Model(&model.Workspace{}).Where("id = ?", wfParent).UpdateColumn("name", name).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.MergeForkIntoParent(context.Background(), wfFork, wfParent); err != nil {
+			t.Fatal(err)
+		}
+		if got := revokedIDs(t, db); !slices.Equal(got, want) {
+			t.Errorf("a fork of %s: revoked %v, want %v", name, got, want)
+		}
 	}
 }
 
@@ -64,13 +82,13 @@ func TestResetWorkspaceID_RevokesASupervisorsOldID(t *testing.T) {
 	if err := db.AutoMigrate(&model.RevokedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&model.Workspace{}).Where("id = ?", rsOld).UpdateColumn("name", supervisorWorkspaceName).Error; err != nil {
+	if err := db.Model(&model.Workspace{}).Where("id = ?", rsOld).UpdateColumn("name", model.SupervisorWorkspaceName).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	if got := revokedIDs(t, repo); !slices.Equal(got, []int64{rsOld}) {
+	if got := revokedIDs(t, db); !slices.Equal(got, []int64{rsOld}) {
 		t.Errorf("revoked %v, want the old id %d", got, rsOld)
 	}
 }
@@ -78,7 +96,7 @@ func TestResetWorkspaceID_RevokesASupervisorsOldID(t *testing.T) {
 // A revocation older than a launch token's lifetime, and an hour, is pruned
 // by the next one and not listed meanwhile: no token can still name it.
 func TestRevokedWorkspaces_KeepOnlyALaunchTokensLifetime(t *testing.T) {
-	db, repo := revokeDB(t, supervisorWorkspaceName)
+	db, repo := revokeDB(t, model.SupervisorWorkspaceName)
 	old := time.Now().Add(-auth.SupervisorLaunchTokenTTL - 2*time.Hour)
 	if err := db.Create(&[]model.RevokedWorkspace{
 		{ID: 1, RevokedAt: old},
@@ -86,7 +104,7 @@ func TestRevokedWorkspaces_KeepOnlyALaunchTokensLifetime(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got := revokedIDs(t, repo); len(got) != 0 {
+	if got := revokedIDs(t, db); len(got) != 0 {
 		t.Errorf("listed %v, want nothing older than the lifetime", got)
 	}
 	if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
@@ -103,7 +121,7 @@ func TestRevokedWorkspaces_KeepOnlyALaunchTokensLifetime(t *testing.T) {
 // deleted: a supervisor gone with its tokens still working is the one
 // outcome this exists to prevent.
 func TestDeleteWorkspace_FailsWhenTheRevocationCannotBeWritten(t *testing.T) {
-	db, repo := revokeDB(t, supervisorWorkspaceName)
+	db, repo := revokeDB(t, model.SupervisorWorkspaceName)
 	if err := db.Migrator().DropTable(&model.RevokedWorkspace{}); err != nil {
 		t.Fatal(err)
 	}

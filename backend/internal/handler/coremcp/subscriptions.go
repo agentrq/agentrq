@@ -8,8 +8,10 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
@@ -188,7 +190,32 @@ func (s *WorkspaceServer) listen(ctx context.Context, method string, req mcp.Req
 		ctx, stop = context.WithDeadline(ctx, claims.ExpiresAt.Time)
 		defer stop()
 	}
+	if id := entity.GetCallingSupervisor(ctx); id != 0 {
+		go s.endWithWorkspace(ctx, cancel, id)
+	}
 	return next(ctx, method, req)
+}
+
+// listenCheckEvery is how often a listen's launch token is checked again.
+const listenCheckEvery = time.Minute
+
+// endWithWorkspace ends a listen once the workspace whose launch token opened
+// it is no longer the supervisor or a fork of it. Every other call is checked
+// as it is made, and a listen is one call, open for as long as its token.
+func (s *WorkspaceServer) endWithWorkspace(ctx context.Context, end context.CancelFunc, workspaceID int64) {
+	t := time.NewTicker(listenCheckEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if ok, err := s.crud.IsSupervisorWorkspace(ctx, workspaceID, getUserID(ctx)); err == nil && !ok {
+				end()
+				return
+			}
+		}
+	}
 }
 
 // ownTaskURIs keeps the task resource URIs, each once, of workspaces the

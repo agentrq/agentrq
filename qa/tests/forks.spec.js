@@ -51,8 +51,8 @@ test('a workspace forked from the sidebar merges back into its parent, but not w
   const fork = (await forkRes.json()).workspace
   expect(fork.forkOfId, 'the fork names its parent').toBe(parent.id)
   // Under its parent, a fork is listed without the parent's name in front.
-  const forkRow = page.locator('[data-test="sidebar-fork"]').filter({ has: page.locator('span.truncate', { hasText: /^fork$/ }) })
-  await expect(forkRow, 'the fork is listed under its parent, as "fork"').toBeVisible()
+  const forkRow = page.locator('[data-test="sidebar-fork"]').filter({ has: page.locator('span.truncate', { hasText: /^fork001$/ }) })
+  await expect(forkRow, 'the fork is listed under its parent, as "fork001"').toBeVisible()
 
   // An unfinished task keeps the fork from merging: the menu says why, and the
   // server refuses too when asked directly.

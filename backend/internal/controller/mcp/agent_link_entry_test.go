@@ -643,12 +643,17 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		}
 	})
 
-	t.Run("Supervisor is the workspace named supervisor", func(t *testing.T) {
+	t.Run("Supervisor is what the server was given says, as it is now", func(t *testing.T) {
 		rec := newEntryServer(t)
-		for name, want := range map[string]bool{"supervisor": true, "alpha": false, "": false} {
-			rec.ps.name = name
-			if got := rec.ps.Supervisor(); got != want {
-				t.Fatalf("Supervisor for %q was %v, want %v", name, got, want)
+		// The name alone says nothing: a fork of the supervisor has its own.
+		rec.ps.name = "supervisor"
+		if rec.ps.Supervisor(context.Background()) {
+			t.Fatal("Supervisor was true with nothing to ask")
+		}
+		for _, want := range []bool{true, false} {
+			rec.ps.SetSupervisor(func(context.Context) bool { return want })
+			if got := rec.ps.Supervisor(context.Background()); got != want {
+				t.Fatalf("Supervisor was %v, want %v", got, want)
 			}
 		}
 	})

@@ -344,6 +344,23 @@ func TestResolveTakesAForkToItsParent(t *testing.T) {
 	}
 }
 
+// Whether the workspace is a supervisor is read at each ask; one that cannot
+// be read is not, so its agent asks the human first.
+func TestSupervisorIsReadAsItIsNow(t *testing.T) {
+	repo := mock_repository.NewMockRepository(gomock.NewController(t))
+	c := New(Deps{Repo: repo}, memFork, memParent, monoflake.ID(memUser).String(), model.Workspace{})
+	for _, tc := range []struct {
+		is   bool
+		err  error
+		want bool
+	}{{true, nil, true}, {false, nil, false}, {true, errRepo, false}} {
+		repo.EXPECT().IsSupervisorWorkspace(gomock.Any(), memFork, memUser).Return(tc.is, tc.err)
+		if got := c.Supervisor(context.Background()); got != tc.want {
+			t.Errorf("answered %v, %v: %v, want %v", tc.is, tc.err, got, tc.want)
+		}
+	}
+}
+
 // With no add-on's shared memory, another workspace's memory is neither
 // read nor written, and memory.md is the workspace's own.
 func TestWorkspaceMemoryWithNoSharedMemory(t *testing.T) {

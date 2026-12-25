@@ -103,6 +103,12 @@ describe('WorkspaceTabs', () => {
     expect(onFork).toHaveBeenLastCalledWith(WORKSPACES[0])
   })
 
+  it('offers + on the supervisor', () => {
+    const { onFork } = mount({ tabs: workspaceTabs([{ id: 'S', name: 'supervisor' }, { id: 'F', name: 'supervisor-fork001', forkOfId: 'S' }], 'F') })
+    el.querySelector('[data-test="title-bar-new-fork"]').click()
+    expect(onFork).toHaveBeenCalledWith({ id: 'S', name: 'supervisor' })
+  })
+
   it('offers no + on a read-only page, such as a team’s', () => {
     mount({ tabs: workspaceTabs(WORKSPACES, 'A'), forkable: false })
     expect(el.querySelector('[data-test="title-bar-new-fork"]')).toBeNull()
@@ -112,9 +118,6 @@ describe('WorkspaceTabs', () => {
   it('offers no + where a fork cannot be made', () => {
     const plus = () => el.querySelector('[data-test="title-bar-new-fork"]')
     mount()
-    expect(plus()).toBeNull()
-    app.unmount()
-    mount({ tabs: workspaceTabs([{ id: 'S', name: 'supervisor' }], 'S') })
     expect(plus()).toBeNull()
     app.unmount()
     mount({ tabs: workspaceTabs([{ id: 'F', name: 'lost', forkOfId: 'gone' }], 'F') })

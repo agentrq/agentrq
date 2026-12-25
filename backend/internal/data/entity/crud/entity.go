@@ -1813,6 +1813,31 @@ func GetAgentWorkspace(ctx context.Context) int64 {
 	return attribution.Workspace(ctx)
 }
 
+const callingSupervisorKey contextKey = "calling_supervisor"
+
+// WithCallingSupervisor says which workspace a request to the account-wide
+// server is from, as its launch token names it: the supervisor or a fork of it.
+func WithCallingSupervisor(ctx context.Context, workspaceID int64) context.Context {
+	return context.WithValue(ctx, callingSupervisorKey, workspaceID)
+}
+
+// GetCallingSupervisor is the workspace WithCallingSupervisor attached, or 0
+// for a request whose token names only the account.
+func GetCallingSupervisor(ctx context.Context) int64 {
+	id, _ := ctx.Value(callingSupervisorKey).(int64)
+	return id
+}
+
+// SupervisorWorkspaceName is the name of an account's supervisor workspace, as
+// model.SupervisorWorkspaceName.
+const SupervisorWorkspaceName = "supervisor"
+
+// IsSupervisor is whether this is a supervisor workspace itself, and not a
+// fork of one, which has a name of its own.
+func (w Workspace) IsSupervisor() bool {
+	return w.ForkOfID == 0 && w.Name == SupervisorWorkspaceName
+}
+
 const (
 	ActionUserCreate Action = iota + 1
 	ActionUserUpdate
@@ -3189,8 +3214,7 @@ const (
 	// ErrHasForks: a parent cannot be deleted or archived while it has forks,
 	// or they would be left pointing at nothing.
 	ErrHasForks err = "workspace has forks"
-	// ErrForkOfFork: forks are one level deep, and the supervisor workspace
-	// is never forked.
+	// ErrForkOfFork: forks are one level deep.
 	ErrForkOfFork err = "workspace cannot be forked"
 	// ErrForkUnfinished: a merge is refused while any of the fork's tasks
 	// is not finished.

@@ -31,10 +31,10 @@ describe('what a workspace can do', () => {
     expect(isFork(null)).toBe(false);
   });
 
-  it('forks only an active workspace that is not a fork and not the supervisor', () => {
+  it('forks only an active workspace that is not a fork, the supervisor included', () => {
     expect(canFork(parent)).toBe(true);
     expect(canFork(fork)).toBe(false);
-    expect(canFork({ id: 's', name: 'supervisor' })).toBe(false);
+    expect(canFork({ id: 's', name: 'supervisor' })).toBe(true);
     expect(canFork({ ...parent, archivedAt: '2026-01-01' })).toBe(false);
     expect(canFork(undefined)).toBe(false);
   });

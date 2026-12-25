@@ -275,7 +275,7 @@ func TestLaunch_StartsTheAgentAndCountsIt(t *testing.T) {
 
 func TestLaunch_TheSupervisorGetsTheCoreServer(t *testing.T) {
 	l, crud, c := launcher()
-	crud.workspace.Name = SupervisorWorkspaceName
+	crud.workspace.Name = entity.SupervisorWorkspaceName
 	if _, err := l.Launch(context.Background(), request("claude-code")); err != nil {
 		t.Fatal(err)
 	}
@@ -285,11 +285,32 @@ func TestLaunch_TheSupervisorGetsTheCoreServer(t *testing.T) {
 	}
 }
 
+// A fork of the supervisor is one too, with a token that names the fork, and
+// so ends with it. A fork of another workspace is not one for its name.
+func TestLaunch_ASupervisorsForkGetsATokenOfItsOwn(t *testing.T) {
+	for _, tc := range []struct{ parent, fork, want string }{
+		{entity.SupervisorWorkspaceName, "night-shift", "https://agentrq.example/mcp?token=sup-user-1-" + monoflake.ID(2).String()},
+		{"api", entity.SupervisorWorkspaceName, ""},
+	} {
+		l, crud, c := launcher(wire.CapabilityFork)
+		crud.workspace = entity.Workspace{ID: 2, Name: tc.fork, ForkOfID: 1}
+		crud.parent = entity.Workspace{ID: 1, Name: tc.parent, WorkingDirectory: "/srv/w"}
+		rq := request("claude-code")
+		rq.WorkspaceID = monoflake.ID(2).String()
+		if _, err := l.Launch(context.Background(), rq); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.start(t).CoreMCPURL; got != tc.want {
+			t.Errorf("%s, a fork of %s: coreMcpUrl = %q, want %q", tc.fork, tc.parent, got, tc.want)
+		}
+	}
+}
+
 // No supervisor token, no launch: an agent started without the account-wide
 // server would look like a supervisor and act like any other workspace.
 func TestLaunch_TheSupervisorIsNotStartedWithoutItsToken(t *testing.T) {
 	l, crud, c := launcher()
-	crud.workspace.Name = SupervisorWorkspaceName
+	crud.workspace.Name = entity.SupervisorWorkspaceName
 	l.Tokens = fakeTokens{supervisorErr: errDatabaseDown}
 	if _, err := l.Launch(context.Background(), request("claude-code")); !errors.Is(err, errDatabaseDown) {
 		t.Errorf("err = %v, want %v", err, errDatabaseDown)

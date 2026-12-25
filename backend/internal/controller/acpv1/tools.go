@@ -25,7 +25,8 @@ func (e *engineV1) ownServers() []string {
 }
 
 // accountServerName is the account-wide server, coremcp, which only the
-// supervisor workspace's agent is handed (agentlaunch decides it).
+// agents of the supervisor workspace and its forks are handed (agentlaunch
+// decides it).
 const accountServerName = "agentrq"
 
 // AccountTools are the tools the account-wide server offers. A test in
@@ -36,15 +37,18 @@ var AccountTools = map[string]struct{}{
 }
 
 // ownTool reports which of AgentRQ's own tools a call is, if it is one: the
-// workspace's, or, in the supervisor workspace, the account-wide server's.
+// workspace's, or, in the supervisor workspace and its forks, the account-wide
+// server's. Whether this is one of those is a lookup, so only a call to that
+// server asks.
 func (e *engineV1) ownTool(title, name string) (string, bool) {
 	if tool, ok := workspaceTool(title, name, e.ownServers(), e.ws.ToolNames()); ok {
 		return tool, true
 	}
-	if !e.ws.Supervisor() {
+	tool, ok := workspaceTool(title, name, []string{accountServerName}, AccountTools)
+	if !ok || !e.ws.Supervisor(e.ctx) {
 		return "", false
 	}
-	return workspaceTool(title, name, []string{accountServerName}, AccountTools)
+	return tool, true
 }
 
 var (

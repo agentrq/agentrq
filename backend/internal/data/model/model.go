@@ -1277,6 +1277,16 @@ func (w Workspace) ContentID() int64 {
 	return w.ID
 }
 
+// SupervisorWorkspaceName is the name of an account's supervisor workspace.
+const SupervisorWorkspaceName = "supervisor"
+
+// IsSupervisor is whether this is a supervisor workspace itself, and not a
+// fork of one: a fork has a name of its own, which says nothing of what it is
+// (base.Repository.IsSupervisorWorkspace says that).
+func (w Workspace) IsSupervisor() bool {
+	return w.ForkOfID == 0 && w.Name == SupervisorWorkspaceName
+}
+
 // ToolCallOutputMaxLen caps ToolCall.Output, in characters: the repository
 // trims anything longer before it is written.
 const ToolCallOutputMaxLen = 2000

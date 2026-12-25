@@ -22,10 +22,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-// supervisorWorkspaceName is the account-wide workspace, which is never forked:
-// it is found by its name, and a second one would answer to it too.
-const supervisorWorkspaceName = "supervisor"
-
 // maxWorkspaceNameRunes is the width of the workspaces.name column.
 const maxWorkspaceNameRunes = 128
 
@@ -44,8 +40,6 @@ func (c *controller) ForkWorkspace(ctx context.Context, req entity.ForkWorkspace
 	switch {
 	case parent.ForkOfID != 0:
 		return nil, entity.NewForkError(entity.ErrForkOfFork, "a fork cannot be forked")
-	case parent.Name == supervisorWorkspaceName:
-		return nil, entity.NewForkError(entity.ErrForkOfFork, "the supervisor workspace cannot be forked")
 	case parent.ArchivedAt != nil:
 		return nil, entity.NewForkError(entity.ErrForkOfFork, "an archived workspace cannot be forked")
 	}

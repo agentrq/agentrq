@@ -13,7 +13,7 @@ There are two ways to make a fork:
 
 Forks appear under their parent in the sidebar, with a fork mark. In the desktop app on macOS, the title bar also shows the open workspace and its forks as tabs, each with its status dot; click a tab to switch to it. To give a fork more work, move tasks into it with **Move**, one or several at a time. The Move dialog lists forks under their parent.
 
-You can fork any active workspace, with three exceptions: a fork cannot be forked again, the `supervisor` workspace cannot be forked, and neither can an archived workspace.
+You can fork any active workspace, with two exceptions: a fork cannot be forked again, and neither can an archived workspace.
 
 ## What a fork shares with its parent
 
@@ -27,6 +27,12 @@ You can fork any active workspace, with three exceptions: a fork cannot be forke
 | Name, icon, description | The fork's own |
 | Tasks, queue, agent, MCP token | The fork's own |
 
+### Forking the supervisor
+
+A fork of the `supervisor` workspace is a supervisor too: its agent works across every workspace on the account, as the supervisor's does. What it does is recorded as the fork's, and the tasks it creates in other workspaces are its own to follow up. A fork of any other workspace is not a supervisor, whatever you name it.
+
+The fork's agent has a token of its own for the account-wide server. It stops working when the fork is merged, and the tasks the fork created in other workspaces become the supervisor's to follow up. A fork's agent cannot merge its own fork, because the merge stops it.
+
 ## The fork's folder
 
 A fork's agent runs in a folder of its own, which `agentrqd` makes the first time the fork is launched:
@@ -34,7 +40,7 @@ A fork's agent runs in a folder of its own, which `agentrqd` makes the first tim
 - If the parent's folder is inside a git repository, the fork gets a **git worktree** on a new branch, `agentrq/fork-<fork id>`.
 - Otherwise the fork gets a **copy** of the parent's folder.
 
-Either way, the fork's folder also gets the parent's `.mcp.json` and `.claude` folder, which a worktree would otherwise leave behind when they are not committed. The parent's AgentRQ workspace server is taken out of the copied `.mcp.json`, so the fork's agent connects only as the fork; the rest of the servers are kept. Files the worktree already has are not overwritten, `.claude/worktrees` is not copied, and neither is your home folder's `~/.claude`.
+Either way, the fork's folder also gets the parent's `.mcp.json` and `.claude` folder, which a worktree would otherwise leave behind when they are not committed. The AgentRQ servers that hold the parent's token are taken out of the copied `.mcp.json`, so the fork's agent connects only as the fork; the rest of the servers are kept. Files the worktree already has are not overwritten, `.claude/worktrees` is not copied, and neither is your home folder's `~/.claude`.
 
 The folder is at `~/.agentrq/forks/<fork id>` on that machine (`agentrqd serve --forks-dir <path>` puts forks elsewhere, such as on another drive), and the fork's settings page shows its path. The fork's terminal opens with how the folder was made (the `git worktree add` command, the copy, or that an existing folder was reused) and then the command its agent was started with. The parent must have a working directory set, because that is where the fork's folder is made from.
 

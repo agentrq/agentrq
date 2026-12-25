@@ -36,7 +36,7 @@ func forkDB(t *testing.T) (*gorm.DB, Repository) {
 	}
 	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{},
 		&model.SlackTaskThread{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{},
-		&model.TaskLatency{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.AgentNote{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.Preset{}, &model.WorkspaceGitSync{},
+		&model.TaskLatency{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.AgentNote{}, &model.PanoDoc{}, &model.PanoDocTask{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.RevokedWorkspace{},
 		&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 		&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{}); err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -389,15 +389,22 @@ func TestMergeForkIntoParent_ErrorsRollBack(t *testing.T) {
 	}
 }
 
-// Failing the Nth statement of the merge reaches every error return in turn.
+// Failing the Nth statement of the merge reaches every error return in turn,
+// those of a supervisor's fork among them.
 func TestMergeForkIntoParent_EachStatementCanFail(t *testing.T) {
 	errStatement := errors.New("statement failed")
-	for n := 1; n <= 30; n++ {
+	for n := 1; ; n++ {
 		db, repo := forkDB(t)
+		if err := db.Model(&model.Workspace{}).Where("id = ?", wfParent).UpdateColumn("name", model.SupervisorWorkspaceName).Error; err != nil {
+			t.Fatal(err)
+		}
 		seedForkTask(t, db, wfFork, 200, "completed")
 		seedForkStats(t, db, wfFork, 1, 60, statsHour)
 		seen := 0
 		failNth := func(tx *gorm.DB) {
+			if tx.DryRun {
+				return // a subquery, built into the statement it is part of
+			}
 			seen++
 			if seen == n {
 				_ = tx.AddError(errStatement)
@@ -410,6 +417,13 @@ func TestMergeForkIntoParent_EachStatementCanFail(t *testing.T) {
 		_ = db.Callback().Create().Before("gorm:create").Register("fail", failNth)
 		_ = db.Callback().Delete().Before("gorm:delete").Register("fail", failNth)
 		_, err := repo.MergeForkIntoParent(context.Background(), wfFork, wfParent)
+		if seen < n {
+			// Every statement has failed once: this merge ran them all.
+			if err != nil || n < 30 {
+				t.Errorf("a merge of %d statements returned %v", seen, err)
+			}
+			break
+		}
 		if !errors.Is(err, errStatement) {
 			t.Errorf("failing statement %d, the merge returned %v, want %v", n, err, errStatement)
 		}

@@ -275,6 +275,15 @@ func TestSignInFromAForkRunsInItsParentsFolder(t *testing.T) {
 	if s := a.start(t); s.Dir != "/srv/parent" || s.Fork != nil {
 		t.Errorf("start = %+v", s)
 	}
+
+	l, crud, a = signInLauncher(nil)
+	crud.workspace.ForkOfID, crud.parentErr = 2, errDatabaseDown
+	if _, err := l.SignIn(context.Background(), SignInRequest{UserID: "user-1", WorkspaceID: workspace1, MachineID: machine5, Agent: "a", Way: "w"}); !errors.Is(err, errDatabaseDown) {
+		t.Errorf("with a parent that cannot be read: %v, want %v", err, errDatabaseDown)
+	}
+	if len(a.sent) != 0 {
+		t.Errorf("sent %+v", a.sent)
+	}
 }
 
 func TestALoginIsNeverLaunchedAsAnAgent(t *testing.T) {
