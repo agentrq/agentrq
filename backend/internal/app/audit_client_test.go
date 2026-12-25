@@ -110,6 +110,22 @@ func TestRootSignInCountsTriesByTheTrustedAddress(t *testing.T) {
 	}
 }
 
+// Root sign-in believes X-Requested-With because no other site's page can
+// send it: CORS must never allow it.
+func TestCORSAllowsNoOtherSiteXRequestedWith(t *testing.T) {
+	a := newTestApp(t)
+	req := httptest.NewRequest(http.MethodOptions, "http://localhost/api/v1/auth/root/login", nil)
+	req.Header.Set("Origin", "http://evil.test")
+	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	req.Header.Set("Access-Control-Request-Headers", "content-type,x-requested-with")
+	rec := httptest.NewRecorder()
+	a.server.(http.Handler).ServeHTTP(rec, req)
+	allowed := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers"))
+	if !strings.Contains(allowed, "content-type") || strings.Contains(allowed, "x-requested-with") || strings.Contains(allowed, "*") {
+		t.Errorf("another site may send %q, want content-type and never x-requested-with", allowed)
+	}
+}
+
 // A write an agent makes over its workspace's MCP server is audited as the
 // agent's, through the real MCP handler: the client the server put in ctx
 // reaches the controller that writes, so the line names neither the server

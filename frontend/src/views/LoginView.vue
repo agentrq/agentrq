@@ -393,7 +393,8 @@ const submitRootLogin = async () => {
   try {
     const res = await fetch(`${API_BASE_URL}/auth/root/login`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // X-Requested-With: no other site's page can send it (fromAnotherSite in api.go).
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
       body: JSON.stringify({ rootToken: token })
     })
 

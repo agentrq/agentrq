@@ -256,10 +256,13 @@ describe('the login page', () => {
   it('sends a pasted token without the spaces around it, and never an empty one', async () => {
     const el = await mount({ config: { rootLoginEnabled: true } })
     const sent = () => fetch.mock.calls.filter(([url]) => url.endsWith('/auth/root/login')).map(([, init]) => init.body)
+    const header = () => fetch.mock.calls.at(-1)[1].headers['X-Requested-With']
     await signInWithToken(el, '   ')
     expect(sent()).toEqual([])
     await signInWithToken(el, ' root-token\t')
     expect(sent()).toEqual(['{"rootToken":"root-token"}'])
+    // Over plain HTTP the server knows its own page by it.
+    expect(header()).toBe('fetch')
   })
 
   it('says why a root-token sign-in failed', async () => {

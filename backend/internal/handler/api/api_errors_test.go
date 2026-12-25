@@ -25,7 +25,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/mustafaturan/monoflake"
@@ -241,31 +240,27 @@ func TestRootLogin_GivesTheTryBackWhenTheServerFails(t *testing.T) {
 // Another site's page cannot use up the tries of the person reading it, over
 // plain HTTP either, where browsers send no Sec-Fetch-Site.
 func TestRootLogin_RefusesAnotherSitesPageWithoutCountingIt(t *testing.T) {
+	type headers map[string]string
 	for _, tc := range []struct {
-		name, site, origin string
-		want               int
+		name string
+		sent headers
+		want int
 	}{
-		{"another site", "cross-site", "https://evil.test", http.StatusForbidden},
-		{"another subdomain", "same-site", "https://blog.example.com", http.StatusForbidden},
-		{"another site, over plain HTTP", "", "http://evil.test", http.StatusForbidden},
-		{"the login page", "same-origin", "https://app.example.com", http.StatusOK},
-		{"the login page, over plain HTTP", "", "http://192.168.1.10:3000", http.StatusOK},
-		{"the login page, behind a proxy that drops the port", "", "http://192.168.1.10:8080", http.StatusOK},
-		{"a script", "", "", http.StatusOK},
+		{"another site", headers{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.test"}, http.StatusForbidden},
+		{"another subdomain", headers{"Sec-Fetch-Site": "same-site", "Origin": "https://blog.example.com"}, http.StatusForbidden},
+		{"another site, over plain HTTP", headers{"Origin": "http://evil.test"}, http.StatusForbidden},
+		{"the login page", headers{"Sec-Fetch-Site": "same-origin", "Origin": "https://app.example.com"}, http.StatusOK},
+		{"the login page, over plain HTTP at any host", headers{"Origin": "http://192.168.1.10", "X-Requested-With": "fetch"}, http.StatusOK},
+		{"typed by the person", headers{"Sec-Fetch-Site": "none"}, http.StatusOK},
+		{"a script", nil, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app := authPathApp(&handler{
-				rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{},
-				deployment: hosts.Deployment{BaseURL: "http://192.168.1.10:3000"},
-			})
-			try := func(site, origin string) int {
-				req := httptest.NewRequest(http.MethodPost, "http://192.168.1.10:3000/auth/root/login", strings.NewReader(`{"rootToken":"s3cret"}`))
+			app := authPathApp(&handler{rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{}})
+			try := func(sent headers) int {
+				req := httptest.NewRequest(http.MethodPost, "/auth/root/login", strings.NewReader(`{"rootToken":"s3cret"}`))
 				req.Header.Set("Content-Type", "application/json")
-				if site != "" {
-					req.Header.Set("Sec-Fetch-Site", site)
-				}
-				if origin != "" {
-					req.Header.Set("Origin", origin)
+				for k, v := range sent {
+					req.Header.Set(k, v)
 				}
 				resp, err := app.Test(req)
 				if err != nil {
@@ -273,11 +268,11 @@ func TestRootLogin_RefusesAnotherSitesPageWithoutCountingIt(t *testing.T) {
 				}
 				return resp.StatusCode
 			}
-			if got := try(tc.site, tc.origin); got != tc.want {
+			if got := try(tc.sent); got != tc.want {
 				t.Fatalf("answered %d, want %d", got, tc.want)
 			}
 			if tc.want == http.StatusForbidden {
-				if got := try("same-origin", "https://app.example.com"); got != http.StatusOK {
+				if got := try(nil); got != http.StatusOK {
 					t.Errorf("the person's own try after it answered %d, want 200", got)
 				}
 			}
