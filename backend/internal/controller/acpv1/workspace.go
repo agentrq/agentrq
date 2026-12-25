@@ -73,6 +73,9 @@ type Workspace interface {
 	// StartCarryOn counts a carry-on of a cut turn, false when it is not to
 	// be run: the turn has ended, or another link or server took it.
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) bool
+	// CarryOnTask is a task and its newest messages, for an agent that
+	// carries it on.
+	CarryOnTask(ctx context.Context, taskID int64) (string, error)
 	// RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int)
 	ToolNames() map[string]struct{}

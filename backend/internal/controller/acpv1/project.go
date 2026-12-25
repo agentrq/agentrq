@@ -420,11 +420,10 @@ func (e *engineV1) runTurn(d delivery) {
 	if err := e.ws.MarkTaskOngoing(e.ctx, e.linkID, d.taskID); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", d.taskID).Msg("acp v1: could not mark the task ongoing; prompting anyway")
 	}
-	switch {
-	case d.cut == nil:
+	if d.cut == nil {
 		e.markTurn(d.taskID, true)
-	case fresh:
-		d.content = fmt.Sprintf(carryOnAfreshPrompt, b62(d.taskID))
+	} else {
+		d.content = e.carryOnContent(d.taskID, fresh)
 	}
 	// Every turn's start is marked on the footer its end revises: one the
 	// person did not start with a message is otherwise invisible to the
@@ -491,7 +490,7 @@ func (e *engineV1) carryOn() {
 			next = min(next, wait)
 			continue
 		}
-		e.q.carryOn(t, fmt.Sprintf(carryOnPrompt, b62(t.TaskID)))
+		e.q.carryOn(t)
 	}
 	go func() {
 		select {
@@ -511,6 +510,22 @@ func (e *engineV1) carryOnWait(t agentlink.CutTurn) time.Duration {
 	}
 	wait := e.lim.carryOns[min(t.CarryOns-quickCarryOns, len(e.lim.carryOns)-1)]
 	return wait - time.Since(t.CarriedOnAt)
+}
+
+// carryOnContent is the prompt that carries a task on, in its own session or a
+// fresh one. The task goes in it as it is when the turn starts, so the agent
+// has no call to make and nothing to have missed.
+func (e *engineV1) carryOnContent(taskID int64, fresh bool) string {
+	prompt, id := carryOnPrompt, b62(taskID)
+	if fresh {
+		prompt = carryOnAfreshPrompt
+	}
+	task, err := e.ws.CarryOnTask(e.ctx, taskID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("acp v1: could not read the task to carry on; the agent is told to")
+		return fmt.Sprintf(prompt, id, fmt.Sprintf(readTaskFirst, id))
+	}
+	return fmt.Sprintf(prompt, id, fmt.Sprintf(taskBelow, id)) + "\n\n" + task
 }
 
 // startCarryOn counts a carry-on as it starts, before the agent is asked

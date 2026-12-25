@@ -2366,15 +2366,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 	if params.TaskID == "" {
 		sb.WriteString(taskinstruction.Start(monoflake.ID(task.ID).String()))
 	}
-	if task.Status != "" {
-		fmt.Fprintf(&sb, "\nStatus: %s", task.Status)
-	}
-	sb.WriteString(ps.followUpBlock(ctx, task))
-	fmt.Fprintf(&sb, "\nDetails: %s", ps.getTaskBody(ctx, task))
-	if atts := formatAttachments(task.Attachments); atts != "" {
-		sb.WriteString("\n")
-		sb.WriteString(atts)
-	}
+	sb.WriteString(ps.taskDetails(ctx, task))
 
 	if params.IncludeConversation {
 		sb.WriteString("\n\nConversation:\n")
@@ -2384,6 +2376,22 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: sb.String()}},
 	}, nil, nil
+}
+
+// taskDetails is a task as get answers it, after its ID and before its
+// conversation.
+func (ps *WorkspaceServer) taskDetails(ctx context.Context, task entity.Task) string {
+	var sb strings.Builder
+	if task.Status != "" {
+		fmt.Fprintf(&sb, "\nStatus: %s", task.Status)
+	}
+	sb.WriteString(ps.followUpBlock(ctx, task))
+	fmt.Fprintf(&sb, "\nDetails: %s", ps.getTaskBody(ctx, task))
+	if atts := formatAttachments(task.Attachments); atts != "" {
+		sb.WriteString("\n")
+		sb.WriteString(atts)
+	}
+	return sb.String()
 }
 
 // buildConversationJSON returns the task's chat history as a JSON string of the
@@ -2426,10 +2434,18 @@ func buildConversationJSON(task entity.Task, cursor, limit int) string {
 		end = total
 	}
 
-	paginated := messages[start:end]
+	b, _ := json.Marshal(map[string]any{
+		"messages": conversationItems(messages[start:end]),
+		"total":    total,
+		"cursor":   end,
+	})
+	return string(b)
+}
 
+// conversationItems is messages as an agent reads them.
+func conversationItems(messages []entity.Message) []map[string]any {
 	output := make([]map[string]any, 0)
-	for _, m := range paginated {
+	for _, m := range messages {
 		// Parse attachments — include metadata only, not base64 data
 		type attMeta struct {
 			ID       string `json:"id"`
@@ -2464,13 +2480,7 @@ func buildConversationJSON(task entity.Task, cursor, limit int) string {
 		}
 		output = append(output, item)
 	}
-
-	b, _ := json.Marshal(map[string]any{
-		"messages": output,
-		"total":    total,
-		"cursor":   end,
-	})
-	return string(b)
+	return output
 }
 
 // methodServerDiscover is the discovery method. The mcp package keeps its own

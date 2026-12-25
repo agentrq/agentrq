@@ -7,8 +7,12 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -159,6 +163,86 @@ func (ps *WorkspaceServer) StartCarryOn(ctx context.Context, t agentlink.CutTurn
 		return false
 	}
 	return ok
+}
+
+const (
+	// carryOnMessages is how many of a task's newest messages, and of the
+	// person's own, an agent carrying it on is given.
+	carryOnMessages = 10
+	// The most runes given of one message, or of what goes with it, and of
+	// the task's body: a prompt too long for the agent ends its turn.
+	carryOnMessageRunes = 4000
+	carryOnBodyRunes    = 32000
+)
+
+// CarryOnTask is a task and its newest messages, much as get answers them, for
+// an agent that carries it on. What it leaves out it says, and never on the
+// ground that the agent has it: what reached it before the cut is not known.
+func (ps *WorkspaceServer) CarryOnTask(ctx context.Context, taskID int64) (string, error) {
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return "", err
+	}
+	slices.SortFunc(t.Messages, func(a, b entity.Message) int { return cmp.Compare(b.ID, a.ID) }) // newest first
+	var newest []entity.Message
+	all, persons := 0, 0
+	for i := range t.Messages {
+		m := &t.Messages[i]
+		person := m.Sender != "agent"
+		if !person && !inConversation(*m) {
+			continue
+		}
+		m.Text = firstRunes(m.Text, carryOnMessageRunes)
+		// The person's go further back, or an agent that reports often
+		// pushes one it never got out of the list.
+		if all < carryOnMessages || (person && persons < carryOnMessages) {
+			newest = append(newest, *m)
+		}
+		all++
+		if person {
+			persons++
+		}
+	}
+	slices.Reverse(newest)
+	items := conversationItems(newest)
+	for _, item := range items {
+		if metadata, ok := item["metadata"].(string); ok {
+			item["metadata"] = firstRunes(metadata, carryOnMessageRunes)
+		}
+	}
+	b, _ := json.Marshal(items)
+	t.Body = firstRunes(t.Body, carryOnBodyRunes)
+	left := ""
+	if all > len(newest) {
+		left = fmt.Sprintf(" (%d older ones are left out: read them if you do not remember them)", all-len(newest))
+	}
+	return taskIDLine(t) + ps.taskDetails(ctx, t) + "\n\nNewest messages" + left + ":\n" + string(b), nil
+}
+
+// firstRunes is s, or its first n runes and how many are left out.
+func firstRunes(s string, n int) string {
+	if len(s) <= n || utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n]) + fmt.Sprintf("… [%d more characters left out]", len(r)-n)
+}
+
+// inConversation is whether an agent's message is one to read, rather than a
+// permission request, what a turn reports of itself, or a note on why it ended.
+func inConversation(m entity.Message) bool {
+	if strings.HasPrefix(m.Text, agentlink.NotePrefix) {
+		return false
+	}
+	var meta struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(m.MetadataJSON, &meta)
+	switch meta.Type {
+	case "permission_request", MessageTypeAgentThought, MessageTypeAgentUsage, MessageTypeAgentNotice:
+		return false
+	}
+	return true
 }
 
 // RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.
