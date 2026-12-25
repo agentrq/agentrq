@@ -228,6 +228,31 @@ func TestAskAddOn(t *testing.T) {
 	}
 }
 
+// What an add-on answers once its ctx ends is still in time.
+func TestAskAddOnTakesAnAnswerAtTheDeadline(t *testing.T) {
+	for range 20 {
+		got, err := AskAddOn(context.Background(), 200*time.Millisecond, func(ctx context.Context) (string, error) {
+			<-ctx.Done()
+			return "what there is", nil
+		})
+		if got != "what there is" || err != nil {
+			t.Fatalf("%q, %v", got, err)
+		}
+	}
+}
+
+// A connection is asked about as it opens, not first after a while.
+func TestWatchAsksAtOnce(t *testing.T) {
+	a := NewAddOnAuthenticator(newAuthenticatorTokens(), time.Hour, func(context.Context, string) (Identity, error) {
+		return Identity{}, addon.ErrNotSignedIn
+	})
+	select {
+	case <-a.Watch(context.Background(), func(context.Context) (Identity, error) { return Identity{UserID: "0000000000A"}, nil }):
+	case <-time.After(5 * time.Second):
+		t.Fatal("not asked as the connection opened")
+	}
+}
+
 // A panic in a watch would end the server: no request is there to recover it.
 func TestWatchSurvivesAnAddOnThatPanics(t *testing.T) {
 	asked := 0

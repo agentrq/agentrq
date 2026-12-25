@@ -339,9 +339,10 @@ func callback(c fiber.Ctx) error {
   database is down signs nobody out.
 - `LoginPage` has 5 seconds: root signs in on the same page. While root login is
   on, an add-on's Google button stays, though the server's own is hidden.
-- MCP and agent tokens are not sessions, and the add-on is not asked about
-  them: an MCP client a person connected goes on working after the person is
-  kept out, until it is disconnected.
+- MCP and agent tokens are not sessions, and neither is a linked Slack channel,
+  so the add-on is not asked about them: an MCP client a person connected, and
+  Slack in a workspace of theirs, go on working after the person is kept out,
+  until they are disconnected.
 - While the add-on is on but does not run, without its license or an add-on it
   needs, only root can sign in. The server's own providers come back when an
   admin turns the add-on off.

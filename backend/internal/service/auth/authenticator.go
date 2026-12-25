@@ -59,6 +59,8 @@ const ErrUnavailable err = "cannot tell who is signed in right now, try again"
 const (
 	// askWait bounds each question to the add-on.
 	askWait = 10 * time.Second
+	// askGrace is the add-on's to answer in once its ctx has ended.
+	askGrace = 500 * time.Millisecond
 	// recheckEvery is how often Watch asks, unless told.
 	recheckEvery = 30 * time.Second
 )
@@ -149,14 +151,17 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 }
 
 // AskAddOn is what the add-on that signs people in answers within wait, and
-// ErrUnavailable when it panics or has not by then, even if it ignores ctx.
+// ErrUnavailable when it panics or has not by then, even if it ignores ctx. Its
+// ctx ends askGrace before the wait does, to answer with what it has.
 func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx context.Context) (T, error)) (T, error) {
 	type answer struct {
 		v   T
 		err error
 	}
-	ctx, cancel := context.WithTimeout(ctx, wait)
+	ctx, cancel := context.WithTimeout(ctx, wait-min(askGrace, wait/2))
 	defer cancel()
+	late := time.NewTimer(wait)
+	defer late.Stop()
 	got := make(chan answer, 1)
 	go func() {
 		var a answer
@@ -172,9 +177,9 @@ func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx conte
 	select {
 	case a := <-got:
 		return a.v, a.err
-	case <-ctx.Done():
+	case <-late.C:
 		var none T
-		return none, fmt.Errorf("%w: %w", ErrUnavailable, ctx.Err())
+		return none, fmt.Errorf("%w: no answer in %s", ErrUnavailable, wait)
 	}
 }
 
@@ -199,16 +204,18 @@ func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Cont
 	go func() {
 		t := time.NewTicker(cmp.Or(a.every, recheckEvery))
 		defer t.Stop()
+		// At once too: a ticket the connection opened with may be older than
+		// the add-on's change of mind.
 		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			}
 			id, err := who(ctx)
 			if err == nil && errors.Is(a.Recheck(ctx, id), addon.ErrNotSignedIn) {
 				close(out)
 				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
 			}
 		}
 	}()
