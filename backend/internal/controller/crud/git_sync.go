@@ -644,21 +644,14 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 		peers = []addon.MemoryPeer{{UserID: row.UserID, WorkspaceID: row.WorkspaceID}}
 	}
 	mems := []gitMemory{}
-	account, err := c.AccountName(ctx, row.UserID)
-	if err != nil {
-		return gitsync.Snapshot{}, "", err
-	}
+	account := c.AccountName(row.UserID)
 	ownMemory := gitMemoryDir(account, row.WorkspaceID)
 	for _, p := range peers {
 		ms, err := c.repository.ListMemoriesByWorkspace(ctx, p.UserID, p.WorkspaceID)
 		if err != nil {
 			return gitsync.Snapshot{}, "", err
 		}
-		peer, err := c.AccountName(ctx, p.UserID)
-		if err != nil {
-			return gitsync.Snapshot{}, "", err
-		}
-		dir, by := gitMemoryDir(peer, p.WorkspaceID), ""
+		dir, by := gitMemoryDir(c.AccountName(p.UserID), p.WorkspaceID), ""
 		if dir != ownMemory {
 			by = c.memoryPeersBy
 		}

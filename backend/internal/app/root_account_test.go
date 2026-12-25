@@ -286,7 +286,10 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Conn(ctx).Model(&model.User{}).Where("id = ?", formerRoot).UpdateColumn("email", rootaccount.Email).Error; err != nil {
+	if err := errors.Join(
+		db.Conn(ctx).Model(&model.User{}).Where("id = ?", formerRoot).UpdateColumn("email", rootaccount.Email).Error,
+		db.Conn(ctx).Where("1 = 1").Delete(&model.AccountIDReset{}).Error, // an older version has none
+	); err != nil {
 		t.Fatal(err)
 	}
 	db.Close(ctx)
@@ -540,6 +543,32 @@ func TestANewServersRootIsAccountOne(t *testing.T) {
 	if code, body := signedIn(t, a, rootaccount.ID, http.MethodDelete, "/api/v1/account", map[string]any{"confirmation": "delete my account"}); code < 400 || !strings.Contains(body, "root account") {
 		t.Errorf("root deleted its account: %d %s", code, body)
 	}
+
+	// Outside the database it goes by an id no other server's root has.
+	one := monoflake.ID(rootaccount.ID).String()
+	_, body := signedIn(t, a, rootaccount.ID, http.MethodGet, "/api/v1/auth/user", nil)
+	var me struct{ ID, CacheKey string }
+	if err := json.Unmarshal([]byte(body), &me); err != nil || me.ID != one || me.CacheKey == "" || me.CacheKey == one {
+		t.Fatalf("root is %s", body)
+	}
+	_, body = signedIn(t, a, rootaccount.ID, http.MethodPost, "/api/v1/machines/codes", map[string]any{})
+	var code struct{ Code string }
+	if err := json.Unmarshal([]byte(body), &code); err != nil || code.Code == "" {
+		t.Fatalf("no code: %s", body)
+	}
+	var enrolled struct{ MachineID, UserID, MachineToken string }
+	rec := asRequest(a, http.MethodPost, "/api/v1/machines/enroll", `{"code":"`+code.Code+`","name":"box"}`, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &enrolled); err != nil || enrolled.UserID != me.CacheKey {
+		t.Fatalf("enrol = %d %s, want account %s", rec.Code, rec.Body, me.CacheKey)
+	}
+	srv := httptest.NewServer(a.server.(http.Handler))
+	defer srv.Close()
+	ws, res, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/daemon/connect", http.Header{
+		"Authorization": {"Bearer " + enrolled.MachineToken}, "X-Agentrq-Machine-Id": {enrolled.MachineID}, "X-Agentrq-User-Id": {enrolled.UserID}})
+	if err != nil {
+		t.Fatalf("root's machine does not connect: %v, %+v", err, res)
+	}
+	ws.Close()
 }
 
 // Two instances starting together on a database whose root has another id
@@ -565,7 +594,10 @@ func TestInstancesStartingTogetherMoveRootOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close(ctx)
-	if err := db.Conn(ctx).Create(&model.User{ID: formerRoot, Email: rootaccount.Email}).Error; err != nil {
+	if err := errors.Join(
+		db.Conn(ctx).Create(&model.User{ID: formerRoot, Email: rootaccount.Email}).Error,
+		db.Conn(ctx).Where("1 = 1").Delete(&model.AccountIDReset{}).Error, // an older version has none
+	); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

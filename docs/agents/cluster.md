@@ -121,7 +121,8 @@ serves, and the signed calls it accepts.
     `{"epoch","effectiveAt","members":[{"id","upstreamAddr","internalAddr"}]}`,
     or `null`. A failed read is `503` `{"error":"cluster_members_unavailable"}`.
     `"formerAccounts":[{"former","account"}]` names the instance's moved
-    accounts to the cluster proxy, in decimal; left out when there are none.
+    accounts to the cluster proxy, in decimal. Root is always one: agentrqd
+    names it by its former id, which a new server makes up.
   - **Fencing.** An instance starts fenced. It is unfenced once a list in
     force names it, at its own addresses: back under its id at a new
     address, it waits for the list that sends traffic there. Timers armed from the `next` it read switch it at that

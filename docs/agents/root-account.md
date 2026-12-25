@@ -21,13 +21,11 @@
   and root's agents are signed out. The record is never pruned.
 - **agentrqd sends the id it was enrolled with**, so its header goes through
   `accountids` as well. The queue of Git Sync does too.
-- **An enrolment answers root's former id, never 1, on a moved server**
-  (`firstAccountID`): agentrqd deletes a profile's custom agents and keys when
-  the id differs from the one it saved.
-- **Git Sync's folders and the browser's cache never name root 1**
-  (`AccountName`, the user's `cacheKey`): every new server's root is 1, so two
-  would share them. The former id, or when root was made, names them; the new
-  id would also leave the last push's copies on the branch for good.
+- **Every server's root has a former id on record, a new server's a made-up
+  one** (`giveRootAFormerID`), and outside the database it goes by that id
+  (`AccountName`): to agentrqd, in Git Sync's folders and in the browser's
+  cache (`cacheKey`). Named 1, two servers' roots would share them, and
+  agentrqd deletes a profile's custom agents and keys when the id changes.
 - **Root's account cannot be deleted**: its row would keep id 1, and root
   could never sign in again.
 - **Only the root access token signs root in**: `FindOrCreateUser` refuses

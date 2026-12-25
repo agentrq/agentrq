@@ -8,7 +8,8 @@ import "time"
 
 // AccountIDReset records that an account got a new id: root's, which is
 // RootAccountID. Tokens minted for OldID are read as NewID's by it, and an
-// add-on that was not there when it happened moves its own rows by it.
+// add-on that was not there when it happened moves its own rows by it. Root
+// of a new server has one too, whose OldID was made up and never used.
 type AccountIDReset struct {
 	OldID   int64     `gorm:"primaryKey;autoIncrement:false"`
 	NewID   int64     `gorm:"not null"`

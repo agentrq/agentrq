@@ -5,6 +5,7 @@
 package base
 
 import (
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
@@ -45,7 +46,8 @@ func NamesAccounts(conn *gorm.DB, models []any) (bool, error) {
 // MoveRootAccount gives the server's root account rootaccount.ID when it has
 // another id: every column of the server's tables that names it, then the
 // add-ons' by their hooks, with the move on record, all in one transaction.
-// It changes nothing when root has that id already, or there is no root yet.
+// When root has that id already, or there is no root yet, it only sees to it
+// that a former id is on record.
 // It runs under the migration lock, once every table is up to date.
 //
 // Files stay where they are: the rows that name them hold their whole key.
@@ -61,10 +63,13 @@ func MoveRootAccount(conn *gorm.DB) error {
 			if first[0].Email != rootaccount.Email {
 				return ErrRootIDTaken
 			}
-			return nil
+			return giveRootAFormerID(tx)
 		}
-		if err := tx.Where("email = ?", rootaccount.Email).Limit(1).Find(&root).Error; err != nil || len(root) == 0 {
+		if err := tx.Where("email = ?", rootaccount.Email).Limit(1).Find(&root).Error; err != nil {
 			return err
+		}
+		if len(root) == 0 {
+			return giveRootAFormerID(tx)
 		}
 		oldID := root[0].ID
 		zlog.Info().Int64("from", oldID).Int64("to", rootaccount.ID).Msg("migrate: moving the root account to its fixed id; an instance of an older version that still runs must be stopped, as what it writes for root is lost")
@@ -84,6 +89,18 @@ func MoveRootAccount(conn *gorm.DB) error {
 	})
 	done(err)
 	return err
+}
+
+// giveRootAFormerID puts a made-up former id of root's on record where there
+// is none, on a new server. Root is 1 on every server, and the former id is
+// what tells one server's root from another's outside the database: on a
+// machine, on a Git Sync branch and in a browser.
+func giveRootAFormerID(tx *gorm.DB) error {
+	var n int64
+	if err := tx.Model(&model.AccountIDReset{}).Where("new_id = ?", rootaccount.ID).Count(&n).Error; err != nil || n > 0 {
+		return err
+	}
+	return tx.Create(&model.AccountIDReset{OldID: rootaccount.ID + 1 + rand.Int64N(1<<62), NewID: rootaccount.ID, ResetAt: time.Now().UTC()}).Error
 }
 
 // moveAccountRows moves every column of models' tables that names the

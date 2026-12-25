@@ -194,10 +194,6 @@ describe('databaseName and metaKey', () => {
     expect(cacheUser(null)).toBeUndefined()
   })
 
-  it('keeps nothing when the server could not name root', async () => {
-    expect(await openCache({ userId: cacheUser({ id: '00000000001', cacheKey: '' }), factory })).toBeNull()
-  })
-
   it('prefixes meta keys with the workspace so they clear with it', () => {
     expect(metaKey('ws1', 'lastSyncedAt')).toBe('ws1:lastSyncedAt')
   })

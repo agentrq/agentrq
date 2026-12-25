@@ -343,7 +343,7 @@ type UserController interface {
 	FindUserByEmail(ctx context.Context, email string) (entity.User, error)
 	FindUserByID(ctx context.Context, id int64) (entity.User, error)
 	FindOrCreateUser(ctx context.Context, req entity.FindOrCreateUserRequest) (*entity.FindOrCreateUserResponse, error)
-	AccountName(ctx context.Context, userID int64) (string, error)
+	AccountName(userID int64) string
 }
 
 // TaskController defines task operations.
