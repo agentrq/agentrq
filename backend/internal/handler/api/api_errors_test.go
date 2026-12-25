@@ -25,6 +25,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/mustafaturan/monoflake"
@@ -237,18 +238,68 @@ func TestRootLogin_GivesTheTryBackWhenTheServerFails(t *testing.T) {
 	}
 }
 
-// Another site's page cannot use up the tries of the person reading it.
+// Another site's page cannot use up the tries of the person reading it, over
+// plain HTTP either, where browsers send no Sec-Fetch-Site.
 func TestRootLogin_RefusesAnotherSitesPageWithoutCountingIt(t *testing.T) {
-	app := authPathApp(&handler{rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{}})
 	for _, tc := range []struct {
-		site string
-		want int
-	}{{"cross-site", http.StatusForbidden}, {"same-origin", http.StatusOK}} {
-		req := httptest.NewRequest(http.MethodPost, "/auth/root/login", strings.NewReader(`{"rootToken":"s3cret"}`))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Sec-Fetch-Site", tc.site)
-		if resp, err := app.Test(req); err != nil || resp.StatusCode != tc.want {
-			t.Errorf("%s: %v, %v; want %d", tc.site, resp, err, tc.want)
+		name, site, origin string
+		want               int
+	}{
+		{"another site", "cross-site", "https://evil.test", http.StatusForbidden},
+		{"another subdomain", "same-site", "https://blog.example.com", http.StatusForbidden},
+		{"another site, over plain HTTP", "", "http://evil.test", http.StatusForbidden},
+		{"the login page", "same-origin", "https://app.example.com", http.StatusOK},
+		{"the login page, over plain HTTP", "", "http://192.168.1.10:3000", http.StatusOK},
+		{"the login page, behind a proxy that rewrites the host", "", "https://app.example.com", http.StatusOK},
+		{"a script", "", "", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := authPathApp(&handler{
+				rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{},
+				deployment: hosts.Deployment{Domain: "example.com", BaseURL: "https://app.example.com"},
+			})
+			try := func(site, origin string) int {
+				req := httptest.NewRequest(http.MethodPost, "http://192.168.1.10:3000/auth/root/login", strings.NewReader(`{"rootToken":"s3cret"}`))
+				req.Header.Set("Content-Type", "application/json")
+				if site != "" {
+					req.Header.Set("Sec-Fetch-Site", site)
+				}
+				if origin != "" {
+					req.Header.Set("Origin", origin)
+				}
+				resp, err := app.Test(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return resp.StatusCode
+			}
+			if got := try(tc.site, tc.origin); got != tc.want {
+				t.Fatalf("answered %d, want %d", got, tc.want)
+			}
+			if tc.want == http.StatusForbidden {
+				if got := try("same-origin", "https://app.example.com"); got != http.StatusOK {
+					t.Errorf("the person's own try after it answered %d, want 200", got)
+				}
+			}
+		})
+	}
+}
+
+// Spaces around the token count on neither side, and a token of nothing else
+// is none.
+func TestRootLogin_IgnoresSpacesAroundTheToken(t *testing.T) {
+	for _, tc := range []struct {
+		configured, sent string
+		want             int
+	}{
+		{"s3cret ", "s3cret", http.StatusOK},
+		{"s3cret", " s3cret ", http.StatusOK},
+		{"  ", "", http.StatusUnauthorized},
+		{"  ", "  ", http.StatusUnauthorized},
+	} {
+		app := authPathApp(&handler{rootLoginEnabled: true, rootToken: tc.configured, crud: &authPathCrud{}, tokenSvc: &authPathTokens{}})
+		if resp, body := errPathDo(t, app, http.MethodPost, "/auth/root/login", `{"rootToken":"`+tc.sent+`"}`); resp.StatusCode != tc.want {
+			t.Errorf("%q against %q: %d %s, want %d", tc.sent, tc.configured, resp.StatusCode, body, tc.want)
 		}
 	}
 }
