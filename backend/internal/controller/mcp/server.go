@@ -166,8 +166,9 @@ type WorkspaceServer struct {
 	requestParamsMu      sync.RWMutex
 	requestParams        map[string]*agentlink.PermissionRequest
 	sessionTasksMu       sync.RWMutex
-	sessionTasks         map[string]int64 // sessionID -> taskID
-	sessionGuesses       map[string]int64 // sessionID -> the ongoing task fallbackTask last found
+	sessionTasks         map[string]int64        // sessionID -> taskID
+	sessionGuesses       map[string]sessionGuess // sessionID -> the task its last request fell back to
+	sessionTookFrom      map[string]int64        // sessionID -> the agent its task named when taken up
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -1731,7 +1732,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	}
 	if params.Status == "ongoing" {
 		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
-		ps.setSessionTask(sessionIDOf(req), taskID)
+		ps.takeUp(sessionIDOf(req), updated)
 	} else {
 		ps.offerSessionTask(ctx, sessionIDOf(req), updated)
 	}
@@ -2683,6 +2684,9 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 	t, err := ps.fallbackTask(ctx, sessID)
 	if err != nil && !errors.Is(err, entity.ErrNotFound) {
 		zlog.Warn().Err(err).Str("session_id", sessID).Msg("could not look up the task a session is on")
+	}
+	if err == nil {
+		ps.rememberGuess(sessID, t)
 	}
 	return t.ID, err == nil
 }
