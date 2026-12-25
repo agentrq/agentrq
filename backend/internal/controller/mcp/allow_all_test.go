@@ -106,6 +106,17 @@ func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
 				b.startByReply(t, taskB)
 				b.ps.streaming["sess-agent"] = 1
 			}, taskB, false},
+		{"the later one blocked, the earlier still ongoing", []entity.Task{allowingAll(agentTask(taskB, "notstarted")), agentTask(taskA, "notstarted")},
+			func(t *testing.T, b *taskBoard) {
+				b.setStatus(t, taskA, "ongoing")
+				b.setStatus(t, taskB, "ongoing")
+				b.setStatus(t, taskB, "blocked")
+			}, taskB, false},
+		{"its only one, blocked", []entity.Task{allowingAll(agentTask(taskB, "notstarted"))},
+			func(t *testing.T, b *taskBoard) {
+				b.setStatus(t, taskB, "ongoing")
+				b.setStatus(t, taskB, "blocked")
+			}, taskB, true},
 		{"an earlier one it replied in, the later blocked", []entity.Task{allowingAll(agentTask(taskA, "notstarted")), agentTask(taskB, "notstarted")},
 			func(t *testing.T, b *taskBoard) {
 				b.setStatus(t, taskA, "ongoing")
@@ -272,30 +283,74 @@ func TestAllowAllNeverOverridesAHeldDeny(t *testing.T) {
 	if n := b.ps.AllowOutstandingRequests(context.Background(), taskA); n != 0 || len(b.link.delivered) != 0 {
 		t.Errorf("allowed %d and delivered %d, want neither", n, len(b.link.delivered))
 	}
+	if err := b.ps.sendVerdict(context.Background(), taskA, "req-1", "allow", verdictFromExtension, "ext"); err == nil || len(b.link.delivered) != 0 {
+		t.Errorf("an extension's allow: err %v and delivered %d, want it refused", err, len(b.link.delivered))
+	}
 }
 
-// The next task is claimed for the agent it was handed to when another is
-// attached, or both would start it, but not for one only looking ahead.
-func TestTheNextTaskIsClaimedForItsAgent(t *testing.T) {
-	for name, tc := range map[string]struct {
-		board func(*testing.T, ...entity.Task) *taskBoard
-		busy  bool
-		want  string
+// The next task is held for the agent it was handed to, or the poller would
+// give it to another too, but not for one gone since.
+func TestTheNextTaskIsHeldForItsAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		before, after func(*testing.T, *taskBoard)
+		want          bool
 	}{
-		"beside another agent": {boardBesideCodex, false, "claude-code"},
-		"looking ahead":        {boardBesideCodex, true, ""},
-		"alone":                {newTaskBoard, false, ""},
+		{"just handed", nil, nil, true},
+		{"while on another", func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, nil, true},
+		{"gone since", nil, func(_ *testing.T, b *taskBoard) { delete(b.ps.streaming, "sess-agent") }, false},
+		{"started another", nil, func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, false},
 	} {
-		b := tc.board(t, agentTask(taskB, "notstarted"), agentTask(taskA, "completed"))
-		store := &fakeSessions{}
-		b.ps.SetAgentSessions(store)
-		if tc.busy {
-			b.setStatus(t, taskA, "ongoing")
-		}
-		b.getNext(t)
-		if got := store.named[taskB]; got != tc.want {
-			t.Errorf("%s: the next task names %q, want %q", name, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			b := boardBesideCodex(t, agentTask(taskB, "notstarted"), agentTask(taskA, "completed"))
+			store := &fakeSessions{}
+			b.ps.SetAgentSessions(store)
+			if tc.before != nil {
+				tc.before(t, b)
+			}
+			b.getNext(t)
+			if tc.after != nil {
+				tc.after(t, b)
+			}
+			if got := b.ps.handedOut(taskB); got != tc.want || store.named[taskB] != "" {
+				t.Errorf("held %v and named %q, want %v and nobody", got, store.named[taskB], tc.want)
+			}
+			if tc.want && !b.ps.held(taskB) {
+				t.Error("the poller may give it to another agent")
+			}
+		})
+	}
+}
+
+// Another session that took the task up while a reply, or a question's card,
+// was being posted keeps it.
+func TestAReplyNeverTakesATaskFromAnotherSession(t *testing.T) {
+	b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")))
+	b.secondClaude(t)
+	post := b.ps.reply
+	b.ps.reply = func(ctx context.Context, chatID, text string, a []entity.Attachment, metadata any) (int64, error) {
+		b.task(taskA).Status = "ongoing"
+		b.ps.takeUp(callOn(b.session(t, "sess-two")), *b.task(taskA))
+		return post(ctx, chatID, text, a, metadata)
+	}
+	b.replyTo(t, taskA)
+	if mine, theirs := b.ps.sessionTaken["sess-agent"], b.ps.sessionTaken["sess-two"]; len(mine) != 0 || len(theirs) != 1 {
+		t.Errorf("taken by this session %+v and by the other %+v, want only the other", mine, theirs)
+	}
+}
+
+// A permission request reads its task without the thread.
+func TestAPermissionRequestReadsNoThread(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
+	putOn(b.ps, "sess-agent", taskA)
+	row := b.ps.getTask
+	b.ps.SetTaskRow(row)
+	b.ps.getTask = func(context.Context, int64) (entity.Task, error) {
+		t.Error("the whole task was read")
+		return entity.Task{}, errNotTheRealThing
+	}
+	if id, ok := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); !ok || id != taskA {
+		t.Errorf("resolved %d, %v; want %d", id, ok, taskA)
 	}
 }
 
@@ -428,10 +483,16 @@ func TestAQuestionThatStartsATaskTakesItUp(t *testing.T) {
 		b.task(taskA).Status = "ongoing"
 		return 700, nil
 	}
-	res, _, _ := b.ps.handleElicit(context.Background(), callOn(b.ss), ElicitParams{TaskID: monoflake.ID(taskA).String(), Message: "which?", Mode: "form",
+	ctx, stop := context.WithCancel(context.Background())
+	post := b.ps.reply
+	b.ps.reply = func(c context.Context, id, text string, a []entity.Attachment, m any) (int64, error) {
+		defer stop() // its client stops waiting at once
+		return post(c, id, text, a, m)
+	}
+	res, _, _ := b.ps.handleElicit(ctx, callOn(b.ss), ElicitParams{TaskID: monoflake.ID(taskA).String(), Message: "which?", Mode: "form",
 		RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{"a": map[string]any{"type": "string"}}}, TimeoutSeconds: 1})
-	if res.IsError {
-		t.Fatalf("elicit failed: %s", toolResultText(res))
+	if !res.IsError {
+		t.Fatalf("elicit = %s, want it abandoned", toolResultText(res))
 	}
 	if taken := b.ps.sessionTaken["sess-agent"]; len(taken) != 1 || taken[0].id != taskA {
 		t.Errorf("taken %+v, want task %d", taken, taskA)

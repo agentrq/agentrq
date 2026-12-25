@@ -719,6 +719,7 @@ func New(cfg Config) (*App, error) {
 		}
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetTaskBodies(tasks.UpdateBody)
+		srv.SetTaskRow(tasks.GetTaskRow)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()

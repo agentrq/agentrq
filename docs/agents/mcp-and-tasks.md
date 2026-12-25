@@ -253,7 +253,7 @@ even with nothing open: that request is not relayed.
 
 **Where a request is shown and whether allow-all answers it are two questions**
 (`allowsAll`). Allow-all counts only for a task the request names, or one the
-session itself set ongoing, while it is open and not handed on. Anything else is
+session itself set ongoing last, while it is open and not handed on. Anything else is
 a guess, and the person is asked: read off the task alone, one task's setting
 approves another's commands. The one guess trusted, so that a run survives a
 restart, is `surelyStillOn`; loosen none of its conditions.

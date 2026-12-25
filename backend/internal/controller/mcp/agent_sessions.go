@@ -435,12 +435,12 @@ func (ps *WorkspaceServer) takeOverTask(ctx context.Context, taskID, from int64)
 }
 
 // held reports whether an agent already has the task: a link holding a
-// session for it, or an MCP session working on it.
+// session for it, or an MCP session working on it or just handed it.
 func (ps *WorkspaceServer) held(taskID int64) bool {
 	for _, l := range ps.agentLinks() {
 		if owns, _ := l.Dispatch(taskID); owns {
 			return true
 		}
 	}
-	return len(ps.sessionsOn(taskID)) > 0
+	return len(ps.sessionsOn(taskID)) > 0 || ps.handedOut(taskID)
 }

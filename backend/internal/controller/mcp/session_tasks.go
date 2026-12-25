@@ -34,6 +34,17 @@ type takenTask struct {
 	helper      bool
 }
 
+// SetTaskRow gives the server a read of a task without its thread, which every
+// permission request would load otherwise.
+func (ps *WorkspaceServer) SetTaskRow(read GetTaskFunc) { ps.getTaskRow = read }
+
+func (ps *WorkspaceServer) taskRow(ctx context.Context, id int64) (entity.Task, error) {
+	if ps.getTaskRow != nil {
+		return ps.getTaskRow(ctx, id)
+	}
+	return ps.getTask(ctx, id)
+}
+
 // stillHas reports whether the session that took a task up has it still: open,
 // and not handed on.
 func (k takenTask) stillHas(t entity.Task) bool {
@@ -61,8 +72,9 @@ func (ps *WorkspaceServer) takeUp(req *mcp.CallToolRequest, t entity.Task) {
 	ps.takeUpFrom(req, t, nil)
 }
 
-// takeUpFrom is takeUp, but only while the session is still at from, if given.
-func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, from *sessionPlace) {
+// takeUpFrom is takeUp, but, given from, only while the session is still there
+// and no other session took t up since.
+func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, from *replyStart) {
 	sessID := sessionIDOf(req)
 	if sessID == "" {
 		return // every sessionless caller would read it back as its own
@@ -73,9 +85,10 @@ func (ps *WorkspaceServer) takeUpFrom(req *mcp.CallToolRequest, t entity.Task, f
 	}
 	ps.sessionTasksMu.Lock()
 	defer ps.sessionTasksMu.Unlock()
-	if from != nil && ps.placeLocked(sessID) != *from {
+	if from != nil && (ps.placeLocked(sessID) != from.from || ps.takenSinceLocked(sessID, t.ID, from.takeUps)) {
 		return
 	}
+	delete(ps.sessionHanded, sessID)
 	ps.sessionTasks[sessID] = t.ID
 	ps.takeUps++
 	taken.n = ps.takeUps
@@ -97,6 +110,8 @@ type replyStart struct {
 	task entity.Task
 	idle bool
 	from sessionPlace
+
+	takeUps uint64 // so far, as of from
 }
 
 func (ps *WorkspaceServer) beforeReply(ctx context.Context, req *mcp.CallToolRequest, taskID int64) replyStart {
@@ -104,12 +119,15 @@ func (ps *WorkspaceServer) beforeReply(ctx context.Context, req *mcp.CallToolReq
 	if sessID == "" {
 		return replyStart{}
 	}
-	t, err := ps.getTask(ctx, taskID)
+	t, err := ps.taskRow(ctx, taskID)
 	if err != nil || t.Status != "notstarted" || t.Assignee == "human" {
 		return replyStart{}
 	}
-	from := ps.placeOf(sessID)
-	return replyStart{task: t, idle: ps.idle(ctx, sessID, t), from: from}
+	ps.sessionTasksMu.RLock()
+	start := replyStart{task: t, from: ps.placeLocked(sessID), takeUps: ps.takeUps}
+	ps.sessionTasksMu.RUnlock()
+	start.idle = ps.idle(ctx, sessID, t)
+	return start
 }
 
 // startedByReply takes up a task the agent started by replying in it, as setting
@@ -118,7 +136,7 @@ func (ps *WorkspaceServer) beforeReply(ctx context.Context, req *mcp.CallToolReq
 // what runs. It never names the agent on the task, which would hold it for it.
 func (ps *WorkspaceServer) startedByReply(req *mcp.CallToolRequest, start replyStart) {
 	if start.idle {
-		ps.takeUpFrom(req, start.task, &start.from)
+		ps.takeUpFrom(req, start.task, &start)
 	}
 }
 
@@ -148,17 +166,19 @@ func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agent
 	taken := slices.Clone(ps.sessionTaken[sessID])
 	ps.sessionTasksMu.RUnlock()
 	// The last one it still has is what runs: back on an earlier one, it may
-	// still run something for the later. One parked as blocked counts too.
+	// still run something for the later. One parked as blocked counts too, but
+	// answers nothing while another may be what the agent went back to.
 	for _, k := range slices.Backward(taken) {
 		on, err := t, error(nil)
 		if k.id != t.ID {
-			on, err = ps.getTask(ctx, k.id)
+			on, err = ps.taskRow(ctx, k.id)
 		}
 		if err != nil && !errors.Is(err, entity.ErrNotFound) {
 			return false
 		}
 		if err == nil && k.stillHas(on) {
-			return k.id == t.ID && !ps.helperTookLater(ctx, sessID, k.n)
+			return k.id == t.ID && !ps.helperTookLater(ctx, sessID, k.n) &&
+				(t.Status == "ongoing" || !ps.maybeOnAnother(ctx, sessID, t))
 		}
 	}
 	return ps.surelyStillOn(ctx, sessID, t)
@@ -199,8 +219,14 @@ func (ps *WorkspaceServer) takenByAnotherSince(sessID string, taskID int64) bool
 	ps.sessionTasksMu.RLock()
 	defer ps.sessionTasksMu.RUnlock()
 	since, seen := ps.sessionSince[sessID]
+	return seen && ps.takenSinceLocked(sessID, taskID, since)
+}
+
+// takenSinceLocked reports whether another session than sessID took a task up
+// after take up since. The caller holds sessionTasksMu.
+func (ps *WorkspaceServer) takenSinceLocked(sessID string, taskID int64, since uint64) bool {
 	for id, tasks := range ps.sessionTaken {
-		if seen && id != sessID && slices.ContainsFunc(tasks, func(k takenTask) bool { return k.id == taskID && k.n > since && !k.helper }) {
+		if id != sessID && slices.ContainsFunc(tasks, func(k takenTask) bool { return k.id == taskID && k.n > since && !k.helper }) {
 			return true
 		}
 	}
@@ -301,7 +327,7 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 	if sessID == "" || from.taskID == taskID {
 		return
 	}
-	t, err := ps.getTask(ctx, taskID)
+	t, err := ps.taskRow(ctx, taskID)
 	if err != nil {
 		return
 	}
@@ -312,13 +338,31 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 	ps.offerSessionTask(ctx, sessID, t, false)
 }
 
-// claimNext names the agent on the next task it was handed when several are
-// attached, or the poller would give the task to another before it is started.
-// A busy one is only looking ahead: named, the task would wait for it.
-func (ps *WorkspaceServer) claimNext(ctx context.Context, sessID string, t entity.Task) {
-	if len(ps.Agents()) > 1 && ps.idle(ctx, sessID, t) {
-		ps.nameTaskAgent(ctx, t.ID, 0, ps.sessionClient(sessID))
+// noteHanded notes the next task a session was handed, which stays on its own
+// while that is open, so that the poller does not give it to another agent
+// before it is started. Never named on the task: it would wait for an agent
+// that left.
+func (ps *WorkspaceServer) noteHanded(sessID string, t entity.Task) {
+	ps.sessionTasksMu.Lock()
+	defer ps.sessionTasksMu.Unlock()
+	if ps.sessionHanded == nil {
+		ps.sessionHanded = map[string]int64{}
 	}
+	ps.sessionHanded[sessID] = t.ID
+}
+
+// handedOut reports whether an attached session was handed a task it has not
+// started yet.
+func (ps *WorkspaceServer) handedOut(taskID int64) bool {
+	var to []string
+	ps.sessionTasksMu.RLock()
+	for sessID, id := range ps.sessionHanded {
+		if id == taskID {
+			to = append(to, sessID)
+		}
+	}
+	ps.sessionTasksMu.RUnlock()
+	return slices.ContainsFunc(to, ps.isStreaming)
 }
 
 // offerSessionTask gives a session whose own task is not open one that passed
@@ -362,7 +406,7 @@ func (ps *WorkspaceServer) keepsTask(ctx context.Context, sessID string) (from s
 	if sessID == "" || from.taskID == 0 {
 		return from, sessID == ""
 	}
-	on, err := ps.getTask(ctx, from.taskID)
+	on, err := ps.taskRow(ctx, from.taskID)
 	if err != nil {
 		return from, !errors.Is(err, entity.ErrNotFound)
 	}

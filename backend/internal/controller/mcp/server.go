@@ -120,6 +120,7 @@ type WorkspaceServer struct {
 	updateBody         UpdateTaskBodyFunc
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
+	getTaskRow         GetTaskFunc
 	workspaceNotes     WorkspaceNotesFunc
 	workspaceMission   WorkspaceNotesFunc
 	supervisor         func(context.Context) bool
@@ -170,6 +171,7 @@ type WorkspaceServer struct {
 	sessionGuesses       map[string]sessionGuess // sessionID -> the task its last request fell back to
 	sessionTaken         map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
 	takeUps              uint64
+	sessionHanded        map[string]int64  // sessionID -> the next task it was handed, until it takes one up
 	sessionSince         map[string]uint64 // sessionID -> takeUps when its stream first opened
 
 	requestTaskIDsMu      sync.RWMutex
@@ -2112,10 +2114,8 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 	}
 
 	start := ps.beforeReply(ctx, req, taskID)
-	resp, err := ps.askHuman(ctx, taskID, params.Message, metadata, timeout)
-	if err == nil {
-		ps.startedByReply(req, start) // as a question starts it too
-	}
+	// The question starts the task as a reply does, whatever the answer.
+	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, nil, func() { ps.startedByReply(req, start) })
 	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) {
 		return &mcp.CallToolResult{
 			IsError: true,
@@ -2142,12 +2142,13 @@ const errAskStopping err = "the server is restarting, so the question was closed
 // human's answer. A timeout is the answer "cancel", not an error; the error
 // is a failed post, errAskCancelled or errAskStopping.
 func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration) (elicitationResponse, error) {
-	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, nil)
+	return ps.askOnCard(ctx, taskID, message, metadata, timeout, nil, nil, nil)
 }
 
 // askOnCard is askHuman, or with a card that already asks the question, of a
-// turn taken over, waits for the answer to that one.
-func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, reaches func() bool) (elicitationResponse, error) {
+// turn taken over, waits for the answer to that one. It calls posted, if given,
+// once its own card is up.
+func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration, card *agentlink.TakenQuestion, reaches func() bool, posted func()) (elicitationResponse, error) {
 	select {
 	case <-ps.stopping:
 		return elicitationResponse{}, errAskStopping
@@ -2178,6 +2179,9 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 		var err error
 		if msgID, err = ps.reply(ctx, monoflake.ID(taskID).String(), message, nil, metadata); err != nil {
 			return elicitationResponse{}, err
+		}
+		if posted != nil {
+			posted()
 		}
 	}
 	if metadata["mode"] == elicitModeA2UI {
@@ -2374,7 +2378,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		header = "Next assigned task:"
 
 		// Not started yet: an agent still on a task is only looking ahead.
-		ps.claimNext(ctx, sessionIDOf(req), task)
+		ps.noteHanded(sessionIDOf(req), task)
 		ps.offerSessionTask(ctx, sessionIDOf(req), task, false)
 	} else {
 		id := monoflake.IDFromBase62(params.TaskID)
@@ -2685,7 +2689,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTaskID string) (int64, bool) {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
-			if _, err := ps.getTask(ctx, id.Int64()); err == nil {
+			if _, err := ps.taskRow(ctx, id.Int64()); err == nil {
 				return id.Int64(), true
 			}
 		}
@@ -2693,7 +2697,7 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 
 	// One deleted since is none: a request sent there would reach nobody.
 	if taskID, ok := ps.mappedTask(sessID); ok {
-		if _, err := ps.getTask(ctx, taskID); !errors.Is(err, entity.ErrNotFound) {
+		if _, err := ps.taskRow(ctx, taskID); !errors.Is(err, entity.ErrNotFound) {
 			return taskID, true
 		}
 	}
@@ -2920,9 +2924,9 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 		return fmt.Errorf("unknown request ID (expired): %s", requestID)
 	}
 
-	// An answer already given and not delivered yet stands: allow-all must not
-	// turn a person's deny into an allow.
-	if origin == verdictAutomatic {
+	// An answer already given and not delivered yet stands: neither allow-all
+	// nor an extension may turn a person's deny into an allow.
+	if origin == verdictAutomatic || origin == verdictFromExtension {
 		ps.undeliveredVerdictsMu.RLock()
 		_, answered := ps.undeliveredVerdicts[requestID]
 		ps.undeliveredVerdictsMu.RUnlock()
