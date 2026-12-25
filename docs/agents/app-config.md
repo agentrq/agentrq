@@ -15,7 +15,8 @@
   out, or they would be laid over the config.
 - **A config rollback puts `_adopted` back too** (`rollBackAdoptions`), or an
   add-on's older copy looks like an admin's edit and stops following. `own`
-  stays: it says what a server did, not what the config was.
+  stays: it says what a server did, not what the config was. Where yaml has
+  dropped the source, it is left alone, or the source undoes the rollback.
 - **`Load` runs in `appconfigs.Change`, under one lock**: row locks alone miss
   the rows another instance is adding, and it would adopt from half a move. On
   SQLite its first statement writes: an operator's own `_pragma` DSN has no

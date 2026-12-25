@@ -127,7 +127,7 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 			return nil, err
 		}
 		old, _ := decodeObject(val)
-		c.rollBackAdoptions(state, then, key, old)
+		c.rollBackAdoptions(state, then, was, key, old)
 		current := map[string]any{}
 		if val, ok := stored[key]; ok {
 			current, _ = decodeObject(val)

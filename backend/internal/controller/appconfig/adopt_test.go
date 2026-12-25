@@ -473,6 +473,20 @@ func TestARefusalLeavesTheAdminsSettingsAlone(t *testing.T) {
 			on(t, c)
 			mustSave(t, c, "authn", `{"enabled":true,"google":{"id":"","secret":""}}`)
 		}, `"google":{"id":"","secret":""}`},
+		"ran with the one it kept": {func(t *testing.T, _, c Controller) {
+			mustSave(t, c, "auth", `{"google":{"id":"first","secret":"first"}}`)
+			mustLoad(t, c)
+			mustSave(t, c, "auth", refused)
+			mustLoad(t, c)
+			on(t, c)
+		}, `"google":{"id":"first","secret":"first"}`},
+		"ran with a part of it": {func(t *testing.T, _, c Controller) {
+			mustSave(t, c, "auth", `{"google":{"id":"first","secret":""}}`)
+			mustLoad(t, c)
+			mustSave(t, c, "auth", refused)
+			mustLoad(t, c)
+			on(t, c)
+		}, `"google":{"id":"first","secret":""}`},
 		"only saved again": {func(t *testing.T, _, c Controller) {
 			mustSave(t, c, "auth", refused)
 			mustLoad(t, c)
@@ -522,6 +536,37 @@ func TestASaveFromAPageOpenSinceBeforeTheUpgradeKeepsTheSecrets(t *testing.T) {
 	mustLoad(t, c)
 	if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientSecret":"s1"`) {
 		t.Errorf("authn = %s", got)
+	}
+}
+
+// Once yaml has dropped the source, or a part of it, a rollback can't put it
+// back: the value rolled back to stays, rather than the source's again.
+func TestARollbackIsNotUndoneByASourceDroppedSince(t *testing.T) {
+	const google = `{"google":{"clientId":"%s","clientSecret":null}}`
+	for name, yaml := range map[string]string{
+		"all of it": withoutGoogle,
+		"a part":    withoutGoogle + "  google:\n    clientSecret: null\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testDB(t)
+			before := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+			mustLoad(t, before)
+			mustSave(t, before, "auth", fmt.Sprintf(google, "a"))
+			mustLoad(t, before)
+			mustSave(t, before, "auth", fmt.Sprintf(google, "b")) // version 2 has a in both
+			c := adopting(t, db, yaml+authnBlock, adoptGoogle)
+			mustLoad(t, c)
+			if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"b"`) {
+				t.Fatalf("after the upgrade: authn = %s", got)
+			}
+			if _, err := c.Rollback(context.Background(), entity.RollbackAppConfigurationRequest{Version: 2, Reason: "why"}); err != nil {
+				t.Fatal(err)
+			}
+			mustLoad(t, c)
+			if got := plainRows(t, db)["authn"]; !strings.Contains(got, `"clientId":"a"`) {
+				t.Errorf("authn = %s, want a", got)
+			}
+		})
 	}
 }
 

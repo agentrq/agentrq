@@ -42,8 +42,8 @@ type Adoption struct {
 // adopted is how far an adoption is: Copied is the value last taken over,
 // which tells an admin's edit from it; with Own, the add-on has been on, and
 // its block is never written again. With Refused, the add-on refused the
-// source's value and Copied is the one it kept: it is tried again even once
-// the add-on has been on.
+// source's value and Copied is the one it kept: where that is nothing, it is
+// tried again even once the add-on has been on.
 type adopted struct {
 	Copied  any  `json:"copied,omitempty"`
 	Own     bool `json:"own,omitempty"`
@@ -168,7 +168,7 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 }
 
 // AddOnsOn makes the settings the add-ons reading blocks took over their own,
-// but for those they refused and no admin has set there since.
+// but for those they refused and have run without.
 func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 	on := slices.DeleteFunc(slices.Clone(c.adopts), func(a Adoption) bool { return !slices.Contains(blocks, a.Block) })
 	if len(on) == 0 {
@@ -185,11 +185,13 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 		}
 		for _, a := range on {
 			to := strings.Join(a.To, ".")
-			if st := state[a.Block][to]; st.Refused {
-				yaml, _ := c.yamlBlock(a.Block) // Load read it
+			if st := state[a.Block][to]; st.Refused && unset(st.Copied) {
 				block, _ := decodeObject(stored[a.Block])
-				def, _ := at(yaml, a.To)
-				if cur, _ := at(block, a.To); same(fit(cur, def), fit(st.Copied, def)) {
+				// A client id alone is one the add-on ran with too.
+				if !slices.ContainsFunc(c.adopts, func(b Adoption) bool {
+					cur, _ := at(block, b.To)
+					return b.Block == a.Block && b.group() == a.group() && !unset(cur)
+				}) {
 					continue
 				}
 			}
@@ -204,11 +206,19 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 
 // rollBackAdoptions gives state what the adoptions into block had copied in a
 // version, old and then, that is put back: its settings go on following their
-// source if they did then. One the add-on has made its own stays so.
-func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted, block string, old map[string]any) {
+// source if they did then. One the add-on has made its own stays so, and one
+// whose source yaml has dropped is as an admin's edit: the source can't be put
+// back with it, and would replace it at the next start.
+func (c *controller) rollBackAdoptions(state, then map[string]map[string]adopted, was map[string][]byte, block string, old map[string]any) {
 	for _, a := range c.adopts {
 		to := strings.Join(a.To, ".")
 		if _, put := at(old, a.To); a.Block != block || !put || state[block][to].Own {
+			continue
+		}
+		yaml, _ := c.yamlBlock(a.FromBlock) // a bad one stops config.Overlay
+		from, _ := decodeObject(was[a.FromBlock])
+		_, live := at(yaml, a.From)
+		if _, dropped := at(setAside(nil, from, yaml), a.From); !live || dropped {
 			continue
 		}
 		next := map[string]adopted{}
