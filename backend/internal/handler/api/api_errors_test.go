@@ -250,7 +250,7 @@ func TestRootLogin_RefusesAnotherSitesPageWithoutCountingIt(t *testing.T) {
 		{"another site, over plain HTTP", "", "http://evil.test", http.StatusForbidden},
 		{"the login page", "same-origin", "https://app.example.com", http.StatusOK},
 		{"the login page, over plain HTTP", "", "http://192.168.1.10:3000", http.StatusOK},
-		{"the login page, behind a proxy that rewrites the host", "", "https://app.example.com", http.StatusOK},
+		{"the login page, behind a proxy that drops the port", "", "http://192.168.1.10:8080", http.StatusOK},
 		{"a script", "", "", http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

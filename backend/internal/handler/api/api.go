@@ -628,7 +628,6 @@ func (h *handler) authConfig() fiber.Handler {
 }
 
 func (h *handler) rootLogin() fiber.Handler {
-	fromAnotherSite := crossSite(h.deployment)
 	// Spaces around the token never count, as the login page drops them.
 	rootToken := strings.TrimSpace(h.rootToken)
 	return func(c fiber.Ctx) error {
@@ -638,7 +637,7 @@ func (h *handler) rootLogin() fiber.Handler {
 		}
 
 		// Another site's page could otherwise use up its visitor's tries.
-		if fromAnotherSite(c) {
+		if h.deployment.FromAnotherSite(c.Get("Sec-Fetch-Site"), c.Get(fiber.HeaderOrigin), c.Host()) {
 			signInFailed(c, _methodRoot, "", "cross_site")
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "cross-site sign-in refused"})
 		}
