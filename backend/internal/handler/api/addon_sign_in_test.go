@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -162,17 +163,27 @@ func TestAddOnStateIsItsOwn(t *testing.T) {
 	}
 }
 
-// The login page waits only so long for an add-on's providers: root signs in
-// on it too.
-func TestTheLoginPageWaitsOnlySoLong(t *testing.T) {
-	var left time.Duration
-	h := &handler{rootLoginEnabled: true, addOnAuthn: &addon.Authn{LoginPage: func(ctx context.Context) addon.LoginPage {
-		by, _ := ctx.Deadline()
-		left = time.Until(by)
-		return addon.LoginPage{}
-	}}}
-	resp := during(t, httptest.NewRequest(http.MethodGet, "/", nil), h.authConfig())
-	if resp.StatusCode != http.StatusOK || left <= 0 || left > loginPageWait {
-		t.Errorf("%d, with %v to answer", resp.StatusCode, left)
+// Root signs in on the login page too, so an add-on that hangs or panics takes
+// only its own providers off it.
+func TestTheLoginPageOutlastsTheAddOn(t *testing.T) {
+	stuck := make(chan struct{})
+	defer close(stuck)
+	for name, tc := range map[string]struct {
+		page   func(context.Context) addon.LoginPage
+		google bool
+	}{
+		"answers": {func(context.Context) addon.LoginPage { return addon.LoginPage{Google: true} }, true},
+		"hangs":   {func(context.Context) addon.LoginPage { <-stuck; return addon.LoginPage{Google: true} }, false},
+		"panics":  {func(context.Context) addon.LoginPage { panic("no config") }, false},
+	} {
+		h := &handler{rootLoginEnabled: true, loginPageWait: 100 * time.Millisecond, addOnAuthn: &addon.Authn{LoginPage: tc.page}}
+		resp := during(t, httptest.NewRequest(http.MethodGet, "/", nil), h.authConfig())
+		var got struct {
+			Root   bool `json:"rootLoginEnabled"`
+			Google bool `json:"googleLoginEnabled"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != http.StatusOK || !got.Root || got.Google != tc.google {
+			t.Errorf("%s: %d %+v %v", name, resp.StatusCode, got, err)
+		}
 	}
 }

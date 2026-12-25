@@ -59,7 +59,7 @@ func TestAddOnAuthenticator(t *testing.T) {
 		want   Identity
 		wanted error
 	}{
-		"an organization": {mine, Identity{UserID: "0000000000A", OrganizationID: 7, Name: "New"}, nil, true, Identity{UserID: "0000000000A", OrganizationID: 7, Name: "New"}, nil},
+		"an organization": {mine, Identity{UserID: "0000000000A", OrganizationID: 7, Email: RootEmail}, nil, true, Identity{UserID: "0000000000A", OrganizationID: 7, Email: "a@b.com", Name: "A"}, nil},
 		"refused":         {mine, Identity{UserID: "0000000000A"}, refused, true, Identity{}, refused},
 		"another account": {mine, Identity{UserID: "0000000000C"}, nil, true, Identity{}, errAnotherAccount},
 		"nobody":          {mine, Identity{}, nil, true, Identity{}, errAnotherAccount},
@@ -209,7 +209,26 @@ func TestWatch(t *testing.T) {
 	}
 }
 
-// Nothing recovers a panic in a watch but the watch: it would end the server.
+// An add-on that hangs whatever ctx says, or panics, is one that failed: the
+// request goes on without it.
+func TestAskAddOn(t *testing.T) {
+	stuck := make(chan struct{})
+	defer close(stuck)
+	for name, ask := range map[string]func(context.Context) (string, error){
+		"hangs":  func(context.Context) (string, error) { <-stuck; return "late", nil },
+		"panics": func(context.Context) (string, error) { panic("no such member") },
+	} {
+		if got, err := AskAddOn(context.Background(), 20*time.Millisecond, ask); got != "" || !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: %q, %v", name, got, err)
+		}
+	}
+	refused := errors.New("refused")
+	if got, err := AskAddOn(context.Background(), time.Minute, func(context.Context) (string, error) { return "now", refused }); got != "now" || err != refused {
+		t.Errorf("answers: %q, %v", got, err)
+	}
+}
+
+// A panic in a watch would end the server: no request is there to recover it.
 func TestWatchSurvivesAnAddOnThatPanics(t *testing.T) {
 	asked := 0
 	a := NewAddOnAuthenticator(newAuthenticatorTokens(), time.Millisecond, func(context.Context, string) (Identity, error) {

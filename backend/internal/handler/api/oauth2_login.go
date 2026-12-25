@@ -5,6 +5,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -27,9 +28,13 @@ const loginPageWait = 5 * time.Second
 // add-on's providers when one signs people in, else the server's own.
 func (h *handler) loginPage(ctx context.Context) addon.LoginPage {
 	if h.addOnAuthn != nil {
-		ctx, cancel := context.WithTimeout(ctx, loginPageWait)
-		defer cancel()
-		return h.addOnAuthn.LoginPage(ctx)
+		page, err := auth.AskAddOn(ctx, cmp.Or(h.loginPageWait, loginPageWait), func(ctx context.Context) (addon.LoginPage, error) {
+			return h.addOnAuthn.LoginPage(ctx), nil
+		})
+		if err != nil {
+			zlog.Error().Err(err).Msg("the login page offers no providers: the add-on did not answer")
+		}
+		return page
 	}
 	page := addon.LoginPage{Google: h.googleClientID != "", GitHub: h.githubClientID != ""}
 	for _, p := range h.oauth2Logins {

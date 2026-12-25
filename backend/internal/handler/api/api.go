@@ -154,13 +154,15 @@ type (
 	}
 
 	handler struct {
-		crud             crud.Controller
-		auth             auth.Service
-		githubAuth       auth.Service
-		githubClientID   string
-		googleClientID   string
-		tokenSvc         auth.TokenService
-		authn            auth.Authenticator
+		crud           crud.Controller
+		auth           auth.Service
+		githubAuth     auth.Service
+		githubClientID string
+		googleClientID string
+		tokenSvc       auth.TokenService
+		authn          auth.Authenticator
+		// loginPageWait is the constant's in a test, which need not wait.
+		loginPageWait    time.Duration
 		addOnAuthn       *addon.Authn
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller

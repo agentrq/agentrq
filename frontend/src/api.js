@@ -51,7 +51,7 @@ export async function fetchUser() {
       const res = await apiFetch(`${API_BASE_URL}/auth/user`);
       if (!res.ok) {
         if (res.status === 401) return null;
-        throw new Error('Failed to fetch user');
+        throw Object.assign(new Error('Failed to fetch user'), { status: res.status });
       }
       _userCache = await res.json();
       return _userCache;

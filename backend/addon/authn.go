@@ -43,8 +43,9 @@ type Authn struct {
 	// Authenticate says who a session's token stands for, on every request
 	// that carries one: it runs several times in some, so it should be quick.
 	// The server has checked the token first, as Host.SignIn.Authenticate
-	// does, and never asks about root's. The answer names the same account: the
-	// add-on adds its organization, or refuses the session with an error.
+	// does, and never asks about root's. The answer names the same account and
+	// its OrganizationID, the one field the server takes from it, or refuses the
+	// session with an error.
 	// ErrNotSignedIn keeps the person out: their session is not renewed, and
 	// what they have open, such as event streams and terminals, is closed
 	// within a minute. Any other refuses this request alone, with a 503, as

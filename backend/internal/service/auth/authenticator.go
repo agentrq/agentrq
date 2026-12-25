@@ -129,11 +129,10 @@ func (a addOnAuthenticator) Authenticate(ctx context.Context, token string) (Ide
 }
 
 func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token string) (Identity, error) {
-	ctx, cancel := context.WithTimeout(ctx, askWait)
-	defer cancel()
 	// A copy: Fiber reuses a cookie's memory after the request, and an add-on
 	// that kept the token, in a cache say, would find another's in its place.
-	theirs, err := a.ask(ctx, strings.Clone(token))
+	token = strings.Clone(token)
+	theirs, err := AskAddOn(ctx, askWait, func(ctx context.Context) (Identity, error) { return a.ask(ctx, token) })
 	switch {
 	case errors.Is(err, addon.ErrNotSignedIn):
 		return Identity{}, err
@@ -142,7 +141,41 @@ func (a addOnAuthenticator) askAbout(ctx context.Context, who Identity, token st
 	case theirs.UserID != who.UserID:
 		return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, errAnotherAccount)
 	}
-	return theirs, nil
+	// The rest is the server's own: an add-on that answers an id and an
+	// organization alone would blank the name, and one that answered root's
+	// address would never be asked again.
+	who.OrganizationID = theirs.OrganizationID
+	return who, nil
+}
+
+// AskAddOn is what the add-on that signs people in answers within wait, and
+// ErrUnavailable when it panics or has not by then, even if it ignores ctx.
+func AskAddOn[T any](ctx context.Context, wait time.Duration, ask func(ctx context.Context) (T, error)) (T, error) {
+	type answer struct {
+		v   T
+		err error
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	got := make(chan answer, 1)
+	go func() {
+		var a answer
+		defer func() {
+			if r := recover(); r != nil {
+				zlog.Error().Interface("panic", r).Bytes("stack", debug.Stack()).Msg("the add-on that signs people in panicked")
+				a = answer{err: ErrUnavailable}
+			}
+			got <- a
+		}()
+		a.v, a.err = ask(ctx)
+	}()
+	select {
+	case a := <-got:
+		return a.v, a.err
+	case <-ctx.Done():
+		var none T
+		return none, fmt.Errorf("%w: %w", ErrUnavailable, ctx.Err())
+	}
 }
 
 // Recheck asks with a token of its own: the add-on knows a person by one, and
@@ -159,19 +192,6 @@ func (a addOnAuthenticator) Recheck(ctx context.Context, who Identity) error {
 	return err
 }
 
-// keptOut survives an add-on that panics: on a request the server recovers, but
-// in Watch's goroutine the whole process would end.
-func (a addOnAuthenticator) keptOut(ctx context.Context, who func(ctx context.Context) (Identity, error)) (out bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			zlog.Error().Interface("panic", r).Bytes("stack", debug.Stack()).Msg("the add-on that signs people in panicked")
-			out = false
-		}
-	}()
-	id, err := who(ctx)
-	return err == nil && errors.Is(a.Recheck(ctx, id), addon.ErrNotSignedIn)
-}
-
 // Watch asks apart from the connection's own work, which a slow add-on would
 // stall.
 func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Context) (Identity, error)) <-chan struct{} {
@@ -185,7 +205,8 @@ func (a addOnAuthenticator) Watch(ctx context.Context, who func(ctx context.Cont
 				return
 			case <-t.C:
 			}
-			if a.keptOut(ctx, who) {
+			id, err := who(ctx)
+			if err == nil && errors.Is(a.Recheck(ctx, id), addon.ErrNotSignedIn) {
 				close(out)
 				return
 			}

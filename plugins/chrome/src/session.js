@@ -16,7 +16,9 @@ export async function isSignedIn(fetchImpl, serverUrl) {
   let res = await call('user')
   if (res.status === 401) {
     const refreshed = await call('refresh', 'POST')
-    if (!refreshed.ok) return false
+    if (refreshed.status === 401) return false
+    // Signed out is a 401 alone: any other failure is worth another try.
+    if (!refreshed.ok) throw new Error(`The server answered ${refreshed.status}.`)
     res = await call('user')
   }
   if (res.status === 401) return false

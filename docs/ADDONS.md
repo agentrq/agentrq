@@ -330,8 +330,8 @@ func callback(c fiber.Ctx) error {
 
 - `Authenticate` is asked about every session, wherever one is read, once the
   server has checked its token. It may refuse the session or name the person's
-  organization, never let in a token the server refused or answer another
-  account. `h.Identity(c)` is its answer in a signed-in route.
+  organization, the one field the server takes from its answer, never let in a
+  token the server refused or answer another account. `h.Identity(c)` is its answer in a signed-in route.
 - `addon.ErrNotSignedIn` from `Authenticate` keeps a person out: their session
   is not renewed, and what they have open (event streams, terminals, the
   Chrome extension) closes within a minute. Any other error, and no answer
