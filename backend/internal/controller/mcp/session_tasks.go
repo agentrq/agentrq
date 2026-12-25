@@ -7,11 +7,13 @@ package mcp
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
+	"github.com/mustafaturan/monoflake"
 )
 
 // The task an MCP session is on. Claude Code's permission requests name no
@@ -20,6 +22,13 @@ import (
 // only while the one it is on is not open, a task of its own that passes
 // through its hands (offerSessionTask). A session on none falls back to
 // fallbackTask, a guess: a task the agent itself names always beats it.
+//
+// Being on a task decides where a request is shown. Whether that task's
+// allow-all may answer it is allowsAll's to say, which asks for more.
+
+// takenTask is the task a session last set ongoing itself, and the agent it
+// named then (0: none).
+type takenTask struct{ id, agentID int64 }
 
 func sessionIDOf(req *mcp.CallToolRequest) string {
 	if req == nil || req.GetSession() == nil {
@@ -42,6 +51,89 @@ func (ps *WorkspaceServer) setSessionTask(sessID string, taskID int64) {
 	ps.sessionTasksMu.Lock()
 	defer ps.sessionTasksMu.Unlock()
 	ps.sessionTasks[sessID] = taskID
+}
+
+// takeSessionTask puts a session on the task it set ongoing. No other session
+// has that task any more, unless this one is only an agent's helper, such as
+// agentrq-ws, which takes a task up for the agent.
+func (ps *WorkspaceServer) takeSessionTask(req *mcp.CallToolRequest, t entity.Task) {
+	sessID := sessionIDOf(req)
+	if sessID == "" {
+		return
+	}
+	taken := takenTask{id: t.ID, agentID: t.ChosenAgentID}
+	if name := launchName(ps.callerInfo(req)); taken.agentID == 0 && name != "" && ps.agentSessions != nil {
+		taken.agentID = ps.agentSessions.AgentID(name) // named a moment ago
+	}
+	agent := ps.sessionClient(sessID)
+	ps.setSessionTask(sessID, t.ID)
+	ps.sessionTasksMu.Lock()
+	defer ps.sessionTasksMu.Unlock()
+	if agent != nil {
+		maps.DeleteFunc(ps.sessionTaken, func(_ string, other takenTask) bool { return other.id == t.ID })
+	}
+	if ps.sessionTaken == nil {
+		ps.sessionTaken = map[string]takenTask{}
+	}
+	ps.sessionTaken[sessID] = taken
+}
+
+// allowsAll reports whether a task's allow-all answers a session's request: the
+// request names the task, or the session set it ongoing itself, and it is
+// still open and with that agent. Any other task a request is shown on is a
+// guess, or one the agent only passed by, and there the person is asked.
+func (ps *WorkspaceServer) allowsAll(ctx context.Context, sessID string, p agentlink.PermissionRequest, t entity.Task) bool {
+	if !t.AllowAllCommands {
+		return false
+	}
+	if p.TaskID != "" {
+		closed := t.Status == "completed" || t.Status == "rejected"
+		return monoflake.IDFromBase62(p.TaskID).Int64() == t.ID && !closed && ps.notAnothers(sessID, t)
+	}
+	ps.sessionTasksMu.RLock()
+	taken, ok := ps.sessionTaken[sessID]
+	ps.sessionTasksMu.RUnlock()
+	if ok {
+		return taken.id == t.ID && isOpen(t) && (t.ChosenAgentID == 0 || t.ChosenAgentID == taken.agentID)
+	}
+	return ps.surelyStillOn(ctx, sessID, t)
+}
+
+// allowsAllRequest is allowsAll for a request already filed.
+func (ps *WorkspaceServer) allowsAllRequest(ctx context.Context, requestID string, t entity.Task) bool {
+	var p agentlink.PermissionRequest
+	ps.requestParamsMu.RLock()
+	if filed := ps.requestParams[requestID]; filed != nil {
+		p = *filed
+	}
+	ps.requestParamsMu.RUnlock()
+	return ps.allowsAll(ctx, ps.askedBy(requestID), p, t)
+}
+
+// surelyStillOn reports whether a session that set no task ongoing, as after a
+// reconnect or a restart, can only be on t: t is ongoing, names its agent, and
+// is the only such task, and no other session of that agent is attached.
+// Without it a run left on allow-all would stop to ask after every restart.
+func (ps *WorkspaceServer) surelyStillOn(ctx context.Context, sessID string, t entity.Task) bool {
+	if t.Status != "ongoing" || !ps.names(sessID, t) || ps.attachedElsewhere(sessID, t.ChosenAgentID) {
+		return false
+	}
+	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}})
+	return err == nil && !slices.ContainsFunc(ongoing, func(o entity.Task) bool { return o.ID != t.ID && ps.names(sessID, o) })
+}
+
+// attachedElsewhere reports whether another session than sessID runs the agent.
+func (ps *WorkspaceServer) attachedElsewhere(sessID string, agentID int64) bool {
+	if ps.mcpServer != nil {
+		for sess := range ps.mcpServer.Sessions() {
+			if sess.ID() != sessID && ps.isStreaming(sess.ID()) && ps.runsAgent(clientInfoFrom(sess.InitializeParams()), agentID) {
+				return true
+			}
+		}
+	}
+	return slices.ContainsFunc(ps.linkIDs(), func(id string) bool {
+		return id != sessID && ps.reportedAgent(id) != nil && ps.runsAgent(ps.reportedAgent(id), agentID)
+	})
 }
 
 // replaceSessionTask is setSessionTask while the session is still on from (0:
@@ -120,7 +212,8 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 //
 // It is a guess, so a task the agent names itself always beats it
 // (offerSessionTask). It holds only while that task is ongoing, or an edit to
-// another would send the next request there.
+// another would send the next request there. Whichever it is counts as held
+// (sessionsOn), or the task would be given to a second agent.
 func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (entity.Task, error) {
 	open, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Assignee: "agent"})
 	if err != nil {
@@ -141,20 +234,22 @@ func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (ent
 			return open[i], nil
 		}
 	}
-	if agent != nil {
-		humans, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Assignee: "human"})
-		if err != nil {
-			return entity.Task{}, err
-		}
-		if i := slices.IndexFunc(humans, func(t entity.Task) bool { return ps.names(sessID, t) }); i >= 0 {
-			return humans[i], nil
-		}
+	humans, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Assignee: "human"})
+	if err != nil {
+		return entity.Task{}, err
+	}
+	if i := slices.IndexFunc(humans, func(t entity.Task) bool {
+		return ps.names(sessID, t) || agent == nil && t.ChosenAgentID != 0 && t.Status == "ongoing"
+	}); i >= 0 {
+		ps.rememberGuess(sessID, humans[i].ID)
+		return humans[i], nil
 	}
 	for _, likely := range []func(entity.Task) bool{
 		func(t entity.Task) bool { return ps.mayRun(agent, t) },
 		func(t entity.Task) bool { return !ps.agentAttached(t.ChosenAgentID) },
 	} {
 		if i := slices.IndexFunc(open, likely); i >= 0 {
+			ps.rememberGuess(sessID, open[i].ID)
 			return open[i], nil
 		}
 	}

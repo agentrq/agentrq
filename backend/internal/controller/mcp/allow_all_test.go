@@ -1,0 +1,224 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"context"
+	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp"
+	"github.com/mustafaturan/monoflake"
+)
+
+func allowingAll(t entity.Task) entity.Task {
+	t.AllowAllCommands = true
+	return t
+}
+
+func agentID(name string) int64 { return (&fakeSessions{}).AgentID(name) }
+
+// secondClaude attaches another Claude Code session to the board.
+func (b *taskBoard) secondClaude(t *testing.T) {
+	t.Helper()
+	namedSession(t, b.ps, "sess-two")
+	b.ps.streaming["sess-two"] = 1
+}
+
+func (b *taskBoard) wantUnasked(t *testing.T, id int64) {
+	t.Helper()
+	if len(b.asked) != 0 {
+		t.Errorf("the person was asked on %v, want nobody asked", b.asked)
+	}
+	b.wantRecorded(t, id, "auto_allowed")
+	awaitVerdict(t, b.link, "req-1=allow")
+}
+
+// A task's allow-all answers only what surely runs for that task. Wherever else
+// a request is shown, the person is asked.
+func TestAllowAllAnswersOnlyTheSessionsOwnTask(t *testing.T) {
+	const claude, codex, gemini = "claude-code", "codex", "gemini"
+	for _, tc := range []struct {
+		name    string
+		tasks   []entity.Task
+		act     func(*testing.T, *taskBoard)
+		on      int64
+		unasked bool
+	}{
+		{"the task it set ongoing", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing") }, taskA, true},
+		{"its own once blocked", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.setStatus(t, taskA, "blocked") }, taskA, true},
+		{"its own named after it", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+			func(t *testing.T, b *taskBoard) {
+				b.setStatus(t, taskA, "ongoing")
+				b.task(taskA).ChosenAgentID = agentID(claude)
+			}, taskA, true},
+		{"its own once closed", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.setStatus(t, taskA, "completed") }, taskA, false},
+		{"its own handed to another agent", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+			func(t *testing.T, b *taskBoard) {
+				b.setStatus(t, taskA, "ongoing")
+				b.task(taskA).ChosenAgentID = agentID(codex)
+			}, taskA, false},
+		{"its own handed to an agent not here", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+			func(t *testing.T, b *taskBoard) {
+				b.setStatus(t, taskA, "ongoing")
+				b.task(taskA).ChosenAgentID = agentID(gemini)
+			}, taskA, false},
+		{"its own that another session took up since", []entity.Task{allowingAll(agentTask(taskA, "notstarted"))},
+			func(t *testing.T, b *taskBoard) {
+				b.setStatus(t, taskA, "ongoing")
+				b.secondClaude(t)
+				b.ps.takeSessionTask(callOn(b.session(t, "sess-two")), *b.task(taskA))
+			}, taskA, false},
+		{"a blocked one it replied in", []entity.Task{allowingAll(agentTask(taskB, "blocked")), agentTask(taskA, "notstarted")},
+			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.replyTo(t, taskB) }, taskB, false},
+		{"an ongoing one it replied in", []entity.Task{allowingAll(agentTask(taskB, "ongoing")), agentTask(taskA, "notstarted")},
+			func(t *testing.T, b *taskBoard) { b.setStatus(t, taskA, "ongoing"); b.replyTo(t, taskB) }, taskB, false},
+		{"a blocked one it falls back to", []entity.Task{allowingAll(namedTask(taskB, "blocked", claude))}, nil, taskB, false},
+		{"one of an agent that left", []entity.Task{allowingAll(namedTask(taskB, "blocked", gemini))}, nil, taskB, false},
+		{"one naming no agent it falls back to", []entity.Task{allowingAll(agentTask(taskB, "ongoing"))}, nil, taskB, false},
+		{"after a reconnect, its only ongoing one", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskB, "ongoing", codex)}, nil, taskA, true},
+		{"after a reconnect, that one once replied in", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude))},
+			func(t *testing.T, b *taskBoard) { b.replyTo(t, taskA) }, taskA, true},
+		{"after a reconnect, one of two ongoing", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude)), namedTask(taskB, "ongoing", claude)}, nil, taskA, false},
+		{"after a reconnect, beside another session of the agent", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude))},
+			func(t *testing.T, b *taskBoard) { b.secondClaude(t) }, taskA, false},
+		{"after a reconnect, beside a native link of the agent", []entity.Task{allowingAll(namedTask(taskA, "ongoing", claude))},
+			func(t *testing.T, b *taskBoard) {
+				b.ps.agentIdentities["acp1:c"] = agentlink.ClientInfo{Agent: claude, Name: "Claude"}
+				b.ps.AttachAgentLink(&fakeLink{id: "acp1:c"})
+			}, taskA, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := boardBesideCodex(t, tc.tasks...)
+			if tc.act != nil {
+				tc.act(t, b)
+			}
+			b.runCommand(t)
+			if tc.unasked {
+				b.wantUnasked(t, tc.on)
+				return
+			}
+			b.wantAsked(t, tc.on)
+		})
+	}
+}
+
+// session is the server's side of an attached session.
+func (b *taskBoard) session(t *testing.T, id string) *mcp.ServerSession {
+	t.Helper()
+	for ss := range b.ps.mcpServer.Sessions() {
+		if ss.ID() == id {
+			return ss
+		}
+	}
+	t.Fatalf("no session %s", id)
+	return nil
+}
+
+// A request that names its task is that task's alone, while it is open and no
+// other attached agent's.
+func TestAllowAllForARequestNamingItsTask(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		names   int64
+		task    entity.Task
+		unasked bool
+	}{
+		{"the task", taskA, namedTask(taskA, "ongoing", "codex"), true},
+		{"the task before it is started", taskA, namedTask(taskA, "notstarted", "codex"), true},
+		{"the task once closed", taskA, namedTask(taskA, "completed", "codex"), false},
+		{"the task handed to another agent", taskA, namedTask(taskA, "ongoing", "claude-code"), false},
+		{"a task that is gone", taskB, namedTask(taskA, "ongoing", "codex"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := boardBesideCodex(t, allowingAll(tc.task))
+			b.ps.HandlePermissionRequest(context.Background(), "acp1:x", agentlink.PermissionRequest{
+				RequestID: "acp1:x:1", ToolName: "Bash", TaskID: monoflake.ID(tc.names).String()})
+			if !tc.unasked {
+				b.wantAsked(t, taskA)
+				return
+			}
+			b.wantRecorded(t, taskA, "auto_allowed")
+			if len(b.asked) != 0 {
+				t.Errorf("the person was asked on %v, want nobody asked", b.asked)
+			}
+		})
+	}
+}
+
+// Turning a task's allow-all on answers what runs for it, not a request only
+// shown there.
+func TestTurningAllowAllOnLeavesARequestOnlyShownThere(t *testing.T) {
+	b := boardBesideCodex(t, namedTask(taskB, "blocked", "claude-code"))
+	b.runCommand(t)
+	b.wantAsked(t, taskB)
+	b.task(taskB).AllowAllCommands = true
+	if n := b.ps.AllowOutstandingRequests(context.Background(), taskB); n != 0 {
+		t.Errorf("allowed %d requests, want the person to answer", n)
+	}
+}
+
+// A task deleted since is no session's: the request is shown on the one open.
+func TestARequestOfASessionWhoseTaskIsDeleted(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
+	b.ps.setSessionTask("sess-agent", taskB)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// A task taken over from an agent that left names the one that has it now, so
+// it is found again after a restart.
+func TestSettingATaskOngoingRenamesItFromAnAgentThatLeft(t *testing.T) {
+	for agent, want := range map[string]int64{"gemini": agentID("gemini"), "codex": 0} {
+		b := boardBesideCodex(t, namedTask(taskA, "blocked", agent))
+		store := &fakeSessions{}
+		b.ps.SetAgentSessions(store)
+		b.setStatus(t, taskA, "ongoing")
+		if store.namedFrom != want {
+			t.Errorf("%s's task was renamed from %d, want %d", agent, store.namedFrom, want)
+		}
+	}
+}
+
+// Whatever task a session falls back to counts as held, so that it is not
+// given to a second agent.
+func TestAnyTaskASessionFellBackToIsHeld(t *testing.T) {
+	theirs := namedTask(taskA, "ongoing", "claude-code")
+	theirs.Assignee = "human"
+	for name, task := range map[string]entity.Task{
+		"an agent's that left": namedTask(taskA, "ongoing", "gemini"), "the human's": theirs, "a blocked one": agentTask(taskA, "blocked"),
+	} {
+		b := boardBesideCodex(t, task)
+		b.runCommand(t)
+		if !b.ps.held(taskA) {
+			t.Errorf("%s: the task is not held", name)
+		}
+	}
+}
+
+// A session whose agent is not known, such as agentrq-ws's, still finds the
+// human's task that an agent took up, before an old blocked one.
+func TestAnUnknownAgentFindsTheHumansTaskAnAgentTookUp(t *testing.T) {
+	theirs := namedTask(taskA, "ongoing", "claude-code")
+	theirs.Assignee = "human"
+	b := boardBesideCodex(t, agentTask(taskB, "blocked"), theirs)
+	b.ps.streaming = map[string]int{}
+	if got, _ := b.ps.resolveTaskID(context.Background(), "sess-agent", ""); got != taskA {
+		t.Errorf("resolved %d, want %d", got, taskA)
+	}
+}
+
+// A caller with no session takes no task up.
+func TestTakingATaskUpWithNoSession(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
+	b.ps.takeSessionTask(nil, *b.task(taskA))
+	if len(b.ps.sessionTaken) != 0 {
+		t.Errorf("taken %v, want none", b.ps.sessionTaken)
+	}
+}

@@ -166,8 +166,9 @@ type WorkspaceServer struct {
 	requestParamsMu      sync.RWMutex
 	requestParams        map[string]*agentlink.PermissionRequest
 	sessionTasksMu       sync.RWMutex
-	sessionTasks         map[string]int64 // sessionID -> taskID
-	sessionGuesses       map[string]int64 // sessionID -> the ongoing task fallbackTask last found
+	sessionTasks         map[string]int64     // sessionID -> taskID
+	sessionGuesses       map[string]int64     // sessionID -> the task fallbackTask last found
+	sessionTaken         map[string]takenTask // sessionID -> the task it last set ongoing itself
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -1076,11 +1077,15 @@ func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID 
 	if len(ids) == 0 {
 		return 0
 	}
-	if t, err := ps.getTask(ctx, taskID); err != nil || !t.AllowAllCommands {
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
 		return 0
 	}
 	allowed := 0
 	for _, requestID := range ids {
+		if !ps.allowsAllRequest(ctx, requestID, t) {
+			continue
+		}
 		if err := ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, ""); err != nil {
 			zlog.Warn().Err(err).Str("request_id", requestID).Int64("task_id", taskID).
 				Msg("could not allow an approval the task was waiting on when allow-all was turned on")
@@ -1716,9 +1721,13 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	// Read before the update overwrites it: the status a task moves from is
 	// what makes the change worth announcing.
 	var from string
+	var gone int64 // the agent it names, when that one is not here
 	if ps.getTask != nil {
 		if prev, gErr := ps.getTask(ctx, taskID); gErr == nil {
 			from = prev.Status
+			if !ps.agentAttached(prev.ChosenAgentID) {
+				gone = prev.ChosenAgentID
+			}
 		}
 	}
 
@@ -1730,8 +1739,13 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 		}, nil, nil
 	}
 	if params.Status == "ongoing" {
-		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
-		ps.setSessionTask(sessionIDOf(req), taskID)
+		// Taken over from an agent that left, it names the one that has it now,
+		// or after a reconnect nothing would tell whose it is.
+		ps.nameTaskAgent(ctx, taskID, gone, ps.callerInfo(req))
+		if gone != 0 {
+			updated.ChosenAgentID = ps.taskAgentID(ctx, taskID)
+		}
+		ps.takeSessionTask(req, updated)
 	} else {
 		ps.offerSessionTask(ctx, sessionIDOf(req), updated)
 	}
@@ -2610,7 +2624,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 			if ok {
 				task, err := ps.getTask(ctx, taskID)
-				if err == nil && task.AllowAllCommands {
+				if err == nil && ps.allowsAll(ctx, sessID, p, task) {
 					zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Msg("auto-allowing permission request (task level)")
 					go func() {
 						time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
@@ -2677,8 +2691,11 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 		}
 	}
 
+	// One deleted since is none: a request sent there would reach nobody.
 	if taskID, ok := ps.mappedTask(sessID); ok {
-		return taskID, true
+		if _, err := ps.getTask(ctx, taskID); !errors.Is(err, entity.ErrNotFound) {
+			return taskID, true
+		}
 	}
 	t, err := ps.fallbackTask(ctx, sessID)
 	if err != nil && !errors.Is(err, entity.ErrNotFound) {
@@ -3084,7 +3101,7 @@ func (ps *WorkspaceServer) releaseVerdict(requestID string) {
 // was turned on for its task meanwhile: the switch answers only the requests
 // already waiting, and this one was not among them yet.
 func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, taskID int64, requestID string) {
-	if t, err := ps.getTask(ctx, taskID); err != nil || !t.AllowAllCommands {
+	if t, err := ps.getTask(ctx, taskID); err != nil || !ps.allowsAllRequest(ctx, requestID, t) {
 		return
 	}
 	if ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, "") == nil {
@@ -3387,7 +3404,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 
 	if ok {
 		task, err := ps.getTask(ctx, taskID)
-		if err == nil && task.AllowAllCommands {
+		if err == nil && ps.allowsAll(ctx, sessionID, p, task) {
 			zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("auto-allowing permission request (task level, custom notification)")
 			go func() {
 				time.Sleep(100 * time.Millisecond)

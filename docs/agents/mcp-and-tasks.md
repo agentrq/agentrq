@@ -251,6 +251,13 @@ agent names itself, and is never the human's, unless this agent set it ongoing,
 nor one another attached agent is on. A task the agent only created is never it, even with
 nothing open: that request is not relayed.
 
+**Where a request is shown and whether allow-all answers it are two questions**
+(`allowsAll`). Allow-all counts only for a task the request names, or one the
+session itself set ongoing, while it is open and not handed on. Anything else is
+a guess, and the person is asked: read off the task alone, one task's setting
+approves another's commands. The one guess trusted, so that a run survives a
+restart, is `surelyStillOn`; loosen none of its conditions.
+
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the
 reply's own events name them (`MessageWriters`). The page keeps a reply's
