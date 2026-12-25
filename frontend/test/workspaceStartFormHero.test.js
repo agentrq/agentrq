@@ -107,8 +107,7 @@ describe('the offline workspace introduction', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true })
     el.querySelector('[data-test="start-machine-again"] button').click()
     await new Promise((r) => setTimeout(r, 10))
-    const { useToasts } = await import('../src/composables/useToasts')
-    expect(useToasts().toasts.value.at(-1)).toMatchObject({ message: 'Command copied', type: 'success' })
+    expect(el.querySelector('[data-test="start-machine-again"] button').getAttribute('aria-label')).toBe('Copied')
 
     emitPanel('offline-machine', { id: 'm1', name: 'Build box', hostname: 'build-box' })
     await nextTick()

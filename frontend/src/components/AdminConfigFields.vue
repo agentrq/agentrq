@@ -19,8 +19,9 @@
           <div class="mt-1.5 flex items-center gap-2">
             <code class="min-w-0 flex-1 break-all font-mono text-xs/5 text-gray-900 dark:text-zinc-100">{{ u.url }}</code>
             <button type="button" data-test="config-callback-copy" :disabled="u.url.includes('<id>')" @click="copy(u)"
-              class="shrink-0 rounded-lg border border-gray-200 dark:border-white/10 px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-50">
-              Copy
+              class="shrink-0 rounded-lg border border-gray-200 dark:border-white/10 inline-flex items-center justify-center gap-1.5 min-w-[6.5rem] px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-50">
+              <CopiedIcon v-if="copied === u.url" class="w-3.5 h-3.5 text-gray-900 dark:text-white" />
+              <span aria-live="polite">{{ copied === u.url ? 'Copied' : 'Copy' }}</span>
             </button>
           </div>
         </div>
@@ -125,7 +126,8 @@
  * under its name. A setting added to the server appears here as
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
-import { computed, inject, reactive } from 'vue'
+import { computed, inject, reactive, ref } from 'vue'
+import CopiedIcon from './CopiedIcon.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import { isSecretSetting, noAutofill, SECRET_MASK } from '../utils/secretFields'
@@ -134,6 +136,7 @@ import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { adminConfig } from '../addons'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
+import { COPIED_MS } from '../composables/useMarkdownLinks'
 
 defineOptions({ name: 'AdminConfigFields' })
 
@@ -324,10 +327,13 @@ function storedItem(key, item) {
 
 const { addToast } = useToasts()
 
-async function copy({ label, url }) {
+const copied = ref('')
+
+async function copy({ url }) {
   try {
     await navigator.clipboard.writeText(url)
-    addToast(`Copied the ${label.charAt(0).toLowerCase()}${label.slice(1)}.`, 'success')
+    copied.value = url
+    setTimeout(() => { if (copied.value === url) copied.value = '' }, COPIED_MS)
   } catch {
     addToast('Could not copy. Select the URL and copy it.', 'error')
   }

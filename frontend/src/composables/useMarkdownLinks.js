@@ -110,6 +110,36 @@ export async function writeClipboard(text, { bridge, clipboard }) {
   await clipboard.writeText(text);
 }
 
+/** How long a copy button shows its double check. */
+export const COPIED_MS = 1500;
+
+/** On a button for as long as it says it copied; style.css draws the double check. */
+export const COPIED_ATTR = 'data-just-copied';
+
+const copiedButtons = new WeakMap();
+
+/**
+ * Turn a rendered copy button's icon into the double check for a moment.
+ *
+ * An attribute and not a new icon in the DOM: a diagram's button belongs to
+ * Vue, which must find the nodes it made.
+ *
+ * @param {Element} button
+ */
+export function showCopied(button) {
+  const shown = copiedButtons.get(button);
+  clearTimeout(shown?.timer);
+  const label = shown ? shown.label : button.getAttribute('aria-label');
+  button.setAttribute(COPIED_ATTR, '');
+  button.setAttribute('aria-label', 'Copied');
+  const timer = setTimeout(() => {
+    button.removeAttribute(COPIED_ATTR);
+    button.setAttribute('aria-label', label);
+    copiedButtons.delete(button);
+  }, COPIED_MS);
+  copiedButtons.set(button, { label, timer });
+}
+
 /**
  * Put a link's target on the clipboard.
  *

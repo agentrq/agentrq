@@ -291,7 +291,7 @@ describe('pointing links at the doc\'s files', () => {
       open: vi.fn(),
       copyText: vi.fn(async () => {}),
       copyImage: vi.fn(async () => {}),
-      notify: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+      notify: { error: vi.fn(), info: vi.fn() },
       ...more,
     });
 
@@ -313,9 +313,10 @@ describe('pointing links at the doc\'s files', () => {
 
     it('copy its link, and say why when they cannot', async () => {
       const d = deps();
-      await onPanoImageClick({ target: doc().button('link') }, d);
+      const link = doc().button('link');
+      await onPanoImageClick({ target: link }, d);
       expect(d.copyText).toHaveBeenCalledWith('https://srv/storage/a');
-      expect(d.notify.success).toHaveBeenCalledWith('Link copied');
+      expect(link.closest('button').getAttribute('aria-label')).toBe('Copied');
       expect(d.copyImage).not.toHaveBeenCalled();
       d.copyText.mockRejectedValueOnce(new Error('denied')).mockRejectedValueOnce({});
       await onPanoImageClick({ target: doc().button('link') }, d);
@@ -325,9 +326,10 @@ describe('pointing links at the doc\'s files', () => {
 
     it('copy the image, or its link where the image cannot be read', async () => {
       const d = deps();
-      await onPanoImageClick({ target: doc().button('copy') }, d);
+      const copy = doc().button('copy');
+      await onPanoImageClick({ target: copy }, d);
       expect(d.copyImage).toHaveBeenCalledWith(new URL('/storage/a', window.location.href).href);
-      expect(d.notify.success).toHaveBeenCalledWith('Image copied');
+      expect(copy.closest('button').getAttribute('aria-label')).toBe('Copied');
       expect(d.copyText).not.toHaveBeenCalled();
       d.copyImage.mockRejectedValueOnce(new Error('cors'));
       await onPanoImageClick({ target: doc().button('copy') }, d);
@@ -344,9 +346,10 @@ describe('pointing links at the doc\'s files', () => {
       window.agentrq = { clipboard: { write } };
       try {
         const toasts = useToasts();
+        const before = toasts.toasts.value.length;
         await usePanoImageClick(async () => 'https://srv')({ target: doc().button('link') });
         expect(write).toHaveBeenCalledWith('https://srv/storage/a');
-        expect(toasts.toasts.value.at(-1)).toMatchObject({ type: 'success', message: 'Link copied' });
+        expect(toasts.toasts.value).toHaveLength(before);
         await usePanoImageClick(async () => 'https://srv')({ target: doc().button('copy') });
         expect(toasts.toasts.value.at(-1)).toMatchObject({ type: 'info' });
       } finally {

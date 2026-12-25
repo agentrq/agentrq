@@ -568,6 +568,7 @@ import { recordUiAction } from './composables/useUiTelemetry'
 import { startAcpRegistry } from './composables/useAcpRegistry'
 import { usePlatformStore } from './stores/platformStore'
 import {
+  COPY_SELECTOR,
   copyLinkTarget,
   copyTargetFromEvent,
   isCodeCopyEvent,
@@ -577,6 +578,7 @@ import {
   rehomeServerLink,
   appLinkFromEvent,
   followFileLink,
+  showCopied,
   writeClipboard,
 } from './composables/useMarkdownLinks'
 import { useThemeStore } from './stores/themeStore'
@@ -707,12 +709,17 @@ async function onMarkdownLinkActivate(event) {
   if (copyTarget) {
     event.preventDefault()
     const code = isCodeCopyEvent(event)
+    const button = event.target.closest(COPY_SELECTOR)
     const copied = await copyLinkTarget(copyTarget, { copyText, code })
-    const notify = copied.tone === 'error' ? notifyError : notifySuccess
-    notify(copied.message, copied.title)
+    if (copied.tone === 'error') {
+      notifyError(copied.message, copied.title)
+      return
+    }
+    // The button says so itself; a toast would only be noise.
+    showCopied(button)
     // Only a copy that worked: a refused clipboard is a failure to count, not
     // a use of the feature.
-    if (copied.tone !== 'error') recordUiAction(code ? TELEMETRY_UI_COPY_CODE : TELEMETRY_UI_COPY_LINK, route)
+    recordUiAction(code ? TELEMETRY_UI_COPY_CODE : TELEMETRY_UI_COPY_LINK, route)
     return
   }
 
