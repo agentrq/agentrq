@@ -48,9 +48,16 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 		}()
 	}
 	cancel := createElicitationResponse{Action: "cancel"}
+	question := agentlink.Question{Mode: req.Mode, Message: req.Message, RequestedSchema: req.RequestedSchema, URL: req.URL}
 	var taskID int64
 	if s := e.sessionByID(req.SessionID); s != nil {
 		taskID = e.taskOf(s)
+		if turn := e.turnOf(s); turn != nil && isReplayed(ctx) {
+			question.Card = e.ws.TakenQuestion(ctx, *turn, question)
+		}
+	}
+	if c := question.Card; c != nil && c.Answer != nil {
+		return elicited(*c.Answer), nil
 	}
 	if taskID == 0 {
 		id, err := e.ws.CreateHumanTask(ctx, req.Message, req.Message)
@@ -61,16 +68,20 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 	}
 	// A completion notice ends the wait with agentlink.ErrQuestionCompleted,
 	// and AskHuman answers it as accepted.
-	ans, err := e.ws.AskHuman(ctx, taskID, agentlink.Question{Mode: req.Mode, Message: req.Message,
-		RequestedSchema: req.RequestedSchema, URL: req.URL})
+	ans, err := e.ws.AskHuman(ctx, taskID, question)
 	if err != nil {
 		return cancel, nil
 	}
+	return elicited(ans), nil
+}
+
+// elicited is a person's answer as the agent is told it.
+func elicited(ans agentlink.Answer) createElicitationResponse {
 	out := createElicitationResponse{Action: ans.Action}
 	if ans.Action == "accept" {
 		out.Content = ans.Content
 	}
-	return out, nil
+	return out
 }
 
 // completeElicitation closes a url question the agent no longer waits on — a

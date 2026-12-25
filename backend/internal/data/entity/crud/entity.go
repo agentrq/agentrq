@@ -368,6 +368,7 @@ type (
 		InputPreview string
 		Status       string
 		Output       string
+		CallID       string // the native agent's own id for the call, "" for any other
 	}
 
 	// AgentTaskFilter is what a workspace's agent lists and counts its
@@ -2182,6 +2183,9 @@ const (
 	// An account deleted from its settings page. Emitted by the backend; no
 	// workspace, and never stored: the account's rows are gone.
 	ActionAccountDelete Action = 177
+	// A native ACP v1 turn taken over from another server or connection while
+	// it ran, the agent asked nothing again. Emitted by the backend.
+	ActionACPV1TurnTakeOver Action = 178
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2577,6 +2581,8 @@ func (a Action) String() string {
 		return "machine_acp_gateway_set"
 	case ActionAddOn:
 		return "addon"
+	case ActionACPV1TurnTakeOver:
+		return "acp_v1_turn_takeover"
 	}
 	return "unknown"
 }
@@ -2924,6 +2930,7 @@ type (
 		Restart     bool
 		Streamed    bool
 		ModeSelect  bool
+		TakeOver    bool
 	}
 
 	// RecordSiteShareRequest counts a site shared into (Shared) or withdrawn

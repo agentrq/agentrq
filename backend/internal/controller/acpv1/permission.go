@@ -7,6 +7,7 @@ package acpv1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -69,10 +70,11 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	// The request owns the call's row from here: the one already recorded for
 	// it, else one recorded now, so a failure after an allow can reach it.
 	s.proj.rows.Lock()
+	e.adoptRow(s, req.ToolCall.ToolCallID)
 	row := s.proj.gate(req.ToolCall.ToolCallID)
 	if taskID := e.taskOf(s); row == 0 && taskID != 0 {
 		row = e.ws.RecordToolCall(ctx, taskID, agentlink.ToolCall{
-			ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), Status: "pending"})
+			ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), Status: "pending", ID: req.ToolCall.ToolCallID})
 		s.proj.setRow(req.ToolCall.ToolCallID, row)
 	}
 	// What the request says of the call (its kind, files, a diff to approve)
@@ -82,7 +84,29 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	e.streamActivity(s, s.proj.rememberCall(shown), false)
 	s.proj.rows.Unlock()
 
-	requestID := e.linkID + ":" + req.SessionID + ":" + req.ToolCall.ToolCallID
+	key := req.SessionID + ":" + req.ToolCall.ToolCallID
+	ask := agentlink.PermissionRequest{
+		RequestID: e.linkID + ":" + key, TaskID: b62(e.taskOf(s)),
+		ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), ToolCallRowID: row,
+		RuleName: title,
+	}
+	if turn := e.turnOf(s); turn != nil && isReplayed(ctx) {
+		id, behavior := e.ws.TakenRequest(ctx, e.linkID, *turn, key, ask)
+		if behavior != "" {
+			o := outcomeFor(req.Options, behavior)
+			status := "denied"
+			if allows(req.Options, o) {
+				status = "allowed"
+				s.proj.allow(req.ToolCall.ToolCallID)
+			}
+			e.ws.SetToolCallStatus(ctx, row, status, "")
+			return requestPermissionResponse{Outcome: o}, nil
+		}
+		if id != "" {
+			ask.RequestID = id // its card is open already
+		}
+	}
+	requestID := ask.RequestID
 	answer := make(chan permissionOutcome, 1)
 	var once sync.Once
 	p := &pendingPermission{sessionID: req.SessionID, options: req.Options,
@@ -103,11 +127,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		e.mu.Unlock()
 	}()
 
-	e.ws.HandlePermissionRequest(ctx, e.linkID, agentlink.PermissionRequest{
-		RequestID: requestID, TaskID: b62(e.taskOf(s)),
-		ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), ToolCallRowID: row,
-		RuleName: title,
-	})
+	e.ws.HandlePermissionRequest(ctx, e.linkID, ask)
 
 	var timeout <-chan time.Time
 	if wait := e.permissionWait(); wait > 0 {
@@ -136,6 +156,9 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		e.ws.ClosePermissionRequest(context.WithoutCancel(ctx), requestID)
 		return cancelled, nil
 	case <-ctx.Done():
+		if errors.Is(context.Cause(ctx), agentlink.ErrTurnMoves) {
+			return cancelled, nil // whoever takes the turn over goes on with the card
+		}
 		// The agent withdrew the request, or the connection ended for good.
 		e.ws.ClosePermissionRequest(context.WithoutCancel(ctx), requestID)
 		return cancelled, nil

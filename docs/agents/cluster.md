@@ -160,7 +160,8 @@ serves, and the signed calls it accepts.
 - **Release** (`POST /internal/v1/accounts/{id}/release`, `{id}` equal to the
   signed `X-AgentRQ-Account`) ends the account's ACP links with
   `errAccountReleased`: teardown then blocks no idle task, and a cut turn gets
-  its footer but no connection-lost note, since the new owner carries it on. A
+  its footer but no connection-lost note, since the new owner carries it on; one
+  the new owner can take over (acp-native.md) gets neither. A
   dropped socket would block them after the grace window. A goodbye's grace
   timer armed before the release blocks nothing either (`Hub.releasesOf`).
   `CloseAccount` waits, up to `releaseWait`, for the links' teardown, so what

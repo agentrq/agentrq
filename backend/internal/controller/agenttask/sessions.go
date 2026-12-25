@@ -106,12 +106,13 @@ func (s Sessions) NameTaskAgent(ctx context.Context, taskID, from int64, agent s
 	return s.c.Repo.NameTaskAgent(ctx, taskID, s.c.workspaceID, s.c.uid(), from, named.ID)
 }
 
-// SetTurn marks a turn started on a task's session, or ended.
-func (s Sessions) SetTurn(ctx context.Context, taskID int64, running bool) error {
+// SetTurn marks a turn started at at on a task's session, or with a zero at
+// ended.
+func (s Sessions) SetTurn(ctx context.Context, taskID int64, at time.Time) error {
 	var startedAt *time.Time
-	if running {
-		now := time.Now().UTC()
-		startedAt = &now
+	if !at.IsZero() {
+		at = at.UTC()
+		startedAt = &at
 	}
 	return s.c.Repo.SetTaskAgentTurn(ctx, taskID, s.c.workspaceID, s.c.uid(), startedAt)
 }
@@ -122,13 +123,52 @@ func (s Sessions) CutTurns(ctx context.Context, agent string) ([]agentlink.CutTu
 	rows, err := s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent))
 	cut := make([]agentlink.CutTurn, 0, len(rows))
 	for _, m := range rows {
-		t := agentlink.CutTurn{TaskID: m.ID, CarryOns: m.CarryOns}
-		if m.CarriedOnAt != nil {
-			t.CarriedOnAt = *m.CarriedOnAt
-		}
-		cut = append(cut, t)
+		cut = append(cut, markedTurn(m))
 	}
 	return cut, err
+}
+
+// markedTurn is the turn marked on a session.
+func markedTurn(m model.TaskAgentSession) agentlink.CutTurn {
+	t := agentlink.CutTurn{TaskID: m.ID, StartedAt: *m.TurnStartedAt, CarryOns: m.CarryOns}
+	if m.CarriedOnAt != nil {
+		t.CarriedOnAt = *m.CarriedOnAt
+	}
+	return t
+}
+
+// Turn is the turn marked on a task's session, false when none is.
+func (s Sessions) Turn(ctx context.Context, taskID int64) (agentlink.CutTurn, bool, error) {
+	m, err := s.c.Repo.GetTaskAgentSession(ctx, taskID, s.c.workspaceID, s.c.uid())
+	if errors.Is(err, base.ErrNotFound) {
+		return agentlink.CutTurn{}, false, nil
+	}
+	if err != nil || m.TurnStartedAt == nil {
+		return agentlink.CutTurn{}, false, err
+	}
+	return markedTurn(m), true, nil
+}
+
+// TakeOver moves the running turn t to the caller, false when it is not the
+// caller's to take: it ended, or somebody else took it or carried it on.
+func (s Sessions) TakeOver(ctx context.Context, t agentlink.CutTurn) (bool, error) {
+	return s.c.Repo.TakeOverTaskAgentTurn(ctx, t.TaskID, s.c.workspaceID, s.c.uid(), t.StartedAt.UTC(), t.CarryOns)
+}
+
+// EndTurn marks the turn t ended, false when it is not the turn marked.
+func (s Sessions) EndTurn(ctx context.Context, t agentlink.CutTurn) (bool, error) {
+	return s.c.Repo.EndTaskAgentTurn(ctx, t.TaskID, s.c.workspaceID, s.c.uid(), t.StartedAt.UTC(), t.CarryOns)
+}
+
+// TurnCalls are the rows of the calls the agent made in the turn t, by its own
+// id for each.
+func (s Sessions) TurnCalls(ctx context.Context, t agentlink.CutTurn) (map[string][]agentlink.TakenCall, error) {
+	rows, err := s.c.Repo.ListTurnToolCalls(ctx, t.TaskID, s.c.workspaceID, t.StartedAt.UTC())
+	calls := make(map[string][]agentlink.TakenCall, len(rows))
+	for _, r := range rows {
+		calls[r.CallID] = append(calls[r.CallID], agentlink.TakenCall{Row: r.ID, Status: r.Status})
+	}
+	return calls, err
 }
 
 // StartCarryOn counts a carry-on of the cut turn t, false when it is not to

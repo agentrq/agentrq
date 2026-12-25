@@ -54,30 +54,34 @@ type EngineDeps struct {
 	OnStreamed func(ctx context.Context, workspaceID int64, userID string)
 	// OnModeSelect counts a mode picked with /mode.
 	OnModeSelect func(ctx context.Context, workspaceID int64, userID string)
+	// OnTakeOver counts a running turn taken over.
+	OnTakeOver func(ctx context.Context, workspaceID int64, userID string)
 }
 
 // update is one item of the ordered update queue: a notification; a barrier
 // a turn waits on so that every update that arrived before the prompt's
-// answer is applied before the turn is flushed; or a session to register.
+// answer is applied before the turn is flushed; a session to register; or the
+// end of a replay.
 type update struct {
 	n          sessionNotification
 	barrier    chan struct{}
 	register   *session
 	registered chan []*session // the sessions registering evicted
+	caughtUp   bool
 }
 
 // engineLimits is the engine's copy of the package's timings and bounds,
 // taken when it is created, so that a test shrinking one never races an
 // older connection.
 type engineLimits struct {
-	initialize, idleSession, call, permission, cancelSettle, draft, activity, carryOnLook time.Duration
-	sessions, reply, thought, tool, early                                                 int
-	carryOns                                                                              []time.Duration
+	initialize, idleSession, call, permission, cancelSettle, draft, activity, carryOnLook, turnOffer time.Duration
+	sessions, reply, thought, tool, early                                                            int
+	carryOns                                                                                         []time.Duration
 }
 
 func currentLimits() engineLimits {
 	return engineLimits{initialize: initializeTimeout, idleSession: idleSessionWait, call: callTimeout, permission: defaultPermissionWait,
-		cancelSettle: cancelSettleWait, draft: draftEvery, activity: toolActivityEvery,
+		cancelSettle: cancelSettleWait, draft: draftEvery, activity: toolActivityEvery, turnOffer: turnOfferWait,
 		sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates,
 		carryOns: carryOnWaits, carryOnLook: carryOnLook}
 }
@@ -99,6 +103,8 @@ type engineV1 struct {
 	q      *turnQueue
 
 	updates chan update
+	applied chan struct{}         // closed once the update loop has stopped
+	offers  chan control          // the bridge's first word on its agent's running turn
 	early   []sessionNotification // updates for a session not yet registered; the update loop's alone
 
 	// set once by the handshake, read-only afterwards
@@ -120,6 +126,11 @@ type engineV1 struct {
 	stderr          []string
 	carrying        *agentlink.CutTurn // the cut turn being carried on, as counted; nil for none
 	cause           error              // why the connection is ending, once it is
+	offerDecided    bool               // what the bridge is told of a running turn is settled
+	offerTaken      string             // the turn taken over, "" for none
+	endOnce         sync.Once
+	leaving         *session       // the session whose turn goes on elsewhere as the connection ends
+	writing         sync.WaitGroup // turns posting their end, and requests being answered; added to under mu, before cause is set
 }
 
 // NewEngineFactory is what app hands Handler.NewEngine.
@@ -127,7 +138,7 @@ func NewEngineFactory(d EngineDeps) func(c *connection) engine {
 	return func(c *connection) engine {
 		ctx, stop := context.WithCancel(context.Background())
 		e := &engineV1{deps: d, c: c, linkID: "acp1:" + c.ID(), lim: currentLimits(), ctx: ctx, stop: stop,
-			updates: make(chan update, updateQueueCap), sessions: newSessionSet(),
+			updates: make(chan update, updateQueueCap), applied: make(chan struct{}), offers: make(chan control, 1), sessions: newSessionSet(),
 			preferredModel: c.Meta().Model, preferredEffort: c.Meta().Effort, preferredMode: c.Meta().Mode, permissions: map[string]*pendingPermission{},
 			urlQuestions: map[string]context.CancelCauseFunc{}}
 		e.link = &link{e: e}
@@ -141,7 +152,10 @@ func NewEngineFactory(d EngineDeps) func(c *connection) engine {
 }
 
 func (e *engineV1) run(_ context.Context, c *connection) error {
-	go e.applyUpdates()
+	go func() {
+		defer close(e.applied)
+		e.applyUpdates()
+	}()
 	go func() {
 		<-c.Done()
 		e.ending(c.Err())
@@ -149,6 +163,10 @@ func (e *engineV1) run(_ context.Context, c *connection) error {
 	defer e.teardown()
 	if err := e.handshake(); err != nil {
 		return err
+	}
+	if e.takeOver() {
+		<-c.Done()
+		return c.Err()
 	}
 	if err := e.openIdleSession(); err != nil {
 		return err
@@ -261,6 +279,9 @@ func (e *engineV1) attach() {
 	e.mu.Lock()
 	e.attached = true
 	idle, commands := e.idle, e.commands
+	for _, s := range e.sessions.byTask {
+		idle = s // a turn taken over is attached with its session, and opens no idle one
+	}
 	var own []agentlink.Command
 	if commands == nil {
 		own = e.withOwnCommands(idle, nil)
@@ -302,6 +323,8 @@ func (e *engineV1) askForWork() {
 
 func (e *engineV1) onControl(ctl control) {
 	switch ctl.Kind {
+	case "turn":
+		e.offerFrom(ctl)
 	case "stderr":
 		e.mu.Lock()
 		e.stderr = append(e.stderr, ctl.Lines...)
@@ -330,7 +353,10 @@ func (e *engineV1) onControl(ctl control) {
 
 // ending records why the connection is ending, the first reason given, and
 // fails every call still waiting on the agent. The reason is set first, so a
-// turn cut off by it posts nothing and teardown posts its note instead.
+// turn cut off by it posts nothing and teardown posts its note instead. Whether
+// that turn goes on elsewhere is settled before a waiting request sees its
+// context end, which then leaves its card open. Every caller returns with that
+// done.
 func (e *engineV1) ending(cause error) {
 	if cause == nil {
 		cause = errPeerClosed
@@ -340,7 +366,20 @@ func (e *engineV1) ending(cause error) {
 		e.cause = cause
 	}
 	e.mu.Unlock()
-	e.peer.close(errPeerClosed)
+	e.endOnce.Do(func() {
+		e.mu.Lock()
+		first := e.cause
+		e.mu.Unlock()
+		var why error
+		if s := e.leavingTurn(first); s != nil {
+			why = agentlink.ErrTurnMoves
+			e.mu.Lock()
+			e.leaving = s
+			clear(e.permissions) // an answer from now on is kept on its card
+			e.mu.Unlock()
+		}
+		e.peer.close(errPeerClosed, why)
+	})
 }
 
 // teardown runs once the connection is over: one note for every turn it cut
@@ -349,11 +388,12 @@ func (e *engineV1) ending(cause error) {
 func (e *engineV1) teardown() {
 	e.ending(e.c.Err())
 	e.mu.Lock()
-	cause, attached := e.cause, e.attached
+	cause, attached, leaving := e.cause, e.attached, e.leaving
 	cut := map[int64]*session{}
 	idle := map[int64]bool{}
 	for _, s := range e.sessions.byID {
 		switch {
+		case s == leaving:
 		case s.busy && !s.restarting:
 			cut[s.taskID] = s
 		case s.taskID != 0 && !s.restarting:
@@ -362,6 +402,14 @@ func (e *engineV1) teardown() {
 		}
 	}
 	e.mu.Unlock()
+	if leaving != nil {
+		// Whoever takes the turn over reads what this connection wrote of
+		// it: nothing of it is written once teardown is over.
+		e.stop()
+		<-e.applied
+	}
+	// A turn that had its answer in time is posted before its links go.
+	e.writing.Wait()
 	note := noteConnectionLost
 	switch {
 	case errors.Is(cause, errProcessExited):
@@ -373,7 +421,11 @@ func (e *engineV1) teardown() {
 	// on: no note says the connection was lost. The footer still ends the
 	// turn, as every turn's end must, or the composer stays locked.
 	released := errors.Is(cause, errAccountReleased)
-	slowed, wait := e.slowCarryOn(errors.Is(cause, errProcessExited))
+	var slowed int64
+	var wait time.Duration
+	if leaving == nil {
+		slowed, wait = e.slowCarryOn(errors.Is(cause, errProcessExited))
+	}
 	for taskID, s := range cut {
 		e.endDraft(s)
 		switch {
@@ -385,6 +437,10 @@ func (e *engineV1) teardown() {
 			e.note(taskID, note)
 		}
 		e.postTurnEnd(taskID, s)
+	}
+	if leaving != nil {
+		e.endDraft(leaving)
+		e.ws.LeaveTurn(e.linkID, leaving.taskID)
 	}
 	for _, requestID := range e.settlePermissions("") {
 		e.ws.ClosePermissionRequest(context.Background(), requestID)
@@ -445,6 +501,10 @@ func (e *engineV1) blockEndedTasks(ctx context.Context, tasks map[int64]bool) {
 // other client method is refused, the file system and the terminal among
 // them: AgentRQ declared neither, and cannot reach the agent's machine.
 func (e *engineV1) request(ctx context.Context, method string, params json.RawMessage) (any, *rpcError) {
+	if !e.startWriting() {
+		return nil, &rpcError{Code: codeInternalError, Message: errPeerClosed.Error()}
+	}
+	defer e.writing.Done()
 	switch method {
 	case methodRequestPermission:
 		return e.requestPermission(ctx, params)
@@ -462,6 +522,10 @@ func (e *engineV1) notification(method string, params json.RawMessage) {
 		e.completeElicitation(params)
 		return
 	}
+	if method == methodCaughtUp {
+		e.enqueue(update{caughtUp: true})
+		return
+	}
 	if method != methodSessionUpdate {
 		zlog.Debug().Str("link", e.linkID).Str("method", method).Msg("acp v1: ignoring a notification")
 		return
@@ -472,6 +536,18 @@ func (e *engineV1) notification(method string, params json.RawMessage) {
 		return
 	}
 	e.enqueue(update{n: n})
+}
+
+// startWriting reports whether the connection still stands, and if so holds its
+// teardown until e.writing.Done.
+func (e *engineV1) startWriting() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cause != nil {
+		return false
+	}
+	e.writing.Add(1)
+	return true
 }
 
 // enqueue puts an item on the update queue, unless the engine has stopped.
@@ -497,6 +573,8 @@ func (e *engineV1) applyUpdates() {
 				u.registered <- e.register(u.register)
 			case u.barrier != nil:
 				close(u.barrier)
+			case u.caughtUp:
+				e.caughtUp()
 			default:
 				e.applyUpdate(u.n)
 			}

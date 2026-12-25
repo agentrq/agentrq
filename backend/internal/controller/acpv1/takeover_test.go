@@ -1,0 +1,613 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package acpv1
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/gorilla/websocket"
+)
+
+var turnStart = time.Date(2026, 12, 25, 6, 0, 0, 123456000, time.UTC)
+
+// running is a recorder whose task 42 has a turn marked running on old-1.
+func running() *recorder {
+	return &recorder{kept: keptOld(), cut: []agentlink.CutTurn{{TaskID: 42, StartedAt: turnStart}}}
+}
+
+// offerOf is the bridge's offer of the turn running() marks.
+func offerOf(from string) string {
+	return fmt.Sprintf(`{"agentrqBridge":"turn","connectionId":%q,"taskId":%q,"sessionId":"old-1","turn":%q,"session":{"modes":{"currentModeId":"ask","availableModes":[{"id":"ask","name":"Ask"}]}}}`,
+		from, b62(42), agentlink.CutTurn{StartedAt: turnStart}.Token())
+}
+
+// offering connects an agent whose bridge speaks the newer protocol, and sends
+// its word on the running turn once the handshake is done.
+func offering(t *testing.T, rec *recorder, offer string, deps ...func(*EngineDeps)) *agent {
+	t.Helper()
+	o := agentOpts{newer: true}
+	if len(deps) > 0 {
+		o.deps = deps[0]
+	}
+	a := startAgentWith(t, rec, o)
+	a.control(offer)
+	a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+	return a
+}
+
+// told waits for the server's answer to an offer.
+func (a *agent) told() bool {
+	a.t.Helper()
+	for {
+		f := readFrame(a.t, a.ws)
+		if !isControl([]byte(f)) {
+			a.received++
+			a.backlog = append(a.backlog, decodeFrame(a.t, f))
+			continue
+		}
+		if ctl, _ := decodeControl([]byte(f)); ctl.Kind == "turn" {
+			return ctl.Accepted != nil && *ctl.Accepted
+		}
+	}
+}
+
+// takenOver is offering, taken.
+func takenOver(t *testing.T, rec *recorder, deps ...func(*EngineDeps)) (*agent, agentlink.Link) {
+	t.Helper()
+	a := offering(t, rec, offerOf("gone"), deps...)
+	if !a.told() {
+		t.Fatal("the running turn was not taken over")
+	}
+	return a, rec.link(t)
+}
+
+func (a *agent) caughtUp() { a.write(`{"jsonrpc":"2.0","method":"agentrq/caughtUp"}`) }
+
+// ends answers the prompt of the turn taken over.
+func (a *agent) ends(result string) { a.write(`{"jsonrpc":"2.0","id":0,"result":` + result + `}`) }
+
+const askLs = `"params":{"sessionId":"old-1","toolCall":{"toolCallId":"c9","title":"Run ls","rawInput":{"cmd":"ls"}},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Deny","kind":"reject_once"}]}}`
+
+func TestSubprotocols(t *testing.T) {
+	for name, c := range map[string]struct {
+		offered []string
+		want    string
+	}{
+		"an older bridge keeps the older protocol": {[]string{bridgeSubprotocol}, bridgeSubprotocol},
+		"a bridge offering both gets the newer":    {[]string{takeoverSubprotocol, bridgeSubprotocol}, takeoverSubprotocol},
+		"a bridge offering only the newer gets it": {[]string{takeoverSubprotocol}, takeoverSubprotocol},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, _ := serve(t)
+			d := websocket.Dialer{Subprotocols: c.offered}
+			ws, _, err := d.Dial(wsURL(srv), bridgeHeader(""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ws.Close()
+			if ws.Subprotocol() != c.want {
+				t.Fatalf("got %q, want %q", ws.Subprotocol(), c.want)
+			}
+		})
+	}
+}
+
+func TestPromptNamesItsTurn(t *testing.T) {
+	for name, c := range map[string]struct {
+		newer, unmarked, want bool
+	}{
+		"for a bridge that can offer it":  {newer: true, want: true},
+		"not for an older one":            {},
+		"not when it could not be marked": {newer: true, unmarked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{unmarked: c.unmarked}
+			a := startAgentWith(t, rec, agentOpts{newer: c.newer})
+			if c.newer {
+				a.control(`{"agentrqBridge":"turn"}`)
+			}
+			l := a.ready(rec, `{"sessionId":"idle-1"}`)
+			l.DeliverTask(context.Background(), 42, "go")
+			p := a.expect("session/prompt")
+			if got := strings.Contains(string(p.Params), `"_meta":{"agentrq.com/turn":{"taskId":"`+b62(42)+`","turn":"`); got != c.want {
+				t.Fatalf("prompted %s, names its turn: %v, want %v", p.Params, got, c.want)
+			}
+			a.answer(p, `{"stopReason":"end_turn"}`)
+			rec.wait(t, func() bool { return rec.ends(42) == 1 })
+			rec.read(func() {
+				if rec.turnMarks[len(rec.turnMarks)-1] != "42|false" {
+					t.Fatalf("marks were %q, want the end", rec.turnMarks)
+				}
+			})
+		})
+	}
+}
+
+func TestTakeOver(t *testing.T) {
+	t.Run("the turn goes on: nothing is asked again, and nothing said before is said twice", func(t *testing.T) {
+		rec := running()
+		rec.past = agentlink.TakenTurn{
+			Calls: map[string][]agentlink.TakenCall{"c1": {{Row: 7, Status: "completed"}}, "c2": {{Row: 8, Status: "running"}}, "c3": {{Row: 9, Status: "allowed"}}},
+			Said:  []agentlink.TelemetryReport{{Kind: "thought", Text: "Hm."}, {Kind: "notice", Text: "Slow"}},
+		}
+		counted := 0
+		a, l := takenOver(t, rec, func(d *EngineDeps) {
+			d.OnTakeOver = func(context.Context, int64, string) { counted++ }
+		})
+		if !l.Holds(42) {
+			t.Fatal("the link does not hold the task it took over")
+		}
+		a.chunk("old-1", "agent_thought_chunk", "Hm.")
+		a.update("old-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Read","status":"in_progress"}`)
+		a.update("old-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}`)
+		a.update("old-1", `{"sessionUpdate":"notice","severity":"info","title":"Slow"}`)
+		a.update("old-1", `{"sessionUpdate":"plan","entries":[{"content":"one","status":"pending","priority":"high"}]}`)
+		a.update("old-1", `{"sessionUpdate":"plan","entries":[{"content":"two","status":"pending","priority":"high"}]}`)
+		a.chunk("old-1", "agent_message_chunk", "Work")
+		a.update("old-1", `{"sessionUpdate":"tool_call","toolCallId":"c3","title":"Bash","status":"in_progress"}`)
+		a.update("old-1", `{"sessionUpdate":"tool_call","toolCallId":"c2","title":"Sleep","status":"in_progress"}`)
+		a.sync(l)
+		rec.read(func() {
+			if len(rec.toolCalls)+len(rec.callStatus)+len(rec.activity)+len(rec.log)+len(rec.drafts) != 0 {
+				t.Fatalf("the replay wrote calls %+v, statuses %q, activity %+v, log %q, drafts %+v; want nothing", rec.toolCalls, rec.callStatus, rec.activity, rec.log, rec.drafts)
+			}
+		})
+		a.caughtUp()
+		a.sync(l)
+		a.update("old-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c2","status":"completed"}`)
+		a.update("old-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c3","status":"failed","content":[{"type":"content","content":{"type":"text","text":"boom"}}]}`)
+		a.chunk("old-1", "agent_thought_chunk", "Hm.")
+		a.chunk("old-1", "agent_message_chunk", "Done.")
+		a.ends(`{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		rec.read(func() {
+			if !slices.Equal(rec.replies, []string{"42|Work\n\nDone."}) {
+				t.Errorf("replies were %q, want one, whole", rec.replies)
+			}
+			if len(rec.toolCalls) != 0 || !slices.Equal(rec.callStatus, []string{"8|completed", "9|failed|boom"}) {
+				t.Errorf("recorded %+v and moved %q, want only the running rows moved on", rec.toolCalls, rec.callStatus)
+			}
+			if len(rec.log) != 4 || !strings.Contains(rec.log[0], "two") || !strings.HasPrefix(rec.log[1], "thought:") {
+				t.Errorf("the human read %q, want the last plan, the new thought, the reply and the footer", rec.log)
+			}
+			if len(rec.turnStarts) != 0 || rec.takeovers != 1 || counted != 1 || len(rec.cut) != 0 {
+				t.Errorf("starts %+v, take-overs %d counted %d, left marked %+v", rec.turnStarts, rec.takeovers, counted, rec.cut)
+			}
+		})
+		a.quiet() // no session/new, no prompt
+	})
+
+	t.Run("a message written meanwhile is the next turn, a command bare", func(t *testing.T) {
+		rec := running()
+		rec.written = []agentlink.Message{{Text: "also this", At: turnStart.Add(time.Second)}, {Text: "/compact now", At: turnStart.Add(2 * time.Second)}}
+		a, _ := takenOver(t, rec)
+		a.update("old-1", `{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"x"}]}`)
+		a.caughtUp()
+		a.ends(`{"stopReason":"end_turn"}`)
+		p := a.expectPrompt("old-1", "[Reply to task "+b62(42)+"] also this")
+		rec.read(func() {
+			if len(rec.cut) != 1 || !rec.cut[0].StartedAt.Equal(turnStart.Add(time.Second)) {
+				t.Errorf("marked %+v, want the message's own time", rec.cut)
+			}
+		})
+		a.answer(p, `{"stopReason":"end_turn"}`)
+		a.expectPrompt("old-1", "/compact now")
+	})
+
+	t.Run("a turn carried on before is taken over with what was written since that prompt", func(t *testing.T) {
+		rec := running()
+		rec.cut[0].CarryOns, rec.cut[0].CarriedOnAt = 1, turnStart.Add(time.Minute)
+		a := offering(t, rec, strings.Replace(offerOf("gone"), agentlink.CutTurn{StartedAt: turnStart}.Token(), rec.cut[0].Token(), 1))
+		if !a.told() {
+			t.Fatal("the turn was not taken over")
+		}
+		rec.read(func() {
+			if !rec.writtenAfter.Equal(turnStart.Add(time.Minute)) {
+				t.Fatalf("read what was written after %v, want the prompt that carried it on", rec.writtenAfter)
+			}
+		})
+	})
+
+	t.Run("messages that cannot be read do not stop it", func(t *testing.T) {
+		rec := running()
+		rec.writtenErr = errors.New("database unavailable")
+		a, _ := takenOver(t, rec)
+		a.caughtUp()
+		a.ends(`{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+	})
+
+	t.Run("a Stop pressed before the link was there stops the agent", func(t *testing.T) {
+		rec := running()
+		rec.onAttach = func(agentlink.Link) { go rec.MarkAgentTurn(context.Background(), 42, time.Time{}) }
+		shrink(t, &turnOfferWait, 100*time.Millisecond) // the second look
+		a, _ := takenOver(t, rec)
+		a.expectParams("session/cancel", `{"sessionId":"old-1"}`)
+		a.caughtUp()
+		a.ends(`{"stopReason":"cancelled"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+	})
+
+	t.Run("an offer repeated on a new socket gets the same answer", func(t *testing.T) {
+		a, _ := takenOver(t, running())
+		a.control(offerOf("gone"))
+		if !a.told() {
+			t.Fatal("the same offer was refused the second time")
+		}
+		a.control(strings.Replace(offerOf("gone"), `"turn":"`, `"turn":"9`, 1))
+		if a.told() {
+			t.Fatal("another turn was accepted after the fact")
+		}
+	})
+}
+
+func TestTakeOverRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		offer func(string) string
+		rec   func(*recorder)
+	}{
+		"another workspace's or account's task": {rec: func(r *recorder) { r.kept = nil }},
+		"another session":                       {offer: func(o string) string { return strings.Replace(o, "old-1", "old-2", 1) }},
+		"another turn":                          {offer: func(o string) string { return strings.Replace(o, `"turn":"`, `"turn":"9`, 1) }},
+		"no session named":                      {offer: func(o string) string { return strings.Replace(o, "old-1", "", 1) }},
+		"a task id that is none":                {offer: func(o string) string { return strings.Replace(o, b62(42), "no-task", 1) }},
+		"a turn another connection took first":  {rec: func(r *recorder) { r.taken = true }},
+		"turns that cannot be read":             {rec: func(r *recorder) { r.cutErr = errors.New("database unavailable") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec, offer := running(), offerOf("gone")
+			if c.rec != nil {
+				c.rec(rec)
+			}
+			if c.offer != nil {
+				offer = c.offer(offer)
+			}
+			a := offering(t, rec, offer)
+			if a.told() {
+				t.Fatal("the turn was taken over")
+			}
+			a.expect("session/new") // and it starts as any connection does
+			rec.read(func() {
+				if rec.takeovers != 0 || len(rec.links) != 0 {
+					t.Fatalf("%d take-overs, links %v; want neither", rec.takeovers, rec.links)
+				}
+			})
+		})
+	}
+
+	t.Run("a refused turn is carried on", func(t *testing.T) {
+		rec := running()
+		a := offering(t, rec, strings.Replace(offerOf("gone"), "old-1", "old-2", 1))
+		if a.told() {
+			t.Fatal("the turn was taken over")
+		}
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
+		a.answer(a.expect("session/resume"), `{}`)
+		a.expectPrompt("old-1", carriesOn)
+		rec.read(func() {
+			if !slices.Equal(rec.cutClosed, []int64{42}) {
+				t.Fatalf("closed the cards of %v, want task 42's", rec.cutClosed)
+			}
+		})
+	})
+
+	t.Run("an agent that keeps no sessions has no turn to take", func(t *testing.T) {
+		a := startAgentWith(t, running(), agentOpts{newer: true})
+		a.control(offerOf("gone"))
+		a.answer(a.expect("initialize"), `{"protocolVersion":1,"agentInfo":{"name":"example-agent"}}`)
+		if a.told() {
+			t.Fatal("the turn was taken over")
+		}
+	})
+
+	t.Run("a bridge that never says is not waited for, and refused after", func(t *testing.T) {
+		shrink(t, &turnOfferWait, 20*time.Millisecond)
+		a := startAgentWith(t, running(), agentOpts{newer: true})
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		a.expect("session/new")
+		a.control(offerOf("gone"))
+		if a.told() {
+			t.Fatal("an offer was taken after the connection had gone on")
+		}
+	})
+}
+
+// A connection may end at any step of a take-over.
+func TestTakeOverCutShort(t *testing.T) {
+	bare := func(ctx context.Context) *engineV1 {
+		c := newConnection("A", 100, "user-1", bridgeMeta{})
+		c.takesOver = true
+		return &engineV1{c: c, ctx: ctx, lim: currentLimits(), offers: make(chan control, 1), updates: make(chan update), sessions: newSessionSet(),
+			ws: running(), caps: agentCapabilities{LoadSession: true}, agent: agentlink.IdentityReport{Name: "example-agent"}}
+	}
+	offer, _ := decodeControl([]byte(offerOf("gone")))
+
+	t.Run("before the bridge says", func(t *testing.T) {
+		e := bare(context.Background())
+		e.c.End(errGraceExpired)
+		if e.takeOver() {
+			t.Fatal("took a turn nobody offered")
+		}
+	})
+
+	t.Run("as the turn is taken", func(t *testing.T) {
+		ctx, stop := context.WithCancel(context.Background())
+		stop()
+		if _, err := bare(ctx).claim(offer); !errors.Is(err, errPeerClosed) {
+			t.Fatalf("claim returned %v, want %v", err, errPeerClosed)
+		}
+	})
+
+	t.Run("before the answer is waited for", func(t *testing.T) {
+		p := newPeer(func([]byte) error { return nil }, nil)
+		p.close(errPeerClosed, nil)
+		if err := p.adopt()(context.Background(), nil); !errors.Is(err, errPeerClosed) {
+			t.Fatalf("the answer is %v, want %v", err, errPeerClosed)
+		}
+	})
+
+	t.Run("before the bridge is told", func(t *testing.T) {
+		ctx, stop := context.WithCancel(context.Background())
+		stop()
+		bare(ctx).runTaken(delivery{taken: &takenTurn{ready: make(chan struct{})}}) // would panic on the nil session if it went on
+	})
+
+	t.Run("a request read after the end is refused", func(t *testing.T) {
+		e := bare(context.Background())
+		e.cause = errGraceExpired
+		if _, err := e.request(context.Background(), methodRequestPermission, nil); err == nil {
+			t.Fatal("the request was put to the human")
+		}
+	})
+
+	t.Run("an offer repeated before the first is looked at waits for its answer", func(t *testing.T) {
+		e := bare(context.Background())
+		e.offerFrom(offer)
+		e.offerFrom(offer)
+		if len(e.offers) != 1 {
+			t.Fatalf("%d offers wait, want 1", len(e.offers))
+		}
+	})
+
+	t.Run("a Stop looked for once the turn is over stops nothing", func(t *testing.T) {
+		bare(context.Background()).heedStop(&takenTurn{s: &session{}}) // would panic with no link
+	})
+
+	t.Run("word of a replay with none running is ignored", func(t *testing.T) {
+		bare(context.Background()).caughtUp()
+	})
+}
+
+func TestIsCommand(t *testing.T) {
+	e := &engineV1{}
+	if e.isCommand("/compact") {
+		t.Error("a command of an agent that advertised none")
+	}
+	e.commands = &agentlink.CommandsReport{Commands: []agentlink.Command{{Name: "compact"}}}
+	for text, want := range map[string]bool{"/compact": true, "/compact now": true, "/other": false, "/": false, "/ compact": false, "compact": false, "/compactor": false} {
+		if got := e.isCommand(text); got != want {
+			t.Errorf("isCommand(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+func TestTakenRequests(t *testing.T) {
+	ask := `{"jsonrpc":"2.0","id":"1:5","method":"session/request_permission",` + askLs
+	for name, c := range map[string]struct {
+		verdict, option, status string
+	}{
+		"an approval given meanwhile is the answer": {"allow", "yes", "allowed"},
+		"and so is a refusal":                       {"deny", "no", "denied"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := running()
+			rec.openRequest, rec.heldVerdict = "acp1:gone:old-1:c9", c.verdict
+			rec.past.Calls = map[string][]agentlink.TakenCall{"c9": {{Row: 7, Status: "pending"}}}
+			a, _ := takenOver(t, rec)
+			a.write(ask)
+			if m := a.next(); string(m.ID) != `"1:5"` || !strings.Contains(string(m.Result), `"optionId":"`+c.option+`"`) {
+				t.Fatalf("answered %s %s, want %s", m.ID, m.Result, c.option)
+			}
+			rec.read(func() {
+				if len(rec.permissions) != 0 || len(rec.toolCalls) != 0 || !slices.Equal(rec.callStatus, []string{"7|" + c.status}) || !slices.Equal(rec.keysAsked, []string{"old-1:c9"}) {
+					t.Fatalf("asked %+v, recorded %+v, moved %q, looked for %q", rec.permissions, rec.toolCalls, rec.callStatus, rec.keysAsked)
+				}
+			})
+		})
+	}
+
+	t.Run("a card still open goes on under its own id", func(t *testing.T) {
+		rec := running()
+		rec.openRequest = "acp1:gone:old-1:c9"
+		a, l := takenOver(t, rec)
+		a.write(ask)
+		if p := rec.permissionRequests(t, 1)[0]; p.RequestID != "acp1:gone:old-1:c9" {
+			t.Fatalf("asked as %q, want the open card's id", p.RequestID)
+		}
+		if !l.DeliverVerdict(context.Background(), "acp1:gone:old-1:c9", "allow") {
+			t.Fatal("the answer to the open card reached nobody")
+		}
+		if m := a.next(); !strings.Contains(string(m.Result), `"yes"`) {
+			t.Fatalf("answered %s", m.Result)
+		}
+	})
+
+	t.Run("a request made after the replay looks for no card", func(t *testing.T) {
+		rec := running()
+		rec.openRequest, rec.heldVerdict = "acp1:gone:old-1:c9", "allow"
+		a, l := takenOver(t, rec)
+		a.caughtUp()
+		a.write(ask)
+		if p := rec.permissionRequests(t, 1)[0]; p.RequestID != l.ID()+":old-1:c9" {
+			t.Fatalf("asked as %q, want an id of its own", p.RequestID)
+		}
+	})
+
+	question := `{"jsonrpc":"2.0","id":"1:6","method":"elicitation/create","params":{"sessionId":"old-1","mode":"form","message":"Which?","requestedSchema":{"type":"object"}}}`
+	t.Run("a question answered meanwhile is not asked again", func(t *testing.T) {
+		rec := running()
+		rec.openQuestion = &agentlink.TakenQuestion{ID: "q1", Answer: &agentlink.Answer{Action: "accept", Content: map[string]any{"a": "b"}}}
+		a, _ := takenOver(t, rec)
+		a.write(question)
+		if m := a.next(); string(m.Result) != `{"action":"accept","content":{"a":"b"}}` {
+			t.Fatalf("answered %s", m.Result)
+		}
+	})
+
+	t.Run("one still open is waited on, on its card", func(t *testing.T) {
+		rec := running()
+		rec.openQuestion = &agentlink.TakenQuestion{ID: "q1"}
+		rec.ask = func(context.Context, agentlink.Question) (agentlink.Answer, error) {
+			return agentlink.Answer{Action: "decline"}, nil
+		}
+		a, _ := takenOver(t, rec)
+		a.write(question)
+		if m := a.next(); string(m.Result) != `{"action":"decline"}` {
+			t.Fatalf("answered %s", m.Result)
+		}
+		rec.read(func() {
+			if len(rec.questions) != 1 || rec.questions[0].q.Card != rec.openQuestion {
+				t.Fatalf("asked %+v, want it on the open card", rec.questions)
+			}
+		})
+	})
+}
+
+// askingMidTurn is an agent in the middle of task 42's turn, waiting on a permission.
+func askingMidTurn(t *testing.T, rec *recorder, newer bool) *agent {
+	t.Helper()
+	a := startAgentWith(t, rec, agentOpts{newer: newer})
+	if newer {
+		a.control(`{"agentrqBridge":"turn"}`)
+	}
+	l := a.ready(rec, `{"sessionId":"old-1"}`)
+	l.DeliverTask(context.Background(), 42, "go")
+	a.expect("session/prompt")
+	a.write(`{"jsonrpc":"2.0","id":5,"method":"session/request_permission",` + askLs)
+	rec.permissionRequests(t, 1)
+	return a
+}
+
+func (r *recorder) gone(t *testing.T) {
+	t.Helper()
+	r.wait(t, func() bool { return len(r.detached) == 1 })
+}
+
+func TestTurnLeftToAnotherConnection(t *testing.T) {
+	takenElsewhere := func(r *recorder) { r.cut[0].CarryOns++ }
+	endedElsewhere := func(r *recorder) { r.cut = nil }
+	for name, c := range map[string]struct {
+		older bool
+		end   func(*Hub)
+		mark  func(*recorder)
+		left  bool
+	}{
+		"a server going away":                      {end: func(h *Hub) { h.CloseAll("bye") }, left: true},
+		"an account moving":                        {end: func(h *Hub) { h.CloseAccount("user-1", "moved") }, left: true},
+		"an older bridge's turn is cut as ever":    {end: func(h *Hub) { h.CloseAll("bye") }, older: true},
+		"a bridge lost for good":                   {end: endAll(errGraceExpired)},
+		"one lost here whose turn another took":    {end: endAll(errGraceExpired), mark: takenElsewhere, left: true},
+		"one lost here whose turn ended elsewhere": {end: endAll(errGraceExpired), mark: endedElsewhere, left: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{}
+			a := askingMidTurn(t, rec, !c.older)
+			if c.mark != nil {
+				rec.read(func() { c.mark(rec) })
+			}
+			c.end(a.hub)
+			rec.gone(t)
+			rec.read(func() {
+				quiet := len(rec.replies) == 0 && rec.ends(42) == 0 && len(rec.closed) == 0 && slices.Equal(rec.left, []int64{42})
+				if quiet != c.left {
+					t.Fatalf("left quietly: %v, want %v (replies %q, footers %d, cards closed %q, left %v)", quiet, c.left, rec.replies, rec.ends(42), rec.closed, rec.left)
+				}
+			})
+		})
+	}
+
+	t.Run("a turn stopped here ends here", func(t *testing.T) {
+		rec := &recorder{}
+		a := askingMidTurn(t, rec, true)
+		rec.MarkAgentTurn(context.Background(), 42, time.Time{})
+		rec.link(t).CancelTask(context.Background(), 42)
+		a.hub.CloseAll("bye")
+		rec.gone(t)
+		rec.read(func() {
+			if rec.ends(42) != 1 || len(rec.left) != 0 {
+				t.Fatalf("%d footers, left %v; want its end", rec.ends(42), rec.left)
+			}
+		})
+	})
+
+	t.Run("an answer that comes once another has the turn is not posted", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgentWith(t, rec, agentOpts{newer: true})
+		a.control(`{"agentrqBridge":"turn"}`)
+		l := a.ready(rec, `{"sessionId":"old-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		p := a.expect("session/prompt")
+		rec.read(func() { takenElsewhere(rec) })
+		a.chunk("old-1", "agent_message_chunk", "Done.")
+		a.answer(p, `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return len(rec.left) == 1 })
+		rec.read(func() {
+			if len(rec.replies) != 0 || rec.ends(42) != 0 {
+				t.Fatalf("posted %q and %d footers, want neither", rec.replies, rec.ends(42))
+			}
+		})
+	})
+
+	t.Run("a bridge back on a new connection takes its turn from the older one here", func(t *testing.T) {
+		rec := &recorder{}
+		a := askingMidTurn(t, rec, true)
+		var offer string
+		rec.read(func() {
+			offer = strings.Replace(offerOf(a.connID), agentlink.CutTurn{StartedAt: turnStart}.Token(), rec.cut[0].Token(), 1)
+		})
+		a.drop()
+		b := a.again()
+		b.control(offer)
+		b.answer(b.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		if !b.told() {
+			t.Fatal("the turn was not taken from the older connection")
+		}
+		rec.read(func() {
+			if len(rec.detached) != 1 || len(rec.replies) != 0 || rec.ends(42) != 0 || len(rec.closed) != 0 || len(rec.links) != 2 {
+				t.Fatalf("detached %v, replies %q, closed %q, links %d; want the older one gone without a word", rec.detached, rec.replies, rec.closed, len(rec.links))
+			}
+		})
+	})
+}
+
+// endAll ends every connection of a hub for one reason.
+func endAll(why error) func(*Hub) {
+	return func(h *Hub) {
+		h.mu.Lock()
+		var all []*connection
+		for _, c := range h.byID {
+			all = append(all, c)
+		}
+		h.mu.Unlock()
+		for _, c := range all {
+			c.End(why)
+		}
+	}
+}
+
+func TestTaskIDOf(t *testing.T) {
+	for in, want := range map[string]int64{b62(42): 42, "": 0, "no-task": 0, "zzzzzzzzzzzz": 0, "ZZZZZZZZZZZ": 0, "é": 0} {
+		if got := taskIDOf(in); got != want {
+			t.Errorf("taskIDOf(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

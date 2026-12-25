@@ -160,6 +160,7 @@ func FromToolCallModelToToolCallEntity(tc model.ToolCall) entity.ToolCall {
 		InputPreview: tc.InputPreview,
 		Status:       tc.Status,
 		Output:       tc.Output,
+		CallID:       tc.CallID,
 	}
 }
 
@@ -174,6 +175,7 @@ func FromToolCallEntityToToolCallModel(tc entity.ToolCall) model.ToolCall {
 		InputPreview: tc.InputPreview,
 		Status:       tc.Status,
 		Output:       tc.Output,
+		CallID:       tc.CallID,
 	}
 }
 

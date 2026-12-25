@@ -91,7 +91,8 @@ type acpCounter interface {
 // countACPV1 builds one of the engine's telemetry hooks: kind says which
 // (zero for OnConnect, Turn for OnTurn, Logout for OnLogout, Restore and
 // RestoreFail for OnRestore and OnRestoreFail, Restart for OnRestart,
-// Streamed for OnStreamed, ModeSelect for OnModeSelect).
+// Streamed for OnStreamed, ModeSelect for OnModeSelect, TakeOver for
+// OnTakeOver).
 func countACPV1(rec acpCounter, kind entity.RecordACPV1Request) func(ctx context.Context, workspaceID int64, userID string) {
 	return func(ctx context.Context, workspaceID int64, userID string) {
 		req := kind
@@ -135,6 +136,7 @@ func mountACP(mux *http.ServeMux, d acpDeps) {
 			OnRestart:     countACPV1(d.counter, entity.RecordACPV1Request{Restart: true}),
 			OnStreamed:    countACPV1(d.counter, entity.RecordACPV1Request{Streamed: true}),
 			OnModeSelect:  countACPV1(d.counter, entity.RecordACPV1Request{ModeSelect: true}),
+			OnTakeOver:    countACPV1(d.counter, entity.RecordACPV1Request{TakeOver: true}),
 		}),
 	}
 	for _, host := range append([]string{""}, d.coreMCPHosts...) {

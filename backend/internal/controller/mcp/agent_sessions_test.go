@@ -38,6 +38,11 @@ type fakeSessions struct {
 	named     map[int64]string // the agent NameTaskAgent recorded on each task
 	namedFrom int64            // the agent the last NameTaskAgent moved a task from
 	nameErr   error
+
+	running  *agentlink.CutTurn // the turn marked, nil for none
+	claimErr error              // TakeOver and EndTurn fail with it
+	calls    map[string][]agentlink.TakenCall
+	callsErr error
 }
 
 // AgentID files a name as the real store does: one id per name, none for
@@ -75,12 +80,48 @@ func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agent
 	return k, ok
 }
 
-func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, running bool) error {
+func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, at time.Time) error {
 	if f.fail != nil {
 		return f.fail
 	}
-	f.turns = append(f.turns, fmt.Sprintf("%d|%v", taskID, running))
+	f.turns = append(f.turns, fmt.Sprintf("%d|%v", taskID, !at.IsZero()))
+	if at.IsZero() {
+		f.running = nil
+	}
 	return nil
+}
+
+func (f *fakeSessions) Turn(context.Context, int64) (agentlink.CutTurn, bool, error) {
+	if f.running == nil {
+		return agentlink.CutTurn{}, false, f.fail
+	}
+	return *f.running, true, f.fail
+}
+
+func (f *fakeSessions) TakeOver(_ context.Context, t agentlink.CutTurn) (bool, error) {
+	if f.claimErr != nil {
+		return false, f.claimErr
+	}
+	if f.running == nil || !t.Held(*f.running) {
+		return false, nil
+	}
+	f.running.CarryOns++
+	return true, nil
+}
+
+func (f *fakeSessions) EndTurn(_ context.Context, t agentlink.CutTurn) (bool, error) {
+	if f.claimErr != nil {
+		return false, f.claimErr
+	}
+	if f.running == nil || !t.Held(*f.running) {
+		return false, nil
+	}
+	f.running = nil
+	return true, nil
+}
+
+func (f *fakeSessions) TurnCalls(context.Context, agentlink.CutTurn) (map[string][]agentlink.TakenCall, error) {
+	return f.calls, f.callsErr
 }
 
 func (f *fakeSessions) CutTurns(_ context.Context, agent string) ([]agentlink.CutTurn, error) {
@@ -183,7 +224,7 @@ func TestAgentTurnMarks(t *testing.T) {
 
 	t.Run("with no store, nothing is marked and nothing was cut", func(t *testing.T) {
 		ps := &WorkspaceServer{}
-		ps.MarkAgentTurn(ctx, 1, true)
+		ps.MarkAgentTurn(ctx, 1, time.Now())
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
@@ -218,8 +259,8 @@ func TestAgentTurnMarks(t *testing.T) {
 		store := &fakeSessions{cut: cutTasks(7, 9)}
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
-		ps.MarkAgentTurn(ctx, 1, true)
-		ps.MarkAgentTurn(ctx, 1, false)
+		ps.MarkAgentTurn(ctx, 1, time.Now())
+		ps.MarkAgentTurn(ctx, 1, time.Time{})
 		if !slices.Equal(store.turns, []string{"1|true", "1|false"}) {
 			t.Fatalf("marked %q, want started then ended", store.turns)
 		}
@@ -232,7 +273,7 @@ func TestAgentTurnMarks(t *testing.T) {
 		store := &fakeSessions{fail: errors.New("database unavailable")}
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
-		ps.MarkAgentTurn(ctx, 1, true)
+		ps.MarkAgentTurn(ctx, 1, time.Now())
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); len(ids) != 0 {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}

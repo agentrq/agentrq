@@ -42,6 +42,9 @@ type session struct {
 	pickModel   string             // the model the human last picked for it, which a restart puts it on
 	pickEffort  string             // the same for its reasoning level
 	draft       draft              // what of the running turn's answer the pages were sent
+	turn        *agentlink.CutTurn // the running turn as marked; nil when none is, or it could not be
+	taken       bool               // the running turn was taken over
+	past        *past              // what the task shows of the turn being replayed; nil otherwise
 }
 
 // sessionSet finds a session by its id or its task in O(1), and keeps them in

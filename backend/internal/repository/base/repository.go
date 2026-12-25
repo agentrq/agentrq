@@ -287,6 +287,7 @@ type Repository interface {
 	// ToolCall
 	CreateToolCall(ctx context.Context, tc model.ToolCall, userID int64) (model.ToolCall, error)
 	ListToolCalls(ctx context.Context, taskID, before int64, limit int) ([]model.ToolCall, error)
+	ListTurnToolCalls(ctx context.Context, taskID, workspaceID int64, since time.Time) ([]model.ToolCall, error)
 	UpdateToolCallStatus(ctx context.Context, id int64, status, output string) (model.ToolCall, error)
 	UpdateToolCallsWorkspaceID(ctx context.Context, taskID int64, workspaceID int64) error
 	SaveTaskPlan(ctx context.Context, p model.TaskPlan, workspaceID, userID int64) (model.TaskPlan, error)
@@ -300,6 +301,8 @@ type Repository interface {
 	ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]model.TaskAgentSession, error)
 	StartTaskAgentCarryOn(ctx context.Context, taskID, workspaceID, userID int64, carryOns int, at time.Time) (bool, error)
 	RaiseTaskAgentCarryOns(ctx context.Context, taskID, workspaceID, userID int64, atLeast int) error
+	TakeOverTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error)
+	EndTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error)
 	ListTaskStateTransitions(ctx context.Context, taskID int64) ([]model.TaskStateTransition, error)
 	ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]int64, error)
 	ListTaskHistories(ctx context.Context, taskIDs []int64) (map[int64][]model.TaskStateTransition, error)
@@ -1454,9 +1457,9 @@ const (
 // userID owns, ErrNotFound for any other task. The check and the insert are
 // one statement: a native agent's run records a row per call it makes.
 func (r *repository) CreateToolCall(ctx context.Context, tc model.ToolCall, userID int64) (model.ToolCall, error) {
-	res := r.conn(ctx).Exec(`INSERT INTO tool_calls (id, created_at, task_id, workspace_id, tool_name, description, input_preview, status, output)
-		SELECT ?, ?, id, workspace_id, ?, ?, ?, ?, ? FROM tasks WHERE id = ? AND workspace_id = ? AND user_id = ?`,
-		tc.ID, tc.CreatedAt, tc.ToolName, tc.Description, tc.InputPreview, tc.Status, trimToolCallOutput(tc.Output), tc.TaskID, tc.WorkspaceID, userID)
+	res := r.conn(ctx).Exec(`INSERT INTO tool_calls (id, created_at, task_id, workspace_id, tool_name, description, input_preview, status, output, call_id)
+		SELECT ?, ?, id, workspace_id, ?, ?, ?, ?, ?, ? FROM tasks WHERE id = ? AND workspace_id = ? AND user_id = ?`,
+		tc.ID, tc.CreatedAt, tc.ToolName, tc.Description, tc.InputPreview, tc.Status, trimToolCallOutput(tc.Output), tc.CallID, tc.TaskID, tc.WorkspaceID, userID)
 	if res.Error != nil {
 		return model.ToolCall{}, res.Error
 	}
@@ -1483,6 +1486,14 @@ func (r *repository) ListToolCalls(ctx context.Context, taskID, before int64, li
 	}
 	slices.Reverse(tcs)
 	return tcs, nil
+}
+
+// ListTurnToolCalls lists the calls a native agent made on a task since since,
+// those with an id of the agent's own, oldest first.
+func (r *repository) ListTurnToolCalls(ctx context.Context, taskID, workspaceID int64, since time.Time) ([]model.ToolCall, error) {
+	var tcs []model.ToolCall
+	err := r.conn(ctx).Where("task_id = ? AND workspace_id = ? AND created_at >= ? AND call_id <> ''", taskID, workspaceID, since).Order("id").Find(&tcs).Error
+	return tcs, err
 }
 
 // UpdateToolCallStatus sets a tool call's status and output and returns the
@@ -1643,6 +1654,28 @@ func (r *repository) RaiseTaskAgentCarryOns(ctx context.Context, taskID, workspa
 	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
 	return r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at IS NOT NULL AND carry_ons < ?", task, atLeast).
 		Update("carry_ons", atLeast).Error
+}
+
+// TakeOverTaskAgentTurn moves a running turn to the caller, false when it is
+// not the caller's to take: it ended, its task is no longer the agent's or
+// ongoing, or somebody took it or carried it on since startedAt and carryOns
+// were read. It counts as StartTaskAgentCarryOn does, so the two never both
+// win, but leaves carried_on_at alone: the agent was asked nothing again.
+func (r *repository) TakeOverTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error) {
+	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ? AND status = ? AND assignee = ?", taskID, workspaceID, userID, "ongoing", "agent")
+	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at = ? AND carry_ons = ?", task, startedAt, carryOns).
+		Update("carry_ons", carryOns+1)
+	return res.RowsAffected == 1, res.Error
+}
+
+// EndTaskAgentTurn clears the mark of the turn started at startedAt and handed
+// on carryOns times, as SetTaskAgentTurn does with nil, and reports whether
+// that was the turn marked.
+func (r *repository) EndTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt time.Time, carryOns int) (bool, error) {
+	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
+	res := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?) AND turn_started_at = ? AND carry_ons = ?", task, startedAt, carryOns).
+		Updates(map[string]any{"turn_started_at": nil, "carry_ons": 0, "carried_on_at": nil})
+	return res.RowsAffected == 1, res.Error
 }
 
 // storedAttachment is an entry of a task's or message's attachments column.

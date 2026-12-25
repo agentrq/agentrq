@@ -37,7 +37,7 @@ func TestToolCallRows(t *testing.T) {
 		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}`)
 		a.sync(l)
 		calls, statuses := rec.rows()
-		want := []recordedCall{{42, 100, agentlink.ToolCall{ToolName: "Read", Description: "Read a.go", InputPreview: `{"path":"a.go"}`, Status: "running"}}}
+		want := []recordedCall{{42, 100, agentlink.ToolCall{ToolName: "Read", Description: "Read a.go", InputPreview: `{"path":"a.go"}`, Status: "running", ID: "c1"}}}
 		if !slices.Equal(calls, want) {
 			t.Fatalf("the rows recorded were %+v, want %+v", calls, want)
 		}
@@ -53,8 +53,8 @@ func TestToolCallRows(t *testing.T) {
 		a.sync(l)
 		calls, statuses := rec.rows()
 		want := []recordedCall{
-			{42, 100, agentlink.ToolCall{ToolName: "grep", Description: "grep", InputPreview: "{}", Status: "failed"}},
-			{42, 101, agentlink.ToolCall{ToolName: "Unknown Tool", Description: "Unknown Tool", InputPreview: "{}", Status: "completed"}},
+			{42, 100, agentlink.ToolCall{ToolName: "grep", Description: "grep", InputPreview: "{}", Status: "failed", ID: "c1"}},
+			{42, 101, agentlink.ToolCall{ToolName: "Unknown Tool", Description: "Unknown Tool", InputPreview: "{}", Status: "completed", ID: "c2"}},
 		}
 		if !slices.Equal(calls, want) || len(statuses) != 0 {
 			t.Fatalf("the rows were %+v then %q, want %+v and no status change", calls, statuses, want)
@@ -77,7 +77,7 @@ func TestToolCallRows(t *testing.T) {
 		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"completed"}`)
 		a.sync(l)
 		calls, statuses := rec.rows()
-		want := []recordedCall{{42, 100, agentlink.ToolCall{ToolName: "Bash", Description: "Bash", InputPreview: `{"cmd":"ls"}`, Status: "pending"}}}
+		want := []recordedCall{{42, 100, agentlink.ToolCall{ToolName: "Bash", Description: "Bash", InputPreview: `{"cmd":"ls"}`, Status: "pending", ID: "call-2"}}}
 		if !slices.Equal(calls, want) || len(statuses) != 0 {
 			t.Fatalf("the engine recorded %+v then %q, want %+v and the verdict kept", calls, statuses, want)
 		}
@@ -151,8 +151,8 @@ func TestToolCallRows(t *testing.T) {
 		a.sync(l)
 		calls, _ := rec.rows()
 		want := []recordedCall{
-			{42, 100, agentlink.ToolCall{ToolName: "mcp__github__create_issue", Description: "github", InputPreview: "{}", Status: "running"}},
-			{42, 101, agentlink.ToolCall{ToolName: "own_name", Description: "Named", InputPreview: `{"a":1}`, Status: "running"}},
+			{42, 100, agentlink.ToolCall{ToolName: "mcp__github__create_issue", Description: "github", InputPreview: "{}", Status: "running", ID: "c2"}},
+			{42, 101, agentlink.ToolCall{ToolName: "own_name", Description: "Named", InputPreview: `{"a":1}`, Status: "running", ID: "c3"}},
 		}
 		if !slices.Equal(calls, want) {
 			t.Fatalf("the rows were %+v, want %+v", calls, want)
@@ -183,7 +183,7 @@ func TestToolCallRows(t *testing.T) {
 		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c3","title":"shell · ls -la","status":"in_progress","rawInput":{"command":"ls -la"},"_meta":{"goose":{"toolCall":{"toolName":"shell","extensionName":"developer"}}}}`)
 		a.sync(l)
 		calls, _ := rec.rows()
-		want := []recordedCall{{42, 100, agentlink.ToolCall{ToolName: "shell", Description: "shell · ls -la", InputPreview: `{"command":"ls -la"}`, Status: "running"}}}
+		want := []recordedCall{{42, 100, agentlink.ToolCall{ToolName: "shell", Description: "shell · ls -la", InputPreview: `{"command":"ls -la"}`, Status: "running", ID: "c3"}}}
 		if !slices.Equal(calls, want) {
 			t.Fatalf("the rows were %+v, want %+v", calls, want)
 		}

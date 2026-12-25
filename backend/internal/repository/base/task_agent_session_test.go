@@ -152,6 +152,116 @@ func TestTaskAgentSession_Failures(t *testing.T) {
 	if err := repo.RaiseTaskAgentCarryOns(ctx, dtTaskID, dtWorkspaceID, dtUserID, 5); err == nil {
 		t.Error("raising the carry-ons with no table: no error, want the database's")
 	}
+	if ok, err := repo.TakeOverTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now(), 0); err == nil || ok {
+		t.Error("taking a turn over with no table: no error, want the database's")
+	}
+	if ok, err := repo.EndTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, time.Now(), 0); err == nil || ok {
+		t.Error("ending a turn with no table: no error, want the database's")
+	}
+}
+
+// A running turn is taken over by one caller only, never beside a carry-on,
+// and ended only by whoever has it.
+func TestTakeOverAndEndTaskAgentTurn(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo) // ongoing
+			assign(t, d.db, "agent")
+			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
+			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().UTC().Truncate(time.Microsecond)
+			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &at); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 11)
+			if err != nil || len(rows) != 1 || !rows[0].TurnStartedAt.Equal(at) {
+				t.Fatalf("marked %+v, %v; want %v", rows, err, at)
+			}
+			at = rows[0].TurnStartedAt.UTC() // as a server reads it
+			take := func(workspaceID, userID int64, at time.Time, carryOns int) bool {
+				t.Helper()
+				ok, err := repo.TakeOverTaskAgentTurn(ctx, dtTaskID, workspaceID, userID, at, carryOns)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ok
+			}
+			if take(dtWorkspaceID+1, dtUserID, at, 0) || take(dtWorkspaceID, dtUserID+1, at, 0) || take(dtWorkspaceID, dtUserID, at.Add(time.Second), 0) || take(dtWorkspaceID, dtUserID, at, 1) {
+				t.Fatal("a turn that is not the caller's was taken over")
+			}
+			if err := d.db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("status", "completed").Error; err != nil {
+				t.Fatal(err)
+			}
+			if take(dtWorkspaceID, dtUserID, at, 0) {
+				t.Fatal("a completed task's turn was taken over")
+			}
+			if err := d.db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("status", "ongoing").Error; err != nil {
+				t.Fatal(err)
+			}
+			if !take(dtWorkspaceID, dtUserID, at, 0) || take(dtWorkspaceID, dtUserID, at, 0) {
+				t.Fatal("the turn was taken over by nobody, or by two")
+			}
+			if ok, err := repo.StartTaskAgentCarryOn(ctx, dtTaskID, dtWorkspaceID, dtUserID, 0, time.Now().UTC()); err != nil || ok {
+				t.Fatalf("carried on beside its take-over: %v, %v", ok, err)
+			}
+			got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID)
+			if err != nil || got.CarryOns != 1 || got.CarriedOnAt != nil {
+				t.Fatalf("after the take-over: %+v, %v; want it counted and not called a carry-on", got, err)
+			}
+			end := func(userID int64, carryOns int) bool {
+				t.Helper()
+				ok, err := repo.EndTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, userID, at, carryOns)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ok
+			}
+			if end(dtUserID, 0) || end(dtUserID+1, 1) {
+				t.Fatal("a turn was ended by somebody who does not have it")
+			}
+			if !end(dtUserID, 1) {
+				t.Fatal("its holder could not end it")
+			}
+			if got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID); err != nil || got.TurnStartedAt != nil || got.CarryOns != 0 {
+				t.Fatalf("after its end: %+v, %v; want no mark", got, err)
+			}
+		})
+	}
+}
+
+// The calls of a turn are those with the agent's own id since it started,
+// oldest first.
+func TestListTurnToolCalls(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo)
+			at := time.Now().UTC().Truncate(time.Microsecond)
+			for _, tc := range []model.ToolCall{
+				{ID: 1, CreatedAt: at.Add(-time.Second), CallID: "older"},
+				{ID: 2, CreatedAt: at, CallID: "c1", Status: "completed"},
+				{ID: 3, CreatedAt: at.Add(time.Second)},
+				{ID: 4, CreatedAt: at.Add(time.Second), CallID: "c1", Status: "running"},
+			} {
+				tc.TaskID, tc.WorkspaceID = dtTaskID, dtWorkspaceID
+				if _, err := repo.CreateToolCall(ctx, tc, dtUserID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := repo.ListTurnToolCalls(ctx, dtTaskID, dtWorkspaceID, at)
+			if err != nil || len(got) != 2 || got[0].ID != 2 || got[1].ID != 4 || got[0].CallID != "c1" {
+				t.Fatalf("ListTurnToolCalls = %+v, %v; want rows 2 and 4", got, err)
+			}
+			if got, err := repo.ListTurnToolCalls(ctx, dtTaskID, dtWorkspaceID+1, at); err != nil || len(got) != 0 {
+				t.Fatalf("another workspace read %+v, %v", got, err)
+			}
+		})
+	}
 }
 
 // A turn marked started is listed as cut until it is marked ended, for its

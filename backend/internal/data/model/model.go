@@ -138,6 +138,9 @@ type (
 		InputPreview string `gorm:"type:text"`
 		Status       string `gorm:"type:varchar(16)"` // "auto_allowed" | "pending" | "allowed" | "denied" | "running" | "completed" | "failed" | "cancelled"
 		Output       string `gorm:"type:text"`        // what a failed call said, "" otherwise; at most ToolCallOutputMaxLen characters
+		// CallID is the native agent's own id for the call, "" for any other: how
+		// a server that takes the call's turn over finds its row.
+		CallID string `gorm:"type:varchar(255);not null;default:''"`
 	}
 
 	// TaskPlan is the plan a task's agent is working to, as markdown: at most
@@ -1112,6 +1115,9 @@ const (
 	ActionIDAddOn
 	// An account deleted: counted on Prometheus, never stored.
 	ActionIDAccountDelete
+	// A native ACP v1 turn taken over from another server or connection while
+	// it ran; emitted by the backend.
+	ActionIDACPV1TurnTakeOver
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

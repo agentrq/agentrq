@@ -102,16 +102,16 @@ func TestAgentSessionStoreTurns(t *testing.T) {
 			return nil
 		})
 	repo.EXPECT().SetTaskAgentTurn(ctx, int64(101), memParent, memUser, (*time.Time)(nil)).Return(nil)
-	if err := s.SetTurn(ctx, 101, true); err != nil {
+	if err := s.SetTurn(ctx, 101, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetTurn(ctx, 101, false); err != nil {
+	if err := s.SetTurn(ctx, 101, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC()
-	repo.EXPECT().ListCutTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]model.TaskAgentSession{{ID: 101}, {ID: 102, CarryOns: 2, CarriedOnAt: &at}}, nil)
+	repo.EXPECT().ListCutTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]model.TaskAgentSession{{ID: 101, TurnStartedAt: &at}, {ID: 102, TurnStartedAt: &at, CarryOns: 2, CarriedOnAt: &at}}, nil)
 	cut, err := s.CutTurns(ctx, "claude-acp")
-	if want := []agentlink.CutTurn{{TaskID: 101}, {TaskID: 102, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
+	if want := []agentlink.CutTurn{{TaskID: 101, StartedAt: at}, {TaskID: 102, StartedAt: at, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
 		t.Fatalf("CutTurns = %v, %v; want %v", cut, err, want)
 	}
 	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, 2, at).Return(true, nil)
@@ -177,5 +177,37 @@ func TestAgentSessionStoreNamesATasksAgent(t *testing.T) {
 	repo.EXPECT().NameTaskAgent(ctx, int64(101), memParent, memUser, int64(0), want).Return(nil)
 	if err := s.NameTaskAgent(ctx, 101, 0, "codex"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The turn marked on a task is read, taken over, ended and has its calls
+// listed for the workspace and account the store is for, and no other.
+func TestAgentSessionStoreRunningTurn(t *testing.T) {
+	s, repo, _ := newAgentSessionStore(t)
+	ctx := context.Background()
+	at := time.Now().UTC()
+	want := agentlink.CutTurn{TaskID: 101, StartedAt: at, CarryOns: 1}
+	repo.EXPECT().GetTaskAgentSession(ctx, int64(101), memParent, memUser).Return(model.TaskAgentSession{ID: 101, TurnStartedAt: &at, CarryOns: 1}, nil)
+	if got, marked, err := s.Turn(ctx, 101); err != nil || !marked || got != want {
+		t.Fatalf("Turn = %+v, %v, %v; want %+v", got, marked, err, want)
+	}
+	for _, c := range []struct{ rowErr, want error }{{nil, nil}, {base.ErrNotFound, nil}, {errors.New("database unavailable"), errors.New("database unavailable")}} {
+		repo.EXPECT().GetTaskAgentSession(ctx, int64(102), memParent, memUser).Return(model.TaskAgentSession{}, c.rowErr)
+		if _, marked, err := s.Turn(ctx, 102); marked || (err == nil) != (c.want == nil) {
+			t.Errorf("row error %v: marked %v, %v; want no turn", c.rowErr, marked, err)
+		}
+	}
+	repo.EXPECT().TakeOverTaskAgentTurn(ctx, int64(101), memParent, memUser, at, 1).Return(true, nil)
+	if ok, err := s.TakeOver(ctx, want); err != nil || !ok {
+		t.Fatalf("TakeOver = %v, %v", ok, err)
+	}
+	repo.EXPECT().EndTaskAgentTurn(ctx, int64(101), memParent, memUser, at, 1).Return(true, nil)
+	if ok, err := s.EndTurn(ctx, want); err != nil || !ok {
+		t.Fatalf("EndTurn = %v, %v", ok, err)
+	}
+	repo.EXPECT().ListTurnToolCalls(ctx, int64(101), memParent, at).Return([]model.ToolCall{{ID: 1, CallID: "c", Status: "completed"}, {ID: 2, CallID: "c", Status: "running"}}, nil)
+	calls, err := s.TurnCalls(ctx, want)
+	if err != nil || !slices.Equal(calls["c"], []agentlink.TakenCall{{Row: 1, Status: "completed"}, {Row: 2, Status: "running"}}) {
+		t.Fatalf("TurnCalls = %+v, %v", calls, err)
 	}
 }

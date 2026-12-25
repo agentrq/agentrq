@@ -20,6 +20,8 @@ type PermissionRequest struct {
 	// ("Execute"), and a rule on that would allow every command. Its title
 	// goes here instead, so a rule allows only the command it was given for.
 	RuleName string `json:"-"`
+	// CallID is the agent's own id for the call, kept on its row.
+	CallID string `json:"-"`
 }
 
 // AutoAllowName is the name "allow always" rules match for the request.
@@ -38,6 +40,7 @@ type ToolCall struct {
 	InputPreview string
 	Status       string
 	Output       string // what a failed call said
+	ID           string // the agent's own id for it
 }
 
 // ToolActivity is what a recorded tool call shows as it runs and when it

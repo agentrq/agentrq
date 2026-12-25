@@ -1,0 +1,381 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package acpv1
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
+)
+
+// A turn taken over: the agent is in the middle of it, and the connection it
+// was prompted on is gone, with this server's older one or another server. The
+// bridge kept what the agent sent meanwhile, and all of the turn before: it
+// offers the turn, and once told it is taken replays the turn from its start,
+// then says it has caught up. The agent is asked nothing and notices nothing.
+
+// methodCaughtUp is the bridge's word that the turn it replayed is now live.
+const methodCaughtUp = "agentrq/caughtUp"
+
+const (
+	errNoTurnKept  err = "the agent cannot take a session up again, so none of its turns is kept"
+	errBadOffer    err = "the offer names no task, session or turn"
+	errOtherTurn   err = "the task has no such session or running turn"
+	errTurnClaimed err = "the turn ended, or another connection has it"
+	errTooLate     err = "the offer came after the connection had gone on without one"
+)
+
+// takenTurn is a running turn this engine took over.
+type takenTurn struct {
+	turn  agentlink.CutTurn
+	s     *session
+	await func(ctx context.Context, result any) error // the agent's answer to its prompt
+	ready chan struct{}                               // closed once the bridge is told
+}
+
+// said is a piece of reasoning or a notice, as the task shows it.
+type said struct{ kind, text string }
+
+// past is what the task already shows of a turn being replayed. The session's
+// proj.rows guards calls; the rest is the update loop's alone.
+type past struct {
+	calls map[string][]agentlink.TakenCall
+	said  map[said]int
+	plan  *agentlink.TelemetryReport // the last plan replayed, not saved yet
+}
+
+// offerFrom hands the bridge's word on its agent's running turn to takeOver,
+// the first one, and answers one repeated on a new socket as the first was.
+func (e *engineV1) offerFrom(ctl control) {
+	e.mu.Lock()
+	decided, taken := e.offerDecided, e.offerTaken
+	e.mu.Unlock()
+	if !decided {
+		select {
+		case e.offers <- ctl:
+		default: // the same offer again; the answer goes out on the newest socket
+		}
+		return
+	}
+	if ctl.Turn != "" {
+		ok := ctl.Turn == taken
+		if !ok {
+			zlog.Info().Str("link", e.linkID).Err(errTooLate).Msg("acp v1: did not take a running turn over")
+		}
+		e.answerOffer(ok)
+	}
+}
+
+func (e *engineV1) answerOffer(accepted bool) {
+	e.c.Control(control{Kind: "turn", Accepted: &accepted})
+}
+
+// decideOffer settles what every later offer is answered: the turn taken, ""
+// for none.
+func (e *engineV1) decideOffer(taken string) {
+	e.mu.Lock()
+	e.offerDecided, e.offerTaken = true, taken
+	e.mu.Unlock()
+}
+
+// takeOver waits for the bridge to say what turn its agent is in the middle
+// of, and takes that one over, attaching the link. It reports false when there
+// is none, or it is not this connection's to take: the connection then starts
+// as any other, and a cut turn is carried on.
+func (e *engineV1) takeOver() bool {
+	defer func() { e.c.replaced = nil }() // kept only to wait for
+	if !e.c.takesOver {
+		return false
+	}
+	var offer control
+	select {
+	case offer = <-e.offers:
+	case <-time.After(e.lim.turnOffer):
+	case <-e.c.Done():
+	}
+	if offer.Turn == "" {
+		e.decideOffer("")
+		return false
+	}
+	t, err := e.claim(offer)
+	if err != nil {
+		zlog.Info().Str("link", e.linkID).Err(err).Msg("acp v1: did not take a running turn over")
+		e.decideOffer("")
+		e.answerOffer(false)
+		return false
+	}
+	until := time.Now()
+	e.attach()
+	// A Stop pressed before the link was there reached nobody: it cleared the
+	// mark. One on its way through the server the turn left may still do so.
+	e.heedStop(t)
+	time.AfterFunc(e.lim.turnOffer, func() { e.heedStop(t) })
+	e.redeliver(t.turn, until)
+	e.decideOffer(offer.Turn)
+	e.answerOffer(true)
+	close(t.ready)
+	e.counted(e.deps.OnTakeOver)
+	zlog.Info().Str("link", e.linkID).Int64("task_id", t.turn.TaskID).Msg("acp v1: took a running turn over")
+	return true
+}
+
+// taskIDOf reads a task id off the wire, 0 for anything else.
+func taskIDOf(b62ID string) int64 {
+	if len(b62ID) == 0 || len(b62ID) > 11 {
+		return 0
+	}
+	for _, r := range b62ID {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') {
+			return 0
+		}
+	}
+	return max(0, monoflake.IDFromBase62(b62ID).Int64())
+}
+
+// claim checks an offered turn against what this server's own database says,
+// takes it if it is this connection's to take, and sets the engine up as if it
+// had started the turn itself. The bridge is believed in nothing: the task must
+// be the workspace's and the account's, and the session and the turn the ones
+// filed for it.
+func (e *engineV1) claim(offer control) (*takenTurn, error) {
+	if !e.keepsSessions() {
+		return nil, errNoTurnKept
+	}
+	taskID := taskIDOf(offer.TaskID)
+	if taskID == 0 || offer.SessionID == "" {
+		return nil, errBadOffer
+	}
+	if h := e.c.hub; h != nil {
+		h.supersede(e.c, offer.ConnectionID)
+	}
+	kept, ok := e.keptSession(e.ctx, taskID)
+	if !ok || kept.SessionID != offer.SessionID {
+		return nil, errOtherTurn
+	}
+	cut, err := e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name)
+	if err != nil {
+		return nil, err
+	}
+	var turn *agentlink.CutTurn
+	for i := range cut {
+		if cut[i].TaskID == taskID && cut[i].Token() == offer.Turn {
+			turn = &cut[i]
+		}
+	}
+	if turn == nil {
+		return nil, errOtherTurn
+	}
+	taken, ok := e.ws.TakeOverTurn(e.ctx, e.linkID, *turn)
+	if !ok {
+		return nil, errTurnClaimed
+	}
+	// The session is the agent's, open already; what it said as it opened is
+	// only what the pickers show, so one unreadable shows none.
+	var opened restoreSessionResponse
+	if len(offer.Session) > 0 {
+		_ = json.Unmarshal(offer.Session, &opened)
+	}
+	s := &session{id: kept.SessionID, taskID: taskID, busy: true, modes: opened.Modes, turn: &taken.Turn, taken: true,
+		pickModel: kept.Model, pickEffort: kept.Effort,
+		proj: newProjector(e.lim.reply, e.lim.thought, e.lim.tool),
+		past: &past{calls: taken.Calls, said: map[said]int{}}}
+	for _, r := range taken.Said {
+		s.past.said[said{r.Kind, r.Text}]++
+	}
+	s.configID, s.current, s.models, _ = modelsFrom(opened.ConfigOptions)
+	s.effortID, s.effort, s.efforts, _ = effortFrom(opened.ConfigOptions)
+	if err := e.registerSession(s); err != nil {
+		return nil, err
+	}
+	t := &takenTurn{turn: taken.Turn, s: s, await: e.peer.adopt(), ready: make(chan struct{})}
+	e.q.takeOver(t)
+	return t, nil
+}
+
+// heedStop stops a turn taken over whose mark is gone while it still runs: the
+// person pressed Stop where this link could not hear it.
+func (e *engineV1) heedStop(t *takenTurn) {
+	e.mu.Lock()
+	runs := t.s.busy && t.s.taken && e.cause == nil
+	e.mu.Unlock()
+	if !runs {
+		return
+	}
+	if e.ws.HolderOfTurn(e.ctx, t.turn) == agentlink.TurnOver {
+		e.link.CancelTask(e.ctx, t.turn.TaskID)
+	}
+}
+
+// redeliver queues what the person wrote since the agent was prompted: it
+// waited behind the turn on a connection that is gone, or reached none.
+func (e *engineV1) redeliver(t agentlink.CutTurn, until time.Time) {
+	after := t.StartedAt
+	if t.CarriedOnAt.After(after) {
+		after = t.CarriedOnAt // the prompt that carried it on had what came before
+	}
+	written, err := e.ws.WrittenSince(e.ctx, t.TaskID, after, until)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("acp v1: could not read what was written while a turn changed hands")
+	}
+	for _, m := range written {
+		e.q.deliverWritten(t.TaskID, "[Reply to task "+b62(t.TaskID)+"] "+m.Text, strings.TrimLeft(m.Text, " \t\r\n"), m.At, m.Attachments)
+	}
+}
+
+// isCommand reports whether text opens with a slash command the agent
+// advertised, or one of AgentRQ's own.
+func (e *engineV1) isCommand(text string) bool {
+	name, ok := strings.CutPrefix(text, "/")
+	fields := strings.Fields(name)
+	if !ok || len(fields) == 0 || !strings.HasPrefix(name, fields[0]) {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.commands == nil {
+		return false
+	}
+	for _, c := range e.commands.Commands {
+		if c.Name == fields[0] {
+			return true
+		}
+	}
+	return false
+}
+
+// runTaken waits for the end of a turn taken over, and ends it as its own.
+func (e *engineV1) runTaken(d delivery) {
+	t := d.taken
+	select {
+	case <-t.ready:
+	case <-e.ctx.Done():
+		return
+	}
+	if t.s.modes != nil {
+		e.settleMode(e.ctx, t.s, "")
+	}
+	e.awaitTurn(t.s, d, t.await)
+}
+
+// replayedCtx marks a request the bridge replayed of a turn taken over.
+type replayedCtx struct{}
+
+func isReplayed(ctx context.Context) bool { return ctx.Value(replayedCtx{}) != nil }
+
+// caughtUp ends a replay: from here on the agent's updates are new. What was
+// held back meanwhile goes out as it now stands.
+func (e *engineV1) caughtUp() {
+	e.mu.Lock()
+	var s *session
+	for _, c := range e.sessions.byID {
+		if c.past != nil {
+			s = c
+		}
+	}
+	e.mu.Unlock()
+	if s == nil {
+		return
+	}
+	plan := s.past.plan
+	s.proj.rows.Lock()
+	e.mu.Lock()
+	s.past = nil
+	running := s.busy
+	e.mu.Unlock()
+	for _, tc := range s.proj.running() {
+		e.streamActivity(s, tc, false)
+	}
+	s.proj.rows.Unlock()
+	if plan != nil {
+		e.ws.HandleAgentTelemetry(e.ctx, e.linkID, *plan)
+	}
+	if running {
+		e.openDraft(s)
+		if s.proj.replySoFar() != "" {
+			e.scheduleDraft(s)
+		}
+	}
+}
+
+// pastOf is what the task shows already of the session's turn while it is
+// replayed, nil once it has caught up.
+func (e *engineV1) pastOf(s *session) *past {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return s.past
+}
+
+// alreadySaid reports whether the task shows a piece of reasoning or a notice
+// from before its turn was taken over, once for each time it does.
+func (e *engineV1) alreadySaid(s *session, kind, text string) bool {
+	p := e.pastOf(s)
+	if p == nil || p.said[said{kind, text}] == 0 {
+		return false
+	}
+	p.said[said{kind, text}]--
+	return true
+}
+
+// adoptRow gives a replayed call the row it already has. s.proj.rows is held.
+func (e *engineV1) adoptRow(s *session, callID string) {
+	p := e.pastOf(s)
+	if p == nil || len(p.calls[callID]) == 0 || s.proj.toolCall(callID).row != 0 {
+		return
+	}
+	c := p.calls[callID][0]
+	p.calls[callID] = p.calls[callID][1:]
+	s.proj.adopt(callID, c)
+}
+
+// leavingTurn decides whether the turn the connection's end cuts off
+// goes on elsewhere, and is nobody's here to end: no note, no footer, and its
+// cards stay open.
+func (e *engineV1) leavingTurn(cause error) *session {
+	e.mu.Lock()
+	var s *session
+	for _, c := range e.sessions.byID {
+		if c.busy && !c.restarting && c.turn != nil {
+			s = c
+		}
+	}
+	e.mu.Unlock()
+	if s == nil || !e.c.takesOver {
+		return nil
+	}
+	moved := errors.Is(cause, errServerShutdown) || errors.Is(cause, errAccountReleased) || errors.Is(cause, errReplaced)
+	switch e.ws.HolderOfTurn(context.Background(), *s.turn) {
+	case agentlink.TurnOthers:
+		return s
+	case agentlink.TurnOver: // ended elsewhere, unless it was stopped here
+		if !e.q.cancelledSince(s.turn.TaskID, 0) {
+			return s
+		}
+	case agentlink.TurnMine:
+		if moved {
+			return s
+		}
+	}
+	return nil
+}
+
+// leaves reports whether the task's turn goes on on another connection.
+func (e *engineV1) leaves(taskID int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.leaving != nil && e.leaving.taskID == taskID
+}
+
+// turnOf is the session's running turn as marked, nil for none.
+func (e *engineV1) turnOf(s *session) *agentlink.CutTurn {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return s.turn
+}

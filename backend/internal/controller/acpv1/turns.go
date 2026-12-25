@@ -7,6 +7,7 @@ package acpv1
 import (
 	"container/list"
 	"sync"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -20,7 +21,10 @@ type delivery struct {
 	content     string
 	attachments []agentlink.Attachment
 	seq         uint64
+	at          time.Time // when it was handed over
 	restart     bool
+	command     string             // content as typed, for when it opens with a command of the agent's; "" for no such message
+	taken       *takenTurn         // the running turn this one is, taken over; nil for any other
 	cut         *agentlink.CutTurn // the cut turn this one carries on; nil for a message
 }
 
@@ -68,7 +72,23 @@ func (q *turnQueue) carryOn(t agentlink.CutTurn) {
 	q.queue(delivery{taskID: t.TaskID, content: "carry on", cut: &t})
 }
 
+// takeOver puts a turn already running in the slot. Only on a queue that has
+// had nothing yet: the turn never waits.
+func (q *turnQueue) takeOver(t *takenTurn) {
+	q.queue(delivery{taskID: t.turn.TaskID, taken: t})
+}
+
+// deliverWritten queues a message the person wrote at at, before there was a
+// link to hand it to. typed is it without the task named in front.
+func (q *turnQueue) deliverWritten(taskID int64, content, typed string, at time.Time, attachments []agentlink.Attachment) {
+	q.queue(delivery{taskID: taskID, content: content, command: typed, at: at, attachments: attachments})
+}
+
 func (q *turnQueue) queue(d delivery) {
+	if d.at.IsZero() {
+		d.at = time.Now()
+	}
+	d.at = d.at.UTC().Truncate(time.Microsecond) // as every database keeps it, to be compared
 	taskID, content := d.taskID, d.content
 	q.mu.Lock()
 	ch := q.chains[taskID]

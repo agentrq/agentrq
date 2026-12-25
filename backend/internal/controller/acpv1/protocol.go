@@ -336,6 +336,18 @@ type contentBlock struct {
 type promptRequest struct {
 	SessionID string         `json:"sessionId"`
 	Prompt    []contentBlock `json:"prompt"`
+	Meta      *promptMeta    `json:"_meta,omitempty"`
+}
+
+// promptMeta names the turn a prompt starts, for a bridge that can offer it to
+// the next connection. The bridge takes it out: the agent never sees it.
+type promptMeta struct {
+	Turn promptTurn `json:"agentrq.com/turn"`
+}
+
+type promptTurn struct {
+	TaskID string `json:"taskId"`
+	Turn   string `json:"turn"`
 }
 
 type promptResponse struct {

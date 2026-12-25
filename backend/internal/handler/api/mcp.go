@@ -82,6 +82,7 @@ type (
 		// handed to another agent.
 		ReleaseTask(ctx context.Context, taskID int64)
 		RespondToElicitation(requestID, action string, content map[string]any) error
+		HoldElicitationAnswer(ctx context.Context, taskID int64, requestID, action string, content map[string]any) bool
 		UpdateArchivedAt(at *time.Time)
 		UpdateMetadata(name, description, icon string)
 		UpdateAutoAllowedTools(tools []string)

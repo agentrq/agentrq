@@ -32,7 +32,7 @@ func (m *mockCrudElicitation) CloseExpiredElicitation(ctx context.Context, req e
 // postElicitationAnswer answers request "req-1" on task 2 of workspace 1 to a
 // server nobody is waiting on, and returns the status, the error text and
 // what the workspace's event stream received.
-func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error)) (int, elicitationError, []byte) {
+func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error), held ...bool) (int, elicitationError, []byte) {
 	t.Helper()
 	userID := monoflake.ID(100).String()
 	crudCtrl := &mockCrudElicitation{closeFunc: closeFunc}
@@ -41,7 +41,7 @@ func postElicitationAnswer(t *testing.T, closeFunc func(ctx context.Context, req
 	events := bus.Subscribe(1, userID)
 	h := &handler{
 		crud:       crudCtrl,
-		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitErr: errors.New("elicitation request not found (expired)")}},
+		mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitHeld: len(held) > 0, elicitErr: errors.New("elicitation request not found (expired)")}},
 		bus:        bus,
 	}
 	app := fiber.New()
@@ -157,5 +157,17 @@ func TestRespondToElicitation_ACardsAnswerReachesTheAgent(t *testing.T) {
 	model, _ := srv.elicitContent["dataModel"].(map[string]any)
 	if srv.elicitAction != "accept" || srv.elicitContent["name"] != "release" || ctx["branch"] != "main" || model["notes"] != "ship it" {
 		t.Errorf("the agent got %q %v", srv.elicitAction, srv.elicitContent)
+	}
+}
+
+// The agent that asked goes on, on its way to another connection: the answer
+// waits on the card, and the question is not closed as expired.
+func TestRespondToElicitation_HeldForTheAgent(t *testing.T) {
+	status, _, _ := postElicitationAnswer(t, func(context.Context, entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
+		t.Error("closed a question that is still asked")
+		return nil, errors.New("closed")
+	}, true)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
 	}
 }

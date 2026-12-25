@@ -59,7 +59,9 @@ func (l *link) SetMode(_ context.Context, acpSessionID, modeID string) bool {
 	return l.e.setMode(acpSessionID, modeID)
 }
 
-func (l *link) Holds(taskID int64) bool { return l.e.q.owns(taskID) }
+// Holds is false for a turn that goes on on another connection: an answer to
+// one of its cards is then kept for that one.
+func (l *link) Holds(taskID int64) bool { return l.e.q.owns(taskID) && !l.e.leaves(taskID) }
 
 func (l *link) Dispatch(taskID int64) (bool, int) {
 	if l.e.q.owns(taskID) || l.e.ownsTask(taskID) {

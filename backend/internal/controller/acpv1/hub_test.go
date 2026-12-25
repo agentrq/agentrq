@@ -134,6 +134,12 @@ func TestHub(t *testing.T) {
 		if took := time.Since(started); took > 2*time.Second {
 			t.Fatalf("CloseAccount waited %v for a stuck teardown", took)
 		}
+		stuck, _ = h.admit(100, "user-3", "t", bridgeMeta{})
+		stuck.engineRunning()
+		h.CloseAll("bye") // nor does a shutdown wait for one
+		if took := time.Since(started); took > 2*time.Second {
+			t.Fatalf("CloseAll waited %v for a stuck teardown", took)
+		}
 		if loose := newConnection("x", 100, "user-1", bridgeMeta{}); loose.accountReleases() != 0 {
 			t.Fatal("a connection no hub admitted counts releases")
 		}

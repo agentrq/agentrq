@@ -263,7 +263,7 @@ func TestPeer(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- p.call(context.Background(), methodSessionPrompt, promptRequest{}, nil) }()
 		w.last(t)
-		p.close(errPeerClosed)
+		p.close(errPeerClosed, nil)
 		if err := <-done; !errors.Is(err, errPeerClosed) {
 			t.Fatalf("call returned %v, want errPeerClosed", err)
 		}
@@ -278,8 +278,8 @@ func TestPeer(t *testing.T) {
 		}}
 		p := newPeer(w.send, w)
 		p.receive([]byte(`{"jsonrpc":"2.0","id":1,"method":"session/request_permission","params":{}}`))
-		p.close(errPeerClosed)
-		p.close(errors.New("socket closed"))
+		p.close(errPeerClosed, nil)
+		p.close(errors.New("socket closed"), nil)
 		select {
 		case <-ended:
 		case <-time.After(2 * time.Second):
@@ -378,7 +378,7 @@ func TestPeer(t *testing.T) {
 	t.Run("a call after close fails at once", func(t *testing.T) {
 		w := &wire{}
 		p := newPeer(w.send, w)
-		p.close(errPeerClosed)
+		p.close(errPeerClosed, nil)
 		if err := p.call(context.Background(), methodSessionPrompt, promptRequest{}, nil); !errors.Is(err, errPeerClosed) {
 			t.Fatalf("call returned %v, want errPeerClosed", err)
 		}
@@ -398,7 +398,7 @@ func TestPeer(t *testing.T) {
 		if err := p.call(context.Background(), methodSessionPrompt, promptRequest{}, nil); !errors.Is(err, errTooManyCalls) {
 			t.Fatalf("call %d returned %v, want errTooManyCalls", maxPendingCalls+1, err)
 		}
-		p.close(errPeerClosed)
+		p.close(errPeerClosed, nil)
 		for i := 0; i < maxPendingCalls; i++ {
 			<-done
 		}

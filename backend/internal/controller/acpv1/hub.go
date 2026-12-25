@@ -53,7 +53,41 @@ func (h *Hub) replace(old *connection, token string, meta bridgeMeta) *connectio
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.removeLocked(old)
-	return h.registerLocked(old.workspaceID, old.userID, token, meta)
+	c := h.registerLocked(old.workspaceID, old.userID, token, meta)
+	c.replaced = old
+	return c
+}
+
+// supersede ends the connection the bridge of c had before, still held here in
+// its grace window or just replaced, and returns once its engine has torn down
+// or after releaseWait: what it still had to write is then written.
+func (h *Hub) supersede(c *connection, id string) {
+	old := c.replaced
+	if old == nil {
+		held, ok := h.lookup(id, c.workspaceID, c.userID)
+		if !ok || held == c {
+			return
+		}
+		old = held
+		old.End(errReplaced)
+	}
+	waitStopped([]*connection{old})
+}
+
+// waitStopped waits, up to releaseWait, until the connections' engines have
+// torn down, and reports whether they all have.
+func waitStopped(conns []*connection) bool {
+	timeout := time.After(releaseWait)
+	for _, c := range conns {
+		if stopped := c.engineStopped(); stopped != nil {
+			select {
+			case <-stopped:
+			case <-timeout:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (h *Hub) registerLocked(workspaceID int64, userID, token string, meta bridgeMeta) *connection {
@@ -115,7 +149,8 @@ func (h *Hub) Accounts() []string {
 }
 
 // CloseAll tells every bridge the server is going away, then ends each
-// connection. Called from App.Shutdown.
+// connection, and returns as CloseAccount does: a turn's next server reads
+// what this one wrote of it. Called from App.Shutdown.
 func (h *Hub) CloseAll(reason string) {
 	h.closeOnce.Do(func() { close(h.closing) })
 	h.mu.Lock()
@@ -127,6 +162,9 @@ func (h *Hub) CloseAll(reason string) {
 	for _, c := range all {
 		c.Control(control{Kind: "error", Error: "server_shutdown", Message: reason})
 		c.endWith(websocket.CloseGoingAway, reason, fmt.Errorf("%w: %s", errServerShutdown, reason))
+	}
+	if !waitStopped(all) {
+		zlog.Warn().Msg("acp v1: not every link tore down in time before the shutdown")
 	}
 }
 
@@ -153,16 +191,8 @@ func (h *Hub) CloseAccount(userID, reason string) int {
 		c.Control(control{Kind: "error", Error: "server_shutdown", Message: reason})
 		c.endWith(websocket.CloseGoingAway, reason, fmt.Errorf("%w: %s", errAccountReleased, reason))
 	}
-	timeout := time.After(releaseWait)
-	for _, c := range account {
-		if stopped := c.engineStopped(); stopped != nil {
-			select {
-			case <-stopped:
-			case <-timeout:
-				zlog.Warn().Str("user_id", userID).Msg("acp v1: a released account's links did not tear down in time")
-				return len(account)
-			}
-		}
+	if !waitStopped(account) {
+		zlog.Warn().Str("user_id", userID).Msg("acp v1: a released account's links did not tear down in time")
 	}
 	return len(account)
 }
