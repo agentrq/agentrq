@@ -72,6 +72,7 @@ type recorder struct {
 	turnMarks   []string            // "taskID|running", as turns were marked
 	cut         []agentlink.CutTurn // the turns marked running, as the store keeps them
 	taken       bool                // another link or server takes every carry-on first
+	heard       []int64             // tasks whose agent was heard, per turn
 	missed      []agentlink.Message // what MissedMessages answers
 	missedErr   error
 	missedAfter time.Time // as MissedMessages was last asked
@@ -333,6 +334,11 @@ func (r *recorder) SaveAgentSession(_ context.Context, taskID int64, k agentlink
 	if r.kept == nil {
 		r.kept = map[int64]agentlink.Session{}
 	}
+	for i := range r.cut {
+		if r.cut[i].TaskID == taskID && r.kept[taskID].SessionID != k.SessionID {
+			r.cut[i].Heard = false
+		}
+	}
 	r.kept[taskID] = k
 }
 
@@ -350,6 +356,15 @@ func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, at time.Time) 
 	r.cut = slices.DeleteFunc(r.cut, func(t agentlink.CutTurn) bool { return t.TaskID == taskID })
 	if running {
 		r.cut = append(r.cut, agentlink.CutTurn{TaskID: taskID, StartedAt: at})
+	}
+}
+
+func (r *recorder) MarkAgentHeard(_ context.Context, taskID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.heard = append(r.heard, taskID)
+	for i := range r.cut {
+		r.cut[i].Heard = r.cut[i].Heard || r.cut[i].TaskID == taskID
 	}
 }
 

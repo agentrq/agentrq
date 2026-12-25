@@ -55,7 +55,9 @@ const (
 	missedMessages = "what the person wrote meanwhile, oldest first, is below, and you may have seen some of it."
 )
 
-// carryOnUnreadPrompt is carryOnPrompt when the messages could not be read.
+// carryOnUnreadPrompt is carryOnPrompt for an agent that answered nothing yet,
+// so that it may know neither the last message nor the task, and for when the
+// messages could not be read.
 const carryOnUnreadPrompt = "[Reply to task %[1]s] The connection to AgentRQ was lost while you were working on this task. " + readTaskFirst + "Then check what is already done and carry on from where you stopped."
 
 // carryOnAfreshPrompt is carryOnPrompt for a new session, which remembers

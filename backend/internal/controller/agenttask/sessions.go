@@ -117,13 +117,18 @@ func (s Sessions) SetTurn(ctx context.Context, taskID int64, at time.Time) error
 	return s.c.Repo.SetTaskAgentTurn(ctx, taskID, s.c.workspaceID, s.c.uid(), startedAt)
 }
 
+// SetHeard records that the agent answered something in a task's turn.
+func (s Sessions) SetHeard(ctx context.Context, taskID int64) error {
+	return s.c.Repo.SetTaskAgentHeard(ctx, taskID, s.c.workspaceID, s.c.uid())
+}
+
 // CutTurns lists the ongoing tasks whose turn on agent's session was cut off
 // before it could end, the longest cut first.
 func (s Sessions) CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error) {
 	rows, err := s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent))
 	cut := make([]agentlink.CutTurn, 0, len(rows))
 	for _, m := range rows {
-		t := agentlink.CutTurn{TaskID: m.ID, StartedAt: *m.TurnStartedAt, CarryOns: m.CarryOns}
+		t := agentlink.CutTurn{TaskID: m.ID, StartedAt: *m.TurnStartedAt, Heard: m.Heard, CarryOns: m.CarryOns}
 		if m.CarriedOnAt != nil {
 			t.CarriedOnAt = *m.CarriedOnAt
 		}

@@ -7,6 +7,7 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -23,6 +24,7 @@ type AgentSessionStore interface {
 	Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	Save(ctx context.Context, taskID int64, s agentlink.Session) error
 	SetTurn(ctx context.Context, taskID int64, at time.Time) error
+	SetHeard(ctx context.Context, taskID int64) error
 	CutTurns(ctx context.Context, agent string) ([]agentlink.CutTurn, error)
 	StartCarryOn(ctx context.Context, t agentlink.CutTurn, at time.Time) (bool, error)
 	RaiseCarryOns(ctx context.Context, taskID int64, atLeast int) error
@@ -105,6 +107,17 @@ func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, at t
 	}
 }
 
+// MarkAgentHeard records that the agent answered something in a task's turn.
+// Best-effort: not written, a cut turn's agent is told to read the task.
+func (ps *WorkspaceServer) MarkAgentHeard(ctx context.Context, taskID int64) {
+	if ps.agentSessions == nil {
+		return
+	}
+	if err := ps.agentSessions.SetHeard(ctx, taskID); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not mark the task's agent turn as heard")
+	}
+}
+
 // CutAgentTurns lists the ongoing tasks whose turn on agent's sessions was cut
 // off before it could end, for the link linkID to carry on with. A task
 // another attached link holds is still running there, not cut: a second
@@ -162,26 +175,56 @@ func (ps *WorkspaceServer) StartCarryOn(ctx context.Context, t agentlink.CutTurn
 	return ok
 }
 
-// MissedMessages is what the person wrote in a task after after and until
-// until, oldest first, as a message is handed to a link.
-func (ps *WorkspaceServer) MissedMessages(ctx context.Context, taskID int64, after, until time.Time) ([]agentlink.Message, error) {
+// MissedMessages is what the person wrote in a task until until that the agent
+// may not have seen, oldest first, as a message is handed to a link. started
+// is when the running turn's own message was handed over; the agent has that.
+//
+// Another message can be written while that one is saved and handed over, and
+// by another server's clock, so which of several is the turn's own is not
+// known: then all of them since the agent's last message are given.
+func (ps *WorkspaceServer) MissedMessages(ctx context.Context, taskID int64, started, until time.Time) ([]agentlink.Message, error) {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(t.Messages, func(a, b entity.Message) int { return cmp.Compare(a.ID, b.ID) })
-	var missed []agentlink.Message
-	for _, m := range t.Messages {
-		if m.Sender == "agent" || !m.CreatedAt.After(after) || m.CreatedAt.After(until) {
+	msgs := t.Messages
+	slices.SortFunc(msgs, func(a, b entity.Message) int { return cmp.Compare(a.ID, b.ID) })
+	from, before := 0, 0 // the person's last messages by started: the first, and how many
+	for i, m := range msgs {
+		if m.CreatedAt.After(started) {
 			continue
 		}
-		text := m.Text
-		if atts := formatAttachments(m.Attachments); atts != "" {
-			text += "\n" + atts
+		switch {
+		case m.Sender == "agent":
+			from, before = i+1, 0
+		default:
+			before++
 		}
-		missed = append(missed, agentlink.Message{Text: text, Attachments: ps.linkAttachments(taskID, m.Attachments)})
+	}
+	var missed []agentlink.Message
+	for _, m := range msgs[from:] {
+		if m.Sender == "agent" || m.CreatedAt.After(until) || (before == 1 && !m.CreatedAt.After(started)) {
+			continue
+		}
+		missed = append(missed, agentlink.Message{Text: missedText(m), Attachments: ps.linkAttachments(taskID, m.Attachments)})
 	}
 	return missed, nil
+}
+
+// missedText is a person's message as the agent is told of it live: with its
+// files, and for a click on a card what was clicked and entered.
+func missedText(m entity.Message) string {
+	text := m.Text
+	if atts := formatAttachments(m.Attachments); atts != "" {
+		text += "\n" + atts
+	}
+	var click struct {
+		Action json.RawMessage `json:"a2uiAction"`
+	}
+	if json.Unmarshal(m.MetadataJSON, &click) == nil && len(click.Action) > 0 {
+		text += "\n[A2UI action] " + string(click.Action)
+	}
+	return text
 }
 
 // RaiseCarryOns counts a cut turn's carry-ons as at least atLeast.

@@ -159,8 +159,11 @@ type (
 	// none. TurnStartedAt is set while a turn runs on it, to when the turn's
 	// message was handed over, so a turn the connection, the server or the
 	// agent cut off is still known after it, and what was written since.
-	// CarryOns counts the times that turn was handed back to the agent, and
-	// CarriedOnAt is the last of them; both are cleared with the mark.
+	// Heard is whether the session's agent answered anything in that turn:
+	// until then nothing says it has the turn's message, or, in a session
+	// new to the task, the task. CarryOns counts the times the turn was
+	// handed back to the agent, and CarriedOnAt is the last of them; all
+	// three are cleared with the mark.
 	TaskAgentSession struct {
 		ID            int64 `gorm:"primaryKey;autoIncrement:false"`
 		UpdatedAt     time.Time
@@ -169,6 +172,7 @@ type (
 		ModelID       int64
 		EffortID      int64
 		TurnStartedAt *time.Time
+		Heard         bool `gorm:"not null;default:false"`
 		CarryOns      int `gorm:"not null;default:0"`
 		CarriedOnAt   *time.Time
 	}

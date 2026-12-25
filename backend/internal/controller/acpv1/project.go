@@ -420,13 +420,14 @@ func (e *engineV1) runTurn(d delivery) {
 	if err := e.ws.MarkTaskOngoing(e.ctx, e.linkID, d.taskID); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", d.taskID).Msg("acp v1: could not mark the task ongoing; prompting anyway")
 	}
+	e.setUnheard(s, d.cut == nil || fresh || !d.cut.Heard)
 	switch {
 	case d.cut == nil:
 		e.markTurn(d.taskID, d.at)
 	case fresh:
 		d.content = fmt.Sprintf(carryOnAfreshPrompt, b62(d.taskID))
 	default:
-		d.content, d.attachments = e.carryOnContent(*d.cut)
+		d.content, d.attachments = e.carryOnContent(*d.cut, d.at)
 	}
 	// Every turn's start is marked on the footer its end revises: one the
 	// person did not start with a message is otherwise invisible to the
@@ -515,13 +516,34 @@ func (e *engineV1) carryOnWait(t agentlink.CutTurn) time.Duration {
 	return wait - time.Since(t.CarriedOnAt)
 }
 
+// setUnheard says whether the first thing the agent answers in the turn about
+// to start is to be recorded.
+func (e *engineV1) setUnheard(s *session, unheard bool) {
+	e.mu.Lock()
+	s.unheard = unheard && e.keepsSessions()
+	e.mu.Unlock()
+}
+
+// heard records the first thing the agent answers in a turn: only then does
+// its session surely hold what the turn was started with.
+func (e *engineV1) heard(s *session) {
+	e.mu.Lock()
+	first, taskID := s.unheard, s.taskID
+	s.unheard = false
+	e.mu.Unlock()
+	if first {
+		e.ws.MarkAgentHeard(e.ctx, taskID)
+	}
+}
+
 // carryOnContent is the prompt that carries t on in its own session, with the
 // files that go with it: what the person wrote from when the cut turn's
-// message was handed over until this link was there to be handed the next.
-func (e *engineV1) carryOnContent(t agentlink.CutTurn) (string, []agentlink.Attachment) {
-	e.mu.Lock()
-	until := e.attachedAt
-	e.mu.Unlock()
+// message was handed over until this carry-on was queued: one from then on is
+// queued behind it.
+func (e *engineV1) carryOnContent(t agentlink.CutTurn, until time.Time) (string, []agentlink.Attachment) {
+	if !t.Heard {
+		return fmt.Sprintf(carryOnUnreadPrompt, b62(t.TaskID)), nil
+	}
 	missed, err := e.ws.MissedMessages(e.ctx, t.TaskID, t.StartedAt, until)
 	if err != nil {
 		zlog.Warn().Err(err).Int64("task_id", t.TaskID).Msg("acp v1: could not read what was written while the agent was away; it is told to read the task")
@@ -731,6 +753,10 @@ func (e *engineV1) applyUpdate(n sessionNotification) {
 	kind := kindOf(n.Update)
 	if e.replayed(s, kind) {
 		return
+	}
+	switch kind {
+	case "agent_message_chunk", "agent_thought_chunk", "tool_call":
+		e.heard(s)
 	}
 	switch kind {
 	case "agent_message_chunk":

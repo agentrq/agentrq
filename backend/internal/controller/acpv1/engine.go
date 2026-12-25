@@ -115,7 +115,6 @@ type engineV1 struct {
 	preferredMode   string // the mode last picked, which new sessions are put in
 	commands        *agentlink.CommandsReport
 	attached        bool
-	attachedAt      time.Time                          // a message from then on is handed to the link
 	permissions     map[string]*pendingPermission      // by request id
 	urlQuestions    map[string]context.CancelCauseFunc // url questions still open, by elicitation id
 	stderr          []string
@@ -260,7 +259,7 @@ func (e *engineV1) loginRequired() error {
 func (e *engineV1) attach() {
 	e.ws.AttachAgentLink(e.link)
 	e.mu.Lock()
-	e.attached, e.attachedAt = true, time.Now()
+	e.attached = true
 	idle, commands := e.idle, e.commands
 	var own []agentlink.Command
 	if commands == nil {

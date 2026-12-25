@@ -106,13 +106,17 @@ func TestAgentSessionStoreTurns(t *testing.T) {
 	if err := s.SetTurn(ctx, 101, started); err != nil {
 		t.Fatal(err)
 	}
+	repo.EXPECT().SetTaskAgentHeard(ctx, int64(101), memParent, memUser).Return(nil)
+	if err := s.SetHeard(ctx, 101); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.SetTurn(ctx, 101, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC()
-	repo.EXPECT().ListCutTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]model.TaskAgentSession{{ID: 101, TurnStartedAt: &started}, {ID: 102, TurnStartedAt: &started, CarryOns: 2, CarriedOnAt: &at}}, nil)
+	repo.EXPECT().ListCutTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]model.TaskAgentSession{{ID: 101, TurnStartedAt: &started}, {ID: 102, TurnStartedAt: &started, Heard: true, CarryOns: 2, CarriedOnAt: &at}}, nil)
 	cut, err := s.CutTurns(ctx, "claude-acp")
-	if want := []agentlink.CutTurn{{TaskID: 101, StartedAt: started}, {TaskID: 102, StartedAt: started, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
+	if want := []agentlink.CutTurn{{TaskID: 101, StartedAt: started}, {TaskID: 102, StartedAt: started, Heard: true, CarryOns: 2, CarriedOnAt: at}}; err != nil || !slices.Equal(cut, want) {
 		t.Fatalf("CutTurns = %v, %v; want %v", cut, err, want)
 	}
 	repo.EXPECT().StartTaskAgentCarryOn(ctx, int64(102), memParent, memUser, 2, at).Return(true, nil)

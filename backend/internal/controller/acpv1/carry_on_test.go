@@ -90,11 +90,11 @@ func TestCarryOn(t *testing.T) {
 	})
 }
 
-// cutOff is one cut turn per task, none carried on yet.
+// cutOff is one cut turn per task, heard in and none carried on yet.
 func cutOff(taskIDs ...int64) []agentlink.CutTurn {
 	var cut []agentlink.CutTurn
 	for _, id := range taskIDs {
-		cut = append(cut, agentlink.CutTurn{TaskID: id})
+		cut = append(cut, agentlink.CutTurn{TaskID: id, Heard: true})
 	}
 	return cut
 }
@@ -166,7 +166,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 		a, _ := carriedOn(t, rec)
 		a.hub.CloseAccount("user-1", "the account moved to another instance")
 		rec.read(func() {
-			want := []agentlink.CutTurn{{TaskID: 42, CarryOns: 1, CarriedOnAt: rec.cut[0].CarriedOnAt}, {TaskID: 43}}
+			want := []agentlink.CutTurn{{TaskID: 42, Heard: true, CarryOns: 1, CarriedOnAt: rec.cut[0].CarriedOnAt}, {TaskID: 43, Heard: true}}
 			if !slices.Equal(rec.cut, want) {
 				t.Fatalf("still cut %+v, want %+v", rec.cut, want)
 			}
@@ -198,7 +198,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 	})
 
 	t.Run("one cut off by a move too often waits as well, and says why", func(t *testing.T) {
-		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, CarryOns: quickCarryOns, CarriedOnAt: time.Now().Add(-2 * time.Hour)}}, kept: keptOld()}
+		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, Heard: true, CarryOns: quickCarryOns, CarriedOnAt: time.Now().Add(-2 * time.Hour)}}, kept: keptOld()}
 		a, _ := carriedOn(t, rec) // the last one was long ago
 		a.hub.CloseAccount("user-1", "the account moved to another instance")
 		rec.read(func() {
@@ -210,7 +210,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 
 	t.Run("a message meanwhile goes on with the task, and nothing is carried on after it", func(t *testing.T) {
 		shrink(t, &carryOnWaits, []time.Duration{200 * time.Millisecond})
-		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, CarryOns: quickCarryOns, CarriedOnAt: time.Now()}}, kept: keptOld()}
+		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, Heard: true, CarryOns: quickCarryOns, CarriedOnAt: time.Now()}}, kept: keptOld()}
 		a := back(t, rec)
 		l := rec.link(t)
 		l.DeliverTask(context.Background(), 42, "go on")
@@ -244,7 +244,7 @@ func TestCarryOnAfterEveryCut(t *testing.T) {
 	t.Run("a message that ends with no turn does not replace the carrying on", func(t *testing.T) {
 		shrink(t, &carryOnWaits, []time.Duration{100 * time.Millisecond})
 		shrink(t, &carryOnLook, 50*time.Millisecond)
-		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, CarryOns: quickCarryOns, CarriedOnAt: time.Now()}}, kept: keptOld()}
+		rec := &recorder{cut: []agentlink.CutTurn{{TaskID: 42, Heard: true, CarryOns: quickCarryOns, CarriedOnAt: time.Now()}}, kept: keptOld()}
 		a := startAgent(t, rec)
 		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
 		a.fail(a.expect("session/new"), codeInternalError, "no disk")
@@ -334,7 +334,7 @@ func TestCarryOnWithWhatWasMissed(t *testing.T) {
 	started := time.Now().Add(-time.Hour)
 	resumed := func(t *testing.T, rec *recorder) promptRequest {
 		t.Helper()
-		rec.cut, rec.kept = []agentlink.CutTurn{{TaskID: 42, StartedAt: started}}, keptOld()
+		rec.cut, rec.kept = []agentlink.CutTurn{{TaskID: 42, StartedAt: started, Heard: true}}, keptOld()
 		a := back(t, rec)
 		a.answer(a.expect("session/resume"), `{}`)
 		var p promptRequest
@@ -354,7 +354,7 @@ func TestCarryOnWithWhatWasMissed(t *testing.T) {
 		}
 		rec.read(func() {
 			if !rec.missedAfter.Equal(started) || rec.missedUntil.Before(before) || rec.missedUntil.After(time.Now()) {
-				t.Fatalf("asked for %v to %v, want from the turn's start until the link was there", rec.missedAfter, rec.missedUntil)
+				t.Fatalf("asked for %v to %v, want from the turn's start until the carry-on was queued", rec.missedAfter, rec.missedUntil)
 			}
 		})
 	})
@@ -385,5 +385,54 @@ func TestTurnIsMarkedFromItsHandOver(t *testing.T) {
 		if len(rec.cut) != 1 || rec.cut[0].TaskID != 43 || rec.cut[0].StartedAt.After(handed) {
 			t.Fatalf("marked %+v, want 43 from before %v", rec.cut, handed)
 		}
+	})
+}
+
+// An agent that answered nothing may not have what the turn was started with,
+// so it reads the task; one that did is heard once a turn.
+func TestCarryOnUntilTheAgentIsHeard(t *testing.T) {
+	unread := fmt.Sprintf(carryOnUnreadPrompt, b62(42))
+
+	t.Run("a prompt cut off before any answer", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"old-1"}`)
+		l.DeliverTask(context.Background(), 42, "now do Y")
+		a.expect("session/prompt")
+		a.hub.CloseAccount("user-1", "the account moved to another instance")
+		rec.wait(t, func() bool { return len(rec.detached) == 1 })
+
+		a = back(t, rec)
+		a.answer(a.expect("session/resume"), `{}`)
+		a.expectPrompt("old-1", unread)
+		a.chunk("old-1", "agent_thought_chunk", "Reading the task.")
+		a.chunk("old-1", "agent_message_chunk", "On it.")
+		rec.wait(t, func() bool { return len(rec.heard) == 1 })
+		a.hub.CloseAccount("user-1", "the account moved to another instance")
+		rec.wait(t, func() bool { return len(rec.detached) == 2 })
+
+		a = back(t, rec)
+		a.answer(a.expect("session/resume"), `{}`)
+		a.expectPrompt("old-1", carryOnAlone)
+		rec.read(func() {
+			if !slices.Equal(rec.heard, []int64{42}) {
+				t.Fatalf("heard %v, want task 42 once", rec.heard)
+			}
+		})
+	})
+
+	t.Run("a new session cut off before it answered", func(t *testing.T) {
+		rec := &recorder{cut: cutOff(42), kept: keptOld()}
+		a := back(t, rec)
+		a.fail(a.expect("session/resume"), codeNotFound, "session not found")
+		a.expectPrompt("idle-1", fmt.Sprintf(carryOnAfreshPrompt, b62(42)))
+		a.hub.CloseAccount("user-1", "the account moved to another instance")
+		rec.wait(t, func() bool { return len(rec.detached) == 1 })
+
+		a = startAgent(t, rec)
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-2"}`)
+		a.answer(a.expect("session/resume"), `{}`)
+		a.expectPrompt("idle-1", unread)
 	})
 }

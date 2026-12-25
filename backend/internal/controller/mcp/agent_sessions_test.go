@@ -81,6 +81,11 @@ func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, at time.Time) er
 	return nil
 }
 
+func (f *fakeSessions) SetHeard(_ context.Context, taskID int64) error {
+	f.turns = append(f.turns, fmt.Sprintf("%d|heard", taskID))
+	return f.fail
+}
+
 func (f *fakeSessions) CutTurns(_ context.Context, agent string) ([]agentlink.CutTurn, error) {
 	f.asked = agent
 	return f.cut, f.fail
@@ -182,6 +187,7 @@ func TestAgentTurnMarks(t *testing.T) {
 	t.Run("with no store, nothing is marked and nothing was cut", func(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.MarkAgentTurn(ctx, 1, time.Now())
+		ps.MarkAgentHeard(ctx, 1)
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
@@ -217,8 +223,9 @@ func TestAgentTurnMarks(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
 		ps.MarkAgentTurn(ctx, 1, time.Now())
+		ps.MarkAgentHeard(ctx, 1)
 		ps.MarkAgentTurn(ctx, 1, time.Time{})
-		if !slices.Equal(store.turns, []string{"1|true", "1|false"}) {
+		if !slices.Equal(store.turns, []string{"1|true", "1|heard", "1|false"}) {
 			t.Fatalf("marked %q, want started then ended", store.turns)
 		}
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); !slices.Equal(ids, cutTasks(7, 9)) || store.asked != "claude-acp" {
@@ -231,6 +238,7 @@ func TestAgentTurnMarks(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
 		ps.MarkAgentTurn(ctx, 1, time.Now())
+		ps.MarkAgentHeard(ctx, 1)
 		if ids, _ := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); len(ids) != 0 {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
@@ -292,33 +300,63 @@ func TestStatusCheckLeavesACutTurnToItsCarryOn(t *testing.T) {
 	}
 }
 
-// What was missed is what a person wrote while the agent was away: not its own
-// messages, nor those handed over before or after.
+// What was missed is what a person wrote since the turn's own message, as the
+// agent is told of it live.
 func TestMissedMessages(t *testing.T) {
 	ctx := context.Background()
 	at := time.Now()
-	ps := &WorkspaceServer{getTask: func(_ context.Context, id int64) (entity.Task, error) {
-		return entity.Task{ID: id, Messages: []entity.Message{
-			{ID: 6, Sender: "human", Text: "after it was back", CreatedAt: at.Add(3 * time.Minute)},
-			{ID: 5, Sender: "slack", CreatedAt: at.Add(2 * time.Minute), Attachments: []entity.Attachment{{ID: "f1", Filename: "a.png", MimeType: "image/png", URL: "https://files/a.png"}, {ID: "f2", Filename: "b.txt", MimeType: "text/plain"}}},
-			{ID: 4, Sender: "human", Text: "stop using X", CreatedAt: at.Add(time.Minute)},
-			{ID: 3, Sender: "agent", Text: "working", CreatedAt: at.Add(time.Second)},
-			{ID: 2, Sender: "human", Text: "the turn's own", CreatedAt: at},
-		}}, nil
-	}}
-	got, err := ps.MissedMessages(ctx, 42, at, at.Add(2*time.Minute))
-	want := []agentlink.Message{
-		{Text: "stop using X"},
-		{Text: "\nAttachments:\n  - id=f1 name=a.png type=image/png url=https://files/a.png\n  - id=f2 name=b.txt type=text/plain",
-			Attachments: []agentlink.Attachment{{Name: "a.png", MimeType: "image/png", URL: "https://files/a.png"}}},
+	person := func(id int64, text string, d time.Duration) entity.Message {
+		return entity.Message{ID: id, Sender: "human", Text: text, CreatedAt: at.Add(d)}
 	}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("MissedMessages = %+v, %v; want %+v", got, err, want)
+	agent := func(id int64, d time.Duration) entity.Message {
+		return entity.Message{ID: id, Sender: "agent", Text: "working", CreatedAt: at.Add(d)}
+	}
+	files := entity.Message{ID: 9, Sender: "slack", CreatedAt: at.Add(time.Minute), Attachments: []entity.Attachment{
+		{ID: "f1", Filename: "a.png", MimeType: "image/png", URL: "https://files/a.png"}, {ID: "f2", Filename: "b.txt", MimeType: "text/plain"}}}
+	click := person(9, "Submit", time.Minute)
+	click.MetadataJSON = []byte(`{"a2uiAction":{"name":"send","context":{"env":"prod"}}}`)
+
+	for name, c := range map[string]struct {
+		msgs []entity.Message
+		want []agentlink.Message
+	}{
+		"nothing but the turn's own message":        {msgs: []entity.Message{person(1, "older", -time.Hour), agent(2, -time.Minute), person(3, "go", -time.Millisecond), agent(4, time.Second)}},
+		"nothing in a turn the task itself started": {msgs: []entity.Message{agent(1, time.Second)}},
+		"what came later, but not what is handed over after": {
+			msgs: []entity.Message{person(9, "queued behind", 3*time.Minute), person(4, "stop using X", time.Minute), agent(3, time.Second), person(2, "go", -time.Millisecond)},
+			want: []agentlink.Message{{Text: "stop using X"}},
+		},
+		"what came later in a turn the task itself started": {
+			msgs: []entity.Message{agent(1, time.Second), person(2, "stop using X", time.Minute)},
+			want: []agentlink.Message{{Text: "stop using X"}},
+		},
+		"one written while the turn's own was handed over, with it": {
+			msgs: []entity.Message{agent(1, -time.Minute), person(2, "go", -60*time.Millisecond), person(3, "not X", -30*time.Millisecond), agent(4, time.Second)},
+			want: []agentlink.Message{{Text: "go"}, {Text: "not X"}},
+		},
+		"files": {
+			msgs: []entity.Message{files},
+			want: []agentlink.Message{{Text: "\nAttachments:\n  - id=f1 name=a.png type=image/png url=https://files/a.png\n  - id=f2 name=b.txt type=text/plain",
+				Attachments: []agentlink.Attachment{{Name: "a.png", MimeType: "image/png", URL: "https://files/a.png"}}}},
+		},
+		"a click on a card, with what was entered": {
+			msgs: []entity.Message{click},
+			want: []agentlink.Message{{Text: "Submit\n[A2UI action] {\"name\":\"send\",\"context\":{\"env\":\"prod\"}}"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ps := &WorkspaceServer{getTask: func(_ context.Context, id int64) (entity.Task, error) {
+				return entity.Task{ID: id, Messages: c.msgs}, nil
+			}}
+			if got, err := ps.MissedMessages(ctx, 42, at, at.Add(2*time.Minute)); err != nil || !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("MissedMessages = %+v, %v; want %+v", got, err, c.want)
+			}
+		})
 	}
 
-	ps.getTask = func(context.Context, int64) (entity.Task, error) {
+	ps := &WorkspaceServer{getTask: func(context.Context, int64) (entity.Task, error) {
 		return entity.Task{}, errors.New("database unavailable")
-	}
+	}}
 	if _, err := ps.MissedMessages(ctx, 42, at, at); err == nil {
 		t.Fatal("an unreadable task was taken for nothing missed")
 	}

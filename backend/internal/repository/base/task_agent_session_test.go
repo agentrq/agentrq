@@ -364,3 +364,55 @@ func assign(t *testing.T, db *gorm.DB, to string) {
 		t.Fatal(err)
 	}
 }
+
+// A turn is unheard until the agent answers in it, and again for another turn
+// or another session.
+func TestTaskAgentHeard(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo)
+			now := time.Now().UTC()
+			save := func(sessionID string) {
+				t.Helper()
+				if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: dtTaskID, UpdatedAt: now, AgentID: 11, SessionID: sessionID}, dtWorkspaceID, dtUserID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			turn := func(at *time.Time) {
+				t.Helper()
+				if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			hear := func(userID int64) {
+				t.Helper()
+				if err := repo.SetTaskAgentHeard(ctx, dtTaskID, dtWorkspaceID, userID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			heard := func(want bool, why string) {
+				t.Helper()
+				if got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID); err != nil || got.Heard != want {
+					t.Fatalf("%s: heard = %v, %v; want %v", why, got.Heard, err, want)
+				}
+			}
+			save("s-1")
+			hear(dtUserID)
+			heard(false, "no turn runs")
+			turn(&now)
+			hear(dtUserID + 1)
+			heard(false, "another user's task")
+			hear(dtUserID)
+			heard(true, "the agent answered")
+			save("s-1")
+			heard(true, "the same session saved again")
+			save("s-2")
+			heard(false, "another session")
+			hear(dtUserID)
+			turn(&now)
+			heard(false, "another turn")
+		})
+	}
+}
