@@ -8,6 +8,7 @@ package appconfigs
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -20,6 +21,10 @@ import (
 type Repository interface {
 	// List is every block of the config, by key.
 	List(ctx context.Context) ([]model.AppConfiguration, error)
+	// Change writes the blocks change makes of the config as it is, one
+	// caller at a time: another instance's waits, and then sees these. It
+	// adds no version to the history, so only a start calls it.
+	Change(ctx context.Context, change func(current []model.AppConfiguration) ([]model.AppConfiguration, error)) error
 	// Replace writes the changed blocks and adds replaced to the history as
 	// its next version, keeping the newest keep. It writes nothing and
 	// reports false when the config is no longer current, as List gave it.
@@ -51,6 +56,37 @@ func list(tx *gorm.DB) ([]model.AppConfiguration, error) {
 
 func (r *repository) List(ctx context.Context) ([]model.AppConfiguration, error) {
 	return list(r.conn(ctx))
+}
+
+// changeLockKey is the Postgres advisory lock Change holds. It must never
+// change: instances of two releases have to agree on it.
+const changeLockKey int64 = 0x61707063666773 // "appcfgs"
+
+func (r *repository) Change(ctx context.Context, change func(current []model.AppConfiguration) ([]model.AppConfiguration, error)) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// Row locks alone would miss the rows another instance is adding.
+		// SQLite lets one writer in at a time already.
+		if tx.Name() == "postgres" {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", changeLockKey).Error; err != nil {
+				return fmt.Errorf("take the config lock: %w", err)
+			}
+		}
+		// An admin's save waits for these, in Replace.
+		rows, err := list(tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}))
+		if err != nil {
+			return fmt.Errorf("read config: %w", err)
+		}
+		changed, err := change(rows)
+		if err != nil {
+			return err
+		}
+		for _, row := range changed {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+				return fmt.Errorf("store config %s: %w", row.ConfigKey, err)
+			}
+		}
+		return nil
+	})
 }
 
 func (r *repository) Replace(ctx context.Context, current, changed []model.AppConfiguration, replaced model.AppConfigurationHistory, keep int64) (bool, error) {

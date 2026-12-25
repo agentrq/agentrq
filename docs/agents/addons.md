@@ -18,6 +18,11 @@ are in agentrq-pro.
 - **Its tables are migrated whether it is on or not**, so turning it on needs
   no migration, and are named `addon_<name>_<plural>`: `Register` refuses any
   other, at start.
+- **What it `Adopts` is its own only once a server listened with it built**
+  (`recordAddOnsOn`), not when `enabled` is saved: an unlicensed add-on, or a
+  start that failed, left sign-in on the old settings, which must still count.
+- **The login page's `signIn` slot never asks which add-ons are on**: that
+  list is the signed-in user's. `offered` reads `/auth/config` instead.
 - **Build runs only when it is on**, at start: the config is read once, so
   turning one on or off takes a restart, like any other block. **Start runs
   last in `New`**: an earlier failure would leave its work running unstopped.

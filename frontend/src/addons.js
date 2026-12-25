@@ -64,6 +64,13 @@
  *   `read(workspaceId, source, name)` reads one, as the workspace's own are.
  * - `panoDocParts`: components drawn on a Pano doc's page, below its
  *   details, given `doc`.
+ * - `signIn`: `{ offered, component }`, its ways to sign in, on the login and
+ *   sign-up pages and never the admins': `offered(config)` says whether it
+ *   has any now, from the server's answer to GET /auth/config, since nobody
+ *   is signed in to ask which add-ons are on; `component` draws its buttons
+ *   after the server's own, given `config`, `redirect` (where to go after,
+ *   checked, or null), `region` (the id signed up in, or undefined) and
+ *   `signUp`.
  * - `adminConfig`: `{ features, sections, help }` for the server config's
  *   blocks: `features` are listed under Features, `sections[block]` is
  *   `{ off, sections: [{ title, help, keys }] }`, `help[path]` a line of help.
@@ -198,6 +205,15 @@ export function memorySources(addOns) {
 /** Their parts of a Pano doc's page. */
 export function panoDocParts(addOns) {
   return addOns.flatMap((a) => a.panoDocParts ?? [])
+}
+
+/**
+ * The ways to sign in that add-ons offer, by the server's sign-in config,
+ * or none while it is unread: `[{ name, component }]`.
+ */
+export function signInOffers(config, all = registeredAddOns()) {
+  if (!config) return []
+  return all.filter((a) => a.signIn?.offered(config)).map((a) => ({ name: a.name, component: a.signIn.component }))
 }
 
 /** Their config blocks for the admin pages: every bundled add-on's. */

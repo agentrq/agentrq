@@ -1,0 +1,254 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package appconfig
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+)
+
+// Two rows beside the blocks, encrypted like them, which are no block: they
+// are never laid over the config nor listed.
+const (
+	// setAsideKey holds the settings yaml no longer has, by block, as they
+	// were last stored.
+	setAsideKey = "_setAside"
+	// adoptedKey holds, by add-on's block and the setting's path in it, how
+	// far each adoption is.
+	adoptedKey = "_adopted"
+)
+
+// Adoption is a setting an add-on's block takes over from another block.
+type Adoption struct {
+	// From is the setting's path in FromBlock, To its path in Block.
+	FromBlock string
+	From      []string
+	Block     string
+	To        []string
+}
+
+// adopted is how far an adoption is: Copied is the value last taken over,
+// which tells an admin's edit from it; with Own, the add-on has been on, and
+// its block is never written again.
+type adopted struct {
+	Copied any  `json:"copied,omitempty"`
+	Own    bool `json:"own,omitempty"`
+}
+
+// adopt brings each setting an add-on takes over, and has not made its own,
+// up to its source in blocks or, where the server no longer has it, in aside.
+// was are the add-ons' blocks as they were stored, yaml as yaml has them. It
+// reports the adoptions that changed a block.
+func (c *controller) adopt(blocks, aside, was, yaml map[string]map[string]any, state map[string]map[string]adopted) []Adoption {
+	var moved []Adoption
+	for _, a := range c.adopts {
+		to := strings.Join(a.To, ".")
+		st, known := state[a.Block][to]
+		src, ok := source(blocks[a.FromBlock], aside[a.FromBlock], a.From)
+		if st.Own || !ok {
+			continue
+		}
+		def, _ := at(yaml[a.Block], a.To)
+		untouched := def
+		if known {
+			untouched = fit(st.Copied, def)
+		}
+		// A value that is neither yaml's nor the one copied is an admin's.
+		if cur, ok := at(was[a.Block], a.To); ok && !same(fit(cur, def), untouched) {
+			continue
+		}
+		src = fit(src, def)
+		if cur, _ := at(blocks[a.Block], a.To); !same(cur, src) {
+			moved = append(moved, a)
+		}
+		blocks[a.Block] = put(blocks[a.Block], a.To, src)
+		if state[a.Block] == nil {
+			state[a.Block] = map[string]adopted{}
+		}
+		state[a.Block][to] = adopted{Copied: src}
+	}
+	return moved
+}
+
+// AddOnsOn makes the settings the add-ons reading blocks took over their own.
+func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
+	on := slices.DeleteFunc(slices.Clone(c.adopts), func(a Adoption) bool { return !slices.Contains(blocks, a.Block) })
+	if len(on) == 0 {
+		return nil
+	}
+	return c.repo.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
+		stored, err := c.decrypt(rows)
+		if err != nil {
+			return nil, err
+		}
+		state, err := adoptions(stored)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range on {
+			if state[a.Block] == nil {
+				state[a.Block] = map[string]adopted{}
+			}
+			state[a.Block][strings.Join(a.To, ".")] = adopted{Own: true}
+		}
+		return c.changedRow(nil, stored, adoptedKey, state), nil
+	})
+}
+
+// adoptions reads the adoptedKey row.
+func adoptions(stored map[string][]byte) (map[string]map[string]adopted, error) {
+	state := map[string]map[string]adopted{}
+	raw, ok := stored[adoptedKey]
+	if !ok {
+		return state, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&state); err != nil {
+		return nil, fmt.Errorf("config %s: %w", adoptedKey, err)
+	}
+	return state, nil
+}
+
+// setAside is kept, the settings of a block set aside so far, with those
+// stored has and yaml no longer does. A setting nobody filled in never takes
+// the place of one kept: an older release, run in between, stores it empty.
+func setAside(kept, stored, yaml map[string]any) map[string]any {
+	out := maps.Clone(kept)
+	if out == nil {
+		out = map[string]any{}
+	}
+	for k, sv := range stored {
+		yv, inYAML := yaml[k]
+		if !inYAML {
+			if old, ok := out[k]; !ok || !unset(sv) || unset(old) {
+				out[k] = fill(sv, old)
+			}
+			continue
+		}
+		sg, sIsGroup := sv.(map[string]any)
+		yg, yIsGroup := yv.(map[string]any)
+		if sIsGroup && yIsGroup {
+			old, _ := out[k].(map[string]any)
+			if sub := setAside(old, sg, yg); len(sub) > 0 {
+				out[k] = sub
+			}
+		}
+	}
+	return out
+}
+
+// source is the setting at path: the block's, a group with what was set
+// aside of it, or else the one set aside.
+func source(block, aside map[string]any, path []string) (any, bool) {
+	live, isLive := at(block, path)
+	old, isAside := at(aside, path)
+	if !isLive {
+		return old, isAside
+	}
+	return fill(live, old), true
+}
+
+// fill is v and, when both are groups, the settings of old it lacks.
+func fill(v, old any) any {
+	group, ok := v.(map[string]any)
+	oldGroup, oldOK := old.(map[string]any)
+	if !ok || !oldOK {
+		return v
+	}
+	out := maps.Clone(oldGroup)
+	for k, item := range group {
+		out[k] = fill(item, oldGroup[k])
+	}
+	return out
+}
+
+// fit is v with the settings def, yaml's value for it, has.
+func fit(v, def any) any {
+	group, ok := v.(map[string]any)
+	defGroup, defOK := def.(map[string]any)
+	if !ok || !defOK {
+		return v
+	}
+	return reconcile(group, defGroup)
+}
+
+// same is whether two settings hold the same values, those not filled in
+// alike: the admin page saves "" where yaml has null.
+func same(a, b any) bool {
+	if unset(a) && unset(b) {
+		return true
+	}
+	ag, aIsGroup := a.(map[string]any)
+	bg, bIsGroup := b.(map[string]any)
+	if !aIsGroup || !bIsGroup {
+		aj, _ := json.Marshal(a)
+		bj, _ := json.Marshal(b)
+		return bytes.Equal(aj, bj)
+	}
+	for k := range ag {
+		if !same(ag[k], bg[k]) {
+			return false
+		}
+	}
+	for k := range bg {
+		if _, ok := ag[k]; !ok && !unset(bg[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+// unset is a setting nobody filled in: null, "", or a list or group with
+// nothing in it. false and 0 are values.
+func unset(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	case []any:
+		return len(v) == 0
+	case map[string]any:
+		for _, item := range v {
+			if !unset(item) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// at is the setting at path in a block.
+func at(block map[string]any, path []string) (any, bool) {
+	v, ok := block[path[0]]
+	if len(path) == 1 || !ok {
+		return v, ok
+	}
+	group, _ := v.(map[string]any)
+	return at(group, path[1:])
+}
+
+// put is the block with v at path; the block itself stays as it is.
+func put(block map[string]any, path []string, v any) map[string]any {
+	out := maps.Clone(block)
+	if out == nil {
+		out = map[string]any{}
+	}
+	if len(path) > 1 {
+		group, _ := out[path[0]].(map[string]any)
+		v = put(group, path[1:], v)
+	}
+	out[path[0]] = v
+	return out
+}

@@ -198,3 +198,32 @@ func TestRefusal(t *testing.T) {
 		t.Errorf("%v = %+v", err, r)
 	}
 }
+
+// An adoption names a setting of another block, and one of the add-on's
+// defaults that nothing else goes to.
+func TestRegisterChecksAdoptions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		adopts []Adoption
+		want   string
+	}{
+		"fine":             {[]Adoption{{"auth", "google", "google"}, {"auth", "a.b", "more.b"}, {"auth", "a.c", "more.c"}}, ""},
+		"no block":         {[]Adoption{{"", "google", "google"}}, "names no setting"},
+		"no path":          {[]Adoption{{"auth", "", "google"}}, "names no setting"},
+		"half a path":      {[]Adoption{{"auth", "google.", "google"}}, "names no setting"},
+		"its own block":    {[]Adoption{{"notes", "google", "google"}}, "from its own block"},
+		"enabled":          {[]Adoption{{"auth", "google", "enabled"}}, "an admin turns it on"},
+		"no such setting":  {[]Adoption{{"auth", "google", "gogle"}}, `as "gogle", which its defaults do not have`},
+		"none in a value":  {[]Adoption{{"auth", "google", "google.id"}}, "which its defaults do not have"},
+		"nowhere":          {[]Adoption{{"auth", "google", ""}}, "which its defaults do not have"},
+		"two in one":       {[]Adoption{{"auth", "google", "google"}, {"auth", "github", "google"}}, "two settings as google and google"},
+		"one in the other": {[]Adoption{{"auth", "google", "more.b"}, {"auth", "github", "more"}}, "two settings as more.b and more"},
+	} {
+		a := valid()
+		a.Defaults = []byte("enabled: false\ngoogle: x\nmore:\n  b: 1\n  c: 2\n")
+		a.Adopts = tc.adopts
+		err := check(a, nil)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

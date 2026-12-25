@@ -49,8 +49,18 @@ export const board = {
   itemPlace: (c) => c.boardName,
 }
 
+// Its one way to sign in, offered while the server's config names it.
+export const BoardSignIn = defineComponent({
+  props: { config: Object, redirect: String, region: String, signUp: Boolean },
+  setup: (props) => () => h('a', {
+    'data-test': 'board-sign-in', href: `/api/v1/auth/boards/${props.config.boards}/login`,
+    'data-redirect': props.redirect, 'data-region': props.region, 'data-sign-up': String(props.signUp),
+  }, 'Continue with Boards'),
+})
+
 export const boards = {
   name: 'boards',
+  signIn: { offered: (config) => !!config.boards, component: BoardSignIn },
   api: {
     listBoards: (teamId) => Promise.resolve({ teamId, boards: [] }),
   },

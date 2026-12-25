@@ -19,7 +19,6 @@ import (
 	"strings"
 
 	zlog "github.com/rs/zerolog/log"
-	"gorm.io/gorm/clause"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -67,8 +66,12 @@ type (
 	// Controller reads and writes the stored config.
 	Controller interface {
 		// Load seeds every block the database lacks from the yaml config,
-		// and returns that config with the stored blocks laid over it.
+		// brings the others and the settings add-ons adopt up to date, and
+		// returns that config with the stored blocks laid over it.
 		Load(ctx context.Context) (config.Service, error)
+		// AddOnsOn records that the server runs with the add-ons reading
+		// blocks on: from here on Load leaves what they adopted as it is.
+		AddOnsOn(ctx context.Context, blocks []string) error
 		List(ctx context.Context) ([]entity.AppConfiguration, error)
 		// Update replaces a block, once the config it makes passes Check. The
 		// config it replaces is kept in the history.
@@ -90,6 +93,8 @@ type (
 		Check func(config.Service) error
 		// AddOns are the add-ons' blocks, by key.
 		AddOns map[string]entity.AppConfigurationAddOn
+		// Adopts are the settings the add-ons take over, in or out of use.
+		Adopts []Adoption
 		// AppURL, if set, is the web app's address under a config.
 		AppURL func(config.Service) string
 		// SignInURLs, if set, are the web app's addresses a sign-in finishes
@@ -111,6 +116,7 @@ type (
 		key    string
 		check  func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
+		adopts []Adoption
 		appURL func(config.Service) string
 		signIn func(config.Service) []string
 		defURL func(config.Service) (string, bool)
@@ -123,7 +129,7 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
+	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, adopts: p.Adopts, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -142,42 +148,104 @@ func (c *controller) yamlBlock(key string) (map[string]any, error) {
 }
 
 func (c *controller) Load(ctx context.Context) (config.Service, error) {
+	var logs []func()
+	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) (changed []model.AppConfiguration, err error) {
+		changed, logs, err = c.upToDate(rows)
+		return changed, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, log := range logs {
+		log()
+	}
 	_, stored, err := c.stored(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, key := range c.keys() {
-		block, err := c.yamlBlock(key)
-		if err != nil {
-			return nil, err
+	return config.Overlay(c.base, stored)
+}
+
+// upToDate is the rows that bring the stored config up to date with yaml,
+// and the log lines to write once they are stored. A block not stored yet is
+// yaml's. A stored one takes the settings added to yaml since and gives up
+// the ones removed, so the admin page shows exactly the settings the server
+// reads; those removed are set aside, for an add-on that adopts them.
+func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfiguration, []func(), error) {
+	stored, err := c.decrypt(rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	state, err := adoptions(stored)
+	if err != nil {
+		return nil, nil, err
+	}
+	aside := map[string]map[string]any{}
+	if raw, ok := stored[setAsideKey]; ok {
+		all, _ := decodeObject(raw)
+		for key, block := range all {
+			aside[key], _ = block.(map[string]any)
 		}
-		if val, ok := stored[key]; ok {
-			// A stored block takes the settings added to yaml since it was
-			// stored and drops the ones removed, so the admin page shows
-			// exactly the settings the server reads.
-			old, _ := decodeObject(val)
-			merged := reconcile(old, block)
-			if next, _ := json.Marshal(merged); bytes.Equal(next, val) {
-				continue
-			}
-			row := c.row(key, merged)
-			if err := c.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
-				return nil, fmt.Errorf("update config %s: %w", key, err)
-			}
-			zlog.Info().Str("block", key).Msg("config: brought the stored block up to date with yaml")
+	}
+
+	keys := c.keys()
+	was, yaml, blocks := map[string]map[string]any{}, map[string]map[string]any{}, map[string]map[string]any{}
+	for key, val := range stored {
+		if key != setAsideKey && key != adoptedKey {
+			was[key], _ = decodeObject(val)
+			blocks[key] = was[key]
+		}
+	}
+	for _, key := range keys {
+		if yaml[key], err = c.yamlBlock(key); err != nil {
+			return nil, nil, err
+		}
+		if _, ok := was[key]; !ok {
+			blocks[key] = yaml[key]
 			continue
 		}
-		row := c.row(key, block)
-		// Instances starting together seed alike; the first row stays.
-		if err := c.db.Conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
-			return nil, fmt.Errorf("seed config %s: %w", key, err)
+		if kept := setAside(aside[key], was[key], yaml[key]); len(kept) > 0 {
+			aside[key] = kept
 		}
-		zlog.Info().Str("block", key).Msg("config: stored the block from yaml and env vars")
+		blocks[key] = reconcile(was[key], yaml[key])
 	}
-	if _, stored, err = c.stored(ctx); err != nil {
-		return nil, err
+	moved := c.adopt(blocks, aside, was, yaml, state)
+
+	var changed []model.AppConfiguration
+	var logs []func()
+	for _, key := range keys {
+		before := len(changed)
+		if changed = c.changedRow(changed, stored, key, blocks[key]); len(changed) == before {
+			continue
+		}
+		msg := "config: stored the block from yaml and env vars"
+		if _, ok := was[key]; ok {
+			msg = "config: brought the stored block up to date with yaml"
+		}
+		logs = append(logs, func() { zlog.Info().Str("block", key).Msg(msg) })
 	}
-	return config.Overlay(c.base, stored)
+	for _, a := range moved {
+		logs = append(logs, func() {
+			zlog.Info().Str("block", a.Block).Str("setting", strings.Join(a.To, ".")).Str("from", a.FromBlock+"."+strings.Join(a.From, ".")).
+				Msg("config: the add-on's block took a setting over")
+		})
+	}
+	if len(aside) > 0 {
+		changed = c.changedRow(changed, stored, setAsideKey, aside)
+	}
+	if len(state) > 0 {
+		changed = c.changedRow(changed, stored, adoptedKey, state)
+	}
+	return changed, logs, nil
+}
+
+// changedRow is changed and, when block differs from the one stored under
+// key, its row.
+func (c *controller) changedRow(changed []model.AppConfiguration, stored map[string][]byte, key string, block any) []model.AppConfiguration {
+	if next, _ := json.Marshal(block); bytes.Equal(next, stored[key]) {
+		return changed
+	}
+	return append(changed, c.row(key, block))
 }
 
 func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error) {
@@ -342,13 +410,16 @@ func mask(block map[string]any) {
 	}
 }
 
-// stored reads every row, and each block in them as decrypt gives it.
+// stored reads every row, and each block in them as decrypt gives it. The
+// rows that are no block are among the rows alone.
 func (c *controller) stored(ctx context.Context) ([]model.AppConfiguration, map[string][]byte, error) {
 	rows, err := c.repo.List(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read config: %w", err)
 	}
 	blocks, err := c.decrypt(rows)
+	delete(blocks, setAsideKey)
+	delete(blocks, adoptedKey)
 	return rows, blocks, err
 }
 
@@ -372,7 +443,7 @@ func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, 
 // row encrypts a block for the table. A block read from yaml or JSON always
 // encodes, and with the key's length checked in New, Encrypt fails only when
 // crypto/rand does, which since Go 1.24 crashes the process instead.
-func (c *controller) row(key string, block map[string]any) model.AppConfiguration {
+func (c *controller) row(key string, block any) model.AppConfiguration {
 	val, _ := json.Marshal(block)
 	cipher, nonce, _ := security.Encrypt(string(val), c.key)
 	return model.AppConfiguration{ConfigKey: key, Val: cipher, Nonce: nonce}
@@ -393,7 +464,7 @@ func decodeObject(raw []byte) (map[string]any, error) {
 }
 
 // reconcile is the stored block with yaml's settings: one only yaml has is
-// added with yaml's value, one yaml no longer has is dropped, and a group is
+// added with yaml's value, one yaml no longer has is left out (setAside), and a group is
 // reconciled alike. Every other stored value is kept.
 func reconcile(stored, yaml map[string]any) map[string]any {
 	out := make(map[string]any, len(yaml))

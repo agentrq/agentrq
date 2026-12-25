@@ -44,6 +44,15 @@ func init() {
   environment as in the server's own yaml. The admin config page shows every
   field in clear except one whose name contains `secret`, `password`,
   `token`, `privateKey` or `apiKey`: name a secret field that way.
+- `Adopts` lists the settings the add-on takes over from another block, each
+  `{Block: "auth", Path: "google", To: "google"}`: a setting or a whole group,
+  to one `Defaults` has. The server copies it at every start, the add-on on or
+  off, so turning the add-on on uses what was in use last. A setting an admin
+  changed in the add-on's block is kept. Once the server has run with the
+  add-on on, the block is the add-on's own and is never copied over again,
+  even while it is off. A setting a release drops is set aside, encrypted, and
+  is adopted from there too: by a server that skipped the releases in between,
+  or that links the add-on later.
 - `Build` runs only when the add-on is on. `Parts` adds routes under the
   signed-in `/api/v1`, after the server's own, so a path the server already
   serves stays the server's; and work started and stopped with the server.
@@ -291,6 +300,14 @@ shell, page modes, its REST calls and the WebMCP tools that mirror them, and
 more. The app shows an add-on only when the server has it on: while it is
 off, a page of it shows what an unknown path does, and none of its parts are
 drawn.
+
+`signIn`, `{ offered, component }`, is its place on the login and sign-up
+pages, after the server's own buttons; the root token form and the admins'
+page stay the server's. Nobody is signed in there, so the app cannot tell
+which add-ons are on: `offered(config)` says whether the add-on has a way in,
+from the server's public answer to `GET /api/v1/auth/config`. `component` is
+given that `config`, `redirect` (where to go after, already checked, or null),
+`region` (the id of the region signed up in, if any) and `signUp`.
 
 The signed-in user (`/auth/user`) carries both lists: `addons`, the add-ons
 the server has on, and `linkedAddons`, every add-on it has, on or off. The

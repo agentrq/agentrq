@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -54,6 +56,32 @@ func addOnBlocks() map[string]entity.AppConfigurationAddOn {
 		}
 	}
 	return out
+}
+
+// addOnAdoptions are the settings the add-ons take over from other blocks.
+func addOnAdoptions() []appconfig.Adoption {
+	var out []appconfig.Adoption
+	for _, a := range addon.Registered() {
+		for _, d := range a.Adopts {
+			out = append(out, appconfig.Adoption{FromBlock: d.Block, From: strings.Split(d.Path, "."), Block: a.Block, To: strings.Split(d.To, ".")})
+		}
+	}
+	return out
+}
+
+// recordAddOnsOn is what records, once the server listens, that it runs with
+// the built add-ons on; nil with no stored config.
+func recordAddOnsOn(ctx context.Context, stored appconfig.Controller, built []builtAddOn) func() error {
+	if stored == nil {
+		return nil
+	}
+	var blocks []string
+	for _, a := range addon.Registered() {
+		if slices.ContainsFunc(built, func(b builtAddOn) bool { return b.name == a.Name }) {
+			blocks = append(blocks, a.Block)
+		}
+	}
+	return func() error { return stored.AddOnsOn(ctx, blocks) }
 }
 
 // addOnModels are the add-ons' tables, migrated whether an add-on is on or

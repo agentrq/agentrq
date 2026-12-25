@@ -79,7 +79,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	regions := regionctrl.New(regionrepo.New(db))
 	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
-		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, Check: check, AddOns: addOnBlocks(), AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
+		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, Check: check, AddOns: addOnBlocks(), Adopts: addOnAdoptions(), AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
 		Saved: func(key string, next config.Service) { licenseSaved(lic, key, next) },
 	})
 	if err == nil {
@@ -113,6 +113,22 @@ func licenseSaved(lic license.Service, key string, next config.Service) {
 	var c license.Config
 	_ = next.Populate("license", &c)
 	lic.Set(context.Background(), c)
+}
+
+// onListening runs each step there is, in order, once the server listens,
+// until one fails.
+func onListening(steps ...func() error) func() error {
+	return func() error {
+		for _, step := range steps {
+			if step == nil {
+				continue
+			}
+			if err := step(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // openMigratedDatabase opens the database and brings its schema up to date.

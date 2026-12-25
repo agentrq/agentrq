@@ -5,11 +5,17 @@
   `auth.secretsEncryptionKey`) only when its row is missing, then lays the rows
   over yaml. A new env var default does nothing on a server already running;
   a new *field* is added to the stored row with its yaml value at the next
-  start, and a field removed from yaml is dropped from it, so the admin page
-  lists exactly what the server reads.
+  start, and a field removed from yaml leaves it, so the admin page lists
+  exactly what the server reads. What leaves is set aside in the `_setAside`
+  row, for an add-on that `Adopts` it: moving a setting without one loses it.
+- **`_setAside` and `_adopted` are rows but no blocks**: `stored` leaves them
+  out, or they would be laid over the config. An empty value never replaces
+  one set aside, since an older release run in between stores it empty.
+- **`Load` runs in `appconfigs.Change`, under one lock**: row locks alone miss
+  the rows another instance is adding, and it would adopt from half a move.
 - **A renamed env var keeps its old name working** (`config.renamedEnv`), and
   two different values stop the start. A renamed *stored* field also needs its
-  rows rewritten before `reconcile`, which drops the old field and its value.
+  rows rewritten before `reconcile`, which sets the old field aside.
 - **A new block or setting needs no admin page work**: it is seeded and shows
   on `/admin/config`, whose forms are built from the stored JSON. A new
   startup check goes in `checkConfig` too, or an admin save can stop the next

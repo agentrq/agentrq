@@ -1131,7 +1131,7 @@ func New(cfg Config) (*App, error) {
 		HTTPPortGuard: func(h http.Handler) http.Handler { return clients.Middleware(floodGuard(h)) },
 		Probes:        map[string]http.Handler{health.LivePath: probes, health.ReadyPath: probes},
 		CertStore:     certStore,
-		Listening:     recordRegion(appCtx, cfg.RegionCtrl),
+		Listening:     onListening(recordRegion(appCtx, cfg.RegionCtrl), recordAddOnsOn(appCtx, cfg.AppConfig, addOns)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server service: %w", err)

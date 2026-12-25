@@ -6,6 +6,7 @@ package appconfigs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -252,3 +253,68 @@ func TestADatabaseErrorIsReturned(t *testing.T) {
 		t.Error("History succeeded")
 	}
 }
+
+// Each caller of Change sees what the one before it wrote, a row only just
+// added too.
+func TestChangesRunOneAfterTheOther(t *testing.T) {
+	onBoth(t, func(t *testing.T, db *gorm.DB) {
+		r, ctx := New(gormConn{db}), context.Background()
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				err := r.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
+					if len(rows) == 0 {
+						time.Sleep(20 * time.Millisecond)
+						return []model.AppConfiguration{smtp("+")}, nil
+					}
+					return []model.AppConfiguration{smtp(rows[0].Val + "+")}, nil
+				})
+				if err != nil {
+					t.Errorf("Change: %v", err)
+				}
+			})
+		}
+		wg.Wait()
+		if rows := mustList(t, r); len(rows) != 1 || rows[0] != smtp("++++++++") {
+			t.Errorf("the config is %+v", rows)
+		}
+		if got := versions(t, r); len(got) != 0 {
+			t.Errorf("versions %v, want none", got)
+		}
+	})
+}
+
+// A change that fails, on its own or at a write, writes nothing.
+func TestAFailedChangeWritesNothing(t *testing.T) {
+	db := sqliteDB(t)
+	r, ctx := New(gormConn{db}), context.Background()
+	refused := errors.New("refused")
+	if err := r.Change(ctx, func([]model.AppConfiguration) ([]model.AppConfiguration, error) { return nil, refused }); err != refused {
+		t.Errorf("Change = %v", err)
+	}
+	if err := db.Exec("CREATE TRIGGER refuse BEFORE INSERT ON _app_configurations WHEN NEW.config_key = 'smtp' BEGIN SELECT RAISE(ABORT, 'refused'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	err := r.Change(ctx, func([]model.AppConfiguration) ([]model.AppConfiguration, error) {
+		return []model.AppConfiguration{{ConfigKey: "app", Val: "x", Nonce: "n"}, smtp("a")}, nil
+	})
+	if err == nil || !strings.HasPrefix(err.Error(), "store config smtp: ") || len(mustList(t, r)) != 0 {
+		t.Errorf("Change = %v, left %+v", err, mustList(t, r))
+	}
+	if err := db.Migrator().DropTable(&model.AppConfiguration{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Change(ctx, nil); err == nil || !strings.HasPrefix(err.Error(), "read config: ") {
+		t.Errorf("Change with no table = %v", err)
+	}
+	// SQLite under Postgres's name has no such lock to take.
+	named := open(t, postgresNamed{sqlite.Open(":memory:")})
+	if err := New(gormConn{named}).Change(ctx, nil); err == nil || !strings.HasPrefix(err.Error(), "take the config lock: ") {
+		t.Errorf("Change with no lock = %v", err)
+	}
+}
+
+// postgresNamed is a SQLite database that calls itself postgres.
+type postgresNamed struct{ gorm.Dialector }
+
+func (postgresNamed) Name() string { return "postgres" }

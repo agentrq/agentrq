@@ -225,8 +225,11 @@ func TestLoadBringsStoredBlocksUpToDate(t *testing.T) {
 			t.Errorf("%s = %s, want %s", k, rows[k], want)
 		}
 	}
-	if writes != 2 {
-		t.Errorf("%d writes, want 2: memory is up to date", writes)
+	if rows[setAsideKey] != `{"auth":{"jwtSecret":"jwt"}}` {
+		t.Errorf("set aside = %s", rows[setAsideKey])
+	}
+	if writes != 3 {
+		t.Errorf("%d writes, want 3, with what was set aside: memory is up to date", writes)
 	}
 	var auth struct {
 		APIJWTSecret string `yaml:"apiJwtSecret"`
@@ -308,7 +311,7 @@ func TestLoadErrors(t *testing.T) {
 		db := testDB(t)
 		db.Callback().Create().Before("gorm:create").Register("refuse", func(tx *gorm.DB) { tx.AddError(errors.New("disk full")) })
 		_, err := newTestController(t, db, testBase(t, baseYAML), nil).Load(ctx)
-		if err == nil || err.Error() != "seed config auth: disk full" {
+		if err == nil || err.Error() != "store config auth: disk full" {
 			t.Fatalf("Load: %v", err)
 		}
 	})
@@ -321,7 +324,7 @@ func TestLoadErrors(t *testing.T) {
 		db.Callback().Create().Before("gorm:create").Register("refuse", func(tx *gorm.DB) { tx.AddError(errors.New("disk full")) })
 		changed := strings.Replace(baseYAML, "  port: 587", "  port: 587\n  from: me", 1)
 		_, err := newTestController(t, db, testBase(t, changed), nil).Load(ctx)
-		if err == nil || err.Error() != "update config smtp: disk full" {
+		if err == nil || err.Error() != "store config smtp: disk full" {
 			t.Fatalf("Load: %v", err)
 		}
 	})
