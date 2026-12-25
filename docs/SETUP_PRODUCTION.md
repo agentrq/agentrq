@@ -384,6 +384,9 @@ any domain that is not on the internet.
 
 ### 1. Disable Root Login
 
+Only while people sign in another way. From the next minor release a server
+without AgentRQ Pro has no other: keep it on there, with a strong token.
+
 Before the first start, make sure in `.env`:
 ```env
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
