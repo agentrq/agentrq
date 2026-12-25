@@ -78,7 +78,8 @@ func (ps *WorkspaceServer) followReply(ctx context.Context, sessID string, taskI
 // offerSessionTask gives a session whose own task is not open one its agent
 // closed, was handed, or replied in once closed: with none, the next request
 // would reach nobody. Never another attached agent's, and the human's only
-// while it is ongoing and the agent has no ongoing one of its own.
+// while it is ongoing or once the agent took it up, and with no ongoing one of
+// the agent's own.
 func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, t entity.Task) {
 	if sessID == "" || !ps.notAnothers(sessID, t) {
 		return
@@ -97,7 +98,7 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 	}
 	if t.Assignee == "human" {
 		own, err := ps.fallbackTask(ctx, sessID)
-		if t.Status != "ongoing" || err != nil && !errors.Is(err, entity.ErrNotFound) ||
+		if t.Status != "ongoing" && !ps.names(sessID, t) || err != nil && !errors.Is(err, entity.ErrNotFound) ||
 			own.Assignee == "agent" && own.Status == "ongoing" && ps.mayRun(ps.sessionClient(sessID), own) {
 			return
 		}
@@ -107,7 +108,7 @@ func (ps *WorkspaceServer) offerSessionTask(ctx context.Context, sessID string, 
 
 // fallbackTask is the open task that a session on none most likely works on,
 // ErrNotFound for none: an ongoing one naming its agent, else naming none, else
-// the human's that the agent set ongoing, which names it, else a blocked one,
+// the human's that the agent took up, which names it, else a blocked one,
 // else one whose agent has gone. Never, when the session's agent is known, one
 // another attached agent is on.
 //
@@ -135,11 +136,11 @@ func (ps *WorkspaceServer) fallbackTask(ctx context.Context, sessID string) (ent
 		}
 	}
 	if agent != nil {
-		humans, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}, Assignee: "human"})
+		humans, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing", "blocked"}, Assignee: "human"})
 		if err != nil {
 			return entity.Task{}, err
 		}
-		if i := slices.IndexFunc(humans, func(t entity.Task) bool { return t.ChosenAgentID != 0 && ps.mayRun(agent, t) }); i >= 0 {
+		if i := slices.IndexFunc(humans, func(t entity.Task) bool { return ps.names(sessID, t) }); i >= 0 {
 			return humans[i], nil
 		}
 	}
@@ -168,6 +169,32 @@ func (ps *WorkspaceServer) rememberGuess(sessID string, taskID int64) {
 
 // isOpen reports whether a task is being worked on.
 func isOpen(t entity.Task) bool { return t.Status == "ongoing" || t.Status == "blocked" }
+
+// names reports whether a task names the session's agent, as one it set ongoing
+// does.
+func (ps *WorkspaceServer) names(sessID string, t entity.Task) bool {
+	agent := ps.sessionClient(sessID)
+	return agent != nil && t.ChosenAgentID != 0 && ps.mayRun(agent, t)
+}
+
+// sessionsOn lists the sessions on a task, counting for one on none the task it
+// last fell back to.
+func (ps *WorkspaceServer) sessionsOn(taskID int64) []string {
+	ps.sessionTasksMu.RLock()
+	defer ps.sessionTasksMu.RUnlock()
+	var on []string
+	for sessID, id := range ps.sessionTasks {
+		if id == taskID {
+			on = append(on, sessID)
+		}
+	}
+	for sessID, id := range ps.sessionGuesses {
+		if _, mapped := ps.sessionTasks[sessID]; !mapped && id == taskID {
+			on = append(on, sessID)
+		}
+	}
+	return on
+}
 
 // notAnothers reports whether a task names no other agent attached here.
 func (ps *WorkspaceServer) notAnothers(sessID string, t entity.Task) bool {

@@ -746,3 +746,41 @@ func TestTheFallbackStaysOnTheTaskItFound(t *testing.T) {
 	b.task(taskA).Status = "completed"
 	resolve(taskB)
 }
+
+// A reconnected agent that closes or blocks the human's task it had set ongoing
+// still has it for what it runs next.
+func TestClosingTheHumansTaskTheAgentTookUpOnAFreshSession(t *testing.T) {
+	for _, status := range []string{"completed", "blocked"} {
+		task := namedTask(taskA, "ongoing", "claude-code")
+		task.Assignee = "human"
+		b := boardBesideCodex(t, task)
+		b.setStatus(t, taskA, status)
+		b.runCommand(t)
+		b.wantAsked(t, taskA)
+	}
+	// Blocked before the reconnect.
+	task := namedTask(taskA, "blocked", "claude-code")
+	task.Assignee = "human"
+	b := boardBesideCodex(t, task)
+	b.runCommand(t)
+	b.wantAsked(t, taskA)
+}
+
+// A task a reconnected session was found to be on is held, so a message on it
+// is not handed to another agent.
+func TestTheTaskASessionFellBackToIsHeld(t *testing.T) {
+	b := newTaskBoard(t, agentTask(taskA, "ongoing"))
+	if b.ps.held(taskA) || b.ps.mcpAgentHas(taskA) {
+		t.Fatal("held before any session is on it")
+	}
+	b.runCommand(t)
+	if !b.ps.held(taskA) || !b.ps.mcpAgentHas(taskA) {
+		t.Errorf("held = %v, mcpAgentHas = %v; want both", b.ps.held(taskA), b.ps.mcpAgentHas(taskA))
+	}
+	// Once it took another up, the guess holds nothing.
+	b.tasks = append(b.tasks, agentTask(taskB, "ongoing"))
+	b.setStatus(t, taskB, "ongoing")
+	if b.ps.held(taskA) || !b.ps.held(taskB) {
+		t.Errorf("held: A %v, B %v; want B alone", b.ps.held(taskA), b.ps.held(taskB))
+	}
+}
