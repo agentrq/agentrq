@@ -452,8 +452,8 @@ func TestCloseCutTurn(t *testing.T) {
 		if md := m.card(t, 2); md["turnStartedAt"] != nil || md["reportedAt"] == nil {
 			t.Fatalf("the footer is %v, want it ended", md)
 		}
-		if !slices.Equal(m.statuses, []string{"7|cancelled"}) {
-			t.Fatalf("rows moved %q, want the one still waiting", m.statuses)
+		if !slices.Equal(m.statuses, []string{"7|cancelled", "8|cancelled"}) {
+			t.Fatalf("rows moved %q, want the one waiting and the one running", m.statuses)
 		}
 	})
 
@@ -468,12 +468,12 @@ func TestCloseCutTurn(t *testing.T) {
 		}
 	})
 
-	t.Run("with nothing asked, only the footer ends", func(t *testing.T) {
+	t.Run("a carried on turn that asked nothing has nothing to close", func(t *testing.T) {
 		m := newMoving(t)
 		m.says(2, -8, "agent", footer)
-		m.store.callsErr = errors.New("not to be read")
-		m.ps.CloseCutTurn(ctx, m.turn, true)
-		if m.card(t, 2)["turnStartedAt"] != nil || len(m.statuses) != 0 {
+		m.store.calls = map[string][]agentlink.TakenCall{"c1": {{Row: 8, Status: "running"}}}
+		m.ps.CloseCutTurn(ctx, m.turn, false)
+		if m.card(t, 2)["turnStartedAt"] == nil || len(m.statuses) != 0 {
 			t.Fatalf("footer %v, rows moved %q", m.card(t, 2), m.statuses)
 		}
 	})

@@ -50,6 +50,7 @@ type past struct {
 	calls map[string][]agentlink.TakenCall
 	said  map[said]int
 	plan  *agentlink.TelemetryReport // the last plan replayed, not saved yet
+	over  bool                       // caught up; only a request of the replay, still on its way in, looks here
 }
 
 // offerFrom hands the bridge's word on its agent's running turn to takeOver,
@@ -276,7 +277,7 @@ func (e *engineV1) caughtUp() {
 	e.mu.Lock()
 	var s *session
 	for _, c := range e.sessions.byID {
-		if c.past != nil {
+		if c.past != nil && !c.past.over {
 			s = c
 		}
 	}
@@ -287,7 +288,7 @@ func (e *engineV1) caughtUp() {
 	plan := s.past.plan
 	s.proj.rows.Lock()
 	e.mu.Lock()
-	s.past = nil
+	s.past.over = true
 	running := s.busy
 	e.mu.Unlock()
 	for _, tc := range s.proj.running() {
@@ -310,6 +311,9 @@ func (e *engineV1) caughtUp() {
 func (e *engineV1) pastOf(s *session) *past {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if s.past == nil || s.past.over {
+		return nil
+	}
 	return s.past
 }
 
@@ -325,14 +329,15 @@ func (e *engineV1) alreadySaid(s *session, kind, text string) bool {
 }
 
 // adoptRow gives a replayed call the row it already has. s.proj.rows is held.
-func (e *engineV1) adoptRow(s *session, callID string) {
-	p := e.pastOf(s)
-	if p == nil || len(p.calls[callID]) == 0 || s.proj.toolCall(callID).row != 0 {
+func (e *engineV1) adoptRow(s *session, callID string) { s.proj.adoptFrom(e.pastOf(s), callID) }
+
+func (pr *projector) adoptFrom(p *past, callID string) {
+	if p == nil || len(p.calls[callID]) == 0 || pr.toolCall(callID).row != 0 {
 		return
 	}
 	c := p.calls[callID][0]
 	p.calls[callID] = p.calls[callID][1:]
-	s.proj.adopt(callID, c)
+	pr.adopt(callID, c)
 }
 
 // leavingTurn decides whether the turn the connection's end cuts off

@@ -428,10 +428,12 @@ func TestTakenRequests(t *testing.T) {
 	t.Run("a card still open goes on under its own id", func(t *testing.T) {
 		rec := running()
 		rec.openRequest = "acp1:gone:old-1:c9"
+		rec.past.Calls = map[string][]agentlink.TakenCall{"c9": {{Row: 7, Status: "pending"}}}
 		a, l := takenOver(t, rec)
 		a.write(ask)
-		if p := rec.permissionRequests(t, 1)[0]; p.RequestID != "acp1:gone:old-1:c9" {
-			t.Fatalf("asked as %q, want the open card's id", p.RequestID)
+		a.caughtUp() // the bridge does not wait for the request to be read
+		if p := rec.permissionRequests(t, 1)[0]; p.RequestID != "acp1:gone:old-1:c9" || p.ToolCallRowID != 7 {
+			t.Fatalf("asked as %q on row %d, want the open card's id and row", p.RequestID, p.ToolCallRowID)
 		}
 		if !l.DeliverVerdict(context.Background(), "acp1:gone:old-1:c9", "allow") {
 			t.Fatal("the answer to the open card reached nobody")

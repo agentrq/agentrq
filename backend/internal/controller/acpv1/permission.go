@@ -70,7 +70,13 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	// The request owns the call's row from here: the one already recorded for
 	// it, else one recorded now, so a failure after an allow can reach it.
 	s.proj.rows.Lock()
-	e.adoptRow(s, req.ToolCall.ToolCallID)
+	if isReplayed(ctx) {
+		// The replay it came in may have caught up since: updates do not wait for it.
+		e.mu.Lock()
+		past := s.past
+		e.mu.Unlock()
+		s.proj.adoptFrom(past, req.ToolCall.ToolCallID)
+	}
 	row := s.proj.gate(req.ToolCall.ToolCallID)
 	if taskID := e.taskOf(s); row == 0 && taskID != 0 {
 		row = e.ws.RecordToolCall(ctx, taskID, agentlink.ToolCall{

@@ -394,7 +394,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 	if ended && marked {
 		update(footer, map[string]any{MessageMetadataTurnStartedAt: nil, MessageMetadataReportedAt: nowFunc().UTC().Format(time.RFC3339Nano)})
 	}
-	if !asked || ps.agentSessions == nil {
+	if !asked && !ended || ps.agentSessions == nil {
 		return
 	}
 	calls, err := ps.agentSessions.TurnCalls(ctx, t)
@@ -403,7 +403,7 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 	}
 	for _, rows := range calls {
 		for _, c := range rows {
-			if c.Status == "pending" {
+			if c.Status == "pending" || ended && c.Status == "running" {
 				ps.SetToolCallStatus(ctx, c.Row, "cancelled", "")
 			}
 		}
