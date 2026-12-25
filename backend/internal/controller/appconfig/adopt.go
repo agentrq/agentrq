@@ -353,7 +353,8 @@ func withDropped(block, old, yaml map[string]any) map[string]any {
 }
 
 // takeDropped takes the settings old has and yaml no longer does out of block,
-// and reports whether any was sent with another value.
+// and reports whether any was sent with another value, a masked secret being
+// old's.
 func takeDropped(block, old, yaml map[string]any) bool {
 	changed := false
 	for k, ov := range old {
@@ -363,7 +364,9 @@ func takeDropped(block, old, yaml map[string]any) bool {
 			continue
 		}
 		if !inYAML {
-			changed = changed || !same(sent, ov)
+			was := map[string]any{k: sent}
+			keepSecrets(was, map[string]any{k: ov})
+			changed = changed || !same(was[k], ov)
 			delete(block, k)
 			continue
 		}

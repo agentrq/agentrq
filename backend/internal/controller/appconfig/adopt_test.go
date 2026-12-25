@@ -829,12 +829,15 @@ func TestAnEditToADroppedSettingIsRefused(t *testing.T) {
 	if got := plainRows(t, db)["auth"]; got != before {
 		t.Errorf("auth = %s, want %s", got, before)
 	}
-	got, err := save(fmt.Sprintf(page, "true", "x", "mine", SecretMask))
-	if err != nil || string(got.Value) != `{"login":{"root":true}}` || strings.Contains(string(got.Changes), "google") {
-		t.Errorf("the answer is %+v, %v", got, err)
-	}
-	if got, want := plainRows(t, db)["auth"], strings.Replace(before, "false", "true", 1); got != want {
-		t.Errorf("auth = %s, want %s", got, want)
+	// As it was, or left out by a page opened since.
+	for value, root := range map[string]string{fmt.Sprintf(page, "true", "x", "mine", SecretMask): "true", `{"login":{"root":false}}`: "false"} {
+		got, err := save(value)
+		if err != nil || string(got.Value) != `{"login":{"root":`+root+`}}` || strings.Contains(string(got.Changes), "google") {
+			t.Errorf("%s: the answer is %+v, %v", value, got, err)
+		}
+		if got, want := plainRows(t, db)["auth"], strings.Replace(before, `"root":false`, `"root":`+root, 1); got != want {
+			t.Errorf("auth = %s, want %s", got, want)
+		}
 	}
 }
 

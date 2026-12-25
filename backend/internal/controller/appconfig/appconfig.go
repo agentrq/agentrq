@@ -311,10 +311,10 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	raw, _ := c.decrypt(rows) // stored did already
 	row, _ := decodeObject(raw[rq.Key])
 	yaml, _ := c.yamlBlock(rq.Key) // a bad one stops config.Overlay
-	keepSecrets(strip(rq.Key, block), row)
-	if takeDropped(block, row, yaml) {
+	if takeDropped(strip(rq.Key, block), row, yaml) {
 		return nil, &entity.AppConfigurationError{Message: errChangedSince.Error()}
 	}
+	keepSecrets(block, old)
 	val, _ := json.Marshal(block)
 	same := bytes.Equal(val, stored[rq.Key])
 	stored[rq.Key] = val
