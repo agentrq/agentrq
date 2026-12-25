@@ -10,7 +10,7 @@ const API = '/api/v1'
 // Signs the page's browser context in as the root user. The cookie it sets is
 // the same one the app itself uses, so everything after runs signed in.
 export async function signIn(page) {
-  const res = await page.request.post(`${API}/auth/root/login`, { data: { rootToken }, headers: { 'X-Real-IP': clientAddress() } })
+  const res = await page.request.post(`${API}/auth/root/login`, { data: { rootToken } })
   expect(res.status(), 'root login should succeed; is QA_ROOT_TOKEN the server\'s token?').toBe(200)
 }
 
@@ -123,8 +123,8 @@ export function nextResponse(page, method, path, params = {}) {
   })
 }
 
-// An address no earlier test has used, to send as X-Real-IP: root
-// sign-in and the admin sign-in each allow a client one try every ten minutes.
+// An address no earlier test has used, to send as X-Real-IP: the admin
+// sign-in allows each client one try every ten minutes.
 export function clientAddress() {
   const n = Date.now() * 1000 + Math.floor(Math.random() * 1000)
   return `10.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}`

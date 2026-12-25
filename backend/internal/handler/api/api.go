@@ -653,7 +653,7 @@ func (h *handler) rootLogin() fiber.Handler {
 		// Another site's page could otherwise use up its visitor's tries.
 		if fromAnotherSite(c) {
 			signInFailed(c, _methodRoot, "", "cross_site")
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "sign-in from another site refused: reload the page and try again"})
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": _errOtherSite})
 		}
 
 		// The admin sign-in's rule, on a count of its own: neither uses up the
@@ -678,6 +678,8 @@ func (h *handler) rootLogin() fiber.Handler {
 			signInFailed(c, _methodRoot, "", "invalid_token")
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "invalid root token"})
 		}
+		// The right token is no guess, even if the server fails below.
+		h.rootLogins.giveBack(client)
 
 		// Issue JWT for root user
 		dbUser, err := h.crud.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{
@@ -686,7 +688,6 @@ func (h *handler) rootLogin() fiber.Handler {
 			Root:  true,
 		})
 		if err != nil {
-			h.rootLogins.giveBack(client)
 			signInFailed(c, _methodRoot, "", "user_sync_failed")
 			zlog.Error().Err(err).Msg("Failed to sync root user")
 			c.Set(_headerContentType, _mimeJSON)
@@ -699,7 +700,6 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		tokenString, err := h.tokenSvc.CreateToken(userID, "root@agentrq.local", "Root Administrator", "")
 		if err != nil {
-			h.rootLogins.giveBack(client)
 			signInFailed(c, _methodRoot, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign root token")
 			c.Set(_headerContentType, _mimeJSON)

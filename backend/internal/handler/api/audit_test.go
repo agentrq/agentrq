@@ -124,6 +124,13 @@ func TestRootLoginPastItsLimitIsAudited(t *testing.T) {
 	trail.never("s3cret", "guess")
 }
 
+func TestAdminLoginFromAnotherSiteIsAudited(t *testing.T) {
+	trail := captureAudit(t)
+	adminLogin(t, adminApp("s3cret"), "s3cret", map[string]string{"Sec-Fetch-Site": "cross-site"})
+	trail.one(map[string]any{"action": "admin.login", "level": "warn", "outcome": "failure", "reason": "cross_site", "ip": "0.0.0.0", "actor": "sys_superadmin"})
+	trail.never("s3cret")
+}
+
 func TestOAuth2CallbackIsAudited(t *testing.T) {
 	exchanged := func(context.Context, string) (*auth.User, error) {
 		return &auth.User{Sub: "s1", Email: "a@b.com", Name: "Ada Lovelace"}, nil

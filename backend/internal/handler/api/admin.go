@@ -31,9 +31,10 @@ const (
 	// could pass for one even if it shared the key.
 	_adminAudience = "agentrq-admin"
 	// _adminLoginWindow is how often one client may try the root token at each
-	// of the two places that accept it, here and rootLogin: every try counts,
-	// right or wrong.
+	// of the two places that accept it, here and rootLogin. Here every try
+	// counts, right or wrong; there the right token gives its try back.
 	_adminLoginWindow = 10 * time.Minute
+	_errOtherSite     = "sign-in from another site refused: reload the page and try again"
 )
 
 // loginAttempts remembers each client's last try of the root token at one
@@ -68,7 +69,7 @@ func (l *loginAttempts) allow(key string, now time.Time, window time.Duration) (
 	return true, 0
 }
 
-// giveBack forgets key's last attempt, for one the server failed.
+// giveBack forgets key's last attempt.
 func (l *loginAttempts) giveBack(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -231,7 +232,12 @@ func (h *handler) startAdminSession(c fiber.Ctx, s entity.AdminSession, method s
 // as the admin cookie and returned for scripts to send as a bearer.
 func (h *handler) adminLogin() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if ok, wait := h.adminLogins.allow(clientIP(c), time.Now(), _adminLoginWindow); !ok {
+		// Another site's page could otherwise use up its visitor's try.
+		if c.Get("Sec-Fetch-Site") == "cross-site" {
+			auditFailedAs(c, audit.AdminLogin, audit.ActorSysSuperAdmin, "cross_site").Msg("admin sign-in refused")
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": _errOtherSite})
+		}
+		if ok, wait := h.adminLogins.allow(audit.ClientKey(clientIP(c)), time.Now(), _adminLoginWindow); !ok {
 			c.Set(fiber.HeaderRetryAfter, strconv.Itoa(int(wait.Seconds())+1))
 			auditFailedAs(c, audit.AdminLogin, audit.ActorSysSuperAdmin, "rate_limited").Msg("admin sign-in refused")
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "too many attempts"})

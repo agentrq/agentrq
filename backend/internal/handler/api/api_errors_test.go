@@ -195,7 +195,7 @@ func TestRootLogin_HasTheAdminSignInsLimitOnItsOwnCount(t *testing.T) {
 }
 
 // The limit ends: once the window since the last try has passed, the right
-// token signs in, and a sign-in is itself a try.
+// token signs in, and gives its try back, so the next sign-in need not wait.
 func TestRootLogin_OpensAgainAfterTheWindow(t *testing.T) {
 	h := &handler{rootLoginEnabled: true, rootToken: "s3cret", crud: &authPathCrud{}, tokenSvc: &authPathTokens{}}
 	app := authPathApp(h)
@@ -205,7 +205,7 @@ func TestRootLogin_OpensAgainAfterTheWindow(t *testing.T) {
 	}{
 		{_adminLoginWindow - time.Minute, http.StatusTooManyRequests},
 		{_adminLoginWindow, http.StatusOK},
-		{0, http.StatusTooManyRequests},
+		{0, http.StatusOK},
 	} {
 		if tc.ago > 0 {
 			h.rootLogins.last = map[string]time.Time{"0.0.0.0": time.Now().Add(-tc.ago)}

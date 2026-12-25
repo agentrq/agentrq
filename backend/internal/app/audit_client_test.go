@@ -110,6 +110,29 @@ func TestRootSignInCountsTriesByTheTrustedAddress(t *testing.T) {
 	}
 }
 
+// The admin sign-in counts an IPv6 client by its network, as root sign-in
+// does, through the real router.
+func TestAdminSignInCountsAnIPv6NetworkOnce(t *testing.T) {
+	a := newTestApp(t, func(cfg *Config) { cfg.Auth.RootAccessToken = testRootToken })
+	for _, tc := range []struct {
+		name, peer, token string
+		want              int
+	}{
+		{"a wrong token", "[2001:db8:1:2::1]:40000", "wrong", http.StatusUnauthorized},
+		{"another address of the same network", "[2001:db8:1:2:ffff::2]:40000", testRootToken, http.StatusTooManyRequests},
+		{"another network", "[2001:db8:1:3::1]:40000", testRootToken, http.StatusOK},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/auth/admin/login", strings.NewReader(`{"rootToken":"`+tc.token+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = tc.peer
+		rec := httptest.NewRecorder()
+		a.server.(http.Handler).ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s = %d %s, want %d", tc.name, rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+}
+
 // Root sign-in believes X-Requested-With because no other site's page can
 // send it: CORS must never allow it.
 func TestCORSAllowsNoOtherSiteXRequestedWith(t *testing.T) {

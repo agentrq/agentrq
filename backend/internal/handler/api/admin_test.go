@@ -133,6 +133,36 @@ func TestAdminLogin_AllowsOneTryPerClientInTheWindow(t *testing.T) {
 	}
 }
 
+// Another website's page cannot use up the try of the person reading it. A
+// request that does not say so, as from a script, is tried as ever.
+func TestAdminLogin_RefusesAnotherSitesPageWithoutCountingIt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sent map[string]string
+		want int
+	}{
+		{"another site", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.test"}, http.StatusForbidden},
+		{"the admin page", map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusOK},
+		{"an old browser", map[string]string{"Origin": "https://app.example.com"}, http.StatusOK},
+		{"a script", nil, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := adminApp("s3cret")
+			resp, body := adminLogin(t, app, "s3cret", tc.sent)
+			if signedIn := adminCookie(resp) != nil; resp.StatusCode != tc.want || signedIn != (tc.want == http.StatusOK) {
+				t.Fatalf("answered %d %s, signed in %v, want %d", resp.StatusCode, body, signedIn, tc.want)
+			}
+			next := http.StatusTooManyRequests
+			if tc.want == http.StatusForbidden {
+				next = http.StatusOK
+			}
+			if resp, body := adminLogin(t, app, "s3cret", nil); resp.StatusCode != next {
+				t.Errorf("the person's own try after it answered %d %s, want %d", resp.StatusCode, body, next)
+			}
+		})
+	}
+}
+
 func TestLoginAttempts_ReopensAfterTheWindowAndForgetsOldClients(t *testing.T) {
 	var l loginAttempts
 	start := time.Unix(1_000_000, 0)

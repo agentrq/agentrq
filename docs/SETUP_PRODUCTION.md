@@ -395,11 +395,12 @@ AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
 After it the stored setting wins, so turn off **Root login enabled** at
 `/admin/config`, under Auth, and restart.
 
-While it is on, root sign-in is allowed once every 10 minutes per address,
-whether the token is right or wrong, as the admin sign-in is. Each keeps a
-count of its own, so using one leaves the other open. In cluster mode every
-instance counts for itself. Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see
-[Client addresses](#client-addresses)), or everyone shares that one try.
+While it is on, an address that sent a wrong token waits 10 minutes before it
+may try again. The admin sign-in has the same wait, after a right token too.
+Each keeps a count of its own, so using one leaves the other open. An IPv6
+client counts by its /64 network. In cluster mode every instance counts for
+itself. Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see
+[Client addresses](#client-addresses)), or everyone shares one count.
 
 ### 2. Where a Sign-in May Return To
 
