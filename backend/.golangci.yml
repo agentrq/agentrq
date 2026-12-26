@@ -32,6 +32,14 @@ linters:
               desc: "a handler talks to controllers, in entities"
             - pkg: github.com/agentrq/agentrq/backend/internal/data/model
               desc: "a handler talks to controllers, in entities"
+            - pkg: github.com/agentrq/agentrq/backend/internal/app
+              desc: "a handler never reaches into the wiring"
+            - pkg: database/sql
+              desc: "a handler runs no SQL: ask a controller"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "a handler runs no SQL: ask a controller"
+            - pkg: gorm.io/gorm
+              desc: "a handler runs no SQL: ask a controller"
         controllers:
           files:
             - "**/internal/controller/**"
@@ -149,6 +157,12 @@ linters:
               desc: "a mapper only turns one type into another"
             - pkg: github.com/agentrq/agentrq/backend/internal/app
               desc: "a mapper only turns one type into another"
+            - pkg: database/sql
+              desc: "a mapper runs no SQL"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "a mapper runs no SQL"
+            - pkg: gorm.io/gorm
+              desc: "a mapper runs no SQL"
         app-wires-only:
           # internal/app builds, starts and stops the pieces.
           files:
