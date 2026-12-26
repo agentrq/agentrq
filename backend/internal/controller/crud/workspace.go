@@ -253,8 +253,9 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 
 // skipBudget is how long a reset that skips files spends on ones that fail
 // before it leaves the rest untried: a store that hangs would otherwise keep a
-// leaked token working for as long as there are files.
-const skipBudget = time.Minute
+// leaked token working for as long as there are files. One call that times out
+// spends it, so the answer comes before a proxy gives up on the request.
+const skipBudget = 30 * time.Second
 
 // attachmentFile names one file of a workspace: entries that share it share
 // the file, whatever type each names.
@@ -299,7 +300,10 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 					copied = append(copied, a)
 				}
 			case skip:
-				failing += time.Since(start)
+				// A refusal is an answer, as of a file that is missing.
+				if !storage.Refused(err) {
+					failing += time.Since(start)
+				}
 				zlog.Warn().Err(err).Str("key", storage.AttachmentKey(m.ID, a.TaskID, a.ID)).
 					Msg("workspace id reset: a file that could not be copied is left behind")
 			case !ok && storage.Refused(err):
@@ -312,6 +316,7 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 	}
 	// A bucket without s3:ListBucket refuses to say a file is missing. A read
 	// refused for any other reason stops the reset, or its link moves alone.
+	// Such a bucket cannot tell us which of the two a refusal was.
 	if refused > 0 {
 		if err := storage.RefusalMeansMissing(c.storage, storage.AttachmentPrefix(newID)+"probe"); err != nil {
 			c.deleteAttachments(newID, copied)

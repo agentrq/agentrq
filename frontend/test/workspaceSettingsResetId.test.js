@@ -149,6 +149,24 @@ describe('resetting a workspace id', () => {
     await settle()
     expect(anyway()).toBeUndefined()
     expect(toasts()).toEqual(["error: Reset of 'ops' failed: some attached files could not be copied to a new ID"])
+    route.params.id = 'w1'
+    await settle()
+    expect(anyway()).toBeUndefined()
+  })
+
+  it('waits for the answer, and leaves the page where it has moved to', async () => {
+    let answer
+    resetWorkspaceId.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const el = await mount()
+    const card = el.querySelector('[data-test=reset-id-card]')
+    await reset(el)
+    expect(button(card, 'Resetting…').disabled).toBe(true)
+    route.params.id = 'w3'
+    await settle()
+    answer({ id: 'w2' })
+    await settle()
+    expect(replace).not.toHaveBeenCalled()
+    expect(toasts()).toContain('success: Workspace ID reset. Start its agent again.')
   })
 
   it('says why when the reset without them fails too', async () => {

@@ -963,7 +963,8 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		if err := moveAttachmentLinks(tx, &model.Task{}, listed, oldID, newID, here, &theirs); err != nil {
 			return err
 		}
-		listed = tx.Model(&model.Message{}).Select("id, task_id, attachments, metadata").Where("task_id IN (?)", tasks)
+		// In the order files are first saved, as GetWorkspaceAttachments lists them.
+		listed = tx.Model(&model.Message{}).Select("id, task_id, attachments, metadata").Where("task_id IN (?)", tasks).Order("id")
 		return moveAttachmentLinks(tx, &model.Message{}, listed, oldID, newID, here, &files)
 	})
 	if err != nil {

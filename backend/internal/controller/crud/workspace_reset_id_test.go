@@ -399,8 +399,9 @@ func TestResetWorkspaceID_SkipsTheFilesThatCannotBeCopied(t *testing.T) {
 	}
 }
 
-// A store that hangs must not keep a leaked token working: after a minute on
-// files that fail, a skipping reset leaves the rest untried.
+// A store that hangs must not keep a leaked token working: after a call that
+// times out, a skipping reset leaves the rest untried. Refusals are answers,
+// however slow, and leave the files after them tried.
 func TestResetWorkspaceID_SkippingGivesUpOnAStoreThatHangs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newResetEnv(t)
@@ -408,12 +409,14 @@ func TestResetWorkspaceID_SkippingGivesUpOnAStoreThatHangs(t *testing.T) {
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
 		e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
 		e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(atts, nil)
-		hang := func(string) ([]byte, error) {
-			time.Sleep(30 * time.Second)
-			return nil, errStorage
+		after := func(err error) func(string) ([]byte, error) {
+			return func(string) ([]byte, error) {
+				time.Sleep(30 * time.Second)
+				return nil, err
+			}
 		}
-		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).DoAndReturn(hang)
-		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).DoAndReturn(hang)
+		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).DoAndReturn(after(s3.ErrAccessDenied))
+		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).DoAndReturn(after(errStorage))
 		e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(atts, nil)
 
 		if _, err := e.controller.ResetWorkspaceID(context.Background(),
