@@ -143,3 +143,16 @@ func TestGitSyncFoldersOutliveAnIDChange(t *testing.T) {
 		t.Errorf("pushed\n%+v\nafter the move, want\n%+v", after, before)
 	}
 }
+
+// movedTwice is root deleted on an older version and made anew there.
+type movedTwice struct{ formerIDs }
+
+func (movedTwice) Former(int64) []int64 { return []int64{70, 80} }
+
+// The machines and folders root has now were made under the later id.
+func TestAccountNameIsTheLastFormerID(t *testing.T) {
+	c := &controller{accountIDs: movedTwice{}}
+	if got := c.AccountName(rootaccount.ID); got != monoflake.ID(80).String() {
+		t.Errorf("AccountName = %s", got)
+	}
+}

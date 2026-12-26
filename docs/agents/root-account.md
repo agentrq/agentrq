@@ -24,7 +24,7 @@
   and root's agents are signed out. The record is never pruned.
 - **agentrqd sends the id it was enrolled with**, so its header goes through
   `accountids` as well. The queue of Git Sync does too.
-- **Outside the database a moved root goes by its former id** (`AccountName`):
+- **Outside the database a moved root goes by its last former id** (`AccountName`):
   agentrqd deletes a profile's custom agents and keys when the id it is told
   changes, and Git Sync would leave its old folders on the branch for good.
 - **A new server's root has no former id, and none is made up.** Being 1 on
