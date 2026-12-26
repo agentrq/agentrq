@@ -110,7 +110,7 @@ func (c *controller) CreateSession(ctx context.Context, req entity.CreateSession
 		AllowUnverified: req.AllowUnverified,
 		TokenKey:        req.TokenKey,
 	}
-	created, err := c.repository.CreateSession(ctx, m)
+	created, err := c.repository.CreateSession(ctx, m, req.Restart)
 	if err != nil {
 		return nil, err
 	}

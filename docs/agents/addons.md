@@ -101,6 +101,8 @@ are in agentrq-pro.
 - **The add-on that keeps the accounts has moved them by the end of its
   Build**: the server reads who was deleted only after it, and refuses to start
   while `users` is still there.
+- **`AgentStarting` never runs for an agent started again**: refused then, a
+  person's running agent would be gone after a secret was replaced.
 - **A task's workspace changes in two places**, `UpdateTask` and
   `MergeForkIntoParent`: both run `TaskMoved`.
 - **`Host` answers core's refusals as `*addon.Refusal`**, through

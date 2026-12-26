@@ -49,6 +49,9 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"rate limited", errors.New("rate limit exceeded"), http.StatusTooManyRequests, "rate limit exceeded"},
 		// An add-on host read answers as the server's own error would have.
 		{"an add-on host's not found", fmt.Errorf("read: %w", addon.ErrNotFound), http.StatusNotFound, "not found"},
+		{"a hook's refusal without a status", &addon.Refusal{Message: "no more agents"}, http.StatusForbidden, "no more agents"},
+		{"a hook's refusal with a success's status", &addon.Refusal{Status: http.StatusOK, Message: "no more agents"}, http.StatusForbidden, "no more agents"},
+		{"a hook's refusal with no HTTP status", &addon.Refusal{Status: 600, Message: "no more agents"}, http.StatusForbidden, "no more agents"},
 		{"an add-on host's refusal", &addon.Refusal{Status: http.StatusUnprocessableEntity, Message: entity.ErrStatsWindow.Error()}, http.StatusUnprocessableEntity, entity.ErrStatsWindow.Error()},
 		// Anything else never leaks its text.
 		{"anything else", errors.New("dial tcp 10.0.0.1: refused"), http.StatusInternalServerError, "internal server error"},

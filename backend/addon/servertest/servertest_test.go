@@ -6,6 +6,7 @@ package servertest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,6 +213,39 @@ func TestAdminRoutes(t *testing.T) {
 	}
 	if lines != 3 {
 		t.Errorf("%d audit lines, want 3", lines)
+	}
+}
+
+// An add-on's hook refuses a machine in words of its own: the machine reads
+// them, none is left behind, and its code is still good once it may join.
+func TestAHookRefusesAMachine(t *testing.T) {
+	var full atomic.Bool
+	full.Store(true)
+	guard := addon.AddOn{Name: "guard", Block: "guard", Defaults: []byte("enabled: false\n"),
+		Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{}, nil }}
+	guard.Hooks.ObjectCreated = func(_ *gorm.DB, o addon.Object) error {
+		if o.Type == addon.ObjectMachine && full.Load() {
+			return &addon.Refusal{Status: http.StatusForbidden, Message: "no more machines here"}
+		}
+		return nil
+	}
+	s := start(t, Options{AddOns: []addon.AddOn{guard}})
+	var made struct {
+		Code string `json:"code"`
+	}
+	if _, body := s.Call(alice, "POST", "/machines/codes", ""); json.Unmarshal([]byte(body), &made) != nil || made.Code == "" {
+		t.Fatalf("no code: %s", body)
+	}
+	enrol := func() (int, string) {
+		return s.Call(0, "POST", "/machines/enroll", `{"code":"`+made.Code+`","name":"pi"}`)
+	}
+	machines := func() (n int64) { s.DB().Table("machines").Count(&n); return n }
+	if status, body := enrol(); status != http.StatusForbidden || !strings.Contains(body, `"message":"no more machines here"`) || machines() != 0 {
+		t.Errorf("refused: %d %s, %d machines", status, body, machines())
+	}
+	full.Store(false)
+	if status, body := enrol(); status != http.StatusCreated || machines() != 1 {
+		t.Errorf("with room again: %d %s, %d machines", status, body, machines())
 	}
 }
 
