@@ -33,11 +33,17 @@
 :root {
   --accent: #000000;
   --accent-bg: rgba(0, 0, 0, 0.05);
+  --ink: var(--color-gray-900);
+  --quiet: var(--color-gray-500);
+  --line: var(--color-gray-200);
 }
 
 .dark {
   --accent: #ffffff;
   --accent-bg: rgba(255, 255, 255, 0.1);
+  --ink: var(--color-zinc-50);
+  --quiet: var(--color-zinc-400);
+  --line: var(--color-zinc-800);
 }
 
 /*
@@ -88,6 +94,49 @@ select:not(.appearance-none, [multiple], [size]) {
 @theme {
   --font-inter: "Inter Variable", "Inter", sans-serif;
   --color-accent: var(--accent);
+}
+
+/* The colours of a settings form, light and dark in one name each: `ink` for
+ * what is read first, `quiet` for help and units, `line` between categories. */
+@theme inline {
+  --color-ink: var(--ink);
+  --color-quiet: var(--quiet);
+  --color-line: var(--line);
+}
+
+/* Forced colours, as Windows' contrast themes, drop every background and
+ * shadow. What only those said is drawn again in the theme's own colours: the
+ * keyboard's focus, a switch that is on, and the picked settings tab. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  [role='switch'] {
+    forced-color-adjust: none;
+    background: Canvas;
+    border-color: ButtonText;
+    > span { background: ButtonText; }
+    &[aria-checked='true'] {
+      background: Highlight;
+      border-color: Highlight;
+      > span { background: HighlightText; }
+    }
+    &:disabled {
+      opacity: 1;
+      border-color: GrayText;
+      > span { background: GrayText; }
+      &[aria-checked='true'] {
+        background: GrayText;
+        > span { background: Canvas; }
+      }
+    }
+  }
+  [role='tab'][aria-selected='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 
 @layer base {

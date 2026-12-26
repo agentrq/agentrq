@@ -1,0 +1,26 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+-->
+
+<script setup>
+/**
+ * Which fields a save was refused for, as links beside Cancel and Save. What is
+ * wrong with each is said at the field. A field is `{ id, label }`.
+ */
+import { ACTIONS_MESSAGE } from '../utils/adminRegions'
+import { goToField } from '../utils/forms'
+
+defineProps({ fields: { type: Array, required: true } })
+</script>
+
+<template>
+  <!-- Each link takes a finger 44px high, up to the buttons under it on a phone. -->
+  <p v-if="fields.length" role="alert" data-test="wrong-fields" class="text-xs/5 text-ink" :class="ACTIONS_MESSAGE">
+    <b class="text-red-600 dark:text-red-400">Check:</b>
+    <template v-for="(f, i) in fields" :key="f.id">{{ i ? ', ' : ' ' }}<a :href="`#${f.id}`"
+      class="relative after:absolute after:-inset-x-1 after:-top-4 after:-bottom-2 font-medium underline underline-offset-2 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
+      @click.prevent="goToField(f.id)">{{ f.label }}</a></template>
+  </p>
+</template>

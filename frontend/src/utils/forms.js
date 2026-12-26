@@ -23,6 +23,13 @@ export function focusFirstInvalid(form) {
   field?.focus();
 }
 
+/** Puts the cursor in a field, by its id, and the field in the middle of what scrolls. */
+export function goToField(id) {
+  const field = document.getElementById(id);
+  field?.focus({ preventScroll: true });
+  field?.scrollIntoView?.({ block: 'center' });
+}
+
 /** The keys that submit a form, as the keyboard in use names them. */
 export function submitHint(mac) {
   return mac ? '⌘ Enter' : 'Ctrl Enter';

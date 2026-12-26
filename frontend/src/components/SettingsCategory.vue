@@ -1,0 +1,28 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+-->
+
+<script setup>
+/** Settings that belong together: a heading, a thin line above all but the first, and SettingRows. */
+import { useId } from 'vue'
+
+defineProps({
+  title: { type: String, required: true },
+  help: { type: String, default: '' },
+})
+const helpId = `category-${useId()}`
+</script>
+
+<template>
+  <fieldset :aria-describedby="help ? helpId : undefined" data-test="settings-category"
+    class="min-w-0 py-5 border-t border-line first:border-t-0 last:pb-0">
+    <!-- Floated, or a browser draws a legend across its fieldset's border. -->
+    <legend class="float-left w-full"><h3 class="text-sm/6 font-bold text-ink">{{ title }}</h3></legend>
+    <div class="clear-both">
+      <p v-if="help" :id="helpId" class="text-xs/5 text-quiet text-pretty">{{ help }}</p>
+      <div class="pt-1"><slot /></div>
+    </div>
+  </fieldset>
+</template>

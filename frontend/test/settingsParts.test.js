@@ -1,0 +1,163 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/** The parts a page of settings is built from. */
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick, reactive } from 'vue'
+import SettingsPanel from '../src/components/SettingsPanel.vue'
+import SettingsCategory from '../src/components/SettingsCategory.vue'
+import SettingRow from '../src/components/SettingRow.vue'
+import NumberField from '../src/components/NumberField.vue'
+import WrongFields from '../src/components/WrongFields.vue'
+import StickyActions from '../src/components/StickyActions.vue'
+
+const apps = []
+function mount(render) {
+  const el = document.createElement('div')
+  document.body.append(el)
+  const app = createApp({ render })
+  app.mount(el)
+  apps.push(app)
+  return el
+}
+const q = (el, name) => el.querySelector(`[data-test="${name}"]`)
+const describedBy = (el) => el.getAttribute('aria-describedby').split(' ').map((id) => document.getElementById(id).textContent.trim())
+
+afterEach(() => {
+  apps.splice(0).forEach((app) => app.unmount())
+  document.body.innerHTML = ''
+})
+
+describe('SettingsPanel', () => {
+  const panel = (props, slots = {}) => q(mount(() => h(SettingsPanel, { title: 'Storage', ...props }, { default: () => 'fields', ...slots })), 'settings-panel')
+
+  it('is named by its title, and says its help and intro under it', () => {
+    const el = panel({ help: 'Where files go.' }, { intro: () => h('p', 'A note.') })
+    expect(document.getElementById(el.getAttribute('aria-labelledby')).textContent).toBe('Storage')
+    expect(el.querySelector('header').textContent).toBe('StorageWhere files go.A note.')
+    expect(panel({}).querySelector('header p'), 'no empty line without help').toBeNull()
+  })
+
+  it('takes the name and role a page gives it, as a tab panel', () => {
+    const el = panel({ role: 'tabpanel', 'aria-labelledby': 'tab-storage' })
+    expect(el.getAttribute('role')).toBe('tabpanel')
+    expect(el.getAttribute('aria-labelledby')).toBe('tab-storage')
+  })
+
+  it('has a save bar only for a page with actions, whose submit button submits it', () => {
+    expect(q(panel({}), 'sticky-actions')).toBeNull()
+    const onSubmit = vi.fn()
+    const el = panel({ onSubmit }, { actions: () => h('button', { type: 'submit' }, 'Save') })
+    q(el, 'sticky-actions').querySelector('button').click()
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(el.querySelector('form').noValidate, 'the page says what is wrong, not the browser').toBe(true)
+  })
+
+  it('leaves the focus in the field while a button is pressed, and lets a message be selected', () => {
+    const el = panel({}, { actions: () => [h('p', 'Not saved.'), h('button', { type: 'button' }, [h('span', 'Cancel')])] })
+    const press = (target) => !target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    const bar = q(el, 'sticky-actions')
+    expect(press(bar.querySelector('span'))).toBe(true)
+    expect(press(bar.querySelector('p'))).toBe(false)
+  })
+})
+
+describe('StickyActions', () => {
+  it('is solid, so the fields under it do not show through', () => {
+    const { classList } = q(mount(() => h(StickyActions)), 'sticky-actions')
+    expect([...classList]).toEqual(expect.arrayContaining(['bg-white', 'dark:bg-zinc-900']))
+    expect(classList.toString()).not.toMatch(/bg-\S+\/|backdrop/)
+  })
+})
+
+describe('SettingsCategory', () => {
+  it('is a group named by a heading and described by its help', () => {
+    const group = mount(() => h(SettingsCategory, { title: 'Uploads', help: 'What people attach.' }, () => 'rows')).querySelector('fieldset')
+    expect(group.firstElementChild.tagName, 'a legend names its fieldset only as the first child').toBe('LEGEND')
+    expect(group.querySelector('legend h3').textContent).toBe('Uploads')
+    expect(describedBy(group)).toEqual(['What people attach.'])
+  })
+
+  it('points at no help when there is none', () => {
+    const group = mount(() => h(SettingsCategory, { title: 'Uploads' })).querySelector('fieldset')
+    expect(group.hasAttribute('aria-describedby')).toBe(false)
+    expect(group.querySelector('p')).toBeNull()
+  })
+})
+
+describe('SettingRow', () => {
+  const row = (props, slots = {}) => mount(() => h(SettingRow, { label: 'Port', ...props }, {
+    default: (f) => h('input', { id: f.id, 'aria-describedby': f.describedBy, 'aria-invalid': f.invalid }),
+    ...slots,
+  }))
+
+  it('ties its label, error and help to the control, and always shows the technical name', () => {
+    const el = row({ id: 'port', name: 'smtp.port', help: 'Usually 587.', error: 'Type a number.' }, { after: () => h('button', 'Reload') })
+    const input = el.querySelector('input')
+    expect(el.querySelector('label').htmlFor).toBe('port')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(describedBy(input)).toEqual(['Type a number.', 'Usually 587.'])
+    expect(q(el, 'setting-name').textContent).toBe('smtp.port')
+    expect(q(el, 'field-error').nextElementSibling.textContent, 'what puts the error right follows it').toBe('Reload')
+  })
+
+  it('makes an id of its own, and shows nothing it was not given', () => {
+    const el = row({})
+    const input = el.querySelector('input')
+    expect(input.id).toMatch(/^setting-/)
+    expect(el.querySelector('label').htmlFor).toBe(input.id)
+    expect(input.getAttribute('aria-invalid')).toBe('false')
+    expect(input.hasAttribute('aria-describedby')).toBe(false)
+    expect(el.querySelector('p')).toBeNull()
+  })
+})
+
+describe('NumberField', () => {
+  it('keeps what was typed as text, and passes attributes to the input', async () => {
+    const state = reactive({ value: '20' })
+    const el = mount(() => h(NumberField, { id: 'days', placeholder: 'Unlimited', disabled: true, modelValue: state.value, 'onUpdate:modelValue': (v) => { state.value = v } }))
+    const input = el.querySelector('input')
+    expect([input.id, input.placeholder, input.disabled, input.value]).toEqual(['days', 'Unlimited', true, '20'])
+    expect([input.type, input.inputMode ?? input.getAttribute('inputmode'), input.autocomplete]).toEqual(['text', 'numeric', 'off'])
+    input.value = 'ten'
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+    expect(state.value).toBe('ten')
+    expect(input.hasAttribute('aria-describedby')).toBe(false)
+    expect(input.hasAttribute('aria-invalid')).toBe(false)
+  })
+
+  it('reads its unit with the help, and is red only while invalid', () => {
+    const el = mount(() => [h('p', { id: 'help' }, 'How long.'), h(NumberField, { unit: 'days', describedBy: 'help', invalid: true })])
+    const input = el.querySelector('input')
+    expect(describedBy(input)).toEqual(['How long.', 'days'])
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.className).toContain('border-red-500')
+  })
+})
+
+describe('WrongFields', () => {
+  it('names each wrong field as a link that puts the cursor in it', () => {
+    const el = mount(() => [
+      h('input', { id: 'host' }), h('input', { id: 'port' }),
+      h(WrongFields, { fields: [{ id: 'host', label: 'Host' }, { id: 'port', label: 'Port' }] }),
+    ])
+    const port = document.getElementById('port')
+    port.scrollIntoView = vi.fn()
+    const said = q(el, 'wrong-fields')
+    expect(said.getAttribute('role')).toBe('alert')
+    expect(said.textContent.trim()).toBe('Check: Host, Port')
+    const [host, link] = said.querySelectorAll('a')
+    link.click()
+    expect(document.activeElement).toBe(port)
+    expect(port.scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+    document.getElementById('host').remove()
+    expect(() => host.click(), 'a field that is gone').not.toThrow()
+  })
+
+  it('says nothing while no field is wrong', () => {
+    expect(q(mount(() => h(WrongFields, { fields: [] })), 'wrong-fields')).toBeNull()
+  })
+})
