@@ -7,12 +7,15 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/golang/mock/gomock"
@@ -106,18 +109,12 @@ func approvalServer(t *testing.T, autoAllowed []string) (*WorkspaceServer, *appr
 		}).AnyTimes()
 
 	ps := &WorkspaceServer{
-		workspaceID:         100,
-		userID:              "12345",
-		pubsub:              pubsubMock,
-		autoAllowedTools:    autoAllowed,
-		permissionRequests:  make(map[string]string),
-		requestTools:        make(map[string]string),
-		requestParams:       make(map[string]*agentlink.PermissionRequest),
-		sessionTasks:        map[string]int64{"sess-1": 42},
-		requestTaskIDs:      make(map[string]int64),
-		permissionResponses: make(map[string]int64),
-		toolCallIDs:         make(map[string]int64),
-		undeliveredVerdicts: make(map[string]string),
+		workspaceID:      100,
+		userID:           "12345",
+		pubsub:           pubsubMock,
+		bus:              eventbus.New(),
+		autoAllowedTools: autoAllowed,
+		sessionTasks:     map[string]int64{"sess-1": 42},
 		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
 			return entity.Task{ID: taskID}, nil
 		},
@@ -153,52 +150,54 @@ func permissionNotification(requestID, toolName string) []byte {
 // approval counter — the one number on the analytics screen that is supposed to
 // mean "a human stopped and decided this".
 func TestAutoAllowedRequestIsNotCountedAsAManualApproval(t *testing.T) {
-	ps, rec := approvalServer(t, []string{"Read"})
+	synctest.Test(t, func(t *testing.T) {
+		ps, rec := approvalServer(t, []string{"Read"})
 
-	ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-1", "Read"))
+		ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-1", "Read"))
 
-	// The verdict is sent from a goroutine after a short settle delay; wait for
-	// it to have actually passed the point where it used to over-report.
-	waitForVerdictDelivered(t, ps, "req-1")
+		settleAll()
 
-	if got := rec.count("permission_auto_allow"); got != 1 {
-		t.Errorf("expected 1 auto approval, got %d (all: %v)", got, rec.snapshot())
-	}
-	if got := rec.count("permission_manual_allow"); got != 0 {
-		t.Errorf("an auto-allowed call must not count as a manual approval, got %d (all: %v)",
-			got, rec.snapshot())
-	}
+		if got := rec.count("permission_auto_allow"); got != 1 {
+			t.Errorf("expected 1 auto approval, got %d (all: %v)", got, rec.snapshot())
+		}
+		if got := rec.count("permission_manual_allow"); got != 0 {
+			t.Errorf("an auto-allowed call must not count as a manual approval, got %d (all: %v)",
+				got, rec.snapshot())
+		}
+	})
 }
 
 // The same, through the middleware rather than the out-of-band notification:
 // both paths auto-allow, and both answered by way of SendPermissionVerdict.
 func TestAutoAllowedViaTaskAllowAllIsNotCountedAsManual(t *testing.T) {
-	ps, rec := approvalServer(t, nil)
-	// Nothing is pre-approved by rule; the task itself allows everything.
-	ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
-		return entity.Task{ID: taskID, Status: "ongoing", AllowAllCommands: true}, nil
-	}
-	ps.sessionTaken = map[string][]takenTask{"sess-1": {{id: 42}}}
+	synctest.Test(t, func(t *testing.T) {
+		ps, rec := approvalServer(t, nil)
+		// Nothing is pre-approved by rule; the task itself allows everything.
+		ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: "ongoing", AllowAllCommands: true}, nil
+		}
+		ps.sessionTaken = map[string][]takenTask{"sess-1": {{id: 42}}}
 
-	ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-2", "Read"))
+		ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-2", "Read"))
 
-	waitForVerdictDelivered(t, ps, "req-2")
+		settleAll()
 
-	if got := rec.count("permission_auto_allow"); got != 1 {
-		t.Errorf("expected 1 auto approval, got %d (all: %v)", got, rec.snapshot())
-	}
-	if got := rec.count("permission_manual_allow"); got != 0 {
-		t.Errorf("a task-level auto-allow must not count as a manual approval, got %d (all: %v)",
-			got, rec.snapshot())
-	}
+		if got := rec.count("permission_auto_allow"); got != 1 {
+			t.Errorf("expected 1 auto approval, got %d (all: %v)", got, rec.snapshot())
+		}
+		if got := rec.count("permission_manual_allow"); got != 0 {
+			t.Errorf("a task-level auto-allow must not count as a manual approval, got %d (all: %v)",
+				got, rec.snapshot())
+		}
+	})
 }
 
 // The counter still has to work: a verdict a human actually gave is manual.
 func TestHumanVerdictIsCountedAsAManualApproval(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-3"] = "sess-1"
+	fileID(ps, "sess-1", 42, 700, "req-3")
 
-	_ = ps.SendPermissionVerdict(context.Background(), 42, "req-3", "allow")
+	_ = ps.SendPermissionVerdict(context.Background(), byID(42, "req-3", "allow"))
 
 	if got := rec.count("permission_manual_allow"); got != 1 {
 		t.Errorf("expected 1 manual approval, got %d (all: %v)", got, rec.snapshot())
@@ -212,9 +211,9 @@ func TestHumanVerdictIsCountedAsAManualApproval(t *testing.T) {
 // A human denial is a denial, and still not an approval of either kind.
 func TestHumanDenialIsCountedAsAManualDenial(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-4"] = "sess-1"
+	fileID(ps, "sess-1", 42, 700, "req-4")
 
-	_ = ps.SendPermissionVerdict(context.Background(), 42, "req-4", "deny")
+	_ = ps.SendPermissionVerdict(context.Background(), byID(42, "req-4", "deny"))
 
 	if got := rec.count("permission_manual_deny"); got != 1 {
 		t.Errorf("expected 1 manual denial, got %d (all: %v)", got, rec.snapshot())
@@ -228,11 +227,9 @@ func TestHumanDenialIsCountedAsAManualDenial(t *testing.T) {
 // approval — the automatic ones it licenses are counted as they happen.
 func TestAllowAlwaysIsCountedAsAManualApproval(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-5"] = "sess-1"
-	ps.requestTools["req-5"] = "Read"
-	ps.requestParams["req-5"] = &agentlink.PermissionRequest{RequestID: "req-5", ToolName: "Read"}
+	fileAsked(ps, "sess-1", 42, 700, agentlink.PermissionRequest{RequestID: "req-5", ToolName: "Read"})
 
-	_ = ps.SendPermissionVerdict(context.Background(), 42, "req-5", "allow_always")
+	_ = ps.SendPermissionVerdict(context.Background(), byID(42, "req-5", "allow_always"))
 
 	if got := rec.count("permission_manual_allow"); got != 1 {
 		t.Errorf("expected 1 manual approval, got %d (all: %v)", got, rec.snapshot())
@@ -251,24 +248,20 @@ func TestAllowAlwaysIsCountedAsAManualApproval(t *testing.T) {
 // turned one click into three.
 func TestReplayedVerdictIsNotCountedAgain(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-6"] = "sess-1"
-	ps.requestTaskIDs["req-6"] = 42
-	// rebind only treats a request as a re-send if the human was asked about it,
-	// which is recorded by the message posted to the task.
-	ps.permissionResponses["req-6"] = 900
+	p := agentlink.PermissionRequest{RequestID: "req-6", ToolName: "Read"}
+	fileAsked(ps, "sess-1", 42, 900, p)
 
 	// The human decides, and the agent is gone, so the verdict is kept.
-	ps.rememberUndeliveredVerdict("req-6", "allow")
-	_ = ps.SendPermissionVerdict(context.Background(), 42, "req-6", "allow")
+	_ = ps.SendPermissionVerdict(context.Background(), byID(42, "req-6", "allow"))
 
 	if got := rec.count("permission_manual_allow"); got != 1 {
 		t.Fatalf("the decision itself should count once, got %d (all: %v)", got, rec.snapshot())
 	}
 
 	// The agent comes back on a new session and asks again.
-	if !ps.rebindPermissionRequest(context.Background(), "sess-2",
-		agentlink.PermissionRequest{RequestID: "req-6", ToolName: "Read"}) {
-		t.Fatal("a re-sent request should be recognised as a re-send")
+	ps.relayPermissionRequest(context.Background(), "sess-2", p, clientIdentity{})
+	if got := ps.askedBy("req-6"); got != "sess-2" {
+		t.Fatalf("the request waits on %q, want it moved to sess-2", got)
 	}
 
 	if got := rec.count("permission_manual_allow"); got != 1 {
@@ -285,8 +278,7 @@ func TestReplayedVerdictIsNotCountedAgain(t *testing.T) {
 // that is a manual denial, not an automatic one.
 func TestStopRefusingOutstandingRequestsCountsAsManual(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-7"] = "sess-1"
-	ps.requestTaskIDs["req-7"] = 42
+	fileID(ps, "sess-1", 42, 700, "req-7")
 
 	// The return value counts refusals actually delivered to an agent, and this
 	// harness has no live session; the verdict is still recorded, which is what
@@ -302,40 +294,40 @@ func TestStopRefusingOutstandingRequestsCountsAsManual(t *testing.T) {
 // times the agent has to ask for it.
 //
 // An agent that reconnects re-sends the request it was waiting on. For a
-// request a human was asked about, rebindPermissionRequest recognises that and
-// re-delivers the verdict already given. An auto-allowed request never posts a
-// message to the task, so it had no such record and was not recognised: the
-// auto-allow branch simply ran again, reporting a second automatic approval and
-// writing a second tool_calls row for the one call.
+// request a human was asked about, the verdict already given is delivered again.
+// An auto-allowed one posts no message to the task, and is still the same call:
+// not a second automatic approval, nor a second tool_calls row.
 func TestResentAutoAllowedRequestIsCountedOnce(t *testing.T) {
-	ps, rec := approvalServer(t, []string{"Read"})
-	rows := &recordedToolCalls{}
-	withToolCallRecording(ps, rows)
+	synctest.Test(t, func(t *testing.T) {
+		ps, rec := approvalServer(t, []string{"Read"})
+		rows := &recordedToolCalls{}
+		withToolCallRecording(ps, rows)
 
-	ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-8", "Read"))
-	waitForVerdictDelivered(t, ps, "req-8")
+		ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-8", "Read"))
+		settleAll()
 
-	if got := rec.count("permission_auto_allow"); got != 1 {
-		t.Fatalf("expected 1 automatic approval to begin with, got %d (all: %v)", got, rec.snapshot())
-	}
-	if got := rows.len(); got != 1 {
-		t.Fatalf("expected 1 tool call row to begin with, got %d", got)
-	}
+		if got := rec.count("permission_auto_allow"); got != 1 {
+			t.Fatalf("expected 1 automatic approval to begin with, got %d (all: %v)", got, rec.snapshot())
+		}
+		if got := rows.len(); got != 1 {
+			t.Fatalf("expected 1 tool call row to begin with, got %d", got)
+		}
 
-	// The agent reconnects and asks for the very same request again.
-	ps.HandleCustomNotification(context.Background(), "sess-2", permissionNotification("req-8", "Read"))
-	waitForVerdictDelivered(t, ps, "req-8")
+		// The agent reconnects and asks for the very same request again.
+		ps.HandleCustomNotification(context.Background(), "sess-2", permissionNotification("req-8", "Read"))
+		settleAll()
 
-	if got := rec.count("permission_auto_allow"); got != 1 {
-		t.Errorf("a re-sent request is the same approval, got %d automatic (all: %v)",
-			got, rec.snapshot())
-	}
-	if got := rec.count("permission_manual_allow"); got != 0 {
-		t.Errorf("and it is certainly not a manual one, got %d (all: %v)", got, rec.snapshot())
-	}
-	if got := rows.len(); got != 1 {
-		t.Errorf("a re-sent request is the same tool call, got %d rows", got)
-	}
+		if got := rec.count("permission_auto_allow"); got != 1 {
+			t.Errorf("a re-sent request is the same approval, got %d automatic (all: %v)",
+				got, rec.snapshot())
+		}
+		if got := rec.count("permission_manual_allow"); got != 0 {
+			t.Errorf("and it is certainly not a manual one, got %d (all: %v)", got, rec.snapshot())
+		}
+		if got := rows.len(); got != 1 {
+			t.Errorf("a re-sent request is the same tool call, got %d rows", got)
+		}
+	})
 }
 
 // Recognising a re-send is only half the job: the agent has to be answered.
@@ -344,86 +336,34 @@ func TestResentAutoAllowedRequestIsCountedOnce(t *testing.T) {
 // stops re-deciding would leave it holding a question forever — trading a
 // double count for a stalled agent, which is the worse bug.
 func TestResentAutoAllowedRequestIsAnsweredAgain(t *testing.T) {
-	ps, rec := approvalServer(t, []string{"Read"})
+	synctest.Test(t, func(t *testing.T) {
+		ps, rec := approvalServer(t, []string{"Read"})
 
-	ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-9", "Read"))
-	waitForVerdictDelivered(t, ps, "req-9")
+		ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-9", "Read"))
+		settleAll()
 
-	// Delivery failed (this harness has no live agent), so the verdict is being
-	// held. Clear that record so a second delivery attempt is observable rather
-	// than indistinguishable from the first.
-	ps.undeliveredVerdictsMu.Lock()
-	delete(ps.undeliveredVerdicts, "req-9")
-	ps.undeliveredVerdictsMu.Unlock()
+		// Delivery failed (this harness has no live agent), so the verdict is being
+		// held. The agent comes back and asks again.
+		link := attachLink(ps, "sess-2")
+		ps.HandleCustomNotification(context.Background(), "sess-2", permissionNotification("req-9", "Read"))
 
-	// The agent comes back and asks again.
-	ps.HandleCustomNotification(context.Background(), "sess-2", permissionNotification("req-9", "Read"))
-
-	// It is answered: the verdict reaches delivery a second time.
-	waitForVerdictDelivered(t, ps, "req-9")
-
-	ps.undeliveredVerdictsMu.RLock()
-	behavior := ps.undeliveredVerdicts["req-9"]
-	ps.undeliveredVerdictsMu.RUnlock()
-	if behavior != "allow" {
-		t.Errorf("the re-sent request should have been allowed again, got %q", behavior)
-	}
-
-	// And answering it again is still not another approval.
-	if got := rec.count("permission_auto_allow"); got != 1 {
-		t.Errorf("expected 1 automatic approval, got %d (all: %v)", got, rec.snapshot())
-	}
-	if got := rec.count("permission_manual_allow"); got != 0 {
-		t.Errorf("expected no manual approval, got %d (all: %v)", got, rec.snapshot())
-	}
-}
-
-// A request the human was asked about keeps its old behaviour: the auto-decided
-// signal must widen what rebind recognises, not replace it.
-func TestManualRequestStillRebindsWithoutTheAutoSignal(t *testing.T) {
-	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-10"] = "sess-1"
-	ps.requestTaskIDs["req-10"] = 42
-	ps.permissionResponses["req-10"] = 900
-
-	if ps.wasAutoDecided("req-10") {
-		t.Fatal("a request nobody auto-allowed must not be marked auto-decided")
-	}
-
-	ps.rememberUndeliveredVerdict("req-10", "allow")
-	if !ps.rebindPermissionRequest(context.Background(), "sess-2",
-		agentlink.PermissionRequest{RequestID: "req-10", ToolName: "Read"}) {
-		t.Fatal("a request the human answered should still be recognised as a re-send")
-	}
-	if got := rec.count("permission_manual_allow"); got != 0 {
-		t.Errorf("a replay reports nothing, got %d (all: %v)", got, rec.snapshot())
-	}
-}
-
-// waitForVerdictDelivered blocks until the auto-allow goroutine has actually
-// run its verdict through sendVerdict.
-//
-// Waiting on the auto-allow telemetry would not do: that is published
-// synchronously, before the goroutine has even started its settle sleep, so the
-// wait would return immediately and only a fixed sleep would stand between the
-// assertions and the emit they are checking for — a test that passes on a
-// loaded machine whether or not the bug is present.
-//
-// This harness has no live agent session, so delivery always fails and the
-// goroutine always records the verdict as undelivered. That write happens after
-// the point where the manual event would have been emitted, which makes it an
-// exact signal that the goroutine is past it.
-func waitForVerdictDelivered(t *testing.T, ps *WorkspaceServer, requestID string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		ps.undeliveredVerdictsMu.RLock()
-		_, arrived := ps.undeliveredVerdicts[requestID]
-		ps.undeliveredVerdictsMu.RUnlock()
-		if arrived {
-			return
+		if _, _, got := link.recorded(); !slices.Equal(got, []string{"req-9=allow"}) {
+			t.Errorf("the new session got %v, want the allow", got)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("the verdict for %s never reached delivery", requestID)
+
+		// And answering it again is still not another approval.
+		if got := rec.count("permission_auto_allow"); got != 1 {
+			t.Errorf("expected 1 automatic approval, got %d (all: %v)", got, rec.snapshot())
+		}
+		if got := rec.count("permission_manual_allow"); got != 0 {
+			t.Errorf("expected no manual approval, got %d (all: %v)", got, rec.snapshot())
+		}
+	})
+}
+
+// settleAll lets an automatic allow, given from a goroutine a moment after its
+// request, run its course: the time is synctest's.
+func settleAll() {
+	time.Sleep(time.Second)
+	synctest.Wait()
 }

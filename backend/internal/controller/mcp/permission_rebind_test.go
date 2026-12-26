@@ -34,16 +34,9 @@ func permissionServer(t *testing.T, replies *int) *WorkspaceServer {
 		// and the handlers that announce a change publish unconditionally. A
 		// double without one panics on the first report instead of failing an
 		// assertion, which is a confusing way to learn that publishing exists.
-		bus:                 eventbus.New(),
-		pubsub:              pubsubMock,
-		permissionRequests:  make(map[string]string),
-		requestTools:        make(map[string]string),
-		requestParams:       make(map[string]*agentlink.PermissionRequest),
-		sessionTasks:        map[string]int64{"sess-old": 42},
-		requestTaskIDs:      make(map[string]int64),
-		permissionResponses: make(map[string]int64),
-		toolCallIDs:         make(map[string]int64),
-		undeliveredVerdicts: make(map[string]string),
+		bus:          eventbus.New(),
+		pubsub:       pubsubMock,
+		sessionTasks: map[string]int64{"sess-old": 42},
 		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
 			return entity.Task{ID: taskID}, nil
 		},
@@ -70,28 +63,6 @@ func permissionRequestJSON(requestID string) []byte {
 	return body
 }
 
-// A permission request the workspace has never seen must be relayed to the
-// human as usual.
-func TestRebindPermissionRequest_UnknownRequestIsAskedNormally(t *testing.T) {
-	replies := 0
-	ps := permissionServer(t, &replies)
-
-	if ps.rebindPermissionRequest(context.Background(), "sess-new", agentlink.PermissionRequest{RequestID: "req-1"}) {
-		t.Fatal("an unasked request must not be treated as a re-send")
-	}
-}
-
-// Without a session there is nowhere to re-point the request to.
-func TestRebindPermissionRequest_NoSession(t *testing.T) {
-	replies := 0
-	ps := permissionServer(t, &replies)
-	ps.permissionResponses["req-1"] = 700
-
-	if ps.rebindPermissionRequest(context.Background(), "", agentlink.PermissionRequest{RequestID: "req-1"}) {
-		t.Fatal("a request with no session must not be treated as a re-send")
-	}
-}
-
 // The agent reconnected while waiting: the request is re-pointed at its new
 // session, and the human is not asked a second time.
 func TestHandleCustomNotification_ResendIsReboundNotReasked(t *testing.T) {
@@ -102,7 +73,7 @@ func TestHandleCustomNotification_ResendIsReboundNotReasked(t *testing.T) {
 	if replies != 1 {
 		t.Fatalf("expected the request to be relayed once, got %d", replies)
 	}
-	if got := ps.permissionRequests["req-1"]; got != "sess-old" {
+	if got := ps.askedBy("req-1"); got != "sess-old" {
 		t.Fatalf("expected the request bound to sess-old, got %q", got)
 	}
 
@@ -112,7 +83,7 @@ func TestHandleCustomNotification_ResendIsReboundNotReasked(t *testing.T) {
 	if replies != 1 {
 		t.Fatalf("expected no second approval card, got %d replies", replies)
 	}
-	if got := ps.permissionRequests["req-1"]; got != "sess-new" {
+	if got := ps.askedBy("req-1"); got != "sess-new" {
 		t.Fatalf("expected the request re-bound to sess-new, got %q", got)
 	}
 }
@@ -121,23 +92,16 @@ func TestHandleCustomNotification_ResendIsReboundNotReasked(t *testing.T) {
 func TestSendPermissionVerdict_UndeliverableVerdictIsKept(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
-	ps.permissionRequests["req-1"] = "sess-gone"
-	ps.permissionResponses["req-1"] = 700
-	ps.requestTaskIDs["req-1"] = 42
+	fileID(ps, "sess-gone", 42, 700, "req-1")
 
 	// No MCP server, so there is no session to deliver to — the same situation
 	// as an agent that reconnected since asking.
-	if err := ps.SendPermissionVerdict(context.Background(), 42, "req-1", "allow"); err != ErrVerdictHeld {
+	if err := ps.SendPermissionVerdict(context.Background(), byID(42, "req-1", "allow")); err != ErrVerdictHeld {
 		t.Fatalf("got %v, want the person told that the answer is held", err)
 	}
 
-	if got := ps.undeliveredVerdicts["req-1"]; got != "allow" {
+	if got := keptAnswer(ps, "req-1"); got != "allow" {
 		t.Fatalf("expected the verdict to be kept, got %q", got)
-	}
-	// Forgetting the request here is what used to lose the decision: the agent
-	// would re-send and the human would be asked all over again.
-	if _, ok := ps.permissionResponses["req-1"]; !ok {
-		t.Fatal("expected the request to still be known")
 	}
 }
 
@@ -145,45 +109,22 @@ func TestSendPermissionVerdict_UndeliverableVerdictIsKept(t *testing.T) {
 func TestRebindPermissionRequest_DeliversTheMissedVerdict(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
-	ps.permissionRequests["req-1"] = "sess-gone"
-	ps.permissionResponses["req-1"] = 700
-	ps.requestTaskIDs["req-1"] = 42
-	_ = ps.SendPermissionVerdict(context.Background(), 42, "req-1", "allow")
+	fileID(ps, "sess-gone", 42, 700, "req-1")
+	_ = ps.SendPermissionVerdict(context.Background(), byID(42, "req-1", "allow"))
 
 	// Still no session to deliver on, but the attempt is what is being checked:
 	// the held verdict must be sent again rather than the question re-asked.
-	rebound := ps.rebindPermissionRequest(context.Background(), "sess-new", agentlink.PermissionRequest{RequestID: "req-1"})
+	ps.relayPermissionRequest(context.Background(), "sess-new", agentlink.PermissionRequest{RequestID: "req-1"}, clientIdentity{})
 
-	if !rebound {
-		t.Fatal("expected the re-sent request to be recognised")
-	}
 	if replies != 0 {
 		t.Fatalf("expected no new approval card, got %d", replies)
 	}
-	if got := ps.permissionRequests["req-1"]; got != "sess-new" {
+	if got := ps.askedBy("req-1"); got != "sess-new" {
 		t.Fatalf("expected the request re-bound to sess-new, got %q", got)
 	}
 	// The verdict is still held, ready for whenever the agent can be reached.
-	if got := ps.undeliveredVerdicts["req-1"]; got != "allow" {
+	if got := keptAnswer(ps, "req-1"); got != "allow" {
 		t.Fatalf("expected the verdict still held, got %q", got)
-	}
-}
-
-// A request answered successfully is forgotten, so a later request reusing the
-// id is a genuinely new question.
-func TestCleanupRequest_ForgetsTheHeldVerdict(t *testing.T) {
-	replies := 0
-	ps := permissionServer(t, &replies)
-	ps.undeliveredVerdicts["req-1"] = "allow"
-	ps.permissionResponses["req-1"] = 700
-
-	ps.cleanupRequest("req-1")
-
-	if _, ok := ps.undeliveredVerdicts["req-1"]; ok {
-		t.Fatal("expected the held verdict to be forgotten with the request")
-	}
-	if ps.rebindPermissionRequest(context.Background(), "sess-new", agentlink.PermissionRequest{RequestID: "req-1"}) {
-		t.Fatal("a forgotten request must be asked afresh")
 	}
 }
 
@@ -254,22 +195,17 @@ func TestSendPermissionVerdict_DeliversToALiveSession(t *testing.T) {
 	ps := permissionServer(t, &replies)
 	sessID := connectedServer(t, ps, "agent")
 
-	ps.permissionRequests["req-1"] = sessID
-	ps.permissionResponses["req-1"] = 700
-	ps.requestTaskIDs["req-1"] = 42
+	fileID(ps, sessID, 42, 700, "req-1")
 	ps.updateMessageMetadata = func(ctx context.Context, taskID int64, messageID int64, metadata any) error {
 		return nil
 	}
 
-	if err := ps.SendPermissionVerdict(context.Background(), 42, "req-1", "allow"); err != nil {
+	if err := ps.SendPermissionVerdict(context.Background(), byID(42, "req-1", "allow")); err != nil {
 		t.Fatalf("expected the verdict delivered, got %v", err)
 	}
 
-	if _, ok := ps.permissionResponses["req-1"]; ok {
+	if callNamed(ps, "req-1") != nil {
 		t.Fatal("expected the answered request to be forgotten")
-	}
-	if _, ok := ps.undeliveredVerdicts["req-1"]; ok {
-		t.Fatal("a delivered verdict must not be held")
 	}
 }
 
@@ -303,12 +239,9 @@ func TestSendCancelNotification_ClosesTheOutstandingApproval(t *testing.T) {
 		return nil
 	}
 
-	ps.requestTaskIDs["req-1"] = 42
-	ps.permissionResponses["req-1"] = 700
-	ps.toolCallIDs["req-1"] = 900
+	fileID(ps, "", 42, 700, "req-1").row = 900
 	// Another task's outstanding request must be left alone.
-	ps.requestTaskIDs["req-other"] = 43
-	ps.permissionResponses["req-other"] = 701
+	fileID(ps, "", 43, 701, "req-other")
 
 	if !ps.SendCancelNotification(context.Background(), 42).Stopped {
 		t.Fatal("expected the stop to be delivered")
@@ -320,10 +253,10 @@ func TestSendCancelNotification_ClosesTheOutstandingApproval(t *testing.T) {
 	if toolCallStatus != "cancelled" {
 		t.Fatalf("expected the tool call marked cancelled, got %q", toolCallStatus)
 	}
-	if _, ok := ps.permissionResponses["req-1"]; ok {
+	if callNamed(ps, "req-1") != nil {
 		t.Fatal("expected the stopped request to be forgotten")
 	}
-	if _, ok := ps.permissionResponses["req-other"]; !ok {
+	if callNamed(ps, "req-other") == nil {
 		t.Fatal("stopping one task must not close another task's request")
 	}
 }
@@ -342,14 +275,12 @@ func TestSendCancelNotification_SurvivesAToolCallThatWillNotClose(t *testing.T) 
 		return errors.New("write failed")
 	}
 
-	ps.requestTaskIDs["req-1"] = 42
-	ps.permissionResponses["req-1"] = 700
-	ps.toolCallIDs["req-1"] = 900
+	fileID(ps, "", 42, 700, "req-1").row = 900
 
 	if !ps.SendCancelNotification(context.Background(), 42).Stopped {
 		t.Fatal("expected the stop to be delivered")
 	}
-	if _, ok := ps.permissionResponses["req-1"]; ok {
+	if callNamed(ps, "req-1") != nil {
 		t.Fatal("expected the stopped request to be forgotten regardless")
 	}
 }
@@ -367,13 +298,9 @@ func TestSendCancelNotification_RefusesWhatAClientThatCannotStopIsWaitingOn(t *t
 		marked, _ = metadata.(map[string]any)
 		return nil
 	}
-	ps.permissionRequests["req-1"] = sessID
-	ps.requestTaskIDs["req-1"] = 42
-	ps.permissionResponses["req-1"] = 700
+	fileID(ps, sessID, 42, 700, "req-1")
 	// Another task's outstanding request must be left alone.
-	ps.permissionRequests["req-other"] = sessID
-	ps.requestTaskIDs["req-other"] = 43
-	ps.permissionResponses["req-other"] = 701
+	fileID(ps, sessID, 43, 701, "req-other")
 
 	outcome := ps.SendCancelNotification(context.Background(), 42)
 
@@ -386,7 +313,7 @@ func TestSendCancelNotification_RefusesWhatAClientThatCannotStopIsWaitingOn(t *t
 	if marked == nil || marked["status"] != "deny" {
 		t.Fatalf("expected the approval marked denied, got %v", marked)
 	}
-	if _, ok := ps.permissionResponses["req-other"]; !ok {
+	if callNamed(ps, "req-other") == nil {
 		t.Fatal("stopping one task must not refuse another task's request")
 	}
 }
@@ -410,9 +337,7 @@ func TestSendCancelNotification_ApprovalThatCannotBeRefused(t *testing.T) {
 	ps := permissionServer(t, &replies)
 	connectedServer(t, ps, "claude-code")
 
-	// No entry in permissionRequests, so the verdict has nowhere to go.
-	ps.requestTaskIDs["req-1"] = 42
-	ps.permissionResponses["req-1"] = 700
+	fileID(ps, "sess-gone", 42, 700, "req-1")
 
 	if outcome := ps.SendCancelNotification(context.Background(), 42); outcome.Acted() {
 		t.Fatalf("expected the refusal to fail, got %+v", outcome)
@@ -509,10 +434,10 @@ func TestNotificationMiddlewareRelaysAPermissionRequest(t *testing.T) {
 	if _, err := ps.notificationMiddleware(next)(context.Background(), "notifications/claude/channel/permission_request", req); err != nil {
 		t.Fatalf("middleware returned %v, want nil", err)
 	}
-	if got := ps.requestParams["req-mw"]; got == nil || got.ToolName != "Bash" {
+	if got := callNamed(ps, "req-mw"); got == nil || got.p.ToolName != "Bash" {
 		t.Fatalf("recorded request = %+v, want the Bash request", got)
 	}
-	if ps.permissionRequests["req-mw"] != sessionID || replies != 1 {
-		t.Fatalf("request bound to %q with %d replies, want %q and 1", ps.permissionRequests["req-mw"], replies, sessionID)
+	if got := ps.askedBy("req-mw"); got != sessionID || replies != 1 {
+		t.Fatalf("request bound to %q with %d replies, want %q and 1", got, replies, sessionID)
 	}
 }

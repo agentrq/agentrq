@@ -76,7 +76,7 @@ type (
 		// times the task is then pushed — so a caller pushes freely and never
 		// has to decide whether this one is a repeat.
 		PrepareTerminalForTask(ctx context.Context, taskID int64, clearContext bool)
-		SendPermissionVerdictFrom(ctx context.Context, taskID int64, requestID, behavior, decidedBy string) error
+		SendPermissionVerdict(ctx context.Context, v entity.PermissionVerdict) error
 		SendCancelNotification(ctx context.Context, taskID int64) mcpctrl.StopOutcome
 		// ReleaseTask has the native agents forget their session for a task
 		// handed to another agent.

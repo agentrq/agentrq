@@ -20,9 +20,9 @@ import (
 // supposed to mean somebody stopped and thought about it.
 func TestExtensionVerdictIsNotCountedAsAManualApproval(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-x1"] = "sess-1"
+	fileID(ps, "sess-1", 42, 700, "req-x1")
 
-	_ = ps.SendPermissionVerdictFrom(context.Background(), 42, "req-x1", "allow", "guardrail")
+	_ = ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x1", "allow", "guardrail"))
 
 	if got := rec.count("permission_extension_allow"); got != 1 {
 		t.Errorf("expected 1 extension approval, got %d (all: %v)", got, rec.snapshot())
@@ -38,9 +38,9 @@ func TestExtensionVerdictIsNotCountedAsAManualApproval(t *testing.T) {
 // The same for the direction that costs nothing but a tool call.
 func TestExtensionDenialIsCountedAsAnExtensionDenial(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-x2"] = "sess-1"
+	fileID(ps, "sess-1", 42, 700, "req-x2")
 
-	_ = ps.SendPermissionVerdictFrom(context.Background(), 42, "req-x2", "deny", "guardrail")
+	_ = ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x2", "deny", "guardrail"))
 
 	if got := rec.count("permission_extension_deny"); got != 1 {
 		t.Errorf("expected 1 extension denial, got %d (all: %v)", got, rec.snapshot())
@@ -57,9 +57,9 @@ func TestExtensionDenialIsCountedAsAnExtensionDenial(t *testing.T) {
 // exactly as it did before the field existed.
 func TestVerdictWithNoDeciderIsStillAManualOne(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-x3"] = "sess-1"
+	fileID(ps, "sess-1", 42, 700, "req-x3")
 
-	_ = ps.SendPermissionVerdictFrom(context.Background(), 42, "req-x3", "allow", "")
+	_ = ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x3", "allow", ""))
 
 	if got := rec.count("permission_manual_allow"); got != 1 {
 		t.Errorf("expected 1 manual approval, got %d (all: %v)", got, rec.snapshot())
@@ -78,15 +78,13 @@ func TestVerdictWithNoDeciderIsStillAManualOne(t *testing.T) {
 // should be told so, not quietly given something else.
 func TestExtensionCannotWriteAnAutoAllowRule(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	ps.permissionRequests["req-x4"] = "sess-1"
-	ps.requestTools["req-x4"] = "Bash"
-	ps.requestParams["req-x4"] = &agentlink.PermissionRequest{
+	fileAsked(ps, "sess-1", 42, 700, agentlink.PermissionRequest{
 		RequestID:    "req-x4",
 		ToolName:     "Bash",
 		InputPreview: `{"command":"rm -rf /"}`,
-	}
+	})
 
-	err := ps.SendPermissionVerdictFrom(context.Background(), 42, "req-x4", "allow_always", "guardrail")
+	err := ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x4", "allow_always", "guardrail"))
 
 	if !errors.Is(err, ErrExtensionCannotRemember) {
 		t.Fatalf("expected the standing rule refused, got %v", err)
@@ -107,9 +105,9 @@ func TestVerdictFromSomethingThatIsNotAnExtensionNameIsRefused(t *testing.T) {
 	for _, name := range []string{"You", "not a name", "<b>ops</b>", "-leading", "trailing-", "UPPER"} {
 		t.Run(name, func(t *testing.T) {
 			ps, rec := approvalServer(t, nil)
-			ps.permissionRequests["req-x5"] = "sess-1"
+			fileID(ps, "sess-1", 42, 700, "req-x5")
 
-			err := ps.SendPermissionVerdictFrom(context.Background(), 42, "req-x5", "allow", name)
+			err := ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x5", "allow", name))
 
 			if !errors.Is(err, ErrBadDecider) {
 				t.Fatalf("expected %q refused as a decider, got %v", name, err)
@@ -131,9 +129,7 @@ func TestExtensionVerdictRecordsTheDeciderOnTheMessage(t *testing.T) {
 	ps := permissionServer(t, &replies)
 	sessID := connectedServer(t, ps, "agent")
 
-	ps.permissionRequests["req-x6"] = sessID
-	ps.permissionResponses["req-x6"] = 700
-	ps.requestTaskIDs["req-x6"] = 42
+	fileID(ps, sessID, 42, 700, "req-x6")
 
 	var written map[string]any
 	ps.updateMessageMetadata = func(ctx context.Context, taskID, messageID int64, metadata any) error {
@@ -141,7 +137,7 @@ func TestExtensionVerdictRecordsTheDeciderOnTheMessage(t *testing.T) {
 		return nil
 	}
 
-	if err := ps.SendPermissionVerdictFrom(context.Background(), 42, "req-x6", "deny", "guardrail"); err != nil {
+	if err := ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x6", "deny", "guardrail")); err != nil {
 		t.Fatalf("expected the verdict delivered, got %v", err)
 	}
 
@@ -163,9 +159,7 @@ func TestHumanVerdictRecordsNoDecider(t *testing.T) {
 	ps := permissionServer(t, &replies)
 	sessID := connectedServer(t, ps, "agent")
 
-	ps.permissionRequests["req-x7"] = sessID
-	ps.permissionResponses["req-x7"] = 700
-	ps.requestTaskIDs["req-x7"] = 42
+	fileID(ps, sessID, 42, 700, "req-x7")
 
 	var written map[string]any
 	ps.updateMessageMetadata = func(ctx context.Context, taskID, messageID int64, metadata any) error {
@@ -173,7 +167,7 @@ func TestHumanVerdictRecordsNoDecider(t *testing.T) {
 		return nil
 	}
 
-	if err := ps.SendPermissionVerdict(context.Background(), 42, "req-x7", "allow"); err != nil {
+	if err := ps.SendPermissionVerdict(context.Background(), byID(42, "req-x7", "allow")); err != nil {
 		t.Fatalf("expected the verdict delivered, got %v", err)
 	}
 
