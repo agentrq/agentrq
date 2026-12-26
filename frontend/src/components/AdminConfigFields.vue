@@ -31,7 +31,7 @@
         <fieldset v-if="isGroup(fields[key])" data-test="config-group" class="py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
             <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</span>
-            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}<span v-if="waits(key)" data-test="config-waits" class="font-sans">{{ WAITS }}</span></span>
+            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}<span v-if="waits(key)" data-test="config-waits" class="font-sans leading-none">{{ WAITS }}</span></span>
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
@@ -42,7 +42,7 @@
         <fieldset v-else-if="isList(key, fields[key])" data-test="config-list" class="min-w-0 py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
             <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ list(key).label || label(key) }}</span>
-            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}<span v-if="waits(key)" data-test="config-waits" class="font-sans">{{ WAITS }}</span></span>
+            <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}<span v-if="waits(key)" data-test="config-waits" class="font-sans leading-none">{{ WAITS }}</span></span>
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           <div class="clear-both mt-4 flex flex-col gap-4">
@@ -69,7 +69,7 @@
         <div v-else :class="sideBySide ? TILE : ROW">
           <div class="min-w-0">
             <label :for="inputId(key)" class="block text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</label>
-            <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500 break-all">{{ path }}.{{ key }}<span v-if="waits(key)" :id="`${helpId(key)}-waits`" data-test="config-waits" class="font-sans">{{ WAITS }}</span></p>
+            <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500 break-all">{{ path }}.{{ key }}<span v-if="waits(key)" :id="`${helpId(key)}-waits`" data-test="config-waits" class="font-sans leading-none">{{ WAITS }}</span></p>
             <p v-if="help(key)" :id="helpId(key)" data-test="config-help" class="mt-1 text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           </div>
 
