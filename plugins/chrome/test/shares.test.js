@@ -18,7 +18,9 @@ test('a share is kept, pending until the server lists it, and can be stopped', a
   const chrome = fakeChrome()
   await share(chrome, GH, 'ws1', `${GH}/a`, [tool])
   await share(chrome, 'https://example.com', 'ws2', 'https://example.com/')
-  assert.deepEqual((await listShares(chrome))[GH], { workspaceId: 'ws1', lastUrl: `${GH}/a`, tools: [tool], alwaysAllow: [], pending: true })
+  const { id, ...first } = (await listShares(chrome))[GH]
+  assert.match(id, /^[0-9a-f-]{36}$/)
+  assert.deepEqual(first, { workspaceId: 'ws1', lastUrl: `${GH}/a`, tools: [tool], alwaysAllow: [], pending: true })
   assert.deepEqual((await listShares(chrome))['https://example.com'].tools, [])
 
   await unshare(chrome, GH)
@@ -61,7 +63,8 @@ test('reconcile drops what the server no longer has, and takes its word for the 
   ])
   const shares = await listShares(chrome)
   assert.deepEqual(Object.keys(shares).sort(), [GH, 'https://moved.com'])
-  assert.deepEqual(shares[GH], { workspaceId: 'ws1', lastUrl: GH, tools: [], alwaysAllow: ['getGreeting'], pending: false })
+  const { id, ...kept } = shares[GH]
+  assert.deepEqual(kept, { workspaceId: 'ws1', lastUrl: GH, tools: [], alwaysAllow: ['getGreeting'], pending: false })
   assert.deepEqual([shares['https://moved.com'].workspaceId, shares['https://moved.com'].alwaysAllow], ['ws2', []])
 })
 
