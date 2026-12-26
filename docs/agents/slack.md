@@ -32,3 +32,11 @@
 - **`channel_not_found` deletes the link only when it is the link's own
   channel** (`DeleteSlackWorkspaceLinkTo`): a moved task still posts to its old
   thread, which the new workspace's team may not have.
+- **A connect is bound to the signed-in account, not to a browser's cookie.**
+  The desktop app opens Slack in the real browser, which has another cookie
+  jar: a cookie would stop everybody who starts there. So `/slack/oauth/callback`
+  only goes on to the web app's `/slack/callback`, which posts with the session
+  and can sign the person in first (`meta.resume`).
+- **Check a connect's state before spending it**: its account and workspace
+  first, then `RedeemOAuthCode`, then Slack. Spent first, a stranger opening
+  the link would use up the person's own.

@@ -325,7 +325,7 @@ func TestSetWorkspaceChannelLearnsTheOrganisation(t *testing.T) {
 // A link that moves to another Slack team keeps its channel, unless another
 // account has it there: then a channel is made for it. One left from an
 // earlier install, which another account has linked since, is not taken back.
-func TestHandleOAuthCallbackNeverTakesAnotherAccountsChannel(t *testing.T) {
+func TestConnectWorkspaceNeverTakesAnotherAccountsChannel(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		link    model.SlackWorkspaceLink
@@ -338,6 +338,7 @@ func TestHandleOAuthCallbackNeverTakesAnotherAccountsChannel(t *testing.T) {
 		{"new, the channel of its name taken", model.SlackWorkspaceLink{WorkspaceID: 42}, []bool{false, true}, 2, "C_NEW"},
 	} {
 		f := newFlowFixture(t)
+		f.spends()
 		f.slack.createID = "C_NEW"
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, Name: strings.Repeat("long ", 20)}, nil)
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(tc.link, nil)
@@ -347,7 +348,7 @@ func TestHandleOAuthCallbackNeverTakesAnotherAccountsChannel(t *testing.T) {
 				claims = append(claims, l)
 				return tc.claims[len(claims)-1], nil
 			})
-		if err := f.controller().HandleOAuthCallback(context.Background(), monoflake.ID(42).String(), "code", "https://app/cb"); err != nil {
+		if err := f.controller().ConnectWorkspace(context.Background(), connect42); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		saved := claims[len(claims)-1]

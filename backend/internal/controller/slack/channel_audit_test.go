@@ -39,33 +39,18 @@ func TestAudit_SlackChannel(t *testing.T) {
 	l.only(t, audit.WorkspaceSlackDisconnect, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u", ws))
 }
 
-// Slack's redirect back may come with the person's session or with none:
-// either way the account is named.
 func TestAudit_SlackConnect(t *testing.T) {
-	owner := monoflake.ID(7).String()
-	for _, tc := range []struct {
-		name string
-		ctx  context.Context
-		want map[string]any
-	}{
-		{"with a session", auditCtx(audit.ActorUser, audit.RequestSourceAPI, owner), auditBy(audit.ActorUser, audit.RequestSourceAPI, owner, nil)},
-		{"with none", context.Background(), map[string]any{"user_id": owner, "ip": nil}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			l := auditCapture(t)
-			f := newFlowFixture(t)
-			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 7, Name: "Demo"}, nil)
-			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
-			f.repo.EXPECT().UpsertSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(nil)
-			if err := f.controller().HandleOAuthCallback(tc.ctx, monoflake.ID(42).String(), "code", "https://app/cb"); err != nil {
-				t.Fatal(err)
-			}
-			tc.want["workspace_id"] = monoflake.ID(42).String()
-			tc.want["slack_team_id"] = "T1"
-			tc.want["access_token"] = nil
-			l.only(t, audit.WorkspaceSlackConnect, tc.want)
-		})
+	l := auditCapture(t)
+	f := newFlowFixture(t)
+	f.spends()
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 7, Name: "Demo"}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(teamLink(t, 42, "T1"), nil)
+	f.repo.EXPECT().UpsertSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(nil)
+	if err := f.controller().ConnectWorkspace(auditCtx(audit.ActorUser, audit.RequestSourceAPI, "u7"), connect42); err != nil {
+		t.Fatal(err)
 	}
+	l.only(t, audit.WorkspaceSlackConnect, auditBy(audit.ActorUser, audit.RequestSourceAPI, "u7",
+		map[string]any{"workspace_id": monoflake.ID(42).String(), "slack_team_id": "T1", "access_token": nil}))
 }
 
 // A channel not saved is answered with the error, and not audited.
