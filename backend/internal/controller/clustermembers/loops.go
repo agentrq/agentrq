@@ -78,7 +78,7 @@ func (ms *membership) tick(ctx context.Context) {
 		zlog.Warn().Err(err).Msg("[cluster] read the live list")
 		return
 	}
-	ms.judge(v, time.Since(sent))
+	ms.judge(v, sent)
 }
 
 // beat records this instance as live, at the database's now(). A beat that
