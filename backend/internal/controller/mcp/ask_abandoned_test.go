@@ -30,6 +30,9 @@ func askingServer(t *testing.T) (m *Manager, ps *WorkspaceServer, posted chan st
 	m = NewManager(func(int64, string) *WorkspaceServer {
 		return &WorkspaceServer{
 			idgen: ids,
+			getTask: func(_ context.Context, id int64) (entity.Task, error) {
+				return entity.Task{ID: id, Status: "ongoing", Assignee: "agent"}, nil
+			},
 			reply: func(context.Context, string, string, []entity.Attachment, any) (int64, error) {
 				posted <- struct{}{}
 				return 335, nil

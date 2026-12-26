@@ -122,7 +122,7 @@ func (ps *WorkspaceServer) updateCard(ctx context.Context, req *mcp.CallToolRequ
 	ps.emitA2UI(ctx, entity.ActionA2UIUpdate, msgID)
 	ps.emitA2UIResource(ctx, params, msgID)
 	ps.emitA2UIComponents(ctx, json.RawMessage(merged), msgID)
-	ps.noteSessionTask(req, taskID)
+	ps.followReply(ctx, sessionIDOf(req), taskID)
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("card %q updated in message %s", surfaceID, monoflake.ID(msgID).String())}},
 	}, nil, nil

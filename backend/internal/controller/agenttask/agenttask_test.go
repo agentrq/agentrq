@@ -177,6 +177,10 @@ func TestGetTaskAndNextTask(t *testing.T) {
 	if got, err := e.c.GetTask(ctx, 101); err != nil || got.ID != 101 || got.ChosenAgentID != 3 || len(got.Messages) != 1 || got.Messages[0].Text != "hi" {
 		t.Errorf("got %+v, %v", got, err)
 	}
+	e.repo.EXPECT().GetTaskRow(ctx, memParent, int64(101), memUser).Return(model.Task{ID: 101, AllowAllCommands: true}, nil)
+	if got, err := e.c.GetTaskRow(ctx, 101); err != nil || got.ID != 101 || !got.AllowAllCommands {
+		t.Errorf("GetTaskRow = %+v, %v", got, err)
+	}
 	if _, err := e.c.GetTask(ctx, 102); err != errRepo {
 		t.Errorf("err = %v, want %v", err, errRepo)
 	}
