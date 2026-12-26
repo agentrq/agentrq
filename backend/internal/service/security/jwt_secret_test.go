@@ -27,3 +27,24 @@ func TestUsableJWTSecret(t *testing.T) {
 		}
 	}
 }
+
+// It is kept in the database, so without the key no guess at a secret can be
+// checked against it.
+func TestSecretFingerprint(t *testing.T) {
+	a := SecretFingerprint("key-1", "own-1")
+	if len(a) != 24 || a != SecretFingerprint("key-1", "own-1") {
+		t.Errorf("fingerprint: %q", a)
+	}
+	for _, other := range []string{SecretFingerprint("key-1", "own-2"), SecretFingerprint("key-2", "own-1"), SecretFingerprint("own-1", "key-1")} {
+		if other == a {
+			t.Errorf("the same fingerprint for another key or secret: %q", a)
+		}
+	}
+	// Its first 8 characters are the encryption key's alone.
+	if same := SecretFingerprint("key-1", "own-2"); same[:8] != a[:8] {
+		t.Errorf("one key, %q and %q", a, same)
+	}
+	if other := SecretFingerprint("key-2", "own-1"); other[:8] == a[:8] {
+		t.Errorf("two keys, %q and %q", a, other)
+	}
+}

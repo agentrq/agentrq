@@ -3,14 +3,24 @@
 
 /**
  * The sites shared with a workspace, in chrome.storage.local under `shares`:
- * { [origin]: { workspaceId, lastUrl, tools, alwaysAllow, pending } }.
+ * { [origin]: { id, workspaceId, lastUrl, tools, alwaysAllow, pending, accounts } }.
+ * `id` is new each time the site is shared, so a call can tell its share.
  *
  * `tools` is the last list announced, so a worker restarted with no tab of the
  * site open can re-announce it rather than erase it on the server. `pending`
  * marks a share the server has not listed yet: its snapshot on connect is
  * taken before it reads our announce, so without the mark reconcile would drop
  * every share made while offline.
+ *
+ * `accounts` are the { server, user } the share was announced to or listed by.
+ * Stopping it adds it to `stops`, [{ origin, server, user, at }], once for
+ * each, until that account's server has it.
  */
+
+// How long a stop is a reason to try the server: its account may never sign in
+// here again. It is kept after that, and still goes first on any connection of
+// the account's, or sharing the site again would bring the old approvals back.
+export const STOP_LIFE = 30 * 24 * 3600e3
 
 const read = async (chrome) => (await chrome.storage.local.get('shares')).shares ?? {}
 
@@ -31,10 +41,60 @@ export const listShares = read
 
 export const share = (chrome, origin, workspaceId, lastUrl, tools = []) =>
   change(chrome, (shares) => {
-    shares[origin] = { workspaceId, lastUrl, tools, alwaysAllow: [], pending: true }
+    const { accounts } = shares[origin] ?? {}
+    shares[origin] = { id: crypto.randomUUID(), workspaceId, lastUrl, tools, alwaysAllow: [], pending: true, ...(accounts && { accounts }) }
   })
 
-export const unshare = (chrome, origin) => change(chrome, (shares) => origin in shares && delete shares[origin])
+export const sameAccount = (a, b) => !!a && !!b && a.server === b.server && a.user === b.user
+
+const has = (accounts = [], account) => accounts.some((a) => sameAccount(a, account))
+
+const noted = (accounts = [], account) => (has(accounts, account) ? accounts : [...accounts, account])
+
+export const listStops = async (chrome) => (await chrome.storage.local.get('stops')).stops ?? []
+
+/** Whether `account`'s server has yet to get the stop of `origin`. */
+export const isOwed = (stops, origin, account) => stops.some((s) => s.origin === origin && sameAccount(s, account))
+
+const without = (stops, origin, account) => stops.filter((s) => s.origin !== origin || !sameAccount(s, account))
+
+/** The person's Stop sharing. One write, so the share never goes without its stop. */
+export const unshare = (chrome, origin) =>
+  navigator.locks.request('shares', async () => {
+    const shares = await read(chrome)
+    if (!(origin in shares)) return
+    const { accounts = [] } = shares[origin]
+    delete shares[origin]
+    let stops = await listStops(chrome)
+    for (const account of accounts) stops = [...without(stops, origin, account), { origin, ...account, at: Date.now() }]
+    await chrome.storage.local.set({ shares, ...(accounts.length && { stops }) })
+  })
+
+/**
+ * Whether the share may be announced to `account`, which is then noted on it:
+ * not one stopped since, nor one whose stop that account's server has yet to
+ * get. The stop goes first, and takes the old approvals with it.
+ */
+export const announcing = (chrome, origin, account) =>
+  navigator.locks.request('shares', async () => {
+    const shares = await read(chrome)
+    if (!shares[origin] || isOwed(await listStops(chrome), origin, account)) return false
+    if (!has(shares[origin].accounts, account)) {
+      shares[origin].accounts = noted(shares[origin].accounts, account)
+      await chrome.storage.local.set({ shares })
+    }
+    return true
+  })
+
+/** Whether a stop is recent enough to try its server for. */
+export const isRecent = (stop) => Date.now() - stop.at < STOP_LIFE
+
+/** The server has these stops. */
+export const forgetStops = (chrome, sent) =>
+  navigator.locks.request('shares', async () => {
+    const stops = sent.reduce((left, s) => without(left, s.origin, s), await listStops(chrome))
+    await chrome.storage.local.set({ stops })
+  })
 
 /** Record a shared site's latest page and tools; false when it is not shared. */
 export const remember = (chrome, origin, lastUrl, tools) =>
@@ -84,17 +144,22 @@ export async function browserId(chrome) {
 /**
  * Bring the local shares in line with the server's list: drop what it no
  * longer has (a deleted workspace takes its shares with it), and take its
- * workspace and always-allowed tools for the rest. Pending shares keep ours.
+ * workspace and always-allowed tools for the rest. Pending shares keep ours,
+ * and so does one whose stop `account` has yet to get: what is listed of it is
+ * from before the stop.
  */
-export const reconcile = (chrome, serverShares = []) =>
-  change(chrome, (shares) => {
+export const reconcile = async (chrome, serverShares = [], account = null) => {
+  const stopped = new Set((await listStops(chrome)).filter((s) => sameAccount(s, account)).map((s) => s.origin))
+  return change(chrome, (shares) => {
     const server = new Map(serverShares.map((s) => [s.origin, s]))
     for (const [origin, local] of Object.entries(shares)) {
+      if (stopped.has(origin)) continue
       const remote = server.get(origin)
       if (remote && (!local.pending || remote.workspaceId === local.workspaceId)) {
-        shares[origin] = { ...local, workspaceId: remote.workspaceId, alwaysAllow: remote.alwaysAllow ?? [], pending: false }
+        shares[origin] = { ...local, workspaceId: remote.workspaceId, alwaysAllow: remote.alwaysAllow ?? [], pending: false, ...(account && { accounts: noted(local.accounts, account) }) }
       } else if (!local.pending) {
         delete shares[origin]
       }
     }
   })
+}

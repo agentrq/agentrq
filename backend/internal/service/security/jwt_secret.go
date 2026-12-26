@@ -5,6 +5,9 @@
 package security
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 )
@@ -26,4 +29,20 @@ var publishedJWTSecrets = []string{
 // UsableRootToken does a root token.
 func UsableJWTSecret(secret string) bool {
 	return UsableRootToken(secret) && !slices.Contains(publishedJWTSecrets, strings.ToLower(strings.TrimSpace(secret)))
+}
+
+// SecretFingerprint tells one secret from another without holding it, to
+// know later which one a token was signed with. It is kept in the database, so
+// it is keyed with key, which never is: without it no guess at secret can be
+// checked against it.
+//
+// Its first 8 characters name key alone: fingerprints made with another key
+// say nothing of whether the secret is the same, and are never compared.
+func SecretFingerprint(key, secret string) string {
+	sum := func(message string) []byte {
+		mac := hmac.New(sha256.New, []byte(key))
+		mac.Write([]byte(message))
+		return mac.Sum(nil)
+	}
+	return hex.EncodeToString(sum("agentrq token key id")[:4]) + hex.EncodeToString(sum("agentrq token key\x00" + secret)[:8])
 }

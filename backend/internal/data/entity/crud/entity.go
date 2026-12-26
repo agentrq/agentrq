@@ -2861,14 +2861,35 @@ type (
 		// server has no row of stopped: from an older daemon it may be
 		// another profile's, another account's.
 		Scoped bool
+		// TokenKey is the fingerprint of the secret this server signs
+		// agents' tokens with; blank looks for no agent signed with another.
+		TokenKey string
+		// InUse says whether that secret is the stored one, asked only once a
+		// session looks stale: to one that is not, none is. Nil: it is.
+		InUse func(context.Context) (bool, error)
 	}
 
 	// ReconcileSessionsResponse is what the server decided about the
 	// sessions the daemon named. Resumed were away and are running again;
 	// Stop are those it would not take back, which the daemon is to kill.
+	// Stale are running with a token this server refuses, and Ended were and
+	// have ended: both are to start again.
 	ReconcileSessionsResponse struct {
 		Resumed []SessionView
 		Stop    []int64
+		Stale   []SessionView
+		Ended   []SessionView
+	}
+
+	// StaleSessionRequest asks whether a session about to end is to start
+	// again. MachineID is the socket's, TokenKey as in ReconcileSessions.
+	StaleSessionRequest struct {
+		MachineID int64
+		UserID    int64
+		SessionID int64
+		TokenKey  string
+		// InUse as in ReconcileSessionsRequest.
+		InUse func(context.Context) (bool, error)
 	}
 
 	// ActiveSessionRequest asks whether a workspace already has an agent
@@ -3077,6 +3098,11 @@ type (
 		StartedAt *time.Time `json:"startedAt,omitempty"`
 		EndedAt   *time.Time `json:"endedAt,omitempty"`
 		CreatedAt time.Time  `json:"createdAt"`
+		// Autocompact, Mode and AllowUnverified are the rest of what the
+		// launch asked for, to start the agent again with; no page reads them.
+		Autocompact     string `json:"-"`
+		Mode            string `json:"-"`
+		AllowUnverified bool   `json:"-"`
 	}
 
 	CreateSessionRequest struct {
@@ -3089,6 +3115,15 @@ type (
 		Effort      string
 		Cols        uint16
 		Rows        uint16
+
+		Autocompact     string
+		Mode            string
+		AllowUnverified bool
+		// TokenKey is the fingerprint of the secret its token is signed with.
+		TokenKey string
+		// Restart is the server starting an ended agent again: no person
+		// asked for it, and it is not counted as one's.
+		Restart bool
 	}
 
 	// RecordSessionAskingRequest is a daemon saying whether a session's agent
@@ -3189,6 +3224,9 @@ type (
 		// Restored marks a session re-spawned after an update, so the UI can
 		// say why the scrollback is empty.
 		Restored bool
+		// Again keeps the row of a session that ended, until its agent has
+		// been started again (StartedAgain).
+		Again bool
 	}
 
 	// TerminalTicketResponse is the credential a page presents when it opens
@@ -3266,6 +3304,9 @@ const (
 	ErrLaunchUnavailable err = "machine connections are not available"
 	// ErrLaunchUnreachable: the start request could not be sent.
 	ErrLaunchUnreachable err = "machine could not be reached"
+	// ErrStartLater: an agent is not started again now, and its session is
+	// kept for a later connection of its machine to ask.
+	ErrStartLater err = "the agent is started again later"
 )
 
 // Kinds of AgentSignInWay.
@@ -3419,6 +3460,10 @@ const TaskReopenedNotice = "This reply reopened the task (now ongoing); mark it 
 
 // ClaudeCodeKind is the session kind that runs Claude Code in a terminal.
 const ClaudeCodeKind = "claude-code"
+
+// ACPLoginKind is the kind of a session signing an agent in, which runs no
+// agent.
+const ACPLoginKind = "acp-login"
 
 // SeveralAgents lets a workspace run several agents at once, one of each, in
 // place of one agent in all. On since each task goes to its own agent and

@@ -37,7 +37,7 @@ export const CONFIG_HELP = {
   auth: 'How people sign in to the web app.',
   'auth.apiJwtSecret': 'The key a person\'s session tokens, terminal and browser tickets and sign-in state are signed with. Required. Changing it signs everyone out.',
   'auth.mcpJwtSecret': 'The key agents\' and MCP clients\' tokens, OAuth codes and client ids are signed with. Required. Changing it invalidates every token agents and MCP clients hold, so each needs a new one.',
-  'auth.rootLoginEnabled': 'Replaces the Google sign-in on the login page with a form for the root access token, for a server with no sign-in provider. After a wrong token its address waits 10 minutes. The admin pages sign in with the token either way.',
+  'auth.rootLoginEnabled': 'Keeps the form for the root access token on the login page while an add-on signs people in. Without one, root sign-in is always on. After a wrong token its address waits 10 minutes. The admin pages sign in with the token either way.',
   'auth.allowedRedirectDomains': 'Other hosts a sign-in may send people back to, comma separated, such as docs.example.com. Any other host is refused.',
   'auth.google': 'Sign in with a Google account.',
   'auth.google.clientId': 'The OAuth client ID from the Google Cloud console.',
@@ -183,7 +183,7 @@ export const CONFIG_HELP = {
  */
 export const SIGN_IN_MOVES = {
   title: 'In the next minor release, signing in with Google, GitHub and other providers moves to AgentRQ Pro.',
-  text: 'After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade.',
+  text: 'After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. The upgrade turns that sign-in on by itself. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade.',
   unaffected: 'The admin sign-in\'s own provider, MCP sign-in and agents are not affected.',
 }
 

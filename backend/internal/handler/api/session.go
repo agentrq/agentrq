@@ -178,6 +178,12 @@ func (h *handler) killSession() fiber.Handler {
 		}
 
 		machineID := monoflake.IDFromBase62(rs.Session.MachineID).Int64()
+		h.crud.RecordStopAsked(ctx, userID, rs.Session.ID)
+		// One of the same agent still waiting to be started again is stopped
+		// with it: it may not have been forgotten yet when this one started.
+		if rs.Session.Kind != entity.ACPLoginKind {
+			h.crud.ForgetRestarts(ctx, userID, rs.Session.WorkspaceID, entity.SessionAgent(rs.Session.Kind, rs.Session.Agent))
+		}
 		if err := machinectrl.KillSession(h.machineRegistry, machineID, rs.Session.ID); err != nil {
 			status, msg := http.StatusBadGateway, err.Error()
 			switch {

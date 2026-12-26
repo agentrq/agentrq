@@ -286,6 +286,14 @@ type Repository interface {
 	SessionsOnMachine(ctx context.Context, machineID int64, ids []int64) ([]model.Session, error)
 	ResumeSession(ctx context.Context, id, machineID int64) (bool, error)
 	DeleteFinishedSession(ctx context.Context, id int64) error
+	StaleSessions(ctx context.Context, machineID, userID int64, tokenKey string, since time.Time) ([]model.Session, error)
+	KeepSessionForRestart(ctx context.Context, id, machineID int64, exitCode *int, endedAt time.Time, restored bool) error
+	RestartingSessions(ctx context.Context, workspaceID, userID int64) ([]model.Session, error)
+	ClaimRestart(ctx context.Context, id int64, holder string, now, until time.Time) (bool, error)
+	ReleaseRestart(ctx context.Context, id int64, holder string) error
+	DeleteSessionStartedAgain(ctx context.Context, id int64) error
+	FillSessionTokenKeys(ctx context.Context, tokenKey string) error
+	RecordStopAsked(ctx context.Context, id, userID int64) error
 	MarkStaleSessionsAway(ctx context.Context, seenBefore time.Time) (int64, error)
 	DeleteExpiredAwaySessions(ctx context.Context, awayBefore time.Time) (int64, error)
 	DeleteFinishedSessions(ctx context.Context) (int64, error)
