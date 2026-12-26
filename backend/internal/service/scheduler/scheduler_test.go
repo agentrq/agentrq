@@ -151,8 +151,6 @@ func TestScheduler(t *testing.T) {
 		defer bus.Unsubscribe(10, "", ch)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *", Body: "once"}
-		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "notstarted").Return(false, nil)
-		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "ongoing").Return(false, nil)
 		// No NextID, CreateTask or DeleteTask expectation: gomock fails the
 		// test if the one-time run makes a child or deletes the template.
 		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, run model.Task) (bool, error) {
@@ -198,7 +196,6 @@ func TestScheduler(t *testing.T) {
 		logs := captureLogs(t)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *"}
-		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), gomock.Any()).Return(false, nil).Times(2)
 		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).Return(false, nil)
 
 		s.(*scheduler).spawn(context.Background(), task, spawnAt)
@@ -221,7 +218,6 @@ func TestScheduler(t *testing.T) {
 		logs := captureLogs(t)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *"}
-		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), gomock.Any()).Return(false, nil).Times(2)
 		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).Return(false, errors.New("database unavailable"))
 
 		s.(*scheduler).spawn(context.Background(), task, spawnAt)
@@ -242,7 +238,6 @@ func TestScheduler(t *testing.T) {
 		s := New(mockRepo, mockIdgen, bus, mockPubSub)
 
 		task := model.Task{ID: 1, WorkspaceID: 10, UserID: 1, Status: "cron", CronSchedule: "0 9 1 1 *", Body: "once", EventID: 77}
-		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), gomock.Any()).Return(false, nil).Times(2)
 		mockRepo.EXPECT().GetEvent(gomock.Any(), int64(77), int64(1)).Return(model.Event{ID: 77, UserID: 1, Name: "run_done"}, nil)
 		mockRepo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, run model.Task) (bool, error) {
 			want := "once" + eventinstruction.Build(eventinstruction.Params{EventName: "run_done", TaskID: monoflake.ID(1).String()})
