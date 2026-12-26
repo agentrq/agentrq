@@ -153,6 +153,7 @@ func TestAdminRoutes(t *testing.T) {
 				return c.Next()
 			})
 			r.Get("/list", func(c fiber.Ctx) error { return c.SendString(h.UserID(c)) })
+			r.Get("/by/:name", func(c fiber.Ctx) error { return c.SendString(c.Params("name")) })
 			r.Put("/list", func(c fiber.Ctx) error {
 				ctx, cancel := h.Request(c)
 				defer cancel()
@@ -166,6 +167,9 @@ func TestAdminRoutes(t *testing.T) {
 	s := start(t, Options{AddOns: []addon.AddOn{limits}})
 	if status, body := s.CallAdmin("GET", "/addons/rules/list", ""); status != http.StatusOK || body != b62(1) {
 		t.Errorf("the superadmin reads %d %s", status, body)
+	}
+	if status, body := s.CallAdmin("GET", "/addons/rules/by/example.com", ""); status != http.StatusOK || body != "example.com" {
+		t.Errorf("a path that ends like a file's name: %d %s", status, body)
 	}
 	if status, body := s.CallAdmin("GET", "/session", ""); status != http.StatusOK || !strings.Contains(body, `"rules"`) {
 		t.Errorf("the session: %d %s", status, body)
