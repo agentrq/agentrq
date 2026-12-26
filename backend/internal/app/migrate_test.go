@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // Every model migrates, and the task latency tables are among them: without
@@ -499,5 +501,90 @@ func TestMigrateTeamTablesUnderBothNames(t *testing.T) {
 	}
 	if !db.Migrator().HasTable("teams") || len(names(db)) != 1 {
 		t.Error("a refused start dropped something")
+	}
+}
+
+// eachMigrateDB runs fn on an empty SQLite file, and on an empty Postgres
+// database when AGENTRQ_TEST_POSTGRES_DSN names a server.
+func eachMigrateDB(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
+	t.Run("sqlite", func(t *testing.T) {
+		db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{Logger: logger.Discard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fn(t, db)
+	})
+	t.Run("postgres", func(t *testing.T) { fn(t, openPostgres(t, freshPostgres(t))) })
+}
+
+// A start with nothing to change makes no index again: on a large table that
+// keeps everybody waiting who writes to it. What it drops is not there.
+func TestASecondStartRebuildsNoIndex(t *testing.T) {
+	eachMigrateDB(t, func(t *testing.T, db *gorm.DB) {
+		if err := withMigrationLock(db, migrateSchema); err != nil {
+			t.Fatal(err)
+		}
+		var ran []string
+		note := func(tx *gorm.DB) { ran = append(ran, tx.Statement.SQL.String()) }
+		if err := db.Callback().Raw().Before("gorm:raw").Register("test:ran", note); err != nil {
+			t.Fatal(err)
+		}
+		if err := withMigrationLock(db, migrateSchema); err != nil {
+			t.Fatal(err)
+		}
+		if len(ran) == 0 {
+			t.Fatal("no statement was seen")
+		}
+		var indexes []string
+		query := "SELECT name FROM sqlite_master WHERE type = 'index'"
+		if db.Dialector.Name() == "postgres" {
+			query = "SELECT indexname FROM pg_indexes WHERE schemaname = CURRENT_SCHEMA()"
+		}
+		if err := db.Raw(query).Scan(&indexes).Error; err != nil || len(indexes) == 0 {
+			t.Fatalf("indexes: %d, %v", len(indexes), err)
+		}
+		for _, s := range ran {
+			if strings.HasPrefix(s, "CREATE") || strings.HasPrefix(s, "REINDEX") {
+				t.Errorf("a start with nothing to change ran %s", s)
+			}
+			if name, drops := strings.CutPrefix(s, "DROP INDEX IF EXISTS "); drops && slices.Contains(indexes, strings.Trim(name, "`\"")) {
+				t.Errorf("a start with nothing to change dropped %s", name)
+			}
+		}
+	})
+}
+
+// Two events of one name, which a server could be left with that lost the
+// index, do not stop it from starting.
+func TestAStartWithTwoEventsOfOneName(t *testing.T) {
+	eachMigrateDB(t, func(t *testing.T, db *gorm.DB) {
+		if err := withMigrationLock(db, migrateSchema); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec("DROP INDEX idx_events_name_user_id").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&[]model.Event{{ID: 1, UserID: 5, Name: "deploy"}, {ID: 2, UserID: 5, Name: "deploy"}}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := withMigrationLock(db, migrateSchema); err != nil {
+			t.Fatalf("the start: %v", err)
+		}
+		var names []string
+		if err := db.Model(&model.Event{}).Order("id").Pluck("name", &names).Error; err != nil || !slices.Equal(names, []string{"deploy", "deploy_2"}) {
+			t.Errorf("names = %q, %v", names, err)
+		}
+	})
+}
+
+// A name index that cannot be made stops the start, which says which.
+func TestMigrateFailsWhenANameIndexCannotBeMade(t *testing.T) {
+	db := oldServerDB(t)
+	// Without the account's column there is nothing to index.
+	if err := db.Exec("CREATE TABLE events (id integer PRIMARY KEY, name text)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSchema(db); err == nil || !strings.Contains(err.Error(), "idx_events_name_user_id") {
+		t.Errorf("migrate = %v, want it to name the index", err)
 	}
 }
