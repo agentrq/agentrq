@@ -118,6 +118,8 @@ are in agentrq-pro.
   order deadlocks with one of them.
 - **A finished task with a link to a Pano doc is never deleted as old**: the
   doc ticks its item by the task's status, and would untick finished work.
+  Nor is one whose file a doc, its comments or an unfinished task shows by its
+  address (`ListTasksOfLinkedFiles`): the picture would be a 404 there.
 - **Nor is one with a task under it**: a schedule's runs link its files. A
   person's deletion of a schedule still breaks those links.
 - **An edit in place of a message is written on its task only when the task

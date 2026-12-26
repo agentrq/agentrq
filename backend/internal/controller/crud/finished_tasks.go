@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -38,14 +39,19 @@ func (c *controller) CountFinishedTasks(ctx context.Context, req entity.Finished
 	if err := checkFinishedBefore(req.Before); err != nil {
 		return 0, err
 	}
-	return c.repository.CountFinishedTasks(ctx, req.UserID, req.Before)
+	linked, err := c.repository.ListTasksOfLinkedFiles(ctx, req.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return c.repository.CountFinishedTasks(ctx, req.UserID, req.Before, linked)
 }
 
 // DeleteFinishedTasks deletes the account's tasks that are completed or
 // rejected and untouched since req.Before, as DeleteTask deletes one, those of
 // an archived workspace too. Each goes in a transaction of its own, so nobody
-// waits for more than one. It tries up to req.Most, by id from after req.After
-// on; one it cannot delete is passed over, and its error joined to the others'.
+// waits for more than one. One whose file is shown elsewhere by its address
+// stays. It tries up to req.Most, by id from after req.After on; one it cannot
+// delete is passed over, and its error joined to the others'.
 func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.FinishedTasksRequest) (entity.FinishedTasksResponse, error) {
 	rs := entity.FinishedTasksResponse{Last: req.After}
 	if err := checkFinishedBefore(req.Before); err != nil {
@@ -66,11 +72,19 @@ func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.Finishe
 			break
 		}
 		left -= len(tasks)
+		// Read anew for every batch, and with nothing held: it is no lookup.
+		linked, err := c.repository.ListTasksOfLinkedFiles(ctx, req.UserID)
+		if err != nil {
+			return rs, errors.Join(append(failed, err)...)
+		}
 		for _, t := range tasks {
 			if err := ctx.Err(); err != nil {
 				return rs, errors.Join(append(failed, err)...)
 			}
 			rs.Last = t.ID
+			if slices.Contains(linked, t.ID) {
+				continue
+			}
 			err := c.deleteFinishedTask(ctx, req, t.WorkspaceID, t.ID)
 			if errors.Is(err, base.ErrNotFound) {
 				continue // touched since, or deleted by someone else

@@ -61,11 +61,26 @@ func messageEdited(tx *gorm.DB, taskID int64) error {
 		UpdateColumn("updated_at", now).Error
 }
 
-// CountFinishedTasks counts the user's finished tasks untouched since before.
-func (r *repository) CountFinishedTasks(ctx context.Context, userID int64, before time.Time) (int64, error) {
+// exceptBatch is how many ids one statement names: a statement binds only so
+// many.
+const exceptBatch = 500
+
+// CountFinishedTasks counts the user's finished tasks untouched since before,
+// but for those of except, each named once.
+func (r *repository) CountFinishedTasks(ctx context.Context, userID int64, before time.Time, except []int64) (int64, error) {
 	var n int64
-	err := finishedTasks(r.conn(ctx), userID, before).Count(&n).Error
-	return n, err
+	if err := finishedTasks(r.conn(ctx), userID, before).Count(&n).Error; err != nil {
+		return 0, err
+	}
+	for some := range slices.Chunk(except, exceptBatch) {
+		var m int64
+		if err := finishedTasks(r.conn(ctx), userID, before).Where("tasks.id IN ?", some).Count(&m).Error; err != nil {
+			return 0, err
+		}
+		n -= m
+	}
+	// One of them may have been finished between the two.
+	return max(n, 0), nil
 }
 
 // ListFinishedTasks returns up to limit of the user's finished tasks untouched

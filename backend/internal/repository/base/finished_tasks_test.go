@@ -102,7 +102,7 @@ func TestDeleteFinishedTask_LeavesEveryOtherRow(t *testing.T) {
 		seedFinished(t, db)
 		all := rowsByTable(t, db)
 
-		if n, err := r.CountFinishedTasks(ctx, delUser, ftBefore); err != nil || n != 2 {
+		if n, err := r.CountFinishedTasks(ctx, delUser, ftBefore, nil); err != nil || n != 2 {
 			t.Errorf("counted %d, %v, want 2", n, err)
 		}
 		if got := finishedIDs(t, r, 0, 10); !slices.Equal(got, []int64{1, 2}) {
@@ -362,7 +362,7 @@ func TestAFinishedTaskWaitsForThoseUnderIt(t *testing.T) {
 			mustCreate(t, db, &model.Task{ID: task.id, ParentID: task.parent, UserID: delUser, WorkspaceID: delUser, Title: "t", Status: task.status, CreatedAt: ftOld.Add(time.Duration(task.id) * -time.Second).Local(), UpdatedAt: ftOld.Local()})
 		}
 		for _, round := range [][]int64{{2, 6, 7, 10, 11, 12}, {1, 9}, {8}, {}} {
-			if n, err := r.CountFinishedTasks(ctx, delUser, ftBefore); err != nil || n != int64(len(round)) {
+			if n, err := r.CountFinishedTasks(ctx, delUser, ftBefore, nil); err != nil || n != int64(len(round)) {
 				t.Errorf("counted %d, %v, want those of %v", n, err, round)
 			}
 			listed := finishedIDs(t, r, 0, 20)

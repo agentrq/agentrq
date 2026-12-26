@@ -45,6 +45,9 @@ func TestDeleteFinishedTasks(t *testing.T) {
 			tasks[i] = model.Task{ID: id, WorkspaceID: 1}
 		}
 		e.repo.EXPECT().ListFinishedTasks(gomock.Any(), testUserID, before, after, limit).Return(tasks, nil)
+		if len(ids) > 0 {
+			e.repo.EXPECT().ListTasksOfLinkedFiles(gomock.Any(), testUserID).Return([]int64{20, 99}, nil)
+		}
 	}
 	remove := func(id int64, err error) {
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
@@ -78,6 +81,14 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	call("not listed", 14, 3, 0, 14, errDBDown)
 	list(0, finishedTasksBatch)
 	call("a page is never longer than a batch", 0, 5000, 0, 0, nil)
+
+	list(15, 3, 20, 21, 22)
+	remove(21, nil)
+	remove(22, nil)
+	call("one whose file is linked stays", 15, 3, 2, 22, nil)
+	e.repo.EXPECT().ListFinishedTasks(gomock.Any(), testUserID, before, int64(15), 3).Return([]model.Task{{ID: 20, WorkspaceID: 1}}, nil)
+	e.repo.EXPECT().ListTasksOfLinkedFiles(gomock.Any(), testUserID).Return(nil, errDBDown)
+	call("none goes while the links cannot be read", 15, 3, 0, 15, errDBDown)
 	cancel()
 	list(9, 3, 10)
 	call("a server that stops deletes no more", 9, 3, 0, 9, context.Canceled)
@@ -89,8 +100,13 @@ func TestDeleteFinishedTasks(t *testing.T) {
 		}
 	}
 
-	e.repo.EXPECT().CountFinishedTasks(gomock.Any(), testUserID, before).Return(int64(7), nil)
+	e.repo.EXPECT().ListTasksOfLinkedFiles(gomock.Any(), testUserID).Return([]int64{12}, nil)
+	e.repo.EXPECT().CountFinishedTasks(gomock.Any(), testUserID, before, []int64{12}).Return(int64(7), nil)
 	if n, err := e.controller.CountFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before}); n != 7 || err != nil {
 		t.Errorf("counted %d, %v", n, err)
+	}
+	e.repo.EXPECT().ListTasksOfLinkedFiles(gomock.Any(), testUserID).Return(nil, errDBDown)
+	if n, err := e.controller.CountFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before}); n != 0 || !errors.Is(err, errDBDown) {
+		t.Errorf("counted %d, %v while the links cannot be read", n, err)
 	}
 }

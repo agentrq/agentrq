@@ -116,7 +116,8 @@ type Repository interface {
 	// UpdateTask writes only the columns of t it names, and UpdatedAt.
 	UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
 	DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) error
-	CountFinishedTasks(ctx context.Context, userID int64, before time.Time) (int64, error)
+	CountFinishedTasks(ctx context.Context, userID int64, before time.Time, except []int64) (int64, error)
+	ListTasksOfLinkedFiles(ctx context.Context, userID int64) ([]int64, error)
 	ListFinishedTasks(ctx context.Context, userID int64, before time.Time, afterID int64, limit int) ([]model.Task, error)
 	DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) error
 
