@@ -210,7 +210,7 @@ func TestEventsHandlerAsksTheAddOn(t *testing.T) {
 
 func TestBuildAddOnsRefusesOneWithoutItsCheck(t *testing.T) {
 	withAddOns(t, addon.AddOn{Name: "iam", Block: "iam", Authorizes: true, Build: probeBuild})
-	_, err := buildAddOns(addOnsOn(t, "iam"), func(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil })
+	_, _, err := buildAddOns(addOnsOn(t, "iam"), func(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil })
 	if err == nil || !strings.Contains(err.Error(), "go together") {
 		t.Errorf("built with %v", err)
 	}

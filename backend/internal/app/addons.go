@@ -248,7 +248,7 @@ func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (
 			return nil, nil, err
 		}
 		if err := checkAddOnAuthz(a, parts.Authz); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		built = append(built, builtAddOn{name: a.Name, parts: parts})
 		zlog.Info().Str("addon", a.Name).Msg("[app] add-on on")
