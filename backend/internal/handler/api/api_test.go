@@ -711,6 +711,8 @@ func TestSessionCookieOnAHostOutsideTheDomain(t *testing.T) {
 		"192.168.1.5:2026":     false,
 		"agentrq.internal":     false,
 		"evilagentrq.com":      false,
+		"localhost.internal":   false,
+		"127.0.0.1.internal":   false,
 	} {
 		if got := sessionCookieAt(t, "agentrq.com", host); strings.Contains(got, "domain=.agentrq.com") != want {
 			t.Errorf("on host %q, Set-Cookie = %q, want the domain attribute: %v", host, got, want)

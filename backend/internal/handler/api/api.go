@@ -427,7 +427,7 @@ func (h *handler) cookieHostInDomain(c fiber.Ctx) bool {
 		host = host[:col]
 	}
 	domain := strings.ToLower(h.domain)
-	return host == domain || strings.HasSuffix(host, "."+domain) || strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.0.0.1")
+	return host == domain || strings.HasSuffix(host, "."+domain) || host == "localhost" || host == "127.0.0.1"
 }
 
 // issueSession sets both halves of a session.
