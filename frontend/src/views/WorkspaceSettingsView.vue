@@ -631,7 +631,7 @@
 import { ref, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
-import { DANGER_TAB } from '../utils/settingsTabs';
+import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import { useRoute, useRouter } from 'vue-router';
 import { useAddOns, workspaceSettingsTabs, workspaceTextNotices } from '../addons';
 import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
@@ -906,12 +906,8 @@ gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
 const addOns = useAddOns();
 const addOnTabs = computed(() => workspaceSettingsTabs(addOns.value));
 const textNotices = computed(() => workspaceTextNotices(addOns.value));
-const tabEntry = ({ id, label, icon }) => ({ id, label, icon });
 const sidebarTabs = computed(() => [
-  ...navItems
-    .flatMap((t) => [t, ...addOnTabs.value.filter((a) => a.after === t.id).map(tabEntry)])
-    .filter((t) => t.id !== 'git' || canGitSync.value),
-  ...addOnTabs.value.filter((a) => !navItems.some((t) => t.id === a.after)).map(tabEntry),
+  ...withAddOnTabs(navItems, addOnTabs.value).filter((t) => t.id !== 'git' || canGitSync.value),
   ...extensionTabs.tabs.value.map((tab, i) => ({ id: tab.id, label: tab.label, icon: EXTENSION_ICON, divider: i === 0 })),
   DANGER_TAB,
 ]);

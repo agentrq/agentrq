@@ -2,6 +2,16 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+/** A settings page's built-in tabs with the add-ons' among them: each after
+ * the built-in tab its `after` names, or else after every built-in one. */
+export function withAddOnTabs(builtIn, addOnTabs) {
+  const entry = ({ id, label, icon }) => ({ id, label, icon });
+  return [
+    ...builtIn.flatMap((t) => [t, ...addOnTabs.filter((a) => a.after === t.id).map(entry)]),
+    ...addOnTabs.filter((a) => !builtIn.some((t) => t.id === a.after)).map(entry),
+  ];
+}
+
 /** The last tab of a settings page, for what cannot be undone: `SettingsTabs`
  * draws it red, below a rule. */
 export const DANGER_TAB = {
