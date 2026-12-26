@@ -392,7 +392,7 @@ func TestTriggersIntoATarget(t *testing.T) {
 	if err := db.Model(&model.EventTrigger{}).Order("id").Pluck("id", &left).Error; err != nil || fmt.Sprint(left) != "[2 3]" {
 		t.Errorf("left %v, %v", left, err)
 	}
-	got, err := repo.UpdateEventTrigger(ctx, 3, 10, model.EventTrigger{TargetKind: "box", TargetID: 8, Title: "moved"})
+	got, err := repo.UpdateEventTrigger(ctx, 3, 10, model.EventTrigger{TargetKind: "box", TargetID: 8, Title: "moved"}, "WorkspaceID", "TargetKind", "TargetID", "Title")
 	if err != nil || got.TargetKind != "box" || got.TargetID != 8 || got.WorkspaceID != 0 {
 		t.Errorf("updated %+v, %v", got, err)
 	}

@@ -65,7 +65,7 @@ func TestAllowAllIsAudited(t *testing.T) {
 			e := newTestController(t)
 			e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100, AllowAllCommands: tc.was}, nil)
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: 1}, nil)
-			e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any()).DoAndReturn(func(_ context.Context, _, _ int64, m model.EventTrigger) (model.EventTrigger, error) {
+			e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _, _ int64, m model.EventTrigger, _ ...string) (model.EventTrigger, error) {
 				return m, nil
 			})
 			if _, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{

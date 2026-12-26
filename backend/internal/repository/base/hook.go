@@ -118,27 +118,12 @@ func (r *repository) ListHookRegistrations(ctx context.Context, userID int64) ([
 	return regs, err
 }
 
-// UpdateHookRegistration saves a registration's name, switch, inputs and
-// routes, and returns ErrNotFound when it is gone. The token is changed only
-// by SetHookRegistrationTokenHash.
-func (r *repository) UpdateHookRegistration(ctx context.Context, reg model.HookRegistration) error {
-	res := r.conn(ctx).Model(&model.HookRegistration{}).Where("id = ? AND user_id = ?", reg.ID, reg.UserID).
-		Updates(map[string]any{"name": reg.Name, "enabled": reg.Enabled, "inputs": reg.Inputs, "routes": reg.Routes})
-	if res.Error == nil && res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return res.Error
-}
-
-// SetHookRegistrationSwitch saves a registration's name and switch and leaves
-// its inputs alone, and returns ErrNotFound when it is gone.
-func (r *repository) SetHookRegistrationSwitch(ctx context.Context, id, userID int64, name string, enabled bool) error {
-	res := r.conn(ctx).Model(&model.HookRegistration{}).Where("id = ? AND user_id = ?", id, userID).
-		Updates(map[string]any{"name": name, "enabled": enabled})
-	if res.Error == nil && res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return res.Error
+// UpdateHookRegistration writes the fields of reg it names over the
+// registration that is still there and returns it as stored, or ErrNotFound
+// when it is gone.
+// The token is changed only by SetHookRegistrationTokenHash.
+func (r *repository) UpdateHookRegistration(ctx context.Context, reg model.HookRegistration, columns ...string) (model.HookRegistration, error) {
+	return updateRow(r.conn(ctx), reg, owned(reg.ID, reg.UserID), hookRegistrationColumns, columns)
 }
 
 // SetHookRegistrationTokenHash replaces a registration's token, and returns

@@ -155,7 +155,7 @@ func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.Rep
 	// rename in text mode takes effect too.
 	workflow.Name = parsed.Name
 	workflow.StartEventID = startEventID
-	updated, err := c.repository.UpdateWorkflow(ctx, workflow)
+	updated, err := c.repository.UpdateWorkflow(ctx, workflow, "Name", "StartEventID")
 	if err != nil {
 		return nil, err
 	}

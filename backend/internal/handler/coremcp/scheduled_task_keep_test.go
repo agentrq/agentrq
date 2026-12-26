@@ -11,18 +11,11 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
-// scheduleCrud reads back a scheduled task with every field the tool does
-// not set, and records the update it is asked for.
+// scheduleCrud records the update it is asked for.
 type scheduleCrud struct {
 	failingCrud
 	updateErr error
 	got       entity.UpdateScheduledTaskRequest
-}
-
-func (c *scheduleCrud) GetTask(_ context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
-	return &entity.GetTaskResponse{Task: entity.Task{ID: req.TaskID, WorkspaceID: req.WorkspaceID, Status: "cron",
-		Assignee: "agent", AllowAllCommands: true, ClearContext: true,
-		ChosenAgent: "codex-acp", ChosenModel: "gpt-5", ChosenEffort: "high"}}, nil
 }
 
 func (c *scheduleCrud) UpdateScheduledTask(_ context.Context, req entity.UpdateScheduledTaskRequest) (*entity.UpdateScheduledTaskResponse, error) {
@@ -33,10 +26,8 @@ func (c *scheduleCrud) UpdateScheduledTask(_ context.Context, req entity.UpdateS
 	return &entity.UpdateScheduledTaskResponse{Task: entity.Task{ID: req.TaskID}}, nil
 }
 
-// The update replaces the whole template, so what the tool does not set is
-// kept as the task has it: editing a title must not wipe who the runs are for,
-// their commands, clearing the context, or the agent, model and effort they
-// run on.
+// The tool sets the title, body and schedule, and asks for the rest to be left
+// as stored: it neither reads them nor sends them back.
 func TestUpdateScheduledTaskKeepsWhatTheToolDoesNotSet(t *testing.T) {
 	c := &scheduleCrud{}
 	srv := &WorkspaceServer{crud: c}
@@ -47,8 +38,7 @@ func TestUpdateScheduledTaskKeepsWhatTheToolDoesNotSet(t *testing.T) {
 	}
 	want := entity.UpdateScheduledTaskRequest{UserID: c.got.UserID, WorkspaceID: testWorkspace, TaskID: testTriggerID,
 		Title: "Fixed typo", Body: "b", CronSchedule: "0 9 * * *",
-		Assignee: "agent", AllowAllCommands: true, ClearContext: true,
-		ChosenAgent: "codex-acp", ChosenModel: "gpt-5", ChosenEffort: "high"}
+		KeepRunSettings: true}
 	if c.got != want {
 		t.Errorf("asked %+v,\nwant %+v", c.got, want)
 	}

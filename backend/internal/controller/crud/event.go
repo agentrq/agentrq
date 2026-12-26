@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -318,16 +319,53 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		}
 	}
 
-	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, t)
+	changed := changedTrigger(prev, t)
+	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, t, changed...)
 	if err != nil {
 		return nil, err
 	}
 	e := auditOwnedWrite(ctx, audit.WorkspaceEventTriggerUpdate, uid).Str("event_trigger_id", monoflake.ID(req.ID).String())
-	if updated.AllowAllCommands != prev.AllowAllCommands {
+	if slices.Contains(changed, "AllowAllCommands") {
 		e = e.Bool("allow_all", updated.AllowAllCommands)
 	}
 	e.Msg("event trigger changed")
 	return &entity.UpdateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(updated)}, nil
+}
+
+// changedTrigger names what differs between a trigger as stored and as asked
+// for: the only fields an update writes, so that an emit event deleted in
+// between is not named again.
+//
+// Where it makes its work goes with a change of how it runs there, and a
+// trigger moved to an add-on's target clears all of that: an edit that
+// overlaps another never leaves a target trigger with an assignee, a schedule
+// or allow-all.
+func changedTrigger(prev, next model.EventTrigger) []string {
+	moved := prev.WorkspaceID != next.WorkspaceID || prev.TargetKind != next.TargetKind || prev.TargetID != next.TargetID
+	cleared := moved && next.TargetKind != ""
+	assignee := cleared || prev.Assignee != next.Assignee
+	cron := cleared || prev.CronSchedule != next.CronSchedule
+	allowAll := cleared || prev.AllowAllCommands != next.AllowAllCommands
+	var changed []string
+	if moved || assignee || cron || allowAll {
+		changed = append(changed, "WorkspaceID", "TargetKind", "TargetID")
+	}
+	for _, f := range []struct {
+		column  string
+		changed bool
+	}{
+		{"Title", prev.Title != next.Title},
+		{"Body", prev.Body != next.Body},
+		{"Assignee", assignee},
+		{"CronSchedule", cron},
+		{"AllowAllCommands", allowAll},
+		{"EmitEventID", prev.EmitEventID != next.EmitEventID},
+	} {
+		if f.changed {
+			changed = append(changed, f.column)
+		}
+	}
+	return changed
 }
 
 func (c *controller) DeleteEventTrigger(ctx context.Context, req entity.DeleteEventTriggerRequest) error {

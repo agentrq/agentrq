@@ -105,7 +105,7 @@ func TestMachineCreateReadUpdate(t *testing.T) {
 
 	m, _ = repo.GetMachine(ctx, 1, memUserID)
 	m.Name = "new"
-	if _, err := repo.UpdateMachine(ctx, m); err != nil {
+	if _, err := repo.UpdateMachine(ctx, m, "Name"); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ = repo.GetMachine(ctx, 1, memUserID); m.Name != "new" {

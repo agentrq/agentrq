@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -452,7 +454,7 @@ func (c *controller) UnarchiveWorkspace(ctx context.Context, req entity.Unarchiv
 		return err
 	}
 	m.ArchivedAt = nil
-	updated, err := c.repository.UpdateWorkspace(ctx, m)
+	updated, err := c.repository.UpdateWorkspace(ctx, m, "ArchivedAt")
 	if err == nil {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,
@@ -547,39 +549,44 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	}
 	before := m
 
-	m.Name = req.Workspace.Name
-	m.Description = req.Workspace.Description
-	m.AllowAllCommands = req.Workspace.AllowAllCommands
-	m.ClearContextDefault = req.Workspace.ClearContextDefault
-	m.SelfLearningLoopNote = req.Workspace.SelfLearningLoopNote
-	m.InputSendDelaySeconds = req.Workspace.InputSendDelaySeconds
-	m.WorkingDirectory = workingDirectory
-	if req.Workspace.NotificationSettings != nil {
-		b, _ := json.Marshal(req.Workspace.NotificationSettings)
-		m.NotificationSettings = datatypes.JSON(b)
-	}
-	if req.Workspace.AutoAllowedTools != nil {
-		b, _ := json.Marshal(req.Workspace.AutoAllowedTools)
-		m.AutoAllowedTools = datatypes.JSON(b)
-	}
-	if req.Workspace.Icon != "" {
-		icon, err := c.image.ResizeBase64(req.Workspace.Icon, 32, 32)
-		if err == nil {
-			m.Icon = icon
+	if req.Patch != nil {
+		patchSettings(&m, *req.Patch)
+	} else {
+		m.Name = req.Workspace.Name
+		m.Description = req.Workspace.Description
+		m.AllowAllCommands = req.Workspace.AllowAllCommands
+		m.ClearContextDefault = req.Workspace.ClearContextDefault
+		m.SelfLearningLoopNote = req.Workspace.SelfLearningLoopNote
+		m.InputSendDelaySeconds = req.Workspace.InputSendDelaySeconds
+		m.WorkingDirectory = workingDirectory
+		if req.Workspace.NotificationSettings != nil {
+			b, _ := json.Marshal(req.Workspace.NotificationSettings)
+			m.NotificationSettings = datatypes.JSON(b)
 		}
-		// If resize fails, we don't update/store the icon.
+		if req.Workspace.AutoAllowedTools != nil {
+			b, _ := json.Marshal(req.Workspace.AutoAllowedTools)
+			m.AutoAllowedTools = datatypes.JSON(b)
+		}
+		if req.Workspace.Icon != "" {
+			icon, err := c.image.ResizeBase64(req.Workspace.Icon, 32, 32)
+			if err == nil {
+				m.Icon = icon
+			}
+			// If resize fails, we don't update/store the icon.
+		}
 	}
 	m.UpdatedAt = time.Now()
 	if err := c.refuseInheritedChange(ctx, before, m); err != nil {
 		return nil, err
 	}
 
-	updated, err := c.repository.UpdateWorkspace(ctx, m)
+	changed := changedSettings(before, m)
+	updated, err := c.repository.UpdateWorkspace(ctx, m, changed...)
 	if err != nil {
 		return nil, err
 	}
 	e := auditedFor(ctx, audit.WorkspaceUpdate, updated.UserID).Str("workspace_id", monoflake.ID(updated.ID).String())
-	if updated.AllowAllCommands != before.AllowAllCommands {
+	if slices.Contains(changed, "AllowAllCommands") {
 		e = e.Bool("allow_all", updated.AllowAllCommands)
 	}
 	e.Msg("workspace changed")
@@ -606,6 +613,50 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 	}, nil
 }
 
+// patchSettings sets on m what p holds.
+func patchSettings(m *model.Workspace, p entity.WorkspacePatch) {
+	if p.Name != nil {
+		m.Name = *p.Name
+	}
+	if p.Description != nil {
+		m.Description = *p.Description
+	}
+	if p.SelfLearningLoopNote != nil {
+		m.SelfLearningLoopNote = *p.SelfLearningLoopNote
+	}
+	if p.NotificationSettings != nil {
+		b, _ := json.Marshal(p.NotificationSettings)
+		m.NotificationSettings = datatypes.JSON(b)
+	}
+}
+
+// changedSettings names the settings that differ between a workspace as read
+// and as asked for: the only ones an update writes, so that it puts back
+// nothing that changed, and was not asked for, in between.
+func changedSettings(before, after model.Workspace) []string {
+	var changed []string
+	for _, f := range []struct {
+		column  string
+		changed bool
+	}{
+		{"Name", before.Name != after.Name},
+		{"Description", before.Description != after.Description},
+		{"AllowAllCommands", before.AllowAllCommands != after.AllowAllCommands},
+		{"ClearContextDefault", before.ClearContextDefault != after.ClearContextDefault},
+		{"SelfLearningLoopNote", before.SelfLearningLoopNote != after.SelfLearningLoopNote},
+		{"InputSendDelaySeconds", before.InputSendDelaySeconds != after.InputSendDelaySeconds},
+		{"WorkingDirectory", before.WorkingDirectory != after.WorkingDirectory},
+		{"NotificationSettings", !reflect.DeepEqual(normalizeSetting(before.NotificationSettings), normalizeSetting(after.NotificationSettings))},
+		{"AutoAllowedTools", !reflect.DeepEqual(normalizeSetting(before.AutoAllowedTools), normalizeSetting(after.AutoAllowedTools))},
+		{"Icon", before.Icon != after.Icon},
+	} {
+		if f.changed {
+			changed = append(changed, f.column)
+		}
+	}
+	return changed
+}
+
 func (c *controller) UpdateWorkspaceAutoAllowedTools(ctx context.Context, req entity.UpdateWorkspaceAutoAllowedToolsRequest) error {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	m, err := c.repository.GetWorkspace(ctx, req.WorkspaceID, uid)
@@ -622,7 +673,7 @@ func (c *controller) UpdateWorkspaceAutoAllowedTools(ctx context.Context, req en
 	b, _ := json.Marshal(req.Tools)
 	m.AutoAllowedTools = datatypes.JSON(b)
 	m.UpdatedAt = time.Now()
-	_, err = c.repository.UpdateWorkspace(ctx, m)
+	_, err = c.repository.UpdateWorkspace(ctx, m, "AutoAllowedTools")
 	if err == nil {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,

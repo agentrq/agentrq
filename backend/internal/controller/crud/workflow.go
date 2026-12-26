@@ -145,14 +145,17 @@ func (c *controller) UpdateWorkflow(ctx context.Context, req entity.UpdateWorkfl
 		return nil, err
 	}
 
+	var changed []string
 	if req.Name != nil {
 		if !isValidResourceName(*req.Name) {
 			return nil, ErrInvalidWorkflowName
 		}
 		existing.Name = *req.Name
+		changed = append(changed, "Name")
 	}
 	if req.Description != nil {
 		existing.Description = *req.Description
+		changed = append(changed, "Description")
 	}
 	if req.StartEventID != nil {
 		if *req.StartEventID != 0 {
@@ -161,6 +164,7 @@ func (c *controller) UpdateWorkflow(ctx context.Context, req entity.UpdateWorkfl
 			}
 		}
 		existing.StartEventID = *req.StartEventID
+		changed = append(changed, "StartEventID")
 	}
 	if req.Layout != nil {
 		// Layout is opaque to the backend, but it is stored in a JSON column
@@ -169,9 +173,10 @@ func (c *controller) UpdateWorkflow(ctx context.Context, req entity.UpdateWorkfl
 			return nil, fmt.Errorf("layout must be valid JSON")
 		}
 		existing.Layout = datatypes.JSON(*req.Layout)
+		changed = append(changed, "Layout")
 	}
 
-	updated, err := c.repository.UpdateWorkflow(ctx, existing)
+	updated, err := c.repository.UpdateWorkflow(ctx, existing, changed...)
 	if err != nil {
 		// A rename onto another workflow's name, refused as create refuses it.
 		if isUniqueConstraintErr(err) {

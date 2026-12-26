@@ -237,8 +237,8 @@ func TestUpdateMachineCountsTheKillSwitchTransition(t *testing.T) {
 			env := newMachineTelemetryEnv(t)
 			env.repo.EXPECT().GetMachine(gomock.Any(), int64(9), testUserID).
 				Return(model.Machine{ID: 9, UserID: testUserID, Enabled: tc.was, MaxSessions: tc.limitWas}, nil)
-			env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, m model.Machine) (model.Machine, error) { return m, nil })
+			env.repo.EXPECT().UpdateMachine(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, m model.Machine, _ ...string) (model.Machine, error) { return m, nil })
 
 			_, err := env.controller.UpdateMachine(t.Context(), entity.UpdateMachineRequest{
 				UserID: testUserIDStr, MachineID: monoflake.ID(9).String(),

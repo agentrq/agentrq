@@ -1338,13 +1338,17 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 
 	m.Title = req.Title
 	m.Body = req.Body
-	columns := append([]string{"Status", "CronSchedule", "Title", "Body"}, assign(&m, req.Assignee)...)
-	columns = append(columns, "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
-	m.AllowAllCommands = req.AllowAllCommands
-	m.ClearContext = req.ClearContext
-	choice := entity.Task{ChosenAgent: req.ChosenAgent, ChosenModel: req.ChosenModel, ChosenEffort: req.ChosenEffort, ChosenMode: req.ChosenMode}
-	c.fileTaskChoice(ctx, &choice)
-	putTaskChoice(&m, choice)
+	columns := []string{"Status", "CronSchedule", "Title", "Body"}
+	var choice entity.Task
+	if !req.KeepRunSettings {
+		columns = append(columns, assign(&m, req.Assignee)...)
+		columns = append(columns, "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
+		m.AllowAllCommands = req.AllowAllCommands
+		m.ClearContext = req.ClearContext
+		choice = entity.Task{ChosenAgent: req.ChosenAgent, ChosenModel: req.ChosenModel, ChosenEffort: req.ChosenEffort, ChosenMode: req.ChosenMode}
+		c.fileTaskChoice(ctx, &choice)
+		putTaskChoice(&m, choice)
+	}
 	m.UpdatedAt = time.Now()
 
 	updated, err := c.repository.UpdateTask(ctx, m, columns...)
@@ -1360,7 +1364,14 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		Actor:        entity.ActorHuman,
 	})
 	task := modelMapper.FromTaskModelToTaskEntity(updated)
-	takeTaskChoice(&task, choice)
+	if req.KeepRunSettings {
+		// Best effort: the change is written, and the names only describe it.
+		named := []entity.Task{task}
+		_ = c.nameTaskChoices(ctx, named)
+		task = named[0]
+	} else {
+		takeTaskChoice(&task, choice)
+	}
 	return &entity.UpdateScheduledTaskResponse{Task: task}, nil
 }
 

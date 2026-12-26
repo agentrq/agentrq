@@ -300,7 +300,7 @@ func TestUnarchiveWorkspace_Success(t *testing.T) {
 	ws.ArchivedAt = &now
 
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
-	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, w model.Workspace) (model.Workspace, error) {
+	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, w model.Workspace, _ ...string) (model.Workspace, error) {
 		if w.ArchivedAt != nil {
 			return model.Workspace{}, fmt.Errorf("expected ArchivedAt to be nil")
 		}
@@ -318,7 +318,7 @@ func TestUpdateWorkspace_Full(t *testing.T) {
 
 	ws := activeWorkspace()
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
-	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, w model.Workspace) (model.Workspace, error) {
+	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, w model.Workspace, _ ...string) (model.Workspace, error) {
 		w.Description = "desc"
 		w.Icon = "icon"
 		w.SelfLearningLoopNote = "Be mindful."
@@ -366,7 +366,7 @@ func TestUpdateWorkspaceAutoAllowedTools_Success(t *testing.T) {
 
 	ws := activeWorkspace()
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
-	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).Return(ws, nil)
+	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).Return(ws, nil)
 
 	err := e.controller.UpdateWorkspaceAutoAllowedTools(context.Background(), entity.UpdateWorkspaceAutoAllowedToolsRequest{
 		WorkspaceID: 1,

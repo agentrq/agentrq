@@ -29,14 +29,14 @@ func TestSavesThatLeaveTheSealedValueAlone(t *testing.T) {
 			}
 		}
 
-		if err := r.SetHookRegistrationSwitch(ctx, 1, 7, "b", false); err != nil {
+		if _, err := r.UpdateHookRegistration(ctx, model.HookRegistration{ID: 1, UserID: 7, Name: "b", Inputs: "plain"}, "Name", "Enabled"); err != nil {
 			t.Fatal(err)
 		}
 		var gotReg model.HookRegistration
 		if err := db.First(&gotReg, 1).Error; err != nil || gotReg.Name != "b" || gotReg.Enabled || gotReg.Inputs != "sealed" || gotReg.Routes != "{}" {
 			t.Errorf("registration = %+v, %v", gotReg, err)
 		}
-		if err := r.SetHookRegistrationSwitch(ctx, 1, 8, "c", true); !errors.Is(err, ErrNotFound) {
+		if _, err := r.UpdateHookRegistration(ctx, model.HookRegistration{ID: 1, UserID: 8, Name: "c"}, "Name"); !errors.Is(err, ErrNotFound) {
 			t.Errorf("another account's: %v", err)
 		}
 
@@ -57,7 +57,7 @@ func TestSavesThatLeaveTheSealedValueAlone(t *testing.T) {
 		if err := db.Callback().Update().Before("gorm:update").Register("fail", func(tx *gorm.DB) { _ = tx.AddError(boom) }); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.SetHookRegistrationSwitch(ctx, 1, 7, "c", true); !errors.Is(err, boom) {
+		if _, err := r.UpdateHookRegistration(ctx, model.HookRegistration{ID: 1, UserID: 7, Name: "c"}, "Name"); !errors.Is(err, boom) {
 			t.Errorf("hook err = %v", err)
 		}
 		if err := r.SetSlackWorkspaceChannel(ctx, 1, "C9", "ops", false); !errors.Is(err, boom) {

@@ -403,8 +403,14 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 			return nil, err
 		}
 	}
+	// What this write changes of the skill's row, when there is one already.
+	var changed []string
+	if path == skill.FileName {
+		changed = append(changed, "Description")
+	}
 	if imported(s.SourceType) {
 		s.LocallyModified = true
+		changed = append(changed, "LocallyModified")
 	}
 	s.UpdatedAt = now
 
@@ -412,7 +418,7 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 	if err != nil {
 		return nil, err
 	}
-	saved, stored, replaced, err := c.repository.UpsertSkillFile(ctx, s, f, on, req.Version)
+	saved, stored, replaced, err := c.repository.UpsertSkillFile(ctx, s, !exists, f, on, req.Version, changed...)
 	if err != nil {
 		_ = c.skillStorage.Delete(f.StorageID)
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
@@ -557,11 +563,13 @@ func (c *controller) DeleteSkillFile(ctx context.Context, req entity.DeleteSkill
 	if err != nil {
 		return nil, err
 	}
+	var changed []string
 	if imported(s.SourceType) {
 		s.LocallyModified = true
+		changed = append(changed, "LocallyModified")
 	}
 	s.UpdatedAt = time.Now()
-	saved, storageID, err := c.repository.DeleteSkillFile(ctx, s, path)
+	saved, storageID, err := c.repository.DeleteSkillFile(ctx, s, path, changed...)
 	if err != nil {
 		return nil, err
 	}
@@ -739,8 +747,9 @@ func (c *controller) importSkill(ctx context.Context, uid int64, existing model.
 	now := time.Now()
 	s := model.Skill{ID: c.idgen.NextID(), CreatedAt: now}
 	if taken {
-		// A re-import replaces the content, not the human's choice to turn it off.
-		s.ID, s.CreatedAt, s.Disabled = existing.ID, existing.CreatedAt, existing.Disabled
+		// A re-import replaces the content of the skill that is there. Whether
+		// it is turned off is not written.
+		s.ID, s.CreatedAt = existing.ID, existing.CreatedAt
 	}
 	s.UpdatedAt = now
 	s.UserID = uid
@@ -763,7 +772,7 @@ func (c *controller) importSkill(ctx context.Context, uid int64, existing model.
 	for i, w := range workspaces {
 		on[i] = model.WorkspaceSkill{ID: c.idgen.NextID(), CreatedAt: now, UserID: uid, WorkspaceID: w}
 	}
-	saved, dropped, err := c.repository.ReplaceSkill(ctx, s, files, on)
+	saved, dropped, err := c.repository.ReplaceSkill(ctx, s, !taken, files, on)
 	if err != nil {
 		c.purge(written)
 		return model.Skill{}, err

@@ -51,18 +51,11 @@ func (r *repo) ListHookRegistrations(ctx context.Context, userID int64) ([]model
 	return r.Repository.ListHookRegistrations(ctx, userID)
 }
 
-func (r *repo) UpdateHookRegistration(ctx context.Context, reg model.HookRegistration) error {
+func (r *repo) UpdateHookRegistration(ctx context.Context, reg model.HookRegistration, columns ...string) (model.HookRegistration, error) {
 	if err := r.err("UpdateHookRegistration"); err != nil {
-		return err
+		return model.HookRegistration{}, err
 	}
-	return r.Repository.UpdateHookRegistration(ctx, reg)
-}
-
-func (r *repo) SetHookRegistrationSwitch(ctx context.Context, id, userID int64, name string, enabled bool) error {
-	if err := r.err("SetHookRegistrationSwitch"); err != nil {
-		return err
-	}
-	return r.Repository.SetHookRegistrationSwitch(ctx, id, userID, name, enabled)
+	return r.Repository.UpdateHookRegistration(ctx, reg, columns...)
 }
 
 func (r *repo) SetHookRegistrationTokenHash(ctx context.Context, id, userID int64, hash string) error {
@@ -603,7 +596,7 @@ func TestUpdateRegistrationKeepsALongerStoredName(t *testing.T) {
 	long := strings.Repeat("n", 100)
 	stored := mustGet(t, f, reg.ID)
 	stored.Name = long
-	if err := f.repo.Repository.UpdateHookRegistration(ctx, stored); err != nil {
+	if _, err := f.repo.Repository.UpdateHookRegistration(ctx, stored, "Name"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -716,7 +709,7 @@ func TestUpdateRegistrationFails(t *testing.T) {
 	// A rename stores without the hook, and fails alike.
 	f := regSetup(t, false)
 	reg := f.create(t)
-	f.repo.fail["SetHookRegistrationSwitch"] = errBoom
+	f.repo.fail["UpdateHookRegistration"] = errBoom
 	if _, err := f.c.UpdateRegistration(ctx, user, reg.ID, entity.HookRegistrationRequest{Name: ptr("x")}); !errors.Is(err, errBoom) {
 		t.Errorf("rename err = %v", err)
 	}

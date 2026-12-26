@@ -263,6 +263,17 @@ type (
 	UpdateWorkspaceRequest struct {
 		Workspace Workspace
 		UserID    string
+		// Patch, when set, is all that changes; Workspace then gives the ID
+		// alone.
+		Patch *WorkspacePatch
+	}
+
+	// WorkspacePatch changes the settings that are set and keeps the rest.
+	WorkspacePatch struct {
+		Name                 *string
+		Description          *string
+		SelfLearningLoopNote *string
+		NotificationSettings *NotificationSettings
 	}
 
 	UpdateWorkspaceResponse struct {
@@ -882,6 +893,9 @@ type (
 		ChosenEffort     string
 		ChosenMode       string
 		UserID           string
+		// KeepRunSettings writes the title, body and schedule alone: the
+		// assignee, the switches and the agent choice above are not read.
+		KeepRunSettings bool
 	}
 
 	UpdateScheduledTaskResponse struct {

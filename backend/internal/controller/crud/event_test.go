@@ -405,7 +405,7 @@ func TestUpdateEventTrigger_Success(t *testing.T) {
 	}
 
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: int64(1)}, nil)
-	e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any()).Return(updated, nil)
+	e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any(), gomock.Any()).Return(updated, nil)
 
 	resp, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{
 		ID:          500,
