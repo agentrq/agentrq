@@ -440,3 +440,55 @@ func TestResetWorkspaceID_ALateFileThatIsThereIsProbed(t *testing.T) {
 		t.Fatalf("reset: %v", err)
 	}
 }
+
+// A file a reset left behind goes with its task or workspace, under any former
+// id of the owner's, and nobody else's. Unreadable resets stop no delete.
+func TestDeletesClearTheFormerIDs(t *testing.T) {
+	atts := []byte(`[{"id":"a1"}]`)
+	resets := []model.WorkspaceIDReset{{OldID: 7, NewID: resetOldID, UserID: testUserID}, {OldID: 8, NewID: 9, UserID: testUserID + 1}}
+	for name, tc := range map[string]struct {
+		err error
+		ids []int64
+	}{"read": {nil, []int64{resetOldID, 7}}, "unreadable": {errDB, []int64{resetOldID}}} {
+		t.Run(name, func(t *testing.T) {
+			e := newResetEnv(t)
+			listed := resets
+			if tc.err != nil {
+				listed = nil
+			}
+			e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), time.Time{}).Return(listed, tc.err).Times(2)
+			for _, id := range tc.ids {
+				e.storage.EXPECT().Delete(storage.AttachmentKey(id, 2, "a1")).Return(nil).Times(2)
+			}
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil).AnyTimes()
+			e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil).AnyTimes()
+			e.repo.EXPECT().GetTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(model.Task{ID: 2, WorkspaceID: resetOldID, Attachments: atts}, nil)
+			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(2)).Return(nil, nil)
+			e.repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(nil)
+			e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
+			e.repo.EXPECT().DeleteWorkspace(gomock.Any(), resetOldID, testUserID).Return(nil)
+			e.repo.EXPECT().CountForks(gomock.Any(), resetOldID, testUserID).Return(int64(0), nil)
+
+			if _, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: resetOldID, TaskID: 2, UserID: testUserIDStr}); err != nil {
+				t.Fatalf("delete task: %v", err)
+			}
+			if err := e.controller.DeleteWorkspace(context.Background(), entity.DeleteWorkspaceRequest{ID: resetOldID, UserID: testUserIDStr}); err != nil {
+				t.Fatalf("delete workspace: %v", err)
+			}
+		})
+	}
+}
+
+// A save that timed out is not followed by a delete, which would wait as long.
+func TestResetWorkspaceID_ATimedOutSaveIsNotWaitedForTwice(t *testing.T) {
+	e := newResetEnv(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
+	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(context.DeadlineExceeded)
+
+	if _, err := e.reset(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the reset returned %v", err)
+	}
+}

@@ -238,7 +238,11 @@ func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
 	}
 	want := []string{
 		"attachments " + storage.AttachmentKey(98, 1, "f1"),
+		"attachments " + storage.AttachmentKey(98, 2, "f2"),
+		"attachments " + storage.AttachmentKey(98, 3, "f1"),
 		"attachments " + storage.AttachmentKey(99, 1, "f1"),
+		"attachments " + storage.AttachmentKey(99, 2, "f2"),
+		"attachments " + storage.AttachmentKey(99, 3, "f1"),
 		"attachments " + storage.AttachmentKey(100, 1, "f1"), // the fork's, under its parent
 		"attachments " + storage.AttachmentKey(100, 2, "f2"), // where the move left it
 		"attachments " + storage.AttachmentKey(101, 2, "f2"),

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -199,11 +200,32 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 	})
 
 	// 3. Purge storage files
-	for _, a := range attachments {
-		storage.DeleteAttachment(c.storage, req.ID, a.TaskID, a.ID)
+	if len(attachments) > 0 {
+		for _, id := range c.fileIDs(ctx, uid, req.ID) {
+			for _, a := range attachments {
+				storage.DeleteAttachment(c.storage, id, a.TaskID, a.ID)
+			}
+		}
 	}
 
 	return nil
+}
+
+// fileIDs are the ids a file of the workspace may be kept under: its own, and
+// every former one of the user's, as an id reset told to skip a file leaves it
+// there and its task may have moved since.
+func (c *controller) fileIDs(ctx context.Context, userID, workspaceID int64) []int64 {
+	ids := []int64{workspaceID}
+	resets, err := c.repository.ListWorkspaceIDResets(ctx, time.Time{})
+	if err != nil {
+		zlog.Warn().Err(err).Int64("workspaceID", workspaceID).Msg("could not read the id resets: a file one left behind stays")
+	}
+	for _, r := range resets {
+		if r.UserID == userID {
+			ids = append(ids, r.OldID)
+		}
+	}
+	return ids
 }
 
 // ResetWorkspaceID gives a workspace a new id, the one way to revoke its MCP
@@ -372,8 +394,11 @@ func (c *controller) copyAttachment(fromID, toID int64, a model.TaskAttachment) 
 		return false, err
 	}
 	if _, err := storage.SaveAttachment(c.storage, toID, a.TaskID, a.ID, base64.StdEncoding.EncodeToString(data), a.MimeType); err != nil {
-		// A disk that filled up keeps a part of it.
-		_ = c.storage.Delete(storage.AttachmentKey(toID, a.TaskID, a.ID))
+		// A disk that filled up keeps a part of it. A store that timed out is
+		// not waited for twice.
+		if !errors.Is(err, context.DeadlineExceeded) {
+			_ = c.storage.Delete(storage.AttachmentKey(toID, a.TaskID, a.ID))
+		}
 		return true, err
 	}
 	return true, nil

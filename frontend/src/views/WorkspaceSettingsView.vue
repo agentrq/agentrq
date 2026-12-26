@@ -537,8 +537,8 @@
                       <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Only needed if this workspace's MCP token has been compromised. The workspace gets a new ID, which revokes every token issued for the old one.</p>
                       <p class="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-semibold">A running agent stops working until you start it again. Links to this workspace and its tasks change too.</p>
                     </div>
-                    <button type="button" @click="showResetIdConfirm = true" :disabled="resetting === workspaceId" :class="['whitespace-nowrap', SECONDARY_BUTTON]">
-                      {{ resetting === workspaceId ? 'Resetting…' : 'Reset ID' }}
+                    <button type="button" @click="showResetIdConfirm = true" :disabled="resetting.has(workspaceId)" :class="['whitespace-nowrap', SECONDARY_BUTTON]">
+                      {{ resetting.has(workspaceId) ? 'Resetting…' : 'Reset ID' }}
                     </button>
                   </div>
                 </div>
@@ -638,7 +638,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, reactive, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
@@ -767,7 +767,7 @@ const showResetIdConfirm = ref(false);
 // by the time the answer arrives, which must not be the one reset.
 const skipFilesFor = ref('');
 // Copying the files can take a while, and a second reset would race the first.
-const resetting = ref('');
+const resetting = reactive(new Set());
 const slackConfig = ref(null);
 
 const browserLanguageLabel = `Use Browser Language (${browserLanguageName()})`;
@@ -1153,7 +1153,7 @@ async function doResetId(skipUncopiedFiles) {
   skipFilesFor.value = '';
   const asked = workspaceId.value;
   const name = workspace.value?.name;
-  resetting.value = asked;
+  resetting.add(asked);
   try {
     const { id } = await resetWorkspaceId(asked, { skipUncopiedFiles });
     // Its tasks are kept under the old id, which no longer exists.
@@ -1166,7 +1166,7 @@ async function doResetId(skipUncopiedFiles) {
     // Said beside the dialog too, which is not seen once the page has moved on.
     notifyError(`Reset of '${name}' failed: ${err.message}`);
   } finally {
-    resetting.value = '';
+    resetting.delete(asked);
   }
 }
 
