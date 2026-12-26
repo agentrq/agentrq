@@ -682,7 +682,7 @@ const stopSidePanelToggle = window.agentrq?.sidePanel?.onToggle?.(() => sidePane
 const stopSidePanelOpen = window.agentrq?.sidePanel?.onOpen?.((url) => sidePanel.open(url))
 
 // The server's address, which the desktop app's page origin is not: a full
-// link to one of its Pano docs or tasks is told apart by it.
+// link to one of its pages is told apart by it.
 const desktopServerOrigin = ref('')
 if (platformStore.isDesktop) {
   api.serverOrigin().then((origin) => { desktopServerOrigin.value = origin }).catch(() => {})

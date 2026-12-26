@@ -14,7 +14,7 @@ import { usePlatformStore } from '../src/stores/platformStore'
 
 const route = vi.hoisted(() => ({ params: { id: 'w1' }, path: '/workspaces/w1', fullPath: '/workspaces/w1', query: {}, meta: {}, matched: [] }))
 // Pages of the app, and an add-on's: anything else matches no route.
-const router = vi.hoisted(() => ({ push: vi.fn(), resolve: (to) => ({ matched: /^\/(pano|teams)\//.test(to) ? [{}] : [] }), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route }, options: { history: { location: '/' } } }))
+const router = vi.hoisted(() => ({ push: vi.fn(), resolve: (to) => ({ matched: /^\/(pano|teams)\//.test(to) ? [{}] : [], meta: {} }), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route }, options: { history: { location: '/' } } }))
 vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => router,

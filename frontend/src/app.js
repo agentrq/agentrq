@@ -134,10 +134,10 @@ export const routes = [
   { path: '/workflows', component: () => import('./views/WorkflowsView.vue') },
   { path: '/workflows/:id', component: () => import('./views/WorkflowDetailView.vue'), meta: { remount: true } },
 
-  { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
-  { path: '/signup', component: () => import('./views/LoginView.vue'), props: { signUp: true }, meta: { public: true } },
+  { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true, signedOut: true } },
+  { path: '/signup', component: () => import('./views/LoginView.vue'), props: { signUp: true }, meta: { public: true, signedOut: true } },
   // Public, so the guard lets it through while everything else is refused.
-  { path: LOCKED_PATH, component: () => import('./views/LicenseLockedView.vue'), meta: { public: true } }
+  { path: LOCKED_PATH, component: () => import('./views/LicenseLockedView.vue'), meta: { public: true, signedOut: true } }
 ]
 
 // The pages a page mode shows too, under its prefix: the same page, of its

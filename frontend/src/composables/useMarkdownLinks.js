@@ -297,12 +297,13 @@ export function panelLinkFromEvent(event) {
  * In the desktop app the page's origin is not the server's, so a link like
  * `https://app.agentrq.com/pano/…` would otherwise leave for the side panel or
  * the browser, which have no `at` cookie and show the sign-in page. The router
- * says what is a page, so an add-on's pages (a team's project) are too.
+ * says what is a page, so an add-on's pages (a team's project) are too. A
+ * `meta.signedOut` page is left out: it would take the whole app's place.
  *
  * @param {MouseEvent} event
  * @param {string|string[]} origin the server's origin, from `serverOrigin()`,
  *   or every origin of it (`ownOrigins`)
- * @param {{ resolve: (path: string) => { matched: unknown[] } }} router
+ * @param {{ resolve: (path: string) => { matched: unknown[], meta: object } }} router
  * @returns {string}
  */
 export function serverLinkFromEvent(event, origin, router) {
@@ -310,7 +311,8 @@ export function serverLinkFromEvent(event, origin, router) {
   if (!url || ![].concat(origin).includes(url.origin)) return '';
   const to = url.pathname + url.search + url.hash;
   // The server's files and API are no page, and match no route.
-  return router.resolve(to).matched.length ? to : '';
+  const { matched, meta } = router.resolve(to);
+  return matched.length && !meta.signedOut ? to : '';
 }
 
 /**

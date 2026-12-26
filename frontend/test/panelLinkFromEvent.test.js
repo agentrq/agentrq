@@ -141,6 +141,10 @@ describe('serverLinkFromEvent', () => {
       `${SERVER}/storage/artifacts/a1`,
       `${SERVER}/api/v1/auth/github/login`,
       `${SERVER}/admin/config`,
+      // Signed-out pages would replace the app.
+      `${SERVER}/login`,
+      `${SERVER}/signup`,
+      `${SERVER}/license-locked`,
       'https://agentrq.example.org/pano/abc',
       'mailto:hi@example.com',
     ]) {
