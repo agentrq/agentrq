@@ -23,6 +23,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/access"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpregistry"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -237,7 +238,7 @@ func New(p Params) (Handler, error) {
 		domain:           p.Domain,
 		cookieSecure:     p.CookieSecure,
 		basePath:         p.BasePath,
-		rootLoginEnabled: p.RootLoginEnabled || p.AddOnAuthn == nil || p.AddOnSignInOff,
+		rootLoginEnabled: access.RootSignInOn(p.RootLoginEnabled, p.AddOnAuthn != nil, p.AddOnSignInOff),
 		rootToken:        ownRootToken(p.RootToken),
 		redirectDomains:  withOwnHosts(p.RedirectDomains, p.Deployment),
 		router:           p.Router,

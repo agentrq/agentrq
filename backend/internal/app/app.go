@@ -569,7 +569,7 @@ func New(cfg Config) (*App, error) {
 	// The login page says there is no sign-in with a provider where accounts
 	// are kept that only one would open.
 	noProviders := signInAddOn == nil && unused.Accounts > 0
-	warnRootToken(cfg, signInAddOn, signInOff)
+	access.WarnRootToken(cfg.Auth.RootAccessToken, signInAddOn != nil, signInOff)
 	// And one answer to what that person may do, asked by every door a
 	// session opens; nil, without an add-on that gives it, says yes.
 	checker := authz.New(addOnAuthz(addOns), recheckEvery)
