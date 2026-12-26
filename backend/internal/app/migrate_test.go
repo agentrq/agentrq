@@ -508,7 +508,7 @@ func TestMigrateTeamTablesUnderBothNames(t *testing.T) {
 // database when AGENTRQ_TEST_POSTGRES_DSN names a server.
 func eachMigrateDB(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
 	t.Run("sqlite", func(t *testing.T) {
-		db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{Logger: logger.Discard})
+		db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")+"?_pragma=synchronous(OFF)"), &gorm.Config{Logger: logger.Discard})
 		if err != nil {
 			t.Fatal(err)
 		}
