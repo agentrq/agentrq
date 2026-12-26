@@ -22,11 +22,11 @@
       </div>
     </div>
     <template v-for="key in orderedKeys" :key="key">
-      <SettingsCategory v-if="isGroup(fields[key])" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :help="help(key)">
+      <SettingsCategory v-if="isGroup(fields[key])" class="mt-4 first:mt-0" data-test="config-group" :title="label(key)" :name="`${path}.${key}`" :help="help(key)">
         <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" />
       </SettingsCategory>
 
-      <SettingsCategory v-else-if="isList(key, fields[key])" data-test="config-list" :title="list(key).label || label(key)" :name="`${path}.${key}`" :help="help(key)">
+      <SettingsCategory v-else-if="isList(key, fields[key])" class="mt-4 first:mt-0" data-test="config-list" :title="list(key).label || label(key)" :name="`${path}.${key}`" :help="help(key)">
         <!-- Keyed by the entry, not its place: what is revealed or uploading stays with it. -->
         <div v-for="(item, i) in fields[key]" :key="entryKey(item, i)" data-test="config-list-item" class="py-4 border-t border-line first:border-t-0">
           <div class="flex items-center justify-between gap-4">
@@ -86,7 +86,7 @@
 
     <p v-if="off" data-test="config-sections-off" class="py-3 text-xs/5 text-quiet">{{ off }}</p>
     <!-- Settings that read best together, under a heading of their own; a block's switch stays above them. -->
-    <SettingsCategory v-for="s in sections" :key="s.title" data-test="config-section" :title="s.title" :help="s.help" :class="off && 'opacity-60'">
+    <SettingsCategory v-for="s in sections" :key="s.title" data-test="config-section" class="mt-4 first:mt-0" :title="s.title" :help="s.help" :class="off && 'opacity-60'">
       <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :enabled-env="enabledEnv" />
     </SettingsCategory>
   </div>
