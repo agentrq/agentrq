@@ -652,16 +652,14 @@ func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 			if w := post("/auth/logout", nil, &http.Cookie{Name: "at", Value: at}); w.Code != http.StatusNoContent || w.Header().Get("Set-Cookie") == "" {
 				t.Errorf("the person's own sign-out: %d %v", w.Code, w.Header())
 			}
-			if name == "an add-on signs in" { // the server's own is behind the sign-in
-				for _, from := range []map[string]string{
-					{"Origin": Origin, "Sec-Fetch-Site": "same-origin"},
-					{"Origin": Origin},
-					{"Origin": "http://proxied.test", "X-Requested-With": "fetch"},
-					{"Origin": "tauri://localhost", "Sec-Fetch-Site": "cross-site", "X-Requested-With": "fetch"},
-				} {
-					if w := post("/auth/logout", from); w.Header().Get("Set-Cookie") == "" {
-						t.Errorf("signing out with no access token left, %v: %d %v", from, w.Code, w.Header())
-					}
+			for _, from := range []map[string]string{
+				{"Origin": Origin, "Sec-Fetch-Site": "same-origin"},
+				{"Origin": Origin},
+				{"Origin": "http://proxied.test", "X-Requested-With": "fetch"},
+				{"Origin": "tauri://localhost", "Sec-Fetch-Site": "cross-site", "X-Requested-With": "fetch"},
+			} {
+				if w := post("/auth/logout", from); w.Header().Get("Set-Cookie") == "" {
+					t.Errorf("signing out with no access token left, %v: %d %v", from, w.Code, w.Header())
 				}
 			}
 		})

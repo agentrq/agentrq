@@ -101,6 +101,13 @@ func TestProviderRedirectsStillFollowed(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+	t.Run("nor from an address set to localhost", func(t *testing.T) {
+		local := httptest.NewServer(http.RedirectHandler("http://provider.invalid/", http.StatusTemporaryRedirect))
+		defer local.Close()
+		if err := signInAt(context.Background(), local.URL); !errors.Is(err, ErrPlainHTTPRedirect) {
+			t.Errorf("err = %v", err)
+		}
+	})
 	t.Run("a loop still ends", func(t *testing.T) {
 		srv, ctx := redirectingProvider(t, "/userinfo", "/userinfo", http.StatusFound)
 		if err := signInAt(ctx, srv.URL); !errors.Is(err, errRedirects) {
@@ -109,7 +116,7 @@ func TestProviderRedirectsStillFollowed(t *testing.T) {
 	})
 	t.Run("the client's own rule still holds", func(t *testing.T) {
 		own := errors.New("own")
-		c := providerClient(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return own }})
+		c := ProviderClient(&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return own }})
 		req := httptest.NewRequest(http.MethodGet, "https://provider.invalid/", nil)
 		if err := c.CheckRedirect(req, nil); err != own {
 			t.Errorf("err = %v", err)
@@ -134,6 +141,7 @@ func TestProviderErrorKeepsNoneOfTheProvidersWords(t *testing.T) {
 		{&url.Error{Op: "Get", URL: "https://x/", Err: io.EOF}, errProviderConn.Error()},
 		{&url.Error{Op: "Get", URL: "https://x/", Err: io.ErrUnexpectedEOF}, errProviderConn.Error()},
 		{&url.Error{Op: "Get", URL: "https://x/", Err: os.ErrDeadlineExceeded}, errProviderConn.Error()},
+		{&url.Error{Op: "Get", URL: "https://x/", Err: http.ErrSchemeMismatch}, errProviderConn.Error()},
 		{errors.New("failed to parse Location header s3cret"), errProviderAnswer.Error()},
 	} {
 		if got := providerError(tc.in).Error(); got != tc.want {

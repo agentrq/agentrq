@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 )
 
@@ -216,7 +217,7 @@ const DefaultGitLabHost = "gitlab.com"
 func New(gitlabHost string) Service {
 	gitlabHost = GitLabHost(gitlabHost)
 	return &service{
-		client:       &http.Client{Timeout: requestTimeout},
+		client:       auth.ProviderClient(&http.Client{Timeout: requestTimeout}),
 		apiBase:      "https://api.github.com",
 		codeloadBase: "https://codeload.github.com",
 		rawBase:      "https://raw.githubusercontent.com",

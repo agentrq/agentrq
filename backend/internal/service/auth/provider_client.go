@@ -20,7 +20,7 @@ import (
 
 // Why a call to a sign-in provider failed.
 const (
-	ErrPlainHTTPRedirect err = "the provider redirected from https to plain http: set it to its https address"
+	ErrPlainHTTPRedirect err = "the provider redirected to plain http: set it to its https address"
 	errRedirects         err = "the provider redirected too many times"
 	errProviderCert      err = "the provider's certificate is not trusted"
 	errProviderConn      err = "the connection to the provider failed"
@@ -35,14 +35,13 @@ var _refusals = []string{
 	"bad_verification_code", "incorrect_client_credentials", "redirect_uri_mismatch",
 }
 
-// providerClient is base, but it follows no redirect from https to plain http,
-// which would show the code, the secret or the token to the network. An http
-// address on the loopback interface is still followed.
-func providerClient(base *http.Client) *http.Client {
+// ProviderClient is base, but it follows no redirect to plain http, which would
+// show the code, the secret or the token to the network. An http address on the
+// loopback interface is still followed.
+func ProviderClient(base *http.Client) *http.Client {
 	c := *base
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		https := func(r *http.Request) bool { return r.URL.Scheme == "https" }
-		if !secureURL(req.URL.String()) && slices.ContainsFunc(via, https) {
+		if !secureURL(req.URL.String()) {
 			return ErrPlainHTTPRedirect
 		}
 		if base.CheckRedirect != nil {
@@ -57,10 +56,10 @@ func providerClient(base *http.Client) *http.Client {
 	return &c
 }
 
-// providerContext makes oauth2 call the provider with a providerClient.
+// providerContext makes oauth2 call the provider with a ProviderClient.
 func providerContext(ctx context.Context) context.Context {
 	// With no token source, NewClient is the client ctx already has.
-	return context.WithValue(ctx, oauth2.HTTPClient, providerClient(oauth2.NewClient(ctx, nil)))
+	return context.WithValue(ctx, oauth2.HTTPClient, ProviderClient(oauth2.NewClient(ctx, nil)))
 }
 
 // providerError says why a call to a provider failed in the server's own
@@ -84,10 +83,11 @@ func providerError(e error) error {
 		return errProviderCert
 	}
 	var conn *net.OpError
-	// A request that got no answer: a handshake that timed out, or a connection
-	// closed first, is no *net.OpError.
+	// A request that got no answer: a handshake that timed out, a connection
+	// closed first, or plain http answering at an https address, is no
+	// *net.OpError.
 	var sent *url.Error
-	unanswered := errors.As(e, &sent) && (sent.Timeout() || errors.Is(sent, io.EOF) || errors.Is(sent, io.ErrUnexpectedEOF))
+	unanswered := errors.As(e, &sent) && (sent.Timeout() || errors.Is(sent, io.EOF) || errors.Is(sent, io.ErrUnexpectedEOF) || errors.Is(sent, http.ErrSchemeMismatch))
 	if unanswered || errors.As(e, &conn) {
 		return errProviderConn
 	}
