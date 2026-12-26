@@ -920,6 +920,10 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		if err := tx.Model(&model.PanoDoc{}).Where("updated_by_workspace_id = ?", oldID).UpdateColumn("updated_by_workspace_id", newID).Error; err != nil {
 			return err
 		}
+		// A Pano item whose task link names the old id loses its assignee.
+		if err := movePanoTaskLinks(tx, userID, oldID, newID, "", ""); err != nil {
+			return err
+		}
 		if err := tx.Model(&model.Task{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
 			return err
 		}

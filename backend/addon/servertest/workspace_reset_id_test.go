@@ -134,6 +134,29 @@ func TestResetWorkspaceID(t *testing.T) {
 			}); refused {
 				t.Fatal(text)
 			}
+			// A Pano item assigned to a task links it by the workspace's id.
+			assignee := func(workspace string) string {
+				return "- [ ] do it → [@w](/workspaces/" + workspace + "/tasks/" + ids[0] + ` "notstarted")`
+			}
+			quoted := "a person's /workspaces/" + oldID + "/ and `/w-" + oldID + "/`"
+			body, _ := json.Marshal(map[string]any{"title": "plan", "markdown": assignee(oldID) + "\n\n" + quoted, "ttlDays": 7})
+			var doc struct {
+				Doc struct {
+					ID, Markdown, Excerpt string
+					Version               int64
+				}
+			}
+			if err := json.Unmarshal([]byte(call("POST", "/pano", string(body))), &doc); err != nil {
+				t.Fatal(err)
+			}
+			pano := func() {
+				t.Helper()
+				if err := json.Unmarshal([]byte(call("GET", "/pano/"+doc.Doc.ID, "")), &doc); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pano()
+			version := doc.Doc.Version
 			before := tasks(oldID)
 
 			s.FailDB(func(op string, tx *gorm.DB) error {
@@ -161,6 +184,14 @@ func TestResetWorkspaceID(t *testing.T) {
 			}
 			if status, _ := s.Call(alice, "GET", "/workspaces/"+oldID, ""); status != http.StatusNotFound {
 				t.Errorf("the old id answers %d", status)
+			}
+			pano()
+			// The status is the task's now, which the reply set.
+			if got, _, _ := strings.Cut(doc.Doc.Markdown, "\n"); !strings.HasPrefix(got, strings.TrimSuffix(assignee(reset.ID), ` "notstarted")`)) {
+				t.Errorf("the assigned item reads %q", got)
+			}
+			if !strings.HasSuffix(doc.Doc.Markdown, quoted) || doc.Doc.Version != version+1 || !strings.Contains(doc.Doc.Excerpt, reset.ID) {
+				t.Errorf("after a reset the doc is version %d, was %d: %q, excerpt %q", doc.Doc.Version, version, doc.Doc.Markdown, doc.Doc.Excerpt)
 			}
 			after := tasks(reset.ID)
 			if want := strings.ReplaceAll(before, "/artifacts/w-"+oldID+"/", "/artifacts/w-"+reset.ID+"/"); after != want {
