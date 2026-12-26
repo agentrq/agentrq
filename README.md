@@ -412,11 +412,11 @@ README covers running it from source.
 - **Go** 1.27.1+
 - **Node.js** 18+ (with npm)
 - **OpenSSL** if `make dev` needs to generate a local JWT secret
-- **Google Cloud Console**: An OAuth2 Client ID and Secret.
+- **Google Cloud Console** (optional): An OAuth2 Client ID and Secret, for Google sign-in.
 
 ### Configuration
 1. Edit `backend/cmd/server/_config/base.yaml` (or `development.yaml`).
-2. Fill in your Google OAuth2 credentials:
+2. To sign in with Google too, fill in your OAuth2 credentials:
 
 ```yaml
 auth:

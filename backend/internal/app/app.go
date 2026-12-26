@@ -577,7 +577,7 @@ func New(cfg Config) (*App, error) {
 		warnOnlyRoot(kept.Store())
 	}
 	warnSignInMoves(cfg, addOns)
-	warnRootToken(cfg)
+	warnRootToken(cfg, signInAddOn, signInOff)
 	// And one answer to what that person may do, asked by every door a
 	// session opens; nil, without an add-on that gives it, says yes.
 	checker := authz.New(addOnAuthz(addOns), recheckEvery)
