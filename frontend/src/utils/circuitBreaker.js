@@ -65,6 +65,7 @@ export function createCircuitBreaker({ now = () => Date.now() } = {}) {
   let generation = 0;
   let probes = 0;
   let probeHeldUntil = 0;
+  const recoveries = new Set();
 
   // A trip or a close starts a new generation, and drops the hold of a probe
   // from the last one.
@@ -78,11 +79,19 @@ export function createCircuitBreaker({ now = () => Date.now() } = {}) {
   }
 
   function close() {
-    if (trips > 0) generation += 1;
+    const recovered = trips > 0;
+    if (recovered) generation += 1;
     probeHeldUntil = 0;
     failures = 0;
     trips = 0;
     openUntil = 0;
+    if (recovered) for (const listener of [...recoveries]) listener();
+  }
+
+  /** Call `listener` each time the server answers again after a trip. Returns how to stop. */
+  function onRecover(listener) {
+    recoveries.add(listener);
+    return () => recoveries.delete(listener);
   }
 
   /** How long until a call may reach the server; 0 when it may now. */
@@ -128,7 +137,16 @@ export function createCircuitBreaker({ now = () => Date.now() } = {}) {
     };
   }
 
-  return { wrap, retryIn };
+  return {
+    wrap,
+    retryIn,
+    onRecover,
+    /**
+     * The server answered outside `wrap`, as the event stream opening does. Every
+     * page re-reads on that, and after a trip all but one would be refused.
+     */
+    answered: close,
+  };
 }
 
 /** The one breaker for the app's API traffic, shared by every call and the event stream. */

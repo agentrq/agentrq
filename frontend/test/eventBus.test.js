@@ -487,6 +487,17 @@ describe('useEventBus', () => {
       expect(bus.isConnected.value).toBe(true)
     })
 
+    it('lets every call through again once the stream opens: each page re-reads on it', async () => {
+      const call = apiBreaker.wrap(async () => ({ status: 502, headers: new Headers() }))
+      for (let i = 0; i < 3; i++) await call('/x')
+      expect(apiBreaker.retryIn()).toBeGreaterThan(0)
+
+      useEventBus().connect()
+      FakeEventSource.last().open()
+
+      expect(apiBreaker.retryIn()).toBe(0)
+    })
+
     it('reports disconnected on failure', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const bus = useEventBus()

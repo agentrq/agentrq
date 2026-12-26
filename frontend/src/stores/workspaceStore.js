@@ -32,7 +32,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // may write: an older reply landing last would undo the change.
   let latestFetch = 0;
 
-  async function fetchWorkspaces() {
+  // `rethrow` is for a page that tries again: it does so out here, so leaving
+  // the page drops its next try and never an answer.
+  async function fetchWorkspaces({ rethrow = false } = {}) {
     const fetchId = ++latestFetch;
     loading.value = true;
     try {
@@ -41,6 +43,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       const list = res.workspaces || [];
       workspaces.value = list.sort(byName);
     } catch (err) {
+      if (rethrow) throw err;
       if (fetchId === latestFetch) console.error('Failed to fetch workspaces:', err);
     } finally {
       if (fetchId === latestFetch) loading.value = false;

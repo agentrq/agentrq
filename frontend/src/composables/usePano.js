@@ -11,6 +11,7 @@ import { withClock } from './useTimeFormat'
 import { useToasts } from './useToasts'
 import { showCopied, writeClipboard } from './useMarkdownLinks'
 import { isSupervisor } from '../stores/workspaceStore'
+import { useServerWait } from './useServerWait'
 
 /**
  * The Pano: the account's board of markdown docs, written by every workspace's
@@ -770,12 +771,13 @@ export function usePanoBoard({ api }) {
   const query = ref('')
   const color = ref('')
   const shown = computed(() => filterPanoDocs(docs.value, query.value, color.value))
+  const { read, waiting } = useServerWait()
 
   // quiet reloads behind a live update without the loading state.
   async function load({ quiet = false } = {}) {
     if (!quiet) loading.value = true
     try {
-      const res = await api.listPanoDocs()
+      const res = await read(() => api.listPanoDocs())
       docs.value = res.docs || []
       error.value = ''
     } catch (err) {
@@ -785,7 +787,7 @@ export function usePanoBoard({ api }) {
     }
   }
 
-  return { docs, loading, error, query, color, shown, load }
+  return { docs, loading, waiting, error, query, color, shown, load }
 }
 
 /**
@@ -804,6 +806,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
   const conflict = ref(false)
   // The version the draft was started from: what its save must match.
   let draftVersion = 0
+  const { read, waiting } = useServerWait()
 
   /**
    * Runs a write on the doc. A refusal for a stale version reads the doc again
@@ -825,7 +828,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     if (!id) return
     if (!quiet) loading.value = true
     try {
-      const res = await api.getPanoDoc(id)
+      const res = await read(() => api.getPanoDoc(id))
       doc.value = res.doc
       error.value = ''
     } catch (err) {
@@ -980,7 +983,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
   }
 
   return {
-    doc, loading, error, busy, editing, draft, conflict,
+    doc, loading, waiting, error, busy, editing, draft, conflict,
     load, startEditing, cancelEditing, reloadEditing, addDraftFile, removeDraftFile, save, checkItem, tickByHand, assignItem, remove, comment, attach,
   }
 }

@@ -88,6 +88,15 @@ describe('workspaceStore', () => {
       expect(store.workspaces.map(w => w.id)).toEqual(['a', 'f'])
     })
 
+    it('hands a failure to a page that asks for it, and still ends loading', async () => {
+      const away = new TypeError('Failed to fetch')
+      fetchWorkspaces.mockRejectedValueOnce(away)
+      const store = useWorkspaceStore()
+
+      await expect(store.fetchWorkspaces({ rethrow: true })).rejects.toBe(away)
+      expect(store.loading).toBe(false)
+    })
+
     it('neither reports nor stops loading for an older read that fails', async () => {
       let failOld, answerNew
       fetchWorkspaces

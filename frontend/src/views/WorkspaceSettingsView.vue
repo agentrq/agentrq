@@ -18,7 +18,10 @@
         <!-- Form Area -->
         <div class="flex-1 min-w-0">
           <div role="tabpanel" :aria-labelledby="`settings-tab-${activeTab}`" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px]">
-            <form @submit.prevent="save" class="h-full flex flex-col min-w-0">
+            <!-- Never the empty form: what is typed in it would be replaced once
+                 the settings are read, and saving it would blank them. -->
+            <LoadingState v-if="loading" class="py-20" :label="waiting ? SERVER_AWAY : 'Loading settings…'" />
+            <form v-else @submit.prevent="save" class="h-full flex flex-col min-w-0">
               <div class="p-4 sm:p-8 flex-1 min-w-0">
                 <!-- A fork keeps its own name, mission and folder; the rest is
                      its parent's, and is changed there. -->
@@ -663,6 +666,8 @@ import WorkspaceMemoryPage from '../components/WorkspaceMemoryPage.vue';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
+import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import ToastSilence from '../components/ToastSilence.vue';
 import SkillPage from '../components/SkillPage.vue';
 import SkillsPanel from '../components/SkillsPanel.vue';
@@ -877,7 +882,7 @@ async function handleLinkSlack() {
   try {
     await setWorkspaceSlackChannel(workspaceId.value, slackForm.value.channelId, slackForm.value.channelName);
     notifySuccess("Slack channel assigned successfully");
-    await load();
+    await slackChanged();
   } catch (err) {
     notifyError("Failed to link Slack channel: " + err.message);
   } finally {
@@ -890,7 +895,7 @@ async function handleUnlinkSlack() {
   try {
     await removeWorkspaceSlackChannel(workspaceId.value);
     notifySuccess("Slack channel unlinked successfully");
-    await load();
+    await slackChanged();
   } catch (err) {
     notifyError("Failed to unlink Slack channel: " + err.message);
   } finally {
@@ -995,9 +1000,17 @@ watch(() => form.value.name, (newVal) => {
   }
 });
 
+const { read, waiting } = useServerWait();
+
+function showSlack() {
+  slackConfig.value = workspace.value.slack || null;
+  slackForm.value.channelId = slackConfig.value?.channelId || '';
+  slackForm.value.channelName = slackConfig.value?.channelName || '';
+}
+
 async function load() {
   try {
-    const res = await getWorkspace(workspaceId.value);
+    const res = await read(() => getWorkspace(workspaceId.value));
     workspace.value = res.workspace;
     form.value = {
       name: workspace.value.name || '',
@@ -1019,15 +1032,9 @@ async function load() {
       inputSendDelaySeconds: workspace.value.inputSendDelaySeconds || 0,
       workingDirectory: workspace.value.workingDirectory || ''
     };
-    slackConfig.value = workspace.value.slack || null;
-    if (slackConfig.value) {
-      slackForm.value.channelId = slackConfig.value.channelId || '';
-      slackForm.value.channelName = slackConfig.value.channelName || '';
-    } else {
-      slackForm.value.channelId = '';
-      slackForm.value.channelName = '';
-    }
-    
+    showSlack();
+    loading.value = false;
+
     // Load local voice preference
     voiceLanguage.value = localStorage.getItem(`stt_lang_${workspaceId.value}`) || 'auto';
 
@@ -1048,6 +1055,16 @@ async function addOnTabChanged() {
   try {
     const res = await getWorkspace(workspaceId.value);
     workspace.value = { ...workspace.value, ...res.workspace };
+  } catch (err) {
+    notifyError(err.message);
+  }
+}
+
+// Only what Slack shows: loading the whole page would drop unsaved settings.
+async function slackChanged() {
+  try {
+    workspace.value = (await getWorkspace(workspaceId.value)).workspace;
+    showSlack();
   } catch (err) {
     notifyError(err.message);
   }

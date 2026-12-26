@@ -28,6 +28,35 @@ function rig(...answers) {
 const networkError = () => new TypeError('Failed to fetch')
 
 describe('createCircuitBreaker', () => {
+  it('tells who waits for it when the server answers again, and only after a trip', async () => {
+    const { call, breaker, advance } = rig(res(200), res(502), res(502), res(502), res(200), res(200))
+    const recovered = vi.fn()
+    const stop = breaker.onRecover(recovered)
+
+    for (let i = 0; i < 4; i++) await call('/x')
+    expect(recovered).not.toHaveBeenCalled()
+    advance(5000)
+    await call('/x')
+    expect(recovered).toHaveBeenCalledTimes(1)
+    await call('/x')
+    expect(recovered).toHaveBeenCalledTimes(1)
+    stop()
+  })
+
+  it('lets every call through once the server has answered elsewhere', async () => {
+    const { call, server, breaker } = rig(res(502), res(502), res(502), res(200), res(200))
+    const recovered = vi.fn()
+    breaker.onRecover(recovered)()
+    for (let i = 0; i < 3; i++) await call('/x')
+    expect(breaker.retryIn()).toBe(5000)
+
+    breaker.answered()
+    expect(breaker.retryIn()).toBe(0)
+    expect((await Promise.all([call('/a'), call('/b')])).map((r) => r.status)).toEqual([200, 200])
+    expect(server).toHaveBeenCalledTimes(5)
+    expect(recovered, 'a listener that stopped').not.toHaveBeenCalled()
+  })
+
   it('passes calls and their answers straight through while the server is fine', async () => {
     const { call, server, breaker } = rig(res(200), res(404), res(422), res(500))
 

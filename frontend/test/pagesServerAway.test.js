@@ -1,0 +1,301 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * Pages opened, or read again, while the server is away: each says so, shows
+ * itself once the server answers, and never drops what somebody is typing. An
+ * answer such as "gone" is still said at once.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick, reactive, ref } from 'vue'
+import { createPinia } from 'pinia'
+
+const push = vi.fn()
+const route = reactive({ path: '', params: {}, query: {}, fullPath: '' })
+vi.mock('vue-router', () => ({
+  useRoute: () => route,
+  useRouter: () => ({ push, replace: vi.fn(), back: vi.fn(), currentRoute: ref(route) }),
+}))
+
+const isConnected = ref(false)
+const connect = vi.fn()
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({ connect, disconnect() {}, onEvent: () => () => {}, events: ref([]), isConnected }),
+}))
+vi.mock('../src/composables/useSpeechToText', () => ({
+  useSpeechToText: () => ({
+    isRecording: ref(false), isTranscribing: ref(false), isModelLoading: ref(false), modelProgress: ref(0),
+    error: ref(null), isSupported: ref(false), toggleRecording: vi.fn(),
+  }),
+}))
+vi.mock('../src/composables/useCachedTasks', async (importOriginal) => ({
+  ...(await importOriginal()),
+  cacheTask() {}, cacheTasks() {}, cacheTaskUpdate: (_c, now, next) => ({ ...now, ...next }), sharedCache: () => null,
+}))
+
+/** What the server does with every read: answers, or fails with this error. */
+let failure = null
+const away = () => Object.assign(new Error('Failed'), { status: 502 })
+const answers = (body) => vi.fn(async () => {
+  if (failure) throw failure
+  return structuredClone(body)
+})
+const WORKSPACE = { id: 'w1', name: 'ops', description: 'the mission', workingDirectory: '/srv/ops', slack: { enabled: true, installed: false } }
+const TASK = { id: 't1', workspaceId: 'w1', title: 'Ship it', body: 'the body', status: 'notstarted', assignee: 'human', messages: [], toolCalls: [], createdAt: '2026-12-01T00:00:00Z' }
+const api = {
+  getWorkspace: answers({ workspace: WORKSPACE }),
+  fetchWorkspaces: answers({ workspaces: [WORKSPACE] }),
+  getTask: answers({ task: TASK }),
+  fetchTasks: answers({ tasks: [TASK] }),
+  fetchGlobalTasks: answers({ tasks: [TASK] }),
+  fetchTaskCounts: answers({ notstarted: 1 }),
+  fetchTaskOverview: answers({ workspaces: [] }),
+  fetchGlobalTaskStats: answers({ pendingTasks: 0 }),
+  fetchEvents: answers({ events: [{ id: 'e1', name: 'shipped' }] }),
+  fetchWorkflows: answers({ workflows: [{ id: 'f1', name: 'release' }] }),
+  fetchUser: answers({ id: 'u1', name: 'Ada', email: 'ada@example.org' }),
+  getGitHubConnection: answers({ enabled: true, installations: [] }),
+  getGitLabConnection: answers({ enabled: false }),
+  setWorkspaceSlackChannel: vi.fn(async () => ({})),
+}
+vi.mock('../src/api', async (importOriginal) => ({
+  ...(await importOriginal()),
+  ...Object.fromEntries(Object.keys(api).map((name) => [name, (...a) => api[name](...a)])),
+  fetchMachines: async () => ({ machines: [] }),
+  fetchWorkspaceSession: async () => null,
+  getTaskPlan: async () => null,
+}))
+
+const stub = { render: () => null }
+vi.mock('../src/components/StartAgentPanel.vue', () => ({ default: stub }))
+
+const views = {}
+for (const [name, load] of Object.entries({
+  workspace: () => import('../src/views/WorkspaceDetailView.vue'),
+  task: () => import('../src/views/TaskDetailView.vue'),
+  settings: () => import('../src/views/WorkspaceSettingsView.vue'),
+  form: () => import('../src/views/TaskFormView.vue'),
+  list: () => import('../src/views/TaskListView.vue'),
+  board: () => import('../src/views/KanbanBoardView.vue'),
+  home: () => import('../src/views/WorkspaceView.vue'),
+  account: () => import('../src/views/AccountSettingsView.vue'),
+  feed: () => import('../src/components/TaskFeed.vue'),
+})) views[name] = (await load()).default
+const { SERVER_AWAY } = await import('../src/composables/useServerWait')
+const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
+const { useToasts } = await import('../src/composables/useToasts')
+
+const pass = async (ms = 0) => { for (let i = 0; i < 6; i += 1) { await vi.advanceTimersByTimeAsync(i ? 0 : ms); await nextTick() } }
+const back = async () => { failure = null; await pass(2000); await pass(4000) }
+let app
+let el
+let pinia
+
+async function open(name, at, { props = {}, child = stub } = {}) {
+  Object.assign(route, { params: {}, query: {}, ...at, fullPath: at.path })
+  el = document.createElement('div')
+  document.body.append(el)
+  app = createApp({ render: () => h(views[name], props) })
+  pinia = createPinia()
+  app.use(pinia)
+  app.component('RouterLink', { setup: (_, { slots }) => () => h('a', {}, slots.default?.()) })
+  app.component('RouterView', child)
+  app.directive('click-outside', {})
+  app.mount(el)
+  await pass(30)
+}
+const type = async (field, text) => { field.value = text; field.dispatchEvent(new Event('input')); await nextTick() }
+const field = (selector) => el.querySelector(selector)
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.clearAllMocks()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  failure = null
+  isConnected.value = false
+  localStorage.clear()
+  useToasts().toasts.value = []
+})
+afterEach(() => {
+  app?.unmount()
+  el?.remove()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+const PAGES = {
+  workspace: { at: { path: '/workspaces/w1', params: { id: 'w1' } }, shown: () => field('h1')?.textContent.includes('ops') },
+  task: { at: { path: '/workspaces/w1/tasks/t1', params: { id: 'w1', taskId: 't1' } }, shown: () => el.textContent.includes('Ship it') },
+  settings: { at: { path: '/workspaces/w1/settings', params: { id: 'w1' } }, shown: () => field('#workspaceName')?.value === 'ops' },
+  list: { at: { path: '/tasks/notstarted', params: { filter: 'notstarted' } }, shown: () => el.textContent.includes('Ship it') },
+  board: { at: { path: '/workspaces/w1/board', params: { id: 'w1' } }, shown: () => el.textContent.includes('Ship it') },
+  home: { at: { path: '/' }, shown: () => el.textContent.includes('ops') },
+}
+
+describe('a page opened while the server is away', () => {
+  it.each(Object.entries(PAGES))('%s says so, and shows itself once the server answers', async (name, { at, shown }) => {
+    failure = away()
+    await open(name, at)
+    expect(el.textContent).toContain(SERVER_AWAY)
+    expect(shown()).toBeFalsy()
+    await back()
+    expect(shown()).toBe(true)
+    expect(el.textContent).not.toContain(SERVER_AWAY)
+    expect(useToasts().toasts.value).toEqual([])
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('names the tasks\' workspaces on the board of every workspace', async () => {
+    failure = away()
+    await open('board', { path: '/kanban' })
+    await back()
+    await back()
+    expect(el.textContent).toContain('Ship it')
+    expect(el.textContent).toContain('ops')
+  })
+
+  it.each([['board', { path: '/kanban' }], ['list', PAGES.list.at]])('%s shows its tasks when only the workspaces fail outright', async (name, at) => {
+    api.fetchWorkspaces.mockRejectedValueOnce(Object.assign(new Error('Failed'), { status: 500 }))
+    await open(name, at)
+    expect(el.textContent).toContain('Ship it')
+  })
+
+  it('keeps the workspaces it asked for when it is left before they arrive', async () => {
+    let answer
+    api.fetchWorkspaces.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    await open('home', { path: '/' })
+    const store = useWorkspaceStore(pinia)
+    app.unmount()
+    app = null
+    answer({ workspaces: [WORKSPACE] })
+    await pass()
+    expect(store.workspaces.map((w) => w.id)).toEqual(['w1'])
+    expect(store.loading).toBe(false)
+  })
+
+  it('fills in the account\'s profile, and offers its connections', async () => {
+    failure = away()
+    await open('account', { path: '/settings', query: { tab: 'profile' } })
+    expect(field('[data-test="profile-email"]').value).toBe('')
+    expect(el.textContent).not.toContain('Connections')
+    await back()
+    expect(field('[data-test="profile-email"]').value).toBe('ada@example.org')
+    expect(el.textContent).toContain('Connections')
+  })
+
+  it('says the task list is not there yet, rather than that it is empty', async () => {
+    failure = new TypeError('Failed to fetch')
+    await open('feed', { path: '/workspaces/w1' }, { props: { workspaceId: 'w1' } })
+    expect(el.textContent).toContain(SERVER_AWAY)
+    expect(el.textContent).not.toContain('No ongoing tasks found.')
+    await back()
+    expect(el.textContent).toContain('Ship it')
+    expect(useToasts().toasts.value).toEqual([])
+  })
+})
+
+describe('what somebody is typing while the server is away', () => {
+  it('stays in a workspace\'s page when its stream comes back before the server does', async () => {
+    const child = { render: () => h('textarea', { id: 'draft' }) }
+    await open('workspace', PAGES.task.at, { child })
+    field('#draft').value = 'half a reply'
+    const draft = field('#draft')
+    failure = away()
+    isConnected.value = true
+    await pass(5000)
+    expect(field('#draft'), 'the same box, never drawn again').toBe(draft)
+    const { length } = api.getWorkspace.mock.calls
+    await back()
+    expect(api.getWorkspace.mock.calls.length).toBeGreaterThan(length)
+    expect(field('#draft')).toBe(draft)
+    expect(field('[data-test="workspace-error"]')).toBeNull()
+  })
+
+  it('stays when a read behind the page fails outright', async () => {
+    const child = { render: () => h('textarea', { id: 'draft' }) }
+    await open('workspace', PAGES.task.at, { child })
+    failure = Object.assign(new Error('Failed'), { status: 500 })
+    isConnected.value = true
+    await pass(100)
+    expect(field('#draft')).not.toBeNull()
+  })
+
+  it('stays in a new task, whose pickers fill in later', async () => {
+    failure = away()
+    await open('form', { path: '/workspaces/w1/tasks/new', params: { id: 'w1' } })
+    await type(field('textarea'), 'a long brief')
+    await back()
+    expect(field('textarea').value).toBe('a long brief')
+    expect(push).not.toHaveBeenCalled()
+    expect(field('header').textContent).toContain('ops')
+  })
+
+  it('stays in a new task when the workspace\'s read fails outright, but not when it is gone', async () => {
+    failure = Object.assign(new Error('Failed'), { status: 500 })
+    await open('form', { path: '/workspaces/w1/tasks/new', params: { id: 'w1' } })
+    expect(push).not.toHaveBeenCalled()
+    app.unmount()
+    failure = Object.assign(new Error('Failed'), { status: 404 })
+    await open('form', { path: '/workspaces/w1/tasks/new', params: { id: 'w1' } })
+    expect(push).toHaveBeenCalledWith('/workspaces/w1')
+  })
+
+  it('is not asked for in a task\'s edit form before the task is read', async () => {
+    failure = away()
+    await open('form', { path: '/workspaces/w1/tasks/t1/edit', params: { id: 'w1', taskId: 't1' } })
+    expect(el.textContent).toContain(SERVER_AWAY)
+    expect(field('#taskForm').style.display).toBe('none')
+    await back()
+    await back()
+    expect(field('#taskForm').style.display).toBe('')
+    expect(field('textarea').value).toBe('the body')
+    expect(document.activeElement).toBe(field('textarea'))
+  })
+
+  it('is not asked for in a workspace\'s settings before they are read', async () => {
+    failure = away()
+    await open('settings', PAGES.settings.at)
+    expect(field('form')).toBeNull()
+  })
+
+  it('stays in the settings when Slack is linked', async () => {
+    await open('settings', PAGES.settings.at)
+    await type(field('#workingDirectory'), '/srv/unsaved')
+    const click = async (text) => { [...el.querySelectorAll('button')].find((b) => b.textContent.trim() === text).click(); await pass() }
+    await click('Slack')
+    await click('Advanced Option: Link Slack Channel Manually')
+    await type(field('#slackChannelId'), 'C1')
+    await type(field('#slackChannelName'), 'ops')
+    api.getWorkspace.mockResolvedValueOnce({ workspace: { ...WORKSPACE, slack: { enabled: true, installed: true, channelId: 'C1', channelName: 'ops' } } })
+    await click('Link Slack Channel')
+    expect(el.textContent).toContain('Linked to Slack')
+    await click('General')
+    expect(field('#workingDirectory').value).toBe('/srv/unsaved')
+  })
+})
+
+describe('an answer', () => {
+  it('says a workspace is gone, and shows the next one opened', async () => {
+    failure = Object.assign(new Error('Failed'), { status: 404 })
+    await open('workspace', PAGES.workspace.at)
+    expect(field('[data-test="workspace-error"]').textContent).toContain('This workspace does not exist, or it was deleted.')
+    await pass(60000)
+    expect(api.getWorkspace).toHaveBeenCalledTimes(1)
+
+    failure = null
+    route.params = { id: 'w2' }
+    await pass(10)
+    expect(field('[data-test="workspace-error"]')).toBeNull()
+    expect(field('h1').textContent).toContain('ops')
+  })
+
+  it('ends the page behind an ended session at once', async () => {
+    await open('workspace', PAGES.workspace.at)
+    failure = Object.assign(new Error('Failed to fetch workspace'), { status: 401 })
+    isConnected.value = true
+    await pass(10)
+    expect(field('[data-test="workspace-error"]').textContent).toContain('Failed to fetch workspace')
+  })
+})

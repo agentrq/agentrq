@@ -707,6 +707,25 @@ describe('the board', () => {
     expect(board.docs.value).toEqual([]);
   });
 
+  it('waits out a server that is away, with no error', async () => {
+    vi.useFakeTimers();
+    const api = {
+      listPanoDocs: vi.fn(() => Promise.resolve({ docs: [{ id: 'a' }] })).mockRejectedValueOnce(new TypeError('Failed to fetch')),
+      getPanoDoc: vi.fn(() => Promise.resolve({ doc: { id: 'd1' } })).mockRejectedValueOnce(new TypeError('Failed to fetch')),
+    };
+    const board = usePanoBoard({ api });
+    const doc = usePanoDoc('d1', { api });
+    const loads = Promise.all([board.load(), doc.load()]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([board, doc].map((p) => [p.waiting.value, p.loading.value, p.error.value])).toEqual([[true, true, ''], [true, true, '']]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await loads;
+    expect(board.docs.value).toEqual([{ id: 'a' }]);
+    expect(doc.doc.value).toEqual({ id: 'd1' });
+    expect([board, doc].map((p) => [p.waiting.value, p.loading.value])).toEqual([[false, false], [false, false]]);
+    vi.useRealTimers();
+  });
+
   it('says what failed, and clears it on the next load', async () => {
     const api = { listPanoDocs: vi.fn(() => Promise.reject(new Error('boom'))) };
     const board = usePanoBoard({ api });

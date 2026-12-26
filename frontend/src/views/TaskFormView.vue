@@ -45,7 +45,9 @@
            <p class="text-xl font-black text-gray-700 dark:text-zinc-300">Drop files to attach</p>
         </div>
 
-        <form id="taskForm" data-input-box @submit.prevent="isEditMode ? submitEditProtocol() : submitHumanTask()" 
+        <!-- Not before the task is read: it replaces whatever the form holds. -->
+        <LoadingState v-if="!formReady" class="py-10" :label="waiting ? SERVER_AWAY : 'Loading task…'" />
+        <form v-show="formReady" id="taskForm" data-input-box @submit.prevent="isEditMode ? submitEditProtocol() : submitHumanTask()" 
               class="flex flex-col bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl focus-within:border-gray-900 dark:focus-within:border-white focus-within:ring-0 transition-all shadow-xl relative overflow-visible z-10">
 
           <!-- Its edges widen the form only when dragged, both sides at once so
@@ -163,6 +165,8 @@ import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import { usePresetMenu } from '../composables/usePresets';
 import { useComposerFit } from '../composables/useComposerFit';
 import ResizeHandle from '../components/ResizeHandle.vue';
+import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { pasteFiles } from '../utils/pasteFiles';
 import { boardReturnPath } from '../utils/boardReturn';
 
@@ -181,6 +185,7 @@ const {
 } = useClearContext({ workspaceId });
 const taskId = route.params.taskId;
 const isEditMode = computed(() => !!taskId);
+const formReady = ref(!taskId);
 
 const workspace = ref(null);
 const sending = ref(false);
@@ -233,6 +238,7 @@ function onDescriptionKeydown(event) {
 }
 
 const bodyInput = ref(null);
+const { read, waiting } = useServerWait();
 
 const scroller = ref(null);
 const formColumn = ref(null);
@@ -301,20 +307,18 @@ onMounted(async () => {
   try {
     // Both pickers degrade to empty rather than blocking the form: a task can
     // always be created without an on-completion trigger.
-    const [wsRes, eventsRes, workflowsRes] = await Promise.all([
-      getWorkspace(workspaceId),
-      fetchEvents().catch(() => ({ events: [] })),
-      fetchWorkflows().catch(() => ({ workflows: [] })),
+    read(() => fetchEvents()).then((res) => { opts.events.value = res.events ?? []; }, () => {});
+    read(() => fetchWorkflows()).then((res) => { opts.workflows.value = res.workflows ?? []; }, () => {});
+    const [wsRes] = await Promise.all([
+      read(() => getWorkspace(workspaceId)),
       // Alongside the rest rather than after: it decides one icon, and the
       // form must not wait on it. It swallows its own failures.
       loadClearContext(),
     ]);
     workspace.value = wsRes.workspace;
-    opts.events.value = eventsRes.events ?? [];
-    opts.workflows.value = workflowsRes.workflows ?? [];
 
     if (isEditMode.value) {
-      const taskRes = await getTask(workspaceId, taskId);
+      const taskRes = await read(() => getTask(workspaceId, taskId));
       const t = taskRes.task;
       newTask.value = { title: t.title, body: t.body };
       opts.assignee.value = t.assignee;
@@ -326,14 +330,19 @@ onMounted(async () => {
       if (t.cronSchedule) {
         opts.parseCronToUI(t.cronSchedule);
       }
+      formReady.value = true;
+      await nextTick();
+      bodyInput.value?.focus();
       document.title = `Edit Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     } else {
-      opts.applyWorkspaceDefaults(wsRes.workspace);
+      // The form is in use while this is waited for: what was switched on stays.
+      if (!opts.allowAllCommands.value && !opts.clearContext.value) opts.applyWorkspaceDefaults(wsRes.workspace);
       document.title = `New Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     }
   } catch (err) {
     notifyError("Access Error: " + err.message);
-    router.push(`/workspaces/${workspaceId}`);
+    // A new task being written is not thrown away for a read that failed.
+    if (isEditMode.value || err.status === 404) router.push(`/workspaces/${workspaceId}`);
   }
 });
 

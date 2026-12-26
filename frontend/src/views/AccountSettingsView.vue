@@ -129,6 +129,7 @@ import ToastSilence from '../components/ToastSilence.vue';
 import { DANGER_BUTTON, HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { DANGER_TAB, withAddOnTabs } from '../utils/settingsTabs';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
+import { useServerWait } from '../composables/useServerWait';
 import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import {
@@ -195,14 +196,15 @@ const example = computed(() => new Date().toLocaleTimeString('en-US', withClock(
 
 const user = ref(null);
 const exporting = ref(false);
+const { read } = useServerWait();
 
 onMounted(async () => {
-  const offered = (read) => read().then((c) => Boolean(c?.enabled), () => false);
+  const offered = (fetch) => read(fetch).then((c) => Boolean(c?.enabled), () => false);
   const [github, gitlab] = await Promise.all([offered(getGitHubConnection), offered(getGitLabConnection)]);
   connectionsOffered.value = github || gitlab;
 });
 onMounted(async () => {
-  user.value = await fetchUser().catch(() => null);
+  user.value = await read(() => fetchUser()).catch(() => null);
 });
 
 // When the next export is allowed, on the account's clock: a weekday too,

@@ -31,12 +31,15 @@ export const apiFetch = createAuthedFetch({
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
 });
 
+// A failed read, with the status a page tells "gone" from "not now" by.
+function readError(res, message) {
+  return Object.assign(new Error(message), { status: res.status });
+}
+
 export async function fetchWorkspaces(includeArchived = false) {
   const url = includeArchived ? `${API_BASE_URL}/workspaces?archived=true` : `${API_BASE_URL}/workspaces`;
   const res = await apiFetch(url);
-  if (!res.ok) {
-    throw new Error('Failed to fetch workspaces');
-  }
+  if (!res.ok) throw readError(res, 'Failed to fetch workspaces');
   return res.json();
 }
 
@@ -85,7 +88,7 @@ export async function createWorkspace(name, description, icon = '', selfLearning
 
 export async function getWorkspace(id) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${id}`);
-  if (!res.ok) throw new Error('Failed to fetch workspace');
+  if (!res.ok) throw readError(res, 'Failed to fetch workspace');
   return res.json();
 }
 
@@ -158,7 +161,7 @@ export async function fetchTasks(workspaceId, { status, filter, limit = 10, offs
   if (offset) params.append('offset', offset);
 
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks?${params.toString()}`);
-  if (!res.ok) throw new Error('Failed to fetch tasks');
+  if (!res.ok) throw readError(res, 'Failed to fetch tasks');
   return res.json();
 }
 
@@ -170,13 +173,13 @@ export async function fetchGlobalTasks({ status, filter, limit = 10, offset = 0 
   if (offset) params.append('offset', offset);
   
   const res = await apiFetch(`${API_BASE_URL}/tasks?${params.toString()}`);
-  if (!res.ok) throw new Error('Failed to fetch global tasks');
+  if (!res.ok) throw readError(res, 'Failed to fetch global tasks');
   return res.json();
 }
 
 export async function getTask(workspaceId, taskId) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}`);
-  if (!res.ok) throw new Error('Failed to fetch task');
+  if (!res.ok) throw readError(res, 'Failed to fetch task');
   return res.json();
 }
 
@@ -929,7 +932,7 @@ export async function updateScheduledTask(workspaceId, taskId, title, body, assi
 
 export async function fetchTaskCounts(workspaceId) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/counts`);
-  if (!res.ok) throw new Error('Failed to fetch task counts');
+  if (!res.ok) throw readError(res, 'Failed to fetch task counts');
   return res.json();
 }
 
@@ -1456,7 +1459,7 @@ export async function attachPanoFiles(id, files) {
 
 export async function fetchGlobalTaskStats() {
   const res = await apiFetch(`${API_BASE_URL}/tasks/stats`);
-  if (!res.ok) throw new Error('Failed to fetch global task stats');
+  if (!res.ok) throw readError(res, 'Failed to fetch global task stats');
   return res.json();
 }
 
@@ -1473,7 +1476,7 @@ export async function fetchEvents() {
   const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const res = await apiFetch(`${API_BASE_URL}/events`, { signal: controller.signal });
-    if (!res.ok) throw new Error('Failed to fetch events');
+    if (!res.ok) throw readError(res, 'Failed to fetch events');
     return res.json();
   } finally {
     clearTimeout(timer);
@@ -1657,7 +1660,7 @@ export async function fetchEventTasks(eventId) {
 
 export async function fetchWorkflows() {
   const res = await apiFetch(`${API_BASE_URL}/workflows`);
-  if (!res.ok) throw new Error('Failed to fetch workflows');
+  if (!res.ok) throw readError(res, 'Failed to fetch workflows');
   return res.json();
 }
 

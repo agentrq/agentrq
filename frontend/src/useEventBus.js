@@ -85,6 +85,7 @@ function createStream(url) {
 
   // A stream opening again is a new connection, which starts its events anew.
   function setOpen(value) {
+    if (value) apiBreaker.answered();
     if (value && !open) for (const sub of subscribers) sub.events.value = [];
     open = value;
     for (const sub of subscribers) sub.isConnected.value = value;

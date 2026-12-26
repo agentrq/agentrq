@@ -78,7 +78,7 @@
         
         <!-- Task List -->
         <div v-if="loading" class="flex-1 overflow-y-auto custom-scrollbar min-h-0 px-2 pb-20 relative flex items-center justify-center">
-          <LoadingState label="Loading tasks…" />
+          <LoadingState :label="waiting ? SERVER_AWAY : 'Loading tasks…'" />
         </div>
         
         <!-- A page mode with nothing to show yet, such as a team with
@@ -225,6 +225,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useViewport } from '../composables/useViewport';
 import { useNarrowLayout } from '../composables/useNarrowLayout';
 import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
 import DeleteModal from '../components/DeleteModal.vue';
 import MoveTaskModal from '../components/MoveTaskModal.vue';
@@ -507,8 +508,10 @@ const reorderTask = async (groupTasks, task, direction) => {
 // them, so refreshes overlap. Only the latest may write the list: an older one
 // answering late appended its first page to the newer one's, once per event.
 let generation = 0;
+const { read, abandon, waiting } = useServerWait();
 
 const fetchInitial = async () => {
+  abandon();
   const gen = (generation += 1);
   loading.value = true;
   tasks.value = [];
@@ -533,7 +536,7 @@ const fetchInitial = async () => {
     // rendered.
     if (inMode.value) {
       if (!pageMode.loadedWorkspaces()) await pageMode.loadWorkspaces();
-    } else if (workspaceStore.workspaces.length === 0) await workspaceStore.fetchWorkspaces();
+    } else if (workspaceStore.workspaces.length === 0) await read(() => workspaceStore.fetchWorkspaces({ rethrow: true })).catch(() => {});
 
     await fetchNext();
   } catch (err) {
@@ -552,9 +555,9 @@ const fetchNext = async () => {
   
   const gen = generation;
   try {
-    const res = inMode.value
-      ? await pageMode.listTasks(params)
-      : await fetchGlobalTasks(params);
+    const list = () => (inMode.value ? pageMode.listTasks(params) : fetchGlobalTasks(params));
+    // A later page has its button to try again with.
+    const res = await (params.offset === 0 ? read(list) : list());
     if (gen !== generation) return;
     const newTasks = res.tasks || [];
     

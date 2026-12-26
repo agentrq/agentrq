@@ -7,7 +7,7 @@
 <template>
   <div class="flex flex-col h-full w-full bg-transparent min-h-0">
     <div v-if="loading" class="flex-1 flex items-center justify-center py-20">
-      <LoadingState label="Loading board…" />
+      <LoadingState :label="waiting ? SERVER_AWAY : 'Loading board…'" />
     </div>
 
     <div v-else class="flex-1 flex gap-2 md:gap-3 p-3 md:px-2 md:py-4 min-h-0">
@@ -192,6 +192,7 @@ import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import AgentIcon from '../components/AgentIcon.vue';
 import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import MoveTaskModal from '../components/MoveTaskModal.vue';
 import ContextMenu from '../components/ContextMenu.vue';
 import SpinUpPopover from '../components/SpinUpPopover.vue';
@@ -406,16 +407,20 @@ async function paintFromCache() {
 // column's answer: the read is done again rather than undo it.
 const reads = freshReads();
 
+const { read, abandon, waiting } = useServerWait();
+
 async function loadColumn(colId, isLoadMore = false) {
+  // A later page has its button to try again with.
+  const wait = (fetch) => (isLoadMore ? fetch() : read(fetch));
   try {
     const col = columnById[colId];
     const offset = isLoadMore ? offsets.value[colId] : 0;
     const query = { status: col.statuses.join(','), limit: PAGE_SIZE, offset };
     let res;
     if (inMode.value) {
-      res = await reads.read(() => pageMode.listTasks(query));
+      res = await reads.read(() => wait(() => pageMode.listTasks(query)));
     } else {
-      res = await reads.read(() => (isGlobal.value ? fetchGlobalTasks(query) : fetchTasks(workspaceId.value, query)));
+      res = await reads.read(() => wait(() => (isGlobal.value ? fetchGlobalTasks(query) : fetchTasks(workspaceId.value, query))));
       // Write-through, same as the other lists: what the server just returned is
       // what the local copy should hold. A teammate's tasks are never in it.
       cacheTasks(sharedCache(), res.tasks || []);
@@ -435,6 +440,7 @@ async function loadColumn(colId, isLoadMore = false) {
 }
 
 async function loadAll() {
+  abandon();
   loading.value = true;
   // Stale first: an empty board fills from the local copy, then each column
   // replaces its own tasks as the server answers for it.
@@ -713,7 +719,7 @@ onMounted(async () => {
   // The cards name their workspace, so the list has to be there to name it.
   // The shell fetches it too; this only matters on a first load straight here.
   if (inMode.value) pageMode.loadWorkspaces().catch(() => {});
-  else if (isGlobal.value && workspaceStore.workspaces.length === 0) await workspaceStore.fetchWorkspaces();
+  else if (isGlobal.value && workspaceStore.workspaces.length === 0) await read(() => workspaceStore.fetchWorkspaces({ rethrow: true })).catch(() => {});
   loadAll();
   connect();
   clock = setInterval(() => { now.value = Date.now(); }, 30000);

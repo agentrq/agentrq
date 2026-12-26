@@ -1071,7 +1071,7 @@
     <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed">{{ goneCopy.text }}</p>
   </div>
   <div v-else class="h-full flex flex-col items-center justify-center bg-transparent">
-    <LoadingState class="p-8" />
+    <LoadingState class="p-8" :label="waiting ? SERVER_AWAY : undefined" />
   </div>
 </template>
 
@@ -1081,6 +1081,7 @@ import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import CopiedIcon from '../components/CopiedIcon.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
@@ -1979,6 +1980,8 @@ watch(agentWorking, (working, wasWorking) => {
   }
 });
 
+const { read, abandon, waiting } = useServerWait();
+
 // A page mode's task, such as a teammate's: through the mode, never the cache
 // (it holds your own tasks), and with nothing to send. 404 is a task it no
 // longer shows, such as a share withdrawn while it was open; any other loss
@@ -1986,7 +1989,7 @@ watch(agentWorking, (working, wasWorking) => {
 async function loadModeTask() {
   gone.value = false;
   try {
-    const res = await pageMode.getTask(taskId.value);
+    const res = await read(() => pageMode.getTask(taskId.value));
     modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
     modeOwner.value = res.owner || res.task.owner || null;
     task.value = res.task;
@@ -2004,6 +2007,7 @@ async function loadModeTask() {
 }
 
 async function load() {
+  abandon();
   if (inMode.value) return loadModeTask();
   try {
     // The first frame, and only the first frame. Everything below replaces
@@ -2012,11 +2016,14 @@ async function load() {
       if (cached && !task.value) task.value = cached;
     });
 
-    user.value = await fetchUser();
-    const pRes = await getWorkspace(workspaceId.value);
+    const [me, pRes, tRes] = await read(async () => [
+      await fetchUser(),
+      await getWorkspace(workspaceId.value),
+      await getTask(workspaceId.value, taskId.value),
+    ]);
+    user.value = me;
     localWorkspace.value = pRes.workspace;
     workspaceStore.updateWorkspaceMetadata(pRes.workspace);
-    const tRes = await getTask(workspaceId.value, taskId.value);
     // Assigned, not merged. The cached copy may have painted the first frame
     // above, and the server's answer replaces it outright — a conversation is
     // the one thing where showing something stale is worse than showing

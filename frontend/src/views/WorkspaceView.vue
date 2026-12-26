@@ -33,7 +33,7 @@
     <!-- Workspace list -->
     <div v-if="listing" class="flex-1 overflow-y-auto px-4 pb-10 custom-scrollbar">
       <div v-if="loadingWorkspaces" class="py-8">
-        <LoadingState label="Loading Workspaces…" />
+        <LoadingState :label="waiting ? SERVER_AWAY : 'Loading Workspaces…'" />
       </div>
 
       <div v-else class="space-y-12">
@@ -211,6 +211,7 @@ import { useNarrowLayout } from '../composables/useNarrowLayout';
 import { coalesce, filterWorkspaceGroups, groupWorkspaces, indexOverview, splitIntoColumns, workspaceMatches } from '../composables/useWorkspaceOverview';
 import WorkspaceOverviewCard from '../components/WorkspaceOverviewCard.vue';
 import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import AccountStats from '../components/AccountStats.vue';
 
 /**
@@ -287,11 +288,15 @@ const loadOverview = coalesce(async () => {
   overview.value = indexOverview(await fetchTaskOverview());
 });
 
+const { read, waiting } = useServerWait();
+
 async function loadWorkspaces() {
   try {
-    await workspaceStore.fetchWorkspaces();
+    await read(() => workspaceStore.fetchWorkspaces({ rethrow: true }));
+    loadingWorkspaces.value = false;
     // Also load some global stats
-    const stats = await fetchGlobalTaskStats();
+    const stats = await read(() => fetchGlobalTaskStats());
+    error.value = null;
     globalStats.value = {
       totalTasks: 0,
       completedTasks: 0,
