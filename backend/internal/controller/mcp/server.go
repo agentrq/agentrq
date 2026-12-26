@@ -3159,13 +3159,19 @@ func (ps *WorkspaceServer) isFiled(p *agentlink.PermissionRequest) bool {
 }
 
 // awaitVerdict waits for a verdict being delivered for a request, if any: one
-// that failed is held by then.
-func (ps *WorkspaceServer) awaitVerdict(requestID string) {
+// that failed is held by then. False when gone closes first.
+func (ps *WorkspaceServer) awaitVerdict(requestID string, gone <-chan struct{}) bool {
 	ps.verdictsInFlightMu.Lock()
 	done := ps.verdictsInFlight[requestID]
 	ps.verdictsInFlightMu.Unlock()
-	if done != nil {
-		<-done
+	if done == nil {
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	case <-gone:
+		return false
 	}
 }
 
@@ -3223,9 +3229,12 @@ func (ps *WorkspaceServer) notifySession(ctx context.Context, sessID, method str
 func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
 	// An answer is settled whole even when the stream drops again: cut between
 	// telling the agent and closing the card, the card would stay open for good.
+	stream := ctx
 	ctx = context.WithoutCancel(ctx)
 	ps.streamedSince(sessID)
-	ps.deliverHeldVerdicts(ctx, sessID)
+	if !ps.deliverHeldVerdicts(stream, sessID) {
+		return
+	}
 	var waiting []string
 	ps.permissionRequestsMu.RLock()
 	for requestID, owner := range ps.permissionRequests {
@@ -3248,14 +3257,18 @@ func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
 // while it had no push stream, once it opens one: after a restart or a
 // dropped connection the client keeps its session id, so it never asks
 // again, and without this it would wait on the answer forever.
-func (ps *WorkspaceServer) deliverHeldVerdicts(ctx context.Context, sessID string) {
+// False when stream, the push stream's own context, ended while one was awaited:
+// the server lets go of a stream only once this returns, and a verdict sent to
+// it until then is lost.
+func (ps *WorkspaceServer) deliverHeldVerdicts(stream context.Context, sessID string) bool {
+	ctx := context.WithoutCancel(stream)
 	// One being delivered may have missed the stream and not be held yet.
 	ps.verdictsInFlightMu.Lock()
 	inFlight := slices.Collect(maps.Keys(ps.verdictsInFlight))
 	ps.verdictsInFlightMu.Unlock()
 	for _, requestID := range inFlight {
-		if ps.askedBy(requestID) == sessID {
-			ps.awaitVerdict(requestID)
+		if ps.askedBy(requestID) == sessID && !ps.awaitVerdict(requestID, stream.Done()) {
+			return false
 		}
 	}
 	ps.undeliveredVerdictsMu.RLock()
@@ -3276,6 +3289,7 @@ func (ps *WorkspaceServer) deliverHeldVerdicts(ctx context.Context, sessID strin
 		// verdictReplayed: this decision was counted when it was first made.
 		_ = ps.sendVerdict(ctx, taskID, requestID, behavior, verdictReplayed, "")
 	}
+	return true
 }
 
 // rememberUndeliveredVerdict keeps a decision the agent never received, so that
@@ -3354,7 +3368,7 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 
 	// A verdict on its way may be going to the connection the agent left. Bound
 	// first, then waited for, so that one starting now goes to this session.
-	ps.awaitVerdict(p.RequestID)
+	ps.awaitVerdict(p.RequestID, nil)
 
 	ps.undeliveredVerdictsMu.RLock()
 	behavior, waiting := ps.undeliveredVerdicts[p.RequestID]

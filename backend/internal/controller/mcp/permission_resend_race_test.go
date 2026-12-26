@@ -169,6 +169,45 @@ func TestStreamOpenedWhileItsAnswerFails(t *testing.T) {
 	}
 }
 
+// A push stream that drops while it waits is let go at once: the server writes
+// into it until then, and the answer would count as taken.
+func TestStreamDroppedWhileItWaitsIsLetGo(t *testing.T) {
+	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		ps, _, _ := raceServer(t, nil)
+		link := &raceLink{fakeLink: &fakeLink{id: "sess-1"}}
+		returned := false
+		link.during = func() bool {
+			streamCtx, drop := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				ps.streamOpened(streamCtx, "sess-1")
+			}()
+			synctest.Wait()
+			drop()
+			synctest.Wait()
+			select {
+			case <-done:
+				returned = true
+			default:
+			}
+			return false
+		}
+		ps.AttachAgentLink(link)
+		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-d", "Read"))
+		_ = ps.SendPermissionVerdict(ctx, 42, "req-d", "deny")
+		synctest.Wait()
+
+		if !returned {
+			t.Error("the dropped stream still waited for the verdict")
+		}
+		if _, _, got := link.recorded(); !slices.Equal(got, []string{"req-d=deny"}) {
+			t.Errorf("the connection was sent %v, want only the one that failed", got)
+		}
+	})
+}
+
 // A re-send that finds a request allowed by rule, which is forgotten before the
 // re-send is bound, is still allowed; but not when the id is another's by then.
 func TestResentAsItsAllowIsForgotten(t *testing.T) {
