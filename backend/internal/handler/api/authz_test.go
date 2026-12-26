@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -60,6 +61,11 @@ type authzController struct {
 	crud.Controller
 	sessionWorkspace string
 	missing          error
+	gone             bool
+}
+
+func (c *authzController) HasObject(context.Context, addon.ObjectType, int64, string) (bool, error) {
+	return !c.gone, c.missing
 }
 
 func (c *authzController) GetSkill(_ context.Context, rq entity.GetSkillRequest) (*entity.GetSkillResponse, error) {
@@ -123,8 +129,8 @@ func TestCheckInner(t *testing.T) {
 	}
 }
 
-// The middleware asks about what the path names, and answers a no with 403
-// and no answer with 503.
+// The middleware asks about what the path names, and answers a no as an object
+// that is not there, or with 403 when it names none, and no answer with 503.
 func TestAuthzMiddleware(t *testing.T) {
 	var asked []addon.AuthzRequest
 	answer, failure := true, error(nil)
@@ -147,6 +153,8 @@ func TestAuthzMiddleware(t *testing.T) {
 	api.Get("/auth/user", ok).Name("auth_user:read")
 	api.Get("/unnamed", ok)
 	api.Get("/workspaces", ok).Name("workspace:list")
+	api.Get("/workspaces/:id/notes", ok).Name("note:list")
+	h.addOnRoutes = map[string]bool{"GET /api/v1/workspaces/:id/notes": true}
 	api.Delete("/events/:id/triggers/:triggerID", ok).Name("event_trigger:delete")
 
 	call := func(path string) int {
@@ -195,20 +203,58 @@ func TestAuthzMiddleware(t *testing.T) {
 			t.Errorf("%s: %d, asked %v", path, code, asked)
 		}
 	}
+	// One the person does not have never reaches its handler, but for an
+	// add-on's route, which may name another's.
+	mine := "/workspaces/" + monoflake.ID(10).String()
+	ctrl.gone = true
+	if a, b := call(mine), call(mine+"/notes"); a != http.StatusNotFound || b != http.StatusOK {
+		t.Errorf("not there: %d, and %d on an add-on's route", a, b)
+	}
+	ctrl.gone, ctrl.missing = false, errors.New("the database is down")
+	if code := call(mine); code != http.StatusInternalServerError {
+		t.Errorf("one that cannot be looked up: %d", code)
+	}
+	// A skill or a session that is not there is asked about as id 0.
+	ctrl.missing = entity.ErrNotFound
+	gone := func(want int) {
+		t.Helper()
+		for path, kind := range map[string]addon.ObjectType{"/skills/gone": addon.ObjectSkill, "/sessions/x": addon.ObjectMachine} {
+			if code := call(path); code != want || !slices.Equal(objects(), []authz.Object{{Type: kind}}) {
+				t.Errorf("%s: %d, want %d, asked %v", path, code, want, asked)
+			}
+		}
+	}
+	gone(http.StatusNotFound)
 	answer = false
-	if code := call("/skills/tdd"); code != http.StatusForbidden {
-		t.Errorf("a no: %d", code)
+	gone(http.StatusNotFound)
+	ctrl.missing = nil
+	if a, b := call("/skills/tdd"), call("/workspaces"); a != http.StatusNotFound || b != http.StatusForbidden {
+		t.Errorf("a no: %d about an object, %d about none", a, b)
 	}
 	failure = errors.New("down")
 	if code := call("/skills/tdd"); code != http.StatusServiceUnavailable {
 		t.Errorf("no answer: %d", code)
 	}
-	// One that cannot be looked up is answered as its handler would, unasked.
 	ctrl.missing = entity.ErrNotFound
-	for _, path := range []string{"/skills/gone", "/sessions/x"} {
-		if code := call(path); code != http.StatusNotFound || len(asked) != 0 {
-			t.Errorf("%s: %d, asked %v", path, code, asked)
-		}
+	gone(http.StatusServiceUnavailable)
+}
+
+// Only a path of an add-on's own is left to the add-on, its HEAD too.
+func TestAddOnRoutesAreKnown(t *testing.T) {
+	ok := func(c fiber.Ctx) error { return nil }
+	app := fiber.New()
+	h := &handler{router: app.Group("/api/v1")}
+	h.router.Get("/pano/:id", ok).Name("pano:read")
+	if err := h.addAddOnRoutes(app, []AddOnRoutes{{AddOn: "drafts", Add: func(r fiber.Router) {
+		r.Get("/pano/:id", ok).Name("pano:read")
+		r.Get("/pano/:id/drafts", ok).Name("draft:list")
+		r.Post("/pano/:id/drafts", ok).Name("draft:create")
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"GET /api/v1/pano/:id/drafts": true, "HEAD /api/v1/pano/:id/drafts": true, "POST /api/v1/pano/:id/drafts": true}
+	if !maps.Equal(h.addOnRoutes, want) {
+		t.Errorf("the add-ons' own routes: %v, want %v", h.addOnRoutes, want)
 	}
 }
 

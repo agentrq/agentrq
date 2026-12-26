@@ -14,6 +14,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -82,13 +83,18 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 	// Scoped to the user by the query itself rather than by a check after it.
 	// A session belonging to somebody else is not found, which is also the
 	// right thing to tell the caller.
+	var m model.Machine
 	sess, err := l.Repo.GetSession(r.Context(), int64(sessionID), userID)
-	if err != nil {
-		return machine.Attachment{}, err
+	if err == nil {
+		m, err = l.Repo.GetMachine(r.Context(), sess.MachineID, userID)
 	}
-	m, err := l.Repo.GetMachine(r.Context(), sess.MachineID, userID)
 	if err != nil {
-		return machine.Attachment{}, err
+		if l.Allowed == nil {
+			return machine.Attachment{}, err
+		}
+		// Asked about all the same, as id 0: an add-on that fails must not
+		// tell this one from one that is there.
+		sess, m = model.Session{}, model.Machine{}
 	}
 
 	u, userErr := l.Repo.SystemGetUser(r.Context(), userID)
@@ -99,7 +105,11 @@ func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attach
 			return machine.Attachment{}, userErr
 		}
 		who := auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
-		if watch, err = l.Allowed(r, who, sess.WorkspaceID, m.ID); err != nil {
+		var refusal error
+		if watch, refusal = l.Allowed(r, who, sess.WorkspaceID, m.ID); refusal != nil {
+			return machine.Attachment{}, refusal
+		}
+		if err != nil {
 			return machine.Attachment{}, err
 		}
 	}

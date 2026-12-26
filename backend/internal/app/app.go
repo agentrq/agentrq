@@ -1406,15 +1406,23 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 				return
 			}
 
-			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
-				http.Error(w, "Forbidden", http.StatusForbidden)
-				return
-			}
 		}
+		// Asked before it is looked up, so one refused is answered as one that
+		// is not there, and an add-on failing too.
 		scope, objects := streamQuestion(workspaceID)
 		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
 			authz.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
 			return
+		}
+		if workspaceID != 0 {
+			if ok, err := ctrl.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
+				if checker != nil {
+					authz.NotFound(w)
+					return
+				}
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
 		}
 
 		w.Header().Set("Content-Type", "text/event-stream")

@@ -433,7 +433,7 @@ func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
 // An add-on's no keeps a terminal shut, and closes one that is open.
 func TestATerminalTheAddOnRefuses(t *testing.T) {
 	for want, err := range map[int]error{
-		http.StatusForbidden:          authz.ErrForbidden,
+		http.StatusNotFound:           authz.ErrForbidden, // as one that is not there
 		http.StatusServiceUnavailable: fmt.Errorf("%w: down", authz.ErrUnavailable),
 	} {
 		h := &ViewerHandler{Lookup: fakeLookup{err: err}, SessionID: func(*http.Request) uint64 { return 7 }}

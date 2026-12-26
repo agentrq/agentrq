@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"math"
@@ -15,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -101,12 +103,21 @@ func (s *Server) taskWithFile(userID, workspace int64) (task, file string) {
 // which, and answers the status.
 func (s *Server) allow(userID int64, path, workspace string) int {
 	s.t.Helper()
+	code, _, _ := strings.Cut(s.press(userID, path, workspace), " ")
+	n, err := strconv.Atoi(code)
+	s.must(err)
+	return n
+}
+
+// press is allow, answering the status, the headers and the body.
+func (s *Server) press(userID int64, path, workspace string) string {
+	s.t.Helper()
 	get := httptest.NewRequest(http.MethodGet, Origin+path+consentQuery, nil)
 	s.SignIn(get, userID)
 	page := httptest.NewRecorder()
 	s.ServeHTTP(page, get)
 	if page.Code != http.StatusOK {
-		return page.Code
+		return fmt.Sprintf("%d %v %q", page.Code, page.Header(), page.Body)
 	}
 	// value is what the page's first input of that name holds.
 	value := func(name string) string {
@@ -121,7 +132,7 @@ func (s *Server) allow(userID int64, path, workspace string) int {
 	s.SignIn(post, userID)
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, post)
-	return w.Code
+	return fmt.Sprintf("%d %v %q", w.Code, w.Header(), w.Body)
 }
 
 // streams are a workspace's two ways to its live events: the server answers
@@ -157,8 +168,8 @@ func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 		{http.MethodPost, "/sessions/" + b62(sessionID) + "/terminal/ticket", ""},
 	}
 	for _, r := range refused {
-		if code, body := s.Call(alice, r.method, r.path, r.body); code != http.StatusForbidden || !strings.Contains(body, `"code":403`) {
-			t.Errorf("%s %s: %d %s, want a 403", r.method, r.path, code, body)
+		if code, body := s.Call(alice, r.method, r.path, r.body); code != http.StatusNotFound || !strings.Contains(body, `"code":404`) {
+			t.Errorf("%s %s: %d %s, want a 404", r.method, r.path, code, body)
 		}
 	}
 	for _, path := range []string{"/workspaces/" + b62(web), "/workspaces/" + b62(web) + "/tasks", otherFile, "/workspaces", "/machines/" + b62(machineID)} {
@@ -182,8 +193,8 @@ func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 	token, err := s.tokens.CreateToken(b62(alice), "", "", "")
 	s.must(err)
 	for _, path := range append(streams(api), "/api/v1/sessions/"+b62(sessionID)+"/terminal") {
-		if got := at(path, token); got.StatusCode != http.StatusForbidden {
-			t.Errorf("GET %s: %d, want 403", path, got.StatusCode)
+		if got := at(path, token); got.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s: %d, want 404", path, got.StatusCode)
 		}
 	}
 	// The server does not see a client leave the second way for a while, so
@@ -193,7 +204,7 @@ func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 			t.Errorf("GET %s: %d, want 200", path, got.StatusCode)
 		}
 	}
-	for workspace, want := range map[int64]int{api: http.StatusForbidden, web: http.StatusFound} {
+	for workspace, want := range map[int64]int{api: http.StatusNotFound, web: http.StatusFound} {
 		if got := s.allow(alice, "/mcp/workspace/oauth2/authorize", b62(workspace)); got != want {
 			t.Errorf("allowing an app into %s: %d, want %d", b62(workspace), got, want)
 		}
@@ -226,14 +237,14 @@ func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 		workspace int64
 	}{{"https://no.example.com", api}, {"https://not-a-site", 0}} {
 		s.must(ws.WriteJSON(map[string]any{"type": "announce", "origin": share.origin, "workspaceId": b62(share.workspace), "tools": []any{}}))
-		if f := answer(); f.Type != "refused" || f.Origin != share.origin || share.workspace == api && f.Error != "you are not allowed to do this" {
+		if f := answer(); f.Type != "refused" || f.Origin != share.origin || share.workspace == api && f.Error != "no such workspace" {
 			t.Errorf("sharing into %s: %+v", b62(share.workspace), f)
 		}
 	}
 
 	// The terminal's machine is asked about after its workspace.
 	g.refuse(refuses(addon.ObjectMachine, machineID), nil)
-	if got := at("/api/v1/sessions/"+b62(sessionID)+"/terminal", token); got.StatusCode != http.StatusForbidden {
+	if got := at("/api/v1/sessions/"+b62(sessionID)+"/terminal", token); got.StatusCode != http.StatusNotFound {
 		t.Errorf("a terminal on a refused machine: %d", got.StatusCode)
 	}
 
@@ -405,12 +416,12 @@ func TestARefusedObjectIsNotReachedThroughAnother(t *testing.T) {
 		{http.MethodPatch, "/events/" + open + "/triggers/" + closedTrigger, trigger, http.StatusNotFound},
 		{http.MethodDelete, "/events/" + open + "/triggers/" + closedTrigger, "", http.StatusNotFound},
 		{http.MethodDelete, "/workflows/" + openFlow + "/steps/" + closedStep, "", http.StatusNotFound},
-		{http.MethodDelete, "/events/" + closed + "/triggers/" + closedTrigger, "", http.StatusForbidden},
-		{http.MethodDelete, "/workflows/" + closedFlow + "/steps/" + closedStep, "", http.StatusForbidden},
+		{http.MethodDelete, "/events/" + closed + "/triggers/" + closedTrigger, "", http.StatusNotFound},
+		{http.MethodDelete, "/workflows/" + closedFlow + "/steps/" + closedStep, "", http.StatusNotFound},
 		// A refused event does not tell what it holds.
-		{http.MethodDelete, "/events/" + closed + "/triggers/" + openTrigger, "", http.StatusForbidden},
+		{http.MethodDelete, "/events/" + closed + "/triggers/" + openTrigger, "", http.StatusNotFound},
 		// HEAD runs what GET does.
-		{http.MethodHead, "/workspaces/" + b62(api), "", http.StatusForbidden},
+		{http.MethodHead, "/workspaces/" + b62(api), "", http.StatusNotFound},
 		// The allowed ones' own work, a list with a trailing slash too.
 		{http.MethodGet, "/events/" + open + "/triggers/", "", http.StatusOK},
 		{http.MethodPatch, "/events/" + open + "/triggers/" + openTrigger, trigger, http.StatusOK},
@@ -431,6 +442,118 @@ func TestARefusedObjectIsNotReachedThroughAnother(t *testing.T) {
 	}
 }
 
+// An object the add-on refuses, one nobody has and somebody else's are answered
+// alike, byte for byte, at every door and whatever the request holds: any
+// difference would tell which ids exist. So is an add-on that fails.
+func TestARefusedObjectIsAnsweredAsOneThatIsNotThere(t *testing.T) {
+	const bob, his, nobodys = 5002, 7003, 987654321
+	g := &gate{}
+	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s.AddUser(alice, "Alice")
+	s.AddUser(bob, "Bob")
+	s.AddWorkspace(api, alice, "api")
+	s.AddWorkspace(his, bob, "his")
+	s.addTerminal(alice)
+	expires := time.Now().Add(time.Hour)
+	// Alice's is refused; Bob's is his own.
+	for id, user := range map[int64]int64{501: alice, 502: bob} {
+		s.must(s.db.Create(&model.Machine{ID: id, UserID: user, TokenHash: b62(id)}).Error)
+		s.must(s.db.Create(&model.Session{ID: id, UserID: user, MachineID: id}).Error)
+		s.must(s.db.Create(&model.PanoDoc{ID: id, UserID: user, Title: "doc", ExpiresAt: expires}).Error)
+		s.must(s.db.Create(&model.Skill{ID: id, UserID: user, Name: map[int64]string{alice: "tdd", bob: "his"}[user]}).Error)
+		s.must(s.db.Create(&model.Event{ID: id, UserID: user, Name: "e"}).Error)
+		s.must(s.db.Create(&model.Workflow{ID: id, UserID: user, Name: "w"}).Error)
+		s.must(s.db.Create(&model.Hook{ID: id, UserID: user, Name: "h"}).Error)
+		s.must(s.db.Create(&model.HookRegistration{ID: id, UserID: user, HookID: id}).Error)
+	}
+	workspaces, others := [3]string{b62(api), b62(nobodys), b62(his)}, [3]string{b62(501), b62(nobodys), b62(502)}
+	answer := func(method, path, body string) string {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		r := httptest.NewRequest(method, Origin+path, strings.NewReader(body)).WithContext(ctx)
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		s.SignIn(r, alice)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return fmt.Sprintf("%d %v %q", w.Code, w.Header(), w.Body)
+	}
+	compare := func(want int, door string, ids [3]string, ask func(id string) string) {
+		t.Helper()
+		var got [3]string
+		for i, id := range ids {
+			got[i] = ask(id)
+		}
+		if got[0] != got[1] || got[0] != got[2] || !strings.HasPrefix(got[0], strconv.Itoa(want)+" ") {
+			t.Errorf("%s, want %d alike:\n refused  %s\n nobody's %s\n Bob's    %s", door, want, got[0], got[1], got[2])
+		}
+	}
+	doors := []struct {
+		ids                [3]string
+		method, path, body string
+	}{
+		{workspaces, http.MethodGet, "/workspaces/ID", ""},
+		{workspaces, http.MethodHead, "/workspaces/ID", ""},
+		{workspaces, http.MethodPatch, "/workspaces/ID", "{"},
+		{workspaces, http.MethodPatch, "/workspaces/ID", "{}"},
+		{workspaces, http.MethodGet, "/workspaces/ID/", ""},
+		{workspaces, http.MethodGet, "/workspaces/ID/tasks", ""},
+		{workspaces, http.MethodPost, "/workspaces/ID/tasks", "{}"},
+		{workspaces, http.MethodGet, "/workspaces/ID/tasks/counts", ""},
+		{workspaces, http.MethodPost, "/workspaces/ID/tasks/x/stop", ""},
+		{workspaces, http.MethodPost, "/workspaces/ID/tasks/x/permission", "{}"},
+		{workspaces, http.MethodPost, "/workspaces/ID/tasks/x/elicitation", "{}"},
+		{workspaces, http.MethodGet, "/workspaces/ID/session", ""},
+		{workspaces, http.MethodGet, "/workspaces/ID/acp-models", ""},
+		{workspaces, http.MethodPost, "/workspaces/ID/agent/model", "{}"},
+		{workspaces, http.MethodDelete, "/workspaces/ID/slack", ""},
+		{workspaces, http.MethodGet, "/workspaces/ID/events", ""},
+		{workspaces, http.MethodGet, "/WORKSPACES/ID/events", ""},
+		{others, http.MethodGet, "/machines/ID", ""},
+		{others, http.MethodDelete, "/machines/ID", ""},
+		{others, http.MethodGet, "/machines/ID/acp-agents", ""},
+		{others, http.MethodGet, "/machines/ID/sessions", ""},
+		{others, http.MethodGet, "/machines/ID/agent-sign-in", ""},
+		{others, http.MethodGet, "/sessions/ID", ""},
+		{others, http.MethodDelete, "/sessions/ID", ""},
+		{others, http.MethodPost, "/sessions/ID/terminal/ticket", ""},
+		{others, http.MethodGet, "/sessions/ID/terminal", ""},
+		{others, http.MethodGet, "/pano/ID", ""},
+		{others, http.MethodPut, "/pano/ID", "{}"},
+		{others, http.MethodPost, "/pano/ID/attachments", "{}"},
+		{[3]string{"tdd", "gone", "his"}, http.MethodGet, "/skills/ID", ""},
+		{[3]string{"tdd", "gone", "his"}, http.MethodPatch, "/skills/ID", "{}"},
+		{others, http.MethodGet, "/events/ID", ""},
+		{others, http.MethodPost, "/events/ID/triggers", "{}"},
+		{others, http.MethodDelete, "/events/ID/triggers/x", ""},
+		{others, http.MethodGet, "/workflows/ID/tasks", ""},
+		{others, http.MethodGet, "/workflows/ID/steps", ""},
+		{others, http.MethodDelete, "/workflows/ID/steps/x", ""},
+		{others, http.MethodPut, "/hooks/ID", ""},
+		{others, http.MethodDelete, "/hooks/ID", ""},
+		{others, http.MethodPatch, "/hooks/registrations/ID", ""},
+		{others, http.MethodGet, "/hooks/registrations/ID/deliveries", ""},
+	}
+	for want, say := range map[int]func(){
+		// The add-on knows Alice's alone, and says yes about any other.
+		http.StatusNotFound: func() {
+			g.refuse(func(r addon.AuthzRequest) bool { return r.ObjectID == api || r.ObjectID == 501 }, nil)
+		},
+		http.StatusServiceUnavailable: func() { g.refuse(nil, io.ErrUnexpectedEOF) },
+	} {
+		say()
+		for _, d := range doors {
+			compare(want, d.method+" "+d.path+" "+d.body, d.ids, func(id string) string {
+				return answer(d.method, "/api/v1"+strings.Replace(d.path, "ID", id, 1), d.body)
+			})
+		}
+		compare(want, "allowing an app", workspaces, func(id string) string {
+			return s.press(alice, "/mcp/workspace/oauth2/authorize", id)
+		})
+	}
+}
+
 // Root is never asked about, and pays for no question: with the add-on on,
 // each door reads the database as often as without it.
 func TestRootPaysNothingForTheCheck(t *testing.T) {
@@ -443,10 +566,10 @@ func TestRootPaysNothingForTheCheck(t *testing.T) {
 		s.must(s.db.Create(&model.Skill{ID: 77, UserID: alice, Name: "tdd"}).Error)
 		token, err := s.tokens.CreateToken(b62(alice), auth.RootEmail, "", "")
 		s.must(err)
-		// The least of a few tries: the server's own work reads as well.
+		// The least of many tries: the server's own work reads as well.
 		count := func(path string) int64 {
 			least := int64(math.MaxInt64)
-			for range 5 {
+			for range 30 {
 				var n atomic.Int64
 				r := httptest.NewRequest(http.MethodGet, Origin+"/api/v1"+path, nil)
 				r.AddCookie(&http.Cookie{Name: "at", Value: token})

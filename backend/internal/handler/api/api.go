@@ -173,6 +173,7 @@ type (
 		addOnAuthn       *addon.Authn
 		addOnSignInOff   bool
 		authz            *authz.Checker
+		addOnRoutes      map[string]bool // "GET /api/v1/..." of the add-ons' own
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry

@@ -123,15 +123,12 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	at, err := h.Lookup.LookupSession(r, sessionID)
 	switch {
-	case errors.Is(err, authz.ErrForbidden):
-		http.Error(w, authz.ErrForbidden.Error(), http.StatusForbidden)
-		return
 	case errors.Is(err, authz.ErrUnavailable):
 		log.Error().Err(err).Msg("[viewer] the add-on that decides what a person may do did not answer")
 		http.Error(w, authz.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 		return
-	case err != nil:
-		http.Error(w, "not found", http.StatusNotFound)
+	case err != nil: // or authz.ErrForbidden, which must not stand out
+		authz.NotFound(w)
 		return
 	}
 

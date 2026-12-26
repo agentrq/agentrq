@@ -87,6 +87,21 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 		req.PickWorkspace = true
 		req.Workspaces = consentWorkspaces(consent.Workspaces)
 		req.Find = consent.Find
+		if h.authz != nil {
+			// The app is given the workspace's token, so it is asked as the REST
+			// route that reads it is.
+			req.MayPick = func(workspaceID string) error {
+				refused, err := h.authz.Allow(r.Context(), who, scopeWorkspaceToken, authz.Object{Type: addon.ObjectWorkspace, ID: monoflake.IDFromBase62(workspaceID).Int64()})
+				if errors.Is(err, authz.ErrForbidden) {
+					authz.Refused(r, audit.RequestSourceMCP, req.UserID, scopeWorkspaceToken, refused)
+					return oauthconsent.ErrWorkspaceRefused
+				}
+				if err != nil {
+					zlog.Error().Err(err).Msg("the add-on that decides what a person may do did not answer")
+				}
+				return err
+			}
+		}
 		req.Issue = func(workspaceID string) (string, error) {
 			allowed, err := h.crud.CheckWorkspaceAccess(r.Context(), monoflake.IDFromBase62(workspaceID).Int64(), req.UserID)
 			if err != nil {
@@ -94,17 +109,6 @@ func (h *handler) staticAuthorizeHandler() http.Handler {
 			}
 			if !allowed {
 				return "", oauthconsent.ErrWorkspaceRefused
-			}
-			// The app is given the workspace's token, so it is asked as the
-			// REST route that reads it is.
-			refused, err := h.authz.Allow(r.Context(), who, scopeWorkspaceToken, authz.Object{Type: addon.ObjectWorkspace, ID: monoflake.IDFromBase62(workspaceID).Int64()})
-			if errors.Is(err, authz.ErrForbidden) {
-				authz.Refused(r, audit.RequestSourceMCP, req.UserID, scopeWorkspaceToken, refused)
-				return "", oauthconsent.ErrWorkspaceRefused
-			}
-			if err != nil {
-				zlog.Error().Err(err).Msg("the add-on that decides what a person may do did not answer")
-				return "", err
 			}
 			return h.tokenSvc.CreateOAuthCodeToken(req.UserID, workspaceID, codeChallenge)
 		}

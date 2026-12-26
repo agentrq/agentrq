@@ -21,8 +21,9 @@ import "context"
 type Authz struct {
 	// Check answers whether the person may. It is asked before a request to
 	// a route behind the sign-in, and about an open connection, so it should
-	// be quick. false is answered with a 403; an error is no yes, and is
-	// answered with a 503.
+	// be quick. false about an object is answered as one that does not exist,
+	// a 404, and about none with a 403; an error is no yes, and is answered
+	// with a 503.
 	Check func(ctx context.Context, r AuthzRequest) (bool, error)
 }
 

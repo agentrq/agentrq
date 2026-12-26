@@ -28,7 +28,8 @@ type err string
 func (e err) Error() string { return string(e) }
 
 const (
-	// ErrForbidden is the add-on's no.
+	// ErrForbidden is the add-on's no. About an object it is answered as
+	// NotFound does: a 403 would tell a stranger which ids exist.
 	ErrForbidden err = "you are not allowed to do this"
 	// ErrUnavailable is a question the add-on did not answer: no yes, and no
 	// no either, so the person may try again.
@@ -142,13 +143,24 @@ func Refused(r *http.Request, source, userID, scope string, o Object) {
 }
 
 // Answer answers a request Allow did not say yes to, on a door the REST
-// middleware does not see: a 403 and its audit line for a no, else a 503.
+// middleware does not see: for a no its audit line, and NotFound about an
+// object or a 403 about none; else a 503.
 func Answer(w http.ResponseWriter, r *http.Request, source, userID, scope string, o Object, err error) {
 	if errors.Is(err, ErrForbidden) {
 		Refused(r, source, userID, scope, o)
+		if o.Type != "" {
+			NotFound(w)
+			return
+		}
 		http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
 		return
 	}
 	zlog.Error().Err(err).Str("scope", scope).Msg("the add-on that decides what a person may do did not answer")
 	http.Error(w, ErrUnavailable.Error(), http.StatusServiceUnavailable)
+}
+
+// NotFound answers, on the doors Answer does, for an object that is not there
+// and for one the add-on refuses alike.
+func NotFound(w http.ResponseWriter) {
+	http.Error(w, "not found", http.StatusNotFound)
 }

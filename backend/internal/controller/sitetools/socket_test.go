@@ -20,6 +20,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
@@ -42,6 +43,7 @@ type memStore struct {
 	shares  map[string]Share // by origin; testUser only
 	parents map[int64]int64  // a fork's parent
 	fail    map[string]bool  // method name → return errStore
+	gone    int64            // a workspace that has no row
 }
 
 func newMemStore() *memStore {
@@ -63,6 +65,9 @@ func (m *memStore) Home(_ context.Context, workspaceID int64) (int64, error) {
 	defer m.mu.Unlock()
 	if m.fail["Home"] {
 		return 0, errStore
+	}
+	if workspaceID == m.gone {
+		return 0, entity.ErrNotFound
 	}
 	if parent, ok := m.parents[workspaceID]; ok {
 		return parent, nil
@@ -662,7 +667,7 @@ func TestASharedSiteIsAskedAbout(t *testing.T) {
 		t.Fatalf("shares: %+v", first.Shares)
 	}
 	// The one made before the no is removed at once, and the browser told.
-	if f := next(t, ws); f.Type != FrameRefused || f.Origin != before || f.Error != authz.ErrForbidden.Error() {
+	if f := next(t, ws); f.Type != FrameRefused || f.Origin != before || f.Error != errNoSuchWorkspace.Error() {
 		t.Fatalf("got %+v", f)
 	}
 	if f := next(t, ws); f.Type != FrameShares || len(f.Shares) != 2 {
@@ -672,7 +677,7 @@ func TestASharedSiteIsAskedAbout(t *testing.T) {
 		t.Errorf("unshared %+v", unshared)
 	}
 
-	for _, want := range []error{authz.ErrForbidden, authz.ErrUnavailable} {
+	for _, want := range []error{errNoSuchWorkspace, authz.ErrUnavailable} {
 		origin, workspace := "https://new.example.com", wsID
 		if want == authz.ErrUnavailable {
 			workspace = monoflake.ID(71).String()
@@ -873,7 +878,7 @@ func TestAnUnansweredShareStaysAsItIs(t *testing.T) {
 		"shared into a fork":   {fork, "", testWorkspace, authz.ErrUnavailable, nil},
 		"shared elsewhere":     {wsID, "", 72, authz.ErrUnavailable, authz.ErrUnavailable},
 		"never shared":         {wsID, "", 0, authz.ErrUnavailable, authz.ErrUnavailable},
-		"a no":                 {wsID, "", testWorkspace, authz.ErrForbidden, authz.ErrForbidden},
+		"a no":                 {wsID, "", testWorkspace, authz.ErrForbidden, errNoSuchWorkspace},
 		"the store fails":      {wsID, "ListForUser", testWorkspace, authz.ErrUnavailable, authz.ErrUnavailable},
 		"the store fails, too": {wsID, "Home", testWorkspace, authz.ErrUnavailable, authz.ErrUnavailable},
 	} {
@@ -896,6 +901,32 @@ func TestAnUnansweredShareStaysAsItIs(t *testing.T) {
 		}
 		if _, ok := store.get(origin); ok != (tc.stored != 0) {
 			t.Errorf("%s: the share changed", name)
+		}
+	}
+}
+
+// A workspace refused, one that is not there and somebody else's are answered
+// alike, the add-on failing too, whatever is wrong with the tools.
+func TestARefusedWorkspaceIsAnsweredAsNone(t *testing.T) {
+	missing := monoflake.ID(987).String()
+	for _, tc := range []struct{ answer, want error }{
+		{authz.ErrForbidden, errNoSuchWorkspace},
+		{authz.ErrUnavailable, authz.ErrUnavailable},
+		{nil, errNoSuchWorkspace},
+	} {
+		for _, workspace := range []string{wsID, missing, monoflake.ID(otherUserWS).String()} {
+			if workspace == wsID && tc.answer == nil {
+				continue
+			}
+			store := newMemStore()
+			store.gone = 987
+			h := &Handler{Store: store, MayShare: func(context.Context, *http.Request, int64, int64) error { return tc.answer }}
+			s := &socket{h: h, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
+			for _, tool := range []Tool{{Name: "t", Description: "d"}, {}} {
+				if err := s.announce(t.Context(), announce("https://site.example.com", workspace, tool)); err != tc.want {
+					t.Errorf("%v about %s: %v, want %v", tc.answer, workspace, err, tc.want)
+				}
+			}
 		}
 	}
 }

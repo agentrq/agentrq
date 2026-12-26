@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -48,6 +49,7 @@ type Repository interface {
 	CreateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error)
 	GetWorkspace(ctx context.Context, id int64, userID int64) (model.Workspace, error)
 	CheckWorkspaceAccess(ctx context.Context, id int64, userID int64) (bool, error)
+	HasObject(ctx context.Context, kind addon.ObjectType, id, userID int64, now time.Time) (bool, error)
 	IsSupervisorWorkspace(ctx context.Context, id int64, userID int64) (bool, error)
 	ListWorkspacesByActivity(ctx context.Context, userID int64) ([]model.Workspace, error)
 	RedeemOAuthCode(ctx context.Context, redemption model.OAuthCodeRedemption, expired time.Time) (bool, error)

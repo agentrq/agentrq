@@ -279,6 +279,14 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 		return err
 	}
 	workspaceID := monoflake.IDFromBase62(f.WorkspaceID).Int64()
+	// Asked first, so one refused is answered as one that is not there, and an
+	// add-on failing too.
+	if err := s.mayShare(ctx, workspaceID); err != nil {
+		if errors.Is(err, authz.ErrUnavailable) && s.made(ctx, workspaceID, f.Origin) {
+			return nil
+		}
+		return err
+	}
 	ownsCtx, cancelOwns := context.WithTimeout(ctx, storeWait)
 	defer cancelOwns()
 	owns, err := s.h.Store.OwnsWorkspace(ownsCtx, s.userID, workspaceID)
@@ -289,12 +297,6 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 		return errNoSuchWorkspace
 	}
 	if err := ValidateTools(f.Tools); err != nil {
-		return err
-	}
-	if err := s.mayShare(ctx, workspaceID); err != nil {
-		if errors.Is(err, authz.ErrUnavailable) && s.made(ctx, workspaceID, f.Origin) {
-			return nil
-		}
 		return err
 	}
 	s.mu.Lock()
@@ -347,14 +349,18 @@ func (s *socket) mayShare(ctx context.Context, workspaceID int64) error {
 	// One limit over both: the read loop, and the results it carries, waits.
 	ctx, cancel := context.WithTimeout(ctx, storeWait)
 	defer cancel()
+	// One that is not there has no home, and is asked about all the same.
 	home, err := s.h.Store.Home(ctx, workspaceID)
+	if errors.Is(err, entity.ErrNotFound) {
+		home, err = workspaceID, nil
+	}
 	if err != nil {
 		return errTryAgain(err)
 	}
 	for _, id := range slices.Compact([]int64{workspaceID, home}) {
 		switch err := s.h.MayShare(ctx, s.r, s.userID, id); {
 		case errors.Is(err, authz.ErrForbidden):
-			return authz.ErrForbidden
+			return errNoSuchWorkspace
 		case errors.Is(err, addon.ErrNotSignedIn):
 			// One kept out is told nothing to try again: the socket ends.
 			_ = s.conn.Close()
@@ -436,7 +442,7 @@ func (s *socket) remove(ctx context.Context, refused Share, announced int) bool 
 	}
 	if deleted {
 		s.h.OnUnshare(s.userID, workspaceID, refused.Origin)
-		s.refuse(refused.Origin, authz.ErrForbidden)
+		s.refuse(refused.Origin, errNoSuchWorkspace)
 	}
 	return deleted
 }
@@ -447,7 +453,7 @@ func (s *socket) sendShares(ctx context.Context) error {
 
 func (s *socket) refuse(origin string, err error) {
 	// All but what is wrong with the site itself, its origin or its tools.
-	retry := errors.Is(err, authz.ErrForbidden) || errors.Is(err, authz.ErrUnavailable) ||
+	retry := errors.Is(err, authz.ErrUnavailable) ||
 		errors.Is(err, errShareNotSaved) || errors.Is(err, errNoSuchWorkspace)
 	_ = s.conn.Send(Frame{Type: FrameRefused, Origin: origin, Error: err.Error(), Retry: retry})
 }

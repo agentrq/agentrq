@@ -5,6 +5,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -84,11 +85,9 @@ func (h *handler) authzMiddleware() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		objects, err := h.routeObjects(ctx, c, route.Path)
-		if err != nil {
-			c.Set(_headerContentType, _mimeJSON)
-			return sendSkillError(c, err)
-		}
+		// Asked about first, there or not, so that the add-on failing is
+		// answered alike too.
+		objects, missing := h.routeObjects(ctx, c, route.Path)
 		refused, err := h.authz.Allow(ctx, SignedIn(c), route.Name, objects...)
 		switch {
 		case errors.Is(err, authz.ErrForbidden):
@@ -97,19 +96,48 @@ func (h *handler) authzMiddleware() fiber.Handler {
 				line = line.Str("object_type", string(refused.Type)).Str("object_id", monoflake.ID(refused.ID).String())
 			}
 			line.Msg("request refused")
-			c.Set(_headerContentType, _mimeJSON)
-			return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse(authz.ErrForbidden.Error(), http.StatusForbidden))
+			if refused.Type == "" {
+				c.Set(_headerContentType, _mimeJSON)
+				return c.Status(http.StatusForbidden).Send(mapper.FromMessageToHTTPResponse(authz.ErrForbidden.Error(), http.StatusForbidden))
+			}
+			// As one that is not there: a 403 would tell which ids exist.
+			err = cmp.Or(missing, error(entity.ErrNotFound))
 		case err != nil:
 			zlog.Error().Err(err).Str("scope", route.Name).Msg("the add-on that decides what a person may do did not answer")
 			c.Set(_headerContentType, _mimeJSON)
 			return c.Status(http.StatusServiceUnavailable).Send(mapper.FromMessageToHTTPResponse(authz.ErrUnavailable.Error(), http.StatusServiceUnavailable))
+		case missing != nil:
+			err = missing
+		default:
+			err = h.checkThere(ctx, SignedIn(c).UserID, route, c.Path(), objects)
 		}
-		if err := h.checkInner(ctx, SignedIn(c).UserID, route.Path, c.Path()); err != nil {
+		if err != nil {
 			c.Set(_headerContentType, _mimeJSON)
 			return sendSkillError(c, err)
 		}
 		return c.Next()
 	}
+}
+
+// checkThere answers entity.ErrNotFound for an object the person does not
+// have, before its handler does: some answer an empty list, or what is wrong
+// with the body, and one refused would stand out. An add-on's route may name
+// an object that is not the person's own, so its handler answers for itself.
+func (h *handler) checkThere(ctx context.Context, userID string, route *fiber.Route, path string, objects []authz.Object) error {
+	if h.addOnRoutes[route.Method+" "+route.Path] {
+		return nil
+	}
+	// A skill and a session were looked up.
+	if kind, _ := routeObject(route.Path); kind != "" && kind != addon.ObjectSkill && kind != kindSession {
+		ok, err := h.crud.HasObject(ctx, objects[0].Type, objects[0].ID, userID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return entity.ErrNotFound
+		}
+	}
+	return h.checkInner(ctx, userID, route.Path, path)
 }
 
 // streamRecheck is the question about who's open event stream of a workspace,
@@ -141,7 +169,8 @@ func (h *handler) streamRecheck(c fiber.Ctx, who auth.Identity, workspaceID int6
 
 // routeObjects are the objects the request's path names, as its route's
 // pattern places them. A skill and a session are looked up, the caller's own:
-// one that is not there is answered as the handler would.
+// one that is not there is asked about as id 0, and comes with the error its
+// handler would answer.
 func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string) ([]authz.Object, error) {
 	kind, at := routeObject(pattern)
 	if kind == "" {
@@ -159,13 +188,13 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 		name, _ := url.PathUnescape(value)
 		rs, err := h.crud.GetSkill(ctx, entity.GetSkillRequest{UserID: userID, Name: name})
 		if err != nil {
-			return nil, err
+			return []authz.Object{{Type: kind}}, err
 		}
 		return []authz.Object{{Type: kind, ID: rs.Skill.ID}}, nil
 	case kindSession:
 		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{UserID: userID, SessionID: value})
 		if err != nil {
-			return nil, err
+			return SessionObjects(0, 0), err
 		}
 		return SessionObjects(monoflake.IDFromBase62(rs.Session.WorkspaceID).Int64(), monoflake.IDFromBase62(rs.Session.MachineID).Int64()), nil
 	}
@@ -240,6 +269,10 @@ func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
 				return fmt.Errorf("add-on %s: an app is mounted at %s: add its routes one by one, each named by its scope", r.AddOn, route.Path)
 			}
 		}
+		was := map[string]bool{}
+		for _, route := range served {
+			was[route.Method+" "+route.Path] = true
+		}
 		added, renamed := newRoutes(served, app.GetRoutes(true))
 		for _, route := range renamed {
 			return fmt.Errorf("add-on %s: the route %s %s is taken, and naming it %q would rename it: use another path", r.AddOn, route.Method, route.Path, route.Name)
@@ -250,6 +283,17 @@ func (h *handler) addAddOnRoutes(app *fiber.App, routes []AddOnRoutes) error {
 			}
 			if _, at := routeObject(route.Path); at > 0 && !wholeParam.MatchString(strings.Split(route.Path, "/")[at]) {
 				return fmt.Errorf("add-on %s: the route %s %s names its object with part of a segment: make the segment one parameter, such as :id", r.AddOn, route.Method, route.Path)
+			}
+			// One the server has already is still served by the server.
+			if was[route.Method+" "+route.Path] {
+				continue
+			}
+			if h.addOnRoutes == nil {
+				h.addOnRoutes = map[string]bool{}
+			}
+			h.addOnRoutes[route.Method+" "+route.Path] = true
+			if route.Method == http.MethodGet { // Fiber answers its HEAD too
+				h.addOnRoutes[http.MethodHead+" "+route.Path] = true
 			}
 		}
 	}

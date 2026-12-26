@@ -162,5 +162,9 @@ are in agentrq-pro.
   `service/authz` itself; a new write says in `namedInRequest` what else its
   request names. **A route with a second id holds it to the path's first**, in
   its query or in `checkInner`: only the first is asked about.
+- **An object `Authz` refuses is answered byte for byte as one that is not
+  there**, at every door, and so is an add-on that fails: ask first, look it up
+  after. A new door goes in
+  `TestARefusedObjectIsAnsweredAsOneThatIsNotThere`.
 - **A yes of `Authz` only narrows**: the queries still hold each person to their
   own, which is why one that does not run asks nothing.

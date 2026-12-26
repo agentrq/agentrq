@@ -474,7 +474,15 @@ hold each person to what is theirs, so a yes opens nothing they refuse.
   names none, such as a list or a team's route, is asked once, about no object:
   a list, and the account's event stream, still hold what belongs to an object
   the check refuses.
-- **A no** is a 403, and no answer within 10 seconds, or an error, a 503.
+- **A no about an object** is answered exactly as an object that does not
+  exist: a 404 with the same body, so nobody learns which ids are taken. The
+  audit log has the no. A no that names no object is a 403. No answer within 10
+  seconds, or an error, is a 503, for an object that is there or not.
+- **The check is also asked about ids nobody has**, and about somebody else's.
+  Whatever it answers, the person gets that 404; a skill or a session that is
+  not there is asked about as id 0. An add-on's own route under a prefix above
+  answers for itself: a 404 with `{"error":{"message":"not found","code":404}}`
+  for one that is not there.
 - **Root is never asked about**, nor is reading who is signed in or signing out.
 - **Beside the REST API**, the check is asked about the event streams
   (`stream:read`, `workspace_stream:read`), a terminal

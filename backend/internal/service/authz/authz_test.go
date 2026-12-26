@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -151,11 +150,21 @@ func TestWatch(t *testing.T) {
 
 func TestAnswer(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
-	for err, want := range map[error]int{ErrForbidden: http.StatusForbidden, ErrUnavailable: http.StatusServiceUnavailable} {
+	workspace := Object{Type: addon.ObjectWorkspace, ID: 1}
+	for _, tc := range []struct {
+		o    Object
+		err  error
+		code int
+		body string
+	}{
+		{Object{}, ErrForbidden, http.StatusForbidden, ErrForbidden.Error()},
+		{workspace, ErrForbidden, http.StatusNotFound, "not found"},
+		{workspace, ErrUnavailable, http.StatusServiceUnavailable, ErrUnavailable.Error()},
+	} {
 		w := httptest.NewRecorder()
-		Answer(w, r, audit.RequestSourceAPI, "u", "a:read", Object{Type: addon.ObjectWorkspace, ID: 1}, err)
-		if w.Code != want || !strings.Contains(w.Body.String(), err.Error()) {
-			t.Errorf("%v: %d %s", err, w.Code, w.Body)
+		Answer(w, r, audit.RequestSourceAPI, "u", "a:read", tc.o, tc.err)
+		if w.Code != tc.code || w.Body.String() != tc.body+"\n" {
+			t.Errorf("%v about %v: %d %s", tc.err, tc.o, w.Code, w.Body)
 		}
 	}
 }

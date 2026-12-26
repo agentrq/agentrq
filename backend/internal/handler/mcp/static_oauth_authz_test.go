@@ -31,7 +31,7 @@ func TestStaticPickAsksTheAddOn(t *testing.T) {
 	mux := http.NewServeMux()
 	New(Params{TokenSvc: staticTokens, Crud: newPickCrud(), CIMD: &fakeCIMD{}, BaseURL: "https://app.agentrq.com", CoreMCPHosts: []string{staticHost}, Mux: mux, Authz: checker})
 	for want, say := range map[int]func(){
-		http.StatusForbidden:          func() { allowed, answer = false, nil },
+		http.StatusNotFound:           func() { allowed, answer = false, nil },
 		http.StatusServiceUnavailable: func() { allowed, answer = false, errors.New("down") },
 		http.StatusFound:              func() { allowed, answer = true, nil },
 	} {
