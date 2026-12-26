@@ -136,12 +136,13 @@
               </p>
               <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
               <StickyActions v-if="current.key !== REGIONS || current.env?.current">
-                <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
+                <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, 'w-full min-w-0 break-words']">{{ missingRegion }}</p>
+                <ConfigReasonField v-if="dirty(current.key)" v-model="reasons[current.key]" />
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
                   :class="CANCEL_BUTTON">
                   Cancel
                 </button>
-                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="asking = true"
+                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="save(current.key)"
                   :class="PRIMARY_BUTTON">
                   Save
                 </button>
@@ -151,10 +152,6 @@
           </section>
         </div>
       </div>
-
-      <ConfigReasonModal v-model="reason" :show="asking" :title="`Save ${title(active)}`" @close="closeReason" @confirm="save(active)">
-        <p>The change takes effect when the server restarts.</p>
-      </ConfigReasonModal>
     </div>
   </AdminLayout>
 </template>
@@ -174,11 +171,11 @@ import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import AdminConfigHistory from '../components/AdminConfigHistory.vue'
-import ConfigReasonModal from '../components/ConfigReasonModal.vue'
+import ConfigReasonField from '../components/ConfigReasonField.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
-import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
+import { missingOwnRegion } from '../utils/adminRegions'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
 import { refusedSetting, settingLabel, settingPlace } from '../utils/settingName'
@@ -193,14 +190,11 @@ const drafts = reactive({})
 const active = ref('')
 const error = ref('')
 const busy = ref(false)
-// Asked for before a save, and kept through one that is refused.
-const asking = ref(false)
-const reason = ref('')
+// Why each block changes, if the admin says: kept with its unsaved edits, and
+// through a save that is refused.
+const reasons = reactive({})
 // A tab's error is about its block, and goes with it.
-watch(active, () => {
-  reason.value = ''
-  error.value = ''
-})
+watch(active, () => { error.value = '' })
 
 /**
  * Cluster mode's tab, shown only when the server answers for it: off, its
@@ -353,6 +347,7 @@ async function showRefusal(key) {
 
 function reset(key) {
   drafts[key] = copy(stored(key))
+  delete reasons[key]
   error.value = ''
   forgetRefusal(key)
 }
@@ -403,7 +398,10 @@ async function load() {
     if (error.value) blocks.value = []
     return
   }
-  for (const b of list) drafts[b.key] = copy(b.value)
+  for (const b of list) {
+    drafts[b.key] = copy(b.value)
+    delete reasons[b.key]
+  }
   refusal.value = null
   blocks.value = list
   appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
@@ -412,18 +410,12 @@ async function load() {
   active.value ||= groups.value[0]?.blocks[0].key ?? ''
 }
 
-function closeReason() {
-  asking.value = false
-  reason.value = ''
-}
-
 async function save(key) {
-  asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
   forgetRefusal(key)
-  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
+  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
   if (!saved) return showRefusal(key)
-  reason.value = ''
+  delete reasons[key]
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls

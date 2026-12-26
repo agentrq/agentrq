@@ -16,7 +16,7 @@
         <div class="min-w-0 flex-1">
           <p :class="NAME">Version {{ h.version }}</p>
           <p :class="HELP">Replaced {{ when(h.overriddenAt) }} by <span class="break-all [font-feature-settings:'calt'_0]">{{ who(h.overriddenBy) }}</span></p>
-          <p class="mt-1 text-xs text-gray-700 dark:text-zinc-300 whitespace-pre-wrap break-words">{{ h.overrideReason }}</p>
+          <p class="mt-1 text-xs text-gray-700 dark:text-zinc-300 whitespace-pre-wrap break-words"><template v-if="h.overrideReason && h.overrideReason !== ROLLBACK">{{ h.overrideReason }}</template><template v-else>{{ h.overrideReason ? `${ROLLBACK} ` : '' }}<span data-test="config-no-reason" class="text-gray-500 dark:text-zinc-400">No reason given</span></template></p>
         </div>
         <button type="button" data-test="config-rollback" :aria-label="`Roll back to version ${h.version}`" :disabled="busy" :class="CHAT_SECONDARY_BUTTON"
           @click="ask(h.version)">Roll back</button>
@@ -54,7 +54,9 @@ defineProps({
 const emit = defineEmits(['rolled-back', 'signed-out'])
 
 const SUPERADMIN_ID = '00000000001'
-// The server puts "[ROLLBACK] " before it, in the 255 it keeps.
+// The server puts it before a rollback's reason, or alone where none is given.
+const ROLLBACK = '[ROLLBACK]'
+// What it leaves, with a space, of the 255 characters the server keeps.
 const ROLLBACK_REASON_MAX = 244
 const ROW = 'flex flex-wrap items-center gap-3 p-4 border-b border-gray-100 dark:border-zinc-800 last:border-b-0'
 const NAME = 'text-sm font-bold text-gray-900 dark:text-zinc-50'

@@ -23,7 +23,6 @@ import { useToasts } from '../src/composables/useToasts'
 import AdminConfigView from '../src/views/AdminConfigView.vue'
 import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../src/utils/formStyles'
 import { expectButtonRow } from './buttonRow'
-import { giveReason } from './configReason'
 
 const CONFIGS = '/admin/v1/configurations'
 // What the server sends for a secret that is set.
@@ -257,10 +256,9 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-tab-select').options[2].textContent).toBe('SMTP •')
 
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     await nextTick()
-    expect(JSON.parse(seen[1].init.body)).toEqual({ value: saved, reason: 'why' })
+    expect(JSON.parse(seen[1].init.body)).toEqual({ value: saved })
     expect(qa(el, 'settings-dirty')).toHaveLength(0)
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved SMTP. It takes effect when the server restarts.'])
   })
@@ -276,7 +274,6 @@ describe('AdminConfigView', () => {
     for (const host of ['one', 'two']) {
       await type(q(el, 'config-smtp.host'), host)
       q(el, 'config-save').click()
-      await giveReason()
       await settle()
       await nextTick()
     }
@@ -329,7 +326,6 @@ describe('AdminConfigView', () => {
     await type(input, 'n3w$%#!')
     expect(input.value).toBe('n3w$%#!')
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     expect(JSON.parse(seen[1].init.body).value.password).toBe('n3w$%#!')
     await nextTick()
@@ -371,7 +367,6 @@ describe('AdminConfigView', () => {
     const generated = input.value
 
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     const sent = JSON.parse(seen[1].init.body).value
     expect(sent.mcpJwtSecret).toBe(generated)
@@ -444,7 +439,6 @@ describe('AdminConfigView', () => {
     const generated = input.value
 
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     expect(JSON.parse(seen[1].init.body).value).toEqual({ enabled: false, token: generated })
   })
@@ -494,9 +488,8 @@ describe('AdminConfigView', () => {
     q(el, 'config-telemetry.database').click()
     await nextTick()
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
-    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { database: false, prometheus: true }, reason: 'why' })
+    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { database: false, prometheus: true } })
   })
 
   it("shows a refused save's reason and keeps the edit", async () => {
@@ -508,7 +501,6 @@ describe('AdminConfigView', () => {
     await openTab(el, 'smtp')
     await type(q(el, 'config-smtp.host'), 'other')
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     await nextTick()
     expect(q(el, 'config-error').textContent.trim()).toBe('smtp: port must be a number')
@@ -522,7 +514,6 @@ describe('AdminConfigView', () => {
     await openTab(el, 'smtp')
     const save = async () => {
       q(el, 'config-save').click()
-      await giveReason()
       await settle()
       await nextTick()
     }
@@ -560,7 +551,6 @@ describe('AdminConfigView', () => {
     const el = await mount()
     const save = async () => {
       q(el, 'config-save').click()
-      await giveReason()
       await settle()
       await nextTick()
     }
@@ -600,7 +590,6 @@ describe('AdminConfigView', () => {
     q(el, 'config-sentry.enabled').click()
     await nextTick()
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     await nextTick()
     expect(q(el, 'config-error').textContent.trim()).toBe('Sentry, DSN: it must be set.')
@@ -625,7 +614,6 @@ describe('AdminConfigView', () => {
     await openTab(el, 'smtp')
     await type(q(el, 'config-smtp.port'), '25')
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     await nextTick()
     expect(q(el, 'config-error').textContent.trim()).toBe('SMTP, Host: it must be set.')
@@ -654,7 +642,6 @@ describe('AdminConfigView', () => {
       await openTab(el, 'smtp')
       await type(q(el, 'config-smtp.port'), '25')
       q(el, 'config-save').click()
-      await giveReason()
       await openTab(el, 'ssl')
       expect(q(el, 'config-error')).toBeNull()
       release()
@@ -671,7 +658,6 @@ describe('AdminConfigView', () => {
     await openTab(el, 'smtp')
     await type(q(el, 'config-smtp.host'), 'other')
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     await nextTick()
     expect(q(el, 'config-error').textContent.trim()).toBe('auth.gone[0].id: it must be set')
@@ -777,7 +763,6 @@ describe('AdminConfigView callback URLs', () => {
     await openTab(el, 'regions')
     await type(q(el, 'config-regions.list.0.name'), 'America')
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
     await openTab(el, 'githubApp')
     expect(callback(el)).toBe('https://us.app.example/github/callback')
@@ -883,9 +868,8 @@ describe('AdminConfigView base URL', () => {
     expect(input.placeholder).toBe("https://west.app.example (this region's address)")
     await type(q(el, 'config-app.port'), '3001')
     q(el, 'config-save').click()
-    await giveReason()
     await settle()
-    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { baseUrl: '', port: 3001 }, reason: 'why' })
+    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { baseUrl: '', port: 3001 } })
     expect(q(el, 'config-app.baseUrl').placeholder).toBe("https://west.app.example (this region's address)")
   })
 

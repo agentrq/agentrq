@@ -179,6 +179,7 @@ export default defineConfig({
         'src/views/AdminConfigView.vue',
         'src/components/AdminConfigHistory.vue',
         'src/components/ConfigReasonModal.vue',
+        'src/components/ConfigReasonField.vue',
         'src/components/AdminConfigFields.vue',
         'src/components/SecretRevealButton.vue',
         'src/utils/secretFields.js',

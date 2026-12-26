@@ -48,17 +48,15 @@
     <div v-if="error" data-test="license-error" role="alert" :class="ERROR">{{ error }}</div>
 
     <StickyActions>
+      <!-- A new server's first license needs no reason: only a change may have one. -->
+      <ConfigReasonField v-if="cancellable && changed" v-model="reason" />
       <button v-if="cancellable" type="button" data-test="license-cancel" :disabled="busy || !changed" @click="cancel" :class="CANCEL_BUTTON">
         Cancel
       </button>
-      <button type="button" data-test="license-save" :disabled="busy || !edition || (needsKey && !key)" @click="asking = true" :class="PRIMARY_BUTTON">
+      <button type="button" data-test="license-save" :disabled="busy || !edition || (needsKey && !key)" @click="save" :class="PRIMARY_BUTTON">
         {{ saveLabel }}
       </button>
     </StickyActions>
-
-    <ConfigReasonModal v-model="reason" :show="asking" title="Save the license" @close="closeReason" @confirm="save">
-      <p>The license takes effect at once.</p>
-    </ConfigReasonModal>
   </div>
 </template>
 
@@ -69,7 +67,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import ConfigReasonModal from './ConfigReasonModal.vue'
+import ConfigReasonField from './ConfigReasonField.vue'
 import LicenseStatusNote from './LicenseStatusNote.vue'
 import StickyActions from './StickyActions.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
@@ -134,8 +132,7 @@ const key = ref(stored.value.key)
 const status = ref(null)
 const busy = ref(false)
 const error = ref('')
-// Asked for before a save, and kept through one that is refused.
-const asking = ref(false)
+// Why it changes, if the admin says: kept through a save that is refused.
 const reason = ref('')
 
 // The key shown in the clear, to read it through.
@@ -158,6 +155,7 @@ const changed = computed(() => edition.value !== stored.value.edition || (needsK
 function cancel() {
   edition.value = stored.value.edition
   key.value = stored.value.key
+  reason.value = ''
   error.value = ''
 }
 
@@ -167,13 +165,7 @@ async function loadStatus() {
   status.value = s
 }
 
-function closeReason() {
-  asking.value = false
-  reason.value = ''
-}
-
 async function save() {
-  asking.value = false
   busy.value = true
   error.value = ''
   try {
@@ -181,6 +173,8 @@ async function save() {
     if (saved === null) return router.replace('/admin/login')
     reason.value = ''
     stored.value = { edition: saved.value?.edition || 'agplv3', key: saved.value?.key || '' }
+    // The key typed is now the stored one, which only its mask stands for.
+    key.value = stored.value.key
     await loadStatus()
     emit('saved', saved)
   } catch (err) {
