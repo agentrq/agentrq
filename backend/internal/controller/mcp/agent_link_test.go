@@ -72,10 +72,10 @@ func (l *fakeLink) ReleaseTask(_ context.Context, taskID int64) {
 	l.released = append(l.released, taskID)
 }
 
-func (l *fakeLink) DeliverVerdict(_ context.Context, requestID, behavior string) bool {
+func (l *fakeLink) DeliverVerdict(_ context.Context, p agentlink.PermissionRequest, behavior string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.verdicts = append(l.verdicts, requestID+"="+behavior)
+	l.verdicts = append(l.verdicts, p.RequestID+"="+behavior)
 	return true
 }
 
@@ -136,8 +136,6 @@ func newLinkServer(t *testing.T) (*WorkspaceServer, chan []byte) {
 		agentMode:              make(map[string]agentlink.ModeSnapshot),
 		agentCommands:          make(map[string]agentlink.CommandsSnapshot),
 		agentIdentities:        make(map[string]agentlink.ClientInfo),
-		permissionRequests:     make(map[string]string),
-		requestTaskIDs:         make(map[string]int64),
 	}, events
 }
 
@@ -300,9 +298,9 @@ func TestAgentLinks(t *testing.T) {
 		ps, _ := newLinkServer(t)
 		link := &fakeLink{id: "acp1:a"}
 		ps.AttachAgentLink(link)
-		ps.permissionRequests["acp1:a:s1:t1"] = "acp1:a"
+		fileID(ps, "acp1:a", 0, 0, "acp1:a:s1:t1")
 
-		if !ps.deliverVerdict(context.Background(), "acp1:a", "acp1:a:s1:t1", "allow") {
+		if !ps.deliverVerdict(context.Background(), "acp1:a", agentlink.PermissionRequest{RequestID: "acp1:a:s1:t1"}, "allow") {
 			t.Fatal("deliverVerdict returned false for a live link, want true")
 		}
 		if len(link.verdicts) != 1 || link.verdicts[0] != "acp1:a:s1:t1=allow" {
@@ -375,8 +373,7 @@ func TestAgentLinks(t *testing.T) {
 		ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) { return entity.Task{ID: taskID}, nil }
 		link := &fakeLink{id: "acp1:a"}
 		ps.AttachAgentLink(link)
-		ps.requestTaskIDs["r1"] = 5
-		ps.permissionRequests["r1"] = "acp1:a"
+		fileID(ps, "acp1:a", 5, 0, "r1")
 
 		out := ps.SendCancelNotification(context.Background(), 5)
 

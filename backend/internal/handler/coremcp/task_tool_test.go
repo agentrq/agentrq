@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -179,7 +180,13 @@ func TestTaskTool_NoTextSaysThatRespondAnswersAPermissionRequest(t *testing.T) {
 		}
 		return string(b)
 	}
+	architecture, err := os.ReadFile("../../../../ARCHITECTURE.md")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct{ text, want string }{
+		"architecture":     {string(architecture), "the person answers a permission request, on its card"},
+		"refused actions":  {guide("task.md"), "Until then `allow` and `allow_all` are refused."},
 		"tool description": {taskToolDescription, "respond approves or rejects a task; it never answers a permission request, a person does"},
 		"instructions":     {serverInstructions, "respond never answers permission requests."},
 		"task guide":       {guide("task.md"), "It never answers a permission request: the person does, on its card."},

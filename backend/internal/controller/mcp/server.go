@@ -25,7 +25,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
@@ -163,13 +162,15 @@ type WorkspaceServer struct {
 	stopping             <-chan struct{} // the Manager's: closed as the server shuts down
 	autoAllowedToolsMu   sync.RWMutex
 	autoAllowedTools     []string
-	permissionRequestsMu sync.RWMutex
-	permissionRequests   map[string]string // requestID -> sessionID
-	requestToolsMu       sync.RWMutex
-	requestTools         map[string]string // requestID -> toolName
-	requestParamsMu      sync.RWMutex
-	requestParams        map[string]*agentlink.PermissionRequest
 	startedAt            time.Time // when this server was made
+
+	// callsMu is only ever held for a look: never while a call's own lock is
+	// waited for.
+	callsMu sync.Mutex
+	calls   []*permissionCall // the open permission requests
+	// takingMu makes finding the card of a turn taken over, and waiting on it,
+	// one step for an answer to that card.
+	takingMu sync.Mutex
 
 	sessionTasksMu sync.RWMutex
 	sessionTasks   map[string]int64        // sessionID -> taskID
@@ -180,28 +181,6 @@ type WorkspaceServer struct {
 	helperForgot   uint64            // the latest of those by a helper or a person's message
 	sessionSince   map[string]uint64 // sessionID -> takeUps when it was first seen
 
-	requestTaskIDsMu      sync.RWMutex
-	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
-	permissionResponsesMu sync.RWMutex
-	permissionResponses   map[string]int64 // requestID -> messageID
-	// takingMu makes finding a card of a turn taken over, and waiting on it, one
-	// step for an answer to that card.
-	takingMu              sync.Mutex
-	verdictsInFlightMu    sync.Mutex
-	verdictsInFlight      map[string]chan struct{} // requestID -> a verdict being delivered, closed once it is done
-	undeliveredVerdictsMu sync.RWMutex
-	undeliveredVerdicts   map[string]string // requestID -> verdict the agent never received
-	toolCallIDsMu         sync.RWMutex
-	toolCallIDs           map[string]int64 // requestID -> ToolCall row ID (manual requests only, until resolved)
-	// Requests allowed without asking anyone, so a re-send is recognised as the
-	// same request rather than decided a second time.
-	//
-	// This cannot be folded into permissionResponses: that map means "the human
-	// was asked", holds the id of the message they were asked in, and is what
-	// sendVerdict rewrites to show the verdict. An auto-allowed request has no
-	// such message, so it needs a record of its own.
-	autoDecidedRequestsMu sync.RWMutex
-	autoDecidedRequests   map[string]struct{}
 	// The chat message standing for a plan or for a task's usage counters, so
 	// each revision rewrites that message instead of appending another one.
 	agentTelemetryMessagesMu sync.RWMutex
@@ -557,15 +536,7 @@ func NewWorkspaceServer(
 		storage:                store,
 		tokenSvc:               tokenSvc,
 		autoAllowedTools:       autoAllowedTools,
-		permissionRequests:     make(map[string]string),
-		requestTools:           make(map[string]string),
-		requestParams:          make(map[string]*agentlink.PermissionRequest),
 		sessionTasks:           make(map[string]int64),
-		requestTaskIDs:         make(map[string]int64),
-		permissionResponses:    make(map[string]int64),
-		undeliveredVerdicts:    make(map[string]string),
-		toolCallIDs:            make(map[string]int64),
-		autoDecidedRequests:    make(map[string]struct{}),
 		agentTelemetryMessages: make(map[string]int64),
 		agentModels:            make(map[string]agentlink.ModelsSnapshot),
 		agentEffort:            make(map[string]agentlink.EffortSnapshot),
@@ -1044,20 +1015,6 @@ func (ps *WorkspaceServer) ReleaseTask(ctx context.Context, taskID int64) {
 	}
 }
 
-// outstandingRequestIDs lists the approval requests a task is waiting on.
-func (ps *WorkspaceServer) outstandingRequestIDs(taskID int64) []string {
-	ps.requestTaskIDsMu.RLock()
-	defer ps.requestTaskIDsMu.RUnlock()
-
-	var requestIDs []string
-	for requestID, id := range ps.requestTaskIDs {
-		if id == taskID {
-			requestIDs = append(requestIDs, requestID)
-		}
-	}
-	return requestIDs
-}
-
 // denyOutstandingRequests refuses, on the human's behalf, every approval a task
 // is waiting on.
 //
@@ -1067,12 +1024,12 @@ func (ps *WorkspaceServer) outstandingRequestIDs(taskID int64) []string {
 // holding a question whose reply would never arrive.
 func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID int64, which func(requestID string) bool) int {
 	denied := 0
-	for _, requestID := range ps.outstandingRequestIDs(taskID) {
-		if which != nil && !which(requestID) {
+	for _, call := range ps.outstandingCalls(taskID) {
+		if which != nil && !which(call.p.RequestID) {
 			continue
 		}
-		if err := ps.SendPermissionVerdict(ctx, taskID, requestID, "deny"); err != nil {
-			zlog.Warn().Err(err).Str("request_id", requestID).Int64("task_id", taskID).
+		if err := ps.answerCall(ctx, call, entity.PermissionVerdict{Behavior: "deny"}, verdictFromHuman); err != nil {
+			zlog.Warn().Err(err).Str("request_id", call.p.RequestID).Int64("task_id", taskID).
 				Msg("could not refuse the approval a task was waiting on")
 			continue
 		}
@@ -1087,8 +1044,8 @@ func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID i
 // before the switch (a task created, then switched by a second call) keeps
 // waiting on a person the setting says need not be asked.
 func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID int64) int {
-	ids := ps.outstandingRequestIDs(taskID)
-	if len(ids) == 0 {
+	calls := ps.outstandingCalls(taskID)
+	if len(calls) == 0 {
 		return 0
 	}
 	t, err := ps.getTask(ctx, taskID)
@@ -1096,12 +1053,12 @@ func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID 
 		return 0
 	}
 	allowed := 0
-	for _, requestID := range ids {
-		if !ps.allowsAllRequest(ctx, requestID, t) {
+	for _, call := range calls {
+		if !ps.allowsAllCall(ctx, call, t) {
 			continue
 		}
-		if err := ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, ""); err != nil {
-			zlog.Warn().Err(err).Str("request_id", requestID).Int64("task_id", taskID).
+		if err := ps.answerCall(ctx, call, entity.PermissionVerdict{Behavior: "allow"}, verdictAutomatic); err != nil {
+			zlog.Warn().Err(err).Str("request_id", call.p.RequestID).Int64("task_id", taskID).
 				Msg("could not allow an approval the task was waiting on when allow-all was turned on")
 			continue
 		}
@@ -1128,31 +1085,9 @@ func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64
 // questions for the rest of the workspace's life, and the task would keep
 // showing as waiting on someone.
 func (ps *WorkspaceServer) closeOutstandingRequests(ctx context.Context, taskID int64) {
-	for _, requestID := range ps.outstandingRequestIDs(taskID) {
-		ps.closeRequest(ctx, taskID, requestID)
+	for _, call := range ps.outstandingCalls(taskID) {
+		ps.closeCall(ctx, call)
 	}
-}
-
-// closeRequest marks one approval request cancelled, its card and its tool
-// call, and forgets it.
-func (ps *WorkspaceServer) closeRequest(ctx context.Context, taskID int64, requestID string) {
-	ps.permissionResponsesMu.RLock()
-	msgID, hasMsg := ps.permissionResponses[requestID]
-	ps.permissionResponsesMu.RUnlock()
-	if hasMsg && ps.updateMessageMetadata != nil {
-		ps.patchMessage(ctx, taskID, msgID, map[string]any{"status": "cancelled"})
-	}
-
-	ps.toolCallIDsMu.RLock()
-	tcID, hasToolCall := ps.toolCallIDs[requestID]
-	ps.toolCallIDsMu.RUnlock()
-	if hasToolCall && ps.updateToolCallStatus != nil {
-		if err := ps.updateToolCallStatus(ctx, tcID, "cancelled", ""); err != nil {
-			zlog.Error().Err(err).Int64("tool_call_id", tcID).Msg("failed to mark tool call cancelled")
-		}
-	}
-
-	ps.cleanupRequest(requestID)
 }
 
 // streamlessSessionTTL is how long a session whose client never opened a push
@@ -2630,96 +2565,8 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 				sessID = req.GetSession().ID()
 			}
 
-			// The same request arriving again means the agent reconnected while
-			// waiting for an answer, not that it wants to ask twice.
 			// The POST may drop while the request waits; the agent still asks.
-			if ps.rebindPermissionRequest(context.WithoutCancel(ctx), sessID, p) {
-				return nil, nil
-			}
-
-			if sessID != "" {
-				ps.permissionRequestsMu.Lock()
-				ps.permissionRequests[p.RequestID] = sessID
-				ps.permissionRequestsMu.Unlock()
-			}
-
-			ps.requestToolsMu.Lock()
-			ps.requestTools[p.RequestID] = p.AutoAllowName()
-			ps.requestToolsMu.Unlock()
-
-			ps.requestParamsMu.Lock()
-			ps.requestParams[p.RequestID] = &p
-			ps.requestParamsMu.Unlock()
-
-			// Check if tool is auto-allowed
-			ps.autoAllowedToolsMu.RLock()
-			isAutoAllowed := ps.checkAutoAllow(p.AutoAllowName(), p.InputPreview)
-			ps.autoAllowedToolsMu.RUnlock()
-
-			// Resolve taskID: first from the payload, then from the session, then from the DB.
-			taskID, ok := ps.resolveTaskID(ctx, sessID, p.TaskID)
-
-			if isAutoAllowed {
-				zlog.Info().Str("request_id", p.RequestID).Str("tool", p.ToolName).Msg("auto-allowing permission request")
-				go func() {
-					time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
-					_ = ps.sendVerdict(context.Background(), 0, p.RequestID, "allow", verdictAutomatic, "")
-				}()
-				ps.markAutoDecided(p.RequestID)
-				ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", clientIdentityFromRequest(req))
-				if ok {
-					ps.persistToolCall(ctx, taskID, p, "auto_allowed")
-				}
-				return nil, nil
-			}
-
-			if ok {
-				task, err := ps.getTask(ctx, taskID)
-				if err == nil && ps.allowsAll(ctx, sessID, p, task) && !waitedForHuman(task, p.RequestID) {
-					zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Msg("auto-allowing permission request (task level)")
-					go func() {
-						time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
-						_ = ps.sendVerdict(context.Background(), taskID, p.RequestID, "allow", verdictAutomatic, "")
-					}()
-					ps.markAutoDecided(p.RequestID)
-					ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", clientIdentityFromRequest(req))
-					ps.persistToolCall(ctx, taskID, p, "auto_allowed")
-					return nil, nil
-				}
-
-				zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Msg("relaying permission request")
-				// Type "permission_request" helps UI render buttons. Keys are camelCase
-				// to match the API surface convention consumed by the frontend.
-				metadata := map[string]any{
-					"type":         "permission_request",
-					"requestId":    p.RequestID,
-					"toolName":     p.ToolName,
-					"description":  p.Description,
-					"inputPreview": p.InputPreview,
-					"status":       "pending",
-				}
-				if tcID := ps.persistToolCall(ctx, taskID, p, "pending"); tcID != 0 {
-					ps.toolCallIDsMu.Lock()
-					ps.toolCallIDs[p.RequestID] = tcID
-					ps.toolCallIDsMu.Unlock()
-				}
-
-				msgID, _ := ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, metadata)
-				if msgID != 0 {
-					ps.permissionResponsesMu.Lock()
-					ps.permissionResponses[p.RequestID] = msgID
-					ps.permissionResponsesMu.Unlock()
-				}
-				// Filed under its task only once its card is known, so allow-all
-				// switched on now finds the card to update, then checked again for a
-				// switch that looked before the request was filed.
-				ps.requestTaskIDsMu.Lock()
-				ps.requestTaskIDs[p.RequestID] = taskID
-				ps.requestTaskIDsMu.Unlock()
-				ps.recheckAllowAll(ctx, taskID, p.RequestID)
-			} else {
-				zlog.Warn().Str("request_id", p.RequestID).Str("session_id", sessID).Msg("could not relay permission request: no active task")
-			}
+			ps.relayPermissionRequest(context.WithoutCancel(ctx), sessID, p, clientIdentityFromRequest(req))
 			return nil, nil // Notifications must return nil, nil
 		}
 		res, err := next(ctx, method, req)
@@ -2730,14 +2577,22 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 	}
 }
 
-// resolveTaskID finds which task a permission request/tool call belongs to:
-// first the payload's own taskID, then the session->task mapping, then (falling
-// back) the agent's open task in the database (fallbackTask).
+// resolveTaskID finds which task a permission request/tool call belongs to: the
+// known one, else the agent's open task in the database (fallbackTask).
 func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTaskID string) (int64, bool) {
+	if id := ps.knownTask(ctx, sessID, payloadTaskID); id != 0 {
+		return id, true
+	}
+	return ps.guessTask(ctx, sessID)
+}
+
+// knownTask is the task a request names, else the one its session is on; 0 for
+// neither.
+func (ps *WorkspaceServer) knownTask(ctx context.Context, sessID, payloadTaskID string) int64 {
 	if payloadTaskID != "" {
 		if id := monoflake.IDFromBase62(payloadTaskID); id != 0 {
 			if _, err := ps.taskRow(ctx, id.Int64()); err == nil {
-				return id.Int64(), true
+				return id.Int64()
 			}
 		}
 	}
@@ -2745,9 +2600,14 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 	// One deleted since is none: a request sent there would reach nobody.
 	if taskID, ok := ps.mappedTask(sessID); ok {
 		if _, err := ps.taskRow(ctx, taskID); !errors.Is(err, entity.ErrNotFound) {
-			return taskID, true
+			return taskID
 		}
 	}
+	return 0
+}
+
+// guessTask is the open task of a session's agent.
+func (ps *WorkspaceServer) guessTask(ctx context.Context, sessID string) (int64, bool) {
 	t, err := ps.fallbackTask(ctx, sessID)
 	if err != nil && !errors.Is(err, entity.ErrNotFound) {
 		zlog.Warn().Err(err).Str("session_id", sessID).Msg("could not look up the task a session is on")
@@ -2816,40 +2676,6 @@ func (ps *WorkspaceServer) storeToolCall(ctx context.Context, taskID int64, p ag
 	return tc.ID
 }
 
-func (ps *WorkspaceServer) cleanupRequest(requestID string) {
-	ps.permissionRequestsMu.Lock()
-	delete(ps.permissionRequests, requestID)
-	ps.permissionRequestsMu.Unlock()
-
-	ps.requestToolsMu.Lock()
-	delete(ps.requestTools, requestID)
-	ps.requestToolsMu.Unlock()
-
-	ps.requestParamsMu.Lock()
-	delete(ps.requestParams, requestID)
-	ps.requestParamsMu.Unlock()
-
-	ps.requestTaskIDsMu.Lock()
-	delete(ps.requestTaskIDs, requestID)
-	ps.requestTaskIDsMu.Unlock()
-
-	ps.permissionResponsesMu.Lock()
-	delete(ps.permissionResponses, requestID)
-	ps.permissionResponsesMu.Unlock()
-
-	ps.undeliveredVerdictsMu.Lock()
-	delete(ps.undeliveredVerdicts, requestID)
-	ps.undeliveredVerdictsMu.Unlock()
-
-	ps.autoDecidedRequestsMu.Lock()
-	delete(ps.autoDecidedRequests, requestID)
-	ps.autoDecidedRequestsMu.Unlock()
-
-	ps.toolCallIDsMu.Lock()
-	delete(ps.toolCallIDs, requestID)
-	ps.toolCallIDsMu.Unlock()
-}
-
 // verdictOrigin says where a permission verdict came from, which is what
 // decides whether answering the agent counts as a human approval.
 //
@@ -2868,16 +2694,8 @@ const (
 	// when the request has already been cleaned up, and an approval that
 	// happened must not go uncounted because the delivery missed.
 	//
-	// A re-send does not re-report this. An auto-allowed request has no message
-	// to point at, so it is recorded in autoDecidedRequests instead, and
-	// rebindPermissionRequest treats that as "already decided" — the agent is
-	// answered again, through verdictReplayed below, without the approval or
-	// its tool_calls row being written a second time.
+	// A request asked again does not re-report this: its call keeps the answer.
 	verdictAutomatic
-	// A verdict already given, being re-delivered because the agent reconnected
-	// and asked again. It was counted when the human decided; counting it again
-	// would report one decision as two.
-	verdictReplayed
 	// An installed desktop extension the user gave consent to answered this,
 	// and no person saw it. Told apart from both of its neighbours on purpose:
 	// it is not a manual approval, because nobody stopped to decide anything,
@@ -2919,306 +2737,44 @@ const ErrExtensionCannotRemember err = "an extension may answer a request, not w
 // the person as it is.
 const ErrVerdictHeld err = "The agent is not reachable right now, so your answer has not reached it yet. It is sent again if the agent reconnects. If the agent was restarted, it may have to ask again."
 
-// SendPermissionVerdict hands a human decision to the agent that asked for it.
+// SendPermissionVerdict hands a decision to the agent that asked for it: a
+// person's, from the HTTP route or a Slack button, or, with DecidedBy, one that
+// an installed extension reached on their behalf.
 //
-// The request is only forgotten once the agent has actually been told. A
-// verdict that could not be delivered — because the agent's connection went
-// away between asking and being answered — is held for its next connection
-// rather than discarded, which used to lose the decision silently.
+// The deciding extension is carried through to the card, so the task feed can
+// say who answered: delivered as a person's, its verdict would be
+// indistinguishable from a click. No name is the person, not a nameless
+// extension: the browser has nothing to declare.
 //
-// Every caller outside this file is a human-driven one — the HTTP route, the
-// Slack button, a Stop that refuses outstanding approvals — so this reports a
-// manual decision. The paths that answer on nobody's behalf call sendVerdict
-// directly and say so.
-func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, taskID int64, requestID string, behavior string) error {
-	return ps.sendVerdict(ctx, taskID, requestID, behavior, verdictFromHuman, "")
-}
-
-// SendPermissionVerdictFrom hands over a verdict an installed extension reached
-// on the user's behalf, rather than one they gave themselves.
-//
-// The deciding extension is carried through to the message metadata, so the
-// task feed can say who answered. That is the whole point of this existing as a
-// separate entry point: delivered through the human path, an extension's verdict
-// would be indistinguishable from a click — the feed would say "Allowed" and
-// leave the user to assume it was them.
-//
-// An empty name is the human path, not a nameless extension: a caller with
-// nothing to declare is the browser, and it says so by saying nothing.
-func (ps *WorkspaceServer) SendPermissionVerdictFrom(ctx context.Context, taskID int64, requestID, behavior, decidedBy string) error {
-	if decidedBy == "" {
-		return ps.SendPermissionVerdict(ctx, taskID, requestID, behavior)
-	}
-	if !extensionNameRe.MatchString(decidedBy) || len(decidedBy) > 64 {
-		return ErrBadDecider
-	}
-	if behavior == "allow_always" {
-		return ErrExtensionCannotRemember
-	}
-	return ps.sendVerdict(ctx, taskID, requestID, behavior, verdictFromExtension, decidedBy)
-}
-
-func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, requestID string, behavior string, origin verdictOrigin, decidedBy string) error {
-	// One verdict at a time per request: a person's answer and allow-all
-	// switched on can race, and both getting through answers the agent twice
-	// and leaves the card saying whichever wrote last. The second finds the
-	// request gone once the first has answered it.
-	if !ps.claimVerdict(requestID) {
-		return fmt.Errorf("request already being answered (expired): %s", requestID)
-	}
-	defer ps.releaseVerdict(requestID)
-
-	ps.permissionRequestsMu.RLock()
-	sessID, ok := ps.permissionRequests[requestID]
-	ps.permissionRequestsMu.RUnlock()
-
-	if !ok && !ps.restoreMovingRequest(ctx, taskID, requestID) {
-		return fmt.Errorf("unknown request ID (expired): %s", requestID)
-	}
-
-	// An answer already given and not delivered yet stands: neither allow-all
-	// nor an extension may turn a person's deny into an allow.
-	if origin == verdictAutomatic || origin == verdictFromExtension {
-		ps.undeliveredVerdictsMu.RLock()
-		_, answered := ps.undeliveredVerdicts[requestID]
-		ps.undeliveredVerdictsMu.RUnlock()
-		if answered {
-			return fmt.Errorf("request already answered: %s", requestID)
+// A verdict that could not be delivered, because the agent's connection went
+// away between asking and being answered, is kept for its next one.
+func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, v entity.PermissionVerdict) error {
+	origin := verdictFromHuman
+	if v.DecidedBy != "" {
+		origin = verdictFromExtension
+		if !extensionNameRe.MatchString(v.DecidedBy) || len(v.DecidedBy) > 64 {
+			return ErrBadDecider
+		}
+		if v.Behavior == "allow_always" {
+			return ErrExtensionCannotRemember
 		}
 	}
-
-	var okTask bool
-	if taskID != 0 {
-		// Validate that the supplied taskID belongs to this workspace
-		if _, err := ps.getTask(ctx, taskID); err != nil {
-			zlog.Warn().Int64("task_id", taskID).Err(err).Msg("supplied taskID not found in workspace, falling back")
-			taskID = 0
-		} else {
-			okTask = true
-		}
+	call, err := ps.answeredCall(ctx, v)
+	if err != nil {
+		return err
 	}
-
-	// Use the taskID stored when the permission request first came in
-	if !okTask {
-		ps.requestTaskIDsMu.RLock()
-		if storedTaskID, found := ps.requestTaskIDs[requestID]; found && storedTaskID != 0 {
-			taskID = storedTaskID
-			okTask = true
-		}
-		ps.requestTaskIDsMu.RUnlock()
-	}
-
-	// Else the task its session is on.
-	if !okTask {
-		taskID, okTask = ps.resolveTaskID(ctx, sessID, "")
-	}
-
-	effectiveBehavior := behavior
-	if behavior == "allow_always" {
-		effectiveBehavior = "allow"
-
-		ps.requestToolsMu.RLock()
-		toolName := ps.requestTools[requestID]
-		ps.requestToolsMu.RUnlock()
-
-		ps.requestParamsMu.RLock()
-		reqParams := ps.requestParams[requestID]
-		ps.requestParamsMu.RUnlock()
-
-		rule := ""
-		if toolName != "" {
-			rule = ps.buildAutoAllowRule(toolName, reqParams)
-		}
-		if rule != "" {
-			ps.autoAllowedToolsMu.Lock()
-			exists := false
-			for _, t := range ps.autoAllowedTools {
-				if t == rule {
-					exists = true
-					break
-				}
-			}
-			if !exists {
-				if ps.allowTool != nil {
-					// The list as stored: a rule removed since this one was
-					// read is not added back, and one that could not be stored
-					// is asked about again.
-					if stored, err := ps.allowTool(ctx, rule); err != nil {
-						zlog.Error().Err(err).Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Str("tool", toolName).Msg("auto-allow rule not saved")
-					} else {
-						ps.autoAllowedTools = stored
-						ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
-							Msg("tool allowed always")
-					}
-				}
-			}
-			ps.autoAllowedToolsMu.Unlock()
-		}
-	}
-
-	// Only a decision a person actually made is reported here, and only once.
-	// An automatic allow is counted by the caller at the point it decides, and a
-	// re-delivery was counted when the human first answered — reporting either
-	// of them again is what inflated the manual approval count.
-	//
-	// No inbound MCP request is available here (this is a verdict, not itself a
-	// request handler), so client identity is unknown for these two events.
-	if origin == verdictFromHuman {
-		switch effectiveBehavior {
-		case "allow":
-			ps.emitTelemetry(ctx, ActionMCPNotification, "permission_manual_allow", clientIdentity{})
-		case "deny":
-			ps.emitTelemetry(ctx, ActionMCPNotification, "permission_manual_deny", clientIdentity{})
-		}
-	}
-
-	// Counted under its own name for the reason given at verdictFromExtension:
-	// this is neither a person deciding nor a rule they wrote, and folding it
-	// into either would quietly inflate a number somebody reads as one of those.
-	if origin == verdictFromExtension {
-		switch effectiveBehavior {
-		case "allow":
-			ps.emitTelemetry(ctx, ActionMCPNotification, "permission_extension_allow", clientIdentity{})
-		case "deny":
-			ps.emitTelemetry(ctx, ActionMCPNotification, "permission_extension_deny", clientIdentity{})
-		}
-	}
-
-	if ps.updateToolCallStatus != nil {
-		ps.toolCallIDsMu.RLock()
-		tcID, hasTC := ps.toolCallIDs[requestID]
-		ps.toolCallIDsMu.RUnlock()
-		if hasTC {
-			tcStatus := "denied"
-			if effectiveBehavior == "allow" {
-				tcStatus = "allowed"
-			}
-			if err := ps.updateToolCallStatus(ctx, tcID, tcStatus, ""); err != nil {
-				zlog.Error().Err(err).Int64("tool_call_id", tcID).Msg("failed to update tool call status")
-			}
-		}
-	}
-
-	held := false
-	if !ps.deliverVerdict(ctx, sessID, requestID, effectiveBehavior) {
-		// The agent's connection went away between asking and being answered —
-		// a reconnection mints a new session id, and this verdict is addressed
-		// to the old one. Keep it: if the agent re-sends the same request on its
-		// new session, the answer is already here and the human is not asked the
-		// same question twice.
-		// Unless its turn is on its way to another connection, maybe on
-		// another server, which reads the answer off the card.
-		native := nativeRequest(requestID)
-		if native {
-			ps.takingMu.Lock()
-			defer ps.takingMu.Unlock()
-		}
-		switch {
-		case native && ps.deliverVerdict(ctx, ps.askedBy(requestID), requestID, effectiveBehavior):
-			// Taken over a moment ago: its new link waits on it by now.
-		case native && ps.turnMoves(ctx, taskID):
-			held = true
-		default:
-			ps.rememberUndeliveredVerdict(requestID, effectiveBehavior)
-			return ErrVerdictHeld
-		}
-	}
-
-	// Update the original permission request message metadata with the verdict
-	if okTask {
-		ps.permissionResponsesMu.RLock()
-		msgID, hasMsg := ps.permissionResponses[requestID]
-		ps.permissionResponsesMu.RUnlock()
-
-		if hasMsg {
-			// Merged into what is there, so the card keeps the tool and its
-			// arguments and gains the answer. `decidedBy` is only written when
-			// something other than the user decided — an absent field is the
-			// honest way to say "you did this", and a `decidedBy: "you"` would
-			// be a value every existing message lacks and every reader would
-			// have to special-case anyway.
-			update := map[string]any{"status": behavior}
-			if held {
-				update[messageMetadataHeld] = true
-			}
-			if decidedBy != "" {
-				update["decidedBy"] = decidedBy
-			}
-			ps.patchMessage(ctx, taskID, msgID, update)
-		}
-	}
-
-	ps.cleanupRequest(requestID)
-	return nil
-}
-
-// claimVerdict takes the right to answer a request, false while another
-// verdict for it is being delivered.
-func (ps *WorkspaceServer) claimVerdict(requestID string) bool {
-	ps.verdictsInFlightMu.Lock()
-	defer ps.verdictsInFlightMu.Unlock()
-	if _, busy := ps.verdictsInFlight[requestID]; busy {
-		return false
-	}
-	if ps.verdictsInFlight == nil {
-		ps.verdictsInFlight = make(map[string]chan struct{})
-	}
-	ps.verdictsInFlight[requestID] = make(chan struct{})
-	return true
-}
-
-func (ps *WorkspaceServer) releaseVerdict(requestID string) {
-	ps.verdictsInFlightMu.Lock()
-	defer ps.verdictsInFlightMu.Unlock()
-	close(ps.verdictsInFlight[requestID])
-	delete(ps.verdictsInFlight, requestID)
-}
-
-// isFiled reports whether p is the request its id stands for now.
-func (ps *WorkspaceServer) isFiled(p *agentlink.PermissionRequest) bool {
-	ps.requestParamsMu.RLock()
-	defer ps.requestParamsMu.RUnlock()
-	return ps.requestParams[p.RequestID] == p
-}
-
-// awaitVerdict waits for a verdict being delivered for a request, if any: one
-// that failed is held by then. False when gone closes first.
-func (ps *WorkspaceServer) awaitVerdict(requestID string, gone <-chan struct{}) bool {
-	ps.verdictsInFlightMu.Lock()
-	done := ps.verdictsInFlight[requestID]
-	ps.verdictsInFlightMu.Unlock()
-	if done == nil {
-		return true
-	}
-	select {
-	case <-done:
-		return true
-	case <-gone:
-		return false
-	}
-}
-
-// recheckAllowAll answers a request whose card was just posted, when allow-all
-// was turned on for its task meanwhile: the switch answers only the requests
-// already waiting, and this one was not among them yet.
-func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, taskID int64, requestID string) {
-	if t, err := ps.getTask(ctx, taskID); err != nil || waitedForHuman(t, requestID) || !ps.allowsAllRequest(ctx, requestID, t) {
-		return
-	}
-	if ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, "") == nil {
-		ps.emitTelemetry(ctx, ActionMCPNotification, "permission_auto_allow", clientIdentity{})
-	}
+	return ps.answerCall(ctx, call, v, origin)
 }
 
 // deliverVerdict hands a permission verdict ("allow" | "deny") to the session
 // that asked: a native link by its own call, an MCP session by the permission
 // channel notification.
-func (ps *WorkspaceServer) deliverVerdict(ctx context.Context, sessID, requestID, behavior string) bool {
+func (ps *WorkspaceServer) deliverVerdict(ctx context.Context, sessID string, p agentlink.PermissionRequest, behavior string) bool {
 	if link, ok := ps.agentLink(sessID); ok {
-		return link.DeliverVerdict(ctx, requestID, behavior)
+		return link.DeliverVerdict(ctx, p, behavior)
 	}
 	return ps.notifySession(ctx, sessID, "notifications/claude/channel/permission", map[string]any{
-		"request_id": requestID,
+		"request_id": p.RequestID,
 		"behavior":   behavior,
 	})
 }
@@ -3246,178 +2802,6 @@ func (ps *WorkspaceServer) notifySession(ctx context.Context, sessID, method str
 	return false
 }
 
-// streamOpened settles what waited for a session's push stream: the verdicts
-// held for it, and the requests it sent before the stream was back, when its
-// agent was not known yet and so no allow-all could answer.
-func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
-	// An answer is settled whole even when the stream drops again: cut between
-	// telling the agent and closing the card, the card would stay open for good.
-	stream := ctx
-	ctx = context.WithoutCancel(ctx)
-	ps.streamedSince(sessID)
-	if !ps.deliverHeldVerdicts(stream, sessID) {
-		return
-	}
-	var waiting []string
-	ps.permissionRequestsMu.RLock()
-	for requestID, owner := range ps.permissionRequests {
-		if owner == sessID {
-			waiting = append(waiting, requestID)
-		}
-	}
-	ps.permissionRequestsMu.RUnlock()
-	for _, requestID := range waiting {
-		ps.requestTaskIDsMu.RLock()
-		taskID, filed := ps.requestTaskIDs[requestID]
-		ps.requestTaskIDsMu.RUnlock()
-		if filed {
-			ps.recheckAllowAll(ctx, taskID, requestID)
-		}
-	}
-}
-
-// deliverHeldVerdicts hands a session the verdicts it could not be given
-// while it had no push stream, once it opens one: after a restart or a
-// dropped connection the client keeps its session id, so it never asks
-// again, and without this it would wait on the answer forever.
-// False when stream, the push stream's own context, ended while one was awaited:
-// its client is refused a new one until this returns.
-func (ps *WorkspaceServer) deliverHeldVerdicts(stream context.Context, sessID string) bool {
-	ctx := context.WithoutCancel(stream)
-	// One being delivered may have missed the stream and not be held yet.
-	ps.verdictsInFlightMu.Lock()
-	inFlight := slices.Collect(maps.Keys(ps.verdictsInFlight))
-	ps.verdictsInFlightMu.Unlock()
-	for _, requestID := range inFlight {
-		if ps.askedBy(requestID) == sessID && !ps.awaitVerdict(requestID, stream.Done()) {
-			return false
-		}
-	}
-	ps.undeliveredVerdictsMu.RLock()
-	held := maps.Clone(ps.undeliveredVerdicts)
-	ps.undeliveredVerdictsMu.RUnlock()
-	for requestID, behavior := range held {
-		ps.permissionRequestsMu.RLock()
-		owner := ps.permissionRequests[requestID]
-		ps.permissionRequestsMu.RUnlock()
-		if owner != sessID {
-			continue
-		}
-		ps.requestTaskIDsMu.RLock()
-		taskID := ps.requestTaskIDs[requestID]
-		ps.requestTaskIDsMu.RUnlock()
-		zlog.Info().Str("request_id", requestID).Str("behavior", behavior).
-			Msg("delivering the verdict held while the agent had no push stream")
-		// verdictReplayed: this decision was counted when it was first made.
-		_ = ps.sendVerdict(ctx, taskID, requestID, behavior, verdictReplayed, "")
-	}
-	return true
-}
-
-// rememberUndeliveredVerdict keeps a decision the agent never received, so that
-// it can be handed over if the agent asks the same question again.
-func (ps *WorkspaceServer) rememberUndeliveredVerdict(requestID, behavior string) {
-	ps.undeliveredVerdictsMu.Lock()
-	ps.undeliveredVerdicts[requestID] = behavior
-	ps.undeliveredVerdictsMu.Unlock()
-	zlog.Warn().Str("request_id", requestID).Str("behavior", behavior).
-		Msg("permission verdict could not be delivered; holding it for the agent's next connection")
-}
-
-// rebindPermissionRequest handles a permission request the agent has sent
-// before, under the same request id, from a different MCP session.
-//
-// That happens when the agent reconnects with a decision outstanding. Verdicts
-// are addressed to the session a request arrived on, so the agent re-sends to
-// say "still the same decision, here is where to reach me now". Asking the
-// human a second time would be wrong; so would leaving the answer stranded.
-//
-// Reports whether this was such a re-send, in which case there is nothing
-// further to do.
-// markAutoDecided records that a request was allowed without anyone being asked.
-//
-// The map is created on first use rather than relied on: this runs on every
-// auto-allowed tool call, and the struct is also built by hand in tests, so a
-// construction path that forgot the map would panic on a hot path instead of
-// merely mis-counting.
-func (ps *WorkspaceServer) markAutoDecided(requestID string) {
-	ps.autoDecidedRequestsMu.Lock()
-	defer ps.autoDecidedRequestsMu.Unlock()
-	if ps.autoDecidedRequests == nil {
-		ps.autoDecidedRequests = make(map[string]struct{})
-	}
-	ps.autoDecidedRequests[requestID] = struct{}{}
-}
-
-func (ps *WorkspaceServer) wasAutoDecided(requestID string) bool {
-	ps.autoDecidedRequestsMu.RLock()
-	defer ps.autoDecidedRequestsMu.RUnlock()
-	_, ok := ps.autoDecidedRequests[requestID]
-	return ok
-}
-
-func (ps *WorkspaceServer) rebindPermissionRequest(
-	ctx context.Context,
-	sessionID string,
-	p agentlink.PermissionRequest,
-) bool {
-	if sessionID == "" {
-		return false
-	}
-
-	// A request already decided, either way: the human was asked and answered,
-	// or a rule answered for them. Both mean this re-send is the same request
-	// arriving again, not a new one — and deciding it again would report a
-	// second approval and write a second tool_calls row for one tool call.
-	ps.permissionResponsesMu.RLock()
-	_, alreadyAsked := ps.permissionResponses[p.RequestID]
-	ps.permissionResponsesMu.RUnlock()
-	autoDecided := ps.wasAutoDecided(p.RequestID)
-	if !alreadyAsked && !autoDecided {
-		return false
-	}
-
-	ps.permissionRequestsMu.Lock()
-	ps.permissionRequests[p.RequestID] = sessionID
-	ps.permissionRequestsMu.Unlock()
-
-	ps.requestParamsMu.Lock()
-	ps.requestParams[p.RequestID] = &p
-	ps.requestParamsMu.Unlock()
-
-	zlog.Info().Str("request_id", p.RequestID).Str("session_id", sessionID).
-		Msg("permission request re-sent from a new session; re-binding rather than asking again")
-
-	// A verdict on its way may be going to the connection the agent left. Bound
-	// first, then waited for, so that one starting now goes to this session.
-	ps.awaitVerdict(p.RequestID, nil)
-
-	ps.undeliveredVerdictsMu.RLock()
-	behavior, waiting := ps.undeliveredVerdicts[p.RequestID]
-	ps.undeliveredVerdictsMu.RUnlock()
-
-	// An auto-decided request is always an allow, and re-sending it means the
-	// agent never saw that answer — so it is answered again rather than left
-	// holding the question. Recognising the re-send without answering it would
-	// trade a double count for a stalled agent.
-	// Only while this re-send is what is filed: the id may be another's by now.
-	if !waiting && autoDecided && ps.isFiled(&p) {
-		behavior, waiting = "allow", true
-	}
-
-	if waiting {
-		ps.requestTaskIDsMu.RLock()
-		taskID := ps.requestTaskIDs[p.RequestID]
-		ps.requestTaskIDsMu.RUnlock()
-		zlog.Info().Str("request_id", p.RequestID).Str("behavior", behavior).
-			Msg("delivering the verdict the agent missed while it was away")
-		// verdictReplayed: this decision was counted when it was first made.
-		_ = ps.sendVerdict(ctx, taskID, p.RequestID, behavior, verdictReplayed, "")
-	}
-
-	return true
-}
-
 func (ps *WorkspaceServer) HandleCustomNotification(ctx context.Context, sessionID string, data []byte) {
 	var msg struct {
 		Method string                      `json:"method"`
@@ -3432,7 +2816,8 @@ func (ps *WorkspaceServer) HandleCustomNotification(ctx context.Context, session
 
 	if msg.Method == "notifications/claude/channel/permission_request" {
 		// The POST may drop while the request waits; the agent still asks.
-		ps.relayPermissionRequest(context.WithoutCancel(ctx), sessionID, msg.Params)
+		// Nothing here names the client.
+		ps.relayPermissionRequest(context.WithoutCancel(ctx), sessionID, msg.Params, clientIdentity{})
 	}
 }
 
@@ -3502,105 +2887,4 @@ func formatAttachments(atts []entity.Attachment) string {
 		return ""
 	}
 	return "Attachments:\n" + strings.Join(parts, "\n")
-}
-
-// relayPermissionRequest is how an agent's permission request reaches the
-// human: the auto-allow rules, a task's allow-all, the card and the tool_calls
-// row. A gateway's custom notification and a native link both come here.
-func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest) {
-
-	// The same request arriving again means the agent reconnected while
-	// waiting for an answer, not that it wants to ask twice.
-	if ps.rebindPermissionRequest(ctx, sessionID, p) {
-		return
-	}
-
-	ps.permissionRequestsMu.Lock()
-	ps.permissionRequests[p.RequestID] = sessionID
-	ps.permissionRequestsMu.Unlock()
-
-	ps.requestToolsMu.Lock()
-	ps.requestTools[p.RequestID] = p.AutoAllowName()
-	ps.requestToolsMu.Unlock()
-
-	ps.requestParamsMu.Lock()
-	ps.requestParams[p.RequestID] = &p
-	ps.requestParamsMu.Unlock()
-
-	// Check if tool is auto-allowed (same logic as notificationMiddleware)
-	ps.autoAllowedToolsMu.RLock()
-	isAutoAllowed := ps.checkAutoAllow(p.AutoAllowName(), p.InputPreview)
-	ps.autoAllowedToolsMu.RUnlock()
-
-	// Resolve taskID: first from the payload, then from the session, then from the DB.
-	taskID, ok := ps.resolveTaskID(ctx, sessionID, p.TaskID)
-
-	if isAutoAllowed {
-		zlog.Info().Str("request_id", p.RequestID).Str("tool", p.ToolName).Msg("auto-allowing permission request (via custom notification)")
-		go func() {
-			time.Sleep(100 * time.Millisecond)
-			_ = ps.sendVerdict(context.Background(), 0, p.RequestID, "allow", verdictAutomatic, "")
-		}()
-		// No mcp.Request here (custom out-of-band notification), so client identity is unknown.
-		ps.markAutoDecided(p.RequestID)
-		ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", clientIdentity{})
-		if ok {
-			ps.persistToolCall(ctx, taskID, p, "auto_allowed")
-		}
-		return
-	}
-
-	zlog.Debug().Str("session_id", sessionID).Int64("task_id", taskID).Bool("found", ok).Msg("Session to task mapping lookup")
-
-	if ok {
-		task, err := ps.getTask(ctx, taskID)
-		if err == nil && ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
-			zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("auto-allowing permission request (task level, custom notification)")
-			go func() {
-				time.Sleep(100 * time.Millisecond)
-				_ = ps.sendVerdict(context.Background(), taskID, p.RequestID, "allow", verdictAutomatic, "")
-			}()
-			ps.markAutoDecided(p.RequestID)
-			ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", clientIdentity{})
-			ps.persistToolCall(ctx, taskID, p, "auto_allowed")
-			return
-		}
-
-		zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("relaying permission request (custom notification)")
-		metadata := map[string]any{
-			"type":         "permission_request",
-			"requestId":    p.RequestID,
-			"toolName":     p.ToolName,
-			"description":  p.Description,
-			"inputPreview": p.InputPreview,
-			"status":       "pending",
-		}
-		if tcID := ps.persistToolCall(ctx, taskID, p, "pending"); tcID != 0 {
-			ps.toolCallIDsMu.Lock()
-			ps.toolCallIDs[p.RequestID] = tcID
-			ps.toolCallIDsMu.Unlock()
-		}
-
-		msgID, _ := ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, metadata)
-		if msgID != 0 {
-			ps.permissionResponsesMu.Lock()
-			ps.permissionResponses[p.RequestID] = msgID
-			ps.permissionResponsesMu.Unlock()
-		}
-		// Filed under its task only once its card is known, so allow-all
-		// switched on now finds the card to update, then checked again for a
-		// switch that looked before the request was filed.
-		ps.requestTaskIDsMu.Lock()
-		ps.requestTaskIDs[p.RequestID] = taskID
-		ps.requestTaskIDsMu.Unlock()
-		ps.recheckAllowAll(ctx, taskID, p.RequestID)
-	} else {
-		ps.sessionTasksMu.RLock()
-		var currentSessions []string
-		for k := range ps.sessionTasks {
-			currentSessions = append(currentSessions, k)
-		}
-		ps.sessionTasksMu.RUnlock()
-		zlog.Warn().Str("request_id", p.RequestID).Str("session_id", sessionID).Strs("active_sessions", currentSessions).Msg("could not relay permission request: no active task (custom notification)")
-	}
 }

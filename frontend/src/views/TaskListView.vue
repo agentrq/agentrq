@@ -213,7 +213,8 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchGlobalTasks, sendPermissionVerdict, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask } from '../api';
+import { fetchGlobalTasks, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask } from '../api';
+import { answerPendingPermission } from '../composables/usePendingPermission';
 import { useToasts } from '../composables/useToasts';
 import { useCron } from '../composables/useCron';
 import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';
@@ -469,18 +470,7 @@ const handleAction = async (task, action) => {
       return;
     }
 
-    // Find the latest message that is a permission_request and has no verdict yet
-    const pendingMsg = [...(task.messages || [])].reverse().find(m => 
-      m.metadata?.type === 'permission_request' && 
-      m.metadata?.status !== 'allow' && 
-      m.metadata?.status !== 'deny'
-    );
-    
-    const requestId = pendingMsg?.metadata?.request_id || pendingMsg?.metadata?.requestId;
-    if (!requestId) throw new Error('No pending permission request found');
-    
-    const behavior = action === 'allow' ? 'allow' : 'deny';
-    await sendPermissionVerdict(task.workspaceId, task.id, requestId, behavior);
+    await answerPendingPermission(task, action === 'allow' ? 'allow' : 'deny');
     notifySuccess(`Permission ${action === 'allow' ? 'allowed' : 'denied'}`);
     // Refresh the list to remove the acted task
     await fetchInitial();

@@ -491,7 +491,7 @@ export function apply(ctx) {
   ctx.hooks.add({
     id: 'irreversible-shell',
     review(request) {
-      // { workspaceId, taskId, requestId, toolName, description, inputPreview }
+      // { workspaceId, taskId, messageId, requestId, toolName, description, inputPreview }
       if (looksDestructive(request)) return { behavior: 'deny', reason: 'this cannot be undone' }
       return undefined   // no opinion: the user is asked, exactly as before
     },

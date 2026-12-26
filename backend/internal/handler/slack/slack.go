@@ -182,6 +182,7 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 			}
 			action := slackctrl.SlackBlockAction{
 				ActionID:  act.ActionID,
+				Value:     act.Value,
 				ChannelID: interaction.Channel.ID,
 				MessageTS: interaction.Message.Ts,
 				UserID:    interaction.User.ID,

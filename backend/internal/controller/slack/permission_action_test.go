@@ -7,17 +7,21 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
+	slackapi "github.com/slack-go/slack"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 )
 
-// Every button the server posts answers the very request it was posted for,
+// Every button posted before buttons named their card answers its request,
 // whatever the agent's request id looks like.
 func TestHandleMCPPermissionAnswersTheRequestOfItsButton(t *testing.T) {
 	for _, requestID := range []string{
@@ -29,21 +33,17 @@ func TestHandleMCPPermissionAnswersTheRequestOfItsButton(t *testing.T) {
 		for behavior, label := range map[string]string{"allow": "✅ Allowed", "deny": "❌ Denied"} {
 			t.Run(requestID+" "+behavior, func(t *testing.T) {
 				f := newFlowFixture(t)
-				f.expectPermissionLookups(t, []model.Message{
-					{ID: 3, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "acp1"})},
-					{ID: 4, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": requestID})},
-				}, nil)
-				f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(4), gomock.Any()).Return(model.Message{}, nil)
+				f.expectPermissionLookups(t)
 				mcp := &mockMCP{}
 				c := f.controller()
 				c.mcp = mcp
 
 				action := permissionAction(42, behavior)
-				action.ActionID = postedButton(t, requestID, behavior)
+				action.ActionID, action.Value = "task_permission:"+monoflake.ID(42).String()+":"+monoflake.ID(9).String()+":"+requestID+":"+behavior, behavior
 				if err := c.HandleMCPPermission(context.Background(), action); err != nil {
 					t.Fatalf("HandleMCPPermission: %v", err)
 				}
-				if got := mcp.capturedVerdict; got == nil || got.requestID != requestID || got.behavior != behavior || got.taskID != 9 {
+				if got := mcp.capturedVerdict; got == nil || got.RequestID != requestID || got.Behavior != behavior || got.TaskID != 9 {
 					t.Errorf("verdict = %+v, want %s on %s", got, behavior, requestID)
 				}
 				if want := "C1/5.5 " + label + " by <@U_REVIEWER>"; len(f.slack.updates) != 1 || f.slack.updates[0] != want {
@@ -54,10 +54,34 @@ func TestHandleMCPPermissionAnswersTheRequestOfItsButton(t *testing.T) {
 	}
 }
 
-// postedButton is the action id of the button the server posts for an answer.
-func postedButton(t *testing.T, requestID, behavior string) string {
+// A button names the card it was posted for. Slack takes 255 characters of it.
+func TestHandleMCPPermissionAnswersTheCardOfItsButton(t *testing.T) {
+	for _, behavior := range []string{"allow", "deny"} {
+		f := newFlowFixture(t)
+		f.expectPermissionLookups(t)
+		mcp := &mockMCP{}
+		c := f.controller()
+		c.mcp = mcp
+		action := permissionAction(42, behavior)
+		action.ActionID, action.Value = postedButton(t, math.MaxInt64, behavior)
+		if len(action.ActionID) > 255 {
+			t.Errorf("%q is too long for Slack", action.ActionID)
+		}
+		if err := c.HandleMCPPermission(context.Background(), action); err != nil {
+			t.Fatalf("HandleMCPPermission: %v", err)
+		}
+		want := entity.PermissionVerdict{TaskID: 9, CardID: math.MaxInt64, Behavior: behavior, SlackUserID: "U_REVIEWER", SlackUserName: "ada"}
+		if got := mcp.capturedVerdict; got == nil || got.PermissionVerdict != want {
+			t.Errorf("verdict = %+v, want %+v", got, want)
+		}
+	}
+}
+
+// postedButton is the action id and value of the button the server posts under a
+// card for an answer.
+func postedButton(t *testing.T, card int64, behavior string) (id, value string) {
 	t.Helper()
-	b, err := json.Marshal(slacksvc.BuildPermissionRequestBlocks(monoflake.ID(42).String(), monoflake.ID(9).String(), requestID, "bash"))
+	b, err := json.Marshal(slacksvc.BuildPermissionRequestBlocks(monoflake.ID(42).String(), monoflake.ID(9).String(), monoflake.ID(card).String(), "bash"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,13 +96,13 @@ func postedButton(t *testing.T, requestID, behavior string) string {
 	}
 	for _, block := range blocks {
 		for _, e := range block.Elements {
-			if e.Value == behavior {
-				return e.ActionID
+			if strings.HasSuffix(e.ActionID, ":"+behavior) {
+				return e.ActionID, e.Value
 			}
 		}
 	}
 	t.Fatalf("no %s button in %s", behavior, b)
-	return ""
+	return "", ""
 }
 
 func TestHandleMCPPermissionRefusesAShortActionID(t *testing.T) {
@@ -88,4 +112,56 @@ func TestHandleMCPPermissionRefusesAShortActionID(t *testing.T) {
 			t.Errorf("%q: err = %v", id, err)
 		}
 	}
+}
+
+// slowSlack posts a task's first message once told to.
+type slowSlack struct {
+	*fakeSlack
+	post chan struct{}
+}
+
+func (s *slowSlack) PostMessage(ctx context.Context, token, channelID string, blocks []slackapi.Block) (string, error) {
+	<-s.post
+	return s.fakeSlack.PostMessage(ctx, token, channelID, blocks)
+}
+
+// An agent may ask before its task's thread is posted: the request waits for the
+// thread, or its buttons would be posted nowhere.
+func TestARequestAskedAsItsTaskIsPostedGetsItsButtons(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		f := newFlowFixture(t)
+		slack := &slowSlack{f.slack, make(chan struct{})}
+		f.params.SlackSvc = slack
+		c := f.controller()
+		var thread *model.SlackTaskThread
+		f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{ID: 9, WorkspaceID: 42}, nil).Times(2)
+		f.repo.EXPECT().SystemGetMessage(gomock.Any(), int64(5)).Return(model.Message{ID: 5, TaskID: 9, Sender: "agent",
+			Metadata: metaJSON(map[string]any{"type": "permission_request", "status": "pending", "requestId": "R1"})}, nil)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil).AnyTimes()
+		f.repo.EXPECT().UpsertSlackTaskThread(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, saved model.SlackTaskThread) error {
+			thread = &saved
+			return nil
+		})
+		f.repo.EXPECT().GetSlackTaskThreadByTask(gomock.Any(), int64(9)).DoAndReturn(func(context.Context, int64) (model.SlackTaskThread, error) {
+			if thread == nil {
+				return model.SlackTaskThread{}, errNotFound
+			}
+			return *thread, nil
+		})
+		f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(5), gomock.Any()).Return(model.Message{}, nil).AnyTimes()
+
+		c.processEvent(ctx, entity.CRUDEvent{Action: entity.ActionTaskCreate, ResourceType: entity.ResourceTask, ResourceID: 9})
+		synctest.Wait()
+		c.processEvent(ctx, entity.CRUDEvent{Action: entity.ActionMessageCreate, ResourceType: entity.ResourceMessage, ResourceID: 5})
+		synctest.Wait()
+		close(slack.post)
+		synctest.Wait()
+		if got := strings.Join(f.slack.replies, "\n"); !strings.Contains(got, ":"+monoflake.ID(5).String()+":allow") {
+			t.Errorf("replies = %q, want the buttons among them", got)
+		}
+		if _, waits := c.threads.Load(int64(9)); waits {
+			t.Error("the posted task is still waited for")
+		}
+	})
 }

@@ -382,17 +382,17 @@
 
                      <!-- Pending verdict buttons -->
                      <div v-if="!readOnly" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
-                        <button @click="handleVerdict(permMeta(m).requestId, 'allow')"
+                        <button @click="handleVerdict(m, 'allow')"
                                 :disabled="!!workspace.archivedAt"
                                 :class="CHAT_PRIMARY_BUTTON">
                           Allow Once
                         </button>
-                        <button @click="handleVerdict(permMeta(m).requestId, 'allow_always')"
+                        <button @click="handleVerdict(m, 'allow_always')"
                                 :disabled="!!workspace.archivedAt"
                                 class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
                           Always Allow
                         </button>
-                        <button @click="handleVerdict(permMeta(m).requestId, 'deny')"
+                        <button @click="handleVerdict(m, 'deny')"
                                 :disabled="!!workspace.archivedAt"
                                 :class="CHAT_DANGER_BUTTON">
                           Deny
@@ -2152,10 +2152,11 @@ async function handleFileUpload(e) {
   e.target.value = '';
 }
 
-const handleVerdict = async (requestId, behavior) => {
+const handleVerdict = async (m, behavior) => {
+  const { requestId } = permMeta(m);
   try {
-    await sendPermissionVerdict(workspaceId.value, taskId.value, requestId, behavior);
-    markAnswered(requestId, { status: behavior });
+    await sendPermissionVerdict(workspaceId.value, taskId.value, requestId, behavior, m.id);
+    markAnswered(requestId, { status: behavior }, m.id);
     notifySuccess("Verdict sent successfully");
   } catch (err) {
     notifyError('Failed to send verdict: ' + err.message);
@@ -2236,8 +2237,8 @@ async function submitElicitation(m, action) {
 
 // Shows a card answered as soon as the server confirms it, rather than waiting
 // on the live event — see withRequestAnswered.
-function markAnswered(requestId, answer) {
-  task.value = cacheTaskUpdate(sharedCache(), task.value, withRequestAnswered(task.value, requestId, answer));
+function markAnswered(requestId, answer, messageId) {
+  task.value = cacheTaskUpdate(sharedCache(), task.value, withRequestAnswered(task.value, requestId, answer, messageId));
 }
 
 // A card's Button clicks — see useCardActions.

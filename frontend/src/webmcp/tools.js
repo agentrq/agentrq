@@ -1053,13 +1053,14 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       properties: {
         workspaceId: WORKSPACE_ID,
         taskId: TASK_ID,
-        requestId: str('The permission request being answered.'),
+        messageId: str('The id of the message that shows the request. An agent may use a request id again.'),
+        requestId: str("The permission request being answered: the message's metadata.requestId."),
         behavior: str('The verdict, such as "allow" or "deny".'),
       },
-      required: ['workspaceId', 'taskId', 'requestId', 'behavior'],
+      required: ['workspaceId', 'taskId', 'messageId', 'requestId', 'behavior'],
       screen: before(taskPage),
-      run: ({ workspaceId, taskId, requestId, behavior }) =>
-        api.sendPermissionVerdict(workspaceId, taskId, requestId, behavior),
+      run: ({ workspaceId, taskId, messageId, requestId, behavior }) =>
+        api.sendPermissionVerdict(workspaceId, taskId, requestId, behavior, messageId),
     }),
     tool({
       name: 'respondToElicitation',

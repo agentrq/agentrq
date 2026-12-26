@@ -84,9 +84,8 @@ func TestAnApprovalIsNotAudited(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		sessID := connectedServer(t, ps, "agent")
-		ps.permissionRequests["req-x"] = sessID
-		ps.requestTaskIDs["req-x"] = 42
-		if err := ps.SendPermissionVerdictFrom(ctx, 42, "req-x", "deny", "guardrail"); err != nil {
+		fileID(ps, sessID, 42, 700, "req-x")
+		if err := ps.SendPermissionVerdict(ctx, byExtension(42, "req-x", "deny", "guardrail")); err != nil {
 			t.Fatal(err)
 		}
 		l.none(t)
@@ -98,10 +97,8 @@ func TestAnApprovalIsNotAudited(t *testing.T) {
 		ps := permissionServer(t, &replies)
 		ss := namedSession(t, ps, "session-always")
 		ps.allowTool = func(context.Context, string) ([]string, error) { return nil, nil }
-		ps.permissionRequests["req-a"] = ss.ID()
-		ps.requestTools["req-a"] = "Bash"
-		ps.requestParams["req-a"] = &agentlink.PermissionRequest{RequestID: "req-a", ToolName: "Bash", InputPreview: `{"command":"go test ./..."}`}
-		if err := ps.SendPermissionVerdict(ctx, 42, "req-a", "allow_always"); err != nil {
+		fileAsked(ps, ss.ID(), 42, 700, agentlink.PermissionRequest{RequestID: "req-a", ToolName: "Bash", InputPreview: `{"command":"go test ./..."}`})
+		if err := ps.SendPermissionVerdict(ctx, byID(42, "req-a", "allow_always")); err != nil {
 			t.Fatal(err)
 		}
 		l.want(t, audit.WorkspaceAutoAllowedToolsUpdate, map[string]any{"actor": "user", "task_id": task42, "permission_request_id": "req-a", "tool": "Bash"})
@@ -118,8 +115,8 @@ func TestAnApprovalIsNotAudited(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		ss := namedSession(t, ps, "session-rule")
-		ps.permissionRequests["req-r"] = ss.ID()
-		if err := ps.sendVerdict(context.Background(), 42, "req-r", "allow", verdictAutomatic, ""); err != nil {
+		call := fileID(ps, ss.ID(), 42, 700, "req-r")
+		if err := ps.answerCall(context.Background(), call, byID(42, "req-r", "allow"), verdictAutomatic); err != nil {
 			t.Fatal(err)
 		}
 		l.none(t)
@@ -145,8 +142,7 @@ func TestAStopIsNotAudited(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		sessID := connectedServer(t, ps, "claude-code")
-		ps.permissionRequests["req-1"] = sessID
-		ps.requestTaskIDs["req-1"] = 42
+		fileID(ps, sessID, 42, 700, "req-1")
 		ps.SendCancelNotification(ctx, 42)
 		l.none(t)
 	})

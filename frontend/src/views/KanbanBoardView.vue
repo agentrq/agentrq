@@ -182,7 +182,8 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, sendPermissionVerdict } from '../api';
+import { fetchTasks, fetchGlobalTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee } from '../api';
+import { answerPendingPermission } from '../composables/usePendingPermission';
 import { useEventBus } from '../useEventBus';
 import { freshReads, useStreamReconnect } from '../composables/useStreamReconnect';
 import { useToasts } from '../composables/useToasts';
@@ -275,17 +276,7 @@ const handleAction = async (task, action) => {
       return;
     }
 
-    const pendingMsg = [...(task.messages || [])].reverse().find(m => 
-      m.metadata?.type === 'permission_request' && 
-      m.metadata?.status !== 'allow' && 
-      m.metadata?.status !== 'deny'
-    );
-    
-    const requestId = pendingMsg?.metadata?.request_id || pendingMsg?.metadata?.requestId;
-    if (!requestId) throw new Error('No pending permission request found');
-    
-    const behavior = action === 'allow' ? 'allow' : 'deny';
-    await sendPermissionVerdict(task.workspaceId, task.id, requestId, behavior);
+    await answerPendingPermission(task, action === 'allow' ? 'allow' : 'deny');
     notifySuccess(`Permission ${action === 'allow' ? 'allowed' : 'denied'}`);
   } catch (err) {
     notifyError(`Failed to ${action} task: ` + err.message);

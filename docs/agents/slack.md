@@ -27,9 +27,20 @@
 - **Two accounts on one channel in one team: `/t` makes no task**, and says so,
   unless the channel was made for one of them (`AutoCreated`), whose it stays
   while that workspace is archived. Nothing else says which one is meant.
-- **A request id may hold colons** (a native agent's is
-  `acp1:<link>:<session>:<call>`): a button's fields before it are read from the
-  left, the answer after it from the right. Posted buttons outlive an update.
+- **A permission button names its card**, in the place a request id had until
+  v0.31, and its value (`card`) tells the two apart: posted buttons outlive an
+  update. An old one's request id may hold colons, so the fields before it are
+  read from the left and the answer from the right. Keep the `task_permission:`
+  prefix and the workspace after it: the cluster proxy routes a click by them.
+- **A card that still waits keeps its buttons** when a click is refused: an
+  agent that asks again, after a restart or on another server, reuses its card
+  and no new buttons are posted.
+- **`OnMessageUpdated` writes Slack answers too**: a held answer is delivered
+  after its click left the message saying that it had not been.
+- **A message waits for its task's thread** (`threads`): an agent may ask while
+  the thread is still being posted, and its buttons would go nowhere.
+- **Who pressed a permission button goes with the verdict**, which writes it on
+  the card. Written from here, a click that is refused leaves its name there.
 - **`slackctrl.Accounts` and the controller pick a command's link with the same
   `commandLink`**, or a cluster runs it on the wrong owner.
 - **`channel_not_found` deletes the link only when it is the link's own

@@ -35,6 +35,12 @@ func (p PermissionRequest) AutoAllowName() string {
 	return p.ToolName
 }
 
+// SameCall reports whether q asks about the very same call. An agent may use a
+// request id twice, and a person approves what they read.
+func (p PermissionRequest) SameCall(q PermissionRequest) bool {
+	return p.ToolName == q.ToolName && p.Description == q.Description && p.InputPreview == q.InputPreview
+}
+
 // ToolCall is a tool call an agent ran without asking, recorded so the
 // trajectory lists it beside the ones it asked about.
 type ToolCall struct {

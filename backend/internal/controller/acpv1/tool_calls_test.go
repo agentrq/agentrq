@@ -69,7 +69,7 @@ func TestToolCallRows(t *testing.T) {
 		if p.ToolCallRowID != 100 {
 			t.Fatalf("the request named row %d, want the row recorded for it, 100", p.ToolCallRowID)
 		}
-		if !l.DeliverVerdict(ctx, p.RequestID, "allow") {
+		if !l.DeliverVerdict(ctx, p, "allow") {
 			t.Fatal("the verdict for the waiting call was refused")
 		}
 		a.answerTo(5)
@@ -87,7 +87,7 @@ func TestToolCallRows(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)
 		p := rec.permissionRequests(t, 1)[0]
-		l.DeliverVerdict(ctx, p.RequestID, "allow")
+		l.DeliverVerdict(ctx, p, "allow")
 		a.answerTo(5)
 		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"call-2","title":"Bash","status":"in_progress"}`)
 		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"failed","content":[{"type":"content","content":{"type":"text","text":"exit status 1"}}]}`)
@@ -101,7 +101,7 @@ func TestToolCallRows(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)
 		p := rec.permissionRequests(t, 1)[0]
-		l.DeliverVerdict(ctx, p.RequestID, "deny")
+		l.DeliverVerdict(ctx, p, "deny")
 		a.answerTo(5)
 		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"failed","rawOutput":"the user refused"}`)
 		a.sync(l)
@@ -133,7 +133,7 @@ func TestToolCallRows(t *testing.T) {
 		if p.ToolCallRowID != 100 {
 			t.Fatalf("the request named row %d, want the call's row 100", p.ToolCallRowID)
 		}
-		l.DeliverVerdict(ctx, p.RequestID, "allow")
+		l.DeliverVerdict(ctx, p, "allow")
 		a.answerTo(5)
 		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"completed"}`)
 		a.sync(l)

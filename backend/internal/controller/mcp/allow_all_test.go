@@ -281,12 +281,12 @@ func TestAllowAllNeverOverridesAHeldDeny(t *testing.T) {
 	b := boardBesideCodex(t, namedTask(taskA, "ongoing", "claude-code"))
 	b.runCommand(t)
 	b.wantAsked(t, taskA)
-	b.ps.undeliveredVerdicts["req-1"] = "deny"
+	callNamed(b.ps, "req-1").answer.Behavior = "deny"
 	b.task(taskA).AllowAllCommands = true
 	if n := b.ps.AllowOutstandingRequests(context.Background(), taskA); n != 0 || len(b.link.delivered) != 0 {
 		t.Errorf("allowed %d and delivered %d, want neither", n, len(b.link.delivered))
 	}
-	if err := b.ps.sendVerdict(context.Background(), taskA, "req-1", "allow", verdictFromExtension, "ext"); err == nil || len(b.link.delivered) != 0 {
+	if err := b.ps.SendPermissionVerdict(context.Background(), byExtension(taskA, "req-1", "allow", "ext")); err == nil || len(b.link.delivered) != 0 {
 		t.Errorf("an extension's allow: err %v and delivered %d, want it refused", err, len(b.link.delivered))
 	}
 }
@@ -641,9 +641,8 @@ func TestARequestSentBeforeTheStreamReopened(t *testing.T) {
 			b.ps.streaming = map[string]int{}
 			b.runCommand(t)
 			b.wantAsked(t, taskA)
-			b.ps.permissionRequests["unfiled"] = "sess-agent"
-			b.ps.permissionRequests["another's"] = "sess-other"
-			b.ps.requestTaskIDs["another's"] = taskA
+			fileID(b.ps, "sess-agent", 0, 0, "unfiled")
+			fileID(b.ps, "sess-other", taskA, 0, "another's")
 
 			b.ps.streaming["sess-agent"] = 1
 			b.ps.streamOpened(context.Background(), "sess-agent")
