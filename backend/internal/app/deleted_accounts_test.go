@@ -60,8 +60,11 @@ func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
 	t.Run("add-on", func(t *testing.T) {
 		store, keeping := testAccounts(), keepingAccounts(t)
 		deletedAccountIsSignedOut(t, testConfig(t, keeping), store, func(db *gorm.DB) error {
-			return errors.Join((addontest.Accounts{}).Migrate(db), db.AutoMigrate(&model.AccountDeletion{}),
-				db.Create(&model.AccountDeletion{UserID: 5, DeletedAt: time.Now().UTC()}).Error, store.Create(db, ada))
+			// Deleted on its row alone here too.
+			now := time.Now().UTC()
+			gone := addon.Account{ID: 5, Email: "x", DeletedAt: &now}
+			return errors.Join((addontest.Accounts{}).Migrate(db), store.Create(db, addon.Account{ID: 5, Email: "x"}),
+				store.MarkDeleted(db, gone), store.Create(db, ada))
 		})
 	})
 }
