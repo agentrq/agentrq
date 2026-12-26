@@ -28,6 +28,8 @@ type clockRepo struct {
 	failBeats, failReads bool
 	// slowRead is how long a read's answer takes.
 	slowRead time.Duration
+	// lateBeat is how long the next beat takes to reach the database.
+	lateBeat time.Duration
 	// during runs while a beat's answer, or a read's, is on its way.
 	duringBeat, duringRead func()
 }
@@ -43,15 +45,19 @@ func (r *clockRepo) set(change func()) { r.mu.Lock(); defer r.mu.Unlock(); chang
 
 func (r *clockRepo) Beat(context.Context, model.ClusterInstanceRow, bool, time.Duration) (model.ClusterBeat, error) {
 	r.mu.Lock()
-	during, fail := r.duringBeat, r.failBeats
-	b := model.ClusterBeat{Changed: true, StartedAt: r.started, SeenAt: time.Now().Add(r.ahead)}
+	during, fail, late := r.duringBeat, r.failBeats, time.Duration(0)
 	if !fail {
 		r.duringBeat = nil
+		late, r.lateBeat = r.lateBeat, 0
 	}
 	r.mu.Unlock()
 	if fail {
 		return model.ClusterBeat{}, errFlaky
 	}
+	time.Sleep(late)
+	r.mu.Lock()
+	b := model.ClusterBeat{Changed: true, StartedAt: r.started, SeenAt: time.Now().Add(r.ahead)}
+	r.mu.Unlock()
 	if during != nil {
 		during()
 	}
@@ -143,6 +149,14 @@ func TestAMissedListFencesInTime(t *testing.T) {
 			time.Sleep(2 * time.Second)
 			r.set(func() { r.failBeats = false })
 		}, 5300 * time.Millisecond},
+		// As on a new connection: that alone is no jump of its clock.
+		"stale, and the beat late to the database": {func(r *clockRepo) {
+			r.set(func() { r.duringBeat = func() { time.Sleep(600 * time.Millisecond) } })
+			time.Sleep(1200 * time.Millisecond)
+			r.set(func() { r.failBeats = true })
+			time.Sleep(2 * time.Second)
+			r.set(func() { r.lateBeat, r.failBeats = 200*time.Millisecond, false })
+		}, 5100 * time.Millisecond},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inSync(t, func(ms *membership, r *clockRepo, metrics *fakeMetrics) {
@@ -179,6 +193,33 @@ func TestAMissedListFencesInTime(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The row a start replaced may have been stale or draining, and a list
+// without it still on its way: reads failing from then on close it.
+func TestAStartRaisesADoubt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &clockRepo{started: time.Now(), lists: model.ClusterMemberLists{Current: &model.ClusterMemberListRow{Epoch: 1, Members: []model.ClusterStoredMember{{ID: "a"}}}}}
+		metrics := newFakeMetrics()
+		ms, err := newMembership(context.Background(), Params{Repository: r, Self: entity.ClusterMember{ID: "a"}, Metrics: metrics, Fencer: noFencer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The one read that lands.
+		r.set(func() { r.duringRead = func() { r.set(func() { r.failReads = true }) } })
+		ms.Start()
+		defer ms.Stop()
+		synctest.Wait()
+		if ms.fenced.Load() {
+			t.Fatal("listed, and it does not serve")
+		}
+		if got := servesFor(ms, time.Minute); got > 4*time.Second || got < 3700*time.Millisecond {
+			t.Errorf("fenced after %s, want just under 4 s", got)
+		}
+		if metrics.fenceCount(FenceUnread) != 1 {
+			t.Errorf("fences %v", metrics.fences)
+		}
+	})
 }
 
 // A read right after the doubt may miss a list still being stored: it only
@@ -290,11 +331,12 @@ func sleepFor(ms *membership, r *clockRepo, d time.Duration) {
 func TestASuspendedMachineClosesAsItWakes(t *testing.T) {
 	inSync(t, func(ms *membership, r *clockRepo, metrics *fakeMetrics) {
 		sleepFor(ms, r, 10*time.Second)
-		if got := servesFor(ms, time.Second); got > 110*time.Millisecond && metrics.fenceCount(FenceHeartbeat) != 1 {
-			t.Errorf("served %s after waking", got)
-		}
-		time.Sleep(50 * time.Millisecond)
+		woke := time.Now()
+		time.Sleep(200 * time.Millisecond)
 		synctest.Wait()
+		if took := metrics.lastFence().Sub(woke); took < 0 || took > 110*time.Millisecond {
+			t.Errorf("closed %s after waking", took)
+		}
 		if ms.fenced.Load() || metrics.fenceCount(FenceHeartbeat) != 1 {
 			t.Errorf("still listed: fenced %v, fences %v", ms.fenced.Load(), metrics.fences)
 		}

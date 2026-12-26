@@ -65,9 +65,10 @@ func (ms *membership) beaten(b entity.ClusterBeat, sent stamp) {
 	aged, passed := b.SeenAt.Sub(ms.last.SeenAt)+took, ms.since(ms.lastSent)
 	if gone || max(aged, passed) >= ms.t.Live {
 		within := ms.t.Lead
-		if !gone && aged <= passed+ms.t.Tick/10 {
-			// Stale by time alone: no list left it out before Live had passed.
-			within += ms.t.Live
+		if !gone {
+			// No list left it out before Live had passed, less what the
+			// database's clock may have gained on this one.
+			within += max(ms.t.Live-max(aged-passed, 0), 0)
 		}
 		ms.doubtLocked(ms.lastSent, within)
 	}

@@ -141,14 +141,12 @@ serves, and the signed calls it accepts.
     and every timer, stands still while a machine is suspended; the one
     since boot does not. Never the wall clock: setting it would close a
     healthy instance.
-    **Known limits, where two instances can serve an account for a moment**:
-    the database's clock jumps forward while a list waits (until the next
-    read, about 1 s); a virtual machine is paused by its host, or the host is
-    not Linux, so that no clock shows the suspend (about 1 s, 3 s without the
-    database, 5 s with the reads failing too); a list's commit takes over a
-    tick, and the reads fail right after. The price of the rule: after a
-    database restart or clock jump, an instance whose reads go on failing
-    answers `503` until one works.
+    **Two can still serve an account for a few seconds** when the database's
+    clock jumps forward while a list waits, no clock shows a suspend (a VM
+    paused by its host, or not Linux), or a list's commit takes over a tick
+    and the reads then fail. The price: an instance in doubt whose reads go on
+    failing answers `503` until one works
+    ([what an operator does](../SETUP_PRODUCTION.md#closed-instances-in-cluster-mode)).
     **Every call of the fencer is under
     `mu`**, the tick's repeated one too: one that lands after an unfence
     closes the instance for good. **A read sent before a switch never

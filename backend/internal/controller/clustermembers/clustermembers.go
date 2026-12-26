@@ -222,6 +222,8 @@ func newMembership(ctx context.Context, p Params) (*membership, error) {
 	}
 	ms.started.Store(true)
 	ms.last, ms.lastSent, ms.lastBack = beat, sent, ms.now()
+	// A list without the row this start replaced may be on its way.
+	ms.doubtLocked(sent, ms.unseen())
 	// Fenced already, so it fires to no effect until a beat lands.
 	ms.watchdog = time.AfterFunc(ms.t.FenceAfter, ms.lapse)
 	ms.fenced.Store(true)
