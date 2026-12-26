@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -201,35 +202,69 @@ func TestHandlers_ReportAFailingStore(t *testing.T) {
 }
 
 // A publish is placed in a workflow run only when its task can be found; every
-// way of not finding it places it in none.
-func TestCurrentWorkflowRun_NoTaskIsNoRun(t *testing.T) {
+// way of not finding it places it in none. One that is there and cannot be
+// read is an error: published in no run, it would end the workflow.
+func TestCurrentWorkflowRun(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
 	ctx := context.Background()
 	ps.sessionTasks = map[string]int64{}
 	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
-
-	if got := ps.currentWorkflowRun(ctx, nil, ""); got != (WorkflowRunContext{}) {
-		t.Errorf("nothing to go on gave run %+v", got)
+	read := func(errs map[int64]error) {
+		get := func(_ context.Context, id int64) (entity.Task, error) {
+			return entity.Task{ID: id, WorkflowID: 9, WorkflowDepth: 2}, errs[id]
+		}
+		ps.getTask, ps.getTaskRow = get, get
 	}
-
 	ss := namedSession(t, ps, "session-run")
-	if got := ps.currentWorkflowRun(ctx, callOn(ss), ""); got != (WorkflowRunContext{}) {
-		t.Errorf("a session with no task gave run %+v", got)
+	named := monoflake.ID(42).String()
+	run := WorkflowRunContext{WorkflowID: 9, Depth: 2}
+
+	for _, tc := range []struct {
+		name    string
+		req     *mcp.CallToolRequest
+		task    string
+		session int64
+		errs    map[int64]error
+		want    WorkflowRunContext
+		err     error
+	}{
+		{name: "nothing to go on"},
+		{name: "a session with no task", req: callOn(ss)},
+		{name: "the session's task", req: callOn(ss), session: 42, want: run},
+		{name: "the session's task, gone", req: callOn(ss), session: 42, errs: map[int64]error{42: entity.ErrNotFound}},
+		{name: "the session's task, unread", req: callOn(ss), session: 42, errs: map[int64]error{42: errNotTheRealThing}, err: errNotTheRealThing},
+		{name: "the named task", task: named, want: run},
+		{name: "the named task, gone", task: named, errs: map[int64]error{42: entity.ErrNotFound}},
+		{name: "the named task, unread, is not taken for the session's", req: callOn(ss), task: named, session: 43, errs: map[int64]error{42: errNotTheRealThing}, err: errNotTheRealThing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read(tc.errs)
+			ps.sessionTasks = map[string]int64{}
+			if tc.session != 0 {
+				ps.sessionTasks["session-run"] = tc.session
+			}
+			if got, err := ps.currentWorkflowRun(ctx, tc.req, tc.task); got != tc.want || !errors.Is(err, tc.err) {
+				t.Errorf("run %+v, %v; want %+v, %v", got, err, tc.want, tc.err)
+			}
+		})
 	}
 
-	ps.sessionTasks["session-run"] = 42
-	ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, errNotTheRealThing }
-	if got := ps.currentWorkflowRun(ctx, callOn(ss), ""); got != (WorkflowRunContext{}) {
-		t.Errorf("a task that cannot be read gave run %+v", got)
+	// Deleted just after it was found.
+	read(nil)
+	ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, entity.ErrNotFound }
+	if got, err := ps.currentWorkflowRun(ctx, nil, named); got != (WorkflowRunContext{}) || err != nil {
+		t.Errorf("a task deleted meanwhile gave run %+v, %v", got, err)
 	}
 
-	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
-		return entity.Task{ID: id, WorkflowID: 9, WorkflowDepth: 2}, nil
+	// The agent is told to publish again, and nothing is published.
+	read(map[int64]error{42: errNotTheRealThing})
+	ps.publishEvent = func(context.Context, string, string, []entity.EventFAQ, WorkflowRunContext) error {
+		t.Error("published outside its workflow")
+		return nil
 	}
-	if got := ps.currentWorkflowRun(ctx, callOn(ss), ""); got != (WorkflowRunContext{WorkflowID: 9, Depth: 2}) {
-		t.Errorf("the session's task gave run %+v, want workflow 9 at depth 2", got)
-	}
+	res, _, _ := ps.handlePublishEvent(ctx, nil, PublishEventParams{Name: "built", TaskID: named})
+	wantToolError(t, res, `event "built" could not be published and nothing was made of it; publish it again`)
 }
 
 // A cursor before the start reads from the start, and one past the end reads
