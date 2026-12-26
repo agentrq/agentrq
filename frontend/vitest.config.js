@@ -312,6 +312,7 @@ export default defineConfig({
         'src/stores/tooltipStore.js',
         'src/proEntries.js',
         'src/composables/useProNote.js',
+        'src/composables/usePendingPermission.js',
         'src/components/ProNote.vue',
         'src/components/ProTeamSwitch.vue',
         'src/components/ProProjectsRow.vue',

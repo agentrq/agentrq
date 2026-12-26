@@ -825,7 +825,9 @@ func TestOnMessageUpdated_Success(t *testing.T) {
 	}
 }
 
-func TestOnMessageUpdated_SkippedIfDecidedInSlack(t *testing.T) {
+// An answer given in Slack may be delivered after its click, which left the
+// message saying that it had not been.
+func TestOnMessageUpdated_WritesAnAnswerGivenInSlack(t *testing.T) {
 	gomockCtrl := gomock.NewController(t)
 	defer gomockCtrl.Finish()
 
@@ -846,6 +848,13 @@ func TestOnMessageUpdated_SkippedIfDecidedInSlack(t *testing.T) {
 		BaseURL: "https://app.agentrq.com",
 	})
 
+	cipher, nonce, err := security.Encrypt("xoxb-token", "0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mockRepo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).
+		Return(model.SlackWorkspaceLink{AccessToken: cipher, TokenNonce: nonce}, nil)
+
 	msg := entity.Message{
 		ID:     1,
 		TaskID: 99,
@@ -864,13 +873,13 @@ func TestOnMessageUpdated_SkippedIfDecidedInSlack(t *testing.T) {
 		WorkspaceID: 42,
 	}
 
-	err := c.OnMessageUpdated(context.Background(), msg, task)
+	err = c.OnMessageUpdated(context.Background(), msg, task)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if stubSlack.updateMessageCalled {
-		t.Fatal("expected UpdateMessage to be skipped because decided_in_slack is true")
+	if !stubSlack.updateMessageCalled {
+		t.Fatal("the message was not updated")
 	}
 }
 

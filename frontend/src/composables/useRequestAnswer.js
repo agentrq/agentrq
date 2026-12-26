@@ -8,12 +8,14 @@
 // arrives, the card would offer its buttons until a reload.
 //
 // `answer` holds the fields the server writes into the card's metadata.
-export function withRequestAnswered(task, requestId, answer) {
+// messageId names the card where a request id may be used again, as a permission
+// request's is.
+export function withRequestAnswered(task, requestId, answer, messageId) {
   if (!task?.messages || !requestId) return task;
   let found = false;
   const messages = task.messages.map((m) => {
     const id = m.metadata?.requestId ?? m.metadata?.request_id;
-    if (id !== requestId) return m;
+    if (id !== requestId || (messageId && m.id !== messageId)) return m;
     found = true;
     return { ...m, metadata: { ...m.metadata, ...answer } };
   });

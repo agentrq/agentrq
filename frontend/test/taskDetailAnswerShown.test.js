@@ -230,7 +230,7 @@ describe('answering a permission request', () => {
 
     button(el, 'Allow Once').click()
     await settle()
-    expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 't1', 'p1', 'allow')
+    expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 't1', 'p1', 'allow', 'm2')
     expect(button(el, 'Allow Once')).toBeUndefined()
     expect(el.textContent).not.toContain('Authorization Required')
   })

@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
@@ -31,6 +32,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
+	slackapi "github.com/slack-go/slack"
 )
 
 // MCPManager is a minimal interface so the Slack controller can dispatch
@@ -135,6 +137,8 @@ type SlackEventPayload struct {
 // SlackBlockAction represents a single Slack Block Kit button click.
 type SlackBlockAction struct {
 	ActionID string
+	// Value tells buttons with the same action id format apart.
+	Value string
 	// ResponseURL is used to update the Slack message in-place.
 	ChannelID        string
 	MessageTS        string
@@ -156,6 +160,9 @@ type controller struct {
 	tokenKey string
 	otherKey string
 	baseURL  string
+	// threads holds, by task id, a channel that closes once the task's thread
+	// is posted, or could not be.
+	threads sync.Map
 }
 
 func (c *controller) keys() security.Keys {
@@ -283,7 +290,7 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 		if requestID != "" {
 			workspaceID62 := monoflake.ID(task.WorkspaceID).String()
 			taskID62 := monoflake.ID(task.ID).String()
-			permBlocks := slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, requestID, toolDesc)
+			permBlocks := slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, monoflake.ID(msg.ID).String(), toolDesc)
 			ts, err := c.slack.PostThreadReply(ctx, decryptedToken, thread.SlackChannelID, thread.ThreadTS, permBlocks)
 			if err != nil {
 				zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
@@ -356,17 +363,13 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 		return nil
 	}
 
-	mType, _ := metaMap["type"].(string)
-	status, _ := metaMap["status"].(string)
-	if mType != "permission_request" || (status != "allow" && status != "allow_always" && status != "deny") {
+	label := settledLabel(metaMap)
+	if mType, _ := metaMap["type"].(string); mType != "permission_request" || label == "" {
 		return nil
 	}
 
-	// Skip if the decision was already executed/marked in Slack
-	if decidedInSlack, _ := metaMap["decided_in_slack"].(bool); decidedInSlack {
-		return nil
-	}
-
+	// One answered in Slack is written too: an answer delivered after its click
+	// left the message saying that it had not been.
 	slackChannelID, _ := metaMap["slack_channel_id"].(string)
 	slackMessageTS, _ := metaMap["slack_message_ts"].(string)
 	if slackChannelID == "" || slackMessageTS == "" {
@@ -384,15 +387,6 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 	if err != nil {
 		zlog.Error().Err(err).Int64("workspaceID", task.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token in OnMessageUpdated")
 		return err
-	}
-
-	label := map[string]string{
-		"allow":        "✅ Allowed by operator (via Web UI)",
-		"allow_always": "✅ Allowed by operator (via Web UI)",
-		"deny":         "❌ Denied by operator (via Web UI)",
-	}[status]
-	if label == "" {
-		label = "Done"
 	}
 
 	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, slackChannelID, slackMessageTS,
@@ -907,14 +901,14 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 // HandleMCPPermission processes block_actions with action_id prefix "task_permission:".
 // action_id format: task_permission:<base62WorkspaceID>:<base62TaskID>:<requestID>:<behavior>
 func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockAction) error {
-	// The request id may hold colons of its own, as a native agent's does: the
-	// behavior is what follows the last one.
+	// A button posted before cards were named has a request id, which may hold
+	// colons of its own: the behavior is what follows the last one.
 	last := max(strings.LastIndex(action.ActionID, ":"), 0)
 	parts := strings.SplitN(action.ActionID[:last], ":", 4)
 	if len(parts) != 4 {
 		return fmt.Errorf("slack: invalid task_permission action_id: %s", action.ActionID)
 	}
-	workspaceID62, taskID62, requestID, behavior := parts[1], parts[2], parts[3], action.ActionID[last+1:]
+	workspaceID62, taskID62, asked, behavior := parts[1], parts[2], parts[3], action.ActionID[last+1:]
 	workspaceID := monoflake.IDFromBase62(workspaceID62).Int64()
 	taskID := monoflake.IDFromBase62(taskID62).Int64()
 
@@ -937,34 +931,86 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 		return fmt.Errorf("slack: MCP manager not available")
 	}
 
-	if err := c.mcp.SendPermissionVerdict(ctx, workspaceID, ownerID, entity.PermissionVerdict{
-		TaskID: taskID, RequestID: requestID, Behavior: behavior,
-		SlackUserID: action.UserID, SlackUserName: action.UserName,
-	}); err != nil {
-		errMsg := err.Error()
-		var updateErr error
-		if strings.Contains(errMsg, "expired") {
-			updateErr = c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
-				slacksvc.BuildResultBlocks("⚠️ This permission request has expired (agent was restarted)."))
-		} else {
-			updateErr = c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
-				slacksvc.BuildResultBlocks(fmt.Sprintf("⚠️ Failed: %s", errMsg)))
-		}
-		c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
-		return err
+	v := entity.PermissionVerdict{TaskID: taskID, Behavior: behavior, SlackUserID: action.UserID, SlackUserName: action.UserName}
+	if action.Value == slacksvc.PermissionButtonOfCard {
+		v.CardID = monoflake.IDFromBase62(asked).Int64()
+	} else {
+		v.RequestID = asked
 	}
-
-	label := map[string]string{
-		"allow": fmt.Sprintf("✅ Allowed by <@%s>", action.UserID),
-		"deny":  fmt.Sprintf("❌ Denied by <@%s>", action.UserID),
-	}[behavior]
-	if label == "" {
-		label = "Done"
+	verdictErr := c.mcp.SendPermissionVerdict(ctx, workspaceID, ownerID, v)
+	var blocks []slackapi.Block
+	if verdictErr == nil {
+		blocks = slacksvc.BuildResultBlocks(settledLabel(map[string]any{"status": behavior, "decided_in_slack": true, "slack_user_id": action.UserID}))
+	} else {
+		blocks = c.refusedBlocks(ctx, v, action.MessageTS, workspaceID62, taskID62, verdictErr)
 	}
-	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS,
-		slacksvc.BuildResultBlocks(label))
+	updateErr := c.slack.UpdateMessage(ctx, decryptedToken, action.ChannelID, action.MessageTS, blocks)
 	c.handleSlackError(ctx, workspaceID, action.ChannelID, updateErr)
+	if verdictErr != nil {
+		return verdictErr
+	}
 	return updateErr
+}
+
+// settledLabel says what became of a permission card, "" while it waits.
+func settledLabel(card map[string]any) string {
+	by := "operator (via Web UI)"
+	if inSlack, _ := card["decided_in_slack"].(bool); inSlack {
+		by = fmt.Sprintf("<@%v>", card["slack_user_id"])
+	}
+	switch card["status"] {
+	case "allow", "allow_always":
+		return "✅ Allowed by " + by
+	case "deny":
+		return "❌ Denied by " + by
+	case "cancelled":
+		return "🚫 Closed: the agent no longer waits for an answer."
+	}
+	return ""
+}
+
+// refusedBlocks is what the message of a refused click says. A card that still
+// waits keeps its buttons: its agent may ask again, after a restart or on
+// another server, and no new ones are posted for that.
+func (c *controller) refusedBlocks(ctx context.Context, v entity.PermissionVerdict, ts, workspaceID62, taskID62 string, verdictErr error) []slackapi.Block {
+	// Refused as expired: answered or closed before this click, or nobody waits
+	// for the card here and now.
+	expired := strings.Contains(verdictErr.Error(), "expired")
+	note := fmt.Sprintf("⚠️ Failed: %s", verdictErr)
+	cardID, card := c.buttonCard(ctx, v, ts)
+	if card["status"] == "pending" {
+		if expired {
+			note = "⚠️ Your answer was not used: the agent is not connected right now. Try again once it is back."
+		}
+		_, toolDesc := extractPermissionRequestFields(entity.Message{Metadata: card})
+		return append(slacksvc.BuildPermissionRequestBlocks(workspaceID62, taskID62, monoflake.ID(cardID).String(), toolDesc),
+			slacksvc.BuildResultBlocks(note)...)
+	}
+	if expired {
+		// What became of it stays.
+		if note = settledLabel(card); note == "" {
+			note = "⚠️ This permission request has expired (agent was restarted)."
+		}
+	}
+	return slacksvc.BuildResultBlocks(note)
+}
+
+// buttonCard is the card whose buttons are the Slack message ts, nil when it
+// cannot be read.
+func (c *controller) buttonCard(ctx context.Context, v entity.PermissionVerdict, ts string) (int64, map[string]any) {
+	messages, err := c.repo.ListMessages(ctx, v.TaskID)
+	if err != nil {
+		zlog.Error().Err(err).Int64("taskID", v.TaskID).Msg("[slack] failed to read the card of a button")
+		return 0, nil
+	}
+	for _, m := range messages {
+		card := map[string]any{}
+		_ = json.Unmarshal(m.Metadata, &card)
+		if card["type"] == "permission_request" && (m.ID == v.CardID || card["slack_message_ts"] == ts) {
+			return m.ID, card
+		}
+	}
+	return 0, nil
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
@@ -1147,7 +1193,13 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 			t, err := c.repo.SystemGetTask(ctx, event.ResourceID)
 			if err == nil {
 				task := c.fromModelTaskToEntity(t)
-				go c.OnTaskCreated(ctx, task)
+				posted := make(chan struct{})
+				c.threads.Store(task.ID, posted)
+				go func() {
+					defer close(posted)
+					defer c.threads.Delete(task.ID)
+					c.OnTaskCreated(ctx, task)
+				}()
 			} else {
 				unread(err, "task", event.ResourceID)
 			}
@@ -1170,7 +1222,14 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				if err == nil {
 					message := c.fromModelMessageToEntity(m)
 					task := c.fromModelTaskToEntity(t)
-					go c.OnMessageCreated(ctx, message, task)
+					// Of a task just created: its thread is still being posted.
+					posted, _ := c.threads.Load(task.ID)
+					go func() {
+						if posted, ok := posted.(chan struct{}); ok {
+							<-posted
+						}
+						c.OnMessageCreated(ctx, message, task)
+					}()
 				} else {
 					unread(err, "task", m.TaskID)
 				}
