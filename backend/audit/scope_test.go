@@ -199,7 +199,7 @@ var verbs = []string{
 	"login", "logout", "sign_in", "enrol", "issue", "rotate", "reset", "decide", "receive", "suppress",
 	"accept", "decline", "revoke", "leave", "give", "import", "replace", "upgrade", "enable", "upload",
 	"start", "stop", "attach", "detach", "restart", "archive", "unarchive", "export", "release",
-	"subscribe", "unsubscribe", "always_allow", "rename", "rollback",
+	"subscribe", "unsubscribe", "always_allow", "rename", "rollback", "adopt",
 }
 
 // domains are what an action's first part may be: who or what owns the

@@ -5,6 +5,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/agentrq/agentrq/backend/addon"
 )
 
 const (
@@ -253,7 +256,7 @@ func parse(raw []byte) (map[string]any, error) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, err
 	}
-	expandNode(&doc)
+	expandNode(&doc, false)
 
 	cfg := map[string]any{}
 	if doc.Kind == 0 {
@@ -265,9 +268,16 @@ func parse(raw []byte) (map[string]any, error) {
 	return cfg, nil
 }
 
-func expandNode(n *yaml.Node) {
-	for _, c := range n.Content {
-		expandNode(c)
+// expandNode fills in the placeholders under n, secret when n is the value of
+// a setting whose name says it holds one, or anything in a list that is; a
+// group's settings go by their own names.
+func expandNode(n *yaml.Node, secret bool) {
+	for i, c := range n.Content {
+		s := secret
+		if n.Kind == yaml.MappingNode { // each key, then its value
+			s = i%2 == 1 && (secret || c.Kind != yaml.MappingNode && addon.IsSecret(n.Content[i-1].Value))
+		}
+		expandNode(c, s)
 	}
 	if n.Kind != yaml.ScalarNode || !strings.Contains(n.Value, "$") {
 		return
@@ -276,7 +286,26 @@ func expandNode(n *yaml.Node) {
 	if n.Style == 0 {
 		// An unquoted value is typed by what it expands to, e.g. a port.
 		n.Tag = ""
+		if secret && !keepsText(n) {
+			n.Tag = "!!str"
+		}
 	}
+}
+
+// keepsText is whether a value reads back as it was written once yaml has
+// typed it: 0012345 is the number 5349, and a long one is rounded, which for
+// a secret is another secret. A switch or a null counts as kept, however it
+// is spelled. The value is written as JSON when stored and as yaml when read.
+func keepsText(n *yaml.Node) bool {
+	var v any
+	_ = n.Decode(&v) // a scalar with no tag reads as text at worst
+	switch v.(type) {
+	case nil, bool:
+		return true
+	}
+	asJSON, _ := json.Marshal(v)
+	asYAML, _ := yaml.Marshal(v)
+	return string(asJSON) == n.Value && strings.TrimSpace(string(asYAML)) == n.Value
 }
 
 // lookupEnv resolves VAR or VAR:default. A renamed variable that is unset or
