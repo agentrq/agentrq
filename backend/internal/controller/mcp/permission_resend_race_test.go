@@ -1,0 +1,178 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+)
+
+// raceLink is a connection that runs during as a verdict reaches it, which
+// is while that verdict is in flight, and then reports what during returned.
+type raceLink struct {
+	*fakeLink
+	during func() bool
+}
+
+func (l *raceLink) DeliverVerdict(ctx context.Context, requestID, behavior string) bool {
+	l.fakeLink.DeliverVerdict(ctx, requestID, behavior)
+	return l.during()
+}
+
+// raceServer is an approvalServer that connections can attach to.
+func raceServer(t *testing.T, autoAllowed []string) (*WorkspaceServer, *approvalTelemetry) {
+	ps, rec := approvalServer(t, autoAllowed)
+	ps.bus = eventbus.New()
+	ps.updateMessageMetadata = func(context.Context, int64, int64, any) error { return nil }
+	return ps, rec
+}
+
+// An agent that reconnects and asks again while its answer is still on its way
+// to the old connection is answered on the new one, whichever way the old
+// delivery ends.
+func TestResentWhileItsAnswerIsInFlightIsAnswered(t *testing.T) {
+	ctx := context.Background()
+	const requestID = "req-r"
+	for name, tc := range map[string]struct {
+		allowed []string // tools allowed by rule
+		answer  string   // what the person answers, "" when the rule does
+		reached bool     // whether the old connection took the answer
+		want    string
+	}{
+		"allowed by rule, old connection gone":     {allowed: []string{"Read"}, want: "allow"},
+		"allowed by rule, lost on the old one":     {allowed: []string{"Read"}, reached: true, want: "allow"},
+		"allowed by a person, old connection gone": {answer: "allow", want: "allow"},
+		"denied by a person, old connection gone":  {answer: "deny", want: "deny"},
+		"denied by a person, lost on the old one":  {answer: "deny", reached: true, want: "deny"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ps, rec := raceServer(t, tc.allowed)
+			fresh := attachLink(ps, "sess-2")
+			resent := make(chan struct{})
+			ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+				ps.HandleCustomNotification(ctx, "sess-2", permissionNotification(requestID, "Read"))
+				close(resent)
+				return tc.reached
+			}})
+
+			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification(requestID, "Read"))
+			if tc.answer != "" {
+				if err := ps.SendPermissionVerdict(ctx, 42, requestID, tc.answer); err != nil {
+					t.Errorf("SendPermissionVerdict returned %v, want the answer delivered", err)
+				}
+			}
+			<-resent
+			waitUntilAnswered(t, ps, requestID)
+
+			if _, _, got := fresh.recorded(); !slices.Equal(got, []string{requestID + "=" + tc.want}) {
+				t.Errorf("the new connection got %v, want one %s", got, tc.want)
+			}
+			if n := rec.count("permission_auto_allow") + rec.count("permission_manual_allow") + rec.count("permission_manual_deny"); n != 1 {
+				t.Errorf("one decision was counted %d times (all: %v)", n, rec.snapshot())
+			}
+		})
+	}
+}
+
+// A push stream that opens while the answer is failing for want of one gets the
+// answer: its client keeps its session id, so it never asks again.
+func TestStreamOpenedWhileItsAnswerFailsIsAnswered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reached bool
+		want    int
+	}{
+		"the answer missed the stream":  {reached: false, want: 2},
+		"the answer was taken, is once": {reached: true, want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			ps, _ := raceServer(t, nil)
+			tries := 0
+			link := &raceLink{fakeLink: &fakeLink{id: "sess-1"}}
+			link.during = func() bool {
+				if tries++; tries > 1 {
+					return true
+				}
+				ps.streamOpened(ctx, "sess-1")
+				return tc.reached
+			}
+			ps.AttachAgentLink(link)
+			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-s", "Read"))
+
+			if err := ps.SendPermissionVerdict(ctx, 42, "req-s", "deny"); err != nil {
+				t.Errorf("SendPermissionVerdict returned %v, want the answer delivered", err)
+			}
+			if _, _, got := link.recorded(); len(got) != tc.want {
+				t.Errorf("the connection was sent %v, want %d", got, tc.want)
+			}
+			if got := ps.askedBy("req-s"); got != "" {
+				t.Errorf("the request still waits on %q", got)
+			}
+		})
+	}
+}
+
+// What is held is what a re-send is answered with, though the verdict it
+// arrived during was another: a rule never turns a person's deny into an allow.
+func TestResentDuringARefusedAllowGetsTheHeldDeny(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := raceServer(t, nil)
+	fresh := attachLink(ps, "sess-2")
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-h", "Read"))
+	if ps.SendPermissionVerdict(ctx, 42, "req-h", "deny") == nil {
+		t.Fatal("a deny to a connection that is gone was reported delivered")
+	}
+	if !ps.claimVerdict("req-h", verdictAutomatic) {
+		t.Fatal("could not claim a request nobody is answering")
+	}
+	ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-h", "Read"))
+
+	if err := ps.sendClaimedVerdict(ctx, 42, "req-h", "allow", verdictAutomatic, ""); err != nil {
+		t.Errorf("sendClaimedVerdict returned %v, want the held answer delivered", err)
+	}
+	if _, _, got := fresh.recorded(); !slices.Equal(got, []string{"req-h=deny"}) {
+		t.Errorf("the new connection got %v, want the held deny", got)
+	}
+}
+
+// A re-send can also find its held answer while an allow is about to be refused
+// because of it: the re-send's own delivery is turned away, and the deny would
+// then be nobody's to give.
+func TestReplayTurnedAwayIsGivenByWhoeverHoldsTheClaim(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := raceServer(t, nil)
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-t", "Read"))
+	if ps.SendPermissionVerdict(ctx, 42, "req-t", "deny") == nil {
+		t.Fatal("a deny to a connection that is gone was reported delivered")
+	}
+	link := attachLink(ps, "sess-1")
+	if !ps.claimVerdict("req-t", verdictAutomatic) {
+		t.Fatal("could not claim a request nobody is answering")
+	}
+	if ps.sendVerdict(ctx, 42, "req-t", "deny", verdictReplayed, "") == nil {
+		t.Fatal("two verdicts for one request were delivered at a time")
+	}
+
+	if err := ps.sendClaimedVerdict(ctx, 42, "req-t", "allow", verdictAutomatic, ""); err != nil {
+		t.Errorf("sendClaimedVerdict returned %v, want the held answer delivered", err)
+	}
+	if _, _, got := link.recorded(); !slices.Equal(got, []string{"req-t=deny"}) {
+		t.Errorf("the connection got %v, want the held deny", got)
+	}
+}
+
+// waitUntilAnswered waits for a request to be answered and forgotten.
+func waitUntilAnswered(t *testing.T, ps *WorkspaceServer, requestID string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ps.askedBy(requestID) != ""; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s still waits on %q", requestID, ps.askedBy(requestID))
+		}
+	}
+}

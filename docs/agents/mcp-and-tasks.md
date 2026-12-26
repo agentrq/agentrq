@@ -76,6 +76,11 @@ never opened a push stream: a ping cannot reach that client at all, and a
 client that only POSTs (Antigravity) took the 404 as final. Such a session
 goes after 24 h with no request, the longest idle first past 100 a workspace.
 
+A permission verdict claims its request while it is delivered. An agent that
+comes back meanwhile, by a re-send or a reopened stream, only marks the claim,
+and whoever holds it answers again (`finishVerdict`). Dropping what a claim
+turns away leaves the agent waiting for good.
+
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's
 fetch (Claude Code) at five minutes and by proxies sooner. A call that named a
