@@ -809,3 +809,19 @@ func TestAnsweredAsItIsReplaced(t *testing.T) {
 		})
 	})
 }
+
+// A call read from its card was never asked here. Asked, it is locked like any
+// other, or unlocking it would wait for ever.
+func TestACallReadFromItsCardIsLockedAsItIsAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCards(t)
+		attachLink(c.ps, "one")
+		c.ask("one", bash("r", "ls"))
+		c.ps.endCall(callNamed(c.ps, "r"), callClosed) // as a restart forgets it
+		if c.ps.pendingCall(context.Background(), 42, 701) == nil {
+			t.Fatal("the card was not read")
+		}
+		c.ask("one", bash("r", "ls"))
+		c.want(t, 42, "pending")
+	})
+}

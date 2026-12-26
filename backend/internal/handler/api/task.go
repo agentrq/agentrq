@@ -1050,7 +1050,7 @@ func rfc5987Encode(s string) string {
 
 func (h *handler) sendPermissionVerdict() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		verdict := mapper.FromHTTPRequestToPermissionVerdictEntity(c)
+		verdict := mapper.FromHTTPRequestToSendPermissionVerdictRequestEntity(c)
 		if verdict == nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid request payload"})
 		}

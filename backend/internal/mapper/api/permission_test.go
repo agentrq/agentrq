@@ -14,7 +14,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
-func TestFromHTTPRequestToPermissionVerdictEntity(t *testing.T) {
+func TestFromHTTPRequestToSendPermissionVerdictRequestEntity(t *testing.T) {
 	card := monoflake.ID(77).String()
 	for body, want := range map[string]*entity.PermissionVerdict{
 		`{"messageId":"` + card + `","requestId":"r","behavior":"deny","decidedBy":"guardrail"}`: {
@@ -26,7 +26,7 @@ func TestFromHTTPRequestToPermissionVerdictEntity(t *testing.T) {
 		var got *entity.PermissionVerdict
 		app := fiber.New()
 		app.Post("/tasks/:taskID/permission", func(c fiber.Ctx) error {
-			got = FromHTTPRequestToPermissionVerdictEntity(c)
+			got = FromHTTPRequestToSendPermissionVerdictRequestEntity(c)
 			return nil
 		})
 		req := httptest.NewRequest(http.MethodPost, "/tasks/"+monoflake.ID(42).String()+"/permission", strings.NewReader(body))
