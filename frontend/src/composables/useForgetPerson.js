@@ -188,16 +188,15 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   const takenOver = shown !== null && shown !== person
   if (takenOver) forgetPersonState()
   if (owner !== person) {
-    // Dropping a push subscription is a round trip to the push service: no page
-    // waits on it.
+    // A push subscription is dropped before the new owner is recorded: cut
+    // short, the next load tries again rather than take it for theirs.
     if (owner) {
       forgetStorage(env, { gone: true })
       if (!takenOver) forgetInParts()
-      dropPushSubscription(env)
-      await Promise.all([closeNotifications(env), tellShellToForgetAll(env.bridge)])
+      await Promise.all([closeNotifications(env), dropPushSubscription(env), tellShellToForgetAll(env.bridge)])
     } else if (await Promise.resolve(env.caches?.has(PUSH_LAPSED_CACHE)).catch(() => false)) {
       // Whose it was is no longer known.
-      dropPushSubscription(env)
+      await dropPushSubscription(env)
     }
     // With no owner recorded, the caches may still be an earlier person's.
     const others = (await cachedUsers(env.factory)).filter((id) => id !== person)

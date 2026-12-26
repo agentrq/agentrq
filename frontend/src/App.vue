@@ -1319,6 +1319,8 @@ const hideTooltip = () => {
 
 /** The registration handle, so the tools can be withdrawn on sign-out. */
 let webmcp = null
+/** Whose registration is under way, by `personEpoch`. */
+let offeringFor = null
 
 function installApp() {
   isUserMenuOpen.value = false
@@ -1451,8 +1453,11 @@ const loadUser = async () => {
  * catalogue is simply not registered and nothing else changes.
  */
 async function offerWebMCPTools() {
-  if (webmcp) return
   const epoch = personEpoch()
+  // Registered, or being registered for this person: a second would replace the
+  // first one's handle and leave its tools behind.
+  if (webmcp || offeringFor === epoch) return
+  offeringFor = epoch
   try {
     // The add-ons' calls and tools too, of those that are on.
     const addOns = addOnsOn(user.value)
@@ -1463,6 +1468,8 @@ async function offerWebMCPTools() {
   } catch (err) {
     // An agent-facing extra must never cost the person their interface.
     console.error('Failed to register WebMCP tools:', err)
+  } finally {
+    if (offeringFor === epoch) offeringFor = null
   }
 }
 

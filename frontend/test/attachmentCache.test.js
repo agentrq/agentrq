@@ -289,15 +289,35 @@ describe('serveOpenedAttachment', () => {
   const store = (held) => ({ delete: vi.fn(async () => true), open: vi.fn(async () => ({ match: async () => held })) })
 
   it('answers what the server says, not what is cached', async () => {
-    const caches = store('cached')
-    const fetchImpl = answers({ status: 200 })
-    await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl, caches })).resolves.toEqual({ status: 200 })
-    expect(caches.open).not.toHaveBeenCalled()
+    const served = new Response('new', { status: 200 })
+    const res = await serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(served), caches: store('cached') })
+    expect(res).toBe(served)
+  })
+
+  it('keeps what the server served, for when there is no network', async () => {
+    const put = vi.fn(async () => {})
+    const caches = { open: vi.fn(async () => ({ put })) }
+    const served = () => new Response('pdf', { status: 200, headers: { 'content-length': '3' } })
+    const waitUntil = vi.fn()
+
+    await serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(served()), caches, waitUntil })
+    await serveOpenedAttachment(request, { cacheNames, fetchImpl: answers({ status: 401 }, { ok: true, status: 200 }, served()), caches, waitUntil })
+    await serveOpenedAttachment(request, { cacheNames, fetchImpl: answers({ status: 404 }), caches })
+    await Promise.all(waitUntil.mock.calls.map(([work]) => work))
+
+    expect(put.mock.calls.map(([key]) => key)).toEqual([url, url])
+    expect(caches.open).toHaveBeenCalledWith('attachment-cache')
+  })
+
+  it('stores with nobody to wait on it', async () => {
+    const caches = { open: vi.fn(async () => ({ put: async () => {} })) }
+    const served = new Response('pdf', { status: 200, headers: { 'content-length': '3' } })
+    await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(served), caches })).resolves.toBe(served)
   })
 
   it('renews an aged-out session and asks again', async () => {
     const caches = store()
-    const fetchImpl = answers({ status: 401 }, { ok: true, status: 200 }, { status: 200, again: true })
+    const fetchImpl = answers({ status: 401 }, { ok: true, status: 200 }, { status: 200, again: true, clone: () => ({}) })
     const res = await serveOpenedAttachment(request, { cacheNames, fetchImpl, caches })
     expect(res.again).toBe(true)
     expect(fetchImpl).toHaveBeenNthCalledWith(2, 'https://app.test/base/api/v1/auth/refresh', { method: 'POST', credentials: 'same-origin' })

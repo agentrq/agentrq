@@ -185,7 +185,7 @@ export async function touchCacheEntry({ cacheName, request, response, storage = 
  * An attachment opened by its link, as a page of its own: the server is asked
  * first. It alone knows whether anybody is still signed in, and no app page
  * may have run since a session ended to empty the cache. The cached copy is
- * only for when there is no network.
+ * only for when there is no network, as for a PDF previewed again offline.
  *
  * A navigation renews no session by itself, so an aged-out one is renewed here.
  * A refusal to renew it ends the session, and every cache goes.
@@ -193,15 +193,23 @@ export async function touchCacheEntry({ cacheName, request, response, storage = 
  * @param {Request} request
  * @param {object} deps
  * @param {string[]} deps.cacheNames  the caches that are a person's, the attachments' first
+ * @param {(work: Promise<unknown>) => void} [deps.waitUntil]  keeps the worker
+ *   alive while the answer is stored
  */
-export async function serveOpenedAttachment(request, { cacheNames, fetchImpl = fetch, caches = globalThis.caches }) {
+export async function serveOpenedAttachment(request, { cacheNames, fetchImpl = fetch, caches = globalThis.caches, waitUntil = () => {} }) {
+  const kept = (answer) => {
+    if (answer.status === 200 && withinSizeCap(answer)) {
+      waitUntil(touchCacheEntry({ cacheName: cacheNames[0], request: request.url, response: answer.clone(), storage: caches }));
+    }
+    return answer;
+  };
   let response;
   try {
     response = await fetchImpl(request);
-    if (response.status !== 401) return response;
+    if (response.status !== 401) return kept(response);
     const refreshUrl = `${request.url.split('/api/v1/')[0]}/api/v1/auth/refresh`;
     const refresh = await fetchImpl(refreshUrl, { method: 'POST', credentials: 'same-origin' });
-    if (refresh.ok) return await fetchImpl(request);
+    if (refresh.ok) return kept(await fetchImpl(request));
     if (refresh.status === 401) await Promise.all(cacheNames.map((name) => caches.delete(name)));
     return response;
   } catch {

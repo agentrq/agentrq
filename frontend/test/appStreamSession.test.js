@@ -142,6 +142,16 @@ describe('the shell\'s streams and the session', () => {
     expect(connectWebMCP).toHaveBeenCalledOnce()
   })
 
+  it('does not register them twice when a log out fails while they are registering', async () => {
+    connectWebMCP.mockImplementationOnce(() => new Promise(() => {}))
+    await mount()
+    fetch.mockImplementation(async () => new Response('{}', { status: 500 }))
+
+    await shell.signOut()
+
+    expect(connectWebMCP).toHaveBeenCalledOnce()
+  })
+
   it('keeps no tools that were still registering when the person went', async () => {
     let registered
     connectWebMCP.mockImplementationOnce(() => new Promise((r) => { registered = r }))

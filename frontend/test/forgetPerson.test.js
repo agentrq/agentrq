@@ -271,14 +271,6 @@ describe('somebody else signing in with no sign-out before', () => {
     expect(reset).toHaveBeenCalledOnce()
   })
 
-  it('does not wait on the push service', async () => {
-    const w = world()
-    w.subscription.unsubscribe.mockReturnValue(new Promise(() => {}))
-    await noteSignedIn({ id: 'alice' }, { env: w.env })
-    await noteSignedIn({ id: 'bob' }, { env: w.env })
-    expect(localStorage.getItem(OWNER_KEY)).toBe('bob')
-    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
-  })
 })
 
 describe('push after a session the server ended', () => {
@@ -299,16 +291,16 @@ describe('push after a session the server ended', () => {
   it('is never another person\'s', async () => {
     const w = await lapse()
     await noteSignedIn({ id: 'bob' }, { env: w.env })
-    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
-    await vi.waitFor(() => expect([...w.marks]).toEqual([]))
+    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+    expect([...w.marks]).toEqual([])
   })
 
   it('goes where whose it was is no longer known', async () => {
     const w = await lapse()
     localStorage.clear()
     await noteSignedIn({ id: 'alice' }, { env: w.env })
-    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
-    await vi.waitFor(() => expect([...w.marks]).toEqual([]))
+    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+    expect([...w.marks]).toEqual([])
   })
 })
 
