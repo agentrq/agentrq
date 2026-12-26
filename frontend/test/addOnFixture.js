@@ -84,7 +84,7 @@ export const boards = {
       'boards.maxPerTeam': 'The most boards one team may have. 0 is no cap.',
     },
   },
-  adminPages: [{ id: 'boards', label: 'Boards', icon: 'M4 4h16v16H4z', component: async () => ({ default: BoardAdmin }) }],
+  adminPage: { label: 'Boards', icon: 'M4 4h16v16H4z', component: async () => ({ default: BoardAdmin }) },
   shortcutGroups: [{ scope: 'boards', title: "On a team's boards", shortcuts: [{ id: 'new-board', key: 'b', label: 'New board' }] }],
   triggerTargets: [board],
   // A board's card, listed with a task's issues, and a lane, by its id, with its projects.

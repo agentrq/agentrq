@@ -417,7 +417,7 @@ adminConfig: {
 
 ### A page among the admin's
 
-An add-on may have pages of its own in the admin pages, beside Hooks, Config
+An add-on may have a page of its own in the admin pages, beside Hooks, Config
 and Admins, for what a config block cannot hold, such as a table of rows. The
 server part gives the routes, the web app part the page:
 
@@ -429,12 +429,11 @@ AdminRoutes: func(r fiber.Router) { // under /admin/v1/addons/notes
 ```
 
 ```js
-adminPages: [{
-  id: 'templates', // the page is /admin/templates
-  label: 'Templates', // in the menu, after the server's own
+adminPage: { // at /admin/notes, the add-on's name
+  label: 'Notes', // in the menu, after the server's own
   icon: 'M4 6h16M4 12h16M4 18h16', // the path of a 24 px outline drawing
-  component: () => import('./TemplatesAdminView.vue'),
-}]
+  component: () => import('./NotesAdminView.vue'),
+}
 ```
 
 - Only a signed-in admin reaches the routes, the superadmin or another. A
@@ -445,9 +444,9 @@ adminPages: [{
   the admin.
 - The page draws itself in `components/AdminLayout.vue`, as the server's own
   do. Its calls are relative ones; at a 401 it goes to `/admin/login`.
-- It is in the web app only, and in the menu only while the add-on is on;
-  while it is off the page draws nothing and its routes are not there. An `id`
-  one of the server's pages has opens that page: name yours after the add-on.
+- It is in the web app only, and only while the add-on is on: while it is off
+  it is not in the menu, its address goes to the first admin page, and its
+  routes are not there.
 
 ### Signing people in
 

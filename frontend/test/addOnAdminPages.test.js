@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * An add-on's page among the operator's (addOnFixture.js's adminPages): in
- * the web build at /admin/<id>, in the menu after core's, only while the
+ * An add-on's page among the operator's (addOnFixture.js's adminPage): in
+ * the web build at /admin/<name>, in the menu after core's, only while the
  * server says the add-on is on.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -35,7 +35,7 @@ async function open(path) {
   const Core = { render: () => h(AdminLayout, null, () => 'core') }
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/admin/hooks', component: Core }, { path: '/admin/login', component: { render: () => h('p', 'sign in') } }, ...adminPageRoutes()],
+    routes: [{ path: '/admin', redirect: '/admin/hooks' }, { path: '/admin/hooks', component: Core }, { path: '/admin/login', component: { render: () => h('p', 'sign in') } }, ...adminPageRoutes()],
   })
   await router.push(path)
   const el = document.createElement('div')
@@ -56,12 +56,16 @@ describe("an add-on's page among the operator's", () => {
     expect(links((await open('/admin/hooks')).el)).toEqual(['/admin/hooks', '/admin/config', '/admin/admins', '/admin/boards'])
   })
 
-  it('draws nothing, and is not in the menu, while the add-on is off', async () => {
+  it('goes to the first page, and is not in the menu, while the add-on is off, and opens once it is on', async () => {
+    const on = session
     session = () => new Response(JSON.stringify({ id: '00000000001', role: 'sys_superadmin' }))
     const { el, router } = await open('/admin/boards')
-    expect(router.currentRoute.value.path).toBe('/admin/boards')
-    expect(el.textContent).toBe('')
-    expect(links((await open('/admin/hooks')).el)).toEqual(['/admin/hooks', '/admin/config', '/admin/admins'])
+    expect(router.currentRoute.value.path).toBe('/admin/hooks')
+    expect(links(el)).toEqual(['/admin/hooks', '/admin/config', '/admin/admins'])
+    session = on
+    await router.push('/admin/boards')
+    await settle()
+    expect(el.querySelector('[data-test="board-admin"]')).not.toBeNull()
   })
 
   it('goes to the sign-in when nobody is signed in', async () => {

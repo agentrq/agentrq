@@ -85,8 +85,8 @@
  *   `path` filled from the block; `signIn` shows it at every address a sign-in
  *   finishes at, under its own labels.
  *   Every bundled add-on's, on or off: the admin turns it on there.
- * - `adminPages`: `[{ id, label, icon, component }]`, pages of the operator's,
- *   at `/admin/<id>`, in the web build only, listed after core's in their
+ * - `adminPage`: `{ label, icon, component }`, a page among the operator's,
+ *   at `/admin/<name>`, in the web build only, listed after core's in their
  *   menu while the add-on is on. `icon` is the path of a 24 px outline
  *   drawing, and `component` draws the page in components/AdminLayout.vue, as
  *   core's do. Its calls go to `/admin/v1/addons/<name>`, the server
@@ -116,7 +116,7 @@
  * which holds the bundle and which add-ons are on.
  */
 import inRepo from '../addons/index.js'
-import { addOnIsOn, adminAddOnIsOn, bundledAdminPages, onAddOns, readAdminSession, setRegisteredAddOns, whileOn } from './addOnRegistry'
+import { addOnIsOn, bundledAdminPages, onAddOns, readAdminSession, setRegisteredAddOns, whileOn } from './addOnRegistry'
 import { addShortcutGroups } from './composables/useKeyboardShortcuts'
 import { addPageModes } from './pageModes'
 
@@ -247,17 +247,25 @@ export function adminConfig(all = registeredAddOns()) {
   }
 }
 
-// Nobody signed in goes to the sign-in. When that cannot be read the page
-// opens, and says so itself.
-async function adminSignedIn() {
-  const session = await readAdminSession().catch(() => true)
-  return session ? undefined : '/admin/login'
+// Nobody signed in goes to the sign-in, and with the add-on off everyone to
+// the first page. Asked at each visit and never in a lazy component, which
+// the router keeps: it would draw nothing still once the add-on is on. When
+// it cannot be read the page opens, and says so itself.
+async function enterAdminPage(addOn) {
+  let session
+  try {
+    session = await readAdminSession()
+  } catch {
+    return
+  }
+  if (!session) return '/admin/login'
+  if (!session.addons?.includes(addOn)) return '/admin'
 }
 
-/** Every bundled add-on's pages of the operator's, each drawn only while its add-on is on. */
+/** Every bundled add-on's page of the operator's, open only while its add-on is on. */
 export function adminPageRoutes(all = registeredAddOns()) {
   return bundledAdminPages(all).map(({ to, component, addOn }) => ({
-    path: to, component: whileOn(addOn, component, adminAddOnIsOn), beforeEnter: adminSignedIn, meta: { public: true },
+    path: to, component, beforeEnter: () => enterAdminPage(addOn), meta: { public: true },
   }))
 }
 

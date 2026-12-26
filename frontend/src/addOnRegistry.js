@@ -68,12 +68,12 @@ export async function readAdminSession() {
   return session
 }
 
-/** Whether add-on `name` is on, as last read; true while that is not known. */
-export const adminAddOnIsOn = async (name) => adminOn.value?.includes(name) ?? true
-
-/** Every add-on page of the operator's in the bundle: `[{ to, label, icon, component, addOn }]`. */
+/**
+ * Every add-on's page of the operator's in the bundle: `[{ to, label, icon,
+ * component, addOn }]`. One each, at the add-on's name, so no two share one.
+ */
 export function bundledAdminPages(all = bundle) {
-  return all.flatMap((a) => (a.adminPages ?? []).map(({ id, ...page }) => ({ ...page, to: `/admin/${id}`, addOn: a.name })))
+  return all.filter((a) => a.adminPage).map((a) => ({ ...a.adminPage, to: `/admin/${a.name}`, addOn: a.name }))
 }
 
 /** Those of the add-ons that are on, once read. */
