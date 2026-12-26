@@ -77,9 +77,8 @@ client that only POSTs (Antigravity) took the 404 as final. Such a session
 goes after 24 h with no request, the longest idle first past 100 a workspace.
 
 An agent that comes back while a permission verdict is on its way, by a re-send
-or a reopened stream, waits for that verdict (`awaitVerdict`) and then takes the
-usual path. Never drop it, or the agent waits for good, and never have the
-verdict under way answer for it: its id may be another call's by then.
+or a reopened stream, waits for it (`awaitVerdict`) and gets it if it failed.
+Without the wait it finds nothing held yet, and is never answered.
 
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's
