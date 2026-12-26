@@ -84,7 +84,7 @@ func TestAnApprovalIsNotAudited(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		sessID := connectedServer(t, ps, "agent")
-		fileID(ps, sessID, 42, 0, "req-x")
+		fileID(ps, sessID, 42, 700, "req-x")
 		if err := ps.SendPermissionVerdict(ctx, byExtension(42, "req-x", "deny", "guardrail")); err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +97,7 @@ func TestAnApprovalIsNotAudited(t *testing.T) {
 		ps := permissionServer(t, &replies)
 		ss := namedSession(t, ps, "session-always")
 		ps.allowTool = func(context.Context, string) ([]string, error) { return nil, nil }
-		fileAsked(ps, ss.ID(), 42, 0, agentlink.PermissionRequest{RequestID: "req-a", ToolName: "Bash", InputPreview: `{"command":"go test ./..."}`})
+		fileAsked(ps, ss.ID(), 42, 700, agentlink.PermissionRequest{RequestID: "req-a", ToolName: "Bash", InputPreview: `{"command":"go test ./..."}`})
 		if err := ps.SendPermissionVerdict(ctx, byID(42, "req-a", "allow_always")); err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestAnApprovalIsNotAudited(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		ss := namedSession(t, ps, "session-rule")
-		call := fileID(ps, ss.ID(), 42, 0, "req-r")
+		call := fileID(ps, ss.ID(), 42, 700, "req-r")
 		if err := ps.answerCall(context.Background(), call, byID(42, "req-r", "allow"), verdictAutomatic); err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +142,7 @@ func TestAStopIsNotAudited(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		sessID := connectedServer(t, ps, "claude-code")
-		fileID(ps, sessID, 42, 0, "req-1")
+		fileID(ps, sessID, 42, 700, "req-1")
 		ps.SendCancelNotification(ctx, 42)
 		l.none(t)
 	})

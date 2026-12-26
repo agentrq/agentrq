@@ -564,7 +564,7 @@ func TestSendVerdict_AllowAlwaysWritesEachRuleOnce(t *testing.T) {
 	}
 
 	for _, req := range []struct{ id, tool string }{{"req-read", "Read"}, {"req-glob", "Glob"}, {"req-grep", "Grep"}} {
-		fileAsked(ps, ss.ID(), 0, 0, agentlink.PermissionRequest{RequestID: req.id, ToolName: req.tool})
+		fileAsked(ps, ss.ID(), 42, 700, agentlink.PermissionRequest{RequestID: req.id, ToolName: req.tool})
 		if err := ps.SendPermissionVerdict(context.Background(), byID(42, req.id, "allow_always")); err != nil {
 			t.Fatalf("%s: verdict failed: %v", req.id, err)
 		}
@@ -663,7 +663,7 @@ func TestPush_ToASessionWithNoStream(t *testing.T) {
 
 	ctx := context.Background()
 	ps.SendChannelNotification(ctx, 7, "dropped")
-	fileID(ps, session, 42, 0, "req-1")
+	fileID(ps, session, 42, 700, "req-1")
 	if err := ps.SendPermissionVerdict(ctx, byID(42, "req-1", "allow")); err == nil {
 		t.Fatal("a verdict to a session with no stream was reported delivered")
 	}
@@ -726,8 +726,8 @@ func TestDeliverHeldVerdicts_OnlyThatSessions(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
 	sessID := connectedServer(t, ps, "agent")
-	fileID(ps, sessID, 0, 0, "mine")
-	fileID(ps, "another-session", 0, 0, "theirs")
+	fileID(ps, sessID, 42, 700, "mine")
+	fileID(ps, "another-session", 42, 700, "theirs")
 	callNamed(ps, "mine").answer.Behavior = "deny"
 	callNamed(ps, "theirs").answer.Behavior = "allow"
 

@@ -20,7 +20,7 @@ import (
 // supposed to mean somebody stopped and thought about it.
 func TestExtensionVerdictIsNotCountedAsAManualApproval(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	fileID(ps, "sess-1", 0, 0, "req-x1")
+	fileID(ps, "sess-1", 42, 700, "req-x1")
 
 	_ = ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x1", "allow", "guardrail"))
 
@@ -38,7 +38,7 @@ func TestExtensionVerdictIsNotCountedAsAManualApproval(t *testing.T) {
 // The same for the direction that costs nothing but a tool call.
 func TestExtensionDenialIsCountedAsAnExtensionDenial(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	fileID(ps, "sess-1", 0, 0, "req-x2")
+	fileID(ps, "sess-1", 42, 700, "req-x2")
 
 	_ = ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x2", "deny", "guardrail"))
 
@@ -57,7 +57,7 @@ func TestExtensionDenialIsCountedAsAnExtensionDenial(t *testing.T) {
 // exactly as it did before the field existed.
 func TestVerdictWithNoDeciderIsStillAManualOne(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	fileID(ps, "sess-1", 0, 0, "req-x3")
+	fileID(ps, "sess-1", 42, 700, "req-x3")
 
 	_ = ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x3", "allow", ""))
 
@@ -78,7 +78,7 @@ func TestVerdictWithNoDeciderIsStillAManualOne(t *testing.T) {
 // should be told so, not quietly given something else.
 func TestExtensionCannotWriteAnAutoAllowRule(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	fileAsked(ps, "sess-1", 0, 0, agentlink.PermissionRequest{
+	fileAsked(ps, "sess-1", 42, 700, agentlink.PermissionRequest{
 		RequestID:    "req-x4",
 		ToolName:     "Bash",
 		InputPreview: `{"command":"rm -rf /"}`,
@@ -105,7 +105,7 @@ func TestVerdictFromSomethingThatIsNotAnExtensionNameIsRefused(t *testing.T) {
 	for _, name := range []string{"You", "not a name", "<b>ops</b>", "-leading", "trailing-", "UPPER"} {
 		t.Run(name, func(t *testing.T) {
 			ps, rec := approvalServer(t, nil)
-			fileID(ps, "sess-1", 0, 0, "req-x5")
+			fileID(ps, "sess-1", 42, 700, "req-x5")
 
 			err := ps.SendPermissionVerdict(context.Background(), byExtension(42, "req-x5", "allow", name))
 

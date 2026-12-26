@@ -164,8 +164,8 @@ func TestMarkLeftBehindAnMCPAgent(t *testing.T) {
 	t.Run("its approvals are refused by a Stop", func(t *testing.T) {
 		m := newMoving(t)
 		l := attachLink(m.ps, "sess-1")
-		fileID(m.ps, "sess-1", 42, 0, "req-7")
-		fileID(m.ps, "", 42, 0, "acp1:old:s1:c1")
+		fileID(m.ps, "sess-1", 42, 700, "req-7")
+		fileID(m.ps, "", 42, 700, "acp1:old:s1:c1")
 		o := m.ps.SendCancelNotification(ctx, 42)
 		if _, _, got := l.recorded(); o.Stopped || o.ApprovalsDenied != 1 || !slices.Equal(got, []string{"req-7=deny"}) {
 			t.Fatalf("outcome %+v, verdicts %q; want its one request refused", o, got)
@@ -183,7 +183,7 @@ func TestMarkLeftBehindAnMCPAgent(t *testing.T) {
 
 	t.Run("a verdict it missed is kept for it, not on the card", func(t *testing.T) {
 		m := newMoving(t)
-		fileID(m.ps, "gone", 0, 0, "req-7")
+		fileID(m.ps, "gone", 42, 700, "req-7")
 		if m.ps.SendPermissionVerdict(ctx, byID(42, "req-7", "allow")) == nil || keptAnswer(m.ps, "req-7") != "allow" {
 			t.Fatal("the verdict was not remembered for the session to come back")
 		}
@@ -436,6 +436,9 @@ func TestCardCallOfACardThatIsGone(t *testing.T) {
 	if call, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
 		t.Errorf("filed %+v from no card", call)
 	}
+	if call := m.ps.pendingCall(ctx, 42, 5); call != nil {
+		t.Errorf("%+v waits on no card", call)
+	}
 	m.readErr = errNoDatabase
 	if call, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
 		t.Errorf("filed %+v from an unreadable task", call)
@@ -453,5 +456,14 @@ func TestTakenRequestOfACardThatGoes(t *testing.T) {
 	}
 	if id, behavior := m.ps.TakenRequest(context.Background(), "acp1:new", m.turn, "s1:c1", lsCall, noWait); id != "" || behavior != "" {
 		t.Errorf("took %q, %q from a card that is gone", id, behavior)
+	}
+}
+
+// An answer to a question is not kept when its card cannot be read.
+func TestHoldElicitationAnswerToAnUnreadableTask(t *testing.T) {
+	m := newMoving(t)
+	m.readErr = errNoDatabase
+	if m.ps.HoldElicitationAnswer(context.Background(), 42, "q1", "accept", nil) {
+		t.Error("an answer was kept on a card nobody read")
 	}
 }

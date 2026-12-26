@@ -195,7 +195,7 @@ func TestAutoAllowedViaTaskAllowAllIsNotCountedAsManual(t *testing.T) {
 // The counter still has to work: a verdict a human actually gave is manual.
 func TestHumanVerdictIsCountedAsAManualApproval(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	fileID(ps, "sess-1", 0, 0, "req-3")
+	fileID(ps, "sess-1", 42, 700, "req-3")
 
 	_ = ps.SendPermissionVerdict(context.Background(), byID(42, "req-3", "allow"))
 
@@ -211,7 +211,7 @@ func TestHumanVerdictIsCountedAsAManualApproval(t *testing.T) {
 // A human denial is a denial, and still not an approval of either kind.
 func TestHumanDenialIsCountedAsAManualDenial(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	fileID(ps, "sess-1", 0, 0, "req-4")
+	fileID(ps, "sess-1", 42, 700, "req-4")
 
 	_ = ps.SendPermissionVerdict(context.Background(), byID(42, "req-4", "deny"))
 
@@ -227,7 +227,7 @@ func TestHumanDenialIsCountedAsAManualDenial(t *testing.T) {
 // approval — the automatic ones it licenses are counted as they happen.
 func TestAllowAlwaysIsCountedAsAManualApproval(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	fileAsked(ps, "sess-1", 0, 0, agentlink.PermissionRequest{RequestID: "req-5", ToolName: "Read"})
+	fileAsked(ps, "sess-1", 42, 700, agentlink.PermissionRequest{RequestID: "req-5", ToolName: "Read"})
 
 	_ = ps.SendPermissionVerdict(context.Background(), byID(42, "req-5", "allow_always"))
 
@@ -278,7 +278,7 @@ func TestReplayedVerdictIsNotCountedAgain(t *testing.T) {
 // that is a manual denial, not an automatic one.
 func TestStopRefusingOutstandingRequestsCountsAsManual(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
-	fileID(ps, "sess-1", 42, 0, "req-7")
+	fileID(ps, "sess-1", 42, 700, "req-7")
 
 	// The return value counts refusals actually delivered to an agent, and this
 	// harness has no live session; the verdict is still recorded, which is what

@@ -42,7 +42,7 @@ func (ps *WorkspaceServer) HandlePermissionRequest(ctx context.Context, linkID s
 // it, as a Stop does for the requests a stopped task was waiting on.
 func (ps *WorkspaceServer) ClosePermissionRequest(ctx context.Context, requestID string) {
 	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.p.RequestID == requestID }) {
-		ps.closeCall(ctx, call, callClosed)
+		ps.closeCall(ctx, call)
 	}
 }
 

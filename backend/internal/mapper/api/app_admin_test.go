@@ -25,10 +25,11 @@ func TestAdminsAreRenderedWithBase62IDs(t *testing.T) {
 		got  []byte
 		want string
 	}{
-		"session": {FromAdminSessionToHTTPResponse("00000000001", "sys_superadmin"), `{"id":"00000000001","role":"sys_superadmin"}`},
-		"one":     {FromAppAdminEntityToHTTPResponse(&admin), one},
-		"list":    {FromAppAdminEntitiesToHTTPResponse([]entity.AppAdmin{admin}), `{"admins":[` + one + `]}`},
-		"none":    {FromAppAdminEntitiesToHTTPResponse(nil), `{"admins":[]}`},
+		"session":              {FromAdminSessionToHTTPResponse("00000000001", "sys_superadmin", nil), `{"id":"00000000001","role":"sys_superadmin"}`},
+		"session with add-ons": {FromAdminSessionToHTTPResponse("00000000001", "sys_superadmin", []string{"boards"}), `{"id":"00000000001","role":"sys_superadmin","addons":["boards"]}`},
+		"one":                  {FromAppAdminEntityToHTTPResponse(&admin), one},
+		"list":                 {FromAppAdminEntitiesToHTTPResponse([]entity.AppAdmin{admin}), `{"admins":[` + one + `]}`},
+		"none":                 {FromAppAdminEntitiesToHTTPResponse(nil), `{"admins":[]}`},
 		"provider": {
 			FromAdminOIDCEntityToHTTPResponse(&entity.AdminOIDC{Enabled: true, Name: "N", Issuer: "I", ClientID: "C", HasClientSecret: true, Scopes: "S", Icon: "P"}, []string{"U"}),
 			`{"enabled":true,"name":"N","issuer":"I","clientId":"C","hasClientSecret":true,"scopes":"S","icon":"P","callbackUrls":["U"]}`,

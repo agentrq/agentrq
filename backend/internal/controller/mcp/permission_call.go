@@ -35,7 +35,9 @@ type permissionCall struct {
 	cardID  int64  // its card's message id, 0 for none
 	session string // the connection waiting for the answer
 	asks    int    // how often it was asked, the last time by session
-	end     callEnd
+	// replacedAt is asks as its connection asked something else under its id.
+	replacedAt int
+	end        callEnd
 }
 
 // callEnd is how a call ended.
@@ -44,8 +46,7 @@ type callEnd uint8
 const (
 	callOpen     callEnd = iota
 	callAnswered         // the connection waiting for it has the answer
-	callClosed           // stopped, or withdrawn
-	callReplaced         // its connection asked something else under its id
+	callClosed           // stopped, withdrawn or replaced
 )
 
 // lock waits for whoever has the call; false when gone closes first. A call
@@ -105,6 +106,7 @@ func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.Pe
 		case call == nil && c.p.SameCall(p) && (taskID == 0 || c.taskID == 0 || c.taskID == taskID):
 			call = c
 		case c.session == session:
+			c.replacedAt = c.asks
 			older = append(older, c)
 		}
 	}
@@ -129,6 +131,14 @@ func (ps *WorkspaceServer) waitsOn(c *permissionCall) (session string, asks int)
 	return c.session, c.asks
 }
 
+// replaced reports whether a call's connection asked something else under its id
+// since: it would take an answer for that one's.
+func (ps *WorkspaceServer) replaced(c *permissionCall) bool {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	return c.replacedAt != 0 && c.replacedAt == c.asks
+}
+
 // cardPlace is a call's task and card, 0 for one it has not.
 func (ps *WorkspaceServer) cardPlace(c *permissionCall) (taskID, cardID int64) {
 	ps.callsMu.Lock()
@@ -140,6 +150,15 @@ func (ps *WorkspaceServer) placeCall(c *permissionCall, taskID, cardID int64) {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	c.taskID, c.cardID = taskID, cardID
+}
+
+// awaitPosting waits for the calls that which picks and that have no card yet:
+// one may be posting it.
+func (ps *WorkspaceServer) awaitPosting(which func(*permissionCall) bool) {
+	for _, c := range ps.callsWhere(func(c *permissionCall) bool { return c.cardID == 0 && which(c) }) {
+		c.lock(nil)
+		c.unlock()
+	}
 }
 
 // endCall forgets a call, whose card must say so by now: a call this server does
@@ -185,7 +204,8 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity) (anew bool) {
 	call, ask, older := ps.fileCall(sessionID, taskID, p)
 	for _, c := range older {
-		ps.closeCall(ctx, c, callReplaced)
+		// Even as the connection ends: its card would stay open for good.
+		ps.closeCall(context.WithoutCancel(ctx), c)
 	}
 	if ask > 1 {
 		zlog.Info().Str("request_id", p.RequestID).Str("session_id", sessionID).Msg("permission request asked again; its answer goes to the new session")
@@ -195,7 +215,7 @@ func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, tas
 	switch _, asks := ps.waitsOn(call); {
 	case asks != ask: // asked once more since, and that one goes on
 	case call.end == callClosed:
-		anew = true
+		anew = !ps.replaced(call)
 	case call.end != callOpen:
 	case call.answer.Behavior != "":
 		_ = ps.giveAnswer(ctx, call)
@@ -299,6 +319,9 @@ func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCal
 func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall) error {
 	behavior := verdictFor(call.answer.Behavior)
 	had, asks, ok := ps.hand(ctx, call, behavior, "")
+	if !ok && ps.replaced(call) {
+		return errAnswered(call)
+	}
 	taskID, _ := ps.cardPlace(call)
 	// A turn on its way to another connection, maybe on another server, reads
 	// the answer off the card.
@@ -347,6 +370,9 @@ func (ps *WorkspaceServer) hand(ctx context.Context, call *permissionCall, behav
 	native := nativeRequest(call.p.RequestID)
 	for {
 		session, asks = ps.waitsOn(call)
+		if ps.replaced(call) {
+			return "", asks, false
+		}
 		// Each asking of a native agent is a question of its own that needs an
 		// answer; an MCP agent's goes by the id, and it has that one.
 		if session == had && had != "" && !native {
@@ -365,8 +391,8 @@ func (ps *WorkspaceServer) hand(ctx context.Context, call *permissionCall, behav
 func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall, v entity.PermissionVerdict, origin verdictOrigin) error {
 	call.lock(nil)
 	defer call.unlock()
-	if call.end != callOpen {
-		return fmt.Errorf("request already answered (expired): %s", call.p.RequestID)
+	if call.end != callOpen || ps.replaced(call) {
+		return errAnswered(call)
 	}
 	// An answer the agent has not got yet stands: neither allow-all nor an
 	// extension may turn a person's deny into an allow.
@@ -438,7 +464,7 @@ func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall
 // closeCall ends a call nobody answers any more: its card and its row say
 // cancelled, and an answer kept for its agent goes with it. It waits for a
 // delivery under way.
-func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall, end callEnd) {
+func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall) {
 	call.lock(nil)
 	defer call.unlock()
 	if call.end != callOpen {
@@ -450,7 +476,7 @@ func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall, 
 	if call.row != 0 {
 		ps.markRow(ctx, call.row, "cancelled")
 	}
-	ps.endCall(call, end)
+	ps.endCall(call, callClosed)
 }
 
 // recheckAllowAll answers a call that waits, when allow-all is on for its task
@@ -513,6 +539,10 @@ func errExpired(v entity.PermissionVerdict) error {
 	return fmt.Errorf("unknown request ID (expired): %s", v.RequestID)
 }
 
+func errAnswered(c *permissionCall) error {
+	return fmt.Errorf("request already answered (expired): %s", c.p.RequestID)
+}
+
 // answeredCall is the open call a verdict is for: the one of the card it names.
 // An older client names only the request id, which is enough while the task has
 // one card with it.
@@ -520,11 +550,7 @@ func (ps *WorkspaceServer) answeredCall(ctx context.Context, v entity.Permission
 	if v.CardID == 0 {
 		return ps.callByRequestID(ctx, v)
 	}
-	// One without a card may be posting this very one.
-	for _, c := range ps.callsWhere(func(c *permissionCall) bool { return c.cardID == 0 && c.taskID == v.TaskID }) {
-		c.lock(nil)
-		c.unlock()
-	}
+	ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == v.TaskID })
 	if found := ps.callsWhere(func(c *permissionCall) bool { return c.cardID == v.CardID && c.taskID == v.TaskID }); len(found) > 0 {
 		return found[0], nil
 	}
@@ -542,8 +568,10 @@ func (ps *WorkspaceServer) callByRequestID(ctx context.Context, v entity.Permiss
 			return nil, fmt.Errorf("could not read a verdict's task: %w", err)
 		}
 	}
+	ps.awaitPosting(func(c *permissionCall) bool { return c.p.RequestID == v.RequestID })
+	// One with no card was shown to nobody, so no answer is for it.
 	open := ps.callsWhere(func(c *permissionCall) bool {
-		return c.p.RequestID == v.RequestID && (taskID == 0 || c.taskID == 0 || c.taskID == taskID)
+		return c.p.RequestID == v.RequestID && c.cardID != 0 && (taskID == 0 || c.taskID == taskID)
 	})
 	switch len(open) {
 	case 0:
@@ -555,9 +583,6 @@ func (ps *WorkspaceServer) callByRequestID(ctx context.Context, v entity.Permiss
 		}
 		return ps.movingCall(ctx, v, func(_ entity.Message, c cardMetadata) bool { return c.RequestID == v.RequestID })
 	case 1:
-		// Its card is in the task once whoever asks is done.
-		open[0].lock(nil)
-		open[0].unlock()
 		taskID, _ = ps.cardPlace(open[0])
 		return open[0], ps.oneCard(ctx, taskID, v.RequestID)
 	}
@@ -567,9 +592,6 @@ func (ps *WorkspaceServer) callByRequestID(ctx context.Context, v entity.Permiss
 // oneCard is ErrAnswerOnCard when a task has several cards with a request id,
 // answered ones too: the answer may be for one of those.
 func (ps *WorkspaceServer) oneCard(ctx context.Context, taskID int64, requestID string) error {
-	if taskID == 0 {
-		return nil // no card
-	}
 	t, err := ps.getTask(ctx, taskID)
 	if errors.Is(err, entity.ErrNotFound) {
 		return nil
