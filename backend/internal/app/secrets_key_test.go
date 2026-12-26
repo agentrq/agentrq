@@ -7,7 +7,9 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/rekey"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
@@ -166,6 +169,137 @@ func TestAKeyOfItsOwnIsNotWarnedAbout(t *testing.T) {
 				if b.PublishedEncryptionKey {
 					t.Errorf("the admin page is told %s's key is published", b.Key)
 				}
+			}
+		})
+	}
+}
+
+// A server from before its config was stored, whose own key no longer reaches
+// it, is not started on the built-in one: its config would be stored under
+// another key than the rest. With its key back it starts.
+func TestAServerThatLostItsKeyIsRefused(t *testing.T) {
+	ctx := context.Background()
+	for database, use := range configDatabases(t) {
+		t.Run(database, func(t *testing.T) {
+			freshEnv(t)
+			use(t)
+			own := ownKey(t)
+			db, err := openMigratedDatabase(bundledConfig(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			token, nonce, err := security.Encrypt("a-slack-token", own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range []any{
+				&model.Workspace{ID: 1, UserID: 1, Name: "w"},
+				&model.SlackWorkspaceLink{WorkspaceID: 1, AccessToken: token, TokenNonce: nonce},
+			} {
+				if err := db.Conn(ctx).Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			defer db.Close(ctx)
+
+			noKey["empty"](t)
+			if cfg, err := Load(bundledConfig(t)); !errors.Is(err, rekey.ErrKeyLost) {
+				if err == nil {
+					cfg.DB.Close(ctx)
+				}
+				t.Fatalf("started without its key: %v", err)
+			}
+			var stored int64
+			if err := db.Conn(ctx).Model(&model.AppConfiguration{}).Count(&stored).Error; err != nil || stored != 0 {
+				t.Errorf("the refused start stored %d blocks, %v", stored, err)
+			}
+			t.Setenv(newKeyEnv, own)
+			cfg, err := Load(bundledConfig(t))
+			if err != nil {
+				t.Fatalf("with its key back: %v", err)
+			}
+			cfg.DB.Close(ctx)
+		})
+	}
+}
+
+// setup.sh writes a key a new server starts with, and leaves alone what a
+// server that has stored data runs with.
+func TestSetupScriptsKey(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	script, err := filepath.Abs("../../../scripts/setup.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// It gives the storage folder to the image's user, where it may.
+	bin := t.TempDir()
+	for _, name := range []string{"chown", "sudo"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const (
+		made    = "a new key"
+		example = "CHANGE-ME-EXACTLY-32-BYTES-LONG!"
+		own     = "a-key-of-this-test-servers-own-x"
+	)
+	for name, c := range map[string]struct {
+		env    string // none is no .env
+		answer string // to whether a server has stored data; none when it is not asked
+		want   string
+	}{
+		"no .env":                        {"", "\n", made},
+		"no .env, data in a volume":      {"", "y", ""},
+		"a key of its own":               {newKeyEnv + "=" + own, "", own},
+		"the old name":                   {oldKeyEnv + "=" + own, "", own},
+		"a comment after it":             {newKeyEnv + "=" + own + " # keep", "", own},
+		"in quotes":                      {newKeyEnv + `="` + own + `"`, "", `"` + own + `"`},
+		"exported, with spaces":          {"  export " + newKeyEnv + " = " + own + "\r", "", own},
+		"empty quotes over the old name": {newKeyEnv + `=""` + "\n" + oldKeyEnv + "=" + own, "", own},
+		"empty, no data":                 {newKeyEnv + "=", "n", made},
+		"empty quotes, no data":          {newKeyEnv + "='' # none", "n", made},
+		"only a comment, no data":        {newKeyEnv + "= # openssl rand -hex 16", "n", made},
+		"empty, a server has run":        {newKeyEnv + "=", "\n", ""},
+		"an example, no data":            {newKeyEnv + "=" + example, "n", made},
+		"an example, a server has run":   {newKeyEnv + "=" + example, "\n", example},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			// The client id and secret, then no Slack and no Postgres.
+			answers := "\n\nnn" + c.answer
+			if c.env != "" {
+				answers = "y" + answers // overwrite it
+				if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(c.env+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command(bash, script, "local")
+			cmd.Dir, cmd.Stdin = dir, strings.NewReader(answers)
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, ".env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := regexp.MustCompile(`(?m)^` + newKeyEnv + `=(.*)$`).FindStringSubmatch(string(b))
+			if got == nil {
+				t.Fatal("no key line")
+			}
+			if c.want == made {
+				if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(got[1]) {
+					t.Errorf("no new key, %d characters", len(got[1]))
+				}
+			} else if got[1] != c.want {
+				t.Errorf("wrote %q, want %q", got[1], c.want)
+			}
+			if got[1] != "" && strings.Contains(string(out), got[1]) {
+				t.Error("it printed the key")
 			}
 		})
 	}

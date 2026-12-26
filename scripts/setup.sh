@@ -32,10 +32,16 @@ echo -e "${YELLOW}Setting up for: $ENV_TYPE environment${NC}"
 echo ""
 
 # A setting as the .env there is now has it, in any of the forms a shell or
-# Compose reads: indented, exported, NAME = value or NAME: value. Empty without
-# one.
+# Compose reads: indented, exported, NAME = value or NAME: value, with a comment
+# after it. Empty without one, or with nothing between quotes.
 env_value() {
-    [ -f .env ] && sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:][[:space:]]*//p" .env | tr -d '\r' | tail -n 1
+    [ -f .env ] && tr -d '\r' < .env | sed -nE "/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:]/{
+        /[=:][[:space:]]*[\"']/!s/[[:space:]]+#.*//
+        s/^[^=:]*[=:][[:space:]]*//
+        s/^(\"\"|'')([[:space:]].*)?\$//
+        s/[[:space:]]+\$//
+        p
+    }" | tail -n 1
 }
 
 # Check if .env already exists
@@ -139,23 +145,25 @@ fi
 TOKEN_KEY=$(env_value AGENTRQ_SECRETS_ENCRYPTION_KEY || true)
 [ -n "$TOKEN_KEY" ] || TOKEN_KEY=$(env_value AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY || true)
 OTHER_KEY=$(env_value AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY || true)
-if [ -z "$TOKEN_KEY" ]; then
+# An example from a guide is no key of one's own: a new server does not start on
+# it either, and one that has stored data with it needs it.
+if [ -z "$TOKEN_KEY" ] || [[ "$TOKEN_KEY" == *CHANGE-ME* ]]; then
     # Always asked: data in a volume or at another path cannot be seen from
     # here. What Enter answers follows what can.
     echo ""
     if [ -f .env ] || [ -e storage ] || [ -e _storage ] || [ "$USE_POSTGRES" = "true" ]; then
-        read -p "No encryption key is set here. Has a server already stored data? (Y/n) " -n 1 -r
+        read -p "No encryption key of your own is set here. Has a server already stored data? (Y/n) " -n 1 -r
         echo
-        KEEP_BUILT_IN=y
-        if [[ $REPLY =~ ^[Nn]$ ]]; then KEEP_BUILT_IN=n; fi
+        KEEP_KEY=y
+        if [[ $REPLY =~ ^[Nn]$ ]]; then KEEP_KEY=n; fi
     else
-        read -p "No encryption key is set here. Has a server already stored data, say in a Docker volume? (y/N) " -n 1 -r
+        read -p "No encryption key of your own is set here. Has a server already stored data, say in a Docker volume? (y/N) " -n 1 -r
         echo
-        KEEP_BUILT_IN=n
-        if [[ $REPLY =~ ^[Yy]$ ]]; then KEEP_BUILT_IN=y; fi
+        KEEP_KEY=n
+        if [[ $REPLY =~ ^[Yy]$ ]]; then KEEP_KEY=y; fi
     fi
-    if [ "$KEEP_BUILT_IN" = y ]; then
-        echo -e "${YELLOW}⚠  Leaving the key empty, as that server needs. To give it a key of its own, see docs/ENCRYPTION_KEY.md${NC}"
+    if [ "$KEEP_KEY" = y ]; then
+        echo -e "${YELLOW}⚠  Leaving the key as it is, as that server needs. To give it a key of its own, see docs/ENCRYPTION_KEY.md${NC}"
     else
         TOKEN_KEY=$(openssl rand -hex 16)  # 32 bytes
     fi
