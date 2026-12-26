@@ -133,8 +133,9 @@ docker compose logs agentrq | grep -i "memory\|OOM"
 
 **Cause**: it is blank, or an example from a guide
 
-**Solution**: make one with `openssl rand -hex 32`, set it in `.env`, and start
-the server again
+**Solution**: make one with `openssl rand -hex 32`, set it in `.env`, and run
+`docker compose up -d`. `docker restart` and `docker compose restart` do not read
+`.env` again
 
 **Error**: a server that has run before logs `Replace auth.apiJwtSecret` or
 `auth.mcpJwtSecret` at every start

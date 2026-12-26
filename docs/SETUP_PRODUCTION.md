@@ -466,7 +466,8 @@ set two of them at the first start and is not read again:
 - **Api jwt secret** signs the sessions of people.
 - **Mcp jwt secret** signs what agents and MCP clients hold.
 
-To replace one, or both at once:
+To replace one, or both at once (if the admin pages are closed, set
+`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` to a token of your own and restart first):
 
 1. Open `/admin/config`, under Auth, and press **Generate** beside it.
 2. Save, with a reason.
@@ -478,7 +479,7 @@ To replace one, or both at once:
 | Admins | Nothing to do | Nothing to do |
 | Machines (`agentrqd`) | Nothing to do | Nothing to do: they reconnect by themselves |
 | Agents, the supervisor's too | Nothing to do | Start each one again, from its workspace or with **Restart this session** on the machine's page. **Restart daemon** does not bring them back |
-| MCP clients that signed in | Nothing to do | Sign in again |
+| MCP clients that signed in | Nothing to do | Sign in again. If the client is refused with `invalid redirect_uri`, as hosted ones are, remove it there and add it again |
 | MCP clients and scripts with a workspace token in their config | Nothing to do | Put a new token there, from the workspace |
 
 A rollback of the config never brings back a secret that is blank or from a

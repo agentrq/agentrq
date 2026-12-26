@@ -27,6 +27,6 @@ func warnJWTSecrets(cfg Config) {
 		return
 	}
 	zlog.Error().Strs("settings", replace).Msg("Replace " + strings.Join(replace, " and ") + ": a blank secret, or an example from a guide, does not count as one of your own. " +
-		"Use Generate at /admin/config, under Auth, save, and restart the server. " +
+		"Use Generate at /admin/config, under Auth, save, and restart the server. If the admin pages are closed, set AGENTRQ_AUTH_ROOT_ACCESS_TOKEN first. " +
 		"Who signs in or connects again after that: https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#replace-a-secret")
 }

@@ -212,3 +212,41 @@ func TestOnlyTheSecretsThatHaveToBeTheOperatorsOwnAreChecked(t *testing.T) {
 		t.Error("a mask counts as an example, so a save that keeps a secret would be refused")
 	}
 }
+
+// An earlier release stored a blank secret and refused to start. Once the
+// operator sets one, the server starts; a secret that is stored stays.
+func TestASecretThatWasNeverSetIsTakenFromTheEnv(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stored [2]any
+		yaml   string
+		want   [2]string
+	}{
+		"both blank":              {[2]any{"", ""}, secretsYAML("own-1", "own-2"), [2]string{"own-1", "own-2"}},
+		"both null":               {[2]any{nil, nil}, secretsYAML("own-1", "own-2"), [2]string{"own-1", "own-2"}},
+		"one blank":               {[2]any{"stored", ""}, secretsYAML("own-1", "own-2"), [2]string{"stored", "own-2"}},
+		"an example stays":        {[2]any{example, example}, secretsYAML("own-1", "own-2"), [2]string{example, example}},
+		"spaces, which it ran on": {[2]any{" ", " "}, secretsYAML("own-1", "own-2"), [2]string{" ", " "}},
+		"never an example's":      {[2]any{"", ""}, secretsYAML(example, example), [2]string{"", ""}},
+		"nor nothing":             {[2]any{"", ""}, "auth:\n  apiJwtSecret:\n  mcpJwtSecret:\n  allowedRedirectDomains: \"\"\n", [2]string{"", ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testDB(t)
+			c := newTestController(t, db, testBase(t, tc.yaml), nil).(*controller)
+			row := c.row("auth", map[string]any{"apiJwtSecret": tc.stored[0], "mcpJwtSecret": tc.stored[1], "allowedRedirectDomains": ""})
+			if err := db.Create(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Load(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			_, stored, err := c.stored(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			block, _ := decodeObject(stored["auth"])
+			if got := [2]string{fmt.Sprint(block["apiJwtSecret"]), fmt.Sprint(block["mcpJwtSecret"])}; got != tc.want {
+				t.Errorf("stored %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

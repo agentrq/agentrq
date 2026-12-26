@@ -314,6 +314,7 @@ func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration
 			aside[key] = kept
 		}
 		blocks[key] = reconcile(was[key], yaml[key])
+		fillUnsetSecrets(key, blocks[key], yaml[key])
 	}
 	moved, skipped := c.adoptAll(blocks, aside, was, yaml, state)
 	refused, mayHold := c.judge(blocks, state)

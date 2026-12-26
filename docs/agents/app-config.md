@@ -30,7 +30,9 @@
 - **A new server refuses an example or blank JWT secret; one that has run only
   says so** (`own_secrets.go`), or everybody is locked out. New means no config
   row, account or workspace: before v0.16.0 no config was stored. It is asked
-  before `Change` writes anything, or a second start would pass. A secret
+  before `Change` writes anything, or a second start would pass. A blank stored
+  one takes the env var's (`fillUnsetSecrets`): older releases stored it, then
+  refused to start for good. A secret
   shown in a guide or script joins `publishedJWTSecrets`.
 - **A new block or setting needs no admin page work**: it is seeded and shows
   on `/admin/config`, whose forms are built from the stored JSON. A new

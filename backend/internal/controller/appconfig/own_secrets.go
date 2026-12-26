@@ -83,6 +83,17 @@ func (c *controller) checkNewServer(ctx context.Context) error {
 	return nil
 }
 
+// fillUnsetSecrets takes yaml's secret where none is stored. No server ran on
+// that: releases before v0.29.0 stored a blank one and then refused to start,
+// and would go on refusing once the operator set it.
+func fillUnsetSecrets(key string, block, yaml map[string]any) {
+	for _, field := range ownSecrets[key] {
+		if v, ok := block[field]; ok && (v == nil || v == "") && security.UsableJWTSecret(fmt.Sprint(yaml[field])) && yaml[field] != nil {
+			block[field] = yaml[field]
+		}
+	}
+}
+
 // checkSentSecrets refuses a save of the block key that sets a secret to a
 // value that is not the operator's own. One sent back masked, or left out,
 // stays as it is stored, whatever that is.
