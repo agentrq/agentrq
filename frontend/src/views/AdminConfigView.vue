@@ -288,6 +288,11 @@ const publishedKey = computed(() => blocks.value?.find((b) => b.key === AUTH)?.p
 /** Those this instance made anew at its start. */
 const renewed = computed(() => (blocks.value?.find((b) => b.key === AUTH)?.secretsRenewed ?? []).filter((s) => s in SECRETS))
 
+// A reason goes with the edits it is for: saved, cancelled, or put back by hand.
+watch(() => blocks.value && navTabs.value, (tabs) => {
+  for (const t of tabs) if (!t.dirty) delete reasons[t.id]
+})
+
 const unsaved = computed(() => navTabs.value.some((t) => t.dirty))
 
 const current = computed(() => {
@@ -347,7 +352,6 @@ async function showRefusal(key) {
 
 function reset(key) {
   drafts[key] = copy(stored(key))
-  delete reasons[key]
   error.value = ''
   forgetRefusal(key)
 }
@@ -398,10 +402,7 @@ async function load() {
     if (error.value) blocks.value = []
     return
   }
-  for (const b of list) {
-    drafts[b.key] = copy(b.value)
-    delete reasons[b.key]
-  }
+  for (const b of list) drafts[b.key] = copy(b.value)
   refusal.value = null
   blocks.value = list
   appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
@@ -415,7 +416,6 @@ async function save(key) {
   forgetRefusal(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reasons[key], revision))
   if (!saved) return showRefusal(key)
-  delete reasons[key]
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls

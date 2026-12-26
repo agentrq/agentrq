@@ -164,6 +164,17 @@ describe('the reason beside Save', () => {
     expect(seen).toHaveLength(1)
   })
 
+  it('goes with an edit put back by hand', async () => {
+    const { el, seen } = await editSmtp({ [SMTP]: [saved] })
+    await type(q(el, 'config-reason'), 'new relay')
+    await type(q(el, 'config-smtp.host'), 'mail')
+    expect(q(el, 'config-reason')).toBeNull()
+    await type(q(el, 'config-smtp.host'), 'mail2')
+    expect(q(el, 'config-reason').value).toBe('')
+    await click(q(el, 'config-save'))
+    expect(seen[0].body).toEqual({ value: { host: 'mail2' } })
+  })
+
   it('stays with the edits of its own tab', async () => {
     const { el, seen } = await editSmtp({ [`PUT ${CONFIGS}/app`]: [[{ key: 'app', value: { port: 2 } }]] })
     await type(q(el, 'config-reason'), 'new relay')
@@ -225,6 +236,11 @@ describe('the reason beside Save', () => {
     }
     expect(q(el, 'config-reason')).toBeNull()
     await change()
+    await type(q(el, 'config-reason'), 'we bought one')
+    q(el, 'license-edition-agplv3').querySelector('input').click()
+    await nextTick()
+    await change()
+    expect(q(el, 'config-reason').value, 'put back by hand').toBe('')
     await type(q(el, 'config-reason'), 'we bought one')
     await click(q(el, 'license-cancel'))
     await change()

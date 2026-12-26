@@ -65,7 +65,7 @@
  * The license the server runs under: an edition, with a key for a licensed
  * one, and how that key stands now. A save takes effect at once.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ConfigReasonField from './ConfigReasonField.vue'
 import LicenseStatusNote from './LicenseStatusNote.vue'
@@ -151,11 +151,12 @@ function type(text) {
 
 const needsKey = computed(() => edition.value !== 'agplv3')
 const changed = computed(() => edition.value !== stored.value.edition || (needsKey.value && key.value !== stored.value.key))
+// A reason goes with the change it is for: saved, cancelled, or put back by hand.
+watch(changed, (now) => { if (!now) reason.value = '' })
 
 function cancel() {
   edition.value = stored.value.edition
   key.value = stored.value.key
-  reason.value = ''
   error.value = ''
 }
 
@@ -171,7 +172,6 @@ async function save() {
   try {
     const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? key.value : '' }, reason.value)
     if (saved === null) return router.replace('/admin/login')
-    reason.value = ''
     stored.value = { edition: saved.value?.edition || 'agplv3', key: saved.value?.key || '' }
     // The key typed is now the stored one, which only its mask stands for.
     key.value = stored.value.key
