@@ -17,10 +17,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/appconfigs"
@@ -111,6 +113,9 @@ type (
 		check  func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
 		adopts []Adoption
+		// addOnsOn are the blocks of the add-ons the server runs with, once
+		// AddOnsOn says.
+		addOnsOn atomic.Pointer[[]string]
 		// checkAddOn is Params.CheckAddOn.
 		checkAddOn func(string, config.Service) error
 
@@ -147,7 +152,7 @@ func (c *controller) yamlBlock(key string) (map[string]any, error) {
 func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	var logs []func()
 	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) (changed []model.AppConfiguration, err error) {
-		changed, logs, err = c.upToDate(rows)
+		changed, logs, err = c.upToDate(ctx, rows)
 		return changed, err
 	})
 	if err != nil {
@@ -168,7 +173,7 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 // yaml's. A stored one takes the settings added to yaml since. Those removed
 // are set aside, for an add-on that adopts them, and stay in the row, unread,
 // for an older release run again: one missing there it takes from env vars.
-func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfiguration, []func(), error) {
+func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration) ([]model.AppConfiguration, []func(), error) {
 	stored, err := c.decrypt(rows)
 	if err != nil {
 		return nil, nil, err
@@ -223,8 +228,8 @@ func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfigu
 	}
 	for _, a := range moved {
 		logs = append(logs, func() {
-			zlog.Info().Str("block", a.Block).Str("setting", strings.Join(a.To, ".")).Str("from", a.FromBlock+"."+strings.Join(a.From, ".")).
-				Msg("config: the add-on's block took a setting over")
+			audit.SuccessFromContext(ctx, audit.AdminConfigAdopt).Str("block", a.Block).Str("setting", strings.Join(a.To, ".")).
+				Str("from", a.FromBlock+"."+strings.Join(a.From, ".")).Msg("config: the add-on's block took a setting over")
 		})
 	}
 	for setting, err := range skipped {
@@ -349,7 +354,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 // it stands for, so the page shows the address in effect, and a save of the
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
-	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
+	out := entity.AppConfiguration{TakenOver: c.takenOver(key), Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
 	if key != "app" || c.defURL == nil {
 		return out
 	}

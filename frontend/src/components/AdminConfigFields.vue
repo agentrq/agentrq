@@ -161,6 +161,8 @@ const props = defineProps({
   path: { type: String, required: true },
   // Only these settings, in this order: one section of the block.
   only: { type: Array, default: null },
+  // The block's settings an add-on that is on has taken over.
+  takenOver: { type: Array, default: () => [] },
 })
 
 // The secret fields shown in the clear, by path, so a tab's are its own.
@@ -245,12 +247,16 @@ const orderedKeys = computed(() => {
 
 /**
  * The first sign-in provider setting, which the notice that they move to
- * AgentRQ Pro goes above while the stored block has a provider set.
+ * AgentRQ Pro goes above while the stored block has a provider set that no
+ * add-on has taken over.
  */
 const signInMovesAbove = computed(() => {
   if (props.path !== 'auth') return ''
   const { google, github, oauth2Providers } = props.original
-  if (!google?.clientId && !github?.clientId && !oauth2Providers?.length) return ''
+  const taken = (path) => props.takenOver.some((p) => `${path}.`.startsWith(`${p}.`))
+  const left = (google?.clientId && !taken('google.clientId')) || (github?.clientId && !taken('github.clientId')) ||
+    (oauth2Providers?.length && !taken('oauth2Providers'))
+  if (!left) return ''
   return orderedKeys.value.find((k) => ['google', 'github', 'oauth2Providers'].includes(k))
 })
 

@@ -1169,6 +1169,66 @@ func TestAddOnsOnTwiceTakesNoLock(t *testing.T) {
 	}
 }
 
+// The page is told what an add-on the server runs with has taken over, and a
+// start says so in the audit trail, with no value; a source that does not
+// exist is not reported as left.
+func TestWhatIsTakenOverIsShownAndAudited(t *testing.T) {
+	ctx := context.Background()
+	var log bytes.Buffer
+	old := zlog.Logger
+	zlog.Logger = zerolog.New(&log)
+	t.Cleanup(func() { zlog.Logger = old })
+	db := testDB(t)
+	c := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, c)
+	for _, want := range []string{`"audit":1`, `"action":"admin.config.adopt"`, `"actor":"system"`, `"block":"authn"`, `"setting":"google"`, `"from":"auth.google"`} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("the log lacks %s: %s", want, &log)
+		}
+	}
+	for _, line := range strings.Split(log.String(), "\n") {
+		if strings.Contains(line, `"audit":1`) && strings.Contains(line, "yaml") {
+			t.Errorf("the line has a value: %s", line)
+		}
+	}
+	taken := func() string {
+		t.Helper()
+		blocks, err := c.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, b := range blocks {
+			for _, p := range b.TakenOver {
+				out = append(out, b.Key+"."+p)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	for _, tc := range []struct {
+		on   []string
+		want string
+	}{{nil, ""}, {[]string{"other"}, ""}, {[]string{"authn"}, "auth.google"}} {
+		if tc.on != nil {
+			if err := c.AddOnsOn(ctx, tc.on); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := taken(); got != tc.want {
+			t.Errorf("with %v on: %q, want %q", tc.on, got, tc.want)
+		}
+	}
+
+	log.Reset()
+	gone := adopting(t, testDB(t), withoutGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, gone)
+	mustSave(t, gone, "authn", `{"google":{"clientId":"mine"}}`)
+	mustLoad(t, gone)
+	if strings.Contains(log.String(), errOwnValue.Error()) {
+		t.Errorf("no source, yet the log has %s", &log)
+	}
+}
+
 func TestWithDropped(t *testing.T) {
 	const old, yaml = `{"g":{"a":1,"gone":2},"h":{"a":1},"gone":3}`, `{"g":{"a":0},"h":{"a":0}}`
 	for sent, want := range map[string]string{

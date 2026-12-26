@@ -196,7 +196,7 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 			// but for the source's own, from an env var changed since.
 			if cur, stored := at(was[block], a.To); st.Own || stored && !same(fit(cur, def), untouched) && (known || !ok || !same(fit(cur, def), fit(src, def))) {
 				keep = true
-				if !known && !st.Own {
+				if ok && !known && !st.Own {
 					skipped[a.setting()] = errOwnValue
 				}
 			}
@@ -289,6 +289,7 @@ func leftOut(v, def any) map[string]any {
 // AddOnsOn makes the settings the add-ons reading blocks took over their own,
 // but for those they refused and have run without.
 func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
+	c.addOnsOn.Store(&blocks)
 	on := slices.DeleteFunc(slices.Clone(c.adopts), func(a Adoption) bool { return !slices.Contains(blocks, a.Block) })
 	if len(on) == 0 {
 		return nil
@@ -338,6 +339,21 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 		return err
 	}
 	return c.repo.Change(ctx, own)
+}
+
+// takenOver are the settings of the block key that an add-on the server runs
+// with has taken over, a dot between a path's parts.
+func (c *controller) takenOver(key string) (paths []string) {
+	on := c.addOnsOn.Load()
+	if on == nil {
+		return nil
+	}
+	for _, a := range c.adopts {
+		if a.FromBlock == key && slices.Contains(*on, a.Block) {
+			paths = append(paths, strings.Join(a.From, "."))
+		}
+	}
+	return paths
 }
 
 // rollBackAdoptions gives state what the adoptions into block had copied in a

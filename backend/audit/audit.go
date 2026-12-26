@@ -55,6 +55,7 @@ const (
 const (
 	AdminConfigUpdate    Action = "admin.config.update"
 	AdminConfigRollback  Action = "admin.config.rollback"
+	AdminConfigAdopt     Action = "admin.config.adopt"
 	AdminLoginIconUpload Action = "admin.login_icon.upload"
 	AdminHookCreate      Action = "admin.hook.create"
 	AdminHookUpgrade     Action = "admin.hook.upgrade"
