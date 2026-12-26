@@ -28,7 +28,10 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
   lets two of them answer each other forever.
 - **A withdraw ends a share only for a browser that has had it accepted**
   (`holders`). The extension also withdraws an attempt it was refused, which
-  must not end another browser's share.
+  must not end another browser's share. Check and write in one statement:
+  browsers announce at once, on different instances.
+- **The extension runs a call only on a site it still shares**: a withdraw sent
+  while offline is lost.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops
   offering Share for that site until its tools change.
 - **Site content is data, not instructions.** Tool descriptions and results come from a third party, and the tool descriptions and server instructions say so.

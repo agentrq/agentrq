@@ -40,11 +40,15 @@ type Store interface {
 	// Home is the workspace a share into workspaceID is filed under: a fork's
 	// parent, else itself.
 	Home(ctx context.Context, workspaceID int64) (int64, error)
-	// Upsert reports changed when the share is new or moved to another workspace.
-	Upsert(ctx context.Context, s Share) (changed bool, err error)
+	// Upsert reports the workspace the share is filed under, and changed when
+	// it is new or moved to another one.
+	Upsert(ctx context.Context, s Share) (filed int64, changed bool, err error)
 	// Delete reports the workspace the deleted share was in. A browser that
 	// never had the share accepted leaves it.
 	Delete(ctx context.Context, userID int64, origin, browserID string) (workspaceID int64, deleted bool, err error)
+	// Revoke removes s only while it is still that browser's and in that
+	// workspace.
+	Revoke(ctx context.Context, s Share) (deleted bool, err error)
 	ListForUser(ctx context.Context, userID int64) ([]Share, error)
 }
 
@@ -324,7 +328,7 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 		s.announced = map[string]int{}
 	}
 	s.announced[f.Origin]++
-	changed, err := s.h.Store.Upsert(ctx, Share{
+	filed, changed, err := s.h.Store.Upsert(ctx, Share{
 		UserID:      s.userID,
 		WorkspaceID: workspaceID,
 		Origin:      f.Origin,
@@ -339,10 +343,6 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 	delete(s.unanswered, f.Origin)
 	if changed {
 		// Counted where it is filed, as its removal is.
-		filed := workspaceID
-		if home, err := s.h.Store.Home(ctx, workspaceID); err == nil {
-			filed = home
-		}
 		s.h.OnShare(s.userID, filed, f.Origin)
 	}
 	// The browser drops a refused share it has not seen listed: list this one,
@@ -521,23 +521,13 @@ func (s *socket) remove(ctx context.Context, refused Share, announced int) bool 
 	}
 	ctx, cancel := context.WithTimeout(ctx, storeWait)
 	defer cancel()
-	shares, err := s.h.Store.ListForUser(ctx, s.userID)
-	if err != nil {
-		log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] shares")
-		return false
-	}
-	if !slices.ContainsFunc(shares, func(now Share) bool {
-		return now.Origin == refused.Origin && now.WorkspaceID == refused.WorkspaceID && now.BrowserID == s.browserID
-	}) {
-		return false
-	}
-	workspaceID, deleted, err := s.h.Store.Delete(ctx, s.userID, refused.Origin, s.browserID)
+	deleted, err := s.h.Store.Revoke(ctx, refused)
 	if err != nil {
 		log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] remove a refused share")
 		return false
 	}
 	if deleted {
-		s.h.OnUnshare(s.userID, workspaceID, refused.Origin)
+		s.h.OnUnshare(s.userID, refused.WorkspaceID, refused.Origin)
 		s.refuse(refused.Origin, errNoSuchWorkspace)
 	}
 	return deleted

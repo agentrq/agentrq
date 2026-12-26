@@ -10,7 +10,6 @@ package siteshare
 import (
 	"context"
 	"errors"
-	"slices"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -40,10 +39,10 @@ func (s Store) Home(ctx context.Context, workspaceID int64) (int64, error) {
 	return w.ContentID(), nil
 }
 
-func (s Store) Upsert(ctx context.Context, sh entity.SiteShare) (bool, error) {
+func (s Store) Upsert(ctx context.Context, sh entity.SiteShare) (int64, bool, error) {
 	home, err := s.Home(ctx, sh.WorkspaceID)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	sh.ForkWorkspaceID = 0
 	if home != sh.WorkspaceID {
@@ -51,32 +50,32 @@ func (s Store) Upsert(ctx context.Context, sh entity.SiteShare) (bool, error) {
 	}
 	prev, found, err := s.find(ctx, sh.UserID, sh.Origin)
 	if err != nil {
-		return false, err
-	}
-	sh.Holders = holders(prev)
-	if !slices.Contains(sh.Holders, sh.BrowserID) {
-		sh.Holders = append(sh.Holders, sh.BrowserID)
+		return 0, false, err
 	}
 	// The id is kept on conflict, so a fresh one is only used by a new row.
 	_, err = s.Repo.UpsertSiteShare(ctx, mapper.FromSiteShareEntityToSiteShareModel(s.IDs.NextID(), sh))
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
-	return !found || prev.WorkspaceID != sh.WorkspaceID, nil
+	return home, !found || prev.WorkspaceID != sh.WorkspaceID, nil
 }
 
+// Delete removes the share for a browser that had it accepted. Others leave
+// it: the extension also withdraws an attempt it was refused, of a site
+// another browser shares.
 func (s Store) Delete(ctx context.Context, userID int64, origin, browserID string) (int64, bool, error) {
 	prev, _, err := s.find(ctx, userID, origin)
 	if err != nil {
 		return 0, false, err
 	}
-	// A browser that never had it leaves it: the extension also withdraws an
-	// attempt it was refused, of a site another browser shares.
-	if prev.BrowserID != browserID && !slices.Contains(holders(prev), browserID) {
-		return 0, false, nil
-	}
-	deleted, err := s.Repo.DeleteSiteShare(ctx, userID, origin)
+	deleted, err := s.Repo.DeleteSiteShare(ctx, userID, origin, browserID)
 	return prev.WorkspaceID, deleted, err
+}
+
+// Revoke removes sh only while it is still as listed: another browser may
+// have announced the site since.
+func (s Store) Revoke(ctx context.Context, sh entity.SiteShare) (bool, error) {
+	return s.Repo.DeleteSiteShareAsFiled(ctx, sh.UserID, sh.Origin, sh.BrowserID, sh.WorkspaceID)
 }
 
 func (s Store) ListForUser(ctx context.Context, userID int64) ([]entity.SiteShare, error) {
@@ -100,11 +99,6 @@ func (s Store) ListForUser(ctx context.Context, userID int64) ([]entity.SiteShar
 		out = append(out, sh)
 	}
 	return out, nil
-}
-
-// holders are the browsers that have had the share r accepted.
-func holders(r model.SiteShare) []string {
-	return mapper.FromSiteShareModelToSiteShareEntity(r).Holders
 }
 
 // find is the user's share of origin. The repository has no lookup by origin

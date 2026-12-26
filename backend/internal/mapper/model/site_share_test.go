@@ -17,11 +17,11 @@ import (
 func TestFromSiteShareModelToSiteShareEntity(t *testing.T) {
 	got := FromSiteShareModelToSiteShareEntity(model.SiteShare{
 		ID: 9, UserID: 7, WorkspaceID: 70, ForkWorkspaceID: 71, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here",
-		LastURL: "https://a.test/x", Tools: `[{"name":"search","description":"Find"}]`, AlwaysAllow: `["search"]`, Holders: `["b1"]`,
+		LastURL: "https://a.test/x", Tools: `[{"name":"search","description":"Find"}]`, AlwaysAllow: `["search"]`,
 	})
 	want := entity.SiteShare{
 		UserID: 7, WorkspaceID: 70, ForkWorkspaceID: 71, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here",
-		LastURL: "https://a.test/x", Tools: []entity.SiteTool{{Name: "search", Description: "Find"}}, AlwaysAllow: []string{"search"}, Holders: []string{"b1"},
+		LastURL: "https://a.test/x", Tools: []entity.SiteTool{{Name: "search", Description: "Find"}}, AlwaysAllow: []string{"search"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("share = %+v, want %+v", got, want)
@@ -38,16 +38,16 @@ func TestFromSiteShareModelToSiteShareEntity(t *testing.T) {
 func TestFromSiteShareEntityToSiteShareModel(t *testing.T) {
 	got := FromSiteShareEntityToSiteShareModel(9, entity.SiteShare{
 		UserID: 7, WorkspaceID: 70, ForkWorkspaceID: 71, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here", LastURL: "https://a.test/x",
-		Tools: []entity.SiteTool{{Name: "search"}}, AlwaysAllow: []string{"search"}, Holders: []string{"b1"}, Online: true,
+		Tools: []entity.SiteTool{{Name: "search"}}, AlwaysAllow: []string{"search"}, Online: true,
 	})
 	want := model.SiteShare{
 		ID: 9, UserID: 7, WorkspaceID: 70, ForkWorkspaceID: 71, Origin: "https://a.test", BrowserID: "b1", InstanceID: "here", LastURL: "https://a.test/x",
-		Tools: `[{"name":"search","description":""}]`, AlwaysAllow: "[]", Holders: `["b1"]`,
+		Tools: `[{"name":"search","description":""}]`, AlwaysAllow: "[]",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("row = %+v, want %+v", got, want)
 	}
-	if m := FromSiteShareEntityToSiteShareModel(1, entity.SiteShare{}); m.Tools != "[]" || m.Holders != "[]" {
-		t.Errorf("no tools and holders stored as %q and %q, want []", m.Tools, m.Holders)
+	if m := FromSiteShareEntityToSiteShareModel(1, entity.SiteShare{}); m.Tools != "[]" {
+		t.Errorf("no tools stored as %q, want []", m.Tools)
 	}
 }

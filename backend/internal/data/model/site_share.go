@@ -16,9 +16,9 @@ type SiteShare struct {
 	// ForkWorkspaceID is the fork the site was shared into, filed under its
 	// parent in WorkspaceID; zero when it was shared into WorkspaceID.
 	ForkWorkspaceID int64 `gorm:"not null;default:0"`
-	// Holders are the browsers that have had the share accepted (JSON
-	// []string): only they, and BrowserID, may end it.
-	Holders     string `gorm:"type:text;not null;default:'[]'"`
+	// Holders are the browsers that have had the share accepted, each as
+	// ",id,": only they, and BrowserID, may end it.
+	Holders     string `gorm:"type:text;not null;default:''"`
 	Origin      string `gorm:"type:varchar(255);not null;uniqueIndex:idx_site_shares_user_origin"`
 	BrowserID   string `gorm:"type:varchar(64);not null"`
 	InstanceID  string `gorm:"type:varchar(128)"`

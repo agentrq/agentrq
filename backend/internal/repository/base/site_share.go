@@ -16,13 +16,18 @@ import (
 
 // UpsertSiteShare stores the share of s.Origin for s.UserID, replacing any
 // earlier one. The always-allowed tools survive only while the workspace stays
-// the same: approvals given for one workspace do not carry to another.
+// the same: approvals given for one workspace do not carry to another. The
+// browser is added to the holders in the same statement, so that two
+// announcing at once are both kept.
 func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare) (model.SiteShare, error) {
+	s.Holders = "," + s.BrowserID + ","
 	err := r.conn(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "user_id"}, {Name: "origin"}},
-		DoUpdates: append(clause.AssignmentColumns([]string{"workspace_id", "fork_workspace_id", "holders", "browser_id", "instance_id", "last_url", "tools", "updated_at"}),
+		DoUpdates: append(clause.AssignmentColumns([]string{"workspace_id", "fork_workspace_id", "browser_id", "instance_id", "last_url", "tools", "updated_at"}),
 			clause.Assignment{Column: clause.Column{Name: "always_allow"}, Value: gorm.Expr(
-				"CASE WHEN site_shares.workspace_id = excluded.workspace_id THEN site_shares.always_allow ELSE '[]' END")}),
+				"CASE WHEN site_shares.workspace_id = excluded.workspace_id THEN site_shares.always_allow ELSE '[]' END")},
+			clause.Assignment{Column: clause.Column{Name: "holders"}, Value: gorm.Expr(
+				"CASE WHEN site_shares.holders LIKE '%' || excluded.holders || '%' THEN site_shares.holders ELSE site_shares.holders || excluded.holders END")}),
 	}).Create(&s).Error
 	if err != nil {
 		return model.SiteShare{}, err
@@ -32,10 +37,19 @@ func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare) (mo
 	return got, err
 }
 
-// DeleteSiteShare removes the user's share of origin, and reports whether
-// there was one.
-func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin string) (bool, error) {
-	res := r.conn(ctx).Where("user_id = ? AND origin = ?", userID, origin).Delete(&model.SiteShare{})
+// DeleteSiteShare removes the user's share of origin for a browser that
+// holds it, and reports whether it did. A browser id has no LIKE wildcard.
+func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin, browserID string) (bool, error) {
+	res := r.conn(ctx).Where("user_id = ? AND origin = ? AND (browser_id = ? OR holders LIKE ?)",
+		userID, origin, browserID, "%,"+browserID+",%").Delete(&model.SiteShare{})
+	return res.RowsAffected > 0, res.Error
+}
+
+// DeleteSiteShareAsFiled removes the user's share of origin only while it is
+// still browserID's and in workspaceID, and reports whether it did.
+func (r *repository) DeleteSiteShareAsFiled(ctx context.Context, userID int64, origin, browserID string, workspaceID int64) (bool, error) {
+	res := r.conn(ctx).Where("user_id = ? AND origin = ? AND browser_id = ? AND workspace_id = ?",
+		userID, origin, browserID, workspaceID).Delete(&model.SiteShare{})
 	return res.RowsAffected > 0, res.Error
 }
 

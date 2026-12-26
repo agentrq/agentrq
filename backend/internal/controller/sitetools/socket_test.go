@@ -44,10 +44,11 @@ type memStore struct {
 	parents map[int64]int64  // a fork's parent
 	fail    map[string]bool  // method name → return errStore
 	gone    int64            // a workspace that has no row
+	holders map[string]bool  // "origin browser" that has had it accepted
 }
 
 func newMemStore() *memStore {
-	return &memStore{shares: map[string]Share{}, fail: map[string]bool{}}
+	return &memStore{shares: map[string]Share{}, fail: map[string]bool{}, holders: map[string]bool{}}
 }
 
 func (m *memStore) OwnsWorkspace(_ context.Context, userID, workspaceID int64) (bool, error) {
@@ -75,22 +76,19 @@ func (m *memStore) Home(_ context.Context, workspaceID int64) (int64, error) {
 	return workspaceID, nil
 }
 
-func (m *memStore) Upsert(_ context.Context, s Share) (bool, error) {
+func (m *memStore) Upsert(_ context.Context, s Share) (int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail["Upsert"] {
-		return false, errStore
+		return 0, false, errStore
 	}
 	old, ok := m.shares[s.Origin]
-	s.Holders = old.Holders
-	if !slices.Contains(s.Holders, s.BrowserID) {
-		s.Holders = append(slices.Clip(s.Holders), s.BrowserID)
-	}
 	if parent, forked := m.parents[s.WorkspaceID]; forked {
 		s.ForkWorkspaceID, s.WorkspaceID = s.WorkspaceID, parent
 	}
 	m.shares[s.Origin] = s
-	return !ok || old.WorkspaceID != s.WorkspaceID, nil
+	m.holders[s.Origin+" "+s.BrowserID] = true
+	return s.WorkspaceID, !ok || old.WorkspaceID != s.WorkspaceID, nil
 }
 
 func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID string) (int64, bool, error) {
@@ -100,10 +98,23 @@ func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID str
 		return 0, false, errStore
 	}
 	s, ok := m.shares[origin]
-	if ok = ok && (s.BrowserID == browserID || slices.Contains(s.Holders, browserID)); ok {
+	if ok = ok && (s.BrowserID == browserID || m.holders[origin+" "+browserID]); ok {
 		delete(m.shares, origin)
 	}
 	return s.WorkspaceID, ok, nil
+}
+
+func (m *memStore) Revoke(_ context.Context, s Share) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail["Revoke"] {
+		return false, errStore
+	}
+	now, ok := m.shares[s.Origin]
+	if ok = ok && now.BrowserID == s.BrowserID && now.WorkspaceID == s.WorkspaceID; ok {
+		delete(m.shares, s.Origin)
+	}
+	return ok, nil
 }
 
 func (m *memStore) ListForUser(_ context.Context, userID int64) ([]Share, error) {
@@ -712,7 +723,7 @@ func TestASharedSiteIsAskedAbout(t *testing.T) {
 
 	// A store that fails leaves the share for the next time.
 	store.mu.Lock()
-	store.fail["Delete"] = true
+	store.fail["Revoke"] = true
 	store.mu.Unlock()
 	answer(71, authz.ErrForbidden)
 	time.Sleep(50 * time.Millisecond)
@@ -720,7 +731,7 @@ func TestASharedSiteIsAskedAbout(t *testing.T) {
 		t.Fatal("removed, though the store failed")
 	}
 	store.mu.Lock()
-	store.fail["Delete"] = false
+	store.fail["Revoke"] = false
 	store.mu.Unlock()
 	eventually(t, func() bool { _, ok := store.get(kept); return !ok })
 }
@@ -807,12 +818,20 @@ func TestOnlyTheShareRefusedIsRemoved(t *testing.T) {
 	if _, ok := store.get(origin); !ok {
 		t.Fatal("removed the share made since")
 	}
-	store.fail["ListForUser"] = true
+	// Another browser announced it since: its share stays.
+	theirs := listed
+	theirs.BrowserID = "b2"
+	store.shares[origin] = theirs
+	store.holders[origin+" b1"] = true
+	if s.remove(t.Context(), listed, 0) || unshared != 0 {
+		t.Error("removed another browser's share")
+	}
+	store.fail["Revoke"] = true
 	store.shares[origin] = listed
 	if s.remove(t.Context(), listed, 0) {
-		t.Error("removed without knowing what is there")
+		t.Error("reported a share removed that could not be")
 	}
-	store.fail["ListForUser"] = false
+	store.fail["Revoke"] = false
 	// Announced again since it was listed, as it may be allowed by now.
 	s.announced = map[string]int{origin: 1}
 	if s.remove(t.Context(), listed, 0) {
@@ -980,7 +999,8 @@ func TestAnUnansweredAnnounceIsAskedAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := newMemStore()
-			store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2", Holders: []string{"b1", "b2"}, Tools: []Tool{{Name: "old"}}}
+			store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b2", Tools: []Tool{{Name: "old"}}}
+			store.holders[origin+" b1"] = true
 			answer := error(authz.ErrUnavailable)
 			h := &Handler{Hub: NewHub("instance-a", nil), Store: store, OnShare: func(int64, int64, string) {}, OnUnshare: func(int64, int64, string) {},
 				MayShare: func(context.Context, *http.Request, int64, int64) error { return answer }}
@@ -1034,8 +1054,9 @@ func TestAskingAgainLosesToTheBrowser(t *testing.T) {
 func TestOnlyABrowserThatHadTheShareEndsIt(t *testing.T) {
 	store := newMemStore()
 	const theirs, both = "https://theirs.example.com", "https://both.example.com"
-	store.shares[theirs] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: theirs, BrowserID: "b2", Holders: []string{"b2"}}
-	store.shares[both] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: both, BrowserID: "b2", Holders: []string{"b1", "b2"}}
+	store.shares[theirs] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: theirs, BrowserID: "b2"}
+	store.shares[both] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: both, BrowserID: "b2"}
+	store.holders[both+" b1"] = true
 	r := newRig(t, store)
 	ws, _ := r.dial(t)
 
@@ -1065,20 +1086,16 @@ func TestOnlyABrowserThatHadTheShareEndsIt(t *testing.T) {
 	}
 }
 
-// A share is counted where it is filed, a fork's under its parent, or under
-// the fork when its parent cannot be told.
+// A share is counted where it is filed, a fork's under its parent.
 func TestAShareIsCountedWhereItIsFiled(t *testing.T) {
-	for fails, want := range map[bool]int64{false: testWorkspace, true: 71} {
-		store := newMemStore()
-		store.parents = map[int64]int64{71: testWorkspace}
-		store.fail["Home"] = fails
-		r := newRig(t, store)
-		ws, _ := r.dial(t)
-		send(t, ws, announce("https://forked.example.com", monoflake.ID(71).String()))
-		barrier(t, ws)
-		if shared, _ := r.hooks(); len(shared) != 1 || shared[0].workspaceID != want {
-			t.Errorf("counted %+v, want it under %d", shared, want)
-		}
+	store := newMemStore()
+	store.parents = map[int64]int64{71: testWorkspace}
+	r := newRig(t, store)
+	ws, _ := r.dial(t)
+	send(t, ws, announce("https://forked.example.com", monoflake.ID(71).String()))
+	barrier(t, ws)
+	if shared, _ := r.hooks(); len(shared) != 1 || shared[0].workspaceID != testWorkspace {
+		t.Errorf("counted %+v, want it under the parent", shared)
 	}
 }
 

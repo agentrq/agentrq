@@ -242,7 +242,8 @@ type Repository interface {
 	// SiteShare — a website shared from the Chrome extension into a
 	// workspace. Unique on (user, origin): one site, one workspace.
 	UpsertSiteShare(ctx context.Context, s model.SiteShare) (model.SiteShare, error)
-	DeleteSiteShare(ctx context.Context, userID int64, origin string) (bool, error)
+	DeleteSiteShare(ctx context.Context, userID int64, origin, browserID string) (bool, error)
+	DeleteSiteShareAsFiled(ctx context.Context, userID int64, origin, browserID string, workspaceID int64) (bool, error)
 	ListSiteSharesForWorkspace(ctx context.Context, workspaceID, userID int64) ([]model.SiteShare, error)
 	ListSiteSharesForUser(ctx context.Context, userID int64) ([]model.SiteShare, error)
 	GetSiteShare(ctx context.Context, workspaceID, userID int64, origin string) (model.SiteShare, error)

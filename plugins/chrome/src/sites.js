@@ -34,12 +34,11 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   }
 
   // A page's own WebMCP tool, run by its observer.
-  const siteCall = async ({ callId, origin, tool, arguments: args }) => {
+  const siteCall = async ({ callId, origin, tool, arguments: args }, share) => {
     try {
       let tabId = tabs.bestTab(origin, tool)
       if (tabId === null) {
-        const share = (await listShares(chrome))[origin]
-        await chrome.tabs.create({ url: share?.lastUrl || origin, active: false })
+        await chrome.tabs.create({ url: share.lastUrl || origin, active: false })
         tabId = await tabs.waitForTool(origin, tool, TOOL_WAIT)
       }
       const answer = tabs.expect(callId, tabId)
@@ -52,16 +51,16 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     }
   }
 
-  // A page tool reads any page it is pointed at, so it runs only on a site
-  // this browser still shares, whatever the server asks.
-  const pageCall = async ({ origin, tool, arguments: args }) => {
-    const share = (await listShares(chrome))[origin]
-    return share ? page.run(origin, tool, args, share.lastUrl) : { error: `${origin} is no longer shared` }
-  }
-
+  // A call runs only on a site this browser still shares, whatever the server
+  // asks: a Stop sharing pressed while offline never reaches it.
   const runCall = async (frame) => {
-    const { callId, tool } = frame
-    const result = isPageTool(tool) ? await pageCall(frame) : await siteCall(frame)
+    const { callId, origin, tool } = frame
+    const share = (await listShares(chrome))[origin]
+    const result = !share
+      ? { error: `${origin} is no longer shared` }
+      : isPageTool(tool)
+        ? await page.run(origin, tool, frame.arguments, share.lastUrl)
+        : await siteCall(frame, share)
     socket.send(result.error ? { type: 'result', callId, error: result.error } : { type: 'result', callId, text: result.text ?? '', image: result.image })
   }
 

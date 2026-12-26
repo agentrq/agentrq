@@ -146,18 +146,32 @@ func TestSiteShares_OtherUsersRowsAreNeverListed(t *testing.T) {
 
 func TestDeleteSiteShare(t *testing.T) {
 	ctx := context.Background()
-	r := New(&mockDB{db: siteShareDB(t)})
+	db := siteShareDB(t)
+	r := New(&mockDB{db: db})
 	upsert(t, r, share(1, ssUser, ssWS, ssOrigin))
+	theirs := share(2, ssUser, ssWS, ssOrigin)
+	theirs.BrowserID = "browser-2"
+	upsert(t, r, theirs)
+	del := func(user int64, browser string, want bool) {
+		t.Helper()
+		if ok, err := r.DeleteSiteShare(ctx, user, ssOrigin, browser); err != nil || ok != want {
+			t.Errorf("delete by %q = %v, %v; want %v", browser, ok, err, want)
+		}
+	}
 
-	if ok, err := r.DeleteSiteShare(ctx, ssOther, ssOrigin); err != nil || ok {
-		t.Errorf("another user's delete = %v, %v; want false", ok, err)
+	del(ssOther, "browser-1", false)
+	del(ssUser, "browser", false) // part of an id is not one
+	del(ssUser, "browser-3", false)
+	del(ssUser, "browser-1", true) // a holder, though not the last to announce
+	del(ssUser, "browser-1", false)
+
+	// A share made before there were holders is its browser's.
+	upsert(t, r, share(3, ssUser, ssWS, ssOrigin))
+	if err := db.Model(&model.SiteShare{}).Where("origin = ?", ssOrigin).Update("holders", "").Error; err != nil {
+		t.Fatal(err)
 	}
-	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin); err != nil || !ok {
-		t.Errorf("delete = %v, %v; want true", ok, err)
-	}
-	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin); err != nil || ok {
-		t.Errorf("delete of a missing row = %v, %v; want false", ok, err)
-	}
+	del(ssUser, "browser-2", false)
+	del(ssUser, "browser-1", true)
 }
 
 func TestSetSiteShareAlwaysAllow_EmptyIsAnArray(t *testing.T) {
@@ -185,7 +199,11 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 			return err
 		}},
 		{"delete", func(r Repository) error {
-			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin)
+			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1")
+			return err
+		}},
+		{"delete as filed", func(r Repository) error {
+			_, err := r.DeleteSiteShareAsFiled(ctx, ssUser, ssOrigin, "browser-1", ssWS)
 			return err
 		}},
 		{"list workspace", func(r Repository) error {
@@ -256,18 +274,45 @@ func TestDeleteWorkspace_DeletesItsSiteShares(t *testing.T) {
 	}
 }
 
-// A share made again says which fork it was made into, or none, and which
-// browsers have had it.
-func TestUpsertSiteShare_TakesTheLatestForkAndHolders(t *testing.T) {
+// A share made again says which fork it was made into, or none, and keeps
+// every browser that has announced it.
+func TestUpsertSiteShare_TakesTheLatestForkAndKeepsTheHolders(t *testing.T) {
 	r := New(&mockDB{db: siteShareDB(t)})
 	forked := share(1, ssUser, ssWS, ssOrigin)
-	forked.ForkWorkspaceID, forked.Holders = ssWS2, `["browser-1"]`
-	if got := upsert(t, r, forked); got.ForkWorkspaceID != ssWS2 || got.Holders != `["browser-1"]` {
+	forked.ForkWorkspaceID = ssWS2
+	if got := upsert(t, r, forked); got.ForkWorkspaceID != ssWS2 || got.Holders != ",browser-1," {
 		t.Fatalf("got %+v", got)
 	}
-	plain := share(2, ssUser, ssWS, ssOrigin)
-	plain.Holders = `["browser-1","browser-2"]`
-	if got := upsert(t, r, plain); got.ForkWorkspaceID != 0 || got.Holders != plain.Holders {
-		t.Fatalf("got %+v", got)
+	theirs := share(2, ssUser, ssWS, ssOrigin)
+	theirs.BrowserID = "browser-2"
+	for range 2 {
+		if got := upsert(t, r, theirs); got.ForkWorkspaceID != 0 || got.Holders != ",browser-1,,browser-2," {
+			t.Fatalf("got %+v", got)
+		}
+	}
+}
+
+// The revoke of a share leaves one announced since by another browser, or into
+// another workspace.
+func TestDeleteSiteShareAsFiled(t *testing.T) {
+	ctx := context.Background()
+	r := New(&mockDB{db: siteShareDB(t)})
+	upsert(t, r, share(1, ssUser, ssWS, ssOrigin))
+	for name, c := range map[string]struct {
+		user    int64
+		browser string
+		ws      int64
+		want    bool
+	}{
+		"another user":      {ssOther, "browser-1", ssWS, false},
+		"another browser":   {ssUser, "browser-2", ssWS, false},
+		"another workspace": {ssUser, "browser-1", ssWS2, false},
+	} {
+		if ok, err := r.DeleteSiteShareAsFiled(ctx, c.user, ssOrigin, c.browser, c.ws); err != nil || ok != c.want {
+			t.Errorf("%s: delete = %v, %v", name, ok, err)
+		}
+	}
+	if ok, err := r.DeleteSiteShareAsFiled(ctx, ssUser, ssOrigin, "browser-1", ssWS); err != nil || !ok {
+		t.Errorf("delete as filed = %v, %v; want true", ok, err)
 	}
 }
