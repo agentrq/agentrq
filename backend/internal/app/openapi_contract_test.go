@@ -33,7 +33,7 @@ import (
 
 func newContractChecker(t *testing.T) *apitest.Checker {
 	t.Helper()
-	a := newTestApp(t)
+	a := newTestApp(t, signingIn(t))
 	db, err := gorm.Open(sqlite.Open(os.Getenv("AGENTRQ_SQLITE_DSN")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)

@@ -56,7 +56,7 @@ type pinEnv struct {
 func newPinEnv(t *testing.T, clientName string, setup ...func(*model.Workspace)) *pinEnv {
 	t.Helper()
 	// With an add-on on whose skills and memory the workspace's tools tell of.
-	return newPinEnvOn(t, newTestApp(t, groupsOn(t)), clientName, setup...)
+	return newPinEnvOn(t, newTestApp(t, groupsOn(t), signingIn(t)), clientName, setup...)
 }
 
 // newPinEnvOn is newPinEnv on an app already built, such as one with no

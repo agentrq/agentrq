@@ -356,7 +356,7 @@ func TestAStartWithTwoAccountStoresStops(t *testing.T) {
 func TestEveryWayToMakeAnObjectIsHeardOf(t *testing.T) {
 	rec := &createdRec{}
 	withAddOns(t, rec.addOn())
-	a := newTestApp(t, func(cfg *Config) { cfg.Hooks.AllowUserHooks, cfg.InTest = true, true })
+	a := newTestApp(t, func(cfg *Config) { cfg.Hooks.AllowUserHooks, cfg.InTest = true, true }, signingIn(t))
 	db := a.db.Conn(context.Background())
 	const user = int64(6_001)
 	if err := accounts.Users().Create(db, addon.Account{ID: user, Email: "ada@example.com", Name: "Ada"}); err != nil {

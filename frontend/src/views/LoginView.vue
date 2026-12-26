@@ -113,7 +113,7 @@
             </p>
 
             <p v-else-if="noSignIn" data-test="no-sign-in" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
-              No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.
+              No way to sign in is set up on this server yet. Its admin sets one up on the Config page.
             </p>
 
             <a v-if="!admin && showGoogle" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"

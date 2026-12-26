@@ -457,7 +457,7 @@ describe('the sign-in providers', () => {
 
   it('says so when the server offers no way to sign in', async () => {
     const el = await open('/login', { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [] })
-    expect(text(el.querySelector('[data-test="no-sign-in"]'))).toBe('No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.')
+    expect(text(el.querySelector('[data-test="no-sign-in"]'))).toBe('No way to sign in is set up on this server yet. Its admin sets one up on the Config page.')
     app.unmount()
     for (const config of [{ googleLoginEnabled: false, rootLoginEnabled: true }, { googleLoginEnabled: false, oauth2Providers: [{ id: 'acme', name: 'Acme' }] }, {}]) {
       expect((await open('/login', config)).querySelector('[data-test="no-sign-in"]')).toBeNull()

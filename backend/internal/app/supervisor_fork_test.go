@@ -23,7 +23,7 @@ import (
 // A supervisor's fork works across the account as itself, with a token that
 // ends at its merge, when what it delegated becomes its parent's.
 func TestASupervisorsForkWorksAsItselfUntilItIsMerged(t *testing.T) {
-	a := newTestApp(t)
+	a := newTestApp(t, signingIn(t))
 	repo := base.New(a.db)
 	ctx := context.Background()
 	const user, sup, fork, api = int64(4_320_001), int64(4_320_002), int64(4_320_003), int64(4_320_004)

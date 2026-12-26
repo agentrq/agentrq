@@ -107,7 +107,7 @@ const boards = {
     { path: '/boards', component: () => Promise.resolve({ default: Page }) },
     { path: '/boards/:id', component: Page, meta: { remount: true } },
   ],
-  adminConfig: { features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' }, like: { 'boards.google': 'auth.google' } },
+  adminConfig: { features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' } },
   shortcutGroups: [{ scope: 'boards', title: 'On boards', shortcuts: [{ id: 'new-board', key: 'b', label: 'New board' }] }],
   triggerTargets: [{ kind: 'board', label: 'board', makes: 'card', Icon }],
   linkPaths: [{ kind: 'issue', pattern: /^\/teams\/([^/]+)\/boards\/([^/]+)\/?$/ }],
@@ -141,10 +141,10 @@ describe('add-on slots', () => {
     const boardLists = { 'boards.sources': { noun: 'source', fields: { id: '' } } }
     const callbacks = { 'boards.hub': [{ path: '/hub', hint: 'h' }] }
     expect(adminConfig([notes, boards, { name: 'y', adminConfig: { lists: boardLists, callbacks } }])).toEqual({
-      features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' }, like: { 'boards.google': 'auth.google' },
+      features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' },
       lists: boardLists, callbacks,
     })
-    expect(adminConfig([{ name: 'x', adminConfig: {} }])).toEqual({ features: [], sections: {}, help: {}, like: {}, lists: {}, callbacks: {} })
+    expect(adminConfig([{ name: 'x', adminConfig: {} }])).toEqual({ features: [], sections: {}, help: {}, lists: {}, callbacks: {} })
     // The bundle's: none.
     expect(adminConfig()).toEqual(adminConfig([]))
   })

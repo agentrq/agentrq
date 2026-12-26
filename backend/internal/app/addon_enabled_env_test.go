@@ -624,29 +624,6 @@ func TestAnInstanceWithoutTheVariableServesLast(t *testing.T) {
 	})
 }
 
-// A sign-in setting the add-on refused, and has nothing for, was not taken
-// over: the page goes on saying it will move.
-func TestWhatAnAddOnRefusedWasNotTakenOver(t *testing.T) {
-	linked := pickySwitched()
-	onEachDatabase(t, func(u *upgrade) {
-		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID", "")
-		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET", "")
-		u.start(withProviders, nil, func(cfg Config) {
-			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
-		})
-		u.t.Setenv(authnEnv, "true")
-		u.start(withProviders, linked, func(cfg Config) {
-			u.wantOn(cfg, false, true, authnEnv)
-			u.served(cfg)
-			for _, b := range mustList(u.t, cfg.AppConfig) {
-				if want := []string{"github", "oauth2Providers"}; b.Key == "auth" && !slices.Equal(b.TakenOver, want) {
-					u.t.Errorf("taken over %v, want %v", b.TakenOver, want)
-				}
-			}
-		})
-	})
-}
-
 // While the variable holds an add-on on, a rollback leaves enabled as it is, as
 // a save must.
 func TestARollbackLeavesEnabledUnderTheVariable(t *testing.T) {

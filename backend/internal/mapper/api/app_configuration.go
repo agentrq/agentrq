@@ -31,7 +31,7 @@ func FromAppConfigurationEntityToHTTPResponse(e *entity.AppConfiguration) []byte
 }
 
 func fromAppConfigurationEntityToView(e entity.AppConfiguration) view.AppConfiguration {
-	v := view.AppConfiguration{Key: e.Key, Value: e.Value, Revision: e.Revision, TakenOver: e.TakenOver, SecretsRenewed: e.SecretsRenewed, Env: e.Env, AppURL: e.AppURL, SignInURLs: e.SignInURLs, DefaultBaseURL: e.DefaultBaseURL}
+	v := view.AppConfiguration{Key: e.Key, Value: e.Value, Revision: e.Revision, SecretsRenewed: e.SecretsRenewed, Env: e.Env, AppURL: e.AppURL, SignInURLs: e.SignInURLs, DefaultBaseURL: e.DefaultBaseURL}
 	if e.AddOn != nil {
 		v.AddOn = &view.AppConfigurationAddOn{
 			Name: e.AddOn.Name, License: e.AddOn.License, LicenseURL: e.AddOn.LicenseURL,

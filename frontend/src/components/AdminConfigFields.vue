@@ -28,18 +28,6 @@
         </div>
       </div>
       <template v-for="key in orderedKeys" :key="key">
-        <div v-if="key === signInMovesAbove" class="py-5 first:pt-0">
-          <div data-test="config-sign-in-moves" role="note"
-            class="flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
-            <svg class="mt-0.5 w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
-            <div class="min-w-0">
-              <p class="font-bold">{{ SIGN_IN_MOVES.title }}</p>
-              <p class="mt-1">{{ SIGN_IN_MOVES.text }}</p>
-              <p class="mt-1">{{ SIGN_IN_MOVES.unaffected }}</p>
-              <p class="mt-1">To get AgentRQ Pro, email <a :href="proMailto(SIGN_IN_ASK)" data-test="config-sign-in-moves-ask" class="font-bold underline underline-offset-2">{{ PRO_EMAIL }}</a>.</p>
-            </div>
-          </div>
-        </div>
         <fieldset v-if="isGroup(fields[key])" data-test="config-group" class="py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
             <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</span>
@@ -130,7 +118,7 @@
         <p class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ s.help }}</p>
         <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6"
           :class="off && 'opacity-60'">
-          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :taken-over="takenOver" :enabled-env="enabledEnv" />
+          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :enabled-env="enabledEnv" />
         </div>
       </fieldset>
     </div>
@@ -186,8 +174,7 @@ import SecretRevealButton from './SecretRevealButton.vue'
 import { noAutofill, SECRET_MASK } from '../utils/secretFields'
 import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
 import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
-import { CONFIG_HELP, SIGN_IN_ASK, SIGN_IN_MOVES } from '../utils/adminConfigHelp'
-import { PRO_EMAIL, proMailto } from '../proEntries'
+import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
 import { COPIED_MS } from '../composables/useMarkdownLinks'
@@ -202,8 +189,6 @@ const props = defineProps({
   path: { type: String, required: true },
   // Only these settings, in this order: one section of the block.
   only: { type: Array, default: null },
-  // The block's settings an add-on that is on has taken over.
-  takenOver: { type: Array, default: () => [] },
   // The env var that turned the block's add-on on when the server started: its
   // switch is shown on and can't be changed, whatever is stored.
   enabledEnv: { type: String, default: '' },
@@ -226,8 +211,7 @@ function toggle(key) {
 }
 
 // The secrets the server only checks against itself, so any random value
-// does, by setting path, and how many random bytes each takes; a provider's
-// secret is issued by the provider and cannot be made up here.
+// does, by setting path, and how many random bytes each takes.
 const GENERATED = {
   'auth.apiJwtSecret': 48,
   'auth.mcpJwtSecret': 48,
@@ -244,8 +228,6 @@ function generate(key) {
   revealed.add(`${props.path}.${key}`)
 }
 
-const { like } = adminConfig()
-
 /** A setting an add-on's list names as a secret, by its setting path. */
 const LISTED_SECRETS = new Set(Object.entries(OWN_LISTS).flatMap(([path, l]) => l.secrets.map((k) => `${path}.${k}`)))
 
@@ -254,19 +236,12 @@ const isSecret = (key, value) => typeof value !== 'number' && (isSecretSetting(k
 
 /**
  * A setting's path with no list positions, as CONFIG_HELP and LISTS name it:
- * auth.oauth2Providers.0.clientId is auth.oauth2Providers.clientId.
+ * regions.list.0.id is regions.list.id.
  */
 const settingPath = (key) => `${props.path}.${key}`.replace(/\.\d+(?=\.|$)/g, '')
 
-/** The path of the server's own setting an add-on's is edited like, or path. */
-const LIKE = Object.entries(like)
-function likePath(path) {
-  const [own, like] = LIKE.find(([p]) => `${path}.`.startsWith(`${p}.`)) ?? ['', '']
-  return like + path.slice(own.length)
-}
-
 /** The setting's one line of help, if it has one. */
-const help = (key) => CONFIG_HELP[settingPath(key)] ?? CONFIG_HELP[likePath(settingPath(key))]
+const help = (key) => CONFIG_HELP[settingPath(key)]
 
 /**
  * Settings shown right after another, rather than where the server's JSON,
@@ -301,22 +276,7 @@ const orderedKeys = computed(() => {
 })
 
 /**
- * The first sign-in provider setting, which the notice that they move to
- * AgentRQ Pro goes above while the stored block has a provider set that no
- * add-on has taken over.
- */
-const signInMovesAbove = computed(() => {
-  if (props.path !== 'auth') return ''
-  const { google, github, oauth2Providers } = props.original
-  const taken = (path) => props.takenOver.some((p) => `${path}.`.startsWith(`${p}.`))
-  const left = (google?.clientId && !taken('google.clientId')) || (github?.clientId && !taken('github.clientId')) ||
-    (oauth2Providers?.length && !taken('oauth2Providers'))
-  if (!left) return ''
-  return orderedKeys.value.find((k) => ['google', 'github', 'oauth2Providers'].includes(k))
-})
-
-/**
- * The lists of blocks the page edits, such as sign-in providers: what one is
+ * The lists of blocks the page edits, such as regions: what one is
  * called, a new one's settings given those there are, and the list's own name
  * where its key does not read as one. A list not named here is edited comma
  * separated, like any other.
@@ -350,13 +310,6 @@ const LISTS = {
     label: 'Regions',
     item: (regions) => ({ id: regions.some((r) => r.id === ownRegion.value) ? '' : ownRegion.value, name: '' }),
   },
-  'auth.oauth2Providers': {
-    noun: 'provider',
-    item: () => ({
-      id: '', name: '', clientId: '', clientSecret: '', authUrl: '', tokenUrl: '', userInfoUrl: '',
-      scopes: ['openid', 'email', 'profile'], iconUrl: '',
-    }),
-  },
 }
 
 /** path at the web app's address base. */
@@ -389,9 +342,6 @@ const signInCallbacks = (path, hint) => {
  * the top of the block, by setting path: what each is called there, and where.
  */
 const URLS = {
-  'auth.google': () => signInCallbacks('/api/v1/auth/google/callback', 'Add this as an authorized redirect URI of the OAuth client in the Google Cloud console.'),
-  'auth.github': () => signInCallbacks('/api/v1/auth/github/callback', 'Add this as an authorization callback URL of the GitHub OAuth app.'),
-  'auth.oauth2Providers': (item) => signInCallbacks(`/api/v1/auth/oauth2/${item.id || '<id>'}/callback`, 'Register this as the redirect (callback) URL of the OAuth app at the provider.'),
   githubApp: () => [
     { label: 'Callback URL', hint: 'Set this as the GitHub App\'s callback URL, and turn on "Request user authorization (OAuth) during installation". Give the app read-only Contents permission.', url: at('/github/callback') },
   ],
@@ -420,14 +370,14 @@ function ownCallback({ path, label = 'Callback URL', hint, signIn }, fields) {
 const urls = computed(() => {
   if (props.only) return []
   const path = props.path.replace(/\.\d+(?=\.|$)/g, '')
-  return CALLBACKS[path]?.flatMap((c) => ownCallback(c, props.fields)) ?? URLS[likePath(path)]?.(props.fields) ?? []
+  return CALLBACKS[path]?.flatMap((c) => ownCallback(c, props.fields)) ?? URLS[path]?.() ?? []
 })
 
 /** The editor of a list: an add-on's own description of it, or else core's. */
 function list(key) {
   const path = settingPath(key)
   const own = OWN_LISTS[path]
-  return own ? { ...own, item: () => JSON.parse(JSON.stringify(own.fields)) } : LISTS[likePath(path)]
+  return own ? { ...own, item: () => JSON.parse(JSON.stringify(own.fields)) } : LISTS[path]
 }
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 

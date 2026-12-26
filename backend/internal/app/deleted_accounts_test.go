@@ -45,7 +45,7 @@ func TestAServerThatCannotReadTheDeletedAccountsDoesNotStart(t *testing.T) {
 // one deleted now is refused from its next request, its workspace gone soon
 // after.
 func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
-	cfg := testConfig(t)
+	cfg := testConfig(t, signingIn(t))
 	db, err := gorm.Open(sqlite.Open(filepath.Join(cfg.Storage.StorageDir, "agentrq.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)

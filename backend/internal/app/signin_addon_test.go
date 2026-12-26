@@ -17,6 +17,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -98,6 +99,20 @@ func signedInTo(rec *httptest.ResponseRecorder) bool {
 // A server people signed in to, started with no add-on that signs them in: it
 // says how many cannot, refuses their sessions, keeps their accounts and lets
 // root in.
+// signingIn registers addontest's sign-in add-on beside those registered, and
+// turns it on: without one only root's session holds.
+func signingIn(t *testing.T) func(*Config) {
+	t.Helper()
+	withAddOns(t, append(addon.Registered(), addontest.SignInAddOn())...)
+	return func(cfg *Config) {
+		svc, err := config.Overlay(cfg.ConfigSvc, map[string][]byte{addontest.SignInAddOn().Block: []byte("enabled: true\n")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConfigSvc = svc
+	}
+}
+
 func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", "let-root-in")
 	p := &provider{}
