@@ -32,6 +32,10 @@ func TestFromHTTPRequestToCreateWorkspaceRequestEntity(t *testing.T) {
 	})
 }
 
+// allKept is an update that carried no setting.
+var allKept = entity.KeptSettings{Name: true, Description: true, AllowAllCommands: true, ClearContextDefault: true,
+	SelfLearningLoopNote: true, InputSendDelaySeconds: true, WorkingDirectory: true}
+
 func TestFromHTTPRequestToUpdateWorkspaceRequestEntity(t *testing.T) {
 	ws := "/workspaces/" + b62(20)
 	checkRequest(t, "/workspaces/:id", FromHTTPRequestToUpdateWorkspaceRequestEntity, []requestCase[entity.UpdateWorkspaceRequest]{
@@ -41,7 +45,17 @@ func TestFromHTTPRequestToUpdateWorkspaceRequestEntity(t *testing.T) {
 			&entity.UpdateWorkspaceRequest{Workspace: entity.Workspace{ID: 20, Name: "api", Description: "d", Icon: "data:x", NotificationSettings: notifyEntity,
 				AutoAllowedTools: []string{"Bash"}, AllowAllCommands: true, ClearContextDefault: true, SelfLearningLoopNote: "n",
 				InputSendDelaySeconds: 3, WorkingDirectory: "/src/api"}}},
-		{"nothing", ws, `{}`, &entity.UpdateWorkspaceRequest{Workspace: entity.Workspace{ID: 20}}},
+		// A setting left out, or sent as null, is kept; one sent empty is not.
+		{"nothing", ws, `{}`, &entity.UpdateWorkspaceRequest{Workspace: entity.Workspace{ID: 20}, Keep: allKept}},
+		{"nulls", ws, `{"workspace":{"name":null,"description":null,"autoAllowedTools":null,"allowAllCommands":null,"inputSendDelaySeconds":null}}`,
+			&entity.UpdateWorkspaceRequest{Workspace: entity.Workspace{ID: 20}, Keep: allKept}},
+		{"every field empty", ws,
+			`{"workspace":{"name":"","description":"","autoAllowedTools":[],"allowAllCommands":false,` +
+				`"clearContextDefault":false,"selfLearningLoopNote":"","inputSendDelaySeconds":0,"workingDirectory":""}}`,
+			&entity.UpdateWorkspaceRequest{Workspace: entity.Workspace{ID: 20, AutoAllowedTools: []string{}}}},
+		{"a rename", ws, `{"workspace":{"name":"web"}}`, &entity.UpdateWorkspaceRequest{Workspace: entity.Workspace{ID: 20, Name: "web"},
+			Keep: entity.KeptSettings{Description: true, AllowAllCommands: true, ClearContextDefault: true,
+				SelfLearningLoopNote: true, InputSendDelaySeconds: true, WorkingDirectory: true}}},
 		{"workspace 0", "/workspaces/0", `{}`, nil},
 		{"not JSON", ws, `{`, nil},
 	})

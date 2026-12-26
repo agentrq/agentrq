@@ -356,6 +356,31 @@ func TestUpdateWorkspace_ForkKeepsItsInheritedSettings(t *testing.T) {
 	})
 }
 
+// A rename carries no other setting, so a fork takes it: nothing it inherits
+// reads as changed, and nothing of its own is emptied.
+func TestUpdateWorkspace_KeepsTheSettingsNotSent(t *testing.T) {
+	env := newMachineTelemetryEnv(t)
+	stored := forkWorkspace()
+	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkFork, testUserID).Return(stored, nil)
+	var saved model.Workspace
+	env.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, m model.Workspace) (model.Workspace, error) { saved = m; return m, nil })
+	_, err := env.controller.UpdateWorkspace(context.Background(), entity.UpdateWorkspaceRequest{
+		UserID:    testUserIDStr,
+		Workspace: entity.Workspace{ID: fkFork, Name: "renamed"},
+		Keep: entity.KeptSettings{Description: true, AllowAllCommands: true, ClearContextDefault: true,
+			SelfLearningLoopNote: true, InputSendDelaySeconds: true, WorkingDirectory: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := stored
+	want.Name, want.UpdatedAt = "renamed", saved.UpdatedAt
+	if !reflect.DeepEqual(saved, want) {
+		t.Errorf("saved %+v, want %+v", saved, want)
+	}
+}
+
 func TestUpdateWorkspace_ForkEditsItsOwnFields(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	env.repo.EXPECT().GetWorkspace(gomock.Any(), fkFork, testUserID).Return(forkWorkspace(), nil)

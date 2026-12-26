@@ -541,12 +541,6 @@ describe('each tool calls the interface the way the UI does', () => {
       'createEventTrigger',
       ['e1', { workspaceId: 'ws1', title: 'T', body: 'B' }],
     ],
-    [
-      'updateEventTrigger',
-      { eventId: 'e1', triggerId: 'tr1', workspaceId: 'ws1', title: 'T' },
-      'updateEventTrigger',
-      ['e1', 'tr1', { workspaceId: 'ws1', title: 'T' }],
-    ],
     ['deleteEventTrigger', { eventId: 'e1', triggerId: 'tr1' }, 'deleteEventTrigger', ['e1', 'tr1']],
     ['listEventTasks', { eventId: 'e1' }, 'fetchEventTasks', ['e1']],
 
@@ -631,10 +625,118 @@ describe('updateScheduledTask', () => {
     ]);
   });
 
+  it('keeps running commands unprompted as the task has it, unless told otherwise', async () => {
+    const { tool, calls } = withTask({ allowAllCommands: true });
+    await tool.execute(input, {});
+    await tool.execute({ ...input, allowAllCommands: false }, {});
+    expect(calls.filter((c) => c.method === 'updateScheduledTask').map((c) => c.args[6])).toEqual([true, false]);
+  });
+
+  it('keeps the title, the body, who it is for and the schedule when they are not given', async () => {
+    const { tool, calls } = withTask({ title: 'Old', body: 'Text', assignee: 'human', cronSchedule: '0 9 * * *', allowAllCommands: true });
+    await tool.execute({ workspaceId: 'ws1', taskId: 't1', title: 'New' }, {});
+    await tool.execute({ workspaceId: 'ws1', taskId: 't1', body: '', cronSchedule: '' }, {});
+    expect(calls.filter((c) => c.method === 'updateScheduledTask').map((c) => c.args)).toEqual([
+      ['ws1', 't1', 'New', 'Text', 'human', '0 9 * * *', true, false, null],
+      ['ws1', 't1', 'Old', '', 'human', '', true, false, null],
+    ]);
+    expect(tool.inputSchema.required).toEqual(['workspaceId', 'taskId']);
+  });
+
+  it.each([['agent', 'human'], ['human', 'agent']])('turns unprompted commands off when it goes from %s to %s, unless told otherwise', async (from, to) => {
+    const { tool, calls } = withTask({ assignee: from, allowAllCommands: true });
+    await tool.execute({ ...input, assignee: to }, {});
+    await tool.execute({ ...input, assignee: to, allowAllCommands: true }, {});
+    expect(calls.filter((c) => c.method === 'updateScheduledTask').map((c) => c.args[6])).toEqual([false, true]);
+  });
+
+  it('says that a task without a schedule is started once', () => {
+    expect(withTask({}).tool.description).toContain('an empty cronSchedule makes it a one-time task, which its agent then starts');
+  });
+
   it('sends no choice for a task that has none', async () => {
     const { tool, calls } = withTask(undefined);
     await tool.execute({ ...input, allowAllCommands: true }, {});
     expect(calls[1]).toEqual({ method: 'updateScheduledTask', args: ['ws1', 't1', 'T', 'B', 'agent', '0 9 * * *', true, false, null] });
+  });
+});
+
+// The route replaces the trigger, so the tool sends what it was not given as
+// the trigger has it.
+describe('updateEventTrigger', () => {
+  const stored = {
+    id: 'tr1', eventId: 'e1', createdAt: 'then', workspaceId: 'ws1', title: 'Old', body: 'B',
+    assignee: 'human', cronSchedule: '0 9 * * *', allowAllCommands: true, emitEventId: 'e2',
+  };
+  const agents = { ...stored, id: 'tr3', assignee: 'agent' };
+  const card = { id: 'tr2', eventId: 'e1', targetKind: 'card', targetId: 'b1', title: 'Card', body: 'B', assignee: '' };
+
+  /** Runs the tool over those two triggers and returns what it saved. */
+  async function update(input) {
+    const saved = [];
+    const stub = {
+      fetchEventTriggers: () => Promise.resolve({ eventTriggers: [stored, card, agents] }),
+      updateEventTrigger: (...args) => { saved.push(args); return Promise.resolve({ ok: true }); },
+    };
+    await build({ api: stub }).find((t) => t.name === 'updateEventTrigger').execute({ eventId: 'e1', ...input }, {});
+    return saved[0];
+  }
+
+  it('keeps what it is not given', async () => {
+    expect(await update({ triggerId: 'tr1', workspaceId: 'ws1', title: 'New' })).toEqual(['e1', 'tr1', { ...stored, title: 'New' }]);
+  });
+
+  it('empties what it is given empty', async () => {
+    const empty = { body: '', cronSchedule: '', allowAllCommands: false, emitEventId: '' };
+    expect(await update({ triggerId: 'tr1', ...empty })).toEqual(['e1', 'tr1', { ...stored, ...empty }]);
+  });
+
+  it('keeps an add-on\'s target, and leaves it for a workspace given instead', async () => {
+    expect(await update({ triggerId: 'tr2', title: 'Renamed' })).toEqual(['e1', 'tr2', { ...card, title: 'Renamed' }]);
+    const [, , moved] = await update({ triggerId: 'tr2', workspaceId: 'ws2', title: 'Task' });
+    expect(moved).toMatchObject({ workspaceId: 'ws2', title: 'Task', body: 'B' });
+    expect(moved.targetKind).toBeUndefined();
+    expect(moved.targetId).toBeUndefined();
+  });
+
+  it('saves nothing for a target named without its kind on a workspace trigger', async () => {
+    await expect(update({ triggerId: 'tr1', targetId: 'b2' })).rejects.toThrow('A targetId needs its targetKind.');
+    const [, , moved] = await update({ triggerId: 'tr2', targetId: 'b2' });
+    expect(moved).toMatchObject({ targetKind: 'card', targetId: 'b2' });
+  });
+
+  // Whoever it goes to, nobody turned them on for that one.
+  it('turns unprompted commands off when its assignee changes, unless told otherwise', async () => {
+    const [, , handed] = await update({ triggerId: 'tr3', assignee: 'human' });
+    expect(handed).toEqual({ ...agents, assignee: 'human', allowAllCommands: false });
+    const [, , told] = await update({ triggerId: 'tr3', assignee: 'human', allowAllCommands: true });
+    expect(told.allowAllCommands).toBe(true);
+    const [, , back] = await update({ triggerId: 'tr1', assignee: 'agent' });
+    expect(back).toEqual({ ...stored, assignee: 'agent', allowAllCommands: false });
+    const [, , renamed] = await update({ triggerId: 'tr3', title: 'New' });
+    expect(renamed.allowAllCommands).toBe(true);
+  });
+
+  it('saves nothing for a trigger the event does not have', async () => {
+    await expect(update({ triggerId: 'other', workspaceId: 'ws1', title: 'T' })).rejects.toThrow('The event has no trigger other.');
+  });
+});
+
+describe('updateEvent', () => {
+  it('saves nothing without the guidelines, its only field, and empties them when given empty', async () => {
+    const { stub, calls } = recordingApi();
+    const tool = build({ api: stub }).find((t) => t.name === 'updateEvent');
+    expect(() => tool.execute({ eventId: 'e1' }, {})).toThrow('updateEvent needs payloadGuidelines.');
+    expect(calls).toEqual([]);
+    await tool.execute({ eventId: 'e1', payloadGuidelines: '' }, {});
+    expect(calls).toEqual([{ method: 'updateEvent', args: ['e1', ''] }]);
+  });
+});
+
+// The server takes an icon only as an image, and drops anything else unsaid.
+describe('a workspace\'s icon', () => {
+  it.each(['createWorkspace', 'updateWorkspace'])('%s asks for an image, not an emoji', (name) => {
+    expect(build().find((t) => t.name === name).inputSchema.properties.icon.description).toContain('data:image/ URL');
   });
 });
 

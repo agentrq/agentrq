@@ -474,6 +474,9 @@ paths:
     patch:
       tags: [Workspaces]
       summary: Update a workspace
+      description: |
+        A setting left out of `workspace` stays as it is; one sent empty is
+        emptied. An empty icon keeps the icon.
       requestBody:
         required: true
         content:
