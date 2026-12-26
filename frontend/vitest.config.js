@@ -39,6 +39,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: [
+        'serviceWorker.vite.js',
         'src/app.js',
         'src/addons.js',
         'src/addOnRegistry.js',
