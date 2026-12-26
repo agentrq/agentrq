@@ -12,6 +12,14 @@ const answer = (status, body) => {
   return sendPermissionVerdict('w', 't', 'r', 'allow').catch((e) => e.message);
 };
 
+it('names the card that was answered, and its request for an older server', async () => {
+  const fetch = vi.fn(async () => ({ ok: true, status: 200 }));
+  vi.stubGlobal('fetch', fetch);
+  await sendPermissionVerdict('w', 't', 'r', 'deny', 'm');
+  vi.unstubAllGlobals();
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ messageId: 'm', requestId: 'r', behavior: 'deny' });
+});
+
 describe('a permission answer that fails', () => {
   afterEach(() => vi.unstubAllGlobals());
 

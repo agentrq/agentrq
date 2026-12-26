@@ -547,14 +547,14 @@ describe('KanbanBoardView across every workspace', () => {
     sendPermissionVerdict.mockClear()
     byStatus.ongoing = [task('p9', 'ongoing', {
       workspaceId: 'ws1', sortOrder: 1,
-      messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', requestId: 'r1' } }],
+      messages: [{ id: 'm1', metadata: { type: 'permission_request', status: 'pending', requestId: 'r1' } }, { id: 'm2', metadata: { type: 'permission_request', status: 'cancelled', requestId: 'r1' } }],
     })]
     const { card } = await mount({ workspaces })
     const allow = card('Task p9').querySelector('[data-test="card-allow"]')
     expect(allow.textContent.trim()).toBe('Allow')
     allow.click()
     await settle()
-    expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 'p9', 'r1', 'allow')
+    expect(sendPermissionVerdict).toHaveBeenCalledWith('ws1', 'p9', 'r1', 'allow', 'm1')
   })
 
   it('opens a card in its own workspace', async () => {

@@ -34,6 +34,15 @@ describe('withRequestAnswered', () => {
     expect(withRequestAnswered(task(), 'r2', { status: 'deny' }).messages[2].metadata.status).toBe('deny')
   })
 
+  it('resolves only the card it is given, when an agent used the id again', () => {
+    const twice = { id: 't1', messages: [
+      { id: 'm1', metadata: { type: 'permission_request', status: 'cancelled', requestId: 'r' } },
+      { id: 'm2', metadata: { type: 'permission_request', status: 'pending', requestId: 'r' } },
+    ] }
+    expect(withRequestAnswered(twice, 'r', { status: 'allow' }, 'm2').messages.map((m) => m.metadata.status)).toEqual(['cancelled', 'allow'])
+    expect(withRequestAnswered(twice, 'r', { status: 'allow' }, 'm9')).toBe(twice)
+  })
+
   it('returns the task as it was when nothing matches', () => {
     const before = task()
     expect(withRequestAnswered(before, 'r9', { status: 'accept' })).toBe(before)

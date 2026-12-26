@@ -12,6 +12,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 
 	"github.com/agentrq/agentrq/backend/internal/service/recovery/recoverytest"
+	"github.com/golang/mock/gomock"
 )
 
 // Each of these panics, having nothing to work with: without its recover the
@@ -32,4 +33,20 @@ func TestAPanicHandlingAnEventIsRecovered(t *testing.T) {
 			t.Error("a team that could not be learnt was kept")
 		}
 	})
+}
+
+// A message of a task just created waits for its thread: a panic in posting
+// that must not hold it for good.
+func TestAPanicPostingATasksThreadHoldsNoMessage(t *testing.T) {
+	f := newFlowFixture(t)
+	f.repo.EXPECT().SystemGetTask(gomock.Any(), int64(9)).Return(model.Task{ID: 9, WorkspaceID: 42}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).DoAndReturn(
+		func(context.Context, int64) (model.SlackWorkspaceLink, error) { panic("boom") })
+	c := f.controller()
+	recoverytest.Want(t, "[slack] telling of a task created", func() {
+		c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskCreate, ResourceType: entity.ResourceTask, ResourceID: 9})
+	})
+	if _, waiting := c.threads.Load(int64(9)); waiting {
+		t.Error("the thread is still waited for")
+	}
 }
