@@ -168,8 +168,8 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   const sharesChanged = ({ oldValue: before = {}, newValue: after = {} }) => {
     const account = socket.account()
     for (const [origin, share] of Object.entries(before)) {
-      // Never told to another account than the share was made under.
-      if (!after[origin] && (!share.account || sameAccount(share.account, account))) socket.send({ type: 'withdraw', origin })
+      // Never told to another account than those the share was announced to.
+      if (!after[origin] && (!share.accounts || share.accounts.some((a) => sameAccount(a, account)))) socket.send({ type: 'withdraw', origin })
     }
     for (const [origin, share] of Object.entries(after)) {
       if (before[origin]?.workspaceId !== share.workspaceId) announce(origin, share)

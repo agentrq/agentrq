@@ -22,7 +22,7 @@ const ANN = { server: SERVER, user: 'ann' }
 const owed = [{ origin: GH, ...ANN }]
 
 const jwt = (claims) => `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.y`
-const sharedBy = (user, origin = GH) => ({ [origin]: { workspaceId: 'ws1', lastUrl: origin, tools: [hi], alwaysAllow: [], pending: false, account: { server: SERVER, user } } })
+const sharedBy = (user, origin = GH) => ({ [origin]: { workspaceId: 'ws1', lastUrl: origin, tools: [hi], alwaysAllow: [], pending: false, accounts: [{ server: SERVER, user }] } })
 
 /**
  * A worker over `local`, the storage an earlier one left. `world` is what it
@@ -36,7 +36,10 @@ const start = async (local = {}, world = { online: true, user: 'ann' }) => {
   const tickets = []
   const fetchImpl = async (url) => {
     if (!world.online) throw new Error('Failed to fetch')
-    if (url.endsWith('/browser/ticket')) tickets.push(url)
+    if (url.endsWith('/browser/ticket')) {
+      tickets.push(url)
+      await world.onTicket?.()
+    }
     const status = world.user ? 200 : 401
     return { status, ok: status === 200, json: async () => ({ ticket: world.ticket ?? jwt({ sub: world.user }) }) }
   }
@@ -197,9 +200,9 @@ test('signed in as somebody else, the stop is not sent for them', async () => {
 
 test('a stop pressed while the socket is another account’s is not said there', async () => {
   const run = await start({ shares: { ...sharedBy('ann'), ...sharedBy('bob', B) } }, { online: true, user: 'bob' })
-  await run.open()
-  // Ann's share keeps ann's name until bob's server lists it.
+  // Stopped before the socket opened, so never announced to bob.
   await run.stop()
+  await run.open()
   assert.equal(run.frames().includes(`withdraw ${GH}`), false)
   assert.deepEqual(await listStops(run.chrome), owed)
 })
@@ -325,20 +328,55 @@ test('a site stopped as it is about to be announced is not announced', async () 
   assert.deepEqual(run.frames().filter((f) => f === `announce ${GH}`), [])
 })
 
-test('a share made before accounts were noted is noted when announced or listed', async () => {
-  const { account, ...old } = sharedBy('ann')[GH]
+test('a share made before accounts were noted is noted when announced', async () => {
+  const { accounts, ...old } = sharedBy('ann')[GH]
   const run = await start({ shares: { [GH]: old } })
-  assert.equal((await listShares(run.chrome))[GH].account, undefined)
+  assert.equal((await listShares(run.chrome))[GH].accounts, undefined)
   await run.open()
-  assert.deepEqual((await listShares(run.chrome))[GH].account, account)
+  assert.deepEqual((await listShares(run.chrome))[GH].accounts, accounts)
+})
 
+test('a share announced to two accounts is stopped for each, on its own socket alone', async () => {
+  const run = await start({ shares: { [GH]: { ...sharedBy('ann')[GH], pending: true } } })
+  await run.open()
   run.world.user = 'bob'
   run.ws().drop()
   await run.advance(1e3)
+  // Bob's server takes the announce, and the socket goes before it says so.
   await run.open()
-  assert.deepEqual((await listShares(run.chrome))[GH].account, account)
+  run.world.online = false
+  run.ws().drop()
+  await run.stop()
+  assert.deepEqual(await listStops(run.chrome), [...owed, { origin: GH, server: SERVER, user: 'bob' }])
+
+  run.world.online = true
+  await run.advance(60e3)
+  await run.alarm()
+  await run.open()
+  await run.answer()
+  assert.deepEqual(run.frames(), SENT)
+  assert.deepEqual(await listStops(run.chrome), owed)
+})
+
+test('an account that lists a share is noted on it beside the others', async () => {
+  const run = await start({ shares: sharedBy('ann') }, { online: true, user: 'bob' })
+  await run.open()
   await run.receive({ type: 'shares', shares: [{ origin: GH, workspaceId: 'ws1' }] })
-  assert.equal((await listShares(run.chrome))[GH].account.user, 'bob')
+  assert.deepEqual((await listShares(run.chrome))[GH].accounts.map((a) => a.user), ['ann', 'bob'])
+})
+
+test('a site shared while somebody else’s ticket is on its way is not left for the alarm', async () => {
+  const run = await stoppedOffline()
+  run.world.online = true
+  run.world.user = 'bob'
+  // Written, but Chrome has yet to tell the worker.
+  run.world.onTicket = () => {
+    run.chrome.storage.local.data.shares = sharedBy('bob', B)
+  }
+  await run.alarm()
+  assert.equal(run.sockets.length, 2)
+  await run.open()
+  assert.deepEqual(run.frames(), [`announce ${B}`])
 })
 
 test('a ticket that names no account records no stop', async () => {
@@ -356,7 +394,7 @@ test('a ticket that names no account records no stop', async () => {
 test('a share stored again keeps its account, and one no longer there is not announced', async () => {
   const run = await start({ shares: sharedBy('ann') })
   await run.reshare('ws2')
-  assert.deepEqual((await listShares(run.chrome))[GH].account, ANN)
+  assert.deepEqual((await listShares(run.chrome))[GH].accounts, [ANN])
   assert.equal(await announcing(run.chrome, B, ANN), false)
   assert.deepEqual(Object.keys(await listShares(run.chrome)), [GH])
 })

@@ -102,17 +102,20 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
   async function connect() {
     connecting = true
     try {
-      const shared = await anyShared()
       const server = await getServer()
-      onlyStops = !shared
-      if (!shared && !(await listStops(chrome)).some((s) => s.server === server)) {
+      const stopped = (await listStops(chrome)).some((s) => s.server === server)
+      onlyStops = !(await anyShared())
+      if (onlyStops && !stopped) {
         attempt = 0
         return
       }
       const ticket = await fetchTicket(fetchImpl, server)
       const whose = { server, user: ticketUser(ticket) }
+      const owed = (await listStops(chrome)).some((s) => sameAccount(s, whose))
+      // Read again: a site may have been shared while the ticket was on its way.
+      onlyStops = !(await anyShared())
       // Signed in as somebody else: the stops wait for their own account.
-      if (!shared && !(await listStops(chrome)).some((s) => sameAccount(s, whose))) {
+      if (onlyStops && !owed) {
         attempt = 0
         return
       }

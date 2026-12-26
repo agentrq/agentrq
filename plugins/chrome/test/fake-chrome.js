@@ -250,12 +250,10 @@ export function fakeWebSocketClass() {
     send(data) {
       this.sent.push(JSON.parse(data))
     }
-    // The server answers our close unless the test says it cannot.
-    close(code) {
+    close() {
       this.readyState = 3
       this.closed = true
-      this.code = code
-      this.onclose?.({ wasClean: !this.lost })
+      this.onclose?.()
     }
     open() {
       this.readyState = 1
@@ -264,9 +262,9 @@ export function fakeWebSocketClass() {
     receive(frame) {
       this.onmessage?.({ data: typeof frame === 'string' ? frame : JSON.stringify(frame) })
     }
-    drop({ wasClean = false } = {}) {
+    drop() {
       this.readyState = 3
-      this.onclose?.({ wasClean })
+      this.onclose?.()
     }
   }
   FakeWebSocket.sockets = sockets

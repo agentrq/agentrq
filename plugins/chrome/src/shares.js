@@ -3,7 +3,7 @@
 
 /**
  * The sites shared with a workspace, in chrome.storage.local under `shares`:
- * { [origin]: { workspaceId, lastUrl, tools, alwaysAllow, pending, account } }.
+ * { [origin]: { workspaceId, lastUrl, tools, alwaysAllow, pending, accounts } }.
  *
  * `tools` is the last list announced, so a worker restarted with no tab of the
  * site open can re-announce it rather than erase it on the server. `pending`
@@ -11,8 +11,8 @@
  * taken before it reads our announce, so without the mark reconcile would drop
  * every share made while offline.
  *
- * `account` is the { server, user } the share was last announced to or listed
- * by. Stopping such a share adds it to `stops`, [{ origin, server, user }],
+ * `accounts` are the { server, user } the share was announced to or listed by.
+ * Stopping it adds it to `stops`, [{ origin, server, user }], once for each,
  * until that account's server has it.
  */
 
@@ -35,11 +35,15 @@ export const listShares = read
 
 export const share = (chrome, origin, workspaceId, lastUrl, tools = []) =>
   change(chrome, (shares) => {
-    const { account } = shares[origin] ?? {}
-    shares[origin] = { workspaceId, lastUrl, tools, alwaysAllow: [], pending: true, ...(account && { account }) }
+    const { accounts } = shares[origin] ?? {}
+    shares[origin] = { workspaceId, lastUrl, tools, alwaysAllow: [], pending: true, ...(accounts && { accounts }) }
   })
 
 export const sameAccount = (a, b) => !!a && !!b && a.server === b.server && a.user === b.user
+
+const has = (accounts = [], account) => accounts.some((a) => sameAccount(a, account))
+
+const noted = (accounts = [], account) => (has(accounts, account) ? accounts : [...accounts, account])
 
 export const listStops = async (chrome) => (await chrome.storage.local.get('stops')).stops ?? []
 
@@ -50,10 +54,11 @@ export const unshare = (chrome, origin) =>
   navigator.locks.request('shares', async () => {
     const shares = await read(chrome)
     if (!(origin in shares)) return
-    const { account } = shares[origin]
+    const { accounts = [] } = shares[origin]
     delete shares[origin]
-    const stops = account && [...without(await listStops(chrome), origin, account), { origin, ...account }]
-    await chrome.storage.local.set({ shares, ...(stops && { stops }) })
+    let stops = await listStops(chrome)
+    for (const account of accounts) stops = [...without(stops, origin, account), { origin, ...account }]
+    await chrome.storage.local.set({ shares, ...(accounts.length && { stops }) })
   })
 
 /**
@@ -65,8 +70,8 @@ export const announcing = (chrome, origin, account) =>
   navigator.locks.request('shares', async () => {
     const shares = await read(chrome)
     if (!shares[origin] || (await listStops(chrome)).some((s) => s.origin === origin && sameAccount(s, account))) return false
-    if (!shares[origin].account) {
-      shares[origin].account = account
+    if (!has(shares[origin].accounts, account)) {
+      shares[origin].accounts = noted(shares[origin].accounts, account)
       await chrome.storage.local.set({ shares })
     }
     return true
@@ -139,7 +144,7 @@ export const reconcile = async (chrome, serverShares = [], account = null) => {
       if (stopped.has(origin)) continue
       const remote = server.get(origin)
       if (remote && (!local.pending || remote.workspaceId === local.workspaceId)) {
-        shares[origin] = { ...local, workspaceId: remote.workspaceId, alwaysAllow: remote.alwaysAllow ?? [], pending: false, ...(account && { account }) }
+        shares[origin] = { ...local, workspaceId: remote.workspaceId, alwaysAllow: remote.alwaysAllow ?? [], pending: false, ...(account && { accounts: noted(local.accounts, account) }) }
       } else if (!local.pending) {
         delete shares[origin]
       }
