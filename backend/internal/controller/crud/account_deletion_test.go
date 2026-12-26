@@ -8,8 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -348,8 +348,9 @@ func TestRemoveDeletedFiles_StopsWhenTheStoreIsDown(t *testing.T) {
 func TestRemoveDeletedFiles_GoesPastRefusedFiles(t *testing.T) {
 	e := newDeletionEnv(t)
 	refused := errors.New("object name refused")
-	// The key is the file's public link: not even a disk's error tells it.
-	onDisk := &fs.PathError{Op: "remove", Path: "/srv/skills/s000", Err: refused}
+	// The key is the file's public link: not even a bucket's error, which
+	// names the object's address, tells it.
+	onDisk := &url.Error{Op: "Delete", URL: "https://bucket.example/skills/s000", Err: refused}
 	e.skills.fail = map[string]error{}
 	for i := range 2*deletedFilesGiveUp + 1 {
 		key := fmt.Sprintf("s%03d", i)

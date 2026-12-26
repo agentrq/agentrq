@@ -285,3 +285,18 @@ func TestClaimFlatAttachments_QueuesWhatADeletedAccountAwaits(t *testing.T) {
 		}
 	})
 }
+
+func TestCountRuns(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		mustCreate(t, db,
+			&model.Task{ID: 1, UserID: 10, WorkspaceID: 1},
+			&model.Task{ID: 2, ParentID: 1, UserID: 10, WorkspaceID: 2, CreatedAt: dbT0},
+			&model.Task{ID: 3, ParentID: 1, UserID: 20, WorkspaceID: 3, CreatedAt: dbT0.Add(time.Minute)},
+		)
+		n, err := r.CountRuns(context.Background(), 1, 10)
+		if err != nil || n != 1 {
+			t.Errorf("%d runs, %v: want the account's one, wherever it is", n, err)
+		}
+	})
+}

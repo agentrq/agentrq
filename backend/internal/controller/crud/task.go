@@ -1105,6 +1105,12 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 	// each task had its own, has no other copy, so deleting either leaves it.
 	sharedIDs := map[string]bool{}
 	scheduled := t.ParentID != 0 || t.CronSchedule != ""
+	if !scheduled && len(t.Attachments) > 0 {
+		// Its schedule may have been removed since it ran. A count that
+		// fails keeps the files too.
+		runs, err := c.repository.CountRuns(ctx, req.TaskID, uid)
+		scheduled = err != nil || runs > 0
+	}
 	var atts []entity.Attachment
 	if len(t.Attachments) > 0 {
 		if err := json.Unmarshal(t.Attachments, &atts); err == nil {

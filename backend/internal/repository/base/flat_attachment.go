@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path"
+	"slices"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -107,12 +109,13 @@ func (r *repository) ClaimFlatAttachments(ctx context.Context, files []model.Fla
 	}
 
 	// Before anything records them, so a start cut short does it again.
-	if err := r.removeQueuedFlat(ctx, saved, claims); err != nil {
+	queued, err := r.removeQueuedFlat(ctx, saved, claims)
+	if err != nil {
 		return err
 	}
 
 	records := make([]model.FlatAttachment, 0, len(saved))
-	nobody := 0
+	nobody := -queued // those go, so are not kept
 	for id, at := range saved {
 		c, named := claims[id]
 		rec := model.FlatAttachment{ID: id}
@@ -135,22 +138,22 @@ func (r *repository) ClaimFlatAttachments(ctx context.Context, files []model.Fla
 // removeQueuedFlat queues the flat files no row names whose removal a deleted
 // account still awaits. It was queued under the task's key, which used to
 // remove the flat file along with it.
-func (r *repository) removeQueuedFlat(ctx context.Context, wanted map[string]time.Time, claims map[string]flatClaim) error {
+func (r *repository) removeQueuedFlat(ctx context.Context, wanted map[string]time.Time, claims map[string]flatClaim) (int, error) {
 	var keys []string
 	err := r.conn(ctx).Model(&model.DeletedFile{}).Where("store = ?", model.FileStoreAttachments).Pluck("storage_key", &keys).Error
 	if err != nil {
-		return err
+		return 0, err
 	}
-	var ids []string
+	ids := map[string]bool{}
 	for _, key := range keys {
 		id := path.Base(key)
 		if _, unrecorded := wanted[id]; unrecorded {
 			if _, named := claims[id]; !named {
-				ids = append(ids, id)
+				ids[id] = true
 			}
 		}
 	}
-	return keepFiles(r.conn(ctx), time.Now().UTC(), map[string][]string{model.FileStoreAttachments: ids})
+	return len(ids), keepFiles(r.conn(ctx), time.Now().UTC(), map[string][]string{model.FileStoreAttachments: slices.Collect(maps.Keys(ids))})
 }
 
 // claimRows adds to claims what the rows q reads name of wanted.

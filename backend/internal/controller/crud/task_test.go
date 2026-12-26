@@ -1504,6 +1504,7 @@ func TestDeleteTask_Success(t *testing.T) {
 	e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
 	e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(nil)
 	e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
+	e.repo.EXPECT().CountRuns(gomock.Any(), int64(10), testUserID).Return(int64(0), nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, "a1")).Return(nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, "a2")).Return(nil)
 
@@ -1517,8 +1518,10 @@ func TestDeleteTask_Success(t *testing.T) {
 // its own, so deleting either leaves those; a message's files are its own.
 func TestDeleteTask_KeepsAScheduleSharedFlatFile(t *testing.T) {
 	for name, task := range map[string]model.Task{
-		"a run":      {ID: 10, WorkspaceID: 1, ParentID: 9},
-		"a schedule": {ID: 10, WorkspaceID: 1, CronSchedule: "0 9 * * *"},
+		"a run":                 {ID: 10, WorkspaceID: 1, ParentID: 9},
+		"a schedule":            {ID: 10, WorkspaceID: 1, CronSchedule: "0 9 * * *"},
+		"a schedule once":       {ID: 10, WorkspaceID: 1},
+		"runs that stay unread": {ID: 10, WorkspaceID: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -1546,6 +1549,14 @@ func TestDeleteTask_KeepsAScheduleSharedFlatFile(t *testing.T) {
 			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
 			e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(nil)
 			e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
+			if task.ParentID == 0 && task.CronSchedule == "" {
+				var countErr error
+				runs := int64(1)
+				if name == "runs that stay unread" {
+					runs, countErr = 0, errors.New("down")
+				}
+				e.repo.EXPECT().CountRuns(gomock.Any(), int64(10), testUserID).Return(runs, countErr)
+			}
 
 			if _, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr}); err != nil {
 				t.Fatal(err)
