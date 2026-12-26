@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 // Accounts is where the server's accounts are kept: an add-on gives its own
@@ -92,6 +94,22 @@ const RootAccountID int64 = 1
 // Host.LockAccounts. The server never makes a dropped one again: from then
 // on, with no add-on keeping accounts, only root has one.
 const AccountsTable = "users"
+
+// AccountsDeletedAt is when each of ids that is a deleted account was
+// deleted; one that is not is left out. It reads on db, which may be a hook's
+// transaction, such as WorkspaceDeleting's or AccountDeleted's, and answers
+// whichever store keeps the accounts, also once the add-on that does is off.
+func AccountsDeletedAt(db *gorm.DB, ids []int64) (map[int64]time.Time, error) {
+	var ds []model.AccountDeletion
+	if err := db.Where("user_id IN ?", ids).Find(&ds).Error; err != nil {
+		return nil, err
+	}
+	at := make(map[int64]time.Time, len(ds))
+	for _, d := range ds {
+		at[d.UserID] = d.DeletedAt
+	}
+	return at, nil
+}
 
 // Object is something an account has at its top level, as the ObjectCreated
 // hook gives it: what lives inside one, such as a task, has none of its own.

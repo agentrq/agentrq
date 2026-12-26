@@ -7,8 +7,14 @@ package accounts
 import (
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
+
+// MigrationLockKey is the Postgres advisory lock every instance holds while it
+// migrates: "agentrq" in ASCII. Any constant would do, as long as it never
+// changes, since instances of two releases must agree on it.
+const MigrationLockKey int64 = 0x6167656e747271
 
 // accountsLockKey is the Postgres advisory lock the accounts are held with.
 // Any constant would do, as long as it never changes: instances of two
@@ -17,12 +23,37 @@ const accountsLockKey int64 = 0x6167656e74616363 // "agentacc" in ASCII
 
 // Hold is addon.Host.LockAccounts: until tx ends, no account is created,
 // changed or deleted on any instance. On SQLite it takes the database's one
-// write lock, with a write that finds no row.
+// write lock, with a write that finds no row. On Postgres it takes the
+// migration lock first, as an instance that migrates alters the users table it
+// has just seen, and then locks the table too, as a release from before the
+// accounts' lock takes none.
+//
+// What such a release deleted since this start is then recorded, before a
+// mover takes the table away.
 func Hold(tx *gorm.DB) error {
-	if tx.Dialector.Name() != "postgres" {
-		return tx.Model(&model.ServerRegion{}).Where("id = 0").UpdateColumn("id", 0).Error
+	postgres := tx.Dialector.Name() == "postgres"
+	var err error
+	if postgres {
+		err = tx.Exec("SELECT pg_advisory_xact_lock(?)", MigrationLockKey).Error
+		if err == nil {
+			err = tx.Exec("SELECT pg_advisory_xact_lock(?)", accountsLockKey).Error
+		}
+	} else {
+		err = tx.Model(&model.ServerRegion{}).Where("id = 0").UpdateColumn("id", 0).Error
 	}
-	return tx.Exec("SELECT pg_advisory_xact_lock(?)", accountsLockKey).Error
+	if err != nil {
+		return err
+	}
+	there, err := hasTable(tx, addon.AccountsTable)
+	if err != nil || !there {
+		return err
+	}
+	if postgres {
+		if err := tx.Exec("LOCK TABLE users IN ACCESS EXCLUSIVE MODE").Error; err != nil {
+			return err
+		}
+	}
+	return RecordDeletions(tx)
 }
 
 // Share is what a change to an account takes before it touches the store, so

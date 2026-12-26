@@ -89,16 +89,21 @@ func HasRoot(s addon.Accounts) bool { return s == Users() }
 // are built, so once they moved the accounts it asks for a workspace, which
 // each account gets with its first sign-in.
 func Any(db *gorm.DB) (bool, error) {
-	there, err := hasTable(db, addon.AccountsTable)
-	if err != nil {
-		return false, err
-	}
 	var ids []int64
-	if there {
-		err = db.Model(&model.User{}).Limit(1).Pluck("id", &ids).Error
-	} else {
-		err = db.Model(&model.Workspace{}).Limit(1).Pluck("id", &ids).Error
-	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		// Or a mover drops the table between the look and the read.
+		if err := Share(tx); err != nil {
+			return err
+		}
+		there, err := hasTable(tx, addon.AccountsTable)
+		if err != nil {
+			return err
+		}
+		if there {
+			return tx.Model(&model.User{}).Limit(1).Pluck("id", &ids).Error
+		}
+		return tx.Model(&model.Workspace{}).Limit(1).Pluck("id", &ids).Error
+	})
 	return len(ids) > 0, err
 }
 

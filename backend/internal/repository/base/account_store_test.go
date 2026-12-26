@@ -46,7 +46,7 @@ func forEachStore(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository)
 // keptByAddOn has an add-on keep the database's accounts, the users table gone.
 func keptByAddOn(t *testing.T, db *gorm.DB) Repository {
 	t.Helper()
-	if err := errors.Join(addontest.Accounts{}.Migrate(db), db.AutoMigrate(&model.ServerRegion{})); err != nil {
+	if err := errors.Join(addontest.Accounts{}.Migrate(db), db.AutoMigrate(&model.ServerRegion{}, &model.AccountDeletion{})); err != nil {
 		t.Fatal(err)
 	}
 	if err := addontest.MoveAccounts(db, accounts.Hold); err != nil {
@@ -367,6 +367,51 @@ func TestAccountCreatedHook_NotForARootWithNoRow(t *testing.T) {
 		}
 		if ran, want := strings.Contains(rec.took(), "AccountCreated"), storeOf(db) == accounts.Users(); ran != want {
 			t.Errorf("AccountCreated ran: %v, want %v", ran, want)
+		}
+	})
+}
+
+// The hooks of a clearing read when the account was deleted, whether or not
+// the store that has its row is read, and for one deleted by a release that
+// recorded nothing once a start has recorded it.
+func TestAccountsDeletedAtInHooks(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		migrateAll(t, db)
+		kept := keptByAddOn(t, db)
+		off := NewWithAccounts(&mockDB{db: db}, accounts.RootOnly)
+		ctx, at := context.Background(), dbT0.AddDate(0, 0, -8)
+		for id, email := range map[int64]string{7: "a", 8: "b"} {
+			mustCreate(t, db, &model.User{ID: id, Email: email}, &model.Workspace{ID: id * 100, UserID: id})
+			if err := kept.DeleteAccount(ctx, id, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// As a release that kept no record left one of them.
+		if err := errors.Join(db.Where("user_id = 8").Delete(&model.AccountDeletion{}).Error,
+			db.Table(addontest.AccountsTable).Where("id = 8").UpdateColumn("deleted_at", at).Error); err != nil {
+			t.Fatal(err)
+		}
+		var seen []string
+		read := func(tx *gorm.DB, hook string, userID int64) error {
+			got, err := addon.AccountsDeletedAt(tx, []int64{userID, 999})
+			seen = append(seen, fmt.Sprintf("%s %d %d %v", hook, userID, len(got), got[userID].Equal(at)))
+			return err
+		}
+		SetHooks([]addon.Hooks{{
+			WorkspaceDeleting: func(tx *gorm.DB, _, userID int64, _ time.Time) error { return read(tx, "workspace", userID) },
+			AccountDeleted:    func(tx *gorm.DB, userID int64, _ time.Time) error { return read(tx, "account", userID) },
+		}})
+		t.Cleanup(func() { SetHooks(nil) })
+		// With its store not read it is cleared by the record; on again, by its row.
+		if _, err := off.ClearDeletedAccount(ctx, 7, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kept.ClearDeletedAccount(ctx, 8, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"workspace 7 1 true", "account 7 1 true", "workspace 8 1 true", "account 8 1 true"}
+		if !slices.Equal(seen, want) {
+			t.Errorf("the hooks read %q, want %q", seen, want)
 		}
 	})
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,8 @@ func open(t *testing.T, d gorm.Dialector) *gorm.DB {
 
 // eachDB runs fn on an empty SQLite file and, when AGENTRQ_TEST_POSTGRES_DSN
 // names a Postgres, on an empty database of it.
+var errBoom = errors.New("boom")
+
 func eachDB(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
 	t.Helper()
 	t.Run("sqlite", func(t *testing.T) { fn(t, emptySQLite(t)) })
@@ -273,7 +276,7 @@ func TestChooseAndMigrate(t *testing.T) {
 		}
 		for range 2 {
 			must(t, Migrate(db))
-			must(t, db.AutoMigrate(&model.Workspace{}, &model.ServerRegion{}))
+			must(t, db.AutoMigrate(&model.Workspace{}, &model.ServerRegion{}, &model.AccountDeletion{}))
 		}
 		is("a new server", nil, Users())
 		any("a new server", false)
@@ -356,7 +359,7 @@ func TestMoveRoot(t *testing.T) {
 // those under way; changes do not wait for each other.
 func TestHold(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *gorm.DB) {
-		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}))
+		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}, &model.AccountDeletion{}))
 		change := func(id int64) error {
 			return db.Transaction(func(tx *gorm.DB) error {
 				if err := Share(tx); err != nil {
@@ -414,6 +417,44 @@ func TestHold(t *testing.T) {
 		if !slices.Contains(ids, 1) || !slices.Contains(ids, 2) {
 			t.Errorf("accounts %v", ids)
 		}
+
+		// A release from before the lock takes no Share: it still waits, and
+		// what it deleted is on record once the mover holds the accounts.
+		old := func(id int64) error { return Users().Create(db, addon.Account{ID: id, Email: fmt.Sprint(id)}) }
+		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		must(t, db.Model(&model.User{}).Where("id = 2").UpdateColumn("deleted_at", at).Error)
+		waits("an older release's sign-up", func() error { return old(4) }, func(started func()) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				if err := Hold(tx); err != nil {
+					return err
+				}
+				var d model.AccountDeletion
+				if err := tx.Where("user_id = 2").Take(&d).Error; err != nil || !d.DeletedAt.Equal(at) {
+					t.Errorf("deleted by an older release: %+v, %v", d, err)
+				}
+				started()
+				return nil
+			})
+		})
+		// Behind the move it fails, rather than make an account nothing reads.
+		lost := make(chan error, 1)
+		must(t, db.Transaction(func(tx *gorm.DB) error {
+			if err := Hold(tx); err != nil {
+				return err
+			}
+			go func() { lost <- old(5) }()
+			select {
+			case err := <-lost:
+				t.Errorf("an older release's sign-up did not wait for the move: %v", err)
+				lost <- err
+			case <-time.After(300 * time.Millisecond):
+			}
+			return tx.Migrator().DropTable(&model.User{})
+		}))
+		if err := <-lost; err == nil {
+			t.Error("an older release signed up into the table that was moved")
+		}
+		must(t, db.Transaction(Hold)) // nothing left to lock or to record
 	})
 }
 
@@ -481,4 +522,80 @@ func TestErrors(t *testing.T) {
 	if ErrNotMoved.Error() != string(ErrNotMoved) {
 		t.Error(ErrNotMoved)
 	}
+}
+
+// A move waits for an instance that migrates, which alters the table it has
+// just seen; whether anyone is here waits for the move.
+func TestHoldAndItsWaiters(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite has one writer at a time")
+		}
+		must(t, db.AutoMigrate(&model.User{}, &model.ServerRegion{}, &model.AccountDeletion{}, &model.Workspace{}))
+		must(t, Users().Create(db, addon.Account{ID: 5, Email: "ada@example.com"}))
+		notYet := func(what string, done chan error) {
+			t.Helper()
+			select {
+			case err := <-done:
+				t.Errorf("%s did not wait: %v", what, err)
+				done <- err
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+
+		moved := make(chan error, 1)
+		must(t, db.Connection(func(pinned *gorm.DB) error {
+			conn := pinned.Session(&gorm.Session{NewDB: true})
+			must(t, conn.Exec("SELECT pg_advisory_lock(?)", MigrationLockKey).Error)
+			go func() { moved <- db.Transaction(Hold) }()
+			notYet("a move during a migration", moved)
+			return conn.Exec("SELECT pg_advisory_unlock(?)", MigrationLockKey).Error
+		}))
+		must(t, <-moved)
+
+		asked := make(chan error, 1)
+		must(t, db.Transaction(func(tx *gorm.DB) error {
+			if err := Hold(tx); err != nil {
+				return err
+			}
+			go func() {
+				has, err := Any(db)
+				if err == nil && has {
+					err = errors.New("someone is here, with the table gone and no workspace")
+				}
+				asked <- err
+			}()
+			notYet("whether anyone is here, during a move", asked)
+			return tx.Migrator().DropTable(&model.User{})
+		}))
+		must(t, <-asked)
+
+		// Each lock that cannot be taken stops the move and the question.
+		must(t, db.AutoMigrate(&model.User{}))
+		var failing string
+		if err := db.Callback().Raw().Before("gorm:raw").Register("test:lock", func(tx *gorm.DB) {
+			if failing != "" && strings.HasPrefix(tx.Statement.SQL.String(), failing) {
+				_ = tx.AddError(errBoom)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, failing = range []string{"SELECT pg_advisory_xact_lock(", "LOCK TABLE"} {
+			if err := db.Transaction(Hold); !errors.Is(err, errBoom) {
+				t.Errorf("with no %s: %v", failing, err)
+			}
+		}
+		if err := db.Callback().Row().Before("gorm:row").Register("test:look", func(tx *gorm.DB) {
+			if failing != "" && strings.HasPrefix(tx.Statement.SQL.String(), failing) {
+				_ = tx.AddError(errBoom)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, failing = range []string{"SELECT pg_advisory_xact_lock_shared(", "SELECT count(*) FROM information_schema"} {
+			if _, err := Any(db); !errors.Is(err, errBoom) {
+				t.Errorf("Any with no %s: %v", failing, err)
+			}
+		}
+	})
 }

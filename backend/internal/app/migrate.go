@@ -17,10 +17,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// migrationLockKey is the Postgres advisory lock every instance holds while it
-// migrates: "agentrq" in ASCII. Any constant would do, as long as it never
-// changes, since instances of two releases must agree on it.
-const migrationLockKey int64 = 0x6167656e747271
+// migrationLockKey is held while an instance migrates; an add-on that moves
+// the accounts holds it too.
+const migrationLockKey = accounts.MigrationLockKey
 
 // withMigrationLock runs migrate while holding the migration lock, so instances
 // starting together migrate one at a time: GORM checks for a column and then

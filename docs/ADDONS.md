@@ -121,7 +121,11 @@ func init() {
     table, and once the server runs, not in `Build`, when the add-on that keeps
     them may not be built yet.
   - `LockAccounts`, every account held as it is until a transaction ends, on
-    all instances, for an add-on that moves them (`Parts.Accounts`).
+    all instances, older releases and those still migrating included, for an
+    add-on that moves them (`Parts.Accounts`).
+  - `addon.AccountsDeletedAt(tx, ids)`, when each of those accounts that is
+    deleted was deleted, in a hook's transaction or outside one. It is a
+    function, not a `Host` call, so hooks have it with the add-on off too.
   - `Hooks`, every registered add-on's hooks, each kind running theirs in
     turn until one fails, as the server's own changes run them: an add-on's
     change the others must hear of, such as a team it deletes, runs the hook

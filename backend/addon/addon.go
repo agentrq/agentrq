@@ -230,8 +230,11 @@ type Host struct {
 	LockUser func(tx *gorm.DB, userID int64) error
 	// LockAccounts holds every account as it is until tx ends, on all of the
 	// server's instances: a sign-up, a change of profile or a deletion waits,
-	// and one under way is waited for. For an add-on that moves accounts, as
-	// tx's first statement: in Build, before the server reads any.
+	// and one under way is waited for, as is an instance that migrates. On
+	// Postgres it locks AccountsTable too, which holds out a release from
+	// before this lock. For an add-on that
+	// moves accounts, as tx's first statement: in Build, before the server
+	// reads any, and from then reading them on tx alone.
 	LockAccounts func(tx *gorm.DB) error
 	// Hooks are every registered add-on's hooks, on or off: each runs
 	// theirs in turn, in the order they registered, until one fails, as the
