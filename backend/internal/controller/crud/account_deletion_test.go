@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -347,11 +348,13 @@ func TestRemoveDeletedFiles_StopsWhenTheStoreIsDown(t *testing.T) {
 func TestRemoveDeletedFiles_GoesPastRefusedFiles(t *testing.T) {
 	e := newDeletionEnv(t)
 	refused := errors.New("object name refused")
+	// The key is the file's public link: not even a disk's error tells it.
+	onDisk := &fs.PathError{Op: "remove", Path: "/srv/skills/s000", Err: refused}
 	e.skills.fail = map[string]error{}
 	for i := range 2*deletedFilesGiveUp + 1 {
 		key := fmt.Sprintf("s%03d", i)
 		e.left = append(e.left, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: key})
-		e.skills.fail[key] = refused
+		e.skills.fail[key] = onDisk
 	}
 	good := model.DeletedFile{Store: model.FileStoreSkills, StorageKey: "z"}
 	pano := model.DeletedFile{Store: model.FileStorePano, StorageKey: "p"}
@@ -364,8 +367,8 @@ func TestRemoveDeletedFiles_GoesPastRefusedFiles(t *testing.T) {
 		t.Errorf("forgot %v, want only the file that was removed", forgotten)
 	}
 	// Every store's failures are told, not only the first's.
-	want := fmt.Sprintf("%d skills removals failed, the first %q", 2*deletedFilesGiveUp+1, "s000")
-	if !errors.Is(err, refused) || !errors.Is(err, errDBDown) || !strings.Contains(err.Error(), want) {
+	want := fmt.Sprintf("%d skills removals failed, listed in deleted_files", 2*deletedFilesGiveUp+1)
+	if !errors.Is(err, refused) || !errors.Is(err, errDBDown) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "s000") {
 		t.Errorf("err = %v, want it to say %q and the pano failure", err, want)
 	}
 }

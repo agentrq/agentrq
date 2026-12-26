@@ -428,7 +428,9 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
 	// Before anything is served: a file not yet recorded is nobody's.
-	claimFlatAttachments(appCtx, repo, cfg.Storage.StorageDir)
+	if err := claimFlatAttachments(appCtx, repo, cfg.Storage.StorageDir); err != nil {
+		return nil, err
+	}
 
 	skillStorageSvc, err := newSkillStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesSkills), filesURL+"/"+handlerapi.PublicFilesSkills)
 	if err != nil {

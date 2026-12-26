@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 
 	zlog "github.com/rs/zerolog/log"
 
@@ -14,10 +15,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
-// claimFlatAttachments records whose the attachments kept flat in dir are.
-// It fails closed: what it cannot record is read and deleted by nobody, until
-// a start that can.
-func claimFlatAttachments(ctx context.Context, repo base.Repository, dir string) {
+// claimFlatAttachments records whose the attachments kept flat in dir are. A
+// server that cannot does not start: an account deleted meanwhile would leave
+// its files behind for good.
+func claimFlatAttachments(ctx context.Context, repo base.Repository, dir string) error {
 	found, err := storage.FlatFiles(dir)
 	if err == nil && len(found) > 0 {
 		files := make([]model.FlatFile, len(found))
@@ -27,8 +28,9 @@ func claimFlatAttachments(ctx context.Context, repo base.Repository, dir string)
 		err = repo.ClaimFlatAttachments(ctx, files)
 	}
 	if err != nil {
-		zlog.Error().Err(err).Msg("Could not check the older attachments against their accounts; they are unavailable until the next start")
+		return fmt.Errorf("check the older attachments against their accounts: %w", err)
 	}
+	return nil
 }
 
 // flatOwner is the account a flat attachment is, 0 when that cannot be read.

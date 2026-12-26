@@ -556,3 +556,24 @@ func TestAvatarKey(t *testing.T) {
 
 // nestedOnly is a store that cannot say whose a flat file is.
 type nestedOnly struct{ Service }
+
+// entry is a regular file whose details come to err.
+type entry struct {
+	os.DirEntry
+	err error
+}
+
+func (entry) Name() string                 { return "f" }
+func (entry) Type() os.FileMode            { return 0 }
+func (e entry) Info() (os.FileInfo, error) { return nil, e.err }
+
+// One deleted since the listing is passed over; any other failure is told, so
+// no file is left unrecorded in silence.
+func TestFlatFiles_DetailsThatCannotBeRead(t *testing.T) {
+	if got, err := flatFiles([]os.DirEntry{entry{err: fs.ErrNotExist}}); err != nil || len(got) != 0 {
+		t.Errorf("a file that is gone: %v, %v", got, err)
+	}
+	if _, err := flatFiles([]os.DirEntry{entry{err: fs.ErrPermission}}); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("err = %v", err)
+	}
+}

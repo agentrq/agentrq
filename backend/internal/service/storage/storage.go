@@ -135,6 +135,10 @@ func FlatFiles(dir string) ([]FlatFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	return flatFiles(entries)
+}
+
+func flatFiles(entries []os.DirEntry) ([]FlatFile, error) {
 	var out []FlatFile
 	for _, e := range entries {
 		if !e.Type().IsRegular() || !legacyID(e.Name()) {

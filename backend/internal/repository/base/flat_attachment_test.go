@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
@@ -51,19 +52,24 @@ func TestClaimFlatAttachments(t *testing.T) {
 		ctx := context.Background()
 		saved := dbT0
 		at := func(d time.Duration) time.Time { return saved.Add(d) }
+		var (
+			own      = mintedID(saved, 1) // named by its account alone
+			copied   = mintedID(saved, 2) // and by another's row, written later
+			replied  = mintedID(saved, 3) // by a message only
+			late     = mintedID(saved, 4) // only by a row far younger than the file
+			unnamed  = mintedID(saved, 5)
+			appended = mintedID(saved, 6) // a file added to a task long after it was made
+		)
 		const (
-			own      = "00000000001"  // named by its account alone
-			copied   = "00000000002"  // and by another's row, written later
-			replied  = "00000000003"  // by a message only
-			late     = "00000000004"  // only by a row far younger than the file
-			shared   = "two-accounts" // a caller's id both used
-			same     = "one-account"  // a caller's id one account used twice
-			unnamed  = "00000000005"
-			appended = "00000000006" // a file added to a task long after it was made
+			shared = "two-accounts" // a caller's id both used
+			same   = "one-account"  // a caller's id one account used twice
+			// Callers' ids as long as the server's, or written like one.
+			spec  = "design-spec"
+			specs = "designspecs"
 		)
 		mustCreate(t, db,
-			&model.Task{ID: 1, UserID: 10, WorkspaceID: 1, CreatedAt: at(0), Attachments: named(own, copied, shared, same)},
-			&model.Task{ID: 2, UserID: 20, WorkspaceID: 2, CreatedAt: at(time.Minute), Attachments: named(copied, shared)},
+			&model.Task{ID: 1, UserID: 10, WorkspaceID: 1, CreatedAt: at(0), Attachments: named(own, copied, shared, same, spec, specs)},
+			&model.Task{ID: 2, UserID: 20, WorkspaceID: 2, CreatedAt: at(time.Minute), Attachments: named(copied, shared, spec, specs)},
 			&model.Task{ID: 3, UserID: 10, WorkspaceID: 1, CreatedAt: at(-240 * time.Hour), Attachments: named(appended, same)},
 			&model.Task{ID: 4, UserID: 20, WorkspaceID: 2, CreatedAt: at(2 * flatClockSlack), Attachments: named(late)},
 			&model.Task{ID: 5, UserID: 20, WorkspaceID: 2, CreatedAt: at(0), Attachments: datatypes.JSON("null")},
@@ -72,7 +78,7 @@ func TestClaimFlatAttachments(t *testing.T) {
 			&model.Task{ID: 7, UserID: 20, WorkspaceID: 2, CreatedAt: at(0), Attachments: datatypes.JSON(`{}`)},
 			&model.Task{ID: 8, UserID: 20, WorkspaceID: 2, CreatedAt: at(0), Attachments: named("elsewhere")},
 		)
-		ids := []string{own, copied, replied, late, shared, same, unnamed, appended}
+		ids := []string{own, copied, replied, late, shared, same, unnamed, appended, spec, specs}
 		var files []model.FlatFile
 		for _, id := range ids {
 			files = append(files, model.FlatFile{ID: id, Saved: saved})
@@ -80,7 +86,7 @@ func TestClaimFlatAttachments(t *testing.T) {
 		if err := r.ClaimFlatAttachments(ctx, files); err != nil {
 			t.Fatal(err)
 		}
-		want := []int64{10, 10, 10, 0, 0, 10, 0, 10}
+		want := []int64{10, 10, 10, 0, 0, 10, 0, 10, 0, 0}
 		if got := ownersOf(t, r, ids...); !slices.Equal(got, want) {
 			t.Fatalf("owners %v, want %v", got, want)
 		}
@@ -145,8 +151,9 @@ func TestClaimFlatAttachments_Failures(t *testing.T) {
 	files := []model.FlatFile{{ID: "00000000001", Saved: dbT0}}
 	broken := errors.New("broken")
 	for name, breakIt := range map[string]func(*gorm.DB) error{
-		"the records": func(db *gorm.DB) error { return db.Migrator().DropTable(&model.FlatAttachment{}) },
-		"the tasks":   func(db *gorm.DB) error { return db.Migrator().DropTable(&model.Task{}) },
+		"the records":  func(db *gorm.DB) error { return db.Migrator().DropTable(&model.FlatAttachment{}) },
+		"the tasks":    func(db *gorm.DB) error { return db.Migrator().DropTable(&model.Task{}) },
+		"the removals": func(db *gorm.DB) error { return db.Migrator().DropTable(&model.DeletedFile{}) },
 		"the rows": func(db *gorm.DB) error {
 			return db.Callback().Row().Before("gorm:row").Register("test:fail", func(tx *gorm.DB) { _ = tx.AddError(broken) })
 		},
@@ -172,6 +179,9 @@ func TestClearDeletedAccount_FlatRecordFailures(t *testing.T) {
 	for _, op := range []string{"query", "update"} {
 		db := openSharedDB(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")))
 		migrateAll(t, db)
+		if err := db.AutoMigrate(&model.User{}); err != nil {
+			t.Fatal(err)
+		}
 		mustCreate(t, db, &model.User{ID: 10, Email: "a"}, &model.FlatAttachment{ID: "mine", UserID: 10})
 		r := New(&mockDB{db: db})
 		ctx := context.Background()
@@ -196,4 +206,44 @@ func TestClearDeletedAccount_FlatRecordFailures(t *testing.T) {
 			t.Errorf("%s: %v", op, err)
 		}
 	}
+}
+
+// mintedID is an id the server would have given a file written at when.
+func mintedID(when time.Time, seq int64) string {
+	return monoflake.ID(when.Sub(idEpoch).Milliseconds()<<23 | seq).String()
+}
+
+// A removal a deleted account still awaited was queued under the task's key,
+// which used to take the flat file along: it is queued by its own name, unless
+// somebody's row still names it.
+func TestClaimFlatAttachments_QueuesWhatADeletedAccountAwaits(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		mustCreate(t, db,
+			&model.Task{ID: 1, UserID: 20, WorkspaceID: 2, CreatedAt: dbT0, Attachments: named("kept")},
+			&model.DeletedFile{Store: model.FileStoreAttachments, StorageKey: "w-a/b/left", CreatedAt: dbT0},
+			&model.DeletedFile{Store: model.FileStoreAttachments, StorageKey: "w-a/b/kept", CreatedAt: dbT0},
+			&model.DeletedFile{Store: model.FileStoreAttachments, StorageKey: "w-a/b/nofile", CreatedAt: dbT0},
+			&model.DeletedFile{Store: model.FileStoreSkills, StorageKey: "w-a/b/other", CreatedAt: dbT0},
+		)
+		var files []model.FlatFile
+		for _, id := range []string{"left", "kept", "other"} {
+			files = append(files, model.FlatFile{ID: id, Saved: dbT0})
+		}
+		if err := r.ClaimFlatAttachments(ctx, files); err != nil {
+			t.Fatal(err)
+		}
+		queued, err := r.ListDeletedFiles(ctx, model.FileStoreAttachments, "", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, f := range queued {
+			keys = append(keys, f.StorageKey)
+		}
+		if want := []string{"left", "w-a/b/kept", "w-a/b/left", "w-a/b/nofile"}; !slices.Equal(keys, want) {
+			t.Errorf("queued %v, want %v", keys, want)
+		}
+	})
 }

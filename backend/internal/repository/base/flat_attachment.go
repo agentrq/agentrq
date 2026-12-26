@@ -8,7 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path"
 	"time"
+
+	"github.com/mustafaturan/monoflake"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -16,9 +19,16 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// flatIDLen is the length of an id the server gives. A shorter or longer one
-// was chosen by a caller, before the server named every file.
-const flatIDLen = 11
+// idEpoch is what an id the server gives counts its milliseconds from.
+var idEpoch = time.Unix(1717200000, 0)
+
+// serverMinted reports whether the server gave id to the file written at
+// saved. Any other was chosen by a caller, before the server named every file.
+func serverMinted(id string, saved time.Time) bool {
+	n := monoflake.IDFromBase62(id)
+	at := idEpoch.Add(time.Duration(n.Int64()>>23) * time.Millisecond)
+	return n.String() == id && at.Sub(saved).Abs() <= flatClockSlack
+}
 
 // flatClockSlack is how much later than a file was written the row that wrote
 // it may say it was made.
@@ -36,7 +46,7 @@ type flatClaim struct {
 func (c flatClaim) owner(id string, saved time.Time) int64 {
 	switch {
 	// A caller's id two accounts used names the file of whoever saved last.
-	case c.shared && len(id) != flatIDLen:
+	case c.shared && !serverMinted(id, saved):
 		return 0
 	// The row that wrote the file is as old as it: this one only names it.
 	case c.at.After(saved.Add(flatClockSlack)):
@@ -76,6 +86,11 @@ func (r *repository) ClaimFlatAttachments(ctx context.Context, files []model.Fla
 		}
 	}
 
+	// Before anything records them, so a start cut short does it again.
+	if err := r.removeQueuedFlat(ctx, saved, claims); err != nil {
+		return err
+	}
+
 	records := make([]model.FlatAttachment, 0, len(saved))
 	for id, at := range saved {
 		c, named := claims[id]
@@ -87,6 +102,27 @@ func (r *repository) ClaimFlatAttachments(ctx context.Context, files []model.Fla
 	}
 	// Another instance may have recorded one since: its record stands.
 	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(records, 200).Error
+}
+
+// removeQueuedFlat queues the flat files no row names whose removal a deleted
+// account still awaits. It was queued under the task's key, which used to
+// remove the flat file along with it.
+func (r *repository) removeQueuedFlat(ctx context.Context, wanted map[string]time.Time, claims map[string]flatClaim) error {
+	var keys []string
+	err := r.conn(ctx).Model(&model.DeletedFile{}).Where("store = ?", model.FileStoreAttachments).Pluck("storage_key", &keys).Error
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, key := range keys {
+		id := path.Base(key)
+		if _, unrecorded := wanted[id]; unrecorded {
+			if _, named := claims[id]; !named {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return keepFiles(r.conn(ctx), time.Now().UTC(), map[string][]string{model.FileStoreAttachments: ids})
 }
 
 // claimRows adds to claims what the rows q reads name of wanted.

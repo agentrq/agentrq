@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
 	"time"
 
 	"github.com/mustafaturan/fq"
@@ -248,13 +249,18 @@ func (c *controller) RemoveDeletedFiles(ctx context.Context) error {
 func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) error {
 	remove := c.fileRemover(store)
 	var first error
-	var firstKey string
 	after, inARow, left := "", 0, 0
 	failed := func() error {
 		if first == nil {
 			return nil
 		}
-		return fmt.Errorf("%d %s removals failed, the first %q: %w", left, store, firstKey, first)
+		// Never the key: it is the file's public link. The row holds it.
+		cause := first
+		var pe *fs.PathError
+		if errors.As(cause, &pe) {
+			cause = pe.Err
+		}
+		return fmt.Errorf("%d %s removals failed, listed in deleted_files; the first: %w", left, store, cause)
 	}
 	for {
 		files, err := c.repository.ListDeletedFiles(ctx, store, after, deletedFilesPage)
@@ -279,7 +285,7 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 				continue
 			}
 			if first == nil {
-				first, firstKey = err, f.StorageKey
+				first = err
 			}
 			left++
 			if inARow++; inARow == deletedFilesGiveUp {
