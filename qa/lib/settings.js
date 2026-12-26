@@ -15,7 +15,8 @@ export const metricsToken = '0123456789abcdef0123456789abcdef'
 // The run's database and files. Set once, by the config, so the test workers
 // it starts read the same folder.
 export const dataDir = process.env.QA_DATA_DIR || ''
-// What the run's server signs sessions with.
-export const jwtSecret = process.env.AGENTRQ_AUTH_JWT_SECRET || 'agentrq-qa-jwt-secret'
+// What the run's server signs sessions with, made for the run as the root token
+// is. A QA_DATA_DIR kept from an earlier run holds that run's: give it again.
+export const jwtSecret = (process.env.AGENTRQ_AUTH_JWT_SECRET ||= randomBytes(32).toString('hex'))
 // The name of the run's GitHub App, in its github.com/apps/<slug> link.
 export const githubAppSlug = 'agentrq-qa'

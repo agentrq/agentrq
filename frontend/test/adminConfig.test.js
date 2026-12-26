@@ -377,6 +377,32 @@ describe('AdminConfigView', () => {
     expect(sent.apiJwtSecret).toBe(MASK)
   })
 
+  it('says which secrets to replace, on every tab, until they are', async () => {
+    const auth = (secretsToReplace) => ({ ...blocks()[1], secretsToReplace })
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [blocks()[0], auth(['apiJwtSecret', 'mcpJwtSecret', 'later'])] }, 200]],
+      [`PUT ${CONFIGS}/auth`]: [[auth(['apiJwtSecret']), 200], [auth(undefined), 200]],
+    })
+    const el = await mount()
+    const said = () => q(el, 'config-secrets')?.textContent.replace(/\s+/g, ' ').trim()
+    await openTab(el, 'smtp')
+    expect(said()).toMatch(/^Replace Api jwt secret and Mcp jwt secret\. .*everybody signs in again\. .*every MCP client connected again\. Who does what afterwards$/)
+    expect(said()).not.toContain('later')
+    expect(q(el, 'config-secrets-guide').href).toMatch(/SETUP_PRODUCTION\.md#replace-a-secret$/)
+    q(el, 'config-secrets-open').click()
+    await nextTick()
+
+    for (const [field, left] of [['mcpJwtSecret', /^Replace Api jwt secret\. (?!.*MCP client)/], ['apiJwtSecret', undefined]]) {
+      q(el, `config-generate-auth.${field}`).click()
+      await nextTick()
+      q(el, 'config-save').click()
+      await giveReason()
+      await settle()
+      if (left) expect(said()).toMatch(left)
+      else expect(said()).toBeUndefined()
+    }
+  })
+
   it('generates a 32-character Prometheus token, under Monitoring, and saves it', async () => {
     const prometheus = { key: 'prometheus', value: { enabled: false, token: '' } }
     const seen = serve({

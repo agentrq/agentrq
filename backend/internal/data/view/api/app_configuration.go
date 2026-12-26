@@ -20,6 +20,9 @@ type (
 		// TakenOver are the settings an add-on the server runs with has
 		// taken over.
 		TakenOver []string `json:"takenOver,omitempty"`
+		// SecretsToReplace names the secrets that are blank or an example from
+		// a guide, for the admin to replace; never their values.
+		SecretsToReplace []string `json:"secretsToReplace,omitempty"`
 		// Env is the block's settings set in env vars, which a save can't
 		// change; absent for most blocks.
 		Env map[string]any `json:"env,omitempty"`

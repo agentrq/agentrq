@@ -23,6 +23,21 @@
           {{ error }}
         </div>
 
+        <!-- On every tab, as the page opens on another one than Auth. -->
+        <div v-if="toReplace.length" data-test="config-secrets" role="note"
+          class="shrink-0 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
+          <svg class="mt-0.5 w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
+          <div class="min-w-0">
+            <p class="font-bold">Replace {{ toReplace.map((s) => SECRETS[s].name).join(' and ') }}.</p>
+            <p class="mt-1">
+              A blank secret, or an example from a guide, does not count as one of your own.
+              Under <button type="button" data-test="config-secrets-open" @click="active = AUTH" class="font-bold underline underline-offset-2">Auth</button>, use Generate, save, and restart the server.
+              <template v-for="s in toReplace" :key="s">{{ SECRETS[s].after }}{{ ' ' }}</template>
+              <a data-test="config-secrets-guide" :href="REPLACE_SECRET_GUIDE" target="_blank" rel="noopener noreferrer" class="font-bold underline underline-offset-2">Who does what afterwards</a>
+            </p>
+          </div>
+        </div>
+
         <LoadingState v-if="blocks === null" class="py-8" />
 
         <div v-else-if="blocks.length" class="flex flex-col md:flex-row gap-4 md:gap-8 min-w-0 flex-1 min-h-0">
@@ -175,6 +190,17 @@ const REGIONS = 'regions'
 /** The MCP block, whose tab also says which host the MCP servers are at. */
 const MCP = 'mcp'
 
+/** The block with the secrets the server signs with. */
+const AUTH = 'auth'
+
+const REPLACE_SECRET_GUIDE = 'https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#replace-a-secret'
+
+/** What each of them is called on its field, and what a new one asks of people. */
+const SECRETS = {
+  apiJwtSecret: { name: 'Api jwt secret', after: 'After a new Api jwt secret, everybody signs in again.' },
+  mcpJwtSecret: { name: 'Mcp jwt secret', after: 'After a new Mcp jwt secret, every agent is restarted and every MCP client connected again.' },
+}
+
 /** The names a block is known by, where its key does not read as one. */
 const TITLES = {
   cluster: 'Cluster mode', ddos: 'DDoS', mcp: 'MCP', pubsub: 'Pub/Sub', ratelimit: 'Rate limit',
@@ -226,6 +252,8 @@ const groups = computed(() => {
 const navTabs = computed(() =>
   groups.value.flatMap((g) => g.blocks.map((b) => ({ id: b.key, label: title(b.key), group: g.name, dirty: dirty(b.key) }))),
 )
+
+const toReplace = computed(() => (blocks.value?.find((b) => b.key === AUTH)?.secretsToReplace ?? []).filter((s) => s in SECRETS))
 
 const unsaved = computed(() => navTabs.value.some((t) => t.dirty))
 

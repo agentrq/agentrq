@@ -21,6 +21,10 @@ import (
 type Repository interface {
 	// List is every block of the config, by key.
 	List(ctx context.Context) ([]model.AppConfiguration, error)
+	// Unused reports whether the database is a new server's: it holds no
+	// config, no account and no workspace. A release from before the config
+	// was stored left the last two alone.
+	Unused(ctx context.Context) (bool, error)
 	// Change writes the blocks change makes of the config as it is, one
 	// caller at a time: another instance's waits, and then sees these. It
 	// adds no version to the history, so only a start calls it.
@@ -56,6 +60,22 @@ func list(tx *gorm.DB) ([]model.AppConfiguration, error) {
 
 func (r *repository) List(ctx context.Context) ([]model.AppConfiguration, error) {
 	return list(r.conn(ctx))
+}
+
+func (r *repository) Unused(ctx context.Context) (bool, error) {
+	db := r.conn(ctx)
+	hold := []any{&model.AppConfiguration{}, &model.Workspace{}}
+	// An add-on may have taken the accounts to a table of its own.
+	if db.Migrator().HasTable(&model.User{}) {
+		hold = append(hold, &model.User{})
+	}
+	for _, m := range hold {
+		var n int64
+		if err := db.Unscoped().Model(m).Count(&n).Error; err != nil || n > 0 {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // changeLockKey is the Postgres advisory lock lock takes. It must never

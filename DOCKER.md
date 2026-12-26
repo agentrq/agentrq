@@ -42,7 +42,7 @@ Open **http://localhost:2026** in your browser.
 | `AGENTRQ_MCP_HOST` | Optional. The MCP servers' host in full. `AGENTRQ_BASE_URL`'s host serves the app and MCP on one host (`/mcp`, `/mcp/workspace`); another host answers MCP at every path. Regions are off with it; empty keeps `mcp.<domain>`. See [One host for the app and MCP](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#one-host-for-the-app-and-mcp) |
 | `AGENTRQ_REGION` | Optional. This server's region, such as `us`: it is then served at `us.app.<domain>` and `us.mcp.<domain>`; leave `AGENTRQ_BASE_URL` unset. See [Regions](https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#regions-optional) |
 | `AGENTRQ_REGION_HOME` | Optional. `true` in the one region that also answers at `app.<domain>` and `mcp.<domain>` |
-| `AGENTRQ_AUTH_JWT_SECRET` | Secret for signing session JWTs — use a random 32+ character string |
+| `AGENTRQ_AUTH_JWT_SECRET` | Signs people's sessions and what agents and MCP clients hold. Make one of your own with `openssl rand -hex 32`: a new server does not start without one |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | AES-256-GCM key for the secrets the server stores — must be **exactly 32 bytes**, and never change. `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Google OAuth2 Client Secret |
@@ -140,8 +140,10 @@ AGENTRQ_SSL_ENABLED=false
 AGENTRQ_SQLITE_ENABLED=true
 AGENTRQ_SQLITE_DSN=./_storage/agentrq.db
 
-AGENTRQ_AUTH_JWT_SECRET=CHANGE-ME-TO-A-LONG-RANDOM-SECRET-32-CHARS-MIN
-AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
+# Make one of your own: openssl rand -hex 32
+AGENTRQ_AUTH_JWT_SECRET=
+# Make one: openssl rand -hex 16
+AGENTRQ_SECRETS_ENCRYPTION_KEY=
 # Read at the first start only: after it, turn off Root login enabled at
 # /admin/config, under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
