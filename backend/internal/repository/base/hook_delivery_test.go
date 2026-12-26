@@ -340,8 +340,8 @@ func TestRoutedHookDeliveryClaimFencesTheLastPublisher(t *testing.T) {
 	}
 }
 
-// Under one claim a delivery only goes forward: a worker that did not hear of
-// its own commit cannot write the delivery back.
+// Under one claim a routed or published delivery is never taken back: a
+// worker that did not hear of its own commit cannot undo it.
 func TestHookDeliveryIsNeverWrittenBack(t *testing.T) {
 	ctx := context.Background()
 	all := []int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted, model.HookDeliveryPublished,

@@ -41,7 +41,7 @@ only while `hooks.allowUserHooks` is on.
   published.** Sent over the in-memory events topic instead, a stop loses a
   task or makes it twice. An add-on's target cannot join that transaction, so
   each is noted in `pending` once made.
-- **A delivery's row is never written back a step.** A commit whose reply was
+- **A routed or published row is never written back.** A commit whose reply was
   lost looks failed to its own worker: writing over `routed` or `published`
   loses the tasks or makes them twice.
 - **A stop releases what it cuts short**, or it waits out the lease.

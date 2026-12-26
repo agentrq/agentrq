@@ -147,7 +147,7 @@ func (r *repository) UpdateHookDelivery(ctx context.Context, d model.HookDeliver
 // claim counts one and none is ever undone, so a worker whose lease ended
 // and was claimed again writes nothing.
 //
-// It never takes a delivery back a step either. A commit whose reply was lost
+// Nor does it take back a routed or a published delivery. A commit whose reply was lost
 // looks like a failure to its own worker, under the same claim: a published
 // row is never written over, and only a routed or a published write goes over
 // a routed one. Writing it back would make its tasks twice, or queue it to be
