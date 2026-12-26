@@ -480,6 +480,9 @@ func (h *StreamableHTTPHandler) serveGET(w http.ResponseWriter, req *http.Reques
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Connection", "keep-alive")
 	st.open()
+	// The request can end while OnStreamOpen runs, and what is sent after it
+	// must fail rather than count as delivered.
+	defer context.AfterFunc(req.Context(), st.release)()
 	if h.opts.OnStreamOpen != nil {
 		h.opts.OnStreamOpen(req.Context(), id)
 	}
