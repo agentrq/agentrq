@@ -73,11 +73,11 @@ func (r *repo) ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, err
 	return r.Repository.ListHooksInUse(ctx, limit)
 }
 
-func (r *repo) ClaimHookDelivery(ctx context.Context, id int64, now, until time.Time) (bool, error) {
+func (r *repo) ClaimHookDelivery(ctx context.Context, id int64, claims int32, now, until time.Time) (bool, error) {
 	if err := r.err("ClaimHookDelivery"); err != nil {
 		return false, err
 	}
-	return r.Repository.ClaimHookDelivery(ctx, id, now, until)
+	return r.Repository.ClaimHookDelivery(ctx, id, claims, now, until)
 }
 
 func (r *repo) GetHookDelivery(ctx context.Context, id int64) (model.HookDelivery, error) {
@@ -1026,7 +1026,7 @@ type takenAfterRouting struct {
 func (r *takenAfterRouting) RouteHookDelivery(ctx context.Context, d model.HookDelivery, events []model.HookPendingEvent) ([]model.HookPendingEvent, error) {
 	kept, err := r.Repository.RouteHookDelivery(ctx, d, events)
 	later := r.f.clock.Add(lease)
-	if ok, cerr := r.Repository.ClaimRoutedHookDelivery(ctx, d.ID, later, later.Add(lease)); !ok || cerr != nil {
+	if ok, cerr := r.Repository.ClaimRoutedHookDelivery(ctx, d.ID, d.Claims, later, later.Add(lease)); !ok || cerr != nil {
 		return nil, errBoom
 	}
 	if r.published {
@@ -1060,7 +1060,7 @@ func TestAWorkerThatLostItsClaimBeforeReadingDoesNothing(t *testing.T) {
 		runs := f.run.calls
 		f.ctl().repo = &takenBeforeReading{Repository: f.repo, f: f}
 		f.ctl().drain(ctx)
-		if d := f.delivery(t, id); d.Status == model.HookDeliveryPublished || f.tasks(t) != 0 || f.run.calls != runs || d.Error != before.Error {
+		if d := f.delivery(t, id); d.Claims != before.Claims+2 || d.Status == model.HookDeliveryPublished || f.tasks(t) != 0 || f.run.calls != runs || d.Error != before.Error {
 			t.Errorf("routed %v: delivery = %+v, %d tasks, %d runs", routed, d, f.tasks(t), f.run.calls-runs)
 		}
 	}
@@ -1074,10 +1074,14 @@ type takenBeforeReading struct {
 func (r *takenBeforeReading) GetHookDelivery(ctx context.Context, id int64) (model.HookDelivery, error) {
 	later := r.f.clock.Add(lease)
 	claim := r.Repository.ClaimHookDelivery
-	if d, err := r.Repository.GetHookDelivery(ctx, id); err == nil && d.Status == model.HookDeliveryRouted {
+	d, err := r.Repository.GetHookDelivery(ctx, id)
+	if err != nil {
+		return d, err
+	}
+	if d.Status == model.HookDeliveryRouted {
 		claim = r.Repository.ClaimRoutedHookDelivery
 	}
-	if ok, err := claim(ctx, id, later, later.Add(lease)); !ok || err != nil {
+	if ok, err := claim(ctx, id, d.Claims, later, later.Add(lease)); !ok || err != nil {
 		return model.HookDelivery{}, errBoom
 	}
 	return r.Repository.GetHookDelivery(ctx, id)
@@ -1091,7 +1095,7 @@ type stolen struct {
 
 func (s *stolen) PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error {
 	later := s.f.clock.Add(lease)
-	if ok, err := s.Repository.ClaimRoutedHookDelivery(ctx, d.ID, later, later.Add(lease)); !ok || err != nil {
+	if ok, err := s.Repository.ClaimRoutedHookDelivery(ctx, d.ID, d.Claims, later, later.Add(lease)); !ok || err != nil {
 		return errBoom
 	}
 	return s.Repository.PublishHookDelivery(ctx, d, tasks)

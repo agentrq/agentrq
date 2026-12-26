@@ -102,12 +102,15 @@ func (r *repository) ListHooksInUse(ctx context.Context, limit int) ([]model.Hoo
 	return hooks, err
 }
 
+// Both claims take a delivery only while it has been claimed claims times, so
+// the winner knows its claim is claims+1.
+//
 // ClaimHookDelivery takes a queued delivery that is due, or one whose
 // processing lease has ended, for one attempt lasting until leaseUntil.
 // False means another worker has it, or it is not due.
-func (r *repository) ClaimHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error) {
+func (r *repository) ClaimHookDelivery(ctx context.Context, id int64, claims int32, now, leaseUntil time.Time) (bool, error) {
 	res := r.conn(ctx).Model(&model.HookDelivery{}).
-		Where("id = ? AND status IN ? AND next_attempt_at <= ?", id, []int16{model.HookDeliveryQueued, model.HookDeliveryProcessing}, now).
+		Where("id = ? AND claims = ? AND status IN ? AND next_attempt_at <= ?", id, claims, []int16{model.HookDeliveryQueued, model.HookDeliveryProcessing}, now).
 		Updates(map[string]any{"status": model.HookDeliveryProcessing, "next_attempt_at": leaseUntil, "attempts": gorm.Expr("attempts + 1"), "claims": gorm.Expr("claims + 1")})
 	return res.RowsAffected == 1, res.Error
 }
@@ -115,9 +118,9 @@ func (r *repository) ClaimHookDelivery(ctx context.Context, id int64, now, lease
 // ClaimRoutedHookDelivery takes a routed delivery whose lease has ended, to
 // publish its pending events, until leaseUntil. It is not another attempt,
 // but it is another claim, so the worker whose lease ended writes nothing.
-func (r *repository) ClaimRoutedHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error) {
+func (r *repository) ClaimRoutedHookDelivery(ctx context.Context, id int64, claims int32, now, leaseUntil time.Time) (bool, error) {
 	res := r.conn(ctx).Model(&model.HookDelivery{}).
-		Where("id = ? AND status = ? AND next_attempt_at <= ?", id, model.HookDeliveryRouted, now).
+		Where("id = ? AND claims = ? AND status = ? AND next_attempt_at <= ?", id, claims, model.HookDeliveryRouted, now).
 		Updates(map[string]any{"next_attempt_at": leaseUntil, "claims": gorm.Expr("claims + 1")})
 	return res.RowsAffected == 1, res.Error
 }

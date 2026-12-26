@@ -177,8 +177,8 @@ type Repository interface {
 	ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error
 	PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error
 	ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, error)
-	ClaimHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error)
-	ClaimRoutedHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error)
+	ClaimHookDelivery(ctx context.Context, id int64, claims int32, now, leaseUntil time.Time) (bool, error)
+	ClaimRoutedHookDelivery(ctx context.Context, id int64, claims int32, now, leaseUntil time.Time) (bool, error)
 	GetHookDelivery(ctx context.Context, id int64) (model.HookDelivery, error)
 	UpdateHookDelivery(ctx context.Context, d model.HookDelivery) error
 	DeleteHookDelivery(ctx context.Context, d model.HookDelivery) error

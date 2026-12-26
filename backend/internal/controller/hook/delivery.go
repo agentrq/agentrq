@@ -423,7 +423,7 @@ func (c *controller) claim(ctx context.Context, d model.DueHookDelivery) bool {
 	if d.Status == model.HookDeliveryRouted {
 		claim = c.repo.ClaimRoutedHookDelivery
 	}
-	ok, err := claim(ctx, d.ID, now, now.Add(lease))
+	ok, err := claim(ctx, d.ID, d.Claims, now, now.Add(lease))
 	if err != nil {
 		zlog.Error().Err(err).Int64("delivery", d.ID).Msg("hooks: claim")
 	}
@@ -545,9 +545,8 @@ func (c *controller) process(ctx, stop context.Context, id int64, claims int32) 
 	}
 }
 
-// claimed reads a delivery this worker claimed as its claims-th, and says
-// whether it is still its: claimed since, it is another's to work, and a read
-// after that would carry the other's claim past the fence on every write.
+// claimed reads a delivery while claims is still its latest claim: a read
+// after a later one would carry that claim past the fence on every write.
 func (c *controller) claimed(ctx context.Context, id int64, claims int32) (model.HookDelivery, bool) {
 	d, err := c.repo.GetHookDelivery(ctx, id)
 	if err != nil {
