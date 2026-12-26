@@ -1056,6 +1056,14 @@ func (s *httpSession) close() {
 	close(s.done)
 }
 
+// streamWriteTimeout is how long a stream may take no streamWriteChunk
+// before its connection is given up. A client that has stopped reading would
+// otherwise hold up, for good, every later message to it and whoever sends
+// them. A message of any size goes to a slow client that keeps reading.
+var streamWriteTimeout = time.Minute
+
+const streamWriteChunk = 64 << 10
+
 // stream is one HTTP response the server writes SSE events to: a POST's, for
 // the responses to its calls, or a GET's, for pushes.
 type stream struct {
@@ -1071,6 +1079,7 @@ type stream struct {
 	listen   bool
 	done     chan struct{}
 	closed   bool
+	timeout  time.Duration // for one write
 }
 
 func newStream(w http.ResponseWriter, calls map[jsonrpc.ID]bool, modern, listen bool) *stream {
@@ -1081,7 +1090,7 @@ func newStream(w http.ResponseWriter, calls map[jsonrpc.ID]bool, modern, listen 
 			pending[id] = true
 		}
 	}
-	return &stream{w: w, pending: pending, modern: modern, listen: listen, done: make(chan struct{})}
+	return &stream{w: w, pending: pending, modern: modern, listen: listen, done: make(chan struct{}), timeout: streamWriteTimeout}
 }
 
 // open starts a GET's stream: headers out at once, with a comment, so a
@@ -1092,8 +1101,7 @@ func (st *stream) open() {
 	defer st.mu.Unlock()
 	st.started = true
 	st.w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(st.w, ": ok\n\n")
-	_ = http.NewResponseController(st.w).Flush()
+	_ = st.send([]byte(": ok\n\n"))
 	st.held = false
 	for _, data := range st.queue {
 		_ = st.event(data)
@@ -1126,8 +1134,7 @@ func (st *stream) keepalive() {
 		return
 	}
 	st.started = true
-	_, _ = io.WriteString(st.w, ": ok\n\n")
-	_ = http.NewResponseController(st.w).Flush()
+	_ = st.send([]byte(": ok\n\n"))
 }
 
 // hold queues what is written until unhold, so a handshake can set its
@@ -1170,8 +1177,7 @@ func (st *stream) write(data []byte, answers jsonrpc.ID, status int) error {
 		st.started = true
 		st.w.Header().Set("Content-Type", "application/json")
 		st.w.WriteHeader(status)
-		_, err := st.w.Write(data)
-		return err
+		return st.send(data)
 	}
 	if st.held {
 		st.queue = append(st.queue, data)
@@ -1187,9 +1193,30 @@ func (st *stream) event(data []byte) error {
 	buf = append(buf, "event: message\ndata: "...)
 	buf = append(buf, data...)
 	buf = append(buf, "\n\n"...)
-	_, err := st.w.Write(buf)
-	_ = http.NewResponseController(st.w).Flush()
-	return err
+	return st.send(buf)
+}
+
+// send writes b and flushes it, each chunk within st.timeout, and reports a
+// flush that failed: what it could not send is not delivered. st.mu is held.
+func (st *stream) send(b []byte) error {
+	// A ResponseWriter that has no deadline, or no flush, goes without.
+	rc := http.NewResponseController(st.w)
+	// Left set, a deadline would cut off an idle stream when it passed.
+	defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+	for {
+		n := min(len(b), streamWriteChunk)
+		_ = rc.SetWriteDeadline(time.Now().Add(st.timeout))
+		if _, err := st.w.Write(b[:n]); err != nil {
+			return err
+		}
+		if b = b[n:]; len(b) == 0 {
+			break
+		}
+	}
+	if err := rc.Flush(); !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	return nil
 }
 
 // finishIfDone ends a POST's stream once every call is answered and

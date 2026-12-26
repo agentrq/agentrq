@@ -587,6 +587,14 @@ func (w *statusResponseWriter) Flush() {
 	}
 }
 
+// FlushError is Flush for a caller that has to know the bytes left.
+func (w *statusResponseWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// Unwrap lets http.ResponseController set the write deadline.
+func (w *statusResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 // Hijack hands the raw connection to a caller that needs it.
 //
 // Wrapping a ResponseWriter hides every optional interface the original

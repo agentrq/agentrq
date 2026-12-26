@@ -6,6 +6,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -87,3 +88,30 @@ func TestIsEventStream(t *testing.T) {
 		}
 	}
 }
+
+// The wrapper every request is served through passes on what a stream's write
+// limit needs: the deadline, and whether a flush failed.
+func TestStatusResponseWriterPassesDeadlinesAndFlushErrors(t *testing.T) {
+	w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+	rc := http.NewResponseController(&statusResponseWriter{ResponseWriter: w})
+
+	at := time.Now().Add(time.Minute)
+	if err := rc.SetWriteDeadline(at); err != nil || !w.deadline.Equal(at) {
+		t.Fatalf("deadline %v, error %v", w.deadline, err)
+	}
+	if err := rc.Flush(); err == nil || err.Error() != "broken pipe" {
+		t.Fatalf("flush returned %v", err)
+	}
+}
+
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (w *deadlineWriter) SetWriteDeadline(at time.Time) error {
+	w.deadline = at
+	return nil
+}
+
+func (*deadlineWriter) FlushError() error { return errors.New("broken pipe") }
