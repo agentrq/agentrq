@@ -17,29 +17,30 @@ const said = (path) => {
   return [help, more, unit, empty]
 }
 
-const item = (block, path, label, places) => ({
+// about is the help of the groups and sections a setting is in.
+const item = (block, path, label, places, about = []) => ({
   block, path, label, where: places.join(', '),
   name: `${label} ${path}`.toLowerCase(),
-  text: [label, path, ...places, ...said(path)].join(' ').toLowerCase(),
+  text: [label, path, ...places, ...said(path), ...about].join(' ').toLowerCase(),
 })
 
-/** The settings of fields, at path in block; places is where they are, in the page's words. */
-function settings(block, fields, path, places) {
+/** The settings of fields, at path in block; places is where they are, in the page's words, and about what is said there. */
+function settings(block, fields, path, places, about = []) {
   const sections = adminConfig().sections[path]?.sections ?? []
   return Object.entries(fields).flatMap(([key, value]) => {
     const at = `${path}.${key}`
     const label = settingLabel(key)
-    if (isBlock(value)) return settings(block, value, at, [...places, label])
+    if (isBlock(value)) return settings(block, value, at, [...places, label], [...about, ...said(at)])
     const list = Array.isArray(value) && LISTS[at.replace(/\.\d+(?=\.|$)/g, '')]
     if (isBlock(list)) {
       const { title = 'name', noun } = list
       return [
-        item(block, at, list.label || label, places),
+        item(block, at, list.label || label, places, about),
         ...value.flatMap((entry, i) => (isBlock(entry) ? settings(block, entry, `${at}.${i}`, [...places, entry[title] || entry.id || `New ${noun}`]) : [])),
       ]
     }
     const section = sections.find((s) => s.keys.includes(key))
-    return [item(block, at, label, section ? [...places, section.title] : places)]
+    return [section ? item(block, at, label, [...places, section.title], [...about, section.help, section.more]) : item(block, at, label, places, about)]
   })
 }
 

@@ -483,6 +483,17 @@ describe('AdminConfigView', () => {
     await press('Enter')
     expect(search.value, 'nothing to go to').toBe('nothing like it')
 
+    // By the help of the group it is in.
+    await type(search, 'instances share their certificates')
+    expect(results().map((r) => r[2])).toContain('ssl.s3.bucket')
+
+    // The finds start at their top, wherever the menu was.
+    const scroller = q(el, 'config-found').parentElement
+    scroller.scrollTop = 300
+    await type(search, 'mail')
+    await nextTick()
+    expect(scroller.scrollTop).toBe(0)
+
     // Esc brings the menu back, with the open tab in view.
     const tab = q(el, 'config-tab-auth')
     tab.scrollIntoView = vi.fn()
@@ -492,7 +503,7 @@ describe('AdminConfigView', () => {
 
     // Enter goes to the first, in a group of another tab.
     await type(search, 's3 BUCKET')
-    expect(results()).toEqual([['Bucket', 'SSL, S3', 'ssl.s3.bucket']])
+    expect(results()[0]).toEqual(['Bucket', 'SSL, S3', 'ssl.s3.bucket'])
     await press('Enter')
     expect(search.value).toBe('')
     expect(q(el, 'config-tab-ssl').getAttribute('aria-selected')).toBe('true')
@@ -505,10 +516,12 @@ describe('AdminConfigView', () => {
     await press('ArrowDown')
     expect(document.activeElement).toBe(qa(el, 'config-result')[1])
     expect(results()[0]).toEqual(['SMTP', 'Messaging', 'smtp'])
+    q(el, 'config-panel').scrollTop = 400
     qa(el, 'config-result')[0].click()
     await settle()
     await nextTick()
     expect(document.activeElement).toBe(q(el, 'config-panel'))
+    expect(q(el, 'config-panel').scrollTop, 'from its heading').toBe(0)
     expect(q(el, 'config-smtp.host')).not.toBeNull()
 
     // A tab with no settings of its own is found by its name.

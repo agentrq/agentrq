@@ -76,7 +76,7 @@
           <div class="hidden md:flex w-48 shrink-0 flex-col gap-4 min-h-0">
             <ListSearch ref="search" v-model="query" label="Find a setting" class="shrink-0" @down="focusFirstRow(results)" @keydown.enter.prevent="found?.length && jump(found[0])" />
             <!-- Relative, for what is said to a screen reader alone. -->
-            <div class="relative flex-1 min-h-0 overflow-y-auto no-scrollbar">
+            <div ref="menu" class="relative flex-1 min-h-0 overflow-y-auto no-scrollbar">
               <p role="status" data-test="config-found" :class="found && !found.length ? 'px-2 text-xs/5 text-quiet wrap-anywhere' : 'sr-only'">{{ foundWords }}</p>
               <ul v-if="found" ref="results" aria-label="Settings found" @keydown="onListKeydown">
                 <li v-for="i in found" :key="i.path">
@@ -370,6 +370,7 @@ const wrongFields = computed(() => {
 const query = ref('')
 const search = ref(null)
 const results = ref(null)
+const menu = ref(null)
 const index = computed(() => {
   const edited = new Set(blocks.value.filter(isEdited).map((b) => b.key))
   return configIndex(navTabs.value, (id) => (edited.has(id) ? drafts[id] : {}))
@@ -387,9 +388,15 @@ async function jump({ block, path }) {
   query.value = ''
   active.value = block
   await nextTick()
-  if (path === block) panel.value.$el.focus()
-  else goToField(`config-input-${path}`)
+  if (path !== block) return goToField(`config-input-${path}`)
+  panel.value.$el.scrollTop = 0
+  panel.value.$el.focus()
 }
+// The best finds are at the top, however far down the menu or the last finds were.
+watch(query, async () => {
+  await nextTick()
+  if (found.value) menu.value.scrollTop = 0
+})
 // The menu, back, shows the open tab.
 watch(() => Boolean(found.value), async (searching) => {
   await nextTick()
