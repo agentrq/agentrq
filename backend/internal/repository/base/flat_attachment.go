@@ -16,6 +16,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	zlog "github.com/rs/zerolog/log"
+
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -34,25 +36,43 @@ func serverMinted(id string, saved time.Time) bool {
 // it may say it was made.
 const flatClockSlack = time.Hour
 
+// idTime is when the server gave the id of a row, or false for a number it
+// never gave.
+func idTime(id int64) (time.Time, bool) {
+	since := time.Duration(id>>23) * time.Millisecond
+	if since < 24*time.Hour {
+		return time.Time{}, false
+	}
+	return idEpoch.Add(since), true
+}
+
 // flatClaim is who names one flat file: the account of the earliest row that
 // does, and whether another's does too.
 type flatClaim struct {
 	userID int64
-	at     time.Time
+	made   time.Time // when the row was made
+	parent time.Time // when the task it is a run of was made, if it is one
 	shared bool
 }
 
 // owner is whose the file written at saved is, 0 when that cannot be told.
 func (c flatClaim) owner(id string, saved time.Time) int64 {
+	late := saved.Add(flatClockSlack)
 	switch {
 	// A caller's id two accounts used names the file of whoever saved last.
 	case c.shared && !serverMinted(id, saved):
 		return 0
-	// The row that wrote the file is as old as it: this one only names it.
-	case c.at.After(saved.Add(flatClockSlack)):
-		return 0
+	// The row that wrote the file is as old as it.
+	case !c.made.After(late):
+		return c.userID
+	// A scheduled run holds its template's files, and may be all that is left
+	// of it. A parent can be a caller's word, so it counts only while no
+	// other account names the file.
+	case !c.shared && !c.parent.IsZero() && !c.parent.After(late):
+		return c.userID
 	}
-	return c.userID
+	// This row only names it.
+	return 0
 }
 
 // ClaimFlatAttachments records whose each of files is, for those not yet
@@ -77,8 +97,8 @@ func (r *repository) ClaimFlatAttachments(ctx context.Context, files []model.Fla
 
 	claims := map[string]flatClaim{}
 	for _, q := range []*gorm.DB{
-		r.conn(ctx).Unscoped().Model(&model.Task{}).Select("user_id, created_at, attachments"),
-		r.conn(ctx).Unscoped().Model(&model.Message{}).Select("tasks.user_id, messages.created_at, messages.attachments").
+		r.conn(ctx).Unscoped().Model(&model.Task{}).Select("id, parent_id, user_id, created_at, attachments"),
+		r.conn(ctx).Unscoped().Model(&model.Message{}).Select("messages.id, tasks.user_id, messages.created_at, messages.attachments").
 			Joins("JOIN tasks ON tasks.id = messages.task_id"),
 	} {
 		if err := claimRows(q, saved, claims); err != nil {
@@ -92,13 +112,21 @@ func (r *repository) ClaimFlatAttachments(ctx context.Context, files []model.Fla
 	}
 
 	records := make([]model.FlatAttachment, 0, len(saved))
+	nobody := 0
 	for id, at := range saved {
 		c, named := claims[id]
 		rec := model.FlatAttachment{ID: id}
 		if named {
 			rec.UserID = c.owner(id, at)
 		}
+		if rec.UserID == 0 {
+			nobody++
+		}
 		records = append(records, rec)
+	}
+	if nobody > 0 {
+		zlog.Warn().Int("files", nobody).
+			Msg("Older attachments that no account can be told for are kept and not shown: they are the rows of flat_attachments with user_id 0")
 	}
 	// Another instance may have recorded one since: its record stands.
 	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(records, 200).Error
@@ -134,9 +162,9 @@ func claimRows(q *gorm.DB, wanted map[string]time.Time, claims map[string]flatCl
 	defer rows.Close()
 	for rows.Next() {
 		var row struct {
-			UserID      int64
-			CreatedAt   time.Time
-			Attachments string
+			ID, ParentID, UserID int64
+			CreatedAt            time.Time
+			Attachments          string
 		}
 		if err := q.ScanRows(rows, &row); err != nil {
 			return err
@@ -149,10 +177,17 @@ func claimRows(q *gorm.DB, wanted map[string]time.Time, claims map[string]flatCl
 			if _, ok := wanted[a.ID]; !ok {
 				continue
 			}
+			// A schedule that ran once had its date moved to the run, and
+			// its id still says when it was made.
+			made := row.CreatedAt
+			if t, ok := idTime(row.ID); ok && t.Before(made) {
+				made = t
+			}
+			parent, _ := idTime(row.ParentID)
 			c, named := claims[a.ID]
 			shared := c.shared || named && c.userID != row.UserID
-			if !named || row.CreatedAt.Before(c.at) {
-				c = flatClaim{userID: row.UserID, at: row.CreatedAt}
+			if !named || made.Before(c.made) {
+				c = flatClaim{userID: row.UserID, made: made, parent: parent}
 			}
 			c.shared = shared
 			claims[a.ID] = c

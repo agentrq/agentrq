@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 )
 
@@ -1509,6 +1510,53 @@ func TestDeleteTask_Success(t *testing.T) {
 	_, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// A schedule and its runs share the files kept flat from before each task had
+// its own, so deleting either leaves those; a message's files are its own.
+func TestDeleteTask_KeepsAScheduleSharedFlatFile(t *testing.T) {
+	for name, task := range map[string]model.Task{
+		"a run":      {ID: 10, WorkspaceID: 1, ParentID: 9},
+		"a schedule": {ID: 10, WorkspaceID: 1, CronSchedule: "0 9 * * *"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			flat, err := storage.New(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nested, err := storage.NewNested(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"a1", "a2"} {
+				if err := flat.Save(id, "cG5n"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e := newTestController(t)
+			e.controller.(*controller).storage = storage.WithFlatOwners(nested, flat, func(string) int64 {
+				return monoflake.IDFromBase62(testUserIDStr).Int64()
+			})
+			task.Attachments = []byte(`[{"id":"a1"}]`)
+			task.Messages = []model.Message{{ID: 101, Attachments: []byte(`[{"id":"a2"}]`)}}
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
+			e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(nil)
+			e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
+
+			if _, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := flat.LoadRaw("a1"); err != nil {
+				t.Errorf("the shared file: %v", err)
+			}
+			if _, err := flat.LoadRaw("a2"); err == nil {
+				t.Error("the message's file is still there")
+			}
+		})
 	}
 }
 

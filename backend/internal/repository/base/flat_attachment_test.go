@@ -111,6 +111,44 @@ func TestClaimFlatAttachments(t *testing.T) {
 	})
 }
 
+// A schedule's files are the account's, though the run that is left of it, or
+// the date of a schedule that ran once, is long after they were written.
+func TestClaimFlatAttachments_Schedules(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		ctx := context.Background()
+		const day = 24 * time.Hour
+		id := func(after time.Duration, seq int64) int64 {
+			return int64(dbT0.Add(after).Sub(idEpoch)/time.Millisecond)<<23 | seq
+		}
+		var (
+			fired = mintedID(dbT0, 1) // its schedule ran once, moving its date
+			run   = mintedID(dbT0, 2) // only a run is left of its schedule
+			both  = mintedID(dbT0, 3) // a run's, and another account's parent says so too
+			old   = mintedID(dbT0, 4) // a run of a task made long after the file
+		)
+		mustCreate(t, db,
+			&model.Task{ID: id(0, 20), UserID: 10, WorkspaceID: 1, CreatedAt: dbT0.Add(day), Attachments: named(fired)},
+			&model.Task{ID: id(day, 21), ParentID: id(0, 22), UserID: 10, WorkspaceID: 1, CreatedAt: dbT0.Add(day), Attachments: named(run)},
+			&model.Task{ID: id(2*time.Hour, 23), ParentID: id(0, 24), UserID: 20, WorkspaceID: 2, CreatedAt: dbT0.Add(2 * time.Hour), Attachments: named(both)},
+			&model.Task{ID: id(day, 25), ParentID: id(0, 26), UserID: 10, WorkspaceID: 1, CreatedAt: dbT0.Add(day), Attachments: named(both)},
+			&model.Task{ID: id(day, 27), ParentID: id(day/2, 28), UserID: 10, WorkspaceID: 1, CreatedAt: dbT0.Add(day), Attachments: named(old)},
+		)
+		ids := []string{fired, run, both, old}
+		var files []model.FlatFile
+		for _, f := range ids {
+			files = append(files, model.FlatFile{ID: f, Saved: dbT0})
+		}
+		if err := r.ClaimFlatAttachments(ctx, files); err != nil {
+			t.Fatal(err)
+		}
+		want := []int64{10, 10, 0, 0}
+		if got := ownersOf(t, r, ids...); !slices.Equal(got, want) {
+			t.Errorf("owners %v, want %v", got, want)
+		}
+	})
+}
+
 // A deleted account's flat files are queued by their record, not by what its
 // rows name, and are then nobody's.
 func TestClearDeletedAccount_RemovesOnlyItsOwnFlatFiles(t *testing.T) {

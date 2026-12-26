@@ -1101,12 +1101,17 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 	}
 
 	var attachmentIDs []string
+	// A schedule and its runs name the same files. One kept flat, from before
+	// each task had its own, has no other copy, so deleting either leaves it.
+	sharedIDs := map[string]bool{}
+	scheduled := t.ParentID != 0 || t.CronSchedule != ""
 	var atts []entity.Attachment
 	if len(t.Attachments) > 0 {
 		if err := json.Unmarshal(t.Attachments, &atts); err == nil {
 			for _, a := range atts {
 				if a.ID != "" {
 					attachmentIDs = append(attachmentIDs, a.ID)
+					sharedIDs[a.ID] = scheduled
 				}
 			}
 		}
@@ -1148,7 +1153,11 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 	if len(attachmentIDs) > 0 {
 		for _, wsID := range c.fileIDs(ctx, uid, w.ContentID()) {
 			for _, id := range attachmentIDs {
-				storage.DeleteAttachment(c.storage, uid, wsID, req.TaskID, id)
+				flatUID := uid
+				if sharedIDs[id] {
+					flatUID = 0 // nobody's flat file is deleted
+				}
+				storage.DeleteAttachment(c.storage, flatUID, wsID, req.TaskID, id)
 			}
 		}
 	}
