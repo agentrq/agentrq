@@ -512,12 +512,13 @@ func (r *repository) SessionsOnMachine(ctx context.Context, machineID int64, ids
 
 // StaleSessions are a machine's agents whose token is signed with another
 // secret than tokenKey's: the live ones, and those that have ended since since
-// and have yet to be started again. One with no key is left out: nobody knows.
+// and have yet to be started again. One with no key, or with a key made under
+// another encryption key (the first 8 characters), is left out: nobody knows.
 func (r *repository) StaleSessions(ctx context.Context, machineID, userID int64, tokenKey string, since time.Time) ([]model.Session, error) {
 	var out []model.Session
-	err := r.conn(ctx).Where("machine_id = ? AND user_id = ? AND kind <> ? AND token_key <> '' AND token_key <> ?",
-		machineID, userID, model.SessionKindACPLogin, tokenKey).
-		Where("status IN ? OR restart_at > ?", []string{"starting", "running"}, since).
+	err := r.conn(ctx).Where("machine_id = ? AND user_id = ? AND kind <> ?", machineID, userID, model.SessionKindACPLogin).
+		Where("restart_at > ? OR (status IN ? AND token_key <> '' AND token_key <> ? AND substr(token_key, 1, 8) = substr(?, 1, 8))",
+			since, []string{"starting", "running"}, tokenKey, tokenKey).
 		Order("id").Find(&out).Error
 	return out, err
 }
@@ -566,10 +567,13 @@ func (r *repository) DeleteSessionStartedAgain(ctx context.Context, id int64) er
 	return r.conn(ctx).Where("id = ? AND restart_at IS NOT NULL", id).Delete(&model.Session{}).Error
 }
 
-// FillSessionTokenKeys gives the sessions from before the key was kept, and
-// those an older release launched since, the key of the secret stored now.
+// FillSessionTokenKeys gives the key of the secret stored now to the sessions
+// from before it was kept, to those an older release launched since, and to
+// those whose key was made under another encryption key: changing that one
+// replaces no secret.
 func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey string) error {
-	return r.conn(ctx).Model(&model.Session{}).Where("token_key = '' OR token_key IS NULL").
+	return r.conn(ctx).Model(&model.Session{}).
+		Where("token_key = '' OR token_key IS NULL OR substr(token_key, 1, 8) <> substr(?, 1, 8)", tokenKey).
 		UpdateColumn("token_key", tokenKey).Error
 }
 

@@ -19,6 +19,15 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
+// Fingerprints of two secrets under one encryption key, the first of them
+// under another, and the second under that one too.
+const (
+	formerKey     = "aaaaaaaa1111111111111111"
+	newKey        = "aaaaaaaa2222222222222222"
+	formerRekeyed = "bbbbbbbb3333333333333333"
+	newRekeyed    = "bbbbbbbb4444444444444444"
+)
+
 // Only a machine's own account's agents with the key of another secret are
 // stale, and a session with no key gets the one stored now.
 func TestStaleSessions(t *testing.T) {
@@ -28,15 +37,15 @@ func TestStaleSessions(t *testing.T) {
 	recent, old := now.Add(-time.Minute), now.Add(-2*time.Hour)
 	rows := []model.Session{
 		{ID: 1, MachineID: 7, UserID: 5, Status: "running", Kind: "claude-code"},
-		{ID: 2, MachineID: 7, UserID: 5, Status: "running", Kind: "claude-code", TokenKey: "new"},
-		{ID: 3, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", TokenKey: "former"},
-		{ID: 4, MachineID: 7, UserID: 5, Status: "running", Kind: model.SessionKindACPLogin, TokenKey: "former"},
-		{ID: 5, MachineID: 8, UserID: 5, Status: "running", Kind: "claude-code", TokenKey: "former"},
+		{ID: 2, MachineID: 7, UserID: 5, Status: "running", Kind: "claude-code", TokenKey: newKey},
+		{ID: 3, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", TokenKey: formerKey},
+		{ID: 4, MachineID: 7, UserID: 5, Status: "running", Kind: model.SessionKindACPLogin, TokenKey: formerKey},
+		{ID: 5, MachineID: 8, UserID: 5, Status: "running", Kind: "claude-code", TokenKey: formerKey},
 		{ID: 6, MachineID: 7, UserID: 5, Status: "running", Kind: "acp-gateway"},
-		{ID: 7, MachineID: 7, UserID: 5, Status: "starting", Kind: "claude-code", TokenKey: "former"},
-		{ID: 8, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", TokenKey: "former", RestartAt: &recent},
-		{ID: 9, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", TokenKey: "former", RestartAt: &old},
-		{ID: 10, MachineID: 7, UserID: 6, Status: "running", Kind: "claude-code", TokenKey: "former"},
+		{ID: 7, MachineID: 7, UserID: 5, Status: "starting", Kind: "claude-code", TokenKey: formerKey},
+		{ID: 8, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", TokenKey: formerKey, RestartAt: &recent},
+		{ID: 9, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", TokenKey: formerKey, RestartAt: &old},
+		{ID: 10, MachineID: 7, UserID: 6, Status: "running", Kind: "claude-code", TokenKey: formerKey},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -47,7 +56,7 @@ func TestStaleSessions(t *testing.T) {
 	}
 	stale := func() []int64 {
 		t.Helper()
-		got, err := repo.StaleSessions(ctx, 7, 5, "new", now.Add(-time.Hour))
+		got, err := repo.StaleSessions(ctx, 7, 5, newKey, now.Add(-time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +69,7 @@ func TestStaleSessions(t *testing.T) {
 	if got := stale(); !reflect.DeepEqual(got, []int64{7, 8}) {
 		t.Errorf("before the keys are filled: %v", got)
 	}
-	if err := repo.FillSessionTokenKeys(ctx, "former"); err != nil {
+	if err := repo.FillSessionTokenKeys(ctx, formerKey); err != nil {
 		t.Fatal(err)
 	}
 	if got := stale(); !reflect.DeepEqual(got, []int64{1, 6, 7, 8}) {
@@ -79,6 +88,51 @@ func TestStaleSessions(t *testing.T) {
 			t.Errorf("asked by account %d: %+v, %v", asked.user, s.StopAsked, err)
 		}
 	}
+}
+
+// Another encryption key changes every fingerprint and replaces no secret: no
+// agent is stale for it, one waiting to be started again still is, and a
+// secret replaced afterwards is noticed.
+func TestStaleSessionsAfterTheEncryptionKeyChanged(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		ctx := context.Background()
+		if err := db.AutoMigrate(&model.Session{}); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		rows := []model.Session{
+			{ID: 1, MachineID: 7, UserID: 5, Status: "running", Kind: "claude-code", TokenKey: formerKey},
+			{ID: 2, MachineID: 7, UserID: 5, Status: "starting", Kind: "claude-code", TokenKey: newKey},
+			{ID: 3, MachineID: 7, UserID: 5, Status: "away", Kind: "claude-code", TokenKey: formerKey, RestartAt: &now},
+		}
+		if err := db.Create(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		stale := func(key string) []int64 {
+			t.Helper()
+			got, err := repo.StaleSessions(ctx, 7, 5, key, now.Add(-time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []int64
+			for _, s := range got {
+				ids = append(ids, s.ID)
+			}
+			return ids
+		}
+		if got := stale(newRekeyed); !reflect.DeepEqual(got, []int64{3}) {
+			t.Errorf("compared across encryption keys: %v", got)
+		}
+		if err := repo.FillSessionTokenKeys(ctx, newRekeyed); err != nil {
+			t.Fatal(err)
+		}
+		if got := stale(newRekeyed); !reflect.DeepEqual(got, []int64{3}) {
+			t.Errorf("stale once the keys are filled: %v", got)
+		}
+		if got := stale(formerRekeyed); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+			t.Errorf("stale once the secret is replaced too: %v", got)
+		}
+	})
 }
 
 // A kept session is away, so a release that knows nothing of it forgets it: it

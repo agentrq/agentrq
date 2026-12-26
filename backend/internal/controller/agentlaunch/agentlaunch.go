@@ -361,6 +361,7 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 		Mode:            rq.Mode,
 		AllowUnverified: rq.AllowUnverified,
 		TokenKey:        l.TokenKey,
+		Restart:         wanted != nil,
 	})
 	if err != nil {
 		return nil, err
@@ -387,13 +388,18 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) 
 	}
 	// This one stands in for any still waiting to be started again.
 	l.Crud.ForgetRestarts(ctx, rq.UserID, rq.WorkspaceID, key.agent)
-	auditedFor(ctx, audit.MachineTerminalStart, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("machine_id", rq.MachineID).
-		Str("session_id", session.Session.ID).Str("kind", rq.Kind).Msg("terminal started")
+	line := auditedFor(ctx, audit.MachineTerminalStart, rq.UserID).Str("workspace_id", rq.WorkspaceID).Str("machine_id", rq.MachineID).
+		Str("session_id", session.Session.ID).Str("kind", rq.Kind)
+	if wanted != nil {
+		line = line.Str("cause", "secret_replaced")
+	}
+	line.Msg("terminal started")
 
 	// Counted on the frame actually being sent, not on the request coming
 	// in: a launch refused above never reached a machine, and a launch that
 	// timed out here is a delivery failure, not a spin-up.
-	if launchAction, ok := launchAction(rq.Kind); ok {
+	// A restart is nobody's launch.
+	if launchAction, ok := launchAction(rq.Kind); ok && wanted == nil {
 		if err := l.Crud.RecordTelemetry(ctx, entity.RecordTelemetryRequest{
 			Action:      launchAction,
 			WorkspaceID: workspaceID,

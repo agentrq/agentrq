@@ -60,6 +60,9 @@ func TestStartAgain_LaunchesWhatEnded(t *testing.T) {
 			if k := crud.created[0]; k.TokenKey != "key-2" || k.Autocompact != tc.s.Autocompact || k.Mode != tc.s.Mode || k.AllowUnverified != tc.s.AllowUnverified {
 				t.Errorf("its session keeps %+v", k)
 			}
+			if !crud.created[0].Restart || len(crud.counted) != 0 {
+				t.Errorf("counted as a person's launch: %+v, %+v", crud.created[0], crud.counted)
+			}
 		})
 	}
 }

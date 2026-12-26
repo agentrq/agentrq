@@ -34,6 +34,11 @@ type killCrud struct {
 	// check it was counted once and with the right scope.
 	kills     []entity.RecordSessionKillRequest
 	stopAsked []string
+	forgotten []string
+}
+
+func (k *killCrud) ForgetRestarts(_ context.Context, userID, workspaceID, agent string) {
+	k.forgotten = append(k.forgotten, userID+" "+workspaceID+" "+agent)
 }
 
 func (k *killCrud) GetSession(_ context.Context, _ entity.GetSessionRequest) (*entity.GetSessionResponse, error) {
@@ -92,6 +97,9 @@ func TestKillSessionCountsTheStop(t *testing.T) {
 	if len(c.stopAsked) != 1 || c.stopAsked[0] != "user-1 "+monoflake.ID(500).String() {
 		t.Errorf("asked to stop %v, or it would be started again", c.stopAsked)
 	}
+	if want := "user-1 " + monoflake.ID(70).String() + " claude-code"; len(c.forgotten) != 1 || c.forgotten[0] != want {
+		t.Errorf("forgot %v, or one waiting would be started", c.forgotten)
+	}
 	got := c.kills[0]
 	if got.UserID != "user-1" {
 		t.Errorf("userID = %q", got.UserID)
@@ -125,6 +133,10 @@ func TestKillSessionSaysASignInIsOne(t *testing.T) {
 	}
 	if len(c.kills) != 1 || c.kills[0].Kind != model.SessionKindACPLogin {
 		t.Errorf("counted %+v, want the sign-in's kind", c.kills)
+	}
+	// It runs no agent, so one waiting to be started again still is.
+	if len(c.forgotten) != 0 {
+		t.Errorf("forgot %v", c.forgotten)
 	}
 }
 

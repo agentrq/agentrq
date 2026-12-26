@@ -117,13 +117,17 @@ func (c *controller) CreateSession(ctx context.Context, req entity.CreateSession
 	// without a lookup, because it just wrote it. A sign-in is no agent's
 	// session, and is not counted as one.
 	if created.Kind != model.SessionKindACPLogin {
+		actor := entity.ActorHuman
+		if req.Restart {
+			actor = entity.ActorAgent
+		}
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionMachineSessionCreate,
 			WorkspaceID:  created.WorkspaceID,
 			UserID:       created.UserID,
 			ResourceType: entity.ResourceSession,
 			ResourceID:   created.ID,
-			Actor:        entity.ActorHuman,
+			Actor:        actor,
 		})
 	}
 	return &entity.CreateSessionResponse{Session: toSessionView(created)}, nil
@@ -152,8 +156,10 @@ func (c *controller) UpdateSessionState(ctx context.Context, req entity.UpdateSe
 	var counted *model.Session
 	if req.UserID != "" && (req.Status == machinerules.SessionRunning || machinerules.SessionTerminal(req.Status)) {
 		if uid := monoflake.IDFromBase62(req.UserID).Int64(); uid != 0 {
-			// A sign-in is no agent's session, and is not counted as one.
-			if s, err := c.repository.GetSession(ctx, id, uid); err == nil && s.Kind != model.SessionKindACPLogin {
+			// A sign-in is no agent's session, and is not counted as one. One
+			// kept to be started again had its end counted when it was kept:
+			// a killed session is reported twice.
+			if s, err := c.repository.GetSession(ctx, id, uid); err == nil && s.Kind != model.SessionKindACPLogin && s.RestartAt == nil {
 				counted = &s
 			}
 		}

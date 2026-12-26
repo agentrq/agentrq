@@ -3113,6 +3113,9 @@ type (
 		AllowUnverified bool
 		// TokenKey is the fingerprint of the secret its token is signed with.
 		TokenKey string
+		// Restart is the server starting an ended agent again: no person
+		// asked for it, and it is not counted as one's.
+		Restart bool
 	}
 
 	// RecordSessionAskingRequest is a daemon saying whether a session's agent
@@ -3449,6 +3452,10 @@ const TaskReopenedNotice = "This reply reopened the task (now ongoing); mark it 
 
 // ClaudeCodeKind is the session kind that runs Claude Code in a terminal.
 const ClaudeCodeKind = "claude-code"
+
+// ACPLoginKind is the kind of a session signing an agent in, which runs no
+// agent.
+const ACPLoginKind = "acp-login"
 
 // SeveralAgents lets a workspace run several agents at once, one of each, in
 // place of one agent in all. On since each task goes to its own agent and

@@ -100,6 +100,48 @@ func TestUpdateSessionStateKeepsOneToStartAgain(t *testing.T) {
 	}
 }
 
+// A killed session is reported by the kill and again by the process's end; a
+// kept one is still there for the second, and its end is counted once.
+func TestUpdateSessionStateCountsAKeptEndOnce(t *testing.T) {
+	env := newMachineTelemetryEnv(t)
+	ended := time.Now()
+	kept := model.Session{ID: 500, UserID: testUserID, WorkspaceID: testWorkspaceID, Status: "running"}
+	env.repo.EXPECT().GetSession(gomock.Any(), int64(500), testUserID).DoAndReturn(
+		func(context.Context, int64, int64) (model.Session, error) { return kept, nil }).Times(2)
+	env.repo.EXPECT().KeepSessionForRestart(gomock.Any(), int64(500), int64(11), nil, ended.UTC(), false).DoAndReturn(
+		func(context.Context, int64, int64, *int, time.Time, bool) error {
+			kept.Status, kept.RestartAt = "away", &ended
+			return nil
+		}).Times(2)
+	for range 2 {
+		if err := env.controller.UpdateSessionState(t.Context(), entity.UpdateSessionStateRequest{
+			SessionID: monoflake.ID(500).String(), MachineID: 11, UserID: testUserIDStr, Status: "killed", EndedAt: &ended, Again: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e := env.only(t); e.Action != entity.ActionMachineSessionClose {
+		t.Errorf("counted %+v", e)
+	}
+}
+
+// The server starting an agent again is no person's doing.
+func TestCreateSessionSaysWhoStartedIt(t *testing.T) {
+	for restart, want := range map[bool]entity.Actor{false: entity.ActorHuman, true: entity.ActorAgent} {
+		env := newMachineTelemetryEnv(t)
+		env.idgen.EXPECT().NextID().Return(int64(500)).AnyTimes()
+		env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(model.Session{ID: 500, UserID: testUserID, Kind: "claude-code"}, nil)
+		if _, err := env.controller.CreateSession(t.Context(), entity.CreateSessionRequest{
+			UserID: testUserIDStr, MachineID: monoflake.ID(11).String(), WorkspaceID: monoflake.ID(70).String(), Kind: "claude-code", Restart: restart,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if e := env.only(t); e.Actor != want {
+			t.Errorf("restart %v: actor %d, want %d", restart, e.Actor, want)
+		}
+	}
+}
+
 // Only one that ran, or is already kept, and that nobody asked to stop.
 func TestStaleSession(t *testing.T) {
 	env := newMachineTelemetryEnv(t)

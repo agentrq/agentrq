@@ -771,7 +771,7 @@ type (
 		// TokenKey is the fingerprint of the secret the agent's token is
 		// signed with (security.SecretFingerprint). Under another secret
 		// the agent is refused, and is started again.
-		TokenKey string `gorm:"type:varchar(16)"`
+		TokenKey string `gorm:"type:varchar(32)"`
 		// StopAsked is a session somebody asked to stop: never started again.
 		StopAsked bool `gorm:"default:false"`
 		// RestartAt is when an agent that ended was found to be one to start
