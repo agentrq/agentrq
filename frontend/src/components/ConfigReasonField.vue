@@ -7,13 +7,14 @@
 <template>
   <input ref="input" v-model="reason" type="text" data-test="config-reason" maxlength="255" autocomplete="off"
     aria-label="Reason for the change, optional" placeholder="Reason (optional), kept in the history"
-    :class="[FIELD, 'sm:w-auto sm:flex-1 min-w-0']" />
+    :class="[FIELD, 'py-2! sm:w-auto sm:flex-1 min-w-0']" />
 </template>
 
 <script setup>
 /**
  * Why the config changes, for an admin who wants to say so: a line beside
- * Cancel and Save in a StickyActions, shown while there is something to save.
+ * Cancel and Save in a StickyActions and as tall as they are, shown while there
+ * is something to save.
  */
 import { onMounted, ref } from 'vue'
 import { FIELD } from '../utils/formStyles'

@@ -297,6 +297,9 @@ describe('the History tab', () => {
     expectButtonRow(q(reasonPart('modal'), 'modal-actions'), { labels: ['Cancel', 'Roll back'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON })
     expect(q(document, 'config-rollback-unsaved')).toBeNull()
     await click(reasonPart('cancel'))
+    await click(qa(el, 'config-rollback')[1])
+    await click(q(reasonPart('modal'), 'modal-close'))
+    expect(reasonPart('modal')).toBeNull()
     expect(seen).toEqual([])
 
     await click(qa(el, 'config-rollback')[1])
