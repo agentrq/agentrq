@@ -901,7 +901,9 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	// so that OnMessageUpdated can skip overwriting the slack-initiated UI update.
 	messages, listErr := c.repo.ListMessages(ctx, taskID)
 	if listErr == nil {
-		for _, m := range messages {
+		// Newest first: a native agent's request id comes back when it asks again
+		// for a call already answered, and the card waiting is the last one.
+		for _, m := range slices.Backward(messages) {
 			var metadata map[string]any
 			if len(m.Metadata) > 0 {
 				_ = json.Unmarshal(m.Metadata, &metadata)
