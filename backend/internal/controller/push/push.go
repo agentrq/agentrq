@@ -43,6 +43,9 @@ type (
 		// goes through Vue Router and has no way to learn this on its own, so
 		// the backend has to bake it into the URL it sends.
 		BasePath string
+		// KeptOut is whether the add-on that signs people in keeps an account
+		// out, which is then sent nothing; nil without one.
+		KeptOut func(ctx context.Context, userID int64) bool
 	}
 
 	Controller interface {
@@ -62,6 +65,7 @@ type (
 		ids      idgen.Service
 		basePath string
 		vapid    *vapidTokens
+		keptOut  func(ctx context.Context, userID int64) bool
 	}
 
 	pushPayload struct {
@@ -88,6 +92,7 @@ func New(p Params) Controller {
 		pubsub:   p.PubSub,
 		ids:      p.IDGen,
 		basePath: p.BasePath,
+		keptOut:  p.KeptOut,
 		vapid:    newVAPIDTokens(&http.Client{}),
 	}
 }
@@ -367,7 +372,7 @@ func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, 
 			return
 		}
 	}
-	if len(subs) == 0 {
+	if len(subs) == 0 || c.keptOut != nil && c.keptOut(ctx, userID) {
 		return
 	}
 

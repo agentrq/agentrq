@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"net/url"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -134,11 +133,7 @@ func (h *handler) callbackURL(c fiber.Ctx, path string) string {
 // login page, which offers the other regions and a sign-up, keeping where the
 // person was going.
 func (h *handler) refuseNoAccount(c fiber.Ctx, s startedSignIn) error {
-	q := url.Values{"error": {"noAccountInRegion"}}
-	if to := h.sanitizeRedirectURL(s.redirectURL); to != h.basePath+"/" {
-		q.Set("redirect_url", to)
-	}
-	return c.Redirect().Status(fiber.StatusFound).To(h.basePath + "/login?" + q.Encode())
+	return h.toLoginPage(c, "noAccountInRegion", s.redirectURL)
 }
 
 // rememberRegion keeps this server's region for the sign-up page of every

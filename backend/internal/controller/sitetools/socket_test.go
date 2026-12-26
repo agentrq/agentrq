@@ -574,12 +574,34 @@ func TestPlainGetIsNotUpgraded(t *testing.T) {
 func TestKeepaliveStopsOnClosedSocket(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
-		keepalive(context.Background(), &wsConn{closed: true}, time.Millisecond)
+		keepalive(context.Background(), nil, &wsConn{closed: true}, time.Millisecond)
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("keepalive kept pinging a closed socket")
+	}
+}
+
+// The socket closes once its person is kept out: no call reaches their
+// browser any more.
+func TestTheSocketClosesForAPersonKeptOut(t *testing.T) {
+	out := make(chan struct{})
+	r := newRig(t, newMemStore(), func(h *Handler) {
+		h.KeptOut = func(_ context.Context, userID int64) <-chan struct{} {
+			if userID != testUser {
+				t.Errorf("watching over account %d", userID)
+			}
+			return out
+		}
+	})
+	ws, _ := r.dial(t)
+	barrier(t, ws)
+	close(out)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, _, err := ws.ReadMessage()
+	if ne, ok := err.(interface{ Timeout() bool }); err == nil || ok && ne.Timeout() {
+		t.Errorf("the socket stayed open: %v", err)
 	}
 }

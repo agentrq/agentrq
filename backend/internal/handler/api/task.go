@@ -21,6 +21,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
@@ -878,21 +879,27 @@ func (h *handler) sseEvents() fiber.Handler {
 		}
 
 		ch := h.bus.Subscribe(workspaceID, userID)
+		who, _ := c.Locals(_localIdentity).(auth.Identity)
 
 		// Use Fiber's streaming response
 		c.RequestCtx().SetBodyStreamWriter(func(w *bufio.Writer) {
 			defer h.bus.Unsubscribe(workspaceID, userID, ch)
-			streamEvents(w, workspaceIDParam, ch, 30*time.Second)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// The mux's stream does the same; a trailing slash or another
+			// letter case in the address ends up here.
+			keptOut := auth.AuthenticatorOr(h.authn, h.tokenSvc).Watch(ctx, func(context.Context) (auth.Identity, error) { return who, nil })
+			streamEvents(w, workspaceIDParam, ch, keptOut, 30*time.Second)
 		})
 		return nil
 	}
 }
 
-// streamEvents writes the workspace's events until the bus closes ch or a
-// write fails. fasthttp gives a stream writer no context, so a failed flush is
+// streamEvents writes the workspace's events until the bus closes ch, keptOut
+// closes or a write fails. fasthttp gives a stream writer no context, so a failed flush is
 // the only sign that the client has gone; the keepalive lets an idle stream
 // find out too, instead of holding its bus subscription forever.
-func streamEvents(w *bufio.Writer, workspaceIDParam string, ch <-chan []byte, keepalive time.Duration) {
+func streamEvents(w *bufio.Writer, workspaceIDParam string, ch <-chan []byte, keptOut <-chan struct{}, keepalive time.Duration) {
 	if !writeFrame(w, []byte(": connected to workspace "+workspaceIDParam+" events\n\n")) {
 		return
 	}
@@ -903,6 +910,8 @@ func streamEvents(w *bufio.Writer, workspaceIDParam string, ch <-chan []byte, ke
 	for {
 		frame := []byte(": agentrq\n\n")
 		select {
+		case <-keptOut:
+			return
 		case data, ok := <-ch:
 			if !ok {
 				return

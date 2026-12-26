@@ -411,6 +411,45 @@ describe('the sign-in providers', () => {
     expect(google(await open('/login', {})).length).toBe(1)
   })
 
+  it('hides the server\'s own Google button while root login is on, and not an add-on\'s', async () => {
+    const google = (el) => providers(el).filter((h) => h.includes('/auth/google/')).length
+    for (const [config, buttons] of [
+      [{ rootLoginEnabled: true }, 0],
+      [{ rootLoginEnabled: true, addOnSignIn: false }, 0],
+      [{ rootLoginEnabled: true, addOnSignIn: true }, 1],
+      [{ rootLoginEnabled: false, addOnSignIn: true }, 1],
+    ]) {
+      expect(google(await open('/login', { googleLoginEnabled: true, ...config }))).toBe(buttons)
+      app.unmount()
+    }
+    expect(google(await open('/login', { googleLoginEnabled: false, rootLoginEnabled: true, addOnSignIn: true }))).toBe(0)
+  })
+
+  it('leads back once the server could not tell who is signed in', async () => {
+    const again = (el) => el.querySelector('[data-test="try-again"]')?.getAttribute('href')
+    const back = '/workspaces/x/tasks/y?tab=files'
+    expect(again(await open(`/login?error=signInUnavailable&redirect_url=${encodeURIComponent(back)}`))).toBe(window.location.origin + back)
+    app.unmount()
+    // Never to another site, whatever the address says.
+    expect(again(await open('/login?error=signInUnavailable&redirect_url=https://evil.example/'))).toBe('/')
+    app.unmount()
+    expect(again(await open('/login?error=signInFailed'))).toBeUndefined()
+  })
+
+  it('says why only root can sign in while the sign-in add-on is not running', async () => {
+    const off = (el) => el.querySelector('[data-test="sign-in-off"]')
+    const config = { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [], addOnSignIn: true }
+    for (const rootLoginEnabled of [true, false]) {
+      const el = await open('/login', { ...config, rootLoginEnabled, addOnSignInOff: true })
+      expect(text(off(el))).toContain("the add-on that signs people in is on, but it isn't running")
+      expect(el.querySelector('[data-test="no-sign-in"]')).toBeNull()
+      app.unmount()
+    }
+    expect(off(await open('/login', { ...config, rootLoginEnabled: true, addOnSignInOff: false }))).toBeNull()
+    app.unmount()
+    expect(off(await open('/admin/login', { ...config, addOnSignInOff: true }))).toBeNull()
+  })
+
   it('says so when the server offers no way to sign in', async () => {
     const el = await open('/login', { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [] })
     expect(text(el.querySelector('[data-test="no-sign-in"]'))).toBe('No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.')
