@@ -46,12 +46,9 @@
 
       <SettingRow v-else :id="inputId(key)" :label="label(key)" :name="`${path}.${key}`" :help="help(key)" :error="refused(key)" :beside="typeof fields[key] === 'boolean'">
         <template #default="f">
-          <div v-if="typeof fields[key] === 'boolean'" class="min-h-[42px] pointer-coarse:min-h-11 flex flex-wrap items-center gap-x-3">
+          <div v-if="typeof fields[key] === 'boolean'" class="min-h-[42px] pointer-coarse:min-h-11 flex items-center">
             <ToggleSwitch v-if="!byEnv(key)" :id="f.id" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="f.describedBy" :aria-invalid="f.invalid || undefined" />
-            <template v-else>
-              <ToggleSwitch :id="f.id" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="[f.describedBy, `${f.id}-env`].filter(Boolean).join(' ')" />
-              <p :id="`${f.id}-env`" data-test="config-by-env" class="text-xs/5 text-quiet">Set by <code class="font-mono break-all">{{ enabledEnv }}</code></p>
-            </template>
+            <ToggleSwitch v-else :id="f.id" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="[f.describedBy, `${f.id}-env`].filter(Boolean).join(' ')" />
           </div>
 
           <div v-else class="flex flex-wrap items-center gap-2">
@@ -78,8 +75,9 @@
             </template>
           </div>
         </template>
-        <template v-if="uploadErrors[key]" #after>
-          <FieldError role="alert" data-test="config-upload-error" :message="uploadErrors[key]" />
+        <template v-if="byEnv(key) || uploadErrors[key]" #after>
+          <p v-if="byEnv(key)" :id="`${inputId(key)}-env`" data-test="config-by-env" class="text-xs/5 text-quiet">Set by <code class="font-mono break-all">{{ enabledEnv }}</code></p>
+          <FieldError v-else role="alert" data-test="config-upload-error" :message="uploadErrors[key]" />
         </template>
       </SettingRow>
     </template>

@@ -48,10 +48,11 @@ const describedBy = computed(() => [
       <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}</p>
       <p v-if="help" :id="helpId" data-test="setting-help" class="text-xs/5 text-quiet text-pretty">{{ help }}</p>
     </div>
-    <div class="min-w-0">
+    <!-- Beside its label a switch has only its own width: what is said of it goes below both. -->
+    <div class="min-w-0" :class="beside && 'contents @min-[40rem]/settings:block'">
       <slot :id="id" :describedBy="describedBy" :invalid="!!error" />
-      <FieldError v-if="error" :id="errorId" role="alert" :message="error" />
-      <slot name="after" />
+      <FieldError v-if="error" :id="errorId" role="alert" class="col-span-full" :message="error" />
+      <div v-if="$slots.after" class="col-span-full"><slot name="after" /></div>
     </div>
   </div>
 </template>
