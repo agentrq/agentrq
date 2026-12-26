@@ -385,6 +385,35 @@ any domain that is not on the internet.
 - **Agents** are given their region's MCP URLs when they are started from a
   workspace's page.
 
+## The root account's id
+
+The root account has id 1. A server whose root has another id is moved at its
+first start after the upgrade, with root's workspaces, agents, machines and
+files, and the tokens they hold keep working. Stop every older instance on the
+database before you start the first new one: what an older one still writes for
+root would be lost. A rolling deploy starts the new one first, with a single
+instance too, so do not use one for this upgrade.
+
+The former id is in the server's log at the move, and in the `old_id` column
+of the `account_id_resets` table.
+
+If you go back to an older version after the move, do not delete root's account
+there: the upgrade after that does not start. Restore a backup from before the
+deletion. Without one:
+
+1. On the older version, give `apiJwtSecret` and `mcpJwtSecret` of the `auth`
+   block on `/admin/config` new values, so no session or agent of the deleted
+   account is taken for the new root's. This signs everybody out, agents too.
+2. Stop the server, and give account 1 another id in the `users` table and in
+   every column named `user_id` or ending in `_user_id`.
+3. Upgrade.
+
+Root's machines stay connected; there is no need to enrol them again.
+
+In cluster mode, the cluster proxy must read root's former id as 1 too. Until
+it does, root's agents and pages may be served by different instances and miss
+each other's updates.
+
 ## Security Hardening
 
 ### 1. Disable Root Login
@@ -423,6 +452,7 @@ Verify secrets are strong (32+ characters):
 ```bash
 openssl rand -base64 32  # JWT secret
 openssl rand -hex 16     # Token key (32 bytes)
+openssl rand -hex 24     # Root access token, which the admin sign-in needs
 ```
 
 ### 4. Backup Strategy
@@ -599,9 +629,9 @@ Every file is kept at a key that names its workspace and task, or its account an
 
 **Profile pictures.** When `AGENTRQ_S3_BUCKET` is set, each Google or GitHub sign-in copies the account's picture to `avatars/u-<account id>/<hash>.png` as a 32×32 PNG, and the app shows it from there, through `<AGENTRQ_BASE_URL>/storage/avatars/...` (or under `AGENTRQ_S3_PUBLIC_URL` when set), since a provider's link can stop working. If the copy fails, the sign-in goes ahead with the provider's link.
 
-**Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **OIDC Config** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **Admin Users**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set: it signs the admin sessions, so without one nobody can sign in. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
+**Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **OIDC Config** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **Admin Users**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set to a value of your own: it signs the admin sessions, so without one nobody can sign in, the admins who use your provider included. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: its default is public, and an empty one signs nobody in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
 
 **Sign-in providers.** Besides Google and GitHub, any OAuth2 provider whose userinfo endpoint answers with the OpenID Connect claims (`email`, `email_verified`, `name`, `picture`) can be added on `/admin/config`, under Auth. Its callback URL is `<baseUrl>/api/v1/auth/oauth2/<id>/callback`, and in a home region also the same path at `app.<domain>` ([step 5](#5-sign-in-providers)); and a sign-in whose email the provider has not verified is refused. An icon uploaded for its button is cropped square and resized to a 40×40 PNG, kept under `login-icons/` in the bucket when `AGENTRQ_S3_BUCKET` is set, and in the storage directory otherwise. A new provider shows on the sign-in page once the server restarts.
 

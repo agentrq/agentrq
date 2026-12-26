@@ -303,7 +303,7 @@ func TestAdminOIDCIsOffWithoutARootToken(t *testing.T) {
 	app, h := appAdminsApp(&fakeAppAdmins{})
 	state, cookie := startAdminSignIn(t, app)
 	h.rootToken = ""
-	if resp, body := adminRequest(t, app, "GET", "/auth/admin/config", "", nil); resp.StatusCode != 200 || body != `{"oidc":null}` {
+	if resp, body := adminRequest(t, app, "GET", "/auth/admin/config", "", nil); resp.StatusCode != 200 || body != `{"oidc":null,"closed":true}` {
 		t.Errorf("config answered %d %s", resp.StatusCode, body)
 	}
 	if resp, _ := adminRequest(t, app, "GET", "/auth/admin/oidc/login", "", nil); resp.Header.Get("Location") != "/base/admin/login?error=adminOidcOff" {
@@ -315,6 +315,21 @@ func TestAdminOIDCIsOffWithoutARootToken(t *testing.T) {
 		t.Errorf("callback sent to %q", resp.Header.Get("Location"))
 	}
 	trail.one(map[string]any{"action": "admin.login", "outcome": "failure", "reason": "oidc_off"})
+}
+
+// Anybody could sign a session with a root token this repository has shown, for
+// the superadmin and for an admin of the provider alike.
+func TestASessionSignedWithAPublishedRootTokenIsNone(t *testing.T) {
+	for token, want := range map[string]int{"agentrq": 401, "CHANGE-ME-ROOT-TOKEN": 401, " ": 401, "s3cret": 200} {
+		app, h := appAdminsApp(&fakeAppAdmins{})
+		h.rootToken = ownRootToken(token)
+		signer := &handler{rootToken: token}
+		for _, id := range []int64{entity.SuperAdminID, 7} {
+			if resp, body := adminRequest(t, app, http.MethodGet, "/admin/v1/session", "", bearer(signer, id)); resp.StatusCode != want {
+				t.Errorf("%q, admin %d: answered %d %s, want %d", token, id, resp.StatusCode, body, want)
+			}
+		}
+	}
 }
 
 // Every admin's change names who made it: the point of the ids.

@@ -86,6 +86,66 @@ describe('settings an add-on took over', () => {
   })
 })
 
+describe('an add-on an env var turned on', () => {
+  const value = { enabled: false, maxPerTeam: 10 }
+  const addon = { name: 'boards', enabledEnv: 'AGENTRQ_BOARDS_ENABLED' }
+
+  it('is shown on, by the variable, and its switch can\'t be changed', async () => {
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value, addon }] }, 200]],
+      [`PUT ${CONFIGS}/boards`]: [[{ key: 'boards', value: { ...value, maxPerTeam: 5 }, addon }, 200]],
+    })
+    const el = await mount()
+    const enabled = () => q(el, 'config-boards.enabled')
+    expect([enabled().getAttribute('aria-checked'), enabled().disabled]).toEqual(['true', true])
+    expect(q(el, 'config-by-env').textContent).toBe('Set by AGENTRQ_BOARDS_ENABLED')
+    expect(enabled().getAttribute('aria-describedby').split(' ').at(-1)).toBe(q(el, 'config-by-env').id)
+    expect(q(el, 'config-addon-env').textContent).toContain('Turned on by AGENTRQ_BOARDS_ENABLED in the server\'s environment')
+    expect(q(el, 'config-addon-env').textContent).toContain('Without the variable it is off')
+    // On, so its settings apply now.
+    expect(q(el, 'config-sections-off')).toBeNull()
+    enabled().click()
+    await nextTick()
+    expect(q(el, 'config-save').disabled).toBe(true)
+
+    // Any other setting is saved, beside enabled as it is stored.
+    await type(q(el, 'config-boards.maxPerTeam'), '5')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ enabled: false, maxPerTeam: 5 })
+    expect(enabled().getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('reads the switch\'s help out too, where it has one', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'smtp', value: { enabled: false }, addon }] }, 200]] })
+    const el = await mount()
+    const described = q(el, 'config-smtp.enabled').getAttribute('aria-describedby').split(' ')
+    expect(described.map((id) => el.querySelector(`[id="${id}"]`).textContent)).toEqual([CONFIG_HELP['smtp.enabled'], 'Set by AGENTRQ_BOARDS_ENABLED'])
+  })
+
+  it('says it stays on without the variable when it is saved on', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value: { enabled: true }, addon }] }, 200]] })
+    expect(q(await mount(), 'config-addon-env').textContent).toContain('Without the variable it is on')
+  })
+
+  it('is nothing the page says of one an admin turns on', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value, addon: { name: 'boards' } }] }, 200]] })
+    const el = await mount()
+    expect([q(el, 'config-addon-env'), q(el, 'config-by-env'), q(el, 'config-addon-off')]).toEqual([null, null, null])
+    expect(q(el, 'config-boards.enabled').disabled).toBe(false)
+  })
+})
+
+describe('an add-on the server could not run', () => {
+  it('says why', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value: { enabled: true }, addon: { name: 'boards', offReason: 'the server runs as agplv3: not licensed' } }] }, 200]] })
+    const text = q(await mount(), 'config-addon-off').textContent
+    expect(text).toContain('This add-on is not running.')
+    expect(text).toContain('could not run: the server runs as agplv3: not licensed. The server tries it again')
+  })
+})
+
 describe('the sign-in notice in a section an add-on gives the auth block', () => {
   afterEach(() => delete fixture.adminConfig.sections.auth)
 

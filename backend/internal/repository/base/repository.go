@@ -15,9 +15,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
@@ -278,6 +281,7 @@ type Repository interface {
 	RecordForkFolder(ctx context.Context, workspaceID, machineID, userID int64) error
 	ForkFolderMachines(ctx context.Context, workspaceID, userID int64) ([]int64, error)
 	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
+	ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error)
 	WorkspaceNamesByID(ctx context.Context, ids []int64, userID int64) (map[int64]string, error)
 	UpdateSessionState(ctx context.Context, id, machineID int64, status string, exitCode *int, endedAt *time.Time, restored bool) error
 	RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error
@@ -440,10 +444,20 @@ type Repository interface {
 
 type repository struct {
 	db dbconn.DBConn
+	// accounts is where the accounts are kept, read at each use: the server
+	// sets it once its add-ons are built.
+	accounts func() addon.Accounts
 }
 
+// New returns the repository on db, with the accounts in the users table.
 func New(db dbconn.DBConn) Repository {
-	return &repository{db: db}
+	return NewWithAccounts(db, accounts.Users)
+}
+
+// NewWithAccounts returns the repository on db, with the accounts in the store
+// kept answers.
+func NewWithAccounts(db dbconn.DBConn, kept func() addon.Accounts) Repository {
+	return &repository{db: db, accounts: kept}
 }
 
 func (r *repository) conn(ctx context.Context) *gorm.DB {
@@ -458,15 +472,17 @@ func (r *repository) conn(ctx context.Context) *gorm.DB {
 // is written back in the same transaction.
 func (r *repository) CreateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error) {
 	clearContext := p.ClearContextDefault
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := tx.Create(&p).Error; err != nil {
 			return err
 		}
-		if clearContext {
-			return nil
+		if !clearContext {
+			p.ClearContextDefault = false
+			if err := tx.Model(&model.Workspace{}).Where("id = ?", p.ID).Update("clear_context_default", false).Error; err != nil {
+				return err
+			}
 		}
-		p.ClearContextDefault = false
-		return tx.Model(&model.Workspace{}).Where("id = ?", p.ID).Update("clear_context_default", false).Error
+		return objectCreated(tx, addon.ObjectWorkspace, p.ID, p.UserID)
 	})
 	if err != nil {
 		return model.Workspace{}, err
@@ -856,10 +872,18 @@ func revokeSupervisorID(tx *gorm.DB, id, userID int64) error {
 }
 
 // ListWorkspaceIDResets lists the workspace id resets since since, oldest
-// first.
+// first. SQLite compares times as text, and these are stored in UTC, so since
+// is read in it.
 func (r *repository) ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
 	out := []model.WorkspaceIDReset{}
-	err := r.conn(ctx).Where("reset_at >= ?", since).Order("reset_at asc, old_id asc").Find(&out).Error
+	err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Order("reset_at asc, old_id asc").Find(&out).Error
+	return out, err
+}
+
+// ListAccountIDResets lists the account id resets since since, oldest first.
+func (r *repository) ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error) {
+	out := []model.AccountIDReset{}
+	err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Order("reset_at asc, old_id asc").Find(&out).Error
 	return out, err
 }
 
@@ -963,7 +987,8 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		if err := moveAttachmentLinks(tx, &model.Task{}, listed, oldID, newID, here, &theirs); err != nil {
 			return err
 		}
-		listed = tx.Model(&model.Message{}).Select("id, task_id, attachments, metadata").Where("task_id IN (?)", tasks)
+		// In the order files are first saved, as GetWorkspaceAttachments lists them.
+		listed = tx.Model(&model.Message{}).Select("id, task_id, attachments, metadata").Where("task_id IN (?)", tasks).Order("id")
 		return moveAttachmentLinks(tx, &model.Message{}, listed, oldID, newID, here, &files)
 	})
 	if err != nil {
@@ -1872,7 +1897,7 @@ func (r *repository) GetWorkspaceAttachments(ctx context.Context, workspaceID in
 	var msgRows []row
 	if err := r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, messages.attachments").
 		Joins("JOIN tasks ON tasks.id = messages.task_id").
-		Where("tasks.workspace_id = ?", workspaceID).Scan(&msgRows).Error; err != nil {
+		Where("tasks.workspace_id = ?", workspaceID).Order("messages.id").Scan(&msgRows).Error; err != nil {
 		return nil, err
 	}
 	var out []model.TaskAttachment
@@ -1921,12 +1946,8 @@ func (r *repository) SystemGetMessage(ctx context.Context, id int64) (model.Mess
 }
 
 func (r *repository) SystemGetUser(ctx context.Context, id int64) (model.User, error) {
-	var u model.User
-	err := r.conn(ctx).First(&u, id).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.User{}, ErrNotFound
-	}
-	return u, err
+	a, err := r.accounts().Get(r.conn(ctx), id)
+	return accounts.ToModel(a), err
 }
 
 func (r *repository) SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error) {
@@ -2340,16 +2361,25 @@ func moveTelemetry(tx *gorm.DB, fromID, toID int64) error {
 // ── Users ─────────────────────────────────────────────────────────────────────
 
 func (r *repository) FindUserByEmail(ctx context.Context, email string) (model.User, error) {
-	var u model.User
-	err := r.conn(ctx).Where("email = ?", email).First(&u).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.User{}, ErrNotFound
-	}
-	return u, err
+	a, err := r.accounts().ByEmail(r.conn(ctx), email)
+	return accounts.ToModel(a), err
 }
 
 func (r *repository) CreateUser(ctx context.Context, u model.User) (model.User, error) {
-	if err := r.conn(ctx).Create(&u).Error; err != nil {
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		if err := accounts.Share(tx); err != nil {
+			return err
+		}
+		a := accounts.FromModel(u)
+		if err := r.accounts().Create(tx, a); err != nil {
+			return err
+		}
+		if u.ID == rootaccount.ID && !accounts.HasRoot(r.accounts()) {
+			return nil // no account an add-on could read
+		}
+		return runHooks(hooks.accountCreated, func(f func(*gorm.DB, addon.Account) error) error { return f(tx, a) })
+	})
+	if err != nil {
 		return model.User{}, err
 	}
 	return u, nil
@@ -2358,35 +2388,30 @@ func (r *repository) CreateUser(ctx context.Context, u model.User) (model.User, 
 // SystemListUsers reads the accounts with these ids, in no order; an id
 // with none is left out.
 func (r *repository) SystemListUsers(ctx context.Context, ids []int64) ([]model.User, error) {
-	var us []model.User
 	if len(ids) == 0 {
-		return us, nil
+		return nil, nil
 	}
-	err := r.conn(ctx).Where("id IN ?", ids).Find(&us).Error
-	return us, err
+	as, err := r.accounts().List(r.conn(ctx), ids)
+	if err != nil {
+		return nil, err
+	}
+	us := make([]model.User, len(as))
+	for i, a := range as {
+		us[i] = accounts.ToModel(a)
+	}
+	return us, nil
 }
 
 // FindUserByEmailFold is the account with email, ignoring case;
 // ErrNotFound when there is none.
 func (r *repository) FindUserByEmailFold(ctx context.Context, email string) (model.User, error) {
-	var u model.User
-	err := r.conn(ctx).Where("LOWER(email) = ?", strings.ToLower(email)).First(&u).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.User{}, ErrNotFound
-	}
-	return u, err
+	a, err := r.accounts().ByEmailFold(r.conn(ctx), email)
+	return accounts.ToModel(a), err
 }
 
 // CountUsers counts the server's accounts.
 func (r *repository) CountUsers(ctx context.Context) (int64, error) {
-	return r.countUsers(ctx)
-}
-
-// countUsers counts the server's accounts.
-func (r *repository) countUsers(ctx context.Context) (int64, error) {
-	var n int64
-	err := r.conn(ctx).Model(&model.User{}).Count(&n).Error
-	return n, err
+	return r.accounts().Count(r.conn(ctx))
 }
 
 // CountAccountsWithEmails counts the addresses among emails, lowercase,
@@ -2395,23 +2420,20 @@ func (r *repository) CountAccountsWithEmails(ctx context.Context, emails []strin
 	if len(emails) == 0 {
 		return 0, nil
 	}
-	var n int64
-	err := r.conn(ctx).Model(&model.User{}).Where("LOWER(email) IN ?", emails).
-		Distinct("LOWER(email)").Count(&n).Error
-	return n, err
+	return r.accounts().CountEmails(r.conn(ctx), emails)
 }
 
 // UpdateUser writes an account's profile, or is ErrNotFound when the account
-// is gone. Never Save: finding no row, it inserts one, so a sign-in under way
-// while the account was deleted would bring it back, email and all.
+// is gone.
 func (r *repository) UpdateUser(ctx context.Context, u model.User) (model.User, error) {
-	res := r.conn(ctx).Model(&model.User{}).Where("id = ?", u.ID).
-		UpdateColumns(map[string]any{"email": u.Email, "name": u.Name, "picture": u.Picture, "updated_at": u.UpdatedAt})
-	if res.Error != nil {
-		return model.User{}, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return model.User{}, ErrNotFound
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		if err := accounts.Share(tx); err != nil {
+			return err
+		}
+		return r.accounts().UpdateProfile(tx, accounts.FromModel(u))
+	})
+	if err != nil {
+		return model.User{}, err
 	}
 	return u, nil
 }
@@ -2755,7 +2777,8 @@ func (r *repository) DeleteMemory(ctx context.Context, userID, workspaceID int64
 }
 
 func (r *repository) CreateEvent(ctx context.Context, e model.Event) (model.Event, error) {
-	if err := r.conn(ctx).Create(&e).Error; err != nil {
+	err := r.create(ctx, &e, func() addon.Object { return addon.Object{Type: addon.ObjectEvent, ID: e.ID, UserID: e.UserID} })
+	if err != nil {
 		return model.Event{}, err
 	}
 	return e, nil
@@ -2965,7 +2988,8 @@ func (r *repository) ListTasksByTriggerID(ctx context.Context, triggerID int64, 
 // ── Workflows ──────────────────────────────────────────────────────────────────
 
 func (r *repository) CreateWorkflow(ctx context.Context, w model.Workflow) (model.Workflow, error) {
-	if err := r.conn(ctx).Create(&w).Error; err != nil {
+	err := r.create(ctx, &w, func() addon.Object { return addon.Object{Type: addon.ObjectWorkflow, ID: w.ID, UserID: w.UserID} })
+	if err != nil {
 		return model.Workflow{}, err
 	}
 	return w, nil

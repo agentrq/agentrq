@@ -30,6 +30,7 @@ import (
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
@@ -57,6 +58,7 @@ type addOnRepo interface {
 	CountUsers(ctx context.Context) (int64, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
+	ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error)
 }
 
 // addOnPubSub is the event bus an add-on's host reads and counts on.
@@ -86,6 +88,8 @@ type addOnServices struct {
 	mailer smtp.Service
 	// names names the agents changes are put down to.
 	names addOnAgentNames
+	// accounts is where the accounts are kept.
+	accounts func() addon.Accounts
 	// storageDir holds each add-on's DataDir.
 	storageDir string
 	// tokenKey seals what the add-ons store.
@@ -152,11 +156,14 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		MailOn:      func() bool { return s.mailer != nil },
 		Users:       reads.Users,
 		UserByEmail: reads.UserByEmail,
-		LockUser:    lockUser,
-		Hooks:       base.Hooks(),
-		Seats:       reads.Seats,
-		Seal:        s.seal,
-		Open:        s.open,
+		LockUser: func(tx *gorm.DB, userID int64) error {
+			return s.accounts().Lock(tx, userID)
+		},
+		LockAccounts: accounts.Hold,
+		Hooks:        base.Hooks(),
+		Seats:        reads.Seats,
+		Seal:         s.seal,
+		Open:         s.open,
 		HTTPClient: func(o addon.HTTPOptions) *http.Client {
 			return egress.GuardedClient(o.Timeout, o.AllowPrivateNetworks)
 		},
@@ -166,6 +173,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		ImportSkills:      crud.AddOnSkillImport(func() crud.AddOnSkillImporter { return s.workspaces }),
 		AccountSkills:     crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return s.workspaces }, s.nextID),
 		WorkspaceIDResets: s.workspaceIDResets,
+		AccountIDResets:   s.accountIDResets,
 		GitSyncChanged: func(ctx context.Context, userID int64) {
 			if s.workspaces != nil {
 				s.workspaces.GitSyncChanged(ctx, userID)
@@ -478,15 +486,6 @@ func (s *addOnServices) mail(ctx context.Context, to, subject, body string) erro
 	return s.mailer.Send(ctx, smtp.SendRequest{To: []string{to}, Subject: subject, Body: body})
 }
 
-// lockUser holds an account's row until tx ends, as team code locks one.
-func lockUser(tx *gorm.DB, userID int64) error {
-	err := base.LockUser(tx, userID)
-	if errors.Is(err, base.ErrNotFound) {
-		return addon.ErrNotFound
-	}
-	return err
-}
-
 // seal encrypts a secret with the server's key, its nonce in front.
 func (s *addOnServices) seal(plain string) (string, error) {
 	sealed, nonce, err := security.Encrypt(plain, s.tokenKey)
@@ -569,6 +568,19 @@ func (s *addOnServices) workspaceIDResets(ctx context.Context, since time.Time) 
 	out := make([]addon.WorkspaceIDReset, len(rows))
 	for i, r := range rows {
 		out[i] = addon.WorkspaceIDReset{OldID: r.OldID, NewID: r.NewID, UserID: r.UserID, At: r.ResetAt}
+	}
+	return out, nil
+}
+
+// accountIDResets is Host.AccountIDResets.
+func (s *addOnServices) accountIDResets(ctx context.Context, since time.Time) ([]addon.AccountIDReset, error) {
+	rows, err := s.repo.ListAccountIDResets(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]addon.AccountIDReset, len(rows))
+	for i, r := range rows {
+		out[i] = addon.AccountIDReset{OldID: r.OldID, NewID: r.NewID, At: r.ResetAt}
 	}
 	return out, nil
 }

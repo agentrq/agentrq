@@ -28,9 +28,12 @@ type hookSet struct {
 	workspaceDeleting []func(*gorm.DB, int64, int64, time.Time) error
 	workspaceDeleted  []func(*gorm.DB, int64) error
 	workspaceIDReset  []func(*gorm.DB, int64, int64, int64) error
+	accountIDReset    []func(*gorm.DB, int64, int64) error
 	panoDocDeleted    []func(*gorm.DB, int64) error
 	accountDeleting   []func(*gorm.DB, int64, string, time.Time) error
 	accountDeleted    []func(*gorm.DB, int64, time.Time) error
+	accountCreated    []func(*gorm.DB, addon.Account) error
+	objectCreated     []func(*gorm.DB, addon.Object) error
 }
 
 var hooks hookSet
@@ -53,9 +56,12 @@ func hookSetOf(all []addon.Hooks) hookSet {
 		s.workspaceDeleting = withHook(s.workspaceDeleting, h.WorkspaceDeleting)
 		s.workspaceDeleted = withHook(s.workspaceDeleted, h.WorkspaceDeleted)
 		s.workspaceIDReset = withHook(s.workspaceIDReset, h.WorkspaceIDReset)
+		s.accountIDReset = withHook(s.accountIDReset, h.AccountIDReset)
 		s.panoDocDeleted = withHook(s.panoDocDeleted, h.PanoDocDeleted)
 		s.accountDeleting = withHook(s.accountDeleting, h.AccountDeleting)
 		s.accountDeleted = withHook(s.accountDeleted, h.AccountDeleted)
+		s.accountCreated = withHook(s.accountCreated, h.AccountCreated)
+		s.objectCreated = withHook(s.objectCreated, h.ObjectCreated)
 	}
 	return s
 }
@@ -89,6 +95,9 @@ func Hooks() addon.Hooks {
 		WorkspaceIDReset: func(tx *gorm.DB, userID, oldID, newID int64) error {
 			return runHooks(hooks.workspaceIDReset, func(f func(*gorm.DB, int64, int64, int64) error) error { return f(tx, userID, oldID, newID) })
 		},
+		AccountIDReset: func(tx *gorm.DB, oldID, newID int64) error {
+			return runHooks(hooks.accountIDReset, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, oldID, newID) })
+		},
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error {
 			return runHooks(hooks.panoDocDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, docID) })
 		},
@@ -97,6 +106,12 @@ func Hooks() addon.Hooks {
 		},
 		AccountDeleted: func(tx *gorm.DB, userID int64, at time.Time) error {
 			return runHooks(hooks.accountDeleted, func(f func(*gorm.DB, int64, time.Time) error) error { return f(tx, userID, at) })
+		},
+		AccountCreated: func(tx *gorm.DB, a addon.Account) error {
+			return runHooks(hooks.accountCreated, func(f func(*gorm.DB, addon.Account) error) error { return f(tx, a) })
+		},
+		ObjectCreated: func(tx *gorm.DB, o addon.Object) error {
+			return runHooks(hooks.objectCreated, func(f func(*gorm.DB, addon.Object) error) error { return f(tx, o) })
 		},
 	}
 }
@@ -127,6 +142,24 @@ func (r *repository) change(ctx context.Context, fn func(tx *gorm.DB) error, opt
 	err := r.conn(ctx).Transaction(fn, opts...)
 	done(err)
 	return err
+}
+
+// create inserts row, a top-level object of an account's, and runs the
+// ObjectCreated hooks for what object answers once it is in.
+func (r *repository) create(ctx context.Context, row any, object func() addon.Object) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
+		if err := tx.Create(row).Error; err != nil {
+			return err
+		}
+		o := object()
+		return objectCreated(tx, o.Type, o.ID, o.UserID)
+	})
+}
+
+// objectCreated runs the ObjectCreated hooks for a top-level object made in tx.
+func objectCreated(tx *gorm.DB, t addon.ObjectType, id, userID int64) error {
+	o := addon.Object{Type: t, ID: id, UserID: userID}
+	return runHooks(hooks.objectCreated, func(f func(*gorm.DB, addon.Object) error) error { return f(tx, o) })
 }
 
 // taskMoved runs the TaskMoved hooks for t, moved from workspace fromID.

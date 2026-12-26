@@ -165,13 +165,11 @@ func (c *controller) publish(userIDs []int64) {
 
 func (c *controller) Load(ctx context.Context) error {
 	ids, err := c.repo.ListAccountsDeletedSince(ctx, c.now().UTC().Add(-tokenWindow))
-	if err != nil {
-		return err
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// What could be read counts, though the rest could not.
 	c.publish(ids)
-	return nil
+	return err
 }
 
 func (c *controller) Start(ctx context.Context, w Work) {

@@ -54,6 +54,10 @@ type AddOn struct {
 	// whose name holds secret, password, token, privateKey or apiKey: name a
 	// secret so.
 	Defaults []byte
+	// EnabledEnv names an env var, such as AGENTRQ_NOTES_ENABLED, that true at
+	// start has the add-on on whatever is stored, which stays. Defaults may not
+	// fill enabled in from a variable: stored, it would outlive this one.
+	EnabledEnv string
 	// Adopts are the settings the add-on takes over from other blocks. Until
 	// the server has run with the add-on on, its block follows them, but for
 	// one an admin has changed there; from then on its block is its own. Of a
@@ -238,6 +242,14 @@ type Host struct {
 	// counting what belongs to the account run one after the other;
 	// ErrNotFound when there is none.
 	LockUser func(tx *gorm.DB, userID int64) error
+	// LockAccounts holds every account as it is until tx ends, on all of the
+	// server's instances: a sign-up, a change of profile or a deletion waits,
+	// and one under way is waited for, as is an instance that migrates. On
+	// Postgres it locks AccountsTable too, which holds out a release from
+	// before this lock. For an add-on that
+	// moves accounts, as tx's first statement: in Build, before the server
+	// reads any, and from then reading them on tx alone.
+	LockAccounts func(tx *gorm.DB) error
 	// Hooks are every registered add-on's hooks, on or off: each runs
 	// theirs in turn, in the order they registered, until one fails, as the
 	// server's own changes run them. An add-on that makes such a change
@@ -295,6 +307,11 @@ type Host struct {
 	// first, which the server logs: an add-on that was not there for one,
 	// whose WorkspaceIDReset hook did not run, moves its rows by them.
 	WorkspaceIDResets func(ctx context.Context, since time.Time) ([]WorkspaceIDReset, error)
+	// AccountIDResets are the account id resets since since, oldest first:
+	// an add-on that was not there for one, whose AccountIDReset hook did
+	// not run, moves its rows by them, and what it keeps outside the
+	// database under an account's id, such as its Files.
+	AccountIDResets func(ctx context.Context, since time.Time) ([]AccountIDReset, error)
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)
@@ -345,6 +362,9 @@ type Host struct {
 type Parts struct {
 	// Routes registers routes on the signed-in /api/v1 router.
 	Routes func(r fiber.Router)
+	// Accounts keeps the server's accounts, in place of its own table. One
+	// add-on's alone: the server refuses to start with two.
+	Accounts Accounts
 	// Authn signs people in, in place of the server's own providers. One
 	// add-on's alone: the server refuses to start with two.
 	Authn *Authn
@@ -486,6 +506,7 @@ const ErrDependencyOff err = "an add-on it needs is off"
 
 var (
 	namePattern      = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)
+	envPattern       = regexp.MustCompile(`^AGENTRQ(_[A-Z0-9]+)+$`)
 	telemetryPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
 )
 
@@ -560,6 +581,9 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s's defaults turn it on: an admin does that", a.Name)
 		}
 	}
+	if err := checkEnabledEnv(a, def); err != nil {
+		return err
+	}
 	if err := checkAdopts(a, def); err != nil {
 		return err
 	}
@@ -602,6 +626,21 @@ func check(a AddOn, before []AddOn) error {
 		if !strings.HasPrefix(s.Table, prefix) || len(s.Table) == len(prefix) {
 			return fmt.Errorf("%s's table %s does not start with %s", a.Name, s.Table, prefix)
 		}
+	}
+	return nil
+}
+
+// checkEnabledEnv refuses an EnabledEnv that names no variable of the
+// server's, or whose value def, the add-on's Defaults, would store.
+func checkEnabledEnv(a AddOn, def map[string]any) error {
+	if a.EnabledEnv == "" {
+		return nil
+	}
+	if !envPattern.MatchString(a.EnabledEnv) {
+		return fmt.Errorf("%s is turned on by %q, which is not a variable's name: AGENTRQ_ and upper case letters, digits and underscores", a.Name, a.EnabledEnv)
+	}
+	if on, ok := def["enabled"]; ok && on != false {
+		return fmt.Errorf("%s is turned on by %s, so its defaults' enabled must be false, not %v", a.Name, a.EnabledEnv, on)
 	}
 	return nil
 }

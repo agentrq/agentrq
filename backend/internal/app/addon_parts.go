@@ -17,6 +17,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+
+	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
 )
 
 // lowerName is a tool's or a trigger target's name: lower case letters.
@@ -31,6 +35,11 @@ func checkAddOnParts(name string, p addon.Parts, before []builtAddOn) error {
 	}
 	if err := checkAddOnTools(name, "supervisor", p.SupervisorTools, before); err != nil {
 		return err
+	}
+	for _, b := range before {
+		if p.Accounts != nil && b.parts.Accounts != nil {
+			return fmt.Errorf("add-on %s: %s keeps the accounts already", name, b.name)
+		}
 	}
 	t := p.Triggers
 	if t == nil {
@@ -111,6 +120,39 @@ func addOnHooks(all []addon.AddOn) []addon.Hooks {
 		hooks[i] = a.Hooks
 	}
 	return hooks
+}
+
+// migrationHooks are the add-ons' hooks as a migration runs them: an add-on
+// whose tables name accounts but that has no AccountIDReset is named in the
+// log, as its rows stay under the former id until a version that has it reads
+// Host.AccountIDResets.
+func migrationHooks(all []addon.AddOn) []addon.Hooks {
+	hooks := addOnHooks(all)
+	for i, a := range all {
+		if a.Hooks.AccountIDReset != nil {
+			continue
+		}
+		hooks[i].AccountIDReset = func(tx *gorm.DB, oldID, newID int64) error {
+			names, err := base.NamesAccounts(tx, a.Models)
+			if names {
+				zlog.Warn().Str("addon", a.Name).Int64("from", oldID).Int64("to", newID).
+					Msg("migrate: the add-on has no AccountIDReset hook: its rows of the account stay under the former id until it is updated")
+			}
+			return err
+		}
+	}
+	return hooks
+}
+
+// addOnAccounts is the store of the add-on that keeps the accounts; nil when
+// none does.
+func addOnAccounts(built []builtAddOn) addon.Accounts {
+	for _, b := range built {
+		if b.parts.Accounts != nil {
+			return b.parts.Accounts
+		}
+	}
+	return nil
 }
 
 // addOnTriggers are the add-ons' trigger targets.

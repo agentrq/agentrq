@@ -209,7 +209,11 @@ export function sharedCache() {
  * empty cache, which is to say they go to the network.
  */
 export async function connectCache(userId, options = {}) {
-  if (!userId) return null;
+  if (!userId) {
+    // The last user's stays open otherwise, for this one to read and write.
+    resetSharedCache();
+    return null;
+  }
   if (current.userId === userId) {
     if (current.db) return current.db;
     if (current.pending) return current.pending;

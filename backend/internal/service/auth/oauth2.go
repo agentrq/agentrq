@@ -110,13 +110,14 @@ func (s *oauth2Service) GetAuthURL(state, callbackURL string) string {
 }
 
 func (s *oauth2Service) Exchange(ctx context.Context, code, callbackURL string) (*User, error) {
+	ctx = providerContext(ctx)
 	token, err := s.config.Exchange(ctx, code, backTo(callbackURL)...)
 	if err != nil {
-		return nil, fmt.Errorf("%s oauth exchange: %w", s.id, err)
+		return nil, fmt.Errorf("%s oauth exchange: %w", s.id, providerError(err))
 	}
 	resp, err := s.config.Client(ctx, token).Get(s.userInfoURL)
 	if err != nil {
-		return nil, fmt.Errorf("%s get userinfo: %w", s.id, err)
+		return nil, fmt.Errorf("%s get userinfo: %w", s.id, providerError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -132,7 +133,7 @@ func (s *oauth2Service) Exchange(ctx context.Context, code, callbackURL string) 
 		Picture           string `json:"picture"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-		return nil, fmt.Errorf("%s decode userinfo: %w", s.id, err)
+		return nil, fmt.Errorf("%s decode userinfo: %w", s.id, providerError(err))
 	}
 	// Accounts are matched by email: only an address the provider says it
 	// has verified signs anyone in. Some send the claim as a string.

@@ -6,18 +6,20 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 )
 
-// migrationLockKey is the Postgres advisory lock every instance holds while it
-// migrates: "agentrq" in ASCII. Any constant would do, as long as it never
-// changes, since instances of two releases must agree on it.
-const migrationLockKey int64 = 0x6167656e747271
+// migrationLockKey is held while an instance migrates; an add-on that moves
+// the accounts holds it too.
+const migrationLockKey = accounts.MigrationLockKey
 
 // withMigrationLock runs migrate while holding the migration lock, so instances
 // starting together migrate one at a time: GORM checks for a column and then
@@ -91,7 +93,11 @@ func migrateSchema(conn *gorm.DB) error {
 	if err := renameHistoryColumns(conn); err != nil {
 		return err
 	}
-	if err := conn.AutoMigrate(migratedModels()...); err != nil {
+	if err := accounts.Migrate(conn); err != nil {
+		return err
+	}
+	others := slices.DeleteFunc(migratedModels(), func(m any) bool { _, users := m.(*model.User); return users })
+	if err := conn.AutoMigrate(others...); err != nil {
 		return err
 	}
 	if err := handOverTeamSkills(conn); err != nil {
@@ -102,7 +108,19 @@ func migrateSchema(conn *gorm.DB) error {
 	// No release had it, so nothing in it is worth keeping.
 	m := conn.Migrator()
 	if m.HasColumn(&model.HookRegistration{}, "token") {
-		return m.DropColumn(&model.HookRegistration{}, "token")
+		if err := m.DropColumn(&model.HookRegistration{}, "token"); err != nil {
+			return err
+		}
+	}
+	// Last, once every table, an add-on's too, is as its model has it.
+	if err := base.MoveRootAccount(conn); err != nil {
+		return fmt.Errorf("move the root account: %w", err)
+	}
+	if err := accounts.RecordDeletions(conn); err != nil {
+		return fmt.Errorf("deleted accounts: %w", err)
+	}
+	if err := accounts.RecordRoot(conn); err != nil {
+		return fmt.Errorf("record the root account: %w", err)
 	}
 	return nil
 }

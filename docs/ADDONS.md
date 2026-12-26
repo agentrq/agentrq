@@ -46,6 +46,22 @@ func init() {
   `token`, `privateKey` or `apiKey`, whatever its type: name a secret field
   that way, and never a limit or a switch, whose value the page could not show.
   A group is no field: each setting in it goes by its own name.
+- `EnabledEnv` names an env var that turns the add-on on, such as
+  `AGENTRQ_NOTES_ENABLED`. True when the server starts, the add-on is on
+  whatever an admin saved, and the saved value stays as it is; unset, empty or
+  false, the saved value decides, so an admin can still turn it on and off. A
+  value that is neither true nor false is logged and ignored. While the variable
+  turns it on, the config the add-on and its `Check` read says `enabled: true`,
+  and the admin config page shows the switch on, names the variable, and refuses
+  to change it. `Defaults` must then leave `enabled` false, with no placeholder:
+  stored, the variable's value would outlive it. When `Check` refuses the block
+  of an add-on with `Adopts` that was off when the server last ran, the server
+  starts without it, on the settings it has used so far, and the admin config
+  page shows why until it is mended. In any other add-on the refusal stops the
+  start, as it does when an admin turned it on. Set the variable alike on every
+  instance: what the last one to start ran with counts for all.
+  Without `EnabledEnv`, a placeholder in `Defaults` only fills `enabled` in the
+  first time the block is stored.
 - `Adopts` lists the settings the add-on takes over from another block, each
   `{Block: "auth", Path: "google", To: "google"}`: a setting or a whole group,
   to one `Defaults` has. The server copies it at every start, the add-on on or
@@ -69,7 +85,12 @@ func init() {
   adds the setting: later, one filled in from an env var that has changed since
   can't be told from an admin's, and is kept, as the log says too.
   In the web app's part, `adminConfig.like` has such a setting edited as the
-  server's own is: `{ 'authn.oauth2Providers': 'auth.oauth2Providers' }`.
+  server's own is: `{ 'authn.oauth2Providers': 'auth.oauth2Providers' }`,
+  with its list editor, its callback URLs to copy, and its help where the add-on
+  gives none. `like` borrows only what the server has for its own setting, so an
+  add-on that should keep its editor whatever becomes of that setting describes
+  it itself (see [The config page](#the-config-page)). While the add-on is on,
+  the page no longer says that a provider it adopts moves to AgentRQ Pro.
   A setting dropped also stays in the database for an older
   release: going back to one signs in with what an admin saved, and a change
   made there is adopted at the next upgrade, until the add-on has been on. Only
@@ -80,7 +101,8 @@ func init() {
   serves stays the server's; and work started and stopped with the server.
   `Build` answering `addon.ErrNotLicensed`, or `addon.ErrDependencyOff` when
   an add-on it needs is not on, wrapped with why, leaves the add-on off and
-  the server starting; any other error stops the start.
+  the server starting, and the admin config page shows that error on the
+  add-on's block; any other error stops the start.
 - `Host` gives:
   - `Config`, `DB` and `NextID` (ids unique across instances).
   - `Origin`, the web app's address: start the add-on's links with it.
@@ -118,7 +140,16 @@ func init() {
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
     pictures (a picture an add-on reads from `users` itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
-    `Seats`, the license's user limit and the accounts taken.
+    `Seats`, the license's user limit and the accounts taken. They answer from
+    wherever the accounts are kept: read them there, never from the `users`
+    table, and once the server runs, not in `Build`, when the add-on that keeps
+    them may not be built yet.
+  - `LockAccounts`, every account held as it is until a transaction ends, on
+    all instances, older releases and those still migrating included, for an
+    add-on that moves them (`Parts.Accounts`).
+  - `addon.AccountsDeletedAt(tx, ids)`, when each of those accounts that is
+    deleted was deleted, in a hook's transaction or outside one. It is a
+    function, not a `Host` call, so hooks have it with the add-on off too.
   - `Hooks`, every registered add-on's hooks, each kind running theirs in
     turn until one fails, as the server's own changes run them: an add-on's
     change the others must hear of, such as a team it deletes, runs the hook
@@ -228,6 +259,13 @@ func init() {
   the account is gone, and runs again for a week after and then monthly, for
   what was written meanwhile. Delete every row the add-on has on the account
   there: the person was told that only an anonymous record stays.
+  `AccountCreated` follows a sign-up, with the new account.
+  `ObjectCreated` follows a new workspace (a fork too), machine, Pano doc,
+  skill, event, workflow, hook or hook registration, with its type, id and
+  owner, however it was made; `addon.ObjectTypes()` lists the types. What is
+  inside one, such as a task, runs none, and neither does a built-in hook,
+  which is no one account's. An add-on that was not linked when some were
+  made reads those from the server's tables when it starts.
   Each add-on's hooks run in the order the add-ons registered.
   An add-on others build on gives them a Go API of its own: Teams'
   (agentrq-pro's `teams` package) has the hooks its changes run and reads and
@@ -236,6 +274,26 @@ func init() {
   add-on missed, on a server that ran without it linked, is in the reset log
   it reads at its next start (`Host.WorkspaceIDResets`).
 - `Parts` may also add:
+  - `Accounts`, the server's accounts kept in the add-on's own table: rows to
+    read and write, as `addon.Accounts` describes each method. Sign-up's rules
+    (seats, region, picture, first workspace, events, emails), deletion and
+    every hook stay the server's. Root's account is `addon.RootAccountID` on
+    every server and is never in the add-on's table: the server answers for it.
+    One add-on's alone; two refuse to start.
+    To take over the accounts a server has, `Build` opens a transaction, calls
+    `Host.LockAccounts` in it first (on Postgres it gives up, with an error,
+    when another session keeps the accounts for a minute), reads and writes accounts on that
+    transaction alone (another connection would wait for the lock, and the
+    start never end), copies `addon.AccountsTable` with every id
+    as it is, the deleted accounts too and root's row left out, then drops that
+    table. When the table is not there, they are moved already. The server
+    refuses to start while an add-on keeps the accounts and that table is still
+    there, on a new database too. Once dropped it is never made again: with the
+    add-on off, only root can sign in. In a cluster, stop the other instances
+    before the start that moves them: one still running reads the table that
+    is gone, and fails until it restarts. An add-on that can put the accounts
+    back writes root's row too, made when `root_accounts` says, or the next
+    root sign-in makes root a second time.
   - `Messages`, each message saved on a task: a reply, an edit, or a card
     updated in place, which carries only the card.
   - `WorkspaceTools` and `SupervisorTools`, MCP tools on every workspace's
@@ -310,6 +368,54 @@ func init() {
   - `h.SendFile(c, file)` answers a file as a task's attachment is answered:
     a type a page could run is downloaded, and what is shown inline is
     sandboxed.
+
+### The config page
+
+The admin config page draws an add-on's block as a form from the stored JSON.
+The web app part's `adminConfig` says the rest, each entry by its setting path
+(`notes.feeds`, and `notes.feeds.host` for a field of each entry):
+
+```js
+adminConfig: {
+  help: { 'notes.feeds': 'The feeds notes are read from.', 'notes.feeds.host': 'Its host name.' },
+  lists: {
+    'notes.feeds': {
+      noun: 'feed', // "Add feed", "New feed"
+      label: 'Note feeds', // the heading, else the key's words
+      title: 'name', // the field that names an entry, 'name' unless said
+      secrets: ['clientSecret'],
+      // A new entry: every setting of one, in the order shown.
+      fields: { id: '', name: '', host: '', clientSecret: '', tags: ['inbox'], iconUrl: '' },
+    },
+  },
+  callbacks: {
+    // At the top of each entry of a list, or of a group.
+    'notes.feeds': [{ path: '/api/v1/notes/feeds/{id}/events', hint: 'Set this as the webhook URL at the feed.' }],
+  },
+}
+```
+
+- A list `lists` does not name is one field, comma separated. A field is a
+  text, a number for a number, a switch for a boolean, and a list of texts
+  comma separated; `iconUrl` also takes an upload.
+- **A secret is one by its name**: the server masks a setting whose name
+  contains `secret`, `password`, `token`, `privateKey`, `apiKey` or
+  `licenseKey`, or is `key` (but not one ending in `Url`), and `secrets` does
+  not change that. Name the field so, and list it in `secrets`; the browser
+  console says when a listed name is not.
+- **The server keeps an entry's secret by its `id`**, so a list with a secret
+  has an `id` field. Sent back masked, the secret stays, wherever the entry now
+  is. Under another id the page shows it unset, to be typed again. Entries
+  saved through the API are paired the same way: send a mask only for the entry
+  whose secret it is.
+- A callback's `path` is a path of this server's web app, a `{field}` in it
+  filled from the entry or the group; the copy button waits until it is. A
+  secret is never filled in, so name none. With
+  `signIn: true`, for one a sign-in finishes at, it is shown at every address
+  the server signs people in at, as `Callback URL`; else once, under `label`
+  (`Callback URL` unless said).
+- What an add-on describes itself comes before what `like` borrows, path by
+  path.
 
 ### Signing people in
 
@@ -433,7 +539,10 @@ These are for an add-on's tests:
 
 - `backend/addon/addontest` makes the server's own tables in a test database,
   for a test of the add-on's queries. The test makes the add-on's, and those
-  of an add-on it reads.
+  of an add-on it reads. `addontest.CheckAccounts` fails a test where a
+  `Parts.Accounts` is not what `addon.Accounts` says, and
+  `addontest.AccountsAddOn` is an add-on that keeps the accounts: turn it on in
+  a `servertest` server to see yours work with the `users` table gone.
 - `backend/addon/servertest` starts the whole server in the test, with the
   add-ons it names on, for a test of what the server answers:
 

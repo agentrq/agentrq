@@ -71,11 +71,18 @@ func (r *hookRec) hooks() addon.Hooks {
 		WorkspaceIDReset: func(tx *gorm.DB, userID, oldID, newID int64) error {
 			return r.call(tx, "WorkspaceIDReset", userID, " ", oldID, " ", newID)
 		},
+		AccountIDReset: func(tx *gorm.DB, oldID, newID int64) error {
+			return r.call(tx, "AccountIDReset", oldID, " ", newID)
+		},
 		PanoDocDeleted: func(tx *gorm.DB, docID int64) error { return r.call(tx, "PanoDocDeleted", docID) },
 		AccountDeleting: func(tx *gorm.DB, userID int64, email string, at time.Time) error {
 			return r.call(tx, "AccountDeleting", userID, " ", email)
 		},
 		AccountDeleted: func(tx *gorm.DB, userID int64, at time.Time) error { return r.call(tx, "AccountDeleted", userID) },
+		AccountCreated: func(tx *gorm.DB, a addon.Account) error { return r.call(tx, "AccountCreated", a.ID, " ", a.Email) },
+		ObjectCreated: func(tx *gorm.DB, o addon.Object) error {
+			return r.call(tx, "ObjectCreated", string(o.Type), " ", o.ID, " ", o.UserID)
+		},
 	}
 }
 
@@ -416,6 +423,7 @@ func TestHooksRunsEveryAddOns(t *testing.T) {
 			func() error { return all.WorkspaceDeleting(tx, 4, 3, at) },
 			func() error { return all.WorkspaceDeleted(tx, 4) },
 			func() error { return all.WorkspaceIDReset(tx, 3, 4, 5) },
+			func() error { return all.AccountIDReset(tx, 3, 1) },
 			func() error { return all.PanoDocDeleted(tx, 8) },
 			func() error { return all.AccountDeleting(tx, 3, "ada@example.com", at) },
 			func() error { return all.AccountDeleted(tx, 3, at) },
@@ -428,8 +436,8 @@ func TestHooksRunsEveryAddOns(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(first.calls) != 22 || len(second.calls) != 22 {
-		t.Errorf("the add-ons heard %d and %d calls, and what ran after; want 11 and 11 each", len(first.calls), len(second.calls))
+	if len(first.calls) != 24 || len(second.calls) != 24 {
+		t.Errorf("the add-ons heard %d and %d calls, and what ran after; want 12 and 12 each", len(first.calls), len(second.calls))
 	}
 	first.calls, second.calls = nil, nil
 	first.fail = "WorkspaceDeleted"

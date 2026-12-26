@@ -126,6 +126,7 @@ describe('parity with the interface', () => {
   const NOT_TOOLS = {
     // Instrumentation the app records about itself, not an action a person takes.
     recordTelemetry: 'internal telemetry, not a UI capability',
+    forgetUser: 'drops the page\'s own copy of who is signed in, not an action',
     // The JSON call every add-on's call goes through, and the error it
     // throws, exported for the add-ons' calls.
     apiCall: 'the fetch the add-ons\' calls go through, not an action',
@@ -336,7 +337,8 @@ describe('each tool calls the interface the way the UI does', () => {
     ['archiveWorkspace', { workspaceId: 'ws1' }, 'archiveWorkspace', ['ws1']],
     ['unarchiveWorkspace', { workspaceId: 'ws1' }, 'unarchiveWorkspace', ['ws1']],
     ['deleteWorkspace', { workspaceId: 'ws1' }, 'deleteWorkspace', ['ws1']],
-    ['resetWorkspaceId', { workspaceId: 'ws1' }, 'resetWorkspaceId', ['ws1']],
+    ['resetWorkspaceId', { workspaceId: 'ws1' }, 'resetWorkspaceId', ['ws1', { skipUncopiedFiles: false }]],
+    ['resetWorkspaceId', { workspaceId: 'ws1', skipUncopiedFiles: true }, 'resetWorkspaceId', ['ws1', { skipUncopiedFiles: true }]],
     ['forkWorkspace', { workspaceId: 'ws1' }, 'forkWorkspace', ['ws1', { name: '' }]],
     ['forkWorkspace', { workspaceId: 'ws1', name: 'try' }, 'forkWorkspace', ['ws1', { name: 'try' }]],
     ['mergeFork', { workspaceId: 'ws2' }, 'mergeFork', ['ws2', { deleteFolder: false }]],

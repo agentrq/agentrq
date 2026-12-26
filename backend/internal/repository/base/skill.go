@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -176,7 +177,7 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 // after the commit.
 func (r *repository) ReplaceSkill(ctx context.Context, s model.Skill, files []model.SkillFile, on []model.WorkspaceSkill) (model.Skill, []string, error) {
 	var dropped []string
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		var err error
 		dropped, err = replaceSkill(tx, &s, files, on)
 		return err
@@ -187,10 +188,25 @@ func (r *repository) ReplaceSkill(ctx context.Context, s model.Skill, files []mo
 	return s, dropped, nil
 }
 
+// saveSkill writes the skill's row, a new one when there is none, which the
+// ObjectCreated hooks then hear of.
+func saveSkill(tx *gorm.DB, s *model.Skill) error {
+	stored := int64(1)
+	if len(hooks.objectCreated) > 0 {
+		if err := tx.Model(&model.Skill{}).Where("id = ?", s.ID).Count(&stored).Error; err != nil {
+			return err
+		}
+	}
+	if err := tx.Save(s).Error; err != nil || stored > 0 {
+		return err
+	}
+	return objectCreated(tx, addon.ObjectSkill, s.ID, s.UserID)
+}
+
 // replaceSkill is ReplaceSkill inside tx.
 func replaceSkill(tx *gorm.DB, s *model.Skill, files []model.SkillFile, on []model.WorkspaceSkill) ([]string, error) {
 	var dropped []string
-	if err := tx.Save(s).Error; err != nil {
+	if err := saveSkill(tx, s); err != nil {
 		return nil, err
 	}
 	if err := tx.Model(&model.SkillFile{}).Where("skill_id = ?", s.ID).Pluck("storage_id", &dropped).Error; err != nil {
@@ -221,7 +237,7 @@ func replaceSkill(tx *gorm.DB, s *model.Skill, files []model.SkillFile, on []mod
 // another is ErrVersionConflict, as is a write that loses a race.
 func (r *repository) UpsertSkillFile(ctx context.Context, s model.Skill, f model.SkillFile, on []model.WorkspaceSkill, expect *int64) (model.Skill, model.SkillFile, string, error) {
 	var replaced string
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		var err error
 		replaced, err = upsertSkillFile(tx, &s, &f, on, expect)
 		return err
@@ -236,7 +252,7 @@ func (r *repository) UpsertSkillFile(ctx context.Context, s model.Skill, f model
 // of the content f replaced.
 func upsertSkillFile(tx *gorm.DB, s *model.Skill, f *model.SkillFile, on []model.WorkspaceSkill, expect *int64) (string, error) {
 	var replaced string
-	if err := tx.Save(s).Error; err != nil {
+	if err := saveSkill(tx, s); err != nil {
 		return "", err
 	}
 	var old model.SkillFile

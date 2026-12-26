@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -55,7 +56,7 @@ func TestCheckAddOnAuthn(t *testing.T) {
 		withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: tc.signsIn, Build: func(addon.Host) (addon.Parts, error) {
 			return addon.Parts{Authn: tc.authn}, nil
 		}})
-		_, err := buildAddOns(addOnsOn(t, "sso"), func(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil })
+		_, _, err := buildAddOns(addOnsOn(t, "sso"), func(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil })
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
@@ -92,7 +93,7 @@ func TestOneAddOnSignsPeopleIn(t *testing.T) {
 		}
 	}
 	both := addOnsOn(t, "first", "second")
-	_, atStart := buildAddOns(both, nil)
+	_, _, atStart := buildAddOns(both, nil)
 	for when, err := range map[string]error{"a save": checkConfig(both), "start": atStart} {
 		if err == nil || !strings.Contains(err.Error(), "add-on second: first already signs people in") {
 			t.Errorf("%s: %v", when, err)
@@ -105,14 +106,14 @@ func TestOneAddOnSignsPeopleIn(t *testing.T) {
 // sign-in would let in whom it keeps out.
 func TestAddOnAuthn(t *testing.T) {
 	withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: true, Build: probeBuild}, addon.AddOn{Name: "teams", Block: "teams", Build: probeBuild})
-	if a, off := addOnAuthn(addOnsOn(t, "teams"), []builtAddOn{{name: "teams"}}); a != nil || off {
+	if a, off := addOnAuthn(addOnsOn(t, "teams"), []builtAddOn{{name: "teams"}}, false); a != nil || off {
 		t.Error("an add-on that is off signs people in")
 	}
 	running := wholeAuthn()
-	if a, off := addOnAuthn(addOnsOn(t, "sso"), []builtAddOn{{name: "teams"}, {name: "sso", parts: addon.Parts{Authn: running}}}); a != running || off {
+	if a, off := addOnAuthn(addOnsOn(t, "sso"), []builtAddOn{{name: "teams"}, {name: "sso", parts: addon.Parts{Authn: running}}}, false); a != running || off {
 		t.Error("the add-on that runs does not sign people in")
 	}
-	closed, off := addOnAuthn(addOnsOn(t, "sso", "teams"), []builtAddOn{{name: "teams"}})
+	closed, off := addOnAuthn(addOnsOn(t, "sso", "teams"), []builtAddOn{{name: "teams"}}, false)
 	if closed == nil || !off {
 		t.Fatal("the server signs people in for an add-on that does not run")
 	}
@@ -124,9 +125,22 @@ func TestAddOnAuthn(t *testing.T) {
 	if _, err := authn.Authenticate(context.Background(), newTestToken(t, tokens, "00000000003")); !errors.Is(err, auth.ErrUnavailable) || errors.Is(err, addon.ErrNotSignedIn) {
 		t.Errorf("a person: %v", err)
 	}
-	root, _ := tokens.CreateToken("00000000001", auth.RootEmail, "Root", "")
+	root, _ := tokens.CreateToken("00000000001", rootaccount.Email, "Root", "")
 	if _, err := authn.Authenticate(context.Background(), root); err != nil {
 		t.Errorf("root: %v", err)
+	}
+}
+
+// Where an add-on took the accounts, turning the one that signs people in off
+// brings nobody back, and the log does not say to.
+func TestAddOnAuthnNamesTheWayBack(t *testing.T) {
+	withAddOns(t, addon.AddOn{Name: "sso", Block: "sso", SignsIn: true, Build: probeBuild})
+	for moved, want := range map[bool]string{false: "Turn it off for the server's own sign-in", true: "turning it off brings nobody back. To have them, run it again"} {
+		log := captureLog(t)
+		addOnAuthn(addOnsOn(t, "sso"), nil, moved)
+		if !strings.Contains(log.String(), want) || moved == strings.Contains(log.String(), "Turn it off for") {
+			t.Errorf("moved %v: %s", moved, log)
+		}
 	}
 }
 

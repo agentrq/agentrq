@@ -28,9 +28,19 @@ are in agentrq-pro.
   taken over leaves its id beside another client's secret.
 - **The login page's `signIn` slot never asks which add-ons are on**: that
   list is the signed-in user's. `offered` reads `/auth/config` instead.
+- **The config page sends no mask under an entry whose `id` changed**
+  (`utils/configEntries.js`), nested lists too: the server pairs by `id`, so one
+  renamed to a removed entry's would take that entry's secrets.
 - **Build runs only when it is on**, at start: the config is read once, so
   turning one on or off takes a restart, like any other block. **Start runs
   last in `New`**: an earlier failure would leave its work running unstopped.
+- **`EnabledEnv` is laid over every config made (`overlay`), never stored**:
+  stored, it outlives the variable; skipped, a save passes an add-on that
+  looks off.
+- **An add-on turned off at the last start is held off if its `Check` refuses
+  once its variable turns it on** (`settled`); one that was on, built or not,
+  stops the start, or a sign-in check goes quietly. Instances share that record (`ranKey`), so their
+  variables must match.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
 - **Its routes are described in its own `openapi.yaml`, never in
@@ -77,6 +87,12 @@ are in agentrq-pro.
   A new transaction that changes what a hook watches goes through `change`.
   One inside another keeps its own queue, so a savepoint rolled back drops
   only its own work.
+- **A new way to make a top-level object goes through `r.create` or
+  `objectCreated`** (`repository/base/hooks.go`), or an add-on never hears of
+  it. A new type goes in `addon.ObjectTypes()`, which a test compares.
+- **The add-on that keeps the accounts has moved them by the end of its
+  Build**: the server reads who was deleted only after it, and refuses to start
+  while `users` is still there.
 - **A task's workspace changes in two places**, `UpdateTask` and
   `MergeForkIntoParent`: both run `TaskMoved`.
 - **`Host` answers core's refusals as `*addon.Refusal`**, through
@@ -104,6 +120,9 @@ are in agentrq-pro.
   and any other relative link is drawn as dead text on purpose.
 - **A `linkPaths` entry's `mark` names a key of `LINK_MARKS`**, never a
   path of its own: the panel draws only the marks core holds.
+- **An add-on with an account id in any column needs an `AccountIDReset`
+  hook**, which runs once, at start, before Build; one not linked then moves
+  its rows by `Host.AccountIDResets`, and what it keeps in `Files` always.
 - **An add-on with a `user_id` column needs an `AccountDeleted` hook, and one
   with an email address an `AccountDeleting` hook**: core deletes only its own
   tables, the person was told all their data goes, and by `AccountDeleted` the
@@ -130,8 +149,8 @@ are in agentrq-pro.
   (`addOnAuthn`), never the server's own providers: those would let in the
   people it keeps out. The rest get a 503 and not a 401, which would end their
   sessions for good over a license that lapsed.
-- **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
-  or cannot answer about, leaves their session in the browser.
+- **`/auth/logout` is public**, or a person whose access token has expired, or
+  whom a sign-in add-on refuses, leaves their session in the browser.
 - **A refresh and `/auth/logout` leave the cookies alone for another
   site's request that carries none** (`anotherSitesForm`), a form it would sign
   the person out with. Not in `clearSession`: an add-on's `End` may run on the

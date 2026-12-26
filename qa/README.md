@@ -70,7 +70,7 @@ console error, other than the failures it causes on purpose.
 | --- | --- | --- |
 | `QA_API_PORT` | `3911` | The backend's port. |
 | `QA_WEB_PORT` | `5912` | The frontend's port. |
-| `QA_ROOT_TOKEN` | `agentrq-qa` | The root login token. Set it to your server's token when reusing a server you started yourself. |
+| `QA_ROOT_TOKEN` | a new random one | The root login token. Set it to your server's token when reusing a server you started yourself. |
 | `QA_DATA_DIR` | a new temp folder | Where the backend keeps its database and files. |
 | `QA_SERVER_LOGS` | unset | Set it to show the servers' logs. |
 | `QA_POSTGRES_HOST` | unset | Runs the server on the Postgres at this host instead of SQLite (user, password `postgres`, database `agentrq`). Set by `postgres.sh`. |

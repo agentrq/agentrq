@@ -1145,8 +1145,12 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 	})
 
 	// 3. Purge storage files
-	for _, id := range attachmentIDs {
-		storage.DeleteAttachment(c.storage, w.ContentID(), req.TaskID, id)
+	if len(attachmentIDs) > 0 {
+		for _, wsID := range c.fileIDs(ctx, uid, w.ContentID()) {
+			for _, id := range attachmentIDs {
+				storage.DeleteAttachment(c.storage, wsID, req.TaskID, id)
+			}
+		}
 	}
 
 	return &entity.DeleteTaskResponse{}, nil

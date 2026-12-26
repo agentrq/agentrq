@@ -14,9 +14,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	zlog "github.com/rs/zerolog/log"
@@ -64,6 +66,9 @@ type (
 		// AddOnsOn records that the server runs with the add-ons reading
 		// blocks on: from here on Load leaves what they adopted as it is.
 		AddOnsOn(ctx context.Context, blocks []string) error
+		// AddOnsBuilt tells List why each add-on that is turned on is off in
+		// this start, by block.
+		AddOnsBuilt(off map[string]string)
 		List(ctx context.Context) ([]entity.AppConfiguration, error)
 		// Update replaces a block, once the config it makes passes Check. The
 		// config it replaces is kept in the history.
@@ -83,7 +88,8 @@ type (
 		Key string
 		// Check refuses a config the server could not start with.
 		Check func(config.Service) error
-		// AddOns are the add-ons' blocks, by key.
+		// AddOns are the add-ons' blocks, by key. One with an EnabledEnv is
+		// on in every config the controller makes, whatever is stored.
 		AddOns map[string]entity.AppConfigurationAddOn
 		// Adopts are the settings the add-ons take over, in or out of use.
 		Adopts []Adoption
@@ -112,6 +118,11 @@ type (
 		key    string
 		check  func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
+		// built guards what AddOnsBuilt writes in addOns.
+		built sync.RWMutex
+		// held are the add-ons settled holds back, by block, and why. Load
+		// alone writes it, before anything else reads it.
+		held   map[string]string
 		adopts []Adoption
 		// taken are the adoptions the add-ons the server runs with have taken
 		// over, once AddOnsOn says.
@@ -131,7 +142,7 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, adopts: p.Adopts, checkAddOn: p.CheckAddOn, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
+	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -151,9 +162,10 @@ func (c *controller) yamlBlock(key string) (map[string]any, error) {
 
 func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	var logs []func()
-	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) (changed []model.AppConfiguration, err error) {
-		changed, logs, err = c.upToDate(ctx, rows)
-		return changed, err
+	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
+		up, err := c.settled(ctx, rows)
+		logs = up.logs
+		return up.changed, err
 	})
 	if err != nil {
 		return nil, err
@@ -161,26 +173,109 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	for _, log := range logs {
 		log()
 	}
+	for block, reason := range c.held {
+		zlog.Warn().Str("block", block).Str("env", c.enabledEnv(block)).Str("reason", reason).
+			Msg("config: the add-on the env var turns on refuses its settings: the server starts without it")
+	}
 	_, stored, err := c.stored(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return config.Overlay(c.base, stored)
+	return c.overlay(stored)
 }
 
-// upToDate is the rows that bring the stored config up to date with yaml,
-// and the log lines to write once they are stored. A block not stored yet is
-// yaml's. A stored one takes the settings added to yaml since. Those removed
+// settled is upToDate with the add-ons held back that would stop the start: the
+// server starts without them, on the settings it has used so far, and the
+// admin's page, where they are mended, says why. Each is let on that makes
+// none refuse the config that did not without it.
+func (c *controller) settled(ctx context.Context, rows []model.AppConfiguration) (update, error) {
+	c.held = map[string]string{}
+	up, err := c.upToDate(ctx, rows)
+	if err != nil || len(up.refused) == 0 {
+		return up, err
+	}
+	off := up.mayHold
+	for _, block := range off {
+		c.held[block] = ""
+	}
+	up, _ = c.upToDate(ctx, rows) // read above
+	for i := 0; i < len(off); {
+		block := off[i]
+		delete(c.held, block)
+		next, _ := c.upToDate(ctx, rows)
+		if reason := newlyRefused(block, up.refused, next.refused); reason != "" {
+			c.held[block] = reason
+			i++
+			continue
+		}
+		// Another may only need this one on.
+		up, off, i = next, slices.Delete(off, i, i+1), 0
+	}
+	return up, nil
+}
+
+// newlyRefused is why the add-on reading block can't be let on: it, or else
+// another, refuses the config now that did not before.
+func newlyRefused(block string, before, now map[string]string) string {
+	added := maps.Clone(now)
+	maps.DeleteFunc(added, func(other, _ string) bool { _, ok := before[other]; return ok })
+	if reason, ok := added[block]; ok {
+		return reason
+	}
+	for _, other := range slices.Sorted(maps.Keys(added)) {
+		return fmt.Sprintf("with it on, %s refuses its settings: %s", other, added[other])
+	}
+	return ""
+}
+
+// overlay is the config with blocks laid over yaml's, and each add-on an env
+// var turned on, on, but for those held back.
+func (c *controller) overlay(blocks map[string][]byte) (config.Service, error) {
+	on := map[string][]byte{}
+	maps.Copy(on, blocks)
+	for _, key := range c.keys() {
+		if !c.turnedOn(key) {
+			continue
+		}
+		block, err := decodeObject(blocks[key])
+		if err != nil {
+			block = map[string]any{}
+		}
+		block["enabled"] = true
+		on[key], _ = json.Marshal(block)
+	}
+	return config.Overlay(c.base, on)
+}
+
+// enabledEnv is the env var that turned the add-on reading the block key on.
+func (c *controller) enabledEnv(key string) string {
+	if a := c.addOn(key); a != nil {
+		return a.EnabledEnv
+	}
+	return ""
+}
+
+// update is what brings the stored config up to date: the rows that change,
+// the log lines to write once they are stored, and what judge says of it.
+type update struct {
+	changed []model.AppConfiguration
+	logs    []func()
+	refused map[string]string
+	mayHold []string
+}
+
+// upToDate brings the stored config up to date with yaml. A block not stored
+// yet is yaml's. A stored one takes the settings added to yaml since. Those removed
 // are set aside, for an add-on that adopts them, and stay in the row, unread,
 // for an older release run again: one missing there it takes from env vars.
-func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration) ([]model.AppConfiguration, []func(), error) {
+func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration) (update, error) {
 	stored, err := c.decrypt(rows)
 	if err != nil {
-		return nil, nil, err
+		return update{}, err
 	}
 	state, err := adoptions(stored)
 	if err != nil {
-		return nil, nil, err
+		return update{}, err
 	}
 	aside := map[string]map[string]any{}
 	if raw, ok := stored[setAsideKey]; ok {
@@ -200,7 +295,7 @@ func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration
 	}
 	for _, key := range keys {
 		if yaml[key], err = c.yamlBlock(key); err != nil {
-			return nil, nil, err
+			return update{}, err
 		}
 		if _, ok := was[key]; !ok {
 			blocks[key] = yaml[key]
@@ -212,6 +307,7 @@ func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration
 		blocks[key] = reconcile(was[key], yaml[key])
 	}
 	moved, skipped := c.adoptAll(blocks, aside, was, yaml, state)
+	refused, mayHold := c.judge(blocks, state)
 
 	var changed []model.AppConfiguration
 	var logs []func()
@@ -243,7 +339,7 @@ func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration
 	if len(state) > 0 {
 		changed = c.changedRow(changed, stored, adoptedKey, state)
 	}
-	return changed, logs, nil
+	return update{changed, logs, refused, mayHold}, nil
 }
 
 // changedRow is changed and, when block differs from the one stored under
@@ -260,7 +356,7 @@ func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Overlay(c.base, stored)
+	cfg, err := c.overlay(stored)
 	if err != nil {
 		return nil, err
 	}
@@ -301,6 +397,9 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	if prev, ok := stored[rq.Key]; ok {
 		old, _ = decodeObject(prev)
 	}
+	if err := c.checkEnabled(rq.Key, block, old); err != nil {
+		return nil, err
+	}
 	// A page opened before an upgrade still sends what yaml has dropped since:
 	// as it was, it stays in the row, and an edit to it would be lost.
 	raw, _ := c.decrypt(rows) // stored did already
@@ -324,9 +423,17 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	val, _ := json.Marshal(block)
 	same := bytes.Equal(val, stored[rq.Key])
 	stored[rq.Key] = val
-	next, err := config.Overlay(c.base, stored)
+	next, err := c.overlay(stored)
 	if err == nil {
 		err = c.check(next)
+	}
+	// One held off is off in that check: while it, or another beside it,
+	// refuses the config with it on, it would stay so.
+	if _, held := c.held[rq.Key]; held && err == nil {
+		on := maps.Clone(stored)
+		on[rq.Key], _ = json.Marshal(put(block, []string{"enabled"}, true))
+		with, _ := c.overlay(on) // next was made alike
+		err = c.check(with)
 	}
 	if err != nil {
 		return nil, &entity.AppConfigurationError{Message: err.Error()}
@@ -346,6 +453,32 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	shown := c.shown(rq.Key, val, next)
 	shown.Changes, shown.Revision = changes(old, block), rev
 	return &shown, nil
+}
+
+// turnedOn is whether an env var has the add-on reading the block key on.
+func (c *controller) turnedOn(key string) bool {
+	_, held := c.held[key]
+	return c.enabledEnv(key) != "" && !held
+}
+
+// checkEnabled refuses a save that changes the enabled of an add-on an env var
+// turned on: it would do nothing, and look as if it had. One that leaves it out
+// keeps it.
+func (c *controller) checkEnabled(key string, block, old map[string]any) error {
+	env := c.enabledEnv(key)
+	next, sent := block["enabled"]
+	was, stored := old["enabled"]
+	if !stored {
+		was = false
+	}
+	if env == "" || sent && same(next, was) {
+		return nil
+	}
+	if !sent {
+		block["enabled"] = was // as it is, for when the variable is gone
+		return nil
+	}
+	return &entity.AppConfigurationError{Message: fmt.Sprintf("%s.enabled: %s turns it on in the server's environment, so it can't be changed here. Remove the variable and restart the server first.", key, env)}
 }
 
 // shown is the block key, stored as val, as the admin page is sent it under
@@ -740,9 +873,23 @@ func (c *controller) signInURLsFor(key string, cfg config.Service) []string {
 
 // addOn is the add-on that reads a block; nil for the server's own.
 func (c *controller) addOn(key string) *entity.AppConfigurationAddOn {
+	c.built.RLock()
+	defer c.built.RUnlock()
 	a, ok := c.addOns[key]
 	if !ok {
 		return nil
 	}
 	return &a
+}
+
+func (c *controller) AddOnsBuilt(off map[string]string) {
+	c.built.Lock()
+	defer c.built.Unlock()
+	for key, a := range c.addOns {
+		a.OffReason = off[key]
+		if reason, ok := c.held[key]; ok {
+			a.OffReason = reason
+		}
+		c.addOns[key] = a
+	}
 }

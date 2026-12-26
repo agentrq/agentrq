@@ -73,6 +73,13 @@ func FromHTTPRequestToUpdateAdminOIDCRequestEntity(c fiber.Ctx) *entity.UpdateAd
 	return &out
 }
 
+// AdminSignInClosedHTTPResponse tells the admin sign-in page that nobody can
+// sign in, for want of a root access token.
+func AdminSignInClosedHTTPResponse() []byte {
+	b, _ := json.Marshal(view.AdminAuthConfig{Closed: true})
+	return b
+}
+
 // FromAdminOIDCEntityToAuthConfigHTTPResponse renders what the admin sign-in
 // page shows: nothing of the provider while it is off.
 func FromAdminOIDCEntityToAuthConfigHTTPResponse(e *entity.AdminOIDC) []byte {

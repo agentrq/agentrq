@@ -61,7 +61,8 @@ AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
 # Root login for initial setup. Read at the first start only: after it, turn off
 # Root login enabled at /admin/config, under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
-AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME-ROOT-TOKEN
+# Signs in to /admin/login too. Make one of your own: openssl rand -hex 24
+AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
 # ── Google OAuth2 ────────────────────────────────────────
 AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
@@ -197,7 +198,8 @@ AGENTRQ_AUTH_JWT_SECRET=USE-A-CRYPTOGRAPHICALLY-RANDOM-STRING-HERE
 # Read at the first start only: on a server that has already run, turn off
 # Root login enabled at /admin/config, under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
-AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME
+# Signs in to /admin/login too. Make one of your own: openssl rand -hex 24
+AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 ```
 
 ### Production docker run (with TLS)
@@ -224,7 +226,7 @@ docker run -d \
 
 ## Google OAuth2 Setup
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: its default is public, and an empty one signs nobody in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. That sign-in is off by default: turn on Root login enabled, under Auth on the admin config page, just before that upgrade, as it hides the Google button. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
 
 This is required for user authentication. Follow these steps:
 
@@ -394,7 +396,7 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Secret for signing session JWTs (32+ chars) |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; never change it). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Enable root login bypass for initial setup. After a wrong token its address waits 10 minutes: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone waits. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
-| `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | `agentrq` (empty with `docker-compose.yml`) | Root login token, which also opens the admin pages with root login off: always set a strong one of your own |
+| `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | — | Root login token, which also opens the admin pages, with root login on or off. Both stay closed until it is a value of your own, such as one from `openssl rand -hex 24`; an example from a guide does not count |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Yes | — | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Yes | — | Google OAuth2 Client Secret |
 | `AGENTRQ_SMTP_ENABLED` | No | `false` | Enable email notifications |

@@ -32,6 +32,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
@@ -478,7 +479,7 @@ func TestRootLoginStaysTheServers(t *testing.T) {
 			}
 			// Kept out by the add-on, were it asked.
 			var root model.User
-			s.must(s.db.First(&root, "email = ?", auth.RootEmail).Error)
+			s.must(s.db.First(&root, "email = ?", rootaccount.Email).Error)
 			g.keepOut(nil, root.ID)
 			for range 2 { // before and after a refresh
 				if got, asked := s.at()("/api/v1/auth/user", session(b)), g.askedAbout(session(b)); got.StatusCode != http.StatusOK || asked != 0 {
@@ -652,16 +653,14 @@ func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 			if w := post("/auth/logout", nil, &http.Cookie{Name: "at", Value: at}); w.Code != http.StatusNoContent || w.Header().Get("Set-Cookie") == "" {
 				t.Errorf("the person's own sign-out: %d %v", w.Code, w.Header())
 			}
-			if name == "an add-on signs in" { // the server's own is behind the sign-in
-				for _, from := range []map[string]string{
-					{"Origin": Origin, "Sec-Fetch-Site": "same-origin"},
-					{"Origin": Origin},
-					{"Origin": "http://proxied.test", "X-Requested-With": "fetch"},
-					{"Origin": "tauri://localhost", "Sec-Fetch-Site": "cross-site", "X-Requested-With": "fetch"},
-				} {
-					if w := post("/auth/logout", from); w.Header().Get("Set-Cookie") == "" {
-						t.Errorf("signing out with no access token left, %v: %d %v", from, w.Code, w.Header())
-					}
+			for _, from := range []map[string]string{
+				{"Origin": Origin, "Sec-Fetch-Site": "same-origin"},
+				{"Origin": Origin},
+				{"Origin": "http://proxied.test", "X-Requested-With": "fetch"},
+				{"Origin": "tauri://localhost", "Sec-Fetch-Site": "cross-site", "X-Requested-With": "fetch"},
+			} {
+				if w := post("/auth/logout", from); w.Header().Get("Set-Cookie") == "" {
+					t.Errorf("signing out with no access token left, %v: %d %v", from, w.Code, w.Header())
 				}
 			}
 		})
@@ -936,7 +935,7 @@ func TestAnUnlicensedSignInAddOnLetsRootInAlone(t *testing.T) {
 // The login page is told what the add-on offers, whatever providers the
 // server's own config has, and those providers' routes are gone.
 func TestTheLoginPageOffersTheAddOnsProviders(t *testing.T) {
-	const own = "google: {clientId: ''}\ngithub: {clientId: own-id, clientSecret: own-secret}\nrootLoginEnabled: true"
+	const own = "google: {clientId: ''}\ngithub: {clientId: own-id, clientSecret: own-secret}\nrootAccessToken: " + rootToken + "\nrootLoginEnabled: true"
 	s := (&signer{}).start(t, map[string]string{"auth": own})
 	var page struct {
 		Root   bool `json:"rootLoginEnabled"`
@@ -997,7 +996,7 @@ func TestWhatAnAddOnsSignInRefuses(t *testing.T) {
 	}
 
 	// Root's address, however the provider writes it.
-	s.must(s.db.Create(&model.User{ID: 9, Email: auth.RootEmail}).Error)
+	s.must(s.db.Create(&model.User{ID: 9, Email: rootaccount.Email}).Error)
 	in := s.Host("signer").SignIn
 	if who, err := in.Authenticate(context.Background(), "not.a.token"); err == nil || who != (addon.Identity{}) {
 		t.Errorf("an invalid token is %+v, %v", who, err)
@@ -1005,12 +1004,12 @@ func TestWhatAnAddOnsSignInRefuses(t *testing.T) {
 	if to := in.RedirectURL("https://evil.test/"); to != "/" {
 		t.Errorf("a person may be sent to %q", to)
 	}
-	for _, email := range []string{auth.RootEmail, " Root@AgentRQ.local "} {
+	for _, email := range []string{rootaccount.Email, " Root@AgentRQ.local "} {
 		if _, err := in.Account(context.Background(), addon.Person{Email: email}); err != addon.ErrRootAccount {
 			t.Errorf("the account of %q: %v", email, err)
 		}
 	}
-	g.email = auth.RootEmail
+	g.email = rootaccount.Email
 	b = s.Browser()
 	if res, err := b.Get(Origin + "/api/v1/auth/google/login?redirect_url=/workspaces"); err != nil || session(b) != "" ||
 		res.Request.URL.Query().Get("redirect_url") != "/workspaces" {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -633,12 +634,12 @@ func TestAnAddOnsBlockNamesItsAddOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range list {
-		if (b.Key == "smtp") != (b.AddOn != nil) || b.AddOn != nil && *b.AddOn != notes {
+		if (b.Key == "smtp") != (b.AddOn != nil) || b.AddOn != nil && !reflect.DeepEqual(*b.AddOn, notes) {
 			t.Errorf("%s names %+v", b.Key, b.AddOn)
 		}
 	}
 	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"mail2"}`)})
-	if err != nil || got.AddOn == nil || *got.AddOn != notes {
+	if err != nil || got.AddOn == nil || !reflect.DeepEqual(*got.AddOn, notes) {
 		t.Fatalf("Update = %+v, %v", got, err)
 	}
 }
@@ -840,5 +841,128 @@ func TestTheAppBlockCarriesTheDefaultBaseURL(t *testing.T) {
 	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "app", Value: json.RawMessage(`{"baseUrl":"http://localhost:3000","port":3000}`)})
 	if err != nil || saved.DefaultBaseURL != "" || string(saved.Value) != `{"baseUrl":"http://localhost:3000","port":3000}` {
 		t.Fatalf("saved = %+v, %v", saved, err)
+	}
+}
+
+// An add-on its env var turned on is on in a config made before its block was
+// stored too, and no other block is touched.
+func TestOverlayTurnsOnWhatAnEnvVarDoes(t *testing.T) {
+	made, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, baseYAML), Key: testKey,
+		AddOns: map[string]entity.AppConfigurationAddOn{"smtp": {Name: "mail", EnabledEnv: "AGENTRQ_MAIL_ENABLED"}, "memory": {Name: "memory"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, blocks := range []map[string][]byte{nil, {"smtp": []byte(`{"enabled":false}`), "memory": []byte(`{"enabled":false}`)}} {
+		cfg, err := made.(*controller).overlay(blocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]bool{"smtp": true, "memory": false} {
+			var b struct{ Enabled bool }
+			if err := cfg.Populate(key, &b); err != nil || b.Enabled != want {
+				t.Errorf("%s enabled %t, %v; want %t", key, b.Enabled, err, want)
+			}
+		}
+	}
+}
+
+// The page is told what a start made of an add-on, and a save can't change the
+// enabled of one its env var turned on; the caller's map stays its own.
+func TestAnAddOnAnEnvVarTurnedOn(t *testing.T) {
+	ctx := context.Background()
+	addOns := map[string]entity.AppConfigurationAddOn{"smtp": {Name: "mail", EnabledEnv: "AGENTRQ_MAIL_ENABLED"}}
+	c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, baseYAML), Key: testKey, Check: func(config.Service) error { return nil }, AddOns: addOns})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.AddOnsBuilt(map[string]string{"smtp": "not licensed"})
+	want := entity.AppConfigurationAddOn{Name: "mail", EnabledEnv: "AGENTRQ_MAIL_ENABLED", OffReason: "not licensed"}
+	// The block has no enabled stored, which is off.
+	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"mail2","enabled":false}`)})
+	if err != nil || !reflect.DeepEqual(*got.AddOn, want) || addOns["smtp"].OffReason != "" {
+		t.Fatalf("Update = %+v, %v; the caller's %+v", got, err, addOns)
+	}
+	_, err = c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"mail2","enabled":true}`)})
+	var refused *entity.AppConfigurationError
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "smtp.enabled: AGENTRQ_MAIL_ENABLED") {
+		t.Errorf("a save that turns it on: %v", err)
+	}
+	// One that leaves it out keeps what is stored, as a block with a switch has.
+	switched := strings.Replace(baseYAML, "smtp:\n", "smtp:\n  enabled: false\n", 1)
+	c, err = New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, switched), Key: testKey, Check: func(config.Service) error { return nil }, AddOns: addOns})
+	if err != nil || switched == baseYAML {
+		t.Fatal(err)
+	}
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err = c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"mail3"}`)})
+	if err != nil || !strings.Contains(string(got.Value), `"enabled":false`) {
+		t.Errorf("a save without enabled = %+v, %v", got, err)
+	}
+}
+
+// An add-on an env var turns on, held off: a save it would still refuse is
+// refused, and a rollback leaves
+// enabled to the save that can change it.
+func TestAnAddOnHeldOff(t *testing.T) {
+	ctx := context.Background()
+	yaml := strings.Replace(withGoogle+authnBlock, "clientId: env", "clientId: null", 1)
+	google := Adoption{FromBlock: "auth", From: []string{"google"}, Block: "authn", To: []string{"google"}}
+	check := func(cfg config.Service) error {
+		var b struct {
+			Enabled bool
+			Google  struct {
+				ClientSecret string `yaml:"clientSecret"`
+			}
+		}
+		if err := cfg.Populate("authn", &b); err != nil || !b.Enabled || b.Google.ClientSecret != "" {
+			return err
+		}
+		return errors.New("google needs a secret")
+	}
+	c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, yaml), Key: testKey, Check: check,
+		AddOns: map[string]entity.AppConfigurationAddOn{"authn": {Name: "authn", EnabledEnv: "AGENTRQ_AUTHN_ENABLED"}}, Adopts: []Adoption{google},
+		CheckAddOn: func(_ string, cfg config.Service) error { return check(cfg) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.AddOnsBuilt(nil)
+	if got := c.(*controller).addOn("authn"); got.OffReason != "google needs a secret" {
+		t.Errorf("held off = %+v", got)
+	}
+	save := func(id, secret string) error {
+		_, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "authn", Value: json.RawMessage(`{"google":{"clientId":"` + id + `","clientSecret":"` + secret + `"}}`)})
+		return err
+	}
+	var refused *entity.AppConfigurationError
+	if err := save("a", ""); !errors.As(err, &refused) || !strings.Contains(err.Error(), "google needs a secret") {
+		t.Errorf("a save it still refuses: %v", err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := save(id, "s"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past, err := c.Histories(ctx)
+	if err != nil || len(past.Histories) == 0 {
+		t.Fatal(past, err)
+	}
+	got, err := c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Version: past.Histories[0].Version, Reason: "why"})
+	if err != nil || strings.Contains(string(got.Changes), "enabled") || !strings.Contains(string(got.Changes), "google.clientId") {
+		t.Errorf("Rollback = %v, %v", got, err)
+	}
+	// Nor is one to a version it refuses, which undoes other settings too.
+	if past, err = c.Histories(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Rollback(ctx, entity.RollbackAppConfigurationRequest{Version: past.Histories[len(past.Histories)-1].Version, Reason: "why"}); err != nil {
+		t.Errorf("a rollback to a version it refuses: %v", err)
 	}
 }

@@ -243,6 +243,9 @@ type (
 	ResetWorkspaceIDRequest struct {
 		ID     int64
 		UserID string
+		// SkipUncopiedFiles resets even when files cannot be copied to the
+		// new id, leaving them behind.
+		SkipUncopiedFiles bool
 	}
 
 	// ResetWorkspaceIDResponse is the workspace's new id, and its forks,
@@ -3345,6 +3348,9 @@ const TaskTitleEditWindow = 7 * 24 * time.Hour
 // on as it came, so a handler tests for it here without the repository.
 var ErrNotFound = dataerr.ErrNotFound
 
+// ErrNoSignUp is a sign-up on a server that keeps root's account alone.
+const ErrNoSignUp = dataerr.ErrNoSignUp
+
 // ErrVersionConflict is a write made on a version of a doc or memory that has
 // since changed. It is the repository's base.ErrVersionConflict, the same
 // value, for the same reason.
@@ -3375,6 +3381,10 @@ const ErrAnotherTaskOngoing err = "another task is already ongoing in this works
 // ErrTaskNotEditable refuses an edit of a task that is neither scheduled nor
 // not started. Its text is shown to the person as it is.
 const ErrTaskNotEditable err = "only chronic or not started tasks can be edited"
+
+// ErrFilesNotCopied stops a workspace id reset that would leave a file's link
+// dead. Its text is shown to the person as it is.
+const ErrFilesNotCopied err = "some attached files could not be copied to a new ID, so nothing was changed"
 
 // ErrSlackNotAuthorized refuses a workspace a Slack channel before the account
 // has authorized Slack. Its text is shown to the person as it is.

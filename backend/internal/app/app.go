@@ -26,6 +26,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/accountids"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
@@ -66,6 +67,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
 	handlermcp "github.com/agentrq/agentrq/backend/internal/handler/mcp"
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	appadminsrepo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
@@ -405,7 +407,12 @@ func New(cfg Config) (*App, error) {
 	if lease != nil {
 		ids = lease.Mint(ids)
 	}
-	repo := base.New(db)
+	// Where the accounts are kept: an add-on's own store once it is built.
+	kept := &accounts.Current{}
+	if err := chooseAccounts(appCtx, db, kept, nil); err != nil {
+		return nil, err
+	}
+	repo := base.NewWithAccounts(db, kept.Store)
 	taskAgentCtrl, err := startTaskAgents(appCtx, repo)
 	if err != nil {
 		return nil, err
@@ -503,15 +510,18 @@ func New(cfg Config) (*App, error) {
 		clusterStats = newClusterMetrics(metricsRegisterer)
 		clusterNodeLeaseMetrics(clusterStats, lease)
 	}
-	deletedAccounts, err := newDeletedAccounts(appCtx, repo)
+	// Read once the add-ons are built, before anything asks.
+	deletedAccounts := deletedaccounts.New(deletedaccounts.Params{Repository: repo})
+	accountIDs, err := accountids.Load(appCtx, repo)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("account ids: %w", err)
 	}
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
 		APISecret:      cfg.Auth.APIJWTSecret,
 		MCPSecret:      cfg.Auth.MCPJWTSecret,
 		Region:         tokenRegion(hostsConfig(cfg, deployment)),
 		AccountDeleted: deletedAccounts.Has,
+		CurrentAccount: accountIDs.CurrentBase62,
 	})
 
 	rateLimiter, gitSyncDelay, recheckEvery := svclimit.New(), time.Duration(0), time.Duration(0)
@@ -537,16 +547,29 @@ func New(cfg Config) (*App, error) {
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
 		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey,
-		authn: auth.NewAuthenticator(tokenSvc),
+		accounts: kept.Store,
+		authn:    auth.NewAuthenticator(tokenSvc),
 	}
-	addOns, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
+	addOns, addOnsOff, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
 	if err != nil {
 		return nil, err
 	}
+	addOnsBuilt(cfg.AppConfig, addOnsOff)
+	if err := chooseAccounts(appCtx, db, kept, addOnAccounts(addOns)); err != nil {
+		return nil, err
+	}
+	if err := deletedAccounts.Load(appCtx); err != nil {
+		return nil, fmt.Errorf("deleted accounts: %w", err)
+	}
 	// One check of a session for every reader of its cookie.
-	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns)
+	moved := kept.Store() != accounts.Users()
+	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, moved)
 	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)
+	if !signInOff {
+		warnOnlyRoot(kept.Store())
+	}
 	warnSignInMoves(cfg, addOns)
+	warnRootToken(cfg)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)
@@ -596,6 +619,7 @@ func New(cfg Config) (*App, error) {
 		Region:             signUpRegion(cfg.Regions),
 		HookStorage:        hookStorageSvc,
 		AccountDeleted:     deletedAccounts.Add,
+		AccountIDs:         accountIDs,
 	})
 	// Before Git Sync, whose workers call the add-ons.
 	addOnSvc.workspaces = crudCtrl
@@ -1029,7 +1053,9 @@ func New(cfg Config) (*App, error) {
 	mux.Handle("/api/v1/daemon/connect", requireDaemonAccount(clusterStats, &machine.Handler{
 		Registry: machineRegistry,
 		Auth:     machine.StoreAuthenticator{Store: repo},
-		DecodeID: func(s string) int64 { return monoflake.IDFromBase62(s).Int64() },
+		// agentrqd sends the account id it was enrolled with, root's former
+		// one included.
+		DecodeID: func(s string) int64 { return accountIDs.Current(monoflake.IDFromBase62(s).Int64()) },
 		OnFrame: daemonFrames(machineRelay, crudCtrl, func(userID string, evt eventbus.Event) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
@@ -1108,6 +1134,7 @@ func New(cfg Config) (*App, error) {
 		}()
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
+		cluster.formerAccounts = accountIDs.All()
 		if err := joinClusterMembers(appCtx, cluster, db, cfg.Cluster); err != nil {
 			return nil, err
 		}

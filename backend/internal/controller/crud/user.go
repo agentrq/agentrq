@@ -6,6 +6,7 @@ package crud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
@@ -47,6 +49,11 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 	var u model.User
 	var err error
 
+	// Accounts are matched by email, and a provider of the server's own
+	// choosing can say any: none makes a person root.
+	if rootaccount.IsEmail(req.Email) && !req.Root {
+		return nil, entity.ErrRootAccountEmail
+	}
 	if req.Email != "" {
 		u, err = c.repository.FindUserByEmail(ctx, req.Email)
 	} else {
@@ -104,7 +111,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 		}, nil
 	}
 
-	if err != base.ErrNotFound {
+	if !errors.Is(err, base.ErrNotFound) {
 		return nil, err
 	}
 
@@ -128,7 +135,10 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 			return nil, entity.ErrLicenseUserLimit
 		}
 	}
-	id := c.idgen.NextID()
+	id := rootaccount.ID
+	if req.Email != rootaccount.Email {
+		id = c.idgen.NextID()
+	}
 	picture := req.Picture
 	if pic := c.mirrorPicture(ctx, id, req.Picture, ""); pic != "" {
 		picture = pic
@@ -144,6 +154,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 
 	created, err := c.repository.CreateUser(ctx, newUser)
 	if err != nil {
+		c.forgetPicture(id, picture, "")
 		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -176,14 +187,24 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 
 // forgetPicture removes the copy of a picture no longer the account's, when
 // kept is another: nothing names it any more, and it would outlive the
-// account at its public link.
+// account at its public link. A copy made before the account got its id now
+// is under its former one.
 func (c *controller) forgetPicture(userID int64, gone, kept string) {
-	key := storage.AvatarKey(userID, gone)
-	if c.avatarStorage == nil || key == "" || key == storage.AvatarKey(userID, kept) {
+	if c.avatarStorage == nil || gone == kept {
 		return
 	}
-	if err := storage.Remove(c.avatarStorage, key); err != nil {
-		zlog.Warn().Err(err).Msg("Could not remove a replaced sign-in picture")
+	ids := []int64{userID}
+	if c.accountIDs != nil {
+		ids = append(ids, c.accountIDs.Former(userID)...)
+	}
+	for _, id := range ids {
+		key := storage.AvatarKey(id, gone)
+		if key == "" || strings.HasSuffix(kept, "/"+key) {
+			continue
+		}
+		if err := storage.Remove(c.avatarStorage, key); err != nil {
+			zlog.Warn().Err(err).Msg("Could not remove a replaced sign-in picture")
+		}
 	}
 }
 

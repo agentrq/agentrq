@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 )
@@ -53,7 +54,7 @@ func TestAddOnAccount(t *testing.T) {
 	}{
 		"an account":        {"a@b.com", nil, nil},
 		"no email":          {" ", nil, errNoEmail},
-		"root":              {" ROOT@agentrq.local", nil, addon.ErrRootAccount},
+		"root":              {"a@b.com", entity.ErrRootAccountEmail, addon.ErrRootAccount},
 		"another region":    {"a@b.com", entity.ErrNoAccountInRegion, addon.ErrNoAccountInRegion},
 		"the license limit": {"a@b.com", entity.ErrLicenseUserLimit, addon.ErrLicenseUserLimit},
 		"no database":       {"a@b.com", down, down},
@@ -82,7 +83,7 @@ func TestAddOnStart(t *testing.T) {
 		want    error
 	}{
 		"an account":         {account: ada, email: "a@b.com"},
-		"root's account":     {account: entity.User{ID: 1, Email: auth.RootEmail}, email: "a@b.com", want: addon.ErrRootAccount},
+		"root's account":     {account: entity.User{ID: 1, Email: rootaccount.Email}, email: "a@b.com", want: addon.ErrRootAccount},
 		"root's address":     {account: ada, email: "Root@agentrq.local", want: addon.ErrRootAccount},
 		"no such account":    {findErr: entity.ErrNotFound, want: addon.ErrNotFound},
 		"no database":        {findErr: down, want: down},
@@ -176,7 +177,7 @@ func TestTheLoginPageOutlastsTheAddOn(t *testing.T) {
 		"hangs":   {func(context.Context) addon.LoginPage { <-stuck; return addon.LoginPage{Google: true} }, false},
 		"panics":  {func(context.Context) addon.LoginPage { panic("no config") }, false},
 	} {
-		h := &handler{rootLoginEnabled: true, loginPageWait: 100 * time.Millisecond, addOnAuthn: &addon.Authn{LoginPage: tc.page}}
+		h := &handler{rootLoginEnabled: true, rootToken: "s3cret", loginPageWait: 100 * time.Millisecond, addOnAuthn: &addon.Authn{LoginPage: tc.page}}
 		resp := during(t, httptest.NewRequest(http.MethodGet, "/", nil), h.authConfig())
 		var got struct {
 			Root   bool `json:"rootLoginEnabled"`

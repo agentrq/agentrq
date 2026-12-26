@@ -31,6 +31,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 
@@ -65,6 +66,10 @@ func (f *fakeAddOnRepo) CountUsers(context.Context) (int64, error) { return 1, f
 
 func (f *fakeAddOnRepo) ListMessages(context.Context, int64) ([]model.Message, error) {
 	return nil, f.err
+}
+
+func (f *fakeAddOnRepo) ListAccountIDResets(_ context.Context, since time.Time) ([]model.AccountIDReset, error) {
+	return []model.AccountIDReset{{OldID: 2, NewID: 1, ResetAt: since}}, f.err
 }
 
 func (f *fakeAddOnRepo) ListWorkspaceIDResets(_ context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
@@ -461,7 +466,7 @@ func TestAddOnLockUser(t *testing.T) {
 	if err := db.Create(&model.User{ID: 7, Email: "a@example.com"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	h, err := (&addOnServices{storageDir: t.TempDir()}).host(addon.AddOn{Name: "teams"})
+	h, err := (&addOnServices{storageDir: t.TempDir(), accounts: accounts.Users}).host(addon.AddOn{Name: "teams"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,6 +730,22 @@ func TestAddOnWorkspaceIDResets(t *testing.T) {
 	}
 	repo.err = errors.New("boom")
 	if _, err := s.workspaceIDResets(context.Background(), since); err == nil {
+		t.Fatal("a failed read answered no error")
+	}
+}
+
+// An add-on reads the accounts' reset log, to move its rows by a reset it
+// missed.
+func TestAddOnAccountIDResets(t *testing.T) {
+	repo := &fakeAddOnRepo{}
+	s := &addOnServices{repo: repo}
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	got, err := s.accountIDResets(context.Background(), since)
+	if err != nil || len(got) != 1 || got[0] != (addon.AccountIDReset{OldID: 2, NewID: 1, At: since}) {
+		t.Fatalf("resets %+v, %v", got, err)
+	}
+	repo.err = errors.New("boom")
+	if _, err := s.accountIDResets(context.Background(), since); err == nil {
 		t.Fatal("a failed read answered no error")
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/gofiber/fiber/v3"
@@ -939,6 +940,35 @@ func TestRefreshSession(t *testing.T) {
 
 		if res := post(newApp(h), ""); res.StatusCode != http.StatusUnauthorized {
 			t.Errorf("the refresh answered status %d, want 401", res.StatusCode)
+		}
+	})
+
+	t.Run("renews root's session only while there is a usable root token", func(t *testing.T) {
+		for token, want := range map[string]int{"": http.StatusUnauthorized, "one-of-my-own": http.StatusOK} {
+			h := &handler{
+				rootToken: token,
+				tokenSvc: &refreshTokenSvc{
+					validateRefreshFunc: func(string) (*auth.Claims, error) {
+						return &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "1"}}, nil
+					},
+					createTokenFunc: func(string, string, string, string) (string, error) { return "new-access", nil },
+				},
+				crud: &refreshCrud{
+					findUserByIDFunc: func(context.Context, int64) (entity.User, error) {
+						return entity.User{ID: 1, Email: rootaccount.Email}, nil
+					},
+				},
+			}
+
+			res := post(newApp(h), "root-from-before")
+
+			if res.StatusCode != want {
+				t.Fatalf("root token %q: the refresh answered status %d, want %d", token, res.StatusCode, want)
+			}
+			joined := strings.Join(res.Header.Values("Set-Cookie"), "\n")
+			if got := strings.Contains(joined, "rt=;"); got != (want == http.StatusUnauthorized) {
+				t.Errorf("root token %q: cookies %q", token, joined)
+			}
 		}
 	})
 
