@@ -175,7 +175,9 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
       socket.onmessage = (event) => {
         try {
           const frame = JSON.parse(event.data)
-          if (frame.type !== 'refused' || !answered(frame)) onFrame(frame)
+          // The answer goes to whoever asked: the next connection may be another
+          // account's. The server still waits for it on the same one's.
+          if (frame.type !== 'refused' || !answered(frame)) onFrame(frame, (answer) => (ws === socket || sameAccount(whose, openAccount())) && send(answer))
         } catch (err) {
           log.error('AgentRQ: browser socket frame:', err)
         }

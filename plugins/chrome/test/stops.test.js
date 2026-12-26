@@ -606,6 +606,25 @@ test('a call that ends after the site was stopped sends nothing of it', async ()
   assert.deepEqual(run.ws().sent.findLast((f) => f.type === 'result'), { type: 'result', callId: 'c1', error: `${GH} is no longer shared` })
 })
 
+for (const [user, ticket, results] of [['bob', undefined, 0], ['ann', undefined, 1], ['ann', 'opaque', 0]]) {
+  test(`what a call returns goes to ${results ? 'the same account' : 'no other account'} connected since (${ticket ?? user})`, async () => {
+    const run = await start({ shares: sharedBy('ann') }, { online: true, user: 'ann', ticket })
+    await run.open()
+    run.chrome.runtime.onMessage.fire({ type: 'site-tools', tools: [hi] }, { tab: { id: 7 }, frameId: 0, url: GH, documentId: 'd7' })
+    await settle()
+    await run.receive({ type: 'call', callId: 'c1', origin: GH, tool: 'getGreeting' })
+    assert.equal(run.chrome.tabs.sent.length, 1)
+    run.world.user = user
+    run.ws().drop()
+    await run.advance(1e3)
+    await run.open()
+    run.chrome.runtime.onMessage.fire({ type: 'site-result', callId: 'c1', text: 'private' }, { tab: { id: 7 }, frameId: 0 })
+    await settle()
+    assert.equal(run.sockets.length, 2)
+    assert.equal(run.ws().sent.filter((f) => f.type === 'result').length, results)
+  })
+}
+
 test('an old stop still goes ahead of the site shared again, or its approvals would come back', async () => {
   const run = await start({ shares: { [GH]: { ...sharedBy('ann')[GH], pending: true, accounts: undefined } }, stops: [{ ...owed[0], at: Date.now() - 2 * STOP_LIFE }] })
   await run.open()

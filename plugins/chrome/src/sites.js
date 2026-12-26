@@ -68,7 +68,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
 
   // A call runs only on a site this browser still shares, whatever the server
   // asks: a Stop sharing pressed while offline has yet to reach it.
-  const runCall = async (frame, account) => {
+  const runCall = async (frame, account, reply) => {
     const { callId, origin, tool } = frame
     // While a stop is owed there is no share to call: the server's calls are the
     // stopped one's, even when the site is shared again.
@@ -76,7 +76,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     const share = owed ? undefined : (await listShares(chrome))[origin]
     // The server still lists it, so withdraw again now that it can hear; a stop
     // it is owed is the socket's to send.
-    if (!share && !owed) socket.send({ type: 'withdraw', origin })
+    if (!share && !owed) reply({ type: 'withdraw', origin })
     let result = !share
       ? { error: `${origin} is no longer shared` }
       : isPageTool(tool)
@@ -84,13 +84,13 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
         : await siteCall(frame, share)
     // Stopped while it ran: nothing of the site is sent any more.
     if (share && !(await stillShared(origin, share))) result = { error: `${origin} is no longer shared` }
-    socket.send(result.error ? { type: 'result', callId, error: result.error } : { type: 'result', callId, text: result.text ?? '', image: result.image })
+    reply(result.error ? { type: 'result', callId, error: result.error } : { type: 'result', callId, text: result.text ?? '', image: result.image })
   }
 
-  const onFrame = (frame) => {
+  const onFrame = (frame, reply) => {
     const account = socket.account()
     if (frame.type === 'shares') run(() => reconcile(chrome, frame.shares, account))
-    else if (frame.type === 'call') run(() => runCall(frame, account))
+    else if (frame.type === 'call') run(() => runCall(frame, account, reply))
     else if (frame.type === 'refused') {
       log.error(`AgentRQ: the server refused ${frame.origin}: ${frame.error}`)
       run(() => refused(chrome, frame.origin, frame.error, announced.get(frame.origin), frame.retry))
