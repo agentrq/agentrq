@@ -8,7 +8,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // stamp is a moment on two clocks: Go's, which stands still while the machine
@@ -50,7 +50,7 @@ type doubt struct {
 // beaten takes a beat that was answered. When the publisher may have found
 // this instance's row stale or gone since the beat answered before it, that
 // raises a doubt.
-func (ms *membership) beaten(b model.ClusterBeat, sent stamp) {
+func (ms *membership) beaten(b entity.ClusterBeat, sent stamp) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	took := ms.since(sent)

@@ -20,7 +20,6 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	membersrepo "github.com/agentrq/agentrq/backend/internal/repository/clustermembers"
 )
@@ -165,7 +164,7 @@ type membership struct {
 
 	// last is the last beat that was answered, lastSent when it was sent
 	// and lastBack when it was answered.
-	last               model.ClusterBeat
+	last               entity.ClusterBeat
 	lastSent, lastBack stamp
 	// lapsed is set when the beats failed for FenceAfter, until one lands:
 	// a list read before that must not unfence.
@@ -242,8 +241,9 @@ func serverSupported(version int) error {
 }
 
 // write upserts this instance's row, unless another live instance holds it.
-func (ms *membership) write(ctx context.Context) (model.ClusterBeat, error) {
-	b, err := ms.repo.Beat(ctx, mapper.FromClusterMemberEntityToClusterInstanceRowModel(ms.self, ms.draining.Load()), !ms.started.Load(), ms.t.Live)
+func (ms *membership) write(ctx context.Context) (entity.ClusterBeat, error) {
+	row, err := ms.repo.Beat(ctx, mapper.FromClusterMemberEntityToClusterInstanceRowModel(ms.self, ms.draining.Load()), !ms.started.Load(), ms.t.Live)
+	b := mapper.FromClusterBeatModelToClusterBeatEntity(row)
 	if err != nil {
 		return b, err
 	}
