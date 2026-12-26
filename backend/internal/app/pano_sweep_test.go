@@ -5,7 +5,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -49,9 +48,9 @@ func (f *fakeSweeper) DeleteExpiredPanoDocs(context.Context) (int, error) {
 }
 
 // captureLog sends the global logger to a buffer for the test.
-func captureLog(t *testing.T) *bytes.Buffer {
+func captureLog(t *testing.T) *lockedLog {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf lockedLog
 	old := zlog.Logger
 	zlog.Logger = zerolog.New(&buf)
 	t.Cleanup(func() { zlog.Logger = old })

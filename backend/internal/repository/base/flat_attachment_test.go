@@ -223,6 +223,10 @@ func TestClaimFlatAttachments_Failures(t *testing.T) {
 // The deletion is undone when the records cannot be read or written, so no
 // account goes with its old files left behind.
 func TestClearDeletedAccount_FlatRecordFailures(t *testing.T) {
+	withKept(t, testClearDeletedAccount_FlatRecordFailures)
+}
+
+func testClearDeletedAccount_FlatRecordFailures(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 	broken := errors.New("broken")
 	for _, op := range []string{"query", "update"} {
 		db := openSharedDB(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")))

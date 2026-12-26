@@ -5,7 +5,6 @@
 ## Prerequisites
 
 - **Docker** & **Docker Compose** ([install](https://docs.docker.com/get-docker/))
-- **Google OAuth2 credentials**, optional ([get them](https://console.cloud.google.com/apis/credentials))
 
 ## Quick Start (All Environments)
 

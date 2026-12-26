@@ -84,13 +84,6 @@ func init() {
   Add `Adopts` in the release that
   adds the setting: later, one filled in from an env var that has changed since
   can't be told from an admin's, and is kept, as the log says too.
-  In the web app's part, `adminConfig.like` has such a setting edited as the
-  server's own is: `{ 'authn.oauth2Providers': 'auth.oauth2Providers' }`,
-  with its list editor, its callback URLs to copy, and its help where the add-on
-  gives none. `like` borrows only what the server has for its own setting, so an
-  add-on that should keep its editor whatever becomes of that setting describes
-  it itself (see [The config page](#the-config-page)). While the add-on is on,
-  the page no longer says that a provider it adopts moves to AgentRQ Pro.
   A setting dropped also stays in the database for an older
   release: going back to one signs in with what an admin saved, and a change
   made there is adopted at the next upgrade, until the add-on has been on. Only
@@ -414,15 +407,13 @@ adminConfig: {
   `signIn: true`, for one a sign-in finishes at, it is shown at every address
   the server signs people in at, as `Callback URL`; else once, under `label`
   (`Callback URL` unless said).
-- What an add-on describes itself comes before what `like` borrows, path by
-  path.
 
 ### Signing people in
 
-An add-on with `Parts.Authn` takes over signing in with a provider. The
-server's own Google, GitHub and OAuth2 routes are then not registered, and the
-add-on's answer in their place. One add-on may do this, and says so with
-`AddOn.SignsIn`, so an admin cannot turn on a second.
+The server itself signs in root alone, and without a running add-on of this
+kind a session that is not root's is refused everywhere. An add-on with
+`Parts.Authn` signs everyone else in, through routes of its own. One add-on may
+do this, and says so with `AddOn.SignsIn`, so an admin cannot turn on a second.
 
 ```go
 Authn: &addon.Authn{
@@ -483,8 +474,8 @@ func callback(c fiber.Ctx) error {
 - While the add-on is on but does not run, without its license or an add-on it
   needs, only root can sign in, and the login page and the start log say why.
   Everyone else gets a 503, and their session works again once it runs.
-  Workspaces still send their owners push and email notifications. The server's
-  own providers come back when an admin turns the add-on off.
+  Workspaces still send their owners push and email notifications. Turned off,
+  the add-on leaves only root able to sign in, and notified.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
   while `auth.rootLoginEnabled` is on, and always while no add-on is signing
@@ -506,7 +497,7 @@ off, a page of it shows what an unknown path does, and none of its parts are
 drawn.
 
 `signIn`, `{ offered, component }`, is its place on the login and sign-up
-pages, after the server's own buttons; the root token form and the admins'
+pages, after the login page's own buttons; the root token form and the admins'
 page stay the server's. Nobody is signed in there, so the app cannot tell
 which add-ons are on: `offered(config)` says whether the add-on has a way in,
 from the server's public answer to `GET /api/v1/auth/config`. An add-on can't

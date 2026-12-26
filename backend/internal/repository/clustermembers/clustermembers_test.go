@@ -82,7 +82,10 @@ func TestBeat(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return changed
+		if changed.Changed && changed.SeenAt.IsZero() {
+			t.Error("a beat that landed has no time")
+		}
+		return changed.Changed
 	}
 	if !beat(row, true) {
 		t.Fatal("a first beat changed nothing")
@@ -100,6 +103,16 @@ func TestBeat(t *testing.T) {
 	if err := pool.QueryRow(`SELECT started_at, draining FROM cluster_instances WHERE instance_id = 'x1'`).Scan(&again, &draining); err != nil || !again.Equal(started) || !draining {
 		t.Errorf("started %s then %s, draining %v, %v", started, again, draining, err)
 	}
+	// It answers the row it wrote: started_at stays while the row does, and
+	// moves when the row was gone, as a database restart leaves it.
+	first, err := r.Beat(ctx, row, false, time.Minute)
+	if err != nil || !first.StartedAt.Equal(started) || !first.SeenAt.After(started) {
+		t.Errorf("answered %+v, %v; started %s", first, err, started)
+	}
+	exec(t, pool.DB, `DELETE FROM cluster_instances`)
+	if b, err := r.Beat(ctx, row, false, time.Minute); err != nil || !b.StartedAt.Equal(b.SeenAt) || !b.StartedAt.After(started) {
+		t.Errorf("its row gone, answered %+v, %v", b, err)
+	}
 	other := model.ClusterInstanceRow{InstanceID: "x1", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "x1:9090"}
 	if beat(other, true) {
 		t.Error("another live instance's id was taken")
@@ -108,9 +121,9 @@ func TestBeat(t *testing.T) {
 	if !beat(other, true) {
 		t.Error("a stale row was not taken")
 	}
-	pool.failExec.Store(true)
-	if _, err := r.Beat(ctx, row, false, time.Minute); !errors.Is(err, errFlaky) {
-		t.Errorf("a failed beat: %v", err)
+	pool.failBeats.Store(true)
+	if _, err := r.Beat(ctx, row, false, time.Minute); err == nil {
+		t.Error("a failed beat answered")
 	}
 }
 

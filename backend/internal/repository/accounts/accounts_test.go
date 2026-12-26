@@ -399,7 +399,7 @@ func TestUpgrade(t *testing.T) {
 		}
 		upgraded("an old table")
 		// A start stopped part way leaves some of them.
-		must(t, db.Exec("DROP INDEX " + deletedAtIndex).Error)
+		must(t, db.Exec("DROP INDEX "+deletedAtIndex).Error)
 		upgraded("without the index")
 		must(t, db.Migrator().DropColumn(&model.User{}, "ClearedAt"))
 		upgraded("without a column")

@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -45,18 +48,27 @@ func TestAServerThatCannotReadTheDeletedAccountsDoesNotStart(t *testing.T) {
 // one deleted now is refused from its next request, its workspace gone soon
 // after.
 func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
-	cfg := testConfig(t, signingIn(t))
+	ada := addon.Account{ID: 6, Email: "ada@example.com", Name: "Ada"}
+	store, keeping := testAccounts(), keepingAccounts(t)
+	signing := signingIn(t)
+	deletedAccountIsSignedOut(t, testConfig(t, keeping, signing), store, func(db *gorm.DB) error {
+		// Deleted on its row alone, as an older version left it.
+		now := time.Now().UTC()
+		gone := addon.Account{ID: 5, Email: "x", DeletedAt: &now}
+		return errors.Join((addontest.Accounts{}).Migrate(db), store.Create(db, addon.Account{ID: 5, Email: "x"}),
+			store.MarkDeleted(db, gone), store.Create(db, ada))
+	})
+}
+
+// deletedAccountIsSignedOut starts cfg's server over what seed leaves in its
+// database: account 5 deleted and account 6 not, kept in store.
+func deletedAccountIsSignedOut(t *testing.T, cfg Config, store addon.Accounts, seed func(*gorm.DB) error) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(cfg.Storage.StorageDir, "agentrq.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.User{}); err != nil {
+	if err := seed(db); err != nil {
 		t.Fatal(err)
-	}
-	for _, u := range []model.User{{ID: 5, Email: "x", DeletedAt: gorm.DeletedAt{Time: time.Now().UTC(), Valid: true}}, {ID: 6, Email: "ada@example.com", Name: "Ada"}} {
-		if err := db.Create(&u).Error; err != nil {
-			t.Fatal(err)
-		}
 	}
 	a, err := New(cfg)
 	if err != nil {
@@ -97,8 +109,7 @@ func TestADeletedAccountIsSignedOutEverywhere(t *testing.T) {
 	if left != 0 {
 		t.Errorf("%d workspaces left", left)
 	}
-	var u model.User
-	if err := db.Unscoped().First(&u, 6).Error; err != nil || u.Email != model.DeletedEmail(6) || u.Name != "" || !u.DeletedAt.Valid {
+	if u, err := store.Deleted(db, 6); err != nil || u.Email != model.DeletedEmail(6) || u.Name != "" || u.DeletedAt == nil {
 		t.Errorf("the row kept: %+v, %v", u, err)
 	}
 }

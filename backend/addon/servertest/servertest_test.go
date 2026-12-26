@@ -65,10 +65,16 @@ func probe() addon.AddOn {
 	}
 }
 
+// keeping is all after the add-on that keeps the accounts, which a test with
+// people needs.
+func keeping(all ...addon.AddOn) []addon.AddOn {
+	return append([]addon.AddOn{addontest.AccountsAddOn()}, all...)
+}
+
 // start is a server with the probe on, Alice's workspace api and Bob's web.
 func start(t testing.TB, o Options) *Server {
 	t.Helper()
-	o.AddOns = append(o.AddOns, addontest.SignInAddOn(), addontest.AccountsAddOn(), probe())
+	o.AddOns = keeping(append(o.AddOns, addontest.SignInAddOn(), probe())...)
 	s := Start(t, o)
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
@@ -161,7 +167,7 @@ func TestTheProcessIsGivenBack(t *testing.T) {
 		if os.Getenv("AGENTRQ_BASE_URL") != "" || slices.Contains(s.Host("probe").Origins, shells) {
 			t.Error("the shell's variables reached the server")
 		}
-		if len(addon.Registered()) != 3 { // the probe, the sign-in and the accounts
+		if len(addon.Registered()) != 3 { // the probe, the accounts' and the sign-in
 			t.Error("the server has add-ons a test did not ask for")
 		}
 	})

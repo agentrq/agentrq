@@ -10,6 +10,37 @@
  * how to forget it.
  */
 
+/** Whose data this browser holds. Kept when a session expires. */
+export const OWNER_KEY = 'agentrq:owner'
+
+/**
+ * Who this tab showed last, their session's end included, and whether storage
+ * took their name as the owner: gone from it since, they signed out elsewhere.
+ */
+export const lastShown = { person: null, ownerKept: false }
+
+/**
+ * Whether the browser is still `writer`'s, asked before what they wrote is
+ * stored or sent: another tab may have signed them out, or somebody else in.
+ */
+export function stillTheirs(writer, storage) {
+  if (writer === null) return true
+  if (writer !== lastShown.person) return false
+  const owner = browserOwner(storage)
+  // Another tab may have stored it since this one could not.
+  if (owner === writer) lastShown.ownerKept = true
+  return owner === writer || owner === undefined || (owner === null && !lastShown.ownerKept)
+}
+
+/** Whose browser this is as every tab sees it: null is nobody's, undefined where storage is refused. */
+export function browserOwner(storage = globalThis.localStorage) {
+  try {
+    return storage.getItem(OWNER_KEY)
+  } catch {
+    return undefined
+  }
+}
+
 const resets = new Set()
 let epoch = 0
 

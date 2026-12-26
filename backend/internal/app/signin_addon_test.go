@@ -233,15 +233,15 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 // A count that fails is said, and stops nothing; an add-on's store is not
 // counted.
 func TestUnusedAccountsSaysAFailedCount(t *testing.T) {
-	db := newTestApp(t).db.Conn(context.Background())
-	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+	db := newTestApp(t).db
+	if err := db.Conn(context.Background()).Migrator().DropTable(&model.Workspace{}); err != nil {
 		t.Fatal(err)
 	}
 	log := captureLog(t)
-	if got := unusedAccounts(db, accounts.WithRoot(addontest.Accounts{})); got != (accounts.Kept{}) || log.Len() != 0 {
+	if got := unusedAccounts(context.Background(), db, accounts.WithRoot(addontest.Accounts{})); got != (accounts.Kept{}) || log.Len() != 0 {
 		t.Errorf("with an add-on keeping them: %+v, %q", got, log)
 	}
-	if got := unusedAccounts(db, accounts.RootOnly()); got != (accounts.Kept{}) || !strings.Contains(log.String(), "could not count the accounts") {
+	if got := unusedAccounts(context.Background(), db, accounts.RootOnly()); got != (accounts.Kept{}) || !strings.Contains(log.String(), "could not count the accounts") {
 		t.Errorf("%+v, logged %q", got, log)
 	}
 	accountsUnused(nil, 1) // a server with no stored config has no page

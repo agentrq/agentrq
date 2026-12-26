@@ -557,7 +557,7 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("deleted accounts: %w", err)
 	}
 	// One check of a session for every reader of its cookie.
-	unused := unusedAccounts(db.Conn(appCtx), kept.Store())
+	unused := unusedAccounts(appCtx, db, kept.Store())
 	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, unused.Moved)
 	authn := access.NewAuthenticator(tokenSvc, signInAddOn, recheckEvery)
 	warnUnused(unused, signInOff)

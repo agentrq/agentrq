@@ -1,0 +1,28 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"testing"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+)
+
+// testAccounts is the server's store where the test accounts add-on keeps them.
+func testAccounts() addon.Accounts { return accounts.WithRoot(addontest.Accounts{}) }
+
+// keepingAccounts has that add-on keep a test server's accounts, beside the
+// add-ons the test has registered by now.
+func keepingAccounts(t *testing.T) func(*Config) {
+	t.Helper()
+	withAddOns(t, append(addon.Registered(), addontest.AccountsAddOn())...)
+	return overlaid(t, map[string]string{"addontest": "enabled: true\n"})
+}
+
+// testRepo is a repository of the test's own on such a server's database.
+func testRepo(a *App) base.Repository { return base.NewWithAccounts(a.db, testAccounts) }

@@ -365,10 +365,10 @@ func TestAStartWithTwoAccountStoresStops(t *testing.T) {
 func TestEveryWayToMakeAnObjectIsHeardOf(t *testing.T) {
 	rec := &createdRec{}
 	withAddOns(t, rec.addOn())
-	a := newTestApp(t, func(cfg *Config) { cfg.Hooks.AllowUserHooks, cfg.InTest = true, true }, signingIn(t))
+	a := newTestApp(t, func(cfg *Config) { cfg.Hooks.AllowUserHooks, cfg.InTest = true, true }, keepingAccounts(t), signingIn(t))
 	db := a.db.Conn(context.Background())
 	const user = int64(6_001)
-	if err := (addontest.Accounts{}).Create(db, addon.Account{ID: user, Email: "ada@example.com", Name: "Ada"}); err != nil {
+	if err := testAccounts().Create(db, addon.Account{ID: user, Email: "ada@example.com", Name: "Ada"}); err != nil {
 		t.Fatal(err)
 	}
 	b62 := func(id int64) string { return monoflake.ID(id).String() }

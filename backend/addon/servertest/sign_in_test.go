@@ -187,7 +187,7 @@ func (g *signer) routes(r fiber.Router) {
 
 func (g *signer) start(t *testing.T, config map[string]string) *Server {
 	t.Helper()
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn(), addontest.AccountsAddOn()}, Config: config, Hosts: map[string]http.Handler{
+	s := Start(t, Options{AddOns: keeping(g.addOn()), Config: config, Hosts: map[string]http.Handler{
 		idHost: provider(&g.email),
 		pushHost: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			g.push <- struct{}{}
@@ -443,12 +443,25 @@ func TestOnlyASessionIsRead(t *testing.T) {
 		}
 	})
 	t.Run("without it", func(t *testing.T) {
-		s := Start(t, Options{AddOns: []addon.AddOn{addontest.SignInAddOn(), addontest.AccountsAddOn()}, Config: limited})
+		s := Start(t, Options{AddOns: keeping(addontest.SignInAddOn()), Config: limited})
 		s.AddUser(alice, "Alice")
 		s.AddWorkspace(api, alice, "api")
 		s.addTerminal(alice)
 		check(t, s)
 	})
+}
+
+// A session the test server makes for root is root's: it holds with no add-on
+// signing anyone in, as nobody else's does.
+func TestTheSessionMadeForRootIsRoots(t *testing.T) {
+	s := Start(t, Options{AddOns: keeping()})
+	s.AddUser(addon.RootAccountID, "Root")
+	s.AddUser(alice, "Alice")
+	for id, want := range map[int64]int{addon.RootAccountID: http.StatusOK, alice: http.StatusUnauthorized} {
+		if status, body := s.Call(id, http.MethodGet, "/auth/user", ""); status != want {
+			t.Errorf("account %d: %d %s", id, status, body)
+		}
+	}
 }
 
 // Root signs in with its token whatever an add-on does: always without one, and
@@ -916,7 +929,7 @@ func mailbox(t *testing.T) (mails <-chan string, port int) {
 // says.
 func TestAnUnlicensedSignInAddOnLetsRootInAlone(t *testing.T) {
 	sso := (&signer{unlicensed: true}).addOn()
-	s := Start(t, Options{AddOns: []addon.AddOn{sso, addontest.AccountsAddOn()}, Config: map[string]string{
+	s := Start(t, Options{AddOns: keeping(sso), Config: map[string]string{
 		"auth": "github: {clientId: own-id, clientSecret: own-secret}\nrootAccessToken: " + rootToken + "\nrootLoginEnabled: false",
 	}})
 	s.AddUser(alice, "Alice")
@@ -1020,7 +1033,8 @@ func TestWhatAnAddOnsSignInRefuses(t *testing.T) {
 		t.Errorf("audit lines %q", got)
 	}
 
-	// Root's address, however the provider writes it.
+	// Root's address, however the provider writes it. Root's account is there,
+	// for a sign-in that did not refuse it to find.
 	s.AddUser(addon.RootAccountID, "Root")
 	in := s.Host("signer").SignIn
 	if who, err := in.Authenticate(context.Background(), "not.a.token"); err == nil || who != (addon.Identity{}) {

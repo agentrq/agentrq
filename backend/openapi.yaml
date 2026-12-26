@@ -1757,6 +1757,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: 'Slack is not authorized for the account yet.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     delete:
       tags: [Workspaces]
@@ -1768,6 +1769,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /workspaces/{id}/agent/model:
     parameters:
@@ -2066,6 +2068,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -2870,6 +2873,7 @@ paths:
                 type: object
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
+        '404': { $ref: '#/components/responses/NotFound' }
     delete:
       tags: [Events]
       summary: Delete a trigger
@@ -3186,6 +3190,7 @@ paths:
                 type: object
                 properties:
                   workflow: { $ref: '#/components/schemas/Workflow' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workflows/{id}:
@@ -3231,6 +3236,7 @@ paths:
                 type: object
                 properties:
                   workflow: { $ref: '#/components/schemas/Workflow' }
+        '404': { $ref: '#/components/responses/NotFound' }
     delete:
       tags: [Workflows]
       summary: Delete a workflow and its steps
@@ -3281,6 +3287,7 @@ paths:
                 type: object
                 properties:
                   workflowStep: { $ref: '#/components/schemas/WorkflowStep' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workflows/{id}/steps/{stepID}:

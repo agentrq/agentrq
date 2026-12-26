@@ -24,6 +24,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
@@ -31,7 +32,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 
@@ -460,13 +460,13 @@ func TestAddOnLockUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.User{}); err != nil {
+	if err := (addontest.Accounts{}).Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.User{ID: 7, Email: "a@example.com"}).Error; err != nil {
+	if err := testAccounts().Create(db, addon.Account{ID: 7, Email: "a@example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	h, err := (&addOnServices{storageDir: t.TempDir(), accounts: accounts.RootOnly}).host(addon.AddOn{Name: "teams"})
+	h, err := (&addOnServices{storageDir: t.TempDir(), accounts: testAccounts}).host(addon.AddOn{Name: "teams"})
 	if err != nil {
 		t.Fatal(err)
 	}

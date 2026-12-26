@@ -150,10 +150,10 @@ are in agentrq-pro.
 - **Root sign-in is on whenever no add-on signs people in** (absent, off, or
   not running), whatever `rootLoginEnabled` says (`handler/api` `New`), or a
   server with nothing else locks everyone out.
-- **A sign-in add-on that is on but not running leaves root alone let in**
-  (`addOnAuthn`), never the server's own providers: those would let in the
-  people it keeps out. The rest get a 503 and not a 401, which would end their
-  sessions for good over a license that lapsed.
+- **The server signs in root alone**: with no sign-in add-on every other
+  session is refused (`NewRootAuthenticator`). One on but not running answers
+  503 and not 401, which would end sessions for good over a lapsed license
+  (`addOnAuthn`).
 - **`/auth/logout` is public**, or a person whose access token has expired, or
   whom a sign-in add-on refuses, leaves their session in the browser.
 - **A refresh and `/auth/logout` leave the cookies alone for another

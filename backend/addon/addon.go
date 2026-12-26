@@ -372,8 +372,7 @@ type Parts struct {
 	// Accounts keeps the server's accounts, in place of its own table. One
 	// add-on's alone: the server refuses to start with two.
 	Accounts Accounts
-	// Authn signs people in, in place of the server's own providers. One
-	// add-on's alone: the server refuses to start with two.
+	// Authn signs people in; without it only root can. One add-on's alone: the server refuses to start with two.
 	Authn *Authn
 	// Authz decides what a signed-in person may do. One add-on's alone: the
 	// server refuses to start with two.

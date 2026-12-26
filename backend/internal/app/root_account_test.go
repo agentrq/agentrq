@@ -519,20 +519,21 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 func TestANewServersRootIsAccountOne(t *testing.T) {
 	t.Setenv("AGENTRQ_AUTH_ROOT_LOGIN_ENABLED", "true")
 	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", "let-root-in")
-	a := newTestApp(t)
+	a := newTestApp(t, keepingAccounts(t))
 	for range 2 {
 		if rec := asRequest(a, http.MethodPost, "/api/v1/auth/root/login", `{"rootToken":"let-root-in"}`, nil); rec.Code != http.StatusOK {
 			t.Fatalf("root sign-in = %d %s", rec.Code, rec.Body)
 		}
 	}
 	conn := a.db.Conn(context.Background())
-	var users []model.User
+	var roots []model.RootAccount
 	var workspaces []model.Workspace
-	if err := errors.Join(conn.Find(&users).Error, conn.Find(&workspaces).Error); err != nil {
+	others, err := testAccounts().Count(conn)
+	if err = errors.Join(err, conn.Find(&roots).Error, conn.Find(&workspaces).Error); err != nil {
 		t.Fatal(err)
 	}
-	if len(users) != 1 || users[0].ID != rootaccount.ID || users[0].Email != rootaccount.Email {
-		t.Errorf("accounts: %+v", users)
+	if len(roots) != 1 || roots[0].ID != rootaccount.ID || others != 0 {
+		t.Errorf("accounts: root %+v and %d others", roots, others)
 	}
 	if len(workspaces) != 1 || workspaces[0].Name != model.SupervisorWorkspaceName || workspaces[0].UserID != rootaccount.ID {
 		t.Errorf("workspaces: %+v", workspaces)

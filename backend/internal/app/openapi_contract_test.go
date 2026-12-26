@@ -16,8 +16,8 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/apitest"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
@@ -33,13 +33,13 @@ import (
 
 func newContractChecker(t *testing.T) *apitest.Checker {
 	t.Helper()
-	a := newTestApp(t, signingIn(t))
+	a := newTestApp(t, keepingAccounts(t), signingIn(t))
 	db, err := gorm.Open(sqlite.Open(os.Getenv("AGENTRQ_SQLITE_DSN")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	const userID = int64(482467435371298817)
-	if err := db.Create(&model.User{ID: userID, Email: "contract@example.com", Name: "Contract"}).Error; err != nil {
+	if err := testAccounts().Create(db, addon.Account{ID: userID, Email: "contract@example.com", Name: "Contract"}); err != nil {
 		t.Fatal(err)
 	}
 	if sqlDB, err := db.DB(); err == nil {

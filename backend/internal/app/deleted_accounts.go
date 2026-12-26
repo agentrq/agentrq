@@ -10,7 +10,6 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
-	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
@@ -35,11 +34,11 @@ const rootOnlyWayBack = "To have them, run it again, with a license that covers 
 
 // unusedAccounts counts the accounts nobody can sign in to, where store is
 // root's alone.
-func unusedAccounts(db *gorm.DB, store addon.Accounts) accounts.Kept {
+func unusedAccounts(ctx context.Context, db dbconn.DBConn, store addon.Accounts) accounts.Kept {
 	if store != accounts.RootOnly() {
 		return accounts.Kept{}
 	}
-	kept, err := accounts.Unused(db)
+	kept, err := accounts.Unused(db.Conn(ctx))
 	if err != nil {
 		zlog.Warn().Err(err).Msg("[app] could not count the accounts that cannot sign in")
 	}

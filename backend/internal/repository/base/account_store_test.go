@@ -218,7 +218,12 @@ func TestDeleteAccount_AndOtherChangesNeedTheLock(t *testing.T) {
 }
 
 func TestDeletedAccountsPassOnAFailure(t *testing.T) {
+	withKept(t, testDeletedAccountsPassOnAFailure)
+}
+
+func testDeletedAccountsPassOnAFailure(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 	db, r := crudDB(t)
+	r = in(db, r)
 	migrateAll(t, db)
 	ctx := context.Background()
 	if err := db.Migrator().DropTable(addontest.AccountsTable); err != nil {
@@ -242,6 +247,7 @@ func TestDeletedAccountsPassOnAFailure(t *testing.T) {
 	}
 	// The account's row is asked for only once it is not among the deleted.
 	db, r = crudDB(t)
+	r = in(db, r)
 	reads := 0
 	if err := db.Callback().Query().Before("gorm:query").Register("test:second", func(tx *gorm.DB) {
 		if reads++; reads == 2 {
@@ -400,7 +406,12 @@ func TestAccountsDeletedAtInHooks(t *testing.T) {
 // With the store unreadable, what the server recorded itself is still listed
 // beside the error.
 func TestDeletionsRecordedAreListedWithoutTheStore(t *testing.T) {
+	withKept(t, testDeletionsRecordedAreListedWithoutTheStore)
+}
+
+func testDeletionsRecordedAreListedWithoutTheStore(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 	db, r := crudDB(t)
+	r = in(db, r)
 	migrateAll(t, db)
 	if err := db.Create(&model.AccountDeletion{UserID: 7, DeletedAt: dbT0}).Error; err != nil {
 		t.Fatal(err)

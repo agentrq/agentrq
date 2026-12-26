@@ -392,6 +392,9 @@ func FromGetTaskOverviewResponseEntityToHTTPResponse(rs *entity.GetTaskOverviewR
 	return payload
 }
 
+// maxClientKey is the length of the column a message's key is kept in.
+const maxClientKey = 64
+
 func FromHTTPRequestToRespondToTaskRequestEntity(c fiber.Ctx) *entity.RespondToTaskRequest {
 	var payload view.RespondToTaskRequest
 	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {
@@ -399,7 +402,7 @@ func FromHTTPRequestToRespondToTaskRequestEntity(c fiber.Ctx) *entity.RespondToT
 	}
 	workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
 	taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
-	if workspaceID == 0 || taskID == 0 || payload.Response.Action == "" {
+	if workspaceID == 0 || taskID == 0 || payload.Response.Action == "" || len(payload.Response.ClientKey) > maxClientKey {
 		return nil
 	}
 	var entityAttachments []entity.Attachment
@@ -418,6 +421,7 @@ func FromHTTPRequestToRespondToTaskRequestEntity(c fiber.Ctx) *entity.RespondToT
 		Action:      payload.Response.Action,
 		Text:        payload.Response.Text,
 		Attachments: entityAttachments,
+		ClientKey:   payload.Response.ClientKey,
 	}
 }
 
@@ -779,6 +783,7 @@ func fromEntityMessagesToView(msgs []entity.Message) []view.Message {
 			Agent:       m.Agent,
 			AgentModel:  m.AgentModel,
 			AgentEffort: m.AgentEffort,
+			ClientKey:   m.ClientKey,
 		}
 	}
 	return res

@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
-	"github.com/mustafaturan/monoflake"
 )
 
 // On the mcp. host, where CoreMCP answers every other path, a person signs an
@@ -30,8 +30,8 @@ func TestStaticURLSignsInToTheChosenWorkspace(t *testing.T) {
 	a := newTestApp(t, func(cfg *Config) {
 		cfg.App.Domain = "agentrq.test"
 		keys = auth.TokenConfig{APISecret: cfg.Auth.APIJWTSecret, MCPSecret: cfg.Auth.MCPJWTSecret}
-	}, signingIn(t))
-	repo := base.New(a.db)
+	}, keepingAccounts(t), signingIn(t))
+	repo := testRepo(a)
 	ctx := context.Background()
 	const owner, other = int64(4_300_001), int64(4_300_002)
 	const mine, second, archived, theirs = int64(4_300_010), int64(4_300_011), int64(4_300_012), int64(4_300_013)
