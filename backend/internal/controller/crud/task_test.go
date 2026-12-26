@@ -892,6 +892,18 @@ func TestATaskGivenBackIsNoted(t *testing.T) {
 		_, err := ctrl.UpdateTaskAllowAllCommands(ctx, entity.UpdateTaskAllowAllCommandsRequest{WorkspaceID: fkParent, TaskID: task.ID, AllowAllCommands: on, UserID: testUserIDStr})
 		return err
 	}
+	edit := func(to string) error {
+		row, err := repo.GetTaskRow(ctx, fkParent, task.ID, testUserID)
+		if err == nil {
+			row.Status = "notstarted"
+			_, err = repo.UpdateTask(ctx, row, "Status")
+		}
+		if err != nil {
+			return err
+		}
+		_, err = ctrl.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{WorkspaceID: fkParent, TaskID: task.ID, Title: "t", Assignee: to, AllowAllCommands: true, UserID: testUserIDStr})
+		return err
+	}
 	for _, step := range []struct {
 		name  string
 		do    func() error
@@ -902,6 +914,9 @@ func TestATaskGivenBackIsNoted(t *testing.T) {
 		{"given back", func() error { return assign("agent") }, true},
 		{"allow-all off", func() error { return allowAll(false) }, true},
 		{"allow-all on", func() error { return allowAll(true) }, false},
+		{"edited as the agent's", func() error { return edit("agent") }, false},
+		{"taken over in an edit", func() error { return edit("human") }, false},
+		{"given back in an edit", func() error { return edit("agent") }, true},
 	} {
 		if err := step.do(); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
