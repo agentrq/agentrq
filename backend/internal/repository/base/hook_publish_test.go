@@ -137,11 +137,13 @@ func TestCreateTasksTellsAFailedCommitApart(t *testing.T) {
 	ctx := context.Background()
 	for name, r := range publishRepos(t) {
 		t.Run(name, func(t *testing.T) {
-			if name == "sqlite" {
-				t.Skip("SQLite loses no reply: TestCreateTasksRefusedBySQLiteAreNotInDoubt")
-			}
 			db := r.db.Conn(ctx).Session(&gorm.Session{NewDB: true, Context: ctx})
 			db.Statement.ConnPool = lostCommit{db.Statement.ConnPool}
+			if name == "sqlite" {
+				// SQLite itself loses no reply, so here it stands in for a
+				// database that can.
+				db.Dialector = pgNamed{db.Dialector}
+			}
 			lost := &repository{db: connOf{db}, accounts: r.accounts}
 			task := model.Task{ID: 100, Status: "notstarted", CreatedAt: t0, UpdatedAt: t0}
 
