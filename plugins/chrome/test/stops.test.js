@@ -203,7 +203,7 @@ test('a stop pressed while the socket is another account’s is not said there',
   // Stopped before the socket opened, so never announced to bob.
   await run.stop()
   await run.open()
-  assert.equal(run.frames().includes(`withdraw ${GH}`), false)
+  assert.deepEqual(run.frames(), [`announce ${B}`])
   assert.deepEqual(await listStops(run.chrome), owed)
 })
 
