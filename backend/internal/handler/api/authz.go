@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/access"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -109,7 +109,7 @@ func (h *handler) authzMiddleware() fiber.Handler {
 		case missing != nil:
 			err = missing
 		default:
-			err = h.checkThere(ctx, SignedIn(c).UserID, route, c.Path(), objects)
+			err = access.PathThere(ctx, h.crud, h.pathThere(SignedIn(c).UserID, route, c.Path(), objects))
 		}
 		if err != nil {
 			c.Set(_headerContentType, _mimeJSON)
@@ -119,25 +119,35 @@ func (h *handler) authzMiddleware() fiber.Handler {
 	}
 }
 
-// checkThere answers entity.ErrNotFound for an object the person does not
-// have, before its handler does: some answer an empty list, or what is wrong
-// with the body, and one refused would stand out. An add-on's route may name
-// an object that is not the person's own, so its handler answers for itself.
-func (h *handler) checkThere(ctx context.Context, userID string, route *fiber.Route, path string, objects []authz.Object) error {
-	if h.addOnRoutes[route.Method+" "+route.Path] {
-		return nil
+// pathThere is what the request's route names, for access.PathThere: objects
+// are what routeObjects read of it.
+func (h *handler) pathThere(userID string, route *fiber.Route, path string, objects []authz.Object) entity.PathThereRequest {
+	r := entity.PathThereRequest{UserID: userID, AddOnRoute: h.addOnRoutes[route.Method+" "+route.Path]}
+	if r.AddOnRoute {
+		return r
 	}
-	// A skill and a session were looked up.
-	if kind, _ := routeObject(route.Path); kind != "" && kind != addon.ObjectSkill && kind != kindSession {
-		ok, err := h.crud.HasObject(ctx, objects[0].Type, objects[0].ID, userID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return entity.ErrNotFound
-		}
+	if kind, _ := routeObject(route.Path); kind != "" {
+		r.Object, r.ObjectID = objects[0].Type, objects[0].ID
+		r.LookedUp = kind == addon.ObjectSkill || kind == kindSession
 	}
-	return h.checkInner(ctx, userID, route.Path, path)
+	r.Child, r.ParentID, r.ChildID = pathChild(route.Path, path)
+	return r
+}
+
+// pathChild is the step of a workflow, or the trigger of an event, the path
+// names, as its route's pattern places it, with the id of the one it is under.
+func pathChild(pattern, path string) (child entity.PathChild, parent, id int64) {
+	switch {
+	case strings.HasPrefix(pattern, _routeBasePath+"/workflows/:id/steps/:"):
+		child = entity.PathChildStep
+	case strings.HasPrefix(pattern, _routeBasePath+"/events/:id/triggers/:"):
+		child = entity.PathChildTrigger
+	default:
+		return entity.PathChildNone, 0, 0
+	}
+	// "", "api", "v1", the collection, its object, "steps" or "triggers", the id.
+	segments := strings.Split(path, "/")
+	return child, monoflake.IDFromBase62(segments[4]).Int64(), monoflake.IDFromBase62(segments[6]).Int64()
 }
 
 // streamRecheck is the question about who's open event stream of a workspace,
@@ -199,39 +209,6 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 		return authz.SessionObjects(monoflake.IDFromBase62(rs.Session.WorkspaceID).Int64(), monoflake.IDFromBase62(rs.Session.MachineID).Int64()), nil
 	}
 	return []authz.Object{{Type: kind, ID: monoflake.IDFromBase62(value).Int64()}}, nil
-}
-
-// checkInner answers entity.ErrNotFound for a trigger that is not the event's
-// the path names, and a step that is not the workflow's. Their handlers find
-// them by their own id alone, so one of a refused event would be changed
-// through the path of another. What else a path names inside an object, its
-// query already holds to that object.
-func (h *handler) checkInner(ctx context.Context, userID, pattern, path string) error {
-	step := strings.HasPrefix(pattern, _routeBasePath+"/workflows/:id/steps/:")
-	if !step && !strings.HasPrefix(pattern, _routeBasePath+"/events/:id/triggers/:") {
-		return nil
-	}
-	// "", "api", "v1", the collection, its object, "steps" or "triggers", the id.
-	segments := strings.Split(path, "/")
-	outer, inner := monoflake.IDFromBase62(segments[4]).Int64(), monoflake.IDFromBase62(segments[6]).Int64()
-	if step {
-		rs, err := h.crud.ListWorkflowSteps(ctx, entity.ListWorkflowStepsRequest{WorkflowID: outer, UserID: userID})
-		if err != nil {
-			return err
-		}
-		if !slices.ContainsFunc(rs.WorkflowSteps, func(s entity.WorkflowStep) bool { return s.ID == inner }) {
-			return entity.ErrNotFound
-		}
-		return nil
-	}
-	rs, err := h.crud.GetEventTrigger(ctx, entity.GetEventTriggerRequest{ID: inner, UserID: userID})
-	if err != nil {
-		return err
-	}
-	if rs.EventTrigger.EventID != outer {
-		return entity.ErrNotFound
-	}
-	return nil
 }
 
 // AddOnRoutes are the routes an add-on adds to the signed-in API.
