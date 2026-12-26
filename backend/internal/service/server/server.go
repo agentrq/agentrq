@@ -302,7 +302,7 @@ func (s *service) Run() error {
 	return s.serve(ln)
 }
 
-// writeStallTimeout is how long an HTTP/2 connection may take nothing at all.
+// writeStallTimeout is how long one write to an HTTP/2 connection may take.
 const writeStallTimeout = time.Minute
 
 // newTLSServer is the HTTPS server. A stream's write deadline cannot free an
