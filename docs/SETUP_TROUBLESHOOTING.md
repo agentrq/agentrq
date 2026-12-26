@@ -150,12 +150,21 @@ v0.29.0, if it was blank or an example from a guide. The log line then says
 - `an env var is set to different values under its new and old names`
 
 **Cause**: `AGENTRQ_SECRETS_ENCRYPTION_KEY` (`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`
-up to v0.28.2) is not exactly 32 bytes, or is not the key the database was
-first started with.
+up to v0.28.2) is not exactly 32 bytes, or what the database stores was
+encrypted with another key.
 
-**Solution**: put the original key back in `.env`, under the new name only, and
-run `docker compose up -d`. If none was set before, empty the variable again. A new key alone can't read what is stored. To move
-to a new one, see [Change the encryption key](ENCRYPTION_KEY.md).
+**Solution**: with the key under both names, remove
+`AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`. For the rest:
+
+- The key was changed by mistake: put the earlier value back in `.env`, under
+  the new name only, and run `docker compose up -d`. If none was set before,
+  empty the variable again.
+- The database was restored from a backup made before a change of the key: do
+  not change the key back. [Give the server the backup's key too and run
+  `rekey`](ENCRYPTION_KEY.md#backups).
+
+A new key alone can't read what is stored. To move to a new one, see
+[Change the encryption key](ENCRYPTION_KEY.md).
 
 ### Admin Pages or Root Sign-in Are Closed
 
