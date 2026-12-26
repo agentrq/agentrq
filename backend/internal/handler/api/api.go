@@ -751,7 +751,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		// Issue JWT for root user
 		dbUser, err := h.crud.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{
-			Email: auth.RootEmail,
+			Email: rootaccount.Email,
 			Name:  "Root Administrator",
 			Root:  true,
 		})
@@ -766,7 +766,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		userID := monoflake.ID(dbUser.User.ID).String()
 
-		tokenString, err := h.tokenSvc.CreateToken(userID, auth.RootEmail, "Root Administrator", "")
+		tokenString, err := h.tokenSvc.CreateToken(userID, rootaccount.Email, "Root Administrator", "")
 		if err != nil {
 			signInFailed(c, _methodRoot, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign root token")
@@ -1423,7 +1423,7 @@ func (h *handler) resetWorkspaceID() fiber.Handler {
 		for _, id := range rs.ForkIDs {
 			h.mcpManager.Remove(id)
 		}
-		auditOK(c, audit.WorkspaceIDReset).Str("workspace_id", c.Params("id")).Int("forks", len(rs.ForkIDs)).Msg("workspace id reset")
+		auditOK(c, audit.WorkspaceIDReset).Str("workspace_id", c.Params("id")).Int("forks", len(rs.ForkIDs)).Bool("skip_uncopied_files", rq.SkipUncopiedFiles).Msg("workspace id reset")
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromResetWorkspaceIDResponseEntityToHTTPResponse(rs))
 	}

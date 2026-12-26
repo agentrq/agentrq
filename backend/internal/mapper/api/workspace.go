@@ -146,7 +146,14 @@ func FromHTTPRequestToResetWorkspaceIDRequestEntity(c fiber.Ctx) *entity.ResetWo
 	if id == 0 {
 		return nil
 	}
-	return &entity.ResetWorkspaceIDRequest{ID: id}
+	// The body is optional: a reset with none skips no files.
+	var body view.ResetWorkspaceIDRequest
+	if len(c.Body()) > 0 {
+		if err := json.Unmarshal(c.Body(), &body); err != nil {
+			return nil
+		}
+	}
+	return &entity.ResetWorkspaceIDRequest{ID: id, SkipUncopiedFiles: body.SkipUncopiedFiles}
 }
 
 func FromResetWorkspaceIDResponseEntityToHTTPResponse(rs *entity.ResetWorkspaceIDResponse) []byte {

@@ -332,17 +332,37 @@ func TestWithFallback_LoadRawErrors(t *testing.T) {
 	}
 }
 
-// Under a file there is none, and Readable leaves nothing behind.
-func TestReadableAndAKeyUnderAFile(t *testing.T) {
+// unlisted is a bucket without s3:ListBucket: a missing file is refused.
+type unlisted struct{ Service }
+
+func (u unlisted) LoadRaw(id string) ([]byte, error) {
+	data, err := u.Service.LoadRaw(id)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, s3.ErrAccessDenied
+	}
+	return data, err
+}
+
+// unwritable refuses every read and write.
+type unwritable struct{ unreadable }
+
+func (u unwritable) Save(string, string) error { return u.err }
+
+// Under a file there is none, and the probe leaves nothing behind.
+func TestRefusalMeansMissingAndAKeyUnderAFile(t *testing.T) {
 	svc, err := NewNested(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Readable(svc, "w/probe"); err != nil {
+	bucket := unlisted{svc}
+	if err := RefusalMeansMissing(bucket, "w/probe"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.LoadRaw("w/probe"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the probe was left: %v", err)
+	}
+	if err := RefusalMeansMissing(svc, "w/probe"); err == nil {
+		t.Error("a store that says a file is missing did not refuse for that")
 	}
 	if err := svc.Save("w/file", probeData); err != nil {
 		t.Fatal(err)
@@ -350,11 +370,28 @@ func TestReadableAndAKeyUnderAFile(t *testing.T) {
 	if _, err := svc.LoadRaw("w/file/under"); !NoFile(err) {
 		t.Errorf("under a file: %v", err)
 	}
-	if err := Readable(svc, "w/file/under"); err == nil {
+	if err := RefusalMeansMissing(unreadable{Service: svc, err: s3.ErrAccessDenied}, "w/probe"); err == nil {
+		t.Error("a bucket that reads nothing passed")
+	}
+	down := errors.New("timed out")
+	if err := RefusalMeansMissing(unreadable{Service: svc, err: down}, "w/probe"); !errors.Is(err, down) {
+		t.Errorf("a probe that could not be read: %v", err)
+	}
+	if err := RefusalMeansMissing(unwritable{unreadable{Service: svc, err: s3.ErrAccessDenied}}, "w/probe"); err == nil {
 		t.Error("a probe that cannot be written passed")
 	}
-	if got := SafeContentType("video/a\nb"); got != octetStream {
-		t.Errorf("SafeContentType = %q", got)
+}
+
+// No client's type is one a bucket refuses in a header.
+func TestSafeContentType_AHeaderABucketTakes(t *testing.T) {
+	for ct, want := range map[string]string{
+		"audio/webm;codecs=opus": "audio/webm;codecs=opus",
+		"video/a\nb":             octetStream,
+		"video/é":                octetStream,
+	} {
+		if got := SafeContentType(ct); got != want {
+			t.Errorf("SafeContentType(%q) = %q, want %q", ct, got, want)
+		}
 	}
 }
 

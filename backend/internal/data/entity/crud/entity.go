@@ -243,6 +243,9 @@ type (
 	ResetWorkspaceIDRequest struct {
 		ID     int64
 		UserID string
+		// SkipUncopiedFiles resets even when files cannot be copied to the
+		// new id, leaving them behind.
+		SkipUncopiedFiles bool
 	}
 
 	// ResetWorkspaceIDResponse is the workspace's new id, and its forks,
@@ -3378,6 +3381,10 @@ const ErrAnotherTaskOngoing err = "another task is already ongoing in this works
 // ErrTaskNotEditable refuses an edit of a task that is neither scheduled nor
 // not started. Its text is shown to the person as it is.
 const ErrTaskNotEditable err = "only chronic or not started tasks can be edited"
+
+// ErrFilesNotCopied stops a workspace id reset that would leave a file's link
+// dead. Its text is shown to the person as it is.
+const ErrFilesNotCopied err = "some attached files could not be copied to a new ID, so nothing was changed"
 
 // ErrSlackNotAuthorized refuses a workspace a Slack channel before the account
 // has authorized Slack. Its text is shown to the person as it is.

@@ -132,6 +132,10 @@ func FromErrorToStatus(err error) (int, string) {
 		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) {
 		code = http.StatusConflict
 		msg = err.Error()
+	} else if errors.Is(err, entity.ErrFilesNotCopied) {
+		// Without the cause, which is the storage's own.
+		code = http.StatusConflict
+		msg = entity.ErrFilesNotCopied.Error()
 	} else if err.Error() == "rate limit exceeded" {
 		code = http.StatusTooManyRequests
 		msg = "rate limit exceeded"

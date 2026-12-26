@@ -265,6 +265,25 @@ func TestMoveRootAccountRefusesATakenID(t *testing.T) {
 	}
 }
 
+// Root given its former id again by hand is moved again, over the record of
+// the first time.
+func TestMoveRootAccountAgainFromTheSameID(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		seedRoot(t, db, oldRoot)
+		mustCreate(t, db, &model.AccountIDReset{OldID: oldRoot, NewID: rootaccount.ID, ResetAt: dbT0})
+		if err := MoveRootAccount(db); err != nil {
+			t.Fatal(err)
+		}
+		var resets []model.AccountIDReset
+		if err := db.Find(&resets).Error; err != nil || len(resets) != 1 || resets[0].NewID != rootaccount.ID || !resets[0].ResetAt.After(dbT0) {
+			t.Errorf("resets %+v, %v", resets, err)
+		}
+		if countRows(db, &model.User{}, "id = ? AND email = ?", rootaccount.ID, rootaccount.Email) != 1 {
+			t.Error("root was not moved")
+		}
+	})
+}
+
 // Whichever statement fails, or an add-on's hook does, everything is as it
 // was, and the next start moves it whole.
 func TestMoveRootAccountIsAllOrNothing(t *testing.T) {

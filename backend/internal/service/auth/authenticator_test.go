@@ -20,6 +20,7 @@ import (
 	"unsafe"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 )
 
 func newAuthenticatorTokens() TokenService {
@@ -49,7 +50,7 @@ func TestAuthenticator(t *testing.T) {
 func TestAddOnAuthenticator(t *testing.T) {
 	ctx, tokens := context.Background(), newAuthenticatorTokens()
 	mine, _ := tokens.CreateToken("0000000000A", "a@b.com", "A", "")
-	root, _ := tokens.CreateToken("0000000000B", RootEmail, "Root", "")
+	root, _ := tokens.CreateToken("0000000000B", rootaccount.Email, "Root", "")
 	refused := errors.New("refused")
 	for name, tc := range map[string]struct {
 		token  string
@@ -59,11 +60,11 @@ func TestAddOnAuthenticator(t *testing.T) {
 		want   Identity
 		wanted error
 	}{
-		"an organization": {mine, Identity{UserID: "0000000000A", OrganizationID: 7, Email: RootEmail}, nil, true, Identity{UserID: "0000000000A", OrganizationID: 7, Email: "a@b.com", Name: "A"}, nil},
+		"an organization": {mine, Identity{UserID: "0000000000A", OrganizationID: 7, Email: rootaccount.Email}, nil, true, Identity{UserID: "0000000000A", OrganizationID: 7, Email: "a@b.com", Name: "A"}, nil},
 		"refused":         {mine, Identity{UserID: "0000000000A"}, refused, true, Identity{}, refused},
 		"another account": {mine, Identity{UserID: "0000000000C"}, nil, true, Identity{}, errAnotherAccount},
 		"nobody":          {mine, Identity{}, nil, true, Identity{}, errAnotherAccount},
-		"root":            {root, Identity{}, refused, false, Identity{UserID: "0000000000B", Email: RootEmail, Name: "Root"}, nil},
+		"root":            {root, Identity{}, refused, false, Identity{UserID: "0000000000B", Email: rootaccount.Email, Name: "Root"}, nil},
 	} {
 		asked := false
 		a := NewAddOnAuthenticator(tokens, 0, func(_ context.Context, token string) (Identity, error) {
@@ -101,7 +102,7 @@ func TestRecheck(t *testing.T) {
 		"still in":        {ada, ada, nil, nil},
 		"refused":         {ada, Identity{}, refused, refused},
 		"another account": {ada, Identity{UserID: "0000000000C"}, nil, errAnotherAccount},
-		"root":            {Identity{UserID: "0000000000B", Email: RootEmail}, Identity{}, refused, nil},
+		"root":            {Identity{UserID: "0000000000B", Email: rootaccount.Email}, Identity{}, refused, nil},
 	} {
 		a := NewAddOnAuthenticator(tokens, 0, func(ctx context.Context, token string) (Identity, error) {
 			if got, err := NewAuthenticator(tokens).Authenticate(ctx, token); err != nil || got != tc.who {

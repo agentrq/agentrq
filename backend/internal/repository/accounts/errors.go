@@ -21,5 +21,5 @@ const (
 	ErrRootAccount err = "the root account is the server's own: it never changes, and nobody else has its id or address"
 	// ErrRootIDTaken stops a start on a database where another account has
 	// root's id, which no server gives out.
-	ErrRootIDTaken err = "account id 1 is the root account's, but another account in the users table has it: give that account another id, or restore a backup, before starting"
+	ErrRootIDTaken err = "account id 1 is the root account's, but another account in the users table has it: before starting, restore a backup from before that, or follow \"The root account's id\" in the production setup guide"
 )

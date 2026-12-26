@@ -12,6 +12,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
 
 	"github.com/agentrq/agentrq/backend/addon"
@@ -68,8 +69,10 @@ func MoveRootAccount(conn *gorm.DB) error {
 		if err := rekeyAgentNotes(tx, rootaccount.ID); err != nil {
 			return inTable(tx, &model.AgentNote{}, err)
 		}
-		if err := tx.Create(&model.AccountIDReset{OldID: oldID, NewID: rootaccount.ID, ResetAt: time.Now().UTC()}).Error; err != nil {
-			return err
+		// Over the record of an earlier move from the same id, which only a
+		// hand edit brings back.
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&model.AccountIDReset{OldID: oldID, NewID: rootaccount.ID, ResetAt: time.Now().UTC()}).Error; err != nil {
+			return inTable(tx, &model.AccountIDReset{}, err)
 		}
 		if err := Hooks().AccountIDReset(tx, oldID, rootaccount.ID); err != nil {
 			return fmt.Errorf("an add-on's tables: %w", err)
@@ -128,6 +131,7 @@ func rekeyAgentNotes(tx *gorm.DB, userID int64) error {
 			if err := tx.Where("id = ?", id).Delete(&model.AgentNote{}).Error; err != nil {
 				return err
 			}
+			tellDropped(tx, &model.AgentNote{}, map[string]any{"id": id})
 		} else if err := tx.Model(&model.AgentNote{}).Where("id = ?", id).UpdateColumn("id", newID).Error; err != nil {
 			return err
 		}

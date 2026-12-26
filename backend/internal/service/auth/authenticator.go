@@ -20,10 +20,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 )
 
-// RootEmail is the address of root's account, which signs in with the root
-// access token.
-const RootEmail = rootaccount.Email
-
 const errAnotherAccount err = "the add-on answered another account than the session's"
 
 // Identity is who a session stands for.
@@ -39,7 +35,7 @@ type Identity struct {
 }
 
 // IsRoot is whether the session is root's.
-func (i Identity) IsRoot() bool { return i.Email == RootEmail }
+func (i Identity) IsRoot() bool { return i.Email == rootaccount.Email }
 
 // Claims are the claims of a signed-in person, as a request's context carries
 // them.
