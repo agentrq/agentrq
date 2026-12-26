@@ -195,7 +195,7 @@ test('signed in as somebody else, the stop is not sent for them', async () => {
   run.ws().drop()
   await run.advance(1e3)
   await run.open()
-  assert.deepEqual(run.frames().filter((f) => f.endsWith(GH)), [`withdraw ${GH}`])
+  assert.deepEqual(run.ws().sent.filter((f) => f.type === 'withdraw'), [{ type: 'withdraw', origin: GH }])
 })
 
 test('a stop pressed while the socket is another account’s is not said there', async () => {
