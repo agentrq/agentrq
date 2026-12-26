@@ -22,6 +22,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
@@ -338,6 +339,7 @@ func (c *controller) Stop(ctx context.Context) {
 // warm compiles the hooks in use, one at a time, so that their first request
 // after a start does not wait for it.
 func (c *controller) warm(ctx context.Context) {
+	defer recovery.Log("hooks: compiling the hooks in use")
 	hooks, err := c.repo.ListHooksInUse(ctx, warmHooks)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("hooks: list hooks to compile")
@@ -366,6 +368,7 @@ func (c *controller) moduleOf(h model.Hook) hookrunner.Module {
 }
 
 func (c *controller) sweep(ctx context.Context) {
+	defer recovery.Log("hooks: deleting old deliveries")
 	n, err := c.repo.DeleteHookDeliveriesBefore(ctx, c.now().Add(-c.retention))
 	if err != nil {
 		zlog.Error().Err(err).Msg("hooks: delete old deliveries")
@@ -381,6 +384,7 @@ func (c *controller) sweep(ctx context.Context) {
 // waits for another's. A delivery is claimed here, before its worker starts,
 // so the next list does not return it.
 func (c *controller) dispatch(ctx context.Context) (started int) {
+	defer recovery.Log("hooks: listing due deliveries")
 	for ctx.Err() == nil {
 		free, full := c.q.room()
 		if free <= 0 {
@@ -405,6 +409,7 @@ func (c *controller) dispatch(ctx context.Context) (started int) {
 			c.q.running.Add(1)
 			go func() {
 				defer func() { c.q.give(d.HookID); c.q.running.Done(); c.nudge() }()
+				defer recovery.Log("hooks: working a delivery")
 				c.work(ctx, d)
 			}()
 		}
@@ -417,8 +422,10 @@ func (c *controller) dispatch(ctx context.Context) (started int) {
 	return started
 }
 
-// claim takes a delivery for this instance until the lease ends.
+// claim takes a delivery for this instance until the lease ends. A panic
+// leaves it false, so dispatch gives the worker back.
 func (c *controller) claim(ctx context.Context, d model.DueHookDelivery) bool {
+	defer recovery.Log("hooks: claiming a delivery")
 	now := c.now()
 	claim := c.repo.ClaimHookDelivery
 	if d.Status == model.HookDeliveryRouted {
@@ -455,6 +462,10 @@ func (c *controller) process(ctx, stop context.Context, id int64, claims int32) 
 		return
 	}
 	start := c.now()
+	// A panic counts as a failed attempt, so a delivery that panics every
+	// time ends failed. Once routed, the retry is refused, and the delivery
+	// is published when its lease ends.
+	defer recovery.Log("hooks: running a delivery", func() { c.retry(ctx, d, start, recovery.ErrPanicked) })
 	reg, err := c.repo.GetHookRegistrationByID(ctx, d.RegistrationID)
 	if err != nil {
 		// A registration deleted takes its deliveries with it.
@@ -568,6 +579,10 @@ func (c *controller) claimed(ctx context.Context, id int64, claims int32) (model
 func (c *controller) publish(ctx, stop context.Context, d model.HookDelivery) {
 	var pending []model.HookPendingEvent
 	_ = json.Unmarshal(d.Pending, &pending) // written by RouteHookDelivery
+	// Left routed, so that nothing half published is taken for published.
+	defer recovery.Log("hooks: publishing a delivery", func() {
+		c.republish(ctx, d, pending, "the server failed while publishing it", recovery.ErrPanicked)
+	})
 	type addOnWork struct {
 		event int
 		work  event.Work

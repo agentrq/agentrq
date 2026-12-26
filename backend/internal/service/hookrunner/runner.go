@@ -24,6 +24,8 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const (
@@ -271,6 +273,8 @@ func (s *service) limit(ctx context.Context) (context.Context, func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		// A run nothing times is cut short.
+		defer recovery.Log("hooks: timing a run", func() { cancel(recovery.ErrPanicked) })
 		t := time.NewTicker(cpuCheckEvery)
 		defer t.Stop()
 		for {
@@ -360,7 +364,9 @@ func (s *service) compile(ctx context.Context, mod Module, call *compileCall) {
 	}
 }
 
-func (s *service) load(ctx context.Context, mod Module) (*entry, error) {
+func (s *service) load(ctx context.Context, mod Module) (_ *entry, err error) {
+	// compile runs this on a goroutine of its own, which others wait on.
+	defer recovery.Into(&err, "hooks: compiling a hook")
 	wasm, err := mod.Load(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("hookrunner: load: %w", err)

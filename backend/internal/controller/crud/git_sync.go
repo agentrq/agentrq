@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/mustafaturan/fq"
 	"github.com/mustafaturan/monoflake"
@@ -361,7 +362,8 @@ func (c *controller) runGitSync(ctx context.Context) {
 
 // handleGitSync pushes every synced workspace, and add-on's sync, the
 // account reaches whose skills or memory changed since its last push.
-func (c *controller) handleGitSync(ctx context.Context, userID int64) error {
+func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error) {
+	defer recovery.Into(&err, "git sync: pushing for an account")
 	select {
 	case <-time.After(c.gitSyncDelay):
 	case <-ctx.Done():
@@ -519,7 +521,10 @@ func (c *controller) tripGitBreaker(row model.WorkspaceGitSync, asked time.Durat
 	}
 	c.gitBreakers[gitBreakerKey(row)] = b
 	c.gitBreakerMu.Unlock()
-	time.AfterFunc(b.wait, func() { c.GitSyncChanged(context.Background(), row.UserID) })
+	time.AfterFunc(b.wait, func() {
+		defer recovery.Log("git sync: queueing after a wait")
+		c.GitSyncChanged(context.Background(), row.UserID)
+	})
 }
 
 func (c *controller) closeGitBreaker(row model.WorkspaceGitSync) {

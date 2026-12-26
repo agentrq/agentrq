@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // LookupCacheTTL is how long a machine's answer to a lookup is reused.
@@ -113,7 +115,7 @@ func (c *LookupCache) Load(ctx context.Context, key LookupKey, fetch LookupFetch
 }
 
 func (c *LookupCache) run(ctx context.Context, key LookupKey, call *lookupCall, fetch LookupFetch) {
-	body, keep, err := fetch(ctx)
+	body, keep, err := guardedFetch(ctx, fetch)
 	call.body, call.err = body, err
 
 	c.mu.Lock()
@@ -126,6 +128,12 @@ func (c *LookupCache) run(ctx context.Context, key LookupKey, call *lookupCall, 
 	}
 	c.mu.Unlock()
 	close(call.done)
+}
+
+// guardedFetch is fetch, its panic an error: run's waiters are told either way.
+func guardedFetch(ctx context.Context, fetch LookupFetch) (body []byte, keep bool, err error) {
+	defer recovery.Into(&err, "machine: a lookup")
+	return fetch(ctx)
 }
 
 // Forget drops what is kept under keys, and keeps nothing from a fetch for

@@ -286,6 +286,9 @@ func init() {
   `addon.ErrDependencyOff` from `Build` while it is off. An id reset an
   add-on missed, on a server that ran without it linked, is in the reset log
   it reads at its next start (`Host.WorkspaceIDResets`).
+- A panic in a hook, route or tool the server calls fails that request or run
+  alone. Background work the add-on starts itself is out of reach: a panic in
+  its own goroutine or timer ends the server, so each one recovers.
 - `Parts` may also add:
   - `Accounts`, the server's accounts kept in the add-on's own table: rows to
     read and write, as `addon.Accounts` describes each method. Sign-up's rules

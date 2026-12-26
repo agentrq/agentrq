@@ -7,6 +7,7 @@ package coremcp
 import (
 	"context"
 	"encoding/json"
+	zlog "github.com/rs/zerolog/log"
 	"net/http"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
@@ -188,7 +190,15 @@ const errTitleRequired err = "title is required"
 
 const errSinceRequired err = "since is required: an RFC3339 time, like 2026-10-26T09:00:00Z, or the now of your last changes call"
 
+const errDatabase err = "the server's database could not do this; try again"
+
+// errorResponse is a tool's failure as the agent reads it. The database's own
+// error goes to the log only.
 func errorResponse(err error) *mcp.CallToolResult {
+	if dberr.Is(err) {
+		zlog.Error().Err(err).Msg("[coremcp] a tool call failed in the database")
+		err = errDatabase
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{

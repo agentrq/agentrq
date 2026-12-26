@@ -17,6 +17,7 @@ import (
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/daemon/wire"
 )
@@ -175,6 +176,7 @@ func (a *Restarter) Reconciled(ctx context.Context, id machinectrl.Identity, res
 // call through.
 func (a *Restarter) Start(id machinectrl.Identity, s entity.SessionView, announce Announce) {
 	go func() {
+		defer recovery.Log("[machine] starting an agent again")
 		line := zlog.With().Int64("machine_id", id.MachineID).Str("session", s.ID).Str("workspace_id", s.WorkspaceID).Logger()
 		err := a.p.Launch(context.Background(), monoflake.ID(id.UserID).String(), s)
 		switch {

@@ -6,6 +6,7 @@ package clusternotify
 
 import (
 	"crypto/rand"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/mustafaturan/monoflake"
@@ -29,6 +30,7 @@ func (c *controller) Offer(workspaceID int64, userID string, data []byte) {
 // Only task and message events reach the in-memory consumers, and an owned
 // account's ran them here.
 func (c *controller) offerCRUD(ev entity.CRUDEvent) {
+	defer recovery.Log("[cluster] sending a change on")
 	if ev.UserID <= 0 || (ev.ResourceType != entity.ResourceTask && ev.ResourceType != entity.ResourceMessage) || c.owned.Owns(ev.UserID) {
 		return
 	}

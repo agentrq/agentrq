@@ -18,6 +18,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -134,6 +135,7 @@ func eventsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, events Event
 
 		// Process in the background
 		go func() {
+			defer recovery.Log("[slack/events] handling an event")
 			if err := ctrl.HandleSlackEvent(context.Background(), payload); err != nil {
 				zlog.Error().Err(err).Msg("[slack/events] HandleSlackEvent error")
 			}
@@ -190,6 +192,7 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 			}
 
 			go func(a slackctrl.SlackBlockAction) {
+				defer recovery.Log("[slack/interactions] handling an action")
 				var handlerErr error
 				switch {
 				case strings.HasPrefix(a.ActionID, approvalPrefix):

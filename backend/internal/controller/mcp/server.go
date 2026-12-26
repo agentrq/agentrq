@@ -42,6 +42,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
 	"github.com/agentrq/agentrq/backend/internal/service/mcpskill"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
@@ -1195,6 +1196,7 @@ func (ps *WorkspaceServer) StartPing() {
 // Such a session goes only after ttl with no request, or when the workspace
 // holds more than maxStreamlessSessions of them.
 func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
+	defer recovery.Log("mcp: pinging sessions")
 	type streamlessSession struct {
 		sess *mcp.ServerSession
 		idle time.Duration
@@ -1207,6 +1209,7 @@ func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
 			continue
 		}
 		go func() {
+			defer recovery.Log("mcp: pinging a session")
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			if err := sess.Ping(ctx, nil); err != nil {
@@ -1417,6 +1420,7 @@ func (ps *WorkspaceServer) StartPoller(tasks TaskLister) {
 // agent already working for a status update. It reports the task it offered,
 // or 0 for a tick that offered none.
 func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
+	defer recovery.Log("mcp: offering the next task")
 	ps.pollMu.Lock()
 	defer ps.pollMu.Unlock()
 	ps.metadataMu.RLock()
@@ -2652,9 +2656,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 			ps.requestParamsMu.Unlock()
 
 			// Check if tool is auto-allowed
-			ps.autoAllowedToolsMu.RLock()
-			isAutoAllowed := ps.checkAutoAllow(p.AutoAllowName(), p.InputPreview)
-			ps.autoAllowedToolsMu.RUnlock()
+			isAutoAllowed := ps.autoAllows(p.AutoAllowName(), p.InputPreview)
 
 			// Resolve taskID: first from the payload, then from the session, then from the DB.
 			taskID, ok := ps.resolveTaskID(ctx, sessID, p.TaskID)
@@ -2662,6 +2664,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 			if isAutoAllowed {
 				zlog.Info().Str("request_id", p.RequestID).Str("tool", p.ToolName).Msg("auto-allowing permission request")
 				go func() {
+					defer recovery.Log("mcp: automatic verdict")
 					time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
 					_ = ps.sendVerdict(context.Background(), 0, p.RequestID, "allow", verdictAutomatic, "")
 				}()
@@ -2678,6 +2681,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 				if err == nil && ps.allowsAll(ctx, sessID, p, task) && !waitedForHuman(task, p.RequestID) {
 					zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Msg("auto-allowing permission request (task level)")
 					go func() {
+						defer recovery.Log("mcp: automatic verdict")
 						time.Sleep(100 * time.Millisecond) // Give session time to stabilize if needed
 						_ = ps.sendVerdict(context.Background(), taskID, p.RequestID, "allow", verdictAutomatic, "")
 					}()
@@ -3030,29 +3034,7 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 			rule = ps.buildAutoAllowRule(toolName, reqParams)
 		}
 		if rule != "" {
-			ps.autoAllowedToolsMu.Lock()
-			exists := false
-			for _, t := range ps.autoAllowedTools {
-				if t == rule {
-					exists = true
-					break
-				}
-			}
-			if !exists {
-				if ps.allowTool != nil {
-					// The list as stored: a rule removed since this one was
-					// read is not added back, and one that could not be stored
-					// is asked about again.
-					if stored, err := ps.allowTool(ctx, rule); err != nil {
-						zlog.Error().Err(err).Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Str("tool", toolName).Msg("auto-allow rule not saved")
-					} else {
-						ps.autoAllowedTools = stored
-						ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
-							Msg("tool allowed always")
-					}
-				}
-			}
-			ps.autoAllowedToolsMu.Unlock()
+			ps.allowAlways(ctx, rule, taskID, requestID, toolName)
 		}
 	}
 
@@ -3150,6 +3132,32 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 
 	ps.cleanupRequest(requestID)
 	return nil
+}
+
+// autoAllows is checkAutoAllow under its lock.
+func (ps *WorkspaceServer) autoAllows(toolName, inputPreview string) bool {
+	ps.autoAllowedToolsMu.RLock()
+	defer ps.autoAllowedToolsMu.RUnlock()
+	return ps.checkAutoAllow(toolName, inputPreview)
+}
+
+// allowAlways adds rule to the tools the workspace allows without asking.
+func (ps *WorkspaceServer) allowAlways(ctx context.Context, rule string, taskID int64, requestID, toolName string) {
+	ps.autoAllowedToolsMu.Lock()
+	defer ps.autoAllowedToolsMu.Unlock()
+	if slices.Contains(ps.autoAllowedTools, rule) || ps.allowTool == nil {
+		return
+	}
+	// The list as stored: a rule removed since this one was read is not added
+	// back, and one that could not be stored is asked about again.
+	stored, err := ps.allowTool(ctx, rule)
+	if err != nil {
+		zlog.Error().Err(err).Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Str("tool", toolName).Msg("auto-allow rule not saved")
+		return
+	}
+	ps.autoAllowedTools = stored
+	ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
+		Msg("tool allowed always")
 }
 
 // claimVerdict takes the right to answer a request, false while another
@@ -3528,9 +3536,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 	ps.requestParamsMu.Unlock()
 
 	// Check if tool is auto-allowed (same logic as notificationMiddleware)
-	ps.autoAllowedToolsMu.RLock()
-	isAutoAllowed := ps.checkAutoAllow(p.AutoAllowName(), p.InputPreview)
-	ps.autoAllowedToolsMu.RUnlock()
+	isAutoAllowed := ps.autoAllows(p.AutoAllowName(), p.InputPreview)
 
 	// Resolve taskID: first from the payload, then from the session, then from the DB.
 	taskID, ok := ps.resolveTaskID(ctx, sessionID, p.TaskID)
@@ -3538,6 +3544,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 	if isAutoAllowed {
 		zlog.Info().Str("request_id", p.RequestID).Str("tool", p.ToolName).Msg("auto-allowing permission request (via custom notification)")
 		go func() {
+			defer recovery.Log("mcp: automatic verdict")
 			time.Sleep(100 * time.Millisecond)
 			_ = ps.sendVerdict(context.Background(), 0, p.RequestID, "allow", verdictAutomatic, "")
 		}()
@@ -3557,6 +3564,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 		if err == nil && ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
 			zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("auto-allowing permission request (task level, custom notification)")
 			go func() {
+				defer recovery.Log("mcp: automatic verdict")
 				time.Sleep(100 * time.Millisecond)
 				_ = ps.sendVerdict(context.Background(), taskID, p.RequestID, "allow", verdictAutomatic, "")
 			}()

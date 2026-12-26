@@ -10,6 +10,8 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // receive applies a notification if this instance owns its account and has
@@ -46,7 +48,7 @@ func (c *controller) receive(payload string) {
 	case entity.ClusterNoticeEvent:
 		c.deliver(n.WorkspaceID, monoflake.ID(n.Account).String(), n.Event)
 	default:
-		go c.apply(context.Background(), n.CRUD)
+		recovery.Go("[cluster] applying an event sent here", func() { c.apply(context.Background(), n.CRUD) })
 	}
 	c.metrics.Notice(n.Kind, Applied)
 }

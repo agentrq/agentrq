@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 const (
@@ -738,7 +739,7 @@ func (h *StreamableHTTPHandler) servePOST(w http.ResponseWriter, req *http.Reque
 			_ = sess.send(callCtx, resp)
 			continue
 		}
-		go func() { _ = sess.send(callCtx, sess.session.handleCall(callCtx, r)) }()
+		recovery.Go("mcp: answering a call", func() { _ = sess.send(callCtx, sess.session.handleCall(callCtx, r)) })
 	}
 	st.unhold()
 

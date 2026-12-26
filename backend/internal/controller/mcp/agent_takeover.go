@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -133,7 +134,7 @@ func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t ag
 			ps.toolCallIDsMu.Unlock()
 		}
 		wait(c.RequestID)
-		go ps.recheckAllowAll(context.WithoutCancel(ctx), t.TaskID, c.RequestID)
+		recovery.Go("mcp: rechecking allow all", func() { ps.recheckAllowAll(context.WithoutCancel(ctx), t.TaskID, c.RequestID) })
 		return c.RequestID, ""
 	case !c.Held && !p.Answered, c.Status == "cancelled":
 		return "", "" // the agent had that answer, or there was none

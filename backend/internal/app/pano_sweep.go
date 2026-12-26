@@ -9,6 +9,8 @@ import (
 	"time"
 
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // panoSweepInterval is how often expired Pano docs are deleted. Until then an
@@ -40,6 +42,7 @@ func startPanoSweep(ctx context.Context, p panoSweeper, every, jitter time.Durat
 }
 
 func sweepPano(ctx context.Context, p panoSweeper) {
+	defer recovery.Log("pano: deleting expired docs")
 	n, err := p.DeleteExpiredPanoDocs(ctx)
 	if err != nil {
 		zlog.Error().Err(err).Int("deleted", n).Msg("pano: deleting expired docs failed; the rest are retried at the next sweep")

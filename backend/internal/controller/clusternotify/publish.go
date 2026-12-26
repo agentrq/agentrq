@@ -10,6 +10,8 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // work sends queue's notifications one at a time, in order. A failed one is
@@ -29,6 +31,7 @@ func (c *controller) work(queue chan entity.ClusterNotice) {
 // publish notifies every instance of n, on the pool and in no transaction
 // of a caller's: inline, or, too large, as the row its body is written to.
 func (c *controller) publish(n entity.ClusterNotice) {
+	defer recovery.Log("[cluster] sending a notice")
 	if n.Kind == entity.ClusterNoticeFence && !c.awaits(n) {
 		return
 	}

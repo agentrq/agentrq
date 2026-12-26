@@ -67,32 +67,11 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		zlog.Info().Str("link", e.linkID).Str("session_id", req.SessionID).Str("tool", title).Msg("acp v1: declined a permission request made with no task")
 		return requestPermissionResponse{Outcome: outcomeFor(req.Options, "deny")}, nil
 	}
-	// The request owns the call's row from here: the one already recorded for
-	// it, else one recorded now, so a failure after an allow can reach it.
-	s.proj.rows.Lock()
-	if isReplayed(ctx) {
-		// The replay it came in may have caught up since: updates do not wait for it.
-		e.mu.Lock()
-		past := s.past
-		e.mu.Unlock()
-		s.proj.adoptFrom(past, req.ToolCall.ToolCallID)
-	}
-	row := s.proj.gate(req.ToolCall.ToolCallID)
-	if e.stoppedReplay(ctx, s) {
-		s.proj.rows.Unlock()
+	row, stopped := e.takeRow(ctx, s, req, agentlink.ToolCall{
+		ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), Status: "pending", ID: req.ToolCall.ToolCallID})
+	if stopped {
 		return cancelled, nil
 	}
-	if taskID := e.taskOf(s); row == 0 && taskID != 0 {
-		row = e.ws.RecordToolCall(ctx, taskID, agentlink.ToolCall{
-			ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), Status: "pending", ID: req.ToolCall.ToolCallID})
-		s.proj.setRow(req.ToolCall.ToolCallID, row)
-	}
-	// What the request says of the call (its kind, files, a diff to approve)
-	// goes with the card; its status is the request's to decide.
-	shown := req.ToolCall
-	shown.Status = nil
-	e.streamActivity(s, s.proj.rememberCall(shown), false)
-	s.proj.rows.Unlock()
 
 	key := req.SessionID + ":" + req.ToolCall.ToolCallID
 	ask := agentlink.PermissionRequest{
@@ -186,6 +165,35 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 		e.ws.ClosePermissionRequest(context.WithoutCancel(ctx), requestID)
 		return cancelled, nil
 	}
+}
+
+// takeRow gives the request the row of its call, under s.proj.rows: the one
+// already recorded for it, else one recorded now. It is stopped when the
+// replay it came in says so.
+func (e *engineV1) takeRow(ctx context.Context, s *session, req requestPermissionRequest, record agentlink.ToolCall) (row int64, stopped bool) {
+	s.proj.rows.Lock()
+	defer s.proj.rows.Unlock()
+	if isReplayed(ctx) {
+		// The replay it came in may have caught up since: updates do not wait for it.
+		e.mu.Lock()
+		past := s.past
+		e.mu.Unlock()
+		s.proj.adoptFrom(past, req.ToolCall.ToolCallID)
+	}
+	row = s.proj.gate(req.ToolCall.ToolCallID)
+	if e.stoppedReplay(ctx, s) {
+		return 0, true
+	}
+	if taskID := e.taskOf(s); row == 0 && taskID != 0 {
+		row = e.ws.RecordToolCall(ctx, taskID, record)
+		s.proj.setRow(req.ToolCall.ToolCallID, row)
+	}
+	// What the request says of the call (its kind, files, a diff to approve)
+	// goes with the card; its status is the request's to decide.
+	shown := req.ToolCall
+	shown.Status = nil
+	e.streamActivity(s, s.proj.rememberCall(shown), false)
+	return row, false
 }
 
 // permissionWait is how long a tool call waits for the human: the bridge's

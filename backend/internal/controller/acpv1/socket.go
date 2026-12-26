@@ -17,6 +17,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 )
 
 // upgrader accepts the bridge. CheckOrigin allows every origin, and that is
@@ -133,6 +135,7 @@ func (h *Handler) start(c *connection, ws *websocket.Conn) {
 	stopped := c.engineRunning()
 	go func() {
 		defer close(stopped)
+		defer recovery.Log("acp: running a connection", c.fail)
 		err := e.run(context.Background(), c)
 		zlog.Info().Str("connection", c.ID()).Int64("workspace_id", c.WorkspaceID()).Err(err).Msg("acp v1: connection ended")
 		c.End(err)
