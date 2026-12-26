@@ -27,6 +27,19 @@ type Config struct {
 	ClientSecret  string `yaml:"clientSecret"`
 }
 
+// Installation is the app as a person installed it.
+type Installation struct {
+	Token string
+	// TeamID is the Slack team; the organisation's id for an
+	// organisation-wide install, which names no team.
+	TeamID string
+	// EnterpriseID is the team's organisation, empty when it has none.
+	EnterpriseID string
+	BotUserID    string
+	// InstallerID is the Slack user who installed it.
+	InstallerID string
+}
+
 // Service defines the Slack API operations needed by AgentRQ.
 type Service interface {
 	IsEnabled() bool
@@ -42,7 +55,7 @@ type Service interface {
 	UpdateMessage(ctx context.Context, token string, channelID, ts string, blocks []slackapi.Block) error
 
 	// OAuth v2 Flow
-	ExchangeCode(ctx context.Context, code string, redirectURI string) (token string, teamID string, botUserID string, authedUserID string, err error)
+	ExchangeCode(ctx context.Context, code string, redirectURI string) (Installation, error)
 
 	// Security
 	VerifyRequest(r *http.Request, body []byte) error
@@ -195,25 +208,23 @@ func (s *service) UpdateMessage(ctx context.Context, token, channelID, ts string
 	return nil
 }
 
-// ExchangeCode exchanges a temporary OAuth code for a bot token, team ID, bot user ID,
-// and the Slack user ID of the person who installed the app (authed user).
-func (s *service) ExchangeCode(ctx context.Context, code, redirectURI string) (string, string, string, string, error) {
+// ExchangeCode exchanges a temporary OAuth code for the installation it stands for.
+func (s *service) ExchangeCode(ctx context.Context, code, redirectURI string) (Installation, error) {
 	if !s.IsEnabled() {
-		return "", "", "", "", fmt.Errorf("slack: service disabled")
+		return Installation{}, fmt.Errorf("slack: service disabled")
 	}
 	resp, err := slackapi.GetOAuthV2ResponseContext(ctx, &http.Client{}, s.cfg.ClientID, s.cfg.ClientSecret, code, redirectURI)
 	if err != nil {
-		return "", "", "", "", fmt.Errorf("slack: oauth exchange failed: %w", err)
+		return Installation{}, fmt.Errorf("slack: oauth exchange failed: %w", err)
 	}
 	if !resp.Ok {
-		return "", "", "", "", fmt.Errorf("slack: oauth exchange response error: %s", resp.Error)
+		return Installation{}, fmt.Errorf("slack: oauth exchange response error: %s", resp.Error)
 	}
-	teamID := resp.Team.ID
-	if teamID == "" {
-		// An organisation-wide install names no team: it is the organisation's.
-		teamID = resp.Enterprise.ID
+	in := Installation{Token: resp.AccessToken, TeamID: resp.Team.ID, EnterpriseID: resp.Enterprise.ID, BotUserID: resp.BotUserID, InstallerID: resp.AuthedUser.ID}
+	if in.TeamID == "" {
+		in.TeamID = in.EnterpriseID
 	}
-	return resp.AccessToken, teamID, resp.BotUserID, resp.AuthedUser.ID, nil
+	return in, nil
 }
 
 // VerifyRequest validates a Slack webhook request using HMAC-SHA256.

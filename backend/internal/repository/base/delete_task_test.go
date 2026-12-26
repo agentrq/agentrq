@@ -31,7 +31,7 @@ func deleteTaskDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.SlackTaskThread{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Agent{}, &model.AgentModel{}, &model.AgentEffort{}, &model.AgentMode{}, &model.PanoDocTask{}); err != nil {
+	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.SlackTaskThread{}, &model.SlackWorkspaceLink{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Agent{}, &model.AgentModel{}, &model.AgentEffort{}, &model.AgentMode{}, &model.PanoDocTask{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db
@@ -273,6 +273,7 @@ func TestDeleteWorkspace_RollsBackWhenAChildDeleteFails(t *testing.T) {
 		{"messages", &model.Message{}},
 		{"tool calls", &model.ToolCall{}},
 		{"slack thread", &model.SlackTaskThread{}},
+		{"slack link", &model.SlackWorkspaceLink{}},
 		{"workspace skills", &model.WorkspaceSkill{}},
 		{"site shares", &model.SiteShare{}},
 		{"fork folders", &model.ForkFolder{}},

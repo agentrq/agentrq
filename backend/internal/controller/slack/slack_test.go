@@ -21,6 +21,7 @@ import (
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
+	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
@@ -48,8 +49,8 @@ func (s *stubSlackService) PostThreadReply(ctx context.Context, token, channelID
 func (s *stubSlackService) UpdateMessage(ctx context.Context, token, channelID, ts string, blocks []slackapi.Block) error {
 	return nil
 }
-func (s *stubSlackService) ExchangeCode(ctx context.Context, code, redirectURI string) (string, string, string, string, error) {
-	return "", "", "", "", nil
+func (s *stubSlackService) ExchangeCode(ctx context.Context, code, redirectURI string) (slacksvc.Installation, error) {
+	return slacksvc.Installation{}, nil
 }
 func (s *stubSlackService) VerifyRequest(r *http.Request, body []byte) error {
 	return nil

@@ -7,6 +7,9 @@
 - **An organisation-wide install has no team**: its link stores the
   organisation's id as `TeamID`, and requests carry both ids. Matching the
   team alone locks these installs out.
+- **A thread keeps the team it was posted in** (`SlackTaskThread.TeamID`): its
+  task may move to a workspace with another link or none, and replies must
+  still arrive.
 - **An event names only one of the installs that see it**, so a mention in a
   shared channel may name the other side's team. There the link's own bot in
   the text decides.

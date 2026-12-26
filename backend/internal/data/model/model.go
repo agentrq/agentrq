@@ -821,16 +821,18 @@ type (
 		SlackChannelName string `gorm:"type:varchar(80)"`
 		AccessToken      string `gorm:"type:text"`
 		TokenNonce       string `gorm:"type:varchar(32)"`
-		TeamID           string `gorm:"type:varchar(32)"`
+		TeamID           string `gorm:"type:varchar(32)"` // the organisation's id for an organisation-wide install
+		EnterpriseID     string `gorm:"type:varchar(32)"` // the team's organisation, if it has one; empty on links saved before it was kept
 		BotUserID        string `gorm:"type:varchar(32)"`
 		AutoCreated      bool   `gorm:"default:false"` // true if created automatically on workspace creation
 	}
 
-	// SlackChannelLink is a link and the account its workspace is of: a row
-	// read, not a table.
+	// SlackChannelLink is a link with its workspace's account and archiving: a
+	// row read, not a table.
 	SlackChannelLink struct {
 		SlackWorkspaceLink `gorm:"embedded"`
 		UserID             int64
+		ArchivedAt         *time.Time
 	}
 
 	// PushSubscription stores a Web Push subscription for a user per workspace.
@@ -853,6 +855,7 @@ type (
 		WorkspaceID    int64  `gorm:"index"`
 		SlackChannelID string `gorm:"type:varchar(32)"`
 		ThreadTS       string `gorm:"type:varchar(32)"` // Slack message ts that anchors the thread
+		TeamID         string `gorm:"type:varchar(32)"` // the team of the link it was posted by; empty on threads saved before it was kept
 	}
 )
 

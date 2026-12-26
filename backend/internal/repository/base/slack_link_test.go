@@ -30,6 +30,7 @@ func TestClaimSlackWorkspaceLink(t *testing.T) {
 	link := func(ws int64, team, channel string) model.SlackWorkspaceLink {
 		return model.SlackWorkspaceLink{WorkspaceID: ws, TeamID: team, SlackChannelID: channel}
 	}
+	inOrg := func(l model.SlackWorkspaceLink) model.SlackWorkspaceLink { l.EnterpriseID = "E1"; return l }
 	for _, tc := range []struct {
 		name  string
 		there []model.SlackWorkspaceLink
@@ -41,6 +42,9 @@ func TestClaimSlackWorkspaceLink(t *testing.T) {
 		{"another account's in another team", []model.SlackWorkspaceLink{link(1, "T2", "C1")}, link(3, "T1", "C1"), true},
 		{"another account's in a team not known", []model.SlackWorkspaceLink{link(1, "", "C1")}, link(3, "T1", "C1"), false},
 		{"a team not known, on another account's", []model.SlackWorkspaceLink{link(1, "T1", "C1")}, link(3, "", "C1"), false},
+		{"another account's organisation-wide install", []model.SlackWorkspaceLink{link(1, "E1", "C1")}, inOrg(link(3, "T1", "C1")), false},
+		{"an organisation-wide install, over another account's team", []model.SlackWorkspaceLink{inOrg(link(1, "T1", "C1"))}, inOrg(link(3, "E1", "C1")), false},
+		{"another team of the organisation", []model.SlackWorkspaceLink{inOrg(link(1, "T2", "C1"))}, inOrg(link(3, "T1", "C1")), true},
 		{"the account's own", []model.SlackWorkspaceLink{link(1, "T1", "C1")}, link(2, "T1", "C1"), true},
 		{"a deleted workspace's", []model.SlackWorkspaceLink{link(9, "T1", "C1")}, link(3, "T1", "C1"), true},
 		{"another channel", []model.SlackWorkspaceLink{link(1, "T1", "C2")}, link(3, "T1", "C1"), true},
@@ -97,6 +101,19 @@ func TestClaimSlackWorkspaceLinkThatCannotBeRead(t *testing.T) {
 	}
 	if ok, err := r.ClaimSlackWorkspaceLink(context.Background(), model.SlackWorkspaceLink{WorkspaceID: 1, SlackChannelID: "C1"}); ok || err == nil {
 		t.Errorf("claimed %v, %v", ok, err)
+	}
+}
+
+// A deleted workspace takes its link, and the bot token in it, along.
+func TestDeleteWorkspace_DeletesItsSlackLink(t *testing.T) {
+	db, r := forkDB(t)
+	mustCreate(t, db, &model.Workspace{ID: 1, UserID: 100}, &model.Workspace{ID: 2, UserID: 100},
+		&model.SlackWorkspaceLink{WorkspaceID: 1, AccessToken: "enc"}, &model.SlackWorkspaceLink{WorkspaceID: 2, AccessToken: "enc"})
+	if err := r.DeleteWorkspace(context.Background(), 1, 100); err != nil {
+		t.Fatal(err)
+	}
+	if gone, kept := countRows(db, &model.SlackWorkspaceLink{}, "workspace_id = 1"), countRows(db, &model.SlackWorkspaceLink{}, "workspace_id = 2"); gone != 0 || kept != 1 {
+		t.Errorf("links left: %d of the deleted workspace, %d of the other", gone, kept)
 	}
 }
 

@@ -188,7 +188,7 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 				MessageTS: interaction.Message.Ts,
 				UserID:    interaction.User.ID,
 				UserName:  interaction.User.Username,
-				Teams:     []string{interaction.Team.ID, interaction.Enterprise.ID},
+				Teams:     interaction.teams(),
 			}
 
 			go func(a slackctrl.SlackBlockAction) {
@@ -325,6 +325,7 @@ type interaction struct {
 	User struct {
 		ID       string `json:"id"`
 		Username string `json:"username"`
+		TeamID   string `json:"team_id"`
 	} `json:"user"`
 	Channel struct {
 		ID string `json:"id"`
@@ -336,6 +337,16 @@ type interaction struct {
 		ActionID string `json:"action_id"`
 		Value    string `json:"value"`
 	} `json:"actions"`
+}
+
+// teams are the ids the press names its Slack team by. With no team, as once
+// the app is installed organisation-wide, it is the presser's.
+func (in interaction) teams() []string {
+	team := in.Team.ID
+	if team == "" {
+		team = in.User.TeamID
+	}
+	return []string{team, in.Enterprise.ID}
 }
 
 // readInteraction reads an interaction from its form's payload field, or

@@ -31,34 +31,52 @@ func ofTeam(link model.SlackWorkspaceLink, teams []string) bool {
 	return link.TeamID == "" || slices.Contains(teams, link.TeamID)
 }
 
-// commandLink is the one of a channel's links a command from teams is for. Of
-// two of its team, the one the channel was made for goes first, then the
-// oldest workspace's; when they are of two accounts and nothing tells which is
-// right, it is neither's, and shared is true. A link with no team stored
-// counts only while it is alone on the channel.
-func commandLink(links []model.SlackChannelLink, teams []string) (link model.SlackWorkspaceLink, found, shared bool) {
-	var own, made []model.SlackChannelLink
-	for _, l := range links {
-		if l.TeamID == "" && len(links) > 1 || !ofTeam(l.SlackWorkspaceLink, teams) {
-			continue
-		}
-		own = append(own, l)
-		if l.AutoCreated {
-			made = append(made, l)
-		}
+// threadTeam is the Slack team a task's thread was posted in, which stays its
+// own when the task moves to a workspace linked elsewhere, or not at all. For
+// a thread saved without one it is the team of the workspace's link, if that
+// is to the thread's channel, and else not known.
+func threadTeam(thread model.SlackTaskThread, link model.SlackWorkspaceLink) string {
+	if thread.TeamID == "" && link.SlackChannelID == thread.SlackChannelID {
+		return link.TeamID
 	}
-	if len(made) > 0 {
-		own = made
+	return thread.TeamID
+}
+
+// commandLink is the one of a channel's links a command from teams is for:
+// one of its team, or else one that has no team stored. Of several, an
+// archived workspace's goes last, then the one the channel was made for goes
+// first, then the oldest workspace's. When they are of two accounts and
+// nothing tells which is right, it is neither's, and shared is true.
+func commandLink(links []model.SlackChannelLink, teams []string) (link model.SlackWorkspaceLink, found, shared bool) {
+	own := slackLinksWhere(links, func(l model.SlackChannelLink) bool { return l.TeamID != "" && slices.Contains(teams, l.TeamID) })
+	if len(own) == 0 {
+		own = slackLinksWhere(links, func(l model.SlackChannelLink) bool { return l.TeamID == "" })
+	}
+	for _, better := range []func(model.SlackChannelLink) bool{
+		func(l model.SlackChannelLink) bool { return l.ArchivedAt == nil },
+		func(l model.SlackChannelLink) bool { return l.AutoCreated },
+	} {
+		if some := slackLinksWhere(own, better); len(some) > 0 {
+			own = some
+		}
 	}
 	if len(own) == 0 {
 		return link, false, false
 	}
-	for _, l := range own {
-		if l.UserID != own[0].UserID {
-			return link, false, true
-		}
+	if len(slackLinksWhere(own, func(l model.SlackChannelLink) bool { return l.UserID != own[0].UserID })) > 0 {
+		return link, false, true
 	}
 	return own[0].SlackWorkspaceLink, true, false
+}
+
+func slackLinksWhere(links []model.SlackChannelLink, keep func(model.SlackChannelLink) bool) []model.SlackChannelLink {
+	var kept []model.SlackChannelLink
+	for _, l := range links {
+		if keep(l) {
+			kept = append(kept, l)
+		}
+	}
+	return kept
 }
 
 // countsFor reports whether the event counts for link: it names the link's

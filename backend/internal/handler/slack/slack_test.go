@@ -323,8 +323,9 @@ func TestRequestsCarryTheirSlackTeams(t *testing.T) {
 		t.Errorf("a command's teams = %v, want %v", f.ctrl.slashTeams, want)
 	}
 	for payload, want := range map[string][]string{
-		`{"type":"block_actions","team":{"id":"T1"},"enterprise":{"id":"E1"},"actions":[{"action_id":"task_respond:W:T:allow"}]}`: {"T1", "E1"},
-		`{"type":"block_actions","team":null,"enterprise":{"id":"E1"},"actions":[{"action_id":"task_respond:W:T:allow"}]}`:        {"", "E1"},
+		`{"type":"block_actions","team":{"id":"T1"},"enterprise":{"id":"E1"},"actions":[{"action_id":"task_respond:W:T:allow"}]}`:                            {"T1", "E1"},
+		`{"type":"block_actions","team":null,"enterprise":{"id":"E1"},"user":{"id":"U1","team_id":"T1"},"actions":[{"action_id":"task_respond:W:T:allow"}]}`: {"T1", "E1"},
+		`{"type":"block_actions","team":{"id":"T1"},"user":{"id":"U1","team_id":"T9"},"actions":[{"action_id":"task_respond:W:T:allow"}]}`:                   {"T1", ""},
 	} {
 		f.serve(formRequest("/slack/interactions", url.Values{"payload": {payload}}))
 		if got := receive(t, f.ctrl.approvals).Teams; !reflect.DeepEqual(got, want) {

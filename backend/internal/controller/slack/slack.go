@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -202,6 +203,7 @@ func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error 
 		WorkspaceID:    task.WorkspaceID,
 		SlackChannelID: link.SlackChannelID,
 		ThreadTS:       ts,
+		TeamID:         link.TeamID,
 	}); err != nil {
 		zlog.Error().Err(err).Int64("taskID", task.ID).Msg("[slack] failed to upsert task thread")
 	} else {
@@ -500,12 +502,12 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 		return fmt.Errorf("slack: workspace not found: %w", err)
 	}
 
-	token, teamID, botUserID, authedUserID, err := c.slack.ExchangeCode(ctx, code, redirectURI)
+	in, err := c.slack.ExchangeCode(ctx, code, redirectURI)
 	if err != nil {
 		return fmt.Errorf("slack: oauth exchange failed: %w", err)
 	}
 
-	encToken, nonce, err := security.Encrypt(token, c.tokenKey)
+	encToken, nonce, err := security.Encrypt(in.Token, c.tokenKey)
 	if err != nil {
 		return fmt.Errorf("slack: failed to encrypt token: %w", err)
 	}
@@ -516,55 +518,72 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 		link = model.SlackWorkspaceLink{WorkspaceID: workspaceID}
 	}
 
-	moved := link.SlackChannelID != "" && link.TeamID != teamID
+	moved := link.TeamID != in.TeamID
 	link.AccessToken = encToken
 	link.TokenNonce = nonce
-	link.TeamID = teamID
-	link.BotUserID = botUserID
+	link.TeamID = in.TeamID
+	link.EnterpriseID = in.EnterpriseID
+	link.BotUserID = in.BotUserID
 
-	// A link that moves to another team keeps its channel only if no other
-	// account has it there. If one has, the workspace gets a channel made.
-	if moved {
-		claimed, err := c.repo.ClaimSlackWorkspaceLink(ctx, link)
-		if err != nil {
-			return fmt.Errorf("slack: failed to save workspace link: %w", err)
-		}
-		if !claimed {
-			link.SlackChannelID = ""
-		}
+	// The channel it has already is kept, unless the link moves to another
+	// team and another account has the channel there.
+	saved := false
+	err = nil // of a link not there yet
+	switch {
+	case link.SlackChannelID == "":
+	case moved:
+		saved, err = c.repo.ClaimSlackWorkspaceLink(ctx, link)
+	default:
+		saved, err = true, c.repo.UpsertSlackWorkspaceLink(ctx, link)
 	}
-
-	// Auto-create a private channel if not already linked
-	if link.SlackChannelID == "" {
-		channelName := slacksvc.BuildChannelNameFromWorkspace(ws.Name, workspaceID)
-		channelID, err := c.slack.CreatePrivateChannel(ctx, token, channelName)
-		if err != nil {
-			return fmt.Errorf("slack: failed to auto-provision channel: %w", err)
-		}
-		link.SlackChannelID = channelID
-		link.SlackChannelName = channelName
-		link.AutoCreated = true
-
-		// Invite the installing user so they can see the channel
-		if authedUserID != "" {
-			if invErr := c.slack.InviteUsersToChannel(ctx, token, channelID, []string{authedUserID}); invErr != nil {
-				zlog.Warn().Err(invErr).Str("slackUserID", authedUserID).Msg("[slack] failed to invite installing user to channel")
-			}
-		}
-	}
-
-	if err := c.repo.UpsertSlackWorkspaceLink(ctx, link); err != nil {
+	if err != nil {
 		return fmt.Errorf("slack: failed to save workspace link: %w", err)
+	}
+	if !saved {
+		if link, err = c.linkNewChannel(ctx, link, slacksvc.BuildChannelNameFromWorkspace(ws.Name, workspaceID), in); err != nil {
+			return err
+		}
 	}
 	// The callback carries no session: the workspace's owner is named here.
 	e := audit.SuccessFromContext(ctx, audit.WorkspaceSlackConnect)
 	if client, ok := audit.ClientFromContext(ctx); !ok || client.UserID == "" {
 		e = e.Str("user_id", monoflake.ID(ws.UserID).String())
 	}
-	e.Str("workspace_id", monoflake.ID(workspaceID).String()).Str("slack_team_id", teamID).Msg("slack connected")
+	e.Str("workspace_id", monoflake.ID(workspaceID).String()).Str("slack_team_id", in.TeamID).Msg("slack connected")
 
 	zlog.Info().Int64("workspaceID", workspaceID).Str("channel", link.SlackChannelName).Msg("[slack] successfully completed dynamic multi-tenant installation")
 	return nil
+}
+
+// linkNewChannel links the workspace to a private channel made for it. A
+// channel left from an earlier install has the name and is taken again,
+// unless another account has linked it since: then one is made under a name
+// of its own.
+func (c *controller) linkNewChannel(ctx context.Context, link model.SlackWorkspaceLink, name string, in slacksvc.Installation) (model.SlackWorkspaceLink, error) {
+	for _, name := range []string{name, fmt.Sprintf("%s-%d", name, time.Now().Unix()%100000)} {
+		channelID, err := c.slack.CreatePrivateChannel(ctx, in.Token, name)
+		if err != nil {
+			return link, fmt.Errorf("slack: failed to auto-provision channel: %w", err)
+		}
+		link.SlackChannelID = channelID
+		link.SlackChannelName = name
+		link.AutoCreated = true
+		saved, err := c.repo.ClaimSlackWorkspaceLink(ctx, link)
+		if err != nil {
+			return link, fmt.Errorf("slack: failed to save workspace link: %w", err)
+		}
+		if !saved {
+			continue
+		}
+		// Invite the installing user so they can see the channel
+		if in.InstallerID != "" {
+			if err := c.slack.InviteUsersToChannel(ctx, in.Token, channelID, []string{in.InstallerID}); err != nil {
+				zlog.Warn().Err(err).Str("slackUserID", in.InstallerID).Msg("[slack] failed to invite installing user to channel")
+			}
+		}
+		return link, nil
+	}
+	return link, entity.ErrSlackChannelTaken
 }
 
 // ─── Inbound Slack events ──────────────────────────────────────────────────────
@@ -593,9 +612,9 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	if err != nil && !errors.Is(err, base.ErrNotFound) {
 		return fmt.Errorf("slack: failed to read the workspace link: %w", err)
 	}
-	if err != nil || !payload.countsFor(link) {
+	if link.TeamID = threadTeam(thread, link); !payload.countsFor(link) {
 		zlog.Warn().Int64("workspaceID", thread.WorkspaceID).Str("slackTeamID", payload.TeamID).
-			Msg("[slack] ignoring a mention from a slack team the workspace is not linked to")
+			Msg("[slack] ignoring a mention from a slack team the thread is not of")
 		return nil
 	}
 	decryptedToken := ""
