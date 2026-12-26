@@ -381,6 +381,18 @@ describe('sending', () => {
     }
   })
 
+  it('keeps it, saying nothing, when only the session ended', async () => {
+    const waiting = held()
+    post.mockReturnValueOnce(waiting.answer)
+    queue.enqueue({ text: 'mine' })
+    const sent = sendNext([])
+    await nextTick()
+    forgetPersonState()
+    waiting.reject(new Error('signed out'))
+    expect(await sent).toEqual({})
+    expect(texts()).toEqual(['mine'])
+  })
+
   it('does not send for somebody else what was being looked up', async () => {
     post.mockRejectedValueOnce(new Error('no answer'))
     queue.enqueue({ text: 'mine' })
@@ -454,31 +466,46 @@ describe('a message another tab is sending', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it('is on its way here too, and taken for given up on once its answer is overdue', () => {
-    theirs({ sentAt: Date.now() })
+  it('is on its way here too, and up to this one once its answer is overdue', () => {
+    const onOverdue = vi.fn(() => queue.next().item.text)
+    queue = useQueuedMessages({ target: () => TASK_A, storage, onOverdue })
+    theirs({ overdueAt: Date.now() + 40000 })
     tell()
     expect(underWay()).toEqual([true])
     expect(queue.next()).toBeNull()
+    vi.advanceTimersByTime(39999)
+    expect(onOverdue).not.toHaveBeenCalled()
 
-    vi.advanceTimersByTime(40000)
+    vi.advanceTimersByTime(1)
     expect(underWay()).toEqual([false])
-    expect(queue.next().item.text).toBe('first')
-    expect(vi.getTimerCount()).toBe(0)
+    expect(onOverdue).toHaveReturnedWith('first')
+    vi.advanceTimersByTime(100000)
+    expect(onOverdue).toHaveBeenCalledOnce()
+  })
+
+  // As long as respondToTask gives it.
+  it('is given longer the more there is to upload', async () => {
+    const item = queue.put(TASK_A, { text: 'now', atts: [{ filename: 'a', data: 'x'.repeat(1000000) }] })
+    queue.send(item, TASK_A, { post: () => new Promise(() => {}), messages: [] })
+    expect(stored()[0].overdueAt - Date.now()).toBeGreaterThan(130000)
   })
 
   it('is free again as soon as that tab says it failed', () => {
-    theirs({ sentAt: Date.now() })
+    theirs({ overdueAt: Date.now() + 40000 })
     tell()
     theirs({})
     tell()
     expect(underWay()).toEqual([false])
   })
 
-  it('is left for the next page when this one is closed', async () => {
+  it('is left for the next page when this one is closed, wherever it was by then', async () => {
+    const scope = effectScope()
+    queue = scope.run(() => useQueuedMessages({ target: () => TASK_A, storage }))
     const item = queue.put(TASK_A, { text: 'now' })
     queue.send(item, TASK_A, { post: () => new Promise(() => {}), messages: [] })
     await nextTick()
-    expect(stored()[0]).toMatchObject({ direct: true, sentAt: Date.now() })
+    expect(stored()[0]).toMatchObject({ direct: true, overdueAt: expect.any(Number) })
+    scope.stop()
     window.dispatchEvent(new Event('pagehide'))
     expect(stored()[0]).toEqual({ id: item.id, key: item.key, text: 'now', atts: [], tried: true, alike: 0 })
   })
@@ -610,9 +637,14 @@ describe('a storage that will not cooperate', () => {
     }
     const page = useQueuedMessages({ target: () => TASK_A, storage: small })
     const kept = () => (JSON.parse(small.getItem(KEY_A)) ?? []).map((m) => m.text)
-    page.enqueue({ text: 'first' })
-    page.enqueue({ text: 'big', atts: [{ filename: 'a', data: 'x'.repeat(300) }] })
+    page.enqueue({ text: 'first', atts: [{ filename: 'a', data: 'x'.repeat(100) }] })
+    page.enqueue({ text: 'as big', atts: [{ filename: 'b', data: 'x'.repeat(99) }] })
+    // Which was stored alone before, and outlives a reload as it did.
     expect(kept()).toEqual(['first'])
+    page.enqueue({ text: 'big', atts: [{ filename: 'c', data: 'x'.repeat(300) }] })
+    expect(kept()).toEqual(['first'])
+    page.remove(page.queued.value[0].id)
+    expect(kept()).toEqual(['as big'])
     page.remove(page.queued.value[0].id)
     expect(kept()).toEqual([])
     expect(page.queued.value.map((m) => m.text)).toEqual(['big'])

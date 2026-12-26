@@ -46,15 +46,19 @@ export function queueStorageKey(workspaceId, taskId) {
   return `${KEY_PREFIX}:${workspaceId}:${taskId}`;
 }
 
-/** The messages on their way from this tab, by key, with the queue each is in. */
+/** The messages on their way from this tab, by key, with what gives each up. */
 const sending = reactive(new Map());
+// What this tab was sending is for the next one to look after, whichever page
+// it was on.
+globalThis.addEventListener?.('pagehide', () => sending.forEach((giveUp) => giveUp()));
 
-// How long another tab's send is taken to be on its way: as long as one waits
-// for its answer. Past it, that tab crashed: one closed says so.
-const SENT_FOR_MS = 35000;
+// Until when another tab's send is taken to be on its way: a little longer than
+// respondToTask waits for the answer, which is 30 seconds and one more for every
+// 10 kB. Past it, that tab crashed: one closed says so.
+const overdueAt = (item) => Date.now() + 35000 + JSON.stringify(item).length / 10;
 
 // No longer on its way, and queued like any other.
-const LANDED = { direct: undefined, sentAt: undefined };
+const LANDED = { direct: undefined, overdueAt: undefined };
 
 // What the server will refuse again however often it is sent: malformed, too
 // large, not valid.
@@ -112,8 +116,9 @@ function arrived(item, messages) {
  * @param {object} deps
  * @param {() => {workspaceId?: string, taskId?: string}} deps.target
  * @param {Storage} [deps.storage]
+ * @param {() => void} [deps.onOverdue]  another tab's send never ended
  */
-export function useQueuedMessages({ target, storage = globalThis.localStorage }) {
+export function useQueuedMessages({ target, storage = globalThis.localStorage, onOverdue }) {
   const queued = ref([]);
   let loadedTarget = {};
   let loadedKey = null;
@@ -154,9 +159,15 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
     }
     if (items.length === 0) unsaved.delete(key);
     else unsaved.set(key, items);
-    // The files are what does not fit: the rest still outlives a reload. Never
+    if (signedOutElsewhere) return;
+    // What does fit still outlives a reload, the largest left out first. Never
     // the copy from before, which would bring back what was edited or deleted.
-    if (!signedOutElsewhere && !store(key, items.filter((m) => m.atts.length === 0))) store(key, []);
+    const size = (m) => JSON.stringify(m).length;
+    let fits = items;
+    do {
+      const largest = fits.reduce((a, b) => (size(b) >= size(a) ? b : a), fits[0]);
+      fits = fits.filter((m) => m !== largest);
+    } while (!store(key, fits) && fits.length > 0);
   }
 
   /** Change a queue as it is now: another tab, or the last person's sign-out, may have been at it. */
@@ -173,18 +184,24 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
   const without = (key) => (items) => (items.some((m) => m.key === key) ? items.filter((m) => m.key !== key) : items);
   const patch = (key, fields) => (items) => (items.some((m) => m.key === key) ? items.map((m) => (m.key === key ? { ...m, ...fields } : m)) : items);
 
-  // Looks again once what another tab is sending should have been answered.
+  // Looks again once what another tab is sending is overdue.
   const now = ref(0);
   let timer;
   function show(items) {
     queued.value = items;
     now.value = Date.now();
     clearTimeout(timer);
-    if (items.some((m) => now.value - m.sentAt < SENT_FOR_MS)) timer = setTimeout(() => show(queued.value), SENT_FOR_MS);
+    const next = Math.min(...items.map((m) => m.overdueAt).filter((at) => at > now.value));
+    if (next < Infinity) {
+      timer = setTimeout(() => {
+        show(queued.value);
+        onOverdue?.();
+      }, next - now.value);
+    }
   }
 
   /** Whether a message is on its way, from this tab or another. */
-  const underWay = (m) => sending.has(m.key) || now.value - m.sentAt < SENT_FOR_MS;
+  const underWay = (m) => sending.has(m.key) || now.value < m.overdueAt;
 
   function load() {
     loadedTarget = target();
@@ -203,17 +220,13 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
 
   const refresh = (key) => { if (key === loadedKey) show(read(key)); };
   const onStorage = (event) => { if (event.key) refresh(event.key); };
-  // What this page was sending is for the next one to look after.
-  const onPageHide = () => sending.forEach((queue, key) => update(queue, patch(key, LANDED)));
   listeners.add(refresh);
   globalThis.addEventListener('storage', onStorage);
-  globalThis.addEventListener('pagehide', onPageHide);
   if (getCurrentScope()) {
     onScopeDispose(() => {
       clearTimeout(timer);
       listeners.delete(refresh);
       globalThis.removeEventListener('storage', onStorage);
-      globalThis.removeEventListener('pagehide', onPageHide);
     });
   }
 
@@ -320,7 +333,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
     const key = queueStorageKey(to.workspaceId, to.taskId);
     const writer = personEpoch();
     const left = () => writer !== personEpoch();
-    sending.set(item.key, key);
+    sending.set(item.key, () => update(key, patch(item.key, LANDED)));
     try {
       let thread = messages;
       if (item.tried) {
@@ -338,7 +351,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
       // Another tab has sent it, or it was deleted there.
       if (!has(key, item)) return {};
       // Kept before it goes: the tab may be closed before the answer.
-      update(key, patch(item.key, { tried: true, sentAt: Date.now(), alike: thread && alike(item, thread) }));
+      update(key, patch(item.key, { tried: true, overdueAt: overdueAt(item), alike: thread && alike(item, thread) }));
       const { task } = await post(to, item);
       update(key, without(item.key));
       return left() ? {} : { task };

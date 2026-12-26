@@ -181,8 +181,9 @@ export async function forgetPerson({ signedOut = false, userId, env = defaultEnv
   signedOutHere ||= signedOut
   forgetStorage(env, { gone: signedOut })
   attempt(() => {
-    env.storage.removeItem(SIGNED_IN_KEY)
+    // The other tabs read the owner when they are told of the second.
     if (signedOut) env.storage.removeItem(OWNER_KEY)
+    env.storage.removeItem(SIGNED_IN_KEY)
   })
   await Promise.all([
     forgetWorkerCaches(env),
@@ -209,6 +210,9 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   const takenOver = shown !== null && shown !== person
   if (takenOver) forgetPersonState({ gone: !!owner && owner !== person })
   if (owner !== person) {
+    // Whose they are is not known, unless this tab has shown the same person
+    // all along in a browser that refuses storage.
+    if (shown !== person) forgetUnsaved()
     if (owner) {
       forgetStorage(env, { gone: true })
       if (!takenOver) forgetInParts({ gone: true })

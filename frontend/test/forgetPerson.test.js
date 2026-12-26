@@ -140,6 +140,32 @@ describe('forgetPerson', () => {
     expect(countUnsent(null)).toBe(0)
   })
 
+  it('has told the other tabs whose it was no longer by the time it tells them of a sign-out', async () => {
+    localStorage.setItem(OWNER_KEY, 'alice')
+    localStorage.setItem(SIGNED_IN_KEY, 'alice')
+    const order = []
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation((key) => { order.push(key) })
+    await forgetPerson({ signedOut: true, env: world().env })
+    remove.mockRestore()
+    expect(order.indexOf(OWNER_KEY)).toBeLessThan(order.indexOf(SIGNED_IN_KEY))
+  })
+
+  // Their session ended here, and they signed out in another tab since: nothing
+  // says whose the unsent ones in memory are.
+  it('drops what storage would not take when somebody signs in and nobody was known', async () => {
+    const env = world().env
+    await noteSignedIn({ id: 'alice' }, { env })
+    localStorage.removeItem(OWNER_KEY)
+    useQueuedMessages({ target: () => ({ workspaceId: 'w1', taskId: 't1' }), storage: null }).enqueue({ text: 'too big' })
+    await noteSignedIn({ id: 'alice' }, { env })
+    expect(countUnsent()).toBe(1)
+
+    await forgetPerson({ env })
+    localStorage.removeItem(OWNER_KEY)
+    await noteSignedIn({ id: 'bob' }, { env })
+    expect(countUnsent()).toBe(0)
+  })
+
   it('counts those storage would not take, once, and deletes them with the rest', async () => {
     const target = () => ({ workspaceId: 'w1', taskId: 't1' })
     useQueuedMessages({ target, storage: null }).enqueue({ text: 'too big' })

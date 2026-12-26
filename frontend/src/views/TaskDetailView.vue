@@ -1332,6 +1332,7 @@ const {
   send: sendMessage,
 } = useQueuedMessages({
   target: () => ({ workspaceId: workspaceId.value, taskId: taskId.value }),
+  onOverdue: () => { if (!agentWorking.value) sendNextQueued(); },
 });
 
 // Which queued message is being rewritten, and what it currently says. Held

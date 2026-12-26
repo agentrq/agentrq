@@ -770,6 +770,25 @@ describe('when the turn ends', () => {
     expect(text()).toContain('Not accepted · Edit it, or Send Now tries again')
   })
 
+  // Another tab was sending it, and crashed: this one's to send.
+  it('sends what another tab never finished sending, once the agent is free', async () => {
+    const key = 'agentrq:queued:ws1:t1'
+    const left = (id) => {
+      localStorage.setItem(key, JSON.stringify([{ id, key: `k${id}`, text: `left ${id}`, atts: [], overdueAt: Date.now() + 50 }]))
+      window.dispatchEvent(new StorageEvent('storage', { key }))
+      return new Promise((resolve) => { setTimeout(resolve, 100) })
+    }
+    const { endTheTurn } = await mount()
+    await left(1)
+    expect(respondToTask).not.toHaveBeenCalled()
+
+    await endTheTurn()
+    respondToTask.mockClear()
+    await left(2)
+    await settle()
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['left 2'])
+  })
+
   it('closes the box of one deleted in another tab', async () => {
     const { send, click, buttonsSaying } = await mount()
     await send('first thought')
