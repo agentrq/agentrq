@@ -146,7 +146,7 @@ func streams(workspace int64) []string {
 // it, and leaves the others open.
 func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 	g := &gate{}
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s := Start(t, Options{AddOns: keeping(g.addOn())})
 	s.AddUser(alice, "Alice")
 	s.AddWorkspace(api, alice, "api")
 	s.AddWorkspace(web, alice, "web")
@@ -306,7 +306,7 @@ func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 // An open event stream is closed once the add-on says no.
 func TestAnOpenStreamIsClosedOnANo(t *testing.T) {
 	g := &gate{}
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s := Start(t, Options{AddOns: keeping(g.addOn())})
 	s.AddUser(alice, "Alice")
 	s.AddWorkspace(api, alice, "api")
 	srv := httptest.NewServer(s)
@@ -391,7 +391,7 @@ func (s *Server) created(userID int64, path, body string) string {
 // the check is asked only about the object a path names first.
 func TestARefusedObjectIsNotReachedThroughAnother(t *testing.T) {
 	g := &gate{}
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s := Start(t, Options{AddOns: keeping(g.addOn())})
 	s.AddUser(alice, "Alice")
 	s.AddWorkspace(api, alice, "api")
 	s.AddWorkspace(web, alice, "web")
@@ -448,7 +448,7 @@ func TestARefusedObjectIsNotReachedThroughAnother(t *testing.T) {
 func TestARefusedObjectIsAnsweredAsOneThatIsNotThere(t *testing.T) {
 	const bob, his, nobodys = 5002, 7003, 987654321
 	g := &gate{}
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s := Start(t, Options{AddOns: keeping(g.addOn())})
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
 	s.AddWorkspace(api, alice, "api")
@@ -560,11 +560,11 @@ func TestRootPaysNothingForTheCheck(t *testing.T) {
 	paths := []string{"/workspaces/" + b62(api), "/skills/tdd", "/sessions/" + b62(sessionID), "/sessions/" + b62(sessionID) + "/terminal"}
 	reads := func(t *testing.T, o Options) map[string]int64 {
 		s := Start(t, o)
-		s.must(s.db.Create(&model.User{ID: alice, Name: "Root", Email: rootaccount.Email}).Error)
-		s.AddWorkspace(api, alice, "api")
-		s.addTerminal(alice)
-		s.must(s.db.Create(&model.Skill{ID: 77, UserID: alice, Name: "tdd"}).Error)
-		token, err := s.tokens.CreateToken(b62(alice), rootaccount.Email, "", "")
+		s.AddUser(addon.RootAccountID, "Root")
+		s.AddWorkspace(api, addon.RootAccountID, "api")
+		s.addTerminal(addon.RootAccountID)
+		s.must(s.db.Create(&model.Skill{ID: 77, UserID: addon.RootAccountID, Name: "tdd"}).Error)
+		token, err := s.tokens.CreateToken(b62(addon.RootAccountID), rootaccount.Email, "", "")
 		s.must(err)
 		// The least of many tries: the server's own work reads as well.
 		count := func(path string) int64 {
@@ -592,8 +592,8 @@ func TestRootPaysNothingForTheCheck(t *testing.T) {
 	}
 	g := &gate{no: func(addon.AuthzRequest) bool { return true }}
 	var without, with map[string]int64
-	t.Run("without", func(t *testing.T) { without = reads(t, Options{}) })
-	t.Run("with", func(t *testing.T) { with = reads(t, Options{AddOns: []addon.AddOn{g.addOn()}}) })
+	t.Run("without", func(t *testing.T) { without = reads(t, Options{AddOns: keeping()}) })
+	t.Run("with", func(t *testing.T) { with = reads(t, Options{AddOns: keeping(g.addOn())}) })
 	if !maps.Equal(with, without) {
 		t.Errorf("root's reads with the add-on %v, without %v", with, without)
 	}
