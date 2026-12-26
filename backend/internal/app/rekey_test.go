@@ -14,6 +14,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gorm.io/gorm/schema"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/rekey"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
 
@@ -122,17 +125,33 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			oidc := model.AppAdminOIDC{ID: 1}
 			oidc.ClientSecret, oidc.Nonce = seal("oidc")
 			db := cfg.DB.Conn(ctx)
-			for _, row := range []any{&link, &conn, &oidc, &model.HookRegistration{ID: 1, Name: "h", Inputs: hookInputs, Routes: "{}"}, &vaultItem{ID: 1, Secret: vaulted}} {
+			// An agent that keeps running throughout.
+			agent := model.Session{ID: 1, UserID: 1, MachineID: 1, WorkspaceID: 1, Status: "running", TokenKey: newStartAgain(cfg, nil).tokenKey()}
+			for _, row := range []any{&link, &conn, &oidc, &model.HookRegistration{ID: 1, Name: "h", Inputs: hookInputs, Routes: "{}"}, &vaultItem{ID: 1, Secret: vaulted}, &agent} {
 				if err := db.Create(row).Error; err != nil {
 					t.Fatal(err)
 				}
 			}
 			cfg.DB.Close(ctx)
+			// Its secret is the same one, so no start is to start it again.
+			keepsRunning := func(cfg Config) {
+				t.Helper()
+				key := newStartAgain(cfg, nil).tokenKey()
+				stale, err := base.New(cfg.DB).StaleSessions(ctx, 1, 1, key, time.Time{})
+				var got model.Session
+				if err == nil {
+					err = cfg.DB.Conn(ctx).First(&got, 1).Error
+				}
+				if err != nil || len(stale) != 0 || got.TokenKey != key || got.Status != "running" {
+					t.Errorf("the agent is to start again: %d stale, status %q, its key is the server's: %v, %v", len(stale), got.Status, got.TokenKey == key, err)
+				}
+			}
 
 			// Both keys: the server reads what the old one wrote, and writes
 			// with the new one.
 			keys(next, old)
 			cfg = load()
+			keepsRunning(cfg)
 			save(cfg, "false")
 			cfg.DB.Close(ctx)
 
@@ -166,6 +185,7 @@ func TestRekeyMovesAServerToANewKey(t *testing.T) {
 			// The new key alone.
 			keys(next, "")
 			cfg = load()
+			keepsRunning(cfg)
 			db = cfg.DB.Conn(ctx)
 			opened := func(val, nonce, want string) {
 				t.Helper()
@@ -395,6 +415,8 @@ var plainColumns = map[string]string{
 	"hook_delivery_keys.dedup_key":      "an id a request carries, or a hash of it",
 	"hook_registrations.token_hash":     "a bcrypt hash",
 	"machines.token_hash":               "a bcrypt hash",
+	"messages.client_key":               "a random id the page gives a message, not a secret",
+	"sessions.token_key":                "a fingerprint, made again at the next start",
 	"telemetry_aggregations.period_key": "a date",
 }
 
@@ -512,7 +534,8 @@ func TestEveryEncryptionIsKnown(t *testing.T) {
 }
 
 // Whatever is given the key is given the other one too, or it could not read
-// what that one wrote.
+// what that one wrote. A fingerprint is never read back: one made with a former
+// key is made again at the next start.
 func TestTheOtherKeyGoesWhereTheKeyGoes(t *testing.T) {
 	var key, other []string
 	files := token.NewFileSet()
@@ -529,6 +552,11 @@ func TestTheOtherKeyGoesWhereTheKeyGoes(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if fun := types.ExprString(call.Fun); fun == "security.SecretFingerprint" || fun == "keepTokenKeys" {
+					return false
+				}
+			}
 			if sel, ok := n.(*ast.SelectorExpr); ok {
 				switch sel.Sel.Name {
 				case "SecretsEncryptionKey":
