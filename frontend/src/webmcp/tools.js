@@ -306,11 +306,19 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         "Give a workspace a new id, which revokes every MCP token issued for it. Only for a token " +
         'that leaked: every agent connected with one stops working until it is started again, and the ' +
         'links to the workspace and its tasks change. Its MCP URL stays the same.',
-      properties: { workspaceId: WORKSPACE_ID },
+      properties: {
+        workspaceId: WORKSPACE_ID,
+        skipUncopiedFiles: {
+          type: 'boolean',
+          description:
+            'Reset even if some attached files cannot be copied to the new id: their links stop working. ' +
+            'Only after a reset was refused for that and the user agrees to lose them.',
+        },
+      },
       required: ['workspaceId'],
       destructive: true,
       screen: after((a, r) => (r?.id ? `/workspaces/${seg(r.id)}` : settingsPage('danger')(a))),
-      run: ({ workspaceId }) => api.resetWorkspaceId(workspaceId),
+      run: ({ workspaceId, skipUncopiedFiles = false }) => api.resetWorkspaceId(workspaceId, { skipUncopiedFiles }),
     }),
     tool({
       name: 'forkWorkspace',

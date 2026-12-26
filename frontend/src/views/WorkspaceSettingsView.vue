@@ -615,7 +615,17 @@
       :message="`Give '${workspace?.name}' a new ID? Do this only if its MCP token has been compromised. Every token issued for it is revoked: a running agent stops working until you start it again, and links to this workspace and its tasks change too.`"
       confirmLabel="Reset ID"
       @close="showResetIdConfirm = false"
-      @confirm="doResetId"
+      @confirm="doResetId(false)"
+    />
+    <!-- A file the storage will not hand over must not keep a leaked token
+         alive, so the reset can leave it behind. -->
+    <DeleteModal
+      :show="skipFilesFor === workspaceId"
+      title="Some Files Could Not Be Copied"
+      message="Nothing was changed, so you can try again later. Resetting anyway leaves those files behind: their links stop working, and every MCP token issued for this workspace is revoked."
+      confirmLabel="Reset anyway"
+      @close="skipFilesFor = ''"
+      @confirm="doResetId(true)"
     />
     <DeleteModal
       :show="showDeleteConfirm"
@@ -753,6 +763,9 @@ const iconError = ref('');
 const showArchiveConfirm = ref(false);
 const showDeleteConfirm = ref(false);
 const showResetIdConfirm = ref(false);
+// The workspace whose reset was refused over files. The page may show another
+// by the time the answer arrives, which must not be the one reset.
+const skipFilesFor = ref('');
 const slackConfig = ref(null);
 
 const browserLanguageLabel = `Use Browser Language (${browserLanguageName()})`;
@@ -1133,16 +1146,20 @@ async function doDelete() {
   }
 }
 
-async function doResetId() {
+async function doResetId(skipUncopiedFiles) {
   showResetIdConfirm.value = false;
+  skipFilesFor.value = '';
+  const asked = workspaceId.value;
   try {
-    const { id } = await resetWorkspaceId(workspaceId.value);
+    const { id } = await resetWorkspaceId(asked, { skipUncopiedFiles });
     // Its tasks are kept under the old id, which no longer exists.
-    await clearWorkspaceData(sharedCache(), workspaceId.value);
+    await clearWorkspaceData(sharedCache(), asked);
     notifySuccess("Workspace ID reset. Start its agent again.");
     router.replace(`/workspaces/${id}`);
   } catch (err) {
-    notifyError("Reset failed: " + err.message);
+    // 409 is a file that could not be copied.
+    if (err.status === 409 && !skipUncopiedFiles) skipFilesFor.value = asked;
+    else notifyError("Reset failed: " + err.message);
   }
 }
 

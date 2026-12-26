@@ -38,6 +38,8 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
 		{"Slack not authorized", entity.ErrSlackNotAuthorized, http.StatusConflict, entity.ErrSlackNotAuthorized.Error()},
+		// The cause is the storage's own, and stays in the log.
+		{"files not copied", fmt.Errorf("%w: %w", entity.ErrFilesNotCopied, errors.New("s3: access denied")), http.StatusConflict, entity.ErrFilesNotCopied.Error()},
 		{"rate limited", errors.New("rate limit exceeded"), http.StatusTooManyRequests, "rate limit exceeded"},
 		// An add-on host read answers as the server's own error would have.
 		{"an add-on host's not found", fmt.Errorf("read: %w", addon.ErrNotFound), http.StatusNotFound, "not found"},

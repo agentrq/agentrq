@@ -1411,7 +1411,7 @@ func (h *handler) resetWorkspaceID() fiber.Handler {
 		for _, id := range rs.ForkIDs {
 			h.mcpManager.Remove(id)
 		}
-		auditOK(c, audit.WorkspaceIDReset).Str("workspace_id", c.Params("id")).Int("forks", len(rs.ForkIDs)).Msg("workspace id reset")
+		auditOK(c, audit.WorkspaceIDReset).Str("workspace_id", c.Params("id")).Int("forks", len(rs.ForkIDs)).Bool("skip_uncopied_files", rq.SkipUncopiedFiles).Msg("workspace id reset")
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromResetWorkspaceIDResponseEntityToHTTPResponse(rs))
 	}

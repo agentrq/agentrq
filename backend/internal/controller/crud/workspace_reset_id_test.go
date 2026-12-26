@@ -194,7 +194,7 @@ func TestResetWorkspaceID_AFileThatCannotBeCopiedRemovesTheCopies(t *testing.T) 
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 3, "a2"), fileBase64).Return(errStorage)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 2, "a1")).Return(nil)
 
-	if _, err := e.reset(); !errors.Is(err, errStorage) {
+	if _, err := e.reset(); !errors.Is(err, errStorage) || !errors.Is(err, entity.ErrFilesNotCopied) {
 		t.Fatalf("the reset returned %v, want %v", err, errStorage)
 	}
 	e.expectNoEvent(t)
@@ -307,7 +307,7 @@ func TestResetWorkspaceID_ARealRefusalStopsTheReset(t *testing.T) {
 			e := refusedReset(t)
 			probe(e)
 			e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 2, "a1")).Return(nil)
-			if _, err := e.reset(); !errors.Is(err, s3.ErrAccessDenied) {
+			if _, err := e.reset(); !errors.Is(err, s3.ErrAccessDenied) || !errors.Is(err, entity.ErrFilesNotCopied) {
 				t.Fatalf("the reset returned %v, want %v", err, s3.ErrAccessDenied)
 			}
 			e.expectNoEvent(t)
@@ -325,6 +325,9 @@ func TestResetWorkspaceID_AMadeUpIDIsNotRead(t *testing.T) {
 	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(atts, nil)
 	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(atts, nil)
 
+	if _, err := e.reset(); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
 }
 
 // Entries under one id share a file, copied once with the type of the first.
@@ -342,5 +345,44 @@ func TestResetWorkspaceID_CopiesAFileOnce(t *testing.T) {
 	e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil)
 	if _, err := e.reset(); err != nil {
 		t.Fatalf("reset: %v", err)
+	}
+}
+
+// A refused write is not a missing file: the reset stops without a probe.
+func TestResetWorkspaceID_ARefusedWriteStopsTheReset(t *testing.T) {
+	e := newResetEnv(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
+	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(s3.ErrAccessDenied)
+
+	if _, err := e.reset(); !errors.Is(err, s3.ErrAccessDenied) || !errors.Is(err, entity.ErrFilesNotCopied) {
+		t.Fatalf("the reset returned %v", err)
+	}
+	e.expectNoEvent(t)
+}
+
+// Asked to, a reset leaves behind the files it cannot copy, whatever stops
+// each: their originals are kept, and no probe is made.
+func TestResetWorkspaceID_SkipsTheFilesThatCannotBeCopied(t *testing.T) {
+	e := newResetEnv(t)
+	atts := []model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}, {TaskID: 4, ID: "a3"}, {TaskID: 5, ID: "a4"}}
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(atts, nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil, s3.ErrAccessDenied)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(nil, errStorage)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 4, "a3")).Return(fileData, nil)
+	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 4, "a3"), fileBase64).Return(errStorage)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 5, "a4")).Return(fileData, nil)
+	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 5, "a4"), fileBase64).Return(nil)
+	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(atts, nil)
+	e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 5, "a4")).Return(nil)
+
+	rs, err := e.controller.ResetWorkspaceID(context.Background(),
+		entity.ResetWorkspaceIDRequest{ID: resetOldID, UserID: testUserIDStr, SkipUncopiedFiles: true})
+	if err != nil || rs.ID != resetNewID {
+		t.Fatalf("the reset returned %+v, %v", rs, err)
 	}
 }

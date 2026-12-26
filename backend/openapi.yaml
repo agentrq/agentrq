@@ -631,6 +631,19 @@ paths:
         files move to the new id, so the links to it and its tasks change. Its
         MCP URL does not. A running agent must be started again, to get a new
         token.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                skipUncopiedFiles:
+                  type: boolean
+                  description: |
+                    Reset even when some attachment files cannot be copied to
+                    the new id. They are left behind and their links stop
+                    working.
       responses:
         '200':
           description: The new id
@@ -641,6 +654,10 @@ paths:
                 properties:
                   id: { type: string }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: >
+            Some attachment files could not be copied, so nothing was changed.
+            Try again, or send skipUncopiedFiles.
 
   /stats:
     get:
