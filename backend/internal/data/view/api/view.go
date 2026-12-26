@@ -99,6 +99,10 @@ type (
 		Name string `json:"name"`
 	}
 
+	ResetWorkspaceIDRequest struct {
+		SkipUncopiedFiles bool `json:"skipUncopiedFiles"`
+	}
+
 	MergeForkRequest struct {
 		DeleteFolder bool `json:"deleteFolder"`
 	}

@@ -9,10 +9,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, reactive } from 'vue'
 import { createPinia } from 'pinia'
 
-const route = { params: { id: 'w1' }, query: { tab: 'danger' } }
+const route = reactive({ params: { id: 'w1' }, query: { tab: 'danger' } })
 const push = vi.fn()
 const replace = vi.fn()
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push, replace }) }))
@@ -61,6 +61,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   localStorage.clear()
   vi.clearAllMocks()
+  route.params.id = 'w1'
   useToasts().toasts.value.splice(0)
 })
 afterEach(() => app?.unmount())
@@ -91,7 +92,7 @@ describe('resetting a workspace id', () => {
     await settle()
     button(dialog(), 'Reset ID').click()
     await settle()
-    expect(resetWorkspaceId).toHaveBeenCalledWith('w1')
+    expect(resetWorkspaceId).toHaveBeenCalledWith('w1', { skipUncopiedFiles: false })
     expect(replace).toHaveBeenCalledWith('/workspaces/w2')
     expect(toasts()).toContain('success: Workspace ID reset. Start its agent again.')
   })
@@ -104,6 +105,78 @@ describe('resetting a workspace id', () => {
     button(dialog(), 'Reset ID').click()
     await settle()
     expect(replace).not.toHaveBeenCalled()
-    expect(toasts()).toContain('error: Reset failed: not found')
+    expect(toasts()).toContain("error: Reset of 'ops' failed: not found")
+  })
+
+  const refused = () => Object.assign(new Error('some attached files could not be copied to a new ID'), { status: 409 })
+  const anyway = () => [...document.body.querySelectorAll('h3')].find((n) => text(n) === 'Some Files Could Not Be Copied')?.closest('div.fixed')
+  const reset = async (el) => {
+    button(el.querySelector('[data-test=reset-id-card]'), 'Reset ID').click()
+    await settle()
+    button(dialog(), 'Reset ID').click()
+    await settle()
+  }
+
+  it('offers to reset without the files that could not be copied', async () => {
+    resetWorkspaceId.mockRejectedValueOnce(refused()).mockResolvedValue({ id: 'w2' })
+    const el = await mount()
+    await reset(el)
+    expect(text(anyway())).toMatch(/Nothing was changed.*Resetting anyway revokes every MCP token and leaves those files out/)
+    button(anyway(), 'Reset anyway').click()
+    await settle()
+    expect(resetWorkspaceId).toHaveBeenLastCalledWith('w1', { skipUncopiedFiles: true })
+    expect(replace).toHaveBeenCalledWith('/workspaces/w2')
+  })
+
+  it('leaves the workspace alone when that is declined', async () => {
+    resetWorkspaceId.mockRejectedValue(refused())
+    const el = await mount()
+    await reset(el)
+    button(anyway(), 'Cancel').click()
+    await settle()
+    expect(anyway()).toBeUndefined()
+    expect(resetWorkspaceId).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not offer it on another workspace the page moved to meanwhile', async () => {
+    let refuse
+    resetWorkspaceId.mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    const el = await mount()
+    await reset(el)
+    route.params.id = 'w3'
+    await settle()
+    refuse(refused())
+    await settle()
+    expect(anyway()).toBeUndefined()
+    expect(toasts()).toEqual(["error: Reset of 'ops' failed: some attached files could not be copied to a new ID"])
+    route.params.id = 'w1'
+    await settle()
+    expect(anyway()).toBeUndefined()
+  })
+
+  it('waits for the answer, and leaves the page where it has moved to', async () => {
+    let answer
+    resetWorkspaceId.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const el = await mount()
+    const card = el.querySelector('[data-test=reset-id-card]')
+    await reset(el)
+    expect(button(card, 'Resetting…').disabled).toBe(true)
+    route.params.id = 'w3'
+    await settle()
+    expect(button(el.querySelector('[data-test=reset-id-card]'), 'Reset ID').disabled).toBe(false)
+    answer({ id: 'w2' })
+    await settle()
+    expect(replace).not.toHaveBeenCalled()
+    expect(toasts()).toContain('success: Workspace ID reset. Start its agent again.')
+  })
+
+  it('says why when the reset without them fails too', async () => {
+    resetWorkspaceId.mockRejectedValue(refused())
+    const el = await mount()
+    await reset(el)
+    button(anyway(), 'Reset anyway').click()
+    await settle()
+    expect(anyway()).toBeUndefined()
+    expect(toasts()).toContain("error: Reset of 'ops' failed: some attached files could not be copied to a new ID")
   })
 })
