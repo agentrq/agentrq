@@ -8,7 +8,6 @@ import { effectScope, ref, nextTick } from 'vue'
 import {
   countUnsaved,
   forgetUnsaved,
-  storeNoMore,
   queueStorageKey,
   useQueuedMessages,
 } from '../src/composables/useQueuedMessages'
@@ -330,6 +329,8 @@ describe('sending', () => {
     queue.enqueue({ text: 'first' })
     const sent = sendNext([])
     queue.settle(TASK_A, [human('first', { clientKey: queue.queued.value[0].key })])
+    window.dispatchEvent(new Event('pagehide'))
+    expect(storage.data.size).toBe(0)
     reject(new Error('no answer'))
     expect(await sent).toEqual({})
   })
@@ -484,8 +485,8 @@ describe('a message another tab is sending', () => {
   })
 
   // As long as respondToTask gives it.
-  it('is given longer the more there is to upload', async () => {
-    const item = queue.put(TASK_A, { text: 'now', atts: [{ filename: 'a', data: 'x'.repeat(1000000) }] })
+  it('is given longer the more bytes there are to upload', async () => {
+    const item = queue.put(TASK_A, { text: '字'.repeat(333333) })
     queue.send(item, TASK_A, { post: () => new Promise(() => {}), messages: [] })
     expect(stored()[0].overdueAt - Date.now()).toBeGreaterThan(130000)
   })
@@ -648,22 +649,27 @@ describe('a storage that will not cooperate', () => {
     page.remove(page.queued.value[0].id)
     expect(kept()).toEqual([])
     expect(page.queued.value.map((m) => m.text)).toEqual(['big'])
+    page.enqueue({ text: 'after it' })
+    expect(kept()).toEqual(['after it'])
   })
 
-  it('writes and sends nothing for a page being left after its writer signed out elsewhere', async () => {
-    const pageIsGone = storeNoMore()
-    // The next person's first read, while the page is still being left.
-    forgetUnsaved()
-    const item = queue.put(TASK_A, { text: 'was waiting' })
+  it.each([['nobody', null], ['somebody else', 'bob']])('stores and sends nothing of a page whose browser is %s\'s by now', async (_, owner) => {
+    storage.setItem('agentrq:owner', 'alice')
+    const page = useQueuedMessages({ target: () => TASK_A, storage })
+    page.enqueue({ text: 'queued' })
+    expect(texts()).toEqual(['queued'])
+    const { item: next, target: to } = page.next()
+
+    storage.removeItem(KEY_A)
+    if (owner) storage.setItem('agentrq:owner', owner)
+    else storage.removeItem('agentrq:owner')
     const post = vi.fn()
-    expect(await queue.send(item, TASK_A, { post, messages: [] })).toEqual({})
+    const item = page.put(TASK_A, { text: 'was waiting' })
+    expect(await page.send(item, TASK_A, { post, messages: [] })).toEqual({})
+    expect(await page.send(next, to, { post, messages: [] })).toEqual({})
     expect(post).not.toHaveBeenCalled()
-    expect(storage.data.size).toBe(0)
-    expect(countUnsaved()).toBe(1)
-    pageIsGone()
+    expect(storage.getItem(KEY_A)).toBeNull()
     expect(countUnsaved()).toBe(0)
-    queue.enqueue({ text: 'the next person' })
-    expect(storage.data.size).toBe(1)
   })
 
   it('still queues in memory when there is no storage at all', () => {

@@ -10,6 +10,22 @@
  * how to forget it.
  */
 
+/** Whose data this browser holds. Kept when a session expires. */
+export const OWNER_KEY = 'agentrq:owner'
+
+/**
+ * Whose browser this is at this moment, as every tab sees it, or null: nobody's,
+ * or storage is refused. What was written for one person is compared with it
+ * before it is stored or sent, as another tab may have changed who is here.
+ */
+export function browserOwner(storage = globalThis.localStorage) {
+  try {
+    return storage.getItem(OWNER_KEY)
+  } catch {
+    return null
+  }
+}
+
 const resets = new Set()
 let epoch = 0
 

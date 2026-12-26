@@ -485,9 +485,9 @@ describe('watchOtherTabs', () => {
   // cleared storage: nothing clears it again before the next person.
   it.each([['ended the session', 'alice', 1], ['signed them out', null, 0], ['signed somebody else in', 'bob', 0]])('stores what a page left behind only where another tab %s', async (_, owner, kept) => {
     const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
     const queue = useQueuedMessages({ target: () => ({ workspaceId: 'w1', taskId: 't1' }) })
     const stop = watchOtherTabs(() => queue.enqueue({ text: 'was waiting' }), { env: w.env })
-    await noteSignedIn({ id: 'alice' }, { env: w.env })
     if (owner) localStorage.setItem(OWNER_KEY, owner)
     else localStorage.removeItem(OWNER_KEY)
 

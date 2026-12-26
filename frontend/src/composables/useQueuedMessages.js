@@ -4,7 +4,7 @@
 
 import { getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue';
 import { randomHex } from '../utils/hooks';
-import { personEpoch } from '../utils/personState';
+import { browserOwner, personEpoch } from '../utils/personState';
 
 /**
  * The messages of a task the server has not accepted yet, held in the browser.
@@ -56,7 +56,7 @@ globalThis.addEventListener?.('pagehide', () => sending.forEach((giveUp) => give
 // respondToTask waits for the answer, which is 30 seconds and one more for every
 // 10 kB. Past it, that tab crashed: one closed says so. Not renewed on a timer:
 // a hidden tab's are held back, and each write could undo another tab's.
-const overdueAt = (item) => Date.now() + 35000 + JSON.stringify(item).length / 10;
+const overdueAt = (item) => Date.now() + 35000 + new Blob([JSON.stringify(item)]).size / 10;
 
 // No longer on its way, and queued like any other.
 const LANDED = { direct: undefined, overdueAt: undefined };
@@ -70,27 +70,11 @@ const REFUSED = [400, 413, 422];
 // They stay when only the session ended, as the ones in storage do, and go with
 // those: see forgetStorage.
 const unsaved = new Map();
-let signedOutElsewhere = false;
 
 /** How many messages are held only in memory. */
 export const countUnsaved = () => [...unsaved.values()].reduce((n, items) => n + items.length, 0);
 /** Whether memory, not storage, has all of a queue. */
 export const isUnsaved = (key) => unsaved.has(key);
-
-/**
- * From here on storage is nobody's or somebody else's: a page being left still
- * queues what was waiting in it, and must not leave that behind for them, nor
- * send it as them.
- *
- * @returns {() => void} call once that page is gone
- */
-export function storeNoMore() {
-  signedOutElsewhere = true;
-  return () => {
-    signedOutElsewhere = false;
-    forgetUnsaved();
-  };
-}
 
 export const forgetUnsaved = () => unsaved.clear();
 
@@ -128,6 +112,16 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   let loadedTarget = {};
   let loadedKey = null;
 
+  // Whose page this is. Signed out in another tab, or with somebody else in
+  // there, it still has to be left, and queues what was waiting in it: that is
+  // neither stored for whoever is next nor sent as them.
+  let writer = null;
+  function signedOutElsewhere() {
+    const owner = browserOwner(storage);
+    writer ??= owner;
+    return owner !== writer;
+  }
+
   function read(key) {
     if (!key) return [];
     if (unsaved.has(key)) return unsaved.get(key);
@@ -158,13 +152,12 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   }
 
   function write(key, items) {
-    if (!signedOutElsewhere && store(key, items)) {
+    if (store(key, items)) {
       unsaved.delete(key);
       return;
     }
     if (items.length === 0) unsaved.delete(key);
     else unsaved.set(key, items);
-    if (signedOutElsewhere) return;
     // What does fit still outlives a reload, the largest left out first. Never
     // the copy from before, which would bring back what was edited or deleted.
     const size = (m) => JSON.stringify(m).length;
@@ -177,7 +170,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
 
   /** Change a queue as it is now: another tab, or the last person's sign-out, may have been at it. */
   function update(key, change) {
-    if (!key) return;
+    if (!key || signedOutElsewhere()) return;
     const before = read(key);
     const after = change(before);
     if (after === before) return;
@@ -209,6 +202,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   const underWay = (m, { here } = {}) => sending.has(m.key) || (!here && now.value < m.overdueAt);
 
   function load() {
+    signedOutElsewhere();
     loadedTarget = target();
     loadedKey = queueStorageKey(loadedTarget.workspaceId, loadedTarget.taskId);
     show(read(loadedKey));
@@ -336,8 +330,8 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
    */
   async function send(item, to, { post, look, idle, messages }) {
     const key = queueStorageKey(to.workspaceId, to.taskId);
-    const writer = personEpoch();
-    const left = () => signedOutElsewhere || writer !== personEpoch();
+    const epoch = personEpoch();
+    const left = () => signedOutElsewhere() || epoch !== personEpoch();
     sending.set(item.key, () => update(key, patch(item.key, LANDED)));
     try {
       let thread = messages;

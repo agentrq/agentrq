@@ -14,17 +14,16 @@
 
 import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from '../utils/personCaches'
 import { finishPushDrop, pushDropMarked } from '../utils/pushDrop'
-import { forgetPersonState } from '../utils/personState'
+import { browserOwner, forgetPersonState, OWNER_KEY } from '../utils/personState'
 import { forgetInParts } from '../shellParts'
 import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
 import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
 import { forgetEverything, tellShellToForgetAll } from './useCacheStorage'
 import { cachedUsers, cacheUser, destroyCache } from './useLocalCache'
-import { countUnsaved, forgetUnsaved, isUnsaved, storeNoMore } from './useQueuedMessages'
+import { countUnsaved, forgetUnsaved, isUnsaved } from './useQueuedMessages'
 import { SIDE_PANEL_STORAGE_KEY } from './useSidePanel'
 
-/** Whose data this browser holds. Kept when a session expires. */
-export const OWNER_KEY = 'agentrq:owner'
+export { OWNER_KEY }
 /** Who is signed in: what the other tabs watch. */
 export const SIGNED_IN_KEY = 'agentrq:signedIn'
 
@@ -180,7 +179,7 @@ export const alreadySignedOut = () => signedOutHere
  * @param {string} [options.userId]  the name of their local database
  */
 export async function forgetPerson({ signedOut = false, userId, env = defaultEnv() } = {}) {
-  const owner = attempt(() => env.storage.getItem(OWNER_KEY))
+  const owner = browserOwner(env.storage)
   tabPerson = null
   signedOutHere ||= signedOut
   forgetStorage(env, { gone: signedOut })
@@ -208,7 +207,7 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   const shown = tabPerson
   tabPerson = person
   signedOutHere = false
-  const owner = attempt(() => env.storage.getItem(OWNER_KEY))
+  const owner = browserOwner(env.storage)
   if (lastPerson !== person || (ownerKept && !owner)) forgetUnsaved()
   lastPerson = person
   // Signed in over somebody else with no reload: what this tab holds is theirs.
@@ -250,12 +249,10 @@ export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
     const mine = tabPerson
     if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return
     // Signed out there, or somebody else in, and not only the session's end.
-    const gone = attempt(() => (env ?? defaultEnv()).storage.getItem(OWNER_KEY)) !== mine
-    const pageIsGone = gone ? storeNoMore() : null
+    if (browserOwner((env ?? defaultEnv()).storage) !== mine) forgetUnsaved()
     try {
       await leave()
     } finally {
-      pageIsGone?.()
       // Not forgotten first: whoever signed in meanwhile is this tab's now.
       if (tabPerson === mine) tabPerson = null
       forgetPersonState()
