@@ -875,6 +875,37 @@ func TestMissingTablesAndColumnsAreNothing(t *testing.T) {
 	}
 }
 
+// A table made by hand has its columns all the same: one taken for missing
+// would be left under the old key without a word.
+func TestAColumnIsFoundHoweverItsTableWasMade(t *testing.T) {
+	onBoth(t, func(t *testing.T, _ database, db *gorm.DB) {
+		old, next := newKey(t), newKey(t)
+		seed(t, db, old, 1)
+		for _, stmt := range []string{
+			"DROP TABLE slack_workspace_links",
+			"CREATE TABLE slack_workspace_links (\nworkspace_id bigint PRIMARY KEY,\naccess_token\ntext,\ntoken_nonce\ntext)",
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		val, nonce := seal(t, old, "slack")
+		if err := db.Exec("INSERT INTO slack_workspace_links VALUES (1, ?, ?)", val, nonce).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(with(db, next, old)).Change(context.Background(), false); err != nil {
+			t.Fatal(err)
+		}
+		var link model.SlackWorkspaceLink
+		if err := db.Select("access_token", "token_nonce").Take(&link).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got, err := security.Decrypt(link.AccessToken, next, link.TokenNonce); err != nil || got != "slack" {
+			t.Errorf("the value was left under the old key: %v", err)
+		}
+	})
+}
+
 // A change is audited once, with how many values and never one of them; a
 // run that changes nothing writes no line.
 func TestAChangeIsAudited(t *testing.T) {

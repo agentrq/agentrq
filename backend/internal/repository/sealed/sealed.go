@@ -139,14 +139,26 @@ func (t *tx) table(name string) *gorm.DB {
 	return t.db.Table("?", clause.Table{Name: name})
 }
 
-func (t *tx) has(c Column) bool {
-	m := t.db.Migrator()
-	return m.HasTable(c.Table) && m.HasColumn(c.Table, c.Name)
+// has asks the table itself. The migrator's HasTable and HasColumn answer no
+// when they fail, and on SQLite search the text the table was made with: a
+// column missed here is left under the old key.
+func (t *tx) has(c Column) (bool, error) {
+	tables, err := t.Tables()
+	if err != nil || !slices.Contains(tables, c.Table) {
+		return false, err
+	}
+	rows, err := t.table(c.Table).Where("1 = 0").Rows()
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", c.Table, err)
+	}
+	defer rows.Close()
+	names, err := rows.Columns()
+	return slices.Contains(names, c.Name), err
 }
 
 func (t *tx) Rows(c Column) ([]Row, error) {
-	if !t.has(c) {
-		return nil, nil
+	if ok, err := t.has(c); !ok {
+		return nil, err
 	}
 	names := append(slices.Clone(c.Keys), c.Name)
 	if c.Nonce != "" {
