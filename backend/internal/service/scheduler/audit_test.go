@@ -44,11 +44,12 @@ func TestAScheduledRunIsNotAudited(t *testing.T) {
 		schedule string
 		won      bool
 		run      int64
+		checks   int // for a run still open: a one-time task has none
 	}{
-		{"recurring", "* * * * *", true, 2},
-		{"one-time", "0 9 1 1 *", true, 1},
-		{"recurring, lost", "* * * * *", false, 0},
-		{"one-time, lost", "0 9 1 1 *", false, 0},
+		{"recurring", "* * * * *", true, 2, 2},
+		{"one-time", "0 9 1 1 *", true, 1, 0},
+		{"recurring, lost", "* * * * *", false, 0, 2},
+		{"one-time, lost", "0 9 1 1 *", false, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			buf := captureLogs(t)
@@ -68,7 +69,7 @@ func TestAScheduledRunIsNotAudited(t *testing.T) {
 						t.Errorf("checked as %+v", c)
 					}
 					return false, nil
-				}).Times(2)
+				}).Times(tc.checks)
 			repo.EXPECT().SystemCreateCronRun(gomock.Any(), gomock.Any()).DoAndReturn(write).AnyTimes()
 			repo.EXPECT().SystemStartOneTimeTask(gomock.Any(), gomock.Any()).DoAndReturn(write).AnyTimes()
 			ids.EXPECT().NextID().Return(int64(2)).AnyTimes()
