@@ -5,16 +5,21 @@
 package base
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
@@ -176,8 +181,41 @@ func TestMoveRootAccountOntoRowsOfItsNewID(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		var said bytes.Buffer
+		capture(t, &said)
 		if err := MoveRootAccount(db); err != nil {
 			t.Fatal(err)
+		}
+		// What an agent or a person calls by name is what root used last.
+		for name, m := range map[string]any{"a": &model.Event{}, "a ": &model.Workflow{}, long: &model.Hook{}} {
+			var ids []int64
+			if err := db.Model(m).Where("user_id = ? AND name = ?", one, strings.TrimSpace(name)).Pluck("id", &ids).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(ids, []int64{oldRoot}) {
+				t.Errorf("%T %q is row %v, want the one of the id root used last", m, name, ids)
+			}
+		}
+		// One line for each thing renamed or dropped, with no row's contents.
+		for _, want := range []string{
+			`"table":"events","id":`, `"from":"a","to":"a_3"`,
+			`"table":"workflows","id":`, `"from":"a","to":"a_2"`,
+			`"from":"memory.md","to":"memory-2.md"`,
+			`"table":"account_settings","name":`,
+			`"table":"github_installations","installation_id":`,
+			`"table":"site_shares","origin":`,
+			`"table":"gitlab_connections","message"`,
+			`"table":"agent_notes","id":`,
+		} {
+			if !strings.Contains(said.String(), want) {
+				t.Errorf("no line with %s in:\n%s", want, said.String())
+			}
+		}
+		if got := strings.Count(said.String(), "renamed"); got != 6 {
+			t.Errorf("%d renames told", got)
+		}
+		if strings.Contains(said.String(), "newer") {
+			t.Errorf("a setting's value was logged:\n%s", said.String())
 		}
 		names := func(m any) []string {
 			t.Helper()
@@ -207,7 +245,7 @@ func TestMoveRootAccountOntoRowsOfItsNewID(t *testing.T) {
 		if err := db.Find(&settings).Error; err != nil || len(settings) != 1 || settings[0].UserID != one || settings[0].Value != "a" {
 			t.Errorf("settings: %+v, %v", settings, err)
 		}
-		for _, m := range []any{&model.GitLabConnection{}, &model.GitHubInstallation{}, &model.SiteShare{}} {
+		for _, m := range []any{&model.GitLabConnection{}, &model.GitHubInstallation{}, &model.SiteShare{}, &model.AccountDeletion{}} {
 			if n := countRows(db, m, "user_id = ?", one); n != 1 || countRows(db, m, "user_id = ?", oldRoot) != 0 {
 				t.Errorf("%T: %d rows of account 1", m, n)
 			}
@@ -336,6 +374,32 @@ func TestMoveRootAccountWithALongHistory(t *testing.T) {
 		db.Model(&model.HourlyTaskLatency{}).Where("user_id = ? AND period_start = ?", rootaccount.ID, 7).Select("count").Scan(&added)
 		if added != 3 {
 			t.Errorf("the shared period counts %d", added)
+		}
+	})
+}
+
+// capture sends the log to w for the test.
+func capture(t *testing.T, w io.Writer) {
+	t.Helper()
+	before := zlog.Logger
+	zlog.Logger = zerolog.New(w)
+	t.Cleanup(func() { zlog.Logger = before })
+}
+
+// A move that is undone renames nothing and says so of nothing.
+func TestAFailedMoveTellsOfNoRename(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		bothIDs(t, db)
+		refused := errors.New("refused")
+		SetHooks([]addon.Hooks{{AccountIDReset: func(*gorm.DB, int64, int64) error { return refused }}})
+		t.Cleanup(func() { SetHooks(nil) })
+		var said bytes.Buffer
+		capture(t, &said)
+		if err := MoveRootAccount(db); !errors.Is(err, refused) {
+			t.Fatal(err)
+		}
+		if strings.Contains(said.String(), "renamed") || strings.Contains(said.String(), "dropped") {
+			t.Errorf("told of what was undone:\n%s", said.String())
 		}
 	})
 }

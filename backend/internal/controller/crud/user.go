@@ -6,6 +6,7 @@ package crud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -110,7 +111,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 		}, nil
 	}
 
-	if err != base.ErrNotFound {
+	if !errors.Is(err, base.ErrNotFound) {
 		return nil, err
 	}
 
@@ -153,6 +154,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 
 	created, err := c.repository.CreateUser(ctx, newUser)
 	if err != nil {
+		c.forgetPicture(id, picture, "")
 		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{

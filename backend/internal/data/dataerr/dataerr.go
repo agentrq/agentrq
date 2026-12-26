@@ -11,6 +11,10 @@ package dataerr
 
 import "github.com/agentrq/agentrq/backend/addon"
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
 // ErrNotFound is a row that is not there, or not the caller's:
 // base.ErrNotFound and entity.ErrNotFound. It is the add-on API's own, so an
 // add-on's code, which returns addon.ErrNotFound, and core's code tell a
@@ -21,3 +25,7 @@ const ErrNotFound = addon.ErrNotFound
 // has since changed: base.ErrVersionConflict and entity.ErrVersionConflict.
 // It is the add-on API's own, as ErrNotFound is.
 const ErrVersionConflict = addon.ErrVersionConflict
+
+// ErrNoSignUp is a sign-up on a server whose accounts are kept by an add-on
+// that does not run.
+const ErrNoSignUp err = "only the root account can sign in to this server"

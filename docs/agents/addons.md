@@ -87,6 +87,12 @@ are in agentrq-pro.
   A new transaction that changes what a hook watches goes through `change`.
   One inside another keeps its own queue, so a savepoint rolled back drops
   only its own work.
+- **A new way to make a top-level object goes through `r.create` or
+  `objectCreated`** (`repository/base/hooks.go`), or an add-on never hears of
+  it. A new type goes in `addon.ObjectTypes()`, which a test compares.
+- **The add-on that keeps the accounts has moved them by the end of its
+  Build**: the server reads who was deleted only after it, and refuses to start
+  while `users` is still there.
 - **A task's workspace changes in two places**, `UpdateTask` and
   `MergeForkIntoParent`: both run `TaskMoved`.
 - **`Host` answers core's refusals as `*addon.Refusal`**, through

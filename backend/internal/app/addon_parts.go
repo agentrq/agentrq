@@ -36,6 +36,11 @@ func checkAddOnParts(name string, p addon.Parts, before []builtAddOn) error {
 	if err := checkAddOnTools(name, "supervisor", p.SupervisorTools, before); err != nil {
 		return err
 	}
+	for _, b := range before {
+		if p.Accounts != nil && b.parts.Accounts != nil {
+			return fmt.Errorf("add-on %s: %s keeps the accounts already", name, b.name)
+		}
+	}
 	t := p.Triggers
 	if t == nil {
 		return nil
@@ -137,6 +142,17 @@ func migrationHooks(all []addon.AddOn) []addon.Hooks {
 		}
 	}
 	return hooks
+}
+
+// addOnAccounts is the store of the add-on that keeps the accounts; nil when
+// none does.
+func addOnAccounts(built []builtAddOn) addon.Accounts {
+	for _, b := range built {
+		if b.parts.Accounts != nil {
+			return b.parts.Accounts
+		}
+	}
+	return nil
 }
 
 // addOnTriggers are the add-ons' trigger targets.
