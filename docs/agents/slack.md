@@ -27,6 +27,9 @@
 - **Two accounts on one channel in one team: `/t` makes no task**, and says so,
   unless the channel was made for one of them (`AutoCreated`), whose it stays
   while that workspace is archived. Nothing else says which one is meant.
+- **A request id may hold colons** (a native agent's is
+  `acp1:<link>:<session>:<call>`): a button's fields before it are read from the
+  left, the answer after it from the right. Posted buttons outlive an update.
 - **`slackctrl.Accounts` and the controller pick a command's link with the same
   `commandLink`**, or a cluster runs it on the wrong owner.
 - **`channel_not_found` deletes the link only when it is the link's own

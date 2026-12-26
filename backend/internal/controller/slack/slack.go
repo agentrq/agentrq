@@ -866,11 +866,14 @@ func (c *controller) HandleTaskApproval(ctx context.Context, action SlackBlockAc
 // HandleMCPPermission processes block_actions with action_id prefix "task_permission:".
 // action_id format: task_permission:<base62WorkspaceID>:<base62TaskID>:<requestID>:<behavior>
 func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockAction) error {
-	parts := strings.SplitN(action.ActionID, ":", 5)
-	if len(parts) != 5 {
+	// The request id may hold colons of its own, as a native agent's does: the
+	// behavior is what follows the last one.
+	last := max(strings.LastIndex(action.ActionID, ":"), 0)
+	parts := strings.SplitN(action.ActionID[:last], ":", 4)
+	if len(parts) != 4 {
 		return fmt.Errorf("slack: invalid task_permission action_id: %s", action.ActionID)
 	}
-	workspaceID62, taskID62, requestID, behavior := parts[1], parts[2], parts[3], parts[4]
+	workspaceID62, taskID62, requestID, behavior := parts[1], parts[2], parts[3], action.ActionID[last+1:]
 	workspaceID := monoflake.IDFromBase62(workspaceID62).Int64()
 	taskID := monoflake.IDFromBase62(taskID62).Int64()
 	_ = taskID // used for context; MCP verdict is by requestID
