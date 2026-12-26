@@ -156,7 +156,7 @@ func checkAddOns(c config.Service) error {
 			return err
 		}
 	}
-	return nil
+	return checkOneSignsIn(c)
 }
 
 // checkAddOnBlock is the own check of the add-on that reads block.
@@ -166,7 +166,7 @@ func checkAddOnBlock(block string, c config.Service) error {
 			return a.Check(c)
 		}
 	}
-	return checkOneSignsIn(c)
+	return nil
 }
 
 // builtAddOn is an add-on that is on, and its parts.

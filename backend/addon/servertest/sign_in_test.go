@@ -597,41 +597,63 @@ func TestAPersonKeptOutLosesTheirSession(t *testing.T) {
 }
 
 // Another site's form sends none of the session's cookies, and must not remove
-// them either. The person's own request works with a content type, which a
-// browser may add: refusing it would sign them out.
+// them either. The person's own request does, whatever headers a browser adds
+// and whether it carries a cookie or not.
 func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
-	for name, s := range map[string]func(t *testing.T) *Server{
+	const formType = "application/x-www-form-urlencoded"
+	for name, start := range map[string]func(t *testing.T) *Server{
 		"the server signs in": func(t *testing.T) *Server { return Start(t, Options{}) },
 		"an add-on signs in":  func(t *testing.T) *Server { return (&signer{}).start(t, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := s(t)
-			b := s.Browser()
-			for _, path := range []string{"/auth/refresh", "/auth/logout"} {
-				for _, form := range []string{"application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "text/plain"} {
-					res, err := b.Post(Origin+"/api/v1"+path, form, nil)
-					if err != nil {
-						t.Fatal(err)
-					}
-					body(t, res, nil)
-					if res.Header.Get("Set-Cookie") != "" {
-						t.Errorf("%s from a %s form: %d %v", path, form, res.StatusCode, res.Header)
-					}
-				}
-			}
-
+			s := start(t)
 			const carol = 7700101
 			s.AddUser(carol, "Carol")
 			at, err := s.tokens.CreateToken(b62(carol), "", "", "")
 			s.must(err)
 			rt, err := s.tokens.CreateRefreshToken(b62(carol))
 			s.must(err)
-			origin, _ := url.Parse(Origin + "/api/v1/auth/refresh")
-			b.Jar.SetCookies(origin, []*http.Cookie{{Name: "at", Value: at, Path: "/"}, {Name: "rt", Value: rt, Path: "/api/v1/auth/refresh"}})
+			post := func(path string, headers map[string]string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+				r := httptest.NewRequest(http.MethodPost, Origin+"/api/v1"+path, nil)
+				r.Header.Set("Content-Type", formType)
+				for k, v := range headers {
+					r.Header.Set(k, v)
+				}
+				for _, c := range cookies {
+					r.AddCookie(c)
+				}
+				w := httptest.NewRecorder()
+				s.ServeHTTP(w, r)
+				return w
+			}
+
 			for _, path := range []string{"/auth/refresh", "/auth/logout"} {
-				res, err := b.Post(Origin+"/api/v1"+path, "application/x-www-form-urlencoded", nil)
-				if err != nil || res.StatusCode/100 != 2 || (session(b) == "") != (path == "/auth/logout") {
-					t.Errorf("%s of the person's own: %v %v, session %q", path, res, err, session(b))
+				for _, from := range []map[string]string{
+					{"Origin": "https://evil.test", "Sec-Fetch-Site": "cross-site"},
+					{"Origin": "http://evil.test"}, // over plain HTTP
+					{"Origin": "null"},
+				} {
+					if w := post(path, from); w.Header().Get("Set-Cookie") != "" {
+						t.Errorf("%s from another site, %v: %d %v", path, from, w.Code, w.Header())
+					}
+				}
+			}
+
+			if w := post("/auth/refresh", nil, &http.Cookie{Name: "rt", Value: rt}); w.Code != http.StatusOK {
+				t.Errorf("the person's own refresh: %d", w.Code)
+			}
+			if w := post("/auth/logout", nil, &http.Cookie{Name: "at", Value: at}); w.Code != http.StatusNoContent || w.Header().Get("Set-Cookie") == "" {
+				t.Errorf("the person's own sign-out: %d %v", w.Code, w.Header())
+			}
+			if name == "an add-on signs in" { // the server's own is behind the sign-in
+				for _, from := range []map[string]string{
+					{"Origin": Origin, "Sec-Fetch-Site": "same-origin"},
+					{"Origin": Origin},
+					{"Origin": "http://proxied.test", "X-Requested-With": "fetch"},
+				} {
+					if w := post("/auth/logout", from); w.Header().Get("Set-Cookie") == "" {
+						t.Errorf("signing out with no access token left, %v: %d %v", from, w.Code, w.Header())
+					}
 				}
 			}
 		})

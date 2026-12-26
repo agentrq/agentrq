@@ -80,10 +80,11 @@ func addOnsOn(t *testing.T, blocks ...string) config.Service {
 // as at start: a save let through would stop the next start.
 func TestOneAddOnSignsPeopleIn(t *testing.T) {
 	setConfigEnv(t)
+	fine := func(addon.Config) error { return nil }
 	withAddOns(t,
-		addon.AddOn{Name: "first", Block: "first", SignsIn: true, Build: probeBuild},
-		addon.AddOn{Name: "other", Block: "other", Build: probeBuild},
-		addon.AddOn{Name: "second", Block: "second", SignsIn: true, Build: probeBuild},
+		addon.AddOn{Name: "first", Block: "first", SignsIn: true, Build: probeBuild, Check: fine},
+		addon.AddOn{Name: "other", Block: "other", Build: probeBuild, Check: fine},
+		addon.AddOn{Name: "second", Block: "second", SignsIn: true, Build: probeBuild, Check: fine},
 	)
 	for _, on := range [][]string{{"first", "other"}, {"second", "other"}} {
 		if err := checkAddOns(addOnsOn(t, on...)); err != nil {

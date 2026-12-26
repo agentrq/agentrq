@@ -484,11 +484,10 @@ func (h *handler) signIn(c fiber.Ctx, accessToken string, userID int64, method, 
 // session renewable after signing out.
 //
 // Another site's form can be sent to a public route that ends here, and would
-// sign the person out. It carries neither cookie and always names a content
-// type; only the two together tell it, as a browser may name one for the app's
-// own request.
+// sign the person out though it carries neither cookie. The person's own
+// request may carry none either: the refresh cookie is not sent to /logout.
 func (h *handler) clearSession(c fiber.Ctx) {
-	if c.Cookies(_accessCookie) == "" && c.Cookies(_refreshCookie) == "" && c.Get(fiber.HeaderContentType) != "" {
+	if c.Cookies(_accessCookie) == "" && c.Cookies(_refreshCookie) == "" && h.fromAnotherSite(c) {
 		return
 	}
 	expired := time.Now().Add(-1 * time.Hour)

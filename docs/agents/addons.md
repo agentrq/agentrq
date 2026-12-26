@@ -132,9 +132,10 @@ are in agentrq-pro.
   sessions for good over a license that lapsed.
 - **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
   or cannot answer about, leaves their session in the browser.
-- **`clearSession` skips a request with a content type and no session cookie**:
-  that is another site's form. Never refuse on the content type alone: a
-  browser that names one for the app's own refresh would sign people out.
+- **`clearSession` skips another site's request that carries no session
+  cookie**, a form it would sign the person out with. Never refuse
+  `/auth/refresh` over its headers: a browser that sends others than expected
+  would sign people out.
 - **The rate limiter asks the server's own check, never the add-on**: it runs on
   every request, static files too, and a slow add-on would hold up the app.
 - **A connection that stays open is watched (`Authenticator.Watch`)**, apart
