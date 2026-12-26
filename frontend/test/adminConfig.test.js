@@ -916,6 +916,19 @@ describe('AdminConfigView', () => {
     }
   })
 
+  it('says at the top why a save was refused for a group, which has no field to say it at', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], [`PUT ${CONFIGS}/ssl`]: [[{ error: { message: 'ssl.s3: accessKey and secretAccessKey are set together', code: 422 } }, 422]] })
+    const el = await mount()
+    await openTab(el, 'ssl')
+    await type(q(el, 'config-ssl.s3.bucket'), 'other')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-error').textContent.trim()).toBe('SSL, S3: accessKey and secretAccessKey are set together.')
+    expect(q(el, 'wrong-fields')).toBeNull()
+  })
+
   it('leaves a refusal that names no field of the block at the top alone', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], [`PUT ${CONFIGS}/smtp`]: [[{ error: { message: 'auth.gone[0].id: it must be set', code: 422 } }, 422]] })
     const el = await mount()
@@ -1032,6 +1045,27 @@ describe('AdminConfigView callback URLs', () => {
     await settle()
     await openTab(el, 'githubApp')
     expect(callback(el)).toBe('https://us.app.example/github/callback')
+  })
+
+  it('starts it with the address read again after somebody else changed it', async () => {
+    const github = { key: 'githubApp', value: { enabled: true, appId: 1 } }
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [app, github] }, 200], [{ configurations: [{ ...app, appUrl: 'https://new.example' }, github] }, 200]],
+      [`PUT ${CONFIGS}/githubApp`]: [[{ error: { message: 'the config was changed meanwhile', code: 422 } }, 422]],
+    })
+    const el = await mount()
+    await openTab(el, 'githubApp')
+    expect(callback(el)).toBe('https://app.example/github/callback')
+    q(el, 'config-githubApp.enabled').click()
+    await nextTick()
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    await nextTick()
+    q(el, 'config-reload').click()
+    await settle()
+    await nextTick()
+    expect(callback(el)).toBe('https://new.example/github/callback')
   })
 
   it("shows the GitHub App's callback URL, under Features", async () => {

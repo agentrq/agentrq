@@ -4,6 +4,7 @@
 
 import { nextTick, provide, ref, watch } from 'vue'
 import { adminConfig } from '../addons'
+import { isBlock } from '../utils/configEntries'
 import { pathOf } from '../utils/configMistakes'
 import { goToField } from '../utils/forms'
 import { refusedSetting, settingPlace } from '../utils/settingName'
@@ -34,14 +35,17 @@ export function useConfigRefusal(draftOf) {
     /**
      * Marks the setting the server's error for the block key names, and says it
      * in the page's own words, as "Europe, Name: it must be set."; '' when it
-     * names none.
+     * names none. A group or a list it names is said and not marked.
      */
     mark(error, key) {
       const named = refusedSetting(error)
       const place = named?.path.startsWith(`${key}.`) && settingPlace(named.path, draftOf(key), LISTS)
       if (!place) return ''
       const steps = named.path.split('.').slice(1)
-      refusal.value = { ...named, field: steps.pop(), holder: steps.reduce((v, k) => v[k], draftOf(key)) }
+      const field = steps.pop()
+      const holder = steps.reduce((v, k) => v[k], draftOf(key))
+      const list = Array.isArray(holder[field]) && LISTS[named.path.replace(/\.\d+(?=\.|$)/g, '')]
+      if (!isBlock(holder[field]) && !list) refusal.value = { ...named, field, holder }
       return `${place}: ${named.message}`
     },
 
