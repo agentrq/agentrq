@@ -226,9 +226,9 @@ func init() {
     doc does, and one that other tasks sit under, a former schedule with its
     runs or a task with sub-tasks, until they are gone. Such a task is counted
     only then, so the first count can be smaller than what goes in the end:
-    delete again in a later round. They are deleted as a person deletes one, with their
-    messages, files and rows, and nothing else is. Count first, and ask for a
-    few at a time.
+    delete again in a later round. They are deleted as a person deletes one,
+    with their messages, files and rows, and nothing else is. Count first, and
+    ask for a few at a time.
   - `AgentNames`, the names of the agents changes are put down to, as the
     server names them: one that just connected too, before its row is
     written.

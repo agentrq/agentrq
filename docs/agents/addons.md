@@ -112,9 +112,10 @@ are in agentrq-pro.
   (`heldFinishedTask`): a message never touches its task's row, so a task
   listed as untouched may have one by then. It compares the times in Go, as
   SQLite compares them as text.
-  On Postgres it takes each row at once or leaves the task (`NOWAIT`): an
-  answered card takes the message first, a workspace's id reset the task
-  first, so waiting in any order deadlocks with one of them.
+  On Postgres it takes each row it will delete at once or leaves the task
+  (`NOWAIT`): an answered card takes the message first, a workspace's id reset
+  the task first and a person's deletion the task last, so waiting in any
+  order deadlocks with one of them.
 - **A finished task with a link to a Pano doc is never deleted as old**: the
   doc ticks its item by the task's status, and would untick finished work.
 - **Nor is one with a task under it**: a schedule's runs link its files. A
