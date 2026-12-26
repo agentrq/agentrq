@@ -10,10 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 )
 
@@ -29,11 +27,7 @@ func TestHandleMCPPermissionAnswersTheRequestOfItsButton(t *testing.T) {
 		for behavior, label := range map[string]string{"allow": "✅ Allowed", "deny": "❌ Denied"} {
 			t.Run(requestID+" "+behavior, func(t *testing.T) {
 				f := newFlowFixture(t)
-				f.expectPermissionLookups(t, []model.Message{
-					{ID: 3, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "acp1"})},
-					{ID: 4, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": requestID})},
-				}, nil)
-				f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(4), gomock.Any()).Return(model.Message{}, nil)
+				f.expectPermissionLookups(t)
 				mcp := &mockMCP{}
 				c := f.controller()
 				c.mcp = mcp
@@ -43,7 +37,7 @@ func TestHandleMCPPermissionAnswersTheRequestOfItsButton(t *testing.T) {
 				if err := c.HandleMCPPermission(context.Background(), action); err != nil {
 					t.Fatalf("HandleMCPPermission: %v", err)
 				}
-				if got := mcp.capturedVerdict; got == nil || got.requestID != requestID || got.behavior != behavior || got.taskID != 9 {
+				if got := mcp.capturedVerdict; got == nil || got.RequestID != requestID || got.Behavior != behavior || got.TaskID != 9 {
 					t.Errorf("verdict = %+v, want %s on %s", got, behavior, requestID)
 				}
 				if want := "C1/5.5 " + label + " by <@U_REVIEWER>"; len(f.slack.updates) != 1 || f.slack.updates[0] != want {

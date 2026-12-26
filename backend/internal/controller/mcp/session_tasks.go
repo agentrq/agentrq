@@ -303,17 +303,6 @@ func (ps *WorkspaceServer) takenSinceLocked(sessID string, taskID int64, since u
 	return false
 }
 
-// allowsAllRequest is allowsAll for a request already filed.
-func (ps *WorkspaceServer) allowsAllRequest(ctx context.Context, requestID string, t entity.Task) bool {
-	var p agentlink.PermissionRequest
-	ps.requestParamsMu.RLock()
-	if filed := ps.requestParams[requestID]; filed != nil {
-		p = *filed
-	}
-	ps.requestParamsMu.RUnlock()
-	return ps.allowsAll(ctx, ps.askedBy(requestID), p, t)
-}
-
 // reconnectGrace is how long after a server is made it takes no session's task
 // on trust: long enough for every agent to reconnect.
 const reconnectGrace = 2 * time.Minute

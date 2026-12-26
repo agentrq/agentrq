@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery/recoverytest"
@@ -47,9 +48,9 @@ func TestAPanicAllowingAToolLeavesTheListUnlocked(t *testing.T) {
 	ps.allowTool = func(context.Context, string) ([]string, error) { panic("boom") }
 	recoverytest.Want(t, "test", func() {
 		defer recovery.Log("test")
-		ps.allowAlways(context.Background(), "Bash", 1, "r", "Bash")
+		ps.allowAlways(context.Background(), &permissionCall{p: agentlink.PermissionRequest{RequestID: "r", ToolName: "Read"}}, 1)
 	})
-	if ps.autoAllows("Bash", "") {
+	if ps.autoAllows("Read", "") {
 		t.Error("a rule that was not stored is allowed")
 	}
 }

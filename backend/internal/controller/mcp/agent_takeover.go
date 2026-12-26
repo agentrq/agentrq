@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -47,6 +48,11 @@ type cardMetadata struct {
 	Held          bool           `json:"heldForAgent"`
 	Native        bool           `json:"nativeAgent"`
 	Schema        map[string]any `json:"requestedSchema"`
+}
+
+// asksFor reports whether a permission card asks about the very call p is.
+func (c cardMetadata) asksFor(p agentlink.PermissionRequest) bool {
+	return p.SameCall(agentlink.PermissionRequest{ToolName: c.ToolName, Description: c.Description, InputPreview: c.InputPreview})
 }
 
 func cardOf(m entity.Message) cardMetadata {
@@ -118,33 +124,117 @@ func oldestFirst(t entity.Task) []entity.Message {
 // An answer the agent was sent is given again when the call did not act on it
 // (p.Answered): it was lost with the connection, or the agent would not wait.
 func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string) {
+	for {
+		// Its card may be on its way still.
+		ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == t.TaskID })
+		m, _, ok := ps.lastCard(ctx, t, messageTypePermission, func(c cardMetadata) bool {
+			return requestKey(c.RequestID) == key && c.asksFor(p)
+		})
+		if !ok {
+			return "", ""
+		}
+		call, c := ps.cardCall(ctx, t.TaskID, m.ID)
+		if call == nil {
+			return "", ""
+		}
+		if call.end == callOpen {
+			defer call.unlock()
+			return ps.takeCall(ctx, linkID, call, c, p, wait)
+		}
+		call.unlock() // answered or closed meanwhile, as its card says by now
+	}
+}
+
+// takeCall has the link linkID wait for a call, or takes the answer given
+// meanwhile, on its card c or kept here. The caller has the call's lock.
+func (ps *WorkspaceServer) takeCall(ctx context.Context, linkID string, call *permissionCall, c cardMetadata, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string) {
+	taskID, cardID := ps.cardPlace(call)
+	given := c.Status
+	switch {
+	case c.Status == "pending" && call.answer.Behavior == "":
+		if p.ToolCallRowID != 0 {
+			call.row = p.ToolCallRowID
+		}
+		ps.moveCall(call, linkID)
+		wait(call.p.RequestID)
+		recovery.Go("mcp: rechecking allow all", func() { ps.recheckAllowAll(context.WithoutCancel(ctx), call) })
+		return call.p.RequestID, ""
+	case c.Status == "pending":
+		given = call.answer.Behavior
+		ps.markAnswered(ctx, call, false)
+	case !c.Held && !p.Answered, c.Status == "cancelled":
+		ps.endCall(call, callClosed)
+		return "", "" // the agent had that answer, or there was none
+	default:
+		ps.unhold(ctx, taskID, cardID)
+	}
+	ps.endCall(call, callAnswered)
+	if verdictFor(given) == "allow" {
+		return call.p.RequestID, "allow"
+	}
+	return call.p.RequestID, "deny" // as a verdict of any other name is taken live
+}
+
+func (ps *WorkspaceServer) moveCall(c *permissionCall, session string) {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	c.session = session
+	c.asks++
+}
+
+// cardCall is the call of a card, locked for the caller, and what the card says.
+// It may have ended while it was waited for. One this server does not know is
+// filed from the card, with no connection waiting; nil when the card cannot be
+// read. The caller ends a call whose card is not pending before it unlocks it.
+func (ps *WorkspaceServer) cardCall(ctx context.Context, taskID, cardID int64) (*permissionCall, cardMetadata) {
+	ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == taskID })
+	call, c, filed := ps.fileCardCall(ctx, taskID, cardID)
+	if call != nil && !filed {
+		call.lock(nil)
+	}
+	return call, c
+}
+
+// fileCardCall is cardCall before it waits: filed says that the call is new, and
+// locked already.
+func (ps *WorkspaceServer) fileCardCall(ctx context.Context, taskID, cardID int64) (call *permissionCall, c cardMetadata, filed bool) {
 	ps.takingMu.Lock()
 	defer ps.takingMu.Unlock()
-	m, c, ok := ps.lastCard(ctx, t, messageTypePermission, func(c cardMetadata) bool {
-		return requestKey(c.RequestID) == key && c.ToolName == p.ToolName && c.Description == p.Description && c.InputPreview == p.InputPreview
-	})
-	switch {
-	case !ok:
-		return "", ""
-	case c.Status == "pending":
-		ps.restoreRequest(linkID, t.TaskID, m.ID, c)
-		if p.ToolCallRowID != 0 {
-			ps.toolCallIDsMu.Lock()
-			ps.toolCallIDs[c.RequestID] = p.ToolCallRowID
-			ps.toolCallIDsMu.Unlock()
-		}
-		wait(c.RequestID)
-		recovery.Go("mcp: rechecking allow all", func() { ps.recheckAllowAll(context.WithoutCancel(ctx), t.TaskID, c.RequestID) })
-		return c.RequestID, ""
-	case !c.Held && !p.Answered, c.Status == "cancelled":
-		return "", "" // the agent had that answer, or there was none
+	// Looked for before the card is read: a call that ended has said so on it.
+	if known := ps.callsWhere(func(c *permissionCall) bool { return c.cardID == cardID }); len(known) > 0 {
+		return known[0], cardMetadata{Status: "pending"}, false
 	}
-	ps.unhold(ctx, t.TaskID, m.ID)
-	ps.cleanupRequest(c.RequestID)
-	if c.Status == "allow" || c.Status == "allow_always" {
-		return c.RequestID, "allow"
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return nil, cardMetadata{}, false
 	}
-	return c.RequestID, "deny" // as a verdict of any other name is taken live
+	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
+	if i < 0 {
+		return nil, cardMetadata{}, false
+	}
+	c = cardOf(t.Messages[i])
+	call = &permissionCall{busy: make(chan struct{}, 1), taskID: taskID, cardID: cardID, p: agentlink.PermissionRequest{
+		RequestID: c.RequestID, TaskID: monoflake.ID(taskID).String(),
+		ToolName: c.ToolName, Description: c.Description, InputPreview: c.InputPreview, RuleName: c.Description}}
+	call.busy <- struct{}{}
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	ps.calls = append(ps.calls, call)
+	return call, c, true
+}
+
+// pendingCall is cardCall, unlocked, for a card that still waits, else nil.
+func (ps *WorkspaceServer) pendingCall(ctx context.Context, taskID, cardID int64) *permissionCall {
+	call, c := ps.cardCall(ctx, taskID, cardID)
+	if call == nil {
+		return nil
+	}
+	defer call.unlock()
+	if c.Status != "pending" {
+		ps.endCall(call, callClosed)
+		return nil
+	}
+	return call
 }
 
 // requestKey is a native request's id without its link's part, "acp1:<id>:",
@@ -238,13 +328,6 @@ func (ps *WorkspaceServer) mcpAgentHas(taskID int64) bool {
 	return slices.ContainsFunc(ps.sessionsOn(taskID), ps.isStreaming)
 }
 
-// askedBy is the session waiting on a permission request, "" for none.
-func (ps *WorkspaceServer) askedBy(requestID string) string {
-	ps.permissionRequestsMu.RLock()
-	defer ps.permissionRequestsMu.RUnlock()
-	return ps.permissionRequests[requestID]
-}
-
 // unhold marks a held answer as handed to the agent, so it is given once.
 func (ps *WorkspaceServer) unhold(ctx context.Context, taskID, msgID int64) {
 	if ps.updateMessageMetadata == nil {
@@ -253,29 +336,6 @@ func (ps *WorkspaceServer) unhold(ctx context.Context, taskID, msgID int64) {
 	if err := ps.updateMessageMetadata(ctx, taskID, msgID, map[string]any{messageMetadataHeld: nil}); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Int64("message_id", msgID).Msg("could not mark a held answer as given")
 	}
-}
-
-// restoreRequest files a permission request as the server that posted its card
-// had it, so an answer to the card finds it. No link is waiting on it yet when
-// linkID is "".
-func (ps *WorkspaceServer) restoreRequest(linkID string, taskID, msgID int64, c cardMetadata) {
-	p := agentlink.PermissionRequest{RequestID: c.RequestID, TaskID: monoflake.ID(taskID).String(),
-		ToolName: c.ToolName, Description: c.Description, InputPreview: c.InputPreview, RuleName: c.Description}
-	ps.permissionRequestsMu.Lock()
-	ps.permissionRequests[c.RequestID] = linkID
-	ps.permissionRequestsMu.Unlock()
-	ps.requestToolsMu.Lock()
-	ps.requestTools[c.RequestID] = p.AutoAllowName()
-	ps.requestToolsMu.Unlock()
-	ps.requestParamsMu.Lock()
-	ps.requestParams[c.RequestID] = &p
-	ps.requestParamsMu.Unlock()
-	ps.permissionResponsesMu.Lock()
-	ps.permissionResponses[c.RequestID] = msgID
-	ps.permissionResponsesMu.Unlock()
-	ps.requestTaskIDsMu.Lock()
-	ps.requestTaskIDs[c.RequestID] = taskID
-	ps.requestTaskIDsMu.Unlock()
 }
 
 // adoptFooter makes a task's footer the link's to revise, so the turn's end
@@ -428,37 +488,39 @@ func (ps *WorkspaceServer) turnMoves(ctx context.Context, taskID int64) bool {
 	return err == nil && marked
 }
 
-// pendingCard is a task's card still waiting for an answer to requestID.
-func (ps *WorkspaceServer) pendingCard(ctx context.Context, taskID int64, messageType, requestID string) (int64, cardMetadata, bool) {
+// pendingQuestion is a task's question still waiting for an answer.
+func (ps *WorkspaceServer) pendingQuestion(ctx context.Context, taskID int64, requestID string) (int64, cardMetadata, bool) {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
 		return 0, cardMetadata{}, false
 	}
 	for _, m := range t.Messages {
-		if c := cardOf(m); c.Type == messageType && c.RequestID == requestID && c.Status == "pending" {
+		if c := cardOf(m); c.Type == messageTypeElicitation && c.RequestID == requestID && c.Status == "pending" {
 			return m.ID, c, true
 		}
 	}
 	return 0, cardMetadata{}, false
 }
 
-// restoreMovingRequest files a request this server never saw, when its card
-// waits in a task whose turn is on its way here: the answer is then kept on
-// the card for whoever takes the turn over.
-func (ps *WorkspaceServer) restoreMovingRequest(ctx context.Context, taskID int64, requestID string) bool {
-	if !nativeRequest(requestID) || !ps.turnMoves(ctx, taskID) {
-		return false
+// movingCall is the call of a card this server never saw, which waits in a task
+// whose turn is on its way here: the answer is then kept on the card for
+// whoever takes the turn over. match picks the card the verdict v is for.
+func (ps *WorkspaceServer) movingCall(ctx context.Context, v entity.PermissionVerdict, match func(entity.Message, cardMetadata) bool) (*permissionCall, error) {
+	if !ps.turnMoves(ctx, v.TaskID) {
+		return nil, errExpired(v)
 	}
-	ps.takingMu.Lock()
-	defer ps.takingMu.Unlock()
-	if ps.askedBy(requestID) != "" {
-		return true // taken over a moment ago
+	t, err := ps.getTask(ctx, v.TaskID)
+	if err != nil {
+		return nil, fmt.Errorf("could not read the card of a verdict: %w", err)
 	}
-	msgID, c, ok := ps.pendingCard(ctx, taskID, messageTypePermission, requestID)
-	if ok {
-		ps.restoreRequest("", taskID, msgID, c)
+	for _, m := range slices.Backward(oldestFirst(t)) {
+		if c := cardOf(m); c.Type == messageTypePermission && nativeRequest(c.RequestID) && match(m, c) {
+			if call := ps.pendingCall(ctx, v.TaskID, m.ID); call != nil {
+				return call, nil
+			}
+		}
 	}
-	return ok
+	return nil, errExpired(v)
 }
 
 // HoldElicitationAnswer keeps the answer to a question nobody here waits on, on
@@ -473,7 +535,7 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 	if ps.RespondToElicitation(requestID, action, content) == nil {
 		return true // its turn was taken over a moment ago
 	}
-	msgID, c, ok := ps.pendingCard(ctx, taskID, messageTypeElicitation, requestID)
+	msgID, c, ok := ps.pendingQuestion(ctx, taskID, requestID)
 	if !ok || !c.Native || time.Now().After(c.ExpiresAt) {
 		return false
 	}
@@ -488,6 +550,7 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 // that is not coming: its cards, which nobody waits on any more, and with
 // ended the footer, which would hold the composer once an agent is back.
 func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn, ended bool) {
+	ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == t.TaskID })
 	task, err := ps.getTask(ctx, t.TaskID)
 	if err != nil || ps.updateMessageMetadata == nil {
 		return
@@ -507,8 +570,9 @@ func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn
 		case c.Status != "pending" || m.CreatedAt.Before(t.Since()):
 		case c.Type == messageTypePermission && nativeRequest(c.RequestID): // an MCP agent waits on its own
 			asked = true
-			ps.cleanupRequest(c.RequestID)
-			update(m.ID, map[string]any{"status": "cancelled"})
+			if call := ps.pendingCall(ctx, t.TaskID, m.ID); call != nil {
+				ps.closeCall(ctx, call)
+			}
 		case c.Type == messageTypeElicitation && !ps.awaitsAnswer(c.RequestID):
 			update(m.ID, map[string]any{"status": "cancel"})
 		}

@@ -753,8 +753,12 @@ type (
 	}
 
 	SendPermissionVerdictRequest struct {
+		// MessageID is the id of the card's message, and names the call. A
+		// client that leaves it out is refused (409) when the task has more
+		// than one card with RequestID.
+		MessageID string `json:"messageId,omitempty"`
 		RequestID string `json:"requestId"`
-		Behavior  string `json:"behavior"` // "allow" | "deny"
+		Behavior  string `json:"behavior"` // "allow" | "allow_always" | "deny"
 		// DecidedBy names the installed desktop extension that reached this
 		// verdict on the user's behalf, and is empty when the user answered it
 		// themselves — which is every verdict from a browser.

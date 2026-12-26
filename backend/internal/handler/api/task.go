@@ -1053,8 +1053,8 @@ func rfc5987Encode(s string) string {
 
 func (h *handler) sendPermissionVerdict() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		var rq view.SendPermissionVerdictRequest
-		if err := c.Bind().Body(&rq); err != nil {
+		verdict := mapper.FromHTTPRequestToSendPermissionVerdictRequestEntity(c)
+		if verdict == nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid request payload"})
 		}
 
@@ -1072,14 +1072,7 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		var taskID int64
-		if idParam := c.Params("taskID"); idParam != "" {
-			if id := monoflake.IDFromBase62(idParam); id != 0 {
-				taskID = id.Int64()
-			}
-		}
-
-		if err := srv.SendPermissionVerdictFrom(c.Context(), taskID, rq.RequestID, rq.Behavior, rq.DecidedBy); err != nil {
+		if err := srv.SendPermissionVerdict(c.Context(), *verdict); err != nil {
 			if strings.Contains(err.Error(), "(expired)") {
 				return c.Status(http.StatusGone).JSON(fiber.Map{"error": "This action request has expired (server was likely restarted). The agent must re-request this action."})
 			}
@@ -1089,7 +1082,7 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 			if errors.Is(err, mcpctrl.ErrBadDecider) || errors.Is(err, mcpctrl.ErrExtensionCannotRemember) {
 				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 			}
-			if errors.Is(err, mcpctrl.ErrVerdictHeld) {
+			if errors.Is(err, mcpctrl.ErrVerdictHeld) || errors.Is(err, mcpctrl.ErrAnswerOnCard) || errors.Is(err, mcpctrl.ErrAnswerElsewhere) {
 				c.Set(_headerContentType, _mimeJSON)
 				return c.Status(http.StatusConflict).Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusConflict))
 			}

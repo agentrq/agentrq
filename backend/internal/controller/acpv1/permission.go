@@ -20,6 +20,7 @@ import (
 // pendingPermission is a tool call waiting for the human.
 type pendingPermission struct {
 	sessionID string
+	ask       agentlink.PermissionRequest
 	options   []permissionOption
 	settle    func(permissionOutcome) // answers once; later calls do nothing
 }
@@ -81,7 +82,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	}
 	answer := make(chan permissionOutcome, 1)
 	var once sync.Once
-	p := &pendingPermission{sessionID: req.SessionID, options: req.Options,
+	p := &pendingPermission{sessionID: req.SessionID, ask: ask, options: req.Options,
 		settle: func(o permissionOutcome) { once.Do(func() { answer <- o }) }}
 	// wait has the verdict on requestID reach this request.
 	wait := func(requestID string) {
@@ -160,6 +161,12 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	case <-ctx.Done():
 		if errors.Is(context.Cause(ctx), agentlink.ErrTurnMoves) {
 			return cancelled, nil // whoever takes the turn over goes on with the card
+		}
+		e.mu.Lock()
+		now := e.permissions[requestID]
+		e.mu.Unlock()
+		if now != nil && now != p {
+			return cancelled, nil // asked again since, and that one waits on
 		}
 		// The agent withdrew the request, or the connection ended for good.
 		e.ws.ClosePermissionRequest(context.WithoutCancel(ctx), requestID)
@@ -281,16 +288,17 @@ func allowOwnTool(options []permissionOption) permissionOutcome {
 	return permissionOutcome{Outcome: "selected", OptionID: options[0].OptionID}
 }
 
-// verdict answers a permission request the link raised; false when there is
-// no such request waiting.
-func (e *engineV1) verdict(requestID, behavior string) bool {
+// verdict answers a permission request the link raised; false when that call
+// is not waiting: the agent may ask about another under its id.
+func (e *engineV1) verdict(asked agentlink.PermissionRequest, behavior string) bool {
 	e.mu.Lock()
-	p := e.permissions[requestID]
-	delete(e.permissions, requestID)
-	e.mu.Unlock()
-	if p == nil {
+	p := e.permissions[asked.RequestID]
+	if p == nil || !p.ask.SameCall(asked) {
+		e.mu.Unlock()
 		return false
 	}
+	delete(e.permissions, asked.RequestID)
+	e.mu.Unlock()
 	p.settle(outcomeFor(p.options, behavior))
 	return true
 }

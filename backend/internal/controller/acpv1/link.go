@@ -48,8 +48,8 @@ func (l *link) ReleaseTask(_ context.Context, taskID int64) {
 	l.e.release(taskID)
 }
 
-func (l *link) DeliverVerdict(_ context.Context, requestID, behavior string) bool {
-	return l.e.verdict(requestID, behavior)
+func (l *link) DeliverVerdict(_ context.Context, p agentlink.PermissionRequest, behavior string) bool {
+	return l.e.verdict(p, behavior)
 }
 
 func (l *link) SetModel(_ context.Context, acpSessionID, _ /* configID: the session knows its own */, modelID string) bool {

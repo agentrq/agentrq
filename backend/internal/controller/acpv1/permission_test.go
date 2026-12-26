@@ -138,10 +138,13 @@ func TestVerdicts(t *testing.T) {
 		wait("r1", "idle-1")
 		wait("r2", "idle-1")
 		wait("r3", "other")
-		if !l.DeliverVerdict(context.Background(), "r1", "allow") {
+		if !l.DeliverVerdict(context.Background(), agentlink.PermissionRequest{RequestID: "r1"}, "allow") {
 			t.Fatal("a verdict for a waiting request was refused")
 		}
-		if l.DeliverVerdict(context.Background(), "r1", "allow") {
+		if l.DeliverVerdict(context.Background(), agentlink.PermissionRequest{RequestID: "r2", InputPreview: "another call's"}, "allow") {
+			t.Fatal("a verdict for another call under the request's id was taken")
+		}
+		if l.DeliverVerdict(context.Background(), agentlink.PermissionRequest{RequestID: "r1"}, "allow") {
 			t.Fatal("a second verdict for the same request was taken")
 		}
 		l.DeliverTask(context.Background(), 42, "go")
@@ -321,8 +324,8 @@ func TestPermissions(t *testing.T) {
 	t.Run("a verdict reaches the waiting call and answers the agent", func(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)
-		id := rec.permissionRequests(t, 1)[0].RequestID
-		if !l.DeliverVerdict(ctx, id, "allow") {
+		asked := rec.permissionRequests(t, 1)[0]
+		if !l.DeliverVerdict(ctx, asked, "allow") {
 			t.Fatal("the verdict for the waiting call was refused")
 		}
 		if got := a.answerTo(5); string(got.Result) != answerApproved {
@@ -338,8 +341,8 @@ func TestPermissions(t *testing.T) {
 		if got := a.answerTo(5); string(got.Result) != answerCancelled {
 			t.Fatalf("the agent was answered %s, want %s", got.Result, answerCancelled)
 		}
-		id := rec.permissionRequests(t, 1)[0].RequestID
-		rec.wait(t, func() bool { return slices.Contains(rec.closed, id) })
+		asked := rec.permissionRequests(t, 1)[0]
+		rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
 	})
 
 	t.Run("a timeout answers the session's other waiting requests cancelled and closes their cards", func(t *testing.T) {
@@ -380,7 +383,7 @@ func TestPermissions(t *testing.T) {
 	t.Run("a verdict that arrives after Stop answers nothing and leaves the card cancelled", func(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)
-		id := rec.permissionRequests(t, 1)[0].RequestID
+		asked := rec.permissionRequests(t, 1)[0]
 		if !l.CancelTask(ctx, 42) {
 			t.Fatal("Stop found nothing to stop for a task whose turn was running")
 		}
@@ -388,7 +391,7 @@ func TestPermissions(t *testing.T) {
 		if got := a.answerTo(5); string(got.Result) != answerCancelled {
 			t.Fatalf("the agent was answered %s, want %s", got.Result, answerCancelled)
 		}
-		if l.DeliverVerdict(ctx, id, "allow") {
+		if l.DeliverVerdict(ctx, asked, "allow") {
 			t.Fatal("a verdict after Stop was taken")
 		}
 		a.quiet()
@@ -397,24 +400,46 @@ func TestPermissions(t *testing.T) {
 	t.Run("the agent withdrawing its request closes the card and answers -32800", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		a.request(9, methodRequestPermission, request)
-		id := rec.permissionRequests(t, 1)[0].RequestID
+		asked := rec.permissionRequests(t, 1)[0]
 		a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":9}}`)
 		if got := a.answerTo(9); got.Error == nil || got.Error.Code != codeCancelled {
 			t.Fatalf("the agent was answered %+v, want error -32800", got)
 		}
-		rec.wait(t, func() bool { return slices.Contains(rec.closed, id) })
+		rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
+	})
+
+	t.Run("withdrawing a request that was asked again leaves its card to the later one", func(t *testing.T) {
+		rec, a, l := midTurn(t, agentOpts{})
+		a.request(9, methodRequestPermission, request)
+		asked := rec.permissionRequests(t, 1)[0]
+		// The later request has taken the id, and the earlier one is not told yet.
+		e := l.(*link).e
+		later := make(chan permissionOutcome, 1)
+		e.mu.Lock()
+		e.permissions[asked.RequestID] = &pendingPermission{sessionID: "sess-1", ask: asked,
+			options: []permissionOption{{OptionID: "approved", Kind: "allow_once"}},
+			settle:  func(o permissionOutcome) { later <- o }}
+		e.mu.Unlock()
+		a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":9}}`)
+		a.answerTo(9)
+		if closed := rec.closedRequests(); len(closed) != 0 {
+			t.Fatalf("closed %q, want the card left open", closed)
+		}
+		if !l.DeliverVerdict(ctx, asked, "allow") || (<-later).OptionID != "approved" {
+			t.Fatal("the later request did not get the answer")
+		}
 	})
 
 	t.Run("asking again for the same call answers the earlier request cancelled", func(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)
-		id := rec.permissionRequests(t, 1)[0].RequestID
+		asked := rec.permissionRequests(t, 1)[0]
 		a.request(6, methodRequestPermission, request)
 		if got := a.answerTo(5); string(got.Result) != answerCancelled {
 			t.Fatalf("the earlier request was answered %s, want %s", got.Result, answerCancelled)
 		}
 		rec.permissionRequests(t, 2)
-		if !l.DeliverVerdict(ctx, id, "allow") {
+		if !l.DeliverVerdict(ctx, asked, "allow") {
 			t.Fatal("the verdict for the newer request was refused")
 		}
 		if got := a.answerTo(6); string(got.Result) != answerApproved {
@@ -447,9 +472,9 @@ func TestPermissions(t *testing.T) {
 		shrink(t, &defaultPermissionWait, 50*time.Millisecond)
 		rec, a, l := midTurn(t, agentOpts{header: map[string]string{"X-AgentRQ-Permission-Timeout": "0"}})
 		a.request(5, methodRequestPermission, request)
-		id := rec.permissionRequests(t, 1)[0].RequestID
+		asked := rec.permissionRequests(t, 1)[0]
 		a.quiet() // well past the default, which the header switched off
-		if !l.DeliverVerdict(ctx, id, "deny") {
+		if !l.DeliverVerdict(ctx, asked, "deny") {
 			t.Fatal("the verdict for the waiting call was refused")
 		}
 		if got := a.answerTo(5); string(got.Result) != `{"outcome":{"outcome":"selected","optionId":"abort"}}` {
@@ -460,8 +485,8 @@ func TestPermissions(t *testing.T) {
 	t.Run("a request still waiting when the connection ends closes its card", func(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)
-		id := rec.permissionRequests(t, 1)[0].RequestID
+		asked := rec.permissionRequests(t, 1)[0]
 		l.(*link).e.c.End(errBridgeBye)
-		rec.wait(t, func() bool { return slices.Contains(rec.closed, id) })
+		rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
 	})
 }

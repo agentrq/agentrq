@@ -63,3 +63,21 @@ func TestCurrentEffortName(t *testing.T) {
 		}
 	}
 }
+
+func TestSameCall(t *testing.T) {
+	p := PermissionRequest{RequestID: "r", ToolName: "Bash", Description: "run", InputPreview: "ls"}
+	for name, change := range map[string]func(*PermissionRequest){
+		"tool":        func(q *PermissionRequest) { q.ToolName = "Read" },
+		"description": func(q *PermissionRequest) { q.Description = "list" },
+		"input":       func(q *PermissionRequest) { q.InputPreview = "ls -a" },
+	} {
+		q := p
+		q.ToolCallRowID = 7 // says nothing about the call
+		if !p.SameCall(q) {
+			t.Error("the same call is taken for another")
+		}
+		if change(&q); p.SameCall(q) {
+			t.Errorf("another %s is taken for the same call", name)
+		}
+	}
+}
