@@ -64,7 +64,9 @@ func TestCreateTask_Refusals(t *testing.T) {
 		e := newTestController(t)
 		e.controller.(*controller).limiter = &denyTaskLimiter{}
 		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1}})
-		wantErrText(t, "CreateTask", err, "rate limit exceeded")
+		if !errors.Is(err, entity.ErrRateLimited) {
+			t.Errorf("CreateTask: err = %v, want ErrRateLimited", err)
+		}
 	})
 	t.Run("unknown status", func(t *testing.T) {
 		e := newTestController(t)
