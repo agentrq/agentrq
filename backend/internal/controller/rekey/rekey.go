@@ -60,7 +60,8 @@ type Controller interface {
 	Check(ctx context.Context) (Result, error)
 	// Change encrypts with the current key every value only the other one
 	// opens, all of them or none. A value neither opens stops it, unless
-	// skipUnreadable leaves it as it is.
+	// skipUnreadable leaves it as it is; one of the server's settings always
+	// does.
 	Change(ctx context.Context, skipUnreadable bool) (Result, error)
 }
 
@@ -106,7 +107,7 @@ func (c *controller) Check(ctx context.Context) (Result, error) {
 	return c.count(ctx, true)
 }
 
-// count is Check, which refuses another add-on's values when refuse is set:
+// count is Check, which refuses values it has no column for when refuse is set:
 // after a change that is made, there is nothing left to refuse.
 func (c *controller) count(ctx context.Context, refuse bool) (Result, error) {
 	if err := c.ready(ctx); err != nil {
@@ -116,7 +117,7 @@ func (c *controller) count(ctx context.Context, refuse bool) (Result, error) {
 	err := c.repo.Read(ctx, func(tx sealed.Tx) error {
 		w = walk{}
 		if refuse {
-			if err := c.foreign(tx); err != nil {
+			if err := c.unlisted(tx); err != nil {
 				return err
 			}
 		}
@@ -141,11 +142,14 @@ func (c *controller) Change(ctx context.Context, skipUnreadable bool) (Result, e
 	var cleared int64
 	err := c.repo.Change(ctx, func(tx sealed.Tx) error {
 		w = walk{}
-		if err := c.foreign(tx); err != nil {
+		if err := c.unlisted(tx); err != nil {
 			return err
 		}
 		if err := c.each(tx, &w, true); err != nil {
 			return err
+		}
+		if w.count(model.AppConfiguration{}.TableName()).Unreadable > 0 {
+			return ErrUnreadableSettings
 		}
 		if len(w.unreadable) > 0 && !skipUnreadable {
 			return fmt.Errorf("%w: %s", ErrUnreadable, named(w.unreadable))
@@ -289,12 +293,18 @@ func (c *controller) one(val, nonce string, f *found) (string, string) {
 	return next, fresh
 }
 
-// foreign refuses a database holding a value the other key opens in a table of
-// an add-on the server is built without: nothing here says which column it is,
-// so it would be left under the old key.
-func (c *controller) foreign(tx sealed.Tx) error {
+// unlisted refuses a database holding a value the other key opens in a column
+// of an add-on's that is not one of c.columns: the add-on forgot to declare
+// it, or the server is built without the add-on. It would be left under the
+// old key, and nobody could read it once that key is gone.
+func (c *controller) unlisted(tx sealed.Tx) error {
 	if c.keys.Other == "" {
 		return nil
+	}
+	type place struct{ table, column string }
+	listed := make(map[place]bool, len(c.columns))
+	for _, col := range c.columns {
+		listed[place{col.Table, col.Name}] = true
 	}
 	tables, err := tx.Tables()
 	if err != nil {
@@ -305,11 +315,15 @@ func (c *controller) foreign(tx sealed.Tx) error {
 		if !ok {
 			continue
 		}
+		refusal := ErrForeignAddOn
 		if name, _, _ := strings.Cut(rest, "_"); slices.Contains(c.addOns, name) {
-			continue
+			refusal = ErrUndeclaredColumn
 		}
 		where := ""
 		err := tx.Strings(table, func(column, value string) bool {
+			if listed[place{table, column}] {
+				return true
+			}
 			nonce, val, _ := strings.Cut(value, ":")
 			if _, err := security.Decrypt(val, c.keys.Other, nonce); err == nil {
 				where = column
@@ -320,7 +334,7 @@ func (c *controller) foreign(tx sealed.Tx) error {
 			return err
 		}
 		if where != "" {
-			return fmt.Errorf("%w: %s, column %s", ErrForeignAddOn, table, where)
+			return fmt.Errorf("%w: %s, column %s", refusal, table, where)
 		}
 	}
 	return nil

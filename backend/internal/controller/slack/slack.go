@@ -135,11 +135,11 @@ type controller struct {
 	baseURL  string
 }
 
-// New creates a new Slack controller.
 func (c *controller) keys() security.Keys {
 	return security.Keys{Current: c.tokenKey, Other: c.otherKey}
 }
 
+// New creates a new Slack controller.
 func New(p Params) Controller {
 	return &controller{
 		repo:     p.Repository,

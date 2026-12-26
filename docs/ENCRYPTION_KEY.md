@@ -18,9 +18,14 @@ encrypts everything again with the new one.
 - Back up the database, and keep the old key with that backup.
 - Make the new key: `openssl rand -hex 16` (32 characters).
 - Find the old key: the value of `AGENTRQ_SECRETS_ENCRYPTION_KEY` (up to
-  v0.28.2, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`). A server that never had either
-  set uses the value `secretsEncryptionKey` has in
-  `backend/cmd/server/_config/base.yaml`.
+  v0.28.2, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`).
+- With Docker Compose, check that your `docker-compose.yml` hands the second
+  key to the server. One from an earlier release does not: add this line under
+  `environment`, below `AGENTRQ_SECRETS_ENCRYPTION_KEY`:
+
+  ```yaml
+  AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY: ${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY:-}
+  ```
 
 ## One server
 
@@ -34,14 +39,25 @@ encrypts everything again with the new one.
 
 2. Restart: `docker compose up -d`. (With `docker run`, create the container
    again with the two variables.)
-3. Encrypt everything again. The server keeps running:
+3. Encrypt everything again. The server keeps running; on SQLite its writes
+   wait until this is done, so pick a quiet moment for a large database:
 
    ```sh
    docker exec agentrq /agentrq rekey
    ```
 
+   Without Docker, run it with the server's own environment, from the folder
+   the server runs in.
+
 4. When it says that nothing is left under the other key, remove
    `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY` and restart once more.
+5. Check that the new key alone opens everything: this must show 0 under
+   **Neither key**, or only what you left with `--skip-unreadable`. Until it
+   does, put the other key back and keep it.
+
+   ```sh
+   docker exec agentrq /agentrq rekey --check
+   ```
 
 ## Several instances, or a standby
 
@@ -51,9 +67,9 @@ new key first:
 1. On every instance and standby, keep the old key as
    `AGENTRQ_SECRETS_ENCRYPTION_KEY`, add the new one as
    `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY`, and restart them all.
-2. Then follow the four steps above on every one of them: swap the two values,
-   restart, run `rekey` **once**, on any instance, and remove the old key from
-   each.
+2. On every one of them, swap the two values and restart.
+3. Only when all of them have restarted, run `rekey` **once**, on any instance.
+4. Remove the old key from each, restart them, and check as in step 5 above.
 
 A standby's database gets the change by replication, and it already has both
 keys if it takes over.
@@ -78,13 +94,29 @@ server does. It prints how many values each table has, never a value.
 - With add-ons, run it with the server that has them. It refuses to leave an
   add-on's values behind.
 
+## If something goes wrong
+
+Nothing is lost while you have both keys: never delete one before the check in
+step 5.
+
+| What you see | What to do |
+|---|---|
+| `rekey` was stopped, or its output is lost | Run it again. It changed everything or nothing |
+| The server does not start and says `cannot decrypt it with auth.secretsEncryptionKey` | It has only one of the two keys, or a wrong one. Check both values, and that the second reaches the container (see [Before you start](#before-you-start)). To run as before, set the old key as `AGENTRQ_SECRETS_ENCRYPTION_KEY` and the new one as `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY` |
+| `an env var is set to different values under its new and old names` | Remove `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` |
+| `Nothing was under the other key` | It was done before, or the two keys are the wrong way round: the new one belongs in `AGENTRQ_SECRETS_ENCRYPTION_KEY` |
+| `neither key opens the server's own settings` | One of the keys is wrong, or the command reads another database than the server |
+| `neither key opens some values` | Nothing was changed. Those named were written with a third key, or are damaged, and the server can't read them now either. `--skip-unreadable` leaves them and changes the rest |
+| Values were written under the other key while it ran | An instance still writes with the old key: finish swapping the keys on all of them, then run `rekey` again |
+| It names an add-on | Nothing was changed. Run it with the release that has the add-on, or upgrade |
+
 ## Going back
 
 The stored format does not change. After `rekey`, an earlier release runs with
 the new key as `AGENTRQ_SECRETS_ENCRYPTION_KEY`. It knows only one key, so
 with both set and before `rekey`, finish the change first. To undo it, swap the
-two keys and run `rekey` again. It does not go back to the built-in key or to a
-guide's example: it never encrypts with those.
+two keys and run `rekey` again. It encrypts only with a key of your own, never
+with an example.
 
 ## Backups
 

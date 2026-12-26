@@ -327,10 +327,19 @@ func TestRekeySaysWhatItLeft(t *testing.T) {
 	if err := Rekey(ctx, bundledConfig(t), []string{"--skip-unreadable"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Emptied old values no release reads, in 1 rows.", "Left 1 values neither key opens as they were."} {
+	for _, want := range []string{"Emptied old values no release reads, in 1 rows.", "Left 1 values neither key opens as they were.", "Keep every earlier key"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q: %q", want, out.String())
 		}
+	}
+	// Again, or with the keys the wrong way round, it changes nothing and
+	// does not read as a change that was made.
+	out.Reset()
+	if err := Rekey(ctx, bundledConfig(t), []string{"--skip-unreadable"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "wrong way round") || strings.Contains(out.String(), "Nothing is left") {
+		t.Errorf("a second run says %q", out.String())
 	}
 }
 

@@ -746,8 +746,12 @@ func TestChangeRefuses(t *testing.T) {
 		}
 	}
 	// The new key is told apart from a wrong one by nothing but the values.
-	if _, err := New(with(db, next, newKey(t))).Change(ctx, false); !errors.Is(err, ErrUnreadable) {
+	if _, err := New(with(db, next, newKey(t))).Change(ctx, false); !errors.Is(err, ErrUnreadableSettings) {
 		t.Errorf("a wrong old key: %v", err)
+	}
+	// Leaving everything as it is would read as a change that was made.
+	if _, err := New(with(db, next, newKey(t))).Change(ctx, true); !errors.Is(err, ErrUnreadableSettings) {
+		t.Errorf("a wrong old key, skipping: %v", err)
 	}
 	if !maps.Equal(before, stored(t, db)) {
 		t.Error("a refused change wrote")
@@ -815,6 +819,36 @@ func TestAForeignAddOnStopsTheChange(t *testing.T) {
 		p.Columns = append(p.Columns, sealed.Column{Table: "addon_gone_things", Keys: []string{"id"}, Name: "note", Format: sealed.NonceInFront})
 		if _, err := New(p).Change(ctx, true); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+// A sealed value in a column an add-on of the server forgot to declare would
+// be left under the old key without a word, so the change is refused.
+func TestAnUndeclaredColumnStopsTheChange(t *testing.T) {
+	ctx := context.Background()
+	onBoth(t, func(t *testing.T, _ database, db *gorm.DB) {
+		old, next := newKey(t), newKey(t)
+		seed(t, db, old, 1)
+		before := stored(t, db)
+		p := with(db, next, old)
+		p.Columns = p.Columns[:len(p.Columns)-1] // all but prev_secret
+		_, checked := New(p).Check(ctx)
+		_, changed := New(p).Change(ctx, true)
+		for _, err := range []error{checked, changed} {
+			if !errors.Is(err, ErrUndeclaredColumn) || !strings.Contains(err.Error(), "addon_probe_hooks, column prev_secret") {
+				t.Errorf("err = %v", err)
+			}
+		}
+		if !maps.Equal(before, stored(t, db)) {
+			t.Error("something changed")
+		}
+		// Empty, the column stops nothing.
+		if err := db.Model(&probeHook{}).Where("id = ?", 1).Update("prev_secret", "").Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(p).Change(ctx, false); err != nil {
+			t.Errorf("Change = %v", err)
 		}
 	})
 }

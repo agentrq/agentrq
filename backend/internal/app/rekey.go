@@ -116,6 +116,15 @@ func reportChange(out io.Writer, res rekey.Result, err error) error {
 	if res.Left > 0 {
 		return fmt.Errorf("%d left: %w", res.Left, errLeft)
 	}
+	if unreadable > 0 {
+		fmt.Fprintln(out, "Keep every earlier key: one of them may open what was left.")
+	}
+	// Run again after a change, or with the keys the wrong way round: only the
+	// operator knows which.
+	if changed == 0 {
+		fmt.Fprintln(out, "Nothing was under the other key. If you ran this before, remove AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY and restart the server. If not, the two keys are the wrong way round: put the new one in AGENTRQ_SECRETS_ENCRYPTION_KEY and the old one in AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY, restart the server and run this again.")
+		return nil
+	}
 	fmt.Fprintln(out, "Nothing is left under the other key: remove AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY and restart the server.")
 	return nil
 }
