@@ -120,6 +120,8 @@ are in agentrq-pro.
   and any other relative link is drawn as dead text on purpose.
 - **A `linkPaths` entry's `mark` names a key of `LINK_MARKS`**, never a
   path of its own: the panel draws only the marks core holds.
+- **A `linkPaths` entry's `name` reads reactive state**: the panel calls it in
+  a computed, so a title fetched into a plain object never appears.
 - **An add-on with an account id in any column needs an `AccountIDReset`
   hook**, which runs once, at start, before Build; one not linked then moves
   its rows by `Host.AccountIDResets`, and what it keeps in `Files` always.
