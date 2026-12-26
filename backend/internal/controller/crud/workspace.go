@@ -275,8 +275,8 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 
 // skipBudget is how long a reset that skips files spends on ones that fail
 // before it leaves the rest untried: a store that hangs would otherwise keep a
-// leaked token working for as long as there are files. One call that times out
-// spends it, so the answer comes before a proxy gives up on the request.
+// leaked token working for as long as there are files. It takes two failures in
+// a row too: one stall on a healthy store would cost every file after it.
 const skipBudget = 30 * time.Second
 
 // attachmentFile names one file of a workspace: entries that share it share
@@ -299,6 +299,7 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 	refused := 0
 	var refusal error
 	var failing time.Duration
+	failed := 0 // in a row
 	for _, id := range append([]int64{m.ID}, forkIDs...) {
 		atts, err := c.repository.GetWorkspaceAttachments(ctx, id)
 		if err != nil {
@@ -313,11 +314,12 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 			}
 			seen[f] = true
 			start, ok, err := time.Now(), false, error(errStorageTooSlow)
-			if !skip || failing < skipBudget {
+			if !skip || failed < 2 || failing < skipBudget {
 				ok, err = c.copyAttachment(m.ID, newID, a)
 			}
 			switch {
 			case err == nil:
+				failing, failed = 0, 0
 				if ok {
 					copied = append(copied, a)
 				}
@@ -325,6 +327,7 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 				// A refusal is an answer, as of a file that is missing.
 				if !storage.Refused(err) {
 					failing += time.Since(start)
+					failed++
 				}
 				zlog.Warn().Err(err).Str("key", storage.AttachmentKey(m.ID, a.TaskID, a.ID)).
 					Msg("workspace id reset: a file that could not be copied is left behind")

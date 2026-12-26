@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -399,24 +400,31 @@ func TestResetWorkspaceID_SkipsTheFilesThatCannotBeCopied(t *testing.T) {
 	}
 }
 
-// A store that hangs must not keep a leaked token working: after a call that
-// times out, a skipping reset leaves the rest untried. Refusals are answers,
-// however slow, and leave the files after them tried.
+// A store that hangs must not keep a leaked token working: after two calls in a
+// row time out, a skipping reset leaves the rest untried. One stall does not,
+// and refusals are answers, however slow.
 func TestResetWorkspaceID_SkippingGivesUpOnAStoreThatHangs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newResetEnv(t)
-		atts := []model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}, {TaskID: 4, ID: "a3"}}
+		atts := []model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}, {TaskID: 4, ID: "a3"},
+			{TaskID: 5, ID: "a4"}, {TaskID: 6, ID: "a5"}, {TaskID: 7, ID: "a6"}}
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
 		e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
 		e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(atts, nil)
-		after := func(err error) func(string) ([]byte, error) {
-			return func(string) ([]byte, error) {
-				time.Sleep(30 * time.Second)
-				return nil, err
-			}
+		after := func(i int, err error) {
+			e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, atts[i].TaskID, atts[i].ID)).DoAndReturn(
+				func(string) ([]byte, error) {
+					time.Sleep(30 * time.Second)
+					return nil, err
+				})
 		}
-		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).DoAndReturn(after(s3.ErrAccessDenied))
-		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).DoAndReturn(after(errStorage))
+		after(0, s3.ErrAccessDenied)
+		after(1, errStorage)
+		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 4, "a3")).Return(fileData, nil)
+		e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 4, "a3"), fileBase64).Return(nil)
+		e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 4, "a3")).Return(nil)
+		after(3, errStorage)
+		after(4, errStorage)
 		e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(atts, nil)
 
 		if _, err := e.controller.ResetWorkspaceID(context.Background(),
@@ -490,5 +498,59 @@ func TestResetWorkspaceID_ATimedOutSaveIsNotWaitedForTwice(t *testing.T) {
 
 	if _, err := e.reset(); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("the reset returned %v", err)
+	}
+}
+
+// Deleting a task clears its files under the former ids, and reaches no other
+// task's there: one moved away before a reset still keeps its own under them,
+// and an attachment id is the client's to write.
+func TestDeleteTask_UnderFormerIDsOnlyItsOwnFiles(t *testing.T) {
+	dir := t.TempDir()
+	nested, err := storage.NewNested(dir + "/artifacts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat, err := storage.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := storage.WithFallback(nested, flat)
+	gone := []string{storage.AttachmentKey(resetOldID, 2, "a1"), storage.AttachmentKey(7, 2, "a1")}
+	kept := []string{
+		storage.AttachmentKey(7, 3, "theirs"),
+		storage.AttachmentKey(8, 2, "a1"), // another account's former id
+	}
+	for _, key := range append(gone, kept...) {
+		if err := files.Save(key, fileBase64); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctrl := gomock.NewController(t)
+	repo := mock_repo.NewMockRepository(ctrl)
+	ps := mock_pubsub.NewMockService(ctrl)
+	ps.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
+	// Ids a client wrote, naming the other task's file from this one's folder.
+	other := monoflake.ID(3).String()
+	task := model.Task{ID: 2, WorkspaceID: resetOldID, Attachments: []byte(`[{"id":"a1"},{"id":"../` + other + `/theirs"},{"id":"theirs"}]`)}
+	repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil).AnyTimes()
+	repo.EXPECT().GetTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(task, nil)
+	repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(2)).Return(nil, nil)
+	repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(nil)
+	repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), time.Time{}).Return([]model.WorkspaceIDReset{
+		{OldID: 7, NewID: resetOldID, UserID: testUserID}, {OldID: 8, NewID: 9, UserID: testUserID + 1}}, nil)
+
+	c := New(Params{Repository: repo, Storage: files, PubSub: ps})
+	if _, err := c.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: resetOldID, TaskID: 2, UserID: testUserIDStr}); err != nil {
+		t.Fatalf("delete task: %v", err)
+	}
+	for _, key := range gone {
+		if _, err := files.LoadRaw(key); !storage.NoFile(err) {
+			t.Errorf("%s is left: %v", key, err)
+		}
+	}
+	for _, key := range kept {
+		if _, err := files.LoadRaw(key); err != nil {
+			t.Errorf("another's %s is gone: %v", key, err)
+		}
 	}
 }
