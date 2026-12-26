@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -64,18 +65,14 @@ func (r *repository) List(ctx context.Context) ([]model.AppConfiguration, error)
 
 func (r *repository) Unused(ctx context.Context) (bool, error) {
 	db := r.conn(ctx)
-	hold := []any{&model.AppConfiguration{}, &model.Workspace{}}
-	// An add-on may have taken the accounts to a table of its own.
-	if db.Migrator().HasTable(&model.User{}) {
-		hold = append(hold, &model.User{})
-	}
-	for _, m := range hold {
+	for _, m := range []any{&model.AppConfiguration{}, &model.Workspace{}} {
 		var n int64
 		if err := db.Unscoped().Model(m).Count(&n).Error; err != nil || n > 0 {
 			return false, err
 		}
 	}
-	return true, nil
+	any, err := accounts.Any(db)
+	return err == nil && !any, err
 }
 
 // changeLockKey is the Postgres advisory lock lock takes. It must never
