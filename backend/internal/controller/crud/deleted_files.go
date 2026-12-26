@@ -10,7 +10,8 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -21,7 +22,7 @@ import (
 //
 // The rows are gone and committed before this reads what is left: of two
 // deletions that name one file, the later one sees the earlier and removes it.
-func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int64, gone []model.TaskAttachment) {
+func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int64, gone []entity.TaskFile) {
 	if len(gone) == 0 {
 		return
 	}
@@ -29,7 +30,7 @@ func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int
 	ctx = context.WithoutCancel(ctx)
 	var owners []int64
 	for _, f := range gone {
-		owners = append(owners, attachmentRef(f).Owners()...)
+		owners = append(owners, modelMapper.FromTaskFileEntityToStorageAttachmentRef(f).Owners()...)
 	}
 	slices.Sort(owners)
 	keepers, err := c.repository.ListFileKeepers(ctx, userID, slices.Compact(owners))
@@ -42,22 +43,17 @@ func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int
 		id    string
 	}
 	named := map[file]bool{}
-	for _, f := range keepers {
-		for _, owner := range attachmentRef(f).Owners() {
+	for _, f := range modelMapper.FromTaskAttachmentModelsToTaskFileEntities(keepers) {
+		for _, owner := range modelMapper.FromTaskFileEntityToStorageAttachmentRef(f).Owners() {
 			named[file{owner, f.ID}] = true
 		}
 	}
 
 	ids := c.fileIDs(ctx, userID, contentID)
 	for _, f := range gone {
-		ref := attachmentRef(f)
+		ref := modelMapper.FromTaskFileEntityToStorageAttachmentRef(f)
 		if !slices.ContainsFunc(ref.Owners(), func(o int64) bool { return named[file{o, f.ID}] }) {
 			storage.DeleteAttachmentRef(c.storage, userID, ids, ref)
 		}
 	}
-}
-
-// attachmentRef is f as the store finds its file.
-func attachmentRef(f model.TaskAttachment) storage.AttachmentRef {
-	return storage.AttachmentRef{TaskID: f.TaskID, ParentID: f.ParentID, ID: f.ID, Link: f.URL}
 }

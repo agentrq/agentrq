@@ -1132,8 +1132,9 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 	}
 
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	if err := c.deleteTaskOf(ctx, w, req.TaskID, uid, entity.ActorHuman, func() ([]model.TaskAttachment, error) {
-		return c.repository.DeleteTask(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err := c.deleteTaskOf(ctx, w, req.TaskID, uid, entity.ActorHuman, func() ([]entity.TaskFile, error) {
+		files, err := c.repository.DeleteTask(ctx, req.WorkspaceID, req.TaskID, uid)
+		return modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files), err
 	}); err != nil {
 		return nil, err
 	}
@@ -1143,7 +1144,7 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 // deleteTaskOf deletes w's task by remove, which deletes its rows and answers
 // the files they named, removes those nothing names any more, and tells of it
 // as actor's.
-func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID, uid int64, actor entity.Actor, remove func() ([]model.TaskAttachment, error)) error {
+func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID, uid int64, actor entity.Actor, remove func() ([]entity.TaskFile, error)) error {
 	// The delete unlinks the task from its Pano docs, so read them first.
 	// Best effort: a doc's count is recounted on its next save anyway.
 	docIDs, err := c.repository.ListPanoDocIDsOfTask(ctx, uid, taskID)
