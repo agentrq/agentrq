@@ -194,7 +194,10 @@ func TestListFollowsTheLiveSet(t *testing.T) {
 // lock, and the list stays the one list. The next lead, its or another's,
 // finds it waiting or in force, and publishes no second one.
 func TestAListWhoseAnswerIsLost(t *testing.T) {
-	a := newMember(t, freshPostgres(t), "a", DefaultTimings)
+	timings := handMembers()
+	// Long enough that the list still waits when it is looked at.
+	timings.Lead = time.Hour
+	a := newMember(t, freshPostgres(t), "a", timings)
 	ctx := context.Background()
 	a.log.loseAnswer.Store(true)
 	a.lead(ctx)
@@ -209,7 +212,12 @@ func TestAListWhoseAnswerIsLost(t *testing.T) {
 	if v, err := a.Members(ctx); err != nil || v.Next == nil || !v.Next.Has(a.self) {
 		t.Errorf("the list is not the one waiting: %+v, %v", v, err)
 	}
+	// The server frees a dropped session's lock a moment after the drop.
+	waitFor(t, "the lock free", func() bool { n, _ := lockHolders(t, a.pool.DB); return n == 0 })
 	a.lead(ctx)
+	if !a.holding.Load() {
+		t.Fatal("the lock was not taken again")
+	}
 	if _, err := a.pool.Exec(`UPDATE cluster_member_lists SET effective_at = now()`); err != nil {
 		t.Fatal(err)
 	}
