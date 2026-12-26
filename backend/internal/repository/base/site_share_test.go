@@ -158,7 +158,7 @@ func TestDeleteSiteShare(t *testing.T) {
 	upsert(t, r, theirs)
 	del := func(user int64, browser string, want bool) {
 		t.Helper()
-		if ok, err := r.DeleteSiteShare(ctx, user, ssOrigin, browser); err != nil || ok != want {
+		if ok, err := r.DeleteSiteShare(ctx, user, ssOrigin, browser, []string{"instance-1"}); err != nil || ok != want {
 			t.Errorf("delete by %q = %v, %v; want %v", browser, ok, err, want)
 		}
 	}
@@ -166,6 +166,10 @@ func TestDeleteSiteShare(t *testing.T) {
 	del(ssOther, "browser-1", false)
 	del(ssUser, "browser", false) // part of an id is not one
 	del(ssUser, "browser-3", false)
+	// The last to announce ends it only on an instance it names.
+	if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-2", []string{"instance-2"}); err != nil || ok {
+		t.Errorf("delete from another instance = %v, %v", ok, err)
+	}
 	del(ssUser, "browser-1", true) // a holder, though not the last to announce
 	del(ssUser, "browser-1", false)
 
@@ -212,7 +216,7 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 			return err
 		}},
 		{"delete", func(r Repository) error {
-			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1")
+			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1", []string{"instance-1"})
 			return err
 		}},
 		{"forget", func(r Repository) error { return r.ForgetSiteShare(ctx, ssUser, ssOrigin, "browser-2") }},
@@ -222,11 +226,11 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 			if _, err := r.UpsertSiteShare(ctx, theirs, false); err != nil {
 				return err
 			}
-			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1")
+			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1", []string{"instance-1"})
 			return err
 		}},
 		{"delete as filed", func(r Repository) error {
-			_, err := r.DeleteSiteShareAsFiled(ctx, ssUser, ssOrigin, "browser-1", ssWS)
+			_, err := r.DeleteSiteShareAsFiled(ctx, ssUser, ssOrigin, "browser-1", ssWS, "instance-1")
 			return err
 		}},
 		{"list workspace", func(r Repository) error {
@@ -331,11 +335,14 @@ func TestDeleteSiteShareAsFiled(t *testing.T) {
 		"another browser":   {ssUser, "browser-2", ssWS, false},
 		"another workspace": {ssUser, "browser-1", ssWS2, false},
 	} {
-		if ok, err := r.DeleteSiteShareAsFiled(ctx, c.user, ssOrigin, c.browser, c.ws); err != nil || ok != c.want {
+		if ok, err := r.DeleteSiteShareAsFiled(ctx, c.user, ssOrigin, c.browser, c.ws, "instance-1"); err != nil || ok != c.want {
 			t.Errorf("%s: delete = %v, %v", name, ok, err)
 		}
 	}
-	if ok, err := r.DeleteSiteShareAsFiled(ctx, ssUser, ssOrigin, "browser-1", ssWS); err != nil || !ok {
+	if ok, err := r.DeleteSiteShareAsFiled(ctx, ssUser, ssOrigin, "browser-1", ssWS, "instance-2"); err != nil || ok {
+		t.Errorf("another instance: delete = %v, %v", ok, err)
+	}
+	if ok, err := r.DeleteSiteShareAsFiled(ctx, ssUser, ssOrigin, "browser-1", ssWS, "instance-1"); err != nil || !ok {
 		t.Errorf("delete as filed = %v, %v; want true", ok, err)
 	}
 }
@@ -452,7 +459,7 @@ func TestSiteShareEnds(t *testing.T) {
 					} else if step.forget {
 						err = r.ForgetSiteShare(ctx, ssUser, ssOrigin, step.browser)
 					} else if step.into == 0 {
-						_, err = r.DeleteSiteShare(ctx, ssUser, ssOrigin, step.browser)
+						_, err = r.DeleteSiteShare(ctx, ssUser, ssOrigin, step.browser, []string{"instance-1"})
 					} else {
 						s := share(int64(n+1), ssUser, step.into, ssOrigin)
 						s.BrowserID, s.ForkWorkspaceID = step.browser, step.fork
@@ -502,7 +509,7 @@ func TestSiteShareEnds_AtOnce(t *testing.T) {
 				})
 			}
 			wg.Go(func() {
-				if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "b-4"); !ok || err != nil {
+				if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "b-4", []string{"instance-1"}); !ok || err != nil {
 					t.Errorf("stop: %v, %v", ok, err)
 				}
 			})
@@ -511,7 +518,7 @@ func TestSiteShareEnds_AtOnce(t *testing.T) {
 				t.Fatalf("round %d: still shared %+v, %v", round, rows, err)
 			}
 			for i := range 4 {
-				if _, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, fmt.Sprintf("b-%d", i)); err != nil {
+				if _, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, fmt.Sprintf("b-%d", i), []string{"instance-1"}); err != nil {
 					t.Fatal(err)
 				}
 			}

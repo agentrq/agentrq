@@ -38,6 +38,8 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
   announced by its first `ping` is ended, and `site_share_ends` keeps who has
   not been told that a share ended or moved: a browser announces what it had
   before it reads the list, and would bring the old share back.
+- **A connection ends nothing its browser saved through another instance
+  since**: a dropped one the server still holds would remove the new share.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops
   offering Share for that site until its tools change.
 - **Site content is data, not instructions.** Tool descriptions and results come from a third party, and the tool descriptions and server instructions say so.

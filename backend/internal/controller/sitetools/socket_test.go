@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,7 +129,7 @@ func (m *memStore) drop(origin string) {
 	maps.DeleteFunc(m.holders, func(k string, _ bool) bool { return strings.HasPrefix(k, origin+" ") })
 }
 
-func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID string) (int64, bool, error) {
+func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID string, instances []string) (int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail["Delete"] {
@@ -136,7 +137,12 @@ func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID str
 	}
 	time.Sleep(m.slow)
 	s, ok := m.shares[origin]
-	if ok = ok && (s.BrowserID == browserID || m.holders[origin+" "+browserID]); ok {
+	if s.BrowserID == browserID {
+		ok = ok && slices.Contains(instances, s.InstanceID)
+	} else {
+		ok = ok && m.holders[origin+" "+browserID]
+	}
+	if ok {
 		m.end(origin)
 		m.drop(origin)
 	}
@@ -162,7 +168,7 @@ func (m *memStore) Revoke(_ context.Context, s Share) (bool, error) {
 		return false, errStore
 	}
 	now, ok := m.shares[s.Origin]
-	if ok = ok && now.BrowserID == s.BrowserID && now.WorkspaceID == s.WorkspaceID; ok {
+	if ok = ok && now.BrowserID == s.BrowserID && now.WorkspaceID == s.WorkspaceID && now.InstanceID == s.InstanceID; ok {
 		m.drop(s.Origin)
 	}
 	return ok, nil
@@ -861,7 +867,7 @@ func TestOnlyTheShareRefusedIsRemoved(t *testing.T) {
 	const origin = "https://moved.example.com"
 	listed := Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
 	var unshared int
-	s := &socket{h: &Handler{Store: store, OnUnshare: func(int64, int64, string) { unshared++ }}, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
+	s := &socket{h: &Handler{Hub: NewHub("", nil), Store: store, OnUnshare: func(int64, int64, string) { unshared++ }}, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
 	moved := listed
 	moved.WorkspaceID = 71
 	store.shares[origin] = moved
@@ -924,7 +930,7 @@ func TestRecheckingWithAFailingStore(t *testing.T) {
 	for n, removed := range map[int]bool{1: false, 3: true} {
 		store := newMemStore()
 		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
-		h := &Handler{Store: &failingList{memStore: store, n: n}, OnUnshare: func(int64, int64, string) {},
+		h := &Handler{Hub: NewHub("", nil), Store: &failingList{memStore: store, n: n}, OnUnshare: func(int64, int64, string) {},
 			MayShare: func(context.Context, *http.Request, int64, int64) error { return authz.ErrForbidden }}
 		newSocket(h, nil, &wsConn{closed: true}, testUser, "b1").revoke(t.Context())
 		if _, ok := store.get(origin); ok == removed {
@@ -1083,7 +1089,7 @@ func TestAskingAgainLosesToTheBrowser(t *testing.T) {
 	const origin = "https://site.example.com"
 	for _, no := range []error{nil, authz.ErrForbidden} {
 		store := newMemStore()
-		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
+		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1", InstanceID: "instance-a"}
 		h := &Handler{Hub: NewHub("instance-a", nil), Store: store, OnShare: func(int64, int64, string) {}, OnUnshare: func(int64, int64, string) {}}
 		s := newSocket(h, nil, &wsConn{closed: true}, testUser, "b1")
 		h.MayShare = func(context.Context, *http.Request, int64, int64) error { return authz.ErrUnavailable }
@@ -1703,4 +1709,65 @@ func TestAPingKeepsWhatTheAddOnDidNotAnswer(t *testing.T) {
 	if _, ok := store.get(origin); !ok {
 		t.Error("the share was ended")
 	}
+}
+
+// A connection the browser has dropped, and the server not yet, ends nothing
+// the browser has saved through another instance since: not by a stop or a
+// ping that arrives late, nor by its recheck.
+func TestADroppedConnectionEndsNothingSavedSince(t *testing.T) {
+	const origin = "https://site.example.com"
+	onB := func(h *Handler) { h.Hub = NewHub("instance-b", func() string { return "call-2" }) }
+	stays := func(t *testing.T, store *memStore) {
+		t.Helper()
+		if s, ok := store.get(origin); !ok || s.InstanceID != "instance-b" {
+			t.Fatalf("the share announced again is gone: %+v %v", s, ok)
+		}
+	}
+	// again announces the site on a later connection, to another instance.
+	again := func(t *testing.T, store *memStore) {
+		t.Helper()
+		ws, _ := newRig(t, store, onB).dial(t)
+		listedIn(t, ws, announce(origin, wsID), origin, wsID)
+	}
+
+	t.Run("a late stop", func(t *testing.T) {
+		store := newMemStore()
+		old, _ := newRig(t, store).dial(t)
+		listedIn(t, old, announce(origin, wsID), origin, wsID)
+		again(t, store)
+		quiet(t, old, Frame{Type: FrameWithdraw, Origin: origin})
+		stays(t, store)
+	})
+
+	t.Run("a late ping", func(t *testing.T) {
+		store := newMemStore()
+		store.shares[origin] = Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1", InstanceID: "instance-z"}
+		old, _ := newRig(t, store).dial(t)
+		again(t, store)
+		quiet(t, old, Frame{Type: FramePing})
+		stays(t, store)
+	})
+
+	t.Run("a late recheck", func(t *testing.T) {
+		store := newMemStore()
+		var refuse atomic.Bool
+		var asked atomic.Int64
+		old, _ := newRig(t, store, func(h *Handler) {
+			h.RecheckPeriod = 10 * time.Millisecond
+			// The request of the dropped connection may no longer do.
+			h.MayShare = func(context.Context, *http.Request, int64, int64) error {
+				asked.Add(1)
+				if refuse.Load() {
+					return authz.ErrForbidden
+				}
+				return nil
+			}
+		}).dial(t)
+		listedIn(t, old, announce(origin, wsID), origin, wsID)
+		again(t, store)
+		refuse.Store(true)
+		was := asked.Load()
+		eventually(t, func() bool { return asked.Load() > was+3 })
+		stays(t, store)
+	})
 }

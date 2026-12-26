@@ -49,13 +49,14 @@ type Store interface {
 	// and it is not made anew: ErrEnded.
 	Upsert(ctx context.Context, s Share, made bool) (filed int64, changed bool, err error)
 	// Delete reports the workspace the deleted share was in. A browser that
-	// never had the share accepted leaves it.
-	Delete(ctx context.Context, userID int64, origin, browserID string) (workspaceID int64, deleted bool, err error)
+	// never had the share accepted leaves it. One browserID announced last is
+	// deleted only while it is filed on one of instances.
+	Delete(ctx context.Context, userID int64, origin, browserID string, instances []string) (workspaceID int64, deleted bool, err error)
 	// Forget is for a browser told that its share is over: another browser's
 	// is not its own, and what it announces next is new.
 	Forget(ctx context.Context, userID int64, origin, browserID string) error
-	// Revoke removes s only while it is still that browser's and in that
-	// workspace.
+	// Revoke removes s only while it is still that browser's, in that
+	// workspace and on that instance.
 	Revoke(ctx context.Context, s Share) (deleted bool, err error)
 	ListForUser(ctx context.Context, userID int64) ([]Share, error)
 }
@@ -277,6 +278,9 @@ type socket struct {
 	// of them on connecting, or stopped and could not be ended, under mu. The
 	// Store leaves those it never had.
 	unclaimed map[string]bool
+	// greeted is the instance each share was filed on as this connection
+	// opened, for the origins it has not saved since, under mu.
+	greeted map[string]string
 }
 
 // past is what was over at a time: a share into workspaceID, or "" for one the
@@ -288,7 +292,7 @@ type past struct {
 
 func newSocket(h *Handler, r *http.Request, conn *wsConn, userID int64, browserID string) *socket {
 	return &socket{h: h, r: r, conn: conn, userID: userID, browserID: browserID,
-		accepted: map[string]bool{}, unclaimed: map[string]bool{},
+		accepted: map[string]bool{}, unclaimed: map[string]bool{}, greeted: map[string]string{},
 		ended: map[string]past{}, withdrawn: map[string]past{}, last: map[string]string{},
 		announceWait: cmp.Or(h.announceWait, defaultAnnounceWait), listWait: cmp.Or(h.listWait, defaultListWait)}
 }
@@ -357,7 +361,7 @@ func (s *socket) forget(ctx context.Context, origin string) bool {
 func (s *socket) end(ctx context.Context, origin string) error {
 	ctx, cancel := context.WithTimeout(ctx, storeWait)
 	defer cancel()
-	ws, deleted, err := s.h.Store.Delete(ctx, s.userID, origin, s.browserID)
+	ws, deleted, err := s.h.Store.Delete(ctx, s.userID, origin, s.browserID, s.instances(origin))
 	if err != nil {
 		s.unclaimed[origin] = true
 		return errTryAgain(err)
@@ -367,6 +371,18 @@ func (s *socket) end(ctx context.Context, origin string) error {
 		s.h.OnUnshare(s.userID, ws, origin)
 	}
 	return nil
+}
+
+// instances are where a share of origin that this browser announced may be
+// filed, as far as this connection knows; s.mu is held. One filed elsewhere was
+// announced on a later connection of the browser: this one has dropped without
+// the server seeing it yet, and ends nothing of that.
+func (s *socket) instances(origin string) []string {
+	ids := []string{s.h.Hub.InstanceID()}
+	if id, ok := s.greeted[origin]; ok {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 func (s *socket) announce(ctx context.Context, f Frame) error {
@@ -454,6 +470,7 @@ func (s *socket) share(ctx context.Context, f *Frame, again bool) error {
 		return errTryAgain(err)
 	}
 	delete(s.unanswered, f.Origin)
+	delete(s.greeted, f.Origin)
 	if changed {
 		// Counted where it is filed, as its removal is.
 		s.h.OnShare(s.userID, filed, f.Origin)
@@ -644,7 +661,7 @@ func (s *socket) forbidden(ctx context.Context, share Share) bool {
 func (s *socket) remove(ctx context.Context, refused Share, announced int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.announced[refused.Origin] != announced {
+	if s.announced[refused.Origin] != announced || !slices.Contains(s.instances(refused.Origin), refused.InstanceID) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, storeWait)
@@ -670,6 +687,7 @@ func (s *socket) greet(ctx context.Context) error {
 	}
 	for _, share := range shares {
 		s.unclaimed[share.Origin] = true
+		s.greeted[share.Origin] = share.InstanceID
 	}
 	return s.list(statesOf(shares))
 }

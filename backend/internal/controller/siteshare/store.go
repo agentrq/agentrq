@@ -67,12 +67,12 @@ func (s Store) Upsert(ctx context.Context, sh entity.SiteShare, made bool) (int6
 // Delete removes the share for a browser that had it accepted. Others leave
 // it: the extension also withdraws an attempt it was refused, of a site
 // another browser shares.
-func (s Store) Delete(ctx context.Context, userID int64, origin, browserID string) (int64, bool, error) {
+func (s Store) Delete(ctx context.Context, userID int64, origin, browserID string, instances []string) (int64, bool, error) {
 	prev, _, err := s.find(ctx, userID, origin)
 	if err != nil {
 		return 0, false, err
 	}
-	deleted, err := s.Repo.DeleteSiteShare(ctx, userID, origin, browserID)
+	deleted, err := s.Repo.DeleteSiteShare(ctx, userID, origin, browserID, instances)
 	return prev.WorkspaceID, deleted, err
 }
 
@@ -82,9 +82,9 @@ func (s Store) Forget(ctx context.Context, userID int64, origin, browserID strin
 }
 
 // Revoke removes sh only while it is still as listed: another browser may
-// have announced the site since.
+// have announced the site since, or this one on a later connection.
 func (s Store) Revoke(ctx context.Context, sh entity.SiteShare) (bool, error) {
-	return s.Repo.DeleteSiteShareAsFiled(ctx, sh.UserID, sh.Origin, sh.BrowserID, sh.WorkspaceID)
+	return s.Repo.DeleteSiteShareAsFiled(ctx, sh.UserID, sh.Origin, sh.BrowserID, sh.WorkspaceID, sh.InstanceID)
 }
 
 func (s Store) ListForUser(ctx context.Context, userID int64) ([]entity.SiteShare, error) {

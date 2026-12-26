@@ -106,12 +106,13 @@ func endForOthers(tx *gorm.DB, s model.SiteShare, browserID string) error {
 
 // DeleteSiteShare removes the user's share of origin for a browser that
 // holds it, and reports whether it did. The others that hold it are to be
-// told, and this one knows. A browser id has no LIKE wildcard.
-func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin, browserID string) (bool, error) {
+// told, and this one knows. One browserID announced last is removed only while
+// it is filed on one of instances. A browser id has no LIKE wildcard.
+func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin, browserID string, instances []string) (bool, error) {
 	var ended []model.SiteShare
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Clauses(clause.Returning{}).Where("user_id = ? AND origin = ? AND (browser_id = ? OR holders LIKE ?)",
-			userID, origin, browserID, "%,"+browserID+",%").Delete(&ended).Error
+		err := tx.Clauses(clause.Returning{}).Where("user_id = ? AND origin = ? AND (browser_id = ? AND instance_id IN ? OR browser_id <> ? AND holders LIKE ?)",
+			userID, origin, browserID, instances, browserID, "%,"+browserID+",%").Delete(&ended).Error
 		if err != nil {
 			return err
 		}
@@ -141,10 +142,11 @@ func (r *repository) ForgetSiteShare(ctx context.Context, userID int64, origin, 
 }
 
 // DeleteSiteShareAsFiled removes the user's share of origin only while it is
-// still browserID's and in workspaceID, and reports whether it did.
-func (r *repository) DeleteSiteShareAsFiled(ctx context.Context, userID int64, origin, browserID string, workspaceID int64) (bool, error) {
-	res := r.conn(ctx).Where("user_id = ? AND origin = ? AND browser_id = ? AND workspace_id = ?",
-		userID, origin, browserID, workspaceID).Delete(&model.SiteShare{})
+// still browserID's, in workspaceID and on instanceID, and reports whether it
+// did.
+func (r *repository) DeleteSiteShareAsFiled(ctx context.Context, userID int64, origin, browserID string, workspaceID int64, instanceID string) (bool, error) {
+	res := r.conn(ctx).Where("user_id = ? AND origin = ? AND browser_id = ? AND workspace_id = ? AND instance_id = ?",
+		userID, origin, browserID, workspaceID, instanceID).Delete(&model.SiteShare{})
 	return res.RowsAffected > 0, res.Error
 }
 

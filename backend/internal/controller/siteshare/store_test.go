@@ -155,8 +155,8 @@ func TestStoreDelete(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, repo, _ := newStore(t)
 			repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return([]model.SiteShare{{Origin: "https://a.com", WorkspaceID: 70}}, nil)
-			repo.EXPECT().DeleteSiteShare(gomock.Any(), int64(7), "https://a.com", "b1").Return(held, nil)
-			ws, deleted, err := s.Delete(context.Background(), 7, "https://a.com", "b1")
+			repo.EXPECT().DeleteSiteShare(gomock.Any(), int64(7), "https://a.com", "b1", []string{"i1"}).Return(held, nil)
+			ws, deleted, err := s.Delete(context.Background(), 7, "https://a.com", "b1", []string{"i1"})
 			if ws != 70 || deleted != held || err != nil {
 				t.Fatalf("Delete = %d, %v, %v", ws, deleted, err)
 			}
@@ -165,15 +165,15 @@ func TestStoreDelete(t *testing.T) {
 	t.Run("not shared", func(t *testing.T) {
 		s, repo, _ := newStore(t)
 		repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, nil)
-		repo.EXPECT().DeleteSiteShare(gomock.Any(), int64(7), "https://a.com", "b1").Return(false, nil)
-		if _, deleted, err := s.Delete(context.Background(), 7, "https://a.com", "b1"); deleted || err != nil {
+		repo.EXPECT().DeleteSiteShare(gomock.Any(), int64(7), "https://a.com", "b1", []string{"i1"}).Return(false, nil)
+		if _, deleted, err := s.Delete(context.Background(), 7, "https://a.com", "b1", []string{"i1"}); deleted || err != nil {
 			t.Fatalf("Delete = %v, %v", deleted, err)
 		}
 	})
 	t.Run("list error", func(t *testing.T) {
 		s, repo, _ := newStore(t)
 		repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, errRepo)
-		if _, _, err := s.Delete(context.Background(), 7, "https://a.com", "b1"); !errors.Is(err, errRepo) {
+		if _, _, err := s.Delete(context.Background(), 7, "https://a.com", "b1", []string{"i1"}); !errors.Is(err, errRepo) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -236,8 +236,8 @@ func TestStoreListForUserForks(t *testing.T) {
 
 func TestStoreRevoke(t *testing.T) {
 	s, repo, _ := newStore(t)
-	repo.EXPECT().DeleteSiteShareAsFiled(gomock.Any(), int64(7), "https://a.com", "b1", int64(70)).Return(true, nil)
-	deleted, err := s.Revoke(context.Background(), entity.SiteShare{UserID: 7, WorkspaceID: 70, Origin: "https://a.com", BrowserID: "b1"})
+	repo.EXPECT().DeleteSiteShareAsFiled(gomock.Any(), int64(7), "https://a.com", "b1", int64(70), "i1").Return(true, nil)
+	deleted, err := s.Revoke(context.Background(), entity.SiteShare{UserID: 7, WorkspaceID: 70, Origin: "https://a.com", BrowserID: "b1", InstanceID: "i1"})
 	if !deleted || err != nil {
 		t.Fatalf("Revoke = %v, %v", deleted, err)
 	}
