@@ -194,9 +194,9 @@ func (h *handler) routeObjects(ctx context.Context, c fiber.Ctx, pattern string)
 	case kindSession:
 		rs, err := h.crud.GetSession(ctx, entity.GetSessionRequest{UserID: userID, SessionID: value})
 		if err != nil {
-			return SessionObjects(0, 0), err
+			return authz.SessionObjects(0, 0), err
 		}
-		return SessionObjects(monoflake.IDFromBase62(rs.Session.WorkspaceID).Int64(), monoflake.IDFromBase62(rs.Session.MachineID).Int64()), nil
+		return authz.SessionObjects(monoflake.IDFromBase62(rs.Session.WorkspaceID).Int64(), monoflake.IDFromBase62(rs.Session.MachineID).Int64()), nil
 	}
 	return []authz.Object{{Type: kind, ID: monoflake.IDFromBase62(value).Int64()}}, nil
 }
@@ -232,16 +232,6 @@ func (h *handler) checkInner(ctx context.Context, userID, pattern, path string) 
 		return entity.ErrNotFound
 	}
 	return nil
-}
-
-// SessionObjects are what a session is asked about: the workspace it works
-// in, when it has one, then the machine it runs on.
-func SessionObjects(workspaceID, machineID int64) []authz.Object {
-	machine := authz.Object{Type: addon.ObjectMachine, ID: machineID}
-	if workspaceID == 0 {
-		return []authz.Object{machine}
-	}
-	return []authz.Object{{Type: addon.ObjectWorkspace, ID: workspaceID}, machine}
 }
 
 // AddOnRoutes are the routes an add-on adds to the signed-in API.
