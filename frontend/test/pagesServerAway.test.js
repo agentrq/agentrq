@@ -385,6 +385,46 @@ describe('a task that cannot be read', () => {
     expect(field('textarea')).toBeNull()
   })
 
+  it('is not shown as this device last had it, with no way to try again', async () => {
+    await open('task', PAGES.task.at)
+    cache.tasks = [{ ...TASK, id: 't2', title: 'From this device' }]
+    api.getTask.mockRejectedValueOnce(status(500))
+    await visit('t2')
+    expect(el.textContent).not.toContain('From this device')
+    expect(field('[data-test="task-retry"]')).not.toBeNull()
+  })
+
+  it('is gone, though it was on screen before the one opened meanwhile', async () => {
+    await open('task', PAGES.task.at)
+    api.getTask.mockRejectedValueOnce(status(500))
+    await visit('t2')
+    cache.tasks = [{ ...TASK, title: 'From this device' }]
+    api.getTask.mockRejectedValueOnce(status(404))
+    await visit('t1')
+    expect(el.textContent).toContain('Task not found')
+    expect(el.textContent).not.toContain('From this device')
+  })
+
+  it('sends one queued message, not two, when the answer ends a turn this device thought was running', async () => {
+    const message = (n, more) => ({ id: `m${n}`, text: `said ${n}`, createdAt: `2026-12-01T00:00:0${n}Z`, ...more })
+    const running = { ...TASK, id: 't2', status: 'ongoing', assignee: 'agent', messages: [message(1, { sender: 'human' })] }
+    const ended = { ...running, messages: [...running.messages, message(2, { sender: 'agent' })] }
+    api.getWorkspace.mockImplementation(async () => ({ workspace: { ...WORKSPACE, agentConnected: true, agentSupportsStop: true } }))
+    cache.tasks = [running]
+    localStorage.setItem('agentrq:queued:w1:t2', JSON.stringify([{ id: 'q1', text: 'first', atts: [] }, { id: 'q2', text: 'second', atts: [] }]))
+    await open('task', PAGES.task.at)
+    let answer
+    api.getTask.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    await visit('t2')
+    await pass(300)
+    expect(el.textContent).toContain('said 1')
+    expect(api.respondToTask).not.toHaveBeenCalled()
+    answer({ task: ended })
+    await pass(10)
+    expect(api.respondToTask.mock.calls.map((c) => c[3])).toEqual(['first'])
+    api.getWorkspace.mockImplementation(async () => { if (failure) throw failure; return structuredClone({ workspace: WORKSPACE }) })
+  })
+
   it('is tried again by hand', async () => {
     api.getTask.mockRejectedValueOnce(status(500))
     await open('task', PAGES.task.at)

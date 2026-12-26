@@ -12,7 +12,7 @@
        container, and in WebKitGTK the timeline's ping inside one cost ~45% of
        a core beside the panel, idle. `min-h-0` keeps a scroll container's height. -->
   <!-- A teammate's task that stopped being shared while it was open (§9). -->
-  <div class="@container h-full flex flex-col w-full max-w-full min-h-0 overflow-x-hidden supports-[overflow:clip]:overflow-x-clip relative page-surface" v-if="!gone && task && workspace"
+  <div class="@container h-full flex flex-col w-full max-w-full min-h-0 overflow-x-hidden supports-[overflow:clip]:overflow-x-clip relative page-surface" v-if="!gone && !failed && task && workspace"
        @dragenter="onDragEnter"
        @dragover="onDragOver"
        @dragleave="onDragLeave"
@@ -1201,7 +1201,7 @@ const modeWorkspace = ref(null);
 const modeOwner = ref(null);
 // A task the mode no longer shows, such as a share withdrawn while it was open.
 const gone = ref(false);
-// Why the task could not be read, with none to show.
+// Why the task could not be read, when the server has not answered with it yet.
 const failed = ref('');
 const goneCopy = computed(() => mode.value?.copy?.gone
   || { title: 'Task not found', text: 'This task does not exist, or it was deleted.' });
@@ -1982,7 +1982,8 @@ watch(() => queuedMessages.value.length, (now, before) => {
 // did not start: the footer marks it) takes the message into the queue
 // rather than let the countdown post it into that turn.
 watch([agentWorking, () => task.value?.id], ([working, id], [wasWorking, was]) => {
-  if (wasWorking && !working && id === was && id === taskId.value) sendNextQueued();
+  // What a read brings, its own check below sends for: both would send two.
+  if (wasWorking && !working && id === was && id === taskId.value && !answering) sendNextQueued();
   if (!wasWorking && working && pendingSend.value) {
     const held = takeBackHeldMessage();
     queueMessage({ text: held.text, atts: held.atts });
@@ -2001,6 +2002,7 @@ async function loadModeTask() {
     modeWorkspace.value = res.workspace || { id: res.task.workspaceId, name: '' };
     modeOwner.value = res.owner || res.task.owner || null;
     task.value = res.task;
+    answered = asked;
     isDescriptionCollapsed.value = !res.task.body || !!res.task.messages?.length;
     stateTransitions.value = res.stateTransitions || [];
     panoDocs.value = [];
@@ -2027,6 +2029,7 @@ let switching = null;
 function dropOtherTask() {
   if (!task.value || task.value.id === taskId.value) return;
   task.value = null;
+  answered = null;
   if (!inMode.value) paintCached();
 }
 watch(waiting, (away) => { if (away) dropOtherTask(); });
@@ -2034,20 +2037,24 @@ onUnmounted(() => clearTimeout(switching));
 
 function loadFailed(err) {
   dropOtherTask();
-  // One on screen stays, with what is being written in it.
-  if (!task.value) failed.value = err.message;
+  // One the server answered with stays, with what is being written in it. A
+  // copy from this device does not: it follows no stream, and may be old.
+  if (!answered) failed.value = err.message;
   notifyError("Failed to load task context: " + err.message);
 }
 
 // The task last asked for: until its answer is in, the one on screen is another.
 let asked;
-// The task the server last answered with, unlike one painted from this device.
-let answered;
+// The task on screen, once the server has answered with it, unlike one painted
+// from this device; and whether that answer is being drawn.
+let answered = null;
+let answering = false;
 async function load() {
   if (waiting.value) dropOtherTask();
   abandon();
   clearTimeout(switching);
   switching = setTimeout(dropOtherTask, SWITCH_MS);
+  if (asked !== taskId.value) answered = null;
   asked = taskId.value;
   gone.value = false;
   failed.value = '';
@@ -2069,6 +2076,7 @@ async function load() {
     // above, and the server's answer replaces it outright — a conversation is
     // the one thing where showing something stale is worse than showing
     // nothing, so nothing local survives this line.
+    answering = true;
     task.value = tRes.task;
     answered = asked;
     isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
@@ -2079,6 +2087,7 @@ async function load() {
     loadTaskPlan(workspaceId.value, taskId.value);
     connect();
     nextTick(() => {
+      answering = false;
       scrollToBottom();
       // A queue restored from the last session has no turn-end to wait for if
       // the turn ended while the page was closed. This is the only other
@@ -2089,7 +2098,7 @@ async function load() {
     });
   } catch(err) {
     console.error(err);
-    if (err.status === 404 && answered !== taskId.value) gone.value = true;
+    if (err.status === 404 && !answered) gone.value = true;
     else loadFailed(err);
   }
 }
