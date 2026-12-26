@@ -113,7 +113,7 @@ func (s *WorkspaceServer) taskActions() []mcpevent.ToolAction {
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "allowAll": false}`),
 		mcpevent.NewToolAction("updateBody", "Replace a not started task's body, its description; refused once the task has started.", s.handleUpdateTaskBody).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "body": "Also update the changelog."}`),
-		mcpevent.NewToolAction("updateSchedule", "Change a scheduled task's title, body or schedule.", s.handleUpdateScheduledTask).
+		mcpevent.NewToolAction("updateSchedule", "Change a scheduled task's title, body or schedule: only the fields sent change.", s.handleUpdateScheduledTask).
 			WithDetails("In a supervisor workspace, or a fork of one, a task that has allow-all is not made a repeating one: each run would have it too. " + string(entity.ErrPersonSetsAllowAll)).
 			WithExample(`{"workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "cronSchedule": "0 9 * * 1"}`),
 		mcpevent.NewToolAction("delete", "Delete a task, with its messages and attachments. This cannot be undone.", s.handleDeleteTask).

@@ -232,6 +232,45 @@ func TestUpdateScheduledTask_AllowAllForOneTaskIsNotMadeEveryRuns(t *testing.T) 
 	}
 }
 
+// A repeating task the person gave allow-all keeps its schedule through an edit
+// that leaves it out, which could not be put back there; only what was sent is
+// written, and a schedule finer than hourly, the person's, is not refused.
+func TestUpdateScheduledTask_WritesOnlyWhatWasSent(t *testing.T) {
+	const kept = "*/5 * * * *"
+	all := entity.KeptSchedule{Title: true, Body: true, CronSchedule: true}
+	for name, tc := range map[string]struct {
+		req     entity.UpdateScheduledTaskRequest
+		keep    func(k *entity.KeptSchedule)
+		columns []any
+		want    model.Task
+	}{
+		"the title":            {entity.UpdateScheduledTaskRequest{Title: "new"}, func(k *entity.KeptSchedule) { k.Title = false }, []any{"Title"}, model.Task{Title: "new", Body: "b", Status: "cron", CronSchedule: kept}},
+		"the body":             {entity.UpdateScheduledTaskRequest{Body: "new"}, func(k *entity.KeptSchedule) { k.Body = false }, []any{"Body"}, model.Task{Title: "t", Body: "new", Status: "cron", CronSchedule: kept}},
+		"the schedule":         {entity.UpdateScheduledTaskRequest{CronSchedule: "0 9 * * *"}, func(k *entity.KeptSchedule) { k.CronSchedule = false }, []any{"Status", "CronSchedule"}, model.Task{Title: "t", Body: "b", Status: "cron", CronSchedule: "0 9 * * *"}},
+		"the schedule removed": {entity.UpdateScheduledTaskRequest{}, func(k *entity.KeptSchedule) { k.CronSchedule = false }, []any{"Status", "CronSchedule"}, model.Task{Title: "t", Body: "b", Status: "notstarted"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).
+				Return(model.Task{ID: 10, WorkspaceID: 1, Title: "t", Body: "b", Status: "cron", CronSchedule: kept, AllowAllCommands: true}, nil)
+			var got model.Task
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), tc.columns...).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+				got = m
+				return m, nil
+			})
+			tc.req.UserID, tc.req.WorkspaceID, tc.req.TaskID, tc.req.KeepRunSettings, tc.req.Keep = testUserIDStr, 1, 10, true, all
+			tc.keep(&tc.req.Keep)
+			if _, err := e.controller.UpdateScheduledTask(entity.WithAccountServer(context.Background()), tc.req); err != nil {
+				t.Fatal(err)
+			}
+			if got.Title != tc.want.Title || got.Body != tc.want.Body || got.Status != tc.want.Status || got.CronSchedule != tc.want.CronSchedule || !got.AllowAllCommands {
+				t.Errorf("stored %+v, want %+v with allow-all", got, tc.want)
+			}
+		})
+	}
+}
+
 // Nor is a workspace made with the supervisor's name there; a person's is.
 func TestCreateWorkspace_TheSupervisorsNameIsThePersons(t *testing.T) {
 	server := entity.WithAccountServer(context.Background())

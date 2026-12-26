@@ -146,7 +146,7 @@ func TestServerHandlers_ReportAFailingStore(t *testing.T) {
 			return srv.handleUpdateTaskAllowAll(ctx, nil, UpdateTaskAllowAllParams{WorkspaceID: ws, TaskID: task, AllowAll: true})
 		}},
 		{"updateScheduledTask", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
-			return srv.handleUpdateScheduledTask(ctx, nil, UpdateScheduledTaskParams{WorkspaceID: ws, TaskID: task, Title: "t"})
+			return srv.handleUpdateScheduledTask(ctx, nil, UpdateScheduledTaskParams{WorkspaceID: ws, TaskID: task, Title: new("t")})
 		}},
 	}
 

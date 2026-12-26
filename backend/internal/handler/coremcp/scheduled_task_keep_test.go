@@ -32,7 +32,7 @@ func TestUpdateScheduledTaskKeepsWhatTheToolDoesNotSet(t *testing.T) {
 	c := &scheduleCrud{}
 	srv := &WorkspaceServer{crud: c}
 	res, _, err := srv.handleUpdateScheduledTask(authedContext(), nil, UpdateScheduledTaskParams{
-		WorkspaceID: base62(testWorkspace), TaskID: base62(testTriggerID), Title: "Fixed typo", Body: "b", CronSchedule: "0 9 * * *"})
+		WorkspaceID: base62(testWorkspace), TaskID: base62(testTriggerID), Title: new("Fixed typo"), Body: new("b"), CronSchedule: new("0 9 * * *")})
 	if err != nil || res.IsError {
 		t.Fatalf("answered %q (%v), want the task", toolText(res), err)
 	}
@@ -43,9 +43,26 @@ func TestUpdateScheduledTaskKeepsWhatTheToolDoesNotSet(t *testing.T) {
 		t.Errorf("asked %+v,\nwant %+v", c.got, want)
 	}
 
+	// A field left out is kept, and one sent empty is emptied.
+	for name, tc := range map[string]struct {
+		sent UpdateScheduledTaskParams
+		want entity.UpdateScheduledTaskRequest
+	}{
+		"the title alone":    {UpdateScheduledTaskParams{Title: new("t")}, entity.UpdateScheduledTaskRequest{Title: "t", Keep: entity.KeptSchedule{Body: true, CronSchedule: true}}},
+		"the body alone":     {UpdateScheduledTaskParams{Body: new("b")}, entity.UpdateScheduledTaskRequest{Body: "b", Keep: entity.KeptSchedule{Title: true, CronSchedule: true}}},
+		"an empty schedule":  {UpdateScheduledTaskParams{CronSchedule: new("")}, entity.UpdateScheduledTaskRequest{Keep: entity.KeptSchedule{Title: true, Body: true}}},
+		"nothing but the id": {UpdateScheduledTaskParams{}, entity.UpdateScheduledTaskRequest{Keep: entity.KeptSchedule{Title: true, Body: true, CronSchedule: true}}},
+	} {
+		tc.sent.WorkspaceID, tc.sent.TaskID = base62(testWorkspace), base62(testTriggerID)
+		tc.want.UserID, tc.want.WorkspaceID, tc.want.TaskID, tc.want.KeepRunSettings = c.got.UserID, testWorkspace, testTriggerID, true
+		if _, _, err := srv.handleUpdateScheduledTask(authedContext(), nil, tc.sent); err != nil || c.got != tc.want {
+			t.Errorf("%s: asked %+v (%v),\nwant %+v", name, c.got, err, tc.want)
+		}
+	}
+
 	c.updateErr = errStoreDown
 	res, _, _ = srv.handleUpdateScheduledTask(authedContext(), nil, UpdateScheduledTaskParams{
-		WorkspaceID: base62(testWorkspace), TaskID: base62(testTriggerID), Title: "t"})
+		WorkspaceID: base62(testWorkspace), TaskID: base62(testTriggerID), Title: new("t")})
 	if !res.IsError || toolText(res) != errStoreDown.Error() {
 		t.Errorf("answered %q, want the tool error %q", toolText(res), errStoreDown)
 	}

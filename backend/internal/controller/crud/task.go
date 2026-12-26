@@ -1368,6 +1368,9 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	if m.Status != "cron" && m.Status != "notstarted" {
 		return nil, entity.ErrTaskNotEditable
 	}
+	if req.Keep.CronSchedule {
+		req.CronSchedule = m.CronSchedule
+	}
 	// Each run copies the task's allow-all, which was given for one.
 	if m.AllowAllCommands && schedule.Repeats(req.CronSchedule) && !schedule.Repeats(m.CronSchedule) {
 		if err := c.refuseAllowAll(ctx, m.WorkspaceID, uid); err != nil {
@@ -1375,20 +1378,29 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		}
 	}
 
-	if req.CronSchedule == "" {
+	var columns []string
+	switch {
+	case req.Keep.CronSchedule:
+	case req.CronSchedule == "":
 		m.Status = "notstarted"
 		m.CronSchedule = ""
-	} else {
+		columns = append(columns, "Status", "CronSchedule")
+	default:
 		if err := validateCronForContext(ctx, req.CronSchedule); err != nil {
 			return nil, err
 		}
 		m.Status = "cron"
 		m.CronSchedule = req.CronSchedule
+		columns = append(columns, "Status", "CronSchedule")
 	}
-
-	m.Title = req.Title
-	m.Body = req.Body
-	columns := []string{"Status", "CronSchedule", "Title", "Body"}
+	if !req.Keep.Title {
+		m.Title = req.Title
+		columns = append(columns, "Title")
+	}
+	if !req.Keep.Body {
+		m.Body = req.Body
+		columns = append(columns, "Body")
+	}
 	var choice entity.Task
 	if !req.KeepRunSettings {
 		columns = append(columns, assign(&m, req.Assignee)...)

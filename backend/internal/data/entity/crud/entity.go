@@ -948,6 +948,15 @@ type (
 		// KeepRunSettings writes the title, body and schedule alone: the
 		// assignee, the switches and the agent choice above are not read.
 		KeepRunSettings bool
+		// Keep names what else is left as stored, and not read.
+		Keep KeptSchedule
+	}
+
+	// KeptSchedule is what an update of a scheduled task leaves alone.
+	KeptSchedule struct {
+		Title        bool
+		Body         bool
+		CronSchedule bool
 	}
 
 	UpdateScheduledTaskResponse struct {
