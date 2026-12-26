@@ -244,6 +244,22 @@ describe('AdminConfigView', () => {
     expect(JSON.parse(seen.at(-1).init.body).value).toEqual(saved)
     expect(max.value, 'as empty as it was left').toBe('')
 
+    // Typed over from its second digit: the 0 stays until the field is left.
+    await type(max, '10')
+    await type(max, '0')
+    expect(max.value).toBe('0')
+    await type(max, '20')
+    expect(max.value).toBe('20')
+    await type(max, '0')
+    max.dispatchEvent(new Event('blur'))
+    await nextTick()
+    expect(max.value).toBe('')
+    await type(max, '5')
+    // Cancel leaves the cursor in the field, and takes what was typed away.
+    q(el, 'config-reset').click()
+    await nextTick()
+    expect(max.value).toBe('')
+
     // A 0 that is only a number is shown.
     await openTab(el, 'ratelimit')
     expect([q(el, 'config-ratelimit.maxPerIP').value, q(el, 'config-ratelimit.maxPerIP').placeholder]).toEqual(['0', ''])
@@ -337,6 +353,9 @@ describe('AdminConfigView', () => {
     const el = await mount()
     await openTab(el, 'smtp')
     await type(q(el, 'config-smtp.port'), '')
+    expect(q(el, 'config-smtp.port').value, 'empty while it is typed in').toBe('')
+    q(el, 'config-smtp.port').dispatchEvent(new Event('blur'))
+    await nextTick()
     expect(q(el, 'config-smtp.port').value).toBe('0')
     expect(q(el, 'config-reset').textContent.trim()).toBe('Cancel')
     expectButtonRow(q(el, 'sticky-actions'), { labels: ['Cancel', 'Save'], primary: PRIMARY_BUTTON, cancel: CANCEL_BUTTON })
@@ -349,7 +368,11 @@ describe('AdminConfigView', () => {
 
     el.querySelector('[data-test="config-tab-auth"]').click()
     await nextTick()
+    await type(q(el, 'config-auth.allowedRedirectDomains'), 'x.com,')
+    expect(q(el, 'config-auth.allowedRedirectDomains').value, 'the comma before the next').toBe('x.com,')
     await type(q(el, 'config-auth.allowedRedirectDomains'), 'x.com, , y.com')
+    q(el, 'config-auth.allowedRedirectDomains').dispatchEvent(new Event('blur'))
+    await nextTick()
     expect(q(el, 'config-auth.allowedRedirectDomains').value).toBe('x.com, y.com')
   })
 
