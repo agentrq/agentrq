@@ -532,7 +532,7 @@ describe('AdminConfigView', () => {
     expect(host.getAttribute('aria-invalid')).toBeNull()
 
     await save()
-    expect(q(el, 'config-error').textContent.trim()).toBe('Host: it must be a host name.')
+    expect(q(el, 'config-error').textContent.trim()).toBe('SMTP, Host: it must be a host name.')
     expect(qa(el, 'config-field-error').map((e) => e.textContent)).toEqual(['It must be a host name.'])
     expect(host.getAttribute('aria-invalid')).toBe('true')
     expect(host.getAttribute('aria-describedby').split(' ')).toContain(q(el, 'config-field-error').id)
@@ -547,6 +547,82 @@ describe('AdminConfigView', () => {
     expect(host.getAttribute('aria-invalid')).toBeNull()
     await save()
     expect(q(el, 'config-field-error')).not.toBeNull()
+  })
+
+  it('takes the mark and the error away on Cancel, also when another setting caused the refusal', async () => {
+    const sentry = { key: 'sentry', value: { dsn: '', enabled: false } }
+    serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), sentry] }, 200]],
+      [`PUT ${CONFIGS}/sentry`]: [[{ error: { message: 'sentry.dsn: it must be set', code: 422 } }, 422]],
+    })
+    const el = await mount()
+    await openTab(el, 'sentry')
+    q(el, 'config-sentry.enabled').click()
+    await nextTick()
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-error').textContent.trim()).toBe('Sentry, DSN: it must be set.')
+    expect(q(el, 'config-sentry.dsn').getAttribute('aria-invalid')).toBe('true')
+
+    // Another block's Cancel leaves the mark, its own takes it away.
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.host'), 'other')
+    q(el, 'config-reset').click()
+    await openTab(el, 'sentry')
+    expect(q(el, 'config-field-error')).not.toBeNull()
+    q(el, 'config-reset').click()
+    await nextTick()
+    expect(q(el, 'config-field-error')).toBeNull()
+    expect(q(el, 'config-sentry.dsn').getAttribute('aria-invalid')).toBeNull()
+    expect(q(el, 'config-error')).toBeNull()
+  })
+
+  it('takes the error at the top away with its tab', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], [`PUT ${CONFIGS}/smtp`]: [[{ error: { message: 'smtp.host: it must be set', code: 422 } }, 422]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    await type(q(el, 'config-smtp.port'), '25')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    await nextTick()
+    expect(q(el, 'config-error').textContent.trim()).toBe('SMTP, Host: it must be set.')
+    await openTab(el, 'ssl')
+    expect(q(el, 'config-error')).toBeNull()
+    // Its field still says it.
+    await openTab(el, 'smtp')
+    expect(q(el, 'config-error')).toBeNull()
+    expect(q(el, 'config-field-error').textContent).toBe('It must be set.')
+  })
+
+  it('says which block an error is about when another tab was opened before it came', async () => {
+    for (const [message, want] of [
+      ['smtp.host: it must be set', 'SMTP, Host: it must be set.'],
+      ['the config was changed meanwhile', 'SMTP: the config was changed meanwhile'],
+    ]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]], [`PUT ${CONFIGS}/smtp`]: [[{ error: { message, code: 422 } }, 422]] })
+      const answer = fetch
+      let release
+      const held = new Promise((resolve) => { release = resolve })
+      vi.stubGlobal('fetch', async (url, init) => {
+        if (init?.method === 'PUT') await held
+        return answer(url, init)
+      })
+      const el = await mount()
+      await openTab(el, 'smtp')
+      await type(q(el, 'config-smtp.port'), '25')
+      q(el, 'config-save').click()
+      await giveReason()
+      await openTab(el, 'ssl')
+      expect(q(el, 'config-error')).toBeNull()
+      release()
+      await settle()
+      await nextTick()
+      expect(q(el, 'config-ssl.enabled')).not.toBeNull()
+      expect(q(el, 'config-error').textContent.trim()).toBe(want)
+    }
   })
 
   it('leaves a refusal that names no field of the block at the top alone', async () => {

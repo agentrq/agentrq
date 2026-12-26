@@ -194,7 +194,11 @@ const busy = ref(false)
 // Asked for before a save, and kept through one that is refused.
 const asking = ref(false)
 const reason = ref('')
-watch(active, () => { reason.value = '' })
+// A tab's error is about its block, and goes with it.
+watch(active, () => {
+  reason.value = ''
+  error.value = ''
+})
 
 /**
  * Cluster mode's tab, shown only when the server answers for it: off, its
@@ -325,14 +329,18 @@ watch(() => refusal.value && JSON.stringify(valueAt(refusal.value.path)), (now, 
 
 /**
  * Marks the setting a refused save of the block key named, says where it is in
- * the page's own words, and goes to its field.
+ * the page's own words, and goes to its field. An error that names none says
+ * its block only when another tab was opened meanwhile.
  */
 async function showRefusal(key) {
   const named = refusedSetting(error.value)
   const place = named?.path.startsWith(`${key}.`) && settingPlace(named.path, drafts[key], LISTS)
-  if (!place) return
+  if (!place) {
+    if (error.value && active.value !== key) error.value = `${title(key)}: ${error.value}`
+    return
+  }
   refusal.value = named
-  error.value = `${place}: ${named.message}`
+  error.value = `${title(key)}, ${place}: ${named.message}`
   await nextTick()
   const field = document.getElementById(`config-input-${refusal.value.path}`)
   field?.focus()
@@ -341,6 +349,9 @@ async function showRefusal(key) {
 
 function reset(key) {
   drafts[key] = copy(stored(key))
+  error.value = ''
+  // Another setting's change may have caused it, so its own value can be the same.
+  if (refusal.value?.path.startsWith(`${key}.`)) refusal.value = null
 }
 
 /** Runs one call, saying what went wrong; false once the session has ended. */
@@ -385,6 +396,7 @@ async function load() {
     return
   }
   for (const b of list) drafts[b.key] = copy(b.value)
+  refusal.value = null
   blocks.value = list
   appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
   signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
