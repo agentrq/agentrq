@@ -12,6 +12,7 @@ package audit
 const (
 	WorkspaceTaskAllowAllUpdate Action = "workspace.task.allow_all.update"
 	WorkspaceTaskDelete         Action = "workspace.task.delete"
+	WorkspaceTaskExpire         Action = "workspace.task.expire"
 )
 
 // Skills.

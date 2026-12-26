@@ -1142,22 +1142,35 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 		return nil, err
 	}
 
-	// 1. Get task information to collect attachment IDs before deleting
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	t, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
-	if err != nil {
+	if err := c.deleteTaskOf(ctx, w, req.TaskID, uid, entity.ActorHuman, func() error {
+		return c.repository.DeleteTask(ctx, req.WorkspaceID, req.TaskID, uid)
+	}); err != nil {
 		return nil, err
+	}
+	return &entity.DeleteTaskResponse{}, nil
+}
+
+// deleteTaskOf deletes w's task by remove, which deletes its rows, with its
+// files, and tells of it as actor's.
+func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID, uid int64, actor entity.Actor, remove func() error) error {
+	// 1. Get task information to collect attachment IDs before deleting
+	t, err := c.repository.GetTask(ctx, w.ID, taskID, uid)
+	if err != nil {
+		return err
 	}
 
 	var attachmentIDs []string
 	// A schedule and its runs name the same files. One kept flat, from before
 	// each task had its own, has no other copy, so deleting either leaves it.
 	sharedIDs := map[string]bool{}
+	// A moved task's files stay under the workspace their links name.
+	links := map[string]string{}
 	scheduled := t.ParentID != 0 || t.CronSchedule != ""
 	if !scheduled && len(t.Attachments) > 0 {
 		// Its schedule may have been removed since it ran. A count that
 		// fails keeps the files too.
-		runs, err := c.repository.CountRuns(ctx, req.TaskID, uid)
+		runs, err := c.repository.CountRuns(ctx, taskID, uid)
 		scheduled = err != nil || runs > 0
 	}
 	var atts []entity.Attachment
@@ -1167,6 +1180,7 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 				if a.ID != "" {
 					attachmentIDs = append(attachmentIDs, a.ID)
 					sharedIDs[a.ID] = scheduled
+					links[a.ID] = a.URL
 				}
 			}
 		}
@@ -1178,6 +1192,7 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 				for _, a := range mAtts {
 					if a.ID != "" {
 						attachmentIDs = append(attachmentIDs, a.ID)
+						links[a.ID] = a.URL
 					}
 				}
 			}
@@ -1186,25 +1201,24 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 
 	// The delete unlinks the task from its Pano docs, so read them first.
 	// Best effort: a doc's count is recounted on its next save anyway.
-	docIDs, err := c.repository.ListPanoDocIDsOfTask(ctx, uid, req.TaskID)
+	docIDs, err := c.repository.ListPanoDocIDsOfTask(ctx, uid, taskID)
 	if err != nil {
-		zlog.Warn().Err(err).Int64("taskID", req.TaskID).Msg("could not list the task's docs: their counts wait for their next save")
+		zlog.Warn().Err(err).Int64("taskID", taskID).Msg("could not list the task's docs: their counts wait for their next save")
 	}
 
 	// 2. Delete from DB (repository handles cascaded message delete)
-	err = c.repository.DeleteTask(ctx, req.WorkspaceID, req.TaskID, uid)
-	if err != nil {
-		return nil, err
+	if err := remove(); err != nil {
+		return err
 	}
 	// Its items lose their assignee, so their docs' counts are recounted.
 	_, _ = c.syncPanoDocs(ctx, uid, docIDs)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskDelete,
-		WorkspaceID:  req.WorkspaceID,
+		WorkspaceID:  w.ID,
 		UserID:       uid,
 		ResourceType: entity.ResourceTask,
-		ResourceID:   req.TaskID,
-		Actor:        entity.ActorHuman,
+		ResourceID:   taskID,
+		Actor:        actor,
 	})
 
 	// 3. Purge storage files
@@ -1215,12 +1229,17 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 				if sharedIDs[id] {
 					flatUID = 0 // nobody's flat file is deleted
 				}
-				storage.DeleteAttachment(c.storage, flatUID, wsID, req.TaskID, id)
+				storage.DeleteAttachment(c.storage, flatUID, wsID, taskID, id)
+			}
+		}
+		for _, id := range attachmentIDs {
+			for _, key := range storage.AttachmentKeys(w.ContentID(), taskID, id, links[id])[1:] {
+				_ = c.storage.Delete(key)
 			}
 		}
 	}
 
-	return &entity.DeleteTaskResponse{}, nil
+	return nil
 }
 
 func (c *controller) UpdateMessageMetadata(ctx context.Context, req entity.UpdateMessageMetadataRequest) error {

@@ -237,6 +237,9 @@ func TestDeleteTask_RollsBackWhenAChildDeleteFails(t *testing.T) {
 		{"tool calls", &model.ToolCall{}},
 		{"slack thread", &model.SlackTaskThread{}},
 		{"pano doc tasks", &model.PanoDocTask{}},
+		{"plan", &model.TaskPlan{}},
+		{"agent session", &model.TaskAgentSession{}},
+		{"state transitions", &model.TaskStateTransition{}},
 	} {
 		t.Run(drop.name, func(t *testing.T) {
 			db := deleteTaskDB(t)
