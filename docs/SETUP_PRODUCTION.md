@@ -193,7 +193,7 @@ names. A server that ran before you added regions becomes the home
 region.
 
 A server asked for another region's host refuses, with a message that names
-its own once the regions are listed (step 6). A token, too, works only in the region that issued it; used
+its own once the regions are listed (step 5). A token, too, works only in the region that issued it; used
 elsewhere, it is refused with the URL to use instead.
 
 ### 1. DNS
@@ -677,7 +677,7 @@ Every file is kept at a key that names its workspace and task, or its account an
 
 **Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **OIDC Config** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **Admin Users**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set to a value of your own: it signs the admin sessions, so without one nobody can sign in, the admins who use your provider included. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
 
-**Signing in with Google, GitHub and other providers** is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) from v0.31.0: without it, a server signs in with the root access token only. Upgrading a server whose people signed in with a provider deletes nothing: their accounts and data stay, and their agents and tokens go on working. To sign them in again, run the agentrq-pro image, add a Pro license and set `AGENTRQ_AUTHN_ENABLED=true`. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider and MCP sign-in are not affected.
+**Signing in with Google, GitHub and other providers** is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) from v0.31.0: without it, a server signs in with the root access token only. Upgrading a server whose people signed in with a provider deletes nothing: their accounts and data stay, and their agents and tokens go on working. To sign them in again, run the agentrq-pro image, add a Pro license and set `AGENTRQ_AUTHN_ENABLED=true`. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider is not affected. Tokens MCP clients already hold keep working; connecting a new one takes a sign-in, so for anyone but root it needs the add-on too.
 
 An attachment's upload type is kept only when a browser cannot run it; anything else is stored as `application/octet-stream`.
 

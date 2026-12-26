@@ -47,10 +47,14 @@ func NewAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery tim
 }
 
 // KeptOut watches over an account's open connection, and closes the channel
-// once the add-on that signs people in keeps the account out. The account is
-// read each time: a ticket names it by id alone, and root is known by address.
+// once the account is kept out. It is read each time, as a ticket names it by
+// id alone. Root's is never kept out, so not read: a database that fails for a
+// moment would close its connections.
 func KeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, userID int64) <-chan struct{} {
 	return func(ctx context.Context, userID int64) <-chan struct{} {
+		if userID == rootaccount.ID {
+			return nil
+		}
 		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) { return identityOf(ctx, accounts, userID) })
 	}
 }

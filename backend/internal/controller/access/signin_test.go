@@ -102,6 +102,9 @@ func TestKeptOutAndNewAuthenticator(t *testing.T) {
 	default:
 		t.Error("without an add-on, the connection of one who is not root stays open")
 	}
+	if KeptOut(plain, anyUser{err: errors.New("no database")})(t.Context(), rootaccount.ID) != nil {
+		t.Error("root's connection is watched, and closes when its account cannot be read")
+	}
 	var out atomic.Bool
 	a := wholeAuthn()
 	a.Authenticate = func(context.Context, string) (addon.Identity, error) {
