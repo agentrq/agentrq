@@ -17,7 +17,8 @@ import (
 
 // Every way an agent comes to run commands without asking is on record: a
 // task created so, and a trigger created so or switched. An update says so
-// only when it changed the switch.
+// when it changed the switch, or wrote where an allow-all trigger is: that
+// write can turn the switch back on.
 func TestAllowAllIsAudited(t *testing.T) {
 	t.Run("a task created with it", func(t *testing.T) {
 		lines := auditLines(t)
@@ -54,18 +55,21 @@ func TestAllowAllIsAudited(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		in         int64
+		by         string
 		was, is    bool
 		wantInLine any
 	}{
-		{"a trigger switched on", 1, false, true, true},
-		{"a trigger switched off", 1, true, false, false},
-		{"a trigger left as it was", 1, true, true, nil},
-		{"a trigger moved with it", 2, true, true, true},
+		{"a trigger switched on", 1, "agent", false, true, true},
+		{"a trigger switched off", 1, "agent", true, false, false},
+		{"a trigger left as it was", 1, "agent", true, true, nil},
+		{"a trigger moved with it", 2, "agent", true, true, true},
+		{"an assignee changed with it on", 1, "human", true, true, true},
+		{"an assignee changed with it off", 1, "human", false, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := auditLines(t)
 			e := newTestController(t)
-			e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100, WorkspaceID: tc.in, AllowAllCommands: tc.was}, nil)
+			e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100, WorkspaceID: tc.in, Assignee: tc.by, AllowAllCommands: tc.was}, nil)
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: 1}, nil)
 			e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _, _ int64, m model.EventTrigger, _ ...string) (model.EventTrigger, error) {
 				return m, nil
