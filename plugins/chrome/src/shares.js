@@ -57,18 +57,19 @@ export const unshare = (chrome, origin) =>
   })
 
 /**
- * A share about to be announced to `account`: the newer wish, so a stop of it
- * still waiting for that account is dropped.
+ * Whether the share may be announced to `account`, which is then noted on it:
+ * not one stopped since, nor one whose stop that account's server has yet to
+ * get. The stop goes first, and takes the old approvals with it.
  */
 export const announcing = (chrome, origin, account) =>
   navigator.locks.request('shares', async () => {
     const shares = await read(chrome)
-    if (!shares[origin]) return
-    const stops = await listStops(chrome)
-    const left = without(stops, origin, account)
-    if (shares[origin].account && left.length === stops.length) return
-    shares[origin].account ??= account
-    await chrome.storage.local.set({ shares, stops: left })
+    if (!shares[origin] || (await listStops(chrome)).some((s) => s.origin === origin && sameAccount(s, account))) return false
+    if (!shares[origin].account) {
+      shares[origin].account = account
+      await chrome.storage.local.set({ shares })
+    }
+    return true
   })
 
 /** The server has these stops. */
@@ -126,12 +127,16 @@ export async function browserId(chrome) {
 /**
  * Bring the local shares in line with the server's list: drop what it no
  * longer has (a deleted workspace takes its shares with it), and take its
- * workspace and always-allowed tools for the rest. Pending shares keep ours.
+ * workspace and always-allowed tools for the rest. Pending shares keep ours,
+ * and so does one whose stop `account` has yet to get: what is listed of it is
+ * from before the stop.
  */
-export const reconcile = (chrome, serverShares = [], account = null) =>
-  change(chrome, (shares) => {
+export const reconcile = async (chrome, serverShares = [], account = null) => {
+  const stopped = new Set((await listStops(chrome)).filter((s) => sameAccount(s, account)).map((s) => s.origin))
+  return change(chrome, (shares) => {
     const server = new Map(serverShares.map((s) => [s.origin, s]))
     for (const [origin, local] of Object.entries(shares)) {
+      if (stopped.has(origin)) continue
       const remote = server.get(origin)
       if (remote && (!local.pending || remote.workspaceId === local.workspaceId)) {
         shares[origin] = { ...local, workspaceId: remote.workspaceId, alwaysAllow: remote.alwaysAllow ?? [], pending: false, ...(account && { account }) }
@@ -140,3 +145,4 @@ export const reconcile = (chrome, serverShares = [], account = null) =>
       }
     }
   })
+}

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { share } from '../src/shares.js'
-import { BACKOFF, KEEPALIVE, createSocket } from '../src/socket.js'
+import { BACKOFF, KEEPALIVE, SETTLE, createSocket } from '../src/socket.js'
 import { fakeChrome, fakeTimers, fakeWebSocketClass, settle } from './fake-chrome.js'
 
 const SERVER = 'https://app.agentrq.com'
@@ -173,24 +173,45 @@ test('a failure after close does not schedule a retry', async () => {
   assert.deepEqual(timers.delays(), [])
 })
 
-test('closed while a stop is on its way, the stop is kept and no timer is left', async () => {
+// A socket whose ticket names an account with one stop waiting, open.
+const owing = async () => {
   const ticket = `x.${Buffer.from('{"sub":"ann"}').toString('base64url')}.y`
-  const { chrome, socket, sockets, timers } = await setup({ ticket })
-  const stops = [{ origin: 'https://b.com', server: SERVER, user: 'ann' }]
-  await chrome.storage.local.set({ stops })
-  await socket.ensure()
-  sockets[0].open()
-  assert.deepEqual(sockets[0].sent, [{ type: 'withdraw', origin: 'https://b.com' }])
-  assert.equal(socket.send({ type: 'ping' }), false)
-  assert.equal(socket.account(), null)
-  socket.close()
-  assert.equal(timers.pending.size, 0)
-  assert.deepEqual(chrome.storage.local.data.stops, stops)
+  const run = await setup({ ticket })
+  await run.chrome.storage.local.set({ stops: [{ origin: 'https://b.com', server: SERVER, user: 'ann' }] })
+  await run.socket.ensure()
+  run.sockets[0].open()
+  await settle()
+  return run
+}
+
+test('a stop is sent as a withdraw, then asked about with an announce of no site', async () => {
+  const { socket, sockets, frames } = await owing()
+  assert.deepEqual(sockets[0].sent, [{ type: 'withdraw', origin: 'https://b.com' }, { type: 'announce' }])
+  await socket.deliver()
+  assert.equal(sockets[0].sent.length, 2)
+  // The answer is the socket's; any other refusal is not.
+  sockets[0].receive({ type: 'refused', origin: 'https://c.com', error: 'no such workspace' })
+  sockets[0].receive({ type: 'refused', error: 'not an origin' })
+  assert.deepEqual(frames, [{ type: 'refused', origin: 'https://c.com', error: 'no such workspace' }])
 })
 
-test('a failure to read the stops of an open socket is logged', async () => {
-  const { chrome, socket, sockets, errors } = await setup()
-  await socket.ensure()
+test('closed before a stop is answered, the stop is kept', async () => {
+  const { chrome, socket, timers } = await owing()
+  socket.close()
+  assert.equal(timers.pending.size, 0)
+  assert.equal(chrome.storage.local.data.stops.length, 1)
+})
+
+test('a failure to read or write the stops is logged', async () => {
+  const { chrome, sockets, timers, errors } = await owing()
+  chrome.storage.local.set = async () => {
+    throw new Error('storage is full')
+  }
+  sockets[0].receive({ type: 'refused', error: 'not an origin' })
+  timers.advance(SETTLE)
+  await settle()
+  assert.match(String(errors.at(-1)[1]), /storage is full/)
+
   chrome.storage.local.get = async () => {
     throw new Error('storage is gone')
   }

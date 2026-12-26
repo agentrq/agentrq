@@ -10,18 +10,17 @@
  * alive while its socket is busy, and a ping frame from the server does not
  * count, so the worker sends one of its own.
  *
- * The server does not answer a `withdraw`, but it reads a connection in order:
- * one that sends the waiting stops and nothing else, and whose close the server
- * answers, has delivered them.
+ * The server says nothing to a `withdraw`. It reads in order and refuses an
+ * announce of no site, so that refusal, which names no origin, says it has
+ * read what was sent before it.
  */
 import { browserId, forgetStops, listShares, listStops, sameAccount } from './shares.js'
 
 export const BACKOFF = [1e3, 2e3, 5e3, 15e3, 30e3]
 export const KEEPALIVE = 20e3
-// How long the server has to say it could not save a stop, before the close.
-export const LINGER = 2e3
-// Connections that may fail to deliver before what is shared goes first.
-export const TRIES = 3
+// Longer than the server takes an announce after a withdraw to be from before
+// it (300 ms), so a site shared again is announced no sooner.
+export const SETTLE = 500
 
 // The account a ticket is for, its JWT subject; a stop is sent to no other.
 function ticketUser(ticket) {
@@ -41,13 +40,14 @@ async function fetchTicket(fetchImpl, server) {
   return (await res.json()).ticket
 }
 
-export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFrame, onOpen, isBusy = () => false, log = console, backoff = BACKOFF, timers = globalThis }) {
+export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFrame, onOpen, log = console, backoff = BACKOFF, timers = globalThis }) {
   let ws = null
   // Whose ws is: { server, user }, user null for a ticket that names none.
   let account = null
-  // Set once ws has sent its stops: { stops, timer, closed, refused }.
-  let leaving = null
-  let failures = 0
+  // The stops sent on ws and not answered, a batch per question, oldest first.
+  let asked = []
+  // Their origins, until forgotten: none is sent twice on one connection.
+  const sent = new Set()
   // Nothing is shared: the socket is for stops alone.
   let onlyStops = false
   let connecting = false
@@ -57,9 +57,12 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
   // Cleared by close(), so a connect already under way does not open anyway.
   let wanted = false
 
-  const stopKeepalive = () => {
+  const reset = () => {
     timers.clearInterval(keepalive)
     keepalive = null
+    account = null
+    asked = []
+    sent.clear()
   }
 
   const schedule = () => {
@@ -75,22 +78,25 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
 
   const anyShared = async () => Object.keys(await listShares(chrome)).length > 0
 
-  // The stops to send to `whose`. A server or proxy that never closes cleanly
-  // must not keep the shares from being announced.
-  const due = async (whose) => {
-    const stops = (await listStops(chrome)).filter((s) => sameAccount(s, whose))
-    return failures >= TRIES && (await anyShared()) ? [] : stops
+  const forget = async (stops) => {
+    await forgetStops(chrome, stops)
+    for (const { origin } of stops) sent.delete(origin)
   }
 
-  const leave = (stops) => {
-    const socket = ws
-    stopKeepalive()
-    for (const { origin } of stops) socket.send(JSON.stringify({ type: 'withdraw', origin }))
-    leaving = { stops }
-    leaving.timer = timers.setTimeout(() => {
-      leaving.closed = true
-      socket.close(1000)
-    }, LINGER)
+  // Whether this refusal is the server's word on the stops sent.
+  const answered = ({ origin }) => {
+    if (!asked.length) return false
+    if (!origin) {
+      const stops = asked.shift()
+      timers.setTimeout(() => forget(stops).catch((err) => log.error('AgentRQ: browser socket:', err)), SETTLE)
+      return true
+    }
+    // One it could not save stays, for another try.
+    const read = asked[0].filter((s) => s.origin !== origin)
+    if (read.length === asked[0].length) return false
+    asked[0] = read
+    sent.delete(origin)
+    return true
   }
 
   async function connect() {
@@ -105,9 +111,8 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
       }
       const ticket = await fetchTicket(fetchImpl, server)
       const whose = { server, user: ticketUser(ticket) }
-      const stops = await due(whose)
       // Signed in as somebody else: the stops wait for their own account.
-      if (!shared && !stops.length) {
+      if (!shared && !(await listStops(chrome)).some((s) => sameAccount(s, whose))) {
         attempt = 0
         return
       }
@@ -119,36 +124,22 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
       socket.onopen = () => {
         attempt = 0
         account = whose
-        if (stops.length) return leave(stops)
         keepalive = timers.setInterval(() => send({ type: 'ping' }), KEEPALIVE)
         onOpen()
-        // One stopped while this was connecting.
         deliver().catch((err) => log.error('AgentRQ: browser socket:', err))
       }
       socket.onmessage = (event) => {
         try {
           const frame = JSON.parse(event.data)
-          // A list read now would take a site shared again for the old share.
-          if (!leaving) onFrame(frame)
-          else if (frame.type === 'refused' && leaving.stops.some((s) => s.origin === frame.origin)) leaving.refused = true
+          if (frame.type !== 'refused' || !answered(frame)) onFrame(frame)
         } catch (err) {
           log.error('AgentRQ: browser socket frame:', err)
         }
       }
-      socket.onclose = async (event) => {
-        const left = leaving
-        ws = account = leaving = null
-        stopKeepalive()
-        if (!left) return schedule()
-        timers.clearTimeout(left.timer)
-        if (!left.closed || !event.wasClean || left.refused) {
-          failures++
-          return schedule()
-        }
-        failures = 0
-        await forgetStops(chrome, left.stops)
-        // What is still shared is announced on a new connection.
-        if (wanted) await ensure()
+      socket.onclose = () => {
+        ws = null
+        reset()
+        schedule()
       }
     } catch (err) {
       log.error('AgentRQ: browser socket:', err)
@@ -158,22 +149,18 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
     }
   }
 
-  /**
-   * Send the stops waiting for the open socket's account, ending it. Not while
-   * a call runs, whose result would be lost.
-   */
+  /** Send the open socket's account the stops it has not been sent. */
   const deliver = async () => {
     const socket = ws
-    if (socket?.readyState !== 1 || isBusy()) return
-    const stops = await due(account)
-    if (stops.length && !leaving && ws === socket && socket.readyState === 1) leave(stops)
-  }
-
-  /** The alarm's turn: one try at delivering, however many failed before. */
-  const again = async () => {
-    failures = Math.min(failures, TRIES - 1)
-    await ensure()
-    await deliver()
+    if (socket?.readyState !== 1) return
+    const stops = (await listStops(chrome)).filter((s) => sameAccount(s, account) && !sent.has(s.origin))
+    if (!stops.length || ws !== socket || socket.readyState !== 1) return
+    for (const { origin } of stops) {
+      sent.add(origin)
+      send({ type: 'withdraw', origin })
+    }
+    send({ type: 'announce' })
+    asked.push(stops)
   }
 
   /** Open the socket if there is a use for it and it is not open or on its way. */
@@ -186,7 +173,7 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
   }
 
   const send = (frame) => {
-    if (ws?.readyState !== 1 || leaving) return false
+    if (ws?.readyState !== 1) return false
     ws.send(JSON.stringify(frame))
     return true
   }
@@ -195,17 +182,16 @@ export function createSocket({ chrome, fetchImpl, WebSocketImpl, getServer, onFr
     wanted = false
     timers.clearTimeout(retry)
     retry = null
-    timers.clearTimeout(leaving?.timer)
-    stopKeepalive()
+    reset()
     attempt = 0
     if (!ws) return
     ws.onclose = null
     ws.close()
-    ws = account = leaving = null
+    ws = null
   }
 
   /** Whose the open socket is, or null when that is not known. */
-  const openAccount = () => (ws?.readyState === 1 && !leaving && account.user ? account : null)
+  const openAccount = () => (ws?.readyState === 1 && account.user ? account : null)
 
-  return { ensure, again, send, deliver, close, account: openAccount }
+  return { ensure, send, deliver, close, account: openAccount }
 }
