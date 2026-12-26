@@ -24,15 +24,16 @@ func RequestContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
 	return newContext(c)
 }
 
-// AuditOK starts the audit line of an action the signed-in person took.
+// AuditOK starts the audit line of an action the signed-in person took, or, on
+// an admin route, the admin.
 func AuditOK(c fiber.Ctx, a audit.Action) *zerolog.Event {
-	return auditOK(c, a)
+	return auditAs(c, a, auditClient(c).Actor)
 }
 
-// AuditRefused starts the audit line of an action the person was refused,
-// for reason; nil past the client's limit of refusal lines.
+// AuditRefused starts the audit line of an action the person, or the admin,
+// was refused, for reason; nil past the client's limit of refusal lines.
 func AuditRefused(c fiber.Ctx, a audit.Action, reason string) *zerolog.Event {
-	return auditFailed(c, a, reason)
+	return auditFailedAs(c, a, auditClient(c).Actor, reason)
 }
 
 // SendFile answers with a file as a task's attachment is answered:

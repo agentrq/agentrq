@@ -399,6 +399,8 @@ The web app part's `adminConfig` says the rest, each entry by its setting path
 
 ```js
 adminConfig: {
+  titles: { notes: 'Meeting notes' }, // the block's name, else its key's words
+  order: { notes: ['feeds', 'maxNotes'] }, // its settings in this order, any other after them; else by name
   help: { 'notes.feeds': 'The feeds notes are read from.', 'notes.feeds.host': 'Its host name.' },
   lists: {
     'notes.feeds': {
@@ -406,7 +408,7 @@ adminConfig: {
       label: 'Note feeds', // the heading, else the key's words
       title: 'name', // the field that names an entry, 'name' unless said
       secrets: ['clientSecret'],
-      // A new entry: every setting of one, in the order shown.
+      // A new entry: every setting of one, in the order shown, a stored one's too.
       fields: { id: '', name: '', host: '', clientSecret: '', tags: ['inbox'], iconUrl: '' },
     },
   },
@@ -436,6 +438,39 @@ adminConfig: {
   `signIn: true`, for one a sign-in finishes at, it is shown at every address
   the server signs people in at, as `Callback URL`; else once, under `label`
   (`Callback URL` unless said).
+
+### A page among the admin's
+
+An add-on may have a page of its own in the admin pages, beside Hooks, Config
+and Admins, for what a config block cannot hold, such as a table of rows. The
+server part gives the routes, the web app part the page:
+
+```go
+AdminRoutes: func(r fiber.Router) { // under /admin/v1/addons/notes
+	r.Get("/templates", listTemplates(h))
+	r.Put("/templates/:id", saveTemplate(h))
+},
+```
+
+```js
+adminPage: { // at /admin/notes, the add-on's name
+  label: 'Notes', // in the menu, after the server's own
+  icon: 'M4 6h16M4 12h16M4 18h16', // the path of a 24 px outline drawing
+  component: () => import('./NotesAdminView.vue'),
+}
+```
+
+- Only a signed-in admin reaches the routes, the superadmin or another. A
+  person signed in to the app, root too, is answered 401.
+- **An admin is no account.** `h.UserID(c)` is the admin's id there, for a
+  record of who changed what: never read or write an account's rows by it.
+  `h.Request`, `h.Audit` and `h.AuditRefused` work as on any route, and name
+  the admin.
+- The page draws itself in `components/AdminLayout.vue`, as the server's own
+  do. Its calls are relative ones; at a 401 it goes to `/admin/login`.
+- It is in the web app only, and only while the add-on is on: while it is off
+  it is not in the menu, its address goes to the first admin page, and its
+  routes are not there.
 
 ### Signing people in
 
@@ -677,6 +712,7 @@ These are for an add-on's tests:
   s.AddWorkspace(api, alice, "api")
 
   status, body := s.Call(alice, "GET", "/notes", "")      // a signed-in person
+  status, body = s.CallAdmin("GET", "/addons/notes/templates", "") // the superadmin
   text, refused := s.Agent(alice, api).Tool("skills", "save", payload) // an agent
   h := s.Host("notes")                                    // what core gave the add-on
   s.GitHub.Commit("acme/skills", "main", files)           // a GitHub in memory

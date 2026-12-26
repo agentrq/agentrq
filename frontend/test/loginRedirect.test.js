@@ -216,6 +216,8 @@ describe('the login page', () => {
     ])
     const buttons = [...el.querySelectorAll('[data-test="oauth2-login"]')]
     expect(buttons.map((b) => b.textContent.trim())).toEqual(['Continue with GitLab', 'Continue with Okta'])
+    // A long name takes two lines, both centred.
+    for (const b of buttons) expect(b.classList).toContain('text-center')
     const icon = buttons[0].querySelector('img')
     expect(icon.getAttribute('src')).toBe('https://cdn.example/login-icons/abc')
     expect(buttons[1].querySelector('img')).toBeNull()

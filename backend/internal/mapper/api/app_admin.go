@@ -14,9 +14,10 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 )
 
-// FromAdminSessionToHTTPResponse renders who is signed in to the admin pages.
-func FromAdminSessionToHTTPResponse(id, role string) []byte {
-	b, _ := json.Marshal(view.AdminSession{ID: id, Role: role})
+// FromAdminSessionToHTTPResponse renders who is signed in to the admin pages,
+// and the add-ons that are on.
+func FromAdminSessionToHTTPResponse(id, role string, addOns []string) []byte {
+	b, _ := json.Marshal(view.AdminSession{ID: id, Role: role, AddOns: addOns})
 	return b
 }
 

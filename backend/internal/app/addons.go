@@ -203,12 +203,12 @@ func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (
 		parts, err := a.Build(h)
 		if errors.Is(err, addon.ErrNotLicensed) {
 			zlog.Warn().Err(err).Str("addon", a.Name).Msg("[app] add-on off: the server's license does not cover it")
-			off[a.Name] = err.Error()
+			off[a.Name] = offReason(a.Name, err, addon.ErrNotLicensed)
 			continue
 		}
 		if errors.Is(err, addon.ErrDependencyOff) {
 			zlog.Warn().Err(err).Str("addon", a.Name).Msg("[app] add-on off: an add-on it needs is off")
-			off[a.Name] = err.Error()
+			off[a.Name] = offReason(a.Name, err, addon.ErrDependencyOff)
 			continue
 		}
 		if err != nil {
@@ -227,6 +227,13 @@ func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (
 		zlog.Info().Str("addon", a.Name).Msg("[app] add-on on")
 	}
 	return built, off, nil
+}
+
+// offReason is err, why the server starts without the add-on name, as the admin
+// page says it in a sentence of its own: less the add-on's name in front, and
+// kind, which only sorts the error. The log has all of it.
+func offReason(name string, err, kind error) string {
+	return strings.Replace(strings.TrimPrefix(err.Error(), name+": "), ": "+kind.Error(), "", 1)
 }
 
 // addOnNames are the names of the add-ons that are on, which the web app
@@ -256,6 +263,17 @@ func addOnRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
 	for _, b := range built {
 		if b.parts.Routes != nil {
 			routes = append(routes, handlerapi.AddOnRoutes{AddOn: b.name, Add: b.parts.Routes})
+		}
+	}
+	return routes
+}
+
+// addOnAdminRoutes are the add-ons' routes for the admin pages.
+func addOnAdminRoutes(built []builtAddOn) []handlerapi.AddOnRoutes {
+	var routes []handlerapi.AddOnRoutes
+	for _, b := range built {
+		if b.parts.AdminRoutes != nil {
+			routes = append(routes, handlerapi.AddOnRoutes{AddOn: b.name, Add: b.parts.AdminRoutes})
 		}
 	}
 	return routes
