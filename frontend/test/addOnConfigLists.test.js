@@ -30,6 +30,7 @@ const { mirrors } = vi.hoisted(() => ({
         // Its own, where it is also like one of core's.
         'mirrors.peers': { noun: 'peer', fields: { id: '', name: '', token: '' } },
         'mirrors.nested': { noun: 'gate', fields: { id: '', name: '', auth: { apiKey: '' } } },
+        'mirrors.nested.headers': { noun: 'header', fields: { id: '', token: '' } },
       },
       like: { 'mirrors.peers': 'auth.oauth2Providers', 'mirrors.hub': 'auth.google' },
       callbacks: {
@@ -38,6 +39,7 @@ const { mirrors } = vi.hoisted(() => ({
           { path: '/mirrors/{id}/events', hint: 'Where the source posts.', label: 'Events URL' },
         ],
         'mirrors.hub': [{ path: '/mirrors/hub', hint: 'Register this at the hub.' }],
+        'mirrors.feeds': [{ path: '/feeds/{shard}?token={token}&k={password}', hint: 'h' }],
       },
       help: { 'mirrors.sources': 'The places mirrored.', 'mirrors.sources.host': 'Its host name.' },
     },
@@ -156,6 +158,12 @@ describe('a list an add-on describes', () => {
   })
 
   it('still opens a list holding what is no block, saved by hand', async () => {
+    const warned = vi.spyOn(console, 'warn')
+    await open({ sources: [source('one'), 'plain'] })
+    expect(warned.mock.calls.map(([m]) => m).filter((m) => m.includes('Duplicate keys'))).toEqual([])
+    warned.mockRestore()
+    apps.splice(0).forEach((app) => app.unmount())
+    document.body.innerHTML = ''
     const { el } = await open({ sources: ['plain', source('one')] })
     expect(qa(el, 'config-list-item')).toHaveLength(2)
     await click(qa(el, 'config-list-remove')[0])
@@ -177,6 +185,13 @@ describe('a list an add-on describes', () => {
     expect(addresses(el).map(([, url, disabled]) => [url.split('.example')[1], disabled])).toEqual([
       ['/api/v1/mirrors/<id>/done', true], ['/api/v1/mirrors/<id>/done', true], ['/mirrors/<id>/events', true],
     ])
+  })
+
+  it('fills a number in, zero too, and never a secret, set or typed', async () => {
+    const { el } = await open({ feeds: { shard: 0, token: MASK, password: '' } })
+    await type(field(el, 'feeds.password'), 'typed')
+    expect(addresses(el).map(([, url, disabled]) => [url, disabled]))
+      .toEqual([['https://app.example/feeds/0?token=<token>&k=<password>', true]])
   })
 
   it('shows a group\'s callback address, in place of the one it is like', async () => {
@@ -241,6 +256,40 @@ describe('the secret of an entry in an add-on\'s list', () => {
     expect((await save()).sources[0].password).toBe('')
   })
 
+  it('in a list of the entry follows the entry\'s id too', async () => {
+    const gate = (id) => ({ id, name: id, headers: [{ id: 'h', token: MASK }] })
+    const { el, save } = await open({ nested: [gate('one'), gate('two')] })
+    await click(qa(el, 'config-list-remove')[0])
+    await type(field(el, 'nested.0.id'), 'one')
+    expect(field(el, 'nested.0.headers.0.token').placeholder).toBe('')
+    expect((await save()).nested).toEqual([{ id: 'one', name: 'two', headers: [{ id: 'h', token: '' }] }])
+  })
+
+  it('is not taken by an entry stored without an id that is given one', async () => {
+    const { el, save } = await open({ sources: [source('', { label: 'bare' }), source('one')] })
+    await click(qa(el, 'config-list-remove')[1])
+    await type(field(el, 'sources.0.id'), 'one')
+    expect((await save()).sources[0].password).toBe('')
+  })
+
+  it('emptied under another id is still there once the id is back', async () => {
+    const { el, save } = await open(two())
+    await type(field(el, 'sources.0.id'), 'uno')
+    await type(field(el, 'sources.0.password'), 'x')
+    await type(field(el, 'sources.0.password'), '')
+    await type(field(el, 'sources.0.id'), 'one')
+    await type(field(el, 'sources.0.label'), 'x')
+    expect((await save()).sources[0].password).toBe(MASK)
+  })
+
+  it('is typed into the group of a new entry', async () => {
+    const { el, save } = await open({ nested: [] })
+    await click(q(el, 'config-list-add'))
+    expect(field(el, 'nested.0.auth.apiKey').placeholder).toBe('')
+    await type(field(el, 'nested.0.auth.apiKey'), 'k')
+    expect((await save()).nested).toEqual([{ id: '', name: '', auth: { apiKey: 'k' } }])
+  })
+
   it('in a group of the entry follows the id too', async () => {
     const gate = { id: 'g', name: 'G', auth: { apiKey: MASK } }
     const { el, save } = await open({ nested: [gate] })
@@ -254,6 +303,26 @@ describe('the secret of an entry in an add-on\'s list', () => {
     await click(q(el, 'config-reveal-mirrors.sources.0.password'))
     await click(qa(el, 'config-list-remove')[0])
     expect([field(el, 'sources.0.password').value, field(el, 'sources.0.password').type]).toEqual(['typed', 'password'])
+  })
+
+  it('keeps an icon uploading for an entry that is saved before it is up', async () => {
+    let done
+    const value = { sources: [source('one')] }
+    const block = { key: 'mirrors', value, addon: { name: 'mirrors' } }
+    const { el, save } = await open(value)
+    const sent = fetch.getMockImplementation()
+    fetch.mockImplementation((url, init) => (url.includes('icon') ? new Promise((r) => { done = r }) : sent(url, init)))
+    const input = q(el, 'config-upload-mirrors.sources.0.iconUrl').querySelector('input')
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'i.png')] })
+    input.dispatchEvent(new Event('change'))
+    await type(field(el, 'sources.0.label'), 'x')
+    await save()
+    await nextTick()
+    expect(field(el, 'sources.0.label').value).toBe(block.value.sources[0].label)
+    done(new Response(JSON.stringify({ url: '/storage/i.png' }), { status: 200 }))
+    await settle()
+    await nextTick()
+    expect(field(el, 'sources.0.iconUrl').value).toBe('/storage/i.png')
   })
 
   it('and an icon uploading go with their entry, not its place', async () => {
@@ -272,16 +341,34 @@ describe('the secret of an entry in an add-on\'s list', () => {
 })
 
 describe('a list an add-on describes wrongly', () => {
+  it('still adds an entry when it names no fields', async () => {
+    const lists = mirrors.adminConfig.lists
+    mirrors.adminConfig.lists = { 'mirrors.none': { noun: 'none' } }
+    try {
+      const { el } = await open({ none: [] })
+      await click(q(el, 'config-list-add'))
+      expect(qa(el, 'config-list-item')).toHaveLength(1)
+    } finally {
+      mirrors.adminConfig.lists = lists
+    }
+  })
+
   it('is said once, in the console', async () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     const lists = mirrors.adminConfig.lists
-    mirrors.adminConfig.lists = { 'mirrors.bad': { noun: 'bad', secrets: ['passphrase'], fields: { name: '' } }, 'mirrors.none': { noun: 'none' } }
+    mirrors.adminConfig.lists = {
+      'mirrors.bad': { noun: 'bad', secrets: ['passphrase'], fields: { name: '' } },
+      'mirrors.deep': { noun: 'deep', fields: { name: '', auth: { apiKey: '' } } },
+      'mirrors.none': { noun: 'none' },
+    }
     try {
       vi.resetModules()
       await import('../src/components/AdminConfigFields.vue')
       expect(said.mock.calls.map(([m]) => m)).toEqual([
         "adminConfig.lists['mirrors.bad']: the server masks a secret by its name, and sends passphrase as it is",
         "adminConfig.lists['mirrors.bad']: the server keeps a secret by its entry's id, which the fields do not name",
+        "adminConfig.lists['mirrors.deep']: the server keeps a secret by its entry's id, which the fields do not name",
+        "adminConfig.lists['mirrors.none']: names no fields",
       ])
     } finally {
       mirrors.adminConfig.lists = lists

@@ -363,16 +363,18 @@ adminConfig: {
   text, a number for a number, a switch for a boolean, and a list of texts
   comma separated; `iconUrl` also takes an upload.
 - **A secret is one by its name**: the server masks a setting whose name
-  contains `secret`, `password`, `token`, `privateKey` or `apiKey` (but not one
-  ending in `Url`), and `secrets` does not change that. Name the field so, and
-  list it in `secrets`; the browser console says when a listed name is not.
+  contains `secret`, `password`, `token`, `privateKey`, `apiKey` or
+  `licenseKey`, or is `key` (but not one ending in `Url`), and `secrets` does
+  not change that. Name the field so, and list it in `secrets`; the browser
+  console says when a listed name is not.
 - **The server keeps an entry's secret by its `id`**, so a list with a secret
   has an `id` field. Sent back masked, the secret stays, wherever the entry now
   is. Under another id the page shows it unset, to be typed again. Entries
   saved through the API are paired the same way: send a mask only for the entry
   whose secret it is.
 - A callback's `path` is a path of this server's web app, a `{field}` in it
-  filled from the entry or the group; the copy button waits until it is. With
+  filled from the entry or the group; the copy button waits until it is. A
+  secret is never filled in, so name none. With
   `signIn: true`, for one a sign-in finishes at, it is shown at every address
   the server signs people in at, as `Callback URL`; else once, under `label`
   (`Callback URL` unless said).

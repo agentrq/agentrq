@@ -47,7 +47,7 @@
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
           <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
-            <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" />
+            <AdminConfigFields :fields="fields[key]" :original="original[key] ?? {}" :path="`${path}.${key}`" :renamed="renamed" />
           </div>
         </fieldset>
 
@@ -68,7 +68,8 @@
                   Remove
                 </button>
               </div>
-              <AdminConfigFields :fields="item" :original="storedItem(key, item)" :path="`${path}.${key}.${i}`" />
+              <AdminConfigFields :fields="item" :original="storedEntry(original[key], item)" :path="`${path}.${key}.${i}`"
+                :renamed="renamed || isRenamed(item)" />
             </div>
             <button type="button" data-test="config-list-add" @click="fields[key].push(list(key).item(fields[key]))"
               class="self-start pointer-coarse:min-h-11 rounded-lg border border-dashed border-gray-300 dark:border-white/15 px-3 py-2 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/5">
@@ -96,7 +97,7 @@
             <div class="relative min-w-0 flex-1">
               <input :id="inputId(key)" :aria-describedby="help(key) ? helpId(key) : undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(fields[key])"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
-                @input="input(key, $event.target.value)" spellcheck="false"
+                @input="fields[key] = parse($event.target.value, fields[key], original[key])" spellcheck="false"
                 class="block w-full rounded-md bg-white dark:bg-white/5 px-3 py-1.5 font-mono text-base/6 sm:text-sm/6 text-gray-900 dark:text-white outline-1 -outline-offset-1 outline-gray-300 dark:outline-white/10 placeholder:font-sans placeholder:text-gray-400 dark:placeholder:text-zinc-500 focus:outline-2 focus:-outline-offset-2 focus:outline-gray-900 dark:focus:outline-white"
                 :class="isSecret(key, fields[key]) && 'pr-10'" />
               <SecretRevealButton v-if="isSecret(key, fields[key])" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
@@ -140,22 +141,14 @@
 import { adminConfig } from '../addons'
 import { isSecretSetting } from '../utils/secretFields'
 
-// The stored block of each list entry, found by its id when the page first
-// shows the entry, so an id typed later never takes another entry's secrets.
-const born = new WeakMap()
+const hasSecret = (fields) => Object.entries(fields).some(([k, v]) => (v && typeof v === 'object' ? hasSecret(v) : isSecretSetting(k)))
 
-// What tells an entry from the others on screen, however the list changes.
-const entryKeys = new WeakMap()
-let lastEntry = 0
-
-// Says so when an add-on describes a list whose secrets the server would not keep.
-for (const [path, { fields = {}, secrets = [] }] of Object.entries(adminConfig().lists)) {
-  for (const key of secrets.filter((k) => !isSecretSetting(k))) {
-    console.error(`adminConfig.lists['${path}']: the server masks a secret by its name, and sends ${key} as it is`)
-  }
-  if (!('id' in fields) && (secrets.length || Object.keys(fields).some(isSecretSetting))) {
-    console.error(`adminConfig.lists['${path}']: the server keeps a secret by its entry's id, which the fields do not name`)
-  }
+// Says so when an add-on describes a list the page cannot edit as meant.
+for (const [path, { fields, secrets = [] }] of Object.entries(adminConfig().lists)) {
+  const say = (what) => console.error(`adminConfig.lists['${path}']: ${what}`)
+  if (!fields) say('names no fields')
+  for (const key of secrets.filter((k) => !isSecretSetting(k))) say(`the server masks a secret by its name, and sends ${key} as it is`)
+  if (!('id' in (fields ?? {})) && (secrets.length || hasSecret(fields ?? {}))) say("the server keeps a secret by its entry's id, which the fields do not name")
 }
 </script>
 
@@ -167,11 +160,12 @@ for (const [path, { fields = {}, secrets = [] }] of Object.entries(adminConfig()
  * under its name. A setting added to the server appears here as
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
-import { computed, inject, reactive, ref, toRaw } from 'vue'
+import { computed, inject, reactive, ref } from 'vue'
 import CopiedIcon from './CopiedIcon.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
 import { noAutofill, SECRET_MASK } from '../utils/secretFields'
+import { entryKey, isBlock as isGroup, isRenamed, storedEntry } from '../utils/configEntries'
 import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP, SIGN_IN_ASK, SIGN_IN_MOVES } from '../utils/adminConfigHelp'
 import { PRO_EMAIL, proMailto } from '../proEntries'
@@ -194,6 +188,9 @@ const props = defineProps({
   // The env var that turned the block's add-on on when the server started: its
   // switch is shown on and can't be changed, whatever is stored.
   enabledEnv: { type: String, default: '' },
+  // In a list entry whose id is another than it had, whose set secrets the
+  // server would not find: they show as unset, and are not sent as kept.
+  renamed: { type: Boolean, default: false },
 })
 
 /** The block's own switch, while an env var holds it on. */
@@ -321,7 +318,7 @@ const defaultBaseUrl = inject('configDefaultBaseUrl', { value: '' })
  * region, the address it stands for.
  */
 function placeholder(key) {
-  if (props.fields[key] === SECRET_MASK) return 'Set. Type a new value to replace it'
+  if (props.fields[key] === SECRET_MASK) return props.renamed ? '' : 'Set. Type a new value to replace it'
   if (settingPath(key) === 'app.baseUrl' && defaultBaseUrl.value) return `${defaultBaseUrl.value} (this region's address)`
   return ''
 }
@@ -393,10 +390,10 @@ const URLS = {
 
 /**
  * A callback address an add-on describes, each {field} of its path filled from
- * fields; signIn for one a sign-in finishes at.
+ * fields; signIn for one a sign-in finishes at. A secret is never filled in.
  */
 function ownCallback({ path, label = 'Callback URL', hint, signIn }, fields) {
-  const filled = path.replace(/\{(\w+)\}/g, (_, k) => fields[k] || `<${k}>`)
+  const filled = path.replace(/\{(\w+)\}/g, (_, k) => (isSecret(k, fields[k]) || (fields[k] ?? '') === '' ? `<${k}>` : fields[k]))
   return signIn ? signInCallbacks(filled, hint) : [{ label, hint, url: at(filled) }]
 }
 
@@ -410,52 +407,12 @@ const urls = computed(() => {
 function list(key) {
   const path = settingPath(key)
   const own = OWN_LISTS[path]
-  return own ? { ...own, item: () => JSON.parse(JSON.stringify(own.fields)) } : LISTS[likePath(path)]
+  return own ? { ...own, item: () => JSON.parse(JSON.stringify(own.fields ?? {})) } : LISTS[likePath(path)]
 }
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 
 /** What an entry is called in its heading. */
 const entryName = (key, item) => item[list(key).title ?? 'name']
-
-function entryKey(item, i) {
-  if (!isGroup(item)) return i
-  const raw = toRaw(item)
-  if (!entryKeys.has(raw)) entryKeys.set(raw, ++lastEntry)
-  return entryKeys.get(raw)
-}
-
-/**
- * The stored block of item, which tells its set secrets apart: the one with
- * its id when first shown, and none once the id is another.
- */
-function storedItem(key, item) {
-  // A list saved by hand may hold what is no block, which has no secret.
-  if (!isGroup(item)) return {}
-  const raw = toRaw(item)
-  if (!born.has(raw)) {
-    const stored = props.original?.[key]
-    born.set(raw, (Array.isArray(stored) && stored.find((o) => o && item.id && o.id === item.id)) || {})
-  }
-  const was = born.get(raw)
-  return was.id === item.id ? was : {}
-}
-
-function input(key, text) {
-  props.fields[key] = parse(text, props.fields[key], props.original[key])
-  const was = key === 'id' && born.get(toRaw(props.fields))
-  if (was && was.id) carrySecrets(was, props.fields, props.fields.id === was.id)
-}
-
-/**
- * A secret goes with its entry's id, as the server keeps it: under another id
- * the entry has none until one is typed, and back under its own it has it.
- */
-function carrySecrets(was, now, same) {
-  for (const [k, v] of Object.entries(was)) {
-    if (isGroup(v) && isGroup(now[k])) carrySecrets(v, now[k], same)
-    else if (v === SECRET_MASK && now[k] === (same ? '' : SECRET_MASK)) now[k] = same ? SECRET_MASK : ''
-  }
-}
 
 const { addToast } = useToasts()
 
@@ -506,7 +463,6 @@ const TILE = 'flex items-start justify-between gap-4 rounded-lg border border-gr
 const SIDE_BY_SIDE = new Set(['telemetry'])
 const sideBySide = computed(() => SIDE_BY_SIDE.has(props.path))
 
-const isGroup = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** "maxRequestsPerSecond" as "Max requests per second". */
 function label(key) {
