@@ -1856,12 +1856,13 @@ export async function adminLogout() {
   await fetch(`${cleanBase}/auth/admin/logout`, { method: 'POST' });
 }
 
-// What the admin sign-in page offers besides the root token: the admins' OIDC
-// provider, { name, icon }, or null while it is off.
+// What the admin sign-in page offers: oidc, the admins' provider besides the
+// root token, { name, icon }, or null while it is off; closed is true while the
+// server has no usable root token, so nobody can sign in.
 export async function fetchAdminSignIn() {
   const res = await fetch(`${cleanBase}/auth/admin/config`);
   if (!res.ok) throw await responseError(res, 'Failed to fetch the sign-in options');
-  return (await res.json()).oidc;
+  return res.json();
 }
 
 // Where a sign-in with that provider starts.

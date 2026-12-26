@@ -140,6 +140,7 @@ import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { adminConfig } from '../addons'
+import { asSent, keepEntries } from '../utils/configEntries'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
@@ -313,13 +314,15 @@ function closeReason() {
 async function save(key) {
   asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
-  const saved = await act(() => updateAdminConfiguration(key, drafts[key], reason.value, revision))
+  const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
   if (!saved) return
   reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl
   if (saved.signInUrls) signInUrls.value = saved.signInUrls
-  drafts[key] = copy(saved.value)
+  const next = copy(saved.value)
+  keepEntries(drafts[key], next)
+  drafts[key] = next
   addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
 }
 

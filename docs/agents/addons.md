@@ -28,6 +28,9 @@ are in agentrq-pro.
   taken over leaves its id beside another client's secret.
 - **The login page's `signIn` slot never asks which add-ons are on**: that
   list is the signed-in user's. `offered` reads `/auth/config` instead.
+- **The config page sends no mask under an entry whose `id` changed**
+  (`utils/configEntries.js`), nested lists too: the server pairs by `id`, so one
+  renamed to a removed entry's would take that entry's secrets.
 - **Build runs only when it is on**, at start: the config is read once, so
   turning one on or off takes a restart, like any other block. **Start runs
   last in `New`**: an earlier failure would leave its work running unstopped.
@@ -84,6 +87,12 @@ are in agentrq-pro.
   A new transaction that changes what a hook watches goes through `change`.
   One inside another keeps its own queue, so a savepoint rolled back drops
   only its own work.
+- **A new way to make a top-level object goes through `r.create` or
+  `objectCreated`** (`repository/base/hooks.go`), or an add-on never hears of
+  it. A new type goes in `addon.ObjectTypes()`, which a test compares.
+- **The add-on that keeps the accounts has moved them by the end of its
+  Build**: the server reads who was deleted only after it, and refuses to start
+  while `users` is still there.
 - **A task's workspace changes in two places**, `UpdateTask` and
   `MergeForkIntoParent`: both run `TaskMoved`.
 - **`Host` answers core's refusals as `*addon.Refusal`**, through

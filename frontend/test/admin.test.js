@@ -132,6 +132,22 @@ describe('LoginView in admin mode', () => {
     expect(el.querySelector('a[href*="/auth/github/login"]')).toBeNull()
   })
 
+  it('says what the operator has to set in place of the form, while the server has no usable root token', async () => {
+    noStream()
+    const closed = (el) => q(el, 'root-closed')?.textContent.trim()
+    serve({ '/api/v1/auth/config': [{}, 200], '/auth/admin/config': [{ oidc: null, closed: true }, 200] })
+    const el = await mount(LoginView, { admin: true })
+    expect(closed(el)).toBe("The admin pages are closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN to a value of their own, such as one made with openssl rand -hex 24.")
+    expect(el.querySelector('form')).toBeNull()
+    expect(el.textContent).not.toContain('Paste the root access token')
+
+    // Only the admin sign-in's own answer closes it, not root sign-in's.
+    serve({ '/api/v1/auth/config': [{ rootLoginClosed: true }, 200], '/auth/admin/config': [{ oidc: null }, 200] })
+    const open = await mount(LoginView, { admin: true })
+    expect(closed(open)).toBeUndefined()
+    expect(open.querySelector('form')).not.toBeNull()
+  })
+
   it('signs in and opens Hooks', async () => {
     noStream()
     const seen = serve({ '/api/v1/auth/config': [{}, 200], [LOGIN]: [{ token: 'jwt' }, 200] })

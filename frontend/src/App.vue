@@ -925,7 +925,9 @@ const titleBarTabs = computed(() => {
  */
 let sweepTimer = null
 function startRetentionSweep(db) {
-  if (!db || sweepTimer) return
+  // The last sign-in's database is closed by now; only this one's is swept.
+  clearInterval(sweepTimer)
+  if (!db) return
   const run = () => whenIdle(() => sweepIfDue(db))
   run()
   sweepTimer = setInterval(run, SWEEP_INTERVAL_MS)
