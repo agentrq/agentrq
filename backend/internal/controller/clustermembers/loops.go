@@ -16,18 +16,23 @@ import (
 func (ms *membership) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	ms.cancel = cancel
-	for _, loop := range []func(context.Context){ms.tick, ms.lead} {
+	for _, l := range []struct {
+		run   func(context.Context)
+		every time.Duration
+		wake  <-chan struct{}
+	}{{ms.tick, ms.t.Tick, ms.wake}, {ms.lead, ms.t.Tick, nil}, {ms.watch, ms.t.Tick / 10, nil}, {ms.ask, ms.t.Tick, ms.asking}} {
 		ms.done.Add(1)
 		go func() {
 			defer ms.done.Done()
-			ticker := time.NewTicker(ms.t.Tick)
+			ticker := time.NewTicker(l.every)
 			defer ticker.Stop()
 			for {
-				loop(ctx)
+				l.run(ctx)
 				select {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+				case <-l.wake:
 				}
 			}
 		}()
@@ -47,11 +52,14 @@ func (ms *membership) Stop() {
 // Drain beats at once, draining. Until a list without this instance is in
 // force, and it fenced, the proxy still sends it its accounts. A list may be
 // waiting already, so that is up to two leads and the ticks to read them;
-// ctx ends it sooner.
+// with the reads failing it fences after one. ctx ends it sooner.
 func (ms *membership) Drain(ctx context.Context) {
+	ms.mu.Lock()
 	ms.draining.Store(true)
+	ms.doubtLocked(ms.now(), ms.t.Lead)
+	ms.mu.Unlock()
 	_ = ms.beat(ctx)
-	ctx, cancel := context.WithTimeout(ctx, 2*ms.t.Lead+3*ms.t.Tick)
+	ctx, cancel := context.WithTimeout(ctx, ms.settled())
 	defer cancel()
 	poll := time.NewTicker(10 * time.Millisecond)
 	defer poll.Stop()
@@ -73,7 +81,7 @@ func (ms *membership) tick(ctx context.Context) {
 	if ms.beat(ctx) != nil {
 		return
 	}
-	if !ms.look(ctx) {
+	if !ms.look(ctx, ms.t.Tick) {
 		// The list set aside may have been right, the database's clock having
 		// stepped back: read again now, not a tick from now. Once, as a read
 		// in the moment of an early fence is set aside again. A beat goes beside
@@ -81,18 +89,22 @@ func (ms *membership) tick(ctx context.Context) {
 		// FenceAfter.
 		var beat sync.WaitGroup
 		beat.Go(func() { _ = ms.beat(ctx) })
-		ms.look(ctx)
+		ms.look(ctx, ms.t.Tick)
 		beat.Wait()
 	}
 }
 
-// look reads the lists and judges this instance by them. It is false when
-// judge set them aside.
-func (ms *membership) look(ctx context.Context) bool {
-	sent := time.Now()
-	v, err := ms.Members(ctx)
+// look reads the lists, within limit, and judges this instance by them. It
+// is false when judge set them aside.
+func (ms *membership) look(ctx context.Context, limit time.Duration) bool {
+	sent := ms.now()
+	v, err := ms.view(ctx, limit)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("[cluster] read the live list")
+		return true
+	}
+	if ms.since(sent) >= ms.t.Live {
+		// Sent before the machine slept: the lists have gone on since.
 		return true
 	}
 	return ms.judge(v, sent)
@@ -103,7 +115,8 @@ func (ms *membership) look(ctx context.Context) bool {
 func (ms *membership) beat(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, ms.t.Tick)
 	defer cancel()
-	err := ms.write(ctx)
+	sent := ms.now()
+	b, err := ms.write(ctx)
 	ms.metrics.Heartbeat(err == nil)
 	switch {
 	case errors.Is(err, ErrInstanceIDTaken):
@@ -115,8 +128,6 @@ func (ms *membership) beat(ctx context.Context) error {
 		zlog.Warn().Err(err).Msg("[cluster] a heartbeat failed")
 		return err
 	}
-	ms.mu.Lock()
-	ms.watchdog.Reset(ms.t.FenceAfter)
-	ms.mu.Unlock()
+	ms.beaten(b, sent)
 	return nil
 }

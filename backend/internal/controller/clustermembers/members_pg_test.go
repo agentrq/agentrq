@@ -301,6 +301,42 @@ func TestFenceAtTheSwitch(t *testing.T) {
 	}
 }
 
+// A database restart empties the beats, and a list published before an
+// instance beats again leaves it out. Its reads failing, it closes all the
+// same by that list's time.
+func TestAListItCannotReadFencesInTime(t *testing.T) {
+	dsn := freshPostgres(t)
+	a := startMember(t, dsn, "a", fastMembers)
+	b := startMember(t, dsn, "b", fastMembers)
+	waitFor(t, "both serve", func() bool { return !a.fenced.Load() && !b.fenced.Load() })
+	b.pool.failQuery.Store(true)
+	var effective time.Time
+	tx, err := a.pool.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM cluster_instances WHERE instance_id = 'b'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(`INSERT INTO cluster_member_lists (epoch, members, effective_at, published_at)
+SELECT max(epoch) + 1, '[{"id": "a", "upstreamAddr": "a:8080", "internalAddr": "a:9090"}]', now() + interval '600 milliseconds', now() FROM cluster_member_lists
+RETURNING effective_at`).Scan(&effective); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	waitMembers(t, 10*time.Second, "b closes", func() bool { return !b.metrics.lastFence().IsZero() })
+	lo, _ := dbClock(t, a.pool.DB)
+	// The simulated tests hold it to the moment; a busy machine runs late.
+	if late := b.metrics.lastFence().Add(lo).Sub(effective); late > 100*time.Millisecond {
+		t.Errorf("closed %s after the list without it was in force", late)
+	}
+	// Another list names it, and it serves again, its reads still failing.
+	waitFor(t, "b serves again", func() bool { return !b.fenced.Load() })
+}
+
 // An instance whose beats fail for FenceAfter fences, though the list in
 // force still names it, and serves again once its beats land.
 func TestFenceWhenBeatsFail(t *testing.T) {
@@ -315,7 +351,7 @@ func TestFenceWhenBeatsFail(t *testing.T) {
 		quiet = a
 	}
 	quiet.owned.Record(42)
-	quiet.pool.failExec.Store(true)
+	quiet.pool.failBeats.Store(true)
 	failing := time.Now()
 	time.Sleep(timings.FenceAfter - 500*time.Millisecond)
 	if quiet.fenced.Load() {
@@ -329,7 +365,7 @@ func TestFenceWhenBeatsFail(t *testing.T) {
 	if _, failed := quiet.metrics.heartbeats(); failed < 3 {
 		t.Errorf("failed beats counted %v", failed)
 	}
-	quiet.pool.failExec.Store(false)
+	quiet.pool.failBeats.Store(false)
 	waitMembers(t, 3*time.Second, "serving again", func() bool { return !quiet.fenced.Load() })
 }
 
@@ -725,7 +761,7 @@ func TestOneOfTwinsStartingTogetherStarts(t *testing.T) {
 // A first beat that fails stops the start, naming it.
 func TestAFailedFirstBeatStopsTheStart(t *testing.T) {
 	db := membersPool(t, freshPostgres(t))
-	db.failExec.Store(true)
+	db.failBeats.Store(true)
 	_, err := join(context.Background(), db, entity.ClusterMember{ID: "x1", UpstreamAddr: "x1:8080", InternalAddr: "x1:9090"}, fastMembers, newFakeMetrics())
 	if err == nil || !strings.HasPrefix(err.Error(), "cluster: the first heartbeat: ") {
 		t.Errorf("err = %v", err)
@@ -741,7 +777,7 @@ func TestATakenIDFencesAndNeverFlaps(t *testing.T) {
 	waitMembers(t, 5*time.Second, "x1 serves", func() bool { return !a.fenced.Load() })
 
 	// a's beats stop past the live window; b starts under its id elsewhere.
-	a.pool.failExec.Store(true)
+	a.pool.failBeats.Store(true)
 	waitMembers(t, 5*time.Second, "a fences", a.fenced.Load)
 	time.Sleep(fastMembers.Live)
 	b, err := join(context.Background(), membersPool(t, dsn), entity.ClusterMember{ID: "x1", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "10.0.0.6:9090"}, fastMembers, newFakeMetrics())
@@ -752,7 +788,7 @@ func TestATakenIDFencesAndNeverFlaps(t *testing.T) {
 	t.Cleanup(b.Stop)
 
 	// a's beats come back: they change nothing, and a stays fenced.
-	a.pool.failExec.Store(false)
+	a.pool.failBeats.Store(false)
 	if err := a.beat(context.Background()); !errors.Is(err, ErrInstanceIDTaken) {
 		t.Fatalf("a's beat: %v", err)
 	}

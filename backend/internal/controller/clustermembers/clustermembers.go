@@ -20,6 +20,7 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	membersrepo "github.com/agentrq/agentrq/backend/internal/repository/clustermembers"
 )
@@ -44,6 +45,9 @@ const (
 const (
 	FenceNotListed = "not_listed"
 	FenceHeartbeat = "heartbeat"
+	// FenceUnread is a list that may leave this instance out, unread by the
+	// time it could be in force.
+	FenceUnread = "unread"
 )
 
 // Timings are membership's periods; tests shorten them.
@@ -151,6 +155,32 @@ type membership struct {
 	early      time.Duration
 	switchAt   *time.Timer
 	watchdog   *time.Timer
+	// leaving is whether the armed switch fences, armedSent when the read
+	// that armed it was sent, armedFor how long after that it is due, and
+	// armedEarly its early.
+	leaving    bool
+	armedSent  stamp
+	armedFor   time.Duration
+	armedEarly time.Duration
+
+	// last is the last beat that was answered, lastSent when it was sent
+	// and lastBack when it was answered.
+	last               model.ClusterBeat
+	lastSent, lastBack stamp
+	// lapsed is set when the beats failed for FenceAfter, until one lands:
+	// a list read before that must not unfence.
+	lapsed bool
+	// readSent is when the last read judged was sent.
+	readSent stamp
+	// doubt is whether a list that leaves this instance out may be stored,
+	// unread; see doubt.go.
+	doubt *doubt
+	// unread is whether doubt alone fences this instance.
+	unread bool
+	// wall is the wall clock, time.Now when nil.
+	wall func() time.Time
+	// wake makes the tick loop tick now, and asking the ask loop ask.
+	wake, asking chan struct{}
 
 	// lock is the session holding the members lock, nil when another
 	// instance holds it. Only the lead loop uses it.
@@ -183,17 +213,20 @@ func newMembership(ctx context.Context, p Params) (*membership, error) {
 	if err := p.Repository.Migrate(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCreateTables, err)
 	}
-	ms := &membership{repo: p.Repository, self: p.Self, t: p.Timings, metrics: p.Metrics, fencer: p.Fencer}
+	ms := &membership{repo: p.Repository, self: p.Self, t: p.Timings, metrics: p.Metrics, fencer: p.Fencer, wake: make(chan struct{}, 1), asking: make(chan struct{}, 1)}
 	// The first beat, here, so a start under a live instance's id stops.
-	if err := ms.write(ctx); err != nil {
+	sent := ms.now()
+	beat, err := ms.write(ctx)
+	if err != nil {
 		if errors.Is(err, ErrInstanceIDTaken) {
 			return nil, fmt.Errorf("%w %q: give every instance its own idgen.node (AGENTRQ_NODE_ID), and its own cluster.instanceId (AGENTRQ_INSTANCE_ID) if one is set", ErrIDInUse, p.Self.ID)
 		}
 		return nil, fmt.Errorf("%w: %w", ErrFirstHeartbeat, err)
 	}
 	ms.started.Store(true)
+	ms.last, ms.lastSent, ms.lastBack = beat, sent, ms.now()
 	// Fenced already, so it fires to no effect until a beat lands.
-	ms.watchdog = time.AfterFunc(ms.t.FenceAfter, func() { ms.fence(FenceHeartbeat) })
+	ms.watchdog = time.AfterFunc(ms.t.FenceAfter, ms.lapse)
 	ms.fenced.Store(true)
 	ms.fencer.Fence()
 	ms.metrics.FencedNow(true)
@@ -211,19 +244,24 @@ func serverSupported(version int) error {
 }
 
 // write upserts this instance's row, unless another live instance holds it.
-func (ms *membership) write(ctx context.Context) error {
-	changed, err := ms.repo.Beat(ctx, mapper.FromClusterMemberEntityToClusterInstanceRowModel(ms.self, ms.draining.Load()), !ms.started.Load(), ms.t.Live)
+func (ms *membership) write(ctx context.Context) (model.ClusterBeat, error) {
+	b, err := ms.repo.Beat(ctx, mapper.FromClusterMemberEntityToClusterInstanceRowModel(ms.self, ms.draining.Load()), !ms.started.Load(), ms.t.Live)
 	if err != nil {
-		return err
+		return b, err
 	}
-	if !changed {
-		return ErrInstanceIDTaken
+	if !b.Changed {
+		return b, ErrInstanceIDTaken
 	}
-	return nil
+	return b, nil
 }
 
 func (ms *membership) Members(ctx context.Context) (entity.ClusterMembers, error) {
-	ctx, cancel := context.WithTimeout(ctx, ms.t.Tick)
+	return ms.view(ctx, ms.t.Tick)
+}
+
+// view is Members, given up after limit.
+func (ms *membership) view(ctx context.Context, limit time.Duration) (entity.ClusterMembers, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	v, err := ms.repo.View(ctx)
 	return mapper.FromClusterMemberListsModelToClusterMembersEntity(v), err
