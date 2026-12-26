@@ -62,8 +62,8 @@ func (ms *membership) disarmLocked() {
 	ms.armed, ms.switchAt = 0, nil
 }
 
-// fence is the heartbeat watchdog's: it also disarms a switch, so a timer
-// armed to unfence never does while the beats fail. Only a read after a
+// fence is the watchdog's: it also disarms a switch, so a timer armed to
+// unfence never does while the beats or the reads fail. Only a read after a
 // beat that lands unfences again.
 func (ms *membership) fence(reason string) {
 	ms.mu.Lock()
@@ -72,13 +72,25 @@ func (ms *membership) fence(reason string) {
 	ms.fenceLocked(reason)
 }
 
+// sweep fences again while fenced, under mu: a switch that unfenced between
+// the check and the fence would leave the fencer closed for good.
+func (ms *membership) sweep() {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if ms.fenced.Load() {
+		ms.fencer.Fence()
+	}
+}
+
+// fenceLocked sets fenced last, as unfenceLocked does: who reads it without
+// mu, as Drain does, finds the fencer already switched.
 func (ms *membership) fenceLocked(reason string) {
 	if ms.fenced.Load() {
 		return
 	}
-	ms.fenced.Store(true)
 	ms.fencer.Fence()
 	ms.metrics.Fence(reason)
+	ms.fenced.Store(true)
 	zlog.Warn().Str("reason", reason).Str("instance", ms.self.ID).Msg("[cluster] fenced: this instance stops serving its accounts")
 }
 
@@ -86,8 +98,8 @@ func (ms *membership) unfenceLocked() {
 	if !ms.fenced.Load() {
 		return
 	}
-	ms.fenced.Store(false)
 	ms.fencer.Unfence()
 	ms.metrics.FencedNow(false)
+	ms.fenced.Store(false)
 	zlog.Info().Str("instance", ms.self.ID).Msg("[cluster] in the list in force: this instance serves its accounts")
 }

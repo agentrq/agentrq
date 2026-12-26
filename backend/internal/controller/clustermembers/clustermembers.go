@@ -56,7 +56,8 @@ type Timings struct {
 	Live time.Duration
 	// Lead is how far after its publication a list takes effect.
 	Lead time.Duration
-	// FenceAfter is how long beats may fail before the instance fences.
+	// FenceAfter is how long beats, or reads of the lists, may fail before
+	// the instance fences.
 	FenceAfter time.Duration
 	// Cleanup is how often the publisher deletes stale beats and lists.
 	Cleanup time.Duration
@@ -183,7 +184,7 @@ func newMembership(ctx context.Context, p Params) (*membership, error) {
 		return nil, fmt.Errorf("%w: %w", ErrFirstHeartbeat, err)
 	}
 	ms.started.Store(true)
-	// Fenced already, so it fires to no effect until a beat lands.
+	// Fenced already, so it fires to no effect until a tick is whole.
 	ms.watchdog = time.AfterFunc(ms.t.FenceAfter, func() { ms.fence(FenceHeartbeat) })
 	ms.fenced.Store(true)
 	ms.fencer.Fence()

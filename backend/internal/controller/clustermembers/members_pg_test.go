@@ -163,17 +163,61 @@ func TestListFollowsTheLiveSet(t *testing.T) {
 			t.Errorf("list %d published while %d waited", l.Epoch, after[i-1].Epoch)
 		}
 	}
-	// Epochs run from 1 without a gap, so the newest is how many were
-	// published. A publish is counted just after its commit, and under load
-	// a late beat can publish another list: the two agree once quiet, and
-	// a list counted twice or never would never let them.
-	waitFor(t, "every list counted once", func() bool {
-		n := a.metrics.published() + b.metrics.published() + c.metrics.published() + d.metrics.published()
-		return int64(n) == lastEpoch(t, db)
-	})
+	// Every list stored was published once, and counted once by its
+	// publisher if its commit was answered. One whose answer came too late,
+	// as a slow disk makes it, is in force all the same, and not counted.
+	// Stopped, the four publish no more, so the counts are final.
+	answered, unanswered := map[int64]int{}, map[int64]bool{}
+	for _, m := range []*testMember{a, b, c, d} {
+		m.halt()
+		if got := m.metrics.published(); got != len(m.log.answered) {
+			t.Errorf("%s counted %d lists, published %v", m.self.ID, got, m.log.answered)
+		}
+		for _, epoch := range m.log.answered {
+			answered[epoch]++
+		}
+		for _, epoch := range m.log.unanswered {
+			unanswered[epoch] = true
+		}
+	}
+	for epoch := range lastEpoch(t, db) {
+		if n := answered[epoch+1]; n > 1 || n == 0 && !unanswered[epoch+1] {
+			t.Errorf("list %d was published %d times", epoch+1, n)
+		}
+	}
 	if ok, _ := a.metrics.heartbeats(); ok < 10 {
 		t.Errorf("a's beats counted %v", ok)
 	}
+}
+
+// A commit that lands while its answer is lost: the holder lets go of the
+// lock, and the list stays the one list. The next lead, its or another's,
+// finds it waiting or in force, and publishes no second one.
+func TestAListWhoseAnswerIsLost(t *testing.T) {
+	a := newMember(t, freshPostgres(t), "a", DefaultTimings)
+	ctx := context.Background()
+	a.log.loseAnswer.Store(true)
+	a.lead(ctx)
+	if a.holding.Load() || a.metrics.published() != 0 {
+		t.Fatalf("holding %v, %d counted after a lost answer", a.holding.Load(), a.metrics.published())
+	}
+	a.log.loseAnswer.Store(false)
+	stored := readLists(t, a.pool.DB)
+	if len(stored) != 1 || stored[0].Epoch != 1 {
+		t.Fatalf("stored %+v", stored)
+	}
+	if v, err := a.Members(ctx); err != nil || v.Next == nil || !v.Next.Has(a.self) {
+		t.Errorf("the list is not the one waiting: %+v, %v", v, err)
+	}
+	a.lead(ctx)
+	if _, err := a.pool.Exec(`UPDATE cluster_member_lists SET effective_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	a.lead(ctx)
+	if !a.holding.Load() || len(readLists(t, a.pool.DB)) != 1 || a.metrics.published() != 0 {
+		t.Errorf("holding %v, lists %+v, %d counted", a.holding.Load(), readLists(t, a.pool.DB), a.metrics.published())
+	}
+	a.dropLock(nil)
 }
 
 // An instance the list in force leaves out fences at the list's time:

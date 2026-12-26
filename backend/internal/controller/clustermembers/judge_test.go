@@ -9,9 +9,11 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	membersrepo "github.com/agentrq/agentrq/backend/internal/repository/clustermembers"
@@ -124,6 +126,97 @@ func TestUnfenceAtTheSwitch(t *testing.T) {
 	if !ms.fenced.Load() || armedNow() != 0 {
 		t.Errorf("unfenced while the beats fail: fenced %v, armed %d", ms.fenced.Load(), armedNow())
 	}
+}
+
+// A switch to serving that comes while a tick fences again waits for it:
+// the fencer ends open, as the instance serves. Otherwise it would refuse
+// every account until the next fence, though the list in force names it.
+func TestASwitchDuringASweepServes(t *testing.T) {
+	owned := ownedaccounts.New(nil)
+	ms := &membership{repo: stubRepository{beatErr: errFlaky}, self: entity.ClusterMember{ID: "a"}, t: DefaultTimings, metrics: newFakeMetrics()}
+	switched := make(chan struct{})
+	ms.fencer = funcFencer{unfence: owned.Unfence, fence: func() {
+		go func() {
+			defer close(switched)
+			ms.judge(entity.ClusterMembers{Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{{ID: "a"}}}}, 0)
+		}()
+		// The switch is done, or waits for this fence.
+		select {
+		case <-switched:
+		case <-time.After(100 * time.Millisecond):
+		}
+		owned.Fence()
+	}}
+	ms.fenced.Store(true)
+	ms.tick(context.Background())
+	<-switched
+	owned.Record(42)
+	if ms.fenced.Load() || !owned.Owns(42) {
+		t.Errorf("fenced %v, owns the account %v", ms.fenced.Load(), owned.Owns(42))
+	}
+}
+
+// Who sees an instance fenced, or serving, finds the fencer and the count
+// already so.
+func TestFencedIsSetLast(t *testing.T) {
+	metrics := newFakeMetrics()
+	var ms *membership
+	var atFence, atUnfence bool
+	ms = &membership{metrics: metrics, fencer: funcFencer{
+		fence:   func() { atFence = ms.fenced.Load() },
+		unfence: func() { atUnfence = ms.fenced.Load() }}}
+	ms.fence(FenceHeartbeat)
+	if atFence || !ms.fenced.Load() || metrics.fenceCount(FenceHeartbeat) != 1 {
+		t.Errorf("fenced before its fencer was: %v, now %v", atFence, ms.fenced.Load())
+	}
+	ms.unfenceLocked()
+	if !atUnfence || ms.fenced.Load() {
+		t.Errorf("serving before its fencer let it: %v, now fenced %v", !atUnfence, ms.fenced.Load())
+	}
+}
+
+// An instance whose beats land but whose reads of the lists fail would not
+// know that a list leaves it out: it fences after FenceAfter, before a list
+// published since its last read can be in force.
+func TestFenceWhenReadsFail(t *testing.T) {
+	r := &readsRepository{}
+	ms, err := newMembership(context.Background(), Params{Repository: r, Self: entity.ClusterMember{ID: "a"}, Timings: fastMembers, Metrics: newFakeMetrics(), Fencer: noFencer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ms.watchdog.Stop() })
+	ctx := context.Background()
+	ms.tick(ctx)
+	if ms.fenced.Load() {
+		t.Fatal("fenced, though listed")
+	}
+	r.fail.Store(true)
+	waitMembers(t, 5*time.Second, "fenced on failing reads", func() bool { ms.tick(ctx); return ms.fenced.Load() })
+	r.fail.Store(false)
+	ms.tick(ctx)
+	if ms.fenced.Load() {
+		t.Error("fenced, though it reads the lists again")
+	}
+}
+
+// readsRepository names instance a in force; fail fails its reads, never
+// its beats.
+type readsRepository struct {
+	membersrepo.Repository
+	fail atomic.Bool
+}
+
+func (*readsRepository) ServerVersion(context.Context) (int, error) { return 140000, nil }
+func (*readsRepository) Migrate(context.Context) error              { return nil }
+func (*readsRepository) Beat(context.Context, model.ClusterInstanceRow, bool, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (r *readsRepository) View(context.Context) (model.ClusterMemberLists, error) {
+	if r.fail.Load() {
+		return model.ClusterMemberLists{}, errFlaky
+	}
+	return model.ClusterMemberLists{Current: &model.ClusterMemberListRow{Epoch: 1, Members: []model.ClusterStoredMember{{ID: "a"}}}}, nil
 }
 
 // Postgres before 14 is refused, naming its version.
