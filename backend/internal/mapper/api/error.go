@@ -129,7 +129,8 @@ func FromErrorToStatus(err error) (int, string) {
 		code = http.StatusUnprocessableEntity
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) ||
-		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) {
+		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) ||
+		errors.Is(err, entity.ErrSlackChannelTaken) {
 		code = http.StatusConflict
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrFilesNotCopied) {

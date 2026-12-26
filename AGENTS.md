@@ -135,6 +135,9 @@ Each line says what the note will stop you getting wrong.
   skill file has a public link that is its only credential, predictable by
   design. Why the three checks on the unauthenticated `/storage/` route must
   stay, and why the storage dir is never served any other way.
+- **[Slack](docs/agents/slack.md)** — why nothing from Slack is looked up by its
+  channel alone, and what an organisation-wide install or a shared channel
+  sends instead of the team.
 - **[Skills](docs/agents/skills.md)** — why content is never in the database and
   the blob is written first, why an oversized file is refused rather than cut,
   why the importer builds its own GitHub URLs and keeps only referenced files,
