@@ -352,6 +352,14 @@ describe('the secret of an entry in an add-on\'s list', () => {
     expect((await save()).nested).toEqual([{ ...gate, id: 'h', auth: { apiKey: '' } }])
   })
 
+  it('leaves focus on the entry now in its place, or on Add, when removed', async () => {
+    const { el } = await open(two())
+    await click(qa(el, 'config-list-remove')[0])
+    expect(document.activeElement.getAttribute('aria-label')).toBe('Remove TWO')
+    await click(qa(el, 'config-list-remove')[0])
+    expect(document.activeElement).toBe(q(el, 'config-list-add'))
+  })
+
   it('stays hidden when the entry before it, shown, is removed', async () => {
     const { el } = await open(two())
     await type(field(el, 'sources.1.password'), 'typed')

@@ -63,7 +63,7 @@
               class="rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6">
               <div class="mb-5 flex items-center justify-between gap-4">
                 <span class="min-w-0 truncate text-sm/6 font-semibold text-gray-900 dark:text-white">{{ entryName(key, item) || `New ${list(key).noun}` }}</span>
-                <button type="button" data-test="config-list-remove" @click="fields[key].splice(i, 1)"
+                <button type="button" data-test="config-list-remove" @click="remove(key, i, $event)"
                   :aria-label="`Remove ${entryName(key, item) || `new ${list(key).noun}`}`" :class="['shrink-0 pointer-coarse:min-h-11', CHAT_DANGER_BUTTON]">
                   Remove
                 </button>
@@ -179,7 +179,7 @@ for (const [path, own] of Object.entries(adminConfig().callbacks)) {
  * under its name. A setting added to the server appears here as
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
-import { computed, inject, reactive, ref } from 'vue'
+import { computed, inject, nextTick, reactive, ref } from 'vue'
 import CopiedIcon from './CopiedIcon.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import SecretRevealButton from './SecretRevealButton.vue'
@@ -430,6 +430,16 @@ function list(key) {
   return own ? { ...own, item: () => JSON.parse(JSON.stringify(own.fields)) } : LISTS[likePath(path)]
 }
 const isList = (key, value) => Array.isArray(value) && !!list(key)
+
+/** Takes entry i out of a list. */
+async function remove(key, i, { currentTarget }) {
+  const entries = currentTarget.closest('[data-test="config-list-item"]').parentElement
+  props.fields[key].splice(i, 1)
+  await nextTick()
+  // The button went with its entry: focus goes to what is now in its place.
+  const next = entries.children[i]
+  ;(next.querySelector('[data-test="config-list-remove"]') ?? next).focus()
+}
 
 /** What an entry is called in its heading. */
 const entryName = (key, item) => item[list(key).title ?? 'name']
