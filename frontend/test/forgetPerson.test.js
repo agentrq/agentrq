@@ -1,0 +1,344 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { IDBFactory } from 'fake-indexeddb'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+import {
+  BROWSER_KEYS,
+  BROWSER_PREFIXES,
+  OWNER_KEY,
+  PERSON_KEYS,
+  PERSON_PREFIXES,
+  PERSON_SESSION_KEYS,
+  SIGNED_IN_KEY,
+  UNSENT_PREFIX,
+  forgetPerson,
+  forgetStorage,
+  forgetWorkerCaches,
+  noteSignedIn,
+  watchOtherTabs,
+} from '../src/composables/useForgetPerson'
+import { cachedUsers, openCache } from '../src/composables/useLocalCache'
+import { forgetPersonState, onForgetPerson, onSessionEnded, personEpoch, sessionEnded } from '../src/utils/personState'
+
+const QUEUED = `${UNSENT_PREFIX}w1:t1`
+const PERSONS = ['agentrq.toastSilence', 'agentrq:sidebarCollapsedForks', 'agentrq:lastLaunch', 'stt_lang_w1', 'auto_title_w1', 'agentrq.cardPins.t1']
+const BROWSERS = ['theme', 'agentrq:tasks:view', 'local_cache_w1', 'local_cache_days_w1', 'iosHomeScreenHintShown', 'someone-elses-app']
+
+function fill() {
+  for (const key of [...PERSONS, ...BROWSERS, QUEUED]) localStorage.setItem(key, 'x')
+  localStorage.setItem('agentrq:side-panel', JSON.stringify({ open: true, width: 400, page: 'https://example.test/secret' }))
+  for (const key of PERSON_SESSION_KEYS) sessionStorage.setItem(key, '/pano/secret')
+}
+
+function world() {
+  const deleted = []
+  const notification = { close: vi.fn() }
+  const subscription = { unsubscribe: vi.fn(async () => true) }
+  const registration = {
+    getNotifications: vi.fn(async () => [notification]),
+    pushManager: { getSubscription: vi.fn(async () => subscription) },
+  }
+  const bridge = { attachments: { forgetAll: vi.fn(async () => {}) } }
+  const env = {
+    storage: localStorage,
+    session: sessionStorage,
+    caches: { delete: vi.fn(async (name) => { deleted.push(name); return true }) },
+    factory: new IDBFactory(),
+    serviceWorker: { getRegistration: vi.fn(async () => registration) },
+    bridge,
+  }
+  return { env, deleted, notification, subscription, bridge }
+}
+
+const held = (env) => cachedUsers(env.factory)
+const open = async (env, userId) => (await openCache({ userId, factory: env.factory })).close()
+
+beforeEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+})
+
+afterEach(async () => {
+  // Leaves no tab signed in for the next test.
+  await forgetPerson({ signedOut: true, env: world().env })
+  vi.restoreAllMocks()
+})
+
+describe('forgetPerson', () => {
+  it('on signing out, deletes everything of theirs and nothing of the browser\'s', async () => {
+    const w = world()
+    fill()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await open(w.env, 'alice')
+    await open(w.env, 'alice-before-the-id-moved')
+    w.deleted.length = 0
+
+    await forgetPerson({ signedOut: true, userId: 'alice', env: w.env })
+
+    for (const key of [...PERSONS, QUEUED, OWNER_KEY, SIGNED_IN_KEY]) expect(localStorage.getItem(key), key).toBeNull()
+    for (const key of BROWSERS) expect(localStorage.getItem(key), key).toBe('x')
+    expect(JSON.parse(localStorage.getItem('agentrq:side-panel'))).toEqual({ open: true, width: 400 })
+    expect(sessionStorage.length).toBe(0)
+    expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
+    expect(await held(w.env)).toEqual([])
+    expect(w.notification.close).toHaveBeenCalled()
+    expect(w.bridge.attachments.forgetAll).toHaveBeenCalled()
+    // The server was told first, by the app.
+    expect(w.subscription.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it('on a session the server ended, keeps only unsent messages and whose they are', async () => {
+    const w = world()
+    fill()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await open(w.env, 'alice')
+
+    await forgetPerson({ env: w.env })
+
+    for (const key of PERSONS) expect(localStorage.getItem(key), key).toBeNull()
+    expect(localStorage.getItem(QUEUED)).toBe('x')
+    expect(localStorage.getItem(OWNER_KEY)).toBe('alice')
+    expect(localStorage.getItem(SIGNED_IN_KEY)).toBeNull()
+    expect(await held(w.env)).toEqual([])
+    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+  })
+
+  // A signed-out visitor wrote it, on the way to another region.
+  it('keeps the page a signed-out visitor is on the way to', async () => {
+    sessionStorage.setItem('agentrq:region-page', '/signup?region=eu')
+    await forgetPerson({ env: world().env })
+    expect(sessionStorage.getItem('agentrq:region-page')).toBe('/signup?region=eu')
+  })
+
+  it('deletes their database where the browser cannot list them', async () => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await open(w.env, 'alice')
+    const gone = vi.spyOn(w.env.factory, 'deleteDatabase')
+    w.env.factory.databases = undefined
+
+    await forgetPerson({ env: w.env })
+
+    expect(gone).toHaveBeenCalledWith('agentrq-cache:alice')
+  })
+
+  it('does what it can in a browser with no storage, caches or worker', async () => {
+    const env = {
+      storage: { getItem: () => { throw new Error('denied') } },
+      session: undefined,
+      caches: undefined,
+      factory: undefined,
+      serviceWorker: undefined,
+      bridge: undefined,
+    }
+    await expect(forgetPerson({ env })).resolves.toBeUndefined()
+    await expect(noteSignedIn({ id: 'alice' }, { env })).resolves.toBeUndefined()
+  })
+
+  it('goes on past a worker, a push service or a cache that fails', async () => {
+    const failing = { getRegistration: async () => { throw new Error('gone') } }
+    const env = { ...world().env, serviceWorker: failing, caches: { delete: async () => { throw new Error('gone') } } }
+    await expect(forgetPerson({ env })).resolves.toBeUndefined()
+    const bare = { ...world().env, serviceWorker: { getRegistration: async () => ({}) } }
+    await expect(forgetPerson({ env: bare })).resolves.toBeUndefined()
+    await expect(forgetWorkerCaches(env)).resolves.toBeUndefined()
+  })
+
+  it('uses the page\'s own stores unless told otherwise', async () => {
+    fill()
+    await noteSignedIn({ id: 'alice' })
+    await forgetPerson({ signedOut: true })
+    expect(localStorage.getItem('stt_lang_w1')).toBeNull()
+    expect(localStorage.getItem('theme')).toBe('x')
+  })
+
+  it('leaves a side panel entry it cannot read', () => {
+    localStorage.setItem('agentrq:side-panel', 'not json')
+    forgetStorage({ storage: localStorage, session: sessionStorage }, { unsent: true })
+    expect(localStorage.getItem('agentrq:side-panel')).toBe('not json')
+  })
+})
+
+describe('noteSignedIn', () => {
+  it('clears what somebody else left, their unsent messages too', async () => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await open(w.env, 'alice')
+    await open(w.env, 'bob')
+    // Alice never signed out: the session just ran out with no tab open.
+    fill()
+    w.deleted.length = 0
+
+    await noteSignedIn({ id: 'bob' }, { env: w.env })
+
+    for (const key of [...PERSONS, QUEUED]) expect(localStorage.getItem(key), key).toBeNull()
+    for (const key of BROWSERS) expect(localStorage.getItem(key), key).toBe('x')
+    expect(await held(w.env)).toEqual(['bob'])
+    expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
+    expect(localStorage.getItem(OWNER_KEY)).toBe('bob')
+    expect(w.notification.close).toHaveBeenCalled()
+    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+    expect(w.bridge.attachments.forgetAll).toHaveBeenCalled()
+  })
+
+  it('keeps everything for the same person, and reads once', async () => {
+    const w = world()
+    await noteSignedIn({ id: '1', cacheKey: 'former' }, { env: w.env })
+    fill()
+    w.deleted.length = 0
+
+    await noteSignedIn({ id: '1', cacheKey: 'former' }, { env: w.env })
+
+    for (const key of [...PERSONS, QUEUED]) expect(localStorage.getItem(key), key).toBe('x')
+    expect(w.deleted).toEqual([])
+    expect(localStorage.getItem(OWNER_KEY)).toBe('former')
+  })
+
+  // What an earlier version of the app left has no owner recorded.
+  it('with no owner recorded, clears the caches and keeps the settings', async () => {
+    const w = world()
+    fill()
+    await open(w.env, 'alice')
+    await open(w.env, 'bob')
+
+    // A new server's root has no cache name of its own.
+    await noteSignedIn({ id: '1', cacheKey: '' }, { env: w.env })
+
+    expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
+    expect(await held(w.env)).toEqual([])
+    for (const key of PERSONS) expect(localStorage.getItem(key), key).toBe('x')
+    expect(localStorage.getItem(OWNER_KEY)).toBe('1')
+  })
+
+  it('records nobody for no user', async () => {
+    const w = world()
+    await noteSignedIn({}, { env: w.env })
+    await noteSignedIn(null, { env: w.env })
+    expect(localStorage.getItem(OWNER_KEY)).toBeNull()
+  })
+})
+
+describe('watchOtherTabs', () => {
+  const changed = (newValue, key = SIGNED_IN_KEY) => window.dispatchEvent(new StorageEvent('storage', { key, newValue }))
+  const settle = () => new Promise((r) => setTimeout(r, 0))
+
+  it.each([['signs them out', null], ['signs somebody else in', 'bob']])('forgets this tab\'s person when another %s', async (_, value) => {
+    const w = world()
+    const leave = vi.fn()
+    const reset = vi.fn()
+    const off = onForgetPerson(reset)
+    const stop = watchOtherTabs(leave, { env: w.env })
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    w.deleted.length = 0
+
+    changed(value)
+    await settle()
+    changed(value)
+    await settle()
+
+    expect(leave).toHaveBeenCalledOnce()
+    expect(reset).toHaveBeenCalledOnce()
+    expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
+    stop()
+    off()
+  })
+
+  it('ignores the same person, other keys, a tab with nobody, and itself once stopped', async () => {
+    const w = world()
+    const leave = vi.fn()
+    const stop = watchOtherTabs(leave, { env: w.env })
+    changed(null)
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    changed('alice')
+    changed(null, 'theme')
+    stop()
+    changed(null)
+    await settle()
+    expect(leave).not.toHaveBeenCalled()
+  })
+
+  it('reaches the page\'s own caches unless told otherwise', async () => {
+    const del = vi.fn(async () => true)
+    vi.stubGlobal('caches', { delete: del })
+    const stop = watchOtherTabs(() => {})
+    await noteSignedIn({ id: 'alice' }, { env: world().env })
+    changed(null)
+    await settle()
+    expect(del).toHaveBeenCalledWith('attachment-cache')
+    stop()
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('personState', () => {
+  it('counts each forgetting, and one failing reset does not stop the others', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const after = vi.fn()
+    const offs = [onForgetPerson(() => { throw new Error('no') }), onForgetPerson(after)]
+    const epoch = personEpoch()
+    forgetPersonState()
+    expect(personEpoch()).toBe(epoch + 1)
+    expect(after).toHaveBeenCalledOnce()
+    offs.forEach((off) => off())
+    forgetPersonState()
+    expect(after).toHaveBeenCalledOnce()
+  })
+
+  it('tells whoever handles the end of a session', () => {
+    const ended = vi.fn()
+    onSessionEnded(ended)
+    sessionEnded()
+    expect(ended).toHaveBeenCalledOnce()
+    onSessionEnded(() => {})
+  })
+})
+
+// A new key that is in neither list would outlive its person, or be taken from
+// the browser. This names every file that writes to storage, and what it writes.
+describe('every storage key is somebody\'s', () => {
+  const WRITES = {
+    'components/GitHubConnection.vue': ['agentrq.githubConnectReturn'],
+    'components/GitLabConnection.vue': ['agentrq.gitlabConnectReturn'],
+    'components/SidebarWorkspaces.vue': ['agentrq:sidebarCollapsedForks'],
+    'components/WorkspaceGitSync.vue': ['agentrq.githubConnectReturn', 'agentrq.gitlabConnectReturn'],
+    'composables/useAgentLaunch.js': ['agentrq:lastAcpGateway', 'agentrq:lastClaudeCode', 'agentrq:lastLaunch'],
+    'composables/useCacheRetention.js': ['local_cache_days_w'],
+    'composables/useCacheStorage.js': ['local_cache_w'],
+    'composables/useCardPins.js': ['agentrq.cardPins.t'],
+    'composables/useForgetPerson.js': ['agentrq:side-panel', OWNER_KEY, SIGNED_IN_KEY],
+    'composables/usePano.js': ['agentrq:pano-chat-width', 'agentrq:pano-enlarged'],
+    'composables/useQueuedMessages.js': [QUEUED],
+    'composables/useSidePanel.js': ['agentrq:side-panel'],
+    'composables/useTaskView.js': ['agentrq:tasks:view'],
+    'composables/useToastSilence.js': ['agentrq.toastSilence'],
+    'composables/useToolActivity.js': ['agentrq.toolActivity.shown'],
+    'composables/useUntitledTaskTitles.js': ['auto_title_w'],
+    'utils/iosHomeScreen.js': ['iosHomeScreenHintShown'],
+    'utils/staleChunk.js': ['agentrq:staleChunkReload'],
+    'views/LoginView.vue': ['agentrq:region-page', 'request_fullscreen'],
+    'views/WorkspaceSettingsView.vue': ['stt_lang_w'],
+  }
+  const src = resolve(__dirname, '../src')
+
+  it('and every writing file is listed here', () => {
+    const writing = readdirSync(src, { recursive: true })
+      .map((f) => String(f).replaceAll('\\', '/'))
+      .filter((f) => /\.(js|vue)$/.test(f) && /setItem\(/.test(readFileSync(join(src, f), 'utf8')))
+      .sort()
+    expect(writing).toEqual(Object.keys(WRITES).sort())
+  })
+
+  it('and every key is the person\'s or the browser\'s', () => {
+    // Recorded as whose data this is, and handled by name.
+    const own = [OWNER_KEY, SIGNED_IN_KEY, 'agentrq:side-panel']
+    const known = (key) => own.includes(key)
+      || [...PERSON_KEYS, ...BROWSER_KEYS, ...PERSON_SESSION_KEYS].includes(key)
+      || [...PERSON_PREFIXES, ...BROWSER_PREFIXES, UNSENT_PREFIX].some((p) => key.startsWith(p))
+    expect(Object.values(WRITES).flat().filter((key) => !known(key))).toEqual([])
+  })
+})

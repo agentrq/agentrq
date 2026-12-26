@@ -212,19 +212,24 @@ export function forgetTaskBytes(workspaceId, taskId, options = {}) {
  *
  * Driven by the deletion event rather than by the button that caused it, so it
  * covers a task deleted on another device or by an agent as well as one deleted
- * here. The event carries only the task id, which is why the workspace is
- * looked up from the record before anything is removed.
+ * here. The record says which workspace's copy to remove; with no record the
+ * event's own `workspaceId` does.
  *
  * A move publishes the same deletion for the workspace a task is leaving, and
  * removing the local copy there is right: the matching creation event in the
  * destination workspace writes it back under its new key.
  *
- * @returns {Promise<boolean>} whether anything was held to forget
+ * @returns {Promise<boolean>} whether there was a saved copy to forget
  */
 export async function forgetCachedTask(db, taskId, options = {}) {
-  if (!db || !taskId) return false;
+  if (!taskId) return false;
 
-  return forgetCachedCopy(db, await findCachedTaskById(db, taskId), options);
+  const record = db ? await findCachedTaskById(db, taskId) : null;
+  if (record) return forgetCachedCopy(db, record, options);
+  // No saved copy, as for the root of a new server, which has no database:
+  // its attachments are cached all the same.
+  if (options.workspaceId) forgetTaskBytes(options.workspaceId, taskId, options);
+  return false;
 }
 
 /**

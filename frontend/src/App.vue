@@ -519,6 +519,8 @@
 
     <!-- Keyboard-driven overlays. Both are shell-level: the finder crosses
          workspaces, and the help sheet describes shortcuts a view may own. -->
+    <!-- Gone with the person: each keeps what it last read or was typed. -->
+    <template v-if="!isLoginPage">
     <CommandPalette :show="overlay === 'palette'" :shortcut-label="findTaskLabel" @close="closeOverlay()" />
     <WorkspaceSwitcher :show="overlay === 'switcher'" :current-workspace-id="currentWorkspaceId ?? ''" :overview="taskOverview" @close="closeOverlay()" />
     <WorkspaceSwitcher :show="overlay === 'new-task'" for-new-task :overview="taskOverview" @close="closeOverlay()" />
@@ -526,6 +528,7 @@
     <ShortcutsHelp :show="overlay === 'help'" :mac="isMacKeyboard" @close="closeOverlay()" />
     <ReportIssueModal :show="overlay === 'report-issue'" :version="appVersion" :platform="platformStore.platform"
                       @sent="recordUiAction(TELEMETRY_UI_ISSUE_REPORT, route)" @close="closeOverlay()" />
+    </template>
 
     <!-- What a shortcut drew. It is here rather than in a view because `x` then
          a key works wherever you are, so what it opens has to as well. -->
@@ -615,7 +618,9 @@ import { useSidePanel } from './composables/useSidePanel'
 import { watchOverlays } from './composables/useOverlayOpen'
 import ProfileList from './components/ProfileList.vue'
 import { cacheTaskEvent, cacheToolCallEvent, connectCache, sharedCache } from './composables/useCachedTasks'
-import { forgetCachedTask, forgetEverything } from './composables/useCacheStorage'
+import { forgetCachedTask } from './composables/useCacheStorage'
+import { forgetPerson, noteSignedIn } from './composables/useForgetPerson'
+import { forgetPersonState, onForgetPerson, personEpoch } from './utils/personState'
 import { cacheUser } from './composables/useLocalCache'
 import { SWEEP_INTERVAL_MS, sweepIfDue, whenIdle } from './composables/useCacheRetention'
 import CommandPalette from './components/CommandPalette.vue'
@@ -873,7 +878,10 @@ const workspaces = computed(() => workspaceStore.workspaces)
 // on any task change from the stream below; a burst costs two fetches.
 const taskOverview = ref(new Map())
 const loadTaskOverview = coalesce(async () => {
-  taskOverview.value = indexOverview(await api.fetchTaskOverview())
+  const epoch = personEpoch()
+  const overview = indexOverview(await api.fetchTaskOverview())
+  // Read for somebody signed out meanwhile, it is not the next one's.
+  if (epoch === personEpoch()) taskOverview.value = overview
 })
 // The workspace page's header dot reads the same counts, so it agrees with the sidebar.
 provide('taskOverview', taskOverview)
@@ -1233,7 +1241,7 @@ onEvent((event) => {
   // rather than by the button, so it also covers a task deleted from another
   // device or by an agent.
   if (event.type === 'task.deleted') {
-    forgetCachedTask(sharedCache(), event.payload?.id)
+    forgetCachedTask(sharedCache(), event.payload?.id, { workspaceId: event.payload?.workspaceId })
   }
   // A permission request arrives as a reply, and its answer as respond.ack.
   if (OVERVIEW_EVENTS.has(event.type)) loadTaskOverview()
@@ -1319,19 +1327,44 @@ async function logout() {
   // agent holding the last person's session.
   webmcp?.unregister()
   webmcp = null
+  const userId = cacheUser(user.value)
+  const forget = () => forgetPerson({ signedOut: true, userId })
   // Unconditional, and before the request: a browser several people use must
   // not leave one person's task titles readable by the next, and that has to
   // hold even if the sign-out call itself fails. The push DELETE needs the
   // cookie, so it too goes before; the two do not wait on each other.
-  await Promise.all([unsubscribePush(), forgetEverything({ userId: cacheUser(user.value) })])
-  // Clears the icon's badge too: the next person's count is not this one's.
-  taskOverview.value = new Map()
+  await Promise.all([unsubscribePush(), forget()])
   // The header no other site's page can send, as on the login page.
-  await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
+  const res = await fetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: { 'X-Requested-With': 'fetch' } })
+    .catch(() => null)
+  if (!res?.ok) {
+    // Saying otherwise would leave them signed in behind a sign-in page.
+    // Still theirs, so the other tabs' changes are still watched for.
+    await noteSignedIn(user.value)
+    notifyError('The server could not be reached, so you are still signed in. Try logging out again.')
+    return
+  }
   // Every stream still carries this person's session.
   reopenStreams()
-  router.push('/login')
+  await router.push('/login')
+  // What their pages held, and what was answered to them meanwhile.
+  forgetPersonState()
+  await forget()
 }
+
+// What the shell itself holds for the person, forgotten with the rest.
+const stopForgetting = onForgetPerson(() => {
+  webmcp?.unregister()
+  webmcp = null
+  user.value = null
+  // Clears the icon's badge too: the next person's count is not this one's.
+  taskOverview.value = new Map()
+  overlay.value = null
+  extensionSurfaces.dismiss?.()
+  titleBarForks.cancelFork()
+  if (sweepTimer) clearInterval(sweepTimer)
+  sweepTimer = null
+})
 
 const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
 
@@ -1369,8 +1402,12 @@ const { unsubscribe: unsubscribePush } = usePushNotifications()
 
 const loadUser = async () => {
   if (isLoginPage.value) return;
+  const epoch = personEpoch()
   try {
-    user.value = await fetchUser()
+    const read = await fetchUser()
+    // Signed out while it was read.
+    if (epoch !== personEpoch()) return
+    user.value = read
     // The database is named for the signed-in user, so it cannot be opened
     // before we know who that is. Failing to open one is not an error worth
     // showing: the app reads from the network either way.
@@ -1380,6 +1417,7 @@ const loadUser = async () => {
       // Bare text the add-ons that are on recognise, such as an issue key, links to its page.
       setTextLinks(textLinks(addOnsOn(user.value)))
       const db = await connectCache(cacheUser(user.value))
+      if (epoch !== personEpoch()) return
       startRetentionSweep(db)
       offerWebMCPTools()
       if (platformStore.isWeb) offerHomeScreen((message) => addToast(message, 'info', null, 0))
@@ -1428,6 +1466,7 @@ onUnmounted(() => {
   stopExtensionWatch?.()
   stopAcpRegistry?.()
   if (sweepTimer) clearInterval(sweepTimer)
+  stopForgetting()
 })
 
 watch(() => route.fullPath, (fullPath) => {

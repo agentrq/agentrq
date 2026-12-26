@@ -139,3 +139,24 @@ describe('createAuthedFetch', () => {
     expect(await build(fetchImpl)('/a')).toBeUndefined()
   })
 })
+
+describe('a session the server ended', () => {
+  const run = async (refresh) => {
+    const onSessionEnded = vi.fn()
+    const fetchImpl = vi.fn(async (url) => {
+      if (url !== REFRESH) return { status: 401 }
+      if (refresh instanceof Error) throw refresh
+      return refresh
+    })
+    await createAuthedFetch({ fetchImpl, refreshUrl: REFRESH, onSessionEnded })('/api/v1/tasks')
+    return onSessionEnded
+  }
+
+  it('is told of when the renewal is refused', async () => {
+    expect(await run({ ok: false, status: 401 })).toHaveBeenCalledOnce()
+  })
+
+  it.each([['a server error', { ok: false, status: 500 }], ['no network', new Error('offline')]])('is not told of on %s', async (_, refresh) => {
+    expect(await run(refresh)).not.toHaveBeenCalled()
+  })
+})

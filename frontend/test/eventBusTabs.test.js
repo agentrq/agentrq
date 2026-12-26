@@ -610,15 +610,19 @@ describe('tabs sharing their streams', () => {
     c.bus('w', { isPublicPage: () => true })
     await flush()
     tabs.fetchMock.mockResolvedValue({ status: 401 })
-    const href = vi.fn()
-    vi.stubGlobal('location', { pathname: '/workspaces/w', set href(v) { href(v) } })
+    const ended = [a, b, c].map((tab) => {
+      const fn = vi.fn()
+      tab.state.onSessionEnded(fn)
+      return fn
+    })
 
     FakeEventSource.live(ws('w'))[0].fail()
     await flush()
 
     // The leader and one follower; the invitation page stays.
-    expect(href).toHaveBeenCalledTimes(2)
-    expect(href).toHaveBeenCalledWith('/login')
+    expect(ended[0]).toHaveBeenCalled()
+    expect(ended[1]).toHaveBeenCalled()
+    expect(ended[2]).not.toHaveBeenCalled()
   })
 
   it('does not redirect for a connection closed while it checked the session', async () => {

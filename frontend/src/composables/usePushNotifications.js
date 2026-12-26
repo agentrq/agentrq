@@ -2,10 +2,12 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { onForgetPerson } from '../utils/personState'
 import { ref } from 'vue'
 import { API_BASE_URL } from '../api'
 
 const isSubscribed = ref(false)
+onForgetPerson(() => { isSubscribed.value = false })
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4)

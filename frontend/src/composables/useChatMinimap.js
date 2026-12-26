@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { onForgetPerson } from '../utils/personState';
 import { ref, reactive, computed, watch, onUnmounted, toValue } from 'vue';
 
 // The longest preview kept; the hover card clamps it to two lines anyway.
@@ -131,6 +132,7 @@ export function useChatMinimap(containerRef, entriesRef, schedule = (fn) => requ
 // The tasks whose autoscroll was paused from the minimap. Kept for the life of
 // the tab, not stored: a pause is for reading back through one conversation.
 const pausedTasks = reactive(new Set());
+onForgetPerson(() => pausedTasks.clear());
 
 /**
  * Whether new messages may pull this task's chat to the bottom, and the switch

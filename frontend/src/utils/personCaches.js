@@ -1,0 +1,9 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * The service worker's caches of what the server answered someone, emptied
+ * when they are forgotten. The attachments' is first.
+ */
+export const PERSON_CACHES = ['attachment-cache', 'api-cache']

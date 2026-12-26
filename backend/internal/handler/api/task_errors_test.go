@@ -395,6 +395,7 @@ func TestTaskRoutes_PublishWhatTheySucceededAt(t *testing.T) {
 func TestMoveTask_AnnouncesTheTaskInItsNewWorkspace(t *testing.T) {
 	bus := eventbus.New()
 	dest := bus.Subscribe(3, errPathUser)
+	source := bus.Subscribe(1, errPathUser)
 	app := errPathTaskApp(&handler{
 		crud: &errPathCrud{task: entity.Task{ID: 2, WorkspaceID: 3}},
 		bus:  bus,
@@ -408,6 +409,10 @@ func TestMoveTask_AnnouncesTheTaskInItsNewWorkspace(t *testing.T) {
 	}
 	if got := errPathEventType(t, dest); got != "task.created" {
 		t.Errorf("destination heard %q, want task.created", got)
+	}
+	// Which workspace's copy of the task a browser is to drop.
+	if got := string(<-source); !strings.Contains(got, `"workspaceId":"`+errPathWorkspace+`"`) {
+		t.Errorf("source heard %s, want the workspace the task left", got)
 	}
 }
 
@@ -488,6 +493,21 @@ func TestGetAttachment_ServesTheFileUnderASafeName(t *testing.T) {
 	}
 	if cd := resp.Header.Get("Content-Disposition"); cd != `inline; filename="notes.txt"` {
 		t.Errorf("Content-Disposition = %q", cd)
+	}
+	// Not kept by the browser's own cache, where signing out cannot reach it.
+	if cc := resp.Header.Get("Cache-Control"); cc != "private, no-store" {
+		t.Errorf("Cache-Control = %q, want private, no-store", cc)
+	}
+}
+
+// An add-on's files are a person's too, and kept by no cache of the browser's.
+func TestSendFile_IsNotKeptByTheBrowser(t *testing.T) {
+	app := fiber.New()
+	app.Get("/f", func(c fiber.Ctx) error { return SendFile(c, "text/plain", "a.txt", []byte("x")) })
+
+	resp, _ := errPathDo(t, app, http.MethodGet, "/f", "")
+	if cc := resp.Header.Get("Cache-Control"); cc != "private, no-store" {
+		t.Errorf("Cache-Control = %q, want private, no-store", cc)
 	}
 }
 

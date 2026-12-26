@@ -26,14 +26,20 @@
  * @param {object} deps
  * @param {typeof fetch} deps.fetchImpl
  * @param {string} deps.refreshUrl  the endpoint that swaps a refresh cookie for a session
+ * @param {() => void} [deps.onSessionEnded]  the server refused to renew it
  */
-export function createAuthedFetch({ fetchImpl, refreshUrl }) {
+export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () => {} }) {
   /** The refresh in progress, shared by everyone who hit a 401 at once. */
   let inFlight = null;
 
   function refreshOnce() {
     if (!inFlight) {
       inFlight = fetchImpl(refreshUrl, { method: 'POST' })
+        .then((res) => {
+          // Refused, not failed: the server has ended the session.
+          if (res?.status === 401) onSessionEnded();
+          return res;
+        })
         // A refresh that cannot even be attempted is a failed refresh, not an
         // error to propagate: the caller still has its original 401 to return.
         .catch(() => null)

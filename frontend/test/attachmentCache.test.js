@@ -16,6 +16,7 @@ import {
   isCacheableApiRead,
   isEventStream,
   isTaskRead,
+  serveOpenedAttachment,
   touchCacheEntry,
   withinSizeCap,
 } from '../src/composables/useAttachmentCache'
@@ -270,5 +271,62 @@ describe('touchCacheEntry', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('serveOpenedAttachment', () => {
+  const url = 'https://app.test/base/api/v1/workspaces/w/tasks/t/attachments/a'
+  const request = { url }
+  const cacheNames = ['attachment-cache', 'api-cache']
+  const answers = (...list) => {
+    const fn = vi.fn()
+    for (const item of list) {
+      if (item instanceof Error) fn.mockRejectedValueOnce(item)
+      else fn.mockResolvedValueOnce(item)
+    }
+    return fn
+  }
+  const store = (held) => ({ delete: vi.fn(async () => true), open: vi.fn(async () => ({ match: async () => held })) })
+
+  it('answers what the server says, not what is cached', async () => {
+    const caches = store('cached')
+    const fetchImpl = answers({ status: 200 })
+    await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl, caches })).resolves.toEqual({ status: 200 })
+    expect(caches.open).not.toHaveBeenCalled()
+  })
+
+  it('renews an aged-out session and asks again', async () => {
+    const caches = store()
+    const fetchImpl = answers({ status: 401 }, { ok: true, status: 200 }, { status: 200, again: true })
+    const res = await serveOpenedAttachment(request, { cacheNames, fetchImpl, caches })
+    expect(res.again).toBe(true)
+    expect(fetchImpl).toHaveBeenNthCalledWith(2, 'https://app.test/base/api/v1/auth/refresh', { method: 'POST', credentials: 'same-origin' })
+    expect(caches.delete).not.toHaveBeenCalled()
+  })
+
+  it('empties every cache once the server will not renew it', async () => {
+    const caches = store('cached')
+    const fetchImpl = answers({ status: 401, first: true }, { ok: false, status: 401 })
+    const res = await serveOpenedAttachment(request, { cacheNames, fetchImpl, caches })
+    expect(res.first).toBe(true)
+    expect(caches.delete.mock.calls).toEqual([['attachment-cache'], ['api-cache']])
+  })
+
+  it('keeps the caches when the renewal only fails, and still refuses the file', async () => {
+    const caches = store('cached')
+    for (const second of [{ ok: false, status: 503 }, new Error('offline')]) {
+      const fetchImpl = answers({ status: 401, first: true }, second)
+      const res = await serveOpenedAttachment(request, { cacheNames, fetchImpl, caches })
+      expect(res.first).toBe(true)
+    }
+    expect(caches.delete).not.toHaveBeenCalled()
+  })
+
+  it('serves the cached copy only with no network', async () => {
+    const offline = () => answers(new Error('offline'))
+    await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: offline(), caches: store('cached') })).resolves.toBe('cached')
+    vi.stubGlobal('Response', { error: () => 'network error' })
+    await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: offline(), caches: store() })).resolves.toBe('network error')
+    vi.unstubAllGlobals()
   })
 })

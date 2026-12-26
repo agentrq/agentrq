@@ -59,6 +59,8 @@ const shell = {}
 beforeEach(() => {
   reopenStreams.mockClear()
   connect.mockClear()
+  nav.push.mockClear()
+  localStorage.clear()
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
   nav.route.meta = {}
   nav.route.path = '/'
@@ -99,6 +101,55 @@ describe('the shell\'s streams and the session', () => {
 
     expect(reopenStreams).toHaveBeenCalledOnce()
     expect(nav.push).toHaveBeenCalledWith('/login')
+  })
+
+  // The page is not reloaded: what it holds for the person goes by hand.
+  it('forgets the person on sign-out, in storage and in the shell', async () => {
+    localStorage.setItem('stt_lang_w1', 'tr')
+    localStorage.setItem('theme', 'dark')
+    await mount()
+    const avatar = () => el.querySelector('button[aria-expanded]').textContent.trim()
+    expect(avatar()).toBe('D')
+    const { useToasts } = await import('../src/composables/useToasts')
+    const { addToast, toasts } = useToasts()
+    addToast('a message of theirs')
+
+    await shell.signOut()
+    await nextTick()
+
+    expect(avatar()).toBe('?')
+    expect(toasts.value).toEqual([])
+    expect(localStorage.getItem('stt_lang_w1')).toBeNull()
+    expect(localStorage.getItem('theme')).toBe('dark')
+  })
+
+  it('keeps what was open over the page from the next person', async () => {
+    await mount()
+    window.dispatchEvent(new CustomEvent('open-command-palette'))
+    await nextTick()
+    const palette = () => document.body.querySelector('[role="dialog"]')
+    expect(palette()).not.toBeNull()
+
+    nav.route.meta = { public: true }
+    await nextTick()
+
+    expect(palette()).toBeNull()
+  })
+
+  it.each([
+    ['is unreachable', () => Promise.reject(new TypeError('offline'))],
+    ['refuses it', () => Promise.resolve(new Response('{}', { status: 500 }))],
+  ])('says they are still signed in when the server %s', async (_, answer) => {
+    await mount()
+    fetch.mockImplementation(answer)
+    const { useToasts } = await import('../src/composables/useToasts')
+
+    await shell.signOut()
+
+    expect(nav.push).not.toHaveBeenCalledWith('/login')
+    expect(reopenStreams).not.toHaveBeenCalled()
+    expect(useToasts().toasts.value.at(-1).message).toContain('still signed in')
+    expect(localStorage.getItem('agentrq:signedIn')).toBe('u1')
   })
 
   it('signs out the same way for a page that asks, as after deleting the account', async () => {

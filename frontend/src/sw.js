@@ -14,9 +14,11 @@ import {
   evictionPlan,
   isAttachmentRequest,
   isCacheableApiRead,
+  serveOpenedAttachment,
   touchCacheEntry,
   withinSizeCap,
 } from './composables/useAttachmentCache'
+import { PERSON_CACHES } from './utils/personCaches'
 import { claimOpenPages, precacheProgressPlugin, precacheTotal } from './composables/usePwaUpdateProgress'
 import { appPath, openNotificationUrl } from './composables/useNotificationClick'
 import { refreshBadge } from './composables/useAppBadge'
@@ -57,7 +59,14 @@ addPlugins([
 precacheAndRoute(manifest)
 cleanupOutdatedCaches()
 
-const ATTACHMENT_CACHE = 'attachment-cache'
+const [ATTACHMENT_CACHE, API_CACHE] = PERSON_CACHES
+
+// Opened by its link: before the route below, which would answer from the
+// cache with nobody signed in.
+registerRoute(
+  ({ url, request }) => request.mode === 'navigate' && isAttachmentRequest(url.pathname),
+  ({ request }) => serveOpenedAttachment(request, { cacheNames: PERSON_CACHES })
+)
 
 /**
  * Attachment bytes.
@@ -104,7 +113,7 @@ registerRoute(
 registerRoute(
   ({ url }) => isCacheableApiRead(url.pathname),
   new NetworkFirst({
-    cacheName: 'api-cache',
+    cacheName: API_CACHE,
     networkTimeoutSeconds: 10,
     plugins: [new CacheableResponsePlugin({ statuses: [0, 200] })],
   })
