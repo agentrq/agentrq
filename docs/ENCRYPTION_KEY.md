@@ -19,11 +19,12 @@ encrypts everything again with the new one.
 - Make the new key: `openssl rand -hex 16` (32 characters).
 - Find the old key: the value of `AGENTRQ_SECRETS_ENCRYPTION_KEY` (up to
   v0.28.2, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`).
-- With Docker Compose, check that your `docker-compose.yml` hands the second
-  key to the server. One from an earlier release does not: add this line under
-  `environment`, below `AGENTRQ_SECRETS_ENCRYPTION_KEY`:
+- With Docker Compose, check that your `docker-compose.yml` hands both keys to
+  the server. One from an earlier release does not: under `environment`, add
+  whichever of these two lines it lacks:
 
   ```yaml
+  AGENTRQ_SECRETS_ENCRYPTION_KEY: ${AGENTRQ_SECRETS_ENCRYPTION_KEY:-}
   AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY: ${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY:-}
   ```
 
@@ -39,8 +40,9 @@ encrypts everything again with the new one.
 
 2. Restart: `docker compose up -d`. (With `docker run`, create the container
    again with the two variables.)
-3. Encrypt everything again. The server keeps running; on SQLite its writes
-   wait until this is done, so pick a quiet moment for a large database:
+3. Encrypt everything again. The server keeps running. On SQLite its writes
+   wait meanwhile, and fail after 5 seconds: this takes a second or two, but
+   pick a quiet moment for a large database.
 
    ```sh
    docker exec agentrq /agentrq rekey
@@ -66,7 +68,8 @@ new key first:
 
 1. On every instance and standby, keep the old key as
    `AGENTRQ_SECRETS_ENCRYPTION_KEY`, add the new one as
-   `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY`, and restart them all.
+   `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY`, remove
+   `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` if it is there, and restart them all.
 2. On every one of them, swap the two values and restart.
 3. Only when all of them have restarted, run `rekey` **once**, on any instance.
 4. Remove the old key from each, restart them, and check as in step 5 above.
@@ -102,13 +105,14 @@ step 5.
 | What you see | What to do |
 |---|---|
 | `rekey` was stopped, or its output is lost | Run it again. It changed everything or nothing |
-| The server does not start and says `cannot decrypt it with auth.secretsEncryptionKey` | It has only one of the two keys, or a wrong one. Check both values, and that the second reaches the container (see [Before you start](#before-you-start)). To run as before, set the old key as `AGENTRQ_SECRETS_ENCRYPTION_KEY` and the new one as `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY` |
+| The server does not start and says `cannot decrypt it with auth.secretsEncryptionKey` | It has only one of the two keys, or a wrong one. Check both values, and that both reach the container (see [Before you start](#before-you-start)). To run as before, set the old key as `AGENTRQ_SECRETS_ENCRYPTION_KEY` and the new one as `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY` |
+| The server does not start and says `32 bytes, not` and a number | The key is empty in the container, or not 32 characters long: see [Before you start](#before-you-start) |
 | `an env var is set to different values under its new and old names` | Remove `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` |
 | `Nothing was under the other key` | It was done before, or the two keys are the wrong way round: the new one belongs in `AGENTRQ_SECRETS_ENCRYPTION_KEY` |
 | `neither key opens the server's own settings` | One of the keys is wrong, or the command reads another database than the server |
 | `neither key opens some values` | Nothing was changed. Those named were written with a third key, or are damaged, and the server can't read them now either. `--skip-unreadable` leaves them and changes the rest |
 | Values were written under the other key while it ran | An instance still writes with the old key: finish swapping the keys on all of them, then run `rekey` again |
-| It names an add-on | Nothing was changed. Run it with the release that has the add-on, or upgrade |
+| It names an add-on | Nothing was changed. Run it with the release that has the add-on, or upgrade. If you are on the newest one, leave both keys set, with which the server runs as usual, and report the table and column it names |
 
 ## Going back
 
