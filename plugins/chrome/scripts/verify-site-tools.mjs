@@ -162,6 +162,9 @@ async function buildClient() {
 
 let client
 
+// The run's own: the server takes no default.
+const rootToken = randomBytes(24).toString('hex')
+
 function startServer(bin, port, dir) {
   const log = []
   const child = spawn(bin, [], {
@@ -171,7 +174,7 @@ function startServer(bin, port, dir) {
       ...process.env,
       PORT: String(port),
       AGENTRQ_AUTH_ROOT_LOGIN_ENABLED: 'true',
-      AGENTRQ_AUTH_ROOT_ACCESS_TOKEN: 'agentrq',
+      AGENTRQ_AUTH_ROOT_ACCESS_TOKEN: rootToken,
       // The server refuses to start without one; this one signs only the
       // run's own throwaway sessions.
       AGENTRQ_AUTH_JWT_SECRET: randomBytes(32).toString('hex'),
@@ -256,7 +259,7 @@ async function main() {
       if (!res.ok()) throw new Error(`${method} ${path}: ${res.status()} ${await res.text()}`)
       return res.headers()['content-type']?.includes('json') ? res.json() : null
     }
-    await api('POST', '/auth/root/login', { rootToken: 'agentrq' })
+    await api('POST', '/auth/root/login', { rootToken })
     const { workspace } = await api('POST', '/workspaces', { workspace: { name: 'Site tools', description: 'e2e' } })
     const { task } = await api('POST', `/workspaces/${workspace.id}/tasks`, {
       task: { title: 'Tidy the shop', body: 'e2e', createdBy: 'human', assignee: 'agent', status: 'ongoing' },

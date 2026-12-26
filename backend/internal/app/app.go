@@ -573,6 +573,7 @@ func New(cfg Config) (*App, error) {
 		warnOnlyRoot(kept.Store())
 	}
 	warnSignInMoves(cfg, addOns)
+	warnRootToken(cfg)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)

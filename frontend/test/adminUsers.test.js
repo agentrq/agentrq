@@ -104,7 +104,7 @@ describe('the admin user calls', () => {
 
   it('reads what the sign-in page offers', async () => {
     serve({ 'GET /auth/admin/config': [[{ oidc: { name: 'Okta', icon: '' } }, 200], [{}, 500]] })
-    expect(await fetchAdminSignIn()).toEqual({ name: 'Okta', icon: '' })
+    expect(await fetchAdminSignIn()).toEqual({ oidc: { name: 'Okta', icon: '' } })
     await expect(fetchAdminSignIn()).rejects.toThrow('Failed to fetch the sign-in options')
   })
 })
