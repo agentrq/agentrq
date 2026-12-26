@@ -76,6 +76,8 @@ const useEventBus = (...args) => {
 }
 
 beforeEach(() => {
+  // No spread, but where a test asks for one.
+  vi.spyOn(Math, 'random').mockReturnValue(0)
   FakeEventSource.instances = []
   vi.stubGlobal('EventSource', FakeEventSource)
   // One tab alone, as in a browser without BroadcastChannel: tabs sharing
@@ -489,6 +491,30 @@ describe('useEventBus', () => {
       expect(bus.isConnected.value).toBe(true)
     })
 
+    it('lets every call through again once the stream opens: each page re-reads on it', async () => {
+      const call = apiBreaker.wrap(async () => ({ status: 502, headers: new Headers() }))
+      for (let i = 0; i < 3; i++) await call('/x')
+      expect(apiBreaker.retryIn()).toBeGreaterThan(0)
+
+      useEventBus().connect()
+      FakeEventSource.last().open()
+
+      expect(apiBreaker.retryIn()).toBe(0)
+    })
+
+    it('takes a page joining an open stream for no answer from the server', async () => {
+      const first = useEventBus()
+      first.connect()
+      FakeEventSource.last().open()
+      const call = apiBreaker.wrap(async () => ({ status: 502, headers: new Headers() }))
+      for (let i = 0; i < 3; i++) await call('/x')
+
+      useEventBus().connect()
+
+      expect(apiBreaker.retryIn()).toBeGreaterThan(0)
+      apiBreaker.answered()
+    })
+
     it('reports disconnected on failure', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const bus = useEventBus()
@@ -559,6 +585,17 @@ describe('useEventBus', () => {
   })
 
   describe('reconnection', () => {
+    it('spreads the retries of pages that lost the server together', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(Math, 'random').mockReturnValue(1)
+      useEventBus().connect()
+      FakeEventSource.last().fail()
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(FakeEventSource.instances).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(FakeEventSource.instances).toHaveLength(2)
+    })
+
     it('retries after a second, then backs off', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const bus = useEventBus()

@@ -32,16 +32,30 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   // stream's `workspaces.changed` asks for the same — so only the latest one
   // may write: an older reply landing last would undo the change.
   let latestFetch = 0;
+  let latestAnswer = null;
+  async function newerAnswer() {
+    for (let last; last !== latestAnswer;) await (last = latestAnswer);
+  }
 
-  async function fetchWorkspaces() {
+  // `rethrow` is for a page that tries again: it does so out here, so leaving
+  // the page drops its next try and never an answer. Overtaken by a newer
+  // read, it stands or falls with that one.
+  async function fetchWorkspaces({ rethrow = false } = {}) {
     const fetchId = ++latestFetch;
     loading.value = true;
     try {
-      const res = await apiFetchWorkspaces();
-      if (fetchId !== latestFetch) return;
+      const answer = apiFetchWorkspaces();
+      latestAnswer = answer;
+      const res = await answer;
+      if (fetchId !== latestFetch) {
+        if (rethrow) await newerAnswer();
+        return;
+      }
       const list = res.workspaces || [];
       workspaces.value = list.sort(byName);
     } catch (err) {
+      if (rethrow && fetchId !== latestFetch) return newerAnswer();
+      if (rethrow) throw err;
       if (fetchId === latestFetch) console.error('Failed to fetch workspaces:', err);
     } finally {
       if (fetchId === latestFetch) loading.value = false;

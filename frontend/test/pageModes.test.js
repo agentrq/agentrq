@@ -207,6 +207,26 @@ describe('the task list in a page mode', () => {
     expect(leave).toHaveBeenCalled()
   })
 
+  it('waits for its workspaces while the server is away, and lists its tasks without them when they fail', async () => {
+    vi.useFakeTimers()
+    const at = async (ms) => { await vi.advanceTimersByTimeAsync(ms) }
+    demo.loadWorkspaces.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const mounting = mount(TaskListView)
+    await at(30)
+    const el = await mounting
+    expect(el.textContent).toContain('The server is not available right now')
+    await at(1000)
+    await at(30)
+    expect(el.textContent).toContain('demo task')
+
+    demoWorkspaces.value = null
+    demo.loadWorkspaces.mockRejectedValueOnce(Object.assign(new Error('no'), { status: 500 }))
+    const again = mount(TaskListView)
+    await at(30)
+    expect((await again).textContent).toContain('demo task')
+    vi.useRealTimers()
+  })
+
   it('is your own list out of every mode', async () => {
     route.path = '/tasks/active'
     const el = await mount(TaskListView)

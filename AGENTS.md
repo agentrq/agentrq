@@ -187,6 +187,8 @@ area they belong to — while adding a route, or a single API call.
 - **Every time shown goes through `withClock`** (`useTimeFormat.js`), and a
   time is picked with `ClockInput`/`DateTimeInput`. `hour12`, or a native
   time or datetime-local input, shows the browser's clock, not the account's.
+- **A page's first read goes through `useServerWait`.** Read once, a page opened
+  while the server restarts stays on its error until somebody reloads it.
 - **Never relax backend CORS to accommodate the desktop app.** It does not need
   it — see [the desktop note](docs/agents/desktop.md) — and doing so widens the
   attack surface of every deployment.

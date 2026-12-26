@@ -29,6 +29,7 @@ import { usePanoA2ui } from '../composables/usePanoA2ui'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { useEventBus } from '../useEventBus'
 import { useStreamReconnect } from '../composables/useStreamReconnect'
+import { SERVER_AWAY } from '../composables/useServerWait'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import AttachmentPreview from '../components/AttachmentPreview.vue'
@@ -39,7 +40,7 @@ const route = useRoute()
 const router = useRouter()
 const id = route.path === '/pano/new' ? null : String(route.params.docId ?? route.params.id)
 const {
-  doc, loading, error, busy, editing, draft, conflict,
+  doc, loading, waiting, error, busy, editing, draft, conflict,
   load, startEditing, cancelEditing, reloadEditing, addDraftFile, removeDraftFile, save, checkItem, tickByHand, assignItem, remove, comment, attach,
 } = usePanoDoc(id, { api, color: route.query.color })
 const { workspaces } = storeToRefs(useWorkspaceStore())
@@ -375,8 +376,9 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
     </div>
 
     <div class="px-4 pb-10 min-w-0">
-      <p v-if="loading" class="text-[11px] text-gray-400 dark:text-zinc-500">Loading…</p>
-      <p v-else-if="error" data-test="pano-doc-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ error }}</p>
+      <p v-if="loading" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ waiting ? SERVER_AWAY : 'Loading…' }}</p>
+      <!-- Never over the editor: a note deleted meanwhile would take the draft with it. -->
+      <p v-else-if="error && !editing" data-test="pano-doc-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ error }}</p>
 
       <!-- The studio: the note as it will look on the left, its settings on the right. -->
       <form v-else-if="editing" data-test="pano-editor" @submit.prevent="onSave" @keydown="onEditorKey"

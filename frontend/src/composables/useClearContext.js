@@ -69,10 +69,11 @@ export function clearContextTooltip(on) {
  * list per machine: that is one request per machine somebody owns, to find at
  * most one row.
  *
- * @param {object} deps `workspaceId` (a ref), plus the API function in tests
+ * @param {object} deps `workspaceId` (a ref), `read` for a page that waits
+ *   for the server, plus the API function in tests
  */
 export function useClearContext(deps = {}) {
-  const { workspaceId, fetchWorkspaceSession = api.fetchWorkspaceSession } = deps
+  const { workspaceId, fetchWorkspaceSession = api.fetchWorkspaceSession, read = (fetch) => fetch() } = deps
 
   const session = ref(null)
 
@@ -90,7 +91,7 @@ export function useClearContext(deps = {}) {
     const id = workspaceId?.value ?? workspaceId
     if (!id) return
     try {
-      session.value = await fetchWorkspaceSession(id)
+      session.value = await read(() => fetchWorkspaceSession(id))
     } catch {
       session.value = null
     }

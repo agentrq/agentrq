@@ -33,7 +33,7 @@
     <!-- Workspace list -->
     <div v-if="listing" class="flex-1 overflow-y-auto px-4 pb-10 custom-scrollbar">
       <div v-if="loadingWorkspaces" class="py-8">
-        <LoadingState label="Loading Workspaces…" />
+        <LoadingState :label="waiting ? SERVER_AWAY : 'Loading Workspaces…'" />
       </div>
 
       <div v-else class="space-y-12">
@@ -211,6 +211,7 @@ import { useNarrowLayout } from '../composables/useNarrowLayout';
 import { coalesce, filterWorkspaceGroups, groupWorkspaces, indexOverview, splitIntoColumns, workspaceMatches } from '../composables/useWorkspaceOverview';
 import WorkspaceOverviewCard from '../components/WorkspaceOverviewCard.vue';
 import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import AccountStats from '../components/AccountStats.vue';
 
 /**
@@ -241,7 +242,8 @@ const workspaceStore = useWorkspaceStore();
 const workspaces = computed(() => workspaceStore.workspaces);
 const showArchived = ref(false);
 const searchQuery = ref('');
-const loadingWorkspaces = ref(true);
+// Only with none to show: the shell's list stays up while it is read again.
+const loadingWorkspaces = ref(workspaceStore.workspaces.length === 0);
 const error = ref(null);
 
 const globalStats = ref({
@@ -281,17 +283,21 @@ const columnCount = computed(() => (singleColumn.value ? 1 : twoColumns.value ? 
 const GRID_COLS = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3' };
 const columns = computed(() => splitIntoColumns(cardGroups.value, columnCount.value));
 
+const { read, waiting } = useServerWait();
+
 // Every workspace's counts and first few tasks, by workspace id.
 const overview = ref(new Map());
 const loadOverview = coalesce(async () => {
-  overview.value = indexOverview(await fetchTaskOverview());
+  overview.value = indexOverview(await read(() => fetchTaskOverview()));
 });
 
 async function loadWorkspaces() {
   try {
-    await workspaceStore.fetchWorkspaces();
+    await read(() => workspaceStore.fetchWorkspaces({ rethrow: true }));
+    loadingWorkspaces.value = false;
     // Also load some global stats
-    const stats = await fetchGlobalTaskStats();
+    const stats = await read(() => fetchGlobalTaskStats());
+    error.value = null;
     globalStats.value = {
       totalTasks: 0,
       completedTasks: 0,

@@ -7,7 +7,7 @@
 <template>
   <div class="flex flex-col h-full w-full bg-transparent min-h-0">
     <div v-if="loading" class="flex-1 flex items-center justify-center py-20">
-      <LoadingState label="Loading board…" />
+      <LoadingState :label="waiting ? SERVER_AWAY : 'Loading board…'" />
     </div>
 
     <div v-else class="flex-1 flex gap-2 md:gap-3 p-3 md:px-2 md:py-4 min-h-0">
@@ -192,6 +192,7 @@ import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import AgentIcon from '../components/AgentIcon.vue';
 import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import MoveTaskModal from '../components/MoveTaskModal.vue';
 import ContextMenu from '../components/ContextMenu.vue';
 import SpinUpPopover from '../components/SpinUpPopover.vue';
@@ -228,7 +229,9 @@ const inMode = computed(() => isGlobal.value && pageMode.inMode.value);
 const readOnly = computed(() => isGlobal.value && pageMode.readOnly.value);
 
 const isArchived = (t) => !!workspaceStore.getWorkspace(workspaceOf(t))?.archivedAt;
-const canDrag = (t) => !readOnly.value && !isArchived(t) && t.status !== 'cron';
+// Across every workspace, the cards may be there before the list that says which are archived.
+const isKnown = (t) => inMode.value || !isGlobal.value || !!workspaceStore.getWorkspace(workspaceOf(t));
+const canDrag = (t) => !readOnly.value && isKnown(t) && !isArchived(t) && t.status !== 'cron';
 const isAgentConnected = (t) => workspaceStore.isAgentConnected(workspaceOf(t));
 const workspaceName = (t) => (inMode.value
   ? pageMode.cardWorkspace(t) || '...'
@@ -396,30 +399,41 @@ function onSpinUpDone({ task, fork, failedStep }) {
  */
 async function paintFromCache() {
   if (inMode.value) return;
+  const mine = shownBoard;
   const cached = isGlobal.value
     ? await readAllCachedTasks(sharedCache())
     : await readCachedTasks(sharedCache(), workspaceId.value);
-  if (shouldPaintCache(tasks.value, cached)) tasks.value = cached;
+  if (mine === shownBoard && shouldPaintCache(tasks.value, cached)) tasks.value = cached;
 }
 
 // A live event that lands while a column is being read is newer than the
 // column's answer: the read is done again rather than undo it.
 const reads = freshReads();
 
+const { read, abandon, waiting } = useServerWait();
+const { read: readNames, abandon: abandonNames } = useServerWait();
+
+// Which board this is: a later page of the one before is not for it.
+let shownBoard = 0;
+
 async function loadColumn(colId, isLoadMore = false) {
+  const mine = shownBoard;
+  // A later page has its button to try again with.
+  const wait = (fetch) => (isLoadMore ? fetch() : read(fetch));
   try {
     const col = columnById[colId];
     const offset = isLoadMore ? offsets.value[colId] : 0;
     const query = { status: col.statuses.join(','), limit: PAGE_SIZE, offset };
     let res;
     if (inMode.value) {
-      res = await reads.read(() => pageMode.listTasks(query));
+      res = await reads.read(() => wait(() => pageMode.listTasks(query)));
     } else {
-      res = await reads.read(() => (isGlobal.value ? fetchGlobalTasks(query) : fetchTasks(workspaceId.value, query)));
+      res = await reads.read(() => wait(() => (isGlobal.value ? fetchGlobalTasks(query) : fetchTasks(workspaceId.value, query))));
       // Write-through, same as the other lists: what the server just returned is
       // what the local copy should hold. A teammate's tasks are never in it.
       cacheTasks(sharedCache(), res.tasks || []);
     }
+    if (mine !== shownBoard) return;
     const fetched = res.tasks || [];
     if (!isLoadMore) {
       // Drop any locally-known tasks for this column that no longer exist server-side.
@@ -429,16 +443,20 @@ async function loadColumn(colId, isLoadMore = false) {
     offsets.value[colId] = offset + fetched.length;
     hasMore.value[colId] = fetched.length === PAGE_SIZE;
   } catch (err) {
+    if (mine !== shownBoard) return;
     if (inMode.value && pageMode.lost(err)) return pageMode.leave();
     notifyError(`Failed to load ${colId} tasks: ` + err.message);
   }
 }
 
 async function loadAll() {
+  abandon();
+  const mine = (shownBoard += 1);
   loading.value = true;
   // Stale first: an empty board fills from the local copy, then each column
   // replaces its own tasks as the server answers for it.
   await paintFromCache();
+  if (mine !== shownBoard) return;
   if (tasks.value.length > 0) loading.value = false;
   await loadColumns();
   loading.value = false;
@@ -709,11 +727,17 @@ watch(() => events.value.length, (newLen, oldLen) => {
   });
 });
 
-onMounted(async () => {
-  // The cards name their workspace, so the list has to be there to name it.
-  // The shell fetches it too; this only matters on a first load straight here.
-  if (inMode.value) pageMode.loadWorkspaces().catch(() => {});
-  else if (isGlobal.value && workspaceStore.workspaces.length === 0) await workspaceStore.fetchWorkspaces();
+// The cards name their workspace, so the list has to be there to name it.
+// The shell fetches it too; this only matters on a first load straight here.
+// Beside the board, never before it: the tasks on this device show meanwhile.
+function loadNames() {
+  abandonNames();
+  if (inMode.value) readNames(() => pageMode.loadWorkspaces()).catch(() => {});
+  else if (isGlobal.value && workspaceStore.workspaces.length === 0) readNames(() => workspaceStore.fetchWorkspaces({ rethrow: true })).catch(() => {});
+}
+
+onMounted(() => {
+  loadNames();
   loadAll();
   connect();
   clock = setInterval(() => { now.value = Date.now(); }, 30000);
@@ -726,6 +750,8 @@ onUnmounted(() => {
 
 // A page mode's filters are in the URL: a new one reads the board again.
 const modeFilters = computed(() => (inMode.value ? JSON.stringify(pageMode.filters.value) : ''));
+
+watch([workspaceId, modeKey], loadNames);
 
 watch([workspaceId, modeKey, modeFilters], () => {
   tasks.value = [];

@@ -2,9 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { apiBreaker, createCircuitBreaker } from '../src/utils/circuitBreaker'
+import { apiBreaker, createCircuitBreaker, spread } from '../src/utils/circuitBreaker'
 
 const res = (status, retryAfter) => ({
   status,
@@ -27,7 +27,85 @@ function rig(...answers) {
 
 const networkError = () => new TypeError('Failed to fetch')
 
+// No spread, but where a test asks for one.
+beforeEach(() => { vi.spyOn(Math, 'random').mockReturnValue(0) })
+afterEach(() => { vi.restoreAllMocks() })
+
+describe('spread', () => {
+  it('is never earlier than asked, and later by as long again or 15 s at most', () => {
+    expect([0, 0.5, 1].map((r) => spread(4000, () => r))).toEqual([4000, 6000, 8000])
+    expect(spread(60000, () => 1)).toBe(75000)
+    expect(spread(0, () => 1)).toBe(0)
+  })
+
+  it('sends pages that lost the server together back at different moments', async () => {
+    const waits = []
+    for (const r of [0, 0.25, 0.5, 1]) {
+      const breaker = createCircuitBreaker({ now: () => 0, random: () => r })
+      const call = breaker.wrap(async () => res(502))
+      for (let i = 0; i < 3; i += 1) await call('/x')
+      waits.push(breaker.retryIn())
+    }
+    expect(waits).toEqual([5000, 6250, 7500, 10000])
+  })
+})
+
 describe('createCircuitBreaker', () => {
+  it('backs off further from calls that still fail each time a stream opens', async () => {
+    const { breaker, call } = rig(...Array.from({ length: 12 }, () => res(502)), res(200), ...Array.from({ length: 3 }, () => res(502)))
+    const trip = async () => { for (let i = 0; i < 3; i += 1) await call('/x'); return breaker.retryIn() }
+    const waits = [await trip()]
+    for (let i = 0; i < 3; i += 1) {
+      breaker.answered()
+      breaker.answered()
+      expect(breaker.retryIn()).toBe(0)
+      waits.push(await trip())
+    }
+    expect(waits).toEqual([5000, 10000, 20000, 40000])
+    breaker.answered()
+    await call('/x')
+    expect(await trip()).toBe(5000)
+  })
+
+  it('tells who waits for it when the server answers again, and only after a trip', async () => {
+    const { call, breaker, advance } = rig(res(200), res(502), res(502), res(502), res(200), res(200))
+    const recovered = vi.fn()
+    const stop = breaker.onRecover(recovered)
+
+    for (let i = 0; i < 4; i++) await call('/x')
+    expect(recovered).not.toHaveBeenCalled()
+    advance(5000)
+    await call('/x')
+    expect(recovered).toHaveBeenCalledTimes(1)
+    await call('/x')
+    expect(recovered).toHaveBeenCalledTimes(1)
+    stop()
+  })
+
+  it('keeps a pause the server asked for, whatever its stream says, until it is over', async () => {
+    const { call, breaker, advance } = rig(res(429, '30'), res(200))
+    await call('/x')
+    breaker.answered()
+    expect(breaker.retryIn()).toBe(30000)
+    advance(30000)
+    breaker.answered()
+    expect((await call('/x')).status).toBe(200)
+  })
+
+  it('lets every call through once the server has answered elsewhere', async () => {
+    const { call, server, breaker } = rig(res(502), res(502), res(502), res(200), res(200))
+    const recovered = vi.fn()
+    breaker.onRecover(recovered)()
+    for (let i = 0; i < 3; i++) await call('/x')
+    expect(breaker.retryIn()).toBe(5000)
+
+    breaker.answered()
+    expect(breaker.retryIn()).toBe(0)
+    expect((await Promise.all([call('/a'), call('/b')])).map((r) => r.status)).toEqual([200, 200])
+    expect(server).toHaveBeenCalledTimes(5)
+    expect(recovered, 'a listener that stopped').not.toHaveBeenCalled()
+  })
+
   it('passes calls and their answers straight through while the server is fine', async () => {
     const { call, server, breaker } = rig(res(200), res(404), res(422), res(500))
 

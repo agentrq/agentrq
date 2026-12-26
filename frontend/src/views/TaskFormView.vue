@@ -45,7 +45,9 @@
            <p class="text-xl font-black text-gray-700 dark:text-zinc-300">Drop files to attach</p>
         </div>
 
-        <form id="taskForm" data-input-box @submit.prevent="isEditMode ? submitEditProtocol() : submitHumanTask()" 
+        <!-- Not before the task is read: it replaces whatever the form holds. -->
+        <LoadingState v-if="!formReady" class="py-10" :label="waiting ? SERVER_AWAY : 'Loading task…'" />
+        <form v-show="formReady" id="taskForm" data-input-box @submit.prevent="isEditMode ? submitEditProtocol() : submitHumanTask()" 
               class="flex flex-col bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl focus-within:border-gray-900 dark:focus-within:border-white focus-within:ring-0 transition-all shadow-xl relative overflow-visible z-10">
 
           <!-- Its edges widen the form only when dragged, both sides at once so
@@ -163,6 +165,8 @@ import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import { usePresetMenu } from '../composables/usePresets';
 import { useComposerFit } from '../composables/useComposerFit';
 import ResizeHandle from '../components/ResizeHandle.vue';
+import LoadingState from '../components/LoadingState.vue';
+import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
 import { pasteFiles } from '../utils/pasteFiles';
 import { boardReturnPath } from '../utils/boardReturn';
 
@@ -175,12 +179,18 @@ const workspaceId = route.params.id;
 // Whether this workspace has a terminal to type /clear into. Asked once, on
 // mount; a workspace with no running Claude Code session simply never shows
 // the icon.
+const { read, waiting } = useServerWait();
 const {
   offered: clearContextOffered,
   load: loadClearContext,
-} = useClearContext({ workspaceId });
+} = useClearContext({ workspaceId, read });
+const sessionKnown = ref(false);
+// Only ever true when the icon was there to be pressed: the option is hidden
+// when nothing could act on it. Until that is known, what is set stays set.
+const clearContextWanted = () => (clearContextOffered.value || !sessionKnown.value) && opts.clearContext.value;
 const taskId = route.params.taskId;
 const isEditMode = computed(() => !!taskId);
+const formReady = ref(!taskId);
 
 const workspace = ref(null);
 const sending = ref(false);
@@ -233,7 +243,6 @@ function onDescriptionKeydown(event) {
 }
 
 const bodyInput = ref(null);
-
 const scroller = ref(null);
 const formColumn = ref(null);
 const {
@@ -296,25 +305,29 @@ function handleDrop(e) {
   }
 }
 
+// The defaults the app already knows, until the workspace itself is read.
+if (!taskId) opts.applyWorkspaceDefaults(liveWorkspace.value);
+// The switches set by hand before the workspace's defaults are read: on or off,
+// they stay as they were set.
+const switches = [opts.allowAllCommands, opts.clearContext];
+const setByHand = new Set();
+const stopNoting = switches.map((s) => watch(s, () => setByHand.add(s), { flush: 'sync' }));
+
 onMounted(async () => {
   bodyInput.value?.focus();
   try {
     // Both pickers degrade to empty rather than blocking the form: a task can
     // always be created without an on-completion trigger.
-    const [wsRes, eventsRes, workflowsRes] = await Promise.all([
-      getWorkspace(workspaceId),
-      fetchEvents().catch(() => ({ events: [] })),
-      fetchWorkflows().catch(() => ({ workflows: [] })),
-      // Alongside the rest rather than after: it decides one icon, and the
-      // form must not wait on it. It swallows its own failures.
-      loadClearContext(),
-    ]);
+    read(() => fetchEvents()).then((res) => { opts.events.value = res.events ?? []; }, () => {});
+    read(() => fetchWorkflows()).then((res) => { opts.workflows.value = res.workflows ?? []; }, () => {});
+    // Alongside the rest rather than after: it decides one icon, and the
+    // form must not wait on it. It swallows its own failures.
+    loadClearContext().then(() => { sessionKnown.value = true; });
+    const wsRes = await read(() => getWorkspace(workspaceId));
     workspace.value = wsRes.workspace;
-    opts.events.value = eventsRes.events ?? [];
-    opts.workflows.value = workflowsRes.workflows ?? [];
 
     if (isEditMode.value) {
-      const taskRes = await getTask(workspaceId, taskId);
+      const taskRes = await read(() => getTask(workspaceId, taskId));
       const t = taskRes.task;
       newTask.value = { title: t.title, body: t.body };
       opts.assignee.value = t.assignee;
@@ -326,14 +339,22 @@ onMounted(async () => {
       if (t.cronSchedule) {
         opts.parseCronToUI(t.cronSchedule);
       }
+      formReady.value = true;
+      await nextTick();
+      bodyInput.value?.focus();
       document.title = `Edit Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     } else {
+      // The form is in use while this is waited for.
+      const kept = [...setByHand].map((s) => [s, s.value]);
+      for (const stop of stopNoting) stop();
       opts.applyWorkspaceDefaults(wsRes.workspace);
+      for (const [s, value] of kept) s.value = value;
       document.title = `New Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     }
   } catch (err) {
     notifyError("Access Error: " + err.message);
-    router.push(`/workspaces/${workspaceId}`);
+    // A new task being written is not thrown away for a read that failed.
+    if (isEditMode.value || err.status === 404) router.push(`/workspaces/${workspaceId}`);
   }
 });
 
@@ -347,9 +368,7 @@ async function submitHumanTask() {
       opts.assignee.value, opts.attachments.value,
       status, opts.cronSchedule.value, opts.allowAllCommands.value,
       opts.selectedEventId.value, opts.selectedWorkflowId.value,
-      // Only ever true when the icon was there to be pressed: the option is
-      // hidden when nothing could act on it.
-      clearContextOffered.value && opts.clearContext.value,
+      clearContextWanted(),
       '', opts.chosen()
     );
     if (!title) nameUntitledTask(workspaceId, res?.task?.id, newTask.value.body);
@@ -373,7 +392,7 @@ async function submitEditProtocol() {
       // Sent on edit as well as create, so the icon is not a control that
       // looks like it saved and did not. Still only offered where there is a
       // terminal to act on it.
-      clearContextOffered.value && opts.clearContext.value,
+      clearContextWanted(),
       opts.chosen()
     );
     notifySuccess('Task Updated');
