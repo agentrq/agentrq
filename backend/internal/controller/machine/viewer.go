@@ -128,7 +128,8 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, authz.ErrUnavailable.Error(), http.StatusServiceUnavailable)
 		return
 	case err != nil: // or authz.ErrForbidden, which must not stand out
-		authz.NotFound(w)
+		// One that is not there and one the add-on refuses are answered here.
+		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
 

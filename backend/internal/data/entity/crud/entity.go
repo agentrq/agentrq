@@ -9,12 +9,32 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 )
 
 type (
+	// PathThereRequest is what a request's path names, to look for before the
+	// request is served.
+	PathThereRequest struct {
+		UserID string
+		// AddOnRoute is a route an add-on added.
+		AddOnRoute bool
+		// Object is the kind of the account's object the path names, "" for
+		// none, and LookedUp one that was read already, so it is there.
+		Object   addon.ObjectType
+		ObjectID int64
+		LookedUp bool
+		// Child is what the path names inside the object ParentID.
+		Child             PathChild
+		ParentID, ChildID int64
+	}
+
+	// PathChild is a kind of thing a path names inside an object.
+	PathChild int
+
 	// Actor enum for mapping human and agent actions
 	Actor int
 
@@ -414,28 +434,30 @@ type (
 	// CreatedBy: "human" | "agent"
 	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked"
 	Task struct {
-		ID                    int64
-		CreatedAt             time.Time
-		UpdatedAt             time.Time
-		UserID                int64
-		WorkspaceID           int64
-		CreatedBy             string
-		Assignee              string
-		Status                string
-		Title                 string
-		Body                  string
-		Response              string
-		ReplyText             string
-		Attachments           []Attachment
-		Messages              []Message
-		ToolCalls             []ToolCall
-		ToolCallCount         int64
-		CronSchedule          string
-		ParentID              int64
-		SortOrder             float64
-		AllowAllCommands      bool
-		GivenBackAt           *time.Time
-		ClearContext          bool
+		ID               int64
+		CreatedAt        time.Time
+		UpdatedAt        time.Time
+		UserID           int64
+		WorkspaceID      int64
+		CreatedBy        string
+		Assignee         string
+		Status           string
+		Title            string
+		Body             string
+		Response         string
+		ReplyText        string
+		Attachments      []Attachment
+		Messages         []Message
+		ToolCalls        []ToolCall
+		ToolCallCount    int64
+		CronSchedule     string
+		ParentID         int64
+		SortOrder        float64
+		AllowAllCommands bool
+		GivenBackAt      *time.Time
+		ClearContext     bool
+		// TriggerID is the event that caused this task, 0 for none.
+		TriggerID             int64
 		EventID               int64
 		WorkflowID            int64
 		WorkflowDepth         int
@@ -3658,3 +3680,9 @@ func (s SessionLimitSource) String() string {
 // CreatedTaskID is the task created: team mode's clone answers the response
 // as it is, naming its task by this.
 func (r *CreateTaskResponse) CreatedTaskID() int64 { return r.Task.ID }
+
+const (
+	PathChildNone PathChild = iota
+	PathChildStep
+	PathChildTrigger
+)

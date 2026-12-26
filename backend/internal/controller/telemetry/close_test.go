@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	telemetryrepo "github.com/agentrq/agentrq/backend/internal/repository/telemetry"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -31,7 +32,7 @@ func TestClose_DrainsAndFlushes(t *testing.T) {
 	}
 
 	c := &controller{
-		db:        &memDBConn{db: db},
+		repo:      telemetryrepo.New(&memDBConn{db: db}),
 		queue:     make(chan model.Telemetry, 100),
 		stop:      make(chan struct{}),
 		batchSize: 1000,      // large, so only Close triggers the flush

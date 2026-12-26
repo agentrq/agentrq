@@ -151,7 +151,7 @@ func (f *firer) Prepare(_ context.Context, ev entity.EventPublishedPayload) ([]e
 		return nil, f.err
 	}
 	f.next++
-	task := model.Task{ID: 9000 + f.next, UserID: user, Status: "notstarted", Body: ev.Payload}
+	task := entity.Task{ID: 9000 + f.next, UserID: user, Status: "notstarted", Body: ev.Payload}
 	works := []event.Work{{TriggerID: 1, Task: &task, Announce: func(context.Context) {
 		f.mu.Lock()
 		defer f.mu.Unlock()

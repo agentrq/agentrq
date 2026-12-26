@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/event"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
 	"github.com/mustafaturan/monoflake"
@@ -597,7 +598,7 @@ func (c *controller) publish(ctx, stop context.Context, d model.HookDelivery) {
 		for _, w := range works {
 			switch {
 			case w.Task != nil:
-				tasks, stored = append(tasks, *w.Task), append(stored, w)
+				tasks, stored = append(tasks, mapper.FromTaskEntityToTaskModel(*w.Task)), append(stored, w)
 			case !slices.Contains(e.Made, w.TriggerID):
 				toMake = append(toMake, addOnWork{i, w})
 			}

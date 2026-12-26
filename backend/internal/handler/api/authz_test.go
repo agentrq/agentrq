@@ -96,35 +96,30 @@ func (c *authzController) ListWorkflowSteps(_ context.Context, rq entity.ListWor
 	return &entity.ListWorkflowStepsResponse{WorkflowSteps: []entity.WorkflowStep{{ID: 61}}}, c.missing
 }
 
-// A trigger and a step are looked up, as their handlers do not hold them to
-// the event and the workflow the path names. One that is another's is not
-// found, and one that cannot be looked up is not let through. An add-on's own
-// route inside an event is its own to check.
-func TestCheckInner(t *testing.T) {
-	down := errors.New("down")
+// A step and a trigger are read from where the route's pattern places them,
+// with the object they are under.
+func TestPathChild(t *testing.T) {
 	const trigger, step = "/events/:id/triggers/:triggerID", "/workflows/:id/steps/:stepID"
-	for _, tc := range []struct {
-		pattern      string
-		outer, inner int64
-		missing      error
-		want         error
-	}{
-		{trigger, 50, 51, nil, nil},
-		{trigger, 52, 51, nil, entity.ErrNotFound},
-		{trigger, 50, 51, down, down},
-		{step, 60, 61, nil, nil},
-		{step, 60, 62, nil, entity.ErrNotFound},
-		{step, 63, 61, nil, entity.ErrNotFound},
-		{step, 60, 61, down, down},
-		{"/events/:id/shares/:shareId", 52, 51, down, nil},
-		{"/workflows/:id/steps", 60, 0, down, nil},
-		{"/workspaces/:id/tasks/:taskID", 1, 2, down, nil},
+	for pattern, want := range map[string]entity.PathChild{
+		trigger:                         entity.PathChildTrigger,
+		step:                            entity.PathChildStep,
+		"/events/:id/shares/:shareId":   entity.PathChildNone,
+		"/workflows/:id/steps":          entity.PathChildNone,
+		"/workspaces/:id/tasks/:taskID": entity.PathChildNone,
 	} {
-		h := &handler{crud: &authzController{missing: tc.missing}}
-		names := strings.Split(tc.pattern, "/")
-		path := _routeBasePath + "/" + names[1] + "/" + monoflake.ID(tc.outer).String() + "/" + names[3] + "/" + monoflake.ID(tc.inner).String()
-		if err := h.checkInner(t.Context(), "x", _routeBasePath+tc.pattern, path); !errors.Is(err, tc.want) {
-			t.Errorf("%s: %v, want %v", path, err, tc.want)
+		names := strings.Split(pattern, "/")
+		last := ""
+		if len(names) > 4 {
+			last = monoflake.ID(51).String()
+		}
+		path := _routeBasePath + "/" + names[1] + "/" + monoflake.ID(50).String() + "/" + names[3] + "/" + last
+		child, parent, id := pathChild(_routeBasePath+pattern, path)
+		wantParent, wantID := int64(50), int64(51)
+		if want == entity.PathChildNone {
+			wantParent, wantID = 0, 0
+		}
+		if child != want || parent != wantParent || id != wantID {
+			t.Errorf("%s: %d under %d, id %d; want %d, %d, %d", path, child, parent, id, want, wantParent, wantID)
 		}
 	}
 }
