@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -241,6 +242,8 @@ type socket struct {
 	// mu holds what the browser shares and withdraws apart from what revoke
 	// removes, which it decides on a list that may be old by then.
 	mu sync.Mutex
+	// announced counts the announces of each origin, under mu.
+	announced map[string]int
 }
 
 func (s *socket) handle(ctx context.Context, f Frame) {
@@ -292,6 +295,10 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 	// Its own time: the question before may have taken long.
 	ctx, cancel := context.WithTimeout(ctx, storeWait)
 	defer cancel()
+	if s.announced == nil {
+		s.announced = map[string]int{}
+	}
+	s.announced[f.Origin]++
 	changed, err := s.h.Store.Upsert(ctx, Share{
 		UserID:      s.userID,
 		WorkspaceID: workspaceID,
@@ -316,9 +323,10 @@ func (s *socket) mayShare(ctx context.Context, workspaceID int64) error {
 	if s.h.MayShare == nil {
 		return nil
 	}
-	homeCtx, cancel := context.WithTimeout(ctx, storeWait)
+	// One limit over both: the read loop, and the results it carries, waits.
+	ctx, cancel := context.WithTimeout(ctx, storeWait)
 	defer cancel()
-	home, err := s.h.Store.Home(homeCtx, workspaceID)
+	home, err := s.h.Store.Home(ctx, workspaceID)
 	if err != nil {
 		return errTryAgain(err)
 	}
@@ -356,6 +364,9 @@ func (s *socket) recheck(ctx context.Context) {
 // revoke removes the shares MayShare now refuses. One it cannot answer about
 // is left.
 func (s *socket) revoke(ctx context.Context) {
+	s.mu.Lock()
+	before := maps.Clone(s.announced)
+	s.mu.Unlock()
 	shares, err := s.h.Store.ListForUser(ctx, s.userID)
 	if err != nil {
 		log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] shares")
@@ -366,7 +377,7 @@ func (s *socket) revoke(ctx context.Context) {
 		if share.BrowserID != s.browserID || !errors.Is(s.h.MayShare(ctx, s.r, s.userID, share.WorkspaceID), authz.ErrForbidden) {
 			continue
 		}
-		removed = s.remove(ctx, share) || removed
+		removed = s.remove(ctx, share, before[share.Origin]) || removed
 	}
 	// The browser forgets what is no longer listed.
 	if removed {
@@ -376,11 +387,17 @@ func (s *socket) revoke(ctx context.Context) {
 	}
 }
 
-// remove removes a refused share, unless it was withdrawn or shared again
-// since it was listed.
-func (s *socket) remove(ctx context.Context, refused Share) bool {
+// remove removes a refused share, unless it was withdrawn or announced again
+// since it was listed, when it had been announced that often: the next recheck
+// asks about it as it is then.
+func (s *socket) remove(ctx context.Context, refused Share, announced int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.announced[refused.Origin] != announced {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, storeWait)
+	defer cancel()
 	shares, err := s.h.Store.ListForUser(ctx, s.userID)
 	if err != nil {
 		log.Warn().Err(err).Int64("user_id", s.userID).Msg("[sitetools] shares")
@@ -408,7 +425,9 @@ func (s *socket) sendShares(ctx context.Context) error {
 }
 
 func (s *socket) refuse(origin string, err error) {
-	retry := errors.Is(err, authz.ErrForbidden) || errors.Is(err, authz.ErrUnavailable)
+	// All but what is wrong with the site itself, its origin or its tools.
+	retry := errors.Is(err, authz.ErrForbidden) || errors.Is(err, authz.ErrUnavailable) ||
+		errors.Is(err, errShareNotSaved) || errors.Is(err, errNoSuchWorkspace)
 	_ = s.conn.Send(Frame{Type: FrameRefused, Origin: origin, Error: err.Error(), Retry: retry})
 }
 

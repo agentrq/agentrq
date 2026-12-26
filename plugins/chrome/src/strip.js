@@ -28,10 +28,12 @@ export async function initStrip({ doc, chrome, fetchImpl, server }) {
     onAction = handler
     picker.hidden = !workspaces
     if (workspaces) {
+      // A refusal redraws the strip: the choice made stays.
+      const chosen = picker.value
       picker.replaceChildren(
         ...workspaces.map(({ id, name }) => Object.assign(doc.createElement('option'), { value: id, textContent: name })),
       )
-      picker.value = workspaces[0].id
+      picker.value = workspaces.some(({ id }) => id === chosen) ? chosen : workspaces[0].id
     }
   }
 
@@ -70,8 +72,8 @@ export async function initStrip({ doc, chrome, fetchImpl, server }) {
     const offers =
       failed ||
       (state.toolCount ? `${host} offers ${state.toolCount} WebMCP tool${state.toolCount === 1 ? '' : 's'}` : `Let agents use ${host}`)
-    if (!workspaces) return show(`${offers} · Sign in to AgentRQ to share it`)
-    if (!workspaces.length) return show(`${offers} · Create a workspace to share it`)
+    if (!workspaces) return show(`${offers} · Sign in to AgentRQ to share it`, null, null, null, !!failed)
+    if (!workspaces.length) return show(`${offers} · Create a workspace to share it`, null, null, null, !!failed)
     show(
       `${offers} · Share with`,
       'Share',

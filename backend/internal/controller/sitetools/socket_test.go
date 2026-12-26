@@ -756,7 +756,7 @@ func TestAShareIntoAForkAsksAboutItsParent(t *testing.T) {
 	store.fail["Home"] = true
 	store.mu.Unlock()
 	send(t, ws, announce(origin, fork, Tool{Name: "t", Description: "d"}))
-	if f := next(t, ws); f.Type != FrameRefused || f.Error != errShareNotSaved.Error() {
+	if f := next(t, ws); f.Type != FrameRefused || f.Error != errShareNotSaved.Error() || !f.Retry {
 		t.Fatalf("got %+v", f)
 	}
 	store.mu.Lock()
@@ -782,7 +782,7 @@ func TestOnlyTheShareRefusedIsRemoved(t *testing.T) {
 	moved := listed
 	moved.WorkspaceID = 71
 	store.shares[origin] = moved
-	if s.remove(t.Context(), listed) || unshared != 0 {
+	if s.remove(t.Context(), listed, 0) || unshared != 0 {
 		t.Error("removed the share made since")
 	}
 	if _, ok := store.get(origin); !ok {
@@ -790,11 +790,16 @@ func TestOnlyTheShareRefusedIsRemoved(t *testing.T) {
 	}
 	store.fail["ListForUser"] = true
 	store.shares[origin] = listed
-	if s.remove(t.Context(), listed) {
+	if s.remove(t.Context(), listed, 0) {
 		t.Error("removed without knowing what is there")
 	}
 	store.fail["ListForUser"] = false
-	if !s.remove(t.Context(), listed) || unshared != 1 {
+	// Announced again since it was listed, as it may be allowed by now.
+	s.announced = map[string]int{origin: 1}
+	if s.remove(t.Context(), listed, 0) {
+		t.Error("removed a share announced since")
+	}
+	if !s.remove(t.Context(), listed, 1) || unshared != 1 {
 		t.Error("the refused share is still there")
 	}
 }

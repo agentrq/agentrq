@@ -217,6 +217,14 @@ test('a refusal about who may share it where keeps Share and the choice of works
   assert.equal(picker.hidden, false)
 })
 
+test('a refusal to retry warns with nothing to share with too', async () => {
+  const { chrome, el, text } = await open({ workspaces: [] })
+  await chrome.storage.local.set({ [`refused:${GH}`]: { error: 'try again', tools: [hi, del], retry: true } })
+  await settle()
+  assert.equal(text.textContent, 'github.com could not be shared: try again · Create a workspace to share it')
+  assert.equal(el.strip.className, 'warn')
+})
+
 test('a shared site that could not be updated says so, not that its tools were refused', async () => {
   const shares = { [GH]: { workspaceId: 'ws1', lastUrl: `${GH}/me`, tools: [hi], alwaysAllow: [], pending: false } }
   const { chrome, text, action } = await open({ shares, tools: null })
