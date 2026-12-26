@@ -1366,10 +1366,10 @@ onWebMCPChange(loadWorkspaces)
 
 const { unsubscribe: unsubscribePush } = usePushNotifications()
 
-const loadUser = async (options) => {
+const loadUser = async () => {
   if (isLoginPage.value) return;
   try {
-    user.value = await fetchUser(options)
+    user.value = await fetchUser()
     // The database is named for the signed-in user, so it cannot be opened
     // before we know who that is. Failing to open one is not an error worth
     // showing: the app reads from the network either way.
@@ -1464,8 +1464,7 @@ const SIGN_IN_PATHS = new Set(['/login', '/signup', '/admin/login', ...shellSign
 
 watch(() => [isLoginPage.value, route.path], ([val], [wasPublic, from]) => {
   if (val || !wasPublic) return
-  // Perhaps someone else than before, whose cache would be opened for them.
-  loadUser({ fresh: true })
+  loadUser()
   loadShell()
   // Signed in without a reload: the streams opened before carry no session,
   // or the last person's. Every tab's are reopened, so only on a sign-in.

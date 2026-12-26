@@ -42,27 +42,33 @@ export async function fetchWorkspaces(includeArchived = false) {
 let _userCache = null;
 let _userFetchPromise = null;
 
-// fresh reads the user again, whose session is not the one read before.
-export async function fetchUser({ fresh = false } = {}) {
-  if (fresh) _userCache = _userFetchPromise = null;
+export async function fetchUser() {
   if (_userCache) return _userCache;
   if (_userFetchPromise) return _userFetchPromise;
 
-  _userFetchPromise = (async () => {
+  const reading = (async () => {
     try {
       const res = await apiFetch(`${API_BASE_URL}/auth/user`);
       if (!res.ok) {
         if (res.status === 401) return null;
         throw new Error('Failed to fetch user');
       }
-      _userCache = await res.json();
-      return _userCache;
+      const user = await res.json();
+      // Forgotten meanwhile, it may be the last person's.
+      if (_userFetchPromise === reading) _userCache = user;
+      return user;
     } finally {
-      _userFetchPromise = null;
+      if (_userFetchPromise === reading) _userFetchPromise = null;
     }
   })();
+  _userFetchPromise = reading;
 
-  return _userFetchPromise;
+  return reading;
+}
+
+// Has the next fetchUser read who is signed in now.
+export function forgetUser() {
+  _userCache = _userFetchPromise = null;
 }
 
 

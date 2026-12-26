@@ -126,6 +126,7 @@ describe('parity with the interface', () => {
   const NOT_TOOLS = {
     // Instrumentation the app records about itself, not an action a person takes.
     recordTelemetry: 'internal telemetry, not a UI capability',
+    forgetUser: 'drops the page\'s own copy of who is signed in, not an action',
     // The JSON call every add-on's call goes through, and the error it
     // throws, exported for the add-ons' calls.
     apiCall: 'the fetch the add-ons\' calls go through, not an action',
