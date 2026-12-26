@@ -29,8 +29,8 @@ func TestSnapshotViews(t *testing.T) {
 		t.Errorf("workspace view = %+v", wv)
 	}
 
-	mv := FromMessageEntityToSnapshotView(entity.Message{ID: 3, TaskID: 1, Text: "hi", Sender: "human"})
-	if mv.ID != b62(3) || mv.TaskID != b62(1) || mv.Text != "hi" || mv.Sender != "human" {
+	mv := FromMessageEntityToSnapshotView(entity.Message{ID: 3, TaskID: 1, Text: "hi", Sender: "human", ClientKey: "k"})
+	if mv.ClientKey != "" || mv.ID != b62(3) || mv.TaskID != b62(1) || mv.Text != "hi" || mv.Sender != "human" {
 		t.Errorf("message view = %+v", mv)
 	}
 

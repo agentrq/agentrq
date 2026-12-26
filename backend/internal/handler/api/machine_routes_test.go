@@ -235,6 +235,18 @@ func TestDisablingOrDeletingAMachineDropsItsSocket(t *testing.T) {
 	}
 }
 
+// A machine that was not the caller's to remove stays connected.
+func TestRefusedMachineRemovalKeepsItsSocket(t *testing.T) {
+	reg, _ := connected()
+	app := machineApp(&machineCrud{err: entity.ErrNotFound}, reg)
+	if status, body := send(t, app, http.MethodDelete, "/machines/"+machine11, ""); status != http.StatusNotFound {
+		t.Errorf("status %d %s, want 404", status, body)
+	}
+	if _, err := reg.Get(11); err != nil {
+		t.Errorf("the machine's socket: %v", err)
+	}
+}
+
 // A machine id that does not decode drops nothing, rather than machine 0.
 func TestDropMachineSocketIgnoresAnUndecodableID(t *testing.T) {
 	reg, _ := connected()

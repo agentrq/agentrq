@@ -119,7 +119,7 @@ func renewSecrets(blocks map[string]map[string]any) []string {
 // afterRenewal is who has to do what once a secret is a new one.
 var afterRenewal = map[string]string{
 	"auth.apiJwtSecret": "Everybody signs in again. ",
-	"auth.mcpJwtSecret": "Start every agent again, and connect every MCP client again. ",
+	"auth.mcpJwtSecret": "The agents of a machine start again by themselves once it connects. Start any other agent again, and connect every MCP client again. ",
 }
 
 func logRenewed(ctx context.Context, settings []string) {

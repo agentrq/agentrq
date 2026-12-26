@@ -511,8 +511,7 @@ func TestRespondToTask_Allow(t *testing.T) {
 	e.idgen.EXPECT().NextID().Return(int64(100)) // attachment ID (always server-generated)
 	e.idgen.EXPECT().NextID().Return(int64(101)) // message ID
 	e.storage.EXPECT().Save(gomock.Any(), "data1").Return(nil)
-	e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
+	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(updated, nil)
 
 	resp, err := e.controller.RespondToTask(context.Background(), entity.RespondToTaskRequest{
@@ -537,8 +536,7 @@ func TestRespondToTask_AllowAll(t *testing.T) {
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{task}, nil)
 	e.idgen.EXPECT().NextID().Return(int64(100))
-	e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
+	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(updated, nil)
 
 	resp, err := e.controller.RespondToTask(context.Background(), entity.RespondToTaskRequest{
@@ -561,8 +559,7 @@ func TestRespondToTask_Reject(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.idgen.EXPECT().NextID().Return(int64(100))
-	e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
+	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(updated, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(updated, nil)
 
 	resp, err := e.controller.RespondToTask(context.Background(), entity.RespondToTaskRequest{
@@ -1285,11 +1282,11 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 			return rs.Reopened, nil
 		},
 	}
-	expect := func(t *testing.T, e *testEnv, assignee, from, want string) {
+	expect := func(t *testing.T, e *testEnv, withMessage bool, assignee, from, want string) {
 		task := model.Task{ID: 10, WorkspaceID: 1, Status: from, Assignee: assignee}
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
-		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, columns ...string) (model.Task, error) {
+		update := func(_ context.Context, m model.Task, columns ...string) (model.Task, error) {
 			if m.Status != want {
 				t.Errorf("status = %q, want %q", m.Status, want)
 			}
@@ -1297,7 +1294,14 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 				t.Errorf("columns = %v, want Status written only when it changes", columns)
 			}
 			return m, nil
-		})
+		}
+		if withMessage {
+			e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ model.Message, m model.Task, columns ...string) (model.Task, error) {
+				return update(ctx, m, columns...)
+			})
+		} else {
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(update)
+		}
 		e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	}
 	for path, sendFn := range send {
@@ -1316,9 +1320,11 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 				}
 				t.Run(path+"/"+assignee+"/"+from, func(t *testing.T) {
 					e := newTestController(t)
-					expect(t, e, assignee, from, want)
+					expect(t, e, path == "respond", assignee, from, want)
 					e.idgen.EXPECT().NextID().Return(int64(101))
-					e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
+					if path == "reply" {
+						e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(nil)
+					}
 					reopened, err := sendFn(e.controller, "hello")
 					if err != nil {
 						t.Fatalf("%s: %v", path, err)
@@ -1332,7 +1338,7 @@ func TestMessage_ResumesTheTask(t *testing.T) {
 	}
 	t.Run("respond/empty", func(t *testing.T) {
 		e := newTestController(t)
-		expect(t, e, "agent", "completed", "completed")
+		expect(t, e, false, "agent", "completed", "completed")
 		reopened, err := send["respond"](e.controller, "")
 		if err != nil {
 			t.Fatalf("respond: %v", err)
@@ -1690,15 +1696,14 @@ func TestRespondToTask_AttachmentOnly(t *testing.T) {
 	e.idgen.EXPECT().NextID().Return(int64(200)) // attachment ID
 	e.idgen.EXPECT().NextID().Return(int64(201)) // message ID
 	e.storage.EXPECT().Save(gomock.Any(), "base64data").Return(nil)
-	e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, m model.Message) error {
+	e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, m model.Message, _ model.Task, _ ...string) (model.Task, error) {
 			if len(m.Attachments) == 0 {
-				return fmt.Errorf("expected attachments to be stored in message")
+				return model.Task{}, fmt.Errorf("expected attachments to be stored in message")
 			}
-			return nil
+			return updated, nil
 		},
 	)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any()).Return(updated, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(updated, nil)
 
 	_, err := e.controller.RespondToTask(context.Background(), entity.RespondToTaskRequest{
@@ -1722,7 +1727,7 @@ func TestRespondToTask_EmptyTextAndNoAttachments(t *testing.T) {
 
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
-	// No CreateMessage expected — empty text + no attachments should not create a message
+	// No PostMessage expected — empty text + no attachments should not create a message
 	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any()).Return(updated, nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(updated, nil)
 

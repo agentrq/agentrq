@@ -23,25 +23,66 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
+// lockedLog is a log the server's own jobs write while the test reads it.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+func (l *lockedLog) Len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Len()
+}
+
+func (l *lockedLog) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf.Reset()
+}
+
+// take gives what was written since the last take.
+func (l *lockedLog) take() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	defer l.buf.Reset()
+	return l.buf.String()
+}
+
 // Behind agentrq-rp, an audit line names the client the proxy names in
 // X-Real-IP, through the real router and Fiber's adaptor; a peer that is not
 // a trusted proxy is named itself, whatever header it writes.
 func TestAnAuditLineNamesTheClientBehindTheProxy(t *testing.T) {
+	// Set before the server starts, which keeps it: replacing the logger under
+	// its running jobs is a data race that loses lines.
+	var log lockedLog
+	old := zlog.Logger
+	t.Cleanup(func() { zlog.Logger = old })
+	zlog.Logger = zerolog.New(&log)
 	a := newTestApp(t, func(cfg *Config) {
+		cfg.InTest = true // keeps the logger set above
 		cfg.Auth.RootAccessToken = testRootToken
 		cfg.Network.TrustedProxies = "127.0.0.1"
 	})
-	// After New, which sets up the global logger.
-	old := zlog.Logger
-	t.Cleanup(func() { zlog.Logger = old })
 
 	for _, tc := range []struct{ name, peer, want string }{
 		{"from the proxy", "127.0.0.1:40000", "203.0.113.5"},
 		{"from anyone else", "198.51.100.7:40000", "198.51.100.7"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			zlog.Logger = zerolog.New(&buf)
+			log.take()
 			req := httptest.NewRequest(http.MethodPost, "http://localhost/auth/admin/login", strings.NewReader(`{"token":"wrong"}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.RemoteAddr = tc.peer
@@ -53,7 +94,8 @@ func TestAnAuditLineNamesTheClientBehindTheProxy(t *testing.T) {
 			}
 
 			var found bool
-			sc := bufio.NewScanner(&buf)
+			logged := log.take()
+			sc := bufio.NewScanner(strings.NewReader(logged))
 			for sc.Scan() {
 				var l map[string]any
 				if json.Unmarshal(sc.Bytes(), &l) != nil || l["action"] != "admin.login" {
@@ -65,7 +107,7 @@ func TestAnAuditLineNamesTheClientBehindTheProxy(t *testing.T) {
 				}
 			}
 			if !found {
-				t.Fatalf("no admin.login audit line in:\n%s", buf.String())
+				t.Fatalf("no admin.login audit line in:\n%s", logged)
 			}
 		})
 	}
@@ -254,15 +296,12 @@ func TestCORSAllowsNoOtherSiteXRequestedWith(t *testing.T) {
 // nor nobody.
 func TestAnMCPWriteIsAuditedAsTheAgents(t *testing.T) {
 	env := newPinEnv(t, "claude-code", func(w *model.Workspace) { w.AllowAllCommands = true })
-	old := zlog.Logger
-	t.Cleanup(func() { zlog.Logger = old })
-	var buf bytes.Buffer
-	zlog.Logger = zerolog.New(&buf)
+	buf := captureLog(t)
 
 	id := env.create(t, map[string]any{"title": "Audited", "body": "a body nobody logs"})
 
 	var found bool
-	sc := bufio.NewScanner(&buf)
+	sc := bufio.NewScanner(strings.NewReader(buf.String()))
 	for sc.Scan() {
 		var l map[string]any
 		if json.Unmarshal(sc.Bytes(), &l) != nil || l["audit"] != float64(1) || l["action"] != "workspace.task.allow_all.update" {

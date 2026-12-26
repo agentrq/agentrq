@@ -62,10 +62,10 @@ paths:
                 properties:
                   rootLoginEnabled:
                     type: boolean
-                    description: False too when root login is on but the server has no usable root access token.
+                    description: Root sign-in is open. It is always on unless an add-on is signing people in, which leaves it to `auth.rootLoginEnabled`. False too while it is on but the server has no usable root access token.
                   rootLoginClosed:
                     type: boolean
-                    description: Present, and true, only in that case, so the login page can say what the operator has to set.
+                    description: Present, and true, only in that last case, so the login page can say what the operator has to set.
                   githubLoginEnabled: { type: boolean }
                   googleLoginEnabled:
                     type: boolean
@@ -81,7 +81,7 @@ paths:
                         iconUrl: { type: string }
                   addOnSignIn:
                     type: boolean
-                    description: An add-on signs people in, in place of the server's own providers. Its Google button stays while root sign-in is on.
+                    description: An add-on signs people in, in place of the server's own providers, whether or not it is running.
                   addOnSignInOff:
                     type: boolean
                     description: That add-on is on but not running, for want of its license or of an add-on it needs, so only root can sign in.
@@ -286,8 +286,10 @@ paths:
       tags: [Auth]
       summary: Log in with the root token
       description: |
-        Only available when root login is enabled for the deployment; check
-        `rootLoginEnabled` from `/auth/config` first.
+        Always available unless an add-on is signing people in, which leaves
+        it to `auth.rootLoginEnabled`; check `rootLoginEnabled` from
+        `/auth/config` first. An empty or public root access token signs
+        nobody in.
 
         After a wrong token, the client's address waits 10 minutes before it
         may try again.
@@ -1898,6 +1900,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: 'Slack is not authorized for the account yet.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     delete:
       tags: [Workspaces]
@@ -1909,6 +1912,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /workspaces/{id}/agent/model:
     parameters:
@@ -2207,6 +2211,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -3011,6 +3016,7 @@ paths:
                 type: object
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
+        '404': { $ref: '#/components/responses/NotFound' }
     delete:
       tags: [Events]
       summary: Delete a trigger
@@ -3327,6 +3333,7 @@ paths:
                 type: object
                 properties:
                   workflow: { $ref: '#/components/schemas/Workflow' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workflows/{id}:
@@ -3372,6 +3379,7 @@ paths:
                 type: object
                 properties:
                   workflow: { $ref: '#/components/schemas/Workflow' }
+        '404': { $ref: '#/components/responses/NotFound' }
     delete:
       tags: [Workflows]
       summary: Delete a workflow and its steps
@@ -3422,6 +3430,7 @@ paths:
                 type: object
                 properties:
                   workflowStep: { $ref: '#/components/schemas/WorkflowStep' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /workflows/{id}/steps/{stepID}:

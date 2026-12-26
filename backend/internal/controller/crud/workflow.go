@@ -64,7 +64,7 @@ func (c *controller) CreateWorkflow(ctx context.Context, req entity.CreateWorkfl
 	// canvas, but a supplied one must exist and belong to this user.
 	if req.StartEventID != 0 {
 		if _, err := c.repository.GetEvent(ctx, req.StartEventID, uid); err != nil {
-			return nil, fmt.Errorf("start event not found")
+			return nil, notFoundAs("start event", err)
 		}
 	}
 
@@ -157,7 +157,7 @@ func (c *controller) UpdateWorkflow(ctx context.Context, req entity.UpdateWorkfl
 	if req.StartEventID != nil {
 		if *req.StartEventID != 0 {
 			if _, err := c.repository.GetEvent(ctx, *req.StartEventID, uid); err != nil {
-				return nil, fmt.Errorf("start event not found")
+				return nil, notFoundAs("start event", err)
 			}
 		}
 		existing.StartEventID = *req.StartEventID
@@ -201,10 +201,10 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 	}
 
 	if _, err := c.repository.GetWorkflow(ctx, req.WorkflowID, uid); err != nil {
-		return nil, fmt.Errorf("workflow not found")
+		return nil, notFoundAs("workflow", err)
 	}
 	if _, err := c.repository.GetEvent(ctx, req.EventID, uid); err != nil {
-		return nil, fmt.Errorf("event not found")
+		return nil, notFoundAs("event", err)
 	}
 
 	if err := c.checkActionWorkspace(ctx, req.WorkspaceID, uid); err != nil {
@@ -217,7 +217,7 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 
 	if req.EmitEventID != 0 {
 		if _, err := c.repository.GetEvent(ctx, req.EmitEventID, uid); err != nil {
-			return nil, fmt.Errorf("emit event not found")
+			return nil, notFoundAs("emit event", err)
 		}
 	}
 

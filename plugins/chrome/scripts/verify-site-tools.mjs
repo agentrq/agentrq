@@ -173,7 +173,6 @@ function startServer(bin, port, dir) {
     env: {
       ...process.env,
       PORT: String(port),
-      AGENTRQ_AUTH_ROOT_LOGIN_ENABLED: 'true',
       AGENTRQ_AUTH_ROOT_ACCESS_TOKEN: rootToken,
       // The server refuses to start without one; this one signs only the
       // run's own throwaway sessions.

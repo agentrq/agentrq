@@ -372,10 +372,22 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 
 // ─── Channel assignment ────────────────────────────────────────────────────────
 
+// checkAccess answers entity.ErrNotFound for a workspace the user may not
+// open, the same as for one that is not there.
+func (c *controller) checkAccess(ctx context.Context, workspaceID int64, userID string) error {
+	ok, err := c.crud.CheckWorkspaceAccess(ctx, workspaceID, userID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return entity.ErrNotFound
+	}
+	return nil
+}
+
 func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWorkspaceSlackChannelRequest) error {
-	// Verify access
-	if ok, err := c.crud.CheckWorkspaceAccess(ctx, req.WorkspaceID, req.UserID); err != nil || !ok {
-		return fmt.Errorf("access denied")
+	if err := c.checkAccess(ctx, req.WorkspaceID, req.UserID); err != nil {
+		return err
 	}
 	if _, err := c.repo.GetSlackWorkspaceLink(ctx, req.WorkspaceID); err != nil {
 		return entity.ErrSlackNotAuthorized
@@ -393,8 +405,8 @@ func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWork
 }
 
 func (c *controller) RemoveWorkspaceChannel(ctx context.Context, req entity.RemoveWorkspaceSlackChannelRequest) error {
-	if ok, err := c.crud.CheckWorkspaceAccess(ctx, req.WorkspaceID, req.UserID); err != nil || !ok {
-		return fmt.Errorf("access denied")
+	if err := c.checkAccess(ctx, req.WorkspaceID, req.UserID); err != nil {
+		return err
 	}
 
 	// Try to send a disconnect notification to the Slack channel

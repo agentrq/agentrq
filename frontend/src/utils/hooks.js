@@ -52,11 +52,15 @@ export function notANumber(value) {
   return [].concat(value).some((n) => typeof n === 'number' && !Number.isFinite(n))
 }
 
-// A random secret, 32 hex characters, for a provider's webhook secret.
-export function generateSecret() {
+// 32 random hex characters. Not crypto.randomUUID, which a page served over
+// plain HTTP does not have.
+export function randomHex() {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
+
+// A random secret for a provider's webhook secret.
+export const generateSecret = randomHex
 
 export function plural(n, noun) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`

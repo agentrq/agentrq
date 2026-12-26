@@ -91,6 +91,9 @@ func Load(cfgSvc config.Service) (Config, error) {
 		err = rekey.CheckKeyLost(context.Background(), sealed.New(db))
 	}
 	if err == nil {
+		err = keepTokenKeys(context.Background(), stored, yamlCfg.Auth.SecretsEncryptionKey, base.New(db))
+	}
+	if err == nil {
 		cfgSvc, err = stored.Load(context.Background())
 	}
 	var cfg Config

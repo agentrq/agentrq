@@ -29,6 +29,7 @@ func FromWorkspaceEntityToSnapshotView(w entity.Workspace) view.Workspace {
 
 // FromMessageEntityToSnapshotView is a task's message.
 func FromMessageEntityToSnapshotView(m entity.Message) view.Message {
+	m.ClientKey = "" // between the page and the server
 	return fromEntityMessagesToView([]entity.Message{m})[0]
 }
 

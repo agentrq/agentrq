@@ -48,7 +48,8 @@ ON CONFLICT (instance_id) DO UPDATE SET
 	last_seen = EXCLUDED.last_seen,
 	draining = EXCLUDED.draining
 WHERE (cluster_instances.upstream_addr = EXCLUDED.upstream_addr AND cluster_instances.internal_addr = EXCLUDED.internal_addr)
-	OR cluster_instances.last_seen < now() - make_interval(secs => $6)`
+	OR cluster_instances.last_seen < now() - make_interval(secs => $6)
+RETURNING started_at, last_seen`
 	sqlMembersView = `WITH clock AS (SELECT now() AS t),
 cur AS (SELECT l.epoch, l.members, l.effective_at FROM cluster_member_lists l, clock WHERE l.effective_at <= clock.t ORDER BY l.epoch DESC LIMIT 1),
 nxt AS (SELECT l.epoch, l.members, l.effective_at FROM cluster_member_lists l, clock WHERE l.effective_at > clock.t ORDER BY l.epoch LIMIT 1)

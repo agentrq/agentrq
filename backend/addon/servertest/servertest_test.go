@@ -65,10 +65,16 @@ func probe() addon.AddOn {
 	}
 }
 
+// keeping is all after the add-on that keeps the accounts, which a test with
+// people needs.
+func keeping(all ...addon.AddOn) []addon.AddOn {
+	return append([]addon.AddOn{addontest.AccountsAddOn()}, all...)
+}
+
 // start is a server with the probe on, Alice's workspace api and Bob's web.
 func start(t testing.TB, o Options) *Server {
 	t.Helper()
-	o.AddOns = append(o.AddOns, probe())
+	o.AddOns = keeping(append(o.AddOns, probe())...)
 	s := Start(t, o)
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
@@ -161,7 +167,7 @@ func TestTheProcessIsGivenBack(t *testing.T) {
 		if os.Getenv("AGENTRQ_BASE_URL") != "" || slices.Contains(s.Host("probe").Origins, shells) {
 			t.Error("the shell's variables reached the server")
 		}
-		if len(addon.Registered()) != 1 {
+		if len(addon.Registered()) != 2 { // the probe and the accounts'
 			t.Error("the server has add-ons a test did not ask for")
 		}
 	})
@@ -409,7 +415,7 @@ func TestTheHostsRefusals(t *testing.T) {
 func TestAnAddOnKeepsTheAccounts(t *testing.T) {
 	for name, postgres := range map[string]bool{"sqlite": false, "postgres": true} {
 		t.Run(name, func(t *testing.T) {
-			s := start(t, Options{AddOns: []addon.AddOn{addontest.AccountsAddOn()}, Postgres: postgres})
+			s := start(t, Options{Postgres: postgres})
 			if s.DB().Migrator().HasTable(addon.AccountsTable) {
 				t.Fatal("the users table is there")
 			}

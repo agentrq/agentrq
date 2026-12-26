@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -715,5 +716,38 @@ func TestRespondAndReplyPushTheFilesTheyCarry(t *testing.T) {
 				t.Fatalf("pushed %+v, want a.png with its link", srv.notifiedAttachments)
 			}
 		})
+	}
+}
+
+// mockCrudHasIt already has every message.
+type mockCrudHasIt struct {
+	crud.Controller
+}
+
+func (m *mockCrudHasIt) RespondToTask(_ context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
+	return &entity.RespondToTaskResponse{Task: entity.Task{ID: req.TaskID, Title: req.ClientKey}, Duplicate: true}, nil
+}
+
+// A message sent again, since its answer was lost, is answered like the first
+// one, and the agent and the open pages hear nothing.
+func TestRespondToTask_TellsNobodyTwice(t *testing.T) {
+	app := fiber.New()
+	srv, bus := &fakeWorkspaceServer{}, eventbus.New()
+	events := bus.Subscribe(1, monoflake.ID(100).String())
+	h := &handler{crud: &mockCrudHasIt{}, mcpManager: &fakeMCPManager{server: srv}, bus: bus}
+	app.Post("/api/v1/workspaces/:id/tasks/:taskID", func(c fiber.Ctx) error {
+		c.Locals("user_id", monoflake.ID(100).String())
+		return h.respondToTask()(c)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(7).String(), strings.NewReader(`{"response":{"action":"text","text":"see","clientKey":"k1"}}`))
+	resp, err := app.Test(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("got %v, %v; want 200", resp, err)
+	}
+	if body, _ := io.ReadAll(resp.Body); !strings.Contains(string(body), `"title":"k1"`) {
+		t.Errorf("answered %s, want the task", body)
+	}
+	if len(srv.calls) != 0 || srv.notifiedContent != "" || len(events) != 0 {
+		t.Errorf("told somebody: %v, %q, %d events", srv.calls, srv.notifiedContent, len(events))
 	}
 }

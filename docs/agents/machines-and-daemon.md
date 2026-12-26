@@ -607,6 +607,13 @@ profiles' sessions on every profile's socket.
 `away` rows go after 7 days or with their machine, and a `starting` row under a
 minute old survives a reconcile (a heartbeat can cross the launch).
 
+**The server starts an agent again once its token's secret is replaced**
+(`app/start_again.go`). Call `RecordStopAsked` before a person's stop, or it
+comes back; keep a new launch option on the row, or it is lost. A restart still
+to make is `away` with `restart_at`, claimed so only one instance makes it.
+Its fingerprint is keyed with the encryption key: compare only under one key, or
+changing that key restarts every agent.
+
 **A state report changes only its own machine's rows, and never revives
 `away`.** By id alone, any daemon could end another account's sessions.
 

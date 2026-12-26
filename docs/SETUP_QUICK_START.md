@@ -5,7 +5,7 @@
 ## Prerequisites
 
 - **Docker** & **Docker Compose** ([install](https://docs.docker.com/get-docker/))
-- **Google OAuth2 credentials** ([get them](https://console.cloud.google.com/apis/credentials))
+- **Google OAuth2 credentials**, optional ([get them](https://console.cloud.google.com/apis/credentials))
 
 ## Quick Start (All Environments)
 
@@ -20,7 +20,8 @@ bash scripts/setup.sh
 # 3. Start AgentRQ
 docker compose up -d
 
-# 4. Open http://localhost:2026 (or your configured domain)
+# 4. Open http://localhost:2026 (or your configured domain) and sign in with
+#    the root access token the script printed
 ```
 
 **What it does:**
@@ -35,12 +36,10 @@ docker compose up -d
 cp .env.example .env
 
 # 2. Edit .env and fill in:
-#    - AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID
-#    - AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET
 #    - Generate JWT_SECRET: openssl rand -hex 32
 #    - Generate TOKEN_KEY: openssl rand -hex 16, as AGENTRQ_SECRETS_ENCRYPTION_KEY:
 #      a new server does not start without one
-#    - Generate ROOT_ACCESS_TOKEN, for /admin/login: openssl rand -hex 24
+#    - Generate ROOT_ACCESS_TOKEN, which signs you in: openssl rand -hex 24
 
 # 3. Start AgentRQ
 docker compose up -d

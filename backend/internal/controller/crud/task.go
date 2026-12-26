@@ -158,7 +158,7 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	if req.Task.WorkflowID != 0 {
 		wf, wfErr := c.repository.GetWorkflow(ctx, req.Task.WorkflowID, userID)
 		if wfErr != nil {
-			return nil, fmt.Errorf("workflow not found")
+			return nil, notFoundAs("workflow", wfErr)
 		}
 		if wf.StartEventID == 0 {
 			return nil, fmt.Errorf("workflow %q has no start event yet", wf.Name)
@@ -547,10 +547,6 @@ func reopenedByMessage(m model.Task) bool {
 
 func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
-		return nil, fmt.Errorf("rate limit exceeded")
-	}
-
 	w, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID)
 	if err != nil {
 		return nil, err
@@ -561,6 +557,21 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	}
 	if ctx, _, err = c.asSupervisor(ctx, req.BySupervisor, uid); err != nil {
 		return nil, err
+	}
+
+	// Its sender never got the answer to the first one: before anything is
+	// written, files included.
+	if req.ClientKey != "" {
+		if sent, err := c.repository.HasMessage(ctx, m.ID, req.ClientKey); err != nil {
+			return nil, err
+		} else if sent {
+			return c.respondedAlready(ctx, req, m, uid)
+		}
+	}
+	// Only a new message counts: refusing one the task has would tell its
+	// sender that it failed.
+	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
+		return nil, fmt.Errorf("rate limit exceeded")
 	}
 
 	createMsg := false
@@ -617,8 +628,16 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		return nil, fmt.Errorf("unknown action: %s", req.Action)
 	}
 
+	heard := m
+	var msg *model.Message
+	var saved []int // the attachments whose files are this request's own
 	if createMsg && (msgText != "" || len(req.Attachments) > 0) {
 		// Save attachments
+		for i, a := range req.Attachments {
+			if a.Data != "" {
+				saved = append(saved, i)
+			}
+		}
 		c.saveAttachments(w.ContentID(), req.TaskID, req.Attachments)
 
 		var attsData []byte
@@ -626,7 +645,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 			attsData, _ = json.Marshal(req.Attachments)
 		}
 
-		msg := model.Message{
+		msg = &model.Message{
 			ID:          c.idgen.NextID(),
 			CreatedAt:   time.Now(),
 			TaskID:      m.ID,
@@ -634,11 +653,36 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 			Sender:      msgSender,
 			Text:        msgText,
 			Attachments: attsData,
+			ClientKey:   req.ClientKey,
 		}
-		if err := c.repository.CreateMessage(ctx, msg); err != nil {
-			return nil, err
+		if req.Action == "text" {
+			reopened = reopenedByMessage(m)
+			changed = resumedByMessage(&m)
 		}
-		c.heardMessage(ctx, m, msg)
+	}
+
+	m.UpdatedAt = time.Now()
+	var updated model.Task
+	if msg == nil {
+		updated, err = c.repository.UpdateTask(ctx, m, changed...)
+	} else {
+		updated, err = c.repository.PostMessage(ctx, *msg, m, changed...)
+	}
+	if msg != nil && msg.ClientKey != "" && isUniqueConstraintErr(err) {
+		// The same message, sent twice at once: the other one is in. Asked,
+		// since another row of the transaction, an add-on's, may have clashed.
+		if sent, herr := c.repository.HasMessage(ctx, m.ID, msg.ClientKey); herr == nil && sent {
+			for _, i := range saved {
+				_ = c.storage.Delete(storage.AttachmentKey(w.ContentID(), req.TaskID, req.Attachments[i].ID))
+			}
+			return c.respondedAlready(ctx, req, heard, uid)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if msg != nil {
+		c.heardMessage(ctx, heard, *msg)
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionMessageCreate,
 			WorkspaceID:  req.WorkspaceID,
@@ -647,16 +691,6 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 			ResourceID:   msg.ID,
 			Actor:        entity.ActorHuman,
 		})
-		if req.Action == "text" {
-			reopened = reopenedByMessage(m)
-			changed = resumedByMessage(&m)
-		}
-	}
-
-	m.UpdatedAt = time.Now()
-	updated, err := c.repository.UpdateTask(ctx, m, changed...)
-	if err != nil {
-		return nil, err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,
@@ -674,6 +708,14 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), Reopened: reopened}, nil
 	}
 	return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(latest), Reopened: reopened}, nil
+}
+
+// respondedAlready is the answer to a message the task already has.
+func (c *controller) respondedAlready(ctx context.Context, req entity.RespondToTaskRequest, m model.Task, uid int64) (*entity.RespondToTaskResponse, error) {
+	if latest, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid); err == nil {
+		m = latest
+	}
+	return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(m), Duplicate: true}, nil
 }
 
 func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
