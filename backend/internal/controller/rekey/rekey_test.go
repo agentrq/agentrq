@@ -414,13 +414,21 @@ type hooked struct {
 	end   func()
 	done  func()
 	read  error
+	list  error
 }
 
 func (r *hooked) Read(ctx context.Context, fn func(sealed.Tx) error) error {
 	if r.read != nil {
 		return r.read
 	}
-	return r.Repository.Read(ctx, fn)
+	return r.Repository.Read(ctx, func(tx sealed.Tx) error { return fn(&hookedTx{Tx: tx, r: r}) })
+}
+
+func (h *hookedTx) Tables() ([]string, error) {
+	if h.r.list != nil {
+		return nil, h.r.list
+	}
+	return h.Tx.Tables()
 }
 
 type hookedTx struct {
@@ -892,5 +900,48 @@ func TestADatabaseThatCannotBeReadSaysSo(t *testing.T) {
 	_, err := New(with(db, newKey(t), newKey(t))).Check(ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("check = %v", err)
+	}
+}
+
+// Tables that cannot be listed or read stop the run: a value in them might be
+// left behind.
+func TestTablesThatCannotBeReadStopTheRun(t *testing.T) {
+	d := database{"sqlite", filepath.Join(t.TempDir(), "unlisted.db")}
+	db := migrate(t, d.open(t))
+	old, next := newKey(t), newKey(t)
+	seed(t, db, old, 1)
+	boom := errors.New("boom")
+	p := with(db, next, old)
+	p.Repository = &hooked{Repository: p.Repository, list: boom}
+	for name, run := range map[string]func() error{
+		"check":  func() error { _, err := New(p).Check(context.Background()); return err },
+		"change": func() error { _, err := New(p).Change(context.Background(), false); return err },
+	} {
+		if err := run(); !errors.Is(err, boom) {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	err := sealed.New(gormConn{db}).Read(context.Background(), func(tx sealed.Tx) error {
+		return tx.Strings("addon_gone_items", func(string, string) bool { return true })
+	})
+	if err == nil || !strings.Contains(err.Error(), "addon_gone_items") {
+		t.Errorf("a missing table = %v", err)
+	}
+}
+
+// Another add-on's value held as bytes is seen too.
+func TestAForeignValueHeldAsBytesStopsTheChange(t *testing.T) {
+	d := database{"sqlite", filepath.Join(t.TempDir(), "bytes.db")}
+	db := migrate(t, d.open(t))
+	old, next := newKey(t), newKey(t)
+	seed(t, db, old, 1)
+	if err := db.Exec("CREATE TABLE addon_gone_items (id integer primary key, secret blob)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO addon_gone_items VALUES (1, ?)", []byte(front(t, old, "left behind"))).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(with(db, next, old)).Change(context.Background(), false); !errors.Is(err, ErrForeignAddOn) {
+		t.Errorf("change = %v", err)
 	}
 }

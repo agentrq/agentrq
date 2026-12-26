@@ -554,3 +554,45 @@ func TestAddOnValuesUnderEitherKey(t *testing.T) {
 		t.Errorf("a new value: %v", err)
 	}
 }
+
+// What a change failed with is answered, and what it did is said all the same
+// when it was made.
+func TestReportChange(t *testing.T) {
+	res := rekey.Result{Tables: []rekey.Count{{Table: "hook_registrations", Other: 3}}}
+	uncounted := errors.Join(rekey.ErrUncounted, errors.New("gone"))
+	left := res
+	left.Left = 2
+	for _, tc := range []struct {
+		name string
+		res  rekey.Result
+		err  error
+		want error
+		says bool
+	}{
+		{"refused", rekey.Result{}, rekey.ErrNoOtherKey, rekey.ErrNoOtherKey, false},
+		{"stopped", res, rekey.ErrChanged, rekey.ErrChanged, false},
+		{"uncounted", res, uncounted, rekey.ErrUncounted, true},
+		{"written meanwhile", left, nil, errLeft, true},
+	} {
+		var out bytes.Buffer
+		if err := reportChange(&out, tc.res, tc.err); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if strings.Contains(out.String(), "Encrypted 3 values") != tc.says {
+			t.Errorf("%s: said %q", tc.name, out.String())
+		}
+		if strings.Contains(out.String(), "Nothing is left") {
+			t.Errorf("%s: said nothing is left", tc.name)
+		}
+	}
+}
+
+// A declaration changed after it was registered is refused, not skipped.
+func TestRekeyRefusesABrokenDeclaration(t *testing.T) {
+	declared := &addon.Sealed{}
+	withAddOns(t, vault(declared))
+	declared.Columns = []addon.SealedColumn{{Model: &vaultItem{}, Column: "gone"}}
+	if _, _, err := sealedColumns(); err == nil || !strings.Contains(err.Error(), "no text column") {
+		t.Errorf("sealed columns = %v", err)
+	}
+}

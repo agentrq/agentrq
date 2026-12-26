@@ -87,6 +87,11 @@ func Rekey(ctx context.Context, cfgSvc config.Service, args []string, out io.Wri
 	}
 
 	res, err := ctl.Change(ctx, *skip)
+	return reportChange(out, res, err)
+}
+
+// reportChange writes what a change did, and answers what it failed with.
+func reportChange(out io.Writer, res rekey.Result, err error) error {
 	if len(res.Tables) > 0 {
 		printRekey(out, res, "Already current", "Under other key")
 	}
