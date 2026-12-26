@@ -38,6 +38,11 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
   announced by its first `ping` is ended, and `site_share_ends` keeps who has
   not been told that a share ended or moved: a browser announces what it had
   before it reads the list, and would bring the old share back.
+- **The extension keeps each stop (`stops`) until its account's server has
+  it**: sent as `withdraw` on a connection that announces and pings nothing, and
+  forgotten only when the server answers that connection's close. Forget it on
+  send and a dropped network loses it; ping first and the server ends every
+  share not yet announced; reconcile its list and a site shared again is lost.
 - **Only a browser's latest connection writes**, checked in each write's
   transaction: a dropped one the server still holds would undo a later stop.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops

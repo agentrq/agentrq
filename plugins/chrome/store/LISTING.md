@@ -79,6 +79,12 @@ Shows the user's AgentRQ workspace (a task manager for AI agents) in the toolbar
 
 **Permission justifications:**
 
+`alarms`
+
+```
+When the user stops sharing a website while their AgentRQ server cannot be reached, wakes the extension every five minutes until the server has been told, and is removed then. It is used for nothing else.
+```
+
 `contextMenus`
 
 ```
@@ -100,7 +106,7 @@ Only after the user turns on website-tool detection (which grants the optional a
 `storage`
 
 ```
-Stores the address of the user's AgentRQ server (app.agentrq.com by default, or a self-hosted server entered in Options), so the popup knows which server to show, and the list of websites the user has shared with an AgentRQ workspace, with each one's last address and tool list, so sharing survives a browser restart.
+Stores the address of the user's AgentRQ server (app.agentrq.com by default, or a self-hosted server entered in Options), so the popup knows which server to show, and the list of websites the user has shared with an AgentRQ workspace, with each one's last address and tool list, so sharing survives a browser restart. It also records which server and AgentRQ account id each was shared under, and any Stop sharing not yet delivered, so that it reaches that account only.
 ```
 
 `tabs`

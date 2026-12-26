@@ -139,6 +139,7 @@ test('sharing opens the socket; moving announces; stopping withdraws, and the la
   assert.deepEqual(sent('withdraw'), [{ type: 'withdraw', origin: GH }])
   assert.equal(ws().closed, undefined)
   await unshare(chrome, 'https://b.com')
+  await settle()
   assert.equal(ws().closed, true)
 })
 
@@ -390,13 +391,15 @@ test('reconcile emptying the shares closes the socket', async () => {
   const { chrome, ws } = await start({ shares: stored })
   ws().open()
   await reconcile(chrome, [])
+  await settle()
   assert.equal(ws().closed, true)
 })
 
 test('shares removed from storage altogether withdraw and close too', async () => {
   const { chrome, ws, sent } = await start({ shares: stored })
   ws().open()
-  chrome.storage.onChanged.fire({ shares: { oldValue: stored } }, 'local')
+  await chrome.storage.local.set({ shares: {} })
+  await settle()
   assert.deepEqual(sent('withdraw'), [{ type: 'withdraw', origin: GH }])
   assert.equal(ws().closed, true)
 })

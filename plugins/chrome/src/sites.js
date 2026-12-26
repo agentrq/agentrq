@@ -6,13 +6,16 @@
  * the shared ones, and running the calls it sends.
  */
 import { ALL_SITES, getServerUrl } from './settings.js'
-import { clearRefusal, clearRefusalIfChanged, lastRefusal, listShares, mayRetry, reconcile, refused, remember } from './shares.js'
+import { announcing, clearRefusal, clearRefusalIfChanged, lastRefusal, listShares, listStops, mayRetry, reconcile, refused, remember, sameAccount } from './shares.js'
 import { createPage, isPageTool, shareable, withPageTools } from './page.js'
 import { createSocket } from './socket.js'
 import { createTabs } from './tabs.js'
 
 export { ALL_SITES }
 export const TOOL_WAIT = 20_000
+// Wakes a sleeping worker while a stop has not reached its server.
+export const STOPS_ALARM = 'agentrq-stops'
+export const STOPS_PERIOD = { delayInMinutes: 1, periodInMinutes: 5 }
 const MATCHES = ['https://*/*', 'http://localhost/*']
 const SCRIPT_IDS = ['agentrq-bridge', 'agentrq-observer']
 
@@ -21,6 +24,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   const page = createPage(chrome, timers)
   // The tools last announced per site, kept with a refusal of them.
   const announced = new Map()
+  let running = 0
 
   const announce = (origin, share) => {
     const live = tabs.entry(tabs.bestTab(origin))
@@ -29,6 +33,9 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     run(async () => {
       await clearRefusal(chrome, origin)
       announced.set(origin, tools)
+      // Noted before it is sent: a stop from here on is owed to this account.
+      const account = socket.account()
+      if (account) await announcing(chrome, origin, account)
       socket.send({ type: 'announce', origin, workspaceId: share.workspaceId, lastUrl, tools: withPageTools(tools) })
     })
   }
@@ -68,9 +75,21 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     socket.send(result.error ? { type: 'result', callId, error: result.error } : { type: 'result', callId, text: result.text ?? '', image: result.image })
   }
 
+  // Stops wait for the calls under way, and go when the last one ends.
+  const call = async (frame) => {
+    running++
+    try {
+      await runCall(frame)
+    } finally {
+      running--
+      await socket.deliver()
+    }
+  }
+
   const onFrame = (frame) => {
-    if (frame.type === 'shares') run(() => reconcile(chrome, frame.shares))
-    else if (frame.type === 'call') run(() => runCall(frame))
+    const account = socket.account()
+    if (frame.type === 'shares') run(() => reconcile(chrome, frame.shares, account))
+    else if (frame.type === 'call') run(() => call(frame))
     else if (frame.type === 'refused') {
       log.error(`AgentRQ: the server refused ${frame.origin}: ${frame.error}`)
       run(() => refused(chrome, frame.origin, frame.error, announced.get(frame.origin), frame.retry))
@@ -84,7 +103,12 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
       for (const [origin, share] of Object.entries(await listShares(chrome))) announce(origin, share)
     })
 
-  const socket = createSocket({ chrome, fetchImpl, WebSocketImpl, timers, log, onFrame, onOpen, getServer: () => getServerUrl(chrome) })
+  const socket = createSocket({ chrome, fetchImpl, WebSocketImpl, timers, log, onFrame, onOpen, isBusy: () => running > 0, getServer: () => getServerUrl(chrome) })
+
+  const arm = async () => {
+    if (!(await listStops(chrome)).length) await chrome.alarms.clear(STOPS_ALARM)
+    else if (!(await chrome.alarms.get(STOPS_ALARM))) await chrome.alarms.create(STOPS_ALARM, STOPS_PERIOD)
+  }
 
   const onSiteTools = async (tabId, url, tools, documentId) => {
     const origin = new URL(url).origin
@@ -146,17 +170,30 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
 
   // A share added, moved or removed, from the popup or by reconcile.
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local' || !changes.shares) return
+    if (area !== 'local') return
+    if (changes.stops) {
+      run(arm)
+      run(socket.deliver)
+    }
+    if (!changes.shares) return
     const before = changes.shares.oldValue ?? {}
     const after = changes.shares.newValue ?? {}
-    for (const origin of Object.keys(before)) if (!after[origin]) socket.send({ type: 'withdraw', origin })
+    const account = socket.account()
+    for (const [origin, share] of Object.entries(before)) {
+      // Never told to another account than the share was made under.
+      if (!after[origin] && (!share.account || sameAccount(share.account, account))) socket.send({ type: 'withdraw', origin })
+    }
     for (const [origin, share] of Object.entries(after)) {
       if (before[origin]?.workspaceId !== share.workspaceId) announce(origin, share)
       // Shared again after its debugger was cancelled: page tools may run there again.
       if (!before[origin]) page.resume(origin)
     }
-    if (Object.keys(after).length === 0) socket.close()
-    else run(socket.ensure)
+    run(async () => {
+      const owed = (await listStops(chrome)).some((s) => !account || sameAccount(s, account))
+      // Read now: a site may have been shared again since the change.
+      if (owed || Object.keys(await listShares(chrome)).length) await socket.ensure()
+      else socket.close()
+    })
   })
 
   // The observer and its bridge run on every site, and so only while the
@@ -179,7 +216,14 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   chrome.permissions.onAdded.addListener(() => run(syncScripts))
   chrome.permissions.onRemoved.addListener(() => run(syncScripts))
 
+  chrome.alarms.onAlarm.addListener(({ name }) => {
+    if (name === STOPS_ALARM) run(socket.again)
+  })
+  // Only so that the browser's start wakes the worker, and with it what is below.
+  chrome.runtime.onStartup.addListener(() => {})
+
   run(syncScripts)
+  run(arm)
   run(socket.ensure)
   return { tabs, socket }
 }

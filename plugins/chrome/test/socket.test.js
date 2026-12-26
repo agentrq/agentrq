@@ -12,23 +12,23 @@ const SERVER = 'https://app.agentrq.com'
 
 // A server whose ticket endpoint answers from `statuses`, one per request,
 // and 200 when they run out.
-const fakeServer = (statuses = []) => {
+const fakeServer = (statuses = [], ticket = 'tk t') => {
   const requests = []
   const fetchImpl = async (url, init) => {
     requests.push([url.replace(SERVER, ''), init.method, init.credentials])
     const status = statuses.length ? statuses.shift() : 200
-    return { status, ok: status < 300, json: async () => ({ ticket: 'tk t', expiresIn: 60 }) }
+    return { status, ok: status < 300, json: async () => ({ ticket, expiresIn: 60 }) }
   }
   return { requests, fetchImpl }
 }
 
-const setup = async ({ shared = true, statuses, server = SERVER } = {}) => {
+const setup = async ({ shared = true, statuses, server = SERVER, ticket } = {}) => {
   const chrome = fakeChrome()
   if (shared) await share(chrome, 'https://github.com', 'ws1', 'https://github.com')
   await chrome.storage.local.set({ browserId: 'b-1' })
   const timers = fakeTimers()
   const WebSocketImpl = fakeWebSocketClass()
-  const { requests, fetchImpl } = fakeServer(statuses)
+  const { requests, fetchImpl } = fakeServer(statuses, ticket)
   const frames = []
   const errors = []
   let opens = 0
@@ -171,4 +171,30 @@ test('a failure after close does not schedule a retry', async () => {
   socket.close()
   await connecting
   assert.deepEqual(timers.delays(), [])
+})
+
+test('closed while a stop is on its way, the stop is kept and no timer is left', async () => {
+  const ticket = `x.${Buffer.from('{"sub":"ann"}').toString('base64url')}.y`
+  const { chrome, socket, sockets, timers } = await setup({ ticket })
+  const stops = [{ origin: 'https://b.com', server: SERVER, user: 'ann' }]
+  await chrome.storage.local.set({ stops })
+  await socket.ensure()
+  sockets[0].open()
+  assert.deepEqual(sockets[0].sent, [{ type: 'withdraw', origin: 'https://b.com' }])
+  assert.equal(socket.send({ type: 'ping' }), false)
+  assert.equal(socket.account(), null)
+  socket.close()
+  assert.equal(timers.pending.size, 0)
+  assert.deepEqual(chrome.storage.local.data.stops, stops)
+})
+
+test('a failure to read the stops of an open socket is logged', async () => {
+  const { chrome, socket, sockets, errors } = await setup()
+  await socket.ensure()
+  chrome.storage.local.get = async () => {
+    throw new Error('storage is gone')
+  }
+  sockets[0].open()
+  await settle()
+  assert.match(String(errors.at(-1)[1]), /storage is gone/)
 })

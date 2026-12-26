@@ -3,13 +3,17 @@
 
 /**
  * The sites shared with a workspace, in chrome.storage.local under `shares`:
- * { [origin]: { workspaceId, lastUrl, tools, alwaysAllow, pending } }.
+ * { [origin]: { workspaceId, lastUrl, tools, alwaysAllow, pending, account } }.
  *
  * `tools` is the last list announced, so a worker restarted with no tab of the
  * site open can re-announce it rather than erase it on the server. `pending`
  * marks a share the server has not listed yet: its snapshot on connect is
  * taken before it reads our announce, so without the mark reconcile would drop
  * every share made while offline.
+ *
+ * `account` is the { server, user } the share was last announced to or listed
+ * by. Stopping such a share adds it to `stops`, [{ origin, server, user }],
+ * until that account's server has it.
  */
 
 const read = async (chrome) => (await chrome.storage.local.get('shares')).shares ?? {}
@@ -31,10 +35,48 @@ export const listShares = read
 
 export const share = (chrome, origin, workspaceId, lastUrl, tools = []) =>
   change(chrome, (shares) => {
-    shares[origin] = { workspaceId, lastUrl, tools, alwaysAllow: [], pending: true }
+    const { account } = shares[origin] ?? {}
+    shares[origin] = { workspaceId, lastUrl, tools, alwaysAllow: [], pending: true, ...(account && { account }) }
   })
 
-export const unshare = (chrome, origin) => change(chrome, (shares) => origin in shares && delete shares[origin])
+export const sameAccount = (a, b) => !!a && !!b && a.server === b.server && a.user === b.user
+
+export const listStops = async (chrome) => (await chrome.storage.local.get('stops')).stops ?? []
+
+const without = (stops, origin, account) => stops.filter((s) => s.origin !== origin || !sameAccount(s, account))
+
+/** The person's Stop sharing. One write, so the share never goes without its stop. */
+export const unshare = (chrome, origin) =>
+  navigator.locks.request('shares', async () => {
+    const shares = await read(chrome)
+    if (!(origin in shares)) return
+    const { account } = shares[origin]
+    delete shares[origin]
+    const stops = account && [...without(await listStops(chrome), origin, account), { origin, ...account }]
+    await chrome.storage.local.set({ shares, ...(stops && { stops }) })
+  })
+
+/**
+ * A share about to be announced to `account`: the newer wish, so a stop of it
+ * still waiting for that account is dropped.
+ */
+export const announcing = (chrome, origin, account) =>
+  navigator.locks.request('shares', async () => {
+    const shares = await read(chrome)
+    if (!shares[origin]) return
+    const stops = await listStops(chrome)
+    const left = without(stops, origin, account)
+    if (shares[origin].account && left.length === stops.length) return
+    shares[origin].account ??= account
+    await chrome.storage.local.set({ shares, stops: left })
+  })
+
+/** The server has these stops. */
+export const forgetStops = (chrome, sent) =>
+  navigator.locks.request('shares', async () => {
+    const stops = sent.reduce((left, s) => without(left, s.origin, s), await listStops(chrome))
+    await chrome.storage.local.set({ stops })
+  })
 
 /** Record a shared site's latest page and tools; false when it is not shared. */
 export const remember = (chrome, origin, lastUrl, tools) =>
@@ -86,13 +128,13 @@ export async function browserId(chrome) {
  * longer has (a deleted workspace takes its shares with it), and take its
  * workspace and always-allowed tools for the rest. Pending shares keep ours.
  */
-export const reconcile = (chrome, serverShares = []) =>
+export const reconcile = (chrome, serverShares = [], account = null) =>
   change(chrome, (shares) => {
     const server = new Map(serverShares.map((s) => [s.origin, s]))
     for (const [origin, local] of Object.entries(shares)) {
       const remote = server.get(origin)
       if (remote && (!local.pending || remote.workspaceId === local.workspaceId)) {
-        shares[origin] = { ...local, workspaceId: remote.workspaceId, alwaysAllow: remote.alwaysAllow ?? [], pending: false }
+        shares[origin] = { ...local, workspaceId: remote.workspaceId, alwaysAllow: remote.alwaysAllow ?? [], pending: false, ...(account && { account }) }
       } else if (!local.pending) {
         delete shares[origin]
       }
