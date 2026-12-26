@@ -7,6 +7,7 @@ import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 
 import { RESUME_RECONNECT_MS, STALL_MS, reopenStreams, useEventBus as realUseEventBus } from '../src/useEventBus'
 import { apiBreaker } from '../src/utils/circuitBreaker'
+import { onSessionEnded } from '../src/utils/personState'
 
 /**
  * A stand-in for the browser's EventSource that lets a test drive the stream:
@@ -247,16 +248,17 @@ describe('useEventBus', () => {
     it('stays on a public page when any subscriber is on one', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       vi.spyOn(console, 'warn').mockImplementation(() => {})
-      fetchMock.mockResolvedValue({ status: 401 })
-      const href = vi.fn()
-      vi.stubGlobal('location', { pathname: '/invite', set href(v) { href(v) } })
+      // Still refused after a renewal: a refused renewal ends the session by itself.
+      fetchMock.mockImplementation(async (url) => (url.endsWith('/auth/refresh') ? { ok: true, status: 200 } : { status: 401 }))
+      const ended = vi.fn()
+      onSessionEnded(ended)
 
       useEventBus().connect()
       useEventBus(undefined, { isPublicPage: () => true }).connect()
       FakeEventSource.last().fail()
       await vi.advanceTimersByTimeAsync(0)
 
-      expect(href).not.toHaveBeenCalled()
+      expect(ended).not.toHaveBeenCalled()
     })
 
     // A board reused from one workspace for the next kept the first one's
@@ -704,15 +706,15 @@ describe('useEventBus', () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       fetchMock.mockResolvedValue({ status: 401 })
-      const href = vi.fn()
-      vi.stubGlobal('location', { pathname: '/workspaces/a', set href(v) { href(v) } })
+      const ended = vi.fn()
+      onSessionEnded(ended)
 
       const bus = useEventBus()
       bus.connect()
       FakeEventSource.last().fail()
       await vi.advanceTimersByTimeAsync(60000)
 
-      expect(href).toHaveBeenCalledWith('/login')
+      expect(ended).toHaveBeenCalled()
       expect(FakeEventSource.instances).toHaveLength(1)
       expect(warn).toHaveBeenCalled()
     })
@@ -725,8 +727,8 @@ describe('useEventBus', () => {
         .mockResolvedValueOnce({ status: 401 })
         .mockResolvedValueOnce({ ok: true, status: 200 })
         .mockResolvedValueOnce({ status: 200 })
-      const href = vi.fn()
-      vi.stubGlobal('location', { pathname: '/workspaces/a', set href(v) { href(v) } })
+      const ended = vi.fn()
+      onSessionEnded(ended)
 
       useEventBus('0n1RenewTest').connect()
       FakeEventSource.last().fail()
@@ -735,51 +737,37 @@ describe('useEventBus', () => {
       expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
         '/api/v1/auth/user', '/api/v1/auth/refresh', '/api/v1/auth/user',
       ])
-      expect(href).not.toHaveBeenCalled()
+      expect(ended).not.toHaveBeenCalled()
       expect(FakeEventSource.last().url).toBe('/api/v1/workspaces/0n1RenewTest/events')
     })
 
-    it('keeps the base path when redirecting to login', async () => {
+    it('keeps reconnecting when the renewal only fails, as while the server restarts', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
-      vi.spyOn(console, 'warn').mockImplementation(() => {})
-      window.__AGENTRQ_BASE_PATH__ = '/agentrq/'
-      fetchMock.mockResolvedValue({ status: 401 })
-      const href = vi.fn()
-      vi.stubGlobal('location', { pathname: '/agentrq/workspaces/a', set href(v) { href(v) } })
+      fetchMock.mockImplementation(async (url) => ({ status: url.endsWith('/auth/refresh') ? 502 : 401 }))
+      const ended = vi.fn()
+      onSessionEnded(ended)
 
       useEventBus().connect()
       FakeEventSource.last().fail()
-      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(1000)
 
-      expect(href).toHaveBeenCalledWith('/agentrq/login')
-    })
-
-    it('does not navigate when already on the login page', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {})
-      vi.spyOn(console, 'warn').mockImplementation(() => {})
-      fetchMock.mockResolvedValue({ status: 401 })
-      const href = vi.fn()
-      vi.stubGlobal('location', { pathname: '/login', set href(v) { href(v) } })
-
-      useEventBus().connect()
-      FakeEventSource.last().fail()
-      await vi.advanceTimersByTimeAsync(0)
-
-      expect(href).not.toHaveBeenCalled()
+      expect(ended).not.toHaveBeenCalled()
+      expect(FakeEventSource.instances).toHaveLength(2)
     })
 
     it('stays on a public page, which offers its own sign-in', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       vi.spyOn(console, 'warn').mockImplementation(() => {})
-      fetchMock.mockResolvedValue({ status: 401 })
-      const href = vi.fn()
-      vi.stubGlobal('location', { pathname: '/invite', set href(v) { href(v) } })
+      // Still refused after a renewal: a refused renewal ends the session by itself.
+      fetchMock.mockImplementation(async (url) => (url.endsWith('/auth/refresh') ? { ok: true, status: 200 } : { status: 401 }))
+      const ended = vi.fn()
+      onSessionEnded(ended)
 
       useEventBus(undefined, { isPublicPage: () => true }).connect()
       FakeEventSource.last().fail()
       await vi.advanceTimersByTimeAsync(60000)
 
-      expect(href).not.toHaveBeenCalled()
+      expect(ended).not.toHaveBeenCalled()
       expect(FakeEventSource.instances).toHaveLength(1)
     })
 

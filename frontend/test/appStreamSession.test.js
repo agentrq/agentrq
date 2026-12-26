@@ -29,6 +29,10 @@ vi.mock('vue-router', async () => {
 // An add-on's own page a sign-in happens on, such as an invitation's.
 vi.mock('../addons/index.js', () => ({ default: [{ name: 'rooms', shell: { signInPaths: ['/join'] } }] }))
 
+const unregister = vi.hoisted(() => vi.fn())
+const connectWebMCP = vi.hoisted(() => vi.fn())
+vi.mock('../src/composables/useWebMCP', async (importOriginal) => ({ ...(await importOriginal()), connectWebMCP }))
+
 const reopenStreams = vi.hoisted(() => vi.fn())
 const connect = vi.hoisted(() => vi.fn())
 vi.mock('../src/useEventBus', async () => {
@@ -69,8 +73,13 @@ let el
 const shell = {}
 
 beforeEach(() => {
+  connectWebMCP.mockReset()
+  connectWebMCP.mockResolvedValue({ unregister })
+  unregister.mockClear()
   reopenStreams.mockClear()
   connect.mockClear()
+  nav.push.mockClear()
+  localStorage.clear()
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
   nav.route.meta = {}
   nav.route.path = '/'
@@ -111,6 +120,179 @@ describe('the shell\'s streams and the session', () => {
 
     expect(reopenStreams).toHaveBeenCalledOnce()
     expect(nav.push).toHaveBeenCalledWith('/login')
+  })
+
+  // The page is not reloaded: what it holds for the person goes by hand.
+  it('forgets the person on sign-out, in storage and in the shell', async () => {
+    localStorage.setItem('auto_title_w1', 'off')
+    localStorage.setItem('theme', 'dark')
+    await mount()
+    const avatar = () => el.querySelector('button[aria-expanded]').textContent.trim()
+    expect(avatar()).toBe('D')
+    const { useToasts } = await import('../src/composables/useToasts')
+    const { addToast, toasts } = useToasts()
+    addToast('a message of theirs')
+
+    await shell.signOut()
+    await nextTick()
+
+    expect(avatar()).toBe('?')
+    expect(toasts.value).toEqual([])
+    expect(localStorage.getItem('auto_title_w1')).toBeNull()
+    expect(localStorage.getItem('theme')).toBe('dark')
+  })
+
+  it('offers the browser agent its tools again after a log out that failed', async () => {
+    await mount()
+    connectWebMCP.mockClear()
+    unregister.mockClear()
+    fetch.mockImplementation(async () => new Response('{}', { status: 500 }))
+
+    await shell.signOut()
+
+    expect(unregister).toHaveBeenCalledOnce()
+    expect(connectWebMCP).toHaveBeenCalledOnce()
+  })
+
+  it('offers them to nobody when the session ended while the log out failed', async () => {
+    const { forgetPersonState } = await import('../src/utils/personState')
+    await mount()
+    connectWebMCP.mockClear()
+    fetch.mockImplementation(async () => { forgetPersonState(); return new Response('{}', { status: 500 }) })
+
+    await shell.signOut()
+
+    expect(connectWebMCP).not.toHaveBeenCalled()
+  })
+
+  // Nobody is left to be signed in.
+  it('forgets the person of a deleted account whatever the server answers', async () => {
+    localStorage.setItem('agentrq:queued:w1:t1', '[{"id":1}]')
+    await mount()
+    fetch.mockImplementation(() => Promise.reject(new TypeError('offline')))
+
+    await shell.signOut({ accountGone: true })
+
+    expect(nav.push).toHaveBeenCalledWith('/login')
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).toBeNull()
+  })
+
+  it('forgets what the shell holds even where the login page cannot be opened', async () => {
+    await mount()
+    const avatar = () => el.querySelector('button[aria-expanded]').textContent.trim()
+    nav.push.mockRejectedValueOnce(new Error('no such chunk'))
+
+    await expect(shell.signOut()).rejects.toThrow('no such chunk')
+    await nextTick()
+
+    expect(avatar()).toBe('?')
+  })
+
+  it('does not register them twice when a log out fails while they are registering', async () => {
+    connectWebMCP.mockImplementationOnce(() => new Promise(() => {}))
+    await mount()
+    fetch.mockImplementation(async () => new Response('{}', { status: 500 }))
+
+    await shell.signOut()
+
+    expect(connectWebMCP).toHaveBeenCalledOnce()
+  })
+
+  it('keeps no tools that were still registering when the person went', async () => {
+    let registered
+    connectWebMCP.mockImplementationOnce(() => new Promise((r) => { registered = r }))
+    await mount()
+    await shell.signOut()
+    unregister.mockClear()
+
+    registered({ unregister })
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(unregister).toHaveBeenCalledOnce()
+  })
+
+  // Failed calls open the breaker, which would answer for the server.
+  it('asks the server to log out while the app is backing off it', async () => {
+    const { apiBreaker } = await import('../src/utils/circuitBreaker')
+    await mount()
+    const busy = apiBreaker.wrap(async () => new Response('', { status: 429, headers: { 'Retry-After': '60' } }))
+    await busy('/x')
+    expect(apiBreaker.retryIn()).toBeGreaterThan(0)
+    fetch.mockClear()
+
+    await shell.signOut()
+
+    expect(fetch.mock.calls.map(([url]) => url)).toContain('/api/v1/auth/logout')
+    expect(nav.push).toHaveBeenCalledWith('/login')
+  })
+
+  it('keeps what was open over the page from the next person', async () => {
+    await mount()
+    window.dispatchEvent(new CustomEvent('open-command-palette'))
+    await nextTick()
+    const palette = () => document.body.querySelector('[role="dialog"]')
+    expect(palette()).not.toBeNull()
+
+    nav.route.meta = { public: true }
+    await nextTick()
+
+    expect(palette()).toBeNull()
+  })
+
+  it.each([
+    ['is unreachable', () => Promise.reject(new TypeError('offline'))],
+    ['refuses it', () => Promise.resolve(new Response('{}', { status: 500 }))],
+  ])('says they are still signed in when the server %s', async (_, answer) => {
+    await mount()
+    fetch.mockImplementation(answer)
+    localStorage.setItem('agentrq:queued:w1:t1', '[{"id":1}]')
+    const { useToasts } = await import('../src/composables/useToasts')
+
+    await shell.signOut()
+
+    expect(nav.push).not.toHaveBeenCalledWith('/login')
+    expect(reopenStreams).not.toHaveBeenCalled()
+    expect(useToasts().toasts.value.at(-1).message).toContain('still signed in')
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).not.toBeNull()
+  })
+
+  const inBody = (text) => [...document.body.querySelectorAll('button')].find((b) => b.textContent.trim() === text)
+  const chooseLogOut = async () => {
+    await mount()
+    document.body.querySelector('button[aria-expanded] span.leading-4').closest('button').click()
+    await nextTick()
+    inBody('Log out').click()
+    await settle()
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0))
+
+  it('logs out at once with nothing queued', async () => {
+    await chooseLogOut()
+    expect(nav.push).toHaveBeenCalledWith('/login')
+  })
+
+  it.each([
+    ['[{"id":1}]', '1 unsent message still'],
+    ['[{"id":1},{"id":2}]', '2 unsent messages still'],
+  ])('asks before logging out deletes %s', async (queue, words) => {
+    localStorage.setItem('agentrq:queued:w1:t1', queue)
+    await chooseLogOut()
+    expect(document.body.querySelector('[role="dialog"]').textContent).toContain(words)
+    expect(nav.push).not.toHaveBeenCalledWith('/login')
+
+    inBody('Cancel').click()
+    await nextTick()
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).not.toBeNull()
+
+    document.body.querySelector('button[aria-expanded] span.leading-4').closest('button').click()
+    await nextTick()
+    inBody('Log out').click()
+    await nextTick()
+    ;[...document.body.querySelector('[role="dialog"]').querySelectorAll('button')].at(-1).click()
+    await settle()
+
+    expect(nav.push).toHaveBeenCalledWith('/login')
+    expect(localStorage.getItem('agentrq:queued:w1:t1')).toBeNull()
   })
 
   it('signs out the same way for a page that asks, as after deleting the account', async () => {

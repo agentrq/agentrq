@@ -11,6 +11,8 @@ import { routes, adminRoutes, clickOutside, createAuthGuard, createAgentRQApp } 
 import { usePlatformStore } from '../src/stores/platformStore'
 import { fetchUser as signedInUser, fetchMachines } from '../src/api'
 import { startSentry } from '../src/utils/sentry'
+import { sessionEnded } from '../src/utils/personState'
+import { OWNER_KEY, SIGNED_IN_KEY } from '../src/composables/useForgetPerson'
 
 // Who the factory's auth guard finds signed in, and Sentry's start, recorded.
 vi.mock('../src/api', async (importOriginal) => ({
@@ -337,6 +339,57 @@ describe('createAgentRQApp', () => {
     await router.push('/')
     expect(router.currentRoute.value.path).toBe('/')
     signedInUser.mockResolvedValue(null)
+  })
+
+  it('records who is signed in before their page draws, and leaves it when the server ends the session', async () => {
+    localStorage.setItem('agentrq:side-panel', JSON.stringify({ width: 400, page: '/pano/x' }))
+    const { router } = createAgentRQApp({ history: createMemoryHistory() })
+    signedInUser.mockResolvedValue({ id: 'user-1' })
+    await router.push('/events')
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-1')
+
+    sessionEnded()
+
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem('agentrq:side-panel'))).toEqual({ width: 400 }))
+    expect(localStorage.getItem(SIGNED_IN_KEY)).toBeNull()
+    signedInUser.mockResolvedValue(null)
+  })
+
+  it('keeps what the sign-in page says when a read ends after they signed out here, and empties the caches again', async () => {
+    const { forgetPerson } = await import('../src/composables/useForgetPerson')
+    const { onForgetPerson } = await import('../src/utils/personState')
+    createAgentRQApp({ history: createMemoryHistory() })
+    const reset = vi.fn()
+    const stop = onForgetPerson(reset)
+    await forgetPerson({ signedOut: true })
+    const wiped = vi.fn(async () => true)
+    vi.stubGlobal('caches', { delete: wiped, has: async () => false })
+    sessionEnded()
+    await vi.waitFor(() => expect(wiped).toHaveBeenCalledWith('api-cache'))
+    expect(reset).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+    stop()
+  })
+
+  it('stays on a public page when the server ends the session', async () => {
+    const { router } = createAgentRQApp({ history: createMemoryHistory() })
+    await router.push('/signup')
+    const replace = vi.spyOn(router, 'replace')
+    sessionEnded()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('leaves the page when another tab signs the person out', async () => {
+    const { router } = createAgentRQApp({ history: createMemoryHistory() })
+    signedInUser.mockResolvedValue({ id: 'user-1' })
+    await router.push('/events')
+    signedInUser.mockResolvedValue(null)
+
+    window.dispatchEvent(new StorageEvent('storage', { key: SIGNED_IN_KEY, newValue: null }))
+
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
   })
 
   it('moves to the locked page when a call meets the lock, once', async () => {

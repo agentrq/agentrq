@@ -80,3 +80,51 @@ describe('usePushNotifications on sign-out', () => {
     await expect(usePushNotifications().checkWorkspaceSubscription('ws1')).resolves.toBe(true)
   })
 })
+
+// The last person's subscription, which the push service has not let go yet,
+// must not become the next one's.
+describe('turning push on while a subscription waits to be dropped', () => {
+  const subscribe = async (unsubscribe) => {
+    const marks = new Set(['agentrq-push-drop', 'agentrq-push-lapsed'])
+    vi.stubGlobal('caches', { has: async (name) => marks.has(name), delete: async (name) => marks.delete(name) })
+    vi.stubGlobal('Notification', { requestPermission: async () => 'granted' })
+    let held = { endpoint: 'theirs', unsubscribe: vi.fn(async () => { const done = await unsubscribe(); if (done) held = null; return done }) }
+    const fresh = { endpoint: 'mine', getKey: () => new Uint8Array([1]).buffer }
+    const pushManager = { getSubscription: async () => held, subscribe: vi.fn(async () => fresh) }
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: { ready: Promise.resolve({ pushManager }) },
+      configurable: true,
+    })
+    fetchSpy.mockResolvedValue({ ok: true, json: () => Promise.resolve({ publicKey: 'AQAB' }) })
+    const ok = await usePushNotifications().subscribeWorkspace('ws1')
+    return { ok, marks }
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('drops the old one first, and keeps no mark against the new one', async () => {
+    const { ok, marks } = await subscribe(async () => true)
+    expect(ok).toBe(true)
+    expect([...marks]).toEqual([])
+    expect(JSON.parse(fetchSpy.mock.calls.at(-1)[1].body).endpoint).toBe('mine')
+  })
+
+  it.each([
+    ['says no', async () => false],
+    ['fails', async () => { throw new Error('unreachable') }],
+  ])('registers nothing while the push service %s', async (_, unsubscribe) => {
+    const { ok, marks } = await subscribe(unsubscribe)
+    expect(ok).toBe(false)
+    expect(marks.has('agentrq-push-drop')).toBe(true)
+    expect(fetchSpy.mock.calls.every(([url]) => url.endsWith('vapid-public-key'))).toBe(true)
+  })
+
+  it('goes on where the caches cannot be read', async () => {
+    const pushManager = { getSubscription: async () => ({ endpoint: 'mine', getKey: () => new Uint8Array([1]).buffer }) }
+    vi.stubGlobal('caches', { has: async () => { throw new Error('denied') } })
+    vi.stubGlobal('Notification', { requestPermission: async () => 'granted' })
+    Object.defineProperty(navigator, 'serviceWorker', { value: { ready: Promise.resolve({ pushManager }) }, configurable: true })
+    fetchSpy.mockResolvedValue({ ok: true, json: () => Promise.resolve({ publicKey: 'AQAB' }) })
+    await expect(usePushNotifications().subscribeWorkspace('ws1')).resolves.toBe(true)
+  })
+})

@@ -943,6 +943,30 @@ func TestRefreshSession(t *testing.T) {
 		}
 	})
 
+	t.Run("keeps the session when the account cannot be read", func(t *testing.T) {
+		h := &handler{
+			tokenSvc: &refreshTokenSvc{
+				validateRefreshFunc: func(string) (*auth.Claims, error) {
+					return &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "1"}}, nil
+				},
+			},
+			crud: &refreshCrud{
+				findUserByIDFunc: func(context.Context, int64) (entity.User, error) {
+					return entity.User{}, errors.New("database is closed")
+				},
+			},
+		}
+
+		res := post(newApp(h), "a-valid-refresh-token")
+
+		if res.StatusCode != http.StatusInternalServerError {
+			t.Errorf("status %d, want 500", res.StatusCode)
+		}
+		if cookies := res.Header.Values("Set-Cookie"); len(cookies) != 0 {
+			t.Errorf("the session cookies were touched: %q", cookies)
+		}
+	})
+
 	t.Run("renews root's session only while there is a usable root token", func(t *testing.T) {
 		for token, want := range map[string]int{"": http.StatusUnauthorized, "one-of-my-own": http.StatusOK} {
 			h := &handler{
@@ -981,7 +1005,7 @@ func TestRefreshSession(t *testing.T) {
 			},
 			crud: &refreshCrud{
 				findUserByIDFunc: func(context.Context, int64) (entity.User, error) {
-					return entity.User{}, errors.New("not found")
+					return entity.User{}, base.ErrNotFound
 				},
 			},
 		}

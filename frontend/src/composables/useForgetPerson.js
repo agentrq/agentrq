@@ -1,0 +1,253 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * Forgetting the person who was signed in, in everything the browser keeps.
+ *
+ * Three things end their turn here: signing out, the server ending the session,
+ * and somebody else signing in. What belongs to the browser stays (the theme,
+ * the layout, the dictation language). When the server ends a session, what the
+ * person chose or has not sent yet stays in storage, so they find it on signing
+ * back in; signing out, or anybody else signing in, deletes it.
+ */
+
+import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from '../utils/personCaches'
+import { finishPushDrop, pushDropMarked } from '../utils/pushDrop'
+import { forgetPersonState } from '../utils/personState'
+import { forgetInParts } from '../shellParts'
+import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
+import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
+import { forgetEverything, tellShellToForgetAll } from './useCacheStorage'
+import { cachedUsers, cacheUser, destroyCache } from './useLocalCache'
+import { SIDE_PANEL_STORAGE_KEY } from './useSidePanel'
+
+/** Whose data this browser holds. Kept when a session expires. */
+export const OWNER_KEY = 'agentrq:owner'
+/** Who is signed in: what the other tabs watch. */
+export const SIGNED_IN_KEY = 'agentrq:signedIn'
+
+export const UNSENT_PREFIX = 'agentrq:queued:'
+
+/**
+ * Every storage key that is the person's. A key added to the app goes here, or
+ * in BROWSER_KEYS: a test fails on one in neither.
+ */
+export const PERSON_KEYS = [
+  'agentrq.toastSilence',
+  'agentrq:sidebarCollapsedForks',
+  'agentrq:lastAcpGateway',
+  'agentrq:lastClaudeCode',
+  'agentrq:lastLaunch',
+]
+export const PERSON_PREFIXES = ['auto_title_', 'agentrq.cardPins.']
+export const PERSON_SESSION_KEYS = [GITHUB_RETURN_KEY, GITLAB_RETURN_KEY]
+
+/**
+ * The browser's own. `local_cache_` is the choice not to keep a copy of a
+ * workspace on this device: dropping it would start copying again.
+ */
+export const BROWSER_KEYS = [
+  'theme',
+  'iosHomeScreenHintShown',
+  'request_fullscreen',
+  'agentrq:tasks:view',
+  'agentrq:pano-chat-width',
+  'agentrq:pano-enlarged',
+  'agentrq.toolActivity.shown',
+  'agentrq:staleChunkReload',
+  // Written by a signed-out visitor on the way to another region.
+  'agentrq:region-page',
+]
+export const BROWSER_PREFIXES = ['local_cache_', 'stt_lang_']
+
+const defaultEnv = () => ({
+  storage: globalThis.localStorage,
+  session: globalThis.sessionStorage,
+  caches: globalThis.caches,
+  factory: globalThis.indexedDB,
+  serviceWorker: globalThis.navigator?.serviceWorker,
+  bridge: globalThis.window?.agentrq,
+})
+
+// A browser that refuses storage has nothing of anybody's in it.
+function attempt(run) {
+  try {
+    return run()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Drop what storage shows of the person, and with `gone` also what they chose
+ * and have not sent: they signed out, or somebody else is here.
+ */
+export function forgetStorage({ storage, session }, { gone }) {
+  if (gone) {
+    attempt(() => {
+      const prefixes = [...PERSON_PREFIXES, UNSENT_PREFIX]
+      for (const key of Object.keys(storage)) {
+        if (PERSON_KEYS.includes(key) || prefixes.some((p) => key.startsWith(p))) storage.removeItem(key)
+      }
+    })
+  }
+  // The side panel's width is the browser's; the page open in it is not.
+  attempt(() => {
+    const panel = JSON.parse(storage.getItem(SIDE_PANEL_STORAGE_KEY))
+    if (!panel) return
+    delete panel.page
+    storage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify(panel))
+  })
+  attempt(() => PERSON_SESSION_KEYS.forEach((key) => session.removeItem(key)))
+}
+
+/** Delete what the service worker cached. The page can reach it itself. */
+export async function forgetWorkerCaches({ caches }) {
+  await Promise.all(PERSON_CACHES.map((name) => Promise.resolve(caches?.delete(name)).catch(() => {})))
+}
+
+// System notifications carry task titles.
+async function closeNotifications({ serviceWorker }) {
+  try {
+    const registration = await serviceWorker?.getRegistration()
+    for (const notification of (await registration?.getNotifications()) ?? []) notification.close()
+  } catch {
+    // Nothing to close where there is no worker to ask.
+  }
+}
+
+// The subscription is somebody else's from now on. Marked first: dropping it is
+// a round trip to the push service, which no page waits on, and which may fail:
+// the next sign-in tries again. Only where the mark cannot be written is it
+// waited for, as nothing would try again.
+async function markPushForDrop(env) {
+  try {
+    await env.caches.open(PUSH_DROP_CACHE)
+  } catch {
+    await dropPushSubscription(env, { unmarked: true })
+  }
+}
+
+// Only the browser's own half: the server drops its row when the next push to
+// it is refused.
+async function dropPushSubscription({ serviceWorker, caches }, { unmarked } = {}) {
+  try {
+    await finishPushDrop({ registration: await serviceWorker?.getRegistration(), caches, unmarked })
+  } catch {
+    // No push here.
+  }
+}
+
+// A session the server ended keeps the subscription, so the same person has
+// push again on signing back in; meanwhile the worker shows nothing of theirs.
+async function lapsePushSubscription({ serviceWorker, caches }) {
+  try {
+    const registration = await serviceWorker?.getRegistration()
+    if (await registration?.pushManager?.getSubscription()) await caches?.open(PUSH_LAPSED_CACHE)
+  } catch {
+    // No push here.
+  }
+}
+
+/** How many queued messages are waiting to be sent: signing out deletes them. */
+export function countUnsent(storage = globalThis.localStorage) {
+  return attempt(() => Object.keys(storage)
+    .filter((key) => key.startsWith(UNSENT_PREFIX))
+    .reduce((n, key) => n + (attempt(() => JSON.parse(storage.getItem(key)).length) || 0), 0)) || 0
+}
+
+/** Who this tab shows, for telling a change in another tab from its own. */
+let tabPerson = null
+
+let signedOutHere = false
+
+/** Whether the last person signed out in this tab, and nobody is in since. */
+export const alreadySignedOut = () => signedOutHere
+
+/**
+ * Everything the browser holds for the person signed in, gone.
+ *
+ * @param {object} [options]
+ * @param {boolean} [options.signedOut]  they asked: their choices and unsent messages go too
+ * @param {string} [options.userId]  the name of their local database
+ */
+export async function forgetPerson({ signedOut = false, userId, env = defaultEnv() } = {}) {
+  const owner = attempt(() => env.storage.getItem(OWNER_KEY))
+  tabPerson = null
+  signedOutHere ||= signedOut
+  forgetStorage(env, { gone: signedOut })
+  attempt(() => {
+    env.storage.removeItem(SIGNED_IN_KEY)
+    if (signedOut) env.storage.removeItem(OWNER_KEY)
+  })
+  await Promise.all([
+    forgetWorkerCaches(env),
+    forgetEverything({ userId: userId ?? owner ?? undefined, factory: env.factory, bridge: env.bridge }),
+    closeNotifications(env),
+    signedOut ? markPushForDrop(env).then(() => { dropPushSubscription(env) }) : lapsePushSubscription(env),
+  ])
+}
+
+/**
+ * Called with each user read, before a page draws them. Anything left by
+ * somebody else goes: they may have never signed out, or their session may
+ * have ended with no tab open to see it.
+ */
+export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
+  const person = String(cacheUser(user) || user?.id || '')
+  if (!person) return
+  const shown = tabPerson
+  tabPerson = person
+  signedOutHere = false
+  const owner = attempt(() => env.storage.getItem(OWNER_KEY))
+  // Signed in over somebody else with no reload: what this tab holds is theirs.
+  // Only then, so that a page's first read is not dropped with it.
+  const takenOver = shown !== null && shown !== person
+  if (takenOver) forgetPersonState({ gone: !!owner && owner !== person })
+  if (owner !== person) {
+    if (owner) {
+      forgetStorage(env, { gone: true })
+      if (!takenOver) forgetInParts({ gone: true })
+      await Promise.all([closeNotifications(env), markPushForDrop(env), tellShellToForgetAll(env.bridge)])
+    } else if (await Promise.resolve(env.caches?.has(PUSH_LAPSED_CACHE)).catch(() => false)) {
+      // Whose it was is no longer known.
+      await markPushForDrop(env)
+    }
+    // With no owner recorded, the caches may still be an earlier person's.
+    const others = (await cachedUsers(env.factory)).filter((id) => id !== person)
+    await Promise.all([forgetWorkerCaches(env), ...others.map((id) => destroyCache({ userId: id, factory: env.factory }))])
+  }
+  // Theirs again, if it was waiting for them.
+  if (owner === person) await Promise.resolve(env.caches?.delete(PUSH_LAPSED_CACHE)).catch(() => {})
+  // One the push service never answered for is tried again.
+  if (await pushDropMarked(env.caches)) dropPushSubscription(env)
+  attempt(() => {
+    env.storage.setItem(OWNER_KEY, person)
+    env.storage.setItem(SIGNED_IN_KEY, person)
+  })
+}
+
+/**
+ * Forget this tab's person when another tab signs them out or signs somebody
+ * else in, and call `leave` to take their pages off the screen.
+ *
+ * @returns {() => void} stops watching
+ */
+export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
+  const onStorage = async (event) => {
+    const mine = tabPerson
+    if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return
+    try {
+      await leave()
+    } finally {
+      // Not forgotten first: whoever signed in meanwhile is this tab's now.
+      if (tabPerson === mine) tabPerson = null
+      forgetPersonState()
+      // This tab's own requests may have filled them again since the other's.
+      await forgetWorkerCaches(env ?? defaultEnv())
+    }
+  }
+  win.addEventListener('storage', onStorage)
+  return () => win.removeEventListener('storage', onStorage)
+}

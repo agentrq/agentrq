@@ -167,6 +167,10 @@ area they belong to — while adding a route, or a single API call.
   address that has none, over a BroadcastChannel. An `EventSource` opened
   anywhere else keeps one of HTTP/1.1's six connections to the host for good,
   and on a plain-HTTP server three tabs then never send another request.
+- **Signing out reloads nothing.** State kept for the signed-in person at
+  module level, in a store or the shell registers `onForgetPerson`, and a new
+  storage key goes in `useForgetPerson.js` as the person's or the browser's —
+  or the next person sees it.
 - **Never introduce an absolute API URL in the frontend.** It addresses the API
   with same-origin relative URLs and authenticates with the `at` cookie; an
   absolute URL works in the browser and breaks the desktop app, where it becomes

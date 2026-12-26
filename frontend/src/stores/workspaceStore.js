@@ -4,6 +4,7 @@
 
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
+import { onForgetPerson } from '../utils/personState';
 import { fetchWorkspaces as apiFetchWorkspaces, getWorkspace as apiGetWorkspace } from '../api';
 
 /**
@@ -236,6 +237,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const wanted = String(workspaceId);
     return workspaces.value.findIndex(w => String(w.id) === wanted);
   }
+
+  onForgetPerson(() => {
+    latestFetch += 1;
+    workspaces.value = [];
+    loading.value = false;
+    resumingTasks.value = new Set();
+    clientReads.clear();
+  });
 
   return {
     workspaces,

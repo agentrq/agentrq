@@ -197,10 +197,12 @@ export function tabHarness(vi) {
     const owner = {}
     vi.resetModules()
     const mod = await import('../src/useEventBus')
+    const state = await import('../src/utils/personState')
     const buses = []
     const tab = {
       owner,
       mod,
+      state,
       buses,
       // Its first connect decides the tab's locks and channel: install its own.
       bus(workspaceId, options) {

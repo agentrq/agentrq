@@ -61,12 +61,12 @@ describe('createAuthedFetch', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2)  // no replay
   })
 
-  it('returns the original failure when the refresh cannot be reached', async () => {
+  it('answers unavailable when the refresh cannot be reached', async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(res(401))
       .mockRejectedValueOnce(new Error('offline'))
 
-    expect(await build(fetchImpl)('/api/v1/workspaces')).toEqual(res(401))
+    expect((await build(fetchImpl)('/api/v1/workspaces')).status).toBe(503)
   })
 
   it('does not retry a second time when the replay also fails', async () => {
@@ -137,5 +137,41 @@ describe('createAuthedFetch', () => {
     const fetchImpl = vi.fn().mockResolvedValue(undefined)
 
     expect(await build(fetchImpl)('/a')).toBeUndefined()
+  })
+})
+
+describe('a session the server ended', () => {
+  const run = async (refresh) => {
+    const onSessionEnded = vi.fn()
+    const fetchImpl = vi.fn(async (url) => {
+      if (url !== REFRESH) return { status: 401 }
+      if (refresh instanceof Error) throw refresh
+      return refresh
+    })
+    await createAuthedFetch({ fetchImpl, refreshUrl: REFRESH, onSessionEnded })('/api/v1/tasks')
+    return onSessionEnded
+  }
+
+  it('is told of when the renewal is refused', async () => {
+    expect(await run({ ok: false, status: 401 })).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['a server error', { ok: false, status: 500 }],
+    ['a proxy with no server behind it', { ok: false, status: 502 }],
+    ['a throttle', { ok: false, status: 429 }],
+    ['a proxy that turns it away', { ok: false, status: 403 }],
+    ['a server that has no such address', { ok: false, status: 404 }],
+    ['no network', new Error('offline')],
+  ])('is not told of on %s, and the caller is not told it is signed out', async (_, refresh) => {
+    expect(await run(refresh)).not.toHaveBeenCalled()
+    const fetchImpl = vi.fn(async (url) => {
+      if (url !== REFRESH) return { status: 401 }
+      if (refresh instanceof Error) throw refresh
+      return refresh
+    })
+    const res = await createAuthedFetch({ fetchImpl, refreshUrl: REFRESH })('/api/v1/tasks')
+    expect(res.status).toBe(503)
+    expect((await res.json()).error.code).toBe(503)
   })
 })

@@ -19,6 +19,7 @@
  * The token is marked's own `link`, so a message renders it and a task's
  * Links panel lists it from the one lexer.
  */
+import { onForgetPerson } from './personState'
 import { shallowRef } from 'vue';
 import { marked } from 'marked';
 
@@ -29,6 +30,7 @@ export const APP_LINK_ATTR = 'data-app-link';
 // on every change: renderers that read it re-render, and caches keyed by it
 // are dropped.
 const installed = shallowRef([]);
+onForgetPerson(() => { installed.value = []; });
 
 /**
  * The linkers in force; a new array each time they or what they know change,

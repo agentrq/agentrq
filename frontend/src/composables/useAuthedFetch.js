@@ -22,18 +22,29 @@
  *   simply saying no.
  */
 
+const unavailable = () => new Response(
+  JSON.stringify({ error: { message: 'the session could not be renewed, try again shortly', code: 503 } }),
+  { status: 503, headers: { 'Content-Type': 'application/json' } },
+);
+
 /**
  * @param {object} deps
  * @param {typeof fetch} deps.fetchImpl
  * @param {string} deps.refreshUrl  the endpoint that swaps a refresh cookie for a session
+ * @param {() => void} [deps.onSessionEnded]  the server refused to renew it
  */
-export function createAuthedFetch({ fetchImpl, refreshUrl }) {
+export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () => {} }) {
   /** The refresh in progress, shared by everyone who hit a 401 at once. */
   let inFlight = null;
 
   function refreshOnce() {
     if (!inFlight) {
       inFlight = fetchImpl(refreshUrl, { method: 'POST' })
+        .then((res) => {
+          // Refused, not failed: the server has ended the session.
+          if (res?.status === 401) onSessionEnded();
+          return res;
+        })
         // A refresh that cannot even be attempted is a failed refresh, not an
         // error to propagate: the caller still has its original 401 to return.
         .catch(() => null)
@@ -52,11 +63,10 @@ export function createAuthedFetch({ fetchImpl, refreshUrl }) {
     if (input === refreshUrl) return res;
 
     const refreshed = await refreshOnce();
-    // The server cannot tell right now, which is not signed out: the callers
-    // take a 401 for that and leave the page. Each gets a body of its own.
-    if (refreshed?.status === 503) return refreshed.clone();
-    if (!refreshed?.ok) return res;
-
-    return fetchImpl(input, init);
+    if (refreshed?.ok) return fetchImpl(input, init);
+    // Only a 401 ends the session: the callers then forget the person. Each
+    // gets a body of its own.
+    if (refreshed?.status === 401) return res;
+    return refreshed?.status === 503 ? refreshed.clone() : unavailable();
   };
 }
