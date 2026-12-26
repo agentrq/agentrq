@@ -87,6 +87,9 @@ paths:
                   addOnSignInOff:
                     type: boolean
                     description: That add-on is on but not running, for want of its license or of an add-on it needs, so only root can sign in.
+                  providerSignInUnavailable:
+                    type: boolean
+                    description: No add-on signs people in, though the server has accounts besides root's, so the login page says that signing in with a provider is not available.
                   basePath:
                     type: string
                     description: Path prefix the app is served under, if any.

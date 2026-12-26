@@ -569,9 +569,8 @@ func New(cfg Config) (*App, error) {
 	if !signInOff {
 		warnOnlyRoot(kept.Store())
 	}
-	if signInAddOn == nil && kept.Store() == accounts.Users() {
-		warnAccountsUnused(appCtx, db)
-	}
+	// Accounts an add-on took are kept too, though they are not counted here.
+	noProviders := signInAddOn == nil && (moved || warnAccountsUnused(appCtx, db))
 	warnRootToken(cfg, signInAddOn, signInOff)
 	// And one answer to what that person may do, asked by every door a
 	// session opens; nil, without an add-on that gives it, says yes.
@@ -939,6 +938,7 @@ func New(cfg Config) (*App, error) {
 		TokenSvc:         tokenSvc,
 		Authn:            authn,
 		AddOnAuthn:       signInAddOn,
+		NoProviders:      noProviders,
 		AddOnSignInOff:   signInOff,
 		Authz:            checker,
 		MCPManager:       mcpManager,

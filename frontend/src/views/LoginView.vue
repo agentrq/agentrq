@@ -117,6 +117,10 @@
               No way to sign in is set up on this server yet. Its admin sets one up on the Config page.
             </p>
 
+            <p v-else-if="!admin && authConfig?.providerSignInUnavailable && !anyProvider" data-test="no-provider-sign-in" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
+              Signing in with a provider is not available on this server. Ask whoever runs it.
+            </p>
+
             <a v-if="!admin && showGoogle" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
               <svg width="20" height="20" viewBox="0 0 24 24">

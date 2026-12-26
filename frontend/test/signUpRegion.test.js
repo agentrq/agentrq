@@ -455,6 +455,20 @@ describe('the sign-in providers', () => {
     expect(off(await open('/admin/login', { ...config, addOnSignInOff: true }))).toBeNull()
   })
 
+  it('says that there is no sign-in with a provider, where the server keeps accounts it cannot sign in', async () => {
+    const note = (el) => el.querySelector('[data-test="no-provider-sign-in"]')
+    const config = { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [], rootLoginEnabled: true, providerSignInUnavailable: true }
+    const el = await open('/login', config)
+    expect(text(note(el))).toBe('Signing in with a provider is not available on this server. Ask whoever runs it.')
+    // Root still signs in beside it.
+    expect(el.querySelector('form')).not.toBeNull()
+    app.unmount()
+    for (const [path, other] of [['/login', { providerSignInUnavailable: false }], ['/admin/login', {}], ['/login', { oauth2Providers: [{ id: 'acme', name: 'Acme' }] }]]) {
+      expect(note(await open(path, { ...config, ...other }))).toBeNull()
+      app.unmount()
+    }
+  })
+
   it('says so when the server offers no way to sign in', async () => {
     const el = await open('/login', { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [] })
     expect(text(el.querySelector('[data-test="no-sign-in"]'))).toBe('No way to sign in is set up on this server yet. Its admin sets one up on the Config page.')

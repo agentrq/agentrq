@@ -62,6 +62,9 @@ type (
 		// AddOnSignInOff is that add-on on but not running: only root signs in,
 		// and the login page says why.
 		AddOnSignInOff bool
+		// NoProviders is a server with accounts no add-on signs in: the login
+		// page says that there is no sign-in with a provider.
+		NoProviders bool
 		// Authz asks the add-on that decides what a signed-in person may do;
 		// nil without one.
 		Authz      *authz.Checker
@@ -155,6 +158,7 @@ type (
 		loginPageWait    time.Duration
 		addOnAuthn       *addon.Authn
 		addOnSignInOff   bool
+		noProviders      bool
 		authz            *authz.Checker
 		addOnRoutes      map[string]bool // "GET /api/v1/..." of the add-ons' own
 		mcpManager       mcpManager
@@ -217,6 +221,7 @@ func New(p Params) (Handler, error) {
 		authn:            p.Authn,
 		addOnAuthn:       p.AddOnAuthn,
 		addOnSignInOff:   p.AddOnSignInOff,
+		noProviders:      p.NoProviders,
 		authz:            p.Authz,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
@@ -695,6 +700,8 @@ func (h *handler) authConfig() fiber.Handler {
 			"regions": mapper.FromRegionEntitiesToViews(regions.List, h.deployment.RegionAppURL),
 			"region":  regions.Current,
 		}
+		// Said to anybody: no number or name of an account goes with it.
+		out["providerSignInUnavailable"] = h.noProviders
 		// The page then says so in place of the form.
 		if h.rootLoginEnabled && h.rootToken == "" {
 			out["rootLoginClosed"] = true

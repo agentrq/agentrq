@@ -218,3 +218,15 @@ func TestAuthConfigListsTheAddOnsProviders(t *testing.T) {
 		t.Errorf("with one: %s, want %s", got, want)
 	}
 }
+
+// The login page is told only that there is no sign-in with a provider.
+func TestAuthConfigSaysThereIsNoProviderSignIn(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		h := &handler{noProviders: want}
+		resp := during(t, httptest.NewRequest(http.MethodGet, "/", nil), h.authConfig())
+		var body map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body["providerSignInUnavailable"] != want {
+			t.Errorf("%v: %v %v", want, body["providerSignInUnavailable"], err)
+		}
+	}
+}
