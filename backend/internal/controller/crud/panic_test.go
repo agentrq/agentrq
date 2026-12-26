@@ -39,3 +39,14 @@ func TestAPanicInBackgroundWorkIsRecovered(t *testing.T) {
 		New(Params{}).(*controller).detach(func() { panic("boom") })
 	})
 }
+
+func TestAPanicPushingOneWorkspaceLeavesTheNext(t *testing.T) {
+	pushed := false
+	recoverytest.Want(t, "git sync: pushing a workspace", func() {
+		pushEach(func() { panic("boom") })
+		pushEach(func() { pushed = true })
+	})
+	if !pushed {
+		t.Error("the next workspace was not pushed")
+	}
+}

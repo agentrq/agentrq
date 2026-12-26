@@ -413,6 +413,9 @@ func (p *projector) toolCall(id string) toolCall {
 // notstarted one stays for the poller to push to the next agent.
 func (e *engineV1) runTurn(d delivery) {
 	defer e.q.finish(d.taskID)
+	// Every path, a restart's and a taken turn's too. A turn sent from here
+	// recovers below, first.
+	defer recovery.Log("acp: running a turn", e.c.fail)
 	if d.restart {
 		e.restartSession(d.taskID) // no footer: it is not a turn the person sent
 		return
@@ -429,9 +432,17 @@ func (e *engineV1) runTurn(d delivery) {
 			e.markTurnEnd(d.taskID, s)
 		}
 	}()
-	// Before the mark: a turn a panic cut is not one that ended, and the
-	// connection's end sees to it.
-	defer recovery.Log("acp: running a turn", func() { ended = true; e.c.fail() })
+	// Before the mark: a turn a panic cut is not one that ended.
+	defer recovery.Log("acp: running a turn", func() {
+		ended = true
+		// The connection's end tells of a busy turn. Nothing else tells of
+		// one it does not see so, and the task would take no message.
+		if started && !e.cutByTeardown(d.taskID) {
+			e.note(d.taskID, noteConnectionLost)
+			e.postTurnEnd(d.taskID, s)
+		}
+		e.c.fail()
+	})
 	if e.isEnding() {
 		return
 	}
@@ -743,6 +754,15 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 // the composer a turn is over: with the session's latest usage, or with none
 // when the agent never reported any, which the composer draws no ring for.
 // Every delivery ends with it, whatever else it posted (#1347, #1350).
+// cutByTeardown reports whether the connection's end posts the task's note
+// and turn end.
+func (e *engineV1) cutByTeardown(taskID int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.sessions.byTask[taskID]
+	return s != nil && s.busy && !s.restarting && !s.posting
+}
+
 func (e *engineV1) markTurnEnd(taskID int64, s *session) {
 	e.mu.Lock()
 	// Teardown marks the turns it cut off: a session still busy once the

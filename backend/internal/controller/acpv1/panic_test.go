@@ -14,6 +14,17 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/recovery/recoverytest"
 )
 
+// wantCut requires the task's turn to have ended as one cut off.
+func wantCut(t *testing.T, rec *recorder, taskID int64) {
+	t.Helper()
+	rec.wait(t, func() bool { return rec.ends(taskID) > 0 })
+	rec.read(func() {
+		if rec.ends(taskID) != 1 || len(rec.log) == 0 || !strings.Contains(rec.log[0], noteConnectionLost) {
+			t.Errorf("posted %q", rec.log)
+		}
+	})
+}
+
 // panics is a workspace whose method named in panics.
 type panics struct {
 	*recorder
@@ -36,9 +47,9 @@ func (p panics) MarkTaskOngoing(ctx context.Context, linkID string, taskID int64
 	return p.recorder.MarkTaskOngoing(ctx, linkID, taskID)
 }
 
-func (p panics) AgentChoice(ctx context.Context, taskID int64, names ...string) (agentlink.Choice, bool) {
-	p.boom("AgentChoice")
-	return p.recorder.AgentChoice(ctx, taskID, names...)
+func (p panics) AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+	p.boom("AgentSession")
+	return p.recorder.AgentSession(ctx, taskID, agent)
 }
 
 func startPanicking(t *testing.T, rec *recorder, in string) *agent {
@@ -100,26 +111,38 @@ func TestAPanicRunningATurnDoesNotFinishIt(t *testing.T) {
 		wantEnded(t, a)
 	})
 	// The turn ends as one cut off, never as one the agent answered.
-	rec.wait(t, func() bool { return rec.ends(42) > 0 })
-	rec.read(func() {
-		if len(rec.log) == 0 || !strings.Contains(rec.log[0], noteConnectionLost) {
-			t.Errorf("posted %q", rec.log)
-		}
-	})
+	wantCut(t, rec, 42)
 }
 
-func TestAPanicOpeningASessionIsAnswered(t *testing.T) {
+// A turn that panics before the connection's end can see it busy is still
+// told of and ended, or its task would take no message.
+func TestAPanicBeforeATurnHasASessionEndsItWithANote(t *testing.T) {
 	rec := &recorder{}
-	a := startPanicking(t, rec, "AgentChoice")
-	a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
-	a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
-	l := rec.link(t)
-	got := recoverytest.Run(t, func() {
+	a := startPanicking(t, rec, "AgentSession")
+	l := a.ready(rec, `{"sessionId":"idle-1"}`)
+	recoverytest.Want(t, "acp: running a turn", func() {
 		l.DeliverTask(context.Background(), 42, "[Task 42] go")
 		wantEnded(t, a)
 	})
-	if !strings.HasPrefix(got, "acp: ") {
-		t.Errorf("recovered in %q", got)
+	wantCut(t, rec, 42)
+}
+
+// A restart and a taken turn run on the same goroutine as a sent one.
+func TestAPanicRestartingOrFinishingATakenTurnEndsTheConnection(t *testing.T) {
+	ready := make(chan struct{})
+	close(ready)
+	for name, d := range map[string]delivery{
+		"restart": {taskID: 1, restart: true},
+		"taken":   {taskID: 1, taken: &takenTurn{ready: ready}}, // no session
+	} {
+		c := newConnection("c", 1, "u", bridgeMeta{})
+		e := &engineV1{c: c, ctx: context.Background(), sessions: newSessionSet()} // no workspace to tell
+		e.q = newTurnQueue(e.runTurn, func() {})
+		e.sessions.add(&session{id: "s", taskID: 1})
+		recoverytest.Want(t, "acp: running a turn", func() { e.runTurn(d) })
+		if c.Err() != recovery.ErrPanicked {
+			t.Errorf("%s: err = %v", name, c.Err())
+		}
 	}
 }
 

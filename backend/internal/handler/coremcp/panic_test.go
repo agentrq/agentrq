@@ -6,6 +6,7 @@ package coremcp
 
 import (
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -44,14 +45,23 @@ func TestAPanicCheckingAListenEndsIt(t *testing.T) {
 }
 
 // The database's own error names the server's insides, so an agent reads a
-// plain line instead.
+// plain line instead, which says whether the same could work again.
 func TestAToolFailureInTheDatabaseIsToldPlainly(t *testing.T) {
-	res := errorResponse(fmt.Errorf("list: %w", &pgconn.PgError{Message: `relation "tasks" does not exist`, Code: "42P01"}))
-	if got := res.Content[0].(*mcp.TextContent).Text; !res.IsError || got != errDatabase.Error() {
-		t.Errorf("answer = %q", got)
-	}
-	res = errorResponse(entity.ErrNotFound)
-	if got := res.Content[0].(*mcp.TextContent).Text; got != entity.ErrNotFound.Error() {
-		t.Errorf("answer = %q", got)
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&pgconn.PgError{Message: `relation "tasks" does not exist`, Code: "42P01"}, errDatabase.Error()},
+		{&pgconn.PgError{Message: "value too long for type character varying(255)", Code: "22001"}, errRefused.Error()},
+		{entity.ErrNotFound, entity.ErrNotFound.Error()},
+	} {
+		res := errorResponse(fmt.Errorf("list: %w", c.err))
+		got := res.Content[0].(*mcp.TextContent).Text
+		if c.err == entity.ErrNotFound {
+			got = strings.TrimPrefix(got, "list: ")
+		}
+		if !res.IsError || got != c.want {
+			t.Errorf("%v: answer = %q", c.err, got)
+		}
 	}
 }

@@ -190,14 +190,23 @@ const errTitleRequired err = "title is required"
 
 const errSinceRequired err = "since is required: an RFC3339 time, like 2026-10-26T09:00:00Z, or the now of your last changes call"
 
-const errDatabase err = "the server's database could not do this; try again"
+const (
+	errDatabase err = "the server's database could not do this"
+	// errRefused is a value the database turned down: trying the same again
+	// cannot work.
+	errRefused err = "the database refused what was sent: a value may be too long, invalid or already taken"
+)
 
 // errorResponse is a tool's failure as the agent reads it. The database's own
 // error goes to the log only.
 func errorResponse(err error) *mcp.CallToolResult {
 	if dberr.Is(err) {
 		zlog.Error().Err(err).Msg("[coremcp] a tool call failed in the database")
-		err = errDatabase
+		if dberr.Refused(err) {
+			err = errRefused
+		} else {
+			err = errDatabase
+		}
 	}
 	return &mcp.CallToolResult{
 		IsError: true,

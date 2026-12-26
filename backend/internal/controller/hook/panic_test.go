@@ -61,13 +61,29 @@ func TestAPanicInAHooksRunIsAFailedAttempt(t *testing.T) {
 
 func TestAPanicWhilePublishingLeavesTheDeliveryRouted(t *testing.T) {
 	f, id := panicFixture(t)
-	f.fire.addOns = []int64{7}
-	f.fire.during = boom
+	f.fire.preparing = boom
 	f.ctl().drain(context.Background())
-	f.fire.mu.Lock()
-	f.fire.during = nil
-	f.fire.mu.Unlock()
+	f.fire.preparing = nil
 	failedOnce(t, f, id, model.HookDeliveryRouted)
+}
+
+// One add-on's work that panics holds back neither another's nor the task.
+func TestAPanicInOneAddOnsWorkLeavesTheRestMade(t *testing.T) {
+	f, id := panicFixture(t)
+	f.fire.addOns = []int64{7, 8}
+	var made int
+	f.fire.during = func() {
+		if made++; made == 1 {
+			boom()
+		}
+	}
+	f.ctl().drain(context.Background())
+	if d := f.delivery(t, id); d.Status != model.HookDeliveryPublished {
+		t.Fatalf("status %d, error %q", d.Status, d.Error)
+	}
+	if n := f.tasks(t); made != 2 || n != 1 {
+		t.Errorf("made %d add-ons' work and %d tasks", made, n)
+	}
 }
 
 func TestAPanicClaimingOrListingLeavesTheWorkersFree(t *testing.T) {

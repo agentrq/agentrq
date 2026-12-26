@@ -113,9 +113,10 @@ func started(n ast.Node) ast.Expr {
 	return nil
 }
 
-// recovers reports whether body defers a recover of its own.
+// recovers reports whether body defers a recover of its own, before any path
+// that could return without it.
 func recovers(body *ast.BlockStmt) bool {
-	return slices.ContainsFunc(body.List, func(s ast.Stmt) bool {
+	at := slices.IndexFunc(body.List, func(s ast.Stmt) bool {
 		d, ok := s.(*ast.DeferStmt)
 		if !ok {
 			return false
@@ -128,6 +129,21 @@ func recovers(body *ast.BlockStmt) bool {
 			// Package recovery's own, and the ones that predate it.
 			name == "Log"
 	})
+	return at >= 0 && !slices.ContainsFunc(body.List[:at], returns)
+}
+
+// returns reports whether s can leave the function it is in.
+func returns(s ast.Stmt) (found bool) {
+	ast.Inspect(s, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			found = true
+		}
+		return true
+	})
+	return found
 }
 
 func callsRecover(n ast.Node) (found bool) {

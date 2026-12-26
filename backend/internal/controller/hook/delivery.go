@@ -572,6 +572,13 @@ func (c *controller) claimed(ctx context.Context, id int64, claims int32) (model
 	return d, true
 }
 
+// makeWork makes one add-on's work. A panic in it is that work's failure, so
+// that it holds back neither the other work nor the tasks.
+func makeWork(ctx context.Context, w event.Work) (err error) {
+	defer recovery.Into(&err, "hooks: an add-on's work for an event")
+	return w.Make(ctx)
+}
+
 // publish makes what a routed delivery's pending events set off, and marks it
 // published. Everything is read before anything is made. Add-ons make their
 // work first, each noted as it does; the tasks are stored with the mark, so a
@@ -622,7 +629,7 @@ func (c *controller) publish(ctx, stop context.Context, d model.HookDelivery) {
 	for _, m := range toMake {
 		// Work that fails while this instance stops may have failed for that:
 		// it is not noted, so the next to publish asks again.
-		if err := m.work.Make(ctx); err != nil && stop.Err() != nil {
+		if err := makeWork(ctx, m.work); err != nil && stop.Err() != nil {
 			c.release(ctx, d)
 			return
 		}

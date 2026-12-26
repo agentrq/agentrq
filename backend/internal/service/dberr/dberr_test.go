@@ -9,6 +9,9 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"io"
+	"net"
+	"net/url"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -38,9 +41,44 @@ func TestIs(t *testing.T) {
 			t.Errorf("%s: %v is not taken for the database's", name, err)
 		}
 	}
-	for _, err := range []error{nil, own("not found"), context.Canceled, gorm.ErrRecordNotFound} {
+	// A connection cut mid-query, as pgx wraps it.
+	cut := &net.OpError{Op: "read", Net: "tcp", Err: own("connection reset")}
+	for _, err := range []error{cut, io.ErrUnexpectedEOF} {
+		if !Is(fmt.Errorf("reading: %w", err)) {
+			t.Errorf("%v is not taken for the database's", err)
+		}
+	}
+	// A repository host that cannot be reached is not the database.
+	host := &url.Error{Op: "Get", URL: "https://example.com", Err: cut}
+	for _, err := range []error{nil, own("not found"), context.Canceled, gorm.ErrRecordNotFound, host} {
 		if Is(err) {
 			t.Errorf("%v is taken for the database's", err)
+		}
+	}
+}
+
+func TestRefused(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE names (name TEXT UNIQUE)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO names VALUES ('a')").Error; err != nil {
+		t.Fatal(err)
+	}
+	taken := db.Exec("INSERT INTO names VALUES ('a')").Error
+	missing := db.Exec("SELECT nothing FROM nowhere").Error
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{taken, true}, {&pgconn.PgError{Code: "22001"}, true}, {&pgconn.PgError{Code: "23505"}, true},
+		{missing, false}, {&pgconn.PgError{Code: "57P01"}, false}, {sql.ErrConnDone, false},
+	} {
+		if got := Refused(fmt.Errorf("writing: %w", c.err)); got != c.want {
+			t.Errorf("Refused(%v) = %v", c.err, got)
 		}
 	}
 }

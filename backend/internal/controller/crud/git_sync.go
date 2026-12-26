@@ -385,7 +385,7 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error
 		return err
 	}
 	for _, row := range rows {
-		c.pushGitSync(ctx, row)
+		pushEach(func() { c.pushGitSync(ctx, row) })
 	}
 	for _, a := range c.gitSyncAddOns {
 		if a.Targets == nil {
@@ -396,10 +396,16 @@ func (c *controller) handleGitSync(ctx context.Context, userID int64) (err error
 			return err
 		}
 		for _, t := range targets {
-			c.pushGitJob(ctx, addOnGitJob(a, t))
+			pushEach(func() { c.pushGitJob(ctx, addOnGitJob(a, t)) })
 		}
 	}
 	return nil
+}
+
+// pushEach runs one workspace's push; a panic in it leaves the others to run.
+func pushEach(push func()) {
+	defer recovery.Log("git sync: pushing a workspace")
+	push()
 }
 
 // pushGitSync pushes row's workspace, unless nothing changed since its last
