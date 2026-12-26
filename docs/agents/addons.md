@@ -45,6 +45,12 @@ are in agentrq-pro.
   variables must match.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
+- **`AdminRoutes` go under `/admin/v1/addons/<name>`, never on `/admin/v1`
+  itself**: a `Use` there runs on core's admin routes, config among them.
+- **The admin pages read which add-ons are on from `/admin/v1/session`**, not
+  `/auth/user`: an admin has no account, so that one answers 401. An add-on's
+  page asks at each visit (`beforeEnter`), never in `whileOn`: the router keeps
+  a lazy component, so one opened while off stays blank once it is on.
 - **Its routes are described in its own `openapi.yaml`, never in
   `backend/openapi.yaml`.** `addon/apitest` merges an add-on's fragment
   into the server's document for the add-on's tests that compare the two with

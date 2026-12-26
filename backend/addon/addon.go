@@ -373,6 +373,11 @@ type Parts struct {
 	// Routes registers routes on the signed-in /api/v1 router. Name each with
 	// its scope, as in r.Get(path, h).Name("project:read").
 	Routes func(r fiber.Router)
+	// AdminRoutes registers routes for the add-on's pages of the admin pages,
+	// on a router at /admin/v1/addons/<Name> that only a signed-in admin
+	// reaches. An admin is no account: Host.UserID is the admin's id there,
+	// never one to read an account's rows by, and Host.Audit names the admin.
+	AdminRoutes func(r fiber.Router)
 	// Accounts keeps the server's accounts but root's; without it only root
 	// has one. One add-on's alone: the server refuses to start with two.
 	Accounts Accounts

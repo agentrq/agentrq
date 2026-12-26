@@ -58,6 +58,9 @@ export const BoardSignIn = defineComponent({
   }, 'Continue with Boards'),
 })
 
+// Its page among the operator's.
+export const BoardAdmin = defineComponent({ setup: () => () => h('p', { 'data-test': 'board-admin' }, 'Boards') })
+
 export const boards = {
   name: 'boards',
   signIn: { offered: (config) => !!config.boards, component: BoardSignIn },
@@ -81,6 +84,7 @@ export const boards = {
       'boards.maxPerTeam': 'The most boards one team may have. 0 is no cap.',
     },
   },
+  adminPage: { label: 'Boards', icon: 'M4 4h16v16H4z', component: async () => ({ default: BoardAdmin }) },
   shortcutGroups: [{ scope: 'boards', title: "On a team's boards", shortcuts: [{ id: 'new-board', key: 'b', label: 'New board' }] }],
   triggerTargets: [board],
   // A board's card, listed with a task's issues, and a lane, by its id, with its projects.

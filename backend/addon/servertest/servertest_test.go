@@ -27,6 +27,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/audit"
 )
 
 const (
@@ -141,6 +142,77 @@ func TestAnAddOnOnTheServer(t *testing.T) {
 				t.Errorf("a read answered %d after the failures stopped", status)
 			}
 		})
+	}
+}
+
+// An add-on's admin routes are the admins' alone, under a path of their own
+// its middleware does not leave, and the trail names the admin.
+func TestAdminRoutes(t *testing.T) {
+	limits := addon.AddOn{Name: "rules", Block: "rules", Defaults: []byte("enabled: false\n"), Build: func(h addon.Host) (addon.Parts, error) {
+		return addon.Parts{AdminRoutes: func(r fiber.Router) {
+			r.Use(func(c fiber.Ctx) error {
+				c.Set("X-Rules", "1")
+				return c.Next()
+			})
+			r.Get("/list", func(c fiber.Ctx) error { return c.SendString(h.UserID(c)) })
+			r.Get("/by/:name", func(c fiber.Ctx) error { return c.SendString(c.Params("name")) })
+			r.Put("/list", func(c fiber.Ctx) error {
+				ctx, cancel := h.Request(c)
+				defer cancel()
+				audit.SuccessFromContext(ctx, "rules.context").Msg("saved")
+				h.Audit(c, "rules.save").Msg("saved")
+				h.AuditRefused(c, "rules.save", "too_many").Msg("refused")
+				return c.SendStatus(http.StatusNoContent)
+			})
+		}}, nil
+	}}
+	s := start(t, Options{AddOns: []addon.AddOn{limits}})
+	if status, body := s.CallAdmin("GET", "/addons/rules/list", ""); status != http.StatusOK || body != b62(1) {
+		t.Errorf("the superadmin reads %d %s", status, body)
+	}
+	if status, body := s.CallAdmin("GET", "/addons/rules/by/example.com", ""); status != http.StatusOK || body != "example.com" {
+		t.Errorf("a path that ends like a file's name: %d %s", status, body)
+	}
+	if status, body := s.CallAdmin("GET", "/session", ""); status != http.StatusOK || !strings.Contains(body, `"rules"`) {
+		t.Errorf("the session: %d %s", status, body)
+	}
+	for name, as := range map[string]func(*http.Request){
+		"nobody":  func(*http.Request) {},
+		"a user":  func(r *http.Request) { s.SignIn(r, alice) },
+		"root":    func(r *http.Request) { s.SignIn(r, addon.RootAccountID) },
+		"a token": func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+superadminToken) },
+	} {
+		if status, _ := s.send("GET", "/admin/v1/addons/rules/list", "", as); status != http.StatusUnauthorized {
+			t.Errorf("%s reads the admins' list: %d", name, status)
+		}
+	}
+	if status, _ := s.Call(alice, "GET", "/addons/rules/list", ""); status != http.StatusNotFound {
+		t.Errorf("the list is in the users' API: %d", status)
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "http://localhost/admin/v1/session", nil)
+	r.Header.Set("Authorization", "Bearer "+s.admin)
+	s.ServeHTTP(w, r)
+	if w.Header().Get("X-Rules") != "" {
+		t.Error("the add-on's middleware ran on the server's own route")
+	}
+
+	// The other tests' refusals came from this address too.
+	audit.ResetRefusalLimits()
+	if status, body := s.CallAdmin("PUT", "/addons/rules/list", ""); status != http.StatusNoContent {
+		t.Fatalf("saving: %d %s", status, body)
+	}
+	lines := 0
+	for _, l := range s.Log() {
+		if a, _ := l["action"].(string); strings.HasPrefix(a, "rules.") {
+			lines++
+			if l["actor"] != audit.ActorSysSuperAdmin || l["user_id"] != b62(1) {
+				t.Errorf("the trail says %v", l)
+			}
+		}
+	}
+	if lines != 3 {
+		t.Errorf("%d audit lines, want 3", lines)
 	}
 }
 

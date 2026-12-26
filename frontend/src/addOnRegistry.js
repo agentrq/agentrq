@@ -11,7 +11,7 @@
  */
 import { computed, shallowRef } from 'vue'
 
-import { fetchUser } from './api'
+import { fetchAdminSession, fetchUser } from './api'
 
 let bundle = []
 
@@ -52,6 +52,32 @@ export async function onAddOns(all = bundle) {
 export async function addOnIsOn(name) {
   return (await onAddOns()).some((a) => a.name === name)
 }
+
+// The names of the add-ons that are on, as the operator's pages are told of
+// them, where no user is signed in; null until read. Kept from page to page,
+// so the menu does not grow again on each.
+const adminOn = shallowRef(null)
+
+/**
+ * Reads who is signed in to the operator's pages, and with it which add-ons
+ * are on; null when nobody is.
+ */
+export async function readAdminSession() {
+  const session = await fetchAdminSession()
+  if (session) adminOn.value = session.addons ?? []
+  return session
+}
+
+/**
+ * Every add-on's page of the operator's in the bundle: `[{ to, label, icon,
+ * component, addOn }]`. One each, at the add-on's name, so no two share one.
+ */
+export function bundledAdminPages(all = bundle) {
+  return all.filter((a) => a.adminPage).map((a) => ({ ...a.adminPage, to: `/admin/${a.name}`, addOn: a.name }))
+}
+
+/** Those of the add-ons that are on, once read. */
+export const adminPagesOn = () => bundledAdminPages().filter((p) => adminOn.value?.includes(p.addOn))
 
 // What a page of an add-on that is off draws: nothing, as an unknown path.
 const OFF_PAGE = { name: 'AddOnOff', render: () => null }
