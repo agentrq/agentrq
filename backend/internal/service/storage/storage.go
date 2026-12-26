@@ -90,9 +90,9 @@ func SaveAttachment(svc Service, workspaceID, taskID int64, id, dataBase64, cont
 	return SaveBlob(svc, AttachmentKey(workspaceID, taskID, id), dataBase64, contentType)
 }
 
-// ownsFlat reports whether the account may read or delete the file svc keeps
+// OwnsFlat reports whether the account may read or delete the file svc keeps
 // flat under id. A store that cannot say whose it is lets nobody.
-func ownsFlat(svc Service, userID int64, id string) bool {
+func OwnsFlat(svc Service, userID int64, id string) bool {
 	s, ok := svc.(interface{ OwnsFlat(int64, string) bool })
 	return ok && legacyID(id) && s.OwnsFlat(userID, id)
 }
@@ -164,7 +164,7 @@ func DeleteAttachmentRef(svc Service, userID int64, workspaceIDs []int64, a Atta
 	for _, key := range slices.Compact(keys) {
 		_ = svc.Delete(key)
 	}
-	if ownsFlat(svc, userID, a.ID) {
+	if OwnsFlat(svc, userID, a.ID) {
 		_ = svc.Delete(a.ID)
 	}
 }
@@ -184,7 +184,7 @@ func LoadAttachment(svc Service, userID, workspaceID int64, a AttachmentRef) ([]
 			failed = err
 		}
 	}
-	if ownsFlat(svc, userID, a.ID) {
+	if OwnsFlat(svc, userID, a.ID) {
 		return svc.LoadRaw(a.ID)
 	}
 	return nil, failed
@@ -318,7 +318,7 @@ func AvatarKey(userID int64, link string) string {
 // wherever LoadAttachment would find it.
 func DeleteAttachment(svc Service, userID, workspaceID, taskID int64, id string) {
 	_ = svc.Delete(AttachmentKey(workspaceID, taskID, id))
-	if ownsFlat(svc, userID, id) {
+	if OwnsFlat(svc, userID, id) {
 		_ = svc.Delete(id)
 	}
 }

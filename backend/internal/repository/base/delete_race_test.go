@@ -111,7 +111,7 @@ func TestRunStartAndScheduleDeletion_TheRunFirst(t *testing.T) {
 				t.Errorf("delete: %v", err)
 			}
 		})
-		keepers, err := r.ListFileKeepers(context.Background(), raceUser, []int64{raceSchedule})
+		keepers, err := r.ListRunFiles(context.Background(), raceUser, []int64{raceSchedule})
 		if err != nil || len(keepers) != 1 || keepers[0].TaskID != raceRun || keepers[0].ParentID != raceSchedule || keepers[0].ID != "f" {
 			t.Errorf("what names the schedule's files: %+v, %v", keepers, err)
 		}
@@ -235,32 +235,65 @@ func TestDeleteWorkspace_TakesALateRun(t *testing.T) {
 }
 
 // What names a file is read in batches, a workspace's tasks being more than a
-// statement may bind, and only the account's own tasks are read.
-func TestListFileKeepers(t *testing.T) {
+// statement may bind; messages name files too, and only the account's own
+// tasks are read.
+func TestWhoNamesAFile(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		run := raceSeed(t, db)
-		last := int64(keeperBatch + 100)
+		last := int64(fileNamerBatch + 100)
+		stranded := func(id, parent, user int64) *model.Task {
+			return &model.Task{ID: id, ParentID: parent, WorkspaceID: raceWS, UserID: user, Attachments: raceFile}
+		}
 		mustCreate(t, db, &run,
-			&model.Task{ID: last, WorkspaceID: raceWS, UserID: raceUser, Attachments: raceFile},
-			&model.Task{ID: last + 1, WorkspaceID: raceWS, UserID: raceUser},
-			&model.Task{ID: last + 2, ParentID: raceSchedule, WorkspaceID: 2, UserID: raceUser + 1, Attachments: raceFile},
+			&model.Task{ID: last, WorkspaceID: raceWS, UserID: raceUser},
+			&model.Task{ID: last + 1, WorkspaceID: raceWS, UserID: raceUser, Attachments: raceFile},
+			stranded(last+2, raceSchedule, raceUser+1),
+			stranded(last+3, 9999, raceUser),
+			stranded(last+4, 9999, raceUser+1),
+			&model.Message{ID: 1, TaskID: last, UserID: raceUser, Attachments: raceFile},
+			&model.Message{ID: 2, TaskID: raceRun, UserID: raceUser, Attachments: raceFile},
+			&model.Message{ID: 3, TaskID: raceRun, UserID: raceUser},
+			&model.Message{ID: 4, TaskID: last + 2, UserID: raceUser + 1, Attachments: raceFile},
 		)
 		ids := []int64{raceSchedule}
-		for id := int64(100); id <= last+2; id++ {
+		for id := int64(100); id <= last+4; id++ {
 			ids = append(ids, id)
 		}
-		keepers, err := r.ListFileKeepers(context.Background(), raceUser, ids)
-		var named []int64
-		for _, f := range keepers {
-			named = append(named, f.TaskID)
+		ctx := context.Background()
+		reads := map[string]struct {
+			read func() ([]model.TaskAttachment, error)
+			want []model.TaskAttachment
+		}{
+			"tasks": {func() ([]model.TaskAttachment, error) { return r.ListTaskFiles(ctx, raceUser, ids) },
+				[]model.TaskAttachment{{TaskID: raceSchedule}, {TaskID: last}, {TaskID: last + 1}, {TaskID: last + 3, ParentID: 9999}}},
+			"runs": {func() ([]model.TaskAttachment, error) { return r.ListRunFiles(ctx, raceUser, ids) },
+				[]model.TaskAttachment{{TaskID: raceRun, ParentID: raceSchedule}, {TaskID: raceRun, ParentID: raceSchedule}}},
+			"stranded": {func() ([]model.TaskAttachment, error) { return r.ListStrandedRunFiles(ctx, raceUser) },
+				[]model.TaskAttachment{{TaskID: last + 3, ParentID: 9999}}},
+			"account": {func() ([]model.TaskAttachment, error) { return r.ListAccountFiles(ctx, raceUser) },
+				[]model.TaskAttachment{{TaskID: raceSchedule}, {TaskID: raceRun, ParentID: raceSchedule}, {TaskID: raceRun, ParentID: raceSchedule},
+					{TaskID: last}, {TaskID: last + 1}, {TaskID: last + 3, ParentID: 9999}}},
 		}
-		slices.Sort(named)
-		if err != nil || !slices.Equal(named, []int64{raceSchedule, raceRun, last}) {
-			t.Errorf("named by %v, %v", named, err)
+		for name, rd := range reads {
+			got, err := rd.read()
+			slices.SortFunc(got, func(a, b model.TaskAttachment) int { return int(a.TaskID - b.TaskID) })
+			for i := range rd.want {
+				rd.want[i].ID, rd.want[i].URL = "f", "x"
+			}
+			if err != nil || !slices.Equal(got, rd.want) {
+				t.Errorf("%s: %+v, %v, want %+v", name, got, err, rd.want)
+			}
 		}
-		failOn(t, db, "query", "tasks")
-		if _, err := r.ListFileKeepers(context.Background(), raceUser, ids); !errors.Is(err, errInjected) {
-			t.Errorf("err = %v, want the read's failure", err)
+		for _, table := range []string{"messages", "tasks"} {
+			failOn(t, db, "query", table)
+			for name, rd := range reads {
+				if name == "stranded" && table == "messages" {
+					continue // it reads none
+				}
+				if _, err := rd.read(); !errors.Is(err, errInjected) {
+					t.Errorf("%s with %s unread: err = %v", name, table, err)
+				}
+			}
 		}
 	})
 }

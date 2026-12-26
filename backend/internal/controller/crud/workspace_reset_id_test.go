@@ -473,7 +473,8 @@ func TestDeletesClearTheFormerIDs(t *testing.T) {
 			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(2)).Return(nil, nil)
 			e.repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(files, nil)
 			e.repo.EXPECT().DeleteWorkspace(gomock.Any(), resetOldID, testUserID).Return(files, nil)
-			e.repo.EXPECT().ListFileKeepers(gomock.Any(), testUserID, []int64{2}).Return(nil, nil).Times(2)
+			expectNobodyNames(e.repo, 2)
+			expectNobodyNames(e.repo, 2)
 			e.repo.EXPECT().CountForks(gomock.Any(), resetOldID, testUserID).Return(int64(0), nil)
 
 			if _, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: resetOldID, TaskID: 2, UserID: testUserIDStr}); err != nil {
@@ -534,7 +535,7 @@ func TestDeleteTask_UnderFormerIDsOnlyItsOwnFiles(t *testing.T) {
 	repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil).AnyTimes()
 	repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(2)).Return(nil, nil)
 	repo.EXPECT().DeleteTask(gomock.Any(), resetOldID, int64(2), testUserID).Return(files2, nil)
-	repo.EXPECT().ListFileKeepers(gomock.Any(), testUserID, []int64{2}).Return(nil, nil)
+	expectNobodyNames(repo, 2)
 	repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), time.Time{}).Return([]model.WorkspaceIDReset{
 		{OldID: 7, NewID: resetOldID, UserID: testUserID}, {OldID: 8, NewID: 9, UserID: testUserID + 1}}, nil)
 

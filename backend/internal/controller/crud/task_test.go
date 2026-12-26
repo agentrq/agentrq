@@ -1503,7 +1503,7 @@ func TestDeleteTask_Success(t *testing.T) {
 	e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
 	e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(
 		[]model.TaskAttachment{{TaskID: 10, ID: "a1"}, {TaskID: 10, ID: "a2"}}, nil)
-	e.repo.EXPECT().ListFileKeepers(gomock.Any(), testUserID, []int64{10}).Return(nil, nil)
+	expectNobodyNames(e.repo, 10)
 	e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, "a1")).Return(nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, "a2")).Return(nil)
@@ -1514,25 +1514,47 @@ func TestDeleteTask_Success(t *testing.T) {
 	}
 }
 
+// expectNobodyNames has nothing left name the files kept under the tasks
+// owners.
+func expectNobodyNames(repo *mock_repo.MockRepository, owners ...int64) {
+	repo.EXPECT().ListTaskFiles(gomock.Any(), testUserID, owners).Return(nil, nil)
+	repo.EXPECT().ListRunFiles(gomock.Any(), testUserID, owners).Return(nil, nil)
+	repo.EXPECT().ListStrandedRunFiles(gomock.Any(), testUserID).Return(nil, nil)
+}
+
 // A schedule and its runs share the files kept flat from before each task had
 // its own: deleting one leaves them while another task names them, and the
-// last takes them. Nothing goes when that cannot be read.
+// last takes them. Nothing goes when that cannot be read, and nothing more is
+// read once every file is found named.
 func TestDeleteTask_AScheduleSharedFlatFile(t *testing.T) {
 	const task, schedule = int64(10), int64(9)
+	type read struct {
+		files []model.TaskAttachment
+		err   error
+	}
+	named := func(taskID, parentID int64) read {
+		return read{files: []model.TaskAttachment{{TaskID: taskID, ParentID: parentID, ID: "a1"}}}
+	}
+	other := read{files: []model.TaskAttachment{{TaskID: schedule, ID: "other"}}}
+	down := read{err: errors.New("down")}
 	for name, tc := range map[string]struct {
-		parent  int64
-		owners  []int64
-		keepers []model.TaskAttachment
-		err     error
-		kept    bool
+		parent int64
+		owners []int64
+		reads  []read // of the tasks, their runs, the stranded runs and the account
+		kept   bool
 	}{
-		"a run of a schedule that names it": {parent: schedule, owners: []int64{schedule, task}, keepers: []model.TaskAttachment{{TaskID: schedule, ID: "a1"}}, kept: true},
-		"a run beside another":              {parent: schedule, owners: []int64{schedule, task}, keepers: []model.TaskAttachment{{TaskID: 11, ParentID: schedule, ID: "a1"}}, kept: true},
-		"a schedule with a run":             {owners: []int64{task}, keepers: []model.TaskAttachment{{TaskID: 11, ParentID: task, ID: "a1"}}, kept: true},
+		"a run of a schedule that names it": {parent: schedule, owners: []int64{schedule, task}, reads: []read{named(schedule, 0)}, kept: true},
+		"a run beside another":              {parent: schedule, owners: []int64{schedule, task}, reads: []read{{}, named(11, schedule)}, kept: true},
+		"a schedule with a run":             {owners: []int64{task}, reads: []read{{}, named(11, task)}, kept: true},
+		"a schedule with a run of a run":    {owners: []int64{task}, reads: []read{{}, {}, named(12, 11)}, kept: true},
 		// A run's own message file, which its schedule never named.
-		"a run's own, the schedule staying": {parent: schedule, owners: []int64{schedule, task}, keepers: []model.TaskAttachment{{TaskID: schedule, ID: "other"}}},
-		"the last to name it":               {parent: schedule, owners: []int64{schedule, task}},
-		"unread":                            {owners: []int64{task}, err: errors.New("down"), kept: true},
+		"a run's own, the schedule staying": {parent: schedule, owners: []int64{schedule, task}, reads: []read{other, {}, {}, other}},
+		"the last to name it":               {parent: schedule, owners: []int64{schedule, task}, reads: []read{{}, {}, {}, {}}},
+		"an unrelated task names it":        {owners: []int64{task}, reads: []read{{}, {}, {}, named(50, 0)}, kept: true},
+		"the account unread":                {owners: []int64{task}, reads: []read{{}, {}, {}, down}, kept: true},
+		"the tasks unread":                  {owners: []int64{task}, reads: []read{down}, kept: true},
+		"the runs unread":                   {owners: []int64{task}, reads: []read{{}, down}, kept: true},
+		"the stranded runs unread":          {owners: []int64{task}, reads: []read{{}, {}, down}, kept: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			flat, err := storage.New(t.TempDir())
@@ -1554,8 +1576,19 @@ func TestDeleteTask_AScheduleSharedFlatFile(t *testing.T) {
 			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, task).Return(nil, nil)
 			e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), task, testUserID).Return(
 				[]model.TaskAttachment{{TaskID: task, ParentID: tc.parent, ID: "a1"}}, nil)
-			e.repo.EXPECT().ListFileKeepers(gomock.Any(), testUserID, tc.owners).Return(tc.keepers, tc.err)
-			if tc.err == nil {
+			for i, r := range tc.reads {
+				switch i {
+				case 0:
+					e.repo.EXPECT().ListTaskFiles(gomock.Any(), testUserID, tc.owners).Return(r.files, r.err)
+				case 1:
+					e.repo.EXPECT().ListRunFiles(gomock.Any(), testUserID, tc.owners).Return(r.files, r.err)
+				case 2:
+					e.repo.EXPECT().ListStrandedRunFiles(gomock.Any(), testUserID).Return(r.files, r.err)
+				case 3:
+					e.repo.EXPECT().ListAccountFiles(gomock.Any(), testUserID).Return(r.files, r.err)
+				}
+			}
+			if !tc.kept {
 				e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
 			}
 
@@ -1566,6 +1599,49 @@ func TestDeleteTask_AScheduleSharedFlatFile(t *testing.T) {
 				t.Errorf("the flat file kept: %v, want %v", err == nil, tc.kept)
 			}
 		})
+	}
+}
+
+// A message whose write failed may have been stored all the same, when the
+// failure came as the database committed: its file goes only once its task is
+// known to be gone.
+func TestAFailedMessagesFile(t *testing.T) {
+	lost := errors.New("connection lost while committing")
+	atts := func() []entity.Attachment {
+		return []entity.Attachment{{Filename: "a.txt", MimeType: "text/plain", Data: "aGk="}}
+	}
+	for name, tc := range map[string]struct {
+		check error
+		gone  bool
+	}{
+		"the task is there": {},
+		"unknown":           {check: errors.New("down")},
+		"the task is gone":  {check: base.ErrNotFound, gone: true},
+	} {
+		for _, respond := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/respond=%v", name, respond), func(t *testing.T) {
+				e := newTestController(t)
+				e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil).AnyTimes()
+				e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing"}, nil).AnyTimes()
+				e.idgen.EXPECT().NextID().Return(int64(77)).AnyTimes()
+				e.storage.EXPECT().Save(storage.AttachmentKey(1, 10, monoflake.ID(77).String()), "aGk=").Return(nil)
+				e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(10), testUserID).Return(tc.check)
+				if tc.gone {
+					e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, monoflake.ID(77).String())).Return(nil)
+				}
+				var err error
+				if respond {
+					e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{}, lost)
+					_, err = e.controller.RespondToTask(context.Background(), entity.RespondToTaskRequest{WorkspaceID: 1, TaskID: 10, Action: "text", Text: "hi", Attachments: atts(), UserID: testUserIDStr})
+				} else {
+					e.repo.EXPECT().CreateMessage(gomock.Any(), gomock.Any()).Return(lost)
+					_, err = e.controller.ReplyToTask(context.Background(), entity.ReplyToTaskRequest{WorkspaceID: 1, TaskID: 10, Text: "hi", Attachments: atts(), UserID: testUserIDStr})
+				}
+				if !errors.Is(err, lost) {
+					t.Errorf("err = %v", err)
+				}
+			})
+		}
 	}
 }
 

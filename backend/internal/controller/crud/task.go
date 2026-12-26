@@ -669,17 +669,19 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	} else {
 		updated, err = c.repository.PostMessage(ctx, *msg, m, changed...)
 	}
-	if msg != nil && msg.ClientKey != "" && isUniqueConstraintErr(err) {
+	if msg != nil && isUniqueConstraintErr(err) {
+		unsave() // refused, so not stored
 		// The same message, sent twice at once: the other one is in. Asked,
 		// since another row of the transaction, an add-on's, may have clashed.
-		if sent, herr := c.repository.HasMessage(ctx, m.ID, msg.ClientKey); herr == nil && sent {
-			unsave()
-			return c.respondedAlready(ctx, req, heard, uid)
+		if msg.ClientKey != "" {
+			if sent, herr := c.repository.HasMessage(ctx, m.ID, msg.ClientKey); herr == nil && sent {
+				return c.respondedAlready(ctx, req, heard, uid)
+			}
 		}
+		return nil, err
 	}
 	if err != nil {
-		// The task may have gone since it was read: no message, so no file.
-		unsave()
+		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
 	}
 	if msg != nil {
@@ -1078,9 +1080,8 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		Attachments: datatypes.JSON(attsData),
 		Metadata:    metadataJSON,
 	}
-	// The task may have gone since it was read: no message, so no file.
 	if err := c.repository.CreateMessage(ctx, msg); err != nil {
-		unsave()
+		c.unsaveIfTaskGone(ctx, req.TaskID, uid, req.Attachments, unsave)
 		return nil, err
 	}
 	t, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
@@ -1275,6 +1276,18 @@ func (c *controller) saveAttachments(workspaceID, taskID int64, atts []entity.At
 		for _, i := range stored {
 			_ = c.storage.Delete(storage.AttachmentKey(workspaceID, taskID, atts[i].ID))
 		}
+	}
+}
+
+// unsaveIfTaskGone removes the files of a message that failed to be stored
+// when its task is gone, which has no message then. Any other failure leaves
+// them: one that came as the database committed may have stored the message.
+func (c *controller) unsaveIfTaskGone(ctx context.Context, taskID, userID int64, atts []entity.Attachment, unsave func()) {
+	if len(atts) == 0 {
+		return
+	}
+	if err := c.repository.CheckTaskOwner(context.WithoutCancel(ctx), taskID, userID); errors.Is(err, base.ErrNotFound) {
+		unsave()
 	}
 }
 

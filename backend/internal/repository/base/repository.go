@@ -114,8 +114,12 @@ type Repository interface {
 	// UpdateTask writes only the columns of t it names, and UpdatedAt.
 	UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
 	DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) ([]model.TaskAttachment, error)
-	// ListFileKeepers reads what may still name the files kept under the tasks ids.
-	ListFileKeepers(ctx context.Context, userID int64, ids []int64) ([]model.TaskAttachment, error)
+	// These read who may still name a file: its task, the runs of it, the
+	// runs of a run, and, for one kept flat, any task of the account.
+	ListTaskFiles(ctx context.Context, userID int64, ids []int64) ([]model.TaskAttachment, error)
+	ListRunFiles(ctx context.Context, userID int64, parentIDs []int64) ([]model.TaskAttachment, error)
+	ListStrandedRunFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error)
+	ListAccountFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error)
 	CountFinishedTasks(ctx context.Context, userID int64, before time.Time) (int64, error)
 	ListFinishedTasks(ctx context.Context, userID int64, before time.Time, afterID int64, limit int) ([]model.Task, error)
 	DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) ([]model.TaskAttachment, error)

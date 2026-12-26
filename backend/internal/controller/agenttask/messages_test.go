@@ -7,6 +7,7 @@ package agenttask
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -127,8 +128,19 @@ func TestReply(t *testing.T) {
 		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(row("ongoing"), nil)
 		e.ids.EXPECT().NextID().Return(int64(8))
 		e.repo.EXPECT().CreateMessage(ctx, gomock.Any()).Return(errRepo)
+		e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(101), memUser).Return(nil)
 		if _, err := e.c.Reply(call, chatID, "x", nil, nil); err != errRepo {
 			t.Errorf("err = %v, want %v", err, errRepo)
+		}
+
+		// Its task gone, the message is stored for sure nowhere, and the
+		// error says so.
+		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(row("ongoing"), nil)
+		e.ids.EXPECT().NextID().Return(int64(9))
+		e.repo.EXPECT().CreateMessage(ctx, gomock.Any()).Return(errRepo)
+		e.repo.EXPECT().CheckTaskOwner(gomock.Any(), int64(101), memUser).Return(entity.ErrNotFound)
+		if _, err := e.c.Reply(call, chatID, "x", nil, nil); !errors.Is(err, entity.ErrNotFound) {
+			t.Errorf("err = %v, want %v", err, entity.ErrNotFound)
 		}
 		if len(*e.events) != 0 {
 			t.Errorf("published %v, want nothing", e.actions())

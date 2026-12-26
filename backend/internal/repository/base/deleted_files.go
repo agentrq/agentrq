@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -50,23 +51,79 @@ func appendFiles(out []model.TaskAttachment, taskID, parentID int64, column []by
 	return out
 }
 
-// keeperBatch is how many task ids one statement names: a whole workspace's
-// deletion has more than a statement may bind.
-const keeperBatch = 500
+// fileNamerBatch is how many task ids one statement names: a whole
+// workspace's deletion has more than a statement may bind.
+const fileNamerBatch = 500
 
-// ListFileKeepers reads what may still name the files kept under the tasks
-// ids: the attachments of those of them still there, and of the account's runs
-// of them, which name their schedule's files.
-func (r *repository) ListFileKeepers(ctx context.Context, userID int64, ids []int64) ([]model.TaskAttachment, error) {
-	var rows []model.Task
-	for batch := range slices.Chunk(ids, keeperBatch) {
-		var some []model.Task
-		if err := r.conn(ctx).Select("id", "parent_id", "attachments").
-			Where("user_id = ? AND (id IN ? OR parent_id IN ?) AND attachments IS NOT NULL", userID, batch, batch).
-			Find(&some).Error; err != nil {
+// ListTaskFiles reads the files that the account's tasks ids, and their
+// messages, name.
+func (r *repository) ListTaskFiles(ctx context.Context, userID int64, ids []int64) ([]model.TaskAttachment, error) {
+	return r.listFilesIn(ctx, userID, ids, func(q *gorm.DB, some []int64) *gorm.DB { return q.Where("tasks.id IN ?", some) })
+}
+
+// ListRunFiles is ListTaskFiles for the tasks under parentIDs: a schedule's
+// runs name its files.
+func (r *repository) ListRunFiles(ctx context.Context, userID int64, parentIDs []int64) ([]model.TaskAttachment, error) {
+	return r.listFilesIn(ctx, userID, parentIDs, func(q *gorm.DB, some []int64) *gorm.DB { return q.Where("tasks.parent_id IN ?", some) })
+}
+
+// ListAccountFiles is ListTaskFiles for every task of the account.
+func (r *repository) ListAccountFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error) {
+	return r.listFiles(ctx, userID, func(q *gorm.DB) *gorm.DB { return q })
+}
+
+func (r *repository) listFilesIn(ctx context.Context, userID int64, ids []int64, of func(q *gorm.DB, some []int64) *gorm.DB) ([]model.TaskAttachment, error) {
+	var out []model.TaskAttachment
+	for batch := range slices.Chunk(ids, fileNamerBatch) {
+		files, err := r.listFiles(ctx, userID, func(q *gorm.DB) *gorm.DB { return of(q, batch) })
+		if err != nil {
 			return nil, err
 		}
-		rows = append(rows, some...)
+		out = append(out, files...)
 	}
-	return namedFiles(rows, nil), nil
+	return out, nil
+}
+
+// fileRow is an attachments column, and the task it is read for.
+type fileRow struct {
+	TaskID, ParentID int64
+	Attachments      []byte
+}
+
+func (r *repository) listFiles(ctx context.Context, userID int64, of func(*gorm.DB) *gorm.DB) ([]model.TaskAttachment, error) {
+	var ofTasks, ofMessages []fileRow
+	if err := of(r.conn(ctx).Model(&model.Task{}).Select("id AS task_id, parent_id, attachments").
+		Where("user_id = ? AND attachments IS NOT NULL", userID)).
+		Find(&ofTasks).Error; err != nil {
+		return nil, err
+	}
+	if err := of(r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, tasks.parent_id, messages.attachments").
+		Joins("JOIN tasks ON tasks.id = messages.task_id").
+		Where("tasks.user_id = ? AND messages.attachments IS NOT NULL", userID)).
+		Find(&ofMessages).Error; err != nil {
+		return nil, err
+	}
+	return filesOf(append(ofTasks, ofMessages...)), nil
+}
+
+func filesOf(rows []fileRow) []model.TaskAttachment {
+	var out []model.TaskAttachment
+	for _, rw := range rows {
+		out = appendFiles(out, rw.TaskID, rw.ParentID, rw.Attachments)
+	}
+	return out
+}
+
+// ListStrandedRunFiles reads the files that the account's tasks whose parent
+// is gone name. A run made a schedule itself hands its own schedule's files
+// on, so with both gone only this finds who still names them.
+func (r *repository) ListStrandedRunFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error) {
+	var rows []fileRow
+	if err := r.conn(ctx).Model(&model.Task{}).Select("id AS task_id, parent_id, attachments").
+		Where("user_id = ? AND parent_id <> 0 AND attachments IS NOT NULL", userID).
+		Where("NOT EXISTS (SELECT 1 FROM tasks AS parents WHERE parents.id = tasks.parent_id)").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return filesOf(rows), nil
 }
