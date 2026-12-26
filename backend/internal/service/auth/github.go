@@ -37,9 +37,10 @@ func (s *githubService) GetAuthURL(state, callbackURL string) string {
 }
 
 func (s *githubService) Exchange(ctx context.Context, code, callbackURL string) (*User, error) {
+	ctx = providerContext(ctx)
 	token, err := s.config.Exchange(ctx, code, backTo(callbackURL)...)
 	if err != nil {
-		return nil, fmt.Errorf("github oauth exchange: %w", err)
+		return nil, fmt.Errorf("github oauth exchange: %w", providerError(err))
 	}
 
 	client := s.config.Client(ctx, token)
@@ -61,7 +62,7 @@ func (s *githubService) Exchange(ctx context.Context, code, callbackURL string) 
 func (s *githubService) fetchUser(client *http.Client) (*User, error) {
 	resp, err := client.Get("https://api.github.com/user")
 	if err != nil {
-		return nil, fmt.Errorf("github get user: %w", err)
+		return nil, fmt.Errorf("github get user: %w", providerError(err))
 	}
 	defer resp.Body.Close()
 
@@ -77,7 +78,7 @@ func (s *githubService) fetchUser(client *http.Client) (*User, error) {
 		AvatarURL string `json:"avatar_url"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&gh); err != nil {
-		return nil, fmt.Errorf("github decode user: %w", err)
+		return nil, fmt.Errorf("github decode user: %w", providerError(err))
 	}
 
 	name := gh.Name
@@ -100,7 +101,7 @@ func (s *githubService) fetchUser(client *http.Client) (*User, error) {
 func (s *githubService) fetchVerifiedEmail(client *http.Client, profileEmail string) (string, error) {
 	resp, err := client.Get("https://api.github.com/user/emails")
 	if err != nil {
-		return "", fmt.Errorf("github get emails: %w", err)
+		return "", fmt.Errorf("github get emails: %w", providerError(err))
 	}
 	defer resp.Body.Close()
 
@@ -114,7 +115,7 @@ func (s *githubService) fetchVerifiedEmail(client *http.Client, profileEmail str
 		Verified bool   `json:"verified"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&emails); err != nil {
-		return "", fmt.Errorf("github decode emails: %w", err)
+		return "", fmt.Errorf("github decode emails: %w", providerError(err))
 	}
 
 	var primary, first string

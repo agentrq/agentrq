@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // privateGitHub serves a private repository the way GitHub does: through the
@@ -121,5 +123,19 @@ func TestFetch_PrivateRepositoryChosenFileByFile(t *testing.T) {
 	}
 	if len(res.Skills) != 1 || len(res.Skills[0].Files) != 2 || string(res.Skills[0].Files[1].Content) != "spaced" {
 		t.Fatalf("got %+v", res.Skills)
+	}
+}
+
+// The token is kept on a redirect to the same host, so one to plain http is
+// not followed.
+func TestImportRedirectToPlainHTTPIsRefused(t *testing.T) {
+	srv := httptest.NewTLSServer(http.RedirectHandler("http://gitlab.invalid/", http.StatusFound))
+	defer srv.Close()
+	s := New("").(*service)
+	// The client New made, trusting the test server.
+	s.apiBase, s.token, s.client.Transport = srv.URL, "t0ken", srv.Client().Transport
+
+	if _, err := s.get(context.Background(), srv.URL+"/repos/o/r", ""); !errors.Is(err, auth.ErrPlainHTTPRedirect) {
+		t.Errorf("err = %v", err)
 	}
 }

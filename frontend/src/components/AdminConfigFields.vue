@@ -83,7 +83,11 @@
           </div>
 
           <div v-if="typeof fields[key] === 'boolean'" class="@xl:pt-0.5">
-            <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="help(key) ? helpId(key) : undefined" />
+            <ToggleSwitch v-if="!byEnv(key)" :id="inputId(key)" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="help(key) ? helpId(key) : undefined" />
+            <template v-else>
+              <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" :model-value="true" disabled :aria-describedby="[help(key) && helpId(key), `${helpId(key)}-env`].filter(Boolean).join(' ')" />
+              <p :id="`${helpId(key)}-env`" data-test="config-by-env" class="mt-1.5 text-xs/5 text-gray-500 dark:text-zinc-400">Set by <code class="font-mono break-all">{{ enabledEnv }}</code></p>
+            </template>
           </div>
 
           <div v-else class="flex min-w-0 gap-2 self-start">
@@ -123,7 +127,7 @@
         <p class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ s.help }}</p>
         <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6"
           :class="off && 'opacity-60'">
-          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :taken-over="takenOver" />
+          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" :taken-over="takenOver" :enabled-env="enabledEnv" />
         </div>
       </fieldset>
     </div>
@@ -163,7 +167,13 @@ const props = defineProps({
   only: { type: Array, default: null },
   // The block's settings an add-on that is on has taken over.
   takenOver: { type: Array, default: () => [] },
+  // The env var that turned the block's add-on on when the server started: its
+  // switch is shown on and can't be changed, whatever is stored.
+  enabledEnv: { type: String, default: '' },
 })
+
+/** The block's own switch, while an env var holds it on. */
+const byEnv = (key) => key === 'enabled' && !!props.enabledEnv
 
 // The secret fields shown in the clear, by path, so a tab's are its own.
 const revealed = reactive(new Set())
@@ -230,7 +240,7 @@ const SECTIONS = adminConfig().sections
 
 const sectioned = computed(() => (props.only ? null : SECTIONS[props.path]))
 const sections = computed(() => sectioned.value?.sections.filter((s) => s.keys.some((k) => k in props.fields)) ?? [])
-const off = computed(() => (sections.value.length && props.fields.enabled === false ? sectioned.value.off : ''))
+const off = computed(() => (sections.value.length && props.fields.enabled === false && !props.enabledEnv ? sectioned.value.off : ''))
 
 const orderedKeys = computed(() => {
   if (props.only) return props.only.filter((k) => k in props.fields)

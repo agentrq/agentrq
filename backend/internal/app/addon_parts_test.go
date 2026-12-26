@@ -328,7 +328,7 @@ func TestCheckAddOnParts(t *testing.T) {
 	withAddOns(t, addon.AddOn{Name: "clash", Block: "clash", Build: func(addon.Host) (addon.Parts, error) {
 		return addon.Parts{WorkspaceTools: []addon.Tool{probeTool("task")}}, nil
 	}})
-	if _, err := buildAddOns(svc, noHost); err == nil || !strings.Contains(err.Error(), "own task tool") {
+	if _, _, err := buildAddOns(svc, noHost); err == nil || !strings.Contains(err.Error(), "own task tool") {
 		t.Errorf("a clashing add-on was built: %v", err)
 	}
 }

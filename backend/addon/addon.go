@@ -54,6 +54,10 @@ type AddOn struct {
 	// whose name holds secret, password, token, privateKey or apiKey: name a
 	// secret so.
 	Defaults []byte
+	// EnabledEnv names an env var, such as AGENTRQ_NOTES_ENABLED, that true at
+	// start has the add-on on whatever is stored, which stays. Defaults may not
+	// fill enabled in from a variable: stored, it would outlive this one.
+	EnabledEnv string
 	// Adopts are the settings the add-on takes over from other blocks. Until
 	// the server has run with the add-on on, its block follows them, but for
 	// one an admin has changed there; from then on its block is its own. Of a
@@ -502,6 +506,7 @@ const ErrDependencyOff err = "an add-on it needs is off"
 
 var (
 	namePattern      = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)
+	envPattern       = regexp.MustCompile(`^AGENTRQ(_[A-Z0-9]+)+$`)
 	telemetryPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
 )
 
@@ -576,6 +581,9 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s's defaults turn it on: an admin does that", a.Name)
 		}
 	}
+	if err := checkEnabledEnv(a, def); err != nil {
+		return err
+	}
 	if err := checkAdopts(a, def); err != nil {
 		return err
 	}
@@ -618,6 +626,21 @@ func check(a AddOn, before []AddOn) error {
 		if !strings.HasPrefix(s.Table, prefix) || len(s.Table) == len(prefix) {
 			return fmt.Errorf("%s's table %s does not start with %s", a.Name, s.Table, prefix)
 		}
+	}
+	return nil
+}
+
+// checkEnabledEnv refuses an EnabledEnv that names no variable of the
+// server's, or whose value def, the add-on's Defaults, would store.
+func checkEnabledEnv(a AddOn, def map[string]any) error {
+	if a.EnabledEnv == "" {
+		return nil
+	}
+	if !envPattern.MatchString(a.EnabledEnv) {
+		return fmt.Errorf("%s is turned on by %q, which is not a variable's name: AGENTRQ_ and upper case letters, digits and underscores", a.Name, a.EnabledEnv)
+	}
+	if on, ok := def["enabled"]; ok && on != false {
+		return fmt.Errorf("%s is turned on by %s, so its defaults' enabled must be false, not %v", a.Name, a.EnabledEnv, on)
 	}
 	return nil
 }

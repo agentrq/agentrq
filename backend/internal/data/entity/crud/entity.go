@@ -404,6 +404,7 @@ type (
 		ParentID              int64
 		SortOrder             float64
 		AllowAllCommands      bool
+		GivenBackAt           *time.Time
 		ClearContext          bool
 		EventID               int64
 		WorkflowID            int64

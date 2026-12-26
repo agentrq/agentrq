@@ -550,10 +550,11 @@ func New(cfg Config) (*App, error) {
 		accounts: kept.Store,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
-	addOns, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
+	addOns, addOnsOff, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
 	if err != nil {
 		return nil, err
 	}
+	addOnsBuilt(cfg.AppConfig, addOnsOff)
 	if err := chooseAccounts(appCtx, db, kept, addOnAccounts(addOns)); err != nil {
 		return nil, err
 	}

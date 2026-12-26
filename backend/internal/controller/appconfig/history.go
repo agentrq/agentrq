@@ -16,7 +16,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
 const (
@@ -133,6 +132,9 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 			current, _ = decodeObject(val)
 		}
 		c.rollBackAdoptions(state, then, was, raw, key, old, current)
+		if c.enabledEnv(key) != "" {
+			delete(old, "enabled") // as a save: the env var holds it on
+		}
 		// As at a start: a setting added since that version keeps its value,
 		// and one the server no longer reads stays as it is, unread.
 		block := reconcile(old, reconcile(current, yaml))
@@ -149,7 +151,9 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 	if len(changed) == 0 {
 		return nil, &entity.AppConfigurationError{Message: errSameAsCurrent.Error()}
 	}
-	next, err := config.Overlay(c.base, stored)
+	// A held add-on is not checked as on, as a save of its block is: a rollback
+	// undoes other settings too, and must not fail for it.
+	next, err := c.overlay(stored)
 	if err == nil {
 		err = c.check(next)
 	}

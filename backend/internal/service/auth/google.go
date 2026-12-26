@@ -38,15 +38,16 @@ func (s *googleService) GetAuthURL(state, callbackURL string) string {
 }
 
 func (s *googleService) Exchange(ctx context.Context, code, callbackURL string) (*User, error) {
+	ctx = providerContext(ctx)
 	token, err := s.config.Exchange(ctx, code, backTo(callbackURL)...)
 	if err != nil {
-		return nil, fmt.Errorf("google oauth exchange: %w", err)
+		return nil, fmt.Errorf("google oauth exchange: %w", providerError(err))
 	}
 
 	client := s.config.Client(ctx, token)
 	resp, err := client.Get("https://www.googleapis.com/oauth2/v2/userinfo")
 	if err != nil {
-		return nil, fmt.Errorf("google get userinfo: %w", err)
+		return nil, fmt.Errorf("google get userinfo: %w", providerError(err))
 	}
 	defer resp.Body.Close()
 
@@ -59,7 +60,7 @@ func (s *googleService) Exchange(ctx context.Context, code, callbackURL string) 
 		VerifiedEmail bool `json:"verified_email"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-		return nil, fmt.Errorf("google decode userinfo: %w", err)
+		return nil, fmt.Errorf("google decode userinfo: %w", providerError(err))
 	}
 	// Accounts are matched by email: an address Google has not verified
 	// must not sign anyone in.
