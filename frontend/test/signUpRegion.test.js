@@ -411,18 +411,18 @@ describe('the sign-in providers', () => {
     expect(google(await open('/login', {})).length).toBe(1)
   })
 
-  it('hides the server\'s own Google button while root login is on, and not an add-on\'s', async () => {
+  it('keeps Google beside the root token form, but for a server that says nothing of Google', async () => {
     const google = (el) => providers(el).filter((h) => h.includes('/auth/google/')).length
     for (const [config, buttons] of [
+      [{ rootLoginEnabled: true, googleLoginEnabled: true }, 1],
+      [{ rootLoginEnabled: true, googleLoginEnabled: false }, 0],
+      // An older server, as the desktop app may talk to.
       [{ rootLoginEnabled: true }, 0],
-      [{ rootLoginEnabled: true, addOnSignIn: false }, 0],
-      [{ rootLoginEnabled: true, addOnSignIn: true }, 1],
-      [{ rootLoginEnabled: false, addOnSignIn: true }, 1],
+      [{ rootLoginEnabled: false }, 1],
     ]) {
-      expect(google(await open('/login', { googleLoginEnabled: true, ...config }))).toBe(buttons)
+      expect(google(await open('/login', config))).toBe(buttons)
       app.unmount()
     }
-    expect(google(await open('/login', { googleLoginEnabled: false, rootLoginEnabled: true, addOnSignIn: true }))).toBe(0)
   })
 
   it('leads back once the server could not tell who is signed in', async () => {

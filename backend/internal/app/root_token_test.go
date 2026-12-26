@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,9 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
 // forgedAdmin is a superadmin's session as anybody who knows the root token
@@ -83,38 +87,152 @@ func TestTheRootTokenOpensNothingUntilItIsTheOperatorsOwn(t *testing.T) {
 	}
 }
 
-// The start log says it once, on whatever kind of token, and never which one.
-// The start stops right after, as in TestTheAppWarnsThatSignInMoves.
-func TestTheAppSaysTheRootTokenClosesTheAdminPages(t *testing.T) {
-	for token, want := range map[string]int{"": 1, "agentrq": 1, testRootToken: 0} {
-		t.Run(token, func(t *testing.T) {
-			withAddOns(t, signInAddOn())
-			cfg := testConfig(t, func(cfg *Config) {
-				cfg.InTest = true // keeps the logger the test set
-				cfg.Auth.RootAccessToken = token
-			})
-			if err := os.WriteFile(filepath.Join(cfg.Storage.StorageDir, addOnFilesDir), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			log := captureLog(t)
-			if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "add-on teams files") {
-				t.Fatalf("New = %v, want it stopped at the add-on files", err)
-			}
-			line := `{"level":"error","message":"The admin pages and root sign-in are closed until AGENTRQ_AUTH_ROOT_ACCESS_TOKEN is set to a value of your own. Make one with: openssl rand -hex 24"}` + "\n"
-			if got := strings.Count(log.String(), line); got != want {
-				t.Errorf("logged %d times, want %d: %s", got, want, log)
-			}
-		})
+// signInState is the server with a sign-in add-on in one of its states, and
+// what turns it on.
+type signInState struct {
+	name string
+	// running is the add-on signing people in: rootLoginEnabled counts then.
+	running bool
+	addOns  []addon.AddOn
+	on      bool
+}
+
+func signInStates() []signInState {
+	sso := func(build func(addon.Host) (addon.Parts, error)) []addon.AddOn {
+		return []addon.AddOn{{Name: "sso", Block: "sso", SignsIn: true, Build: build}}
+	}
+	running := sso(func(addon.Host) (addon.Parts, error) { return addon.Parts{Authn: wholeAuthn()}, nil })
+	return []signInState{
+		{name: "no add-on"},
+		{name: "the add-on off", addOns: running},
+		{name: "the add-on on but not running", on: true, addOns: sso(func(addon.Host) (addon.Parts, error) {
+			return addon.Parts{}, addon.ErrDependencyOff
+		})},
+		{name: "the add-on running", on: true, running: true, addOns: running},
 	}
 }
 
-// Nothing is closed, and nothing said, for a root sign-in that is simply off.
-func TestARootSignInThatIsOffIsNotClosed(t *testing.T) {
-	a := newTestApp(t, func(cfg *Config) { cfg.Auth.RootLoginEnabled = false })
-	rec := httptest.NewRecorder()
-	a.server.(http.Handler).ServeHTTP(rec, httptest.NewRequest("GET", "http://localhost/api/v1/auth/config", nil))
-	if body := rec.Body.String(); !strings.Contains(body, `"rootLoginEnabled":false`) || strings.Contains(body, "rootLoginClosed") {
-		t.Errorf("the sign-in config is %s", body)
+func (s signInState) configure(t *testing.T) func(*Config) {
+	return func(cfg *Config) {
+		if !s.on {
+			return
+		}
+		svc, err := config.Overlay(cfg.ConfigSvc, map[string][]byte{"sso": []byte("enabled: true\n")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConfigSvc = svc
+	}
+}
+
+// Root sign-in is on whatever rootLoginEnabled says, unless an add-on is
+// signing people in; and no token but the operator's own ever opens it.
+func TestRootSignInIsOnUnlessAnAddOnSignsPeopleIn(t *testing.T) {
+	for _, state := range signInStates() {
+		for _, enabled := range []bool{true, false} {
+			for _, token := range []string{testRootToken, "", "agentrq", "CHANGE-ME-ROOT-TOKEN"} {
+				t.Run(fmt.Sprintf("%s, enabled %v, token %q", state.name, enabled, token), func(t *testing.T) {
+					withAddOns(t, state.addOns...)
+					a := newTestApp(t, state.configure(t), func(cfg *Config) {
+						cfg.Auth.RootAccessToken, cfg.Auth.RootLoginEnabled = token, enabled
+					})
+					send := func(req *http.Request) *httptest.ResponseRecorder {
+						rec := httptest.NewRecorder()
+						a.server.(http.Handler).ServeHTTP(rec, req)
+						return rec
+					}
+					on, own := !state.running || enabled, token == testRootToken
+
+					var config map[string]any
+					body := send(httptest.NewRequest("GET", "http://localhost/api/v1/auth/config", nil)).Body.Bytes()
+					if err := json.Unmarshal(body, &config); err != nil {
+						t.Fatal(err)
+					}
+					_, closed := config["rootLoginClosed"]
+					if config["rootLoginEnabled"] != (on && own) || closed != (on && !own) {
+						t.Errorf("the sign-in config is %s", body)
+					}
+
+					sent, _ := json.Marshal(map[string]string{"rootToken": token})
+					req := httptest.NewRequest("POST", "http://localhost/api/v1/auth/root/login", strings.NewReader(string(sent)))
+					req.Header.Set("Content-Type", "application/json")
+					res := send(req)
+					want := http.StatusForbidden
+					if on {
+						want = map[bool]int{true: http.StatusOK, false: http.StatusUnauthorized}[own]
+					}
+					if res.Code != want {
+						t.Fatalf("root sign-in: %d %s, want %d", res.Code, res.Body, want)
+					}
+					if want != http.StatusOK {
+						if cookies := res.Result().Cookies(); len(cookies) != 0 {
+							t.Errorf("a refused sign-in set %v", cookies)
+						}
+						return
+					}
+					user := httptest.NewRequest("GET", "http://localhost/api/v1/auth/user", nil)
+					for _, c := range res.Result().Cookies() {
+						if c.Value != "" {
+							user.AddCookie(c)
+						}
+					}
+					if got := send(user); got.Code != http.StatusOK {
+						t.Errorf("root's session: %d %s", got.Code, got.Body)
+					}
+				})
+			}
+		}
+	}
+}
+
+const (
+	nobodyLine = "Nobody can sign in: AGENTRQ_AUTH_ROOT_ACCESS_TOKEN is not set, or is a public example. Set it to a secret (openssl rand -hex 24) and restart."
+	closedLine = "The admin pages and root sign-in are closed until AGENTRQ_AUTH_ROOT_ACCESS_TOKEN is set to a value of your own. Make one with: openssl rand -hex 24"
+)
+
+// The start log says it once, never which token, and that nobody can sign in
+// only when nobody can. The start stops right after, as in
+// TestTheAppWarnsThatSignInMoves.
+func TestTheAppSaysWhatAnUnusableRootTokenCloses(t *testing.T) {
+	for _, state := range signInStates() {
+		for _, provider := range []string{"", "a-client-id"} {
+			for _, token := range []string{"", "agentrq", testRootToken} {
+				t.Run(fmt.Sprintf("%s, google %q, token %q", state.name, provider, token), func(t *testing.T) {
+					withAddOns(t, state.addOns...)
+					cfg := testConfig(t, state.configure(t), func(cfg *Config) {
+						cfg.InTest = true // keeps the logger the test set
+						cfg.Auth.RootAccessToken = token
+						cfg.Auth.Google.ClientID = provider
+					})
+					if err := os.WriteFile(filepath.Join(cfg.Storage.StorageDir, addOnFilesDir), nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+					log := captureLog(t)
+					if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "add-on teams files") {
+						t.Fatalf("New = %v, want it stopped at the add-on files", err)
+					}
+					want := ""
+					// The server's own provider is not served once an add-on
+					// is on to sign people in.
+					switch {
+					case token == testRootToken:
+					case state.running || provider != "" && !state.on:
+						want = closedLine
+					default:
+						want = nobodyLine
+					}
+					for _, line := range []string{nobodyLine, closedLine} {
+						n := 0
+						if line == want {
+							n = 1
+						}
+						if got := strings.Count(log.String(), `{"level":"error","message":"`+line+`"}`+"\n"); got != n {
+							t.Errorf("%q logged %d times, want %d: %s", line, got, n, log)
+						}
+					}
+				})
+			}
+		}
 	}
 }
 

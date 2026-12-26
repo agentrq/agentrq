@@ -450,8 +450,9 @@ func TestOnlyASessionIsRead(t *testing.T) {
 	})
 }
 
-// Root signs in with its token whatever an add-on does, as long as root login
-// is on, and the add-on is not asked about root's session.
+// Root signs in with its token whatever an add-on does: always without one, and
+// as long as root login is on with one. The add-on is not asked about root's
+// session.
 func TestRootLoginStaysTheServers(t *testing.T) {
 	login := func(t *testing.T, s *Server, sent string) (int, *http.Client) {
 		b := s.Browser()
@@ -501,8 +502,12 @@ func TestRootLoginStaysTheServers(t *testing.T) {
 		})
 		t.Run(name+", off", func(t *testing.T) {
 			s, _ := start(t, "false")
-			if status, b := login(t, s, rootSignIn); status != http.StatusForbidden || session(b) != "" {
-				t.Errorf("root login while off: %d", status)
+			want := http.StatusOK
+			if name == "with the add-on" {
+				want = http.StatusForbidden
+			}
+			if status, b := login(t, s, rootSignIn); status != want || (session(b) != "") != (want == http.StatusOK) {
+				t.Errorf("root login with it turned off: %d, want %d", status, want)
 			}
 		})
 	}
@@ -888,11 +893,12 @@ func mailbox(t *testing.T) (mails <-chan string, port int) {
 }
 
 // While the add-on that signs people in is on but unlicensed, the server's own
-// providers do not come back: only root is let in.
+// providers do not come back: only root is let in, whatever rootLoginEnabled
+// says.
 func TestAnUnlicensedSignInAddOnLetsRootInAlone(t *testing.T) {
 	sso := (&signer{unlicensed: true}).addOn()
 	s := Start(t, Options{AddOns: []addon.AddOn{sso}, Config: map[string]string{
-		"auth": "github: {clientId: own-id, clientSecret: own-secret}\nrootAccessToken: " + rootToken + "\nrootLoginEnabled: true",
+		"auth": "github: {clientId: own-id, clientSecret: own-secret}\nrootAccessToken: " + rootToken + "\nrootLoginEnabled: false",
 	}})
 	s.AddUser(alice, "Alice")
 	if status, text := s.Call(alice, http.MethodGet, "/auth/user", ""); status != http.StatusServiceUnavailable {

@@ -89,10 +89,11 @@ type (
 		BaseURL     string
 		// Deployment builds the MCP server URLs, and has the hosts a sign-in
 		// may always return to.
-		Deployment       hosts.Deployment
-		Domain           string
-		CookieSecure     bool
-		BasePath         string
+		Deployment   hosts.Deployment
+		Domain       string
+		CookieSecure bool
+		BasePath     string
+		// RootLoginEnabled counts only while an add-on signs people in.
 		RootLoginEnabled bool
 		RootToken        string
 		// RedirectDomains are the hosts besides BaseURL's a sign-in may return to.
@@ -248,7 +249,7 @@ func New(p Params) (Handler, error) {
 		domain:           p.Domain,
 		cookieSecure:     p.CookieSecure,
 		basePath:         p.BasePath,
-		rootLoginEnabled: p.RootLoginEnabled,
+		rootLoginEnabled: p.RootLoginEnabled || p.AddOnAuthn == nil || p.AddOnSignInOff,
 		rootToken:        ownRootToken(p.RootToken),
 		redirectDomains:  withOwnHosts(p.RedirectDomains, p.Deployment),
 		router:           p.Router,
@@ -705,7 +706,7 @@ func (h *handler) authConfig() fiber.Handler {
 			"githubLoginEnabled": page.GitHub,
 			"googleLoginEnabled": page.Google,
 			"oauth2Providers":    oauth2LoginViews(page.Providers),
-			// Root sign-in hides the server's own Google button, not an add-on's.
+			// Whether an add-on signs people in, running or not.
 			"addOnSignIn":    h.addOnAuthn != nil,
 			"addOnSignInOff": h.addOnSignInOff,
 			"basePath":       h.basePath,
