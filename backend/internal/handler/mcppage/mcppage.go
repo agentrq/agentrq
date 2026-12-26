@@ -95,7 +95,8 @@ func Serve(w http.ResponseWriter, t *template.Template, p Page) {
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Referrer-Policy", "no-referrer")
 	hdr.Set("Cache-Control", "no-cache")
-	hdr.Set("Vary", "Accept, Authorization")
+	// Added: the caller may vary the answer on more, as CORS does on Origin.
+	hdr.Add("Vary", "Accept, Authorization")
 	// The templates are fixed and the data plain strings, so it cannot fail.
 	_ = t.ExecuteTemplate(w, "page", p)
 }

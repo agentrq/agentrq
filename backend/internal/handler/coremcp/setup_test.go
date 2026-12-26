@@ -303,3 +303,16 @@ func checkMCPJSON(t *testing.T, page, name, endpoint string) {
 		t.Errorf(".mcp.json = %q, want %q", snippet, want)
 	}
 }
+
+func TestSetupPage_VariesOnTheOriginAsWell(t *testing.T) {
+	r := setupRequest(http.MethodGet, "mcp.agentrq.com", "/mcp")
+	r.Header.Set("Accept", "text/html")
+	r.Header.Set("Origin", "http://localhost:5173")
+	w := httptest.NewRecorder()
+	newSetupMux(t).ServeHTTP(w, r)
+
+	want := []string{"Origin", "Accept, Authorization"}
+	if got := w.Header().Values("Vary"); !slices.Equal(got, want) {
+		t.Errorf("Vary = %q, want %q", got, want)
+	}
+}
