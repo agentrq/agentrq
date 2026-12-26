@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/golang/mock/gomock"
@@ -63,6 +64,10 @@ func TestPublishAnswersForWhatItMade(t *testing.T) {
 			err := c.Publish(entity.EventPublishedPayload{EventID: 42})
 			if !errors.Is(err, tc.want) || !slices.Equal(made, tc.made) {
 				t.Errorf("err %v, made %v; want %v, %v", err, made, tc.want, tc.made)
+			}
+			// The log keeps why the tasks could not be stored.
+			if tc.store != nil && err != nil && !strings.Contains(err.Error(), errStore.Error()) {
+				t.Errorf("err %q leaves out its cause", err)
 			}
 		})
 	}
