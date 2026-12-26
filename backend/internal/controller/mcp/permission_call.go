@@ -48,8 +48,14 @@ const (
 	callReplaced         // its connection asked something else under its id
 )
 
-// lock waits for whoever has the call; false when gone closes first.
+// lock waits for whoever has the call; false when gone closes first. A call
+// nobody has is locked even then.
 func (c *permissionCall) lock(gone <-chan struct{}) bool {
+	select {
+	case c.busy <- struct{}{}:
+		return true
+	default:
+	}
 	select {
 	case c.busy <- struct{}{}:
 		return true

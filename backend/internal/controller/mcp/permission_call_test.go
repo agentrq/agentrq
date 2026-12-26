@@ -1,0 +1,539 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/mustafaturan/monoflake"
+)
+
+// cards is a workspace server over tasks 42 and 43 that keep their cards, and
+// connections that take answers.
+type cards struct {
+	ps  *WorkspaceServer
+	rec *approvalTelemetry
+
+	mu      sync.Mutex
+	msgs    map[int64][]entity.Message
+	posting func() // called as a card is posted
+	readErr error
+	postErr error
+}
+
+func newCards(t *testing.T, allowed ...string) *cards {
+	c := &cards{msgs: map[int64][]entity.Message{42: nil, 43: nil}}
+	c.ps, c.rec = approvalServer(t, allowed)
+	c.ps.sessionTasks = map[string]int64{"one": 42, "two": 42}
+	c.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.readErr != nil {
+			return entity.Task{}, c.readErr
+		}
+		msgs, ok := c.msgs[id]
+		if !ok {
+			return entity.Task{}, entity.ErrNotFound
+		}
+		return entity.Task{ID: id, Status: "ongoing", Messages: slices.Clone(msgs)}, nil
+	}
+	c.ps.reply = func(_ context.Context, chatID, _ string, _ []entity.Attachment, metadata any) (int64, error) {
+		if c.posting != nil {
+			c.posting()
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.postErr != nil {
+			return 0, c.postErr
+		}
+		task := monoflake.IDFromBase62(chatID).Int64()
+		id := int64(701 + len(c.msgs[42]) + len(c.msgs[43]))
+		raw, _ := json.Marshal(metadata)
+		c.msgs[task] = append(c.msgs[task], entity.Message{ID: id, Sender: "agent", CreatedAt: time.Now(), MetadataJSON: raw})
+		return id, nil
+	}
+	c.ps.updateMessageMetadata = func(_ context.Context, task, id int64, metadata any) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i, m := range c.msgs[task] {
+			if m.ID == id {
+				md := map[string]any{}
+				_ = json.Unmarshal(m.MetadataJSON, &md)
+				maps.Copy(md, metadata.(map[string]any))
+				c.msgs[task][i].MetadataJSON, _ = json.Marshal(md)
+			}
+		}
+		return nil
+	}
+	return c
+}
+
+// statuses is what the cards of a task say, oldest first.
+func (c *cards) statuses(task int64) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var all []string
+	for _, m := range c.msgs[task] {
+		all = append(all, cardOf(m).Status)
+	}
+	return strings.Join(all, " ")
+}
+
+func (c *cards) want(t *testing.T, task int64, statuses string) {
+	t.Helper()
+	if got := c.statuses(task); got != statuses {
+		t.Errorf("the cards of task %d say %q, want %q", task, got, statuses)
+	}
+}
+
+func bash(id, command string) agentlink.PermissionRequest {
+	return agentlink.PermissionRequest{RequestID: id, ToolName: "Bash", Description: "run", InputPreview: command}
+}
+
+func inTask(p agentlink.PermissionRequest, task int64) agentlink.PermissionRequest {
+	p.TaskID = monoflake.ID(task).String()
+	return p
+}
+
+func (c *cards) ask(session string, p agentlink.PermissionRequest) {
+	c.ps.relayPermissionRequest(context.Background(), session, p, clientIdentity{})
+}
+
+func wantSent(t *testing.T, l *fakeLink, want ...string) {
+	t.Helper()
+	if _, _, got := l.recorded(); !slices.Equal(got, want) {
+		t.Errorf("connection %s was sent %q, want %q", l.id, got, want)
+	}
+}
+
+func wantExpired(t *testing.T, err error) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "(expired)") {
+		t.Errorf("the answer returned %v, want it refused as expired", err)
+	}
+}
+
+// An agent that uses a request id for another call cannot tell the two answers
+// apart: the older card closes, and an answer to it reaches nobody.
+func TestAnotherCallUnderAnIDInUse(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	one := attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	c.ask("one", bash("r", "make"))
+	c.want(t, 42, "cancelled pending")
+
+	wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")))
+	wantSent(t, one)
+	if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 702, "deny")); err != nil {
+		t.Fatal(err)
+	}
+	wantSent(t, one, "r=deny")
+	c.want(t, 42, "cancelled deny")
+}
+
+// The other call may come while the first one's card is still being posted.
+func TestAnotherCallWhileTheFirstCardIsPosted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCards(t)
+		attachLink(c.ps, "one")
+		c.posting = func() {
+			c.posting = nil
+			go c.ask("one", bash("r", "make"))
+			synctest.Wait()
+		}
+		c.ask("one", bash("r", "ls"))
+		synctest.Wait()
+		c.want(t, 42, "cancelled pending")
+		if call := callNamed(c.ps, "r"); call == nil || call.p.InputPreview != "make" {
+			t.Errorf("open: %+v, want the later call alone", call)
+		}
+	})
+}
+
+// Two connections may use one id at once, for two calls or for two tasks: each
+// answer reaches the call of its card, and the id alone answers neither.
+func TestOneIDForTwoCalls(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		second agentlink.PermissionRequest
+		task   int64
+		card   int64
+	}{
+		"another command": {bash("r", "make"), 42, 702},
+		"another task":    {inTask(bash("r", "ls"), 43), 43, 702},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCards(t)
+			one, two := attachLink(c.ps, "one"), attachLink(c.ps, "two")
+			c.ask("one", bash("r", "ls"))
+			c.ask("two", tc.second)
+			err := c.ps.SendPermissionVerdict(ctx, byID(0, "r", "allow"))
+			if !errors.Is(err, ErrAnswerOnCard) {
+				t.Errorf("the id alone returned %v, want it refused", err)
+			}
+			wantSent(t, one)
+			wantSent(t, two)
+			if err := c.ps.SendPermissionVerdict(ctx, onCard(tc.task, tc.card, "allow")); err != nil {
+				t.Fatal(err)
+			}
+			wantSent(t, one)
+			wantSent(t, two, "r=allow")
+			if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "deny")); err != nil {
+				t.Fatal(err)
+			}
+			wantSent(t, one, "r=deny")
+		})
+	}
+}
+
+// A connection that takes over a call has only that one under its id.
+func TestAskedAgainWhereTheIDIsInUse(t *testing.T) {
+	c := newCards(t)
+	attachLink(c.ps, "one")
+	attachLink(c.ps, "two")
+	c.ask("one", bash("r", "ls"))
+	c.ask("two", bash("r", "make"))
+	c.ask("two", bash("r", "ls"))
+	c.want(t, 42, "pending cancelled")
+	if got := c.ps.askedBy("r"); got != "two" {
+		t.Errorf("the call waits on %q, want two", got)
+	}
+}
+
+// A client that names only the request id is heard while its task has one card
+// with it, answered ones counted: it may be answering one of those.
+func TestAnAnswerByRequestIDAlone(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	one := attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "r", "allow")); err != nil {
+		t.Fatal(err)
+	}
+	wantSent(t, one, "r=allow")
+
+	// Asked again after its answer: a new question, with a card of its own.
+	c.ask("one", bash("r", "ls"))
+	c.want(t, 42, "allow pending")
+	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "r", "allow")); !errors.Is(err, ErrAnswerOnCard) {
+		t.Errorf("the id alone returned %v, want it refused", err)
+	}
+	c.readErr = errNotTheRealThing
+	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "r", "allow")); !errors.Is(err, errNotTheRealThing) {
+		t.Errorf("with its task unreadable it returned %v, want the failure", err)
+	}
+	c.readErr = nil
+	wantSent(t, one, "r=allow")
+	c.want(t, 42, "allow pending")
+
+	wantExpired(t, c.ps.SendPermissionVerdict(ctx, byID(43, "r", "allow"))) // not that task's
+	wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(43, 702, "allow")))
+	if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 702, "deny")); err != nil {
+		t.Fatal(err)
+	}
+	wantSent(t, one, "r=allow", "r=deny")
+}
+
+// The cards are read once the one being posted is there: until then an old
+// answer would seem to be for it.
+func TestAnAnswerByRequestIDWhileACardIsPosted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		c := newCards(t)
+		one := attachLink(c.ps, "one")
+		c.ask("one", bash("r", "ls"))
+		var err error
+		c.posting = func() {
+			go func() { err = c.ps.SendPermissionVerdict(ctx, byID(42, "r", "allow")) }()
+			synctest.Wait()
+		}
+		c.ask("one", bash("r", "make"))
+		synctest.Wait()
+		if !errors.Is(err, ErrAnswerOnCard) {
+			t.Errorf("the answer returned %v, want it refused", err)
+		}
+		wantSent(t, one)
+		c.want(t, 42, "cancelled pending")
+	})
+}
+
+// A task that is gone, or whose cards cannot be read.
+func TestAnAnswerByRequestIDToATaskThatCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	one := attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	c.ps.SetTaskRow(func(context.Context, int64) (entity.Task, error) { return entity.Task{ID: 42}, nil })
+	c.readErr = errNotTheRealThing
+	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "r", "allow")); !errors.Is(err, errNotTheRealThing) {
+		t.Errorf("got %v, want the failure to read the cards", err)
+	}
+	wantSent(t, one)
+	c.readErr = entity.ErrNotFound
+	if err := c.ps.SendPermissionVerdict(ctx, byID(42, "r", "deny")); err != nil {
+		t.Errorf("got %v, want the agent of a deleted task answered", err)
+	}
+	wantSent(t, one, "r=deny")
+}
+
+// An extension answers as soon as it sees a card, which may be before the
+// server knows the card's id.
+func TestAnAnswerToACardJustPosted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCards(t)
+		one := attachLink(c.ps, "one")
+		var err error
+		c.posting = func() {
+			go func() { err = c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "deny")) }()
+			synctest.Wait()
+		}
+		c.ask("one", bash("r", "ls"))
+		synctest.Wait()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSent(t, one, "r=deny")
+		c.want(t, 42, "deny")
+	})
+}
+
+// A Stop waits for an answer on its way, and takes one kept for the agent with
+// it: the next call under that id is asked about.
+func TestStopLeavesNoAnswerBehind(t *testing.T) {
+	ctx := context.Background()
+	for name, stop := range map[string]func(*cards){
+		"after the delivery failed": func(c *cards) {
+			_ = c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow"))
+			c.ps.SendCancelNotification(ctx, 42)
+		},
+		"as it fails": func(c *cards) {
+			c.ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "one"}, during: func() bool {
+				go c.ps.SendCancelNotification(ctx, 42)
+				synctest.Wait()
+				return false
+			}})
+			_ = c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newCards(t)
+				c.ps.AttachAgentLink(&fakeLink{id: "stops", hasTask: map[int64]bool{42: true}})
+				c.ask("one", bash("r", "ls"))
+				stop(c)
+				synctest.Wait()
+				c.want(t, 42, "cancelled")
+				two := attachLink(c.ps, "two")
+				c.ask("two", bash("r", "ls"))
+				wantSent(t, two)
+				c.want(t, 42, "cancelled pending")
+			})
+		})
+	}
+}
+
+// Nor does an automatic allow, given a moment after its request, come after the
+// Stop.
+func TestStopBeforeAnAutomaticAllow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCards(t, "Bash")
+		one := attachLink(c.ps, "one")
+		one.hasTask = map[int64]bool{42: true}
+		rows := &recordedToolCalls{}
+		withToolCallRecording(c.ps, rows)
+		statuses := &toolCallStatuses{}
+		c.ps.updateToolCallStatus = statuses.update(nil)
+		c.ask("one", bash("r", "ls"))
+		c.ps.SendCancelNotification(context.Background(), 42)
+		settleAll()
+		wantSent(t, one)
+		if len(statuses.rows) != 1 || !strings.HasSuffix(statuses.rows[0], "=cancelled") {
+			t.Errorf("the call's row moved to %q, want cancelled", statuses.rows)
+		}
+	})
+}
+
+// A request asked again as it is being closed is a new question, not lost.
+func TestAskedAgainWhileItCloses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		c := newCards(t)
+		attachLink(c.ps, "one").hasTask = map[int64]bool{42: true}
+		two := attachLink(c.ps, "two")
+		c.ask("one", bash("r", "ls"))
+		mark := c.ps.updateMessageMetadata
+		c.ps.updateMessageMetadata = func(ctx context.Context, task, id int64, metadata any) error {
+			c.ps.updateMessageMetadata = mark
+			go c.ask("two", bash("r", "ls"))
+			synctest.Wait()
+			return mark(ctx, task, id, metadata)
+		}
+		c.ps.SendCancelNotification(ctx, 42)
+		synctest.Wait()
+		c.want(t, 42, "cancelled pending")
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 702, "allow")); err != nil {
+			t.Fatal(err)
+		}
+		wantSent(t, two, "r=allow")
+	})
+}
+
+// The connection an agent came back on may have no stream yet as the one it left
+// takes the answer: it gets it once its stream opens, and nobody is asked again.
+func TestAnswerTakenByTheConnectionLeft(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		c := newCards(t)
+		c.ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "one"}, during: func() bool {
+			go c.ask("two", bash("r", "ls"))
+			synctest.Wait()
+			return true
+		}})
+		c.ask("one", bash("r", "ls"))
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		c.want(t, 42, "allow")
+		two := attachLink(c.ps, "two")
+		c.ps.streamOpened(ctx, "two")
+		wantSent(t, two, "r=allow")
+		c.want(t, 42, "allow")
+		if callNamed(c.ps, "r") != nil {
+			t.Error("the answered call is still open")
+		}
+	})
+}
+
+// An MCP agent that asks twice on one connection has the answer that connection
+// took. A native one waits on each asking.
+func TestAskedAgainOnTheConnectionThatTookTheAnswer(t *testing.T) {
+	for id, want := range map[string][]string{"r": {"r=allow"}, "acp1:one:s:c": {"acp1:one:s:c=allow", "acp1:one:s:c=allow"}} {
+		t.Run(id, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newCards(t)
+				one := &fakeLink{id: "one"}
+				again := true
+				c.ps.AttachAgentLink(&raceLink{fakeLink: one, during: func() bool {
+					if !again {
+						return false // the later asking took the first answer
+					}
+					again = false
+					go c.ask("one", bash(id, "ls"))
+					synctest.Wait()
+					return true
+				}})
+				c.ask("one", bash(id, "ls"))
+				if err := c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow")); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				wantSent(t, one, want...)
+				c.want(t, 42, "allow")
+				if callNamed(c.ps, id) != nil {
+					t.Error("the answered call is still open")
+				}
+			})
+		})
+	}
+}
+
+// A server that knows nothing of a request finds its card in the task: asked
+// again after a restart, it goes on there.
+func TestAskedAgainAfterARestart(t *testing.T) {
+	ctx := context.Background()
+	before := newCards(t)
+	before.ask("one", bash("r", "ls"))
+	before.ask("two", bash("q", "ls"))
+
+	c := newCards(t)
+	c.msgs = before.msgs
+	three := attachLink(c.ps, "three")
+	c.ps.sessionTasks["three"] = 42
+	wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")))
+	c.ask("three", bash("r", "ls"))
+	c.want(t, 42, "pending pending")
+	if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err != nil {
+		t.Fatal(err)
+	}
+	wantSent(t, three, "r=allow")
+	c.want(t, 42, "allow pending")
+
+	c.ask("three", bash("q", "make")) // another command than that card's
+	c.want(t, 42, "allow pending pending")
+}
+
+// A request whose card could not be posted is asked about when it comes again.
+func TestAskedAgainWithNoCard(t *testing.T) {
+	c := newCards(t)
+	attachLink(c.ps, "one")
+	c.postErr = errNotTheRealThing
+	c.ask("one", bash("r", "ls"))
+	c.want(t, 42, "")
+	c.postErr = nil
+	c.ask("one", bash("r", "ls"))
+	c.want(t, 42, "pending")
+	c.ask("one", bash("r", "ls"))
+	c.want(t, 42, "pending")
+}
+
+// Who answered in Slack is written with the answer, so an answer that is refused
+// writes nobody's name on the card.
+func TestTheCardNamesWhoAnsweredInSlack(t *testing.T) {
+	ctx := context.Background()
+	c := newCards(t)
+	attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	click := func(user string) error {
+		v := onCard(42, 701, "allow")
+		v.SlackUserID, v.SlackUserName = user, "name of "+user
+		return c.ps.SendPermissionVerdict(ctx, v)
+	}
+	if err := click("U1"); err != nil {
+		t.Fatal(err)
+	}
+	wantExpired(t, click("U2"))
+	card := map[string]any{}
+	_ = json.Unmarshal(c.msgs[42][0].MetadataJSON, &card)
+	if card["status"] != "allow" || card["slack_user_id"] != "U1" || card["slack_user_name"] != "name of U1" || card["decided_in_slack"] != true {
+		t.Errorf("card %v, want it allowed by U1", card)
+	}
+}
+
+// Of two people who answer at once, the first counts, however long it takes to
+// reach the agent.
+func TestTwoAnswersAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		c := newCards(t)
+		one := &fakeLink{id: "one"}
+		var late error
+		c.ps.AttachAgentLink(&raceLink{fakeLink: one, during: func() bool {
+			go func() { late = c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "deny")) }()
+			synctest.Wait()
+			return true
+		}})
+		c.ask("one", bash("r", "ls"))
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		wantExpired(t, late)
+		wantSent(t, one, "r=allow")
+		c.want(t, 42, "allow")
+	})
+}

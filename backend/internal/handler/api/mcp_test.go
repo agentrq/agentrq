@@ -80,6 +80,7 @@ func (f *fakeMCPManager) Agents(workspaceID int64) []agentlink.AgentState { retu
 // does: no error from the notifications, and a StopOutcome that did nothing —
 // which `Acted()` reads as false.
 type fakeWorkspaceServer struct {
+	verdict          entity.PermissionVerdict
 	autoAllowedCalls int
 
 	modelID    string
@@ -204,7 +205,8 @@ func (f *fakeWorkspaceServer) PrepareTerminalForTask(ctx context.Context, taskID
 	f.clearContextWanted = clearContext
 }
 
-func (f *fakeWorkspaceServer) SendPermissionVerdictFrom(ctx context.Context, taskID int64, requestID, behavior, decidedBy string) error {
+func (f *fakeWorkspaceServer) SendPermissionVerdict(_ context.Context, v entity.PermissionVerdict) error {
+	f.verdict = v
 	return nil
 }
 

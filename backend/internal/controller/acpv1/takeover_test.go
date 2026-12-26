@@ -445,7 +445,7 @@ func TestTakenRequests(t *testing.T) {
 				t.Fatalf("looked for %+v and asked %+v; want the row it has, and no second card", rec.takenAsks, rec.permissions)
 			}
 		})
-		if !l.DeliverVerdict(context.Background(), "acp1:gone:old-1:c9", "allow") {
+		if !l.DeliverVerdict(context.Background(), openCard(rec), "allow") {
 			t.Fatal("the answer to the open card reached nobody")
 		}
 		if m := a.next(); !strings.Contains(string(m.Result), `"yes"`) {
@@ -622,4 +622,14 @@ func TestTaskIDOf(t *testing.T) {
 			t.Errorf("taskIDOf(%q) = %d, want %d", in, got, want)
 		}
 	}
+}
+
+// openCard is the request of the card rec has open, as the workspace holds it.
+func openCard(rec *recorder) agentlink.PermissionRequest {
+	var p agentlink.PermissionRequest
+	rec.read(func() {
+		p = rec.takenAsks[0]
+		p.RequestID = rec.openRequest
+	})
+	return p
 }

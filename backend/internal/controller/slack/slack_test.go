@@ -7,7 +7,6 @@ package slack
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,7 +26,6 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 	slackapi "github.com/slack-go/slack"
-	"gorm.io/datatypes"
 )
 
 // Thin stub for slacksvc.Service
@@ -89,15 +87,16 @@ func (m *mockCRUD) CheckWorkspaceAccess(ctx context.Context, id int64, userID st
 	return true, nil
 }
 
+// capturedVerdict is the last verdict mockMCP was sent.
+type capturedVerdict struct {
+	workspaceID int64
+	userID      string
+	entity.PermissionVerdict
+}
+
 type mockMCP struct {
-	capturedVerdict *struct {
-		workspaceID int64
-		userID      string
-		taskID      int64
-		requestID   string
-		behavior    string
-	}
-	pushed string
+	capturedVerdict *capturedVerdict
+	pushed          string
 	// notes are what AgentTaskBody appends, as the workspace's server does;
 	// handedOver is the task it was last asked for, with its note id.
 	notes      string
@@ -112,14 +111,8 @@ func (m *mockMCP) AgentTaskBody(ctx context.Context, workspaceID int64, userID s
 	return body + "\n\n" + m.notes
 }
 
-func (m *mockMCP) SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, taskID int64, requestID, behavior string) error {
-	m.capturedVerdict = &struct {
-		workspaceID int64
-		userID      string
-		taskID      int64
-		requestID   string
-		behavior    string
-	}{workspaceID, userID, taskID, requestID, behavior}
+func (m *mockMCP) SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, v entity.PermissionVerdict) error {
+	m.capturedVerdict = &capturedVerdict{workspaceID, userID, v}
 	return nil
 }
 
@@ -1123,16 +1116,6 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 		t.Fatalf("failed to encrypt token: %v", err)
 	}
 
-	metaBytes, _ := json.Marshal(map[string]any{
-		"type":       "permission_request",
-		"request_id": requestID,
-	})
-	permMsg := model.Message{
-		ID:       7,
-		TaskID:   taskID,
-		Metadata: datatypes.JSON(metaBytes),
-	}
-
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), workspaceID).
 		Return(model.Workspace{UserID: int64(100)}, nil)
@@ -1145,19 +1128,6 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 			TokenNonce:     nonce,
 			SlackChannelID: "C123",
 		}, nil)
-
-	mockRepo.EXPECT().
-		ListMessages(gomock.Any(), taskID).
-		Return([]model.Message{permMsg}, nil)
-
-	var meta map[string]any
-	var stored map[string]any
-	if err := json.Unmarshal(permMsg.Metadata, &stored); err != nil {
-		t.Fatal(err)
-	}
-	mockRepo.EXPECT().
-		MergeMessageMetadata(gomock.Any(), taskID, int64(7), gomock.Any()).
-		DoAndReturn(mergesCard(stored, &meta, nil))
 
 	action := SlackBlockAction{
 		ActionID:  actionID,
@@ -1172,38 +1142,11 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Assert metadata-tagging: decided_in_slack, slack_user_id, request_id
-	if decided, _ := meta["decided_in_slack"].(bool); !decided {
-		t.Error("expected decided_in_slack=true in updated metadata")
-	}
-	if uid, _ := meta["slack_user_id"].(string); uid != "U_REVIEWER" {
-		t.Errorf("expected slack_user_id='U_REVIEWER', got %q", uid)
-	}
-	if name, _ := meta["slack_user_name"].(string); name != "John Doe" {
-		t.Errorf("expected slack_user_name='John Doe', got %q", name)
-	}
-	if rid, _ := meta["request_id"].(string); rid != requestID {
-		t.Errorf("expected request_id=%q, got %q", requestID, rid)
-	}
-
-	// Assert SendPermissionVerdict args via capturedVerdict
-	if mcp.capturedVerdict == nil {
-		t.Fatal("expected SendPermissionVerdict to be called")
-	}
-	if mcp.capturedVerdict.workspaceID != workspaceID {
-		t.Errorf("SendPermissionVerdict: expected workspaceID %d, got %d", workspaceID, mcp.capturedVerdict.workspaceID)
-	}
-	if mcp.capturedVerdict.userID != ownerUserID {
-		t.Errorf("SendPermissionVerdict: expected userID %q, got %q", ownerUserID, mcp.capturedVerdict.userID)
-	}
-	if mcp.capturedVerdict.taskID != taskID {
-		t.Errorf("SendPermissionVerdict: expected taskID %d, got %d", taskID, mcp.capturedVerdict.taskID)
-	}
-	if mcp.capturedVerdict.requestID != requestID {
-		t.Errorf("SendPermissionVerdict: expected requestID %q, got %q", requestID, mcp.capturedVerdict.requestID)
-	}
-	if mcp.capturedVerdict.behavior != "allow" {
-		t.Errorf("SendPermissionVerdict: expected behavior 'allow', got %q", mcp.capturedVerdict.behavior)
+	// Who pressed the button goes with the verdict, which writes it on the card.
+	want := capturedVerdict{workspaceID, ownerUserID, entity.PermissionVerdict{
+		TaskID: taskID, RequestID: requestID, Behavior: "allow", SlackUserID: "U_REVIEWER", SlackUserName: "John Doe"}}
+	if got := mcp.capturedVerdict; got == nil || *got != want {
+		t.Fatalf("verdict = %+v, want %+v", got, want)
 	}
 	if !stubSlack.updateMessageCalled {
 		t.Error("expected UpdateMessage to be called after permission verdict")

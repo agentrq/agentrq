@@ -5,7 +5,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -350,5 +352,92 @@ func TestTakenTurnKnowsWhatWasAsked(t *testing.T) {
 	got, ok := m.ps.TakeOverTurn(context.Background(), "acp1:new", m.turn)
 	if !ok || len(got.Asked) != 1 || !got.Asked["s1:c1"] {
 		t.Fatalf("asked %v, %v; want s1:c1", got.Asked, ok)
+	}
+}
+
+// An answer names the card of a turn on its way here by its id as well, and is
+// refused once that card is closed.
+func TestAnswerToAMovingTurnsCard(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.says(5, 1, "agent", lsCard)
+	m.says(6, 1, "agent", strings.Replace(lsCard, `"pending"`, `"allow"`, 1))
+	if err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:old:s1:c1", "allow")); !errors.Is(err, ErrAnswerOnCard) {
+		t.Errorf("the id alone returned %v, want it refused", err)
+	}
+	wantExpired(t, m.ps.SendPermissionVerdict(ctx, onCard(42, 6, "deny")))
+	if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "deny")); err != nil {
+		t.Fatal(err)
+	}
+	if c := m.card(t, 5); c["status"] != "deny" || c["heldForAgent"] != true {
+		t.Errorf("card %v, want the deny held on it", c)
+	}
+	wantExpired(t, m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")))
+	if n := len(m.ps.calls); n != 0 {
+		t.Errorf("%d calls are left open", n)
+	}
+	m.readErr = errNoDatabase
+	if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")); !errors.Is(err, errNoDatabase) {
+		t.Errorf("got %v, want the failure to read the card", err)
+	}
+}
+
+// An answer this server kept, its agent out of reach, is handed to the
+// connection that takes the turn over.
+func TestTakenRequestTakesAKeptAnswer(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	m.says(5, 1, "agent", lsCard)
+	const id = "acp1:old:s1:c1"
+	p := lsCall
+	p.RequestID = id
+	call := fileAsked(m.ps, "acp1:old", 42, 5, p)
+	call.answer = byExtension(42, id, "deny", "guardrail")
+	if got, behavior := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, noWait); got != id || behavior != "deny" {
+		t.Errorf("took %q, %q, want the deny", got, behavior)
+	}
+	if c := m.card(t, 5); c["status"] != "deny" || c["decidedBy"] != "guardrail" {
+		t.Errorf("card %v, want it denied by the extension", c)
+	}
+}
+
+// A card answered as its turn is taken over is read again, not waited on.
+func TestTakenRequestAsItsCardIsAnswered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		m := newMoving(t)
+		m.says(5, 1, "agent", lsCard)
+		const id = "acp1:old:s1:c1"
+		p := lsCall
+		p.RequestID = id
+		fileAsked(m.ps, "acp1:old", 42, 5, p)
+		var got string
+		m.ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "acp1:old"}, during: func() bool {
+			go func() {
+				_, got = m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) { t.Error("it waits on an answered card") })
+			}()
+			synctest.Wait()
+			return true
+		}})
+		if err := m.ps.SendPermissionVerdict(ctx, onCard(42, 5, "allow")); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got != "" {
+			t.Errorf("an answer the agent had was handed over again: %q", got)
+		}
+	})
+}
+
+// A card that is gone by the time it is looked for again is nobody's.
+func TestCardCallOfACardThatIsGone(t *testing.T) {
+	ctx := context.Background()
+	m := newMoving(t)
+	if call, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
+		t.Errorf("filed %+v from no card", call)
+	}
+	m.readErr = errNoDatabase
+	if call, _ := m.ps.cardCall(ctx, 42, 5); call != nil {
+		t.Errorf("filed %+v from an unreadable task", call)
 	}
 }
