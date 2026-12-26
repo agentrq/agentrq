@@ -7,12 +7,15 @@
 <script setup>
 /** Settings that belong together: a heading, a thin line above all but the first, and SettingRows. */
 import { useId } from 'vue'
+import HelpText from './HelpText.vue'
 
 defineProps({
   title: { type: String, required: true },
   // Its name in the config, as `artifacts.s3`; always shown.
   name: { type: String, default: '' },
   help: { type: String, default: '' },
+  // The rest of the help, behind "More".
+  more: { type: String, default: '' },
 })
 const helpId = `category-${useId()}`
 </script>
@@ -24,7 +27,7 @@ const helpId = `category-${useId()}`
     <legend class="float-left w-full"><h3 class="text-sm/6 font-bold text-ink">{{ title }}</h3></legend>
     <div class="clear-both">
       <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet break-all">{{ name }}</p>
-      <p v-if="help" data-test="setting-help" :id="helpId" class="text-xs/5 text-quiet text-pretty">{{ help }}</p>
+      <HelpText v-if="help" :key="help" data-test="setting-help" :id="helpId" class="text-xs/5" :help="help" :more="more" :label="title" />
       <div class="pt-1"><slot /></div>
     </div>
   </fieldset>

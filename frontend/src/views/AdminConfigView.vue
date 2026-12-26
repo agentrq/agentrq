@@ -79,10 +79,17 @@
 
           <!-- The license, the cluster and the versions bring what they need: only a block of settings has the panel's own Cancel and Save. -->
           <SettingsPanel v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
-            :title="title(current.key)" :name="[HISTORY, CLUSTER].includes(current.key) ? '' : current.key" :help="CONFIG_HELP[current.key]" @submit="askReason">
+            :title="title(current.key)" :name="[HISTORY, CLUSTER].includes(current.key) ? '' : current.key" :help="configWords(current.key).help" :more="configWords(current.key).more" @submit="askReason">
             <template #intro>
-              <!-- An add-on under a license of its own says so before an admin turns it on. -->
-              <div v-if="current.addon?.license" data-test="config-addon-license" role="note"
+              <!-- An add-on under a license of its own says so before an admin turns it on, and quietly once it is. -->
+              <p v-if="current.addon?.license && (current.value.enabled || current.addon.enabledEnv)" data-test="config-addon-license" class="mt-1 text-xs/5 text-quiet">
+                Licensed under the
+                <a v-if="current.addon.licenseUrl" data-test="config-addon-license-link" :href="current.addon.licenseUrl" target="_blank" rel="noopener noreferrer"
+                  class="underline underline-offset-2">{{ current.addon.license }}</a><template v-else>{{ current.addon.license }}</template>.
+                <template v-if="current.addon.licenseEmail">For a commercial license, email
+                  <a data-test="config-addon-license-contact" :href="licenseMail(current.addon)" class="underline underline-offset-2">{{ current.addon.licenseEmail }}</a>.</template>
+              </p>
+              <div v-else-if="current.addon?.license" data-test="config-addon-license" role="note"
                 class="mt-4 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
                 <svg class="w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
                 <span>
@@ -165,7 +172,7 @@ import AdminConfigHistory from '../components/AdminConfigHistory.vue'
 import ConfigReasonModal from '../components/ConfigReasonModal.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { CANCEL_BUTTON, ERROR, FIELD, PRIMARY_BUTTON } from '../utils/formStyles'
-import { CONFIG_HELP } from '../utils/adminConfigHelp'
+import { configWords } from '../utils/adminConfigHelp'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'

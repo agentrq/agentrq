@@ -14,6 +14,7 @@
  * form. `intro` adds to the panel's heading.
  */
 import { useId } from 'vue'
+import HelpText from './HelpText.vue'
 import StickyActions from './StickyActions.vue'
 
 defineProps({
@@ -21,6 +22,8 @@ defineProps({
   // Its name in the config, as `smtp`; always shown.
   name: { type: String, default: '' },
   help: { type: String, default: '' },
+  // The rest of the help, behind "More".
+  more: { type: String, default: '' },
 })
 defineEmits(['submit'])
 const titleId = `settings-${useId()}`
@@ -42,7 +45,7 @@ function keepFocus(event) {
       <header class="pb-4 border-b border-line">
         <h2 :id="titleId" class="text-base/7 font-semibold text-ink">{{ title }}</h2>
         <p v-if="name" data-test="setting-name" class="font-mono text-[10px]/4 text-quiet">{{ name }}</p>
-        <p v-if="help" data-test="panel-help" class="text-sm/6 text-quiet text-pretty">{{ help }}</p>
+        <HelpText v-if="help" :key="help" data-test="panel-help" class="text-sm/6" :help="help" :more="more" :label="title" />
         <slot name="intro" />
       </header>
       <div class="@container/settings flex-1 flex flex-col" :class="$slots.actions && 'pb-6'"><slot /></div>
