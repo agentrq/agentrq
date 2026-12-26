@@ -20,6 +20,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
@@ -220,5 +221,26 @@ func TestStreamQuestion(t *testing.T) {
 	want := authz.Object{Type: addon.ObjectWorkspace, ID: 7}
 	if scope, objects := streamQuestion(7); scope != scopeWorkspaceStream || len(objects) != 1 || objects[0] != want {
 		t.Errorf("a workspace's stream is asked as %s %v", scope, objects)
+	}
+}
+
+type noAccess struct{ crud.Controller }
+
+func (noAccess) CheckWorkspaceAccess(context.Context, int64, string) (bool, error) { return false, nil }
+
+// A workspace the person does not have is a 403 on its stream, and a 404, as
+// one refused is, while an add-on decides.
+func TestAStreamOfAWorkspaceThatIsNotThere(t *testing.T) {
+	tokens := newTestTokenService(t)
+	yes := authz.New(&addon.Authz{Check: func(context.Context, addon.AuthzRequest) (bool, error) { return true, nil }}, 0)
+	for checker, want := range map[*authz.Checker]int{nil: http.StatusForbidden, yes: http.StatusNotFound} {
+		r := httptest.NewRequest(http.MethodGet, "/x", nil)
+		r.SetPathValue("id", monoflake.ID(70).String())
+		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, "user-1")})
+		w := httptest.NewRecorder()
+		eventsHandler(noAccess{}, eventbus.New(), auth.NewAuthenticator(tokens), checker).ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("deciding %v: %d, want %d", checker != nil, w.Code, want)
+		}
 	}
 }
