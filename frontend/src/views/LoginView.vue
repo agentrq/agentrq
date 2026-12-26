@@ -209,6 +209,7 @@ import RegionChooser from '../components/RegionChooser.vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
 import { noAutofill } from '../utils/secretFields'
+import { tooManyAttempts } from '../utils/tooManyAttempts'
 
 // The operator's sign-in at /admin/login: the same page, with only the admins'
 // OIDC provider and the root token form, opening an admin session rather than
@@ -383,21 +384,26 @@ async function submitAdminLogin() {
 }
 
 const submitRootLogin = async () => {
-  if (!rootToken.value) return
+  // A pasted space would use up the one try the server gives.
+  const token = rootToken.value.trim()
+  if (!token) return
   loggingIn.value = true
   errorMsg.value = ''
 
   try {
     const res = await fetch(`${API_BASE_URL}/auth/root/login`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rootToken: rootToken.value })
+      // X-Requested-With: no other site's page can send it (fromAnotherSite in api.go).
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+      body: JSON.stringify({ rootToken: token })
     })
 
     if (res.ok) {
       localStorage.setItem('request_fullscreen', 'true')
       if (redirect.value) window.location.assign(redirect.value)
       else router.push('/')
+    } else if (res.status === 429) {
+      errorMsg.value = tooManyAttempts(res)
     } else {
       const data = await res.json()
       errorMsg.value = data.error || 'Invalid Token'

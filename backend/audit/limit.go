@@ -91,9 +91,9 @@ func (l *refusalLimiter) allow(key string, at time.Time) (write bool, suppressed
 	return c.n <= maxRefusals, ""
 }
 
-// refusalKey is what a refusal from ip is counted under: an IPv6 address's
+// ClientKey is what the client at ip is counted under: an IPv6 address's
 // /64, any other address as it is.
-func refusalKey(ip string) string {
+func ClientKey(ip string) string {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil || !addr.Is6() || addr.Is4In6() {
 		return ip
@@ -118,7 +118,7 @@ func (l *refusalLimiter) prune(at time.Time) {
 // nil, which writes nothing, past the client's limit of refusal lines: every
 // refusal of a client goes through it.
 func ClientFailure(ip string, a Action, actor, source, reason string) *zerolog.Event {
-	write, suppressed := refusals.allow(refusalKey(ip), now())
+	write, suppressed := refusals.allow(ClientKey(ip), now())
 	switch suppressed {
 	case tooManyRefusals:
 		Failure(AuditSuppress, actor, source, suppressed).Str("ip", ip).Str("refused_action", string(a)).

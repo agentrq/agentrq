@@ -58,7 +58,8 @@ AGENTRQ_AUTH_JWT_SECRET=CHANGE-ME-TO-A-LONG-RANDOM-SECRET-32-CHARS-MIN
 # CRITICAL: Never change it once the server has run: it then refuses to start.
 # Up to v0.28.2 it is named AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY.
 AGENTRQ_SECRETS_ENCRYPTION_KEY=CHANGE-ME-EXACTLY-32-BYTES-LONG!
-# Root login for initial setup (disable after first use)
+# Root login for initial setup. Read at the first start only: after it, turn off
+# Root login enabled at /admin/config, under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME-ROOT-TOKEN
 
@@ -193,6 +194,8 @@ AGENTRQ_POSTGRES_SSL_ROOT_CERT=/path/to/ca.pem
 
 # ── Authentication ───────────────────────────────────────
 AGENTRQ_AUTH_JWT_SECRET=USE-A-CRYPTOGRAPHICALLY-RANDOM-STRING-HERE
+# Read at the first start only: on a server that has already run, turn off
+# Root login enabled at /admin/config, under Auth, and restart.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=false
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=CHANGE-ME
 ```
@@ -390,7 +393,7 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | No | — | CA file to check the server's certificate with; empty uses the system's CAs |
 | `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Secret for signing session JWTs (32+ chars) |
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; never change it). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
-| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Enable root login bypass for initial setup. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
+| `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Enable root login bypass for initial setup. After a wrong token its address waits 10 minutes: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone waits. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | `agentrq` (empty with `docker-compose.yml`) | Root login token, which also opens the admin pages with root login off: always set a strong one of your own |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | Yes | — | Google OAuth2 Client ID |
 | `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | Yes | — | Google OAuth2 Client Secret |
