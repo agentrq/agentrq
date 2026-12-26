@@ -102,12 +102,12 @@ func (x nameIndex) make(conn *gorm.DB) error {
 
 // made is whether the index is there as the model has it.
 func (x nameIndex) made(conn *gorm.DB) (bool, error) {
-	query := sqliteUniqueIndexColumns
+	found := conn.Raw(sqliteUniqueIndexColumns, tableName(conn, x.model), x.name)
 	if conn.Dialector.Name() == "postgres" {
-		query = postgresUniqueIndexColumns
+		found = conn.Raw(postgresUniqueIndexColumns, tableName(conn, x.model), x.name)
 	}
 	var columns []string
-	err := conn.Raw(query, tableName(conn, x.model), x.name).Scan(&columns).Error
+	err := found.Scan(&columns).Error
 	return slices.Equal(columns, nameIndexColumns), err
 }
 
