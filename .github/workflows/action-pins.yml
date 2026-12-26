@@ -1,0 +1,32 @@
+name: Action pins
+
+# Every action a workflow uses is named by its full commit, with the version in
+# a comment beside it, which Dependabot keeps up to date.
+on:
+  pull_request:
+    paths:
+      - ".github/**"
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    name: Every action is pinned to a commit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Read with yq, so a quoted or inline `uses` counts too.
+      - name: Check the pins
+        run: |
+          set -euo pipefail
+          uses=$(find .github -name '*.yml' -o -name '*.yaml' | xargs yq -N \
+            '.. | select(tag == "!!map" and has("uses")) | .uses | filename + ": " + . + " # " + line_comment')
+          bad=$(grep -vE ': (\./.*|[^@ ]+@[0-9a-f]{40} # v[0-9].*)$' <<< "$uses" || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Pin each action to a full commit: uses: owner/action@<40 characters> # v1.2.3"
+            echo "$bad"
+            exit 1
+          fi
