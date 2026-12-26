@@ -106,14 +106,19 @@ const alike = (item, messages) => messages.filter(
  * edited, moved or removed there counts. By id, which an edit keeps.
  */
 function merged({ items, stored }, there) {
-  const ours = new Set(items.map((m) => m.id));
-  const theirs = new Set(there.map((m) => m.id));
-  // In storage's order: one may have been moved to the front.
-  const shared = there.filter((m) => ours.has(m.id));
-  let next = 0;
+  const rank = new Map(items.map((m, i) => [m.id, i]));
+  const theirs = new Map(there.map((m) => [m.id, m]));
+  // A queue is only ever reordered by a move to the front: what storage has
+  // ahead of the run still in this queue's order was moved there.
+  const shared = there.filter((m) => rank.has(m.id));
+  let from = shared.length - 1;
+  while (from > 0 && rank.get(shared[from - 1].id) < rank.get(shared[from].id)) from -= 1;
+  const moved = shared.slice(0, Math.max(from, 0));
+  const gone = new Set(moved.map((m) => m.id));
   return [
-    ...items.flatMap((m) => (theirs.has(m.id) ? [shared[next++]] : stored.has(m.key) ? [] : [m])),
-    ...there.filter((m) => !ours.has(m.id)),
+    ...moved,
+    ...items.filter((m) => !gone.has(m.id)).flatMap((m) => (theirs.has(m.id) ? [theirs.get(m.id)] : stored.has(m.key) ? [] : [m])),
+    ...there.filter((m) => !rank.has(m.id)),
   ];
 }
 

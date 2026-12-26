@@ -688,6 +688,18 @@ describe('a storage that will not cooperate', () => {
     expect(shown(page)).toEqual(['y', 'x', 'big', 'here'])
   })
 
+  // Nothing but the one moved passes what only this tab holds.
+  it('moves only what another tab moved, past a message storage did not take', () => {
+    const { small, setItem, page } = nearlyFull()
+    page.enqueue({ text: 'x' })
+    page.enqueue(big)
+    page.enqueue({ text: 'y' })
+    const [x, y] = JSON.parse(small.getItem(KEY_A))
+    setItem(KEY_A, JSON.stringify([y, x]))
+    page.enqueue({ text: 'here' })
+    expect(shown(page)).toEqual(['y', 'x', 'big', 'here'])
+  })
+
   it('keeps its own copy where storage cannot be read', () => {
     const { small, page } = nearlyFull()
     page.enqueue(big)
