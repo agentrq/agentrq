@@ -91,6 +91,7 @@ type Repository interface {
 	GetHookRegistration(ctx context.Context, id, userID int64) (model.HookRegistration, error)
 	ListHookRegistrations(ctx context.Context, userID int64) ([]model.HookRegistration, error)
 	UpdateHookRegistration(ctx context.Context, reg model.HookRegistration) error
+	SetHookRegistrationSwitch(ctx context.Context, id, userID int64, name string, enabled bool) error
 	SetHookRegistrationTokenHash(ctx context.Context, id, userID int64, hash string) error
 	DeleteHookRegistration(ctx context.Context, id, userID int64) error
 	GetHookRegistrationByID(ctx context.Context, id int64) (model.HookRegistration, error)
@@ -141,6 +142,8 @@ type Params struct {
 	AllowUserHooks bool
 	// TokenKey seals registrations' inputs: 32 bytes.
 	TokenKey string
+	// TokenOtherKey only opens what TokenKey does not.
+	TokenOtherKey string
 	// BaseURL is the server's, which hook URLs start with.
 	BaseURL string
 	// DeliveryRetention is how long a delivery is kept.
@@ -172,6 +175,7 @@ type controller struct {
 	pubsub         Publisher
 	allowUserHooks bool
 	tokenKey       string
+	otherKey       string
 	baseURL        string
 	retention      time.Duration
 	now            func() time.Time
@@ -186,7 +190,7 @@ type controller struct {
 func New(p Params) Controller {
 	c := &controller{
 		repo: p.Repository, blobs: p.Storage, runner: p.Runner, ids: p.IDGen, events: p.Events, firer: p.Firer, pubsub: p.PubSub,
-		allowUserHooks: p.AllowUserHooks, tokenKey: p.TokenKey, baseURL: p.BaseURL,
+		allowUserHooks: p.AllowUserHooks, tokenKey: p.TokenKey, otherKey: p.TokenOtherKey, baseURL: p.BaseURL,
 		retention: p.DeliveryRetention, now: p.Now, onLabelRead: p.OnLabelRead, q: newQueue(),
 	}
 	if c.now == nil {

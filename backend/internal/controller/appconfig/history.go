@@ -34,12 +34,6 @@ const (
 	errHistoryUnread err = "cannot be read"
 )
 
-// historyBlock is one block in AppConfigurationHistory.Val, by its key.
-type historyBlock struct {
-	Val   string `json:"val"`
-	Nonce string `json:"nonce"`
-}
-
 // reasonFor is the reason to store: prefix, then what the admin wrote.
 func reasonFor(prefix, reason string) (string, error) {
 	reason = strings.TrimSpace(reason)
@@ -55,9 +49,9 @@ func reasonFor(prefix, reason string) (string, error) {
 // replace stores the changed blocks, and the rows they replace as a version
 // of the history.
 func (c *controller) replace(ctx context.Context, rows, changed []model.AppConfiguration, adminID int64, reason string) error {
-	blocks := make(map[string]historyBlock, len(rows))
+	blocks := make(map[string]model.AppConfigurationHistoryBlock, len(rows))
 	for _, r := range rows {
-		blocks[r.ConfigKey] = historyBlock{Val: r.Val, Nonce: r.Nonce}
+		blocks[r.ConfigKey] = model.AppConfigurationHistoryBlock{Val: r.Val, Nonce: r.Nonce}
 	}
 	val, _ := json.Marshal(blocks) // plain data
 	ok, err := c.repo.Replace(ctx, rows, changed, model.AppConfigurationHistory{
@@ -179,7 +173,7 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 // decodeHistory is each block of a version, decrypted, as stored reads the
 // config in use.
 func (c *controller) decodeHistory(val []byte) (map[string][]byte, error) {
-	var blocks map[string]historyBlock
+	var blocks map[string]model.AppConfigurationHistoryBlock
 	if err := json.Unmarshal(val, &blocks); err != nil {
 		return nil, err
 	}

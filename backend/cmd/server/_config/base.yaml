@@ -77,6 +77,9 @@ auth:
   rootAccessToken: ${AGENTRQ_AUTH_ROOT_ACCESS_TOKEN:}
   rootLoginEnabled: ${AGENTRQ_AUTH_ROOT_LOGIN_ENABLED:false}
   secretsEncryptionKey: ${AGENTRQ_SECRETS_ENCRYPTION_KEY:agentrq-token-key-change-me-32by}
+  # Set only while the key changes: the other key, which is read with and never
+  # written with. Env only, never stored. See docs/ENCRYPTION_KEY.md.
+  secretsEncryptionOtherKey: ${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY:}
   # Other hosts a sign-in may return to through ?redirect_url=, comma separated
   # (or a yaml list), e.g. app.example.com,docs.example.com
   allowedRedirectDomains: ${AGENTRQ_AUTH_ALLOWED_REDIRECT_DOMAINS:}

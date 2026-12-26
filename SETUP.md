@@ -56,7 +56,8 @@ AGENTRQ_POSTGRES_DBNAME=agentrq
 # first start only. Make one of your own: openssl rand -hex 32
 AGENTRQ_AUTH_JWT_SECRET=
 # Encrypts the secrets the server stores (AES-256-GCM). Must be exactly 32 bytes.
-# CRITICAL: Never change it once the server has run: it then refuses to start.
+# CRITICAL: Do not just change it once the server has run: it then refuses to
+# start. To change it, follow docs/ENCRYPTION_KEY.md.
 # Up to v0.28.2 it is named AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY.
 # Make one: openssl rand -hex 16
 AGENTRQ_SECRETS_ENCRYPTION_KEY=
@@ -338,7 +339,7 @@ docker logs --tail 100 agentrq
 
 - **File attachments** are stored in `_storage/` regardless of database choice — always back up this directory.
 - **`AGENTRQ_AUTH_JWT_SECRET`** signs people's sessions, and what agents and MCP clients hold. It is read at the first start only, and a new server does not start on a blank value or an example from a guide: make one with `openssl rand -hex 32`. To change it later, see [Replace a secret](docs/SETUP_PRODUCTION.md#replace-a-secret).
-- **`AGENTRQ_SECRETS_ENCRYPTION_KEY`** encrypts the secrets the server stores, via AES-256-GCM: its settings, and the Slack, GitLab and webhook credentials. Must be exactly 32 bytes. **Never change it once the server has run: the stored settings become unreadable and the server refuses to start.** Back it up, apart from the database: a backup of the database can't be read without it. It was named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2; later releases still accept that name, so to rename it, keep the same value.
+- **`AGENTRQ_SECRETS_ENCRYPTION_KEY`** encrypts the secrets the server stores, via AES-256-GCM: its settings, and the Slack, GitLab and webhook credentials. Must be exactly 32 bytes. **Do not just replace it once the server has run: the stored settings become unreadable and the server refuses to start.** To change it, see [Change the encryption key](docs/ENCRYPTION_KEY.md). Back it up, apart from the database: a backup of the database can't be read without it. It was named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2; later releases still accept that name, so to rename it, keep the same value.
 - **Never commit `.env`** to version control — it contains secrets. Add it to `.gitignore`.
 
 ---
@@ -378,7 +379,7 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_POSTGRES_SSL_MODE` | No | `disable` | TLS to PostgreSQL: `disable`, `require` (TLS, any certificate), `verify-ca` or `verify-full` (TLS, and the certificate checked; `verify-full` also checks the host name). A bad value stops startup |
 | `AGENTRQ_POSTGRES_SSL_ROOT_CERT` | No | — | CA file to check the server's certificate with; empty uses the system's CAs |
 | `AGENTRQ_AUTH_JWT_SECRET` | Yes | — | Signs people's sessions and what agents and MCP clients hold: `openssl rand -hex 32`. Read at the first start only |
-| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; never change it). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
+| `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; [change it with `rekey`](docs/ENCRYPTION_KEY.md)). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Counts only while an add-on signs people in: without one, root sign-in is always on (before v0.31.0 it counts always). After a wrong token its address waits 10 minutes: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone waits. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | — | Signs in as root, and to the admin pages. Both stay closed until it is a value of your own, such as one from `openssl rand -hex 24`; an example from a guide does not count |
 | `AGENTRQ_SMTP_ENABLED` | No | `false` | Enable email notifications |

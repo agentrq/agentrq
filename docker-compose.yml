@@ -22,6 +22,8 @@ services:
       # Auth (required)
       AGENTRQ_AUTH_JWT_SECRET: ${AGENTRQ_AUTH_JWT_SECRET}
       AGENTRQ_SECRETS_ENCRYPTION_KEY: ${AGENTRQ_SECRETS_ENCRYPTION_KEY:-}
+      # Only while the key changes: docs/ENCRYPTION_KEY.md
+      AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY: ${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY:-}
       # Its name up to v0.28.2, for a .env that still has it
       AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY: ${AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY:-}
       # The token signs you in as root: make one with openssl rand -hex 24.

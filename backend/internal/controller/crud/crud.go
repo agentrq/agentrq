@@ -64,6 +64,8 @@ type (
 		GitLabApp gitlabapp.Service
 		// TokenKey encrypts the GitLab tokens kept for a connection.
 		TokenKey string
+		// TokenOtherKey only opens what TokenKey does not.
+		TokenOtherKey string
 		// GitSync pushes workspaces' skills and memory to GitHub or GitLab.
 		// Nil turns that off.
 		GitSync gitsync.Service
@@ -188,6 +190,7 @@ type (
 		githubApp     githubapp.Service
 		gitlabApp     gitlabapp.Service
 		tokenKey      string
+		otherKey      string
 		taskAgents    TaskAgentNames
 
 		gitSync        gitsync.Service
@@ -257,6 +260,7 @@ func New(p Params) Controller {
 		githubApp:        p.GitHubApp,
 		gitlabApp:        p.GitLabApp,
 		tokenKey:         p.TokenKey,
+		otherKey:         p.TokenOtherKey,
 		taskAgents:       p.TaskAgents,
 		gitSync:          p.GitSync,
 		queue:            p.Queue,

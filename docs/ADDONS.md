@@ -148,7 +148,14 @@ func init() {
     change the others must hear of, such as a team it deletes, runs the hook
     in its own transaction.
   - `Seal` and `Open`, for a secret the add-on must read back: the key stays
-    in the server.
+    in the server. Name every column that keeps what `Seal` answers in
+    `AddOn.Sealed`, so that [a change of the key](ENCRYPTION_KEY.md) encrypts
+    it again; an add-on that seals nothing says `&addon.Sealed{}`. While one
+    says neither, `rekey` refuses to run, as it does when it finds a sealed
+    value in a column not named there. A migration drops no column, so empty
+    one you stop using, or keep it in the model and in `Sealed`. Never write
+    back a sealed value you read: seal it again, or leave the column out of the
+    save.
   - `HTTPClient`, for URLs an account chose: it never reaches the server's own
     machine (loopback or its own addresses) or link-local, nor a private
     network unless allowed, and follows no redirect. Make one and reuse it.
