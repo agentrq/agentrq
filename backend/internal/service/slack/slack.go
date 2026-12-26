@@ -346,9 +346,15 @@ func BuildSystemMessageBlocks(text string) []slackapi.Block {
 	}
 }
 
+// PermissionButtonOfCard is the value of a permission button whose action id
+// names a card. Those posted before have a request id there, and the answer as
+// their value.
+const PermissionButtonOfCard = "card"
+
 // BuildPermissionRequestBlocks builds blocks for an MCP tool permission request
-// with Allow / Deny buttons.
-func BuildPermissionRequestBlocks(workspaceID, taskID, requestID, toolDesc string) []slackapi.Block {
+// with Allow / Deny buttons, which name the message cardID that shows it. The
+// agent's own request id is not in them: it may be longer than Slack takes.
+func BuildPermissionRequestBlocks(workspaceID, taskID, cardID, toolDesc string) []slackapi.Block {
 	return []slackapi.Block{
 		slackapi.NewSectionBlock(
 			slackapi.NewTextBlockObject(slackapi.MarkdownType,
@@ -357,13 +363,13 @@ func BuildPermissionRequestBlocks(workspaceID, taskID, requestID, toolDesc strin
 		),
 		slackapi.NewActionBlock("",
 			slackapi.NewButtonBlockElement(
-				fmt.Sprintf("task_permission:%s:%s:%s:allow", workspaceID, taskID, requestID),
-				"allow",
+				fmt.Sprintf("task_permission:%s:%s:%s:allow", workspaceID, taskID, cardID),
+				PermissionButtonOfCard,
 				slackapi.NewTextBlockObject(slackapi.PlainTextType, "✅ Allow", true, false),
 			),
 			slackapi.NewButtonBlockElement(
-				fmt.Sprintf("task_permission:%s:%s:%s:deny", workspaceID, taskID, requestID),
-				"deny",
+				fmt.Sprintf("task_permission:%s:%s:%s:deny", workspaceID, taskID, cardID),
+				PermissionButtonOfCard,
 				slackapi.NewTextBlockObject(slackapi.PlainTextType, "❌ Deny", true, false),
 			),
 		),

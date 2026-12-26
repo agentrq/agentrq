@@ -158,6 +158,8 @@ export function pendingRequests(event) {
     return [{
       workspaceId,
       taskId,
+      // The card, which is what is answered: an agent may use a request id again.
+      messageId: String(message.id ?? ''),
       requestId,
       toolName: String(meta.toolName ?? ''),
       description: String(meta.description ?? ''),
@@ -277,8 +279,8 @@ export function createToolCallReview({
    * event until the first verdict landed — every one of them a real call into
    * extension code, and on a slow reviewer several at once.
    *
-   * Never cleared during a run. A request id is a monoflake and this is a map of
-   * the ones seen while the app was open; a session that reviewed a hundred
+   * Never cleared during a run. Kept by message id: an agent may use a request
+   * id again, for a call nobody has reviewed. A session that reviewed a hundred
    * thousand tool calls has other problems.
    */
   const seen = new Set()
@@ -314,7 +316,8 @@ export function createToolCallReview({
       const decided = []
 
       for (const request of pendingRequests(event)) {
-        if (seen.has(request.requestId)) continue
+        const card = request.messageId || request.requestId
+        if (seen.has(card)) continue
 
         const panel = asked(request.workspaceId)
         // Marked only once somebody is actually going to be asked. A request
@@ -322,7 +325,7 @@ export function createToolCallReview({
         // extension can be given consent from its row a moment later, and the
         // request is very likely still waiting.
         if (panel.length === 0) continue
-        seen.add(request.requestId)
+        seen.add(card)
 
         const verdict = await review(panel, request, {
           delay,

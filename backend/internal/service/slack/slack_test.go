@@ -590,14 +590,14 @@ func TestBuildSystemAndResultBlocksKeepMentions(t *testing.T) {
 }
 
 func TestBuildPermissionRequestBlocks(t *testing.T) {
-	blocks := BuildPermissionRequestBlocks("W", "T", "R", "bash <ls>")
+	blocks := BuildPermissionRequestBlocks("W", "T", "M", "bash <ls>")
 	if len(blocks) != 2 {
 		t.Fatalf("blocks = %d, want text and buttons", len(blocks))
 	}
 	if got := sectionText(t, blocks[0]); !strings.Contains(got, "bash &lt;ls&gt;") {
 		t.Errorf("text = %q, want the tool escaped", got)
 	}
-	want := "task_permission:W:T:R:allow,task_permission:W:T:R:deny"
+	want := "task_permission:W:T:M:allow,task_permission:W:T:M:deny"
 	if got := strings.Join(actionIDs(t, blocks[1]), ","); got != want {
 		t.Errorf("action ids = %q, want %q", got, want)
 	}

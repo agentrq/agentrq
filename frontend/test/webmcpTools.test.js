@@ -505,9 +505,9 @@ describe('each tool calls the interface the way the UI does', () => {
     ['deleteTask', { workspaceId: 'ws1', taskId: 't1' }, 'deleteTask', ['ws1', 't1']],
     [
       'sendPermissionVerdict',
-      { workspaceId: 'ws1', taskId: 't1', requestId: 'r1', behavior: 'allow' },
+      { workspaceId: 'ws1', taskId: 't1', messageId: 'm1', requestId: 'r1', behavior: 'allow' },
       'sendPermissionVerdict',
-      ['ws1', 't1', 'r1', 'allow'],
+      ['ws1', 't1', 'r1', 'allow', 'm1'],
     ],
     [
       'respondToElicitation',

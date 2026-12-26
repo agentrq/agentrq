@@ -805,11 +805,13 @@ export async function replyToTask(workspaceId, taskId, text, attachments = []) {
   return res.json();
 }
 
-export async function sendPermissionVerdict(workspaceId, taskId, requestId, behavior) {
+// messageId is the card that was answered, and says which request. requestId is
+// for a server from before it did: agents use that id again.
+export async function sendPermissionVerdict(workspaceId, taskId, requestId, behavior, messageId) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/permission`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ requestId, behavior })
+    body: JSON.stringify({ messageId, requestId, behavior })
   });
   if (!res.ok) throw await refusal(res, 'Failed to send verdict');
   return res;
