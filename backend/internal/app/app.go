@@ -423,9 +423,13 @@ func New(cfg Config) (*App, error) {
 	// Local files are read publicly through the public file routes; see handlerapi.
 	filesURL := cfg.App.BaseURL + handlerapi.PublicFilesPrefix
 	moveBucketLinks(cfg.ConfigSvc, filesURL)
-	storageSvc, err := newAttachmentStorage(cfg.ConfigSvc, cfg.Storage.StorageDir, filesURL+"/"+handlerapi.PublicFilesArtifacts)
+	storageSvc, err := newAttachmentStorage(cfg.ConfigSvc, cfg.Storage.StorageDir, filesURL+"/"+handlerapi.PublicFilesArtifacts, flatOwner(appCtx, repo))
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
+	}
+	// Before anything is served: a file not yet recorded is nobody's.
+	if err := claimFlatAttachments(appCtx, repo, cfg.Storage.StorageDir); err != nil {
+		return nil, err
 	}
 
 	skillStorageSvc, err := newSkillStorage(cfg.ConfigSvc, filepath.Join(cfg.Storage.StorageDir, handlerapi.PublicFilesSkills), filesURL+"/"+handlerapi.PublicFilesSkills)

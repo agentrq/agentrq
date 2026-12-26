@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 )
 
@@ -1503,12 +1504,70 @@ func TestDeleteTask_Success(t *testing.T) {
 	e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
 	e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(nil)
 	e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
+	e.repo.EXPECT().CountRuns(gomock.Any(), int64(10), testUserID).Return(int64(0), nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, "a1")).Return(nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, "a2")).Return(nil)
 
 	_, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// A schedule and its runs share the files kept flat from before each task had
+// its own, so deleting either leaves those; a message's files are its own.
+func TestDeleteTask_KeepsAScheduleSharedFlatFile(t *testing.T) {
+	for name, task := range map[string]model.Task{
+		"a run":                 {ID: 10, WorkspaceID: 1, ParentID: 9},
+		"a schedule":            {ID: 10, WorkspaceID: 1, CronSchedule: "0 9 * * *"},
+		"a schedule once":       {ID: 10, WorkspaceID: 1},
+		"runs that stay unread": {ID: 10, WorkspaceID: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			flat, err := storage.New(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nested, err := storage.NewNested(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"a1", "a2"} {
+				if err := flat.Save(id, "cG5n"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e := newTestController(t)
+			e.controller.(*controller).storage = storage.WithFlatOwners(nested, flat, func(string) int64 {
+				return monoflake.IDFromBase62(testUserIDStr).Int64()
+			})
+			task.Attachments = []byte(`[{"id":"a1"}]`)
+			task.Messages = []model.Message{{ID: 101, Attachments: []byte(`[{"id":"a2"}]`)}}
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
+			e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(nil)
+			e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
+			if task.ParentID == 0 && task.CronSchedule == "" {
+				var countErr error
+				runs := int64(1)
+				if name == "runs that stay unread" {
+					runs, countErr = 0, errors.New("down")
+				}
+				e.repo.EXPECT().CountRuns(gomock.Any(), int64(10), testUserID).Return(runs, countErr)
+			}
+
+			if _, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := flat.LoadRaw("a1"); err != nil {
+				t.Errorf("the shared file: %v", err)
+			}
+			if _, err := flat.LoadRaw("a2"); err == nil {
+				t.Error("the message's file is still there")
+			}
+		})
 	}
 }
 
@@ -1608,7 +1667,6 @@ func TestGetAttachment_FileNotFound(t *testing.T) {
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	expectOwnWorkspace(e, 1)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(1, 10, "att-1")).Return(nil, fmt.Errorf("no such file"))
-	e.storage.EXPECT().LoadRaw("att-1").Return(nil, fmt.Errorf("no such file"))
 
 	_, err := e.controller.GetAttachment(context.Background(), entity.GetAttachmentRequest{
 		WorkspaceID:  1,

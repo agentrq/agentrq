@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
@@ -88,17 +89,22 @@ func SaveAttachment(svc Service, workspaceID, taskID int64, id, dataBase64, cont
 	return SaveBlob(svc, AttachmentKey(workspaceID, taskID, id), dataBase64, contentType)
 }
 
-// LoadAttachment reads an attachment of a task. One saved before keys named
-// the workspace and task is looked for under its bare id.
-func LoadAttachment(svc Service, workspaceID, taskID int64, id string) ([]byte, error) {
+// ownsFlat reports whether the account may read or delete the file svc keeps
+// flat under id. A store that cannot say whose it is lets nobody.
+func ownsFlat(svc Service, userID int64, id string) bool {
+	s, ok := svc.(interface{ OwnsFlat(int64, string) bool })
+	return ok && legacyID(id) && s.OwnsFlat(userID, id)
+}
+
+// LoadAttachment reads an attachment of a task of the account userID. One
+// saved before keys named the workspace and task is looked for under its
+// bare id, when it is that account's.
+func LoadAttachment(svc Service, userID, workspaceID, taskID int64, id string) ([]byte, error) {
 	data, err := svc.LoadRaw(AttachmentKey(workspaceID, taskID, id))
-	if err != nil {
-		if !legacyID(id) {
-			return nil, err
-		}
+	if err != nil && ownsFlat(svc, userID, id) {
 		return svc.LoadRaw(id)
 	}
-	return data, nil
+	return data, err
 }
 
 // attachmentWorkspace finds the workspace part of an attachment's link.
@@ -114,6 +120,40 @@ func AttachmentKeys(workspaceID, taskID int64, id, link string) []string {
 		return []string{key, m[1] + monoflake.ID(taskID).String() + "/" + id}
 	}
 	return []string{key}
+}
+
+// FlatFile is a file kept under its bare id, from before keys named the
+// workspace and task, and when it was written.
+type FlatFile struct {
+	ID    string
+	Saved time.Time
+}
+
+// FlatFiles lists those kept in dir.
+func FlatFiles(dir string) ([]FlatFile, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	return flatFiles(entries)
+}
+
+func flatFiles(entries []os.DirEntry) ([]FlatFile, error) {
+	var out []FlatFile
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !legacyID(e.Name()) {
+			continue
+		}
+		info, err := e.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // deleted since the listing
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, FlatFile{ID: e.Name(), Saved: info.ModTime()})
+	}
+	return out, nil
 }
 
 // Storable reports whether a file can be kept under key: no store takes
@@ -191,18 +231,6 @@ func Remove(svc Service, key string) error {
 	return nil
 }
 
-// RemoveAttachment is Remove for a key AttachmentKeys gave, and for the bare
-// id LoadAttachment falls back to.
-func RemoveAttachment(svc Service, key string) error {
-	if err := Remove(svc, key); err != nil {
-		return err
-	}
-	if id := path.Base(key); legacyID(id) {
-		return Remove(svc, id)
-	}
-	return nil
-}
-
 // AvatarPrefix starts the key of every sign-in picture kept for a user.
 func AvatarPrefix(userID int64) string { return "u-" + monoflake.ID(userID).String() + "/" }
 
@@ -218,10 +246,11 @@ func AvatarKey(userID int64, link string) string {
 	return ""
 }
 
-// DeleteAttachment removes an attachment of a task, wherever LoadAttachment
-// would find it.
-func DeleteAttachment(svc Service, workspaceID, taskID int64, id string) {
-	if svc.Delete(AttachmentKey(workspaceID, taskID, id)) != nil && legacyID(id) {
+// DeleteAttachment removes an attachment of a task of the account userID,
+// wherever LoadAttachment would find it.
+func DeleteAttachment(svc Service, userID, workspaceID, taskID int64, id string) {
+	_ = svc.Delete(AttachmentKey(workspaceID, taskID, id))
+	if ownsFlat(svc, userID, id) {
 		_ = svc.Delete(id)
 	}
 }

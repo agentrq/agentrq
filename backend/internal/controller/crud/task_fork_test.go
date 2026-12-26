@@ -141,9 +141,8 @@ func TestForkTask_SkipsAttachmentsWhoseFilesAreGone(t *testing.T) {
 	e.idgen.EXPECT().NextID().DoAndReturn(func() int64 { next++; return next }).AnyTimes()
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(100), testUserID).Return(forkSource(t), nil)
-	// Gone from both where it is filed now and where it was kept before.
+	// A store that says nothing of whose a flat file is, is not asked for one.
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(1, 100, "src-task-att")).Return(nil, errors.New("attachment not found"))
-	e.storage.EXPECT().LoadRaw("src-task-att").Return(nil, errors.New("attachment not found"))
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(1, 100, "src-msg-att")).Return([]byte("png"), nil)
 	e.storage.EXPECT().Save(gomock.Any(), gomock.Any()).Return(errors.New("disk full"))
 
@@ -258,7 +257,7 @@ func TestCopyAttachments_NothingToCopy(t *testing.T) {
 	e := newTestController(t)
 	c := e.controller.(*controller)
 	for _, raw := range []datatypes.JSON{nil, datatypes.JSON(`not json`), datatypes.JSON(`[]`)} {
-		if out, ids := c.copyAttachments(1, 2, 3, raw); out != nil || ids != nil {
+		if out, ids := c.copyAttachments(0, 1, 2, 3, raw); out != nil || ids != nil {
 			t.Errorf("copyAttachments(%s) = %s, %v", raw, out, ids)
 		}
 	}
