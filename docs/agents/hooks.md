@@ -37,10 +37,15 @@ only while `hooks.allowUserHooks` is on.
 - **The worker checks `Enabled` again, not just `Receive`.** A registration
   turned off (say, its URL leaked) fails its queued and retrying deliveries,
   and refuses replay; otherwise they fire for up to the 2h backoff.
-- **A routed delivery's events wait in `pending` until they are published.**
-  The events topic is in memory: committing the events and then publishing them
-  is what lets a lease's end republish them after a crash. A failed publish
-  keeps the events not yet fired, and only those, so none is lost or sent twice.
+- **A routed delivery's tasks are stored in the transaction that marks it
+  published.** Sent over the in-memory events topic instead, a stop loses a
+  task or makes it twice. An add-on's target cannot join that transaction, so
+  each is noted in `pending` once made.
+- **A stop releases what it cuts short**, or it waits out the lease.
+- **A hook has at most half the workers**, and a worker takes the next due
+  delivery as it ends; a batch waited on lets one slow hook hold up all.
+- **A run's 250 ms is CPU time** (Linux). Wall time fails a harmless hook on a
+  busy machine.
 - **An update checks only the fields it sends.** A route's event may be
   deleted since, and an upgrade may drop an input; re-checking the stored ones
   would refuse even a toggle. A hook is given only the inputs it declares.

@@ -41,15 +41,65 @@ func (r *repository) CountQueuedHookDeliveries(ctx context.Context, registration
 	return n, err
 }
 
-// ListDueHookDeliveries returns the ids and statuses of up to limit
-// deliveries a worker may claim at now, earliest first: queued ones due, and
-// processing or routed ones whose lease has ended.
-func (r *repository) ListDueHookDeliveries(ctx context.Context, now time.Time, limit int) ([]model.HookDelivery, error) {
-	var ds []model.HookDelivery
-	err := r.conn(ctx).Select("id", "status").
-		Where("status IN ? AND next_attempt_at <= ?", []int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted}, now).
-		Order("next_attempt_at").Limit(limit).Find(&ds).Error
+// ListDueHookDeliveries returns up to limit deliveries a worker may claim at
+// now, earliest first, each with its hook: queued ones due, and processing or
+// routed ones whose lease has ended. Those of busyHooks are left out, so a
+// hook this instance has enough of at work holds back no other.
+func (r *repository) ListDueHookDeliveries(ctx context.Context, now time.Time, busyHooks []int64, limit int) ([]model.DueHookDelivery, error) {
+	var ds []model.DueHookDelivery
+	q := r.conn(ctx).Model(&model.HookDelivery{}).
+		Select("hook_deliveries.id, hook_deliveries.status, COALESCE(hook_registrations.hook_id, 0) AS hook_id").
+		Joins("LEFT JOIN hook_registrations ON hook_registrations.id = hook_deliveries.registration_id").
+		Where("hook_deliveries.status IN ? AND hook_deliveries.next_attempt_at <= ?",
+			[]int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted}, now)
+	if len(busyHooks) > 0 {
+		q = q.Where("COALESCE(hook_registrations.hook_id, 0) NOT IN ?", busyHooks)
+	}
+	err := q.Order("hook_deliveries.next_attempt_at").Limit(limit).Scan(&ds).Error
 	return ds, err
+}
+
+// ReleaseHookDelivery gives up a claim a stopping worker cannot finish, so the
+// delivery is due at once: an attempt cut short goes back to the queue and is
+// not counted. It does nothing once the delivery has been claimed again.
+func (r *repository) ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error {
+	return r.conn(ctx).Model(&model.HookDelivery{}).
+		Where("id = ? AND claims = ? AND status IN ?", id, claims, []int16{model.HookDeliveryProcessing, model.HookDeliveryRouted}).
+		Updates(map[string]any{
+			"next_attempt_at": now,
+			"attempts":        gorm.Expr("CASE WHEN status = ? THEN attempts - 1 ELSE attempts END", model.HookDeliveryProcessing),
+			"status":          gorm.Expr("CASE WHEN status = ? THEN ? ELSE status END", model.HookDeliveryProcessing, model.HookDeliveryQueued),
+		}).Error
+}
+
+// PublishHookDelivery stores the tasks a routed delivery's events make and
+// marks it published, in one transaction, so a stop leaves either all of
+// them or none, and none is made twice. It returns ErrLeaseLost, storing
+// nothing, when the delivery has been claimed since d was read.
+func (r *repository) PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error {
+	d.Status, d.Pending, d.Error = model.HookDeliveryPublished, nil, ""
+	return r.change(ctx, func(tx *gorm.DB) error {
+		// The mark first: it holds the row against another claim until the
+		// tasks are in.
+		if err := saveHookDelivery(tx, d); err != nil {
+			return err
+		}
+		for _, t := range tasks {
+			if err := createTask(tx, t); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ListHooksInUse returns up to limit hooks that are on and have a
+// registration that is on, the built-in ones first.
+func (r *repository) ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, error) {
+	used := r.conn(ctx).Model(&model.HookRegistration{}).Select("hook_id").Where("enabled = ?", true)
+	var hooks []model.Hook
+	err := r.conn(ctx).Where("enabled = ? AND id IN (?)", true, used).Order("user_id, id").Limit(limit).Find(&hooks).Error
+	return hooks, err
 }
 
 // ClaimHookDelivery takes a queued delivery that is due, or one whose

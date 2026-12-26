@@ -6,6 +6,7 @@ package hook
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"golang.org/x/crypto/bcrypt"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/event"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -43,11 +45,32 @@ func (r *repo) CountQueuedHookDeliveries(ctx context.Context, id int64) (int64, 
 	return r.Repository.CountQueuedHookDeliveries(ctx, id)
 }
 
-func (r *repo) ListDueHookDeliveries(ctx context.Context, now time.Time, limit int) ([]model.HookDelivery, error) {
+func (r *repo) ListDueHookDeliveries(ctx context.Context, now time.Time, busy []int64, limit int) ([]model.DueHookDelivery, error) {
 	if err := r.err("ListDueHookDeliveries"); err != nil {
 		return nil, err
 	}
-	return r.Repository.ListDueHookDeliveries(ctx, now, limit)
+	return r.Repository.ListDueHookDeliveries(ctx, now, busy, limit)
+}
+
+func (r *repo) ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error {
+	if err := r.err("ReleaseHookDelivery"); err != nil {
+		return err
+	}
+	return r.Repository.ReleaseHookDelivery(ctx, id, claims, now)
+}
+
+func (r *repo) PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error {
+	if err := r.err("PublishHookDelivery"); err != nil {
+		return err
+	}
+	return r.Repository.PublishHookDelivery(ctx, d, tasks)
+}
+
+func (r *repo) ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, error) {
+	if err := r.err("ListHooksInUse"); err != nil {
+		return nil, err
+	}
+	return r.Repository.ListHooksInUse(ctx, limit)
 }
 
 func (r *repo) ClaimHookDelivery(ctx context.Context, id int64, now, until time.Time) (bool, error) {
@@ -106,17 +129,61 @@ func (r *repo) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time)
 	return r.Repository.DeleteHookDeliveriesBefore(ctx, before)
 }
 
+// firer makes a task of every event it is given, and the add-ons' work of
+// the triggers in addOns. It records what was made: a task once announced.
+type firer struct {
+	mu     sync.Mutex
+	next   int64
+	err    error
+	addOns []int64
+	made   []int64
+	told   []entity.EventPublishedPayload
+	// during runs inside every add-on's Make.
+	during func()
+}
+
+func (f *firer) Prepare(_ context.Context, ev entity.EventPublishedPayload) ([]event.Work, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.next++
+	task := model.Task{ID: 9000 + f.next, UserID: user, Status: "notstarted", Body: ev.Payload}
+	works := []event.Work{{TriggerID: 1, Task: &task, Announce: func(context.Context) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.told = append(f.told, ev)
+	}}}
+	for _, id := range f.addOns {
+		works = append(works, event.Work{TriggerID: id, Make: func(context.Context) {
+			f.mu.Lock()
+			f.made = append(f.made, id)
+			during := f.during
+			f.mu.Unlock()
+			if during != nil {
+				during()
+			}
+		}})
+	}
+	return works, nil
+}
+
 // fakeRunner loads the module, as the real one does on a miss, and answers
 // with res and err. drain runs it from several workers at once, so mu guards
 // what it records.
 type fakeRunner struct {
 	inspector
-	mu    sync.Mutex
-	res   hookrunner.Result
-	err   error
-	calls int
-	got   hookrunner.HandleInput
-	wasm  []byte
+	mu         sync.Mutex
+	res        hookrunner.Result
+	err        error
+	calls      int
+	got        hookrunner.HandleInput
+	wasm       []byte
+	prepared   [][32]byte
+	prepareErr error
+	// preparing runs inside every Prepare.
+	preparing func()
 	// during runs once, inside the first call, as a slow run would let
 	// another worker act.
 	during func()
@@ -142,6 +209,23 @@ func (f *fakeRunner) Handle(ctx context.Context, mod hookrunner.Module, _ hookru
 	return f.res, f.err
 }
 
+func (f *fakeRunner) Prepare(ctx context.Context, mod hookrunner.Module) error {
+	wasm, err := mod.Load(ctx)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prepared, f.wasm = append(f.prepared, mod.SHA256), wasm
+	if f.preparing != nil {
+		f.preparing()
+	}
+	if f.prepareErr != nil {
+		return f.prepareErr
+	}
+	return err
+}
+
+// shaOf is the digest a module of these bytes has.
+func (f *fakeRunner) shaOf(wasm string) [32]byte { return sha256.Sum256([]byte(wasm)) }
+
 type qFixture struct {
 	regFixture
 	run   *fakeRunner
@@ -157,7 +241,7 @@ func qSetup(t *testing.T) qFixture {
 	f := regSetup(t, false)
 	run := &fakeRunner{inspector: modules, res: hookrunner.Result{Accept: true}}
 	clock := start
-	f.c = New(Params{Repository: f.repo, Storage: f.blobs, Runner: run, IDGen: &ids{n: 1000}, Events: f.events, PubSub: f.pub,
+	f.c = New(Params{Repository: f.repo, Storage: f.blobs, Runner: run, IDGen: &ids{n: 1000}, Events: f.events, PubSub: f.pub, Firer: f.fire,
 		TokenKey: key, BaseURL: "https://rq.example", DeliveryRetention: 24 * time.Hour, Now: func() time.Time { return clock }})
 	reg := f.create(t)
 	f.pub.got = nil
@@ -199,20 +283,47 @@ func (f qFixture) gone(t *testing.T, id int64) bool {
 	return err != nil
 }
 
-// published returns what went out on the events topic, and the telemetry
-// actions sent.
+// published returns the events whose tasks were stored and told of, and the
+// telemetry actions sent.
 func (f qFixture) published() (events []entity.EventPublishedPayload, actions []entity.Action) {
+	f.fire.mu.Lock()
+	events = slices.Clone(f.fire.told)
+	f.fire.mu.Unlock()
 	f.pub.mu.Lock()
 	defer f.pub.mu.Unlock()
 	for _, req := range f.pub.got {
-		switch e := req.Event.(type) {
-		case entity.EventPublishedPayload:
-			events = append(events, e)
-		case entity.CRUDEvent:
+		if e, ok := req.Event.(entity.CRUDEvent); ok {
 			actions = append(actions, e.Action)
 		}
 	}
 	return events, actions
+}
+
+// tasks counts the tasks stored.
+func (f qFixture) tasks(t *testing.T) (n int64) {
+	t.Helper()
+	if err := f.repo.db.Model(&model.Task{}).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// drain works everything that is due, and waits for it. Rounds are bounded, so
+// a row that cannot be written does not keep a test going.
+func (c *controller) drain(ctx context.Context) {
+	for range 10 {
+		if c.dispatch(ctx) == 0 {
+			return
+		}
+		c.q.running.Wait()
+	}
+}
+
+// another is a second instance on the same database, runner and topic.
+func (f qFixture) another() *controller {
+	c := f.ctl()
+	return New(Params{Repository: f.repo, Storage: f.blobs, Runner: f.run, IDGen: c.ids, Events: f.events, PubSub: f.pub, Firer: f.fire,
+		TokenKey: key, BaseURL: "https://rq.example", DeliveryRetention: c.retention, Now: c.now}).(*controller)
 }
 
 // outcomes returns the outcomes hook_receive was sent with, in order.
@@ -682,14 +793,18 @@ func TestDeliveryOutlastingItsLease(t *testing.T) {
 			f.run.res, f.run.err = tc.res, tc.err
 			id := f.receive(t)
 			// Another worker claims it once the lease is over, and routes it.
+			dispatched := make(chan struct{})
 			f.run.during = func() {
+				<-dispatched // the first is done reading the clock
 				*f.clock = f.clock.Add(lease)
 				res, err := f.run.res, f.run.err
 				f.run.res, f.run.err = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}, nil
-				f.ctl().drain(ctx)
+				f.another().drain(ctx)
 				f.run.res, f.run.err = res, err
 			}
-			f.ctl().drain(ctx)
+			f.ctl().dispatch(ctx)
+			close(dispatched)
+			f.ctl().q.running.Wait()
 
 			d := f.delivery(t, id)
 			if d.Status != model.HookDeliveryPublished || d.Attempts != 2 || d.Error != "" {
@@ -703,44 +818,140 @@ func TestDeliveryOutlastingItsLease(t *testing.T) {
 }
 
 // A routed delivery whose worker died before publishing is published when
-// its lease ends; one whose publish could not finish stays routed for that.
+// its lease ends; one whose publish could not finish stays routed, with why,
+// and is tried again later each time. Nothing is stored until all of it is.
 func TestRoutedDeliveryRecovered(t *testing.T) {
 	ctx := context.Background()
 	f := qSetup(t)
 	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}, {Name: "ci.failed", Payload: "c"}}}
 	id := f.receive(t)
+	left := func(wait time.Duration, why string) {
+		t.Helper()
+		d := f.delivery(t, id)
+		if d.Status != model.HookDeliveryRouted || d.Pending == nil || !d.NextAttemptAt.Equal(f.clock.Add(wait)) || !strings.Contains(d.Error, why) {
+			t.Fatalf("delivery = %+v", d)
+		}
+		if events, actions := f.published(); len(events) != 0 || f.tasks(t) != 0 || slices.Index(actions, entity.ActionHookPublish) >= 0 {
+			t.Fatalf("published half: %v", events)
+		}
+	}
 
 	f.events.getErr = errBoom
 	f.ctl().drain(ctx)
-	d := f.delivery(t, id)
-	if d.Status != model.HookDeliveryRouted || d.Pending == nil || !d.NextAttemptAt.Equal(start.Add(lease)) {
-		t.Fatalf("delivery = %+v", d)
-	}
-	if events, _ := f.published(); len(events) != 0 {
-		t.Fatalf("published half: %v", events)
-	}
+	left(backoff[0], "read event: boom")
 
-	// Its lease not yet over, nothing happens; after it, it is published.
+	// Not before it is due.
 	f.events.getErr = nil
 	f.ctl().drain(ctx)
-	if events, _ := f.published(); len(events) != 0 {
-		t.Fatal("published before the lease ended")
+	if f.tasks(t) != 0 {
+		t.Fatal("published before it was due")
 	}
-	*f.clock = f.clock.Add(lease)
-	f.repo.fail["UpdateHookDelivery"] = errBoom
+	*f.clock = f.clock.Add(backoff[0])
+	f.fire.err = errBoom
 	f.ctl().drain(ctx)
-	if d = f.delivery(t, id); d.Status != model.HookDeliveryRouted {
-		t.Fatalf("not marked = %+v", d)
-	}
-	delete(f.repo.fail, "UpdateHookDelivery")
-	*f.clock = f.clock.Add(lease)
+	left(backoff[1], "boom")
+
+	*f.clock = f.clock.Add(backoff[1])
+	f.fire.err = nil
+	f.repo.fail["PublishHookDelivery"] = errBoom
 	f.ctl().drain(ctx)
-	if d = f.delivery(t, id); d.Status != model.HookDeliveryPublished || d.Pending != nil {
+	left(backoff[2], "store tasks: boom")
+
+	delete(f.repo.fail, "PublishHookDelivery")
+	*f.clock = f.clock.Add(backoff[2])
+	f.ctl().drain(ctx)
+	if d := f.delivery(t, id); d.Status != model.HookDeliveryPublished || d.Pending != nil || d.Error != "" {
 		t.Errorf("recovered = %+v", d)
 	}
-	if events, actions := f.published(); len(events) != 4 || slices.Index(actions, entity.ActionHookPublish) < 0 {
+	if events, actions := f.published(); len(events) != 2 || f.tasks(t) != 2 || slices.Index(actions, entity.ActionHookPublish) < 0 {
 		t.Errorf("published %d, telemetry %v", len(events), actions)
 	}
+}
+
+// A task that cannot be stored keeps the mark off too: a second try stores
+// them all, once.
+func TestPublishStoresTheTasksWithTheMarkOrNothing(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "1"}, {Name: "push", Payload: "2"}}}
+	// The second task's id is taken.
+	if err := f.repo.db.Create(&model.Task{ID: 9002}).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := f.receive(t)
+	f.ctl().drain(ctx)
+	if d := f.delivery(t, id); d.Status != model.HookDeliveryRouted || f.tasks(t) != 1 {
+		t.Fatalf("delivery = %+v, %d tasks", d, f.tasks(t))
+	}
+	*f.clock = f.clock.Add(backoff[0])
+	f.ctl().drain(ctx)
+	if d := f.delivery(t, id); d.Status != model.HookDeliveryPublished || f.tasks(t) != 3 {
+		t.Errorf("delivery = %+v, %d tasks", d, f.tasks(t))
+	}
+}
+
+// An add-on makes its work once, however often the delivery is tried.
+func TestAddOnWorkIsMadeOnce(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	f.fire.addOns = []int64{7, 8}
+	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+	id := f.receive(t)
+	f.repo.fail["PublishHookDelivery"] = errBoom
+	f.ctl().drain(ctx)
+	var pending []model.HookPendingEvent
+	_ = json.Unmarshal(f.delivery(t, id).Pending, &pending)
+	if len(pending) != 1 || !slices.Equal(pending[0].Made, []int64{7, 8}) {
+		t.Fatalf("pending = %+v", pending)
+	}
+	delete(f.repo.fail, "PublishHookDelivery")
+	*f.clock = f.clock.Add(backoff[0])
+	f.ctl().drain(ctx)
+	if d := f.delivery(t, id); d.Status != model.HookDeliveryPublished || !slices.Equal(f.fire.made, []int64{7, 8}) || f.tasks(t) != 1 {
+		t.Errorf("delivery = %+v, made %v", d, f.fire.made)
+	}
+}
+
+// A note of an add-on's work that cannot be written stops there: another
+// claim has it, or the lease brings it back.
+func TestAddOnWorkThatCannotBeNoted(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	f.fire.addOns = []int64{7, 8}
+	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+	id := f.receive(t)
+	f.repo.fail["UpdateHookDelivery"] = errBoom
+	f.ctl().drain(ctx)
+	if d := f.delivery(t, id); d.Status != model.HookDeliveryRouted || !slices.Equal(f.fire.made, []int64{7}) || f.tasks(t) != 0 {
+		t.Errorf("delivery = %+v, made %v", d, f.fire.made)
+	}
+}
+
+// A publish that another instance took over stores nothing.
+func TestPublishOutlastingItsLease(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+	id := f.receive(t)
+	f.ctl().repo = &stolen{Repository: f.repo, f: f}
+	f.ctl().drain(ctx)
+	if d := f.delivery(t, id); d.Status != model.HookDeliveryRouted || f.tasks(t) != 0 {
+		t.Errorf("delivery = %+v, %d tasks", d, f.tasks(t))
+	}
+}
+
+// stolen claims a delivery again just before it is published.
+type stolen struct {
+	Repository
+	f qFixture
+}
+
+func (s *stolen) PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error {
+	later := s.f.clock.Add(lease)
+	if ok, err := s.Repository.ClaimRoutedHookDelivery(ctx, d.ID, later, later.Add(lease)); !ok || err != nil {
+		return errBoom
+	}
+	return s.Repository.PublishHookDelivery(ctx, d, tasks)
 }
 
 func TestPublishSkipsAnEventGone(t *testing.T) {
@@ -760,73 +971,6 @@ func TestPublishSkipsAnEventGone(t *testing.T) {
 	if d = f.delivery(t, id); d.Status != model.HookDeliveryPublished || len(events) != 1 || events[0].EventID != pushed {
 		t.Errorf("delivery = %+v, published %+v", d, events)
 	}
-}
-
-func TestAFailedPublishKeepsTheEventsNotYetPublished(t *testing.T) {
-	ctx := context.Background()
-	f := qSetup(t)
-	f.pub.eventsErr, f.pub.eventsOK = errBoom, 1
-	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{
-		{Name: "push", Payload: "1"}, {Name: "push", Payload: "2"}, {Name: "push", Payload: "3"},
-	}}
-	id := f.receive(t)
-	f.ctl().drain(ctx)
-	d := f.delivery(t, id)
-	var pending []model.HookPendingEvent
-	_ = json.Unmarshal(d.Pending, &pending)
-	if d.Status != model.HookDeliveryRouted || len(pending) != 2 || pending[0].Payload != "2" || pending[1].Payload != "3" {
-		t.Fatalf("delivery = %+v, pending %+v", d, pending)
-	}
-	if events, actions := f.published(); len(events) != 1 || slices.Index(actions, entity.ActionHookPublish) >= 0 {
-		t.Fatalf("published %+v, telemetry %v", events, actions)
-	}
-	// Not before the lease ends.
-	f.pub.eventsErr = nil
-	f.ctl().drain(ctx)
-	if events, _ := f.published(); len(events) != 1 {
-		t.Fatalf("republished in the lease: %+v", events)
-	}
-	// After it, only the two left are published, once each.
-	*f.clock = f.clock.Add(lease)
-	f.ctl().drain(ctx)
-	events, actions := f.published()
-	payloads := make([]string, len(events))
-	for i, e := range events {
-		payloads[i] = e.Payload
-	}
-	if d = f.delivery(t, id); d.Status != model.HookDeliveryPublished || d.Pending != nil ||
-		!slices.Equal(payloads, []string{"1", "2", "3"}) || slices.Index(actions, entity.ActionHookPublish) < 0 {
-		t.Errorf("delivery = %+v, published %v, telemetry %v", d, payloads, actions)
-	}
-}
-
-func TestAFailedPublishThatCannotBeSavedIsRetriedWhole(t *testing.T) {
-	ctx := context.Background()
-	f := qSetup(t)
-	f.pub.eventsErr = errBoom
-	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
-	id := f.receive(t)
-	calls := 0
-	f.ctl().repo = &failNthUpdate{Repository: f.repo, n: 1, calls: &calls}
-	f.ctl().drain(ctx)
-	if d := f.delivery(t, id); d.Status != model.HookDeliveryRouted || d.Pending == nil {
-		t.Errorf("delivery = %+v", d)
-	}
-}
-
-// failNthUpdate fails the nth UpdateHookDelivery.
-type failNthUpdate struct {
-	Repository
-	n     int
-	calls *int
-}
-
-func (f *failNthUpdate) UpdateHookDelivery(ctx context.Context, d model.HookDelivery) error {
-	*f.calls++
-	if *f.calls == f.n {
-		return errBoom
-	}
-	return f.Repository.UpdateHookDelivery(ctx, d)
 }
 
 func TestDrainSurvivesTheRepository(t *testing.T) {
@@ -881,9 +1025,9 @@ func (f *failNthDelivery) GetHookDelivery(ctx context.Context, id int64) (model.
 	return f.Repository.GetHookDelivery(ctx, id)
 }
 
-func TestDrainTakesEveryBatch(t *testing.T) {
+func TestDrainTakesEveryDelivery(t *testing.T) {
 	f := qSetup(t)
-	ids := make([]int64, claimBatch+3)
+	ids := make([]int64, 2*workers+3)
 	for i := range ids {
 		ids[i] = f.receive(t)
 	}
@@ -894,10 +1038,173 @@ func TestDrainTakesEveryBatch(t *testing.T) {
 		}
 	}
 	// Claimed already: another worker's, left alone.
-	f.ctl().work(context.Background(), model.HookDelivery{ID: ids[0], Status: model.HookDeliveryQueued})
-	if f.run.calls != len(ids) {
-		t.Errorf("ran %d times", f.run.calls)
+	if f.ctl().claim(context.Background(), model.DueHookDelivery{ID: ids[0], Status: model.HookDeliveryQueued}) {
+		t.Error("claimed a delivery that is gone")
 	}
+}
+
+// One hook has at most perHook deliveries at work, so while they all wait
+// another hook's is still taken, and every worker freed takes the next.
+func TestASlowHookLeavesRoomForTheOthers(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	other, err := f.c.SetBuiltInEnabled(ctx, f.generic, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slowHook, block := f.run, make(chan struct{})
+	gate := &gatedRunner{Runner: slowHook, slow: slowHook.shaOf("github-1"), block: block, ran: make(chan string, 100)}
+	f.ctl().runner = gate
+	for range workers + 2 {
+		f.receive(t)
+	}
+	otherReg, err := f.c.CreateRegistration(ctx, user, entity.HookRegistrationRequest{HookID: other.ID, Name: ptr("other"), Inputs: map[string]any{"webhookSecret": "s"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := otherReg.URLWithToken[strings.LastIndex(otherReg.URLWithToken, "=")+1:]
+	in := f.incoming(token)
+	in.RegistrationID = otherReg.ID
+	id, err := f.c.Receive(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if n := f.ctl().dispatch(ctx); n != perHook+1 {
+		t.Errorf("started %d, want %d", n, perHook+1)
+	}
+	// The other hook's runs while the slow one's are all still at work.
+	deadline := time.After(5 * time.Second)
+	for !f.gone(t, id) {
+		select {
+		case <-deadline:
+			t.Fatal("the other hook waited")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	// With every worker busy, nothing is even listed.
+	held := func(n int) {
+		f.ctl().q.mu.Lock()
+		defer f.ctl().q.mu.Unlock()
+		f.ctl().q.busy += n
+	}
+	held(workers)
+	if n := f.ctl().dispatch(ctx); n != 0 {
+		t.Errorf("started %d with no room", n)
+	}
+	held(-workers)
+	close(block)
+	f.ctl().q.running.Wait()
+	f.ctl().drain(ctx)
+	if free, full := f.ctl().q.room(); free != workers || len(full) != 0 {
+		t.Errorf("room = %d, %v", free, full)
+	}
+}
+
+// gatedRunner holds the runs of one module until block is closed.
+type gatedRunner struct {
+	Runner
+	slow  [32]byte
+	block chan struct{}
+	ran   chan string
+}
+
+func (g *gatedRunner) Handle(ctx context.Context, mod hookrunner.Module, m hookrunner.Manifest, in hookrunner.HandleInput) (hookrunner.Result, error) {
+	if mod.SHA256 == g.slow {
+		select {
+		case <-g.block:
+		case <-ctx.Done():
+			return hookrunner.Result{}, ctx.Err()
+		}
+	}
+	return g.Runner.Handle(ctx, mod, m, in)
+}
+
+// A stop cuts a hook short and leaves its delivery due at once, the attempt
+// not counted; a routed one is released too.
+func TestStopReleasesWhatItCutShort(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	gate := &gatedRunner{Runner: f.run, slow: f.run.shaOf("github-1"), block: make(chan struct{})}
+	f.ctl().runner = gate
+	id := f.receive(t)
+	f.c.Stop(ctx) // not started: nothing to stop
+	f.c.Start(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for f.delivery(t, id).Status != model.HookDeliveryProcessing {
+		if time.Now().After(deadline) {
+			t.Fatal("not taken")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.c.Stop(ctx)
+	d := f.delivery(t, id)
+	if d.Status != model.HookDeliveryQueued || d.Attempts != 0 || !d.NextAttemptAt.Equal(start) {
+		t.Errorf("delivery = %+v", d)
+	}
+
+	// A release that fails is left to the lease.
+	f.repo.fail["ReleaseHookDelivery"] = errBoom
+	f.c.Start(ctx)
+	for f.delivery(t, id).Status != model.HookDeliveryProcessing {
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.c.Stop(ctx)
+	if d = f.delivery(t, id); d.Status != model.HookDeliveryProcessing {
+		t.Errorf("delivery = %+v", d)
+	}
+}
+
+// Stop gives up waiting when its context ends.
+func TestStopWaitsOnlyAsLongAsItMay(t *testing.T) {
+	f := qSetup(t)
+	f.run.res = hookrunner.Result{Accept: true, Events: []hookrunner.EventOut{{Name: "push", Payload: "p"}}}
+	f.fire.addOns = []int64{7}
+	in, block := make(chan struct{}), make(chan struct{})
+	f.fire.during = func() { close(in); <-block }
+	f.receive(t)
+	f.c.Start(context.Background())
+	<-in
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.c.Stop(ctx)
+	close(block)
+	f.c.Stop(context.Background())
+	if f.tasks(t) != 1 {
+		t.Errorf("%d tasks: what was publishing finishes", f.tasks(t))
+	}
+}
+
+// The hooks in use are compiled at the start, the accounts' own only while
+// they may run.
+func TestWarmCompilesTheHooksInUse(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	f.ctl().warm(ctx)
+	if got := f.run.prepared; len(got) != 1 || got[0] != f.run.shaOf("github-1") || string(f.run.wasm) != "github-1" {
+		t.Errorf("prepared %d, module %q", len(got), f.run.wasm)
+	}
+	// An account's own hook, which may not run here.
+	if err := f.repo.db.Model(&model.Hook{}).Where("id = ?", f.github).Update("user_id", user).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.ctl().warm(ctx)
+	if len(f.run.prepared) != 1 {
+		t.Error("compiled a hook that may not run")
+	}
+	f.ctl().allowUserHooks = true
+	f.run.prepareErr = errBoom
+	f.ctl().warm(ctx) // logged
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+	f.ctl().warm(done)
+	f.repo.fail["ListHooksInUse"] = errBoom
+	f.ctl().warm(ctx)
+	delete(f.repo.fail, "ListHooksInUse")
+	// A stop in the middle of a compile ends the warming.
+	stopped, stop := context.WithCancel(ctx)
+	f.run.preparing = stop
+	f.ctl().warm(stopped)
 }
 
 func TestStartWorksTheQueueAndSweeps(t *testing.T) {

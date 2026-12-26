@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/event"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
@@ -69,8 +70,12 @@ type Controller interface {
 	ListDeliveries(ctx context.Context, userID, registrationID, beforeID int64, limit int) ([]entity.HookDelivery, error)
 	// ReplayDelivery queues a failed delivery again.
 	ReplayDelivery(ctx context.Context, userID, registrationID, id int64) error
-	// Start runs this instance's queue workers until ctx ends.
+	// Start runs this instance's queue workers until ctx ends, and compiles
+	// the hooks in use in the background.
 	Start(ctx context.Context)
+	// Stop stops the workers, leaving what they cannot finish due at once,
+	// and waits for them until ctx ends.
+	Stop(ctx context.Context)
 }
 
 // Repository is what the controller reads and writes.
@@ -91,7 +96,10 @@ type Repository interface {
 	GetHookRegistrationByID(ctx context.Context, id int64) (model.HookRegistration, error)
 	CreateHookDelivery(ctx context.Context, d model.HookDelivery) error
 	CountQueuedHookDeliveries(ctx context.Context, registrationID int64) (int64, error)
-	ListDueHookDeliveries(ctx context.Context, now time.Time, limit int) ([]model.HookDelivery, error)
+	ListDueHookDeliveries(ctx context.Context, now time.Time, busyHooks []int64, limit int) ([]model.DueHookDelivery, error)
+	ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error
+	PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error
+	ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, error)
 	ClaimHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error)
 	ClaimRoutedHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error)
 	GetHookDelivery(ctx context.Context, id int64) (model.HookDelivery, error)
@@ -108,6 +116,12 @@ type Repository interface {
 type Runner interface {
 	Inspect(ctx context.Context, wasm []byte) (hookrunner.Manifest, [32]byte, error)
 	Handle(ctx context.Context, mod hookrunner.Module, m hookrunner.Manifest, in hookrunner.HandleInput) (hookrunner.Result, error)
+	Prepare(ctx context.Context, mod hookrunner.Module) error
+}
+
+// Firer says what an event's triggers make; the events consumer is one.
+type Firer interface {
+	Prepare(ctx context.Context, ev entity.EventPublishedPayload) ([]event.Work, error)
 }
 
 // Params are a controller's dependencies.
@@ -119,7 +133,9 @@ type Params struct {
 	Runner  Runner
 	IDGen   idgen.Service
 	Events  Events
-	// PubSub carries the events deliveries fire, and telemetry.
+	// Firer says what the events deliveries fire make.
+	Firer Firer
+	// PubSub carries telemetry.
 	PubSub Publisher
 	// AllowUserHooks lets an account register its own hooks.
 	AllowUserHooks bool
@@ -152,6 +168,7 @@ type controller struct {
 	runner         Runner
 	ids            idgen.Service
 	events         Events
+	firer          Firer
 	pubsub         Publisher
 	allowUserHooks bool
 	tokenKey       string
@@ -168,7 +185,7 @@ type controller struct {
 // New returns a hooks controller.
 func New(p Params) Controller {
 	c := &controller{
-		repo: p.Repository, blobs: p.Storage, runner: p.Runner, ids: p.IDGen, events: p.Events, pubsub: p.PubSub,
+		repo: p.Repository, blobs: p.Storage, runner: p.Runner, ids: p.IDGen, events: p.Events, firer: p.Firer, pubsub: p.PubSub,
 		allowUserHooks: p.AllowUserHooks, tokenKey: p.TokenKey, baseURL: p.BaseURL,
 		retention: p.DeliveryRetention, now: p.Now, onLabelRead: p.OnLabelRead, q: newQueue(),
 	}

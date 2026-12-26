@@ -88,7 +88,7 @@ func TestHookDeliveryQueue(t *testing.T) {
 				t.Errorf("queued = %d, %v", n, err)
 			}
 
-			due, err := r.ListDueHookDeliveries(ctx, t0, 10)
+			due, err := r.ListDueHookDeliveries(ctx, t0, nil, 10)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +99,7 @@ func TestHookDeliveryQueue(t *testing.T) {
 			if len(ids) != 4 || ids[0] != 13 || ids[1] != 12 || due[0].Status != model.HookDeliveryRouted {
 				t.Errorf("due = %v", ids)
 			}
-			if due, _ := r.ListDueHookDeliveries(ctx, t0, 1); len(due) != 1 {
+			if due, _ := r.ListDueHookDeliveries(ctx, t0, nil, 1); len(due) != 1 {
 				t.Errorf("limit: %d", len(due))
 			}
 

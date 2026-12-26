@@ -130,6 +130,9 @@ func (inspector) Handle(context.Context, hookrunner.Module, hookrunner.Manifest,
 	return hookrunner.Result{}, errBoom
 }
 
+// Prepare compiles nothing: see fakeRunner.
+func (inspector) Prepare(context.Context, hookrunner.Module) error { return nil }
+
 func (in inspector) Inspect(_ context.Context, wasm []byte) (hookrunner.Manifest, [32]byte, error) {
 	sum := sha256.Sum256(wasm)
 	switch string(wasm) {

@@ -173,7 +173,10 @@ type Repository interface {
 	GetHookRegistrationByID(ctx context.Context, id int64) (model.HookRegistration, error)
 	CreateHookDelivery(ctx context.Context, d model.HookDelivery) error
 	CountQueuedHookDeliveries(ctx context.Context, registrationID int64) (int64, error)
-	ListDueHookDeliveries(ctx context.Context, now time.Time, limit int) ([]model.HookDelivery, error)
+	ListDueHookDeliveries(ctx context.Context, now time.Time, busyHooks []int64, limit int) ([]model.DueHookDelivery, error)
+	ReleaseHookDelivery(ctx context.Context, id int64, claims int32, now time.Time) error
+	PublishHookDelivery(ctx context.Context, d model.HookDelivery, tasks []model.Task) error
+	ListHooksInUse(ctx context.Context, limit int) ([]model.Hook, error)
 	ClaimHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error)
 	ClaimRoutedHookDelivery(ctx context.Context, id int64, now, leaseUntil time.Time) (bool, error)
 	GetHookDelivery(ctx context.Context, id int64) (model.HookDelivery, error)
@@ -1103,12 +1106,7 @@ func (r *repository) CreateTask(ctx context.Context, t model.Task) (model.Task, 
 // nothing.
 func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store func(tx *gorm.DB, t model.Task) error) (model.Task, error) {
 	err := r.change(ctx, func(tx *gorm.DB) error {
-		// Only the task row: a task copied from a loaded one must not take
-		// that task's messages and tool calls (#921).
-		if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
-			return err
-		}
-		if err := recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status)); err != nil || store == nil {
+		if err := createTask(tx, t); err != nil || store == nil {
 			return err
 		}
 		return store(tx, t)
@@ -1117,6 +1115,16 @@ func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store 
 		return model.Task{}, err
 	}
 	return t, nil
+}
+
+// createTask writes a new task's row and its first state in tx.
+func createTask(tx *gorm.DB, t model.Task) error {
+	// Only the task row: a task copied from a loaded one must not take that
+	// task's messages and tool calls (#921).
+	if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
+		return err
+	}
+	return recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status))
 }
 
 func (r *repository) CreateTaskWithMessages(ctx context.Context, t model.Task, msgs []model.Message) (model.Task, error) {

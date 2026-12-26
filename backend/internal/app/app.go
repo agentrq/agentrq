@@ -270,6 +270,8 @@ type (
 		// taskListeners holds the supervisor's listens to tasks, ended on
 		// shutdown.
 		taskListeners interface{ Close() }
+		// hooks' workers are stopped on shutdown.
+		hooks interface{ Stop(context.Context) }
 		// questions are those agents wait on a human for, closed on shutdown.
 		questions interface{ CloseQuestions() }
 		// probes is told on shutdown, so readiness fails while it drains.
@@ -628,12 +630,19 @@ func New(cfg Config) (*App, error) {
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
 		return nil, fmt.Errorf("git sync: %w", err)
 	}
+	eventConsumer := eventctrl.New(eventctrl.Params{
+		Repository: repo,
+		PubSub:     pubsubSvc,
+		IDGen:      ids,
+		Targets:    addOnTriggers(addOns),
+	})
 	hookCtrl := hook.New(hook.Params{
 		Repository: repo,
 		Storage:    hookStorageSvc,
 		Runner:     hookrunner.New(appCtx, hookrunner.Config{MaxPayloadSize: hookSettings.MaxPayloadSize}),
 		IDGen:      ids,
 		Events:     repo,
+		Firer:      eventConsumer,
 		PubSub:     pubsubSvc,
 		// Off, an account's own hooks can be neither registered nor run.
 		AllowUserHooks:    hookSettings.AllowUserHooks,
@@ -800,12 +809,6 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start push controller")
 	}
 
-	eventConsumer := eventctrl.New(eventctrl.Params{
-		Repository: repo,
-		PubSub:     pubsubSvc,
-		IDGen:      ids,
-		Targets:    addOnTriggers(addOns),
-	})
 	if err := eventConsumer.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start event consumer")
 	}
@@ -1196,7 +1199,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, lease: lease, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, hooks: hookCtrl, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, questions: mcpManager, probes: probes, memq: mqSvc, queue: queue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1474,6 +1477,10 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 // calls it (addon/servertest).
 func (a *App) Handler() http.Handler { return a.server.(http.Handler) }
 
+// hookStopTimeout is how long shutdown waits for the hook workers, which cut
+// a hook short and only finish their writes.
+const hookStopTimeout = 5 * time.Second
+
 // Run serves until the server stops. It leaves the app context alone: the
 // server stops as soon as Shutdown begins, while requests are still draining,
 // and Shutdown cancels the context once they are done.
@@ -1511,6 +1518,14 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.questions.CloseQuestions()
 	}
 	err := a.server.Shutdown(ctx)
+	// Before the context ends, and while there is a database: what the hook
+	// workers cannot finish is released for another instance or the next
+	// start. With time of its own, since the requests may have used it all.
+	if a.hooks != nil {
+		stopCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), hookStopTimeout)
+		a.hooks.Stop(stopCtx)
+		stop()
+	}
 	if a.cluster != nil {
 		if cerr := a.cluster.shutdown(ctx); cerr != nil {
 			zlog.Warn().Err(cerr).Msg("shutdown: the internal listener did not stop cleanly")

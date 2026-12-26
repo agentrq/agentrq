@@ -97,6 +97,14 @@ type HookDelivery struct {
 	DurationMs int32  `gorm:"not null"`
 }
 
+// DueHookDelivery is a delivery a worker may claim, with its registration's
+// hook, 0 when the registration is gone.
+type DueHookDelivery struct {
+	ID     int64
+	Status int16
+	HookID int64
+}
+
 // HookDeliveryKey marks a key a hook gave a delivery, so a provider's retry
 // of it is published once. It is a table of its own because the key is
 // known only after the hook runs, not when the request is saved.
@@ -116,6 +124,10 @@ type HookPendingEvent struct {
 	Subject   string           `json:"subject,omitempty"`
 	Payload   string           `json:"payload"`
 	FAQ       []HookPendingFAQ `json:"faq,omitempty"`
+	// Made are the triggers into an add-on that have made their work for this
+	// event, so another attempt does not have them make it again. A task is
+	// not listed: it is stored as the delivery is marked published.
+	Made []int64 `json:"made,omitempty"`
 }
 
 // HookPendingFAQ is a question about an event, answered up front.
