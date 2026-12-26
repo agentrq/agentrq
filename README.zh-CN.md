@@ -242,7 +242,7 @@ AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 - **登录（authn）：** Google、GitHub 以及任何 OAuth2 或 OpenID Connect 提供方。
 - **授权（authz）：** 每个请求都会按其所属组织进行检查。
 - **Webhooks：** 将 Workspace 的事件签名后发送到你自己的端点。
-- **限额（Limits）：** 由管理员决定每个账户的用量，将随下一个 AgentRQ Pro 版本提供。
+- **限额（Limits）：** 由管理员决定每个账户的用量。
 
 运行 `agentrq/agentrq-pro` 镜像，然后在初始设置步骤或管理员的 License 标签页中填写密钥，详见 [Running it](https://github.com/agentrq/agentrq-pro#running-it)。
 
