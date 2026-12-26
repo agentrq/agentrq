@@ -825,6 +825,16 @@ func (s *WorkspaceServer) handleTaskMessages(ctx context.Context, req *mcp.CallT
 func (s *WorkspaceServer) handleRespondToTask(ctx context.Context, req *mcp.CallToolRequest, args RespondToTaskParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "respondToTask", parseID(args.WorkspaceID))
 	userID := getUserID(ctx)
+	if args.Action == "allow" || args.Action == "allow_all" {
+		// Starting the task would read as having allowed the request.
+		res, err := s.crud.GetTask(ctx, entity.GetTaskRequest{UserID: userID, WorkspaceID: parseID(args.WorkspaceID), TaskID: parseID(args.TaskID)})
+		if err != nil {
+			return errorResponse(err), nil, nil
+		}
+		if permissionWaits(res.Task.Messages) {
+			return errorResponse(errPermissionWaits), nil, nil
+		}
+	}
 	res, err := s.crud.RespondToTask(ctx, entity.RespondToTaskRequest{
 		UserID:       userID,
 		WorkspaceID:  parseID(args.WorkspaceID),

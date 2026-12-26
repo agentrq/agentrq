@@ -34,7 +34,10 @@ const taskToolDescription = "Hand out, follow and steer the work of every worksp
 // respondHelp is what respond does and does not do.
 const respondHelp = "text posts a reply, which sets an agent's blocked, completed or rejected task ongoing. " +
 	"The agent hears of none of these: leave a notstarted task for it to pick up, and use followUp to hand it a message. " +
-	"respond never answers a permission request: the person does, on its card in AgentRQ."
+	"While a permission request waits on the task, allow and allow_all are refused: " + respondAnswersNone
+
+// respondAnswersNone is said by the help and by the refusal.
+const respondAnswersNone = "respond never answers a permission request: the person does, on its card in AgentRQ."
 
 // awaitingReplyHelp is the rule replyState follows, as list, listAll and get
 // tell it.
@@ -348,6 +351,15 @@ func textMessages(msgs []entity.Message) []entity.Message {
 	}
 	slices.SortFunc(out, func(a, b entity.Message) int { return cmp.Compare(a.ID, b.ID) })
 	return out
+}
+
+// permissionWaits says whether a permission request among msgs still waits for
+// the person.
+func permissionWaits(msgs []entity.Message) bool {
+	return slices.ContainsFunc(msgs, func(m entity.Message) bool {
+		meta, _ := m.Metadata.(map[string]any)
+		return meta["type"] == "permission_request" && meta["status"] == "pending"
+	})
 }
 
 // replyState answers whether a task awaits a reply, from its messages or any

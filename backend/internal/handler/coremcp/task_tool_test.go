@@ -96,7 +96,7 @@ func TestTaskTool_HelpPrintsEachActionsPayload(t *testing.T) {
 		`Usage: task {"action": "respond", "payload": {"workspaceId": <string>, "taskId": <string>, "action": <string>, ...}}`,
 		"  action               string   One of: allow, allow_all, reject, text.",
 		"\nOptional:\n  text                 string   With action text, the reply to post.",
-		"The agent hears of none of these: leave a notstarted task for it to pick up, and use followUp to hand it a message. respond never answers a permission request: the person does, on its card in AgentRQ.",
+		"The agent hears of none of these: leave a notstarted task for it to pick up, and use followUp to hand it a message. While a permission request waits on the task, allow and allow_all are refused: respond never answers a permission request: the person does, on its card in AgentRQ.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("help respond lacks %q:\n%s", want, text)
