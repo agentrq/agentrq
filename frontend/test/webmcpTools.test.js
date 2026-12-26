@@ -541,12 +541,6 @@ describe('each tool calls the interface the way the UI does', () => {
       'createEventTrigger',
       ['e1', { workspaceId: 'ws1', title: 'T', body: 'B' }],
     ],
-    [
-      'updateEventTrigger',
-      { eventId: 'e1', triggerId: 'tr1', workspaceId: 'ws1', title: 'T' },
-      'updateEventTrigger',
-      ['e1', 'tr1', { workspaceId: 'ws1', title: 'T' }],
-    ],
     ['deleteEventTrigger', { eventId: 'e1', triggerId: 'tr1' }, 'deleteEventTrigger', ['e1', 'tr1']],
     ['listEventTasks', { eventId: 'e1' }, 'fetchEventTasks', ['e1']],
 
@@ -631,10 +625,59 @@ describe('updateScheduledTask', () => {
     ]);
   });
 
+  it('keeps running commands unprompted as the task has it, unless told otherwise', async () => {
+    const { tool, calls } = withTask({ allowAllCommands: true });
+    await tool.execute(input, {});
+    await tool.execute({ ...input, allowAllCommands: false }, {});
+    expect(calls.filter((c) => c.method === 'updateScheduledTask').map((c) => c.args[6])).toEqual([true, false]);
+  });
+
   it('sends no choice for a task that has none', async () => {
     const { tool, calls } = withTask(undefined);
     await tool.execute({ ...input, allowAllCommands: true }, {});
     expect(calls[1]).toEqual({ method: 'updateScheduledTask', args: ['ws1', 't1', 'T', 'B', 'agent', '0 9 * * *', true, false, null] });
+  });
+});
+
+// The route replaces the trigger, so the tool sends what it was not given as
+// the trigger has it.
+describe('updateEventTrigger', () => {
+  const stored = {
+    id: 'tr1', eventId: 'e1', createdAt: 'then', workspaceId: 'ws1', title: 'Old', body: 'B',
+    assignee: 'human', cronSchedule: '0 9 * * *', allowAllCommands: true, emitEventId: 'e2',
+  };
+  const card = { id: 'tr2', eventId: 'e1', targetKind: 'card', targetId: 'b1', title: 'Card', body: 'B', assignee: '' };
+
+  /** Runs the tool over those two triggers and returns what it saved. */
+  async function update(input) {
+    const saved = [];
+    const stub = {
+      fetchEventTriggers: () => Promise.resolve({ eventTriggers: [stored, card] }),
+      updateEventTrigger: (...args) => { saved.push(args); return Promise.resolve({ ok: true }); },
+    };
+    await build({ api: stub }).find((t) => t.name === 'updateEventTrigger').execute({ eventId: 'e1', ...input }, {});
+    return saved[0];
+  }
+
+  it('keeps what it is not given', async () => {
+    expect(await update({ triggerId: 'tr1', workspaceId: 'ws1', title: 'New' })).toEqual(['e1', 'tr1', { ...stored, title: 'New' }]);
+  });
+
+  it('empties what it is given empty', async () => {
+    const empty = { body: '', cronSchedule: '', allowAllCommands: false, emitEventId: '' };
+    expect(await update({ triggerId: 'tr1', ...empty })).toEqual(['e1', 'tr1', { ...stored, ...empty }]);
+  });
+
+  it('keeps an add-on\'s target, and leaves it for a workspace given instead', async () => {
+    expect(await update({ triggerId: 'tr2', title: 'Renamed' })).toEqual(['e1', 'tr2', { ...card, title: 'Renamed' }]);
+    const [, , moved] = await update({ triggerId: 'tr2', workspaceId: 'ws2', title: 'Task' });
+    expect(moved).toMatchObject({ workspaceId: 'ws2', title: 'Task', body: 'B' });
+    expect(moved.targetKind).toBeUndefined();
+    expect(moved.targetId).toBeUndefined();
+  });
+
+  it('saves nothing for a trigger the event does not have', async () => {
+    await expect(update({ triggerId: 'other', workspaceId: 'ws1', title: 'T' })).rejects.toThrow('The event has no trigger other.');
   });
 });
 

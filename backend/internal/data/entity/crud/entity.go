@@ -263,6 +263,21 @@ type (
 	UpdateWorkspaceRequest struct {
 		Workspace Workspace
 		UserID    string
+		// Keep names the settings the request did not carry, which stay as
+		// stored whatever Workspace says of them.
+		Keep KeptSettings
+	}
+
+	// KeptSettings are the workspace settings an update leaves alone. The
+	// rest of them have an absent value of their own (nil, or no icon).
+	KeptSettings struct {
+		Name                  bool
+		Description           bool
+		AllowAllCommands      bool
+		ClearContextDefault   bool
+		SelfLearningLoopNote  bool
+		InputSendDelaySeconds bool
+		WorkingDirectory      bool
 	}
 
 	UpdateWorkspaceResponse struct {

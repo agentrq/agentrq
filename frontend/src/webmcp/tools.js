@@ -1105,13 +1105,14 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       },
       required: ['workspaceId', 'taskId', 'title', 'body', 'assignee', 'cronSchedule'],
       screen: before(taskPage),
-      // What the tool does not set, clearing the context and the agent, model
-      // and effort the runs are on, is kept as the task has it: the update
-      // replaces them all, and left out they would be wiped.
-      run: async ({ workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands = false }) => {
+      // What the tool is not given, running commands unprompted, clearing the
+      // context and the agent, model and effort the runs are on, is kept as
+      // the task has it: the update replaces them all, and left out they
+      // would be wiped.
+      run: async ({ workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands }) => {
         const { task = {} } = await api.getTask(workspaceId, taskId);
         const choice = task.chosenAgent ? { agent: task.chosenAgent, model: task.chosenModel, effort: task.chosenEffort, mode: task.chosenMode } : null;
-        return api.updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, task.clearContext === true, choice);
+        return api.updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands ?? task.allowAllCommands === true, task.clearContext === true, choice);
       },
     }),
     tool({
@@ -1434,7 +1435,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
     }),
     tool({
       name: 'updateEventTrigger',
-      description: 'Change what a trigger creates, and where: workspaceId for a task' + WEBMCP.triggerUpdateText + '.',
+      description: 'Change what a trigger creates, and where: workspaceId for a task' + WEBMCP.triggerUpdateText + '. A field left out is kept; an empty one is cleared.',
       properties: {
         eventId: str('The event the trigger belongs to.'),
         triggerId: str('The trigger being changed.'),
@@ -1449,7 +1450,16 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       },
       required: ['eventId', 'triggerId', ...TRIGGER_WHERE, 'title'],
       screen: before(eventPage),
-      run: ({ eventId, triggerId, ...trigger }) => api.updateEventTrigger(eventId, triggerId, trigger),
+      // The update replaces the whole trigger, so what the tool is not given
+      // is sent as the trigger has it.
+      run: async ({ eventId, triggerId, ...given }) => {
+        const { eventTriggers = [] } = await api.fetchEventTriggers(eventId);
+        const stored = eventTriggers.find((t) => t.id === triggerId);
+        if (!stored) throw new Error(`The event has no trigger ${triggerId}.`);
+        // A workspace given in place of an add-on's target leaves the target.
+        const { targetKind, targetId, ...workspaceTrigger } = stored;
+        return api.updateEventTrigger(eventId, triggerId, { ...(given.workspaceId ? workspaceTrigger : stored), ...given });
+      },
     }),
     tool({
       name: 'deleteEventTrigger',
