@@ -103,6 +103,8 @@ type Repository interface {
 
 	// Message
 	CreateMessage(ctx context.Context, m model.Message) error
+	PostMessage(ctx context.Context, m model.Message, t model.Task, columns ...string) (model.Task, error)
+	HasMessage(ctx context.Context, taskID int64, clientKey string) (bool, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error
 	// AnswerCard answers the card in a message in one transaction, holding
@@ -1435,6 +1437,12 @@ var taskColumns = map[string]bool{
 // transaction. Every status change in the backend goes through here, which is
 // why the history is written here and not by the callers.
 func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error) {
+	return r.updateTask(ctx, t, columns, nil)
+}
+
+// updateTask is UpdateTask, with what first writes, if any, in the same
+// transaction.
+func (r *repository) updateTask(ctx context.Context, t model.Task, columns []string, first func(tx *gorm.DB) error) (model.Task, error) {
 	selected := []string{"UpdatedAt"}
 	for _, c := range columns {
 		if !taskColumns[c] {
@@ -1457,6 +1465,11 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 		}
 		if err := tx.Where("id = ?", t.ID).Take(&res).Error; err != nil {
 			return err
+		}
+		if first != nil {
+			if err := first(tx); err != nil {
+				return err
+			}
 		}
 		if prev.WorkspaceID != res.WorkspaceID {
 			// A moved task takes its history with it.
@@ -1554,13 +1567,7 @@ func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, 
 // message is put down to the agent, model and reasoning level the context
 // names, likewise.
 func (r *repository) CreateMessage(ctx context.Context, m model.Message) error {
-	if m.ByWorkspaceID == 0 {
-		m.ByWorkspaceID = attribution.Workspace(ctx)
-	}
-	if m.Sender == "agent" && m.AgentID == 0 {
-		agent := attribution.AgentOf(ctx)
-		m.AgentID, m.AgentModelID, m.AgentEffortID = agent.ID, agent.ModelID, agent.EffortID
-	}
+	attributeMessage(ctx, &m)
 	if !hasRequestStatus(m.Metadata) {
 		return r.conn(ctx).Create(&m).Error
 	}
@@ -1570,6 +1577,32 @@ func (r *repository) CreateMessage(ctx context.Context, m model.Message) error {
 		}
 		return syncNeedsInput(tx, m.TaskID)
 	})
+}
+
+func attributeMessage(ctx context.Context, m *model.Message) {
+	if m.ByWorkspaceID == 0 {
+		m.ByWorkspaceID = attribution.Workspace(ctx)
+	}
+	if m.Sender == "agent" && m.AgentID == 0 {
+		agent := attribution.AgentOf(ctx)
+		m.AgentID, m.AgentModelID, m.AgentEffortID = agent.ID, agent.ModelID, agent.EffortID
+	}
+}
+
+// PostMessage writes a person's message and what it changes on its task, both
+// or neither: a message kept without its task's change would be refused as a
+// duplicate when sent again, and the change would never come. A ClientKey the
+// task already has is gorm.ErrDuplicatedKey.
+func (r *repository) PostMessage(ctx context.Context, m model.Message, t model.Task, columns ...string) (model.Task, error) {
+	attributeMessage(ctx, &m)
+	return r.updateTask(ctx, t, columns, func(tx *gorm.DB) error { return tx.Create(&m).Error })
+}
+
+// HasMessage says whether the task has a message its sender gave this key.
+func (r *repository) HasMessage(ctx context.Context, taskID int64, clientKey string) (bool, error) {
+	var found []int64
+	err := r.conn(ctx).Model(&model.Message{}).Where("task_id = ? AND client_key = ? AND client_key <> ''", taskID, clientKey).Limit(1).Pluck("id", &found).Error
+	return len(found) > 0, err
 }
 
 func (r *repository) ListMessages(ctx context.Context, taskID int64) ([]model.Message, error) {

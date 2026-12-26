@@ -358,6 +358,9 @@ type (
 		Agent         string
 		AgentModel    string
 		AgentEffort   string
+		// ClientKey is the key the page gave the message, see
+		// RespondToTaskRequest.
+		ClientKey string
 	}
 
 	// ToolCall entity
@@ -652,6 +655,9 @@ type (
 		Text        string // optional for "text" action
 		Attachments []Attachment
 		UserID      string
+		// ClientKey names the message, so that the same one sent again
+		// changes nothing; "" when the sender gave it none.
+		ClientKey string
 		// BySupervisor says the supervisor's task tool is making the change:
 		// it is put down to the account's supervisor workspace.
 		BySupervisor bool
@@ -659,6 +665,9 @@ type (
 
 	RespondToTaskResponse struct {
 		Task Task
+		// Duplicate says the task already had the message: nobody is told
+		// of it a second time.
+		Duplicate bool
 		// Reopened says the reply put a completed task back to ongoing.
 		Reopened bool
 	}

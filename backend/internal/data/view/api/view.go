@@ -262,6 +262,8 @@ type (
 		Agent       string `json:"agent,omitempty"`
 		AgentModel  string `json:"agentModel,omitempty"`
 		AgentEffort string `json:"agentEffort,omitempty"`
+		// ClientKey is the key its sender gave the message.
+		ClientKey string `json:"clientKey,omitempty"`
 	}
 
 	// Status: "auto_allowed" | "pending" | "allowed" | "denied" | "running" |
@@ -622,6 +624,9 @@ type (
 		Text        string       `json:"text,omitempty"`
 		Attachments []Attachment `json:"attachments,omitempty"`
 		Metadata    any          `json:"metadata,omitempty"`
+		// ClientKey, at most 64 characters and unique to the message, lets
+		// it be sent again safely: a task takes each key once.
+		ClientKey string `json:"clientKey,omitempty"`
 	}
 
 	RespondToTaskResponse struct {

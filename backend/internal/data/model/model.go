@@ -484,7 +484,7 @@ type (
 		// idx_messages_user_id_created_at serves the supervisor's task
 		// changes: an account's messages created after a time.
 		CreatedAt   time.Time `gorm:"index:idx_messages_user_id_created_at,priority:2"`
-		TaskID      int64     `gorm:"index:idx_messages_task_id"`
+		TaskID      int64     `gorm:"index:idx_messages_task_id;uniqueIndex:uk_messages_task_id_client_key,priority:1"`
 		UserID      int64     `gorm:"index:idx_messages_user_id;index:idx_messages_user_id_created_at,priority:1"`
 		Sender      string    `gorm:"type:varchar(16)"` // "human" | "agent"
 		Text        string    `gorm:"type:text"`
@@ -502,6 +502,10 @@ type (
 		AgentID       int64 `gorm:"not null;default:0"`
 		AgentModelID  int64 `gorm:"not null;default:0"`
 		AgentEffortID int64 `gorm:"not null;default:0"`
+		// ClientKey is the random key the page gave the message, "" for one
+		// written any other way. The unique index lets a message sent again,
+		// since its answer was lost, in only once.
+		ClientKey string `gorm:"type:varchar(64);not null;default:'';uniqueIndex:uk_messages_task_id_client_key,priority:2,where:client_key <> ''"`
 	}
 
 	// Telemetry record for user and workspace actions
