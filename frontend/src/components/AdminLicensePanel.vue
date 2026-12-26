@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <div class="flex flex-col gap-6 flex-1 pt-6" data-test="license-panel">
+  <div class="flex flex-col gap-6 flex-1" data-test="license-panel">
     <LicenseStatusNote :status="status" />
 
     <fieldset class="flex flex-col gap-3">

@@ -79,7 +79,7 @@
 
           <!-- The license, the cluster and the versions bring what they need: only a block of settings has the panel's own Cancel and Save. -->
           <SettingsPanel v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
-            :title="title(current.key)" :name="current.key" :help="CONFIG_HELP[current.key]" @submit="askReason">
+            :title="title(current.key)" :name="[HISTORY, CLUSTER].includes(current.key) ? '' : current.key" :help="CONFIG_HELP[current.key]" @submit="askReason">
             <template #intro>
               <!-- An add-on under a license of its own says so before an admin turns it on. -->
               <div v-if="current.addon?.license" data-test="config-addon-license" role="note"
@@ -112,10 +112,10 @@
               </p>
             </template>
             <!-- The license is chosen from its editions, and takes effect at once. -->
-            <AdminLicensePanel v-if="current.key === 'license'" :block="current.value" @saved="licenseSaved" />
+            <AdminLicensePanel v-if="current.key === 'license'" class="pt-6" :block="current.value" @saved="licenseSaved" />
             <!-- Cluster mode is set in env vars on each instance: shown, never edited. -->
-            <AdminClusterPanel v-else-if="current.key === CLUSTER" :status="cluster" :error="clusterError" @retry="loadCluster" />
-            <AdminConfigHistory v-else-if="current.key === HISTORY" :unsaved="unsaved" @rolled-back="rolledBack" @signed-out="router.replace('/admin/login')" />
+            <AdminClusterPanel v-else-if="current.key === CLUSTER" class="pt-6" :status="cluster" :error="clusterError" @retry="loadCluster" />
+            <AdminConfigHistory v-else-if="current.key === HISTORY" class="pt-2" :unsaved="unsaved" @rolled-back="rolledBack" @signed-out="router.replace('/admin/login')" />
             <template v-else>
               <AdminRegionFields v-if="current.key === REGIONS" :fields="drafts.regions" :original="current.value" :env="current.env" />
               <!-- The MCP servers' host is set in env vars, as the proxy in front is: shown, never edited. -->

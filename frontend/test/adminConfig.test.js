@@ -479,6 +479,22 @@ describe('AdminConfigView', () => {
     }
   })
 
+  it('asks for the reason on Enter in a field, and only once something changed', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
+    const el = await mount()
+    await openTab(el, 'smtp')
+    const enter = async () => {
+      q(el, 'config-panel').querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await nextTick()
+    }
+    await enter()
+    expect(document.querySelector('[data-test="config-reason"]')).toBeNull()
+    q(el, 'config-smtp.enabled').click()
+    await nextTick()
+    await enter()
+    expect(document.querySelector('[data-test="config-reason"]')).not.toBeNull()
+  })
+
   it('lists Telemetry under Monitoring, its two switches one under the other, and saves one turned off', async () => {
     const seen = serve({
       [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), { key: 'telemetry', value: { database: true, prometheus: true } }] }, 200]],
