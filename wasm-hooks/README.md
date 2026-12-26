@@ -1,6 +1,6 @@
 # Built-in hooks
 
-An AgentRQ hook turns a request from an outside service, such as a failed CI run on GitHub, into the account's events. It is a WebAssembly program the server runs in a sandbox: no files, no network, no environment, 32 MiB of memory and 250 ms per request.
+An AgentRQ hook turns a request from an outside service, such as a failed CI run on GitHub, into the account's events. It is a WebAssembly program the server runs in a sandbox: no files, no network, no environment, 32 MiB of memory and 250 ms of CPU time per request.
 
 - `generic/` checks a shared token in a header and passes the body through as the event's payload.
 - `github/` checks `X-Hub-Signature-256` and writes `ci.failed`, `ci.succeeded`, `pr.opened`, `pr.review_requested`, `pr.labeled`, `issue.opened`, `release.published`, `push` and `dependabot.alert` events.

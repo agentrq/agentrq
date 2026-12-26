@@ -130,6 +130,9 @@ func (inspector) Handle(context.Context, hookrunner.Module, hookrunner.Manifest,
 	return hookrunner.Result{}, errBoom
 }
 
+// Prepare compiles nothing: see fakeRunner.
+func (inspector) Prepare(context.Context, hookrunner.Module) error { return nil }
+
 func (in inspector) Inspect(_ context.Context, wasm []byte) (hookrunner.Manifest, [32]byte, error) {
 	sum := sha256.Sum256(wasm)
 	switch string(wasm) {
@@ -185,6 +188,11 @@ func setup(t *testing.T) fixture {
 	// the queue's workers run at once: one connection.
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
+	return setupOn(t, db)
+}
+
+func setupOn(t *testing.T, db *gorm.DB) fixture {
+	t.Helper()
 	if err := db.AutoMigrate(&model.Hook{}, &model.HookRegistration{}); err != nil {
 		t.Fatal(err)
 	}

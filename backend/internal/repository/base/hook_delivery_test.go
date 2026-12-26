@@ -88,7 +88,7 @@ func TestHookDeliveryQueue(t *testing.T) {
 				t.Errorf("queued = %d, %v", n, err)
 			}
 
-			due, err := r.ListDueHookDeliveries(ctx, t0, 10)
+			due, err := r.ListDueHookDeliveries(ctx, t0, nil, 10)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +99,7 @@ func TestHookDeliveryQueue(t *testing.T) {
 			if len(ids) != 4 || ids[0] != 13 || ids[1] != 12 || due[0].Status != model.HookDeliveryRouted {
 				t.Errorf("due = %v", ids)
 			}
-			if due, _ := r.ListDueHookDeliveries(ctx, t0, 1); len(due) != 1 {
+			if due, _ := r.ListDueHookDeliveries(ctx, t0, nil, 1); len(due) != 1 {
 				t.Errorf("limit: %d", len(due))
 			}
 
@@ -108,7 +108,7 @@ func TestHookDeliveryQueue(t *testing.T) {
 				id   int64
 				want bool
 			}{{10, true}, {10, false}, {11, false}, {12, true}, {13, false}, {14, false}} {
-				if ok, err := r.ClaimHookDelivery(ctx, tc.id, t0, lease); err != nil || ok != tc.want {
+				if ok, err := r.ClaimHookDelivery(ctx, tc.id, 0, t0, lease); err != nil || ok != tc.want {
 					t.Errorf("claim %d = %v, %v", tc.id, ok, err)
 				}
 			}
@@ -119,8 +119,12 @@ func TestHookDeliveryQueue(t *testing.T) {
 			if _, err := r.GetHookDelivery(ctx, 99); !errors.Is(err, ErrNotFound) {
 				t.Errorf("none = %v", err)
 			}
+			// A listing made before another claim claims nothing.
+			if ok, err := r.ClaimHookDelivery(ctx, 10, 0, lease, lease.Add(time.Minute)); ok || err != nil {
+				t.Errorf("claimed from a stale listing = %v, %v", ok, err)
+			}
 			// A lease ended is claimed again, as another attempt.
-			if ok, _ := r.ClaimHookDelivery(ctx, 10, lease, lease.Add(time.Minute)); !ok {
+			if ok, _ := r.ClaimHookDelivery(ctx, 10, 1, lease, lease.Add(time.Minute)); !ok {
 				t.Error("an ended lease was not claimed")
 			}
 			if d, _ = r.GetHookDelivery(ctx, 10); d.Attempts != 2 {
@@ -131,7 +135,7 @@ func TestHookDeliveryQueue(t *testing.T) {
 				id   int64
 				want bool
 			}{{13, true}, {13, false}, {10, false}} {
-				if ok, err := r.ClaimRoutedHookDelivery(ctx, tc.id, t0, lease); err != nil || ok != tc.want {
+				if ok, err := r.ClaimRoutedHookDelivery(ctx, tc.id, 0, t0, lease); err != nil || ok != tc.want {
 					t.Errorf("claim routed %d = %v, %v", tc.id, ok, err)
 				}
 			}
@@ -161,7 +165,7 @@ func TestRouteHookDelivery(t *testing.T) {
 	ctx := context.Background()
 	for name, r := range deliveryRepos(t) {
 		t.Run(name, func(t *testing.T) {
-			for _, d := range []model.HookDelivery{delivery(20, 1, model.HookDeliveryProcessing, t0), delivery(21, 1, model.HookDeliveryProcessing, t0), delivery(22, 2, model.HookDeliveryProcessing, t0)} {
+			for _, d := range []model.HookDelivery{delivery(20, 1, model.HookDeliveryProcessing, t0), delivery(21, 1, model.HookDeliveryProcessing, t0), delivery(22, 2, model.HookDeliveryProcessing, t0), delivery(23, 1, model.HookDeliveryProcessing, t0)} {
 				if err := r.CreateHookDelivery(ctx, d); err != nil {
 					t.Fatal(err)
 				}
@@ -189,10 +193,11 @@ func TestRouteHookDelivery(t *testing.T) {
 				t.Errorf("retry = %+v, %v", kept, err)
 			}
 			// Only the keyed one: nothing kept, a duplicate.
+			d, _ = r.GetHookDelivery(ctx, 23)
 			if kept, err = r.RouteHookDelivery(ctx, d, events[:1]); err != nil || len(kept) != 0 {
 				t.Errorf("duplicate = %+v, %v", kept, err)
 			}
-			if got, _ = r.GetHookDelivery(ctx, 21); got.Status != model.HookDeliveryDuplicate || got.Pending != nil || got.EventNames != "[]" {
+			if got, _ = r.GetHookDelivery(ctx, 23); got.Status != model.HookDeliveryDuplicate || got.Pending != nil || got.EventNames != "[]" {
 				t.Errorf("duplicate = %+v", got)
 			}
 			// Another registration's key of the same text is its own.
@@ -213,11 +218,11 @@ func TestHookDeliveryWritesNeedTheLease(t *testing.T) {
 			if err := r.CreateHookDelivery(ctx, delivery(40, 1, model.HookDeliveryQueued, t0)); err != nil {
 				t.Fatal(err)
 			}
-			if ok, err := r.ClaimHookDelivery(ctx, 40, t0, t0.Add(time.Minute)); !ok || err != nil {
+			if ok, err := r.ClaimHookDelivery(ctx, 40, 0, t0, t0.Add(time.Minute)); !ok || err != nil {
 				t.Fatalf("claim = %v, %v", ok, err)
 			}
 			stale, _ := r.GetHookDelivery(ctx, 40)
-			if ok, err := r.ClaimHookDelivery(ctx, 40, t0.Add(time.Minute), t0.Add(2*time.Minute)); !ok || err != nil {
+			if ok, err := r.ClaimHookDelivery(ctx, 40, 1, t0.Add(time.Minute), t0.Add(2*time.Minute)); !ok || err != nil {
 				t.Fatalf("claim after the lease = %v, %v", ok, err)
 			}
 			stale.Status = model.HookDeliveryRejected
@@ -252,12 +257,12 @@ func TestReplayedHookDeliveryFencesAnEarlierClaim(t *testing.T) {
 			if err := r.CreateHookDelivery(ctx, delivery(60, 1, model.HookDeliveryQueued, t0)); err != nil {
 				t.Fatal(err)
 			}
-			if ok, err := r.ClaimHookDelivery(ctx, 60, t0, t0.Add(time.Minute)); !ok || err != nil {
+			if ok, err := r.ClaimHookDelivery(ctx, 60, 0, t0, t0.Add(time.Minute)); !ok || err != nil {
 				t.Fatalf("claim = %v, %v", ok, err)
 			}
 			stalled, _ := r.GetHookDelivery(ctx, 60)
 			// Its lease ends; the next attempt fails the delivery for good.
-			if ok, err := r.ClaimHookDelivery(ctx, 60, t0.Add(time.Minute), t0.Add(2*time.Minute)); !ok || err != nil {
+			if ok, err := r.ClaimHookDelivery(ctx, 60, 1, t0.Add(time.Minute), t0.Add(2*time.Minute)); !ok || err != nil {
 				t.Fatalf("second claim = %v, %v", ok, err)
 			}
 			d, _ := r.GetHookDelivery(ctx, 60)
@@ -268,7 +273,7 @@ func TestReplayedHookDeliveryFencesAnEarlierClaim(t *testing.T) {
 			if err := r.ReplayHookDelivery(ctx, 60, 1, 7, t0.Add(time.Hour)); err != nil {
 				t.Fatal(err)
 			}
-			if ok, err := r.ClaimHookDelivery(ctx, 60, t0.Add(time.Hour), t0.Add(time.Hour+time.Minute)); !ok || err != nil {
+			if ok, err := r.ClaimHookDelivery(ctx, 60, 2, t0.Add(time.Hour), t0.Add(time.Hour+time.Minute)); !ok || err != nil {
 				t.Fatalf("claim after the replay = %v, %v", ok, err)
 			}
 			d, _ = r.GetHookDelivery(ctx, 60)
@@ -300,7 +305,7 @@ func TestRoutedHookDeliveryClaimFencesTheLastPublisher(t *testing.T) {
 			if err := r.CreateHookDelivery(ctx, delivery(70, 1, model.HookDeliveryQueued, t0)); err != nil {
 				t.Fatal(err)
 			}
-			if ok, err := r.ClaimHookDelivery(ctx, 70, t0, t0.Add(time.Minute)); !ok || err != nil {
+			if ok, err := r.ClaimHookDelivery(ctx, 70, 0, t0, t0.Add(time.Minute)); !ok || err != nil {
 				t.Fatalf("claim = %v, %v", ok, err)
 			}
 			d, _ := r.GetHookDelivery(ctx, 70)
@@ -308,7 +313,7 @@ func TestRoutedHookDeliveryClaimFencesTheLastPublisher(t *testing.T) {
 				t.Fatal(err)
 			}
 			slow, _ := r.GetHookDelivery(ctx, 70) // the first publisher's read
-			if ok, err := r.ClaimRoutedHookDelivery(ctx, 70, t0.Add(time.Minute), t0.Add(2*time.Minute)); !ok || err != nil {
+			if ok, err := r.ClaimRoutedHookDelivery(ctx, 70, 1, t0.Add(time.Minute), t0.Add(2*time.Minute)); !ok || err != nil {
 				t.Fatalf("routed claim = %v, %v", ok, err)
 			}
 			next, _ := r.GetHookDelivery(ctx, 70)
@@ -330,6 +335,36 @@ func TestRoutedHookDeliveryClaimFencesTheLastPublisher(t *testing.T) {
 			}
 			if got, _ := r.GetHookDelivery(ctx, 70); got.Status != model.HookDeliveryPublished || got.Pending != nil {
 				t.Errorf("published = %+v", got)
+			}
+		})
+	}
+}
+
+// Under one claim a routed or published delivery is never taken back: a
+// worker that did not hear of its own commit cannot undo it.
+func TestHookDeliveryIsNeverWrittenBack(t *testing.T) {
+	ctx := context.Background()
+	all := []int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted, model.HookDeliveryPublished,
+		model.HookDeliveryRejected, model.HookDeliveryDuplicate, model.HookDeliveryFailed}
+	for name, r := range deliveryRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			id := int64(80)
+			for _, from := range []int16{model.HookDeliveryProcessing, model.HookDeliveryRouted, model.HookDeliveryPublished} {
+				for _, to := range all {
+					id++
+					d := delivery(id, 1, from, t0)
+					if err := r.CreateHookDelivery(ctx, d); err != nil {
+						t.Fatal(err)
+					}
+					want := from == model.HookDeliveryProcessing ||
+						from == model.HookDeliveryRouted && (to == model.HookDeliveryRouted || to == model.HookDeliveryPublished)
+					d.Status = to
+					err := r.UpdateHookDelivery(ctx, d)
+					got, _ := r.GetHookDelivery(ctx, id)
+					if want && (err != nil || got.Status != to) || !want && (!errors.Is(err, ErrLeaseLost) || got.Status != from) {
+						t.Errorf("%d over %d = %v, now %d", to, from, err, got.Status)
+					}
+				}
 			}
 		})
 	}
@@ -398,7 +433,7 @@ func TestDeleteHookDelivery(t *testing.T) {
 			if err := r.CreateHookDelivery(ctx, delivery(45, 1, model.HookDeliveryQueued, t0)); err != nil {
 				t.Fatal(err)
 			}
-			if ok, err := r.ClaimHookDelivery(ctx, 45, t0, t0.Add(time.Minute)); !ok || err != nil {
+			if ok, err := r.ClaimHookDelivery(ctx, 45, 0, t0, t0.Add(time.Minute)); !ok || err != nil {
 				t.Fatalf("claim = %v, %v", ok, err)
 			}
 			d, _ := r.GetHookDelivery(ctx, 45)
