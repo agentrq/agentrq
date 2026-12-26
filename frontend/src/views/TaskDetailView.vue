@@ -717,7 +717,7 @@
                       a message parked with no stated end looks lost. -->
                  <span v-else-if="m._queued" class="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 text-right flex items-center gap-1.5">
                    <span class="w-1.5 h-1.5 rounded-full bg-gray-400 dark:bg-zinc-500 shrink-0"></span>
-                   {{ m._queuedNext ? 'Queued · sends when the agent finishes' : 'Queued · sends after the one before it' }}
+                   {{ queuedLabel(m) }}
                  </span>
                  <span v-else class="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 text-right">You · {{ formatDateTime(m.createdAt) }}</span>
                  <div class="flex items-center gap-1.5 shrink-0">
@@ -727,7 +727,7 @@
                <!-- A queued message is edited in place. It has not been sent,
                     so this is a rewrite rather than a correction, and the
                     bubble is where the message already is. -->
-               <textarea v-if="m._queued && editingQueuedId === m._queuedId"
+               <textarea v-if="m._queued && !m._sending && editingQueuedId === m._queuedId"
                          v-model="editingQueuedText"
                          rows="3"
                          dir="auto"
@@ -743,7 +743,7 @@
                     not post it mid-turn, which the gateway would only chain
                     behind the turn: it stops the turn, and the turn's end sends
                     it first. -->
-               <div v-else-if="m._queued" class="flex items-center gap-2 mt-3 pt-3 border-t border-dashed border-gray-300 dark:border-zinc-600 justify-end">
+               <div v-else-if="m._queued && !m._sending" class="flex items-center gap-2 mt-3 pt-3 border-t border-dashed border-gray-300 dark:border-zinc-600 justify-end">
                  <template v-if="editingQueuedId === m._queuedId">
                    <button type="button" @click="cancelEditingQueued" :class="CHAT_SECONDARY_BUTTON">Cancel</button>
                    <button type="button" @click="saveEditedQueued" :class="CHAT_PRIMARY_BUTTON">Save</button>
@@ -1317,16 +1317,24 @@ const {
 
 // Messages written while the agent is mid-turn. They stay in the browser —
 // nothing is pushed — and leave one at a time, one per turn, which is what
-// keeps every one of them editable until its own turn to go.
+// keeps every one of them editable until its own turn to go. One sent at once
+// is in here too, until the server has it.
 const {
   queued: queuedMessages,
+  underWay: messageUnderWay,
   enqueue: queueMessage,
   edit: editQueuedMessage,
   remove: removeQueuedMessage,
   promote: promoteQueuedMessage,
-  dequeue: takeNextQueued,
+  next: nextQueued,
+  put: putMessage,
+  settle: settleQueue,
+  send: sendMessage,
 } = useQueuedMessages({
   target: () => ({ workspaceId: workspaceId.value, taskId: taskId.value }),
+  // Not while the task is still being read: `agentWorking` says nothing then,
+  // and load() sends for it.
+  onOverdue: () => { if (answered === taskId.value && !answering && !agentWorking.value) sendNextQueued(); },
 });
 
 // Which queued message is being rewritten, and what it currently says. Held
@@ -1720,15 +1728,28 @@ const busyElapsed = computed(() => formatElapsed(
 
 // Everything queued for this task, as bubbles the thread can render. Only the
 // first goes when the turn ends, so only the first can say so.
-const queuedBubbles = computed(() => queuedMessages.value.map((m, i) => ({
+// One sent at once is no more than sent, until its send fails.
+const queuedBubbles = computed(() => queuedMessages.value.filter((m) => !(m.direct && messageUnderWay(m, { here: true }))).map((m) => ({
   id: `__queued-${m.id}__`,
   sender: 'human',
   text: m.text,
   attachments: m.atts,
   _queued: true,
   _queuedId: m.id,
-  _queuedNext: i === 0,
+  _queuedNext: m === queuedMessages.value.find((q) => !q.refused),
+  _sending: messageUnderWay(m),
+  _tried: !!m.tried,
+  _refused: !!m.refused,
 })));
+
+// Says what it is waiting for.
+function queuedLabel(m) {
+  if (m._sending) return 'Sending…';
+  if (m._refused) return 'Not accepted · Edit it, or Send Now tries again';
+  if (!m._queuedNext) return 'Queued · sends after the one before it';
+  if (m._tried && !agentWorking.value) return 'Not sent yet · Send Now tries again';
+  return 'Queued · sends when the agent finishes';
+}
 
 // The session's context and cost as they stand, or null until an agent reports
 // them or once that agent has left. Only a connected ACP gateway sends these.
@@ -1966,7 +1987,7 @@ watch(() => !!pendingSend.value, (isPending) => {
 // message is deliberately not part of. Without this the bubble lands under the
 // fold and Send looks like it did nothing. On growth only, so removing one
 // does not yank the view down.
-watch(() => queuedMessages.value.length, (now, before) => {
+watch(() => queuedBubbles.value.length, (now, before) => {
   if (now > before) scrollToBottom();
 });
 
@@ -2285,30 +2306,57 @@ const toggleYOLO = async () => {
   }
 };
 
-// `target` is where the message was written. It defaults to the task on screen
-// for an immediate send, but a held one carries its own and must never fall back
-// to whatever is showing when it finally goes.
-async function deliverReply(text, atts, target = null) {
-  const to = target ?? { workspaceId: workspaceId.value, taskId: taskId.value };
-  const stillViewing = () => String(to.taskId) === String(taskId.value);
-  try {
-    const res = await respondToTask(to.workspaceId, to.taskId, 'text', text, atts);
-    // Only adopt the reply if that task is still the one being shown; otherwise
-    // this would paint another task's thread over the current one. Merged, not
-    // assigned: the answer was built before a turn that ended at once revised
-    // its footer, and assigning it put the working banner back (#1350).
-    if (stillViewing()) task.value = applyTaskUpdate(task.value, res.task);
-  } catch(err) {
-    notifyError("Failed to deliver message: " + err.message);
-    // Putting the text back is only right while its own task is on screen. Into
-    // a different task's composer it would be worse than losing it. A send can
-    // fail long after it left, so it goes in front of whatever was typed since.
-    if (stillViewing()) {
-      replyText.value = replyText.value ? `${text}\n\n${replyText.value}` : text;
-      replyAttachments.value = [...atts, ...replyAttachments.value];
-    }
+// `target` is where the message was written, never whatever is showing when it
+// finally goes. It is in that task's queue until the server has it, so a send
+// that fails, wherever the person is by then, leaves it there.
+async function deliverReply(text, atts, target) {
+  const head = putMessage(target, { text, atts });
+  if (head) return deliverMessage(head, target);
+  // Not queued: the browser no longer says it is this person's, which clearing
+  // its storage by hand does too. Given back rather than dropped.
+  if (head === undefined && String(target.taskId) === String(taskId.value)) {
+    replyText.value = replyText.value ? `${text}\n\n${replyText.value}` : text;
+    replyAttachments.value = [...atts, ...replyAttachments.value];
+    notifyError('Failed to deliver message: reload the page and send it again.');
   }
 }
+
+// The thread of the task `to` names, when it is on screen as the server has it:
+// a copy from this device may lack messages that look like the one being sent.
+const threadOf = (to) => (to.taskId === answered && to.taskId === task.value?.id ? task.value.messages ?? [] : undefined);
+
+// How long a second try waits to read the thread first.
+const LOOK_LIMIT_MS = 30000;
+
+async function deliverMessage(item, to) {
+  const viewing = () => String(to.taskId) === String(taskId.value);
+  const { task: answer, error, next } = await sendMessage(item, to, {
+    post: () => respondToTask(to.workspaceId, to.taskId, 'text', item.text, item.atts, item.key),
+    look: () => getTask(to.workspaceId, to.taskId, { limitMs: LOOK_LIMIT_MS }),
+    // Left meanwhile, it waits for its task to be opened again.
+    idle: (fresh) => {
+      if (!viewing()) return false;
+      task.value = applyTaskUpdate(task.value, fresh);
+      return !agentWorking.value;
+    },
+    messages: threadOf(to),
+  });
+  if (error) notifyError(`Failed to deliver message: ${error.message}. It is kept in its task's queue.`);
+  // Only adopt the reply if that task is still the one being shown; otherwise
+  // this would paint another task's thread over the current one. Merged, not
+  // assigned: the answer was built before a turn that ended at once revised
+  // its footer, and assigning it put the working banner back (#1350).
+  if (!viewing()) return;
+  if (answer) task.value = applyTaskUpdate(task.value, answer);
+  // With no turn running there is no turn's end to send the next one.
+  if (next && !agentWorking.value) await sendNextQueued();
+}
+
+// What the thread shows is sent, whoever's answer was lost.
+watch(() => task.value?.messages, () => {
+  const shown = { workspaceId: workspaceId.value, taskId: taskId.value };
+  settleQueue(shown, threadOf(shown));
+});
 
 // Another agent picked on the chip, to hand the task to on Send; none on
 // another task.
@@ -2391,14 +2439,12 @@ function commentOnPlan(step, text) {
  */
 async function sendNextQueued() {
   if (offline.value) return;
-  const next = takeNextQueued();
+  const next = nextQueued();
   if (!next) return;
-  // Only the message that just left stops being editable. Someone rewriting a
+  // Only the message that is leaving stops being editable. Someone rewriting a
   // later one must not have the box closed under them.
-  if (!queuedMessages.value.some((m) => m.id === editingQueuedId.value)) {
-    editingQueuedId.value = null;
-  }
-  await deliverReply(next.text, next.atts, next.target);
+  if (editingQueuedId.value === next.item.id) editingQueuedId.value = null;
+  await deliverMessage(next.item, next.target);
 }
 
 /** Rewrite a queued message in place. Nothing has been sent, so this is safe. */
@@ -2416,8 +2462,12 @@ function cancelEditingQueued() {
   editingQueuedId.value = null;
 }
 
+// The one being rewritten has left: sent, or deleted in another tab.
+watch(queuedMessages, (items) => {
+  if (!items.some((m) => m.id === editingQueuedId.value)) editingQueuedId.value = null;
+});
+
 function discardQueued(m) {
-  if (editingQueuedId.value === m._queuedId) editingQueuedId.value = null;
   removeQueuedMessage(m._queuedId);
 }
 

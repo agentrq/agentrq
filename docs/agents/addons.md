@@ -149,6 +149,9 @@ are in agentrq-pro.
 - **Root is let in before the add-on is asked, and `/auth`'s own routes are
   registered before the add-on's**: either the other way round, and a broken
   add-on locks everyone out, or takes the root token.
+- **Root sign-in is on whenever no add-on signs people in** (absent, off, or
+  not running), whatever `rootLoginEnabled` says (`handler/api` `New`), or a
+  server with nothing else locks everyone out.
 - **A sign-in add-on that is on but not running leaves root alone let in**
   (`addOnAuthn`), never the server's own providers: those would let in the
   people it keeps out. The rest get a 503 and not a 401, which would end their

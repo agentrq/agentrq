@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
@@ -43,8 +45,14 @@ func seedSlack(t *testing.T, db dbconn.DBConn) {
 	t.Helper()
 	account, _ := strconv.ParseInt(testClusterAccount, 10, 64)
 	conn := db.Conn(context.Background())
+	// Before the add-on makes its table, on a server that is not built yet.
+	if err := (addontest.Accounts{}).Migrate(conn); err != nil {
+		t.Fatal(err)
+	}
+	if err := testAccounts().Create(conn, addon.Account{ID: account, Email: "slack@example.com", Name: "Slack"}); err != nil {
+		t.Fatal(err)
+	}
 	for _, row := range []any{
-		&model.User{ID: account, Email: "slack@example.com", Name: "Slack"},
 		&model.Workspace{ID: testSlackWorkspace, UserID: account, Name: "slack"},
 		&model.SlackWorkspaceLink{WorkspaceID: testSlackWorkspace, SlackChannelID: testSlackChannel},
 	} {
@@ -116,7 +124,7 @@ func newSlackClusterApp(t *testing.T) (*App, dbconn.DBConn, string) {
 		on(cfg)
 		slackOn(cfg)
 		db = cfg.DB
-	})
+	}, keepingAccounts(t))
 	seedSlack(t, db)
 	return a, db, addr
 }
@@ -238,7 +246,7 @@ func TestSlackWithClusterModeOff(t *testing.T) {
 		cfg.DB = db
 		slackOn(cfg)
 		cfg.Prometheus = PrometheusConfig{Enabled: true, Token: testMetricsToken}
-	})
+	}, keepingAccounts(t))
 	seedSlack(t, db)
 	if code, body := slackCommand(t, a, "203.0.113.9:40000", "", "ship"); code != http.StatusOK || !strings.Contains(body, "ship") {
 		t.Errorf("an unstamped request answered %d %s", code, body)

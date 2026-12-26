@@ -11,6 +11,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"slices"
 	"testing"
+	"time"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -28,6 +29,14 @@ var (
 
 // fakeCrud answers what a launch or a stop reads, and keeps what it writes.
 type fakeCrud struct {
+	stopAsked    []string
+	forgotten    []string // workspace/agent, in order
+	claims       []string // the holders that asked for a session
+	notHeld      bool
+	stoppedAt    int // the claim from which one is refused, counted from 1
+	failsAt      int // and from which one fails
+	claimErr     error
+	released     []string
 	workspace    entity.Workspace
 	workspaceErr error
 	parent       entity.Workspace
@@ -132,6 +141,27 @@ func (f *fakeCrud) UpdateSessionState(_ context.Context, req entity.UpdateSessio
 func (f *fakeCrud) RecordTelemetry(_ context.Context, rq entity.RecordTelemetryRequest) error {
 	f.counted = append(f.counted, rq)
 	return f.telemetryErr
+}
+
+func (f *fakeCrud) RecordStopAsked(_ context.Context, _, sessionID string) {
+	f.stopAsked = append(f.stopAsked, sessionID)
+}
+
+func (f *fakeCrud) ClaimRestart(_ context.Context, _, holder string, hold time.Duration) (bool, error) {
+	f.claims = append(f.claims, holder)
+	stopped := f.stoppedAt > 0 && len(f.claims) >= f.stoppedAt
+	if f.failsAt > 0 && len(f.claims) >= f.failsAt {
+		return false, errors.New("no database")
+	}
+	return !f.notHeld && !stopped && hold == startAgainHold, f.claimErr
+}
+
+func (f *fakeCrud) ReleaseRestart(_ context.Context, _, holder string) {
+	f.released = append(f.released, holder)
+}
+
+func (f *fakeCrud) ForgetRestarts(_ context.Context, _, workspaceID, agent string) {
+	f.forgotten = append(f.forgotten, workspaceID+"/"+agent)
 }
 
 func (f *fakeCrud) RecordSessionKill(_ context.Context, req entity.RecordSessionKillRequest) {
@@ -671,6 +701,13 @@ func TestStop_KillsTheRunningSessionAndCountsIt(t *testing.T) {
 	}
 	if len(crud.killed) != 1 || crud.killed[0] != (entity.RecordSessionKillRequest{UserID: "user-1", WorkspaceID: workspace1, SessionID: session9, Kind: "claude-code"}) {
 		t.Errorf("killed %+v", crud.killed)
+	}
+	if !slices.Equal(crud.stopAsked, []string{session9}) {
+		t.Errorf("asked to stop %v, or it would be started again", crud.stopAsked)
+	}
+	// Before the sessions are listed, and again once each is asked to stop.
+	if !slices.Equal(crud.forgotten, []string{workspace1 + "/", workspace1 + "/"}) {
+		t.Errorf("forgot %v: one waiting to be started again would be", crud.forgotten)
 	}
 }
 

@@ -23,9 +23,10 @@ import {
   noteSignedIn,
   watchOtherTabs,
 } from '../src/composables/useForgetPerson'
+import { useQueuedMessages } from '../src/composables/useQueuedMessages'
 import { addShellParts } from '../src/shellParts'
 import { cachedUsers, openCache } from '../src/composables/useLocalCache'
-import { forgetPersonState, onForgetPerson, onSessionEnded, personEpoch, sessionEnded } from '../src/utils/personState'
+import { forgetPersonState, onForgetPerson, onSessionEnded, personEpoch, sessionEnded, stillTheirs } from '../src/utils/personState'
 
 const LAPSED = 'agentrq-push-lapsed'
 const DROP = 'agentrq-push-drop'
@@ -137,6 +138,89 @@ describe('forgetPerson', () => {
     localStorage.setItem('theme', 'dark')
     expect(countUnsent()).toBe(3)
     expect(countUnsent(null)).toBe(0)
+  })
+
+  it('has told the other tabs whose it was no longer by the time it tells them of a sign-out', async () => {
+    localStorage.setItem(OWNER_KEY, 'alice')
+    localStorage.setItem(SIGNED_IN_KEY, 'alice')
+    const order = []
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation((key) => { order.push(key) })
+    await forgetPerson({ signedOut: true, env: world().env })
+    remove.mockRestore()
+    expect(order.indexOf(OWNER_KEY)).toBeLessThan(order.indexOf(SIGNED_IN_KEY))
+  })
+
+  // Their session ended here: whose the unsent ones in memory are, and whether
+  // they are still wanted, by what happened since.
+  describe('what storage would not take, after the session ended', () => {
+    const refuse = () => { throw new Error('SecurityError') }
+    const refusing = { getItem: refuse, setItem: refuse, removeItem: refuse }
+    it.each([
+      ['stays for its writer', localStorage, 'alice', 'alice', 1],
+      ['stays for its writer where storage is refused', refusing, null, 'alice', 1],
+      ['goes with its writer signed out in another tab', localStorage, null, 'alice', 0],
+      ['goes for somebody else', localStorage, 'alice', 'bob', 0],
+      ['goes for somebody else signed in in another tab first', localStorage, 'bob', 'bob', 0],
+    ])('%s', async (_, storage, owner, next, kept) => {
+      const env = { ...world().env, storage }
+      await noteSignedIn({ id: 'alice' }, { env })
+      useQueuedMessages({ target: () => ({ workspaceId: 'w1', taskId: 't1' }), storage: null }).enqueue({ text: 'too big' })
+      await forgetPerson({ env })
+      if (owner) localStorage.setItem(OWNER_KEY, owner)
+      else localStorage.removeItem(OWNER_KEY)
+
+      await noteSignedIn({ id: next }, { env })
+      expect(countUnsent()).toBe(kept)
+    })
+  })
+
+  describe('whose browser it is, where storage is full', () => {
+    const full = (...refused) => ({
+      getItem: (k) => localStorage.getItem(k),
+      removeItem: (k) => localStorage.removeItem(k),
+      setItem: (k, v) => { if (refused.includes(k)) throw new Error('QuotaExceededError'); localStorage.setItem(k, v) },
+    })
+
+    it('is theirs where their name was never stored, until another tab has', async () => {
+      await noteSignedIn({ id: 'bob' }, { env: { ...world().env, storage: full(OWNER_KEY) } })
+      expect(stillTheirs('bob')).toBe(true)
+      expect(stillTheirs('alice')).toBe(false)
+      localStorage.setItem(OWNER_KEY, 'bob')
+      expect(stillTheirs('bob')).toBe(true)
+      localStorage.removeItem(OWNER_KEY)
+      expect(stillTheirs('bob')).toBe(false)
+    })
+
+    it('is not taken back from a sign-out in another tab meanwhile', async () => {
+      const { env } = world()
+      await noteSignedIn({ id: 'alice' }, { env })
+      const again = noteSignedIn({ id: 'alice' }, { env })
+      localStorage.removeItem(OWNER_KEY)
+      localStorage.removeItem(SIGNED_IN_KEY)
+      await again
+      expect(localStorage.length).toBe(0)
+    })
+
+    it('is told by the owner alone', async () => {
+      await noteSignedIn({ id: 'alice' }, { env: { ...world().env, storage: full(SIGNED_IN_KEY) } })
+      expect(stillTheirs('alice')).toBe(true)
+      localStorage.removeItem(OWNER_KEY)
+      expect(stillTheirs('alice')).toBe(false)
+    })
+  })
+
+  it('counts those storage would not take, once, and deletes them with the rest', async () => {
+    const target = () => ({ workspaceId: 'w1', taskId: 't1' })
+    useQueuedMessages({ target, storage: null }).enqueue({ text: 'too big' })
+    // Another tab's, in the same queue.
+    localStorage.setItem(QUEUED, JSON.stringify([{ id: 1 }]))
+    expect(countUnsent()).toBe(2)
+    expect(countUnsent(null)).toBe(1)
+
+    await forgetPerson({ env: world().env })
+    expect(countUnsent()).toBe(2)
+    await forgetPerson({ signedOut: true, env: world().env })
+    expect(countUnsent()).toBe(0)
   })
 
   // A signed-out visitor wrote it, on the way to another region.
@@ -431,6 +515,44 @@ describe('watchOtherTabs', () => {
     expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
     stop()
     off()
+  })
+
+  // The page being left queues what was waiting in it, after the other tab
+  // cleared storage: nothing clears it again before the next person.
+  it.each([['ended the session', 'alice', 1], ['signed them out', null, 0], ['signed somebody else in', 'bob', 0]])('stores what a page left behind only where another tab %s', async (_, owner, kept) => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    const queue = useQueuedMessages({ target: () => ({ workspaceId: 'w1', taskId: 't1' }) })
+    const stop = watchOtherTabs(() => queue.enqueue({ text: 'was waiting' }), { env: w.env })
+    if (owner) localStorage.setItem(OWNER_KEY, owner)
+    else localStorage.removeItem(OWNER_KEY)
+
+    changed(owner === 'bob' ? 'bob' : null)
+    await settle()
+
+    expect(countUnsent()).toBe(kept)
+    expect(!!localStorage.getItem(QUEUED)).toBe(!!kept)
+    stop()
+  })
+
+  it('takes storage cleared by hand for no sign-out, until it is told of one', async () => {
+    const w = world()
+    const leave = vi.fn()
+    const stop = watchOtherTabs(leave, { env: w.env })
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    localStorage.clear()
+    expect(stillTheirs('alice')).toBe(false)
+    changed(null, null)
+    expect(stillTheirs('alice')).toBe(true)
+    expect(localStorage.length).toBe(0)
+    expect(leave).not.toHaveBeenCalled()
+
+    changed(null)
+    expect(stillTheirs('alice')).toBe(false)
+    await settle()
+    changed(null, null)
+    expect(stillTheirs('alice')).toBe(false)
+    stop()
   })
 
   it('forgets them even where their page cannot be left', async () => {

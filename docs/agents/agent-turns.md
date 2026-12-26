@@ -13,6 +13,11 @@ it stays editable, and Stop appears alongside Send rather than replacing it.
 alongside it would chain them behind the turn it starts, and would take away
 the point of queuing: a message still waiting is still editable.
 
+**A message leaves the queue only once the server has it**, one sent at once
+too, or a failed send loses it. An answer can be lost and browsers repeat a
+POST, so never send a message again under another `clientKey` or answer a known
+one with an error. Queued messages go in the order written.
+
 Which makes "when does a turn end" load-bearing — it is also when the next
 queued message is sent — and the obvious answer is wrong. **A reply does not
 end a turn.** The server's own instructions tell agents to report progress with

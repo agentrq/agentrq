@@ -58,6 +58,14 @@ func keptByAddOn(t *testing.T, db *gorm.DB) Repository {
 // keptAccounts is the store of keptByAddOn.
 var keptAccounts = accounts.WithRoot(addontest.Accounts{})
 
+// accountsTableOf is the table that store keeps the accounts in.
+func accountsTableOf(db *gorm.DB) string {
+	if db.Migrator().HasTable(addon.AccountsTable) {
+		return addon.AccountsTable
+	}
+	return addontest.AccountsTable
+}
+
 // storeOf is the store the test's database has.
 func storeOf(db *gorm.DB) addon.Accounts {
 	if db.Migrator().HasTable(addon.AccountsTable) {
@@ -206,7 +214,7 @@ func TestHooksOfWhatIsCreated(t *testing.T) {
 // A change that cannot take the accounts' lock is not made: it could land
 // while an add-on moves them.
 func TestDeleteAccount_AndOtherChangesNeedTheLock(t *testing.T) {
-	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		if db.Name() != "postgres" {
 			t.Skip("SQLite needs no lock")
 		}
@@ -229,17 +237,23 @@ func TestDeleteAccount_AndOtherChangesNeedTheLock(t *testing.T) {
 		for what, err := range map[string]error{"CreateUser": create, "UpdateUser": update, "DeleteAccount": r.DeleteAccount(ctx, 7, dbT0), "ClearDeletedAccount": cleared} {
 			wantInjected(t, what, err)
 		}
-		if u, _ := userRow(t, db, 7); u.Email != "a" || u.DeletedAt.Valid || countRows(db, &model.User{}, "id = 9") != 0 {
+		u, _ := userRow(t, db, 7)
+		if _, made := userRow(t, db, 9); u.Email != "a" || u.DeletedAt.Valid || made {
 			t.Errorf("changed without the lock: %+v", u)
 		}
 	})
 }
 
 func TestDeletedAccountsPassOnAFailure(t *testing.T) {
+	eachStore(t, testDeletedAccountsPassOnAFailure)
+}
+
+func testDeletedAccountsPassOnAFailure(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 	db, r := crudDB(t)
+	r = in(db, r)
 	migrateAll(t, db)
 	ctx := context.Background()
-	if err := db.Migrator().DropTable(&model.User{}); err != nil {
+	if err := db.Migrator().DropTable(accountsTableOf(db)); err != nil {
 		t.Fatal(err)
 	}
 	_, since := r.ListAccountsDeletedSince(ctx, dbT0)
@@ -260,6 +274,7 @@ func TestDeletedAccountsPassOnAFailure(t *testing.T) {
 	}
 	// The account's row is asked for only once it is not among the deleted.
 	db, r = crudDB(t)
+	r = in(db, r)
 	reads := 0
 	if err := db.Callback().Query().Before("gorm:query").Register("test:second", func(tx *gorm.DB) {
 		if reads++; reads == 2 {
@@ -419,12 +434,17 @@ func TestAccountsDeletedAtInHooks(t *testing.T) {
 // With the store unreadable, what the server recorded itself is still listed
 // beside the error.
 func TestDeletionsRecordedAreListedWithoutTheStore(t *testing.T) {
+	eachStore(t, testDeletionsRecordedAreListedWithoutTheStore)
+}
+
+func testDeletionsRecordedAreListedWithoutTheStore(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 	db, r := crudDB(t)
+	r = in(db, r)
 	migrateAll(t, db)
 	if err := db.Create(&model.AccountDeletion{UserID: 7, DeletedAt: dbT0}).Error; err != nil {
 		t.Fatal(err)
 	}
-	failOn(t, db, "query", "users")
+	failOn(t, db, "query", accountsTableOf(db))
 	ids, err := r.ListAccountsDeletedSince(context.Background(), dbT0)
 	wantInjected(t, "ListAccountsDeletedSince", err)
 	if !slices.Equal(ids, []int64{7}) {

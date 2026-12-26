@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { createAuthedFetch } from '../src/composables/useAuthedFetch'
+import { lastShown } from '../src/utils/personState'
 
 const REFRESH = '/api/v1/auth/refresh'
 const res = (status) => ({ status, ok: status >= 200 && status < 300 })
@@ -50,6 +51,28 @@ describe('createAuthedFetch', () => {
     await build(fetchImpl)('/api/v1/tasks', init)
 
     expect(fetchImpl).toHaveBeenNthCalledWith(3, '/api/v1/tasks', init)
+  })
+
+  // Signed out in another tab, and somebody else in: the renewed session is
+  // theirs, and so would be the message.
+  it('replays a write only for the person who made it', async () => {
+    const run = async (init, now) => {
+      localStorage.setItem('agentrq:owner', 'alice')
+      Object.assign(lastShown, { person: 'alice', ownerKept: true })
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(res(401))
+        .mockImplementationOnce(async () => { if (now) localStorage.setItem('agentrq:owner', now); else localStorage.removeItem('agentrq:owner'); return res(200) })
+        .mockResolvedValueOnce(res(201))
+      const { status } = await build(fetchImpl)('/api/v1/tasks', init)
+      localStorage.clear()
+      Object.assign(lastShown, { person: null, ownerKept: false })
+      return [status, fetchImpl.mock.calls.length]
+    }
+    expect(await run({ method: 'POST' }, 'alice')).toEqual([201, 3])
+    expect(await run({ method: 'POST' }, 'bob')).toEqual([401, 2])
+    expect(await run({ method: 'POST' }, null)).toEqual([401, 2])
+    expect(await run({ method: 'GET' }, 'bob')).toEqual([201, 3])
+    expect(await run(undefined, 'bob')).toEqual([201, 3])
   })
 
   it('gives up when the session cannot be renewed', async () => {

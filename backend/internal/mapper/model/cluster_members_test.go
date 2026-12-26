@@ -20,6 +20,14 @@ func TestFromClusterMemberEntityToClusterInstanceRowModel(t *testing.T) {
 	}
 }
 
+func TestFromClusterBeatModelToClusterBeatEntity(t *testing.T) {
+	started := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	got := FromClusterBeatModelToClusterBeatEntity(model.ClusterBeat{Changed: true, StartedAt: started, SeenAt: started.Add(time.Second)})
+	if got != (entity.ClusterBeat{Changed: true, StartedAt: started, SeenAt: started.Add(time.Second)}) {
+		t.Errorf("%+v", got)
+	}
+}
+
 // No list is nil, and a list of no members has nil Members.
 func TestFromClusterMemberListsModelToClusterMembersEntity(t *testing.T) {
 	now := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)

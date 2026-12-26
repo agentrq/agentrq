@@ -16,15 +16,14 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // A supervisor's fork works across the account as itself, with a token that
 // ends at its merge, when what it delegated becomes its parent's.
 func TestASupervisorsForkWorksAsItselfUntilItIsMerged(t *testing.T) {
-	a := newTestApp(t)
-	repo := base.New(a.db)
+	a := newTestApp(t, keepingAccounts(t))
+	repo := testRepo(a)
 	ctx := context.Background()
 	const user, sup, fork, api = int64(4_320_001), int64(4_320_002), int64(4_320_003), int64(4_320_004)
 	if _, err := repo.CreateUser(ctx, model.User{ID: user, Email: "fork@example.com", Name: "Fork"}); err != nil {

@@ -41,16 +41,16 @@ func TestJudgeUsesTheDatabaseClock(t *testing.T) {
 	// The database's clock is a quarter century behind this one.
 	dbNow := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(1, dbNow, "a")}, time.Now())
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(1, dbNow, "a")}, stampOf(time.Now()))
 	if f, u := count(); ms.fenced.Load() || f != 0 || u != 1 {
 		t.Fatalf("listed: fenced %v, %d fences, %d unfences", ms.fenced.Load(), f, u)
 	}
 
 	// The next list leaves it out 300 ms ahead; the read took 100 ms.
 	armed := time.Now()
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(1, dbNow, "a"), Next: list(2, dbNow.Add(300*time.Millisecond), "b")}, time.Now().Add(-100*time.Millisecond))
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(1, dbNow, "a"), Next: list(2, dbNow.Add(300*time.Millisecond), "b")}, stampOf(time.Now().Add(-100*time.Millisecond)))
 	// The same list again keeps the timer.
-	ms.judge(entity.ClusterMembers{Now: dbNow.Add(50 * time.Millisecond), Current: list(1, dbNow, "a"), Next: list(2, dbNow.Add(300*time.Millisecond), "b")}, time.Now())
+	ms.judge(entity.ClusterMembers{Now: dbNow.Add(50 * time.Millisecond), Current: list(1, dbNow, "a"), Next: list(2, dbNow.Add(300*time.Millisecond), "b")}, stampOf(time.Now()))
 	waitMembers(t, time.Second, "the switch", func() bool { return ms.fenced.Load() })
 	if took := time.Since(armed); took < 190*time.Millisecond || took > 400*time.Millisecond {
 		t.Errorf("fenced %s after the read, want 200 ms", took)
@@ -61,22 +61,22 @@ func TestJudgeUsesTheDatabaseClock(t *testing.T) {
 
 	// A list in force that names it unfences it; one waiting that names it
 	// too disarms nothing armed.
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(4, dbNow.Add(time.Hour), "a")}, time.Now())
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(4, dbNow.Add(time.Hour), "a")}, stampOf(time.Now()))
 	if ms.fenced.Load() || ms.armed != 0 {
 		t.Fatalf("fenced %v, armed %d", ms.fenced.Load(), ms.armed)
 	}
 
 	// A timer disarmed by a later read never fences.
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(5, dbNow.Add(100*time.Millisecond), "b")}, time.Now())
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(6, dbNow.Add(time.Hour), "a", "b")}, time.Now())
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(5, dbNow.Add(100*time.Millisecond), "b")}, stampOf(time.Now()))
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(6, dbNow.Add(time.Hour), "a", "b")}, stampOf(time.Now()))
 	time.Sleep(200 * time.Millisecond)
 	if ms.fenced.Load() {
 		t.Error("a disarmed switch fenced")
 	}
 	// One that fires after another was armed does nothing either.
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(7, dbNow.Add(time.Hour), "b")}, time.Now())
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(7, dbNow.Add(time.Hour), "b")}, stampOf(time.Now()))
 	stale := ms.switchAt
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(8, dbNow.Add(time.Hour), "b")}, time.Now())
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(3, dbNow, "a"), Next: list(8, dbNow.Add(time.Hour), "b")}, stampOf(time.Now()))
 	stale.Reset(0)
 	time.Sleep(50 * time.Millisecond)
 	if ms.fenced.Load() || ms.armed != 8 {
@@ -85,11 +85,11 @@ func TestJudgeUsesTheDatabaseClock(t *testing.T) {
 
 	// No list in force, or one without it, fences at once; a waiting list
 	// that names it arms its unfence.
-	ms.judge(entity.ClusterMembers{Now: dbNow, Next: list(9, dbNow.Add(time.Hour), "a")}, time.Now())
+	ms.judge(entity.ClusterMembers{Now: dbNow, Next: list(9, dbNow.Add(time.Hour), "a")}, stampOf(time.Now()))
 	if !ms.fenced.Load() || ms.armed != 9 {
 		t.Errorf("no list in force: fenced %v, armed %d", ms.fenced.Load(), ms.armed)
 	}
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(9, dbNow, "b")}, time.Now())
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(9, dbNow, "b")}, stampOf(time.Now()))
 	if f, _ := count(); f != 2 {
 		t.Errorf("a fenced instance fenced again: %d", f)
 	}
@@ -109,7 +109,7 @@ func TestUnfenceAtTheSwitch(t *testing.T) {
 	}
 	armed := time.Now()
 	// The read took 100 ms: the unfence still waits the whole 300.
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: cur, Next: next(2, 300*time.Millisecond)}, time.Now().Add(-100*time.Millisecond))
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: cur, Next: next(2, 300*time.Millisecond)}, stampOf(time.Now().Add(-100*time.Millisecond)))
 	if !ms.fenced.Load() || armedNow() != 2 {
 		t.Fatalf("fenced %v, armed %d", ms.fenced.Load(), armedNow())
 	}
@@ -119,9 +119,9 @@ func TestUnfenceAtTheSwitch(t *testing.T) {
 	}
 
 	// Armed again, the watchdog fences and disarms it: it never unfences.
-	ms.fence(FenceHeartbeat)
-	ms.judge(entity.ClusterMembers{Now: dbNow, Current: cur, Next: next(3, 100*time.Millisecond)}, time.Now())
-	ms.fence(FenceHeartbeat)
+	ms.lapse()
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: cur, Next: next(3, 100*time.Millisecond)}, stampOf(time.Now()))
+	ms.lapse()
 	time.Sleep(200 * time.Millisecond)
 	if !ms.fenced.Load() || armedNow() != 0 {
 		t.Errorf("unfenced while the beats fail: fenced %v, armed %d", ms.fenced.Load(), armedNow())
@@ -138,7 +138,7 @@ func TestASwitchDuringASweepServes(t *testing.T) {
 	ms.fencer = funcFencer{unfence: owned.Unfence, fence: func() {
 		go func() {
 			defer close(switched)
-			ms.judge(entity.ClusterMembers{Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{{ID: "a"}}}}, time.Now())
+			ms.judge(entity.ClusterMembers{Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{{ID: "a"}}}}, stampOf(time.Now()))
 		}()
 		// The switch is done, or waits for this fence.
 		select {
@@ -172,15 +172,15 @@ func TestAReadFromBeforeTheSwitchKeepsIt(t *testing.T) {
 			before := entity.ClusterMembers{Now: dbNow, Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{c.from}}, Next: next}
 			fenced := c.to != self
 			sent := time.Now()
-			ms.judge(before, time.Now())
+			ms.judge(before, stampOf(time.Now()))
 			waitMembers(t, 5*time.Second, "the switch", func() bool { return ms.fenced.Load() == fenced })
 			// Sent before the switch, judged after it.
-			ms.judge(before, sent)
+			ms.judge(before, stampOf(sent))
 			if ms.fenced.Load() != fenced || calls.Load() != 1 {
 				t.Errorf("fenced %v after the read, want %v; %d switches", ms.fenced.Load(), fenced, calls.Load())
 			}
 			// In force, the list is judged as ever, and so is the next one.
-			ms.judge(entity.ClusterMembers{Now: dbNow, Current: next, Next: &entity.ClusterMemberList{Epoch: 3, EffectiveAt: dbNow, Members: []entity.ClusterMember{c.from}}}, time.Now())
+			ms.judge(entity.ClusterMembers{Now: dbNow, Current: next, Next: &entity.ClusterMemberList{Epoch: 3, EffectiveAt: dbNow, Members: []entity.ClusterMember{c.from}}}, stampOf(time.Now()))
 			waitMembers(t, 5*time.Second, "the next switch", func() bool { return ms.fenced.Load() != fenced })
 		})
 	}
@@ -195,14 +195,14 @@ func TestASlowReadKeepsAnEarlyFence(t *testing.T) {
 	ms := &membership{self: self, t: DefaultTimings, metrics: metrics, fencer: noFencer}
 	v := entity.ClusterMembers{Now: at.Add(-900 * time.Millisecond), Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{self}},
 		Next: &entity.ClusterMemberList{Epoch: 2, EffectiveAt: at, Members: []entity.ClusterMember{other}}}
-	ms.judge(v, time.Now().Add(-900*time.Millisecond))
+	ms.judge(v, stampOf(time.Now().Add(-900*time.Millisecond)))
 	waitMembers(t, 5*time.Second, "the fence", ms.fenced.Load)
 	v.Now = at.Add(-1800 * time.Millisecond)
-	ms.judge(v, time.Now().Add(-900*time.Millisecond))
+	ms.judge(v, stampOf(time.Now().Add(-900*time.Millisecond)))
 	// Nor does one sent after it, while the list is ahead by no more than
 	// the fence came early.
 	v.Now = at.Add(-500 * time.Millisecond)
-	ms.judge(v, time.Now())
+	ms.judge(v, stampOf(time.Now()))
 	if !ms.fenced.Load() || metrics.fenceCount(FenceNotListed) != 1 {
 		t.Errorf("fenced %v, %d fences", ms.fenced.Load(), metrics.fenceCount(FenceNotListed))
 	}
@@ -227,10 +227,10 @@ func TestAReadSentAfterTheSwitchIsJudged(t *testing.T) {
 			next := &entity.ClusterMemberList{Epoch: 2, EffectiveAt: dbNow.Add(50 * time.Millisecond), Members: []entity.ClusterMember{c.to}}
 			v := entity.ClusterMembers{Now: dbNow, Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{c.from}}, Next: next}
 			fenced := c.to != self
-			ms.judge(v, time.Now())
+			ms.judge(v, stampOf(time.Now()))
 			waitMembers(t, 5*time.Second, "the switch", func() bool { return ms.fenced.Load() == fenced })
 			v.Now = next.EffectiveAt.Add(-time.Second)
-			ms.judge(v, time.Now())
+			ms.judge(v, stampOf(time.Now()))
 			if ms.fenced.Load() == fenced {
 				t.Errorf("fenced %v: the list in force says %v", ms.fenced.Load(), !fenced)
 			}
@@ -257,7 +257,7 @@ func TestAWaitForTheLockDoesNotDelayAFence(t *testing.T) {
 	ms.mu.Lock()
 	sent, done := time.Now(), make(chan struct{})
 	go func() {
-		ms.judge(v, sent)
+		ms.judge(v, stampOf(sent))
 		close(done)
 	}()
 	time.Sleep(time.Second)
@@ -335,9 +335,9 @@ type viewRepo struct {
 	beats  atomic.Int32
 }
 
-func (r *viewRepo) Beat(context.Context, model.ClusterInstanceRow, bool, time.Duration) (bool, error) {
+func (r *viewRepo) Beat(context.Context, model.ClusterInstanceRow, bool, time.Duration) (model.ClusterBeat, error) {
 	r.beats.Add(1)
-	return true, nil
+	return model.ClusterBeat{Changed: true}, nil
 }
 
 func (r *viewRepo) View(context.Context) (model.ClusterMemberLists, error) {
@@ -360,9 +360,9 @@ func TestAnotherListWithTheSameEpochIsJudged(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ms := &membership{self: self, t: DefaultTimings, metrics: newFakeMetrics(), fencer: noFencer}
-			ms.judge(entity.ClusterMembers{Now: dbNow, Current: current, Next: lost}, time.Now())
+			ms.judge(entity.ClusterMembers{Now: dbNow, Current: current, Next: lost}, stampOf(time.Now()))
 			waitMembers(t, 5*time.Second, "the switch", ms.fenced.Load)
-			ms.judge(v, time.Now())
+			ms.judge(v, stampOf(time.Now()))
 			ms.mu.Lock()
 			defer ms.mu.Unlock()
 			defer ms.disarmLocked()
@@ -385,8 +385,8 @@ func TestAReplacedWaitingListIsArmedAnew(t *testing.T) {
 	}
 	ms := &membership{self: self, t: DefaultTimings, metrics: newFakeMetrics(), fencer: noFencer}
 	ms.fenced.Store(true)
-	ms.judge(view(50*time.Millisecond), time.Now())
-	ms.judge(view(time.Hour), time.Now())
+	ms.judge(view(50*time.Millisecond), stampOf(time.Now()))
+	ms.judge(view(time.Hour), stampOf(time.Now()))
 	time.Sleep(200 * time.Millisecond)
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
@@ -405,10 +405,11 @@ func TestFencedIsSetLast(t *testing.T) {
 	ms = &membership{metrics: metrics, fencer: funcFencer{
 		fence:   func() { atFence = ms.fenced.Load() },
 		unfence: func() { atUnfence = ms.fenced.Load() }}}
-	ms.fence(FenceHeartbeat)
+	ms.lapse()
 	if atFence || !ms.fenced.Load() || metrics.fenceCount(FenceHeartbeat) != 1 {
 		t.Errorf("fenced before its fencer was: %v, now %v", atFence, ms.fenced.Load())
 	}
+	ms.lapsed = false
 	ms.unfenceLocked()
 	if !atUnfence || ms.fenced.Load() {
 		t.Errorf("serving before its fencer let it: %v, now fenced %v", !atUnfence, ms.fenced.Load())
@@ -436,8 +437,8 @@ type stubRepository struct {
 
 func (s stubRepository) ServerVersion(context.Context) (int, error) { return s.version, s.versionErr }
 func (s stubRepository) Migrate(context.Context) error              { return s.migrate }
-func (s stubRepository) Beat(context.Context, model.ClusterInstanceRow, bool, time.Duration) (bool, error) {
-	return s.changed, s.beatErr
+func (s stubRepository) Beat(context.Context, model.ClusterInstanceRow, bool, time.Duration) (model.ClusterBeat, error) {
+	return model.ClusterBeat{Changed: s.changed}, s.beatErr
 }
 
 // Each step of a start that fails stops it, naming the step, in the text

@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { apiPort } from './settings.js'
 
@@ -99,9 +99,11 @@ export function canRestartBackend() {
 /**
  * Restarts the run's backend, as a deploy would: the server process is
  * stopped and a new one started on the same port, database and secrets.
- * Resolves once the new one answers.
+ * Resolves once the new one answers. env changes the new one's environment,
+ * until the next restart.
  */
-export async function restartBackend() {
+export async function restartBackend(env = {}) {
+  writeFileSync(join(process.env.QA_DATA_DIR, 'backend.env.json'), JSON.stringify(env))
   const marker = startedMarker()
   const before = readFileSync(marker, 'utf8')
   process.kill(Number(before.split(' ')[0]), 'SIGUSR2')

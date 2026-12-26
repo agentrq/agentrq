@@ -43,7 +43,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clustermetrics.Metrics
 		NoticeResults: []string{clusternotify.Published, clusternotify.Applied, clusternotify.IgnoredNotOwner, clusternotify.DroppedSelf, clusternotify.DroppedFenced, clusternotify.DroppedDuplicate, clusternotify.DroppedOverflow, clusternotify.DroppedFailed, clusternotify.Oversize},
 		FenceKind:     entity.ClusterNoticeFence,
 		FenceResults:  []string{clusternotify.Published, clusternotify.Applied, clusternotify.DroppedOverflow, clusternotify.DroppedFailed},
-		FenceReasons:  []string{clustermembers.FenceNotListed, clustermembers.FenceHeartbeat},
+		FenceReasons:  []string{clustermembers.FenceNotListed, clustermembers.FenceHeartbeat, clustermembers.FenceUnread},
 		SlackPaths:    []string{handlerslack.PathEvents, handlerslack.PathCommands, handlerslack.PathInteractions},
 	})
 }

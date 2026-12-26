@@ -177,7 +177,7 @@ describe('TaskDetailView and the task plan', () => {
     textarea.dispatchEvent(new Event('input'))
     el.querySelector('[data-testid="task-plan-comment-form"]').dispatchEvent(new Event('submit'))
     await settle()
-    expect(respondToTask).toHaveBeenCalledWith('ws1', 't1', 'text', '> Plan step: Fix\n\nuse the new helper', [])
+    expect(respondToTask).toHaveBeenCalledWith('ws1', 't1', 'text', '> Plan step: Fix\n\nuse the new helper', [], expect.any(String))
     expect(recordTelemetry).toHaveBeenCalledWith('ui_plan_comment', 'ws1')
   })
 })

@@ -272,6 +272,14 @@ linters:
               desc: "a service never calls a handler"
             - pkg: github.com/agentrq/agentrq/backend/internal/app
               desc: "a service never reaches into the wiring"
+        cluster-membership-entities:
+          # Its mapper turns each answer of the repository into an entity.
+          files:
+            - "**/internal/controller/clustermembers/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/model
+              desc: "a controller works on entities: map the repository's answer"
         cluster-repositories:
           # A repository takes and returns models and primitives.
           files:

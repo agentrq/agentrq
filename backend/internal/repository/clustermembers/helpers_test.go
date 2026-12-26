@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,18 +24,16 @@ const errFlaky err = "flaky: refused"
 // flakyPool is a pool whose calls fail on demand.
 type flakyPool struct {
 	*sql.DB
-	failExec, failQuery, failBegin, failConn atomic.Bool
-}
-
-func (f *flakyPool) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
-	if f.failExec.Load() {
-		return nil, errFlaky
-	}
-	return f.DB.ExecContext(ctx, q, args...)
+	failBeats, failQuery, failBegin, failConn atomic.Bool
 }
 
 func (f *flakyPool) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
-	if f.failQuery.Load() {
+	// A beat reads its row back: failBeats fails it, failQuery every read.
+	fail := &f.failQuery
+	if strings.HasPrefix(q, "INSERT INTO cluster_instances") {
+		fail = &f.failBeats
+	}
+	if fail.Load() {
 		done, cancel := context.WithCancel(ctx)
 		cancel()
 		return f.DB.QueryRowContext(done, q, args...)

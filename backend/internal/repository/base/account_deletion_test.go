@@ -561,7 +561,7 @@ func TestListAccountsToClear_ComesBackToTheOldOnes(t *testing.T) {
 // must not go without its file: it stays for the next clear, or its file is
 // listed with it.
 func TestClearDeletedAccount_KeepsTheFileOfALateTask(t *testing.T) {
-	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		if db.Name() != "postgres" {
 			t.Skip("SQLite has one writer")
 		}

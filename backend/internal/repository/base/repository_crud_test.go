@@ -281,8 +281,13 @@ func TestRepository_DeleteTask_TaskDeleteFails(t *testing.T) {
 }
 
 func TestRepository_SystemGetters(t *testing.T) {
+	eachStore(t, testRepository_SystemGetters)
+}
+
+func testRepository_SystemGetters(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 	ctx := context.Background()
 	db, repo := crudDB(t)
+	repo = in(db, repo)
 	mustCreate(t, db,
 		&model.Task{ID: 1, WorkspaceID: crudWS, UserID: crudUser, Status: "cron", ParentID: 0},
 		&model.Task{ID: 2, WorkspaceID: crudWS, UserID: crudUser, Status: "notstarted", ParentID: 1},

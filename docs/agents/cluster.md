@@ -128,9 +128,26 @@ serves, and the signed calls it accepts.
     address, it waits for the list that sends traffic there. Timers armed from the `next` it read switch it at that
     list's `effectiveAt`: a fence never late (less the read's time), an
     unfence never early, so an old owner stops before a new one starts. It
-    also fences 3 s after its last beat landed, which disarms an unfence.
+    also fences 3 s after its last beat landed, which disarms an unfence and
+    refuses any until a beat lands.
     Failing reads alone never fence it: still listed, it would answer 503
-    for accounts nobody else takes. **Every call of the fencer is under
+    for accounts nobody else takes. **They do once a list may have left it
+    out** (`doubt.go`): a beat's answer tells that its row was gone or 3 s
+    old, or it is draining. Then it fences by the earliest time that list
+    could be in force, and only a read opens it again: after any wait, a
+    publisher that cannot use the lists either has left that list in force.
+    While in doubt it also reads with a longer limit, or a slow database
+    would fence it. **Time since a beat is measured on two clocks**: Go's,
+    and every timer, stands still while a machine is suspended; the one
+    since boot does not. Never the wall clock: setting it would close a
+    healthy instance.
+    **Two can still serve an account for a few seconds** when the database's
+    clock jumps forward while a list waits, no clock shows a suspend (a VM
+    paused by its host, or not Linux), or a list's commit takes over a tick
+    and the reads then fail. The price: an instance in doubt whose reads go on
+    failing answers `503` until one works
+    ([what an operator does](../SETUP_PRODUCTION.md#closed-instances-in-cluster-mode)).
+    **Every call of the fencer is under
     `mu`**, the tick's repeated one too: one that lands after an unfence
     closes the instance for good. **A read sent before a switch never
     undoes it**, nor does one in the moment an early fence came ahead of the

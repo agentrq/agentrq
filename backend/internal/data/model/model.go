@@ -484,7 +484,7 @@ type (
 		// idx_messages_user_id_created_at serves the supervisor's task
 		// changes: an account's messages created after a time.
 		CreatedAt   time.Time `gorm:"index:idx_messages_user_id_created_at,priority:2"`
-		TaskID      int64     `gorm:"index:idx_messages_task_id"`
+		TaskID      int64     `gorm:"index:idx_messages_task_id;uniqueIndex:uk_messages_task_id_client_key,priority:1"`
 		UserID      int64     `gorm:"index:idx_messages_user_id;index:idx_messages_user_id_created_at,priority:1"`
 		Sender      string    `gorm:"type:varchar(16)"` // "human" | "agent"
 		Text        string    `gorm:"type:text"`
@@ -502,6 +502,10 @@ type (
 		AgentID       int64 `gorm:"not null;default:0"`
 		AgentModelID  int64 `gorm:"not null;default:0"`
 		AgentEffortID int64 `gorm:"not null;default:0"`
+		// ClientKey is the random key the page gave the message, "" for one
+		// written any other way. The unique index lets a message sent again,
+		// since its answer was lost, in only once.
+		ClientKey string `gorm:"type:varchar(64);not null;default:'';uniqueIndex:uk_messages_task_id_client_key,priority:2,where:client_key <> ''"`
 	}
 
 	// Telemetry record for user and workspace actions
@@ -733,7 +737,7 @@ type (
 		Kind        string `gorm:"type:varchar(32)"`
 		WorkspaceID int64  `gorm:"index:idx_sessions_workspace_id"`
 
-		Status   string `gorm:"type:varchar(16)"` // starting|running|exited|killed|failed
+		Status   string `gorm:"type:varchar(16)"` // starting|running|away|exited|killed|failed
 		ExitCode *int
 		// Restored marks a session re-spawned after a daemon update. Surfaced
 		// in the UI so nobody wonders why their scrollback is empty: what is
@@ -761,6 +765,26 @@ type (
 		LastOutputAt  *time.Time
 		UsageLimited  bool
 		UsageResetsAt *time.Time
+
+		// Autocompact, Mode and AllowUnverified are the rest of what the
+		// launch asked for, to start the agent again with. Blank on a row
+		// from before they were kept.
+		Autocompact     string `gorm:"type:varchar(16)"`
+		Mode            string `gorm:"type:varchar(128)"`
+		AllowUnverified bool   `gorm:"default:false"`
+		// TokenKey is the fingerprint of the secret the agent's token is
+		// signed with (security.SecretFingerprint). Under another secret
+		// the agent is refused, and is started again.
+		TokenKey string `gorm:"type:varchar(32)"`
+		// StopAsked is a session somebody asked to stop: never started again.
+		StopAsked bool `gorm:"default:false"`
+		// RestartAt is when an agent that ended was found to be one to start
+		// again. Its row is kept as away, which an older release deletes.
+		RestartAt *time.Time
+		// RestartClaim and RestartUntil are the claim of whoever is starting it,
+		// so that several instances start it once.
+		RestartClaim string `gorm:"type:varchar(32)"`
+		RestartUntil *time.Time
 	}
 
 	// SessionActivity is what a heartbeat said of one session's terminal,
