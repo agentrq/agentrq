@@ -287,6 +287,14 @@ func TestSetupScriptsKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The server has a config for it, or it does not start.
+			env := regexp.MustCompile(`(?m)^ENV=(.*)$`).FindStringSubmatch(string(b))
+			if env == nil {
+				t.Fatal("no ENV line")
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(script), "../backend/cmd/server/_config", env[1]+".yaml")); err != nil {
+				t.Error(err)
+			}
 			got := regexp.MustCompile(`(?m)^` + newKeyEnv + `=(.*)$`).FindStringSubmatch(string(b))
 			if got == nil {
 				t.Fatal("no key line")

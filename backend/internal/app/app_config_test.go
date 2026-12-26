@@ -263,7 +263,7 @@ func TestLoadErrors(t *testing.T) {
 		}
 		cfg.DB.Close(context.Background())
 		t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "another-key-of-this-tests-own-xx")
-		if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "cannot decrypt it with auth.secretsEncryptionKey") {
+		if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "cannot decrypt it with auth.secretsEncryptionKey") || !strings.Contains(err.Error(), "set AGENTRQ_SECRETS_ENCRYPTION_KEY to the key this server has run with") {
 			t.Fatalf("Load: %v", err)
 		}
 	})

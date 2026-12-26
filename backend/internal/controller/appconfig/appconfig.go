@@ -804,7 +804,7 @@ func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, 
 	for _, r := range rows {
 		plain, err := c.sealKeys().Decrypt(r.Val, r.Nonce)
 		if err != nil {
-			return nil, fmt.Errorf("config %s: cannot decrypt it with auth.secretsEncryptionKey: %w", r.ConfigKey, err)
+			return nil, fmt.Errorf("config %s: cannot decrypt it with auth.secretsEncryptionKey: %w: set AGENTRQ_SECRETS_ENCRYPTION_KEY to the key this server has run with", r.ConfigKey, err)
 		}
 		block, err := decodeObject([]byte(plain))
 		if err != nil {
