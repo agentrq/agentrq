@@ -9,7 +9,8 @@
  * One setting: its label, technical name and help in the first column, its
  * control in the second; one above the other where the panel is narrow. As
  * FormField, the default slot is handed `id`, `describedBy` and `invalid` to
- * bind on the control. `after` is for what puts an error right, as a Reload.
+ * bind on the control. An error is said aloud as it appears, since the cursor
+ * may be in the field already. `after` is for what puts an error right, as a Reload.
  */
 import { computed, useId } from 'vue'
 import FieldError from './FieldError.vue'
@@ -45,7 +46,7 @@ const describedBy = computed(() => [
     </div>
     <div class="min-w-0">
       <slot :id="id" :describedBy="describedBy" :invalid="!!error" />
-      <FieldError v-if="error" :id="errorId" :message="error" />
+      <FieldError v-if="error" :id="errorId" role="alert" :message="error" />
       <slot name="after" />
     </div>
   </div>
