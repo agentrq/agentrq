@@ -86,7 +86,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
 		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, OtherKey: yamlCfg.Auth.SecretsEncryptionOtherKey, Check: check, AddOns: addOnBlocks(), Adopts: addOnAdoptions(), CheckAddOn: checkAddOnBlock, AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
-		Saved: func(key string, next config.Service) bool { return licenseSaved(lic, key, next) },
+		Saved: func(key string, next config.Service) bool { return licenseSaved(lic, key, next, len(addon.Registered()) > 0) },
 	})
 	if err == nil && !ownKeySet(yamlCfg) {
 		err = rekey.CheckKeyLost(context.Background(), sealed.New(db))
@@ -116,16 +116,17 @@ func Load(cfgSvc config.Service) (Config, error) {
 	return cfg, nil
 }
 
-// licenseSaved gives lic the license block an admin saved, and is whether it
-// did. The block passed checkConfig, so it reads.
-func licenseSaved(lic license.Service, key string, next config.Service) bool {
+// licenseSaved gives lic the license block an admin saved, and is whether all
+// of the server uses it now: an add-on keeps the one it was built with until
+// the next start. The block passed checkConfig, so it reads.
+func licenseSaved(lic license.Service, key string, next config.Service, addOns bool) bool {
 	if key != "license" || lic == nil {
 		return false
 	}
 	var c license.Config
 	_ = next.Populate("license", &c)
 	lic.Set(context.Background(), c)
-	return true
+	return !addOns
 }
 
 // onListening runs each step there is, in order, once the server listens,

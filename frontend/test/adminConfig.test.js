@@ -752,11 +752,17 @@ describe('what waits for a restart', () => {
   })
 
   it('speaks of one instance where there are several', async () => {
-    serve({ [`GET ${CONFIGS}`]: [[{ configurations: waiting() }, 200]] })
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: waiting() }, 200]], [`PUT ${CONFIGS}/skills`]: [[{ key: 'skills', value: { maxFiles: 2 }, waitsForRestart: [] }, 200]] })
     const answer = fetch
     vi.stubGlobal('fetch', vi.fn((url, init) => (url === '/admin/v1/cluster' ? Promise.resolve(new Response(JSON.stringify({ instances: [] }), { status: 200 })) : answer(url, init))))
     const el = await mount()
     expect(q(el, 'config-waiting').textContent).toBe('This instance waits for a restart: Regions, SSL, SMTP')
+    // The one that answered uses it already; the others may not.
+    await openTab(el, 'skills')
+    await type(q(el, 'config-skills.maxFiles'), '2')
+    q(el, 'config-save').click()
+    await giveReason()
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved Skills. It takes effect when the server restarts.'])
   })
 })
 

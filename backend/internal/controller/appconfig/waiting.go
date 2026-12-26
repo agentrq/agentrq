@@ -20,45 +20,52 @@ type inUse struct {
 	cfg    config.Service
 }
 
+// effective is the block key as a server under cfg reads it: what is stored,
+// with yaml's value for each setting left out.
+func effective(cfg config.Service, key string) map[string]any {
+	block := map[string]any{}
+	_ = cfg.Populate(key, &block) // a block that does not read stops config.Overlay
+	return block
+}
+
 // started records the config Load gives the server.
-func (u *inUse) started(stored map[string][]byte, cfg config.Service) {
+func (u *inUse) started(keys []string, cfg config.Service) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.blocks, u.cfg = make(map[string]map[string]any, len(stored)), cfg
-	for key, val := range stored {
-		u.blocks[key], _ = decodeObject(val) // read from the database just now
+	u.blocks, u.cfg = make(map[string]map[string]any, len(keys)), cfg
+	for _, key := range keys {
+		u.blocks[key] = effective(cfg, key)
 	}
 }
 
-// tellSaved hands the block key, saved as val, to Params.Saved, and records it
-// as in use where that took it.
-func (c *controller) tellSaved(key string, val []byte, next config.Service) {
+// tellSaved hands the block key, as saved in next, to Params.Saved, and
+// records it as in use where that took all of it.
+func (c *controller) tellSaved(key string, next config.Service) {
 	if c.saved == nil || !c.saved(key, next) {
 		return
 	}
 	c.running.mu.Lock()
 	defer c.running.mu.Unlock()
 	if c.running.blocks != nil {
-		c.running.blocks[key], _ = decodeObject(val)
+		c.running.blocks[key] = effective(next, key)
 	}
 }
 
-// waiting names the settings of the block key, stored as val under cfg, that
-// this server does not use until it restarts, by dotted path within the block;
-// a list as a whole. Never a value: one may be a secret. Nil before Load.
-func (c *controller) waiting(key string, val []byte, cfg config.Service) []string {
+// waiting names the settings of the block key under cfg, the config as
+// stored, that this server does not use until it restarts, by dotted path
+// within the block; a list as a whole. Never a value: one may be a secret.
+// Nil before Load.
+func (c *controller) waiting(key string, cfg config.Service) []string {
 	c.running.mu.RLock()
 	defer c.running.mu.RUnlock()
 	if c.running.blocks == nil {
 		return nil
 	}
-	block, _ := decodeObject(val)
 	out := []string{}
-	eachChange("", c.running.blocks[key], block, func(path, _ string, before, after any) {
+	eachChange("", c.running.blocks[key], effective(cfg, key), func(path, _ string, before, after any) {
 		switch {
 		case unset(before) && unset(after): // null and "" read the same
-		case path == "enabled" && c.turnedOn(key): // on, whatever is stored
-		case key == "app" && path == "baseUrl" && c.atDefaultURL(c.running.cfg) && c.atDefaultURL(cfg):
+		case key == "app" && path == "baseUrl" && c.atRegionsURL(c.running.cfg) && c.atRegionsURL(cfg):
 		default:
 			out = append(out, path)
 		}
@@ -66,14 +73,14 @@ func (c *controller) waiting(key string, val []byte, cfg config.Service) []strin
 	return out
 }
 
-// atDefaultURL is whether app.baseUrl is left at its default under cfg, which
-// may be stored as "" or as the default itself.
-func (c *controller) atDefaultURL(cfg config.Service) bool {
+// atRegionsURL is whether app.baseUrl is left at its default under cfg in a
+// region: the region's address, whether stored as "" or as the default itself.
+func (c *controller) atRegionsURL(cfg config.Service) bool {
 	if c.defURL == nil {
 		return false
 	}
-	_, inUse := c.defURL(cfg)
-	return inUse
+	url, inUse := c.defURL(cfg)
+	return inUse && url != ""
 }
 
 // eachChange calls visit for each setting that differs between two forms of a

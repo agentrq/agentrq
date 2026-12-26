@@ -118,8 +118,8 @@ type (
 		// itself, and whether app.baseUrl is left so.
 		DefaultBaseURL func(config.Service) (url string, inUse bool)
 		// Saved, if set, is told of each block saved, with the config it
-		// makes, and is true where the server uses it from then on. Any
-		// other block waits for a restart.
+		// makes, and is true where all of the server uses it from then on.
+		// Any other block waits for a restart.
 		Saved func(key string, next config.Service) bool
 	}
 
@@ -204,26 +204,19 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 		zlog.Warn().Str("block", block).Str("env", c.enabledEnv(block)).Str("reason", reason).
 			Msg("config: the add-on the env var turns on refuses its settings: the server starts without it")
 	}
-	stored, cfg, err := c.config(ctx)
+	cfg, err := c.Stored(ctx)
 	if err == nil {
-		c.running.started(stored, cfg)
+		c.running.started(c.keys(), cfg)
 	}
 	return cfg, err
 }
 
 func (c *controller) Stored(ctx context.Context) (config.Service, error) {
-	_, cfg, err := c.config(ctx)
-	return cfg, err
-}
-
-// config is the stored blocks, and the config they make.
-func (c *controller) config(ctx context.Context) (map[string][]byte, config.Service, error) {
 	_, stored, err := c.stored(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	cfg, err := c.overlay(stored)
-	return stored, cfg, err
+	return c.overlay(stored)
 }
 
 // settled is upToDate with the add-ons held back that would stop the start: the
@@ -498,7 +491,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 		}
 		rev = row.Nonce
 	}
-	c.tellSaved(rq.Key, val, next)
+	c.tellSaved(rq.Key, next)
 	shown := c.shown(rq.Key, val, next)
 	shown.Changes, shown.Revision = changes(old, block), rev
 	return &shown, nil
@@ -536,7 +529,7 @@ func (c *controller) checkEnabled(key string, block, old map[string]any) error {
 // it stands for, so the page shows the address in effect, and a save of the
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
-	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key), WaitsForRestart: c.waiting(key, val, cfg)}
+	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key), WaitsForRestart: c.waiting(key, cfg)}
 	if key == "auth" {
 		out.UnusedAccounts = c.unused.Load()
 	}

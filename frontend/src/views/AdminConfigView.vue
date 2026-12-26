@@ -448,8 +448,9 @@ async function save(key) {
   const next = copy(saved.value)
   keepEntries(drafts[key], next)
   drafts[key] = next
-  // Put back as the server runs with it, nothing waits.
-  const inUse = saved.waitsForRestart?.length === 0
+  // Put back as the server runs with it, nothing waits; another instance may
+  // have started with something else.
+  const inUse = saved.waitsForRestart?.length === 0 && !clusterShown.value
   addToast(`Saved ${title(key)}. ${inUse ? 'The server uses it already.' : 'It takes effect when the server restarts.'}`, 'success')
 }
 
@@ -463,7 +464,8 @@ function licenseSaved(saved) {
   layout.value.loadLicense()
   blocks.value = blocks.value.map((b) => (b.key === 'license' ? saved : b))
   drafts.license = copy(saved.value)
-  addToast('Saved the license. It takes effect now.', 'success')
+  // The add-ons keep the license they started with.
+  addToast(`Saved the license. It takes effect now${saved.waitsForRestart?.length ? ', for the add-ons after a restart' : ''}.`, 'success')
 }
 
 onMounted(load)

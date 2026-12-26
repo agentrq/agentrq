@@ -159,10 +159,26 @@ func TestADefaultBaseURLDoesNotWait(t *testing.T) {
 	wantWaits(t, "left at the default", c, map[string][]string{"app": {"port"}})
 	save(t, c, "app", `{"baseUrl":"https://my.example","port":3000}`)
 	wantWaits(t, "set", c, map[string][]string{"app": {"baseUrl"}})
-	// With no regions, "" is no address.
-	c = server(t, testDB(t), Params{})
-	save(t, c, "app", `{"baseUrl":"","port":3000}`)
-	wantWaits(t, "emptied without regions", c, map[string][]string{"app": {"baseUrl"}})
+	// Without regions "" is the server's own port, which the default may not be.
+	noRegions := func(cfg config.Service) (string, bool) { _, inUse := regional(cfg); return "", inUse }
+	for name, p := range map[string]Params{"no regions": {DefaultBaseURL: noRegions}, "no function": {}} {
+		c = server(t, testDB(t), p)
+		save(t, c, "app", `{"baseUrl":"","port":3000}`)
+		wantWaits(t, "emptied, "+name, c, map[string][]string{"app": {"baseUrl"}})
+	}
+}
+
+// A setting a save leaves out is yaml's, so it is compared as that.
+func TestASettingLeftOutIsYamls(t *testing.T) {
+	c := server(t, testDB(t), Params{})
+	save(t, c, "smtp", `{"host":"mail2"}`)
+	wantWaits(t, "the rest left out", c, map[string][]string{"smtp": {"host"}})
+
+	db := testDB(t)
+	save(t, server(t, db, Params{}), "smtp", `{"host":"mine"}`)
+	c = server(t, db, Params{})
+	save(t, c, "smtp", `{}`)
+	wantWaits(t, "back to yaml's", c, map[string][]string{"smtp": {"host"}})
 }
 
 // A command that only reads the config runs with none of it.

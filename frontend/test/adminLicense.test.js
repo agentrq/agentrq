@@ -361,11 +361,14 @@ describe('AdminConfigView', () => {
     expect(q(el, 'admin-license-banner')).toBeNull()
   })
 
-  it('lists the license first, and saves it from its own panel', async () => {
+  it.each([
+    [[], 'Saved the license. It takes effect now.'],
+    [['edition', 'key'], 'Saved the license. It takes effect now, for the add-ons after a restart.'],
+  ])('lists the license first, and saves it from its own panel, %j waiting', async (waitsForRestart, said) => {
     serve({
       [`GET ${LICENSE}`]: [[OK, 200], [OK, 200], [OK, 200]],
       [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'app', value: { port: 3000 } }, { key: 'license', value: { edition: 'commercial', key: 'k' } }] }, 200]],
-      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'agplv3', key: '' } }, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'agplv3', key: '' }, waitsForRestart }, 200]],
     })
     const el = await mount(AdminConfigView)
     expect(q(el, 'license-panel')).not.toBeNull()
@@ -375,7 +378,7 @@ describe('AdminConfigView', () => {
     await giveReason()
     await settle()
     await nextTick()
-    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved the license. It takes effect now.'])
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual([said])
     expect(q(el, 'license-edition-agplv3').querySelector('input').checked).toBe(true)
   })
 })

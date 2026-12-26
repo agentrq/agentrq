@@ -162,7 +162,7 @@ func (c *controller) Rollback(ctx context.Context, rq entity.RollbackAppConfigur
 		return nil, err
 	}
 	for _, key := range keys {
-		c.tellSaved(key, stored[key], next)
+		c.tellSaved(key, next)
 	}
 	all, _ := json.Marshal(diffs) // JSON already
 	return &entity.RollbackAppConfigurationResponse{Changes: all}, nil
