@@ -18,7 +18,8 @@ encrypts everything again with the new one.
 - Back up the database, and keep the old key with that backup.
 - Make the new key: `openssl rand -hex 16` (32 characters).
 - Find the old key: the value of `AGENTRQ_SECRETS_ENCRYPTION_KEY` (up to
-  v0.28.2, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`).
+  v0.28.2, `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`). If the server never had one
+  set, see the [release notes of v0.31.0](https://github.com/agentrq/agentrq/releases/tag/v0.31.0).
 - With Docker Compose, check that your `docker-compose.yml` hands both keys to
   the server. One from an earlier release does not: under `environment`, add
   whichever of these two lines it lacks:
@@ -106,7 +107,8 @@ step 5.
 |---|---|
 | `rekey` was stopped, or its output is lost | Run it again. It changed everything or nothing |
 | The server does not start and says `cannot decrypt it with auth.secretsEncryptionKey` | It has only one of the two keys, or a wrong one. Check both values, and that both reach the container (see [Before you start](#before-you-start)). To run as before, set the old key as `AGENTRQ_SECRETS_ENCRYPTION_KEY` and the new one as `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY` |
-| The server does not start and says `32 bytes, not` and a number | The key is empty in the container, or not 32 characters long: see [Before you start](#before-you-start) |
+| The server does not start and says `32 bytes, not` and a number | The key is not 32 characters long |
+| The server does not start and says that `what this server has stored was encrypted with a key of its own` | Its key no longer reaches it. Set the key it has run with; with that key lost, set a new one and connect Slack and GitLab again |
 | `an env var is set to different values under its new and old names` | Remove `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` |
 | `Nothing was under the other key` | It was done before, or the two keys are the wrong way round: the new one belongs in `AGENTRQ_SECRETS_ENCRYPTION_KEY` |
 | `neither key opens the server's own settings` | One of the keys is wrong, or the command reads another database than the server |

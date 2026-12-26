@@ -293,7 +293,7 @@ func (s *Server) config(o Options, dir string) config.Service {
 	}
 
 	own := map[string]any{
-		"auth":    map[string]any{"apiJwtSecret": "servertest-api", "mcpJwtSecret": "servertest-mcp"},
+		"auth":    map[string]any{"apiJwtSecret": "servertest-api", "mcpJwtSecret": "servertest-mcp", "secretsEncryptionKey": "servertest-secrets-key-32-bytes!"},
 		"storage": map[string]any{"dir": dir},
 		// A test's calls come at once, all from one address.
 		"ddos":      map[string]any{"enabled": false},

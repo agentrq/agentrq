@@ -123,6 +123,15 @@ docker compose logs agentrq | grep -i "memory\|OOM"
 `docker compose up -d`. `docker restart` and `docker compose restart` do not read
 `.env` again
 
+### The Encryption Key Is Not Your Own
+
+**Error**: a new server does not start, saying
+`AGENTRQ_SECRETS_ENCRYPTION_KEY must be set to a key of your own`.
+
+**Solution**: make one with `openssl rand -hex 16`, set it in `.env`, and keep
+a copy apart from the database. A server that has already stored data is never
+refused this way: one that says so is looking at an empty database.
+
 ### Everybody Is Signed Out, or Every Agent Stopped
 
 **Cause**: the Api jwt secret, for people, or the Mcp jwt secret, for agents,
@@ -145,7 +154,7 @@ up to v0.28.2) is not exactly 32 bytes, or is not the key the database was
 first started with.
 
 **Solution**: put the original key back in `.env`, under the new name only, and
-run `docker compose up -d`. A new key alone can't read what is stored. To move
+run `docker compose up -d`. If none was set before, empty the variable again. A new key alone can't read what is stored. To move
 to a new one, see [Change the encryption key](ENCRYPTION_KEY.md).
 
 ### Admin Pages or Root Sign-in Are Closed

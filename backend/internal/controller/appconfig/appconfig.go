@@ -187,6 +187,10 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	for _, log := range logs {
 		log()
 	}
+	if security.IsPublishedKey(c.key) {
+		zlog.Warn().Msg("config: the server has no encryption key of its own: set one, " +
+			"see https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md")
+	}
 	for block, reason := range c.held {
 		zlog.Warn().Str("block", block).Str("env", c.enabledEnv(block)).Str("reason", reason).
 			Msg("config: the add-on the env var turns on refuses its settings: the server starts without it")
@@ -520,6 +524,7 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 			out.SecretsRenewed = append(out.SecretsRenewed, field)
 		}
 	}
+	out.PublishedEncryptionKey = key == "auth" && security.IsPublishedKey(c.key)
 	if key != "app" || c.defURL == nil {
 		return out
 	}
@@ -802,7 +807,7 @@ func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, 
 	for _, r := range rows {
 		plain, err := c.sealKeys().Decrypt(r.Val, r.Nonce)
 		if err != nil {
-			return nil, fmt.Errorf("config %s: cannot decrypt it with auth.secretsEncryptionKey: %w", r.ConfigKey, err)
+			return nil, fmt.Errorf("config %s: cannot decrypt it with auth.secretsEncryptionKey: %w: set AGENTRQ_SECRETS_ENCRYPTION_KEY to the key this server has run with", r.ConfigKey, err)
 		}
 		block, err := decodeObject([]byte(plain))
 		if err != nil {

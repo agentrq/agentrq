@@ -76,7 +76,7 @@ auth:
   mcpJwtSecret: ${AGENTRQ_AUTH_JWT_SECRET}
   rootAccessToken: ${AGENTRQ_AUTH_ROOT_ACCESS_TOKEN:}
   rootLoginEnabled: ${AGENTRQ_AUTH_ROOT_LOGIN_ENABLED:false}
-  secretsEncryptionKey: ${AGENTRQ_SECRETS_ENCRYPTION_KEY:agentrq-token-key-change-me-32by}
+  secretsEncryptionKey: ${AGENTRQ_SECRETS_ENCRYPTION_KEY:}
   # Set only while the key changes: the other key, which is read with and never
   # written with. Env only, never stored. See docs/ENCRYPTION_KEY.md.
   secretsEncryptionOtherKey: ${AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY:}
