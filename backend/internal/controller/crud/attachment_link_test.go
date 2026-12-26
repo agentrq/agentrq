@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
@@ -38,17 +37,12 @@ func newPublicStore(t *testing.T) storage.Service {
 func TestSaveAttachments_LinksAndDropsCallerURLs(t *testing.T) {
 	e := newTestController(t)
 	e.idgen.EXPECT().NextID().Return(int64(62))
-	store := newPublicStore(t)
-	if err := store.Save(storage.AttachmentKey(1, 2, "kept"), "cG5n"); err != nil {
-		t.Fatal(err)
-	}
 	atts := []entity.Attachment{
 		{ID: "mine", Filename: "a.png", MimeType: "image/png", Data: "cG5n", URL: "https://evil.example/a"},
-		// No data, so nothing is stored: the link the caller made up still
-		// goes, and the id stays as the task has a file under it.
-		{ID: "kept", Filename: "b.png", URL: "https://evil.example/b"},
-		{Filename: "c.png"},
+		// No data, so nothing is stored: the link the caller made up still goes.
+		{ID: "ref", Filename: "b.png", URL: "https://evil.example/b"},
 	}
+	store := newPublicStore(t)
 	SaveAttachments(store, e.idgen, 1, 2, atts)
 	// A fresh server-made id, never the caller's.
 	id := atts[0].ID
@@ -57,50 +51,13 @@ func TestSaveAttachments_LinksAndDropsCallerURLs(t *testing.T) {
 	}
 	want := []entity.Attachment{
 		{ID: id, Filename: "a.png", MimeType: "image/png", URL: filesURL + "/w-00000000001/00000000002/" + id},
-		{ID: "kept", Filename: "b.png"},
-		{Filename: "c.png"},
+		{ID: "ref", Filename: "b.png"},
 	}
 	if !reflect.DeepEqual(atts, want) {
 		t.Fatalf("got %#v, want %#v", atts, want)
 	}
-	if raw, err := storage.LoadAttachment(store, 1, 2, id); err != nil || string(raw) != "png" {
+	if raw, err := storage.LoadAttachment(store, 0, 1, 2, id); err != nil || string(raw) != "png" {
 		t.Errorf("stored under the task: %q, %v", raw, err)
-	}
-}
-
-// An id sent with no data for a file the task does not have is replaced, and
-// deleting the task's attachments then touches nothing outside its folder.
-func TestSaveAttachments_DropsAnIDTheTaskHasNoFileFor(t *testing.T) {
-	e := newTestController(t)
-	dir := t.TempDir()
-	flat, err := storage.New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nested, err := storage.NewNested(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := storage.WithFallback(nested, flat)
-	// Kept flat, as before keys named the task.
-	if err := flat.Save("0OtherFile1", "cG5n"); err != nil {
-		t.Fatal(err)
-	}
-	ids := []string{"0OtherFile1", strings.Repeat("a", 300), "artifacts", "../x"}
-	atts := make([]entity.Attachment, len(ids))
-	for i, id := range ids {
-		atts[i] = entity.Attachment{ID: id}
-		e.idgen.EXPECT().NextID().Return(int64(62 + i))
-	}
-	SaveAttachments(store, e.idgen, 1, 2, atts)
-	for i, a := range atts {
-		if a.ID != monoflake.ID(62+i).String() {
-			t.Errorf("%q kept as %q", ids[i], a.ID)
-		}
-		storage.DeleteAttachment(store, 1, 2, a.ID)
-	}
-	if _, err := flat.LoadRaw("0OtherFile1"); err != nil {
-		t.Errorf("the flat file: %v", err)
 	}
 }
 
@@ -114,7 +71,7 @@ func TestCopyAttachments_KeepsThePublicLink(t *testing.T) {
 	}
 	e.idgen.EXPECT().NextID().Return(int64(63))
 	// Task 2's attachment is copied into the fork, task 3, in the same workspace.
-	out, keys := c.copyAttachments(1, 2, 3, attJSON(t, entity.Attachment{ID: "src", Filename: "a.png", MimeType: "image/png", URL: "https://cdn.example.com/attachments/w-00000000001/00000000002/src"}))
+	out, keys := c.copyAttachments(0, 1, 2, 3, attJSON(t, entity.Attachment{ID: "src", Filename: "a.png", MimeType: "image/png", URL: "https://cdn.example.com/attachments/w-00000000001/00000000002/src"}))
 	var got []entity.Attachment
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatal(err)

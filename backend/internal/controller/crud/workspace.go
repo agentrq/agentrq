@@ -200,7 +200,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 
 	// 3. Purge storage files
 	for _, a := range attachments {
-		storage.DeleteAttachment(c.storage, req.ID, a.TaskID, a.ID)
+		storage.DeleteAttachment(c.storage, uid, req.ID, a.TaskID, a.ID)
 	}
 
 	return nil

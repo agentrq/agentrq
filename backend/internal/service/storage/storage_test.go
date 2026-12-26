@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStorage(t *testing.T) {
@@ -175,26 +176,47 @@ func TestLocalAttachments(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "w-00000000010", "00000000011", "a1")); err != nil {
 		t.Fatalf("not filed by workspace and task: %v", err)
 	}
-	if raw, err := LoadAttachment(s, 62, 63, "a1"); err != nil || string(raw) != "hi" {
+	if raw, err := LoadAttachment(s, 7, 62, 63, "a1"); err != nil || string(raw) != "hi" {
 		t.Fatalf("load: %q, %v", raw, err)
 	}
 	// Another task's attachment is not this one.
-	if _, err := LoadAttachment(s, 62, 64, "a1"); err == nil {
+	if _, err := LoadAttachment(s, 7, 62, 64, "a1"); err == nil {
 		t.Error("loaded under the wrong task")
 	}
-	DeleteAttachment(s, 62, 63, "a1")
+	DeleteAttachment(s, 7, 62, 63, "a1")
 	if _, err := os.Stat(filepath.Join(dir, "w-00000000010")); !os.IsNotExist(err) {
 		t.Errorf("empty directories left behind: %v", err)
 	}
 
-	// One saved flat, before keys named the workspace and task, still loads and deletes.
+	// One saved flat, before keys named the workspace and task, still loads and
+	// deletes for its own account, and for no other.
 	if err := s.Save("old", base64.StdEncoding.EncodeToString([]byte("legacy"))); err != nil {
 		t.Fatal(err)
 	}
-	if raw, err := LoadAttachment(s, 62, 63, "old"); err != nil || string(raw) != "legacy" {
+	owned := WithFlatOwners(s, s, func(id string) int64 { return map[string]int64{"old": 7}[id] })
+	for name, c := range map[string]struct {
+		store Service
+		user  int64
+	}{
+		"another account":               {owned, 8},
+		"no account":                    {owned, 0},
+		"a file that is nobody's":       {WithFlatOwners(s, s, func(string) int64 { return 0 }), 7},
+		"nobody's, asked by no account": {WithFlatOwners(s, s, func(string) int64 { return 0 }), 0},
+		"a store that knows no owners":  {WithFallback(s, s), 7},
+		"a plain store":                 {nestedOnly{s}, 7},
+	} {
+		if raw, err := LoadAttachment(c.store, c.user, 62, 63, "old"); err == nil {
+			t.Errorf("%s: read %q", name, raw)
+		}
+		DeleteAttachment(c.store, c.user, 62, 63, "old")
+		if _, err := os.Stat(filepath.Join(dir, "old")); err != nil {
+			t.Fatalf("%s: the file is gone: %v", name, err)
+		}
+	}
+	if raw, err := LoadAttachment(owned, 7, 62, 63, "old"); err != nil || string(raw) != "legacy" {
 		t.Fatalf("legacy load: %q, %v", raw, err)
 	}
-	DeleteAttachment(s, 62, 63, "old")
+	DeleteAttachment(owned, 7, 62, 63, "old")
 	if _, err := os.Stat(filepath.Join(dir, "old")); !os.IsNotExist(err) {
 		t.Errorf("legacy file kept: %v", err)
 	}
@@ -209,14 +231,15 @@ func TestAttachment_NeverReachesTheDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	owned := WithFlatOwners(s, s, func(string) int64 { return 7 })
 	for _, name := range []string{"agentrq.db", "agentrq.db-wal", "x_y-1.png"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("secret"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if raw, err := LoadAttachment(s, 62, 63, name); err == nil {
+		if raw, err := LoadAttachment(owned, 7, 62, 63, name); err == nil {
 			t.Errorf("LoadAttachment(%q) read %q, want an error", name, raw)
 		}
-		DeleteAttachment(s, 62, 63, name)
+		DeleteAttachment(owned, 7, 62, 63, name)
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("DeleteAttachment(%q) removed it: %v", name, err)
 		}
@@ -410,9 +433,9 @@ func TestRemove(t *testing.T) {
 	}
 	// The second time each is gone already, which is as good.
 	for range 2 {
-		for _, k := range []string{key, AttachmentKey(1, 7, "legacy"), AttachmentKey(1, 7, "a.db")} {
-			if err := RemoveAttachment(svc, k); err != nil {
-				t.Errorf("RemoveAttachment(%s) = %v", k, err)
+		for _, k := range []string{key, "legacy"} {
+			if err := Remove(svc, k); err != nil {
+				t.Errorf("Remove(%s) = %v", k, err)
 			}
 		}
 	}
@@ -427,7 +450,7 @@ func TestRemove(t *testing.T) {
 	}
 	down := &failingStore{err: errors.New("bucket down")}
 	for name, err := range map[string]error{
-		"Remove": Remove(down, "k"), "RemoveAttachment": RemoveAttachment(down, "k"), "with a fallback": Remove(WithFallback(down, old), key),
+		"Remove": Remove(down, "k"), "with a fallback": Remove(WithFallback(down, old), key),
 		// Its copy is still there, whatever the bucket says.
 		"the fallback behind a bucket": Remove(WithFallback(&failingStore{}, down), key),
 		"the fallback behind a disk":   Remove(WithFallback(primary, down), key),
@@ -440,7 +463,7 @@ func TestRemove(t *testing.T) {
 
 // A bucket reports a key it never held as deleted, which must not leave the
 // copy kept before it took over.
-func TestRemoveAttachment_FlatFileBehindABucket(t *testing.T) {
+func TestRemove_FlatFileBehindABucket(t *testing.T) {
 	old, err := New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -449,11 +472,39 @@ func TestRemoveAttachment_FlatFileBehindABucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	bucket := &failingStore{}
-	if err := RemoveAttachment(WithFallback(bucket, old), AttachmentKey(1, 7, "legacy")); err != nil {
+	if err := Remove(WithFallback(bucket, old), "legacy"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.LoadRaw("legacy"); err == nil || !slices.Equal(bucket.keys, []string{AttachmentKey(1, 7, "legacy"), "legacy"}) {
+	if _, err := old.LoadRaw("legacy"); err == nil || !slices.Equal(bucket.keys, []string{"legacy"}) {
 		t.Errorf("the flat file is still there, or the bucket was asked for %v", bucket.keys)
+	}
+}
+
+// The files kept flat are the regular ones named by an id: not the database,
+// a folder or a link.
+func TestFlatFiles(t *testing.T) {
+	dir := t.TempDir()
+	when := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, name := range []string{"0kGogHmaqvZ", "architecture-md", "agentrq.db", "a b"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(filepath.Join(dir, name), when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "artifacts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("agentrq.db", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := FlatFiles(dir)
+	if err != nil || len(got) != 2 || got[0].ID != "0kGogHmaqvZ" || got[1].ID != "architecture-md" || !got[0].Saved.Equal(when) {
+		t.Errorf("FlatFiles = %+v, %v", got, err)
+	}
+	if _, err := FlatFiles(filepath.Join(dir, "missing")); err == nil {
+		t.Error("no folder, no error")
 	}
 }
 
@@ -465,3 +516,6 @@ func TestAvatarKey(t *testing.T) {
 		}
 	}
 }
+
+// nestedOnly is a store that cannot say whose a flat file is.
+type nestedOnly struct{ Service }

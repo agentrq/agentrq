@@ -1128,7 +1128,7 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 
 	// 3. Purge storage files
 	for _, id := range attachmentIDs {
-		storage.DeleteAttachment(c.storage, w.ContentID(), req.TaskID, id)
+		storage.DeleteAttachment(c.storage, uid, w.ContentID(), req.TaskID, id)
 	}
 
 	return &entity.DeleteTaskResponse{}, nil
@@ -1202,7 +1202,7 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 			if err != nil {
 				return nil, base.ErrNotFound
 			}
-			data, err := storage.LoadAttachment(c.storage, contentID, t.ID, a.ID)
+			data, err := storage.LoadAttachment(c.storage, t.UserID, contentID, t.ID, a.ID)
 			if err != nil {
 				return nil, base.ErrNotFound
 			}
@@ -1220,9 +1220,7 @@ func (c *controller) saveAttachments(workspaceID, taskID int64, atts []entity.At
 
 // SaveAttachments stores each attachment of a task that carries data, and
 // records its public link when the store makes one. A url the caller sent is
-// dropped: only the store makes links, so nobody can plant one. An id sent
-// with no data is kept only when the task has a file under it, as the server
-// names files, not the caller.
+// dropped: only the store makes links, so nobody can plant one.
 func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, taskID int64, atts []entity.Attachment) {
 	for i := range atts {
 		atts[i].URL = ""
@@ -1232,10 +1230,6 @@ func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, task
 			atts[i].ID = monoflake.ID(ids.NextID()).String()
 			atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
 			atts[i].Data = "" // clear from metadata
-		} else if atts[i].ID != "" {
-			if _, err := store.LoadRaw(storage.AttachmentKey(workspaceID, taskID, atts[i].ID)); err != nil {
-				atts[i].ID = monoflake.ID(ids.NextID()).String()
-			}
 		}
 	}
 }

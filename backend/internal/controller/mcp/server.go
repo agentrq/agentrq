@@ -1907,7 +1907,7 @@ func (ps *WorkspaceServer) handleGetAttachment(ctx context.Context, req *mcp.Cal
 	if format == AttachmentFormatURL && a.URL != "" {
 		out.URL = a.URL
 	} else {
-		data, err := storage.LoadAttachment(ps.storage, ps.contentID(), task.ID, a.ID)
+		data, err := storage.LoadAttachment(ps.storage, task.UserID, ps.contentID(), task.ID, a.ID)
 		if err != nil {
 			return &mcp.CallToolResult{
 				IsError: true,

@@ -142,7 +142,7 @@ func TestDeleteAccount(t *testing.T) {
 		t.Errorf("the worker removed %v itself, and woke the files' %d times: the next account waits for them", e.files.keys, len(e.c.filesNotify))
 	}
 	e.c.removeDeletedFiles(context.Background())
-	for want, got := range map[string][]string{"w-1/2/f f": {strings.Join(e.files.keys, " ")}, "s": e.skills.keys, "p": e.pano.keys, "h": e.hooks.keys, "a": e.avatars.keys, "r1": e.gitlab.revoked} {
+	for want, got := range map[string][]string{"w-1/2/f": e.files.keys, "s": e.skills.keys, "p": e.pano.keys, "h": e.hooks.keys, "a": e.avatars.keys, "r1": e.gitlab.revoked} {
 		if !slices.Equal(got, []string{want}) {
 			t.Errorf("removed %v, want %s", got, want)
 		}
@@ -364,9 +364,42 @@ func TestRemoveDeletedFiles_GoesPastRefusedFiles(t *testing.T) {
 		t.Errorf("forgot %v, want only the file that was removed", forgotten)
 	}
 	// Every store's failures are told, not only the first's.
-	want := fmt.Sprintf("%d skills files not removed, the first %q", 2*deletedFilesGiveUp+1, "s000")
+	want := fmt.Sprintf("%d skills removals failed, the first %q", 2*deletedFilesGiveUp+1, "s000")
 	if !errors.Is(err, refused) || !errors.Is(err, errDBDown) || !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %v, want it to say %q and the pano failure", err, want)
+	}
+}
+
+// Rows that cannot be forgotten are the database failing, whatever the store
+// says: the run stops, and leaves the store alone.
+func TestRemoveDeletedFiles_StopsWhenTheDatabaseIsDown(t *testing.T) {
+	e := newDeletionEnv(t)
+	for i := range 2 * deletedFilesGiveUp {
+		e.left = append(e.left, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: fmt.Sprintf("s%03d", i)})
+	}
+	e.repo.EXPECT().ForgetDeletedFile(gomock.Any(), gomock.Any()).Return(errDBDown).Times(deletedFilesGiveUp)
+	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, errDBDown) || len(e.skills.keys) != deletedFilesGiveUp {
+		t.Errorf("tried %v, %v; want it to stop after %d, with no probe", e.skills.keys, err, deletedFilesGiveUp)
+	}
+}
+
+// A list that cannot be read does not lose what had failed before it.
+func TestRemoveDeletedFiles_TellsFailuresAndAListError(t *testing.T) {
+	e := newMachineTelemetryEnv(t)
+	c := e.controller.(*controller)
+	refused := errors.New("object name refused")
+	c.skillStorage = &deletes{fail: map[string]error{"s": refused}}
+	e.repo.EXPECT().ListDeletedFiles(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, store, after string, _ int) ([]model.DeletedFile, error) {
+		switch {
+		case store != model.FileStoreSkills:
+			return nil, nil
+		case after == "":
+			return []model.DeletedFile{{Store: store, StorageKey: "s"}}, nil
+		}
+		return nil, errDBDown
+	}).AnyTimes()
+	if err := c.RemoveDeletedFiles(context.Background()); !errors.Is(err, refused) || !errors.Is(err, errDBDown) {
+		t.Errorf("err = %v, want both failures", err)
 	}
 }
 

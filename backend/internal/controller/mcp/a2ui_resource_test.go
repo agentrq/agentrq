@@ -111,7 +111,7 @@ func TestHandleReply_AnObjectThatIsNoA2UIResourceIsRefused(t *testing.T) {
 			if e.replies != 0 || len(e.events) != 0 {
 				t.Errorf("a refused card was posted (%d) or counted (%v)", e.replies, e.events)
 			}
-			if _, err := storage.LoadAttachment(e.store, 100, 42, monoflake.ID(900).String()); err == nil {
+			if _, err := storage.LoadAttachment(e.store, 0, 100, 42, monoflake.ID(900).String()); err == nil {
 				t.Error("the refused reply's file was stored")
 			}
 		})

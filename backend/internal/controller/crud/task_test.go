@@ -1554,7 +1554,6 @@ func TestGetAttachment_FileNotFound(t *testing.T) {
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	expectOwnWorkspace(e, 1)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(1, 10, "att-1")).Return(nil, fmt.Errorf("no such file"))
-	e.storage.EXPECT().LoadRaw("att-1").Return(nil, fmt.Errorf("no such file"))
 
 	_, err := e.controller.GetAttachment(context.Background(), entity.GetAttachmentRequest{
 		WorkspaceID:  1,

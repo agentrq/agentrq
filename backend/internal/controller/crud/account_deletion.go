@@ -228,7 +228,7 @@ func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) erro
 
 // RemoveDeletedFiles removes the files deleted accounts left, each with its
 // row once it is gone. One that fails keeps its row, and is tried at the next
-// call; it answers, for each store, how many failed and why. A file its store
+// call; it answers, for each store, how many removals failed and why. A file its store
 // will never remove does not keep the others, nor does a store that is down,
 // or not on this server. Two at once do the same work twice, and no harm.
 func (c *controller) RemoveDeletedFiles(ctx context.Context) error {
@@ -248,12 +248,12 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 		if first == nil {
 			return nil
 		}
-		return fmt.Errorf("%d %s files not removed, the first %q: %w", left, store, firstKey, first)
+		return fmt.Errorf("%d %s removals failed, the first %q: %w", left, store, firstKey, first)
 	}
 	for {
 		files, err := c.repository.ListDeletedFiles(ctx, store, after, deletedFilesPage)
 		if err != nil {
-			return err
+			return errors.Join(failed(), err)
 		}
 		if len(files) == 0 {
 			return failed()
@@ -264,6 +264,7 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 		for _, f := range files {
 			after = f.StorageKey
 			err := remove(f.StorageKey)
+			refused := err != nil
 			if err == nil {
 				err = c.repository.ForgetDeletedFile(ctx, f)
 			}
@@ -277,8 +278,9 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 			left++
 			if inARow++; inARow == deletedFilesGiveUp {
 				// A store that still removes is refusing these files, not
-				// failing: stopping here would keep every file after them.
-				if remove(removalProbeKey) != nil {
+				// failing: stopping here would keep every file after them. A
+				// row that cannot be forgotten is the database failing.
+				if !refused || remove(removalProbeKey) != nil {
 					return failed()
 				}
 				inARow = 0
@@ -299,9 +301,6 @@ func (c *controller) fileRemover(store string) func(key string) error {
 	}[store]
 	if svc == nil {
 		return nil
-	}
-	if store == model.FileStoreAttachments {
-		return func(key string) error { return storage.RemoveAttachment(svc, key) }
 	}
 	return func(key string) error { return storage.Remove(svc, key) }
 }

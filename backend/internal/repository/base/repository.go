@@ -334,6 +334,8 @@ type Repository interface {
 	ListAccountsToClear(ctx context.Context, since, clearedBefore time.Time) ([]int64, error)
 	ListDeletedFiles(ctx context.Context, store, after string, limit int) ([]model.DeletedFile, error)
 	ForgetDeletedFile(ctx context.Context, f model.DeletedFile) error
+	ClaimFlatAttachments(ctx context.Context, files []model.FlatFile) error
+	FlatAttachmentOwner(ctx context.Context, id string) (int64, error)
 	SystemListTasksByStatus(ctx context.Context, status string) ([]model.Task, error)
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)

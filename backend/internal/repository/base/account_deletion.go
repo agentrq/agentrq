@@ -170,6 +170,11 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) (model.DeletedAc
 	if err := keepFiles(tx, at, files); err != nil {
 		return out, err
 	}
+	// The account's flat files are queued, and from here nobody's: the record
+	// stays, so no other account's row can claim one not yet removed.
+	if err := tx.Model(&model.FlatAttachment{}).Where("user_id = ?", userID).Update("user_id", 0).Error; err != nil {
+		return out, err
+	}
 
 	// 2. The workspaces, each with its tasks and its add-ons' hooks. A Slack
 	//    channel's row has no account of its own and holds a token.
@@ -271,6 +276,12 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 			keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], storage.AttachmentKeys(ws, rw.TaskID, a.ID, a.URL)...)
 		}
 	}
+	// Those kept flat, by their record: a row may name another account's.
+	var flat []string
+	if err := tx.Model(&model.FlatAttachment{}).Where("user_id = ?", userID).Pluck("id", &flat).Error; err != nil {
+		return nil, err
+	}
+	keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], flat...)
 	return keys, nil
 }
 

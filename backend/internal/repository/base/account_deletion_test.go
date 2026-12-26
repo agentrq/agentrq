@@ -34,6 +34,7 @@ const (
 var notTheAccounts = map[string]string{
 	"User":                    "the row kept, with no email, name or picture",
 	"DeletedFile":             "the files still to remove, by storage key; each goes with its file",
+	"FlatAttachment":          "whose an old attachment is: made nobody's, so no row claims the file again",
 	"RevokedWorkspace":        "what refuses a deleted workspace's tokens; ids only",
 	"SlackEventClaim":         "Slack's event ids, dropped by age",
 	"OAuthCodeRedemption":     "a used code's hash, dropped by age",
@@ -167,7 +168,7 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := filesLeft(t, r); !slices.Equal(got, []string{"hooks a", "pano a", "skills a"}) {
+		if got := filesLeft(t, r); !slices.Equal(got, []string{"attachments a", "hooks a", "pano a", "skills a"}) {
 			t.Errorf("files to remove: %v", got)
 		}
 		_, kept := tablesCleared(t, db)
