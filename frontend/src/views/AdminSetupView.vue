@@ -68,6 +68,7 @@ import LoadingState from '../components/LoadingState.vue'
 import StickyActions from '../components/StickyActions.vue'
 import { ERROR, FORM_CARD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
+import { useConfigRefusal } from '../composables/useConfigRefusal'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
@@ -79,6 +80,7 @@ const regions = ref(null)
 const draft = ref(null)
 const error = ref('')
 const saveError = ref('')
+const refusal = useConfigRefusal(() => draft.value)
 const busy = ref(false)
 // Asked for before a save, and kept through one that is refused.
 const asking = ref(false)
@@ -119,13 +121,16 @@ async function saveRegions() {
   asking.value = false
   busy.value = true
   saveError.value = ''
+  refusal.forget()
   try {
     const saved = await updateAdminConfiguration('regions', draft.value, reason.value)
     if (saved === null) return router.replace('/admin/login')
     addToast('Saved the regions. They take effect when the server restarts.', 'success')
     finish()
   } catch (err) {
-    saveError.value = err.message
+    const said = refusal.mark(err.message, 'regions')
+    saveError.value = said || err.message
+    if (said) refusal.goTo()
   } finally {
     busy.value = false
   }

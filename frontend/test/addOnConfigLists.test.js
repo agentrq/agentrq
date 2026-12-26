@@ -185,6 +185,12 @@ describe('a list an add-on describes', () => {
     expect(shut(el)).toEqual([false, true])
   })
 
+  it('is told by its id without a name, and closed though it has neither', async () => {
+    const { el } = await open({ nested: [{ id: 'g', name: '' }, { name: 'No id' }, { name: '' }] })
+    expect(lines(el)).toEqual([['g', 'false'], ['No id', 'false'], ['New gate', 'false']])
+    expect(qa(el, 'config-list-remove').map((b) => b.getAttribute('aria-label'))).toEqual(['Remove gate g', 'Remove gate No id', 'Remove gate'])
+  })
+
   it('opens a new entry, which stays open once it is saved', async () => {
     const { el, save, answer } = await open({ sources: [source('one')] })
     await click(q(el, 'config-list-add'))
