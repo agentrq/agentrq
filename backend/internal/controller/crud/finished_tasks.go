@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
@@ -40,7 +39,7 @@ func (c *controller) CountFinishedTasks(ctx context.Context, req entity.Finished
 	if err := checkFinishedBefore(req.Before); err != nil {
 		return 0, err
 	}
-	shown, err := c.shownTasks(ctx, req.UserID)
+	shown, err := c.tasksShown(ctx, req.UserID)
 	if err != nil {
 		return 0, err
 	}
@@ -51,7 +50,7 @@ func (c *controller) CountFinishedTasks(ctx context.Context, req entity.Finished
 // rejected and untouched since req.Before, as DeleteTask deletes one, those of
 // an archived workspace too. Each goes in a transaction of its own, so nobody
 // waits for more than one. One whose file a doc shows by its address
-// stays. It tries up to req.Most, by id from after req.After on; one it cannot
+// stays, as the doc would lose it. It tries up to req.Most, by id from after req.After on; one it cannot
 // delete is passed over, and its error joined to the others'.
 func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.FinishedTasksRequest) (entity.FinishedTasksResponse, error) {
 	rs := entity.FinishedTasksResponse{Last: req.After}
@@ -73,19 +72,20 @@ func (c *controller) DeleteFinishedTasks(ctx context.Context, req entity.Finishe
 			break
 		}
 		left -= len(tasks)
-		shown, err := c.shownTasks(ctx, req.UserID)
-		if err != nil {
-			return rs, errors.Join(append(failed, err)...)
-		}
 		for _, t := range tasks {
 			if err := ctx.Err(); err != nil {
 				return rs, errors.Join(append(failed, err)...)
 			}
+			// Asked for each: a doc may have been saved since the last one.
+			shown, err := c.showsFileOf(ctx, req.UserID, t.ID)
+			if err != nil {
+				return rs, errors.Join(append(failed, err)...)
+			}
 			rs.Last = t.ID
-			if slices.Contains(shown, t.ID) {
+			if shown {
 				continue
 			}
-			err := c.deleteFinishedTask(ctx, req, t.WorkspaceID, t.ID)
+			err = c.deleteFinishedTask(ctx, req, t.WorkspaceID, t.ID)
 			if errors.Is(err, base.ErrNotFound) {
 				continue // touched since, or deleted by someone else
 			}

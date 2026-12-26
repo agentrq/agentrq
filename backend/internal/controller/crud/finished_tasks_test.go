@@ -45,11 +45,17 @@ func TestDeleteFinishedTasks(t *testing.T) {
 			tasks[i] = model.Task{ID: id, WorkspaceID: 1}
 		}
 		e.repo.EXPECT().ListFinishedTasks(gomock.Any(), testUserID, before, after, limit).Return(tasks, nil)
-		if len(ids) > 0 {
-			e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return([]model.PanoDoc{{ID: 5, Version: 1}}, nil)
-		}
+	}
+	looked := func() {
+		e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return([]model.DocVersion{{ID: 5, Version: 1}}, nil)
+	}
+	// One that no doc shows a file of.
+	free := func(id int64) {
+		looked()
+		e.repo.EXPECT().ListTaskFiles(gomock.Any(), testUserID, []int64{id}).Return([]model.TaskAttachment{{TaskID: id, ID: "other"}}, nil)
 	}
 	remove := func(id int64, err error) {
+		free(id)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, id).Return(nil, nil)
 		e.repo.EXPECT().DeleteFinishedTask(gomock.Any(), int64(1), id, testUserID, before).Return(nil, err)
@@ -65,7 +71,8 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	}
 
 	// Read once, as the doc does not change.
-	e.repo.EXPECT().ListTasksShownInDocs(gomock.Any(), []int64{5}).Return([]model.ShownTask{{DocID: 5, TaskID: 20, UserID: testUserID}, {DocID: 5, TaskID: 13, UserID: testUserID + 1}}, nil)
+	e.repo.EXPECT().ListFilesShownInDocs(gomock.Any(), []int64{5}).Return([]model.ShownFile{{DocID: 5, TaskID: 20, ID: "a"}, {DocID: 5, TaskID: 30, ID: "b"}}, nil)
+	e.repo.EXPECT().ListTaskOwners(gomock.Any(), []int64{20, 30}).Return(map[int64]int64{20: testUserID, 30: testUserID + 1}, nil)
 	list(0, 3, 10, 11, 12)
 	remove(10, nil)
 	remove(11, base.ErrNotFound)
@@ -74,6 +81,7 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	list(12, 3, 13)
 	remove(13, nil)
 	list(13, 2, 14)
+	free(14)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{}, errDBDown)
 	list(14, 1)
 	call("to the end", 12, 3, 1, 0, errDBDown)
@@ -84,6 +92,7 @@ func TestDeleteFinishedTasks(t *testing.T) {
 	call("a page is never longer than a batch", 0, 5000, 0, 0, nil)
 
 	list(15, 3, 20, 21, 22)
+	looked()
 	remove(21, nil)
 	remove(22, nil)
 	call("one whose file a doc shows stays", 15, 3, 2, 22, nil)
@@ -101,7 +110,7 @@ func TestDeleteFinishedTasks(t *testing.T) {
 		}
 	}
 
-	e.repo.EXPECT().ListPanoDocVersions(gomock.Any()).Return([]model.PanoDoc{{ID: 5, Version: 1}}, nil)
+	looked()
 	e.repo.EXPECT().CountFinishedTasks(gomock.Any(), testUserID, before, []int64{20}).Return(int64(7), nil)
 	if n, err := e.controller.CountFinishedTasks(context.Background(), entity.FinishedTasksRequest{UserID: testUserID, Before: before}); n != 7 || err != nil {
 		t.Errorf("counted %d, %v", n, err)

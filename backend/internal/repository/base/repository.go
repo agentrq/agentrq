@@ -122,8 +122,9 @@ type Repository interface {
 	ListStrandedRunFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error)
 	ListAccountFiles(ctx context.Context, userID int64) ([]model.TaskAttachment, error)
 	CountFinishedTasks(ctx context.Context, userID int64, before time.Time, except []int64) (int64, error)
-	ListPanoDocVersions(ctx context.Context) ([]model.PanoDoc, error)
-	ListTasksShownInDocs(ctx context.Context, docIDs []int64) ([]model.ShownTask, error)
+	ListPanoDocVersions(ctx context.Context) ([]model.DocVersion, error)
+	ListFilesShownInDocs(ctx context.Context, docIDs []int64) ([]model.ShownFile, error)
+	ListTaskOwners(ctx context.Context, ids []int64) (map[int64]int64, error)
 	ListFinishedTasks(ctx context.Context, userID int64, before time.Time, afterID int64, limit int) ([]model.Task, error)
 	DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) ([]model.TaskAttachment, error)
 

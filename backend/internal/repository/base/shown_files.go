@@ -8,6 +8,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -15,37 +16,65 @@ import (
 )
 
 // taskFileAddress is a task's file in a text: its public link, on this server
-// or a bucket, or the API's own path to it. The one group that matched is the
-// task.
-var taskFileAddress = regexp.MustCompile(`/(?:w-[0-9A-Za-z]{11}/([0-9A-Za-z]{11})/|tasks/([0-9A-Za-z]{11})/attachments/)[0-9A-Za-z]`)
+// or a bucket, or the API's own path to it.
+var taskFileAddress = regexp.MustCompile(`/(?:w-[0-9A-Za-z]{11}/([0-9A-Za-z]{11})/|tasks/([0-9A-Za-z]{11})/attachments/)([0-9A-Za-z_-]+)`)
 
-// ListPanoDocVersions returns the id and version of every account's docs.
-func (r *repository) ListPanoDocVersions(ctx context.Context) ([]model.PanoDoc, error) {
-	var docs []model.PanoDoc
-	err := r.conn(ctx).Select("id", "version").Find(&docs).Error
-	return docs, err
+// ListPanoDocVersions returns the version of every account's docs.
+func (r *repository) ListPanoDocVersions(ctx context.Context) ([]model.DocVersion, error) {
+	var docs, comments []model.DocVersion
+	if err := r.conn(ctx).Model(&model.PanoDoc{}).Select("id", "version").Find(&docs).Error; err != nil {
+		return nil, err
+	}
+	if err := r.conn(ctx).Model(&model.PanoComment{}).Select("doc_id AS id, COUNT(*) AS comments").Group("doc_id").Find(&comments).Error; err != nil {
+		return nil, err
+	}
+	number := make(map[int64]int64, len(comments))
+	for _, c := range comments {
+		number[c.ID] = c.Comments
+	}
+	for i := range docs {
+		docs[i].Comments = number[docs[i].ID]
+	}
+	return docs, nil
 }
 
-// ListTasksShownInDocs returns the tasks whose files the docs show by their
-// address, once for a doc and with the account each task is of: a doc may show
-// another account's.
-func (r *repository) ListTasksShownInDocs(ctx context.Context, docIDs []int64) ([]model.ShownTask, error) {
+// ListFilesShownInDocs returns the tasks' files the docs and their comments
+// show by their address, each once for a doc.
+func (r *repository) ListFilesShownInDocs(ctx context.Context, docIDs []int64) ([]model.ShownFile, error) {
 	var docs []model.PanoDoc
 	if err := r.conn(ctx).Select("id", "markdown").Where("id IN ?", docIDs).
 		Where("markdown LIKE ? OR markdown LIKE ?", "%/w-%", "%/attachments/%").Find(&docs).Error; err != nil {
 		return nil, err
 	}
-	var shown []model.ShownTask
-	var ids []int64
-	for _, d := range docs {
-		for _, m := range taskFileAddress.FindAllStringSubmatch(d.Markdown, -1) {
-			s := model.ShownTask{DocID: d.ID, TaskID: monoflake.IDFromBase62(m[1] + m[2]).Int64()}
-			if !slices.Contains(shown, s) {
-				shown, ids = append(shown, s), append(ids, s.TaskID)
+	var comments []model.PanoComment
+	if err := r.conn(ctx).Select("doc_id", "body").Where("doc_id IN ?", docIDs).
+		Where("body LIKE ? OR body LIKE ?", "%/w-%", "%/attachments/%").Find(&comments).Error; err != nil {
+		return nil, err
+	}
+	seen := map[model.ShownFile]bool{}
+	var out []model.ShownFile
+	add := func(docID int64, text string) {
+		for _, m := range taskFileAddress.FindAllStringSubmatch(text, -1) {
+			f := model.ShownFile{DocID: docID, TaskID: monoflake.IDFromBase62(m[1] + m[2]).Int64(), ID: m[3]}
+			if !seen[f] {
+				f.ID = strings.Clone(f.ID) // or the whole text is kept with it
+				seen[f] = true
+				out = append(out, f)
 			}
 		}
 	}
-	owners := map[int64]int64{}
+	for _, d := range docs {
+		add(d.ID, d.Markdown)
+	}
+	for _, c := range comments {
+		add(c.DocID, c.Body)
+	}
+	return out, nil
+}
+
+// ListTaskOwners returns the account of each of the tasks that is still there.
+func (r *repository) ListTaskOwners(ctx context.Context, ids []int64) (map[int64]int64, error) {
+	owners := make(map[int64]int64, len(ids))
 	for some := range slices.Chunk(ids, fileNamerBatch) {
 		var tasks []model.Task
 		if err := r.conn(ctx).Select("id", "user_id").Where("id IN ?", some).Find(&tasks).Error; err != nil {
@@ -55,12 +84,5 @@ func (r *repository) ListTasksShownInDocs(ctx context.Context, docIDs []int64) (
 			owners[t.ID] = t.UserID
 		}
 	}
-	out := shown[:0]
-	for _, s := range shown {
-		// One that is gone never comes back.
-		if s.UserID = owners[s.TaskID]; s.UserID != 0 {
-			out = append(out, s)
-		}
-	}
-	return out, nil
+	return owners, nil
 }
