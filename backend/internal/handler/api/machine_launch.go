@@ -44,11 +44,11 @@ const acpGatewayAskTimeout = 50 * time.Second
 const errNoWorkingDirectory err = "workspace has no working directory"
 
 func (h *handler) registerAgentLaunchRoutes() {
-	h.router.Post(_routePathAgentLaunch, h.launchAgent())
-	h.router.Get(_routePathAgentSession, h.workspaceSession())
-	h.router.Get(_routePathAcpAgents, h.listAcpAgents())
-	h.router.Get(_routePathAcpModels, h.listAcpModels())
-	h.router.Get(_routePathAcpRegistry, h.listAcpRegistryAgents())
+	h.router.Post(_routePathAgentLaunch, h.launchAgent()).Name("workspace_agent:create")
+	h.router.Get(_routePathAgentSession, h.workspaceSession()).Name("workspace_session:read")
+	h.router.Get(_routePathAcpAgents, h.listAcpAgents()).Name("machine_acp_agent:list")
+	h.router.Get(_routePathAcpModels, h.listAcpModels()).Name("workspace_acp_model:list")
+	h.router.Get(_routePathAcpRegistry, h.listAcpRegistryAgents()).Name("acp_registry_agent:list")
 }
 
 // listAcpRegistryAgents answers the official ACP registry's agents, the ids

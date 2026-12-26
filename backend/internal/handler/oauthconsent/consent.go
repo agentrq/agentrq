@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/authz"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -72,7 +73,11 @@ type Request struct {
 	// work in, along with Access. It excludes Levels. With no Workspaces
 	// there is nothing to allow, and the page says so.
 	PickWorkspace bool
-	Workspaces    []Workspace
+	// MayPick, with an add-on that decides, is asked about the workspace a
+	// POST names, offered or not, before anything else is said of it. It
+	// answers ErrWorkspaceRefused for a no. Optional.
+	MayPick    func(workspaceID string) error
+	Workspaces []Workspace
 	// Find is what the workspaces' labels name, for the picker's search,
 	// such as "team".
 	Find []string
@@ -182,18 +187,26 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 				return
 			}
 			if req.PickWorkspace {
-				if choice, ok = chosenWorkspace(req, r.PostForm.Get("workspace")); !ok {
+				posted := r.PostForm.Get("workspace")
+				asked := req.MayPick != nil && posted != ""
+				if asked {
+					if err := req.MayPick(posted); err != nil {
+						answerNo(w, req, err)
+						return
+					}
+				}
+				if choice, ok = chosenWorkspace(req, posted); !ok {
+					if asked {
+						answerNo(w, req, ErrWorkspaceRefused)
+						return
+					}
 					http.Error(w, "Choose one of your workspaces for the app to work in. Go back and choose again.", http.StatusBadRequest)
 					return
 				}
 			}
 			code, err := req.Issue(choice)
-			if errors.Is(err, ErrWorkspaceRefused) {
-				http.Error(w, err.Error(), http.StatusForbidden)
-				return
-			}
 			if err != nil {
-				http.Error(w, "internal server error", http.StatusInternalServerError)
+				answerNo(w, req, err)
 				return
 			}
 			http.Redirect(w, r, RedirectURL(redirectURI, url.Values{"code": {code}, "state": {req.State}}), http.StatusFound)
@@ -208,6 +221,21 @@ func Serve(w http.ResponseWriter, r *http.Request, tokens auth.TokenService, req
 	default:
 		w.Header().Set("Allow", "GET, HEAD, POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// answerNo answers a choice that gives the app nothing. With MayPick, a
+// workspace refused is a 404, as one that is not there is.
+func answerNo(w http.ResponseWriter, req Request, err error) {
+	switch {
+	case errors.Is(err, ErrWorkspaceRefused) && req.MayPick != nil:
+		http.Error(w, ErrWorkspaceRefused.Error(), http.StatusNotFound)
+	case errors.Is(err, ErrWorkspaceRefused):
+		http.Error(w, ErrWorkspaceRefused.Error(), http.StatusForbidden)
+	case errors.Is(err, authz.ErrUnavailable):
+		http.Error(w, authz.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+	default:
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 	}
 }
 

@@ -505,3 +505,12 @@ func TestIsDriveLetter(t *testing.T) {
 		}
 	}
 }
+
+// An object is looked up as the person's own.
+func TestHasObject(t *testing.T) {
+	e := newTestController(t)
+	e.repo.EXPECT().HasObject(gomock.Any(), addon.ObjectMachine, int64(9), testUserID, gomock.Any()).Return(true, nil)
+	if ok, err := e.controller.HasObject(t.Context(), addon.ObjectMachine, 9, testUserIDStr); !ok || err != nil {
+		t.Errorf("answered %v, %v", ok, err)
+	}
+}

@@ -13,44 +13,43 @@
  */
 
 const read = async (chrome) => (await chrome.storage.local.get('shares')).shares ?? {}
-const write = (chrome, shares) => chrome.storage.local.set({ shares })
+
+/**
+ * Change the shares, one change at a time across the worker and the popup: two
+ * at once would each write back what they read, and bring back a share just
+ * stopped. `edit` answers false for nothing to write.
+ */
+const change = (chrome, edit) =>
+  navigator.locks.request('shares', async () => {
+    const shares = await read(chrome)
+    if (edit(shares) === false) return false
+    await chrome.storage.local.set({ shares })
+    return true
+  })
 
 export const listShares = read
 
-export async function share(chrome, origin, workspaceId, lastUrl, tools = []) {
-  const shares = await read(chrome)
-  shares[origin] = { workspaceId, lastUrl, tools, alwaysAllow: [], pending: true }
-  await write(chrome, shares)
-}
+export const share = (chrome, origin, workspaceId, lastUrl, tools = []) =>
+  change(chrome, (shares) => {
+    shares[origin] = { workspaceId, lastUrl, tools, alwaysAllow: [], pending: true }
+  })
 
-export async function unshare(chrome, origin) {
-  const shares = await read(chrome)
-  if (!(origin in shares)) return
-  delete shares[origin]
-  await write(chrome, shares)
-}
+export const unshare = (chrome, origin) => change(chrome, (shares) => origin in shares && delete shares[origin])
 
 /** Record a shared site's latest page and tools; false when it is not shared. */
-export async function remember(chrome, origin, lastUrl, tools) {
-  const shares = await read(chrome)
-  if (!shares[origin]) return false
-  Object.assign(shares[origin], { lastUrl, tools })
-  await write(chrome, shares)
-  return true
-}
+export const remember = (chrome, origin, lastUrl, tools) =>
+  change(chrome, (shares) => !!shares[origin] && Object.assign(shares[origin], { lastUrl, tools }))
 
 /**
  * The server refused an announce: a share it never had is not a share. Its
  * reason is kept for the popup with the tools that were refused (null when not
  * known), under a key of its own per site so two sites' refusals cannot
- * overwrite each other.
+ * overwrite each other. `retry` is a refusal that is not about the site's tools,
+ * such as who may share it where.
  */
-export async function refused(chrome, origin, error, tools = null) {
-  await chrome.storage.local.set({ [refusalKey(origin)]: { error, tools } })
-  const shares = await read(chrome)
-  if (!shares[origin]?.pending) return
-  delete shares[origin]
-  await write(chrome, shares)
+export async function refused(chrome, origin, error, tools = null, retry = false) {
+  await chrome.storage.local.set({ [refusalKey(origin)]: { error, tools, ...(retry && { retry }) } })
+  await change(chrome, (shares) => !!shares[origin]?.pending && delete shares[origin])
 }
 
 const refusalKey = (origin) => `refused:${origin}`
@@ -58,6 +57,9 @@ const readRefusal = async (chrome, origin) => (await chrome.storage.local.get(re
 
 /** Why the server refused the site's latest announce, or null. */
 export const lastRefusal = async (chrome, origin) => (await readRefusal(chrome, origin))?.error ?? null
+
+/** Whether sharing again, or elsewhere, may get past the latest refusal. */
+export const mayRetry = async (chrome, origin) => !!(await readRefusal(chrome, origin))?.retry
 
 /** A new announce supersedes the last refusal; a new one comes back as its answer. */
 export const clearRefusal = (chrome, origin) => chrome.storage.local.remove(refusalKey(origin))
@@ -84,16 +86,15 @@ export async function browserId(chrome) {
  * longer has (a deleted workspace takes its shares with it), and take its
  * workspace and always-allowed tools for the rest. Pending shares keep ours.
  */
-export async function reconcile(chrome, serverShares = []) {
-  const server = new Map(serverShares.map((s) => [s.origin, s]))
-  const shares = await read(chrome)
-  for (const [origin, local] of Object.entries(shares)) {
-    const remote = server.get(origin)
-    if (remote && (!local.pending || remote.workspaceId === local.workspaceId)) {
-      shares[origin] = { ...local, workspaceId: remote.workspaceId, alwaysAllow: remote.alwaysAllow ?? [], pending: false }
-    } else if (!local.pending) {
-      delete shares[origin]
+export const reconcile = (chrome, serverShares = []) =>
+  change(chrome, (shares) => {
+    const server = new Map(serverShares.map((s) => [s.origin, s]))
+    for (const [origin, local] of Object.entries(shares)) {
+      const remote = server.get(origin)
+      if (remote && (!local.pending || remote.workspaceId === local.workspaceId)) {
+        shares[origin] = { ...local, workspaceId: remote.workspaceId, alwaysAllow: remote.alwaysAllow ?? [], pending: false }
+      } else if (!local.pending) {
+        delete shares[origin]
+      }
     }
-  }
-  await write(chrome, shares)
-}
+  })

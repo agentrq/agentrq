@@ -50,6 +50,8 @@ var takenKeys = []takenKey{
 	{model: &model.GitLabConnection{}},
 	{model: &model.GitHubInstallation{}, by: []string{"installation_id"}},
 	{model: &model.SiteShare{}, by: []string{"origin"}},
+	{model: &model.SiteShareEnd{}, by: []string{"origin", "browser_id", "workspace_id"}},
+	{model: &model.SiteBrowser{}, by: []string{"browser_id"}},
 	{model: &model.Event{}, size: 129, sep: "_", last: true},
 	{model: &model.Workflow{}, size: 129, sep: "_", last: true},
 	{model: &model.Hook{}, size: 64, sep: "-", last: true},

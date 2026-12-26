@@ -304,7 +304,7 @@ npm run dev
 | `AGENTRQ_SQLITE_ENABLED` | 是否使用 SQLite |
 | `AGENTRQ_POSTGRES_ENABLED` | 是否使用 PostgreSQL |
 
-生产部署通常应使用 HTTPS、关闭 root login，并优先考虑 PostgreSQL。完整生产部署说明见 [SETUP.md](SETUP.md)。
+生产部署通常应使用 HTTPS 和足够长的随机 root 访问令牌，并优先考虑 PostgreSQL。完整生产部署说明见 [SETUP.md](SETUP.md)。
 
 ## AI Agent 接入
 
@@ -413,7 +413,7 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 
 ### 本地一定要配置 Google OAuth 吗？
 
-正常用户登录依赖 Google OAuth2。自托管本地初始化可以临时启用 root login，但生产环境应关闭。
+不一定。用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 即可以 root 身份登录；在没有负责登录的扩展时，root 登录始终开启。v0.29.0 及更早版本还需要设置 `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true`。
 
 ### RQ 是什么意思？
 

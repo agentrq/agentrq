@@ -16,11 +16,11 @@ import (
 
 func (h *handler) registerPushRoutes(pushCtrl pushctrl.Controller) {
 	r := h.router.Group("/push")
-	r.Get("/vapid-public-key", h.getVAPIDPublicKey(pushCtrl))
-	r.Get("/subscription", h.getPushSubscription(pushCtrl))
-	r.Post("/subscribe", h.pushSubscribe(pushCtrl))
-	r.Delete("/subscribe", h.pushUnsubscribe(pushCtrl))
-	r.Delete("/subscription", h.pushUnsubscribeByWorkspace(pushCtrl))
+	r.Get("/vapid-public-key", h.getVAPIDPublicKey(pushCtrl)).Name("push_key:read")
+	r.Get("/subscription", h.getPushSubscription(pushCtrl)).Name("push_subscription:read")
+	r.Post("/subscribe", h.pushSubscribe(pushCtrl)).Name("push_subscription:create")
+	r.Delete("/subscribe", h.pushUnsubscribe(pushCtrl)).Name("push_subscription:delete")
+	r.Delete("/subscription", h.pushUnsubscribeByWorkspace(pushCtrl)).Name("push_subscription:delete")
 }
 
 func (h *handler) getVAPIDPublicKey(pushCtrl pushctrl.Controller) fiber.Handler {

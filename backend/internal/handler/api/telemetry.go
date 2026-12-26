@@ -20,7 +20,7 @@ const _routePathTelemetry = "/telemetry"
 // It belongs on the Fiber router only: the stdlib mux in app.go wins exact
 // path matches, so registering it there would shadow this handler.
 func (h *handler) registerTelemetryRoutes() error {
-	h.router.Post(_routePathTelemetry, h.recordTelemetry())
+	h.router.Post(_routePathTelemetry, h.recordTelemetry()).Name("telemetry:create")
 	return nil
 }
 

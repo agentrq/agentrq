@@ -155,7 +155,8 @@ AGENTRQ_REGION_HOME=$REGION_HOME
 AGENTRQ_AUTH_JWT_SECRET=$JWT_SECRET
 AGENTRQ_SECRETS_ENCRYPTION_KEY=$TOKEN_KEY
 # Images up to v0.29.0 leave root sign-in off without this. Newer ones have it
-# on anyway unless an add-on signs people in.
+# on anyway unless an add-on signs people in: with such an add-on (AgentRQ
+# Pro's), set false before the first start.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=$ROOT_TOKEN
 

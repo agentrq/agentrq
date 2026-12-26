@@ -38,9 +38,9 @@ const errCustomAgentsReply err = "machine: unreadable custom agents reply"
 // these routes only relay the machine page to it, and store nothing. A launch
 // names a custom agent by id, as it names a registry agent.
 func (h *handler) registerMachineCustomAgentRoutes() {
-	h.router.Get(_routePathMachineCustomAgents, h.listMachineCustomAgents())
-	h.router.Put(_routePathMachineCustomAgent, h.saveMachineCustomAgent())
-	h.router.Delete(_routePathMachineCustomAgent, h.removeMachineCustomAgent())
+	h.router.Get(_routePathMachineCustomAgents, h.listMachineCustomAgents()).Name("machine_custom_agent:list")
+	h.router.Put(_routePathMachineCustomAgent, h.saveMachineCustomAgent()).Name("machine_custom_agent:update")
+	h.router.Delete(_routePathMachineCustomAgent, h.removeMachineCustomAgent()).Name("machine_custom_agent:delete")
 }
 
 // listMachineCustomAgents answers the machine's custom agents, or why there

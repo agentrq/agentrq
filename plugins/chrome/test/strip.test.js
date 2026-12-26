@@ -207,6 +207,33 @@ test('a refused update of a shared site warns, and keeps the way to stop it', as
   assert.equal(action.textContent, 'Stop sharing')
 })
 
+test('a refusal about who may share it where keeps Share and the choice of workspace', async () => {
+  const { chrome, el, text, picker, action } = await open()
+  await chrome.storage.local.set({ [`refused:${GH}`]: { error: 'you are not allowed to do this', tools: [hi, del], retry: true } })
+  await settle()
+  assert.equal(el.strip.className, 'warn')
+  assert.equal(text.textContent, 'github.com could not be shared: you are not allowed to do this · Share with')
+  assert.equal(action.textContent, 'Share')
+  assert.equal(picker.hidden, false)
+})
+
+test('a refusal to retry warns with nothing to share with too', async () => {
+  const { chrome, el, text } = await open({ workspaces: [] })
+  await chrome.storage.local.set({ [`refused:${GH}`]: { error: 'try again', tools: [hi, del], retry: true } })
+  await settle()
+  assert.equal(text.textContent, 'github.com could not be shared: try again · Create a workspace to share it')
+  assert.equal(el.strip.className, 'warn')
+})
+
+test('a shared site that could not be updated says so, not that its tools were refused', async () => {
+  const shares = { [GH]: { workspaceId: 'ws1', lastUrl: `${GH}/me`, tools: [hi], alwaysAllow: [], pending: false } }
+  const { chrome, text, action } = await open({ shares, tools: null })
+  await chrome.storage.local.set({ [`refused:${GH}`]: { error: 'try again', tools: [hi], retry: true } })
+  await settle()
+  assert.equal(text.textContent, 'Shared with Alpha · It could not be updated: try again')
+  assert.equal(action.textContent, 'Stop sharing')
+})
+
 test('a page that finishes registering its tools while the popup is open shows them, and unloading takes them away', async () => {
   const { chrome, el, text } = await open({ tools: null })
   assert.equal(text.textContent, 'Let agents use github.com · Share with')

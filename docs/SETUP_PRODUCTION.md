@@ -5,7 +5,7 @@
 ## Pre-Deployment Checklist
 
 - [ ] Public domain registered and DNS configured
-- [ ] Google OAuth2 credentials created
+- [ ] Google OAuth2 credentials created (optional)
 - [ ] PostgreSQL database (external or Docker Compose service)
 - [ ] Backup strategy planned
 - [ ] Ports 80 and 443 of the server reachable from the internet (it obtains its own certificate)
@@ -21,9 +21,12 @@ bash scripts/setup.sh production
 Will prompt you for:
 - Domain name
 - Email for Let's Encrypt
-- Google OAuth credentials
 - PostgreSQL connection details (optional)
 - Slack integration (optional)
+
+It also makes the root access token, which signs you in, and prints it. Google
+sign-in is optional: add its client to `.env` before the first start, or on
+`/admin/config`, under Auth.
 
 ### Where the settings live
 
@@ -332,7 +335,7 @@ any domain that is not on the internet.
 2. In two directories of this checkout, `us` and `eu`, copy
    `docker-compose.yml` and run `bash ../scripts/setup.sh production` in each
    (it writes `.env` where it is run), with
-   domain `example.test`, leaving the Google prompts empty: region `us`, home,
+   domain `example.test`: region `us`, home,
    in one, and `eu`, not home, in the other. It turns on the server's own TLS,
    with `PORT=80`.
 

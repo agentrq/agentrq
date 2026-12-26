@@ -61,8 +61,9 @@ AGENTRQ_AUTH_JWT_SECRET=
 # Up to v0.28.2 it is named AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY.
 # Make one: openssl rand -hex 16
 AGENTRQ_SECRETS_ENCRYPTION_KEY=
-# Root sign-in. Up to v0.29.0 it is off unless this is true; newer servers have
-# it on anyway unless an add-on signs people in. Read at the first start only.
+# Root sign-in. Up to v0.29.0 it is off unless this is true, and hides the Google
+# button: turn it off at /admin/config, under Auth, once Google works. Newer
+# servers have it on anyway unless an add-on signs people in. Read once.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 # Signs in as root and to /admin/login. Make one of your own: openssl rand -hex 24
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=

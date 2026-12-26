@@ -533,6 +533,107 @@ of its name in theirs. Teams does: another add-on's part of a team, its team
 pages, sidebar sections, settings parts and WebMCP additions, goes in its
 `teams` key, described in agentrq-pro's `teams/frontend/README.md`.
 
+### Deciding what a person may do
+
+An add-on with `Parts.Authz` answers whether a signed-in person may do what
+they ask. One add-on may, and says so with `AddOn.Authorizes`. Without one,
+every answer is yes.
+
+```go
+Authz: &addon.Authz{
+	Check: func(ctx context.Context, r addon.AuthzRequest) (bool, error) {
+		return allowed(ctx, r.UserID, r.OrganizationID, r.Scope, r.ObjectType, r.ObjectID)
+	},
+},
+```
+
+The check only ever narrows what the server's own queries allow: they still
+hold each person to what is theirs, so a yes opens nothing they refuse.
+
+- **The scope** is the route's name, such as `workspace:read` or
+  `task:create`. The server's are listed in
+  `backend/internal/handler/api/scope_test.go`.
+- **The object** is the one the route's path names: the parameter after
+  `/workspaces`, `/machines`, `/pano`, `/skills`, `/events`, `/workflows`,
+  `/hooks` or `/hooks/registrations`. A task, a message and a file are asked as
+  their workspace, and a session as its workspace, then its machine. A path that
+  names none, such as a list or a team's route, is asked once, about no object:
+  a list, and the account's event stream, still hold what belongs to an object
+  the check refuses.
+- **A no about an object** is answered exactly as an object that does not
+  exist: a 404 with the same body, so nobody learns which ids are taken. The
+  audit log has the no. A no that names no object is a 403. No answer within 10
+  seconds, or an error, is a 503, for an object that is there or not.
+- **The check is also asked about ids nobody has**, and about somebody else's.
+  Whatever it answers, the person gets that 404; a skill or a session that is
+  not there is asked about as id 0. An add-on's own route under a prefix above
+  answers for itself: a 404 with `{"error":{"message":"not found","code":404}}`
+  for one that is not there.
+- **Root is never asked about**, nor is reading who is signed in or signing out.
+- **Beside the REST API**, the check is asked about the event streams
+  (`stream:read`, `workspace_stream:read`), a terminal
+  (`session_terminal:attach`), a website shared into a workspace from the
+  Chrome extension (`workspace_site:share`), and allowing an app into a
+  workspace (`workspace_token:read`) or the account (`supervisor_token:create`).
+  An open stream or terminal is asked about again, with the organization the
+  person is in by then, and closes within a minute of a no; a share is removed
+  the same way. An error leaves them as they are.
+- MCP and agent tokens, machine enrolment, public webhooks, the public links of
+  files and the admins' pages are not asked about.
+- Push messages and emails about a workspace are not asked about: a person it
+  is refused to still gets them.
+- While the add-on is on but does not run, without its license or an add-on it
+  needs, nothing is asked: everyone can do what they could without it.
+- **An add-on names each of its signed-in routes by its scope**, with Fiber's
+  `Name`, as in `r.Get("/notes", list).Name("note:list")`, whether or not any
+  add-on decides. The server does not start with one unnamed, with a mounted
+  `*fiber.App`, or with one that names a route of the server's again. A route
+  under a prefix above is asked about that object, so its parameter must be a
+  whole segment. Middleware added with `Use` that answers a request itself is
+  not asked about.
+- A route whose request names several objects asks about the rest itself, with
+  `h.Authorize(ctx, addon.AuthzRequest{...})`.
+
+#### Not asked yet
+
+These routes name an object outside the path the check reads. The check is
+asked about the path's object, if any, and not about these; the server's own
+queries hold them to their owner. That is enough while everyone is alone in
+their organization, and stops being enough once organizations have several
+people.
+
+| Route | Its request also names |
+| --- | --- |
+| `POST /telemetry` | a workspace |
+| `GET /push/subscription` | a workspace |
+| `POST /push/subscribe` | a workspace |
+| `DELETE /push/subscription` | a workspace |
+| `POST /workspaces/:id/merge` | the workspace it forked from |
+| `GET /workspaces/:id/skills/:name` | a skill |
+| `PATCH /workspaces/:id/skills/:name` | a skill |
+| `GET /workspaces/:id/skills/:name/files/*` | a skill |
+| `POST /workspaces/:id/agent` | a machine |
+| `GET /workspaces/:id/acp-models` | a machine |
+| `POST /workspaces/:id/agent/sign-in` | a machine |
+| `POST /workspaces/:id/tasks` | an event, a workflow, a Pano doc |
+| `PATCH /workspaces/:id/tasks/:taskID/workspace` | the workspace the task moves to |
+| `POST /pano` | the tasks it links to |
+| `PUT /pano/:id` | the tasks it links to |
+| `POST /skills/import` | workspaces |
+| `POST /events/:id/triggers` | a workspace or an add-on's target, an event to emit |
+| `PATCH /events/:id/triggers/:triggerID` | a workspace or an add-on's target, an event to emit |
+| `POST /workflows` | its start event |
+| `PATCH /workflows/:id` | its start event |
+| `PUT /workflows/:id/text` | events and workspaces |
+| `POST /workflows/:id/steps` | events, a workspace |
+| `POST /hooks/registrations` | a hook, events |
+| `PATCH /hooks/registrations/:id` | a hook, events |
+
+A fork is asked about as itself; what it reads from the workspace it forked
+from (memory, skills, files) is not asked about that workspace. A website
+shared into a fork is filed under that workspace, so sharing it, and the later
+questions, ask about both.
+
 ## Testing one
 
 These are for an add-on's tests:

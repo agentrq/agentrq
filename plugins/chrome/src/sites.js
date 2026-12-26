@@ -6,7 +6,7 @@
  * the shared ones, and running the calls it sends.
  */
 import { ALL_SITES, getServerUrl } from './settings.js'
-import { clearRefusal, clearRefusalIfChanged, lastRefusal, listShares, reconcile, refused, remember } from './shares.js'
+import { clearRefusal, clearRefusalIfChanged, lastRefusal, listShares, mayRetry, reconcile, refused, remember } from './shares.js'
 import { createPage, isPageTool, shareable, withPageTools } from './page.js'
 import { createSocket } from './socket.js'
 import { createTabs } from './tabs.js'
@@ -34,13 +34,14 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   }
 
   // A page's own WebMCP tool, run by its observer.
-  const siteCall = async ({ callId, origin, tool, arguments: args }) => {
+  const siteCall = async ({ callId, origin, tool, arguments: args }, share) => {
     try {
       let tabId = tabs.bestTab(origin, tool)
       if (tabId === null) {
-        const share = (await listShares(chrome))[origin]
-        await chrome.tabs.create({ url: share?.lastUrl || origin, active: false })
+        await chrome.tabs.create({ url: share.lastUrl || origin, active: false })
         tabId = await tabs.waitForTool(origin, tool, TOOL_WAIT)
+        // Stop sharing may have been pressed while it loaded.
+        if (!(await listShares(chrome))[origin]) throw new Error(`${origin} is no longer shared`)
       }
       const answer = tabs.expect(callId, tabId)
       chrome.tabs
@@ -52,16 +53,18 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     }
   }
 
-  // A page tool reads any page it is pointed at, so it runs only on a site
-  // this browser still shares, whatever the server asks.
-  const pageCall = async ({ origin, tool, arguments: args }) => {
-    const share = (await listShares(chrome))[origin]
-    return share ? page.run(origin, tool, args, share.lastUrl) : { error: `${origin} is no longer shared` }
-  }
-
+  // A call runs only on a site this browser still shares, whatever the server
+  // asks: a Stop sharing pressed while offline never reaches it.
   const runCall = async (frame) => {
-    const { callId, tool } = frame
-    const result = isPageTool(tool) ? await pageCall(frame) : await siteCall(frame)
+    const { callId, origin, tool } = frame
+    const share = (await listShares(chrome))[origin]
+    // The server still lists it, so withdraw again now that it can hear.
+    if (!share) socket.send({ type: 'withdraw', origin })
+    const result = !share
+      ? { error: `${origin} is no longer shared` }
+      : isPageTool(tool)
+        ? await page.run(origin, tool, frame.arguments, share.lastUrl)
+        : await siteCall(frame, share)
     socket.send(result.error ? { type: 'result', callId, error: result.error } : { type: 'result', callId, text: result.text ?? '', image: result.image })
   }
 
@@ -70,7 +73,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     else if (frame.type === 'call') run(() => runCall(frame))
     else if (frame.type === 'refused') {
       log.error(`AgentRQ: the server refused ${frame.origin}: ${frame.error}`)
-      run(() => refused(chrome, frame.origin, frame.error, announced.get(frame.origin)))
+      run(() => refused(chrome, frame.origin, frame.error, announced.get(frame.origin), frame.retry))
     }
   }
 
@@ -110,14 +113,15 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
       }
     }
     const refusal = origin && (await lastRefusal(chrome, origin))
+    const retry = refusal && (await mayRetry(chrome, origin)) ? { retry: true } : {}
     // A tab that has moved to another site keeps the old one's entry until
     // that page says something; it offers no tools of its own yet. Any page
     // the server accepts can still be shared, for its page tools.
     if (!entry?.tools.length || origin !== entry.origin) {
-      if (sharedWith || shareable(front?.url)) return { origin, url: front.url, tools: [], toolCount: 0, sharedWith, refusal }
+      if (sharedWith || shareable(front?.url)) return { origin, url: front.url, tools: [], toolCount: 0, sharedWith, refusal, ...retry }
       return { origin: null, url: null, tools: [], toolCount: 0, sharedWith: null, refusal: null }
     }
-    return { origin, url: entry.url, tools: entry.tools, toolCount: entry.tools.length, sharedWith, refusal }
+    return { origin, url: entry.url, tools: entry.tools, toolCount: entry.tools.length, sharedWith, refusal, ...retry }
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
