@@ -246,7 +246,7 @@ func TestAllowOutstandingRequests(t *testing.T) {
 		if err := rec.ps.SendPermissionVerdict(ctx, 42, "acp1:a:s1:t1", "deny"); err == nil || !strings.Contains(err.Error(), "(expired)") {
 			t.Fatalf("SendPermissionVerdict returned %v, want it refused as expired", err)
 		}
-		rec.ps.finishVerdict("acp1:a:s1:t1", "", false)
+		rec.ps.releaseVerdict("acp1:a:s1:t1")
 		if err := rec.ps.SendPermissionVerdict(ctx, 42, "acp1:a:s1:t1", "deny"); err != nil {
 			t.Fatalf("SendPermissionVerdict returned %v once released, want it delivered", err)
 		}

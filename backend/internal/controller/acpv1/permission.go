@@ -21,6 +21,7 @@ import (
 type pendingPermission struct {
 	sessionID string
 	options   []permissionOption
+	ask       agentlink.PermissionRequest
 	settle    func(permissionOutcome) // answers once; later calls do nothing
 }
 
@@ -102,7 +103,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	}
 	answer := make(chan permissionOutcome, 1)
 	var once sync.Once
-	p := &pendingPermission{sessionID: req.SessionID, options: req.Options,
+	p := &pendingPermission{sessionID: req.SessionID, options: req.Options, ask: ask,
 		settle: func(o permissionOutcome) { once.Do(func() { answer <- o }) }}
 	// wait has the verdict on requestID reach this request.
 	wait := func(requestID string) {
@@ -138,6 +139,13 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	ctx, done := e.waiting(ctx, e.taskOf(s))
 	defer done()
 	if !open {
+		e.mu.Lock()
+		earlier := e.permissions[requestID]
+		e.mu.Unlock()
+		if earlier != nil && !earlier.ask.SameCall(ask) {
+			// Another call under the id: an answer to the earlier card is not its.
+			e.ws.ClosePermissionRequest(context.WithoutCancel(ctx), requestID)
+		}
 		wait(requestID)
 	}
 	defer func() {

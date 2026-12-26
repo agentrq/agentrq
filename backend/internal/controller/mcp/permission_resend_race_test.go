@@ -6,10 +6,14 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
@@ -133,8 +137,8 @@ func TestResentDuringARefusedAllowGetsTheHeldDeny(t *testing.T) {
 	}
 	ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-h", "Read"))
 
-	if err := ps.sendClaimedVerdict(ctx, 42, "req-h", "allow", verdictAutomatic, ""); err != nil {
-		t.Errorf("sendClaimedVerdict returned %v, want the held answer delivered", err)
+	if err := ps.sendClaimedVerdict(ctx, 42, "req-h", "allow", verdictAutomatic, ""); !errors.Is(err, ErrRequestAnswered) {
+		t.Errorf("sendClaimedVerdict returned %v, want the allow reported as refused", err)
 	}
 	if _, _, got := fresh.recorded(); !slices.Equal(got, []string{"req-h=deny"}) {
 		t.Errorf("the new connection got %v, want the held deny", got)
@@ -159,8 +163,8 @@ func TestReplayTurnedAwayIsGivenByWhoeverHoldsTheClaim(t *testing.T) {
 		t.Fatal("two verdicts for one request were delivered at a time")
 	}
 
-	if err := ps.sendClaimedVerdict(ctx, 42, "req-t", "allow", verdictAutomatic, ""); err != nil {
-		t.Errorf("sendClaimedVerdict returned %v, want the held answer delivered", err)
+	if err := ps.sendClaimedVerdict(ctx, 42, "req-t", "allow", verdictAutomatic, ""); !errors.Is(err, ErrRequestAnswered) {
+		t.Errorf("sendClaimedVerdict returned %v, want the allow reported as refused", err)
 	}
 	if _, _, got := link.recorded(); !slices.Equal(got, []string{"req-t=deny"}) {
 		t.Errorf("the connection got %v, want the held deny", got)
@@ -217,6 +221,158 @@ func TestNativeRequestTakenOverDuringItsAnswerIsAnsweredOnce(t *testing.T) {
 	if _, _, got := fresh.recorded(); !slices.Equal(got, []string{requestID + "=allow"}) {
 		t.Errorf("the new connection got %v, want one allow", got)
 	}
+}
+
+// A person's newer answer is the one an agent that comes back gets, not the
+// older one still held.
+func TestResentDuringANewerDenyGetsTheDeny(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := raceServer(t, nil)
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-n", "Read"))
+	if ps.SendPermissionVerdict(ctx, 42, "req-n", "allow") == nil {
+		t.Fatal("an allow to a connection that is gone was reported delivered")
+	}
+	fresh := attachLink(ps, "sess-2")
+	ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+		ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-n", "Read"))
+		return true
+	}})
+
+	if err := ps.SendPermissionVerdict(ctx, 42, "req-n", "deny"); err != nil {
+		t.Errorf("SendPermissionVerdict returned %v, want the deny delivered", err)
+	}
+	if _, _, got := fresh.recorded(); !slices.Equal(got, []string{"req-n=deny"}) {
+		t.Errorf("the new connection got %v, want the newer deny", got)
+	}
+}
+
+// The card is closed though the connection that brought the answer drops, and
+// says which extension decided though its first try failed.
+func TestAnswerGivenAgainStillClosesItsCard(t *testing.T) {
+	ps, _ := raceServer(t, nil)
+	var cards []map[string]any
+	ps.updateMessageMetadata = func(ctx context.Context, _, _ int64, metadata any) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		cards = append(cards, metadata.(map[string]any))
+		return nil
+	}
+	attachLink(ps, "sess-2")
+	ctx, drop := context.WithCancel(context.Background())
+	ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+		drop()
+		ps.HandleCustomNotification(context.Background(), "sess-2", permissionNotification("req-c", "Read"))
+		return false
+	}})
+	ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-c", "Read"))
+
+	if err := ps.SendPermissionVerdictFrom(ctx, 42, "req-c", "allow", "auto-reviewer"); err != nil {
+		t.Errorf("SendPermissionVerdictFrom returned %v, want the answer delivered", err)
+	}
+	if len(cards) != 1 || cards[0]["status"] != "allow" || cards[0]["decidedBy"] != "auto-reviewer" {
+		t.Errorf("the card was moved to %v, want one allow by auto-reviewer", cards)
+	}
+}
+
+// Another call under an id in use is a new question: the person approves what
+// they read, and a rule allows only what it matches.
+func TestAnotherCallUnderTheSameIDIsAskedAnew(t *testing.T) {
+	ctx := context.Background()
+	t.Run("the earlier was asked", func(t *testing.T) {
+		ps, _ := raceServer(t, nil)
+		asked, closed := 0, []string{}
+		ps.reply = func(context.Context, string, string, []entity.Attachment, any) (int64, error) {
+			asked++
+			return int64(700 + asked), nil
+		}
+		ps.updateMessageMetadata = func(_ context.Context, _, msgID int64, metadata any) error {
+			closed = append(closed, fmt.Sprint(msgID, " ", metadata.(map[string]any)["status"]))
+			return nil
+		}
+		link := attachLink(ps, "sess-1")
+		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-o", "Read"))
+		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-o", "Bash"))
+		if asked != 2 || !slices.Equal(closed, []string{"701 cancelled"}) {
+			t.Fatalf("asked %d times and moved cards to %v, want a second card and the first cancelled", asked, closed)
+		}
+		if err := ps.SendPermissionVerdict(ctx, 42, "req-o", "deny"); err != nil {
+			t.Errorf("SendPermissionVerdict returned %v, want the answer delivered", err)
+		}
+		if _, _, got := link.recorded(); !slices.Equal(got, []string{"req-o=deny"}) || closed[len(closed)-1] != "702 deny" {
+			t.Errorf("the agent got %v and the cards %v, want the second denied", got, closed)
+		}
+	})
+	t.Run("the earlier was allowed by a rule, a moment ago", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ps, _ := raceServer(t, []string{"Read"})
+			link := attachLink(ps, "sess-1")
+			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-p", "Read"))
+			ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-p", "Bash"))
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if _, _, got := link.recorded(); len(got) != 0 {
+				t.Errorf("the agent got %v for a call nobody allowed", got)
+			}
+			if got := ps.askedBy("req-p"); got != "sess-1" {
+				t.Errorf("the request waits on %q, want sess-1", got)
+			}
+		})
+	})
+}
+
+// A request is closed only after the verdict on its way has gone, which then
+// stands: the card is not marked cancelled over it.
+func TestClosingWaitsForTheVerdictOnItsWay(t *testing.T) {
+	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		ps, _ := raceServer(t, nil)
+		var statuses []any
+		ps.updateMessageMetadata = func(_ context.Context, _, _ int64, metadata any) error {
+			statuses = append(statuses, metadata.(map[string]any)["status"])
+			return nil
+		}
+		closed := false
+		ps.AttachAgentLink(&raceLink{fakeLink: &fakeLink{id: "sess-1"}, during: func() bool {
+			go func() {
+				ps.ClosePermissionRequest(ctx, "req-w")
+				closed = true
+			}()
+			synctest.Wait()
+			if closed {
+				t.Error("the request was closed while its verdict was on its way")
+			}
+			return true
+		}})
+		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-w", "Read"))
+		if err := ps.SendPermissionVerdict(ctx, 42, "req-w", "allow"); err != nil {
+			t.Errorf("SendPermissionVerdict returned %v, want the answer delivered", err)
+		}
+		synctest.Wait()
+		if !closed || !slices.Equal(statuses, []any{"allow"}) {
+			t.Errorf("closed is %v and the card went to %v, want it closed and left on allow", closed, statuses)
+		}
+	})
+}
+
+// A rule's allow that comes due while a re-send is being answered leaves it to
+// that one: the agent is answered once.
+func TestRuleAllowDueDuringAReplayIsAnsweredOnce(t *testing.T) {
+	ctx := context.Background()
+	synctest.Test(t, func(t *testing.T) {
+		ps, _ := raceServer(t, []string{"Read"})
+		link := &raceLink{fakeLink: &fakeLink{id: "sess-2"}, during: func() bool {
+			time.Sleep(time.Second)
+			return true
+		}}
+		ps.AttachAgentLink(link)
+		ps.HandleCustomNotification(ctx, "sess-1", permissionNotification("req-d", "Read"))
+		ps.HandleCustomNotification(ctx, "sess-2", permissionNotification("req-d", "Read"))
+		time.Sleep(time.Second)
+		if _, _, got := link.recorded(); !slices.Equal(got, []string{"req-d=allow"}) {
+			t.Errorf("the agent got %v, want one allow", got)
+		}
+	})
 }
 
 // waitUntilAnswered waits for a request to be answered and forgotten.
