@@ -84,6 +84,7 @@ export default defineConfig({
         'src/components/StickyActions.vue',
         'src/components/SettingsPanel.vue',
         'src/components/SettingsCategory.vue',
+        'src/components/SettingsEntry.vue',
         'src/components/SettingRow.vue',
         'src/components/NumberField.vue',
         'src/components/WrongFields.vue',

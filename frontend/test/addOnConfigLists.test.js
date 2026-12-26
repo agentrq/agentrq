@@ -113,6 +113,8 @@ async function open(value, View = AdminConfigView) {
   await click(q(el, 'config-tab-mirrors'))
   return {
     el,
+    // What the server answers a save with.
+    answer: (value) => { block.value = value },
     async save() {
       q(el, 'config-save').click()
       await giveReason()
@@ -154,11 +156,10 @@ describe('a list an add-on describes', () => {
 
   it('goes to the first field of an entry just added, and says a long name in full', async () => {
     const { el } = await open({ sources: [source('one')] })
-    expect(q(el, 'config-list-item').querySelector('h4').title).toBe('ONE')
+    expect(q(el, 'config-list-item').querySelector('[data-test="settings-entry-name"]').title).toBe('ONE')
     await click(q(el, 'config-list-add'))
     await nextTick()
     expect(document.activeElement).toBe(field(el, 'sources.1.id'))
-    expect(qa(el, 'config-list-item')[1].querySelector('h4').hasAttribute('title')).toBe(false)
   })
 
   it('stands in a block the add-on names, its settings in the order the add-on gives, those with a heading last', async () => {
@@ -167,6 +168,40 @@ describe('a list an add-on describes', () => {
     expect(all).toEqual(['Enabled', 'Zone', 'Area', 'Hub', 'Key', 'Mirrored sources'])
     expect(q(el, 'config-tab-mirrors').textContent.trim()).toBe('Mirroring')
     expect(q(el, 'config-panel').querySelector('h2').textContent).toBe('Mirroring')
+  })
+
+  const lines = (el) => qa(el, 'settings-entry-toggle').map((b) => [b.textContent.trim(), b.getAttribute('aria-expanded')])
+  const shut = (el) => qa(el, 'config-list-item').map((e) => document.getElementById(e.querySelector('button').getAttribute('aria-controls')).style.display === 'none')
+
+  it('is one line an entry, opened in place, each on its own', async () => {
+    const { el } = await open({ sources: [source('one'), source('two', { label: 'two' })] })
+    // The id at the end of the line, unless that is its name.
+    expect(lines(el)).toEqual([['ONEone', 'false'], ['two', 'false']])
+    expect(shut(el)).toEqual([true, true])
+    await click(qa(el, 'settings-entry-toggle')[1])
+    await click(qa(el, 'settings-entry-toggle')[0])
+    expect(shut(el)).toEqual([false, false])
+    await click(qa(el, 'settings-entry-toggle')[1])
+    expect(shut(el)).toEqual([false, true])
+  })
+
+  it('opens a new entry, which stays open once it is saved', async () => {
+    const { el, save, answer } = await open({ sources: [source('one')] })
+    await click(q(el, 'config-list-add'))
+    expect(lines(el)).toEqual([['ONEone', 'false'], ['New source', 'true']])
+    await type(field(el, 'sources.1.id'), 'two')
+    await type(field(el, 'sources.1.label'), 'Two')
+    answer({ sources: [source('one'), source('two')] })
+    await save()
+    expect(q(el, 'config-save').disabled).toBe(true)
+    expect(lines(el).map(([, o]) => o)).toEqual(['false', 'true'])
+  })
+
+  it('opens the entry a save was refused for, and no other', async () => {
+    const same = ['one', 'two'].map((id) => source(id, { host: '' }))
+    const el = await refusedFor(same, 'mirrors.sources[1].host: "" is not valid: it must be set')
+    expect(shut(el)).toEqual([true, false])
+    expect(document.activeElement).toBe(field(el, 'sources.1.host'))
   })
 
   it('keeps the mark of a refused save on its own entry, however the list changes', async () => {
@@ -178,7 +213,7 @@ describe('a list an add-on describes', () => {
     // An entry before it goes: the mark moves up with its own.
     await click(qa(el, 'config-list-remove')[0])
     expect(marked(el)).toEqual(['config-mirrors.sources.0.host'])
-    expect(field(el, 'sources.0.host').closest('[data-test="config-list-item"]').querySelector('h4').textContent).toBe('TWO')
+    expect(field(el, 'sources.0.host').closest('[data-test="config-list-item"]').querySelector('[data-test="settings-entry-name"]').textContent).toBe('TWO')
 
     // Its own entry goes: the next one, with the same value, is not marked.
     await click(qa(el, 'config-list-remove')[0])
@@ -206,8 +241,8 @@ describe('a list an add-on describes', () => {
     const list = q(el, 'config-list')
     expect(list.querySelector('legend').textContent).toContain('Mirrored sources')
     expect(q(list, 'setting-help').textContent).toBe('The places mirrored.')
-    expect(q(el, 'config-list-item').querySelector('h4').textContent).toBe('ONE')
-    expect(q(el, 'config-list-remove').getAttribute('aria-label')).toBe('Remove ONE')
+    expect(q(el, 'config-list-item').querySelector('[data-test="settings-entry-name"]').textContent).toBe('ONE')
+    expect(q(el, 'config-list-remove').getAttribute('aria-label')).toBe('Remove source ONE')
     expect(field(el, 'sources.0.password').type).toBe('password')
     expect(field(el, 'sources.0.password').placeholder).toContain('Set.')
     expect(field(el, 'sources.0.password').value).toBe('')
@@ -216,8 +251,8 @@ describe('a list an add-on describes', () => {
     expect(q(el, 'config-list-item').textContent).toContain('Its host name.')
 
     await click(q(el, 'config-list-add'))
-    expect(qa(el, 'config-list-item')[1].querySelector('h4').textContent).toBe('New source')
-    expect(qa(el, 'config-list-remove')[1].getAttribute('aria-label')).toBe('Remove new source')
+    expect(qa(el, 'config-list-item')[1].querySelector('[data-test="settings-entry-name"]').textContent).toBe('New source')
+    expect(qa(el, 'config-list-remove')[1].getAttribute('aria-label')).toBe('Remove source')
     // A new one has every field, in the order described.
     const ids = [...qa(el, 'config-list-item')[1].querySelectorAll('input[id]')].map((i) => i.id.split('.').at(-1))
     expect(ids).toEqual(['id', 'label', 'host', 'password', 'paths', 'iconUrl'])
@@ -241,7 +276,7 @@ describe('a list an add-on describes', () => {
     const { el } = await open({ sources: ['plain', source('one')] })
     expect(qa(el, 'config-list-item')).toHaveLength(2)
     await click(qa(el, 'config-list-remove')[0])
-    expect(q(el, 'config-list-item').querySelector('h4').textContent).toBe('ONE')
+    expect(q(el, 'config-list-item').querySelector('[data-test="settings-entry-name"]').textContent).toBe('ONE')
   })
 
   it('shows each entry\'s callback addresses, filled from its fields', async () => {
@@ -392,7 +427,7 @@ describe('the secret of an entry in an add-on\'s list', () => {
   it('in a list of the entry follows the entry\'s id too', async () => {
     const gate = (id) => ({ id, name: id, headers: [{ id: 'h', token: MASK }] })
     const { el, save } = await open({ nested: [gate('one'), gate('two')] })
-    await click(qa(el, 'config-list-remove')[0])
+    await click(el.querySelector('[aria-label="Remove gate one"]'))
     await type(field(el, 'nested.0.id'), 'one')
     expect(field(el, 'nested.0.headers.0.token').placeholder).toBe('')
     expect((await save()).nested).toEqual([{ id: 'one', name: 'two', headers: [{ id: 'h', token: '' }] }])
@@ -429,8 +464,8 @@ describe('the secret of an entry in an add-on\'s list', () => {
       { id: 'two', name: 'Two', headers: [{ id: 'i', auth: { apiKey: MASK } }] },
     ]
     const { el, save } = await open({ nested: gates })
-    await click(el.querySelector('[aria-label="Remove Two"]'))
-    await click(el.querySelector('[aria-label="Remove One"]'))
+    await click(el.querySelector('[aria-label="Remove gate Two"]'))
+    await click(el.querySelector('[aria-label="Remove gate One"]'))
     await type(field(el, 'nested.0.id'), 'one')
     expect((await save()).nested).toEqual([{ id: 'one', name: 'Bare', headers: [{ id: 'h', token: '', auth: { apiKey: '' } }, 'text'] }])
   })
@@ -442,8 +477,8 @@ describe('the secret of an entry in an add-on\'s list', () => {
       { id: 'two', name: 'Two', auth: { apiKey: MASK } },
     ]
     const { el, save } = await open({ nested: gates })
-    await click(el.querySelector('[aria-label="Remove Two"]'))
-    await click(el.querySelector('[aria-label="Remove One"]'))
+    await click(el.querySelector('[aria-label="Remove gate Two"]'))
+    await click(el.querySelector('[aria-label="Remove gate One"]'))
     await type(field(el, 'nested.0.id'), 'one')
     expect((await save()).nested).toEqual([{ id: 'one', name: 'Bare', auth: 'none' }])
   })
@@ -483,7 +518,8 @@ describe('the secret of an entry in an add-on\'s list', () => {
   it('leaves focus on the entry now in its place, or on Add, when removed', async () => {
     const { el } = await open(two())
     await click(qa(el, 'config-list-remove')[0])
-    expect(document.activeElement.getAttribute('aria-label')).toBe('Remove TWO')
+    expect(document.activeElement.textContent).toContain('TWO')
+    expect(document.activeElement.getAttribute('aria-expanded')).toBe('false')
     await click(qa(el, 'config-list-remove')[0])
     expect(document.activeElement).toBe(q(el, 'config-list-add'))
   })
