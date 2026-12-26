@@ -789,6 +789,21 @@ describe('one doc', () => {
     ...overrides,
   });
 
+  it('shows what was saved while it cannot be read again, and what people added stays', async () => {
+    const away = Object.assign(new Error('Failed'), { status: 503 });
+    const api = fakeApi({ updatePanoDoc: vi.fn((_id, body) => Promise.resolve({ doc: { id: 'd1', title: body.title, markdown: body.markdown, version: 6, comments: null } })) });
+    api.getPanoDoc.mockResolvedValueOnce({ doc: { ...DOC, comments: [{ id: 'c1' }] } });
+    const d = usePanoDoc('d1', { api });
+    await d.load();
+    d.startEditing();
+    d.draft.value.markdown = '# Rewritten';
+    api.getPanoDoc.mockImplementation(() => Promise.reject(away));
+    await d.save();
+    expect(d.doc.value).toMatchObject({ markdown: '# Rewritten', version: 6, color: 'blue', comments: [{ id: 'c1' }] });
+    d.startEditing();
+    expect(d.draft.value.markdown).toBe('# Rewritten');
+  });
+
   it('opens a doc not written yet in the editor, with the defaults, and reads nothing', async () => {
     const api = fakeApi();
     const d = usePanoDoc(null, { api });

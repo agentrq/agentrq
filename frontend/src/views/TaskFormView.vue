@@ -305,6 +305,8 @@ function handleDrop(e) {
   }
 }
 
+// The defaults the app already knows, until the workspace itself is read.
+if (!taskId) opts.applyWorkspaceDefaults(liveWorkspace.value);
 // The switches set by hand before the workspace's defaults are read: on or off,
 // they stay as they were set.
 const switches = [opts.allowAllCommands, opts.clearContext];

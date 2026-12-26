@@ -229,7 +229,9 @@ const inMode = computed(() => isGlobal.value && pageMode.inMode.value);
 const readOnly = computed(() => isGlobal.value && pageMode.readOnly.value);
 
 const isArchived = (t) => !!workspaceStore.getWorkspace(workspaceOf(t))?.archivedAt;
-const canDrag = (t) => !readOnly.value && !isArchived(t) && t.status !== 'cron';
+// Across every workspace, the cards may be there before the list that says which are archived.
+const isKnown = (t) => inMode.value || !isGlobal.value || !!workspaceStore.getWorkspace(workspaceOf(t));
+const canDrag = (t) => !readOnly.value && isKnown(t) && !isArchived(t) && t.status !== 'cron';
 const isAgentConnected = (t) => workspaceStore.isAgentConnected(workspaceOf(t));
 const workspaceName = (t) => (inMode.value
   ? pageMode.cardWorkspace(t) || '...'

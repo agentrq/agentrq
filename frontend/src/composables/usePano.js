@@ -843,7 +843,13 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
   }
 
   // Behind a write, whose own next steps never wait for the server to be back.
-  async function reread() {
+  // `written` is the note it answered with, shown until it is read again; what
+  // people added to the note is not in it.
+  async function reread(written) {
+    if (written) {
+      const { comments: _c, attachments: _a, tasks: _t, ...own } = written
+      doc.value = { ...doc.value, ...own }
+    }
     try {
       doc.value = (await api.getPanoDoc(id)).doc
       error.value = ''
@@ -852,7 +858,6 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
       else error.value = loadError(err)
     }
   }
-
 
   function startEditing() {
     const d = doc.value
@@ -916,9 +921,7 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
       }
       conflict.value = false
       editing.value = false
-      if (id) {
-        await reread()
-      }
+      if (id) await reread(res.doc)
       return res.doc.id
     } finally {
       busy.value = false
@@ -930,8 +933,8 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     busy.value = true
     try {
       const d = doc.value
-      await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown: togglePanoCheckbox(d.markdown, index, checked), ttlDays: 0, color: '', files: [], version: d.version }))
-      await reread()
+      const res = await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown: togglePanoCheckbox(d.markdown, index, checked), ttlDays: 0, color: '', files: [], version: d.version }))
+      await reread(res?.doc)
     } finally {
       busy.value = false
     }
@@ -942,8 +945,8 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
     busy.value = true
     try {
       const d = doc.value
-      await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown: panoTickByHand(d.markdown, index, manual), ttlDays: 0, color: '', files: [], version: d.version }))
-      await reread()
+      const res = await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown: panoTickByHand(d.markdown, index, manual), ttlDays: 0, color: '', files: [], version: d.version }))
+      await reread(res?.doc)
     } finally {
       busy.value = false
     }
@@ -960,8 +963,8 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
       const item = panoItemText(d.markdown, index)
       const { task } = await api.createTask(workspace.id, item.slice(0, 200), panoItemTaskBody(d, item))
       const markdown = assignPanoItem(d.markdown, index, workspace.name, `/workspaces/${workspace.id}/tasks/${task.id}`)
-      await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown, ttlDays: 0, color: '', files: [], version: d.version }))
-      await reread()
+      const res = await guarded(() => api.updatePanoDoc(id, { title: d.title, markdown, ttlDays: 0, color: '', files: [], version: d.version }))
+      await reread(res?.doc)
       return task
     } finally {
       busy.value = false

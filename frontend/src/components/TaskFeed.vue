@@ -172,6 +172,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore';
 import SpinUpPopover from './SpinUpPopover.vue';
 import { withClock } from '../composables/useTimeFormat';
 import { SERVER_AWAY, useServerWait } from '../composables/useServerWait';
+import { coalesce } from '../composables/useWorkspaceOverview';
 
 const { formatCron, getNextRunLabel, getNextRunDate } = useCron();
 
@@ -184,12 +185,18 @@ const counts = ref({
 });
 
 const { read, abandon, waiting } = useServerWait();
-const { read: readCounts, abandon: abandonCounts } = useServerWait();
+const { read: readCounts } = useServerWait();
 
-async function loadCounts() {
-  abandonCounts();
+// Once for a burst of events and once more after it: a read dropped for the
+// next would leave the counts as they were for as long as the burst lasts.
+const loadCounts = coalesce(async () => {
+  let of;
   try {
-    const data = await readCounts(() => fetchTaskCounts(props.workspaceId));
+    const data = await readCounts(() => {
+      of = props.workspaceId;
+      return fetchTaskCounts(of);
+    });
+    if (of !== props.workspaceId) return;
     counts.value = {
       ongoing: data.ongoing || 0,
       notstarted: data.notstarted || 0,
@@ -200,7 +207,7 @@ async function loadCounts() {
   } catch (err) {
     console.error('Failed to load task counts', err);
   }
-}
+});
 
 const props = defineProps({
   workspaceId: { type: [String, Number], required: true },

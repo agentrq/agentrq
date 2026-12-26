@@ -162,6 +162,16 @@ describe('a page opened while the server is away', () => {
     expect(push).not.toHaveBeenCalled()
   })
 
+  it('draws the connections of a page opened on them', async () => {
+    api.getGitHubConnection.mockImplementation(async () => { if (failure) throw failure; return { enabled: true, installations: [{ installationId: 7, account: 'octo-ops' }] } })
+    failure = away()
+    await open('account', { path: '/settings', query: { tab: 'connections' } })
+    expect(el.textContent).not.toContain('octo-ops')
+    await back()
+    expect(el.textContent).toContain('octo-ops')
+    api.getGitHubConnection.mockImplementation(async () => { if (failure) throw failure; return { enabled: true, installations: [] } })
+  })
+
   it('names the tasks\' workspaces on the board of every workspace', async () => {
     failure = away()
     await open('board', { path: '/kanban' })
@@ -359,7 +369,95 @@ describe('an answer that comes late', () => {
   })
 })
 
+describe('a task that cannot be read', () => {
+  const status = (n) => Object.assign(new Error('Failed to fetch task'), { status: n })
+  const visit = async (id) => { route.params = { id: 'w1', taskId: id }; await pass(10) }
+
+  it.each([[404, 'Task not found'], [500, 'The task didn\'t load']])('takes the one before off the screen (%i)', async (code, says) => {
+    await open('task', PAGES.task.at)
+    api.getTask.mockRejectedValueOnce(status(code))
+    await visit('t2')
+    expect(el.textContent).not.toContain('Ship it')
+    expect(el.textContent).toContain(says)
+    expect(field('textarea')).toBeNull()
+  })
+
+  it('is tried again by hand', async () => {
+    api.getTask.mockRejectedValueOnce(status(500))
+    await open('task', PAGES.task.at)
+    field('[data-test="task-retry"]').click()
+    await pass(10)
+    expect(el.textContent).toContain('Ship it')
+    expect(field('[data-test="task-failed"]')).toBeNull()
+  })
+
+  it('is not shown from this device once the server says it is gone', async () => {
+    cache.tasks = [{ ...TASK, title: 'From this device' }]
+    api.getTask.mockRejectedValueOnce(status(404))
+    await open('task', PAGES.task.at)
+    expect(el.textContent).not.toContain('From this device')
+    expect(el.textContent).toContain('Task not found')
+  })
+
+  it.each([404, 500])('stays while it is on screen already (%i)', async (code) => {
+    await open('task', PAGES.task.at)
+    isConnected.value = true
+    await pass(10)
+    isConnected.value = false
+    await pass()
+    api.getTask.mockRejectedValueOnce(status(code))
+    isConnected.value = true
+    await pass(10)
+    expect(api.getTask.mock.calls.length).toBeGreaterThan(1)
+    expect(el.textContent).toContain('Ship it')
+    expect(useToasts().toasts.value.length).toBe(1)
+  })
+
+  it('takes the one before off the screen when its answer is slow to come', async () => {
+    await open('task', PAGES.task.at)
+    api.getTask.mockImplementationOnce(() => new Promise(() => {}))
+    await visit('t2')
+    expect(el.textContent).toContain('Ship it')
+    await pass(300)
+    expect(el.textContent).not.toContain('Ship it')
+  })
+})
+
+describe('beside what is on screen', () => {
+  it('writes the counts during a burst of events that outpaces their read', async () => {
+    let n = 0
+    api.fetchTaskCounts.mockImplementation(() => new Promise((resolve) => { setTimeout(() => resolve({ ongoing: (n += 1) + 40 }), 300) }))
+    const props = reactive({ workspaceId: 'w1', liveEvents: [] })
+    await open('feed', { path: '/workspaces/w1' }, { props })
+    for (let i = 0; i < 5; i += 1) {
+      props.liveEvents = [...props.liveEvents, { type: 'task.updated', payload: { ...TASK, id: `e${i}`, updatedAt: `2026-12-02T00:00:0${i}Z` } }]
+      await pass(200)
+    }
+    expect(el.textContent).toMatch(/4[1-9]/)
+    api.fetchTaskCounts.mockImplementation(async () => { if (failure) throw failure; return { notstarted: 1 } })
+  })
+
+  it('drags no card on the board of every workspace before its workspace is known', async () => {
+    api.fetchWorkspaces.mockImplementationOnce(async () => { throw Object.assign(new Error('Failed'), { status: 500 }) })
+    await open('board', { path: '/kanban' })
+    expect(el.textContent).toContain('Ship it')
+    expect(el.querySelector('[draggable="true"]')).toBeNull()
+    app.unmount()
+    el.remove()
+    await open('board', { path: '/kanban' })
+    expect(el.querySelector('[draggable="true"]')).not.toBeNull()
+  })
+})
+
 describe('a new or edited task', () => {
+  it('starts from the defaults the app knows when the workspace cannot be read', async () => {
+    pinia = createPinia()
+    useWorkspaceStore(pinia).workspaces = [{ ...WORKSPACE, allowAllCommands: true }]
+    failure = Object.assign(new Error('Failed'), { status: 500 })
+    await open('form', { path: '/workspaces/w1/tasks/new', params: { id: 'w1' } }, { keep: true })
+    expect(field('[data-test="task-yolo"]').classList.contains('bg-gray-900')).toBe(true)
+  })
+
   it('leaves a switch off that was turned off by hand before the workspace was read', async () => {
     api.getWorkspace.mockImplementation(async () => { if (failure) throw failure; return { workspace: { ...WORKSPACE, allowAllCommands: true } } })
     failure = away()

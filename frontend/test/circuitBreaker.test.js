@@ -51,6 +51,22 @@ describe('spread', () => {
 })
 
 describe('createCircuitBreaker', () => {
+  it('backs off further from calls that still fail each time a stream opens', async () => {
+    const { breaker, call } = rig(...Array.from({ length: 12 }, () => res(502)), res(200), ...Array.from({ length: 3 }, () => res(502)))
+    const trip = async () => { for (let i = 0; i < 3; i += 1) await call('/x'); return breaker.retryIn() }
+    const waits = [await trip()]
+    for (let i = 0; i < 3; i += 1) {
+      breaker.answered()
+      breaker.answered()
+      expect(breaker.retryIn()).toBe(0)
+      waits.push(await trip())
+    }
+    expect(waits).toEqual([5000, 10000, 20000, 40000])
+    breaker.answered()
+    await call('/x')
+    expect(await trip()).toBe(5000)
+  })
+
   it('tells who waits for it when the server answers again, and only after a trip', async () => {
     const { call, breaker, advance } = rig(res(200), res(502), res(502), res(502), res(200), res(200))
     const recovered = vi.fn()

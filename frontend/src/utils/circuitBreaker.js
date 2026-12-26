@@ -78,6 +78,8 @@ export function createCircuitBreaker({ now = () => Date.now(), random = () => Ma
   let probeHeldUntil = 0;
   // The server itself said when to come back.
   let told = false;
+  // The trips before a stream's opening closed it: no call has succeeded since.
+  let unproven = 0;
   const recoveries = new Set();
 
   // A trip or a close starts a new generation, and drops the hold of a probe
@@ -85,7 +87,7 @@ export function createCircuitBreaker({ now = () => Date.now(), random = () => Ma
   function trip(overrideMs) {
     generation += 1;
     probeHeldUntil = 0;
-    trips += 1;
+    trips = Math.max(trips, unproven) + 1;
     failures = 0;
     told = overrideMs != null;
     const cooldown = overrideMs ?? Math.min(BASE_MS * 2 ** (trips - 1), MAX_MS);
@@ -98,6 +100,7 @@ export function createCircuitBreaker({ now = () => Date.now(), random = () => Ma
     probeHeldUntil = 0;
     failures = 0;
     trips = 0;
+    unproven = 0;
     openUntil = 0;
     if (recovered) for (const listener of [...recoveries]) listener();
   }
@@ -112,10 +115,14 @@ export function createCircuitBreaker({ now = () => Date.now(), random = () => Ma
    * The server has answered outside `wrap`, as the event stream opening does.
    * Every page re-reads on that, and after a trip all but one would be refused.
    * Not heeded while it has asked for a pause: a throttled client's stream
-   * opens all the same.
+   * opens all the same. Should the calls fail again, the cooldown grows on
+   * from where it was: only one that succeeds starts it over.
    */
   function answered() {
-    if (!told || retryIn() === 0) close();
+    if (told && retryIn() > 0) return;
+    const before = Math.max(trips, unproven);
+    close();
+    unproven = before;
   }
 
   /** How long until a call may reach the server; 0 when it may now. */
