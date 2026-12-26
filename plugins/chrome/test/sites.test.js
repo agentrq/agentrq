@@ -193,6 +193,21 @@ test('the popup is told why the server refused the front tab’s site', async ()
   assert.equal((await chrome.runtime.sendMessage({ type: 'popup-state' })).refusal, 'too many tools')
 })
 
+test('a refusal to retry is kept as one, and the popup is told', async () => {
+  const { chrome, ws, page } = await start({ shares: stored })
+  chrome.tabs.active = { id: 3, url: `${GH}/me` }
+  page(3, `${GH}/me`, [hi])
+  await settle()
+  ws().open()
+  await settle()
+  ws().receive({ type: 'refused', origin: GH, error: 'you are not allowed to do this', retry: true })
+  await settle()
+  assert.equal(chrome.storage.local.data[`refused:${GH}`].retry, true)
+  const state = await chrome.runtime.sendMessage({ type: 'popup-state' })
+  assert.equal(state.refusal, 'you are not allowed to do this')
+  assert.equal(state.retry, true)
+})
+
 const call = { type: 'call', callId: 'c1', origin: GH, tool: 'getGreeting', arguments: { who: 'me' } }
 
 test('a call runs in the site’s most recently used tab and its result goes back', async () => {

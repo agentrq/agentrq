@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
 
@@ -36,9 +38,10 @@ var (
 // memStore is a Store in memory. Workspaces testWorkspace and 71 belong to
 // testUser; otherUserWS belongs to somebody else.
 type memStore struct {
-	mu     sync.Mutex
-	shares map[string]Share // by origin; testUser only
-	fail   map[string]bool  // method name → return errStore
+	mu      sync.Mutex
+	shares  map[string]Share // by origin; testUser only
+	parents map[int64]int64  // a fork's parent
+	fail    map[string]bool  // method name → return errStore
 }
 
 func newMemStore() *memStore {
@@ -52,6 +55,19 @@ func (m *memStore) OwnsWorkspace(_ context.Context, userID, workspaceID int64) (
 		return false, errStore
 	}
 	return userID == testUser && (workspaceID == testWorkspace || workspaceID == 71), nil
+}
+
+// Home files what is shared into a fork under its parent.
+func (m *memStore) Home(_ context.Context, workspaceID int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail["Home"] {
+		return 0, errStore
+	}
+	if parent, ok := m.parents[workspaceID]; ok {
+		return parent, nil
+	}
+	return workspaceID, nil
 }
 
 func (m *memStore) Upsert(_ context.Context, s Share) (bool, error) {
@@ -688,4 +704,97 @@ func TestASharedSiteIsAskedAbout(t *testing.T) {
 	store.fail["Delete"] = false
 	store.mu.Unlock()
 	eventually(t, func() bool { _, ok := store.get(kept); return !ok })
+}
+
+// A share into a fork is filed under its parent, so both are asked about; a
+// refusal about who may is one to try again, and one kept out is told nothing.
+func TestAShareIntoAForkAsksAboutItsParent(t *testing.T) {
+	store := newMemStore()
+	store.parents = map[int64]int64{71: testWorkspace}
+	var mu sync.Mutex
+	var asked []int64
+	var answer error
+	r := newRig(t, store, func(h *Handler) {
+		h.MayShare = func(_ context.Context, _ *http.Request, _, workspaceID int64) error {
+			mu.Lock()
+			defer mu.Unlock()
+			asked = append(asked, workspaceID)
+			if workspaceID == testWorkspace {
+				return answer
+			}
+			return nil
+		}
+	})
+	ws, _ := r.dial(t)
+	fork, origin := monoflake.ID(71).String(), "https://fork.example.com"
+	say := func(err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		answer, asked = err, nil
+	}
+	say(authz.ErrForbidden)
+	send(t, ws, announce(origin, fork, Tool{Name: "t", Description: "d"}))
+	if f := next(t, ws); f.Type != FrameRefused || !f.Retry {
+		t.Fatalf("got %+v", f)
+	}
+	if _, ok := store.get(origin); ok {
+		t.Fatal("shared into a parent it was refused")
+	}
+	mu.Lock()
+	if !slices.Equal(asked, []int64{71, testWorkspace}) {
+		t.Errorf("asked about %v", asked)
+	}
+	mu.Unlock()
+
+	// A refusal about the site's tools is not one to try again.
+	send(t, ws, announce("barrier", wsID))
+	if f := next(t, ws); f.Type != FrameRefused || f.Retry {
+		t.Fatalf("got %+v", f)
+	}
+
+	store.mu.Lock()
+	store.fail["Home"] = true
+	store.mu.Unlock()
+	send(t, ws, announce(origin, fork, Tool{Name: "t", Description: "d"}))
+	if f := next(t, ws); f.Type != FrameRefused || f.Error != errShareNotSaved.Error() {
+		t.Fatalf("got %+v", f)
+	}
+	store.mu.Lock()
+	store.fail["Home"] = false
+	store.mu.Unlock()
+
+	say(addon.ErrNotSignedIn)
+	send(t, ws, announce(origin, fork, Tool{Name: "t", Description: "d"}))
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var f Frame
+	if err := ws.ReadJSON(&f); err == nil {
+		t.Errorf("one kept out was answered %+v", f)
+	}
+}
+
+// A share withdrawn or made again while the add-on was answering is left.
+func TestOnlyTheShareRefusedIsRemoved(t *testing.T) {
+	store := newMemStore()
+	const origin = "https://moved.example.com"
+	listed := Share{UserID: testUser, WorkspaceID: testWorkspace, Origin: origin, BrowserID: "b1"}
+	var unshared int
+	s := &socket{h: &Handler{Store: store, OnUnshare: func(int64, int64, string) { unshared++ }}, conn: &wsConn{closed: true}, userID: testUser, browserID: "b1"}
+	moved := listed
+	moved.WorkspaceID = 71
+	store.shares[origin] = moved
+	if s.remove(t.Context(), listed) || unshared != 0 {
+		t.Error("removed the share made since")
+	}
+	if _, ok := store.get(origin); !ok {
+		t.Fatal("removed the share made since")
+	}
+	store.fail["ListForUser"] = true
+	store.shares[origin] = listed
+	if s.remove(t.Context(), listed) {
+		t.Error("removed without knowing what is there")
+	}
+	store.fail["ListForUser"] = false
+	if !s.remove(t.Context(), listed) || unshared != 1 {
+		t.Error("the refused share is still there")
+	}
 }

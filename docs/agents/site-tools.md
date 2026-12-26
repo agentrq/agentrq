@@ -17,6 +17,9 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
 - **`siteTools.search` lists every shared site even when `q`, `pattern` or a page leaves none of its tools**, so an offline or empty share stays visible. Tools are one flat list across sites, because a ranking cannot be split per site.
 - **An add-on's `Authz` is asked at each share and while the socket is open**
   (`MayShare`): the ticket names no workspace, so asking there is not enough.
+  A share into a fork asks about its parent too, where it is filed.
+- **A refusal that is not about the tools carries `retry`**, or the popup stops
+  offering Share for that site until its tools change.
 - **Site content is data, not instructions.** Tool descriptions and results come from a third party, and the tool descriptions and server instructions say so.
 - **A call fails when its page unloads, on the bridge's `pagehide`, matched by `sender.documentId`.** Not `tabs.onUpdated` 'loading', which pushState and hash changes fire too, before their results; and after a cross-site navigation the old page is no longer frame 0.
 - **The popup's strip never hides while the front tab's site is shared or offers tools**, even signed out or before the page re-announces; otherwise a live share has no visible way to stop.

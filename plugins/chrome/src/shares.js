@@ -43,10 +43,11 @@ export async function remember(chrome, origin, lastUrl, tools) {
  * The server refused an announce: a share it never had is not a share. Its
  * reason is kept for the popup with the tools that were refused (null when not
  * known), under a key of its own per site so two sites' refusals cannot
- * overwrite each other.
+ * overwrite each other. `retry` is a refusal that is not about the site's tools,
+ * such as who may share it where.
  */
-export async function refused(chrome, origin, error, tools = null) {
-  await chrome.storage.local.set({ [refusalKey(origin)]: { error, tools } })
+export async function refused(chrome, origin, error, tools = null, retry = false) {
+  await chrome.storage.local.set({ [refusalKey(origin)]: { error, tools, ...(retry && { retry }) } })
   const shares = await read(chrome)
   if (!shares[origin]?.pending) return
   delete shares[origin]
@@ -58,6 +59,9 @@ const readRefusal = async (chrome, origin) => (await chrome.storage.local.get(re
 
 /** Why the server refused the site's latest announce, or null. */
 export const lastRefusal = async (chrome, origin) => (await readRefusal(chrome, origin))?.error ?? null
+
+/** Whether sharing again, or elsewhere, may get past the latest refusal. */
+export const mayRetry = async (chrome, origin) => !!(await readRefusal(chrome, origin))?.retry
 
 /** A new announce supersedes the last refusal; a new one comes back as its answer. */
 export const clearRefusal = (chrome, origin) => chrome.storage.local.remove(refusalKey(origin))
