@@ -158,7 +158,7 @@ func (c *controller) createTaskStoring(ctx context.Context, req entity.CreateTas
 	if req.Task.WorkflowID != 0 {
 		wf, wfErr := c.repository.GetWorkflow(ctx, req.Task.WorkflowID, userID)
 		if wfErr != nil {
-			return nil, fmt.Errorf("workflow not found")
+			return nil, notFoundAs("workflow", wfErr)
 		}
 		if wf.StartEventID == 0 {
 			return nil, fmt.Errorf("workflow %q has no start event yet", wf.Name)

@@ -615,16 +615,17 @@ func TestSetWorkspaceChannel(t *testing.T) {
 
 	t.Run("access check fails", func(t *testing.T) {
 		f := newFlowFixture(t)
-		f.params.Crud = &accessCRUD{err: errors.New("database unavailable")}
-		if err := f.controller().SetWorkspaceChannel(context.Background(), req); err == nil || err.Error() != "access denied" {
-			t.Fatalf("err = %v, want access denied", err)
+		down := errors.New("database unavailable")
+		f.params.Crud = &accessCRUD{err: down}
+		if err := f.controller().SetWorkspaceChannel(context.Background(), req); !errors.Is(err, down) {
+			t.Fatalf("err = %v, want the failure as it came", err)
 		}
 	})
 	t.Run("no access", func(t *testing.T) {
 		f := newFlowFixture(t)
 		f.params.Crud = &accessCRUD{ok: false}
-		if err := f.controller().SetWorkspaceChannel(context.Background(), req); err == nil || err.Error() != "access denied" {
-			t.Fatalf("err = %v, want access denied", err)
+		if err := f.controller().SetWorkspaceChannel(context.Background(), req); !errors.Is(err, entity.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 	})
 	t.Run("not authorized yet", func(t *testing.T) {
@@ -654,8 +655,8 @@ func TestRemoveWorkspaceChannel(t *testing.T) {
 	t.Run("no access", func(t *testing.T) {
 		f := newFlowFixture(t)
 		f.params.Crud = &accessCRUD{ok: false}
-		if err := f.controller().RemoveWorkspaceChannel(context.Background(), req); err == nil || err.Error() != "access denied" {
-			t.Fatalf("err = %v, want access denied", err)
+		if err := f.controller().RemoveWorkspaceChannel(context.Background(), req); !errors.Is(err, entity.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 	})
 	t.Run("says goodbye in the channel, then unlinks", func(t *testing.T) {
