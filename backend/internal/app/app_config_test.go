@@ -312,7 +312,6 @@ func TestCheckConfig(t *testing.T) {
 		{"ssl", `{"s3":{"enabled":true,"bucket":""}}`, "ssl.s3.bucket is required"},
 		{"skills", `{"storage":"gcs"}`, `skills storage: unknown skills storage "gcs"`},
 		{"storage", `{"attachmentRetentionPeriod":"soon"}`, "cleanup: invalid retention period"},
-		{"auth", `{"oauth2Providers":[{"id":"Bad Id"}]}`, "auth.oauth2Providers[0].id"},
 		{"sentry", `{"enabled":true}`, "sentry.dsn: required when sentry is enabled"},
 		{"sentry", `{"enabled":true,"dsn":"not a dsn"}`, "sentry.dsn: "},
 		{"sentryFrontend", `{"enabled":true}`, "sentryFrontend.dsn: required when sentryFrontend is enabled"},

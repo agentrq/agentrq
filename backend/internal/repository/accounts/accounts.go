@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 )
 
 // Current is the store in use: the users table until Set.
@@ -84,6 +85,13 @@ func RecordDeletions(db *gorm.DB) error {
 
 // HasRoot is whether root's account is a row of s, not the server's own.
 func HasRoot(s addon.Accounts) bool { return s == Users() }
+
+// Others counts the accounts of the users table besides root's.
+func Others(db *gorm.DB) (int64, error) {
+	var n int64
+	err := db.Model(&model.User{}).Where("id <> ?", rootaccount.ID).Count(&n).Error
+	return n, err
+}
 
 // Any is whether anyone has an account here. It is asked before the add-ons
 // are built, so once they moved the accounts it asks for a workspace, which

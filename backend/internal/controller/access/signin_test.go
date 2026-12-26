@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
@@ -49,8 +50,8 @@ func TestIsKeptOut(t *testing.T) {
 		return addon.Identity{UserID: 3}, answer(ctx)
 	}
 	authn := NewAuthenticator(newTestTokenService(t), a, 0)
-	if IsKeptOut(nil, authn, anyUser{}, SendWait) != nil {
-		t.Error("asked without an add-on")
+	if none := IsKeptOut(nil, authn, anyUser{}, SendWait); !none(context.Background(), 3) || none(context.Background(), rootaccount.ID) {
+		t.Error("without an add-on, only root is sent anything")
 	}
 	if IsKeptOut(a, authn, anyUser{err: errors.New("no database")}, SendWait)(context.Background(), 3) {
 		t.Error("kept out for an account that could not be read")
@@ -83,18 +84,23 @@ func TestIsKeptOut(t *testing.T) {
 	}
 }
 
-// An open connection of an account the add-on keeps out is closed; who the
-// add-on lets in is told its organization.
+// An open connection of an account that is kept out is closed; who the add-on
+// lets in is told its organization.
 func TestKeptOutAndNewAuthenticator(t *testing.T) {
 	tokens := newTestTokenService(t)
-	// Without an add-on the session alone says who, and nothing is watched.
+	// Without an add-on only root's session is one.
 	plain := NewAuthenticator(tokens, nil, 0)
-	person := auth.Identity{UserID: "00000000003", Email: "a@example.com"}
-	if who, err := plain.Identify(t.Context(), person); err != nil || who != person {
-		t.Errorf("without an add-on, identified as %+v, %v", who, err)
+	session, err := tokens.CreateToken("00000000003", "a@example.com", "A", "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if plain.Watch(t.Context(), nil) != nil {
-		t.Error("watched without an add-on")
+	if who, err := plain.Authenticate(t.Context(), session); !errors.Is(err, addon.ErrNotSignedIn) {
+		t.Errorf("without an add-on, let in %+v, %v", who, err)
+	}
+	select {
+	case <-KeptOut(plain, anyUser{})(t.Context(), 3):
+	default:
+		t.Error("without an add-on, the connection of one who is not root stays open")
 	}
 	var out atomic.Bool
 	a := wholeAuthn()

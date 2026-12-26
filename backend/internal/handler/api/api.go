@@ -51,18 +51,13 @@ import (
 
 type (
 	Params struct {
-		Crud           crud.Controller
-		Auth           auth.Service
-		GithubAuth     auth.Service
-		GithubClientID string
-		// GoogleClientID is empty when Google sign-in is not set up.
-		GoogleClientID string
-		TokenSvc       auth.TokenService
+		Crud     crud.Controller
+		TokenSvc auth.TokenService
 		// Authn says who a session stands for; nil, the server's own check
 		// of TokenSvc's tokens.
 		Authn auth.Authenticator
-		// AddOnAuthn is the add-on that signs people in, in place of Google,
-		// GitHub and OAuth2Logins; nil, those do.
+		// AddOnAuthn is the add-on that signs people in; nil, only root signs
+		// in.
 		AddOnAuthn *addon.Authn
 		// AddOnSignInOff is that add-on on but not running: only root signs in,
 		// and the login page says why.
@@ -131,18 +126,8 @@ type (
 		// AppAdmins are the admins besides the superadmin and the provider
 		// they sign in with; nil, there are none.
 		AppAdmins appadmin.Controller
-		// OAuth2Logins are the sign-in providers the operator added.
-		OAuth2Logins []OAuth2Login
 		// Sentry is where the web app reports its errors; zero, nowhere.
 		Sentry Sentry
-	}
-
-	// OAuth2Login is a sign-in provider besides Google and GitHub.
-	OAuth2Login struct {
-		ID      string
-		Name    string
-		IconURL string
-		Service auth.Service
 	}
 
 	Handler interface{}
@@ -163,13 +148,9 @@ type (
 	}
 
 	handler struct {
-		crud           crud.Controller
-		auth           auth.Service
-		githubAuth     auth.Service
-		githubClientID string
-		googleClientID string
-		tokenSvc       auth.TokenService
-		authn          auth.Authenticator
+		crud     crud.Controller
+		tokenSvc auth.TokenService
+		authn    auth.Authenticator
 		// loginPageWait is the constant's in a test, which need not wait.
 		loginPageWait    time.Duration
 		addOnAuthn       *addon.Authn
@@ -207,7 +188,6 @@ type (
 		regions          regionctrl.Controller
 		loginIcons       loginicon.Controller
 		appAdmins        appadmin.Controller
-		oauth2Logins     []OAuth2Login
 		sentry           sentryRelay
 	}
 )
@@ -233,10 +213,6 @@ var _invalidPayload = []byte(`{"error":{"message":"invalid request payload","cod
 func New(p Params) (Handler, error) {
 	h := &handler{
 		crud:             p.Crud,
-		auth:             p.Auth,
-		githubAuth:       p.GithubAuth,
-		githubClientID:   p.GithubClientID,
-		googleClientID:   p.GoogleClientID,
 		tokenSvc:         p.TokenSvc,
 		authn:            p.Authn,
 		addOnAuthn:       p.AddOnAuthn,
@@ -270,7 +246,6 @@ func New(p Params) (Handler, error) {
 		regions:          p.Regions,
 		loginIcons:       p.LoginIcons,
 		appAdmins:        p.AppAdmins,
-		oauth2Logins:     p.OAuth2Logins,
 		sentry:           newSentryRelay(p.Sentry),
 	}
 	var err error
@@ -374,14 +349,7 @@ func (h *handler) registerPublicAuthRoutes() {
 	r.Post("/logout", h.logout())
 	if h.addOnAuthn != nil {
 		h.registerAddOnAuthRoutes(r)
-		return
 	}
-	r.Get("/google/login", h.googleLogin())
-	r.Get("/google/callback", h.googleCallback())
-	r.Get("/github/login", h.githubLogin())
-	r.Get("/github/callback", h.githubCallback())
-	r.Get("/oauth2/:id/login", h.oauth2Login())
-	r.Get("/oauth2/:id/callback", h.oauth2Callback())
 }
 
 func (h *handler) registerProtectedAuthRoutes() {
@@ -806,193 +774,6 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		return c.JSON(fiber.Map{"status": "ok"})
 	}
-}
-
-func (h *handler) googleLogin() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		if h.googleClientID == "" {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "google login disabled"})
-		}
-		defaultRedirect := "/"
-		if h.basePath != "" {
-			defaultRedirect = h.basePath + "/"
-		}
-		redirectURL := h.sanitizeRedirectURL(c.Query("redirect_url", defaultRedirect))
-		state, err := h.startSignIn(c, redirectURL, "google")
-		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate state"})
-		}
-		return c.Redirect().Status(fiber.StatusFound).To(h.auth.GetAuthURL(state, h.callbackURL(c, "/api/v1/auth/google/callback")))
-	}
-}
-
-func (h *handler) googleCallback() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		code := c.Query("code")
-		ctx, cancel := newContext(c)
-		defer cancel()
-
-		// Only a sign-in started in this browser.
-		started, err := h.startedSignIn(c, "google")
-		if err != nil {
-			signInFailed(c, _methodGoogle, "", "state_expired")
-			return h.refuseSignIn(c, "signInExpired")
-		}
-
-		user, err := h.auth.Exchange(ctx, code, h.callbackURL(c, "/api/v1/auth/google/callback"))
-		if errors.Is(err, auth.ErrEmailNotVerified) {
-			signInFailed(c, _methodGoogle, "", "email_unverified")
-			return h.refuseSignIn(c, "googleEmailUnverified")
-		}
-		if err != nil {
-			signInFailed(c, _methodGoogle, "", "exchange_failed")
-			zlog.Error().Err(err).Msg("OAuth exchange failed")
-			c.Set(_headerContentType, _mimeJSON)
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			c.Status(status)
-			return c.Send(e)
-		}
-
-		sub := user.ID
-		if sub == "" {
-			sub = user.Sub
-		}
-
-		// Find or create user in DB
-		dbUser, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
-			Email:        user.Email,
-			Name:         user.Name,
-			Picture:      user.Picture,
-			SignUpRegion: started.signUpRegion,
-		})
-		if errors.Is(err, entity.ErrNoAccountInRegion) {
-			signInFailed(c, _methodGoogle, "", "no_account_in_region")
-			return h.refuseNoAccount(c, started)
-		}
-		if errors.Is(err, entity.ErrLicenseUserLimit) {
-			signInFailed(c, _methodGoogle, "", "license_user_limit")
-			return h.refuseSignIn(c, "licenseUserLimit")
-		}
-		if err != nil {
-			signInFailed(c, _methodGoogle, "", "user_sync_failed")
-			zlog.Error().Err(err).Msg("Failed to sync user")
-			c.Set(_headerContentType, _mimeJSON)
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			c.Status(status)
-			return c.Send(e)
-		}
-
-		// Use base62 ID for JWT "sub" and app-wide user identifier
-		userID := monoflake.ID(dbUser.User.ID).String()
-
-		// Create JWT using centralized logic
-		tokenString, err := h.tokenSvc.CreateToken(userID, user.Email, user.Name, dbUser.User.Picture)
-		if err != nil {
-			signInFailed(c, _methodGoogle, "", "token_sign_failed")
-			zlog.Error().Err(err).Msg("Failed to sign token")
-			c.Set(_headerContentType, _mimeJSON)
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			c.Status(status)
-			return c.Send(e)
-		}
-
-		h.signIn(c, tokenString, dbUser.User.ID, _methodGoogle, "")
-
-		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
-	}
-}
-
-func (h *handler) githubLogin() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		if h.githubClientID == "" {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "github login disabled"})
-		}
-		defaultRedirect := "/"
-		if h.basePath != "" {
-			defaultRedirect = h.basePath + "/"
-		}
-		redirectURL := h.sanitizeRedirectURL(c.Query("redirect_url", defaultRedirect))
-		state, err := h.startSignIn(c, redirectURL, "github")
-		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate state"})
-		}
-		return c.Redirect().Status(fiber.StatusFound).To(h.githubAuth.GetAuthURL(state, h.callbackURL(c, "/api/v1/auth/github/callback")))
-	}
-}
-
-func (h *handler) githubCallback() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		code := c.Query("code")
-		ctx, cancel := newContext(c)
-		defer cancel()
-
-		// Only a sign-in started in this browser.
-		started, err := h.startedSignIn(c, "github")
-		if err != nil {
-			signInFailed(c, _methodGitHub, "", "state_expired")
-			return h.refuseSignIn(c, "signInExpired")
-		}
-
-		user, err := h.githubAuth.Exchange(ctx, code, h.callbackURL(c, "/api/v1/auth/github/callback"))
-		if errors.Is(err, auth.ErrEmailNotVerified) {
-			signInFailed(c, _methodGitHub, "", "email_unverified")
-			return h.refuseSignIn(c, "githubEmailUnverified")
-		}
-		if err != nil {
-			signInFailed(c, _methodGitHub, "", "exchange_failed")
-			zlog.Error().Err(err).Msg("GitHub OAuth exchange failed")
-			c.Set(_headerContentType, _mimeJSON)
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			c.Status(status)
-			return c.Send(e)
-		}
-
-		dbUser, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
-			Email:        user.Email,
-			Name:         user.Name,
-			Picture:      user.Picture,
-			SignUpRegion: started.signUpRegion,
-		})
-		if errors.Is(err, entity.ErrNoAccountInRegion) {
-			signInFailed(c, _methodGitHub, "", "no_account_in_region")
-			return h.refuseNoAccount(c, started)
-		}
-		if errors.Is(err, entity.ErrLicenseUserLimit) {
-			signInFailed(c, _methodGitHub, "", "license_user_limit")
-			return h.refuseSignIn(c, "licenseUserLimit")
-		}
-		if err != nil {
-			signInFailed(c, _methodGitHub, "", "user_sync_failed")
-			zlog.Error().Err(err).Msg("Failed to sync GitHub user")
-			c.Set(_headerContentType, _mimeJSON)
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			c.Status(status)
-			return c.Send(e)
-		}
-
-		userID := monoflake.ID(dbUser.User.ID).String()
-
-		tokenString, err := h.tokenSvc.CreateToken(userID, user.Email, user.Name, dbUser.User.Picture)
-		if err != nil {
-			signInFailed(c, _methodGitHub, "", "token_sign_failed")
-			zlog.Error().Err(err).Msg("Failed to sign GitHub token")
-			c.Set(_headerContentType, _mimeJSON)
-			e, status := mapper.FromErrorToHTTPResponse(err)
-			c.Status(status)
-			return c.Send(e)
-		}
-
-		h.signIn(c, tokenString, dbUser.User.ID, _methodGitHub, "")
-
-		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
-	}
-}
-
-// refuseSignIn sends a provider sign-in the server will not accept back to
-// the login page, which shows the message for code. Only a fixed code goes
-// on the URL, so a crafted link cannot put its own words on the page.
-func (h *handler) refuseSignIn(c fiber.Ctx, code string) error {
-	return c.Redirect().Status(fiber.StatusFound).To(h.basePath + "/login?error=" + code)
 }
 
 // sanitizeRedirectURL validates a redirect URL to prevent open redirect attacks.

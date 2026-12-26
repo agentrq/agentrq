@@ -5,7 +5,6 @@
 package api
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +14,6 @@ import (
 
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/gofiber/fiber/v3"
 )
@@ -33,17 +31,12 @@ var usAndEU = fixedRegions{regions: entity.Regions{Current: "us", List: []entity
 // sign-in with crudErr.
 func regionApp(basePath string, regions regionctrl.Controller, crudErr error) (*fiber.App, *authPathCrud) {
 	ctrl := &authPathCrud{err: crudErr}
-	provider := &mockAuthService{exchangeFunc: func(context.Context, string) (*auth.User, error) {
-		return &auth.User{Sub: "s1", Email: "a@b.com", Name: "Ada"}, nil
-	}}
 	own := "us"
 	if regions == nil {
 		own = ""
 	}
-	return authPathApp(&handler{
+	return providerApp(&handler{
 		tokenSvc: &authPathTokens{}, crud: ctrl, basePath: basePath, regions: regions,
-		auth: provider, googleClientID: "id", githubAuth: provider, githubClientID: "id",
-		oauth2Logins:     []OAuth2Login{{ID: "gitlab", Name: "GitLab", Service: provider}},
 		rootLoginEnabled: true, rootToken: "s3cret",
 		domain: "example.com", cookieSecure: true,
 		deployment: hosts.Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com" + basePath, Region: own},
@@ -72,83 +65,62 @@ func regionHint(resp *http.Response) *http.Cookie {
 	return nil
 }
 
-// providers are each sign-in route's path and the name its state carries.
-var providers = map[string]string{"google": "google", "github": "github", "oauth2/gitlab": "oauth2:gitlab"}
-
 func TestAProviderSignInCarriesTheChosenRegion(t *testing.T) {
-	for path, name := range providers {
-		for query, tc := range map[string]struct {
-			regions regionctrl.Controller
-			state   string
-			hint    bool
-		}{
-			"?region=us&redirect_url=/a": {usAndEU, "signUp:us:" + name + ":/a", true},
-			// Another region's account is made by that region's server alone.
-			"?region=eu&redirect_url=/a": {usAndEU, name + ":/a", false},
-			"?redirect_url=/a":           {usAndEU, name + ":/a", false},
-			"?region=us&redirect_url=/b": {nil, name + ":/b", false},
-		} {
-			app, _ := regionApp("", tc.regions, nil)
-			resp := regionGet(t, app, http.MethodGet, "/auth/"+path+"/login"+query, "")
-			if got, want := unboundState(t, resp), tc.state; got != want {
-				t.Errorf("%s%s: Location = %q, want %q", path, query, got, want)
-			}
-			if got := regionHint(resp); (got != nil) != tc.hint {
-				t.Errorf("%s%s: hint cookie = %v", path, query, got)
-			}
+	for query, tc := range map[string]struct {
+		regions regionctrl.Controller
+		state   string
+		hint    bool
+	}{
+		"?region=us&redirect_url=/a": {usAndEU, "signUp:us:" + acme + ":/a", true},
+		// Another region's account is made by that region's server alone.
+		"?region=eu&redirect_url=/a": {usAndEU, acme + ":/a", false},
+		"?redirect_url=/a":           {usAndEU, acme + ":/a", false},
+		"?region=us&redirect_url=/b": {nil, acme + ":/b", false},
+	} {
+		app, _ := regionApp("", tc.regions, nil)
+		resp := regionGet(t, app, http.MethodGet, "/auth/acme/login"+query, "")
+		if got, want := unboundState(t, resp), tc.state; got != want {
+			t.Errorf("%s: state = %q, want %q", query, got, want)
+		}
+		if got := regionHint(resp); (got != nil) != tc.hint {
+			t.Errorf("%s: hint cookie = %v", query, got)
 		}
 	}
 }
 
 func TestACallbackSignsUpOnlyWhereTheStateSays(t *testing.T) {
-	for path, name := range providers {
-		for state, want := range map[string]string{
-			startedHere("signUp:us:"+name) + ":/a": "us",
-			startedHere(name) + ":/a":              "",
-			startedHere("signUp:eu:"+name) + ":/a": "",
-		} {
-			app, ctrl := regionApp("", usAndEU, nil)
-			resp := regionGet(t, app, http.MethodGet, "/auth/"+path+"/callback?code=c&state="+url.QueryEscape(state), "")
-			if ctrl.sawSignUpRegion != want {
-				t.Errorf("%s, state %q: sign-up region %q, want %q", path, state, ctrl.sawSignUpRegion, want)
-			}
-			if strings.HasPrefix(state, "signUp:eu") {
-				continue // no state of this server's: where it lands is not at issue
-			}
-			if loc := resp.Header.Get("Location"); loc != "/a" {
-				t.Errorf("%s, state %q: Location = %q, want /a", path, state, loc)
-			}
+	for state, want := range map[string]string{
+		startedHere("signUp:us:"+acme) + ":/a": "us",
+		startedHere(acme) + ":/a":              "",
+		startedHere("signUp:eu:"+acme) + ":/a": "",
+	} {
+		app, ctrl := regionApp("", usAndEU, nil)
+		resp := regionGet(t, app, http.MethodGet, "/auth/acme/callback?code=c&state="+url.QueryEscape(state), "")
+		if ctrl.sawSignUpRegion != want {
+			t.Errorf("state %q: sign-up region %q, want %q", state, ctrl.sawSignUpRegion, want)
+		}
+		if strings.HasPrefix(state, "signUp:eu") {
+			continue // no state of this server's: where it lands is not at issue
+		}
+		if loc := resp.Header.Get("Location"); loc != "/a" {
+			t.Errorf("state %q: Location = %q, want /a", state, loc)
 		}
 	}
 }
 
 func TestASignInWithNoAccountInTheRegionGoesBackToTheLoginPage(t *testing.T) {
-	for path, name := range providers {
-		for state, want := range map[string]string{
-			startedHere(name) + ":/base/":                  "/base/login?error=noAccountInRegion",
-			startedHere(name) + ":/base/invite?x=1&y=2":    "/base/login?error=noAccountInRegion&redirect_url=%2Fbase%2Finvite%3Fx%3D1%26y%3D2",
-			startedHere(name) + ":https://evil.example/go": "/base/login?error=noAccountInRegion",
-		} {
-			app, _ := regionApp("/base", usAndEU, entity.ErrNoAccountInRegion)
-			resp := regionGet(t, app, http.MethodGet, "/auth/"+path+"/callback?code=c&state="+url.QueryEscape(state), "")
-			if got := resp.Header.Get("Location"); resp.StatusCode != http.StatusFound || got != want {
-				t.Errorf("%s, state %q: %d to %q, want 302 to %q", path, state, resp.StatusCode, got, want)
-			}
-			if cookies := setCookies(resp); strings.Contains(cookies, "at=") || regionHint(resp) != nil {
-				t.Errorf("%s: Set-Cookie = %s, want no session and no hint", path, cookies)
-			}
+	for state, want := range map[string]string{
+		startedHere(acme) + ":/base/":                  "/base/login?error=noAccountInRegion",
+		startedHere(acme) + ":/base/invite?x=1&y=2":    "/base/login?error=noAccountInRegion&redirect_url=%2Fbase%2Finvite%3Fx%3D1%26y%3D2",
+		startedHere(acme) + ":https://evil.example/go": "/base/login?error=noAccountInRegion",
+	} {
+		app, _ := regionApp("/base", usAndEU, entity.ErrNoAccountInRegion)
+		resp := regionGet(t, app, http.MethodGet, "/auth/acme/callback?code=c&state="+url.QueryEscape(state), "")
+		if got := resp.Header.Get("Location"); resp.StatusCode != http.StatusFound || got != want {
+			t.Errorf("state %q: %d to %q, want 302 to %q", state, resp.StatusCode, got, want)
 		}
-	}
-}
-
-// With the state expired nobody knows whether it was a sign-up, so the page
-// does not claim there is no account.
-func TestASignUpThatTookTooLongIsToldSo(t *testing.T) {
-	for _, path := range []string{"google", "github"} {
-		app, _ := regionApp("", usAndEU, entity.ErrNoAccountInRegion)
-		resp := regionGet(t, app, http.MethodGet, "/auth/"+path+"/callback?code=c&state=old", "")
-		if got := resp.Header.Get("Location"); got != "/login?error=signInExpired" {
-			t.Errorf("%s: Location = %q", path, got)
+		if cookies := setCookies(resp); strings.Contains(cookies, "at=") || regionHint(resp) != nil {
+			t.Errorf("Set-Cookie = %s, want no session and no hint", cookies)
 		}
 	}
 }

@@ -80,15 +80,6 @@ auth:
   # Other hosts a sign-in may return to through ?redirect_url=, comma separated
   # (or a yaml list), e.g. app.example.com,docs.example.com
   allowedRedirectDomains: ${AGENTRQ_AUTH_ALLOWED_REDIRECT_DOMAINS:}
-  google:
-    clientId: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID}
-    clientSecret: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET}
-  github:
-    clientId: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_ID}
-    clientSecret: ${AGENTRQ_ACCOUNTS_OAUTH2_CLI_GITHUB_CLIENT_SECRET}
-  # Sign-in providers besides Google and GitHub, added on /admin/config: any
-  # OAuth2 server whose userinfo endpoint answers with the OpenID Connect claims.
-  oauth2Providers: []
 
 smtp:
   enabled: ${AGENTRQ_SMTP_ENABLED:true}

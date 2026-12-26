@@ -144,14 +144,6 @@ type (
 			S3 s3.Config `yaml:"s3"`
 		} `yaml:"ssl"`
 		Auth struct {
-			Google struct {
-				ClientID     string `yaml:"clientId"`
-				ClientSecret string `yaml:"clientSecret"`
-			} `yaml:"google"`
-			GitHub struct {
-				ClientID     string `yaml:"clientId"`
-				ClientSecret string `yaml:"clientSecret"`
-			} `yaml:"github"`
 			// APIJWTSecret signs a person's session; MCPJWTSecret what agents
 			// and MCP clients hold.
 			APIJWTSecret         string `yaml:"apiJwtSecret"`
@@ -161,8 +153,6 @@ type (
 			SecretsEncryptionKey string `yaml:"secretsEncryptionKey"`
 			// Hosts besides baseUrl's a sign-in may return to via redirect_url.
 			AllowedRedirectDomains handlerapi.RedirectDomains `yaml:"allowedRedirectDomains"`
-			// OAuth2Providers are sign-in providers besides Google and GitHub.
-			OAuth2Providers []auth.OAuth2Provider `yaml:"oauth2Providers"`
 		} `yaml:"auth"`
 		// Idgen's node id doubles as this process's instance id, because the
 		// two need exactly the same property: monoflake ids collide unless
@@ -576,7 +566,9 @@ func New(cfg Config) (*App, error) {
 	if !signInOff {
 		warnOnlyRoot(kept.Store())
 	}
-	warnSignInMoves(cfg, addOns)
+	if signInAddOn == nil && kept.Store() == accounts.Users() {
+		warnAccountsUnused(db.Conn(appCtx))
+	}
 	warnRootToken(cfg, signInAddOn, signInOff)
 	// And one answer to what that person may do, asked by every door a
 	// session opens; nil, without an add-on that gives it, says yes.
@@ -679,10 +671,6 @@ func New(cfg Config) (*App, error) {
 	latencyaggregator.New(repo).Start(context.Background())
 
 	// ── Auth ──────────────────────────────────────────────────────────
-	authSvc := auth.NewGoogle(cfg.Auth.Google.ClientID, cfg.Auth.Google.ClientSecret, fmt.Sprintf("%s/api/v1/auth/google/callback", cfg.App.BaseURL))
-	githubAuthSvc := auth.NewGitHub(cfg.Auth.GitHub.ClientID, cfg.Auth.GitHub.ClientSecret, fmt.Sprintf("%s/api/v1/auth/github/callback", cfg.App.BaseURL))
-	oauth2Logins := newOAuth2Logins(cfg.App.BaseURL, cfg.Auth.OAuth2Providers)
-
 	// The browsers whose sockets this process holds. Call ids must be
 	// unguessable: a result is matched to its call by id alone.
 	siteHub := sitetools.NewHub(processID, rand.Text)
@@ -942,8 +930,6 @@ func New(cfg Config) (*App, error) {
 	apiHandler, err := handlerapi.New(handlerapi.Params{
 		ClusterStatus:    clusterState,
 		Crud:             crudCtrl,
-		Auth:             authSvc,
-		GithubAuth:       githubAuthSvc,
 		TokenSvc:         tokenSvc,
 		Authn:            authn,
 		AddOnAuthn:       signInAddOn,
@@ -964,8 +950,6 @@ func New(cfg Config) (*App, error) {
 		RootToken:        cfg.Auth.RootAccessToken,
 		RedirectDomains:  cfg.Auth.AllowedRedirectDomains,
 		Sentry:           frontendSentry(cfg.SentryFrontend, cfg.ConfigSvc),
-		GithubClientID:   cfg.Auth.GitHub.ClientID,
-		GoogleClientID:   cfg.Auth.Google.ClientID,
 		Router:           apiGroup,
 		Root:             fiberApp,
 		SlackCtrl:        slackCtrl,
@@ -982,7 +966,6 @@ func New(cfg Config) (*App, error) {
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
 			CallbackURL: cfg.App.BaseURL + handlerapi.AdminOIDCCallbackPath,
 		}),
-		OAuth2Logins: oauth2Logins,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api handler: %w", err)

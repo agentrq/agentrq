@@ -191,47 +191,41 @@ const (
 )
 
 // The start log says it once, never which token, and that nobody can sign in
-// only when nobody can. The start stops right after, as in
-// TestTheAppWarnsThatSignInMoves.
+// only when nobody can. The start stops right after, at a folder it cannot
+// make, so nothing it runs in the background logs after the test.
 func TestTheAppSaysWhatAnUnusableRootTokenCloses(t *testing.T) {
 	for _, state := range signInStates() {
-		for _, provider := range []string{"", "a-client-id"} {
-			for _, token := range []string{"", "agentrq", testRootToken} {
-				t.Run(fmt.Sprintf("%s, google %q, token %q", state.name, provider, token), func(t *testing.T) {
-					withAddOns(t, state.addOns...)
-					cfg := testConfig(t, state.configure(t), func(cfg *Config) {
-						cfg.InTest = true // keeps the logger the test set
-						cfg.Auth.RootAccessToken = token
-						cfg.Auth.Google.ClientID = provider
-					})
-					if err := os.WriteFile(filepath.Join(cfg.Storage.StorageDir, addOnFilesDir), nil, 0o600); err != nil {
-						t.Fatal(err)
-					}
-					log := captureLog(t)
-					if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "add-on teams files") {
-						t.Fatalf("New = %v, want it stopped at the add-on files", err)
-					}
-					want := ""
-					// The server's own provider is not served once an add-on
-					// is on to sign people in.
-					switch {
-					case token == testRootToken:
-					case state.running || provider != "" && !state.on:
-						want = closedLine
-					default:
-						want = nobodyLine
-					}
-					for _, line := range []string{nobodyLine, closedLine} {
-						n := 0
-						if line == want {
-							n = 1
-						}
-						if got := strings.Count(log.String(), `{"level":"error","message":"`+line+`"}`+"\n"); got != n {
-							t.Errorf("%q logged %d times, want %d: %s", line, got, n, log)
-						}
-					}
+		for _, token := range []string{"", "agentrq", testRootToken} {
+			t.Run(fmt.Sprintf("%s, token %q", state.name, token), func(t *testing.T) {
+				withAddOns(t, state.addOns...)
+				cfg := testConfig(t, state.configure(t), func(cfg *Config) {
+					cfg.InTest = true // keeps the logger the test set
+					cfg.Auth.RootAccessToken = token
 				})
-			}
+				if err := os.WriteFile(filepath.Join(cfg.Storage.StorageDir, addOnFilesDir), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				log := captureLog(t)
+				if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "add-on teams files") {
+					t.Fatalf("New = %v, want it stopped at the add-on files", err)
+				}
+				want := nobodyLine
+				switch {
+				case token == testRootToken:
+					want = ""
+				case state.running:
+					want = closedLine
+				}
+				for _, line := range []string{nobodyLine, closedLine} {
+					n := 0
+					if line == want {
+						n = 1
+					}
+					if got := strings.Count(log.String(), `{"level":"error","message":"`+line+`"}`+"\n"); got != n {
+						t.Errorf("%q logged %d times, want %d: %s", line, got, n, log)
+					}
+				}
+			})
 		}
 	}
 }

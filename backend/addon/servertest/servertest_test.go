@@ -68,7 +68,7 @@ func probe() addon.AddOn {
 // start is a server with the probe on, Alice's workspace api and Bob's web.
 func start(t testing.TB, o Options) *Server {
 	t.Helper()
-	o.AddOns = append(o.AddOns, probe())
+	o.AddOns = append(o.AddOns, addontest.SignInAddOn(), probe())
 	s := Start(t, o)
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
@@ -161,7 +161,7 @@ func TestTheProcessIsGivenBack(t *testing.T) {
 		if os.Getenv("AGENTRQ_BASE_URL") != "" || slices.Contains(s.Host("probe").Origins, shells) {
 			t.Error("the shell's variables reached the server")
 		}
-		if len(addon.Registered()) != 1 {
+		if len(addon.Registered()) != 2 { // the probe and the sign-in
 			t.Error("the server has add-ons a test did not ask for")
 		}
 	})

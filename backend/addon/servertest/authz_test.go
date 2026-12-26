@@ -29,6 +29,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 )
@@ -146,7 +147,7 @@ func streams(workspace int64) []string {
 // it, and leaves the others open.
 func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 	g := &gate{}
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s := Start(t, Options{AddOns: []addon.AddOn{addontest.SignInAddOn(), g.addOn()}})
 	s.AddUser(alice, "Alice")
 	s.AddWorkspace(api, alice, "api")
 	s.AddWorkspace(web, alice, "web")
@@ -306,7 +307,7 @@ func TestAnAddOnRefusesOneWorkspace(t *testing.T) {
 // An open event stream is closed once the add-on says no.
 func TestAnOpenStreamIsClosedOnANo(t *testing.T) {
 	g := &gate{}
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s := Start(t, Options{AddOns: []addon.AddOn{addontest.SignInAddOn(), g.addOn()}})
 	s.AddUser(alice, "Alice")
 	s.AddWorkspace(api, alice, "api")
 	srv := httptest.NewServer(s)
@@ -391,7 +392,7 @@ func (s *Server) created(userID int64, path, body string) string {
 // the check is asked only about the object a path names first.
 func TestARefusedObjectIsNotReachedThroughAnother(t *testing.T) {
 	g := &gate{}
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s := Start(t, Options{AddOns: []addon.AddOn{addontest.SignInAddOn(), g.addOn()}})
 	s.AddUser(alice, "Alice")
 	s.AddWorkspace(api, alice, "api")
 	s.AddWorkspace(web, alice, "web")
@@ -448,7 +449,7 @@ func TestARefusedObjectIsNotReachedThroughAnother(t *testing.T) {
 func TestARefusedObjectIsAnsweredAsOneThatIsNotThere(t *testing.T) {
 	const bob, his, nobodys = 5002, 7003, 987654321
 	g := &gate{}
-	s := Start(t, Options{AddOns: []addon.AddOn{g.addOn()}})
+	s := Start(t, Options{AddOns: []addon.AddOn{addontest.SignInAddOn(), g.addOn()}})
 	s.AddUser(alice, "Alice")
 	s.AddUser(bob, "Bob")
 	s.AddWorkspace(api, alice, "api")

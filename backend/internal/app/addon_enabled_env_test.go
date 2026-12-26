@@ -66,11 +66,11 @@ func (u *upgrade) wantOn(cfg Config, stored, on bool, env string) {
 // is, so without it the stored value decides again.
 func TestTheVariableTurnsAnAddOnOn(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, switched(), func(cfg Config) { u.wantOn(cfg, false, false, "") })
+		u.start(withProviders, switched(), func(cfg Config) { u.wantOn(cfg, false, false, "") })
 		var off []model.AppConfiguration
-		u.start(bundledConfig, switched(), func(cfg Config) { off = u.rows(cfg) })
+		u.start(withProviders, switched(), func(cfg Config) { off = u.rows(cfg) })
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, switched(), func(cfg Config) {
+		u.start(withProviders, switched(), func(cfg Config) {
 			u.wantOn(cfg, false, true, authnEnv)
 			if !slices.Equal(u.rows(cfg), off) {
 				u.t.Error("the variable changed what is stored")
@@ -78,15 +78,15 @@ func TestTheVariableTurnsAnAddOnOn(t *testing.T) {
 		})
 		for _, val := range []string{"", "false", "maybe-hunter2"} {
 			u.t.Setenv(authnEnv, val)
-			u.start(bundledConfig, switched(), func(cfg Config) { u.wantOn(cfg, false, false, "") })
+			u.start(withProviders, switched(), func(cfg Config) { u.wantOn(cfg, false, false, "") })
 		}
 		if n := strings.Count(u.log.String(), "ignored the env var"); n != 1 || !strings.Contains(u.log.String(), authnEnv) || strings.Contains(u.log.String(), "hunter2") {
 			u.t.Errorf("the log names the unreadable variable %d times, want once and never its value:\n%s", n, u.log)
 		}
 		// False is not off: an admin may still turn it on.
 		u.t.Setenv(authnEnv, "false")
-		u.start(bundledConfig, switched(), func(cfg Config) { u.turn(cfg, true) })
-		u.start(bundledConfig, switched(), func(cfg Config) { u.wantOn(cfg, true, true, "") })
+		u.start(withProviders, switched(), func(cfg Config) { u.turn(cfg, true) })
+		u.start(withProviders, switched(), func(cfg Config) { u.wantOn(cfg, true, true, "") })
 	})
 }
 
@@ -95,9 +95,9 @@ func TestTheVariableTurnsAnAddOnOn(t *testing.T) {
 func TestTheVariableTurnsOnAnAddOnNeverStored(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, switched(), func(cfg Config) { u.wantOn(cfg, false, true, authnEnv) })
+		u.start(withProviders, switched(), func(cfg Config) { u.wantOn(cfg, false, true, authnEnv) })
 		u.t.Setenv(authnEnv, "")
-		u.start(bundledConfig, switched(), func(cfg Config) { u.wantOn(cfg, false, false, "") })
+		u.start(withProviders, switched(), func(cfg Config) { u.wantOn(cfg, false, false, "") })
 	})
 }
 
@@ -105,7 +105,7 @@ func TestTheVariableTurnsOnAnAddOnNeverStored(t *testing.T) {
 func TestAnAddOnThatNamesNoVariableIgnoresIt(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, onlySignIn(), func(cfg Config) { u.wantOn(cfg, false, false, "") })
+		u.start(withProviders, onlySignIn(), func(cfg Config) { u.wantOn(cfg, false, false, "") })
 	})
 }
 
@@ -113,22 +113,22 @@ func TestAnAddOnThatNamesNoVariableIgnoresIt(t *testing.T) {
 // served; removing the variable leaves it so, as turning it off does.
 func TestAnAddOnTheVariableTurnsOnOwnsWhatItTookOver(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+		u.start(withProviders, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
 		u.t.Setenv(authnEnv, "true")
 		// This start ends before it serves: the block still follows.
-		u.start(bundledConfig, switched(), func(cfg Config) {
+		u.start(withProviders, switched(), func(cfg Config) {
 			u.want(cfg, "authn", fromAdmin)
 			u.save(cfg, "auth", strings.Replace(savedAuth, "admin-id", "last-id", 1))
 		})
 		const last = "google last-id/admin-secret github gh-id/gh-secret okta/okta-secret"
-		u.start(bundledConfig, switched(), func(cfg Config) {
+		u.start(withProviders, switched(), func(cfg Config) {
 			u.want(cfg, "authn", last)
 			u.served(cfg)
 			u.save(cfg, "auth", strings.Replace(savedAuth, "admin-id", "stale-id", 1))
 		})
 		u.t.Setenv(authnEnv, "")
 		for range 2 {
-			u.start(withoutProviders, switched(), func(cfg Config) {
+			u.start(bundledConfig, switched(), func(cfg Config) {
 				u.want(cfg, "authn", last)
 				u.wantOn(cfg, false, false, "")
 			})
@@ -178,12 +178,12 @@ func TestTheVariableNeverStopsTheServerOverACopiedSetting(t *testing.T) {
 	linked := pickySwitched()
 	half := strings.Replace(savedAuth, `"admin-secret"`, `""`, 1)
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, linked, func(cfg Config) { u.save(cfg, "auth", half) })
-		u.start(bundledConfig, linked, nil)
+		u.start(withProviders, linked, func(cfg Config) { u.save(cfg, "auth", half) })
+		u.start(withProviders, linked, nil)
 		u.t.Setenv(authnEnv, "true")
 		var first []model.AppConfiguration
 		for i := range 2 {
-			u.start(bundledConfig, linked, func(cfg Config) {
+			u.start(withProviders, linked, func(cfg Config) {
 				u.wantOn(cfg, false, false, authnEnv)
 				if got := u.started(cfg); got.OffReason != reason {
 					u.t.Errorf("the page is told %+v", got)
@@ -200,8 +200,8 @@ func TestTheVariableNeverStopsTheServerOverACopiedSetting(t *testing.T) {
 			u.t.Errorf("the log says it %d times, want at each start:\n%s", n, u.log)
 		}
 		// Every other block is saved, and what mends it is taken over.
-		u.start(bundledConfig, linked, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+		u.start(withProviders, linked, func(cfg Config) {
 			u.want(cfg, "authn", fromAdmin)
 			u.wantOn(cfg, false, true, authnEnv)
 			if got := u.started(cfg); got.OffReason != "" {
@@ -217,14 +217,14 @@ func TestTheVariableNeverStopsTheServerOverASavedSetting(t *testing.T) {
 	const saved = `{"enabled":false,"google":{"clientId":"half-id","clientSecret":"%s"},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`
 	linked := pickySwitched()
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, linked, func(cfg Config) { u.save(cfg, "authn", fmt.Sprintf(saved, "")) })
+		u.start(withProviders, linked, func(cfg Config) { u.save(cfg, "authn", fmt.Sprintf(saved, "")) })
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.want(cfg, "authn", "google half-id/ github /")
 			u.wantOn(cfg, false, false, authnEnv)
 			u.save(cfg, "authn", fmt.Sprintf(saved, "whole-secret"))
 		})
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.want(cfg, "authn", "google half-id/whole-secret github /")
 			u.wantOn(cfg, false, true, authnEnv)
 		})
@@ -237,7 +237,7 @@ func TestARolledBackAddOnThatHasNeverBeenOnIsHeldBack(t *testing.T) {
 	linked := pickySwitched()
 	const github = `"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(withoutProviders, linked, func(cfg Config) {
+		u.start(bundledConfig, linked, func(cfg Config) {
 			u.save(cfg, "authn", `{"enabled":false,"google":{"clientId":"half-id","clientSecret":""},`+github)
 			u.save(cfg, "authn", `{"enabled":false,"google":{"clientId":"","clientSecret":""},`+github)
 			past, err := cfg.AppConfig.Histories(context.Background())
@@ -249,7 +249,7 @@ func TestARolledBackAddOnThatHasNeverBeenOnIsHeldBack(t *testing.T) {
 			}
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(withoutProviders, linked, func(cfg Config) {
+		u.start(bundledConfig, linked, func(cfg Config) {
 			u.want(cfg, "authn", "google half-id/ github /")
 			u.wantOn(cfg, false, false, authnEnv)
 		})
@@ -263,21 +263,21 @@ func TestAnAddOnThatRanWithNothingTakenOverIsNeverHeldBack(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID", "")
 		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET", "")
-		u.start(bundledConfig, nil, func(cfg Config) {
+		u.start(withProviders, nil, func(cfg Config) {
 			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.want(cfg, "authn", "google / github /")
 			u.wantOn(cfg, false, true, authnEnv)
 			u.served(cfg)
 		})
 		u.t.Setenv(authnEnv, "")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.save(cfg, "authn", `{"enabled":false,"google":{"clientId":"","clientSecret":""},"github":{"clientId":"half-id","clientSecret":""},"oauth2Providers":[]}`)
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil || !strings.Contains(err.Error(), "authn.github needs both") {
 				u.t.Errorf("the start: %v", err)
 			}
@@ -291,12 +291,12 @@ func TestAnAddOnThatRanBeforeItAdoptedIsNeverHeldBack(t *testing.T) {
 	before[0].Adopts = nil
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, before, func(cfg Config) {
+		u.start(withProviders, before, func(cfg Config) {
 			u.save(cfg, "authn", `{"enabled":false,"google":{"clientId":"half-id","clientSecret":""},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`)
 			u.wantOn(cfg, false, true, authnEnv)
 			u.served(cfg)
 		})
-		u.start(bundledConfig, after, func(cfg Config) {
+		u.start(withProviders, after, func(cfg Config) {
 			if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil || !strings.Contains(err.Error(), "authn.google needs both") {
 				u.t.Errorf("the start: %v", err)
 			}
@@ -311,12 +311,12 @@ func TestTheVariableGoneAndBackNeverStopsTheServer(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID", "")
 		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET", "")
-		u.start(bundledConfig, nil, func(cfg Config) {
+		u.start(withProviders, nil, func(cfg Config) {
 			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
 		})
 		for _, val := range []string{"true", "", "true", "", "true"} {
 			u.t.Setenv(authnEnv, val)
-			u.start(bundledConfig, linked, func(cfg Config) {
+			u.start(withProviders, linked, func(cfg Config) {
 				u.want(cfg, "authn", "google / github gh-id/gh-secret okta/okta-secret")
 				if val == "" {
 					u.wantOn(cfg, false, false, "")
@@ -329,8 +329,8 @@ func TestTheVariableGoneAndBackNeverStopsTheServer(t *testing.T) {
 		}
 		// Mended, it is taken over, even while the add-on is off.
 		u.t.Setenv(authnEnv, "")
-		u.start(bundledConfig, linked, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
-		u.start(bundledConfig, linked, func(cfg Config) { u.want(cfg, "authn", fromAdmin) })
+		u.start(withProviders, linked, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+		u.start(withProviders, linked, func(cfg Config) { u.want(cfg, "authn", fromAdmin) })
 	})
 }
 
@@ -359,14 +359,14 @@ func TestTheVariableBackOverASettingSavedMeanwhile(t *testing.T) {
 	const saved = `{"enabled":false,"google":{"clientId":"half-id","clientSecret":"%s"},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, u.served)
+		u.start(withProviders, linked, u.served)
 		u.t.Setenv(authnEnv, "")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.servedOff(cfg)
 			u.save(cfg, "authn", fmt.Sprintf(saved, ""))
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.wantOn(cfg, false, false, authnEnv)
 			if got := u.started(cfg); got.OffReason != "authn.google needs both" {
 				u.t.Errorf("the page is told %+v", got)
@@ -375,12 +375,12 @@ func TestTheVariableBackOverASettingSavedMeanwhile(t *testing.T) {
 			u.save(cfg, "authn", fmt.Sprintf(saved, "whole-secret"))
 		})
 		// On again, it is relied on again.
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.wantOn(cfg, false, true, authnEnv)
 			u.served(cfg)
 		})
 		linked[0].Check = stricter(linked[0])
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil {
 				u.t.Error("the add-on that was on is held off")
 			}
@@ -398,14 +398,14 @@ func TestAnAddOnNotBuiltHasStillBeenOn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			onEachDatabase(t, func(u *upgrade) {
 				u.t.Setenv(authnEnv, "true")
-				u.start(bundledConfig, linked, u.served)
+				u.start(withProviders, linked, u.served)
 				linked[0].Build = func(addon.Host) (addon.Parts, error) { return addon.Parts{}, why }
 				defer func() { linked[0].Build = build }()
-				u.start(bundledConfig, linked, u.servedOff) // on, and not built
+				u.start(withProviders, linked, u.servedOff) // on, and not built
 				linked[0].Build = build
 				linked[0].Check = stricter(linked[0])
 				defer func() { linked[0].Check = pickySwitched()[0].Check }()
-				u.start(bundledConfig, linked, func(cfg Config) {
+				u.start(withProviders, linked, func(cfg Config) {
 					if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil {
 						u.t.Error("the add-on that was on is held off")
 					}
@@ -420,17 +420,17 @@ func TestTheVariableAfterAServerWithoutTheAddOn(t *testing.T) {
 	linked := pickySwitched()
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, u.served)
+		u.start(withProviders, linked, u.served)
 		linked[0].Check = stricter(linked[0])
 		// One that never served, as on a port in use, tells nothing.
-		u.start(bundledConfig, nil, nil)
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, nil, nil)
+		u.start(withProviders, linked, func(cfg Config) {
 			if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil {
 				u.t.Error("the add-on that was on is held off")
 			}
 		})
-		u.start(bundledConfig, nil, u.servedOff)
-		u.start(bundledConfig, linked, func(cfg Config) { u.wantOn(cfg, false, false, authnEnv) })
+		u.start(withProviders, nil, u.servedOff)
+		u.start(withProviders, linked, func(cfg Config) { u.wantOn(cfg, false, false, authnEnv) })
 		linked[0].Check = pickySwitched()[0].Check
 	})
 }
@@ -452,14 +452,14 @@ func TestADroppedSettingDoesNotHideThatTheAddOnRan(t *testing.T) {
 	}
 	onEachDatabase(t, func(u *upgrade) {
 		stricter = false
-		u.start(bundledConfig, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+		u.start(withProviders, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
 		u.t.Setenv(authnEnv, "true")
-		u.start(withoutProviders, linked, func(cfg Config) {
+		u.start(bundledConfig, linked, func(cfg Config) {
 			u.wantOn(cfg, false, true, authnEnv)
 			u.served(cfg)
 		})
 		stricter = true
-		u.start(withoutProviders, linked, func(cfg Config) {
+		u.start(bundledConfig, linked, func(cfg Config) {
 			if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil {
 				u.t.Error("the add-on that was on is held off")
 			}
@@ -475,24 +475,24 @@ func TestAnInstanceWithoutTheVariableStartsMeanwhile(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID", "")
 		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET", "")
-		u.start(bundledConfig, nil, func(cfg Config) {
+		u.start(withProviders, nil, func(cfg Config) {
 			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(with Config) {
+		u.start(withProviders, linked, func(with Config) {
 			u.wantOn(with, false, true, authnEnv)
 			u.t.Setenv(authnEnv, "")
-			u.start(bundledConfig, linked, func(cfg Config) {
+			u.start(withProviders, linked, func(cfg Config) {
 				u.want(cfg, "authn", "google admin-id/ github gh-id/gh-secret okta/okta-secret")
 			})
 			u.served(with)
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.wantOn(cfg, false, false, authnEnv)
 			u.save(cfg, "auth", savedAuth)
 		})
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.want(cfg, "authn", fromAdmin)
 			u.wantOn(cfg, false, true, authnEnv)
 		})
@@ -505,12 +505,12 @@ func TestAnAddOnSavedAsOnIsNotHeldBack(t *testing.T) {
 	picky := pickySwitched()
 	lax := switched()
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, lax, func(cfg Config) {
+		u.start(withProviders, lax, func(cfg Config) {
 			u.save(cfg, "authn", `{"enabled":true,"google":{"clientId":"half-id","clientSecret":""},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`)
 		})
 		for _, val := range []string{"", "true"} {
 			u.t.Setenv(authnEnv, val)
-			u.start(bundledConfig, picky, func(cfg Config) {
+			u.start(withProviders, picky, func(cfg Config) {
 				if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil || !strings.Contains(err.Error(), "authn.google needs both") {
 					u.t.Errorf("with %q, the start: %v", val, err)
 				}
@@ -527,12 +527,12 @@ func TestAnAddOnSavedAsOnIsNotHeldBack(t *testing.T) {
 func TestAnAddOnHeldBackCopiesNothingItRefuses(t *testing.T) {
 	linked := pickySwitched()
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.save(cfg, "authn", `{"enabled":false,"google":{"clientId":"env-id","clientSecret":"env-secret"},"github":{"clientId":"half-id","clientSecret":""},"oauth2Providers":[]}`)
 			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			if got := u.started(cfg); got.OffReason != "authn.github needs both" {
 				u.t.Errorf("the page is told %+v", got)
 			}
@@ -543,7 +543,7 @@ func TestAnAddOnHeldBackCopiesNothingItRefuses(t *testing.T) {
 				u.t.Fatal(whole, err)
 			}
 		})
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.want(cfg, "authn", "google env-id/env-secret github half-id/whole-secret okta/okta-secret")
 			u.wantOn(cfg, false, true, authnEnv)
 		})
@@ -556,9 +556,9 @@ func TestASaveOfAnAddOnHeldBackIsCheckedAsOn(t *testing.T) {
 	const saved = `{"enabled":false,"google":{"clientId":"half-id","clientSecret":""},"github":{"clientId":"%s","clientSecret":""},"oauth2Providers":[]}`
 	linked := pickySwitched()
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, linked, func(cfg Config) { u.save(cfg, "authn", fmt.Sprintf(saved, "")) })
+		u.start(withProviders, linked, func(cfg Config) { u.save(cfg, "authn", fmt.Sprintf(saved, "")) })
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			before := u.rows(cfg)
 			_, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "authn", Value: json.RawMessage(fmt.Sprintf(saved, "another"))})
 			var refused *entity.AppConfigurationError
@@ -589,9 +589,9 @@ func TestASaveOfAnAddOnHeldBackIsCheckedByTheOthersToo(t *testing.T) {
 	}, Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{}, nil }}
 	linked = append(linked, beside)
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, linked, func(cfg Config) { u.save(cfg, "authn", fmt.Sprintf(saved, "bad")) })
+		u.start(withProviders, linked, func(cfg Config) { u.save(cfg, "authn", fmt.Sprintf(saved, "bad")) })
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			if got := u.started(cfg); !strings.Contains(got.OffReason, "with it on, beside refuses") {
 				u.t.Fatalf("the page is told %+v", got)
 			}
@@ -603,7 +603,7 @@ func TestASaveOfAnAddOnHeldBackIsCheckedByTheOthersToo(t *testing.T) {
 			u.save(cfg, "authn", fmt.Sprintf(saved, "good"))
 		})
 		// Stored as it was sent, off, and on by the variable alone.
-		u.start(bundledConfig, linked, func(cfg Config) { u.wantOn(cfg, false, true, authnEnv) })
+		u.start(withProviders, linked, func(cfg Config) { u.wantOn(cfg, false, true, authnEnv) })
 	})
 }
 
@@ -612,15 +612,15 @@ func TestASaveOfAnAddOnHeldBackIsCheckedByTheOthersToo(t *testing.T) {
 func TestAnInstanceWithoutTheVariableServesLast(t *testing.T) {
 	linked := pickySwitched()
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, linked, func(without Config) {
+		u.start(withProviders, linked, func(without Config) {
 			u.t.Setenv(authnEnv, "true")
-			u.start(bundledConfig, linked, u.served)
+			u.start(withProviders, linked, u.served)
 			u.t.Setenv(authnEnv, "")
 			u.servedOff(without)
 			u.save(without, "authn", `{"enabled":false,"google":{"clientId":"half-id","clientSecret":""},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`)
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) { u.wantOn(cfg, false, false, authnEnv) })
+		u.start(withProviders, linked, func(cfg Config) { u.wantOn(cfg, false, false, authnEnv) })
 	})
 }
 
@@ -631,11 +631,11 @@ func TestWhatAnAddOnRefusedWasNotTakenOver(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID", "")
 		u.t.Setenv("AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET", "")
-		u.start(bundledConfig, nil, func(cfg Config) {
+		u.start(withProviders, nil, func(cfg Config) {
 			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.wantOn(cfg, false, true, authnEnv)
 			u.served(cfg)
 			for _, b := range mustList(u.t, cfg.AppConfig) {
@@ -654,12 +654,12 @@ func TestARollbackLeavesEnabledUnderTheVariable(t *testing.T) {
 		return fmt.Sprintf(`{"enabled":%t,"google":{"clientId":"%s","clientSecret":"secret"},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`, enabled, id)
 	}
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, switched(), func(cfg Config) {
+		u.start(withProviders, switched(), func(cfg Config) {
 			u.save(cfg, "authn", block(false, "first"))
 			u.save(cfg, "authn", block(true, "second"))
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, switched(), func(cfg Config) {
+		u.start(withProviders, switched(), func(cfg Config) {
 			past, err := cfg.AppConfig.Histories(context.Background())
 			if err != nil || len(past.Histories) == 0 {
 				u.t.Fatal(past, err)
@@ -669,7 +669,7 @@ func TestARollbackLeavesEnabledUnderTheVariable(t *testing.T) {
 			}
 		})
 		u.t.Setenv(authnEnv, "")
-		u.start(bundledConfig, switched(), func(cfg Config) {
+		u.start(withProviders, switched(), func(cfg Config) {
 			u.want(cfg, "authn", "google first/secret github /")
 			u.wantOn(cfg, true, true, "")
 		})
@@ -682,12 +682,12 @@ func TestARollbackLeavesEnabledUnderTheVariable(t *testing.T) {
 func TestAnAddOnThatHasBeenOnIsNeverHeldBack(t *testing.T) {
 	linked := pickySwitched()
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.save(cfg, "authn", `{"enabled":false,"google":{"clientId":"half-id","clientSecret":""},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`)
 			u.save(cfg, "authn", `{"enabled":false,"google":{"clientId":"","clientSecret":""},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`)
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.wantOn(cfg, false, true, authnEnv)
 			u.served(cfg)
 			past, err := cfg.AppConfig.Histories(context.Background())
@@ -700,11 +700,11 @@ func TestAnAddOnThatHasBeenOnIsNeverHeldBack(t *testing.T) {
 			}
 		})
 		u.t.Setenv(authnEnv, "")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.save(cfg, "authn", `{"enabled":false,"google":{"clientId":"half-id","clientSecret":""},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`)
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			if _, _, err := buildAddOns(cfg.ConfigSvc, noHost); err == nil || !strings.Contains(err.Error(), "authn.google needs both") {
 				u.t.Errorf("the start: %v", err)
 			}
@@ -718,11 +718,11 @@ func TestAnAddOnThatHasBeenOnIsNeverHeldBack(t *testing.T) {
 func TestTheVariableIsSeenByTheAddOnsCheck(t *testing.T) {
 	linked := pickySwitched()
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, nil, func(cfg Config) {
+		u.start(withProviders, nil, func(cfg Config) {
 			u.save(cfg, "auth", strings.Replace(savedAuth, `"admin-secret"`, `""`, 1))
 		})
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.want(cfg, "authn", "google env-id/env-secret github gh-id/gh-secret okta/okta-secret")
 			u.wantOn(cfg, false, true, authnEnv)
 			// So is a save.
@@ -740,7 +740,7 @@ func TestTheVariableIsSeenByTheAddOnsCheck(t *testing.T) {
 func TestASaveCantTurnOffWhatTheVariableTurnsOn(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, switched(), func(cfg Config) {
+		u.start(withProviders, switched(), func(cfg Config) {
 			before := u.rows(cfg)
 			for _, enabled := range []string{"true", `"no"`, "[]", "null"} {
 				_, err := cfg.AppConfig.Update(context.Background(), entity.UpdateAppConfigurationRequest{Reason: "why", Key: "authn", Value: json.RawMessage(`{"enabled":` + enabled + `}`)})
@@ -760,7 +760,7 @@ func TestASaveCantTurnOffWhatTheVariableTurnsOn(t *testing.T) {
 				}
 			}
 		})
-		u.start(bundledConfig, switched(), func(cfg Config) {
+		u.start(withProviders, switched(), func(cfg Config) {
 			u.want(cfg, "authn", "google new-id/env-secret github /")
 			u.wantOn(cfg, false, true, authnEnv)
 		})
@@ -772,14 +772,14 @@ func TestASaveCantTurnOffWhatTheVariableTurnsOn(t *testing.T) {
 func TestASaveWithoutEnabledKeepsItUnderTheVariable(t *testing.T) {
 	const others = `"google":{"clientId":"","clientSecret":""},"github":{"clientId":"","clientSecret":""},"oauth2Providers":[]}`
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, switched(), func(cfg Config) { u.save(cfg, "authn", `{"enabled":true,`+others) })
+		u.start(withProviders, switched(), func(cfg Config) { u.save(cfg, "authn", `{"enabled":true,`+others) })
 		u.t.Setenv(authnEnv, "true")
-		u.start(bundledConfig, switched(), func(cfg Config) {
+		u.start(withProviders, switched(), func(cfg Config) {
 			u.save(cfg, "authn", `{`+others)
 			u.wantOn(cfg, true, true, authnEnv)
 		})
 		u.t.Setenv(authnEnv, "")
-		u.start(bundledConfig, switched(), func(cfg Config) { u.wantOn(cfg, true, true, "") })
+		u.start(withProviders, switched(), func(cfg Config) { u.wantOn(cfg, true, true, "") })
 	})
 }
 
@@ -787,10 +787,10 @@ func TestASaveWithoutEnabledKeepsItUnderTheVariable(t *testing.T) {
 // leave one set of rows, the add-on off in it.
 func TestTwoServersStartingTogetherWithTheVariable(t *testing.T) {
 	onEachDatabase(t, func(u *upgrade) {
-		u.start(bundledConfig, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
+		u.start(withProviders, nil, func(cfg Config) { u.save(cfg, "auth", savedAuth) })
 		u.t.Setenv(authnEnv, "true")
 		withAddOns(u.t, switched()...)
-		base, err := withAddOnDefaults(bundledConfig(u.t))
+		base, err := withAddOnDefaults(withProviders(u.t))
 		if err != nil {
 			u.t.Fatal(err)
 		}
@@ -842,7 +842,7 @@ func TestThePageIsToldWhatTheStartMadeOfAnAddOn(t *testing.T) {
 			}
 			return addon.Parts{}, nil
 		}
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			got := u.started(cfg)
 			if got.OffReason != "the server runs as agplv3: not licensed" || got.EnabledEnv != authnEnv {
 				u.t.Errorf("unlicensed: %+v", got)
@@ -852,7 +852,7 @@ func TestThePageIsToldWhatTheStartMadeOfAnAddOn(t *testing.T) {
 			u.save(cfg, "auth", savedAuth)
 		})
 		licensed = nil
-		u.start(bundledConfig, linked, func(cfg Config) {
+		u.start(withProviders, linked, func(cfg Config) {
 			u.want(cfg, "authn", fromAdmin)
 			got := u.started(cfg)
 			if got.OffReason != "" {
@@ -872,7 +872,7 @@ func TestAStartTellsThePageWhyAnAddOnIsOff(t *testing.T) {
 	t.Setenv("AGENTRQ_STORAGE_DIR", t.TempDir())
 	t.Setenv(authnEnv, "true")
 	u := &upgrade{t: t}
-	u.start(bundledConfig, linked, func(cfg Config) {
+	u.start(withProviders, linked, func(cfg Config) {
 		cfg.App.Port, cfg.Web, cfg.InTest = 0, fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}, true
 		a, err := New(cfg)
 		if err != nil {
