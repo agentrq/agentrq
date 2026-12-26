@@ -55,7 +55,7 @@ func TestSupervisorStreamable_MarksEveryCallAsItsOwn(t *testing.T) {
 // Each action that takes allow-all says in its help what the refusal says.
 func TestHelp_SaysAllowAllIsThePersons(t *testing.T) {
 	s := &WorkspaceServer{}
-	for tool, actions := range map[string][]string{"task": {"create", "updateAllowAll"}, "events": {"createTrigger", "updateTrigger"}, "workflows": {"createStep"}} {
+	for tool, actions := range map[string][]string{"task": {"create", "updateAllowAll", "updateSchedule"}, "events": {"createTrigger", "updateTrigger"}, "workflows": {"createStep"}} {
 		for _, action := range actions {
 			res := toolResult(s.handleHelpTool(authedContext(), nil, HelpToolParams{Action: tool + "." + action}))
 			if res.isError || !strings.Contains(res.text, allowAllRefusal) {
@@ -63,7 +63,9 @@ func TestHelp_SaysAllowAllIsThePersons(t *testing.T) {
 			}
 		}
 	}
-	if res := toolResult(s.handleHelpTool(authedContext(), nil, HelpToolParams{Action: "workspace.update"})); !strings.Contains(res.text, string(entity.ErrPersonNamesSupervisor)) {
-		t.Errorf("help workspace.update: %q", res.text)
+	for _, action := range []string{"workspace.create", "workspace.update"} {
+		if res := toolResult(s.handleHelpTool(authedContext(), nil, HelpToolParams{Action: action})); !strings.Contains(res.text, string(entity.ErrPersonNamesSupervisor)) {
+			t.Errorf("help %s: %q", action, res.text)
+		}
 	}
 }

@@ -1349,6 +1349,12 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	if m.Status != "cron" && m.Status != "notstarted" {
 		return nil, entity.ErrTaskNotEditable
 	}
+	// Each run copies the task's allow-all, which was given for one.
+	if m.AllowAllCommands && schedule.Repeats(req.CronSchedule) && !schedule.Repeats(m.CronSchedule) {
+		if err := c.refuseAllowAll(ctx, m.WorkspaceID, uid); err != nil {
+			return nil, err
+		}
+	}
 
 	if req.CronSchedule == "" {
 		m.Status = "notstarted"

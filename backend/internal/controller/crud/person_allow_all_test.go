@@ -185,6 +185,79 @@ func TestUpdateEventTrigger_KeepsThePersonsAllowAll(t *testing.T) {
 	}
 }
 
+// Allow-all given for one task is not made every run's; a schedule that
+// repeats already, one that runs once, and none, are changed as asked.
+func TestUpdateScheduledTask_AllowAllForOneTaskIsNotMadeEveryRuns(t *testing.T) {
+	const once, daily, hourly = "30 14 25 4 *", "0 9 * * *", "0 * * * *"
+	server := entity.WithAccountServer(context.Background())
+	for _, tc := range []struct {
+		name     string
+		ctx      context.Context
+		from, to string
+		allowAll bool
+		persons  bool
+		asked    bool
+		want     error
+	}{
+		{"no schedule to a repeating one", server, "", hourly, true, true, true, entity.ErrPersonSetsAllowAll},
+		{"once to a repeating one", server, once, daily, true, true, true, entity.ErrPersonSetsAllowAll},
+		{"in another workspace", server, "", hourly, true, false, true, nil},
+		{"by a person", context.Background(), "", hourly, true, true, false, nil},
+		{"without allow-all", server, "", hourly, false, true, false, nil},
+		{"a repeating one changed", server, daily, hourly, true, true, false, nil},
+		{"to once", server, "", once, true, true, false, nil},
+		{"to none", server, daily, "", true, true, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestController(t)
+			status := "notstarted"
+			if tc.from != "" {
+				status = "cron"
+			}
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: status, CronSchedule: tc.from, AllowAllCommands: tc.allowAll}, nil)
+			if tc.asked {
+				e.repo.EXPECT().PersonSetsAllowAll(gomock.Any(), int64(1), testUserID).Return(tc.persons, nil)
+			}
+			if tc.want == nil {
+				e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) { return m, nil })
+			}
+			_, err := e.controller.UpdateScheduledTask(tc.ctx, entity.UpdateScheduledTaskRequest{
+				UserID: testUserIDStr, WorkspaceID: 1, TaskID: 10, Title: "t", Body: "b", CronSchedule: tc.to, KeepRunSettings: true,
+			})
+			if !errors.Is(err, tc.want) {
+				t.Errorf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// Nor is a workspace made with the supervisor's name there; a person's is.
+func TestCreateWorkspace_TheSupervisorsNameIsThePersons(t *testing.T) {
+	server := entity.WithAccountServer(context.Background())
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		as   string
+		want error
+	}{
+		{"the supervisor's", server, model.SupervisorWorkspaceName, entity.ErrPersonNamesSupervisor},
+		{"another", server, "ops", nil},
+		{"the supervisor's, by a person", context.Background(), model.SupervisorWorkspaceName, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestController(t)
+			e.idgen.EXPECT().NextID().Return(int64(7))
+			if tc.want == nil {
+				e.repo.EXPECT().CreateWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Workspace) (model.Workspace, error) { return m, nil })
+			}
+			if _, err := e.controller.CreateWorkspace(tc.ctx, entity.CreateWorkspaceRequest{UserID: testUserIDStr, Workspace: entity.Workspace{Name: tc.as}}); !errors.Is(err, tc.want) {
+				t.Errorf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 // A task created without allow-all takes the workspace's default there too,
 // which only the person sets.
 func TestCreateTask_ThroughTheAccountServerTakesTheWorkspacesDefault(t *testing.T) {

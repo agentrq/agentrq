@@ -59,9 +59,10 @@ recorded as the parent's.
 tasks or its forks'; the person does, in the app.** `refuseAllowAll`
 (controller/crud) asks `PersonSetsAllowAll`, on the mark `WithAccountServer`
 puts on every call here, add-ons' tools included. A new action that stores
-allow-all, or makes something that carries it (a trigger, a step), must call it,
-or the rule holds on one path only. The name is what makes a workspace the
-supervisor, so a rename to or from it is refused here too. `PersonSetsAllowAll`
+allow-all, or makes something that carries it (a trigger, a step, a schedule that
+repeats), must call it, or the rule holds on one path only. The name is what
+makes a workspace the supervisor, so creating one with it, and a rename to or
+from it, are refused here too. `PersonSetsAllowAll`
 counts a fork whose parent is gone, `IsSupervisorWorkspace` does not: each
 answers unknown with a refusal.
 

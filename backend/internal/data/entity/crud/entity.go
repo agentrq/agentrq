@@ -3498,8 +3498,8 @@ const ErrTaskNotEditable err = "only chronic or not started tasks can be edited"
 // task of a supervisor workspace or of a fork of one.
 const ErrPersonSetsAllowAll err = "Allow all for this task is changed by the person, in AgentRQ."
 
-// ErrPersonNamesSupervisor refuses that server a rename that makes a workspace
-// the supervisor, or no longer the supervisor.
+// ErrPersonNamesSupervisor refuses that server a workspace made with the
+// supervisor's name, and a rename to it or from it.
 const ErrPersonNamesSupervisor err = "The supervisor workspace's name is changed by the person, in AgentRQ."
 
 // ErrFilesNotCopied stops a workspace id reset that would leave a file's link

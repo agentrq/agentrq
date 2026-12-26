@@ -77,6 +77,9 @@ func (c *controller) CreateWorkspace(ctx context.Context, req entity.CreateWorks
 		InputSendDelaySeconds: req.Workspace.InputSendDelaySeconds,
 		WorkingDirectory:      workingDirectory,
 	}
+	if entity.ByAccountServer(ctx) && m.IsSupervisor() {
+		return nil, entity.ErrPersonNamesSupervisor
+	}
 	if m.InputSendDelaySeconds == 0 {
 		m.InputSendDelaySeconds = defaultInputSendDelaySeconds
 	}

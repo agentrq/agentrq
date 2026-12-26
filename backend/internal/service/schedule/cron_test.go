@@ -67,3 +67,18 @@ func TestValidateCronSyntax_AllowsSubHourlySchedules(t *testing.T) {
 		}
 	}
 }
+
+// Only a fixed day and month run once; each other schedule makes a task a run.
+func TestOneTimeAndRepeats(t *testing.T) {
+	for schedule, want := range map[string]struct{ once, repeats bool }{
+		"":             {false, false},
+		"30 14 25 4 *": {true, false},
+		"0 9 * 6 *":    {false, true},
+		"0 9 1 * *":    {false, true},
+		"0 9 * * 1":    {false, true},
+	} {
+		if once, repeats := OneTime(schedule), Repeats(schedule); once != want.once || repeats != want.repeats {
+			t.Errorf("%q: once %v, repeats %v; want %+v", schedule, once, repeats, want)
+		}
+	}
+}

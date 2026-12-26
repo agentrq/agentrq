@@ -97,6 +97,10 @@ const (
 		"With no action, every tool and its actions; with action set to a tool, like task, its actions; with tool.action, like task.create, that action's payload and an example."
 )
 
+// personNamesHelp is what create and update say of the supervisor's name; the
+// refusal is the server's own sentence.
+const personNamesHelp = "No workspace is given the name supervisor here, or renamed from it. " + string(entity.ErrPersonNamesSupervisor)
+
 func (s *WorkspaceServer) workspaceActions() []mcpevent.ToolAction {
 	return []mcpevent.ToolAction{
 		mcpevent.NewToolAction("list", "List the account's workspaces, and what each one's agent is doing.", s.handleListWorkspaces).
@@ -104,14 +108,14 @@ func (s *WorkspaceServer) workspaceActions() []mcpevent.ToolAction {
 			WithExample(`{"includeArchived": false}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("create", "Create a workspace.", s.handleCreateWorkspace).
-			WithDetails("Check list first for one with the same purpose. A human still has to connect an agent to it, or launch one with machines launchAgent.").
+			WithDetails("Check list first for one with the same purpose. A human still has to connect an agent to it, or launch one with machines launchAgent. " + personNamesHelp).
 			WithExample(`{"name": "release-notes", "description": "Writes the release notes for every tag."}`),
 		mcpevent.NewToolAction("get", "Get a workspace, with its mcpUrl and what its agent is doing.", s.handleGetWorkspace).
 			WithDetails(agentStateHelp).
 			WithExample(`{"id": "0ZzhYQG2qtl"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("update", "Update a workspace: only the fields sent change.", s.handleUpdateWorkspace).
-			WithDetails("Neither the supervisor workspace's name nor that name for another workspace is changed here. " + string(entity.ErrPersonNamesSupervisor)).
+			WithDetails(personNamesHelp).
 			WithExample(`{"id": "0ZzhYQG2qtl", "description": "Writes and publishes the release notes."}`),
 		mcpevent.NewToolAction("stats", "Get a workspace's statistics over 7 or 30 days.", s.handleGetWorkspaceStats).
 			WithExample(`{"id": "0ZzhYQG2qtl", "range": "7d"}`).
