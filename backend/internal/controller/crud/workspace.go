@@ -316,12 +316,12 @@ func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved [
 // reports whether there was one to copy. A file from before keys named the
 // workspace is kept under its bare id, which the new id finds the same way.
 func (c *controller) copyAttachment(fromID, toID int64, a model.TaskAttachment) (bool, error) {
-	key := storage.AttachmentKey(fromID, a.TaskID, a.ID)
-	// An id a client made up may be one no file can have.
-	if !storage.Storable(key) {
+	// An id a client made up has no file, and a store's error for one, such
+	// as a key too long, would fail every reset.
+	if !storage.ServerID(a.ID) {
 		return false, nil
 	}
-	data, err := c.storage.LoadRaw(key)
+	data, err := c.storage.LoadRaw(storage.AttachmentKey(fromID, a.TaskID, a.ID))
 	if storage.NoFile(err) {
 		return false, nil
 	}

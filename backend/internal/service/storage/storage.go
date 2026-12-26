@@ -122,6 +122,10 @@ func Storable(key string) bool {
 	return len(key) <= maxKey && utf8.ValidString(key) && !strings.ContainsRune(key, 0) && validKey(key) == nil
 }
 
+// ServerID reports whether the server could have given a file id. A file under
+// AttachmentKey only ever had such an id.
+func ServerID(id string) bool { return len(id) <= 64 && legacyID(id) }
+
 // maxKey is the longest key S3 takes, in bytes.
 const maxKey = 1024
 

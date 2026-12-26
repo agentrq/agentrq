@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io/fs"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/golang/mock/gomock"
@@ -304,5 +305,20 @@ func TestResetWorkspaceID_ABucketThatReadsNothingStopsTheReset(t *testing.T) {
 			}
 			e.expectNoEvent(t)
 		})
+	}
+}
+
+// An id a client made up, such as one too long for a bucket's key, is never
+// read: the store's error for it would fail every reset.
+func TestResetWorkspaceID_AMadeUpIDIsNotRead(t *testing.T) {
+	e := newResetEnv(t)
+	atts := []model.TaskAttachment{{TaskID: 2, ID: strings.Repeat("a", 990)}, {TaskID: 2, ID: "report.pdf"}}
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(atts, nil)
+	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(atts, nil)
+
+	if _, err := e.reset(); err != nil {
+		t.Fatalf("reset: %v", err)
 	}
 }

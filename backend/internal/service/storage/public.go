@@ -113,9 +113,9 @@ var inlineTypes = map[string]bool{
 // uploaded as an attachment download rather than render.
 func SafeContentType(contentType string) string {
 	ct := strings.ToLower(strings.TrimSpace(contentType))
-	// No bucket takes a control character in a header.
+	// No bucket takes a control character or an endless value in a header.
 	media := strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/")
-	if inlineTypes[ct] || media && !strings.ContainsFunc(ct, unicode.IsControl) {
+	if inlineTypes[ct] || media && len(ct) <= 255 && !strings.ContainsFunc(ct, unicode.IsControl) {
 		return ct
 	}
 	return octetStream
