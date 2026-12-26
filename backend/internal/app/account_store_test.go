@@ -493,3 +493,46 @@ func TestEveryWayToMakeAnObjectIsHeardOf(t *testing.T) {
 		heard("the supervisor's "+tc.tool+" "+tc.action, tc.want)
 	}
 }
+
+// A start that cannot tell where the accounts are, or record root's, stops:
+// it would take the accounts for gone.
+func TestAStartThatCannotFindTheAccountsStops(t *testing.T) {
+	cfg := testConfig(t)
+	db, err := openMigratedDatabase(cfg.ConfigSvc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	defer db.Close(ctx)
+	conn, boom := db.Conn(ctx), errors.New("boom")
+	if err := accounts.Users().Create(conn, addon.Account{ID: rootaccount.ID, Email: rootaccount.Email}); err != nil {
+		t.Fatal(err)
+	}
+	var failing string
+	if err := conn.Callback().Create().Before("gorm:create").Register("test:record", func(tx *gorm.DB) {
+		if failing == "record" && tx.Statement.Table == "root_accounts" {
+			_ = tx.AddError(boom)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []func(string, func(*gorm.DB)) error{conn.Callback().Row().Before("gorm:row").Register, conn.Callback().Query().Before("gorm:query").Register} {
+		if err := on("test:find", func(tx *gorm.DB) {
+			if failing == "find" && slices.Contains(tx.Statement.Vars, any(addon.AccountsTable)) && strings.HasPrefix(tx.Statement.SQL.String(), "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?") {
+				_ = tx.AddError(boom)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, failing = range []string{"find", "record"} {
+		if err := migrateSchema(conn); !errors.Is(err, boom) {
+			t.Errorf("migrating, with no %s: %v", failing, err)
+		}
+	}
+	failing = "find"
+	cfg.DB = db
+	if _, err := New(cfg); !errors.Is(err, boom) || !strings.HasPrefix(err.Error(), "accounts: ") {
+		t.Errorf("starting: %v", err)
+	}
+}

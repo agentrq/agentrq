@@ -187,3 +187,76 @@ func TestObjectCreatedHook(t *testing.T) {
 		}
 	}
 }
+
+// What an add-on does itself runs the others' hooks through Hooks.
+func TestHooksOfWhatIsCreated(t *testing.T) {
+	rec := &hookRec{}
+	db, _ := hooked(t, rec)
+	h := Hooks()
+	if err := errors.Join(h.AccountCreated(db, addon.Account{ID: 7, Email: "ada@example.com"}), h.ObjectCreated(db, addon.Object{Type: addon.ObjectSkill, ID: 8, UserID: 7})); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.took(); !strings.Contains(got, "AccountCreated 7 ada@example.com") || !strings.Contains(got, "ObjectCreated skill 8 7") {
+		t.Errorf("ran %q", got)
+	}
+}
+
+// A change that cannot take the accounts' lock is not made: it could land
+// while an add-on moves them.
+func TestDeleteAccount_AndOtherChangesNeedTheLock(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if db.Name() != "postgres" {
+			t.Skip("SQLite needs no lock")
+		}
+		migrateAll(t, db)
+		ctx := context.Background()
+		mustCreate(t, db, &model.User{ID: 7, Email: "a"}, &model.User{ID: 8, Email: "b"})
+		if err := r.DeleteAccount(ctx, 8, dbT0); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Callback().Raw().Before("gorm:raw").Register("test:lock", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "pg_advisory_xact_lock_shared") {
+				_ = tx.AddError(errInjected)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, create := r.CreateUser(ctx, model.User{ID: 9, Email: "c"})
+		_, update := r.UpdateUser(ctx, model.User{ID: 7, Email: "changed"})
+		_, cleared := r.ClearDeletedAccount(ctx, 8, dbT0)
+		for what, err := range map[string]error{"CreateUser": create, "UpdateUser": update, "DeleteAccount": r.DeleteAccount(ctx, 7, dbT0), "ClearDeletedAccount": cleared} {
+			wantInjected(t, what, err)
+		}
+		if u, _ := userRow(t, db, 7); u.Email != "a" || u.DeletedAt.Valid || countRows(db, &model.User{}, "id = 9") != 0 {
+			t.Errorf("changed without the lock: %+v", u)
+		}
+	})
+}
+
+func TestDeletedAccountsPassOnAFailure(t *testing.T) {
+	db, r := crudDB(t)
+	migrateAll(t, db)
+	ctx := context.Background()
+	if err := db.Migrator().DropTable(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	_, since := r.ListAccountsDeletedSince(ctx, dbT0)
+	_, clearing := r.ListAccountsToClear(ctx, dbT0, dbT0)
+	_, list := r.SystemListUsers(ctx, []int64{5})
+	for what, err := range map[string]error{"ListAccountsDeletedSince": since, "ListAccountsToClear": clearing, "SystemListUsers": list} {
+		if err == nil {
+			t.Errorf("%s with no table to read worked", what)
+		}
+	}
+}
+
+// A skill's write that cannot tell a new skill from an old one is not made.
+func TestSaveSkillPassesOnAFailure(t *testing.T) {
+	db, r := hooked(t, &hookRec{})
+	failOn(t, db, "query", "skills")
+	_, _, err := r.ReplaceSkill(context.Background(), model.Skill{ID: 20, UserID: 10, Name: "ship"}, nil, nil)
+	wantInjected(t, "ReplaceSkill", err)
+	if err := saveSkill(db, &model.Skill{ID: 20}); !errors.Is(err, errInjected) {
+		t.Errorf("saveSkill: %v", err)
+	}
+}
