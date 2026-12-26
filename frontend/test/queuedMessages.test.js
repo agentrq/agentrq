@@ -202,7 +202,7 @@ describe('sending', () => {
     expect(queue.next()).toBeNull()
 
     resolve({ task: { id: 'task-a' } })
-    expect(await sent).toEqual({ task: { id: 'task-a' } })
+    expect(await sent).toEqual({ task: { id: 'task-a' }, next: false })
     expect(storage.data.size).toBe(0)
     expect(queue.queued.value).toEqual([])
   })
@@ -410,15 +410,45 @@ describe('sending', () => {
 })
 
 describe('a message sent at once', () => {
-  it('goes ahead of what is queued, in the task it names', () => {
-    queue.enqueue({ text: 'queued' })
-    queue.put(TASK_A, { text: 'now' })
-    expect(queue.queued.value.map((m) => m.text)).toEqual(['now', 'queued'])
+  it('goes at once when nothing waits before it, in the task it names', () => {
+    expect(queue.put(TASK_A, { text: 'now' }).text).toBe('now')
+
+    expect(queue.put(TASK_B, { text: 'elsewhere' }).text).toBe('elsewhere')
+    expect(texts(queueStorageKey('ws1', 'task-b'))).toEqual(['elsewhere'])
+    expect(queue.queued.value).toHaveLength(1)
+  })
+
+  // "wait, don't" must not arrive before what it takes back.
+  it('goes behind what is still to be sent, which goes first', async () => {
+    const post = vi.fn(() => Promise.reject(new Error('away')))
+    await queue.send(queue.put(TASK_A, { text: 'delete the branch' }), TASK_A, { post, messages: [] })
+    const head = queue.put(TASK_A, { text: "wait, don't" })
+
+    expect(head.text).toBe('delete the branch')
+    expect(texts()).toEqual(['delete the branch', "wait, don't"])
     expect(new Set(queue.queued.value.map((m) => m.id)).size).toBe(2)
 
-    queue.put(TASK_B, { text: 'elsewhere' })
-    expect(texts(queueStorageKey('ws1', 'task-b'))).toEqual(['elsewhere'])
-    expect(queue.queued.value).toHaveLength(2)
+    post.mockResolvedValue({ task: { id: 'task-a' } })
+    const look = () => Promise.resolve({ task: { id: 'task-a', messages: [] } })
+    // The one held behind it may go after it.
+    expect(await queue.send(head, TASK_A, { post, look, idle: () => true })).toMatchObject({ next: true })
+    expect(await queue.send(queue.next().item, TASK_A, { post, messages: [] })).toMatchObject({ next: false })
+  })
+
+  it('passes over one the server refused', async () => {
+    const post = () => Promise.reject(Object.assign(new Error('too large'), { status: 413 }))
+    await queue.send(queue.put(TASK_A, { text: 'huge' }), TASK_A, { post, messages: [] })
+    expect(queue.put(TASK_A, { text: 'small' }).text).toBe('small')
+  })
+
+  it('waits while one before it is on its way', () => {
+    queue.send(queue.put(TASK_A, { text: 'first' }), TASK_A, { post: () => new Promise(() => {}), messages: [] })
+    expect(queue.put(TASK_A, { text: 'second' })).toBeNull()
+    expect(texts()).toEqual(['first', 'second'])
+  })
+
+  it('is not queued without a task to queue it in', () => {
+    expect(queue.put({}, { text: 'nowhere' })).toBeUndefined()
   })
 
   it('is queued like any other once its send has failed', async () => {
@@ -431,6 +461,15 @@ describe('a message sent at once', () => {
 })
 
 describe('what the thread shows', () => {
+  // From Slack or the supervisor: a server that shows keys has not got this one.
+  it('keeps a message another one only looks like, on a server that takes keys', async () => {
+    const image = [{ filename: 'image.png', data: 'x' }]
+    await queue.send(queue.put(TASK_A, { atts: image, text: '' }), TASK_A, { post: () => Promise.reject(new Error('away')), messages: [] })
+
+    queue.settle(TASK_A, [human('', { attachments: image }), human('other', { clientKey: 'theirs' })])
+    expect(queue.queued.value).toHaveLength(1)
+  })
+
   it('leaves the queue, whoever\'s answer was lost', () => {
     queue.enqueue({ text: 'first' })
     queue.enqueue({ text: 'second' })
@@ -596,6 +635,46 @@ describe('switching task', () => {
 })
 
 describe('a storage that will not cooperate', () => {
+  /** A storage with room for short queues only, and a second page on it. */
+  function nearlyFull() {
+    const small = fakeStorage()
+    const setItem = small.setItem
+    small.setItem = (key, value) => {
+      if (value.length > 300) throw new Error('QuotaExceededError')
+      setItem(key, value)
+    }
+    const kept = () => (JSON.parse(small.getItem(KEY_A)) ?? []).map((m) => m.text)
+    return { small, kept, setItem, page: useQueuedMessages({ target: () => TASK_A, storage: small }) }
+  }
+  const big = { text: 'big', atts: [{ filename: 'c', data: 'x'.repeat(300) }] }
+  const shown = (page) => page.queued.value.map((m) => m.text)
+
+  // Another tab's changes go to storage alone: this one's copy must not undo them.
+  it('takes what another tab queued, changed or removed in a queue only partly stored', () => {
+    const { small, kept, setItem, page } = nearlyFull()
+    page.enqueue({ text: 'sent there' })
+    page.enqueue({ text: 'edited there' })
+    page.enqueue(big)
+
+    // What the other tab writes: it saw only what was stored.
+    const [, second] = JSON.parse(small.getItem(KEY_A))
+    setItem(KEY_A, JSON.stringify([{ ...second, key: 'k2', text: 'edited' }, { id: 9, key: 'k3', text: 'run tests', atts: [] }]))
+    page.enqueue({ text: 'here' })
+
+    expect(shown(page)).toEqual(['big', 'edited', 'run tests', 'here'])
+    expect(kept()).toEqual(['edited', 'run tests', 'here'])
+  })
+
+  it('keeps its own copy where storage cannot be read', () => {
+    const { small, page } = nearlyFull()
+    page.enqueue(big)
+    small.getItem = () => {
+      throw new Error('SecurityError')
+    }
+    page.enqueue({ text: 'after' })
+    expect(shown(page)).toEqual(['big', 'after'])
+  })
+
   it('still queues in memory when the write is refused', () => {
     const full = fakeStorage()
     full.setItem = () => {
@@ -666,8 +745,7 @@ describe('a storage that will not cooperate', () => {
     if (owner) storage.setItem('agentrq:owner', owner)
     else storage.removeItem('agentrq:owner')
     const post = vi.fn()
-    const item = page.put(TASK_A, { text: 'was waiting' })
-    expect(await page.send(item, TASK_A, { post, messages: [] })).toEqual({})
+    expect(page.put(TASK_A, { text: 'was waiting' })).toBeUndefined()
     expect(await page.send(next, to, { post, messages: [] })).toEqual({})
     expect(post).not.toHaveBeenCalled()
     expect(storage.getItem(KEY_A)).toBeNull()

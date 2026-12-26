@@ -669,11 +669,14 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		updated, err = c.repository.PostMessage(ctx, *msg, m, changed...)
 	}
 	if msg != nil && msg.ClientKey != "" && isUniqueConstraintErr(err) {
-		// The same message, sent twice at once: the other one is in.
-		for _, i := range saved {
-			_ = c.storage.Delete(storage.AttachmentKey(w.ContentID(), req.TaskID, req.Attachments[i].ID))
+		// The same message, sent twice at once: the other one is in. Asked,
+		// since another row of the transaction, an add-on's, may have clashed.
+		if sent, herr := c.repository.HasMessage(ctx, m.ID, msg.ClientKey); herr == nil && sent {
+			for _, i := range saved {
+				_ = c.storage.Delete(storage.AttachmentKey(w.ContentID(), req.TaskID, req.Attachments[i].ID))
+			}
+			return c.respondedAlready(ctx, req, heard, uid)
 		}
-		return c.respondedAlready(ctx, req, heard, uid)
 	}
 	if err != nil {
 		return nil, err

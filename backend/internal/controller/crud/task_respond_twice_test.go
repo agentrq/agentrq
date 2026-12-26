@@ -69,11 +69,25 @@ func TestRespondToTask_TheSameMessageTwice(t *testing.T) {
 		e.idgen.EXPECT().NextID().Return(int64(101))
 		e.storage.EXPECT().Save(gomock.Any(), "data1").Return(nil)
 		e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, gorm.ErrDuplicatedKey)
+		e.repo.EXPECT().HasMessage(gomock.Any(), int64(10), "k1").Return(true, nil)
 		e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, monoflake.ID(100).String())).Return(nil)
 		e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{}, errDBDown)
 		if rs, err := respond(e); err != nil || !rs.Duplicate || rs.Task.Status != "completed" {
 			t.Fatalf("got %+v, %v; want a duplicate, with the task as first read", rs, err)
 		}
+	})
+
+	// Another row of the transaction clashed: nothing was kept, so the sender
+	// must not be told it was.
+	t.Run("a clash that is not the message's is an error", func(t *testing.T) {
+		e := setup(t)
+		e.repo.EXPECT().HasMessage(gomock.Any(), int64(10), "k1").Return(false, nil).Times(2)
+		e.idgen.EXPECT().NextID().Return(int64(100))
+		e.idgen.EXPECT().NextID().Return(int64(101))
+		e.storage.EXPECT().Save(gomock.Any(), "data1").Return(nil)
+		e.repo.EXPECT().PostMessage(gomock.Any(), gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, gorm.ErrDuplicatedKey)
+		_, err := respond(e)
+		wantErrIs(t, "RespondToTask", err, gorm.ErrDuplicatedKey)
 	})
 
 	t.Run("whether it came cannot be read", func(t *testing.T) {

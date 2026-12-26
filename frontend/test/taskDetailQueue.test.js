@@ -115,6 +115,7 @@ vi.mock('../src/api', () => ({
 
 const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
 const { useToasts } = await import('../src/composables/useToasts')
+const { lastShown } = await import('../src/utils/personState')
 
 /** Let the page's own load() and any delivery resolve. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
@@ -842,6 +843,46 @@ describe('when the turn ends', () => {
     await settle()
     expect(text()).toContain('right away')
     expect(text()).toContain('Not sent yet')
+  })
+
+  // "wait, don't" must not reach the agent before what it takes back.
+  it('sends two that could not be sent in the order they were written', async () => {
+    opening = [fromHuman('h1'), usageFooter('u1')]
+    respondToTask.mockRejectedValueOnce(new Error('away')).mockRejectedValueOnce(new Error('away'))
+    const { send, text } = await mount()
+    await send('delete the branch')
+    await send("wait, don't")
+
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['delete the branch', 'delete the branch'])
+    expect(text().indexOf('delete the branch')).toBeLessThan(text().indexOf("wait, don't"))
+  })
+
+  it('sends the one just written after an older one, where no turn holds it', async () => {
+    opening = [fromHuman('h1'), usageFooter('u1')]
+    respondToTask.mockRejectedValueOnce(new Error('away'))
+    const { send, queuedBubbles } = await mount()
+    await send('first')
+    respondToTask.mockResolvedValue({ task: { ...workingTask(), messages: opening } })
+    await send('second')
+
+    expect(respondToTask.mock.calls.map((c) => c[3])).toEqual(['first', 'first', 'second'])
+    expect(queuedBubbles()).toHaveLength(0)
+    respondToTask.mockReset().mockImplementation(() => Promise.resolve({ task: workingTask() }))
+  })
+
+  it('gives back to the composer what the browser would not queue', async () => {
+    opening = [fromHuman('h1'), usageFooter('u1')]
+    Object.assign(lastShown, { person: 'u1', ownerKept: true })
+    localStorage.setItem('agentrq:owner', 'u1')
+    const { send, composer } = await mount()
+    // Cleared by hand in this tab, which tells it nothing.
+    localStorage.removeItem('agentrq:owner')
+    await send('typed after')
+    Object.assign(lastShown, { person: null, ownerKept: false })
+
+    expect(respondToTask).not.toHaveBeenCalled()
+    expect(composer().value).toBe('typed after')
+    expect(useToasts().toasts.value.at(-1).message).toContain('reload the page')
   })
 
   it('sends nothing when nothing was queued', async () => {

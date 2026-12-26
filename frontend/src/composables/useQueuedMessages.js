@@ -36,6 +36,8 @@ import { lastShown, personEpoch, stillTheirs } from '../utils/personState';
  *   the server took the message, so a failed send may have arrived. The server
  *   takes a key once; for one too old to, the thread is read before a second
  *   try (`arrived`).
+ * - **They arrive as written.** One sent at once goes behind any still unsent,
+ *   or "no, don't" reaches the agent before what it takes back.
  */
 
 const KEY_PREFIX = 'agentrq:queued';
@@ -68,11 +70,11 @@ const REFUSED = [400, 413, 422];
 // Queues storage would not take: attachments are carried as base64, so one can
 // be larger than the quota allows. Kept here they still outlive their page.
 // They stay when only the session ended, as the ones in storage do, and go with
-// those: see forgetStorage.
+// those: see forgetStorage. Each with the keys of what of it storage did take.
 const unsaved = new Map();
 
 /** How many messages are held only in memory. */
-export const countUnsaved = () => [...unsaved.values()].reduce((n, items) => n + items.length, 0);
+export const countUnsaved = () => [...unsaved.values()].reduce((n, { items }) => n + items.length, 0);
 /** Whether memory, not storage, has all of a queue. */
 export const isUnsaved = (key) => unsaved.has(key);
 
@@ -84,19 +86,32 @@ const changed = (key) => listeners.forEach((listener) => listener(key));
 
 const signature = (text, files) => JSON.stringify([text ?? '', (files ?? []).map((f) => f.filename)]);
 
-// How many messages like this one the thread has that came with no key.
+// How many messages like this one the thread has.
 const alike = (item, messages) => messages.filter(
-  (m) => m.sender === 'human' && !m.clientKey && signature(m.text, m.attachments) === signature(item.text, item.atts),
+  (m) => m.sender === 'human' && signature(m.text, m.attachments) === signature(item.text, item.atts),
 ).length;
 
 /**
  * Whether a message is in its task's thread. A server that takes keys shows
- * them. One too old to is asked for one more message like it than there was
- * before it was first sent.
+ * them, and there one like it, from Slack say, is another. One too old to is
+ * asked for one more message like it than there was before it was first sent.
  */
 function arrived(item, messages) {
-  if (messages.some((m) => m.clientKey === item.key)) return true;
+  if (messages.some((m) => m.clientKey)) return messages.some((m) => m.clientKey === item.key);
   return item.alike !== undefined && alike(item, messages) > item.alike;
+}
+
+/**
+ * A queue only partly in storage is still every tab's: what another has added
+ * there, changed or removed counts.
+ */
+function merged({ items, stored }, there) {
+  const theirs = new Map(there.map((m) => [m.key, m]));
+  const ours = new Set(items.map((m) => m.key));
+  return [
+    ...items.flatMap((m) => (theirs.has(m.key) ? [theirs.get(m.key)] : stored.has(m.key) ? [] : [m])),
+    ...there.filter((m) => !ours.has(m.key)),
+  ];
 }
 
 /**
@@ -120,7 +135,14 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
 
   function read(key) {
     if (!key) return [];
-    if (unsaved.has(key)) return unsaved.get(key);
+    const held = unsaved.get(key);
+    if (held) {
+      try {
+        return merged(held, JSON.parse(storage.getItem(key)) ?? []);
+      } catch {
+        return held.items;
+      }
+    }
     // Every read is defended rather than trusted: a private window can refuse
     // storage outright, and anything on disk may predate the current shape.
     try {
@@ -152,8 +174,6 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
       unsaved.delete(key);
       return;
     }
-    if (items.length === 0) unsaved.delete(key);
-    else unsaved.set(key, items);
     // What does fit still outlives a reload, the largest left out first. Never
     // the copy from before, which would bring back what was edited or deleted.
     const size = (m) => JSON.stringify(m).length;
@@ -162,6 +182,8 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
       const largest = fits.reduce((a, b) => (size(b) >= size(a) ? b : a), fits[0]);
       fits = fits.filter((m) => m !== largest);
     } while (!store(key, fits) && fits.length > 0);
+    if (items.length === 0) unsaved.delete(key);
+    else unsaved.set(key, { items, stored: new Set(fits.map((m) => m.key)) });
   }
 
   /** Change a queue as it is now: another tab, or the last person's sign-out, may have been at it. */
@@ -290,12 +312,21 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     return { item, target: loadedTarget };
   }
 
-  /** A message to send at once, ahead of what its task has queued. */
+  /**
+   * A message to send at once.
+   *
+   * @returns {object | null | undefined} the one to send now: this one, or the
+   *   first its task has still to send; null while one is on its way; undefined
+   *   when it could not be queued
+   */
   function put(to, written) {
     const key = queueStorageKey(to.workspaceId, to.taskId);
     const item = { ...message(read(key), written), direct: true };
-    update(key, (items) => [item, ...items]);
-    return item;
+    update(key, (items) => [...items, item]);
+    const items = read(key);
+    if (!has(key, item)) return undefined;
+    if (items.some((m) => underWay(m))) return null;
+    return items.find((m) => !m.refused);
   }
 
   /** Drop what the thread shows has arrived. */
@@ -319,9 +350,9 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
    *   by the task as just read
    * @param {Array} [deps.messages]  its thread as it is known now
    * @returns {Promise<{task?: object, error?: Error, next?: boolean}>} the task
-   *   as read or answered, the error when it stays queued, and whether this one
-   *   started no turn, so that the one after it need not wait; nothing once its
-   *   writer has signed out
+   *   as read or answered, the error when it stays queued, and whether the one
+   *   after it may go now, if the agent is free; nothing once its writer has
+   *   signed out
    */
   async function send(item, to, { post, look, idle, messages }) {
     const key = queueStorageKey(to.workspaceId, to.taskId);
@@ -349,7 +380,8 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
       update(key, patch(item.key, { tried: true, overdueAt: overdueAt(item), alike: thread && alike(item, thread) }));
       const { task } = await post(to, item);
       update(key, without(item.key));
-      return left() ? {} : { task };
+      // One sent since, held behind this, is still to go.
+      return left() ? {} : { task, next: !!read(key).find((m) => !m.refused)?.direct };
     } catch (error) {
       // The thread has shown it since: only its answer was lost.
       if (!has(key, item)) return {};

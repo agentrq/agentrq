@@ -2310,7 +2310,15 @@ const toggleYOLO = async () => {
 // finally goes. It is in that task's queue until the server has it, so a send
 // that fails, wherever the person is by then, leaves it there.
 async function deliverReply(text, atts, target) {
-  await deliverMessage(putMessage(target, { text, atts }), target);
+  const head = putMessage(target, { text, atts });
+  if (head) return deliverMessage(head, target);
+  // Not queued: the browser no longer says it is this person's, which clearing
+  // its storage by hand does too. Given back rather than dropped.
+  if (head === undefined && String(target.taskId) === String(taskId.value)) {
+    replyText.value = replyText.value ? `${text}\n\n${replyText.value}` : text;
+    replyAttachments.value = [...atts, ...replyAttachments.value];
+    notifyError('Failed to deliver message: reload the page and send it again.');
+  }
 }
 
 // The thread of the task `to` names, when it is on screen as the server has it:
@@ -2340,7 +2348,7 @@ async function deliverMessage(item, to) {
   // its footer, and assigning it put the working banner back (#1350).
   if (!viewing()) return;
   if (answer) task.value = applyTaskUpdate(task.value, answer);
-  // It started no turn whose end would send the next one.
+  // With no turn running there is no turn's end to send the next one.
   if (next && !agentWorking.value) await sendNextQueued();
 }
 
