@@ -1380,3 +1380,31 @@ func TestHoldingBackSeveral(t *testing.T) {
 		})
 	}
 }
+
+// A server that runs without an add-on it ran with before records that it is
+// off again, whether or not it was built with it.
+func TestAnAddOnOffAgainIsRecorded(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	start := func(on ...string) {
+		t.Helper()
+		c := adopting(t, db, withGoogle+authnBlock)
+		mustLoad(t, c)
+		if err := c.AddOnsOn(ctx, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		on   []string
+		want string
+	}{
+		{[]string{"authn"}, `{"authn":{"":{"own":true}}}`},
+		{nil, `{"authn":{"":{"own":true,"off":true}}}`},
+		{[]string{"authn"}, `{"authn":{"":{"own":true}}}`},
+	} {
+		start(step.on...)
+		if got := plainRows(t, db)[adoptedKey]; got != step.want {
+			t.Fatalf("with %v on, adopted = %s, want %s", step.on, got, step.want)
+		}
+	}
+}

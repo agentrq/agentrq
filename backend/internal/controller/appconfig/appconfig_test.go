@@ -890,4 +890,17 @@ func TestAnAddOnAnEnvVarTurnedOn(t *testing.T) {
 	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "smtp.enabled: AGENTRQ_MAIL_ENABLED") {
 		t.Errorf("a save that turns it on: %v", err)
 	}
+	// One that leaves it out keeps what is stored, as a block with a switch has.
+	switched := strings.Replace(baseYAML, "smtp:\n", "smtp:\n  enabled: false\n", 1)
+	c, err = New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, switched), Key: testKey, Check: func(config.Service) error { return nil }, AddOns: addOns})
+	if err != nil || switched == baseYAML {
+		t.Fatal(err)
+	}
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err = c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "smtp", Value: json.RawMessage(`{"host":"mail3"}`)})
+	if err != nil || !strings.Contains(string(got.Value), `"enabled":false`) {
+		t.Errorf("a save without enabled = %+v, %v", got, err)
+	}
 }
