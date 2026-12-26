@@ -247,6 +247,20 @@ test('a call for a site no longer shared here runs nothing', async () => {
   await settle()
   assert.deepEqual(chrome.tabs.sent, [])
   assert.deepEqual(sent('result'), [{ type: 'result', callId: 'c1', error: `${GH} is no longer shared` }])
+  assert.deepEqual(sent('withdraw'), [{ type: 'withdraw', origin: GH }])
+})
+
+test('a call waiting for its tab runs nothing once sharing is stopped', async () => {
+  const { chrome, ws, sent, page } = await start({ shares: { ...stored, 'https://b.com': stored[GH] } })
+  ws().open()
+  await settle()
+  ws().receive(call)
+  await settle()
+  await chrome.storage.local.set({ shares: { 'https://b.com': stored[GH] } })
+  page(7, `${GH}/me`, [hi])
+  await settle()
+  assert.deepEqual(chrome.tabs.sent, [])
+  assert.deepEqual(sent('result'), [{ type: 'result', callId: 'c1', error: `${GH} is no longer shared` }])
 })
 
 test('a page tool runs through the debugger, whatever the page offers, and its picture goes back with its text', async () => {

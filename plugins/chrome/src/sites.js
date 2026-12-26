@@ -40,6 +40,8 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
       if (tabId === null) {
         await chrome.tabs.create({ url: share.lastUrl || origin, active: false })
         tabId = await tabs.waitForTool(origin, tool, TOOL_WAIT)
+        // Stop sharing may have been pressed while it loaded.
+        if (!(await listShares(chrome))[origin]) throw new Error(`${origin} is no longer shared`)
       }
       const answer = tabs.expect(callId, tabId)
       chrome.tabs
@@ -56,6 +58,8 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   const runCall = async (frame) => {
     const { callId, origin, tool } = frame
     const share = (await listShares(chrome))[origin]
+    // The server still lists it, so withdraw again now that it can hear.
+    if (!share) socket.send({ type: 'withdraw', origin })
     const result = !share
       ? { error: `${origin} is no longer shared` }
       : isPageTool(tool)

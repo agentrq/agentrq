@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -91,6 +92,12 @@ func (m *memStore) Upsert(_ context.Context, s Share) (int64, bool, error) {
 	return s.WorkspaceID, !ok || old.WorkspaceID != s.WorkspaceID, nil
 }
 
+// drop removes a share and its holders with it; m.mu is held.
+func (m *memStore) drop(origin string) {
+	delete(m.shares, origin)
+	maps.DeleteFunc(m.holders, func(k string, _ bool) bool { return strings.HasPrefix(k, origin+" ") })
+}
+
 func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID string) (int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -99,7 +106,7 @@ func (m *memStore) Delete(_ context.Context, userID int64, origin, browserID str
 	}
 	s, ok := m.shares[origin]
 	if ok = ok && (s.BrowserID == browserID || m.holders[origin+" "+browserID]); ok {
-		delete(m.shares, origin)
+		m.drop(origin)
 	}
 	return s.WorkspaceID, ok, nil
 }
@@ -112,7 +119,7 @@ func (m *memStore) Revoke(_ context.Context, s Share) (bool, error) {
 	}
 	now, ok := m.shares[s.Origin]
 	if ok = ok && now.BrowserID == s.BrowserID && now.WorkspaceID == s.WorkspaceID; ok {
-		delete(m.shares, s.Origin)
+		m.drop(s.Origin)
 	}
 	return ok, nil
 }
