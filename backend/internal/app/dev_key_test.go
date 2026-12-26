@@ -123,7 +123,7 @@ func TestDevKeyFails(t *testing.T) {
 		t.Error("a database that cannot be read")
 	}
 	t.Setenv("AGENTRQ_POSTGRES_ENABLED", "true")
-	t.Setenv("AGENTRQ_POSTGRES_DSN", "host=127.0.0.1 port=1 user=nobody dbname=none connect_timeout=2")
+	t.Setenv("AGENTRQ_POSTGRES_PORT", "1") // nothing listens there
 	if _, err := DevKey(ctx, bundledConfig(t), filepath.Join(dir, "key")); err == nil {
 		t.Error("a database that cannot be opened")
 	}
