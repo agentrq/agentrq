@@ -31,7 +31,7 @@ func TestPrepareTellsAFailedReadFromWhatIsGone(t *testing.T) {
 		"triggers unread":  {list: errRead, failed: true},
 		"workspace unread": {workspace: errRead, failed: true},
 		"workspace gone":   {workspace: base.ErrNotFound},
-		"chained unread":   {emit: errRead, works: 1, failed: true},
+		"chained unread":   {emit: errRead, failed: true},
 		"chained gone":     {emit: base.ErrNotFound, works: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -53,10 +53,21 @@ func TestPrepareTellsAFailedReadFromWhatIsGone(t *testing.T) {
 	}
 }
 
-// An agent's publish has nobody to try it again: what cannot be read is
-// logged, and nothing is made.
-func TestAPublishWhoseTriggersCannotBeReadMakesNothing(t *testing.T) {
-	c, repo, _, _ := newTestController(t)
-	repo.EXPECT().SystemListEventTriggersByEventID(gomock.Any(), int64(42)).Return(nil, errRead)
-	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42})
+// A step whose workspace or list cannot be read fails the publish as a
+// trigger's does: half a workflow would run on with nobody told.
+func TestPrepareFailsOnAStepItCannotRead(t *testing.T) {
+	for name, tc := range map[string]struct{ list, workspace error }{
+		"steps unread":     {list: errRead},
+		"workspace unread": {workspace: errRead},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, repo, _, _ := newTestController(t)
+			repo.EXPECT().SystemListWorkflowStepsByEvent(gomock.Any(), int64(7), int64(42)).
+				Return([]model.WorkflowStep{{ID: 1, WorkflowID: 7, EventID: 42, WorkspaceID: 20, Title: "t"}}, tc.list)
+			repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(20)).Return(model.Workspace{}, tc.workspace).MaxTimes(1)
+			if works, err := c.Prepare(context.Background(), entity.EventPublishedPayload{EventID: 42, WorkflowID: 7}); !errors.Is(err, errRead) || works != nil {
+				t.Errorf("works %v, err %v", works, err)
+			}
+		})
+	}
 }

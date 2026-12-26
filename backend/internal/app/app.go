@@ -497,9 +497,6 @@ func New(cfg Config) (*App, error) {
 	if _, err := pubsubSvc.Create(context.Background(), pubsub.CreatePubSubRequest{ID: entity.PubSubTopicMCP}); err != nil {
 		return nil, fmt.Errorf("create global pubsub (id:%d): %w", entity.PubSubTopicMCP, err)
 	}
-	if _, err := pubsubSvc.Create(context.Background(), pubsub.CreatePubSubRequest{ID: entity.PubSubTopicEvents}); err != nil {
-		return nil, fmt.Errorf("create global pubsub (id:%d): %w", entity.PubSubTopicEvents, err)
-	}
 
 	// ── Controllers ────────────────────────────────────────────────────────────
 	// One registry for /metrics: the HTTP metrics and the telemetry actions,
@@ -697,7 +694,7 @@ func New(cfg Config) (*App, error) {
 	addOnMessages := addOnCrud(addOns).Messages
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
-		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged, Texts: addOnWorkspaceTexts(addOns), SharedMemory: sharedMemory}, workspaceID, contentID, workspaceOwner, workspace)
+		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, Events: eventConsumer, Changed: crudCtrl.GitSyncChanged, Texts: addOnWorkspaceTexts(addOns), SharedMemory: sharedMemory}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()
 		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl, Messages: addOnMessages}, workspaceID, workspaceOwner, workspace)
 
@@ -818,9 +815,7 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start push controller")
 	}
 
-	if err := eventConsumer.Start(context.Background()); err != nil {
-		zlog.Error().Err(err).Msg("failed to start event consumer")
-	}
+	eventConsumer.Start(context.Background())
 
 	// The supervisor's listens to tasks, told of changes by the forwarder below.
 	taskListeners := handlercoremcp.NewTaskListeners()
