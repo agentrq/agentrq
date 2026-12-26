@@ -377,31 +377,23 @@ describe('AdminConfigView', () => {
     expect(sent.apiJwtSecret).toBe(MASK)
   })
 
-  it('says which secrets to replace, on every tab, and then to restart', async () => {
-    const auth = (secretsToReplace, secretsReplaced) => ({ ...blocks()[1], secretsToReplace, secretsReplaced })
-    serve({
-      [`GET ${CONFIGS}`]: [[{ configurations: [blocks()[0], auth(['apiJwtSecret', 'mcpJwtSecret', 'later'])] }, 200]],
-      [`PUT ${CONFIGS}/auth`]: [[auth(['apiJwtSecret'], ['mcpJwtSecret']), 200], [auth(undefined, ['apiJwtSecret', 'mcpJwtSecret']), 200]],
-    })
-    const el = await mount()
-    const said = () => q(el, 'config-secrets')?.textContent.replace(/\s+/g, ' ').trim()
-    await openTab(el, 'smtp')
-    expect(said()).toMatch(/^Replace Api jwt secret and Mcp jwt secret\. .*everybody signs in again\. .*every MCP client connected again\. Who does what afterwards$/)
-    expect(said()).not.toContain('later')
-    expect(q(el, 'config-secrets-restart')).toBeNull()
-    expect(q(el, 'config-secrets-guide').href).toMatch(/SETUP_PRODUCTION\.md#replace-a-secret$/)
-    q(el, 'config-secrets-open').click()
-    await nextTick()
-
-    for (const [field, left, saved] of [['mcpJwtSecret', /^Replace Api jwt secret\. (?!.*MCP client)/, 'Mcp jwt secret'], ['apiJwtSecret', undefined, 'Api jwt secret and Mcp jwt secret']]) {
-      q(el, `config-generate-auth.${field}`).click()
-      await nextTick()
-      q(el, 'config-save').click()
-      await giveReason()
-      await settle()
-      if (left) expect(said()).toMatch(left)
-      else expect(said()).toBeUndefined()
-      expect(q(el, 'config-secrets-restart').textContent.trim()).toBe(`Restart the server. The new ${saved} is saved, and is used only after that.`)
+  it('says which secrets the server made anew, on every tab, and who does what', async () => {
+    for (const [secretsRenewed, want] of [
+      [['apiJwtSecret', 'mcpJwtSecret', 'later'], /^The server made a new Api jwt secret and Mcp jwt secret at its start\. .*Everybody signs in again\. Start every agent again, .*Who does what now$/],
+      [['mcpJwtSecret'], /^The server made a new Mcp jwt secret at its start\. (?!.*signs in)/],
+      [undefined, undefined],
+    ]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [blocks()[0], { ...blocks()[1], secretsRenewed }] }, 200]] })
+      const el = await mount()
+      await openTab(el, 'smtp')
+      const said = q(el, 'config-secrets')?.textContent.replace(/\s+/g, ' ').trim()
+      if (!want) {
+        expect(said).toBeUndefined()
+        continue
+      }
+      expect(said).toMatch(want)
+      expect(said).not.toContain('later')
+      expect(q(el, 'config-secrets-guide').href).toMatch(/SETUP_PRODUCTION\.md#replace-a-secret$/)
     }
   })
 

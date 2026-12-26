@@ -40,13 +40,13 @@ func TestAppConfigurationEnvIsSentOnlyWhereSet(t *testing.T) {
 	}
 }
 
-// The page is told which secrets to replace by their settings' names, and
-// nothing where there are none.
-func TestSecretsToReplaceAreNamed(t *testing.T) {
+// The page is told which secrets the server made anew by their settings'
+// names, and nothing where there are none.
+func TestSecretsRenewedAreNamed(t *testing.T) {
 	got := string(FromAppConfigurationEntitiesToHTTPResponse([]entity.AppConfiguration{
-		{Key: "auth", Value: []byte(`{}`), SecretsToReplace: []string{"apiJwtSecret"}, SecretsReplaced: []string{"mcpJwtSecret"}}, {Key: "smtp", Value: []byte(`{}`)},
+		{Key: "auth", Value: []byte(`{}`), SecretsRenewed: []string{"apiJwtSecret"}}, {Key: "smtp", Value: []byte(`{}`)},
 	}))
-	if strings.Count(got, "secretsToReplace") != 1 || !strings.Contains(got, `"secretsToReplace":["apiJwtSecret"],"secretsReplaced":["mcpJwtSecret"]`) || strings.Count(got, "secretsReplaced") != 1 {
+	if strings.Count(got, "secretsRenewed") != 1 || !strings.Contains(got, `"secretsRenewed":["apiJwtSecret"]`) {
 		t.Errorf("sent %s", got)
 	}
 }

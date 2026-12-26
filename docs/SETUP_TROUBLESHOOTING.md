@@ -137,15 +137,12 @@ docker compose logs agentrq | grep -i "memory\|OOM"
 `docker compose up -d`. `docker restart` and `docker compose restart` do not read
 `.env` again
 
-**Error**: a server that has run before logs `Replace auth.apiJwtSecret` or
-`auth.mcpJwtSecret` at every start
-
-**Solution**: [Replace a secret](SETUP_PRODUCTION.md#replace-a-secret)
-
 ### Everybody Is Signed Out, or Every Agent Stopped
 
 **Cause**: the Api jwt secret, for people, or the Mcp jwt secret, for agents,
-was replaced at `/admin/config`
+was replaced: at `/admin/config`, or by the server at its first start on
+v0.29.0, if it was blank or an example from a guide. The log line then says
+`the server made and stored a new`
 
 **Solution**: [who does what after that](SETUP_PRODUCTION.md#replace-a-secret)
 
