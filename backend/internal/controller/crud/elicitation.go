@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -19,6 +20,8 @@ import (
 // elicitMaxTimeout; that package imports this one). Questions asked before
 // they carried an expiresAt are past their deadline once this has passed.
 const elicitationMaxWait = time.Hour
+
+const errElicitationAnswered err = "the elicitation is answered"
 
 // CloseExpiredElicitation closes a question to the human that is past its
 // deadline, for an answer that found nobody waiting for it.
@@ -41,9 +44,18 @@ func (c *controller) CloseExpiredElicitation(ctx context.Context, req entity.Clo
 		if time.Now().Before(elicitationDeadline(meta, msg.CreatedAt)) {
 			return &entity.CloseExpiredElicitationResponse{}, nil
 		}
-		meta["status"] = "cancel"
-		b, _ := json.Marshal(meta)
-		if err := c.repository.UpdateMessageMetadata(ctx, req.TaskID, msg.ID, b); err != nil {
+		// Looked at again under the lock: an answer may have just come in.
+		_, err := c.repository.MergeMessageMetadata(ctx, req.TaskID, msg.ID, func(held map[string]any) error {
+			if held["status"] != "pending" {
+				return errElicitationAnswered
+			}
+			held["status"] = "cancel"
+			return nil
+		})
+		if errors.Is(err, errElicitationAnswered) {
+			break
+		}
+		if err != nil {
 			return nil, err
 		}
 		c.emitEvent(ctx, entity.CRUDEvent{

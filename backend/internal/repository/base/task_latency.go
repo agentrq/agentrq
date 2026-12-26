@@ -79,7 +79,7 @@ func (r *repository) ListTaskLatencyRollups(ctx context.Context, g tasklatency.G
 	var rows []model.TaskLatencyRollup
 	err := latencyScope(r.conn(ctx).Table(taskLatencyRollupTable[g]), workspaceID, userID).
 		Where("period_start >= ? AND period_start < ?", start, end).
-		Scan(&rows).Error
+		Find(&rows).Error
 	return rows, err
 }
 
@@ -162,7 +162,7 @@ func (r *repository) mergeTaskLatencyRollups(ctx context.Context, from, to strin
 	var src []model.TaskLatencyRollup
 	if err := r.conn(ctx).Table(from).
 		Where("period_start >= ? AND period_start < ?", periodStart, periodEnd).
-		Scan(&src).Error; err != nil {
+		Find(&src).Error; err != nil {
 		return err
 	}
 	stats := map[latencyKey]*tasklatency.Stats{}
@@ -203,7 +203,7 @@ func writeTaskLatencyRollups(db *gorm.DB, table string, rows []model.TaskLatency
 func moveTaskLatencyRollups(tx *gorm.DB, fromID, toID int64) error {
 	for _, table := range []string{hourlyTaskLatencies, dailyTaskLatencies, monthlyTaskLatencies} {
 		var src []model.TaskLatencyRollup
-		if err := tx.Table(table).Where("workspace_id = ?", fromID).Scan(&src).Error; err != nil {
+		if err := tx.Table(table).Where("workspace_id = ?", fromID).Find(&src).Error; err != nil {
 			return err
 		}
 		if len(src) == 0 {
@@ -223,7 +223,7 @@ func moveTaskLatencyRollups(tx *gorm.DB, fromID, toID int64) error {
 		var dst []model.TaskLatencyRollup
 		if err := tx.Table(table).
 			Where("workspace_id = ? AND period_start >= ? AND period_start <= ?", toID, first, last).
-			Scan(&dst).Error; err != nil {
+			Find(&dst).Error; err != nil {
 			return err
 		}
 		for _, row := range dst {

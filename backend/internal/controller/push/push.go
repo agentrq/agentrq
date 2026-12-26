@@ -7,6 +7,7 @@ package push
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -192,6 +193,7 @@ func (c *controller) Start(ctx context.Context) error {
 func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 	ws, err := c.repo.SystemGetWorkspace(ctx, ev.WorkspaceID)
 	if err != nil {
+		unread(err, "workspace", ev.WorkspaceID)
 		return
 	}
 	ownerID := ws.UserID
@@ -203,6 +205,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 	case entity.ResourceTask:
 		t, err := c.repo.SystemGetTask(ctx, ev.ResourceID)
 		if err != nil {
+			unread(err, "task", ev.ResourceID)
 			return
 		}
 		// Only notify the workspace owner when the agent creates/updates a task
@@ -225,6 +228,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 		}
 		m, err := c.repo.SystemGetMessage(ctx, ev.ResourceID)
 		if err != nil {
+			unread(err, "message", ev.ResourceID)
 			return
 		}
 		// Only notify on agent replies, and not on the agent's own telemetry
@@ -237,6 +241,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 		}
 		t, err := c.repo.SystemGetTask(ctx, m.TaskID)
 		if err != nil {
+			unread(err, "task", m.TaskID)
 			return
 		}
 		c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeMessageCreate, replyPayload(c.basePath, workspaceIDStr, t, m))
@@ -255,6 +260,13 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 
 	default:
 		return
+	}
+}
+
+// unread logs a notice a failed read lost. A row that is gone has none.
+func unread(err error, what string, id int64) {
+	if !errors.Is(err, base.ErrNotFound) {
+		zlog.Error().Err(err).Int64("id", id).Msg("[push] failed to get " + what + ": notification not sent")
 	}
 }
 
@@ -364,11 +376,13 @@ func agentAskingPayload(basePath, wsName, workspaceIDStr string, taskID, session
 func (c *controller) sendToUser(ctx context.Context, userID int64, workspaceID, fallbackID int64, eventType string, payload pushPayload) {
 	subs, err := c.repo.ListPushSubscriptionsByUserAndWorkspace(ctx, userID, workspaceID)
 	if err != nil {
+		unread(err, "subscriptions", workspaceID)
 		return
 	}
 	if len(subs) == 0 && fallbackID != 0 && fallbackID != workspaceID {
 		subs, err = c.repo.ListPushSubscriptionsByUserAndWorkspace(ctx, userID, fallbackID)
 		if err != nil {
+			unread(err, "subscriptions", fallbackID)
 			return
 		}
 	}

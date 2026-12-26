@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 	"gorm.io/datatypes"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -119,51 +121,50 @@ func (c Controller) EditMessage(ctx context.Context, taskID, messageID int64, ed
 }
 
 // UpdateMessageMetadata merges metadata into what a message's holds, key by
-// key, and announces the change. The page is sent the task even when it
-// cannot be read again, as it always was.
+// key, and announces the change.
 func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata any) error {
-	existing := make(map[string]any)
-	m, err := c.Repo.SystemGetMessage(ctx, messageID)
-	if err == nil && len(m.Metadata) > 0 {
-		_ = json.Unmarshal(m.Metadata, &existing)
+	b, err := json.Marshal(metadata)
+	if err != nil {
+		return err
 	}
-
-	b, _ := json.Marshal(metadata)
-	card := modelMapper.AddOnCard(b)
-	update := make(map[string]any)
-	_ = json.Unmarshal(b, &update)
-	for k, v := range update {
-		existing[k] = v
+	var update map[string]any
+	if err := json.Unmarshal(b, &update); err != nil {
+		return fmt.Errorf("message metadata is not an object: %w", err)
 	}
-
-	b, _ = json.Marshal(existing)
-	err = c.Repo.UpdateMessageMetadata(ctx, taskID, messageID, b)
-	if err == nil {
-		uid := c.uid()
-		// A card updated in place carries only the card: the text was heard
-		// when written. Another task's message is not this one's to tell.
-		if card != nil && m.TaskID == taskID {
-			c.heard(ctx, model.Task{ID: taskID, UserID: uid, WorkspaceID: c.workspaceID},
-				model.Message{ID: messageID, TaskID: taskID, Sender: m.Sender, ByWorkspaceID: m.ByWorkspaceID, AgentID: m.AgentID, Metadata: card})
-		}
-		latest, _ := c.Repo.GetTask(ctx, c.workspaceID, taskID, uid)
+	m, err := c.Repo.MergeMessageMetadata(ctx, taskID, messageID, func(held map[string]any) error {
+		maps.Copy(held, update)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	uid := c.uid()
+	// A card updated in place carries only the card: the text was heard when
+	// written.
+	if card := modelMapper.AddOnCard(b); card != nil {
+		c.heard(ctx, model.Task{ID: taskID, UserID: uid, WorkspaceID: c.workspaceID},
+			model.Message{ID: messageID, TaskID: taskID, Sender: m.Sender, ByWorkspaceID: m.ByWorkspaceID, AgentID: m.AgentID, Metadata: card})
+	}
+	if latest, err := c.Repo.GetTask(ctx, c.workspaceID, taskID, uid); err != nil {
+		zlog.Warn().Err(err).Int64("taskID", taskID).Msg("[agenttask] failed to get the task: the page is not sent the change")
+	} else {
 		c.publishTask(mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(latest)))
-
-		// Slack and telemetry read it off the CRUD topic.
-		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
-			PubSubID: entity.PubSubTopicCRUD,
-			Event: entity.CRUDEvent{
-				Action:       entity.ActionMessageUpdate,
-				WorkspaceID:  c.workspaceID,
-				UserID:       uid,
-				ResourceType: entity.ResourceMessage,
-				ResourceID:   messageID,
-				Actor:        entity.ActorHuman,
-				Origin:       entity.OriginAPI,
-			},
-		})
 	}
-	return err
+
+	// Slack and telemetry read it off the CRUD topic.
+	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
+		PubSubID: entity.PubSubTopicCRUD,
+		Event: entity.CRUDEvent{
+			Action:       entity.ActionMessageUpdate,
+			WorkspaceID:  c.workspaceID,
+			UserID:       uid,
+			ResourceType: entity.ResourceMessage,
+			ResourceID:   messageID,
+			Actor:        entity.ActorHuman,
+			Origin:       entity.OriginAPI,
+		},
+	})
+	return nil
 }
 
 // isUsageFooter is whether a message's metadata makes it the task's usage

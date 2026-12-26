@@ -157,6 +157,10 @@ area they belong to — while adding a route, or a single API call.
 - **A change writes only the columns it changed, and only to a row still
   there.** Never `Save` a row read earlier: it puts back a switch turned off
   since, and inserts a deleted row again.
+- **No statement a running server makes answers `*`.** A column a newer release adds then fails an
+  older one's cached Postgres statements. GORM names a model's columns
+  (`QueryFields`); `clause.Returning{}`, a `.Scan` without `Select` and
+  `table.*` do not.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.

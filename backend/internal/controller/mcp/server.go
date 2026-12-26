@@ -1111,6 +1111,15 @@ func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID 
 	return allowed
 }
 
+// patchMessage merges metadata into a message's. One that fails leaves its
+// card as it was, and is logged.
+func (ps *WorkspaceServer) patchMessage(ctx context.Context, taskID, msgID int64, metadata map[string]any) {
+	// Not found: the task was deleted, and its card with it.
+	if err := ps.updateMessageMetadata(ctx, taskID, msgID, metadata); err != nil && !errors.Is(err, entity.ErrNotFound) {
+		zlog.Error().Err(err).Int64("taskID", taskID).Int64("messageID", msgID).Msg("failed to update the message's card")
+	}
+}
+
 // closeOutstandingRequests marks a stopped task's approval requests as no
 // longer answerable.
 //
@@ -1131,7 +1140,7 @@ func (ps *WorkspaceServer) closeRequest(ctx context.Context, taskID int64, reque
 	msgID, hasMsg := ps.permissionResponses[requestID]
 	ps.permissionResponsesMu.RUnlock()
 	if hasMsg && ps.updateMessageMetadata != nil {
-		_ = ps.updateMessageMetadata(ctx, taskID, msgID, map[string]any{"status": "cancelled"})
+		ps.patchMessage(ctx, taskID, msgID, map[string]any{"status": "cancelled"})
 	}
 
 	ps.toolCallIDsMu.RLock()
@@ -2227,7 +2236,7 @@ func (ps *WorkspaceServer) askOnCard(ctx context.Context, taskID int64, message 
 			if reaches != nil && !reaches() {
 				metaUpdate[messageMetadataHeld] = true
 			}
-			_ = ps.updateMessageMetadata(context.Background(), taskID, msgID, metaUpdate)
+			ps.patchMessage(context.Background(), taskID, msgID, metaUpdate)
 		}
 		return resp, nil
 	case <-time.After(timeout):
@@ -2273,7 +2282,7 @@ func turnMoving(ctx context.Context) bool {
 // status: "cancel", or "accept" when the agent completed it by itself.
 func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 	if msgID != 0 && ps.updateMessageMetadata != nil {
-		_ = ps.updateMessageMetadata(context.Background(), taskID, msgID, map[string]any{"status": status})
+		ps.patchMessage(context.Background(), taskID, msgID, map[string]any{"status": status})
 	}
 }
 
@@ -3135,7 +3144,7 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 			if decidedBy != "" {
 				update["decidedBy"] = decidedBy
 			}
-			_ = ps.updateMessageMetadata(ctx, taskID, msgID, update)
+			ps.patchMessage(ctx, taskID, msgID, update)
 		}
 	}
 

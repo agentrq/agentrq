@@ -33,7 +33,7 @@ func TestHandleMCPPermissionAnswersTheRequestOfItsButton(t *testing.T) {
 					{ID: 3, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "acp1"})},
 					{ID: 4, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": requestID})},
 				}, nil)
-				f.repo.EXPECT().UpdateMessageMetadata(gomock.Any(), int64(9), int64(4), gomock.Any()).Return(nil)
+				f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(4), gomock.Any()).Return(model.Message{}, nil)
 				mcp := &mockMCP{}
 				c := f.controller()
 				c.mcp = mcp

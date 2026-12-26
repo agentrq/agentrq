@@ -42,10 +42,7 @@ func TestCloseExpiredElicitation_ClosesAQuestionPastItsDeadline(t *testing.T) {
 			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil).Times(2)
 
 			var written map[string]any
-			e.repo.EXPECT().UpdateMessageMetadata(gomock.Any(), int64(10), int64(500), gomock.Any()).
-				DoAndReturn(func(ctx context.Context, taskID, messageID int64, metadata []byte) error {
-					return json.Unmarshal(metadata, &written)
-				})
+			e.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(10), int64(500), gomock.Any()).DoAndReturn(mergesOver(msg, &written))
 
 			lines := auditLines(t)
 			rs, err := e.controller.CloseExpiredElicitation(context.Background(), closeRequest())
@@ -63,6 +60,36 @@ func TestCloseExpiredElicitation_ClosesAQuestionPastItsDeadline(t *testing.T) {
 				t.Errorf("unexpected metadata written: %+v", written)
 			}
 		})
+	}
+}
+
+// mergesOver is MergeMessageMetadata over a stored message, keeping what
+// would be written.
+func mergesOver(stored model.Message, written *map[string]any) func(context.Context, int64, int64, func(map[string]any) error) (model.Message, error) {
+	return func(_ context.Context, _, _ int64, change func(map[string]any) error) (model.Message, error) {
+		held := map[string]any{}
+		if err := json.Unmarshal(stored.Metadata, &held); err != nil {
+			return model.Message{}, err
+		}
+		if err := change(held); err != nil {
+			return model.Message{}, err
+		}
+		*written = held
+		return stored, nil
+	}
+}
+
+// An answer that came in after the task was read is not written over.
+func TestCloseExpiredElicitation_AnsweredMeanwhile(t *testing.T) {
+	asked := elicitationMessage(500, time.Now().Add(-2*time.Hour), map[string]any{"requestId": "req-1", "status": "pending"})
+	answered := elicitationMessage(500, asked.CreatedAt, map[string]any{"requestId": "req-1", "status": "accept"})
+	e := newTestController(t)
+	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, Messages: []model.Message{asked}}, nil)
+	var written map[string]any
+	e.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(10), int64(500), gomock.Any()).DoAndReturn(mergesOver(answered, &written))
+	rs, err := e.controller.CloseExpiredElicitation(context.Background(), closeRequest())
+	if err != nil || rs.Closed || written != nil {
+		t.Fatalf("closed %+v, wrote %v: %v; want the answer left", rs, written, err)
 	}
 }
 
@@ -110,7 +137,7 @@ func TestCloseExpiredElicitation_Errors(t *testing.T) {
 	t.Run("metadata write fails", func(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
-		e.repo.EXPECT().UpdateMessageMetadata(gomock.Any(), int64(10), int64(500), gomock.Any()).Return(errors.New("database unavailable"))
+		e.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(10), int64(500), gomock.Any()).Return(model.Message{}, errors.New("database unavailable"))
 		if _, err := e.controller.CloseExpiredElicitation(context.Background(), closeRequest()); err == nil {
 			t.Fatal("expected an error")
 		}
@@ -119,7 +146,7 @@ func TestCloseExpiredElicitation_Errors(t *testing.T) {
 		e := newTestController(t)
 		gomock.InOrder(
 			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil),
-			e.repo.EXPECT().UpdateMessageMetadata(gomock.Any(), int64(10), int64(500), gomock.Any()).Return(nil),
+			e.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(10), int64(500), gomock.Any()).Return(model.Message{}, nil),
 			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{}, errors.New("database unavailable")),
 		)
 		if _, err := e.controller.CloseExpiredElicitation(context.Background(), closeRequest()); err == nil {

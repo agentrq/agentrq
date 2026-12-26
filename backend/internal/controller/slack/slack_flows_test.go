@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -441,11 +442,10 @@ func TestOnMessageCreatedPostsButtonsForAPendingPermissionRequest(t *testing.T) 
 	f.expectThreadAndLink(t)
 	f.slack.replyTS = []string{"2.1", "2.2"}
 
+	// Answered since the event was read: only the coordinates are added.
 	var saved map[string]any
-	f.repo.EXPECT().UpdateMessageMetadata(gomock.Any(), int64(9), int64(1), gomock.Any()).
-		DoAndReturn(func(_ context.Context, _, _ int64, b []byte) error {
-			return json.Unmarshal(b, &saved)
-		})
+	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(1), gomock.Any()).
+		DoAndReturn(mergesCard(map[string]any{"requestId": "R1", "status": "allow"}, &saved, nil))
 
 	msg := entity.Message{ID: 1, Sender: "agent", Text: "may I?", Metadata: map[string]any{
 		"type": "permission_request", "status": "pending", "requestId": "R1", "tool": "bash", "args": "ls -la",
@@ -461,8 +461,30 @@ func TestOnMessageCreatedPostsButtonsForAPendingPermissionRequest(t *testing.T) 
 	if !strings.Contains(f.slack.replies[1], "bash ls -la") || !strings.Contains(f.slack.replies[1], allow) {
 		t.Errorf("buttons = %q", f.slack.replies[1])
 	}
-	if saved["slack_channel_id"] != "C1" || saved["slack_message_ts"] != "2.2" || saved["requestId"] != "R1" {
+	if saved["slack_channel_id"] != "C1" || saved["slack_message_ts"] != "2.2" || saved["requestId"] != "R1" || saved["status"] != "allow" {
 		t.Errorf("saved metadata = %v, want the buttons' coordinates added", saved)
+	}
+}
+
+// A request answered on the web before the buttons' coordinates were saved
+// had no buttons to replace then, so they are replaced now.
+func TestOnMessageCreatedReplacesButtonsAnsweredMeanwhile(t *testing.T) {
+	f := newFlowFixture(t)
+	f.expectThreadAndLink(t)
+	f.slack.replyTS = []string{"2.1", "2.2"}
+	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(1), gomock.Any()).Return(model.Message{Metadata: metaJSON(map[string]any{
+		"type": "permission_request", "status": "deny", "slack_channel_id": "C1", "slack_message_ts": "2.2",
+	})}, nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+
+	msg := entity.Message{ID: 1, Sender: "agent", Text: "may I?", Metadata: map[string]any{
+		"type": "permission_request", "status": "pending", "requestId": "R1",
+	}}
+	if err := f.controller().OnMessageCreated(context.Background(), msg, entity.Task{ID: 9, WorkspaceID: 42}); err != nil {
+		t.Fatalf("OnMessageCreated: %v", err)
+	}
+	if len(f.slack.updates) != 1 || !strings.HasPrefix(f.slack.updates[0], "C1/2.2 ❌ Denied") {
+		t.Errorf("updates = %v", f.slack.updates)
 	}
 }
 
@@ -482,11 +504,8 @@ func TestOnMessageCreatedSavesCoordinatesForNonMapMetadata(t *testing.T) {
 	f.slack.replyTS = []string{"2.1", "2.2"}
 
 	var saved map[string]any
-	f.repo.EXPECT().UpdateMessageMetadata(gomock.Any(), int64(9), int64(1), gomock.Any()).
-		DoAndReturn(func(_ context.Context, _, _ int64, b []byte) error {
-			_ = json.Unmarshal(b, &saved)
-			return errors.New("database unavailable") // only logged
-		})
+	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(1), gomock.Any()).
+		DoAndReturn(mergesCard(nil, &saved, errors.New("database unavailable"))) // only logged
 
 	msg := entity.Message{ID: 1, Sender: "agent", Metadata: structMetadata{
 		Type: "permission_request", Status: "pending", RequestID: "R2", ToolName: "edit", Desc: "main.go",
@@ -1348,6 +1367,22 @@ func (f *flowFixture) expectPermissionLookups(t *testing.T, messages []model.Mes
 	f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(messages, listErr)
 }
 
+// mergesCard is MergeMessageMetadata over the stored card, keeping what would
+// be written and answering err.
+func mergesCard(stored map[string]any, saved *map[string]any, err error) func(context.Context, int64, int64, func(map[string]any) error) (model.Message, error) {
+	return func(_ context.Context, _, _ int64, change func(map[string]any) error) (model.Message, error) {
+		card := maps.Clone(stored)
+		if card == nil {
+			card = map[string]any{}
+		}
+		if cerr := change(card); cerr != nil {
+			return model.Message{}, cerr
+		}
+		*saved = card
+		return model.Message{}, err
+	}
+}
+
 func metaJSON(m map[string]any) datatypes.JSON {
 	b, _ := json.Marshal(m)
 	return datatypes.JSON(b)
@@ -1364,12 +1399,28 @@ func TestHandleMCPPermissionMarksTheCamelCaseRequest(t *testing.T) {
 		{ID: 4, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "R1"})},
 		{ID: 5, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "R1"})},
 	}, nil)
-	f.repo.EXPECT().UpdateMessageMetadata(gomock.Any(), int64(9), int64(5), gomock.Any()).Return(nil)
+	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(5), gomock.Any()).Return(model.Message{}, nil)
 
 	if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "deny")); err != nil {
 		t.Fatalf("HandleMCPPermission: %v", err)
 	}
 	if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 ❌ Denied by <@U_REVIEWER>" {
+		t.Errorf("updates = %v", f.slack.updates)
+	}
+}
+
+// A card that cannot be marked leaves the decision made and Slack told.
+func TestHandleMCPPermissionCardNotMarked(t *testing.T) {
+	f := newFlowFixture(t)
+	f.expectPermissionLookups(t, []model.Message{
+		{ID: 4, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "R1"})},
+	}, nil)
+	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(4), gomock.Any()).Return(model.Message{}, errors.New("database unavailable"))
+
+	if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow")); err != nil {
+		t.Fatalf("HandleMCPPermission: %v", err)
+	}
+	if len(f.slack.updates) != 1 {
 		t.Errorf("updates = %v", f.slack.updates)
 	}
 }

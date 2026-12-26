@@ -193,7 +193,11 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 	}
 
 	// 1. Get all task and message attachment IDs directly from DB
-	attachments, _ := c.repository.GetWorkspaceAttachments(ctx, req.ID)
+	// Unread, the delete would leave their files behind for good.
+	attachments, err := c.repository.GetWorkspaceAttachments(ctx, req.ID)
+	if err != nil {
+		return err
+	}
 
 	// 2. Delete from DB (repository handles cascaded DB delete)
 	if err := c.repository.DeleteWorkspace(ctx, req.ID, uid); err != nil {
