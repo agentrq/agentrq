@@ -735,9 +735,9 @@ async function onMarkdownLinkActivate(event) {
   // the session is; it then opens as any link to the app does.
   if (!platformStore.isDesktop && rehomeServerLink(event, serverOrigins.value)) return
 
-  // A full link to this server's Pano doc or task opens in the app: the
-  // browser it would leave for has no session, and shows the sign-in page.
-  const appPath = platformStore.isDesktop ? serverLinkFromEvent(event, serverOrigins.value) : ''
+  // A full link to a page of this server opens in the app: the side panel and
+  // the browser have no session, and show the sign-in page.
+  const appPath = platformStore.isDesktop ? serverLinkFromEvent(event, serverOrigins.value, router) : ''
   if (appPath) {
     event.preventDefault()
     router.push(appPath)

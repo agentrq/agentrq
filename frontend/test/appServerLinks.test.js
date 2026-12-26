@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * In the desktop app a full link to the server's own Pano doc opens in the
- * app, not the browser, which has no session and shows the sign-in page.
+ * In the desktop app a full link to a page of the server opens in the app, not
+ * beside it, where there is no session and the sign-in page shows.
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -13,7 +13,8 @@ import { createPinia } from 'pinia'
 import { usePlatformStore } from '../src/stores/platformStore'
 
 const route = vi.hoisted(() => ({ params: { id: 'w1' }, path: '/workspaces/w1', fullPath: '/workspaces/w1', query: {}, meta: {}, matched: [] }))
-const router = vi.hoisted(() => ({ push: vi.fn(), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route }, options: { history: { location: '/' } } }))
+// Pages of the app, and an add-on's: anything else matches no route.
+const router = vi.hoisted(() => ({ push: vi.fn(), resolve: (to) => ({ matched: /^\/(pano|teams)\//.test(to) ? [{}] : [] }), replace: () => {}, afterEach: () => {}, beforeEach: () => {}, currentRoute: { value: route }, options: { history: { location: '/' } } }))
 vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => router,
@@ -78,6 +79,13 @@ describe('a full link to the server in the desktop app', () => {
     await mount('desktop', async () => 'https://app.agentrq.com')
     expect(clickMessageLink('https://app.agentrq.com/pano/abc')).toBe(true)
     expect(router.push).toHaveBeenCalledWith('/pano/abc')
+  })
+
+  it('opens an add-on\'s page, such as a team\'s project, in the app', async () => {
+    await mount('desktop', async () => 'https://app.agentrq.com')
+    expect(clickMessageLink('https://app.agentrq.com/teams/tm1/projects/p1?tab=issues')).toBe(true)
+    expect(router.push).toHaveBeenCalledWith('/teams/tm1/projects/p1?tab=issues')
+    expect(sidePanel.open).not.toHaveBeenCalled()
   })
 
   it('opens it beside the app, as before, while the server\'s address is unknown', async () => {

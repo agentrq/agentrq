@@ -112,8 +112,9 @@ afterEach(() => { document.body.innerHTML = '' })
 
 describe('serverLinkFromEvent at every origin', () => {
   it('opens a doc at the origin with no region in the app', () => {
-    expect(serverLinkFromEvent(click(link('https://app.example.com/pano/d1')), BOTH)).toBe('/pano/d1')
-    expect(serverLinkFromEvent(click(link('https://app.example.com/pano/d1')), [])).toBe('')
+    const router = { resolve: () => ({ matched: [{}] }) }
+    expect(serverLinkFromEvent(click(link('https://app.example.com/pano/d1')), BOTH, router)).toBe('/pano/d1')
+    expect(serverLinkFromEvent(click(link('https://app.example.com/pano/d1')), [], router)).toBe('')
   })
 })
 

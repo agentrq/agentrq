@@ -175,7 +175,10 @@ agentrq-tauri://workflows
 
 Useful in a Slack message, a calendar invite, or a script.
 
-**Web links.** A web link in a task or a message — a URL an agent put there —
+**Links to AgentRQ.** A full link to a page of your own server, such as a task,
+a Pano doc or a project, opens that page in the app.
+
+**Web links.** Any other web link in a task or a message — a URL an agent put there —
 opens in the side panel, next to the task it came from. Hold `Cmd` (macOS) or
 `Ctrl` while clicking, or middle-click, to open it in your own browser instead,
 where your extensions, bookmarks and signed-in tabs already are; the links the
