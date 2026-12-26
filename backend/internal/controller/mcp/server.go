@@ -185,7 +185,7 @@ type WorkspaceServer struct {
 	// step for an answer to that card.
 	takingMu              sync.Mutex
 	verdictsInFlightMu    sync.Mutex
-	verdictsInFlight      map[string]struct{} // requestID -> a verdict being delivered
+	verdictsInFlight      map[string]chan struct{} // requestID -> a verdict being delivered, closed once it is done
 	undeliveredVerdictsMu sync.RWMutex
 	undeliveredVerdicts   map[string]string // requestID -> verdict the agent never received
 	toolCallIDsMu         sync.RWMutex
@@ -2945,8 +2945,12 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 	// switched on can race, and both getting through answers the agent twice
 	// and leaves the card saying whichever wrote last. The second finds the
 	// request gone once the first has answered it.
-	if !ps.claimVerdict(requestID) {
-		return fmt.Errorf("request already being answered (expired): %s", requestID)
+	for !ps.claimVerdict(requestID) {
+		if origin != verdictReplayed {
+			return fmt.Errorf("request already being answered (expired): %s", requestID)
+		}
+		// For an agent that came back, and nobody replays it a second time.
+		ps.awaitVerdict(requestID)
 	}
 	defer ps.releaseVerdict(requestID)
 
@@ -2960,12 +2964,15 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 
 	// An answer already given and not delivered yet stands: neither allow-all
 	// nor an extension may turn a person's deny into an allow.
-	if origin == verdictAutomatic || origin == verdictFromExtension {
+	if origin != verdictFromHuman {
 		ps.undeliveredVerdictsMu.RLock()
-		_, answered := ps.undeliveredVerdicts[requestID]
+		kept, answered := ps.undeliveredVerdicts[requestID]
 		ps.undeliveredVerdictsMu.RUnlock()
-		if answered {
+		if answered && origin != verdictReplayed {
 			return fmt.Errorf("request already answered: %s", requestID)
+		}
+		if answered {
+			behavior = kept // maybe a newer one than the caller read
 		}
 	}
 
@@ -3137,16 +3144,28 @@ func (ps *WorkspaceServer) claimVerdict(requestID string) bool {
 		return false
 	}
 	if ps.verdictsInFlight == nil {
-		ps.verdictsInFlight = make(map[string]struct{})
+		ps.verdictsInFlight = make(map[string]chan struct{})
 	}
-	ps.verdictsInFlight[requestID] = struct{}{}
+	ps.verdictsInFlight[requestID] = make(chan struct{})
 	return true
 }
 
 func (ps *WorkspaceServer) releaseVerdict(requestID string) {
 	ps.verdictsInFlightMu.Lock()
 	defer ps.verdictsInFlightMu.Unlock()
+	close(ps.verdictsInFlight[requestID])
 	delete(ps.verdictsInFlight, requestID)
+}
+
+// awaitVerdict waits for a verdict being delivered for a request, if any. What
+// it leaves is then there to see: the request forgotten, or its verdict held.
+func (ps *WorkspaceServer) awaitVerdict(requestID string) {
+	ps.verdictsInFlightMu.Lock()
+	done := ps.verdictsInFlight[requestID]
+	ps.verdictsInFlightMu.Unlock()
+	if done != nil {
+		<-done
+	}
 }
 
 // recheckAllowAll answers a request whose card was just posted, when allow-all
@@ -3229,6 +3248,15 @@ func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
 // dropped connection the client keeps its session id, so it never asks
 // again, and without this it would wait on the answer forever.
 func (ps *WorkspaceServer) deliverHeldVerdicts(ctx context.Context, sessID string) {
+	// One being delivered may have missed the stream and not be held yet.
+	ps.verdictsInFlightMu.Lock()
+	inFlight := slices.Collect(maps.Keys(ps.verdictsInFlight))
+	ps.verdictsInFlightMu.Unlock()
+	for _, requestID := range inFlight {
+		if ps.askedBy(requestID) == sessID {
+			ps.awaitVerdict(requestID)
+		}
+	}
 	ps.undeliveredVerdictsMu.RLock()
 	held := maps.Clone(ps.undeliveredVerdicts)
 	ps.undeliveredVerdictsMu.RUnlock()
@@ -3304,11 +3332,7 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 	// or a rule answered for them. Both mean this re-send is the same request
 	// arriving again, not a new one — and deciding it again would report a
 	// second approval and write a second tool_calls row for one tool call.
-	ps.permissionResponsesMu.RLock()
-	_, alreadyAsked := ps.permissionResponses[p.RequestID]
-	ps.permissionResponsesMu.RUnlock()
-	autoDecided := ps.wasAutoDecided(p.RequestID)
-	if !alreadyAsked && !autoDecided {
+	if !ps.decidedOrAsked(p.RequestID) {
 		return false
 	}
 
@@ -3319,6 +3343,14 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 	ps.requestParamsMu.Lock()
 	ps.requestParams[p.RequestID] = &p
 	ps.requestParamsMu.Unlock()
+
+	// A verdict on its way may be going to the connection the agent left. It is
+	// waited for: one that failed is held by then, to be given here, and after
+	// one that was taken there, by nobody, this is a request like any new one.
+	ps.awaitVerdict(p.RequestID)
+	if !ps.decidedOrAsked(p.RequestID) {
+		return false
+	}
 
 	zlog.Info().Str("request_id", p.RequestID).Str("session_id", sessionID).
 		Msg("permission request re-sent from a new session; re-binding rather than asking again")
@@ -3331,7 +3363,7 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 	// agent never saw that answer — so it is answered again rather than left
 	// holding the question. Recognising the re-send without answering it would
 	// trade a double count for a stalled agent.
-	if !waiting && autoDecided {
+	if !waiting && ps.wasAutoDecided(p.RequestID) {
 		behavior, waiting = "allow", true
 	}
 
@@ -3342,10 +3374,19 @@ func (ps *WorkspaceServer) rebindPermissionRequest(
 		zlog.Info().Str("request_id", p.RequestID).Str("behavior", behavior).
 			Msg("delivering the verdict the agent missed while it was away")
 		// verdictReplayed: this decision was counted when it was first made.
-		_ = ps.sendVerdict(ctx, taskID, p.RequestID, behavior, verdictReplayed, "")
+		_ = ps.sendVerdict(context.WithoutCancel(ctx), taskID, p.RequestID, behavior, verdictReplayed, "")
 	}
 
 	return true
+}
+
+// decidedOrAsked reports whether a request is known: a person was asked about
+// it, or a rule allowed it.
+func (ps *WorkspaceServer) decidedOrAsked(requestID string) bool {
+	ps.permissionResponsesMu.RLock()
+	_, asked := ps.permissionResponses[requestID]
+	ps.permissionResponsesMu.RUnlock()
+	return asked || ps.wasAutoDecided(requestID)
 }
 
 func (ps *WorkspaceServer) HandleCustomNotification(ctx context.Context, sessionID string, data []byte) {
