@@ -732,7 +732,18 @@ func TestAPersonKeptOutLosesWhatTheyHaveOpen(t *testing.T) {
 		return func() error { _, _, err := ws.ReadMessage(); return err }
 	}
 
-	dial("/daemon/connect", http.Header{"Authorization": {"Bearer " + daemon}})
+	// The dial returns before the server has registered the machine, and a
+	// terminal is refused until it has. A pong comes only afterwards.
+	agentrqd := dial("/daemon/connect", http.Header{"Authorization": {"Bearer " + daemon}})
+	registered := make(chan struct{})
+	agentrqd.SetPongHandler(func(string) error { close(registered); return nil })
+	ended(reads(agentrqd))
+	s.must(agentrqd.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)))
+	select {
+	case <-registered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server never registered the machine")
+	}
 	terminal := "/sessions/" + b62(sessionID) + "/terminal"
 	stream := func(path string) <-chan struct{} {
 		t.Helper()
