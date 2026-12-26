@@ -15,6 +15,11 @@ type (
 	AppConfiguration struct {
 		Key   string          `json:"key"`
 		Value json.RawMessage `json:"value"`
+		// Revision names the block as it is stored: a save sends it back.
+		Revision string `json:"revision,omitempty"`
+		// TakenOver are the settings an add-on the server runs with has
+		// taken over.
+		TakenOver []string `json:"takenOver,omitempty"`
 		// Env is the block's settings set in env vars, which a save can't
 		// change; absent for most blocks.
 		Env map[string]any `json:"env,omitempty"`
@@ -42,6 +47,12 @@ type (
 		LicenseURL     string `json:"licenseUrl,omitempty"`
 		LicenseEmail   string `json:"licenseEmail,omitempty"`
 		LicenseSubject string `json:"licenseSubject,omitempty"`
+		// EnabledEnv is the env var that turned the add-on on when the server
+		// started, whatever the block's enabled says: no save changes it.
+		EnabledEnv string `json:"enabledEnv,omitempty"`
+		// OffReason is why the server runs without the add-on although it is
+		// turned on.
+		OffReason string `json:"offReason,omitempty"`
 	}
 
 	ListAppConfigurationsResponse struct {
@@ -50,6 +61,8 @@ type (
 
 	UpdateAppConfigurationRequest struct {
 		Value json.RawMessage `json:"value"`
+		// Revision, if set, refuses the save once the block has another.
+		Revision string `json:"revision"`
 		// Reason is why, in at most 255 characters.
 		Reason string `json:"reason"`
 	}

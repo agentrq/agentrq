@@ -14,6 +14,11 @@ import (
 type AppConfiguration struct {
 	Key   string
 	Value json.RawMessage
+	// TakenOver are the block's settings that an add-on the server runs with
+	// has taken over, a dot between a path's parts.
+	TakenOver []string
+	// Revision names the block as it is stored, new at every change.
+	Revision string
 	// Changes are the settings an update changed, before and after, with
 	// secrets masked: for the audit trail, never sent to the page.
 	Changes json.RawMessage
@@ -42,15 +47,23 @@ type AppConfigurationAddOn struct {
 	LicenseURL     string
 	LicenseEmail   string
 	LicenseSubject string
+	// EnabledEnv is the env var that turned the add-on on when the server
+	// started, whatever the block's enabled says; empty when none did.
+	EnabledEnv string
+	// OffReason is why the server runs without the add-on although it is
+	// turned on, such as a license that does not cover it; empty otherwise.
+	OffReason string
 }
 
 // UpdateAppConfigurationRequest replaces the block Key with Value, a JSON
-// object, for AdminID, who gives the Reason.
+// object, for AdminID, who gives the Reason. Revision, if set, is the one the
+// change was made to: another by now refuses it.
 type UpdateAppConfigurationRequest struct {
-	Key     string
-	Value   json.RawMessage
-	Reason  string
-	AdminID int64
+	Key      string
+	Value    json.RawMessage
+	Revision string
+	Reason   string
+	AdminID  int64
 }
 
 // AppConfigurationHistories are the versions of the config that were

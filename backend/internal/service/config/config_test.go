@@ -7,6 +7,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -114,8 +115,8 @@ database:
 		if s.AppShortName() != "agentrq" {
 			t.Errorf("AppShortName mismatch: %s", s.AppShortName())
 		}
-		if s.Version() != "v0.28.7" {
-			t.Errorf("Expected version v0.28.7, got %s", s.Version())
+		if s.Version() != "v0.28.8" {
+			t.Errorf("Expected version v0.28.8, got %s", s.Version())
 		}
 		if Release() != strings.TrimPrefix(s.Version(), "v") {
 			t.Errorf("Release() = %s, want %s without its v", Release(), s.Version())
@@ -336,5 +337,71 @@ func TestRunningNamesTheProReleaseWhenLicensed(t *testing.T) {
 		if got := Running("v0.28.0", tc.licensed); got != tc.want {
 			t.Errorf("pro %q, licensed %v: %s, want %s", tc.pro, tc.licensed, got, tc.want)
 		}
+	}
+}
+
+func TestEnvSwitch(t *testing.T) {
+	const name = "AGENTRQ_TEST_SWITCH"
+	if on, err := EnvSwitch(name); on || err != nil {
+		t.Errorf("unset: %v, %v", on, err)
+	}
+	for val, want := range map[string]bool{"": false, " ": false, "true": true, "TRUE": true, "1": true, `"true"`: true, " true ": true, "false": false, "0": false} {
+		t.Setenv(name, val)
+		if on, err := EnvSwitch(name); on != want || err != nil {
+			t.Errorf("%q: %v, %v", val, on, err)
+		}
+	}
+	t.Setenv(name, "hunter2")
+	if on, err := EnvSwitch(name); on || err != ErrNotTrueOrFalse {
+		t.Errorf("unreadable: %v, %v", on, err)
+	}
+}
+
+// A secret from an env var is the text it was written as, while a number yaml
+// reads exactly stays one, and other settings are typed as before.
+func TestASecretFromEnvKeepsItsText(t *testing.T) {
+	t.Setenv("T_LONG", "123456789012345678901234567890")
+	t.Setenv("T_ZEROS", "0012345")
+	t.Setenv("T_EXACT", "5")
+	t.Setenv("T_NULL", "null")
+	t.Setenv("T_ON", "True")
+	t.Setenv("T_EMPTY", "")
+	s, err := NewFS(fstest.MapFS{
+		"_config/base.yaml": {Data: []byte(`
+b:
+  clientSecret: ${T_ZEROS}
+  apiKey: ${T_LONG}
+  maxTokens: ${T_EXACT}
+  password: ${T_EMPTY}
+  key: ${T_NULL}
+  tokenLogin: ${T_ON}
+  tokens:
+    - ${T_ZEROS}
+    - id: a
+      value: ${T_LONG}
+  secret:
+    inner: ${T_ZEROS}
+  tokenUrl: ${T_ZEROS}
+  list:
+    - token: ${T_ZEROS}
+      port: ${T_ZEROS}
+`)},
+		"_config/development.yaml": {Data: nil},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]any{}
+	if err := s.Populate("b", &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"clientSecret": "0012345", "apiKey": "123456789012345678901234567890", "maxTokens": 5, "password": nil, "key": nil, "tokenLogin": true,
+		"tokens": []any{"0012345", map[string]any{"id": "a", "value": "123456789012345678901234567890"}},
+		"secret": map[string]any{"inner": 5349}, "tokenUrl": 5349,
+		"list": []any{map[string]any{"token": "0012345", "port": 5349}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %#v\nwant %#v", got, want)
 	}
 }

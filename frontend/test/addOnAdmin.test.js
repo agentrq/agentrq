@@ -17,6 +17,7 @@ vi.mock('vue-router', () => ({
 vi.mock('../addons/index.js', async () => ({ default: [(await import('./addOnFixture.js')).boards] }))
 
 import AdminConfigView from '../src/views/AdminConfigView.vue'
+import { boards as fixture } from './addOnFixture.js'
 import { CONFIG_HELP } from '../src/utils/adminConfigHelp'
 import { giveReason } from './configReason'
 
@@ -60,6 +61,107 @@ async function type(input, value) {
   input.dispatchEvent(new Event('input'))
   await nextTick()
 }
+
+describe('settings an add-on took over', () => {
+  it('are edited as the server\'s own: a list block by block, with callback URLs and help', async () => {
+    const provider = { id: 'okta', name: 'Okta', clientId: 'cid', clientSecret: '••••••••', scopes: ['openid'] }
+    const value = { enabled: true, google: { clientId: 'g', clientSecret: '••••••••' }, providers: [provider], names: ['a', 'b'] }
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value }] }, 200]],
+      [`PUT ${CONFIGS}/boards`]: [[{ key: 'boards', value }, 200]],
+    })
+    const el = await mount()
+    expect(qa(el, 'config-callback-url').map((u) => u.querySelector('code').textContent.replace(/^https?:\/\/[^/]+/, '')).sort())
+      .toEqual(['/api/v1/auth/google/callback', '/api/v1/auth/oauth2/okta/callback'])
+    // Its own help first, then the server's.
+    expect(el.textContent).toContain('The boards\' own client.')
+    expect(el.textContent).toContain(CONFIG_HELP['auth.oauth2Providers.id'])
+    // Any other list is still comma separated.
+    expect(q(el, 'config-boards.names').value).toBe('a, b')
+    await type(q(el, 'config-boards.providers.0.name'), 'Okta EU')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    expect(JSON.parse(seen.find((s) => s.init.method === 'PUT').init.body).value).toEqual({ ...value, providers: [{ ...provider, name: 'Okta EU' }] })
+  })
+})
+
+describe('an add-on an env var turned on', () => {
+  const value = { enabled: false, maxPerTeam: 10 }
+  const addon = { name: 'boards', enabledEnv: 'AGENTRQ_BOARDS_ENABLED' }
+
+  it('is shown on, by the variable, and its switch can\'t be changed', async () => {
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value, addon }] }, 200]],
+      [`PUT ${CONFIGS}/boards`]: [[{ key: 'boards', value: { ...value, maxPerTeam: 5 }, addon }, 200]],
+    })
+    const el = await mount()
+    const enabled = () => q(el, 'config-boards.enabled')
+    expect([enabled().getAttribute('aria-checked'), enabled().disabled]).toEqual(['true', true])
+    expect(q(el, 'config-by-env').textContent).toBe('Set by AGENTRQ_BOARDS_ENABLED')
+    expect(enabled().getAttribute('aria-describedby').split(' ').at(-1)).toBe(q(el, 'config-by-env').id)
+    expect(q(el, 'config-addon-env').textContent).toContain('Turned on by AGENTRQ_BOARDS_ENABLED in the server\'s environment')
+    expect(q(el, 'config-addon-env').textContent).toContain('Without the variable it is off')
+    // On, so its settings apply now.
+    expect(q(el, 'config-sections-off')).toBeNull()
+    enabled().click()
+    await nextTick()
+    expect(q(el, 'config-save').disabled).toBe(true)
+
+    // Any other setting is saved, beside enabled as it is stored.
+    await type(q(el, 'config-boards.maxPerTeam'), '5')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    expect(JSON.parse(seen.at(-1).init.body).value).toEqual({ enabled: false, maxPerTeam: 5 })
+    expect(enabled().getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('reads the switch\'s help out too, where it has one', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'smtp', value: { enabled: false }, addon }] }, 200]] })
+    const el = await mount()
+    const described = q(el, 'config-smtp.enabled').getAttribute('aria-describedby').split(' ')
+    expect(described.map((id) => el.querySelector(`[id="${id}"]`).textContent)).toEqual([CONFIG_HELP['smtp.enabled'], 'Set by AGENTRQ_BOARDS_ENABLED'])
+  })
+
+  it('says it stays on without the variable when it is saved on', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value: { enabled: true }, addon }] }, 200]] })
+    expect(q(await mount(), 'config-addon-env').textContent).toContain('Without the variable it is on')
+  })
+
+  it('is nothing the page says of one an admin turns on', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value, addon: { name: 'boards' } }] }, 200]] })
+    const el = await mount()
+    expect([q(el, 'config-addon-env'), q(el, 'config-by-env'), q(el, 'config-addon-off')]).toEqual([null, null, null])
+    expect(q(el, 'config-boards.enabled').disabled).toBe(false)
+  })
+})
+
+describe('an add-on the server could not run', () => {
+  it('says why', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value: { enabled: true }, addon: { name: 'boards', offReason: 'the server runs as agplv3: not licensed' } }] }, 200]] })
+    const text = q(await mount(), 'config-addon-off').textContent
+    expect(text).toContain('This add-on is not running.')
+    expect(text).toContain('could not run: the server runs as agplv3: not licensed. The server tries it again')
+  })
+})
+
+describe('the sign-in notice in a section an add-on gives the auth block', () => {
+  afterEach(() => delete fixture.adminConfig.sections.auth)
+
+  it('leaves out a provider taken over', async () => {
+    fixture.adminConfig.sections.auth = { sections: [{ title: 'Sign-in', help: 'Who signs people in.', keys: ['google'] }] }
+    for (const [takenOver, notices] of [[undefined, 1], [['google'], 0]]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'auth', value: { google: { clientId: 'g' } }, takenOver }] }, 200]] })
+      const el = await mount()
+      q(el, 'config-tab-auth').click()
+      await nextTick()
+      expect([takenOver, qa(el, 'config-section').length, qa(el, 'config-sign-in-moves').length]).toEqual([takenOver, 1, notices])
+      apps.splice(0).forEach((app) => app.unmount())
+      document.body.innerHTML = ''
+    }
+  })
+})
 
 describe('an add-on\'s config block', () => {
   const boards = { enabled: true, maxFuture: 1, maxPerTeam: 10, maxCardsPerBoard: 500, maxListsPerBoard: 20 }

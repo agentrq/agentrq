@@ -40,6 +40,11 @@ versions, each with when, by which admin and why it was replaced. The **History*
 tab lists them and rolls one back, which is a new version itself and also takes
 effect at the next restart. A script that saves a block sends the reason too:
 `PUT /admin/v1/configurations/<block>` with `{"value": {...}, "reason": "..."}`.
+Add the block's `revision` from `GET /admin/v1/configurations` to have the save
+refused if the block has changed since. Without it, a setting an add-on took
+over can't change a client beside a secret sent back masked or left out. A
+setting the server never had is ignored; a change to one a release dropped is
+refused.
 
 These stay in env vars and are never stored: the database (`AGENTRQ_POSTGRES_*`,
 `AGENTRQ_SQLITE_*`), the node id (`AGENTRQ_NODE_ID`), the server's own region
@@ -379,6 +384,35 @@ any domain that is not on the internet.
   names the region's address.
 - **Agents** are given their region's MCP URLs when they are started from a
   workspace's page.
+
+## The root account's id
+
+The root account has id 1. A server whose root has another id is moved at its
+first start after the upgrade, with root's workspaces, agents, machines and
+files, and the tokens they hold keep working. Stop every older instance on the
+database before you start the first new one: what an older one still writes for
+root would be lost. A rolling deploy starts the new one first, with a single
+instance too, so do not use one for this upgrade.
+
+The former id is in the server's log at the move, and in the `old_id` column
+of the `account_id_resets` table.
+
+If you go back to an older version after the move, do not delete root's account
+there: the upgrade after that does not start. Restore a backup from before the
+deletion. Without one:
+
+1. On the older version, give `apiJwtSecret` and `mcpJwtSecret` of the `auth`
+   block on `/admin/config` new values, so no session or agent of the deleted
+   account is taken for the new root's. This signs everybody out, agents too.
+2. Stop the server, and give account 1 another id in the `users` table and in
+   every column named `user_id` or ending in `_user_id`.
+3. Upgrade.
+
+Root's machines stay connected; there is no need to enrol them again.
+
+In cluster mode, the cluster proxy must read root's former id as 1 too. Until
+it does, root's agents and pages may be served by different instances and miss
+each other's updates.
 
 ## Security Hardening
 

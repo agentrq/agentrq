@@ -20,6 +20,7 @@ import {
   listAllCachedTasks,
   listCachedTasks,
   metaKey,
+  cacheUser,
   openCache,
   plain,
   putTask,
@@ -185,6 +186,12 @@ describe('databaseName and metaKey', () => {
     // and a shared name hands over the previous person's task titles.
     expect(databaseName('u1')).toBe('agentrq-cache:u1')
     expect(databaseName('u2')).not.toBe(databaseName('u1'))
+  })
+
+  it('takes the name the server gives root, whose id every server shares', () => {
+    expect(cacheUser({ id: '00000000001', cacheKey: 'a' })).toBe('a')
+    expect(cacheUser({ id: 'u1' })).toBe('u1')
+    expect(cacheUser(null)).toBeUndefined()
   })
 
   it('prefixes meta keys with the workspace so they clear with it', () => {

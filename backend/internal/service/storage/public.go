@@ -112,7 +112,10 @@ var inlineTypes = map[string]bool{
 // uploaded as an attachment download rather than render.
 func SafeContentType(contentType string) string {
 	ct := strings.ToLower(strings.TrimSpace(contentType))
-	if inlineTypes[ct] || strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/") {
+	// A bucket takes only a short header of printable ASCII.
+	media := strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/")
+	plain := len(ct) <= 255 && !strings.ContainsFunc(ct, func(r rune) bool { return r < ' ' || r > '~' })
+	if inlineTypes[ct] || media && plain {
 		return ct
 	}
 	return octetStream

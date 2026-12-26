@@ -230,11 +230,11 @@ func TestRootTokenSignInsCheckOneOfManyTriesAtOnce(t *testing.T) {
 	}
 }
 
-// Both sign-ins believe X-Requested-With because no other site's page can
+// Both sign-ins and signing out believe X-Requested-With because no other site's page can
 // send it: CORS must never allow it.
 func TestCORSAllowsNoOtherSiteXRequestedWith(t *testing.T) {
 	a := newTestApp(t)
-	for _, path := range []string{"/auth/admin/login", "/api/v1/auth/root/login"} {
+	for _, path := range []string{"/auth/admin/login", "/api/v1/auth/root/login", "/api/v1/auth/logout"} {
 		req := httptest.NewRequest(http.MethodOptions, "http://localhost"+path, nil)
 		req.Header.Set("Origin", "http://evil.test")
 		req.Header.Set("Access-Control-Request-Method", http.MethodPost)

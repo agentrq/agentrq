@@ -107,7 +107,7 @@ const boards = {
     { path: '/boards', component: () => Promise.resolve({ default: Page }) },
     { path: '/boards/:id', component: Page, meta: { remount: true } },
   ],
-  adminConfig: { features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' } },
+  adminConfig: { features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' }, like: { 'boards.google': 'auth.google' } },
   shortcutGroups: [{ scope: 'boards', title: 'On boards', shortcuts: [{ id: 'new-board', key: 'b', label: 'New board' }] }],
   triggerTargets: [{ kind: 'board', label: 'board', makes: 'card', Icon }],
   linkPaths: [{ kind: 'issue', pattern: /^\/teams\/([^/]+)\/boards\/([^/]+)\/?$/ }],
@@ -138,8 +138,8 @@ describe('add-on slots', () => {
   })
 
   it('reads every bundled add-on\'s admin config, on or off', () => {
-    expect(adminConfig([notes, boards])).toEqual({ features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' } })
-    expect(adminConfig([{ name: 'x', adminConfig: {} }])).toEqual({ features: [], sections: {}, help: {} })
+    expect(adminConfig([notes, boards])).toEqual({ features: ['boards'], sections: { boards: { off: 'Off.', sections: [] } }, help: { boards: 'Boards.' }, like: { 'boards.google': 'auth.google' } })
+    expect(adminConfig([{ name: 'x', adminConfig: {} }])).toEqual({ features: [], sections: {}, help: {}, like: {} })
     // The bundle's: none.
     expect(adminConfig()).toEqual(adminConfig([]))
   })

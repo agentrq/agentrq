@@ -199,7 +199,7 @@ func TestARollbackKeepsTheSettingsAddedSince(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := plainRows(t, db)
-	if got["smtp"] != `{"host":"mail","tls":"on"}` || got["pano"] != `{"size":2}` || got["gone"] != `{"a":1}` {
+	if got["smtp"] != `{"host":"mail","legacy":true,"tls":"on"}` || got["pano"] != `{"size":2}` || got["gone"] != `{"a":1}` {
 		t.Errorf("the config is %v", got)
 	}
 }

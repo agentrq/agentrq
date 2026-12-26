@@ -26,9 +26,11 @@ import (
 type Lookup struct {
 	Repo   base.Repository
 	Tokens auth.TokenService
+	// Authn says who a session stands for.
+	Authn auth.Authenticator
 }
 
-// viewerClaims says who is asking, by whichever of the two credentials the
+// viewer is the base62 id of who is asking, by whichever of the two credentials the
 // socket accepts.
 //
 // A ticket is preferred because it is the one that always works. The cookie
@@ -43,27 +45,32 @@ type Lookup struct {
 // authorisation either way, it costs nothing to keep, and dropping it would
 // mean a page loaded before a deploy loses its terminal on the next reconnect
 // for no reason anybody could see.
-func (l Lookup) viewerClaims(r *http.Request, sessionID uint64) (*auth.Claims, error) {
+func (l Lookup) viewer(r *http.Request, sessionID uint64) (string, error) {
 	if ticket := r.URL.Query().Get("ticket"); ticket != "" {
 		// Bound to this session, not merely to this person. A ticket is a
 		// bearer credential in a URL, so the narrowest scope that still works
 		// is the right one.
-		return l.Tokens.ValidateTerminalTicket(ticket, strconv.FormatUint(sessionID, 10))
+		claims, err := l.Tokens.ValidateTerminalTicket(ticket, strconv.FormatUint(sessionID, 10))
+		if err != nil {
+			return "", err
+		}
+		return claims.Subject, nil
 	}
 
 	cookie, err := r.Cookie("at")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return l.Tokens.ValidateSessionToken(cookie.Value)
+	who, err := l.Authn.Authenticate(r.Context(), cookie.Value)
+	return who.UserID, err
 }
 
 func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attachment, error) {
-	claims, err := l.viewerClaims(r, sessionID)
+	viewer, err := l.viewer(r, sessionID)
 	if err != nil {
 		return machine.Attachment{}, err
 	}
-	userID := monoflake.IDFromBase62(claims.Subject).Int64()
+	userID := monoflake.IDFromBase62(viewer).Int64()
 	if userID == 0 {
 		return machine.Attachment{}, fmt.Errorf("app: unreadable subject")
 	}

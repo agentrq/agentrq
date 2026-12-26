@@ -40,6 +40,8 @@ func TestChangesNameWhatASaveChanged(t *testing.T) {
 			`[{"field":"endpoint","before":"********@store.example/b","after":"********@store.example/b"}]`},
 		"a list of addresses": {`{"admins":["x@one.example"]}`, `{"admins":["x@one.example","y@two.example"]}`,
 			`[{"field":"admins","before":["********@one.example"],"after":["********@one.example","********@two.example"]}]`},
+		"a user name of digits": {`{"username":5551234}`, `{"username":5559999}`,
+			`[{"field":"username","before":"********","after":"********"}]`},
 		"numbers under a personal key stay": {`{"maxUsers":5}`, `{"maxUsers":6}`,
 			`[{"field":"maxUsers","before":5,"after":6}]`},
 	} {
@@ -48,7 +50,7 @@ func TestChangesNameWhatASaveChanged(t *testing.T) {
 			if want := strings.ReplaceAll(tc.want, "********", SecretMask); got != want {
 				t.Errorf("changes = %s\nwant      %s", got, want)
 			}
-			for _, secret := range []string{"s1", "s2", "s3", "old", "newer", `"new"`, `"p"`, `"t"`, "123456", "654321", "PEMDATA",
+			for _, secret := range []string{"s1", "s2", "s3", "old", "newer", `"new"`, `"p"`, `"t"`, "123456", "654321", "PEMDATA", "555",
 				"ops", "alerts", "jdoe", "mroe", "ak", "sk", `"a@`, `"c@`, "x@", "y@"} {
 				if strings.Contains(got, secret) {
 					t.Errorf("secret %s shown: %s", secret, got)

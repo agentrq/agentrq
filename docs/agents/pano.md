@@ -40,9 +40,9 @@
   task API returns them as `panoDocs`, for its Links panel. The
   write's workspace is the agent's own, not the fork's parent. Every query on
   it is checked for full scans by `pano_doc_tasks_plan_test.go`.
-- **A fork merge moves the fork's links, and rewrites its items** to name and
-  link the parent (`movePanoAssignees`): the overlay matches an item by its
-  path, so one left on the deleted fork loses its assignee.
+- **A fork merge and a workspace id reset rewrite the docs' task links**
+  (`movePanoTaskLinks`): the overlay matches an item by its path, so one left
+  on the old id loses its assignee.
 - **Pings are spaced a second apart**: the server makes one task a second per
   account, so a comment mentioning two workspaces at once would 429 the second.
 - **`@workspace #task` in a comment posts on that task, and makes none**; a

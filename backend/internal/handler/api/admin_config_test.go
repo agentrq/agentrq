@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/gofiber/fiber/v3"
 )
@@ -93,6 +94,14 @@ func TestAdminConfigUpdatesABlock(t *testing.T) {
 	}
 	if cfg.rq.Key != "smtp" || string(cfg.rq.Value) != `{"port":2525}` || cfg.rq.Reason != "new relay" || cfg.rq.AdminID != entity.SuperAdminID {
 		t.Fatalf("the controller got %+v", cfg.rq)
+	}
+
+	hookRequest(t, app, http.MethodPut, "/admin/v1/configurations/smtp", []byte(`{"value":{},"reason":"why","revision":"r1"}`), auth)
+	if cfg.rq.Revision != "r1" {
+		t.Errorf("the controller got the revision %q", cfg.rq.Revision)
+	}
+	if got := string(mapper.FromAppConfigurationEntityToHTTPResponse(&entity.AppConfiguration{Key: "smtp", Value: []byte(`{}`), Revision: "r2"})); got != `{"key":"smtp","value":{},"revision":"r2"}` {
+		t.Errorf("the page is sent %s", got)
 	}
 
 	for _, payload := range []string{`not json`, `{}`, `{"value":null}`} {

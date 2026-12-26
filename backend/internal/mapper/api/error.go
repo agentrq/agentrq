@@ -48,7 +48,7 @@ func FromErrorToStatus(err error) (int, string) {
 	var deletionErr *entity.AccountDeletionError
 	var triggerErr *entity.TriggerError
 	var adminErr *entity.AppAdminError
-	if errors.Is(err, entity.ErrLicenseUserLimit) {
+	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrRootAccountEmail) {
 		return http.StatusForbidden, err.Error()
 	}
 	// An add-on host's read answers as the REST API would have: not found,
@@ -132,6 +132,10 @@ func FromErrorToStatus(err error) (int, string) {
 		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) {
 		code = http.StatusConflict
 		msg = err.Error()
+	} else if errors.Is(err, entity.ErrFilesNotCopied) {
+		// Without the cause, which is the storage's own.
+		code = http.StatusConflict
+		msg = entity.ErrFilesNotCopied.Error()
 	} else if err.Error() == "rate limit exceeded" {
 		code = http.StatusTooManyRequests
 		msg = "rate limit exceeded"

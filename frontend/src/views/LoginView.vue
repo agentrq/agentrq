@@ -106,13 +106,17 @@
               You last used {{ elsewhere.name }}. <a :href="`${elsewhere.appUrl}/login`" :class="TEXT_LINK" @click="openRegion($event, elsewhere, '/login')">Sign in there</a>
             </p>
 
-            <p v-if="signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}</p>
+            <p v-if="signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}<a v-if="unavailable" data-test="try-again" :href="redirect || `${BASE_PATH}/`" class="ml-1 underline">Try again</a></p>
 
-            <p v-if="noSignIn" data-test="no-sign-in" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
+            <p v-if="!admin && authConfig?.addOnSignInOff" data-test="sign-in-off" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
+              Only root can sign in right now: the add-on that signs people in is on, but it isn't running. Ask this server's admin to check it.
+            </p>
+
+            <p v-else-if="noSignIn" data-test="no-sign-in" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
               No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.
             </p>
 
-            <a v-if="!admin && !rootLoginEnabled && googleLoginEnabled" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
+            <a v-if="!admin && googleLoginEnabled && (authConfig?.addOnSignIn || !rootLoginEnabled)" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
               <svg width="20" height="20" viewBox="0 0 24 24">
                 <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -134,13 +138,15 @@
             <template v-if="!admin">
               <a v-for="p in oauth2Providers" :key="p.id" data-test="oauth2-login" :href="providerLoginUrl(`${API_BASE_URL}/auth/oauth2/${encodeURIComponent(p.id)}/login`, redirect, signUpRegion?.id)"
                 class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
-                <img v-if="p.iconUrl && !brokenIcons.has(p.id)" :src="p.iconUrl" alt="" width="20" height="20" class="h-5 w-5 object-contain" @error="brokenIcons.add(p.id)" />
-                <svg v-else class="h-5 w-5 text-gray-900 dark:text-zinc-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <img v-if="p.iconUrl && !brokenIcons.has(p.id)" :src="p.iconUrl" alt="" width="20" height="20" class="h-5 w-5 shrink-0 object-contain" @error="brokenIcons.add(p.id)" />
+                <svg v-else class="h-5 w-5 shrink-0 text-gray-900 dark:text-zinc-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" />
                 </svg>
                 Continue with {{ p.name }}
               </a>
             </template>
+
+            <component :is="s.component" v-for="s in addOnSignIns" :key="s.name" :config="authConfig" :redirect="redirect" :region="signUpRegion?.id" :sign-up="signUp" />
 
             <a v-if="admin && adminOidc" data-test="admin-oidc-login" :href="ADMIN_OIDC_LOGIN_URL"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
@@ -203,10 +209,11 @@
 <script setup>
 import { ref, reactive, computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, adminLogin, fetchAdminSignIn } from '../api'
+import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, BASE_PATH, adminLogin, fetchAdminSignIn } from '../api'
+import { signInOffers } from '../addons'
 import { usePlatformStore } from '../stores/platformStore'
 import RegionChooser from '../components/RegionChooser.vue'
-import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
+import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION, SIGN_IN_UNAVAILABLE } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
 import { noAutofill } from '../utils/secretFields'
 import { tooManyAttempts } from '../utils/tooManyAttempts'
@@ -227,6 +234,9 @@ const route = useRoute()
 const rawRedirect = route.query.redirect_url
 // Why the server sent a provider sign-in back here, such as no verified email.
 const signInError = computed(() => (props.signUp ? '' : loginErrorMessage(route.query.error)))
+// The server could not tell who is signed in: they may still be, and this page
+// never asks again by itself.
+const unavailable = computed(() => route.query.error === SIGN_IN_UNAVAILABLE)
 const allowedRedirectDomains = ref([])
 const redirect = computed(() => loginRedirect(rawRedirect, window.location.origin, allowedRedirectDomains.value))
 const rootLoginEnabled = ref(false)
@@ -237,11 +247,15 @@ const googleLoginEnabled = ref(true)
 const oauth2Providers = ref([])
 // Icons that failed to load, such as in the desktop app, show a key instead.
 const brokenIcons = reactive(new Set())
+// The server's sign-in config as it answered it, and what the add-ons offer
+// by it.
+const authConfig = ref(null)
+const addOnSignIns = computed(() => (props.admin ? [] : signInOffers(authConfig.value)))
 // The provider admins sign in with, { name, icon }; null while it is off.
 const adminOidc = ref(null)
 const loadingConfig = ref(true)
 // A server with no provider and no root sign-in: nothing to offer but why.
-const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !googleLoginEnabled.value && !githubLoginEnabled.value && !oauth2Providers.value.length)
+const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !googleLoginEnabled.value && !githubLoginEnabled.value && !oauth2Providers.value.length && !addOnSignIns.value.length)
 
 // The desktop app is one profile at one server's address: another region is
 // reached by moving the profile there, never by leaving for the browser.
@@ -344,6 +358,7 @@ onMounted(async () => {
   try {
     const res = await fetch(`${API_BASE_URL}/auth/config`)
     const data = await res.json()
+    authConfig.value = data
     if (data && typeof data.rootLoginEnabled === 'boolean') {
       rootLoginEnabled.value = data.rootLoginEnabled
     }

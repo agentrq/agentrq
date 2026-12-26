@@ -27,6 +27,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
 )
 
@@ -146,7 +147,7 @@ func New(cfg Config, baseURL string) Service {
 		cfg:         cfg,
 		enabled:     cfg.Enabled && Check(cfg) == nil,
 		redirectURI: strings.TrimRight(baseURL, "/") + CallbackPath,
-		client:      &http.Client{Timeout: requestTimeout},
+		client:      auth.ProviderClient(&http.Client{Timeout: requestTimeout}),
 		base:        "https://" + cfg.Host,
 		now:         time.Now,
 	}

@@ -8,9 +8,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	regionrepo "github.com/agentrq/agentrq/backend/internal/repository/region"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -79,7 +81,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	regions := regionctrl.New(regionrepo.New(db))
 	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
-		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, Check: check, AddOns: addOnBlocks(), AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
+		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, Check: check, AddOns: addOnBlocks(), Adopts: addOnAdoptions(), CheckAddOn: checkAddOnBlock, AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
 		Saved: func(key string, next config.Service) { licenseSaved(lic, key, next) },
 	})
 	if err == nil {
@@ -115,6 +117,22 @@ func licenseSaved(lic license.Service, key string, next config.Service) {
 	lic.Set(context.Background(), c)
 }
 
+// onListening runs each step there is, in order, once the server listens,
+// until one fails.
+func onListening(steps ...func() error) func() error {
+	return func() error {
+		for _, step := range steps {
+			if step == nil {
+				continue
+			}
+			if err := step(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
 // openMigratedDatabase opens the database and brings its schema up to date.
 func openMigratedDatabase(c config.Service) (dbconn.DBConn, error) {
 	db, err := openDatabase(c)
@@ -124,6 +142,8 @@ func openMigratedDatabase(c config.Service) (dbconn.DBConn, error) {
 	if db == nil {
 		return nil, errNoDatabase
 	}
+	// The migration runs the add-ons' AccountIDReset hooks.
+	base.SetHooks(migrationHooks(addon.Registered()))
 	if err := withMigrationLock(db.Conn(context.Background()), migrateSchema); err != nil {
 		db.Close(context.Background())
 		return nil, fmt.Errorf("migrate db: %w", err)

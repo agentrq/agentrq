@@ -22,6 +22,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
+	"github.com/agentrq/agentrq/backend/storedlink"
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -59,7 +61,7 @@ type Repository interface {
 	ArchiveWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error)
 	// ResetWorkspaceID moves a workspace and every row naming it to newID, in
 	// one transaction.
-	ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) error
+	ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) ([]model.TaskAttachment, error)
 	// ListForks lists a parent's forks; CountForks counts them.
 	ListForks(ctx context.Context, parentID, userID int64) ([]model.Workspace, error)
 	CountForks(ctx context.Context, parentID, userID int64) (int64, error)
@@ -276,6 +278,7 @@ type Repository interface {
 	RecordForkFolder(ctx context.Context, workspaceID, machineID, userID int64) error
 	ForkFolderMachines(ctx context.Context, workspaceID, userID int64) ([]int64, error)
 	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
+	ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error)
 	WorkspaceNamesByID(ctx context.Context, ids []int64, userID int64) (map[int64]string, error)
 	UpdateSessionState(ctx context.Context, id, machineID int64, status string, exitCode *int, endedAt *time.Time, restored bool) error
 	RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error
@@ -854,10 +857,18 @@ func revokeSupervisorID(tx *gorm.DB, id, userID int64) error {
 }
 
 // ListWorkspaceIDResets lists the workspace id resets since since, oldest
-// first.
+// first. SQLite compares times as text, and these are stored in UTC, so since
+// is read in it.
 func (r *repository) ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error) {
 	out := []model.WorkspaceIDReset{}
-	err := r.conn(ctx).Where("reset_at >= ?", since).Order("reset_at asc, old_id asc").Find(&out).Error
+	err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Order("reset_at asc, old_id asc").Find(&out).Error
+	return out, err
+}
+
+// ListAccountIDResets lists the account id resets since since, oldest first.
+func (r *repository) ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error) {
+	out := []model.AccountIDReset{}
+	err := r.conn(ctx).Where("reset_at >= ?", since.UTC()).Order("reset_at asc, old_id asc").Find(&out).Error
 	return out, err
 }
 
@@ -883,9 +894,11 @@ func freshModel(m any) any {
 // ResetWorkspaceID gives a workspace a new id: its row, its forks' link to
 // it, every row naming it, and the attachment links kept under it, all in one
 // transaction, which the reset log records. UpdateColumn leaves updated_at
-// alone, so nothing reorders.
-func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) error {
-	return r.change(ctx, func(tx *gorm.DB) error {
+// alone, so nothing reorders. It returns the files the tasks and messages
+// listed as their links moved.
+func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) ([]model.TaskAttachment, error) {
+	var files []model.TaskAttachment
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := revokeSupervisorID(tx, oldID, userID); err != nil {
 			return err
 		}
@@ -916,6 +929,10 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		if err := tx.Model(&model.PanoDoc{}).Where("updated_by_workspace_id = ?", oldID).UpdateColumn("updated_by_workspace_id", newID).Error; err != nil {
 			return err
 		}
+		// A Pano item whose task link names the old id loses its assignee.
+		if err := movePanoTaskLinks(tx, userID, oldID, newID, "", ""); err != nil {
+			return err
+		}
 		if err := tx.Model(&model.Task{}).Where("created_by_workspace_id = ?", oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
 			return err
 		}
@@ -935,13 +952,129 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		// A public attachment link names its file, kept under the content
 		// workspace: this one, for its own tasks and its forks'.
 		workspaces := tx.Model(&model.Workspace{}).Select("id").Where("id = ? OR fork_of_id = ?", newID, newID)
-		replace := gorm.Expr("REPLACE(attachments, ?, ?)", storage.AttachmentPrefix(oldID), storage.AttachmentPrefix(newID))
-		if err := tx.Model(&model.Task{}).Where("workspace_id IN (?)", workspaces).UpdateColumn("attachments", replace).Error; err != nil {
+		var ids []int64
+		if err := tx.Model(&model.Task{}).Where("workspace_id IN (?)", workspaces).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		// Only these tasks' files are copied, so only links naming them move.
+		here := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			here[monoflake.ID(id).String()] = true
+		}
+		listed := tx.Model(&model.Task{}).Select("id, id AS task_id, attachments").Where("workspace_id IN (?)", workspaces)
+		if err := moveAttachmentLinks(tx, &model.Task{}, listed, oldID, newID, here, &files); err != nil {
 			return err
 		}
 		tasks := tx.Model(&model.Task{}).Select("id").Where("workspace_id IN (?)", workspaces)
-		return tx.Model(&model.Message{}).Where("task_id IN (?)", tasks).UpdateColumn("attachments", replace).Error
+		// A scheduled run moved elsewhere still links its template's files.
+		listed = tx.Model(&model.Task{}).Select("id, id AS task_id, attachments").Where("parent_id IN (?) AND workspace_id NOT IN (?)", tasks, workspaces)
+		var theirs []model.TaskAttachment // the template's, listed above
+		if err := moveAttachmentLinks(tx, &model.Task{}, listed, oldID, newID, here, &theirs); err != nil {
+			return err
+		}
+		// In the order files are first saved, as GetWorkspaceAttachments lists them.
+		listed = tx.Model(&model.Message{}).Select("id, task_id, attachments, metadata").Where("task_id IN (?)", tasks).Order("id")
+		return moveAttachmentLinks(tx, &model.Message{}, listed, oldID, newID, here, &files)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// moveAttachmentLinks moves the file links in the rows listed reads of m's
+// table from the workspace oldID to newID. Not in SQL: the lists are jsonb on
+// Postgres, and REPLACE on SQLite's text changes file names too. Each file
+// the rows list is added to files. here names the tasks whose links move.
+func moveAttachmentLinks(tx *gorm.DB, m any, listed *gorm.DB, oldID, newID int64, here map[string]bool, files *[]model.TaskAttachment) error {
+	var rows []struct {
+		ID, TaskID            int64
+		Attachments, Metadata []byte
+	}
+	// NO KEY UPDATE: a list written meanwhile waits, a new message does not.
+	if err := listed.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+		Where("attachments IS NOT NULL").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, rw := range rows {
+		list, links := movedLinks(rw.Attachments, rw.TaskID, oldID, newID, here, files)
+		moved := map[string]any{}
+		if list != nil {
+			moved["attachments"] = list
+		}
+		if card := movedCard(rw.Metadata, links); card != nil {
+			moved["metadata"] = card
+		}
+		if len(moved) == 0 {
+			continue
+		}
+		if err := tx.Model(freshModel(m)).Where("id = ?", rw.ID).UpdateColumns(moved).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// movedLinks is an attachments column of the task's with each file's link
+// moved from the workspace oldID to newID, all else as it was; nil when no
+// link was under oldID, or the column is no list of files. links pairs each
+// link a card may hold for one of the files with what it becomes. Each file
+// with an id is added to found. A link moves when the task it names is in here.
+func movedLinks(column []byte, taskID, oldID, newID int64, here map[string]bool, found *[]model.TaskAttachment) (list datatypes.JSON, links []string) {
+	var files []map[string]json.RawMessage
+	if json.Unmarshal(column, &files) != nil {
+		return nil, nil
+	}
+	from, to := "/"+storage.AttachmentPrefix(oldID), "/"+storage.AttachmentPrefix(newID)
+	changed := false
+	for _, f := range files {
+		var id, link string
+		// A file without one, or with one that is no text, has "".
+		_ = json.Unmarshal(f["id"], &id)
+		_ = json.Unmarshal(f["url"], &link)
+		if id != "" {
+			var mimeType string
+			_ = json.Unmarshal(f["mimeType"], &mimeType)
+			*found = append(*found, model.TaskAttachment{TaskID: taskID, ID: id, MimeType: mimeType})
+		}
+		switch {
+		case link == "" && id != "":
+			// Where a card reads a file the store makes no link of.
+			links = append(links, storage.AttachmentRoute(oldID, taskID, id), storage.AttachmentRoute(newID, taskID, id))
+		case namesOne(link, from, here):
+			moved := strings.Replace(link, from, to, 1)
+			// The second pair is a card's updated since the bucket's links moved.
+			links = append(links, link, moved, storedlink.Read(link), storedlink.Read(moved))
+			f["url"], _ = json.Marshal(moved)
+			changed = true
+		}
+	}
+	if changed {
+		list, _ = json.Marshal(files) // every value was decoded from JSON
+	}
+	return list, links
+}
+
+// namesOne reports whether link names a file under from of a task in here.
+func namesOne(link, from string, here map[string]bool) bool {
+	_, rest, found := strings.Cut(link, from)
+	task, _, _ := strings.Cut(rest, "/")
+	return found && here[task]
+}
+
+// movedCard is a message's metadata with each link that is a whole string in
+// it replaced as links pairs them, nil when it holds none.
+func movedCard(metadata []byte, links []string) datatypes.JSON {
+	quoted := make([]string, len(links))
+	for i, link := range links {
+		b, _ := json.Marshal(link)
+		quoted[i] = string(b)
+	}
+	moved := strings.NewReplacer(quoted...).Replace(string(metadata))
+	if moved == string(metadata) {
+		return nil
+	}
+	return datatypes.JSON(moved)
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────
@@ -1253,7 +1386,7 @@ func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID 
 // taskColumns are the fields an UpdateTask may name.
 var taskColumns = map[string]bool{
 	"Status": true, "SortOrder": true, "Assignee": true, "Body": true, "Title": true,
-	"WorkspaceID": true, "AllowAllCommands": true, "CronSchedule": true, "ClearContext": true,
+	"WorkspaceID": true, "AllowAllCommands": true, "GivenBackAt": true, "CronSchedule": true, "ClearContext": true,
 	"AgentID": true, "AgentModelID": true, "AgentEffortID": true, "AgentModeID": true,
 }
 
@@ -1749,7 +1882,7 @@ func (r *repository) GetWorkspaceAttachments(ctx context.Context, workspaceID in
 	var msgRows []row
 	if err := r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, messages.attachments").
 		Joins("JOIN tasks ON tasks.id = messages.task_id").
-		Where("tasks.workspace_id = ?", workspaceID).Scan(&msgRows).Error; err != nil {
+		Where("tasks.workspace_id = ?", workspaceID).Order("messages.id").Scan(&msgRows).Error; err != nil {
 		return nil, err
 	}
 	var out []model.TaskAttachment

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { cacheSettingKey, resetSharedCache, SETTING_OFF } from './useCachedTasks';
-import { clearWorkspace, deleteTasks, destroyCache, findCachedTaskById } from './useLocalCache';
+import { cachedUsers, clearWorkspace, deleteTasks, destroyCache, findCachedTaskById } from './useLocalCache';
 
 /**
  * Owning the local copy: turning it off, seeing what it costs, and getting rid
@@ -114,13 +114,15 @@ export async function requestPersistence(manager = globalThis.navigator?.storage
  */
 export async function clearWorkspaceData(db, workspaceId, options = {}) {
   const { KeyRange = globalThis.IDBKeyRange, manager, worker } = options;
-  if (!db || !workspaceId) return { cleared: false, reclaimed: null };
+  if (!workspaceId) return { cleared: false, reclaimed: null };
 
   // The attachment bytes live in the service worker's cache, which only it can
-  // reach. Told, not awaited: a clear that the worker has not finished is still
-  // a clear, and on a build with no worker there is nothing there to clear.
+  // reach, and are kept with no database too. Told, not awaited: a clear that
+  // the worker has not finished is still a clear, and on a build with no worker
+  // there is nothing there to clear.
   tellWorkerToForget(workspaceId, worker);
   tellShellToForget(workspaceId, options.bridge);
+  if (!db) return { cleared: false, reclaimed: null };
 
   const before = await estimateUsage(manager);
   const cleared = await clearWorkspace(db, workspaceId, KeyRange);
@@ -247,12 +249,18 @@ export async function forgetCachedCopy(db, record, options = {}) {
  * next, and there is no partial version of that guarantee worth having — so it
  * does not consult the per-workspace setting, and does not care whether the
  * delete was blocked by another tab. The connection is dropped either way.
+ *
+ * Every database here goes, not only the user's: an account whose id changed
+ * on the server left one under its former id, which nothing opens again.
+ *
+ * @returns {Promise<boolean>} whether the user's own was deleted
  */
 export async function forgetEverything({ userId, factory = globalThis.indexedDB, bridge } = {}) {
   resetSharedCache();
   // The desktop build keeps attachment bytes outside the database, so signing
   // out has to reach those too. A build without the bridge simply has none.
   await tellShellToForgetAll(bridge);
-  if (!userId) return false;
-  return destroyCache({ userId, factory });
+  const others = (await cachedUsers(factory)).filter((id) => id !== userId);
+  const [own] = await Promise.all([userId, ...others].map((id) => destroyCache({ userId: id, factory })));
+  return own;
 }

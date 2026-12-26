@@ -6,6 +6,7 @@ package machine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -378,5 +379,49 @@ func TestAViewerNeedNotNameItsSession(t *testing.T) {
 	// stops a browser typing into another session by changing a number.
 	if got.SessionID != sessionID {
 		t.Errorf("the keystroke was addressed to session %d, want %d", got.SessionID, sessionID)
+	}
+}
+
+// An open terminal closes once its person is kept out, and is watched no
+// longer than it is open.
+func TestAnOpenTerminalClosesForAPersonKeptOut(t *testing.T) {
+	reg := NewRegistry("pod-a")
+	reg.Add(11, &fakeConn{})
+	out := make(chan struct{})
+	watched := make(chan context.Context, 1)
+	srv := httptest.NewServer(&ViewerHandler{
+		Relay:     NewRelay(reg),
+		Lookup:    fakeLookup{at: Attachment{MachineID: 11, InstanceID: "pod-a", UserID: 3}},
+		SessionID: func(*http.Request) uint64 { return 7 },
+		KeptOut: func(ctx context.Context, userID int64) <-chan struct{} {
+			if userID != 3 {
+				t.Errorf("watching over account %d", userID)
+			}
+			watched <- ctx
+			return out
+		},
+	})
+	defer srv.Close()
+	ws, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	ctx := <-watched
+	if ctx.Err() != nil {
+		t.Error("the watch ended before the terminal")
+	}
+	close(out)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for err == nil {
+		_, _, err = ws.ReadMessage()
+	}
+	if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+		t.Error("the terminal stayed open")
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("still watching a terminal that closed")
 	}
 }

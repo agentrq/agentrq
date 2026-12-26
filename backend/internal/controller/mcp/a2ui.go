@@ -122,7 +122,7 @@ func (ps *WorkspaceServer) updateCard(ctx context.Context, req *mcp.CallToolRequ
 	ps.emitA2UI(ctx, entity.ActionA2UIUpdate, msgID)
 	ps.emitA2UIResource(ctx, params, msgID)
 	ps.emitA2UIComponents(ctx, json.RawMessage(merged), msgID)
-	ps.noteSessionTask(req, taskID)
+	ps.followReply(ctx, sessionIDOf(req), taskID)
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("card %q updated in message %s", surfaceID, monoflake.ID(msgID).String())}},
 	}, nil, nil
@@ -203,7 +203,7 @@ func (ps *WorkspaceServer) attachmentURLs(taskID int64, atts []entity.Attachment
 		}
 		u := a.URL
 		if u == "" {
-			u = fmt.Sprintf("/api/v1/workspaces/%s/tasks/%s/attachments/%s", monoflake.ID(ps.workspaceID).String(), monoflake.ID(taskID).String(), a.ID)
+			u = storage.AttachmentRoute(ps.workspaceID, taskID, a.ID)
 		}
 		urls[a.Filename] = u
 	}

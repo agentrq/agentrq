@@ -18,9 +18,26 @@ are in agentrq-pro.
 - **Its tables are migrated whether it is on or not**, so turning it on needs
   no migration, and are named `addon_<name>_<plural>`: `Register` refuses any
   other, at start.
+- **What it `Adopts` is its own only once a server listened with it built**
+  (`recordAddOnsOn`), not when `enabled` is saved: an unlicensed add-on, or a
+  start that failed, left sign-in on the old settings, which must still count.
+- **An adopted value the add-on's `Check` refuses is skipped, not stored**
+  (`adoptAll`): stored, it stops every start, and the admin page with it. That
+  `Check` runs in `Load`'s transaction, so it must never read the database.
+- **Adopted settings move by group, never one by one** (`unit`): half a client
+  taken over leaves its id beside another client's secret.
+- **The login page's `signIn` slot never asks which add-ons are on**: that
+  list is the signed-in user's. `offered` reads `/auth/config` instead.
 - **Build runs only when it is on**, at start: the config is read once, so
   turning one on or off takes a restart, like any other block. **Start runs
   last in `New`**: an earlier failure would leave its work running unstopped.
+- **`EnabledEnv` is laid over every config made (`overlay`), never stored**:
+  stored, it outlives the variable; skipped, a save passes an add-on that
+  looks off.
+- **An add-on turned off at the last start is held off if its `Check` refuses
+  once its variable turns it on** (`settled`); one that was on, built or not,
+  stops the start, or a sign-in check goes quietly. Instances share that record (`ranKey`), so their
+  variables must match.
 - **Its routes are added after every core route.** Fiber matches in order, so
   an add-on's path or `Use` registered earlier takes a core route over.
 - **Its routes are described in its own `openapi.yaml`, never in
@@ -96,13 +113,17 @@ are in agentrq-pro.
   path of its own: the panel draws only the marks core holds.
 - **A `linkPaths` entry's `name` reads reactive state**: the panel calls it in
   a computed, so a title fetched into a plain object never appears.
+- **An add-on with an account id in any column needs an `AccountIDReset`
+  hook**, which runs once, at start, before Build; one not linked then moves
+  its rows by `Host.AccountIDResets`, and what it keeps in `Files` always.
 - **An add-on with a `user_id` column needs an `AccountDeleted` hook, and one
   with an email address an `AccountDeleting` hook**: core deletes only its own
   tables, the person was told all their data goes, and by `AccountDeleted` the
   address is erased and matches nothing.
 - **`addon/servertest` starts the released server in a test**, not one put
   together for it: what it changes goes through `app.Config.InTest` and is
-  only what paces people (write limits, the Git Sync wait) and the logger.
+  only what paces people (write limits, the Git Sync wait, how soon an add-on is asked
+  again about an open connection) and the logger.
   Never add a way to skip a check there: a test would pass on what no server
   does.
 - **`servertest` sets the process's logger and default transport once**, and
@@ -110,6 +131,33 @@ are in agentrq-pro.
   still read both, so swapping them per test is a race under `-race`, which
   add-on repositories run. `FailDB`'s callbacks go in before `app.New` for
   the same reason: the server's start-up backfills are already querying.
+- **A session is read through one `auth.Authenticator`**, never
+  `ValidateSessionToken`, or the people an add-on refuses are let in there; a
+  test fails on a new caller. The server checks the token first, so an add-on
+  can only refuse or add an organization.
+- **Root is let in before the add-on is asked, and `/auth`'s own routes are
+  registered before the add-on's**: either the other way round, and a broken
+  add-on locks everyone out, or takes the root token.
+- **A sign-in add-on that is on but not running leaves root alone let in**
+  (`addOnAuthn`), never the server's own providers: those would let in the
+  people it keeps out. The rest get a 503 and not a 401, which would end their
+  sessions for good over a license that lapsed.
+- **`/auth/logout` is public**, or a person whose access token has expired, or
+  whom a sign-in add-on refuses, leaves their session in the browser.
+- **A refresh and `/auth/logout` leave the cookies alone for another
+  site's request that carries none** (`anotherSitesForm`), a form it would sign
+  the person out with. Not in `clearSession`: an add-on's `End` may run on the
+  way back from another site, and must always remove them. Never refuse
+  `/auth/refresh` over its headers: a browser that sends others than expected
+  would sign people out.
+- **The rate limiter asks the server's own check, never the add-on**: it runs on
+  every request, static files too, and a slow add-on would hold up the app.
+- **A connection that stays open is watched (`Authenticator.Watch`)**, apart
+  from its own loop, which a slow add-on would stall. Only
+  `addon.ErrNotSignedIn` ends it or a session; the add-on failing is
+  `auth.ErrUnavailable`, a 503, since the web app takes a 401 for signed out.
+- **`Host.SignIn.Account` and `Start` refuse root's address**: a session with
+  it is root's, whoever's id it carries.
 - **Core's own tests name no add-on**: what an add-on gives is a stand-in's
   (`groupSkills` in `internal/app`). The team tables' moves are core's for
   good, since a server may be upgraded from one that had Teams, and tested on

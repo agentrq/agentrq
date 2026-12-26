@@ -112,9 +112,13 @@ func TestFindOrCreateUser_TheRootAdministratorIsNeverKeptOut(t *testing.T) {
 	e.controller.(*controller).license = maxUsers(1)
 	boom := errors.New("boom")
 	e.repo.EXPECT().FindUserByEmail(gomock.Any(), "root@agentrq.local").Return(model.User{}, base.ErrNotFound)
-	// No seat count: it goes on to CreateUser.
-	e.idgen.EXPECT().NextID().Return(int64(9))
-	e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).Return(model.User{}, boom)
+	// No seat count, and no id of its own to make: it goes on to CreateUser.
+	e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, u model.User) (model.User, error) {
+		if u.ID != 1 {
+			t.Errorf("root is made with id %d, want 1", u.ID)
+		}
+		return model.User{}, boom
+	})
 	if _, err := e.controller.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{Email: "root@agentrq.local", Root: true}); !errors.Is(err, boom) {
 		t.Fatalf("err = %v", err)
 	}

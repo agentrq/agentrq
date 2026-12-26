@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -35,10 +36,19 @@ func (s *fallbackService) Load(id string) (string, error) {
 }
 
 func (s *fallbackService) LoadRaw(id string) ([]byte, error) {
-	if data, err := s.primary.LoadRaw(id); err == nil {
+	data, err := s.primary.LoadRaw(id)
+	if err == nil {
 		return data, nil
 	}
-	return s.fallback.LoadRaw(id)
+	old, oldErr := s.fallback.LoadRaw(id)
+	switch {
+	case oldErr == nil:
+		return old, nil
+	// The error worth hearing: a failed read over a "no such file".
+	case NoFile(err) && !NoFile(oldErr):
+		return nil, oldErr
+	}
+	return nil, err
 }
 
 func (s *fallbackService) Delete(id string) error {
@@ -64,6 +74,12 @@ func AttachmentKey(workspaceID, taskID int64, id string) string {
 // AttachmentPrefix starts the key of every attachment kept under a workspace.
 func AttachmentPrefix(workspaceID int64) string {
 	return "w-" + monoflake.ID(workspaceID).String() + "/"
+}
+
+// AttachmentRoute is where the API serves an attachment of a task to its
+// signed-in owner: its link when the store makes no public one.
+func AttachmentRoute(workspaceID, taskID int64, id string) string {
+	return "/api/v1/workspaces/" + monoflake.ID(workspaceID).String() + "/tasks/" + monoflake.ID(taskID).String() + "/attachments/" + id
 }
 
 // SaveAttachment saves an attachment of a task and returns its public URL, or
@@ -106,8 +122,16 @@ func Storable(key string) bool {
 	return len(key) <= maxKey && utf8.ValidString(key) && !strings.ContainsRune(key, 0) && validKey(key) == nil
 }
 
+// ServerID reports whether the server could have given a file id. A file under
+// AttachmentKey only ever had such an id.
+func ServerID(id string) bool { return len(id) <= 64 && legacyID(id) }
+
 // maxKey is the longest key S3 takes, in bytes.
 const maxKey = 1024
+
+// errMissingNotRefused is a store that says a file is missing, so refused the
+// other one for another reason.
+const errMissingNotRefused err = "a missing file is not refused: the refused one is there"
 
 // errInvalidID refuses an id no file is kept under.
 const errInvalidID err = "invalid storage id"
@@ -119,8 +143,44 @@ func (e err) Error() string { return string(e) }
 // holdsNone reports whether a delete failed because the store has no such
 // file: none is there, or none could be under that name.
 func holdsNone(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, errInvalidID) || errors.Is(err, syscall.ENAMETOOLONG)
+	// ENOTDIR: a key under one that is a file.
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, errInvalidID) || errors.Is(err, syscall.ENAMETOOLONG) || errors.Is(err, syscall.ENOTDIR)
 }
+
+// NoFile reports whether a load failed because no file is there to read,
+// rather than for a failure worth trying again.
+func NoFile(err error) bool {
+	return holdsNone(err)
+}
+
+// Refused reports whether a load failed because the bucket will not answer,
+// of a file it holds or, without s3:ListBucket, of one it does not.
+func Refused(err error) bool {
+	return errors.Is(err, s3.ErrAccessDenied)
+}
+
+// RefusalMeansMissing probes a bucket that refused a read, with key, which
+// must hold none. It returns nil when the bucket refuses for that key too,
+// so cannot say a file is missing, yet reads a file once written there.
+func RefusalMeansMissing(svc Service, key string) error {
+	// One that answers "no such file" here did not refuse for that.
+	switch _, err := svc.LoadRaw(key); {
+	case Refused(err):
+	case err == nil || NoFile(err):
+		return errMissingNotRefused
+	default:
+		return err
+	}
+	if err := svc.Save(key, probeData); err != nil {
+		return err
+	}
+	_, err := svc.LoadRaw(key)
+	_ = svc.Delete(key)
+	return err
+}
+
+// probeData is what RefusalMeansMissing writes, in base64.
+const probeData = "cHJvYmU="
 
 // Remove deletes the file at key. One that is not there is removed already;
 // any other failure is worth trying again.

@@ -349,14 +349,22 @@ func movePanoAssignees(tx *gorm.DB, fork model.Workspace, parentID int64) error 
 	if err := tx.Select("name").Where("id = ?", parentID).Take(&parent).Error; err != nil {
 		return err
 	}
-	from := "](/workspaces/" + monoflake.ID(fork.ID).String() + "/tasks/"
-	to := "](/workspaces/" + monoflake.ID(parentID).String() + "/tasks/"
-	// The stored text changes, so the version moves; updated_at does not, or
-	// the board would reorder.
-	return tx.Model(&model.PanoDoc{}).Where("user_id = ? AND markdown LIKE ?", fork.UserID, "%"+from+"%").
+	return movePanoTaskLinks(tx, fork.UserID, fork.ID, parentID, fork.Name, parent.Name)
+}
+
+// movePanoTaskLinks moves the account's docs' links to tasks of the workspace
+// fromID under toID, an item assigned to name now naming newName.
+func movePanoTaskLinks(tx *gorm.DB, userID, fromID, toID int64, name, newName string) error {
+	from := "](/workspaces/" + monoflake.ID(fromID).String() + "/tasks/"
+	to := "](/workspaces/" + monoflake.ID(toID).String() + "/tasks/"
+	// The version moves, so a writer holding the old links reads again;
+	// updated_at does not, or the board would reorder.
+	return tx.Model(&model.PanoDoc{}).Where("user_id = ? AND markdown LIKE ?", userID, "%"+from+"%").
 		UpdateColumns(map[string]any{
-			"markdown": gorm.Expr("REPLACE(REPLACE(markdown, ?, ?), ?, ?)", "[@"+panoLabel(fork.Name)+from, "[@"+panoLabel(parent.Name)+to, from, to),
-			"version":  gorm.Expr("version + 1"),
+			"markdown": gorm.Expr("REPLACE(REPLACE(markdown, ?, ?), ?, ?)", "[@"+panoLabel(name)+from, "[@"+panoLabel(newName)+to, from, to),
+			// The path only: a longer name could overflow the column.
+			"excerpt": gorm.Expr("REPLACE(excerpt, ?, ?)", from, to),
+			"version": gorm.Expr("version + 1"),
 		}).Error
 }
 

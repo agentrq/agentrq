@@ -47,21 +47,29 @@ export async function fetchUser() {
   if (_userCache) return _userCache;
   if (_userFetchPromise) return _userFetchPromise;
 
-  _userFetchPromise = (async () => {
+  const reading = (async () => {
     try {
       const res = await apiFetch(`${API_BASE_URL}/auth/user`);
       if (!res.ok) {
         if (res.status === 401) return null;
-        throw new Error('Failed to fetch user');
+        throw Object.assign(new Error('Failed to fetch user'), { status: res.status });
       }
-      _userCache = await res.json();
-      return _userCache;
+      const user = await res.json();
+      // Forgotten meanwhile, it may be the last person's.
+      if (_userFetchPromise === reading) _userCache = user;
+      return user;
     } finally {
-      _userFetchPromise = null;
+      if (_userFetchPromise === reading) _userFetchPromise = null;
     }
   })();
+  _userFetchPromise = reading;
 
-  return _userFetchPromise;
+  return reading;
+}
+
+// Has the next fetchUser read who is signed in now.
+export function forgetUser() {
+  _userCache = _userFetchPromise = null;
 }
 
 
@@ -102,10 +110,16 @@ export async function deleteWorkspace(id) {
 }
 
 // Gives the workspace a new id, revoking every MCP token issued for the old
-// one; its MCP URL stays the same. Answers { id }, the new id.
-export async function resetWorkspaceId(id) {
-  const res = await apiFetch(`${API_BASE_URL}/workspaces/${id}/reset-id`, { method: 'POST' });
-  if (!res.ok) throw await refusal(res, 'Failed to reset workspace id');
+// one; its MCP URL stays the same. Answers { id }, the new id. A file that
+// cannot be copied to the new id refuses it (409, on the error's status);
+// skipUncopiedFiles resets anyway and leaves those files out of the workspace.
+export async function resetWorkspaceId(id, { skipUncopiedFiles = false } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${id}/reset-id`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ skipUncopiedFiles })
+  });
+  if (!res.ok) throw Object.assign(await refusal(res, 'Failed to reset workspace id'), { status: res.status });
   return res.json();
 }
 
@@ -1993,13 +2007,14 @@ export async function fetchAdminLicense() {
 
 // Replaces one block, which takes effect when the server next starts. A value
 // the server could not start with is refused, saying which setting. The reason,
-// which the server requires, is kept in the config's history. The block as
-// stored, or null once the admin session has ended.
-export async function updateAdminConfiguration(key, value, reason) {
+// which the server requires, is kept in the config's history. Given the
+// revision the change was made to, the server refuses it once the block has
+// another. The block as stored, or null once the admin session has ended.
+export async function updateAdminConfiguration(key, value, reason, revision) {
   const res = await fetch(`${ADMIN_BASE_URL}/configurations/${encodeURIComponent(key)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ value, reason })
+    body: JSON.stringify({ value, reason, revision })
   });
   if (res.status === 401) return null;
   if (!res.ok) throw await responseError(res, 'Failed to save the config');

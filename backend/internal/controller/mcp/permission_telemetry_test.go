@@ -176,8 +176,9 @@ func TestAutoAllowedViaTaskAllowAllIsNotCountedAsManual(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
 	// Nothing is pre-approved by rule; the task itself allows everything.
 	ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
-		return entity.Task{ID: taskID, AllowAllCommands: true}, nil
+		return entity.Task{ID: taskID, Status: "ongoing", AllowAllCommands: true}, nil
 	}
+	ps.sessionTaken = map[string][]takenTask{"sess-1": {{id: 42}}}
 
 	ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-2", "Read"))
 

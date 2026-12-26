@@ -7,7 +7,10 @@ package storage
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/mustafaturan/monoflake"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -292,6 +295,103 @@ func TestWithFallback(t *testing.T) {
 	}
 	if link, err := SaveAttachment(s, 1, 2, "a", enc("x"), "text/plain"); err != nil || link != "" {
 		t.Errorf("plain primary: %q, %v", link, err)
+	}
+}
+
+// unreadable fails every load with err.
+type unreadable struct {
+	Service
+	err error
+}
+
+func (u unreadable) LoadRaw(string) ([]byte, error) { return nil, u.err }
+
+// A primary that fails to read is not taken for a fallback that holds no such
+// file; one that says it has none, or will not say, is.
+func TestWithFallback_LoadRawErrors(t *testing.T) {
+	down, none, gone := errors.New("timed out"), fmt.Errorf("%w: flat", fs.ErrNotExist), fs.ErrNotExist
+	for name, tc := range map[string]struct{ primary, fallback, want error }{
+		"a failed read":          {down, none, down},
+		"a failed fallback":      {gone, down, down},
+		"a missing file":         {gone, errInvalidID, gone},
+		"a refused one":          {s3.ErrAccessDenied, errInvalidID, s3.ErrAccessDenied},
+		"the fallback has it":    {down, nil, nil},
+		"a file it may not read": {gone, fs.ErrPermission, fs.ErrPermission},
+	} {
+		if _, err := WithFallback(unreadable{err: tc.primary}, unreadable{err: tc.fallback}).LoadRaw("id"); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+	for err, want := range map[error]bool{nil: false, down: false, fs.ErrPermission: false, s3.ErrAccessDenied: false, none: true, errInvalidID: true} {
+		if NoFile(err) != want {
+			t.Errorf("NoFile(%v) = %v", err, !want)
+		}
+	}
+	if !Refused(s3.ErrAccessDenied) || Refused(none) {
+		t.Error("Refused takes the bucket's refusal alone")
+	}
+}
+
+// unlisted is a bucket without s3:ListBucket: a missing file is refused.
+type unlisted struct{ Service }
+
+func (u unlisted) LoadRaw(id string) ([]byte, error) {
+	data, err := u.Service.LoadRaw(id)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, s3.ErrAccessDenied
+	}
+	return data, err
+}
+
+// unwritable refuses every read and write.
+type unwritable struct{ unreadable }
+
+func (u unwritable) Save(string, string) error { return u.err }
+
+// Under a file there is none, and the probe leaves nothing behind.
+func TestRefusalMeansMissingAndAKeyUnderAFile(t *testing.T) {
+	svc, err := NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := unlisted{svc}
+	if err := RefusalMeansMissing(bucket, "w/probe"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LoadRaw("w/probe"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the probe was left: %v", err)
+	}
+	if err := RefusalMeansMissing(svc, "w/probe"); err == nil {
+		t.Error("a store that says a file is missing did not refuse for that")
+	}
+	if err := svc.Save("w/file", probeData); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LoadRaw("w/file/under"); !NoFile(err) {
+		t.Errorf("under a file: %v", err)
+	}
+	if err := RefusalMeansMissing(unreadable{Service: svc, err: s3.ErrAccessDenied}, "w/probe"); err == nil {
+		t.Error("a bucket that reads nothing passed")
+	}
+	down := errors.New("timed out")
+	if err := RefusalMeansMissing(unreadable{Service: svc, err: down}, "w/probe"); !errors.Is(err, down) {
+		t.Errorf("a probe that could not be read: %v", err)
+	}
+	if err := RefusalMeansMissing(unwritable{unreadable{Service: svc, err: s3.ErrAccessDenied}}, "w/probe"); err == nil {
+		t.Error("a probe that cannot be written passed")
+	}
+}
+
+// No client's type is one a bucket refuses in a header.
+func TestSafeContentType_AHeaderABucketTakes(t *testing.T) {
+	for ct, want := range map[string]string{
+		"audio/webm;codecs=opus": "audio/webm;codecs=opus",
+		"video/a\nb":             octetStream,
+		"video/é":                octetStream,
+	} {
+		if got := SafeContentType(ct); got != want {
+			t.Errorf("SafeContentType(%q) = %q, want %q", ct, got, want)
+		}
 	}
 }
 

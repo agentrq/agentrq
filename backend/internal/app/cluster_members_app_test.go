@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/clustermembers"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	membersrepo "github.com/agentrq/agentrq/backend/internal/repository/clustermembers"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -257,5 +258,26 @@ func TestClusterMembersJoinFailures(t *testing.T) {
 func TestClusterMembersTablesUseTheMigrationLock(t *testing.T) {
 	if membersrepo.MigrationLockKey != migrationLockKey {
 		t.Errorf("the members tables lock %d, migrations %d", membersrepo.MigrationLockKey, migrationLockKey)
+	}
+}
+
+// The accounts whose id was reset, as the database records them, are named
+// to the cluster proxy from the start, before any list is in force.
+func TestClusterMembersNamesTheMovedAccounts(t *testing.T) {
+	dsn := freshPostgres(t)
+	db := openPostgres(t, dsn)
+	if err := db.AutoMigrate(&model.AccountIDReset{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.AccountIDReset{OldID: formerRoot, NewID: 1, ResetAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	a := newTestApp(t, clusterOnPostgres(t, dsn, freeAddr(t)))
+	addr := a.cluster.listener.Addr().String()
+	waitMembers(t, 5*time.Second, "the internal listener", func() bool { return listening(addr) })
+	signer := clusterauth.New(clusterauth.Params{Secret: testClusterSecret, From: "proxy:0"})
+	want := `"formerAccounts":[{"former":"` + strconv.FormatInt(formerRoot, 10) + `","account":"1"}]`
+	if code, body := internalCall(t, signer, addr, http.MethodGet, "/internal/v1/members", "", nil); code != http.StatusOK || !strings.Contains(body, want) {
+		t.Errorf("members = %d %s", code, body)
 	}
 }

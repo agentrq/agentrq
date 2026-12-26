@@ -69,10 +69,20 @@ type (
 	// ClusterMembers answers GET /internal/v1/members: the database's clock,
 	// the live list in force and the one published to take its place, null
 	// when there is none. Times are RFC 3339 with nanoseconds, in UTC.
+	// FormerAccounts name the accounts that got a new id, left out when none
+	// did.
 	ClusterMembers struct {
-		Now     string             `json:"now"`
-		Current *ClusterMemberList `json:"current"`
-		Next    *ClusterMemberList `json:"next"`
+		Now            string                 `json:"now"`
+		Current        *ClusterMemberList     `json:"current"`
+		Next           *ClusterMemberList     `json:"next"`
+		FormerAccounts []ClusterFormerAccount `json:"formerAccounts,omitempty"`
+	}
+
+	// ClusterFormerAccount is an id an account had, and its id now, both in
+	// decimal.
+	ClusterFormerAccount struct {
+		Former  string `json:"former"`
+		Account string `json:"account"`
 	}
 
 	// ClusterMemberList is one numbered list of live instances, in force
