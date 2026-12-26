@@ -124,6 +124,8 @@ func oldestFirst(t entity.Task) []entity.Message {
 // (p.Answered): it was lost with the connection, or the agent would not wait.
 func (ps *WorkspaceServer) TakenRequest(ctx context.Context, linkID string, t agentlink.CutTurn, key string, p agentlink.PermissionRequest, wait func(id string)) (id, behavior string) {
 	for {
+		// Its card may be on its way still.
+		ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == t.TaskID })
 		m, _, ok := ps.lastCard(ctx, t, messageTypePermission, func(c cardMetadata) bool {
 			return requestKey(c.RequestID) == key && c.asksFor(p)
 		})
@@ -547,6 +549,7 @@ func (ps *WorkspaceServer) HoldElicitationAnswer(ctx context.Context, taskID int
 // that is not coming: its cards, which nobody waits on any more, and with
 // ended the footer, which would hold the composer once an agent is back.
 func (ps *WorkspaceServer) CloseCutTurn(ctx context.Context, t agentlink.CutTurn, ended bool) {
+	ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == t.TaskID })
 	task, err := ps.getTask(ctx, t.TaskID)
 	if err != nil || ps.updateMessageMetadata == nil {
 		return

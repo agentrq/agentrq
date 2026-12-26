@@ -32,7 +32,6 @@ type permissionCall struct {
 
 	// Under the server's callsMu.
 	taskID  int64
-	guessed bool   // taskID was only guessed: its connection was on no task yet
 	cardID  int64  // its card's message id, 0 for none
 	session string // the connection waiting for the answer
 	asks    int    // how often it was asked, the last time by session
@@ -98,16 +97,13 @@ func (ps *WorkspaceServer) outstandingCalls(taskID int64) []*permissionCall {
 // new one, locked for its caller. ask counts the times it was asked. older are
 // other calls of the session under p's id: it could not tell their answers from
 // this one's.
-//
-// A connection that comes back may be on its task by now, when the call it left
-// was put to a guessed one: the same call, unless whoever asked it is still here.
 func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.PermissionRequest) (call *permissionCall, ask int, older []*permissionCall) {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	for _, c := range ps.calls {
 		switch {
 		case c.p.RequestID != p.RequestID:
-		case call == nil && c.p.SameCall(p) && (taskID == 0 || c.taskID == 0 || c.taskID == taskID || c.guessed && !ps.isStreaming(c.session)):
+		case call == nil && c.p.SameCall(p) && (taskID == 0 || c.taskID == 0 || c.taskID == taskID):
 			call = c
 		case c.session == session:
 			c.replacedAt = c.asks
@@ -135,12 +131,12 @@ func (ps *WorkspaceServer) waitsOn(c *permissionCall) (session string, asks int)
 	return c.session, c.asks
 }
 
-// replacedSince reports whether a call's connection asked something else under
-// its id after the ask-th asking, so that nobody waits for that one any more.
-func (ps *WorkspaceServer) replacedSince(c *permissionCall, ask int) bool {
+// replaced reports whether a call's connection asked something else under its id
+// since: it would take an answer for that one's.
+func (ps *WorkspaceServer) replaced(c *permissionCall) bool {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
-	return c.replacedAt == ask
+	return c.replacedAt != 0 && c.replacedAt == c.asks
 }
 
 // cardPlace is a call's task and card, 0 for one it has not.
@@ -154,12 +150,6 @@ func (ps *WorkspaceServer) placeCall(c *permissionCall, taskID, cardID int64) {
 	ps.callsMu.Lock()
 	defer ps.callsMu.Unlock()
 	c.taskID, c.cardID = taskID, cardID
-}
-
-func (ps *WorkspaceServer) guessedTask(c *permissionCall, taskID int64) {
-	ps.callsMu.Lock()
-	defer ps.callsMu.Unlock()
-	c.taskID, c.guessed = taskID, true
 }
 
 // awaitPosting waits for the calls that which picks and that have no card yet:
@@ -214,7 +204,8 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity) (anew bool) {
 	call, ask, older := ps.fileCall(sessionID, taskID, p)
 	for _, c := range older {
-		ps.closeCall(ctx, c)
+		// Even as the connection ends: its card would stay open for good.
+		ps.closeCall(context.WithoutCancel(ctx), c)
 	}
 	if ask > 1 {
 		zlog.Info().Str("request_id", p.RequestID).Str("session_id", sessionID).Msg("permission request asked again; its answer goes to the new session")
@@ -224,7 +215,7 @@ func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, tas
 	switch _, asks := ps.waitsOn(call); {
 	case asks != ask: // asked once more since, and that one goes on
 	case call.end == callClosed:
-		anew = !ps.replacedSince(call, ask)
+		anew = !ps.replaced(call)
 	case call.end != callOpen:
 	case call.answer.Behavior != "":
 		_ = ps.giveAnswer(ctx, call)
@@ -250,7 +241,7 @@ func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, cl
 	sessionID, _ := ps.waitsOn(call)
 	if taskID == 0 {
 		taskID, _ = ps.guessTask(ctx, sessionID)
-		ps.guessedTask(call, taskID)
+		ps.placeCall(call, taskID, 0)
 	}
 	ps.autoAllowedToolsMu.RLock()
 	ruled := ps.checkAutoAllow(p.AutoAllowName(), p.InputPreview)
@@ -328,6 +319,9 @@ func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCal
 func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall) error {
 	behavior := verdictFor(call.answer.Behavior)
 	had, asks, ok := ps.hand(ctx, call, behavior, "")
+	if !ok && ps.replaced(call) {
+		return errAnswered(call)
+	}
 	taskID, _ := ps.cardPlace(call)
 	// A turn on its way to another connection, maybe on another server, reads
 	// the answer off the card.
@@ -376,6 +370,9 @@ func (ps *WorkspaceServer) hand(ctx context.Context, call *permissionCall, behav
 	native := nativeRequest(call.p.RequestID)
 	for {
 		session, asks = ps.waitsOn(call)
+		if ps.replaced(call) {
+			return "", asks, false
+		}
 		// Each asking of a native agent is a question of its own that needs an
 		// answer; an MCP agent's goes by the id, and it has that one.
 		if session == had && had != "" && !native {
@@ -394,8 +391,8 @@ func (ps *WorkspaceServer) hand(ctx context.Context, call *permissionCall, behav
 func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall, v entity.PermissionVerdict, origin verdictOrigin) error {
 	call.lock(nil)
 	defer call.unlock()
-	if call.end != callOpen {
-		return fmt.Errorf("request already answered (expired): %s", call.p.RequestID)
+	if call.end != callOpen || ps.replaced(call) {
+		return errAnswered(call)
 	}
 	// An answer the agent has not got yet stands: neither allow-all nor an
 	// extension may turn a person's deny into an allow.
@@ -540,6 +537,10 @@ const ErrAnswerOnCard err = "This task has more than one request with this id, s
 
 func errExpired(v entity.PermissionVerdict) error {
 	return fmt.Errorf("unknown request ID (expired): %s", v.RequestID)
+}
+
+func errAnswered(c *permissionCall) error {
+	return fmt.Errorf("request already answered (expired): %s", c.p.RequestID)
 }
 
 // answeredCall is the open call a verdict is for: the one of the card it names.
