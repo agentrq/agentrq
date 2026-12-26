@@ -154,8 +154,9 @@ func (a AttachmentRef) Keys(workspaceID int64) []string {
 
 // DeleteAttachmentRef removes an attachment wherever it may be kept: under
 // each of workspaceIDs, the workspace's own and former ones, where its link
-// names, and flat when it is the account userID's. Each key is deleted once.
-func DeleteAttachmentRef(svc Service, userID int64, workspaceIDs []int64, a AttachmentRef) {
+// names, and, when flat, under its bare id, for which the caller has asked
+// OwnsFlat. Each key is deleted once.
+func DeleteAttachmentRef(svc Service, workspaceIDs []int64, a AttachmentRef, flat bool) {
 	var keys []string
 	for _, workspaceID := range workspaceIDs {
 		keys = append(keys, a.Keys(workspaceID)...)
@@ -164,7 +165,7 @@ func DeleteAttachmentRef(svc Service, userID int64, workspaceIDs []int64, a Atta
 	for _, key := range slices.Compact(keys) {
 		_ = svc.Delete(key)
 	}
-	if OwnsFlat(svc, userID, a.ID) {
+	if flat {
 		_ = svc.Delete(a.ID)
 	}
 }

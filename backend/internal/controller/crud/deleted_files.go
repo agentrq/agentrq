@@ -11,7 +11,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
@@ -29,24 +28,33 @@ func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int
 	}
 	// The rows are gone for good: a caller that hung up leaves no files.
 	ctx = context.WithoutCancel(ctx)
+	// Asked once: a read that failed says no, and leaves the file.
+	flat := map[string]bool{}
+	for _, f := range gone {
+		flat[f.ID] = storage.OwnsFlat(c.storage, userID, f.ID)
+	}
 	// The likeliest to name a file first, so a schedule still there spares
 	// reading all its runs.
-	for _, namers := range []func(owners []int64) ([]model.TaskAttachment, error){
-		func(owners []int64) ([]model.TaskAttachment, error) {
-			return c.repository.ListTaskFiles(ctx, userID, owners)
+	for _, namers := range []func(owners []int64) ([]entity.TaskFile, error){
+		func(owners []int64) ([]entity.TaskFile, error) {
+			files, err := c.repository.ListTaskFiles(ctx, userID, owners)
+			return modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files), err
 		},
-		func(owners []int64) ([]model.TaskAttachment, error) {
-			return c.repository.ListRunFiles(ctx, userID, owners)
+		func(owners []int64) ([]entity.TaskFile, error) {
+			files, err := c.repository.ListRunFiles(ctx, userID, owners)
+			return modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files), err
 		},
-		func([]int64) ([]model.TaskAttachment, error) {
-			return c.repository.ListStrandedRunFiles(ctx, userID)
+		func([]int64) ([]entity.TaskFile, error) {
+			files, err := c.repository.ListStrandedRunFiles(ctx, userID)
+			return modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files), err
 		},
 		// Any task of the account may name a file kept flat, by its id alone.
-		func([]int64) ([]model.TaskAttachment, error) {
-			if !slices.ContainsFunc(gone, func(f entity.TaskFile) bool { return storage.OwnsFlat(c.storage, userID, f.ID) }) {
+		func([]int64) ([]entity.TaskFile, error) {
+			if !slices.ContainsFunc(gone, func(f entity.TaskFile) bool { return flat[f.ID] }) {
 				return nil, nil
 			}
-			return c.repository.ListAccountFiles(ctx, userID)
+			files, err := c.repository.ListAccountFiles(ctx, userID)
+			return modelMapper.FromTaskAttachmentModelsToTaskFileEntities(files), err
 		},
 	} {
 		named, err := namers(fileOwners(gone))
@@ -54,14 +62,14 @@ func (c *controller) deleteNamedFiles(ctx context.Context, userID, contentID int
 			zlog.Warn().Err(err).Int64("workspaceID", contentID).Msg("could not read what still names the deleted files: they stay")
 			return
 		}
-		if gone = unnamed(gone, modelMapper.FromTaskAttachmentModelsToTaskFileEntities(named)); len(gone) == 0 {
+		if gone = unnamed(gone, named); len(gone) == 0 {
 			return
 		}
 	}
 
 	ids := c.fileIDs(ctx, userID, contentID)
 	for _, f := range gone {
-		storage.DeleteAttachmentRef(c.storage, userID, ids, modelMapper.FromTaskFileEntityToStorageAttachmentRef(f))
+		storage.DeleteAttachmentRef(c.storage, ids, modelMapper.FromTaskFileEntityToStorageAttachmentRef(f), flat[f.ID])
 	}
 }
 

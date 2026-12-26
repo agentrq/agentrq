@@ -1778,8 +1778,8 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 	start := ps.beforeReply(ctx, req, taskID)
 	msgID, err := ps.reply(ps.withTaskAgent(ctx, req, taskID), params.TaskID, params.Text, atts, metadata)
 	if err != nil {
-		// After any other failure the message may be stored, and names them.
-		if errors.Is(err, entity.ErrNotFound) {
+		// A message that may be stored all the same names them.
+		if !errors.As(err, &entity.MayBeStoredError{}) {
 			unsave()
 		}
 		return toolError("failed to deliver reply: %v", err), nil, nil

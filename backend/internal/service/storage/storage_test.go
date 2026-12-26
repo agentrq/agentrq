@@ -458,13 +458,19 @@ func TestAttachmentKeys(t *testing.T) {
 }
 
 // A removed attachment goes from every id of the workspace, from where its
-// link says, and flat when it is the account's, each once.
+// link says, and flat when told so, each once.
 func TestDeleteAttachmentRef(t *testing.T) {
 	task := monoflake.ID(7).Int64()
 	moved := AttachmentKey(9, task, "f")
 	f := &failingStore{err: errors.New("no")}
-	owned := &fallbackService{primary: f, fallback: f, flatOwner: func(string) int64 { return 1 }}
-	DeleteAttachmentRef(owned, 1, []int64{2, 3, 2}, AttachmentRef{TaskID: task, ID: "f", Link: "https://x/" + moved})
+	owned := &fallbackService{primary: f, fallback: f}
+	ref := AttachmentRef{TaskID: task, ID: "f", Link: "https://x/" + moved}
+	DeleteAttachmentRef(owned, []int64{2}, ref, false)
+	if slices.Contains(f.keys, "f") {
+		t.Error("a flat file nobody said is the account's was deleted")
+	}
+	f.keys = nil
+	DeleteAttachmentRef(owned, []int64{2, 3, 2}, ref, true)
 	// The fallback store is asked too, hence each key twice.
 	var keys []string
 	for _, key := range []string{AttachmentKey(2, task, "f"), AttachmentKey(3, task, "f"), moved, "f"} {

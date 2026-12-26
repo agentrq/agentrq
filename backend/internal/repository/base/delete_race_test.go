@@ -186,7 +186,8 @@ func TestRunStartAndWorkspaceDeletion_TheRunFirst(t *testing.T) {
 // A run made while a workspace's tasks were being deleted goes with them, or,
 // when it cannot, nothing does.
 func TestDeleteWorkspace_TakesALateRun(t *testing.T) {
-	for name, breaks := range map[string]string{"goes": "", "its history stays": "task_state_transitions", "a hook refuses": "hook", "it stays": "tasks"} {
+	for name, breaks := range map[string]string{"goes": "", "its messages stay": "messages", "its calls stay": "tool_calls", "its plan stays": "task_plans",
+		"its history stays": "task_state_transitions", "a hook refuses": "hook", "it stays": "tasks"} {
 		t.Run(name, func(t *testing.T) {
 			forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 				run := raceSeed(t, db)
@@ -198,8 +199,12 @@ func TestDeleteWorkspace_TakesALateRun(t *testing.T) {
 					table := tx.Statement.Table
 					deletes[table]++
 					if table == "tasks" && deletes[table] == 1 {
-						if err := tx.Session(&gorm.Session{NewDB: true}).Create(&run).Error; err != nil {
-							_ = tx.AddError(err)
+						// A task made with messages, as a fork of one is, may
+						// be among the late ones.
+						for _, row := range []any{&run, &model.Message{ID: 1, TaskID: run.ID, UserID: raceUser, Attachments: raceFile}, &model.ToolCall{ID: 1, TaskID: run.ID, WorkspaceID: raceWS}} {
+							if err := tx.Session(&gorm.Session{NewDB: true}).Create(row).Error; err != nil {
+								_ = tx.AddError(err)
+							}
 						}
 					}
 				})
@@ -224,7 +229,7 @@ func TestDeleteWorkspace_TakesALateRun(t *testing.T) {
 				files, err := r.DeleteWorkspace(context.Background(), raceWS, raceUser)
 				left := countRows(db, &model.Task{}, "1 = 1")
 				switch {
-				case breaks == "" && (err != nil || left != 0 || len(files) != 2):
+				case breaks == "" && (err != nil || left+countRows(db, &model.Message{}, "1 = 1")+countRows(db, &model.ToolCall{}, "1 = 1") != 0 || len(files) != 3):
 					t.Errorf("%v, %d tasks left, files %+v", err, left, files)
 				case breaks != "" && (!errors.Is(err, errInjected) || left != 1):
 					t.Errorf("%v, %d tasks left, want the failure and the schedule alone", err, left)

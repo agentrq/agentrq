@@ -999,14 +999,27 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) ([]model.TaskAttac
 		return nil, err
 	}
 	// A schedule's run made while the delete above waited for its schedule's
-	// row was not in what it saw. With the schedules gone no other is made.
+	// row was not in what it saw, nor any other task made meanwhile. With the
+	// schedules gone no other run is made.
 	var late []int64
 	if err := tx.Model(&model.Task{}).Where("workspace_id = ?", id).Pluck("id", &late).Error; err != nil {
 		return nil, err
 	}
 	if len(late) > 0 {
-		if err := tx.Where("task_id IN ?", late).Delete(&model.TaskStateTransition{}).Error; err != nil {
+		var said []model.Message
+		if err := tx.Clauses(messageFiles).Where("task_id IN ?", late).Delete(&said).Error; err != nil {
 			return nil, err
+		}
+		messages = append(messages, said...)
+		for _, m := range []any{&model.ToolCall{}, &model.SlackTaskThread{}, &model.TaskStateTransition{}, &model.PanoDocTask{}} {
+			if err := tx.Where("task_id IN ?", late).Delete(m).Error; err != nil {
+				return nil, err
+			}
+		}
+		for _, m := range []any{&model.TaskPlan{}, &model.TaskAgentSession{}} {
+			if err := tx.Where("id IN ?", late).Delete(m).Error; err != nil {
+				return nil, err
+			}
 		}
 		if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, late) }); err != nil {
 			return nil, err

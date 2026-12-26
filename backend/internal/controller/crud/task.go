@@ -1246,8 +1246,8 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 			}
 			data, err := storage.LoadAttachment(c.storage, t.UserID, contentID, storage.AttachmentRef{TaskID: t.ID, ParentID: t.ParentID, ID: a.ID, Link: a.URL})
 			// Only a file that is not there is not found: the app says it is
-			// gone for good. A bucket without s3:ListBucket refuses such a one.
-			if storage.NoFile(err) || storage.Refused(err) {
+			// gone for good. A bucket's refusal does not say that.
+			if storage.NoFile(err) {
 				return nil, base.ErrNotFound
 			}
 			if err != nil {

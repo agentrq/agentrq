@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -168,7 +167,7 @@ func TestHandleReply_AServersOwnValidatorIsUsed(t *testing.T) {
 // A reply that was not posted leaves no file; one that may have been, the
 // failure coming late, keeps the files its message names.
 func TestHandleReply_AFailedPostsFiles(t *testing.T) {
-	for failure, kept := range map[error]bool{fmt.Errorf("task %w", entity.ErrNotFound): false, errors.New("lost while committing"): true} {
+	for failure, kept := range map[error]bool{errors.New("task not found"): false, entity.MayBeStoredError{Err: errors.New("lost while committing")}: true} {
 		e := newA2UIReplyEnv(t)
 		e.replyErr = failure
 		res, _, _ := e.ps.handleReply(context.Background(), nil, a2uiReplyParams(a2uiTestCard))

@@ -1602,6 +1602,41 @@ func TestDeleteTask_AScheduleSharedFlatFile(t *testing.T) {
 	}
 }
 
+// Whose a flat file is, is asked once: a read that failed says nobody's, and
+// the file stays though a second would say it is the account's.
+func TestDeleteTask_AFlatFilesOwnerUnreadOnce(t *testing.T) {
+	flat, err := storage.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested, err := storage.NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := flat.Save("a1", "cG5n"); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	e := newTestController(t)
+	e.controller.(*controller).storage = storage.WithFlatOwners(nested, flat, func(string) int64 {
+		if asked++; asked == 1 {
+			return 0
+		}
+		return testUserID
+	})
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
+	e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return([]model.TaskAttachment{{TaskID: 10, ID: "a1"}}, nil)
+	expectNobodyNames(e.repo, 10)
+	e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
+	if _, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := flat.LoadRaw("a1"); err != nil {
+		t.Errorf("the file nobody checked the account for is gone: %v", err)
+	}
+}
+
 // A message whose write failed may have been stored all the same, when the
 // failure came as the database committed: its file goes only once its task is
 // known to be gone.
@@ -1738,7 +1773,7 @@ func TestGetAttachment_FileNotFound(t *testing.T) {
 	down := errors.New("the store timed out")
 	for name, tc := range map[string]struct{ read, want error }{
 		"no file":                    {fs.ErrNotExist, base.ErrNotFound},
-		"a bucket that will not say": {s3.ErrAccessDenied, base.ErrNotFound},
+		"a bucket that will not say": {s3.ErrAccessDenied, s3.ErrAccessDenied},
 		"a failed read":              {down, down},
 	} {
 		t.Run(name, func(t *testing.T) {
