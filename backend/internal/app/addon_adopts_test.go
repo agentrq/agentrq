@@ -457,6 +457,35 @@ func TestAServerThatListensMakesTheSettingsTheAddOnsOwn(t *testing.T) {
 	u.start(bundledConfig, onlySignIn(), func(cfg Config) { u.want(cfg, "authn", noProvider) })
 }
 
+// lockedConfig refuses to record the add-ons on as often as busy says.
+type lockedConfig struct {
+	appconfig.Controller
+	busy, calls int
+}
+
+func (c *lockedConfig) AddOnsOn(context.Context, []string) error {
+	c.calls++
+	if c.calls <= c.busy {
+		return errors.New("database is locked")
+	}
+	return nil
+}
+
+// A record that cannot be written is tried again, then left to the next
+// start: a server that listens is never stopped for it.
+func TestAFailedRecordNeverStopsTheServer(t *testing.T) {
+	for _, tc := range []struct{ busy, calls int }{{0, 1}, {2, 3}, {recordTries - 1, recordTries}, {100, recordTries}} {
+		log := captureLog(t)
+		c := &lockedConfig{busy: tc.busy}
+		if err := recordAddOnsOn(context.Background(), c, nil)(); err != nil || c.calls != tc.calls {
+			t.Errorf("busy %d times: %v after %d calls", tc.busy, err, c.calls)
+		}
+		if logged := strings.Contains(log.String(), "database is locked"); logged != (tc.busy >= recordTries) {
+			t.Errorf("busy %d times: logged %s", tc.busy, log)
+		}
+	}
+}
+
 func TestOnListening(t *testing.T) {
 	var ran []string
 	step := func(name string, err error) func() error {

@@ -218,14 +218,16 @@ func TestRegisterChecksAdoptions(t *testing.T) {
 		"two in one":        {[]Adoption{{"auth", "google", "google"}, {"auth", "github", "google"}}, "two settings as google and google"},
 		"one in the other":  {[]Adoption{{"auth", "google", "more.b"}, {"auth", "github", "more"}}, "two settings as more.b and more"},
 		"an empty group":    {[]Adoption{{"auth", "google", "none"}}, "as none, whose settings its defaults do not name"},
-		"a pair at the top": {[]Adoption{{"auth", "google.id", "google"}, {"auth", "google.secret", "top"}}, "the settings of auth.google apart"},
-		"a pair in two":     {[]Adoption{{"auth", "google.id", "more.b"}, {"auth", "google.secret", "other.b"}}, "the settings of auth.google apart"},
+		"a pair at the top": {[]Adoption{{"auth", "google.id", "google"}, {"auth", "google.name", "top"}}, "the settings of auth.google apart"},
+		"a pair in two":     {[]Adoption{{"auth", "google.id", "more.b"}, {"auth", "google.name", "other.b"}}, "the settings of auth.google apart"},
 		"two groups of one": {[]Adoption{{"auth", "login.google", "more"}, {"auth", "login.github", "other"}}, ""},
-		"a block's pair":    {[]Adoption{{"githubApp", "id", "google"}, {"githubApp", "secret", "top"}}, "the settings of githubApp apart"},
+		"a block's pair":    {[]Adoption{{"githubApp", "id", "google"}, {"githubApp", "name", "top"}}, "the settings of githubApp apart"},
+		"a secret in clear": {[]Adoption{{"auth", "hookSecret", "top"}}, "adopts the secret auth.hookSecret as top"},
+		"a secret kept":     {[]Adoption{{"auth", "google.clientSecret", "apiToken"}}, ""},
 		"one at the top":    {[]Adoption{{"auth", "google.id", "google"}}, ""},
 	} {
 		a := valid()
-		a.Defaults = []byte("enabled: false\ngoogle: x\ntop: x\nnone: {}\nmore:\n  b: 1\n  c: 2\nother:\n  b: 1\n")
+		a.Defaults = []byte("enabled: false\ngoogle: x\ntop: x\nnone: {}\nmore:\n  b: 1\n  c: 2\nother:\n  b: 1\napiToken: x\n")
 		a.Adopts = tc.adopts
 		err := check(a, nil)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {

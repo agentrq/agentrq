@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"gorm.io/gorm"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
@@ -1117,6 +1119,53 @@ func TestDefaultsBesideNoClientTakeNothing(t *testing.T) {
 				want(db, "a client the add-on lacks", `"id":"src","port":587,"secret":"src"`)
 			})
 		}
+	}
+}
+
+// A setting only the add-on has, its scopes, is no client the source lacks.
+func TestASettingOnlyTheAddOnHasHidesNoClient(t *testing.T) {
+	db := testDB(t)
+	c := adopting(t, db, withGoogle+strings.Replace(authnBlock, "    clientSecret: null\n", "    clientSecret: null\n    scopes: openid email\n", 1), adoptGoogle)
+	mustLoad(t, c)
+	if got, want := plainRows(t, db)["authn"], `"google":{"clientId":"yaml","clientSecret":null,"scopes":"openid email"}`; !strings.Contains(got, want) {
+		t.Errorf("authn = %s, want %s", got, want)
+	}
+}
+
+// Recorded once, the add-ons being on is only read at the next starts, with
+// no lock that another writer may hold.
+func TestAddOnsOnTwiceTakesNoLock(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	c := adopting(t, db, withGoogle+authnBlock, adoptGoogle)
+	mustLoad(t, c)
+	held := errors.New("database is locked")
+	refuse := false
+	if err := db.Callback().Raw().Before("gorm:raw").Register("refuse", func(tx *gorm.DB) {
+		if refuse {
+			tx.AddError(held)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refuse = true
+	if err := c.AddOnsOn(ctx, []string{"authn"}); !errors.Is(err, held) {
+		t.Errorf("the first: %v", err)
+	}
+	refuse = false
+	if err := c.AddOnsOn(ctx, []string{"authn"}); err != nil {
+		t.Fatal(err)
+	}
+	refuse = true
+	if err := c.AddOnsOn(ctx, []string{"authn"}); err != nil {
+		t.Errorf("the second: %v", err)
+	}
+	refuse = false
+	if err := db.Migrator().DropTable(&model.AppConfiguration{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddOnsOn(ctx, []string{"authn"}); err == nil || !strings.HasPrefix(err.Error(), "read config: ") {
+		t.Errorf("with no table: %v", err)
 	}
 }
 

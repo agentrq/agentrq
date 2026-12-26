@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -27,6 +28,7 @@ const (
 	// far each adoption is.
 	adoptedKey = "_adopted"
 
+	errLacksOwn      err = "only yaml's defaults are set there, and the add-on has more"
 	errNotInDefaults err = "the add-on's defaults do not name it, or a setting in it"
 	errOwnValue      err = "it has a value of its own, saved by an admin or from an older env var"
 )
@@ -225,6 +227,9 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 			// A source nobody ever filled in, not even to clear it, takes
 			// nothing from the add-on's own defaults and env vars.
 			if !set && filled {
+				if !blank(src, src) {
+					skipped[a.setting()] = errLacksOwn
+				}
 				delete(state[block], to)
 				if src != nil { // a null is nobody's, recorded or not
 					state[block][to] = adopted{Unset: src}
@@ -253,7 +258,7 @@ func adopt(adopts []Adoption, blocks, aside, was, yaml map[string]map[string]any
 }
 
 // compare is whether src has nothing where cur, the add-on's, has something,
-// and something where cur has nothing.
+// and something where cur has nothing. A setting only cur has is neither.
 func compare(src, cur any) (lacks, adds bool) {
 	group, ok := cur.(map[string]any)
 	if !ok {
@@ -262,6 +267,9 @@ func compare(src, cur any) (lacks, adds bool) {
 	}
 	srcGroup, _ := src.(map[string]any)
 	for k, item := range group {
+		if _, ok := srcGroup[k]; !ok {
+			continue
+		}
 		less, more := compare(srcGroup[k], item)
 		lacks, adds = lacks || less, adds || more
 	}
@@ -285,7 +293,7 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 	if len(on) == 0 {
 		return nil
 	}
-	return c.repo.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
+	own := func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
 		stored, err := c.decrypt(rows)
 		if err != nil {
 			return nil, err
@@ -319,7 +327,17 @@ func (c *controller) AddOnsOn(ctx context.Context, blocks []string) error {
 			}
 		}
 		return c.changedRow(nil, stored, adoptedKey, state), nil
-	})
+	}
+	// Every start with the add-on on comes here, and most find it recorded:
+	// they take no lock, nor write.
+	rows, err := c.repo.List(ctx)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	if changed, err := own(rows); err != nil || len(changed) == 0 {
+		return err
+	}
+	return c.repo.Change(ctx, own)
 }
 
 // rollBackAdoptions gives state what the adoptions into block had copied in a
@@ -606,7 +624,7 @@ func mispaired(v, old any) bool {
 	masked, changed := false, false
 	for k, item := range oldGroup {
 		_, isSent := group[k]
-		masked = masked || !isSent && isSecret(k) && !unset(item)
+		masked = masked || !isSent && addon.IsSecret(k) && !unset(item)
 	}
 	for k, item := range group {
 		if item == SecretMask {

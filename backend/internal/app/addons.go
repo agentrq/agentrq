@@ -79,6 +79,13 @@ func takenOver(on []builtAddOn, block, path string) bool {
 	})
 }
 
+// A write of the workers may hold the lock recordAddOnsOn needs, where an
+// operator's SQLite DSN has no busy timeout.
+const (
+	recordTries = 5
+	recordRetry = 100 * time.Millisecond
+)
+
 // recordAddOnsOn is what records, once the server listens, that it runs with
 // the built add-ons on; nil with no stored config.
 func recordAddOnsOn(ctx context.Context, stored appconfig.Controller, built []builtAddOn) func() error {
@@ -91,7 +98,20 @@ func recordAddOnsOn(ctx context.Context, stored appconfig.Controller, built []bu
 			blocks = append(blocks, a.Block)
 		}
 	}
-	return func() error { return stored.AddOnsOn(ctx, blocks) }
+	return func() error {
+		err := stored.AddOnsOn(ctx, blocks)
+		for range recordTries - 1 {
+			if err == nil {
+				return nil
+			}
+			time.Sleep(recordRetry)
+			err = stored.AddOnsOn(ctx, blocks)
+		}
+		if err != nil {
+			zlog.Error().Err(err).Msg("config: could not record that the add-ons are on: until a start does, their settings go on following the ones they took over")
+		}
+		return nil
+	}
 }
 
 // addOnModels are the add-ons' tables, migrated whether an add-on is on or

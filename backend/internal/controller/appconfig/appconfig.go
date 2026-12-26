@@ -14,12 +14,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/appconfigs"
@@ -50,17 +50,6 @@ var (
 // SecretMask stands in for a secret that is set: a secret is never sent out,
 // and a save that sends the mask back, or leaves the field out, keeps it.
 const SecretMask = "••••••••"
-
-// secretField names a setting that holds a secret: a password, a token, a
-// private, API or license key (the license block's is plain `key`), a client
-// or signing secret.
-var secretField = regexp.MustCompile(`(?i)secret|password|token|privatekey|apikey|licensekey|^key$`)
-
-// isSecret is a setting whose name says it holds a secret; a link is never
-// one, such as a sign-in provider's tokenUrl.
-func isSecret(key string) bool {
-	return secretField.MatchString(key) && !strings.HasSuffix(key, "Url")
-}
 
 type (
 	// Controller reads and writes the stored config.
@@ -395,7 +384,7 @@ func keepSecrets(block, old map[string]any) {
 			}
 			continue
 		}
-		if v, present := block[k]; isSecret(k) && (!present || v == SecretMask) {
+		if v, present := block[k]; addon.IsSecret(k) && (!present || v == SecretMask) {
 			block[k] = ov
 		}
 	}
@@ -444,7 +433,7 @@ func mask(block map[string]any) {
 				}
 			}
 		case string:
-			if v != "" && isSecret(k) {
+			if v != "" && addon.IsSecret(k) {
 				block[k] = SecretMask
 			}
 		}

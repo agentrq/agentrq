@@ -54,6 +54,10 @@ func checkAdopts(a AddOn, def map[string]any) error {
 		}
 		// A client id is taken over, refused and saved with its secret, which
 		// is found in the same group.
+		name := func(path string) string { return path[strings.LastIndex(path, ".")+1:] }
+		if !isGroup && IsSecret(name(d.Path)) && !IsSecret(name(d.To)) {
+			return fmt.Errorf("%s adopts the secret %s as %s, whose name does not say it is one: the config page would show it", a.Name, from, d.To)
+		}
 		if _, isList := target.([]any); !isGroup && !isList {
 			source := from[:strings.LastIndex(from, ".")]
 			parent := d.To[:strings.LastIndex(d.To, ".")+1]
