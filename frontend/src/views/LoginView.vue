@@ -167,7 +167,7 @@
             </div>
 
             <p v-if="rootClosed" data-test="root-closed" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center wrap-anywhere">
-              {{ admin ? 'The admin pages are' : 'Root sign-in is' }} closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN to a value of their own, such as one made with <code class="font-mono text-xs text-gray-900 dark:text-zinc-50">openssl rand -hex 24</code>.
+              {{ admin ? 'The admin pages are' : 'Root sign-in is' }} closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN to a value of their own, such as one made with <code class="font-mono text-xs whitespace-nowrap text-gray-900 dark:text-zinc-50">openssl rand -hex 24</code>.
             </p>
 
             <form v-else-if="admin || rootLoginEnabled" @submit.prevent="admin ? submitAdminLogin() : submitRootLogin()" class="space-y-4">
