@@ -96,10 +96,6 @@ func migrateSchema(conn *gorm.DB) error {
 	if err := handOverTeamSkills(conn); err != nil {
 		return err
 	}
-	// Deleting a workspace once left its Slack link, and the bot token in it.
-	if err := conn.Exec("DELETE FROM slack_workspace_links WHERE workspace_id NOT IN (SELECT id FROM workspaces)").Error; err != nil {
-		return fmt.Errorf("delete the slack links of deleted workspaces: %w", err)
-	}
 	// hook_registrations.token held the plain token before it was hashed, and
 	// is NOT NULL: left in place, every new registration would fail to insert.
 	// No release had it, so nothing in it is worth keeping.
