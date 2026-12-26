@@ -29,7 +29,7 @@ func ids(sessions []entity.SessionView) []int64 {
 // Of the agents whose token the server refuses, those the machine runs are
 // named to be stopped, and those it no longer runs to be started: but for one
 // somebody asked to stop, and one never known to have run. One that was away
-// counts once it is taken back.
+// only counts at the report after it is taken back, as any running one.
 func TestReconcileSessionsNamesTheAgentsToStartAgain(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	named := []int64{1, 2, 5, 6, 10}
@@ -60,7 +60,7 @@ func TestReconcileSessionsNamesTheAgentsToStartAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(res.Stale); !reflect.DeepEqual(got, []int64{1, 2, 10, 5}) {
+	if got := ids(res.Stale); !reflect.DeepEqual(got, []int64{1, 2, 10}) {
 		t.Errorf("to stop: %v", got)
 	}
 	if got := ids(res.Ended); !reflect.DeepEqual(got, []int64{3, 9}) {

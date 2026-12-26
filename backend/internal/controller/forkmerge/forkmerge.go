@@ -149,7 +149,11 @@ func (m *Merger) folderMachines(ctx context.Context, rq entity.MergeForkRequest)
 // to say each is dead. Merging with one alive would leave it working, with its
 // token on disk, for a workspace that no longer exists.
 func (m *Merger) stopAgent(ctx context.Context, rq entity.MergeForkRequest) error {
-	m.Crud.ForgetRestarts(ctx, rq.UserID, monoflake.ID(rq.WorkspaceID).String(), "")
+	// Again once they are stopped: one may have ended, and be waiting to be
+	// started again, since the first.
+	forget := func() { m.Crud.ForgetRestarts(ctx, rq.UserID, monoflake.ID(rq.WorkspaceID).String(), "") }
+	forget()
+	defer forget()
 	active, err := m.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
 		UserID:      rq.UserID,
 		WorkspaceID: monoflake.ID(rq.WorkspaceID).String(),

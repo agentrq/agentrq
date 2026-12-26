@@ -212,7 +212,7 @@ func TestMerge_KillsTheAgentFirst(t *testing.T) {
 	if !slices.Equal(c.stopAsked, []string{forkSession().ID}) {
 		t.Errorf("asked to stop %v, or it would be started again", c.stopAsked)
 	}
-	if len(c.forgotten) != 1 || !strings.HasSuffix(c.forgotten[0], "/") {
+	if len(c.forgotten) != 2 || !strings.HasSuffix(c.forgotten[0], "/") || c.forgotten[1] != c.forgotten[0] {
 		t.Errorf("forgot %v: the fork's agent could be started again after the merge", c.forgotten)
 	}
 	if len(s.removed) != 1 || s.removed[0] != forkID {

@@ -150,8 +150,8 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 }
 
 // launch is Launch, asking wanted, when set, once the session's row is there
-// whether to start it still.
-func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() bool) (*entity.CreateSessionResponse, error) {
+// whether to start it still: nil to go on.
+func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() error) (*entity.CreateSessionResponse, error) {
 	workspaceID := monoflake.IDFromBase62(rq.WorkspaceID).Int64()
 	machineID := monoflake.IDFromBase62(rq.MachineID).Int64()
 	if workspaceID == 0 || machineID == 0 {
@@ -368,9 +368,11 @@ func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() bool) (
 	start.SessionID = uint64(monoflake.IDFromBase62(session.Session.ID).Int64())
 
 	// A stop before the row was there could not find it; a later one does.
-	if wanted != nil && !wanted() {
-		l.markSessionFailed(machineID, session.Session.ID, "stopped before it was started")
-		return nil, entity.ErrStartLater
+	if wanted != nil {
+		if err := wanted(); err != nil {
+			l.markSessionFailed(machineID, session.Session.ID, "not started: "+err.Error())
+			return nil, err
+		}
 	}
 
 	if err := l.sendStart(machineID, start); err != nil {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,6 +137,20 @@ func TestStartAgain_AStopBeforeTheStartIsSent(t *testing.T) {
 		t.Errorf("%v: created %d, sent %d, forgot %v", err, len(crud.created), len(c.sent), crud.forgotten)
 	}
 	if len(crud.failed) != 1 || crud.failed[0].Status != machinectrl.SessionFailed {
+		t.Errorf("the new row is left as %+v", crud.failed)
+	}
+}
+
+// A database that cannot say whether it is still to start is not a stop: the
+// reason is kept, and nothing is sent.
+func TestStartAgain_TheLastCheckFails(t *testing.T) {
+	l, crud, c := launcher()
+	crud.failsAt = 2
+	err := l.StartAgain(t.Context(), request("").UserID, entity.SessionView{WorkspaceID: workspace1, MachineID: machine5, Kind: "claude-code"})
+	if !errors.Is(err, entity.ErrStartLater) || err == entity.ErrStartLater || len(c.sent) != 0 {
+		t.Errorf("%v, sent %d", err, len(c.sent))
+	}
+	if len(crud.failed) != 1 || !strings.Contains(crud.failed[0].Error, "no database") {
 		t.Errorf("the new row is left as %+v", crud.failed)
 	}
 }

@@ -34,6 +34,7 @@ type fakeCrud struct {
 	claims       []string // the holders that asked for a session
 	notHeld      bool
 	stoppedAt    int // the claim from which one is refused, counted from 1
+	failsAt      int // and from which one fails
 	claimErr     error
 	released     []string
 	workspace    entity.Workspace
@@ -149,6 +150,9 @@ func (f *fakeCrud) RecordStopAsked(_ context.Context, _, sessionID string) {
 func (f *fakeCrud) ClaimRestart(_ context.Context, _, holder string, hold time.Duration) (bool, error) {
 	f.claims = append(f.claims, holder)
 	stopped := f.stoppedAt > 0 && len(f.claims) >= f.stoppedAt
+	if f.failsAt > 0 && len(f.claims) >= f.failsAt {
+		return false, errors.New("no database")
+	}
 	return !f.notHeld && !stopped && hold == startAgainHold, f.claimErr
 }
 

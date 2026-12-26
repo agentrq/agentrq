@@ -52,11 +52,8 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	holder, machineID := rand.Text(), monoflake.IDFromBase62(s.MachineID).Int64()
-	wanted := func() bool {
-		held, err := l.Crud.ClaimRestart(ctx, s.ID, holder, startAgainHold)
-		return err == nil && held
-	}
-	for {
+	// claim takes, or keeps, the start: an error says to leave it.
+	claim := func() error {
 		held, err := l.Crud.ClaimRestart(ctx, s.ID, holder, startAgainHold)
 		if err != nil {
 			return fmt.Errorf("%w: %w", entity.ErrStartLater, err)
@@ -64,17 +61,23 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 		if !held {
 			return entity.ErrStartLater
 		}
+		return nil
+	}
+	for {
+		if err := claim(); err != nil {
+			return err
+		}
 		// Gone, or on another instance's socket by now: that one may take it
 		// at once.
 		if !l.reaches(machineID) {
 			l.Crud.ReleaseRestart(ctx, s.ID, holder)
 			return entity.ErrStartLater
 		}
-		_, err = l.launch(ctx, rq, wanted)
+		_, err := l.launch(ctx, rq, claim)
 		switch {
 		case err == nil:
 			return nil
-		case err == entity.ErrStartLater: // not wanted any more
+		case errors.Is(err, entity.ErrStartLater): // not ours to start any more
 			return err
 		case errors.Is(err, entity.ErrLaunchInvalid), errors.Is(err, entity.ErrLaunchNoFolder), errors.Is(err, entity.ErrNotFound):
 			return err

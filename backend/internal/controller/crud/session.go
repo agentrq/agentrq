@@ -468,9 +468,6 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 		}
 		s.Status = machinerules.SessionRunning
 		out.Resumed = append(out.Resumed, toSessionView(s))
-		if req.TokenKey != "" && s.TokenKey != "" && s.TokenKey != req.TokenKey {
-			out.Stale = append(out.Stale, toSessionView(s))
-		}
 		c.emitSessionWake(ctx, s, entity.ActionMachineSessionResume)
 	}
 	return out, nil
