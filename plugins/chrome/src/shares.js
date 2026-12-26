@@ -3,7 +3,8 @@
 
 /**
  * The sites shared with a workspace, in chrome.storage.local under `shares`:
- * { [origin]: { workspaceId, lastUrl, tools, alwaysAllow, pending, accounts } }.
+ * { [origin]: { id, workspaceId, lastUrl, tools, alwaysAllow, pending, accounts } }.
+ * `id` is new each time the site is shared, so a call can tell its share.
  *
  * `tools` is the last list announced, so a worker restarted with no tab of the
  * site open can re-announce it rather than erase it on the server. `pending`
@@ -13,11 +14,12 @@
  *
  * `accounts` are the { server, user } the share was announced to or listed by.
  * Stopping it adds it to `stops`, [{ origin, server, user, at }], once for
- * each, until that account's server has it or it is STOP_LIFE old.
+ * each, until that account's server has it.
  */
 
-// An account may never sign in here again. If it does later, its server ends
-// what this browser had and no longer announces.
+// How long a stop is a reason to try the server: its account may never sign in
+// here again. It is kept after that, and still goes first on any connection of
+// the account's, or sharing the site again would bring the old approvals back.
 export const STOP_LIFE = 30 * 24 * 3600e3
 
 const read = async (chrome) => (await chrome.storage.local.get('shares')).shares ?? {}
@@ -40,7 +42,7 @@ export const listShares = read
 export const share = (chrome, origin, workspaceId, lastUrl, tools = []) =>
   change(chrome, (shares) => {
     const { accounts } = shares[origin] ?? {}
-    shares[origin] = { workspaceId, lastUrl, tools, alwaysAllow: [], pending: true, ...(accounts && { accounts }) }
+    shares[origin] = { id: crypto.randomUUID(), workspaceId, lastUrl, tools, alwaysAllow: [], pending: true, ...(accounts && { accounts }) }
   })
 
 export const sameAccount = (a, b) => !!a && !!b && a.server === b.server && a.user === b.user
@@ -84,13 +86,8 @@ export const announcing = (chrome, origin, account) =>
     return true
   })
 
-/** Give up the stops that have waited too long. */
-export const expireStops = (chrome) =>
-  navigator.locks.request('shares', async () => {
-    const stops = await listStops(chrome)
-    const left = stops.filter((s) => Date.now() - s.at < STOP_LIFE)
-    if (left.length < stops.length) await chrome.storage.local.set({ stops: left })
-  })
+/** Whether a stop is recent enough to try its server for. */
+export const isRecent = (stop) => Date.now() - stop.at < STOP_LIFE
 
 /** The server has these stops. */
 export const forgetStops = (chrome, sent) =>

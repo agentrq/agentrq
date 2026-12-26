@@ -537,27 +537,93 @@ test('a site shared while a stop’s connection fails is retried without waiting
   assert.deepEqual(run.frames(), [...SENT, `announce ${B}`])
 })
 
-test('a stop whose account never signs in again is given up, and no longer asked about', async () => {
-  const kept = { ...owed[0], at: Date.now() - STOP_LIFE + 60e3 }
-  const old = { ...owed[0], origin: B, at: Date.now() - STOP_LIFE }
-  const run = await start({ stops: [old, kept] }, { online: true, user: 'bob' })
-  assert.deepEqual(await storedStops(run.chrome), [kept])
-  assert.equal(run.chrome.alarms.set.size, 1)
+test('a stop whose account never signs in again is kept, but no longer a reason to ask the server', async () => {
+  const old = { ...owed[0], at: Date.now() - STOP_LIFE }
+  const recent = { ...old, at: old.at + 60e3 }
+  assert.equal((await start({ stops: [recent] }, { online: true, user: 'bob' })).chrome.alarms.set.size, 1)
+  assert.equal((await start({ stops: [old] }, { online: true, user: 'bob' })).chrome.alarms.set.size, 0)
 
   // The browser stays open past its time.
-  await run.chrome.storage.local.set({ stops: [{ ...kept, at: old.at }] })
-  await settle()
-  const asked = run.tickets.length
+  const run = await start({ stops: [recent] }, { online: true, user: 'bob' })
+  run.chrome.storage.local.data.stops = [old]
   await run.alarm()
-  assert.deepEqual(await storedStops(run.chrome), [])
   assert.equal(run.chrome.alarms.set.size, 0)
-  assert.equal(run.tickets.length, asked)
+  assert.equal(run.sockets.length, 0)
+  assert.deepEqual(await listStops(run.chrome), owed)
 })
 
-test('an old stop is not sent when its account is back at the browser’s start', async () => {
-  const run = await start({ stops: [{ ...owed[0], at: Date.now() - STOP_LIFE }] })
-  assert.deepEqual([run.tickets.length, run.sockets.length], [0, 0])
+test('an old stop still goes ahead of the site shared again, or its approvals would come back', async () => {
+  const run = await start({ shares: { [GH]: { ...sharedBy('ann')[GH], pending: true, accounts: undefined } }, stops: [{ ...owed[0], at: Date.now() - 2 * STOP_LIFE }] })
+  await run.open()
+  assert.deepEqual(run.frames(), SENT)
+  await run.answer()
+  assert.deepEqual(run.frames(), [...SENT, `announce ${GH}`])
 })
+
+test('a server that closes the socket as it opens is left to the alarm', async () => {
+  const run = await stoppedOffline()
+  run.world.online = true
+  await run.alarm()
+  run.ws().open()
+  run.ws().drop()
+  await settle()
+  assert.equal(run.sockets.length, 2)
+  assert.deepEqual(run.timers.delays(), [])
+})
+
+test('a site stopped, shared and stopped again is withdrawn once', async () => {
+  const run = await start({ shares: { ...sharedBy('ann'), ...sharedBy('ann', B) } })
+  await run.open()
+  await run.stop()
+  await run.reshare()
+  await run.stop()
+  await run.reshare()
+  assert.deepEqual(run.frames().slice(2), SENT)
+})
+
+// What a call that waits for its tab finds the site shared as by then.
+const whileItWaits = {
+  'shared again elsewhere once the stop is delivered': async (run) => {
+    await run.stop()
+    await run.answer()
+    await run.reshare('ws2')
+  },
+  'shared again with the same workspace': async (run) => {
+    await run.stop()
+    await run.reshare()
+  },
+  'shared again, and the socket lost': async (run) => {
+    await run.stop()
+    await run.reshare('ws2')
+    run.world.online = false
+    run.ws().drop()
+  },
+}
+for (const [what, act] of Object.entries(whileItWaits)) {
+  test(`a call waiting for its tab does not run on the site ${what}`, async () => {
+    const run = await start({ shares: { ...sharedBy('ann'), ...sharedBy('ann', B) } })
+    await run.open()
+    await run.receive({ type: 'call', callId: 'c1', origin: GH, tool: 'getGreeting' })
+    await act(run)
+    run.chrome.runtime.onMessage.fire({ type: 'site-tools', tools: [hi] }, { tab: { id: 7 }, frameId: 0, url: GH, documentId: 'd7' })
+    await settle()
+    assert.deepEqual(run.chrome.tabs.sent, [])
+  })
+
+  test(`nor does a page tool, ${what}`, async () => {
+    const run = await start({ shares: { ...sharedBy('ann'), ...sharedBy('ann', B) } })
+    await run.open()
+    const tab = { id: 7, url: `${GH}/`, status: 'loading', active: true }
+    run.chrome.tabs.list.push(tab)
+    const socket = run.ws()
+    await run.receive({ type: 'call', callId: 'p1', origin: GH, tool: 'page.snapshot' })
+    await act(run)
+    tab.status = 'complete'
+    await run.advance(1e3)
+    assert.equal(run.chrome.debugger.attached.size, 0)
+    if (run.world.online) assert.deepEqual(socket.sent.findLast((f) => f.type === 'result'), { type: 'result', callId: 'p1', error: `${GH} is no longer shared` })
+  })
+}
 
 test('storage emptied altogether closes the socket', async () => {
   const run = await start({ shares: sharedBy('ann') })

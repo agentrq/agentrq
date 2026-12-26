@@ -6,7 +6,7 @@
  * the shared ones, and running the calls it sends.
  */
 import { ALL_SITES, getServerUrl } from './settings.js'
-import { announcing, clearRefusal, clearRefusalIfChanged, expireStops, isOwed, lastRefusal, listShares, listStops, mayRetry, reconcile, refused, remember, sameAccount } from './shares.js'
+import { announcing, clearRefusal, clearRefusalIfChanged, isOwed, isRecent, lastRefusal, listShares, listStops, mayRetry, reconcile, refused, remember, sameAccount } from './shares.js'
 import { createPage, isPageTool, shareable, withPageTools } from './page.js'
 import { createSocket } from './socket.js'
 import { createTabs } from './tabs.js'
@@ -39,11 +39,11 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     })
   }
 
-  // The site's share as calls may use it. While a stop is owed there is none:
-  // the server's calls are the stopped share's, even when it is shared again.
-  const callable = async (origin) => {
-    const owed = isOwed(await listStops(chrome), origin, socket.account())
-    return { owed, share: owed ? undefined : (await listShares(chrome))[origin] }
+  // Whether share is still what the site is shared as: not stopped since, nor
+  // shared again or moved, for a call that has waited for its tab.
+  const stillShared = async (origin, share) => {
+    const now = (await listShares(chrome))[origin]
+    return !!now && now.id === share.id && now.workspaceId === share.workspaceId
   }
 
   // A page's own WebMCP tool, run by its observer.
@@ -54,7 +54,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
         await chrome.tabs.create({ url: share.lastUrl || origin, active: false })
         tabId = await tabs.waitForTool(origin, tool, TOOL_WAIT)
         // Stop sharing may have been pressed while it loaded.
-        if (!(await callable(origin)).share) throw new Error(`${origin} is no longer shared`)
+        if (!(await stillShared(origin, share))) throw new Error(`${origin} is no longer shared`)
       }
       const answer = tabs.expect(callId, tabId)
       chrome.tabs
@@ -70,14 +70,17 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   // asks: a Stop sharing pressed while offline has yet to reach it.
   const runCall = async (frame) => {
     const { callId, origin, tool } = frame
-    const { owed, share } = await callable(origin)
+    // While a stop is owed there is no share to call: the server's calls are the
+    // stopped one's, even when the site is shared again.
+    const owed = isOwed(await listStops(chrome), origin, socket.account())
+    const share = owed ? undefined : (await listShares(chrome))[origin]
     // The server still lists it, so withdraw again now that it can hear; a stop
     // it is owed is the socket's to send.
     if (!share && !owed) socket.send({ type: 'withdraw', origin })
     const result = !share
       ? { error: `${origin} is no longer shared` }
       : isPageTool(tool)
-        ? await page.run(origin, tool, frame.arguments, share.lastUrl)
+        ? await page.run(origin, tool, frame.arguments, share.lastUrl, () => stillShared(origin, share))
         : await siteCall(frame, share)
     socket.send(result.error ? { type: 'result', callId, error: result.error } : { type: 'result', callId, text: result.text ?? '', image: result.image })
   }
@@ -97,14 +100,15 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   const onOpen = () =>
     run(async () => {
       for (const [origin, share] of Object.entries(await listShares(chrome))) announce(origin, share)
-      // Only now is it known whose stops this socket can deliver.
-      await openOrClose()
+      // Only now is it known whose stops this socket can deliver. Never opened
+      // from here: a server that closes at once would be asked again at once.
+      if (!(await inUse())) socket.close()
     })
 
   const socket = createSocket({ chrome, fetchImpl, WebSocketImpl, timers, log, onFrame, onOpen, getServer: () => getServerUrl(chrome) })
 
   const arm = async () => {
-    if (!(await listStops(chrome)).length) await chrome.alarms.clear(STOPS_ALARM)
+    if (!(await listStops(chrome)).some(isRecent)) await chrome.alarms.clear(STOPS_ALARM)
     else if (!(await chrome.alarms.get(STOPS_ALARM))) await chrome.alarms.create(STOPS_ALARM, STOPS_PERIOD)
   }
 
@@ -175,7 +179,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     for (const { origin } of had) if (shares[origin]) announce(origin, shares[origin])
   }
 
-  const sharesChanged = ({ oldValue: before = {}, newValue: after = {} }, stops = []) => {
+  const sharesChanged = ({ oldValue: before = {}, newValue: after = {} }, stops) => {
     const account = socket.account()
     for (const [origin, share] of Object.entries(before)) {
       // Never told to another account than those the share was announced to. A
@@ -191,10 +195,13 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   }
 
   // Read now, not from the change: there may have been another since.
-  const openOrClose = async () => {
+  const inUse = async () => {
     const account = socket.account()
-    const owed = (await listStops(chrome)).some((s) => !account || sameAccount(s, account))
-    if (owed || Object.keys(await listShares(chrome)).length) await socket.ensure()
+    const owed = (await listStops(chrome)).some((s) => (account ? sameAccount(s, account) : isRecent(s)))
+    return owed || Object.keys(await listShares(chrome)).length > 0
+  }
+  const openOrClose = async () => {
+    if (await inUse()) await socket.ensure()
     else socket.close()
   }
 
@@ -202,13 +209,16 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   // stop recorded or delivered.
   chrome.storage.onChanged.addListener(({ shares, stops }, area) => {
     if (area !== 'local' || !(shares || stops)) return
-    if (shares) sharesChanged(shares, stops?.newValue)
     if (stops) {
       run(arm)
       run(socket.deliver)
       run(() => release(stops.oldValue ?? [], stops.newValue ?? []))
     }
-    run(openOrClose)
+    run(async () => {
+      // A site stopped twice may have its stop from the first time.
+      if (shares) sharesChanged(shares, stops?.newValue ?? (await listStops(chrome)))
+      await openOrClose()
+    })
   })
 
   // The observer and its bridge run on every site, and so only while the
@@ -233,8 +243,8 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
 
   chrome.alarms.onAlarm.addListener(({ name }) => {
     if (name !== STOPS_ALARM) return
+    run(arm)
     run(async () => {
-      await expireStops(chrome)
       await socket.ensure()
       await socket.deliver()
     })
@@ -243,10 +253,7 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
   chrome.runtime.onStartup.addListener(() => {})
 
   run(syncScripts)
-  run(async () => {
-    await expireStops(chrome)
-    await arm()
-    await socket.ensure()
-  })
+  run(arm)
+  run(socket.ensure)
   return { tabs, socket }
 }
