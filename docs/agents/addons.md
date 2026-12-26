@@ -180,7 +180,8 @@ are in agentrq-pro.
   asked about it. A new door a session opens outside Fiber asks
   `service/authz` itself; a new write says in `namedInRequest` what else its
   request names. **A route with a second id holds it to the path's first**, in
-  its query or in `checkInner`: only the first is asked about.
+  its query or in `access.PathThere` (the handler's `pathChild` names it):
+  only the first is asked about.
 - **An object `Authz` refuses is answered byte for byte as one that is not
   there**, at every door, and so is an add-on that fails: ask first, look it up
   after. A new door goes in
