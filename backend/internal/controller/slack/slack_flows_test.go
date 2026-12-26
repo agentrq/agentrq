@@ -615,16 +615,17 @@ func TestSetWorkspaceChannel(t *testing.T) {
 
 	t.Run("access check fails", func(t *testing.T) {
 		f := newFlowFixture(t)
-		f.params.Crud = &accessCRUD{err: errors.New("database unavailable")}
-		if err := f.controller().SetWorkspaceChannel(context.Background(), req); err == nil || err.Error() != "access denied" {
-			t.Fatalf("err = %v, want access denied", err)
+		down := errors.New("database unavailable")
+		f.params.Crud = &accessCRUD{err: down}
+		if err := f.controller().SetWorkspaceChannel(context.Background(), req); !errors.Is(err, down) {
+			t.Fatalf("err = %v, want the failure as it came", err)
 		}
 	})
 	t.Run("no access", func(t *testing.T) {
 		f := newFlowFixture(t)
 		f.params.Crud = &accessCRUD{ok: false}
-		if err := f.controller().SetWorkspaceChannel(context.Background(), req); err == nil || err.Error() != "access denied" {
-			t.Fatalf("err = %v, want access denied", err)
+		if err := f.controller().SetWorkspaceChannel(context.Background(), req); !errors.Is(err, entity.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 	})
 	t.Run("not authorized yet", func(t *testing.T) {
@@ -639,11 +640,18 @@ func TestSetWorkspaceChannel(t *testing.T) {
 		link := authorizedLink(t, 42)
 		link.AutoCreated = true
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil)
-		want := link
-		want.SlackChannelID, want.SlackChannelName, want.AutoCreated = "C9", "ops", false
-		f.repo.EXPECT().UpsertSlackWorkspaceLink(gomock.Any(), want).Return(nil)
+		// The channel alone: the token read is not written back.
+		f.repo.EXPECT().SetSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(nil)
 		if err := f.controller().SetWorkspaceChannel(context.Background(), req); err != nil {
 			t.Fatalf("SetWorkspaceChannel: %v", err)
+		}
+	})
+	t.Run("disconnected meanwhile", func(t *testing.T) {
+		f := newFlowFixture(t)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+		f.repo.EXPECT().SetSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(base.ErrNotFound)
+		if err := f.controller().SetWorkspaceChannel(context.Background(), req); !errors.Is(err, entity.ErrSlackNotAuthorized) {
+			t.Fatalf("err = %v", err)
 		}
 	})
 }
@@ -654,8 +662,8 @@ func TestRemoveWorkspaceChannel(t *testing.T) {
 	t.Run("no access", func(t *testing.T) {
 		f := newFlowFixture(t)
 		f.params.Crud = &accessCRUD{ok: false}
-		if err := f.controller().RemoveWorkspaceChannel(context.Background(), req); err == nil || err.Error() != "access denied" {
-			t.Fatalf("err = %v, want access denied", err)
+		if err := f.controller().RemoveWorkspaceChannel(context.Background(), req); !errors.Is(err, entity.ErrNotFound) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
 		}
 	})
 	t.Run("says goodbye in the channel, then unlinks", func(t *testing.T) {

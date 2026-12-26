@@ -120,9 +120,9 @@ func (r *repository) UpdateMachine(ctx context.Context, m model.Machine) (model.
 	return m, nil
 }
 
-// DeleteMachine removes a machine, which is how a token is revoked.
-// DeleteMachine deletes a machine, and with it its sessions and the record of
-// the fork folders it holds: nothing can reach them any more.
+// DeleteMachine deletes a machine, which is how a token is revoked, and with
+// it its sessions and the record of the fork folders it holds: nothing can
+// reach them any more. ErrNotFound when the account has no such machine.
 func (r *repository) DeleteMachine(ctx context.Context, id, userID int64) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("machine_id = ? AND user_id = ?", id, userID).Delete(&model.ForkFolder{}).Error; err != nil {
@@ -133,7 +133,11 @@ func (r *repository) DeleteMachine(ctx context.Context, id, userID int64) error 
 		if err := tx.Where("machine_id = ? AND user_id = ?", id, userID).Delete(&model.Session{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Machine{}).Error
+		res := tx.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Machine{})
+		if res.Error == nil && res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return res.Error
 	})
 }
 
@@ -570,8 +574,20 @@ func (r *repository) DeleteSessionStartedAgain(ctx context.Context, id int64) er
 // FillSessionTokenKeys gives the key of the secret stored now to the sessions
 // from before it was kept, to those an older release launched since, and to
 // those whose key was made under another encryption key: changing that one
-// replaces no secret.
-func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey string) error {
+// replaces no secret. otherKey is that same secret's key under the encryption
+// key the server can also read with, blank without one: a session with another
+// key made under it holds a former secret, and stays stale.
+func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey, otherKey string) error {
+	if otherKey != "" {
+		// Its first 8 characters become tokenKey's, which it is compared by. The
+		// rest is no secret's under this encryption key.
+		err := r.conn(ctx).Model(&model.Session{}).
+			Where("substr(token_key, 1, 8) = substr(?, 1, 8) AND token_key <> ?", otherKey, otherKey).
+			UpdateColumn("token_key", gorm.Expr("substr(?, 1, 8) || substr(token_key, 9)", tokenKey)).Error
+		if err != nil {
+			return err
+		}
+	}
 	return r.conn(ctx).Model(&model.Session{}).
 		Where("token_key = '' OR token_key IS NULL OR substr(token_key, 1, 8) <> substr(?, 1, 8)", tokenKey).
 		UpdateColumn("token_key", tokenKey).Error

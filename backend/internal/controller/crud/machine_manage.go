@@ -231,7 +231,7 @@ func (c *controller) ApproveMachineUpdate(ctx context.Context, req entity.Approv
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	id := monoflake.IDFromBase62(req.MachineID).Int64()
 	if uid == 0 || id == 0 {
-		return nil, fmt.Errorf("invalid id")
+		return nil, entity.ErrNotFound
 	}
 	m, err := c.repository.GetMachine(ctx, id, uid)
 	if err != nil {
@@ -252,7 +252,7 @@ func (c *controller) RestartDaemon(ctx context.Context, req entity.RestartDaemon
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	id := monoflake.IDFromBase62(req.MachineID).Int64()
 	if uid == 0 || id == 0 {
-		return nil, fmt.Errorf("invalid id")
+		return nil, entity.ErrNotFound
 	}
 	m, err := c.repository.GetMachine(ctx, id, uid)
 	if err != nil {
@@ -380,7 +380,7 @@ func (c *controller) GetMachine(ctx context.Context, req entity.GetMachineReques
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	id := monoflake.IDFromBase62(req.MachineID).Int64()
 	if uid == 0 || id == 0 {
-		return nil, fmt.Errorf("invalid id")
+		return nil, entity.ErrNotFound
 	}
 	m, err := c.repository.GetMachine(ctx, id, uid)
 	if err != nil {
@@ -414,7 +414,7 @@ func (c *controller) UpdateMachine(ctx context.Context, req entity.UpdateMachine
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	id := monoflake.IDFromBase62(req.MachineID).Int64()
 	if uid == 0 || id == 0 {
-		return nil, fmt.Errorf("invalid id")
+		return nil, entity.ErrNotFound
 	}
 
 	if req.SetMaxSessions && req.MaxSessions != nil {
@@ -494,7 +494,7 @@ func (c *controller) DeleteMachine(ctx context.Context, req entity.DeleteMachine
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	id := monoflake.IDFromBase62(req.MachineID).Int64()
 	if uid == 0 || id == 0 {
-		return fmt.Errorf("invalid id")
+		return entity.ErrNotFound
 	}
 	if err := c.repository.DeleteMachine(ctx, id, uid); err != nil {
 		return err

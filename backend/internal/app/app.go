@@ -159,6 +159,9 @@ type (
 			RootAccessToken      string `yaml:"rootAccessToken"`
 			RootLoginEnabled     bool   `yaml:"rootLoginEnabled"`
 			SecretsEncryptionKey string `yaml:"secretsEncryptionKey"`
+			// SecretsEncryptionOtherKey is only read with, while the key
+			// changes.
+			SecretsEncryptionOtherKey string `yaml:"secretsEncryptionOtherKey"`
 			// Hosts besides baseUrl's a sign-in may return to via redirect_url.
 			AllowedRedirectDomains handlerapi.RedirectDomains `yaml:"allowedRedirectDomains"`
 			// OAuth2Providers are sign-in providers besides Google and GitHub.
@@ -554,7 +557,7 @@ func New(cfg Config) (*App, error) {
 	// once it exists.
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
-		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey,
+		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
@@ -615,6 +618,7 @@ func New(cfg Config) (*App, error) {
 		GitHubApp:        githubapp.New(cfg.GitHubApp),
 		GitLabApp:        gitlabapp.New(cfg.GitLabApp, cfg.App.BaseURL),
 		TokenKey:         cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
 		TaskAgents:       taskAgentCtrl,
 		GitSync:          gitsync.New(),
 		Queue:            queue,
@@ -657,6 +661,7 @@ func New(cfg Config) (*App, error) {
 		// Off, an account's own hooks can be neither registered nor run.
 		AllowUserHooks:    hookSettings.AllowUserHooks,
 		TokenKey:          cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey:     cfg.Auth.SecretsEncryptionOtherKey,
 		BaseURL:           cfg.App.BaseURL,
 		DeliveryRetention: hookSettings.DeliveryRetention,
 		OnLabelRead:       clusterStats.HookLabelReads(),
@@ -775,14 +780,15 @@ func New(cfg Config) (*App, error) {
 	})
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
-		Repository: repo,
-		SlackSvc:   slackSvc,
-		Crud:       crudCtrl,
-		MCPManager: mcpManager,
-		PubSub:     pubsubSvc,
-		TokenSvc:   tokenSvc,
-		TokenKey:   cfg.Auth.SecretsEncryptionKey,
-		BaseURL:    cfg.App.BaseURL,
+		Repository:    repo,
+		SlackSvc:      slackSvc,
+		Crud:          crudCtrl,
+		MCPManager:    mcpManager,
+		PubSub:        pubsubSvc,
+		TokenSvc:      tokenSvc,
+		TokenKey:      cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
+		BaseURL:       cfg.App.BaseURL,
 	})
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
@@ -980,6 +986,7 @@ func New(cfg Config) (*App, error) {
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
+			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
 			CallbackURL: cfg.App.BaseURL + handlerapi.AdminOIDCCallbackPath,
 		}),
 		OAuth2Logins: oauth2Logins,
@@ -1073,10 +1080,7 @@ func New(cfg Config) (*App, error) {
 			// Workspace 0: a machine belongs to an account, not a workspace,
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
-		}, agentlaunch.NewRestarter(agentlaunch.RestarterParams{
-			Config: cfg.AppConfig, Key: cfg.Auth.SecretsEncryptionKey, Secret: cfg.Auth.MCPJWTSecret,
-			Sessions: crudCtrl, Launch: launcher.StartAgain,
-		})),
+		}, newRestarter(cfg, crudCtrl, launcher)),
 	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
@@ -1244,6 +1248,16 @@ func newLauncher(cfg Config, d hosts.Deployment, c agentlaunch.Crud, agents agen
 		ACPEnabled: func(v string) bool { return v == "1" },
 		License:    cfg.LicenseSvc,
 	}
+}
+
+// newRestarter builds what starts agents again after their secret is replaced.
+func newRestarter(cfg Config, sessions agentlaunch.RestartSessions, l *agentlaunch.Launcher) *agentlaunch.Restarter {
+	return agentlaunch.NewRestarter(agentlaunch.RestarterParams{
+		Config: cfg.AppConfig, Secret: cfg.Auth.MCPJWTSecret, Sessions: sessions, Launch: l.StartAgain,
+		Fingerprint: func(secret string) string {
+			return security.SecretFingerprint(cfg.Auth.SecretsEncryptionKey, secret)
+		},
+	})
 }
 
 // idgenNodeFor is the configured node id, or else one derived from this

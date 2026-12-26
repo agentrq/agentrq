@@ -68,8 +68,8 @@ func receive[T any](t *testing.T, ch chan T) T {
 
 type filledKeys []string
 
-func (f *filledKeys) FillSessionTokenKeys(_ context.Context, key string) error {
-	*f = append(*f, key)
+func (f *filledKeys) FillSessionTokenKeys(_ context.Context, key, other string) error {
+	*f = append(*f, key, other)
 	return nil
 }
 
@@ -80,7 +80,7 @@ func printOf(secret string) string { return security.SecretFingerprint("row-key"
 func againOn(stored storedSecret, rec *recordedState, launchErr error) (*agentlaunch.Restarter, chan entity.SessionView) {
 	launched := make(chan entity.SessionView, 4)
 	return agentlaunch.NewRestarter(agentlaunch.RestarterParams{
-		Config: stored, Key: "row-key", Secret: "new", Sessions: rec,
+		Config: stored, Fingerprint: printOf, Secret: "new", Sessions: rec,
 		Launch: func(_ context.Context, userID string, s entity.SessionView) error {
 			if userID != monoflake.ID(5).String() {
 				return errors.New("launched for " + userID)
@@ -260,7 +260,7 @@ func TestTheRestarterReadsTheSecretTheServerSignsWith(t *testing.T) {
 		t.Fatalf("the server signs with %q, %v", cfg.Auth.MCPJWTSecret, err)
 	}
 	var filled filledKeys
-	if err := agentlaunch.KeepTokenKeys(t.Context(), storedSecret{secret: "former"}, "row-key", &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{printOf(cfg.Auth.MCPJWTSecret)}) {
+	if err := agentlaunch.KeepTokenKeys(t.Context(), storedSecret{secret: "former"}, security.Keys{Current: "row-key"}, &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{printOf(cfg.Auth.MCPJWTSecret), ""}) {
 		t.Errorf("filled %v, %v", filled, err)
 	}
 }

@@ -59,8 +59,8 @@ func (a aStored) Stored(context.Context) (config.Service, error) { return a.Serv
 
 type filledKeys []string
 
-func (f *filledKeys) FillSessionTokenKeys(_ context.Context, key string) error {
-	*f = append(*f, key)
+func (f *filledKeys) FillSessionTokenKeys(_ context.Context, key, other string) error {
+	*f = append(*f, key, other)
 	return nil
 }
 
@@ -142,7 +142,7 @@ func receive[T any](t *testing.T, ch chan T) T {
 func restarter(stored storedSecret, sessions RestartSessions, launchErr error) (*Restarter, chan string) {
 	launched := make(chan string, 4)
 	return NewRestarter(RestarterParams{
-		Config: stored, Key: "row-key", Secret: "new", Sessions: sessions,
+		Config: stored, Fingerprint: printOf, Secret: "new", Sessions: sessions,
 		Launch: func(_ context.Context, userID string, s entity.SessionView) error {
 			launched <- userID + " " + s.ID
 			return launchErr
@@ -331,10 +331,14 @@ func TestAForgetThatFailsIsLogged(t *testing.T) {
 // cannot be read. A server without a stored config starts nothing again.
 func TestTokenKeysAreKeptBeforeTheSecretIsReplaced(t *testing.T) {
 	var filled filledKeys
-	if err := KeepTokenKeys(t.Context(), storedSecret{secret: "former"}, "row-key", &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{printOf("former")}) {
+	if err := KeepTokenKeys(t.Context(), storedSecret{secret: "former"}, security.Keys{Current: "row-key"}, &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{printOf("former"), ""}) {
 		t.Errorf("filled %v, %v", filled, err)
 	}
-	if err := KeepTokenKeys(t.Context(), storedSecret{err: errors.New("no database")}, "row-key", &filled); err == nil || len(filled) != 1 {
+	filled = nil
+	if err := KeepTokenKeys(t.Context(), storedSecret{secret: "former"}, security.Keys{Current: "next-key", Other: "row-key"}, &filled); err != nil || !reflect.DeepEqual(filled, filledKeys{security.SecretFingerprint("next-key", "former"), printOf("former")}) {
+		t.Errorf("filled with both keys %v, %v", filled, err)
+	}
+	if err := KeepTokenKeys(t.Context(), storedSecret{err: errors.New("no database")}, security.Keys{Current: "row-key"}, &filled); err == nil || len(filled) != 2 {
 		t.Errorf("filled %v, %v", filled, err)
 	}
 	none := NewRestarter(RestarterParams{})

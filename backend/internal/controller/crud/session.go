@@ -210,7 +210,7 @@ func (c *controller) GetSession(ctx context.Context, req entity.GetSessionReques
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	id := monoflake.IDFromBase62(req.SessionID).Int64()
 	if uid == 0 || id == 0 {
-		return nil, fmt.Errorf("invalid id")
+		return nil, entity.ErrNotFound
 	}
 	s, err := c.repository.GetSession(ctx, id, uid)
 	if err != nil {
@@ -264,7 +264,7 @@ func (c *controller) ListSessions(ctx context.Context, req entity.ListSessionsRe
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	machineID := monoflake.IDFromBase62(req.MachineID).Int64()
 	if uid == 0 || machineID == 0 {
-		return nil, fmt.Errorf("invalid id")
+		return nil, entity.ErrNotFound
 	}
 	rows, err := c.repository.ListSessionsByMachine(ctx, machineID, uid)
 	if err != nil {
@@ -302,7 +302,7 @@ func (c *controller) ActiveSessionForWorkspace(ctx context.Context, req entity.A
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	wid := monoflake.IDFromBase62(req.WorkspaceID).Int64()
 	if uid == 0 || wid == 0 {
-		return nil, fmt.Errorf("invalid id")
+		return nil, entity.ErrNotFound
 	}
 	s, err := c.repository.ActiveSessionForWorkspace(ctx, wid, uid)
 	if err != nil {
@@ -325,7 +325,7 @@ func (c *controller) ActiveSessionsForWorkspace(ctx context.Context, req entity.
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	wid := monoflake.IDFromBase62(req.WorkspaceID).Int64()
 	if uid == 0 || wid == 0 {
-		return nil, fmt.Errorf("invalid id")
+		return nil, entity.ErrNotFound
 	}
 	rows, err := c.repository.ActiveSessionsForWorkspace(ctx, wid, uid)
 	if err != nil {

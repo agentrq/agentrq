@@ -66,6 +66,10 @@ type AddOn struct {
 	Adopts []Adoption
 	// Models are the add-on's tables, migrated with core's.
 	Models []any
+	// Sealed says where the add-on keeps what Host.Seal gave it. One that
+	// seals nothing says so with &Sealed{}: with nil, the rekey command does
+	// not know and refuses to change the server's key.
+	Sealed *Sealed
 	// Hooks are the add-on's part in the server's own changes. They run
 	// whether the add-on is on or not, as its tables are there either way:
 	// its rows follow the server's even while it is off.
@@ -637,7 +641,8 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s's table %s does not start with %s", a.Name, s.Table, prefix)
 		}
 	}
-	return nil
+	_, err := SealedTables(a)
+	return err
 }
 
 // checkEnabledEnv refuses an EnabledEnv that names no variable of the
@@ -678,4 +683,43 @@ func checkLicenseContact(a AddOn) error {
 		return fmt.Errorf("%s's license subject is not one line of up to %d bytes", a.Name, maxLicenseSubject)
 	}
 	return nil
+}
+
+// SealedTables are the columns a.Sealed names; an error for one that is not a
+// text column of a table of the add-on's with a primary key.
+func SealedTables(a AddOn) ([]SealedTable, error) {
+	if a.Sealed == nil {
+		return nil, nil
+	}
+	cache := &sync.Map{}
+	parse := func(m any) (*schema.Schema, error) { return schema.Parse(m, cache, schema.NamingStrategy{}) }
+	tables := map[string]bool{}
+	for _, m := range a.Models {
+		s, err := parse(m)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", a.Name, err)
+		}
+		tables[s.Table] = true
+	}
+	var out []SealedTable
+	for _, c := range a.Sealed.Columns {
+		s, err := parse(c.Model)
+		if err != nil {
+			return nil, fmt.Errorf("%s's sealed column %s: %w", a.Name, c.Column, err)
+		}
+		if !tables[s.Table] {
+			return nil, fmt.Errorf("%s's sealed column %s is in %s, which is not one of its Models", a.Name, c.Column, s.Table)
+		}
+		f := s.FieldsByDBName[c.Column]
+		// GORMDataType is the Go field's: a `type:` tag replaces DataType. A
+		// serializer calls any field a string, and stores it its own way.
+		if f == nil || f.GORMDataType != schema.String || f.Serializer != nil {
+			return nil, fmt.Errorf("%s's table %s has no text column %s to hold what is sealed", a.Name, s.Table, c.Column)
+		}
+		if len(s.PrimaryFieldDBNames) == 0 {
+			return nil, fmt.Errorf("%s's table %s holds sealed values and has no primary key", a.Name, s.Table)
+		}
+		out = append(out, SealedTable{Table: s.Table, Keys: s.PrimaryFieldDBNames, Column: c.Column})
+	}
+	return out, nil
 }

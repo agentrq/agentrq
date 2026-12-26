@@ -39,9 +39,10 @@ type (
 		// Config reads the stored secret; nil on a server without a stored
 		// config.
 		Config StoredConfig
-		// Key is the key the config is encrypted with, and Secret the one
-		// this process signs agents' tokens with.
-		Key, Secret string
+		// Secret is the one this process signs agents' tokens with.
+		Secret string
+		// Fingerprint is a secret's, under the key the server encrypts with.
+		Fingerprint func(secret string) string
 		Sessions    RestartSessions
 		// Launch is Launcher.StartAgain.
 		Launch func(ctx context.Context, userID string, s entity.SessionView) error
@@ -69,7 +70,7 @@ func NewRestarter(p RestarterParams) *Restarter {
 	if p.Config == nil {
 		return nil
 	}
-	return &Restarter{p: p, tokenKey: security.SecretFingerprint(p.Key, p.Secret)}
+	return &Restarter{p: p, tokenKey: p.Fingerprint(p.Secret)}
 }
 
 // agentSecret is the stored secret, read as the server's own is at its start.
@@ -86,16 +87,20 @@ func agentSecret(ctx context.Context, c StoredConfig) (string, error) {
 }
 
 // KeepTokenKeys notes which secret the sessions with no note of it were
-// signed with: the stored one, so before appconfig's Load replaces that. key
-// is the one the config is encrypted with.
-func KeepTokenKeys(ctx context.Context, c StoredConfig, key string, repo interface {
-	FillSessionTokenKeys(ctx context.Context, tokenKey string) error
+// signed with: the stored one, so before appconfig's Load replaces that. keys
+// are those the config is read with.
+func KeepTokenKeys(ctx context.Context, c StoredConfig, keys security.Keys, repo interface {
+	FillSessionTokenKeys(ctx context.Context, tokenKey, otherKey string) error
 }) error {
 	secret, err := agentSecret(ctx, c)
 	if err != nil {
 		return err
 	}
-	return repo.FillSessionTokenKeys(ctx, security.SecretFingerprint(key, secret))
+	other := ""
+	if keys.Other != "" {
+		other = security.SecretFingerprint(keys.Other, secret)
+	}
+	return repo.FillSessionTokenKeys(ctx, security.SecretFingerprint(keys.Current, secret), other)
 }
 
 // TokenKey is the fingerprint of the secret this process signs with, blank on
@@ -115,7 +120,7 @@ func (a *Restarter) InUse(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read whether the agents' secret is the stored one: %w", err)
 	}
-	return security.SecretFingerprint(a.p.Key, secret) == a.tokenKey, nil
+	return a.p.Fingerprint(secret) == a.tokenKey, nil
 }
 
 // RecordState records, with record, what a machine said of a session. One that
