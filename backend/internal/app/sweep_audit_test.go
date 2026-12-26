@@ -6,17 +6,17 @@ package app
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
 // auditLinesIn reads the audit lines out of what zlog wrote to buf.
-func auditLinesIn(buf *bytes.Buffer) []map[string]any {
+func auditLinesIn(buf *lockedLog) []map[string]any {
 	var out []map[string]any
-	sc := bufio.NewScanner(bytes.NewReader(buf.Bytes()))
+	sc := bufio.NewScanner(strings.NewReader(buf.String()))
 	for sc.Scan() {
 		var l map[string]any
 		if json.Unmarshal(sc.Bytes(), &l) == nil && l["audit"] == float64(1) {

@@ -35,6 +35,24 @@ func (l *lockedLog) Write(p []byte) (int, error) {
 	return l.buf.Write(p)
 }
 
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+func (l *lockedLog) Len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Len()
+}
+
+func (l *lockedLog) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf.Reset()
+}
+
 // take gives what was written since the last take.
 func (l *lockedLog) take() string {
 	l.mu.Lock()
@@ -278,15 +296,12 @@ func TestCORSAllowsNoOtherSiteXRequestedWith(t *testing.T) {
 // nor nobody.
 func TestAnMCPWriteIsAuditedAsTheAgents(t *testing.T) {
 	env := newPinEnv(t, "claude-code", func(w *model.Workspace) { w.AllowAllCommands = true })
-	old := zlog.Logger
-	t.Cleanup(func() { zlog.Logger = old })
-	var buf bytes.Buffer
-	zlog.Logger = zerolog.New(&buf)
+	buf := captureLog(t)
 
 	id := env.create(t, map[string]any{"title": "Audited", "body": "a body nobody logs"})
 
 	var found bool
-	sc := bufio.NewScanner(&buf)
+	sc := bufio.NewScanner(strings.NewReader(buf.String()))
 	for sc.Scan() {
 		var l map[string]any
 		if json.Unmarshal(sc.Bytes(), &l) != nil || l["audit"] != float64(1) || l["action"] != "workspace.task.allow_all.update" {
