@@ -17,7 +17,29 @@ import (
 
 	"github.com/glebarez/go-sqlite"
 	"github.com/jackc/pgx/v5/pgconn"
+	zlog "github.com/rs/zerolog/log"
 )
+
+// The database's own errors as whoever asked reads them.
+var (
+	ErrFailed = errors.New("the server's database could not do this")
+	// ErrRefused is a value the database turned down: trying the same again
+	// cannot work.
+	ErrRefused = errors.New("the database refused what was sent: a value may be too long, invalid or already taken")
+)
+
+// Public is err as whoever asked may read it. The database's own error names
+// the server's insides: it goes to the log only, in a line saying msg.
+func Public(err error, msg string) error {
+	if !Is(err) {
+		return err
+	}
+	zlog.Error().Err(err).Msg(msg)
+	if Refused(err) {
+		return ErrRefused
+	}
+	return ErrFailed
+}
 
 // Refused reports whether the database turned down what it was given: a value
 // too long or invalid (SQLSTATE class 22, SQLite's too big and mismatch), or

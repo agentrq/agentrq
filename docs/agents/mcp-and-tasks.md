@@ -163,6 +163,12 @@ The token alone names the workspace (`handler/mcp/static.go`).
 - The trailing slash is `/{$}`: a subtree pattern conflicts with
   `/mcp/{workspaceID}/{rest...}` and panics at start.
 
+## A tool's error answer is made by `toolError`, from the error itself
+
+The database's own words name the server's insides; `toolError` keeps them to
+the log (`dberr.Public`). Hand it the error, wrapped with `%w`, never `%v` or
+`err.Error()`, or it cannot tell.
+
 ## Workspace memory
 
 `memory.load` / `memory.save` (`memory.go`) give agents notes that outlive a task.

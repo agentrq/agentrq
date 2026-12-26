@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -79,6 +80,17 @@ func TestRefused(t *testing.T) {
 	} {
 		if got := Refused(fmt.Errorf("writing: %w", c.err)); got != c.want {
 			t.Errorf("Refused(%v) = %v", c.err, got)
+		}
+	}
+}
+
+func TestPublicKeepsTheDatabasesWordsToTheLog(t *testing.T) {
+	refused := fmt.Errorf("save: %w", &pgconn.PgError{Code: "23505", Message: `duplicate key in "tasks"`})
+	broken := fmt.Errorf("read: %w", driver.ErrBadConn)
+	other := errors.New("title is required")
+	for err, want := range map[error]error{refused: ErrRefused, broken: ErrFailed, other: other} {
+		if got := Public(err, "a call failed"); got != want {
+			t.Errorf("%v is read as %v", err, got)
 		}
 	}
 }

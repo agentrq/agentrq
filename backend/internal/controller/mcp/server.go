@@ -1647,10 +1647,7 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 
 	if params.CronSchedule != "" {
 		if err := schedule.ValidateCronGranularity(params.CronSchedule); err != nil {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
-			}, nil, nil
+			return toolError("%v", err), nil, nil
 		}
 	}
 
@@ -1694,10 +1691,7 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 
 	created, err := ps.createTask(ctx, t)
 	if err != nil {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to create task: %v", err)}},
-		}, nil, nil
+		return toolError("failed to create task: %v", err), nil, nil
 	}
 
 	// The session stays on its own task: creating one is not working on it.
@@ -1756,10 +1750,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 
 	updated, err := ps.updateStatus(ps.withTaskAgent(ctx, req, taskID), taskID, params.Status)
 	if err != nil {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to update task status: %v", err)}},
-		}, nil, nil
+		return toolError("failed to update task status: %v", err), nil, nil
 	}
 	if params.Status == "ongoing" {
 		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
@@ -1822,10 +1813,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 
 	ui, viaResource, err := replyUI(params.UI)
 	if err != nil {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
-		}, nil, nil
+		return toolError("%v", err), nil, nil
 	}
 	params.UI, params.viaResource = ui, viaResource
 
@@ -1844,10 +1832,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		card, err := ps.replyCard(ctx, taskID, params.UI, atts)
 		if err != nil {
 			unsave()
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
-			}, nil, nil
+			return toolError("%v", err), nil, nil
 		}
 		metadata = card
 		sent = ps.newCardSent(ctx, taskID, card.SurfaceID)
@@ -1857,10 +1842,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 	msgID, err := ps.reply(ps.withTaskAgent(ctx, req, taskID), params.TaskID, params.Text, atts, metadata)
 	if err != nil {
 		unsave()
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to deliver reply: %v", err)}},
-		}, nil, nil
+		return toolError("failed to deliver reply: %v", err), nil, nil
 	}
 	if metadata != nil {
 		ps.emitA2UI(ctx, entity.ActionA2UIReply, msgID)
@@ -1891,10 +1873,7 @@ func (ps *WorkspaceServer) handleGetAttachment(ctx context.Context, req *mcp.Cal
 	}
 	format, err := AttachmentFormat(params.Format)
 	if err != nil {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
-		}, nil, nil
+		return toolError("%v", err), nil, nil
 	}
 
 	id := monoflake.IDFromBase62(params.TaskID)
@@ -1908,10 +1887,7 @@ func (ps *WorkspaceServer) handleGetAttachment(ctx context.Context, req *mcp.Cal
 
 	task, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to get task: %v", err)}},
-		}, nil, nil
+		return toolError("failed to get task: %v", err), nil, nil
 	}
 
 	a, ok := findAttachment(task, params.AttachmentID)
@@ -1933,10 +1909,7 @@ func (ps *WorkspaceServer) handleGetAttachment(ctx context.Context, req *mcp.Cal
 			}, nil, nil
 		}
 		if err := out.SetContent(format, data); err != nil {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
-			}, nil, nil
+			return toolError("%v", err), nil, nil
 		}
 	}
 	b, _ := json.Marshal(out)
@@ -2033,10 +2006,7 @@ func (ps *WorkspaceServer) handlePublishEvent(ctx context.Context, req *mcp.Call
 		}, nil, nil
 	}
 	if err := ps.publishEvent(ctx, params.Name, params.Payload, faq, run); err != nil {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to publish event: %v", err)}},
-		}, nil, nil
+		return toolError("failed to publish event: %v", err), nil, nil
 	}
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{
@@ -2088,10 +2058,7 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 			}, nil, nil
 		}
 		if err := validateElicitRequestedSchema(params.RequestedSchema); err != nil {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("invalid requestedSchema: %v", err)}},
-			}, nil, nil
+			return toolError("invalid requestedSchema: %v", err), nil, nil
 		}
 		metadata["requestedSchema"] = params.RequestedSchema
 	case "url":
@@ -2119,10 +2086,7 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 		// refused.
 		surface, err := ps.validateCard(ctx, params.UI, nil, "ask with mode 'form' instead")
 		if err != nil {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
-			}, nil, nil
+			return toolError("%v", err), nil, nil
 		}
 		metadata["version"] = a2uiVersion
 		metadata["surfaceId"] = surface.SurfaceID
@@ -2155,16 +2119,10 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 	// The question starts the task as a reply does, whatever the answer.
 	resp, err := ps.askOnCard(ctx, taskID, params.Message, metadata, timeout, nil, nil, func() { ps.startedByReply(req, start) })
 	if errors.Is(err, errAskCancelled) || errors.Is(err, errAskStopping) {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
-		}, nil, nil
+		return toolError("%v", err), nil, nil
 	}
 	if err != nil {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to send elicitation request: %v", err)}},
-		}, nil, nil
+		return toolError("failed to send elicitation request: %v", err), nil, nil
 	}
 	resultJSON, _ := json.Marshal(resp)
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(resultJSON)}}}, nil, nil
@@ -2368,10 +2326,7 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 
 	tasks, err := ps.listTasks(ctx, ListTasksFilter{})
 	if err != nil {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to fetch stats: %v", err)}},
-		}, nil, nil
+		return toolError("failed to fetch stats: %v", err), nil, nil
 	}
 
 	stats := map[string]int{
@@ -2392,7 +2347,7 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"])
 	more, err := ps.addOnGetText(ctx, req)
 	if err != nil {
-		return toolError("%s", err.Error()), nil, nil
+		return toolError("%v", err), nil, nil
 	}
 	content += more
 
@@ -2420,10 +2375,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 					Content: []mcp.Content{&mcp.TextContent{Text: "no pending tasks exist"}},
 				}, nil, nil
 			}
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to get next task: %v", err)}},
-			}, nil, nil
+			return toolError("failed to get next task: %v", err), nil, nil
 		}
 		task = t
 		header = "Next assigned task:"
@@ -2440,10 +2392,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		}
 		t, err := ps.getTask(ctx, id.Int64())
 		if err != nil {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to get task: %v", err)}},
-			}, nil, nil
+			return toolError("failed to get task: %v", err), nil, nil
 		}
 		task = t
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/dberr"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery/recoverytest"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -51,8 +52,8 @@ func TestAToolFailureInTheDatabaseIsToldPlainly(t *testing.T) {
 		err  error
 		want string
 	}{
-		{&pgconn.PgError{Message: `relation "tasks" does not exist`, Code: "42P01"}, errDatabase.Error()},
-		{&pgconn.PgError{Message: "value too long for type character varying(255)", Code: "22001"}, errRefused.Error()},
+		{&pgconn.PgError{Message: `relation "tasks" does not exist`, Code: "42P01"}, dberr.ErrFailed.Error()},
+		{&pgconn.PgError{Message: "value too long for type character varying(255)", Code: "22001"}, dberr.ErrRefused.Error()},
 		{entity.ErrNotFound, entity.ErrNotFound.Error()},
 	} {
 		res := errorResponse(fmt.Errorf("list: %w", c.err))
