@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -54,7 +55,11 @@ func crudDB(t *testing.T) (*gorm.DB, Repository) {
 func mustCreate(t *testing.T, db *gorm.DB, rows ...any) {
 	t.Helper()
 	for _, r := range rows {
-		if err := db.Create(r).Error; err != nil {
+		create := func() error { return db.Create(r).Error }
+		if u, ok := r.(*model.User); ok {
+			create = func() error { return storeOf(db).Create(db, accounts.FromModel(*u)) }
+		}
+		if err := create(); err != nil {
 			t.Fatalf("seed %T: %v", r, err)
 		}
 	}
@@ -396,8 +401,13 @@ func TestRepository_CountQueries_SecondStatementFails(t *testing.T) {
 }
 
 func TestRepository_Users(t *testing.T) {
+	eachStore(t, testUsers)
+}
+
+func testUsers(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 	ctx := context.Background()
 	db, repo := crudDB(t)
+	repo = in(db, repo)
 	u, err := repo.CreateUser(ctx, model.User{ID: crudUser, Email: "a@example.com", Name: "A"})
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)

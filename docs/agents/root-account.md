@@ -6,10 +6,16 @@
 - **Root's account id is `rootaccount.ID`, 1, on every server.** Generated ids
   are far larger. A server whose root has another id is moved at its start by
   `base.MoveRootAccount`, under the migration lock and in one transaction.
+- **With an add-on keeping the accounts, root has no row in `users`**
+  (`accounts.WithRoot`), only one in `root_accounts`, or two first sign-ins at
+  once make it twice.
 - **A column that names an account is `user_id` or ends in `_user_id`, and
   is an integer**: that is how the move finds it. Any other name fails
   `TestEveryAccountIDColumnIsKnown`, and a row it missed would be nobody's.
   An add-on moves its own in the `AccountIDReset` hook.
+- **A unique key with an account id needs its rule in `takenKeys`**: after an
+  older release ran in between, both of root's ids have rows, and the start
+  fails on every try.
 - **A key made from an account id is moved too, or its row is lost**: an agent
   note's id is a hash of it (`rekeyAgentNotes`).
 - **A unique key with an account id needs its rule in `takenKeys`**: after an
@@ -37,10 +43,7 @@
 - **Only the root access token signs root in**: `FindOrCreateUser` refuses
   root's address without `Root`, as accounts are matched by email and a
   provider can say any.
-- **An older instance left running loses root's rows**: it goes on writing the
-  former id, and a later start does not move them. Upgrading a cluster past
-  this, or a rolling deploy of one server, stops the older ones first; the
-  setup guide says so.
-- **The account the cluster proxy stamps is never mapped here.** An owned set
-  must not overlap another's: with a former id read as 1, two instances would
-  each claim account 1 from the other. The proxy maps it before it picks one.
+- **Stop older instances before upgrading past this**: what they go on writing
+  for the former id is lost.
+- **The account the cluster proxy stamps is never mapped here**, or two
+  instances each claim account 1; the proxy maps it.

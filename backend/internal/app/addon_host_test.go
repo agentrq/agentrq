@@ -31,6 +31,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 
@@ -465,7 +466,7 @@ func TestAddOnLockUser(t *testing.T) {
 	if err := db.Create(&model.User{ID: 7, Email: "a@example.com"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	h, err := (&addOnServices{storageDir: t.TempDir()}).host(addon.AddOn{Name: "teams"})
+	h, err := (&addOnServices{storageDir: t.TempDir(), accounts: accounts.Users}).host(addon.AddOn{Name: "teams"})
 	if err != nil {
 		t.Fatal(err)
 	}

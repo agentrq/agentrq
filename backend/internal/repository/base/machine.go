@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -61,7 +62,8 @@ func (r *repository) ConsumeEnrolmentCode(ctx context.Context, id, machineID int
 
 // CreateMachine stores a newly enrolled machine.
 func (r *repository) CreateMachine(ctx context.Context, m model.Machine) (model.Machine, error) {
-	if err := r.conn(ctx).Create(&m).Error; err != nil {
+	err := r.create(ctx, &m, func() addon.Object { return addon.Object{Type: addon.ObjectMachine, ID: m.ID, UserID: m.UserID} })
+	if err != nil {
 		return model.Machine{}, err
 	}
 	return m, nil

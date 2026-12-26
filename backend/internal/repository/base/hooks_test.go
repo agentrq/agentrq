@@ -79,6 +79,10 @@ func (r *hookRec) hooks() addon.Hooks {
 			return r.call(tx, "AccountDeleting", userID, " ", email)
 		},
 		AccountDeleted: func(tx *gorm.DB, userID int64, at time.Time) error { return r.call(tx, "AccountDeleted", userID) },
+		AccountCreated: func(tx *gorm.DB, a addon.Account) error { return r.call(tx, "AccountCreated", a.ID, " ", a.Email) },
+		ObjectCreated: func(tx *gorm.DB, o addon.Object) error {
+			return r.call(tx, "ObjectCreated", string(o.Type), " ", o.ID, " ", o.UserID)
+		},
 	}
 }
 

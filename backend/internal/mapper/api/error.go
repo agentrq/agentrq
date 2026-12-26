@@ -48,7 +48,7 @@ func FromErrorToStatus(err error) (int, string) {
 	var deletionErr *entity.AccountDeletionError
 	var triggerErr *entity.TriggerError
 	var adminErr *entity.AppAdminError
-	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrRootAccountEmail) {
+	if errors.Is(err, entity.ErrLicenseUserLimit) || errors.Is(err, entity.ErrRootAccountEmail) || errors.Is(err, entity.ErrNoSignUp) {
 		return http.StatusForbidden, err.Error()
 	}
 	// An add-on host's read answers as the REST API would have: not found,

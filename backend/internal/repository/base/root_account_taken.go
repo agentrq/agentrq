@@ -5,10 +5,14 @@
 package base
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"strings"
 
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
@@ -32,18 +36,23 @@ type takenKey struct {
 	size int
 	sep  string
 	ext  string
+	// last gives the free name to the new id's row instead. The old id's is
+	// what root used until this start, so a name it is called by, such as the
+	// event an agent publishes, goes on reaching it.
+	last bool
 }
 
 // takenKeys are those tables, but for the rollups, whose counts are added up.
 // A test fails on a unique key left out.
 var takenKeys = []takenKey{
 	{model: &model.AccountSetting{}, by: []string{"name"}},
+	{model: &model.AccountDeletion{}},
 	{model: &model.GitLabConnection{}},
 	{model: &model.GitHubInstallation{}, by: []string{"installation_id"}},
 	{model: &model.SiteShare{}, by: []string{"origin"}},
-	{model: &model.Event{}, size: 129, sep: "_"},
-	{model: &model.Workflow{}, size: 129, sep: "_"},
-	{model: &model.Hook{}, size: 64, sep: "-"},
+	{model: &model.Event{}, size: 129, sep: "_", last: true},
+	{model: &model.Workflow{}, size: 129, sep: "_", last: true},
+	{model: &model.Hook{}, size: 64, sep: "-", last: true},
 	{model: &model.Preset{}, by: []string{"workspace_id"}, size: 64, sep: "-"},
 	{model: &model.Memory{}, by: []string{"workspace_id"}, size: 32, sep: "-", ext: ".md"},
 	{model: &model.Skill{}, by: []string{"workspace_id", "team_workspace_id"}, size: 64, sep: "-"},
@@ -72,11 +81,19 @@ func freeTakenKeys(tx *gorm.DB, oldID, newID int64) error {
 
 // inTable is err, naming the table of m.
 func inTable(tx *gorm.DB, m any, err error) error {
-	stmt := &gorm.Statement{DB: tx}
-	if perr := stmt.Parse(m); perr != nil {
-		return err
+	if table := tableName(tx, m); table != "" {
+		return fmt.Errorf("%s: %w", table, err)
 	}
-	return fmt.Errorf("%s: %w", stmt.Schema.Table, err)
+	return err
+}
+
+// tableName is the table of m, one of the server's models; "" for no model.
+func tableName(tx *gorm.DB, m any) string {
+	stmt := &gorm.Statement{DB: tx}
+	if err := stmt.Parse(m); err != nil {
+		return ""
+	}
+	return stmt.Schema.Table
 }
 
 func (k takenKey) free(tx *gorm.DB, oldID, newID int64) error {
@@ -107,24 +124,54 @@ func (k takenKey) free(tx *gorm.DB, oldID, newID int64) error {
 			continue
 		}
 		if k.size == 0 {
-			same["user_id"] = oldID
-			if err := tx.Unscoped().Where(same).Delete(freshModel(k.model)).Error; err != nil {
+			where := maps.Clone(same)
+			where["user_id"] = oldID
+			if err := tx.Unscoped().Where(where).Delete(freshModel(k.model)).Error; err != nil {
 				return err
 			}
+			tellDropped(tx, k.model, same)
 			continue
 		}
-		name := fmt.Sprint(row["name"])
+		from := fmt.Sprint(row["name"])
+		to := from
 		for n := 2; held; n++ {
-			name = k.numbered(fmt.Sprint(row["name"]), n)
-			if held, err = taken([]int64{oldID, newID}, name); err != nil {
+			to = k.numbered(from, n)
+			if held, err = taken([]int64{oldID, newID}, to); err != nil {
 				return err
 			}
 		}
-		if err := tx.Unscoped().Model(freshModel(k.model)).Where(map[string]any{"id": row["id"]}).UpdateColumn("name", name).Error; err != nil {
+		id := row["id"]
+		if k.last {
+			where := maps.Clone(same)
+			where["user_id"], where["name"] = newID, from
+			var ids []int64
+			if err := tx.Unscoped().Model(freshModel(k.model)).Where(where).Pluck("id", &ids).Error; err != nil {
+				return err
+			}
+			id = ids[0]
+		}
+		if err := tx.Unscoped().Model(freshModel(k.model)).Where(map[string]any{"id": id}).UpdateColumn("name", to).Error; err != nil {
 			return err
 		}
+		tellRenamed(tx, k.model, id, from, to)
 	}
 	return nil
+}
+
+// tellRenamed and tellDropped log what the move did to one of root's rows,
+// once it is committed. They name a row by its key alone, never its contents.
+func tellRenamed(tx *gorm.DB, m, id any, from, to string) {
+	table := tableName(tx, m)
+	addon.AfterCommit(tx, func(context.Context) {
+		zlog.Info().Str("table", table).Interface("id", id).Str("from", from).Str("to", to).Msg("migrate: both of root's ids had a row of one name; one is renamed")
+	})
+}
+
+func tellDropped(tx *gorm.DB, m any, key map[string]any) {
+	table := tableName(tx, m)
+	addon.AfterCommit(tx, func(context.Context) {
+		zlog.Info().Str("table", table).Fields(key).Msg("migrate: both of root's ids had a row of one key; one is dropped")
+	})
 }
 
 // numbered is name with sep and n before its ending, cut to fit.

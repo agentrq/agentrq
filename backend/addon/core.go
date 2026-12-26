@@ -50,11 +50,22 @@ type Hooks struct {
 	// AccountIDReset moves every account id oldID in the add-on's tables,
 	// in any column that names an account, to newID. The server's root
 	// account gets one, once, as the server starts: after the add-on's
-	// tables are migrated and before Build, so there is no Host yet.
+	// tables are migrated and before Build, so there is no Host yet. newID
+	// may hold rows already, under the same unique keys, where an older
+	// release ran in between and gave root another id.
 	AccountIDReset func(tx *gorm.DB, oldID, newID int64) error
 	// PanoDocDeleted follows a Pano doc deleted, after its row is gone,
 	// whose lock an add-on's link to it may wait on.
 	PanoDocDeleted func(tx *gorm.DB, docID int64) error
+	// AccountCreated follows an account created by a sign-up, whichever
+	// store keeps it. Root's runs only where its row is in AccountsTable:
+	// anywhere else no store has it, and the server keeps it for itself.
+	AccountCreated func(tx *gorm.DB, a Account) error
+	// ObjectCreated follows a top-level object created, whoever made it and
+	// however: a person, an agent, an import, a fork, a sign-up's first
+	// workspace. One that only changed runs none. An id a workspace gets
+	// later comes by WorkspaceIDReset.
+	ObjectCreated func(tx *gorm.DB, o Object) error
 	// AccountDeleting runs as a person deletes their account, before its
 	// email address is erased: erase the address, email, from every row that
 	// holds it, such as an invitation to it. Nothing knows it afterwards.
