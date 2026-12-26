@@ -69,7 +69,10 @@ type UpdateMessageMetadataFunc func(ctx context.Context, taskID int64, messageID
 // EditMessageFunc replaces a message's text and metadata with what edit
 // makes of the message, read and written in one transaction.
 type EditMessageFunc func(ctx context.Context, taskID int64, messageID int64, edit func(entity.Message) (string, []byte, error)) error
-type UpdateWorkspaceAutoAllowedToolsFunc func(ctx context.Context, tools []string) error
+
+// AllowToolFunc adds a rule to what the workspace's agent does without asking,
+// and returns every such rule as stored.
+type AllowToolFunc func(ctx context.Context, rule string) ([]string, error)
 
 // TerminalPrep is what is typed into Claude Code's terminal before it is
 // handed a task.
@@ -134,7 +137,7 @@ type WorkspaceServer struct {
 	reply                 ReplyFunc
 	updateMessageMetadata UpdateMessageMetadataFunc
 	editMessage           EditMessageFunc
-	updateAutoAllowed     UpdateWorkspaceAutoAllowedToolsFunc
+	allowTool             AllowToolFunc
 	prepareTerminal       PrepareTerminalFunc
 	publishEvent          PublishEventFunc
 	loadMemory            LoadMemoryFunc
@@ -498,7 +501,7 @@ func NewWorkspaceServer(
 	reply ReplyFunc,
 	updateMessageMetadata UpdateMessageMetadataFunc,
 	editMessage EditMessageFunc,
-	updateAutoAllowed UpdateWorkspaceAutoAllowedToolsFunc,
+	allowTool AllowToolFunc,
 	prepareTerminal PrepareTerminalFunc,
 	publishEvent PublishEventFunc,
 	loadMemory LoadMemoryFunc,
@@ -537,7 +540,7 @@ func NewWorkspaceServer(
 		reply:                  reply,
 		updateMessageMetadata:  updateMessageMetadata,
 		editMessage:            editMessage,
-		updateAutoAllowed:      updateAutoAllowed,
+		allowTool:              allowTool,
 		prepareTerminal:        prepareTerminal,
 		publishEvent:           publishEvent,
 		loadMemory:             loadMemory,
@@ -3021,11 +3024,17 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 				}
 			}
 			if !exists {
-				ps.autoAllowedTools = append(ps.autoAllowedTools, rule)
-				if ps.updateAutoAllowed != nil && ps.updateAutoAllowed(ctx, ps.autoAllowedTools) == nil {
-					ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
-						Msg("tool allowed always")
+				stored := append(slices.Clone(ps.autoAllowedTools), rule)
+				if ps.allowTool != nil {
+					// The list as stored: a rule removed since this one was
+					// read is not added back.
+					if now, err := ps.allowTool(ctx, rule); err == nil {
+						stored = now
+						ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
+							Msg("tool allowed always")
+					}
 				}
+				ps.autoAllowedTools = stored
 			}
 			ps.autoAllowedToolsMu.Unlock()
 			zlog.Info().Msg("auto-allow rule saved")

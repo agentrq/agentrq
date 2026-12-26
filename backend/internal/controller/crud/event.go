@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -319,13 +318,12 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		}
 	}
 
-	changed := changedTrigger(prev, t)
-	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, t, changed...)
+	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, t, changedTrigger(prev, t)...)
 	if err != nil {
 		return nil, err
 	}
 	e := auditOwnedWrite(ctx, audit.WorkspaceEventTriggerUpdate, uid).Str("event_trigger_id", monoflake.ID(req.ID).String())
-	if slices.Contains(changed, "AllowAllCommands") {
+	if t.AllowAllCommands != prev.AllowAllCommands {
 		e = e.Bool("allow_all", updated.AllowAllCommands)
 	}
 	e.Msg("event trigger changed")
@@ -336,16 +334,15 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 // for: the only fields an update writes, so that an emit event deleted in
 // between is not named again.
 //
-// Where it makes its work goes with a change of how it runs there, and a
-// trigger moved to an add-on's target clears all of that: an edit that
-// overlaps another never leaves a target trigger with an assignee, a schedule
-// or allow-all.
+// Where it makes its work goes with a change of how it runs there, and all of
+// how it runs with a move: an edit that overlaps another never leaves a
+// trigger with allow-all where nobody asked for it, nor a target's with an
+// assignee or a schedule.
 func changedTrigger(prev, next model.EventTrigger) []string {
 	moved := prev.WorkspaceID != next.WorkspaceID || prev.TargetKind != next.TargetKind || prev.TargetID != next.TargetID
-	cleared := moved && next.TargetKind != ""
-	assignee := cleared || prev.Assignee != next.Assignee
-	cron := cleared || prev.CronSchedule != next.CronSchedule
-	allowAll := cleared || prev.AllowAllCommands != next.AllowAllCommands
+	assignee := moved || prev.Assignee != next.Assignee
+	cron := moved || prev.CronSchedule != next.CronSchedule
+	allowAll := moved || prev.AllowAllCommands != next.AllowAllCommands
 	var changed []string
 	if moved || assignee || cron || allowAll {
 		changed = append(changed, "WorkspaceID", "TargetKind", "TargetID")

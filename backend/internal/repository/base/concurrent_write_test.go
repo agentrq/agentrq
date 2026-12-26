@@ -7,10 +7,12 @@ package base
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -150,6 +152,29 @@ func TestAWriteBringsNothingBack(t *testing.T) {
 			}
 			cwNone(t, db, &model.Workspace{}, "id = ?", cwFork)
 		}},
+		{"a tool allowed always brings back none that was taken off", func(t *testing.T, db *gorm.DB, r Repository) {
+			tools := func(w model.Workspace, list string) {
+				t.Helper()
+				w.AutoAllowedTools = datatypes.JSON(list)
+				cwMust[model.Workspace](t)(r.UpdateWorkspace(ctx, w, "AutoAllowedTools"))
+			}
+			ws := cwMust[model.Workspace](t)(r.GetWorkspace(ctx, cwWorkspace, cwUser))
+			tools(ws, `["Bash","Read"]`)
+			tools(ws, `["Read"]`)
+			for range 2 {
+				got := cwMust[model.Workspace](t)(r.AllowWorkspaceTool(ctx, cwWorkspace, cwUser, "Edit"))
+				fork := cwMust[model.Workspace](t)(r.GetWorkspace(ctx, cwFork, cwUser))
+				// Postgres pads the JSON.
+				for _, w := range []model.Workspace{got, fork} {
+					if list := strings.ReplaceAll(string(w.AutoAllowedTools), " ", ""); list != `["Read","Edit"]` {
+						t.Errorf("workspace %d allows %s, want Read and Edit", w.ID, list)
+					}
+				}
+			}
+			if _, err := r.AllowWorkspaceTool(ctx, 999, cwUser, "Edit"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("in a workspace that is gone = %v, want ErrNotFound", err)
+			}
+		}},
 		{"a deleted event is not written back", func(t *testing.T, db *gorm.DB, r Repository) {
 			cwCreate(t, db, &model.Event{ID: 1, UserID: cwUser, Name: "deploy"})
 			cwOK(t, r.DeleteEvent(ctx, 1, cwUser))
@@ -213,6 +238,16 @@ func TestAWriteBringsNothingBack(t *testing.T) {
 			cwOK(t, err)
 			if stored := cwMust[model.Skill](t)(r.GetSkill(ctx, cwUser, "tdd")); !saved.Disabled || !stored.Disabled {
 				t.Errorf("after an import: %+v", stored)
+			}
+		}},
+		{"an import over a link makes it a skill of its own", func(t *testing.T, db *gorm.DB, r Repository) {
+			link := cwSkill(t, r)
+			cwOK(t, db.Model(&model.Skill{}).Where("id = ?", link.ID).UpdateColumn("linked_skill_id", 50).Error)
+			link.LinkedSkillID = 50
+			saved, _, err := r.ReplaceSkill(ctx, link, false, []model.SkillFile{{ID: 12, Path: "SKILL.md", StorageID: "b"}}, nil)
+			cwOK(t, err)
+			if stored := cwMust[model.Skill](t)(r.GetSkill(ctx, cwUser, "tdd")); saved.LinkedSkillID != 0 || stored.LinkedSkillID != 0 {
+				t.Errorf("still a link to %d", stored.LinkedSkillID)
 			}
 		}},
 		{"a deleted skill is not written back", func(t *testing.T, db *gorm.DB, r Repository) {
@@ -350,7 +385,10 @@ func TestANamedWriteThatFailsIsPassedOn(t *testing.T) {
 		if _, err := r.UpdateMachine(ctx, model.Machine{ID: 1, UserID: cwUser}, "TokenHash"); !errors.Is(err, errColumn) {
 			t.Errorf("a column it may not write = %v", err)
 		}
-		cwOK(t, db.Migrator().DropTable(&model.Event{}, &model.Workflow{}))
+		cwOK(t, db.Migrator().DropTable(&model.Event{}, &model.Workflow{}, &model.Workspace{}))
+		if _, err := r.AllowWorkspaceTool(ctx, cwWorkspace, cwUser, "Edit"); err == nil || errors.Is(err, ErrNotFound) {
+			t.Errorf("allow with no table = %v", err)
+		}
 		if _, err := r.UpdateEvent(ctx, 1, cwUser, "g"); err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("update with no table = %v", err)
 		}

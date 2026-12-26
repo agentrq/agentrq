@@ -34,6 +34,18 @@ func TestChangedSettingsNamesOnlyWhatDiffers(t *testing.T) {
 		t.Errorf("changed = %v, want nothing", got)
 	}
 
+	// Email switched off where nothing was stored, which reads as on.
+	off := before
+	before.NotificationSettings = nil
+	off.NotificationSettings = datatypes.JSON(`{"Channels":[]}`)
+	if got := changedSettings(before, off); !slices.Equal(got, []string{"NotificationSettings"}) {
+		t.Errorf("changed = %v, want the notifications", got)
+	}
+	before.NotificationSettings = datatypes.JSON(`{"channels":null}`)
+	if got := changedSettings(before, off); !slices.Equal(got, []string{"NotificationSettings"}) {
+		t.Errorf("changed = %v, want the notifications", got)
+	}
+
 	all := model.Workspace{
 		Name: "b", Description: "d", ClearContextDefault: true, SelfLearningLoopNote: "n", InputSendDelaySeconds: 5,
 		WorkingDirectory: "/tmp", Icon: "i",
@@ -62,6 +74,13 @@ func TestChangedTriggerNamesOnlyWhatDiffers(t *testing.T) {
 	gone.WorkspaceID, gone.TargetKind, gone.TargetID, gone.Assignee = 0, "box", 3, ""
 	all := []string{"WorkspaceID", "TargetKind", "TargetID", "Assignee", "CronSchedule", "AllowAllCommands"}
 	if got := changedTrigger(stored, gone); !slices.Equal(got, all) {
+		t.Errorf("changed = %v, want %v", got, all)
+	}
+	// To another workspace too: allow-all turned on since for the old one
+	// does not come along.
+	other := stored
+	other.WorkspaceID = 2
+	if got := changedTrigger(stored, other); !slices.Equal(got, all) {
 		t.Errorf("changed = %v, want %v", got, all)
 	}
 	// And how it runs is written with where, so that it never lands on a

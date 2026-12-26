@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/datatypes"
 )
 
 func TestCreateWorkspace_WithOptions(t *testing.T) {
@@ -361,20 +362,22 @@ func TestUpdateWorkspace_InvalidInputSendDelaySeconds_Fails(t *testing.T) {
 	}
 }
 
-func TestUpdateWorkspaceAutoAllowedTools_Success(t *testing.T) {
+func TestAllowWorkspaceTool_Success(t *testing.T) {
 	e := newTestController(t)
 
 	ws := activeWorkspace()
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
-	e.repo.EXPECT().UpdateWorkspace(gomock.Any(), gomock.Any(), gomock.Any()).Return(ws, nil)
+	stored := ws
+	stored.AutoAllowedTools = datatypes.JSON(`["Read","git *"]`)
+	e.repo.EXPECT().AllowWorkspaceTool(gomock.Any(), int64(1), testUserID, "git *").Return(stored, nil)
 
-	err := e.controller.UpdateWorkspaceAutoAllowedTools(context.Background(), entity.UpdateWorkspaceAutoAllowedToolsRequest{
+	got, err := e.controller.AllowWorkspaceTool(context.Background(), entity.AllowWorkspaceToolRequest{
 		WorkspaceID: 1,
 		UserID:      testUserIDStr,
-		Tools:       []string{"git *"},
+		Rule:        "git *",
 	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err != nil || !reflect.DeepEqual(got, []string{"Read", "git *"}) {
+		t.Fatalf("allowed %v, %v, want the list as stored", got, err)
 	}
 }
 

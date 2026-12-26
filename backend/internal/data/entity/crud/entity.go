@@ -322,9 +322,9 @@ type (
 		Tasks []Task
 	}
 
-	UpdateWorkspaceAutoAllowedToolsRequest struct {
+	AllowWorkspaceToolRequest struct {
 		WorkspaceID int64
-		Tools       []string
+		Rule        string
 		UserID      string
 	}
 

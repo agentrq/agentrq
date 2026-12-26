@@ -210,8 +210,9 @@ func saveSkill(tx *gorm.DB, s *model.Skill, create bool, columns []string) error
 func replaceSkill(tx *gorm.DB, s *model.Skill, create bool, files []model.SkillFile, on []model.WorkspaceSkill) ([]string, error) {
 	var dropped []string
 	// The content and where it came from: the switch that turns it off is
-	// not the writer's.
-	content := []string{"Description", "SourceType", "SourceRepo", "SourceRef", "SourceCommit", "SourcePath", "LocallyModified"}
+	// not the writer's. With files of its own it is a link to no other.
+	s.LinkedSkillID = 0
+	content := []string{"LinkedSkillID", "Description", "SourceType", "SourceRepo", "SourceRef", "SourceCommit", "SourcePath", "LocallyModified"}
 	if err := saveSkill(tx, s, create, content); err != nil {
 		return nil, err
 	}

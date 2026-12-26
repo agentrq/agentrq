@@ -34,7 +34,7 @@ var (
 	hookRegistrationColumns = map[string]bool{"Name": true, "Enabled": true, "Inputs": true, "Routes": true}
 	skillColumns            = map[string]bool{
 		"Description": true, "SourceType": true, "SourceRepo": true, "SourceRef": true,
-		"SourceCommit": true, "SourcePath": true, "LocallyModified": true,
+		"SourceCommit": true, "SourcePath": true, "LocallyModified": true, "LinkedSkillID": true,
 	}
 )
 

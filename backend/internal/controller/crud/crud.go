@@ -332,7 +332,7 @@ type WorkspaceController interface {
 	ResetWorkspaceID(ctx context.Context, req entity.ResetWorkspaceIDRequest) (*entity.ResetWorkspaceIDResponse, error)
 	UnarchiveWorkspace(ctx context.Context, req entity.UnarchiveWorkspaceRequest) error
 	UpdateWorkspace(ctx context.Context, req entity.UpdateWorkspaceRequest) (*entity.UpdateWorkspaceResponse, error)
-	UpdateWorkspaceAutoAllowedTools(ctx context.Context, req entity.UpdateWorkspaceAutoAllowedToolsRequest) error
+	AllowWorkspaceTool(ctx context.Context, req entity.AllowWorkspaceToolRequest) ([]string, error)
 	ForkWorkspace(ctx context.Context, req entity.ForkWorkspaceRequest) (*entity.ForkWorkspaceResponse, error)
 	CheckForkMerge(ctx context.Context, req entity.MergeForkRequest) error
 	MergeFork(ctx context.Context, req entity.MergeForkRequest) (*entity.MergeForkResponse, error)

@@ -97,7 +97,7 @@ func TestAnApprovalIsNotAudited(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		ss := namedSession(t, ps, "session-always")
-		ps.updateAutoAllowed = func(context.Context, []string) error { return nil }
+		ps.allowTool = func(context.Context, string) ([]string, error) { return nil, nil }
 		ps.permissionRequests["req-a"] = ss.ID()
 		ps.requestTools["req-a"] = "Bash"
 		ps.requestParams["req-a"] = &agentlink.PermissionRequest{RequestID: "req-a", ToolName: "Bash", InputPreview: `{"command":"go test ./..."}`}

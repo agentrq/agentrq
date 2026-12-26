@@ -93,8 +93,8 @@ func TestWorkspaceWrites_PassOnFailures(t *testing.T) {
 	t.Run("auto-allowed tools", func(t *testing.T) {
 		e := newTestController(t)
 		notFound(e)
-		err := e.controller.UpdateWorkspaceAutoAllowedTools(ctx, entity.UpdateWorkspaceAutoAllowedToolsRequest{WorkspaceID: 1, Tools: []string{"x"}, UserID: testUserIDStr})
-		wantErrIs(t, "UpdateWorkspaceAutoAllowedTools", err, base.ErrNotFound)
+		_, err := e.controller.AllowWorkspaceTool(ctx, entity.AllowWorkspaceToolRequest{WorkspaceID: 1, Rule: "x", UserID: testUserIDStr})
+		wantErrIs(t, "AllowWorkspaceTool", err, base.ErrNotFound)
 	})
 	t.Run("update: a relative folder", func(t *testing.T) {
 		e := newTestController(t)

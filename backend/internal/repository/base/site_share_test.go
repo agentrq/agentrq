@@ -110,8 +110,8 @@ func TestUpsertSiteShare_OneRowPerUserOrigin(t *testing.T) {
 			db := siteShareDB(t)
 			r := New(&mockDB{db: db})
 			first := upsert(t, r, share(1, ssUser, ssWS, ssOrigin))
-			if err := r.SetSiteShareAlwaysAllow(ctx, first.ID, []string{"search"}); err != nil {
-				t.Fatalf("SetSiteShareAlwaysAllow: %v", err)
+			if added, err := r.AllowSiteTool(ctx, ssWS, ssUser, ssOrigin, "search"); !added || err != nil {
+				t.Fatalf("AllowSiteTool: %v, %v", added, err)
 			}
 
 			next := share(2, ssUser, tc.workspaceID, ssOrigin)
@@ -203,17 +203,34 @@ func TestDeleteSiteShare(t *testing.T) {
 	del(ssUser, "browser-1", true)
 }
 
-func TestSetSiteShareAlwaysAllow_EmptyIsAnArray(t *testing.T) {
+// An approval is added to those there are, once, and only where the site is
+// shared: one given as the share moves does not go with it.
+func TestAllowSiteTool(t *testing.T) {
 	ctx := context.Background()
-	r := New(&mockDB{db: siteShareDB(t)})
-	upsert(t, r, share(1, ssUser, ssWS, ssOrigin))
-	if err := r.SetSiteShareAlwaysAllow(ctx, 1, nil); err != nil {
-		t.Fatalf("SetSiteShareAlwaysAllow: %v", err)
-	}
-	got, err := r.GetSiteShare(ctx, ssWS, ssUser, ssOrigin)
-	if err != nil || got.AlwaysAllow != "[]" {
-		t.Errorf("got %q, %v; want []", got.AlwaysAllow, err)
-	}
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(model.Migrated()...); err != nil {
+			t.Fatal(err)
+		}
+		cwCreate(t, db, &model.SiteShare{ID: 1, UserID: ssUser, WorkspaceID: ssWS, Origin: ssOrigin, AlwaysAllow: "[]"})
+		allow := func(ws int64, tool string, added bool, want error) {
+			t.Helper()
+			if got, err := r.AllowSiteTool(ctx, ws, ssUser, ssOrigin, tool); got != added || !errors.Is(err, want) {
+				t.Errorf("allow %s in %d = %v, %v, want %v, %v", tool, ws, got, err, added, want)
+			}
+		}
+		allow(ssWS, "search", true, nil)
+		allow(ssWS, "star", true, nil)
+		allow(ssWS, "search", false, nil)
+		allow(ssWS2, "fork", false, gorm.ErrRecordNotFound)
+		if got := cwMust[model.SiteShare](t)(r.GetSiteShare(ctx, ssWS, ssUser, ssOrigin)); got.AlwaysAllow != `["search","star"]` {
+			t.Errorf("allowed %s", got.AlwaysAllow)
+		}
+		cwOK(t, db.Model(&model.SiteShare{}).Where("id = ?", 1).Updates(map[string]any{"workspace_id": ssWS2, "always_allow": "[]"}).Error)
+		allow(ssWS, "fork", false, gorm.ErrRecordNotFound)
+		if got := cwMust[model.SiteShare](t)(r.GetSiteShare(ctx, ssWS2, ssUser, ssOrigin)); got.AlwaysAllow != "[]" {
+			t.Errorf("the moved share is allowed %s", got.AlwaysAllow)
+		}
+	})
 }
 
 // Every statement can fail, and each failure reaches the caller.
@@ -267,7 +284,8 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 			return err
 		}},
 		{"always allow", func(r Repository) error {
-			return r.SetSiteShareAlwaysAllow(ctx, 1, []string{"search"})
+			_, err := r.AllowSiteTool(ctx, ssWS, ssUser, ssOrigin, "search")
+			return err
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

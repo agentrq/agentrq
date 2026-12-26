@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -620,7 +621,11 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 // changedSettings names the settings that differ between a workspace as read
 // and as asked for: the only ones an update writes, so that it puts back
 // nothing that changed, and was not asked for, in between.
+//
+// The JSON ones are compared as read, not as text: Postgres reorders and pads
+// it. No channels at all is not the same as none stored, which reads as email.
 func changedSettings(before, after model.Workspace) []string {
+	was, is := modelMapper.FromWorkspaceModelToWorkspaceEntity(before), modelMapper.FromWorkspaceModelToWorkspaceEntity(after)
 	var changed []string
 	for _, f := range []struct {
 		column  string
@@ -633,8 +638,8 @@ func changedSettings(before, after model.Workspace) []string {
 		{"SelfLearningLoopNote", before.SelfLearningLoopNote != after.SelfLearningLoopNote},
 		{"InputSendDelaySeconds", before.InputSendDelaySeconds != after.InputSendDelaySeconds},
 		{"WorkingDirectory", before.WorkingDirectory != after.WorkingDirectory},
-		{"NotificationSettings", !reflect.DeepEqual(normalizeSetting(before.NotificationSettings), normalizeSetting(after.NotificationSettings))},
-		{"AutoAllowedTools", !reflect.DeepEqual(normalizeSetting(before.AutoAllowedTools), normalizeSetting(after.AutoAllowedTools))},
+		{"NotificationSettings", !reflect.DeepEqual(was.NotificationSettings, is.NotificationSettings)},
+		{"AutoAllowedTools", !slices.Equal(was.AutoAllowedTools, is.AutoAllowedTools)},
 		{"Icon", before.Icon != after.Icon},
 	} {
 		if f.changed {
@@ -644,34 +649,29 @@ func changedSettings(before, after model.Workspace) []string {
 	return changed
 }
 
-func (c *controller) UpdateWorkspaceAutoAllowedTools(ctx context.Context, req entity.UpdateWorkspaceAutoAllowedToolsRequest) error {
+// AllowWorkspaceTool adds a rule to the tools a workspace's agent uses without
+// asking, and returns all of them as they now stand.
+func (c *controller) AllowWorkspaceTool(ctx context.Context, req entity.AllowWorkspaceToolRequest) ([]string, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	m, err := c.repository.GetWorkspace(ctx, req.WorkspaceID, uid)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if m.ForkOfID != 0 {
-		// A fork's tools are its parent's: allowing one from a fork allows it
-		// in the parent, which writes it to every fork.
-		if m, err = c.repository.GetWorkspace(ctx, m.ForkOfID, uid); err != nil {
-			return err
-		}
+	// A fork's tools are its parent's: allowing one from a fork allows it in
+	// the parent, which writes it to every fork.
+	updated, err := c.repository.AllowWorkspaceTool(ctx, cmp.Or(m.ForkOfID, m.ID), uid, req.Rule)
+	if err != nil {
+		return nil, err
 	}
-	b, _ := json.Marshal(req.Tools)
-	m.AutoAllowedTools = datatypes.JSON(b)
-	m.UpdatedAt = time.Now()
-	_, err = c.repository.UpdateWorkspace(ctx, m, "AutoAllowedTools")
-	if err == nil {
-		c.emitEvent(ctx, entity.CRUDEvent{
-			Action:       entity.ActionWorkspaceUpdate,
-			WorkspaceID:  req.WorkspaceID,
-			UserID:       uid,
-			ResourceType: entity.ResourceWorkspace,
-			ResourceID:   req.WorkspaceID,
-			Actor:        entity.ActorHuman,
-		})
-	}
-	return err
+	c.emitEvent(ctx, entity.CRUDEvent{
+		Action:       entity.ActionWorkspaceUpdate,
+		WorkspaceID:  req.WorkspaceID,
+		UserID:       uid,
+		ResourceType: entity.ResourceWorkspace,
+		ResourceID:   req.WorkspaceID,
+		Actor:        entity.ActorHuman,
+	})
+	return modelMapper.FromWorkspaceModelToWorkspaceEntity(updated).AutoAllowedTools, nil
 }
 
 // statsWindow resolves a range selector into the [start, end] unix window the

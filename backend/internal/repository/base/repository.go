@@ -61,6 +61,7 @@ type Repository interface {
 	ListWorkspaces(ctx context.Context, userID int64, includeArchived bool) ([]model.Workspace, error)
 	DeleteWorkspace(ctx context.Context, id int64, userID int64) error
 	UpdateWorkspace(ctx context.Context, p model.Workspace, columns ...string) (model.Workspace, error)
+	AllowWorkspaceTool(ctx context.Context, id, userID int64, rule string) (model.Workspace, error)
 	// SetWorkingDirectory writes a workspace's folder and nothing else.
 	SetWorkingDirectory(ctx context.Context, id, userID int64, dir string) error
 	// ArchiveWorkspace saves p, which carries its ArchivedAt, and deletes the
@@ -264,7 +265,7 @@ type Repository interface {
 	ListSiteSharesForWorkspace(ctx context.Context, workspaceID, userID int64) ([]model.SiteShare, error)
 	ListSiteSharesForUser(ctx context.Context, userID int64) ([]model.SiteShare, error)
 	GetSiteShare(ctx context.Context, workspaceID, userID int64, origin string) (model.SiteShare, error)
-	SetSiteShareAlwaysAllow(ctx context.Context, id int64, names []string) error
+	AllowSiteTool(ctx context.Context, workspaceID, userID int64, origin, tool string) (bool, error)
 
 	// Machine — an enrolled computer running agentrqd, and the short-lived
 	// codes used to enrol one. See internal/controller/machine for the rules.
@@ -590,19 +591,66 @@ func (r *repository) UpdateWorkspace(ctx context.Context, p model.Workspace, col
 	var out model.Workspace
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		out, err = updateRowIn(tx, p, owned(p.ID, p.UserID), workspaceColumns, columns)
-		if err != nil || out.ForkOfID != 0 {
-			return err
-		}
-		// From the row as it stands, not p: p was read before this write.
-		return tx.Model(&model.Workspace{}).
-			Where("fork_of_id = ? AND user_id = ?", out.ID, out.UserID).
-			Updates(out.ForkSettings()).Error
+		out, err = updateWorkspace(tx, p, columns)
+		return err
 	})
 	if err != nil {
 		return model.Workspace{}, err
 	}
 	return out, nil
+}
+
+// updateWorkspace is UpdateWorkspace inside tx.
+func updateWorkspace(tx *gorm.DB, p model.Workspace, columns []string) (model.Workspace, error) {
+	out, err := updateRowIn(tx, p, owned(p.ID, p.UserID), workspaceColumns, columns)
+	if err != nil || out.ForkOfID != 0 {
+		return out, err
+	}
+	// From the row as it stands, not p: p was read before this write.
+	return out, tx.Model(&model.Workspace{}).
+		Where("fork_of_id = ? AND user_id = ?", out.ID, out.UserID).
+		Updates(out.ForkSettings()).Error
+}
+
+// AllowWorkspaceTool adds rule to what a workspace's agent, and its forks',
+// may do without asking, and returns the workspace as it now stands. It adds
+// to the list as stored, held meanwhile: written from a copy read earlier, a
+// rule removed since would be back.
+func (r *repository) AllowWorkspaceTool(ctx context.Context, id, userID int64, rule string) (model.Workspace, error) {
+	var out model.Workspace
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		var there []model.Workspace
+		if err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Find(&there).Error; err != nil {
+			return err
+		}
+		if len(there) == 0 {
+			return ErrNotFound
+		}
+		out = there[0]
+		list, added := withName(string(out.AutoAllowedTools), rule)
+		if !added {
+			return nil
+		}
+		out.AutoAllowedTools = datatypes.JSON(list)
+		var err error
+		out, err = updateWorkspace(tx, out, []string{"AutoAllowedTools"})
+		return err
+	})
+	if err != nil {
+		return model.Workspace{}, err
+	}
+	return out, nil
+}
+
+// withName is a JSON list of names with name in it, and whether it was added.
+func withName(list, name string) (string, bool) {
+	var names []string
+	_ = json.Unmarshal([]byte(list), &names)
+	if slices.Contains(names, name) {
+		return list, false
+	}
+	b, _ := json.Marshal(append(names, name))
+	return string(b), true
 }
 
 // SetWorkingDirectory is a narrow update rather than a full save: a fork's
