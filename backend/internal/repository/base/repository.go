@@ -499,9 +499,19 @@ func (r *repository) conn(ctx context.Context) *gorm.DB {
 // out of the INSERT when its column has a default, and reads the default back
 // into p, so a false ClearContextDefault would become the column's true; it
 // is written back in the same transaction.
+//
+// A fork takes its parent's settings as they stand, held until it is stored: a
+// change to them reaches the forks there are, and this one would miss it.
 func (r *repository) CreateWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error) {
-	clearContext := p.ClearContextDefault
 	err := r.change(ctx, func(tx *gorm.DB) error {
+		if p.ForkOfID != 0 {
+			parent, err := lockWorkspace(tx, p.ForkOfID, p.UserID)
+			if err != nil {
+				return err
+			}
+			p.TakeForkSettings(parent)
+		}
+		clearContext := p.ClearContextDefault
 		if err := tx.Create(&p).Error; err != nil {
 			return err
 		}
@@ -619,20 +629,15 @@ func updateWorkspace(tx *gorm.DB, p model.Workspace, columns []string) (model.Wo
 func (r *repository) AllowWorkspaceTool(ctx context.Context, id, userID int64, rule string) (model.Workspace, error) {
 	var out model.Workspace
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		var there []model.Workspace
-		if err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Find(&there).Error; err != nil {
+		var err error
+		if out, err = lockWorkspace(tx, id, userID); err != nil {
 			return err
 		}
-		if len(there) == 0 {
-			return ErrNotFound
-		}
-		out = there[0]
 		list, added := withName(string(out.AutoAllowedTools), rule)
 		if !added {
 			return nil
 		}
 		out.AutoAllowedTools = datatypes.JSON(list)
-		var err error
 		out, err = updateWorkspace(tx, out, []string{"AutoAllowedTools"})
 		return err
 	})
@@ -640,6 +645,17 @@ func (r *repository) AllowWorkspaceTool(ctx context.Context, id, userID int64, r
 		return model.Workspace{}, err
 	}
 	return out, nil
+}
+
+// lockWorkspace reads a workspace and holds it until tx ends, or is
+// ErrNotFound.
+func lockWorkspace(tx *gorm.DB, id, userID int64) (model.Workspace, error) {
+	var w model.Workspace
+	err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&w).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return w, ErrNotFound
+	}
+	return w, err
 }
 
 // withName is a JSON list of names with name in it, and whether it was added.
@@ -3113,9 +3129,31 @@ func (r *repository) SystemListEventTriggersByEventID(ctx context.Context, event
 }
 
 // UpdateEventTrigger writes the fields of t it names over the trigger that is
-// still there, and returns it as it now stands.
+// still there, and returns it as it now stands. A write that moves it, from
+// where it is now and not where the caller read it, names how it runs too: it
+// takes no allow-all along that was turned on for another place.
 func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID int64, t model.EventTrigger, columns ...string) (model.EventTrigger, error) {
-	return updateRow(r.conn(ctx), t, owned(id, userID), eventTriggerColumns, columns)
+	var out model.EventTrigger
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		var now model.EventTrigger
+		err := owned(id, userID)(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&now).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if slices.Contains(columns, "WorkspaceID") &&
+			(now.WorkspaceID != t.WorkspaceID || now.TargetKind != t.TargetKind || now.TargetID != t.TargetID) {
+			columns = append(slices.Clone(columns), "Assignee", "CronSchedule", "AllowAllCommands")
+		}
+		out, err = updateRowIn(tx, t, owned(id, userID), eventTriggerColumns, columns)
+		return err
+	})
+	if err != nil {
+		return model.EventTrigger{}, err
+	}
+	return out, nil
 }
 
 func (r *repository) DeleteEventTrigger(ctx context.Context, id int64, userID int64) error {

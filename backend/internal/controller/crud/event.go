@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -318,12 +319,13 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		}
 	}
 
-	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, t, changedTrigger(prev, t)...)
+	changed := changedTrigger(prev, t)
+	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, t, changed...)
 	if err != nil {
 		return nil, err
 	}
 	e := auditOwnedWrite(ctx, audit.WorkspaceEventTriggerUpdate, uid).Str("event_trigger_id", monoflake.ID(req.ID).String())
-	if t.AllowAllCommands != prev.AllowAllCommands {
+	if slices.Contains(changed, "AllowAllCommands") {
 		e = e.Bool("allow_all", updated.AllowAllCommands)
 	}
 	e.Msg("event trigger changed")

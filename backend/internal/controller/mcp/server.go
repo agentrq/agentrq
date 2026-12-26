@@ -3024,17 +3024,16 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 				}
 			}
 			if !exists {
-				stored := append(slices.Clone(ps.autoAllowedTools), rule)
 				if ps.allowTool != nil {
 					// The list as stored: a rule removed since this one was
-					// read is not added back.
-					if now, err := ps.allowTool(ctx, rule); err == nil {
-						stored = now
+					// read is not added back, and one that could not be stored
+					// is asked about again.
+					if stored, err := ps.allowTool(ctx, rule); err == nil {
+						ps.autoAllowedTools = stored
 						ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", requestID).Str("tool", toolName).
 							Msg("tool allowed always")
 					}
 				}
-				ps.autoAllowedTools = stored
 			}
 			ps.autoAllowedToolsMu.Unlock()
 			zlog.Info().Msg("auto-allow rule saved")

@@ -1295,6 +1295,13 @@ func (w Workspace) ForkSettings() map[string]any {
 	}
 }
 
+// TakeForkSettings gives a fork what ForkSettings lists, as parent has it.
+func (w *Workspace) TakeForkSettings(parent Workspace) {
+	w.NotificationSettings, w.AutoAllowedTools = parent.NotificationSettings, parent.AutoAllowedTools
+	w.AllowAllCommands, w.ClearContextDefault = parent.AllowAllCommands, parent.ClearContextDefault
+	w.SelfLearningLoopNote, w.InputSendDelaySeconds = parent.SelfLearningLoopNote, parent.InputSendDelaySeconds
+}
+
 // ContentID is the workspace whose memory, skills, site shares and attachment
 // files this one uses: its parent for a fork, itself otherwise. A fork keeps
 // none of its own, so a task moved in or merged back never moves a file.

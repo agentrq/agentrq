@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -204,6 +205,44 @@ func TestAWriteBringsNothingBack(t *testing.T) {
 				t.Errorf("emit event = %d, want none", got.EmitEventID)
 			}
 		}},
+		{"a trigger put back where it was takes no allow-all along", func(t *testing.T, db *gorm.DB, r Repository) {
+			cwCreate(t, db, &model.EventTrigger{ID: 2, UserID: cwUser, EventID: 1, WorkspaceID: cwWorkspace, Title: "t", Assignee: "agent"})
+			read := cwMust[model.EventTrigger](t)(r.GetEventTrigger(ctx, 2, cwUser))
+			moved := read
+			moved.WorkspaceID, moved.AllowAllCommands, moved.CronSchedule = cwFork, true, "0 9 * * *"
+			cwMust[model.EventTrigger](t)(r.UpdateEventTrigger(ctx, 2, cwUser, moved, "WorkspaceID", "TargetKind", "TargetID", "AllowAllCommands", "CronSchedule"))
+
+			read.Assignee = "human"
+			got := cwMust[model.EventTrigger](t)(r.UpdateEventTrigger(ctx, 2, cwUser, read, "WorkspaceID", "TargetKind", "TargetID", "Assignee"))
+			if got.WorkspaceID != cwWorkspace || got.Assignee != "human" || got.AllowAllCommands || got.CronSchedule != "" {
+				t.Errorf("trigger = %+v, want it as the last request says", got)
+			}
+			// Where it stays, a switch turned off since stays off.
+			on := got
+			on.AllowAllCommands, on.Assignee = true, "agent"
+			if got := cwMust[model.EventTrigger](t)(r.UpdateEventTrigger(ctx, 2, cwUser, on, "WorkspaceID", "TargetKind", "TargetID", "Assignee")); got.AllowAllCommands {
+				t.Error("allow-all is on again")
+			}
+		}},
+		{"a fork made of a workspace read earlier has its settings as they stand", func(t *testing.T, db *gorm.DB, r Repository) {
+			read := cwMust[model.Workspace](t)(r.GetWorkspace(ctx, cwWorkspace, cwUser))
+			off := read
+			off.AllowAllCommands, off.SelfLearningLoopNote = false, "note"
+			cwMust[model.Workspace](t)(r.UpdateWorkspace(ctx, off, "AllowAllCommands", "SelfLearningLoopNote"))
+
+			fork := read
+			fork.ID, fork.ForkOfID = 102, cwWorkspace
+			cwMust[model.Workspace](t)(r.CreateWorkspace(ctx, fork))
+			got := cwMust[model.Workspace](t)(r.GetWorkspace(ctx, 102, cwUser))
+			parent := cwMust[model.Workspace](t)(r.GetWorkspace(ctx, cwWorkspace, cwUser))
+			if !reflect.DeepEqual(got.ForkSettings(), parent.ForkSettings()) {
+				t.Errorf("fork has %v, want its parent's %v", got.ForkSettings(), parent.ForkSettings())
+			}
+			fork.ID, fork.ForkOfID = 103, 999
+			if _, err := r.CreateWorkspace(ctx, fork); !errors.Is(err, ErrNotFound) {
+				t.Errorf("fork of a workspace that is gone = %v, want ErrNotFound", err)
+			}
+		}},
 		{"a deleted workflow and its steps are not written back", func(t *testing.T, db *gorm.DB, r Repository) {
 			cwCreate(t, db, &model.Workflow{ID: 3, UserID: cwUser, Name: "release"})
 			read := cwMust[model.Workflow](t)(r.GetWorkflow(ctx, 3, cwUser))
@@ -385,7 +424,10 @@ func TestANamedWriteThatFailsIsPassedOn(t *testing.T) {
 		if _, err := r.UpdateMachine(ctx, model.Machine{ID: 1, UserID: cwUser}, "TokenHash"); !errors.Is(err, errColumn) {
 			t.Errorf("a column it may not write = %v", err)
 		}
-		cwOK(t, db.Migrator().DropTable(&model.Event{}, &model.Workflow{}, &model.Workspace{}))
+		cwOK(t, db.Migrator().DropTable(&model.Event{}, &model.EventTrigger{}, &model.Workflow{}, &model.Workspace{}))
+		if _, err := r.UpdateEventTrigger(ctx, 1, cwUser, model.EventTrigger{}, "Title"); err == nil || errors.Is(err, ErrNotFound) {
+			t.Errorf("trigger update with no table = %v", err)
+		}
 		if _, err := r.AllowWorkspaceTool(ctx, cwWorkspace, cwUser, "Edit"); err == nil || errors.Is(err, ErrNotFound) {
 			t.Errorf("allow with no table = %v", err)
 		}

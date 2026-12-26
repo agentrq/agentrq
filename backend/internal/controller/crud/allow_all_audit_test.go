@@ -53,17 +53,19 @@ func TestAllowAllIsAudited(t *testing.T) {
 
 	for _, tc := range []struct {
 		name       string
+		in         int64
 		was, is    bool
 		wantInLine any
 	}{
-		{"a trigger switched on", false, true, true},
-		{"a trigger switched off", true, false, false},
-		{"a trigger left as it was", true, true, nil},
+		{"a trigger switched on", 1, false, true, true},
+		{"a trigger switched off", 1, true, false, false},
+		{"a trigger left as it was", 1, true, true, nil},
+		{"a trigger moved with it", 2, true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := auditLines(t)
 			e := newTestController(t)
-			e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100, AllowAllCommands: tc.was}, nil)
+			e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(500), testUserID).Return(model.EventTrigger{ID: 500, EventID: 100, WorkspaceID: tc.in, AllowAllCommands: tc.was}, nil)
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: 1}, nil)
 			e.repo.EXPECT().UpdateEventTrigger(gomock.Any(), int64(500), testUserID, gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, _, _ int64, m model.EventTrigger, _ ...string) (model.EventTrigger, error) {
 				return m, nil
