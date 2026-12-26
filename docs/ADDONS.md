@@ -87,8 +87,10 @@ func init() {
   In the web app's part, `adminConfig.like` has such a setting edited as the
   server's own is: `{ 'authn.oauth2Providers': 'auth.oauth2Providers' }`,
   with its list editor, its callback URLs to copy, and its help where the add-on
-  gives none. While the add-on is on, the page no longer says that a provider it
-  adopts moves to AgentRQ Pro.
+  gives none. `like` borrows only what the server has for its own setting, so an
+  add-on that should keep its editor whatever becomes of that setting describes
+  it itself (see [The config page](#the-config-page)). While the add-on is on,
+  the page no longer says that a provider it adopts moves to AgentRQ Pro.
   A setting dropped also stays in the database for an older
   release: going back to one signs in with what an admin saved, and a change
   made there is adopted at the next upgrade, until the add-on has been on. Only
@@ -366,6 +368,54 @@ func init() {
   - `h.SendFile(c, file)` answers a file as a task's attachment is answered:
     a type a page could run is downloaded, and what is shown inline is
     sandboxed.
+
+### The config page
+
+The admin config page draws an add-on's block as a form from the stored JSON.
+The web app part's `adminConfig` says the rest, each entry by its setting path
+(`notes.feeds`, and `notes.feeds.host` for a field of each entry):
+
+```js
+adminConfig: {
+  help: { 'notes.feeds': 'The feeds notes are read from.', 'notes.feeds.host': 'Its host name.' },
+  lists: {
+    'notes.feeds': {
+      noun: 'feed', // "Add feed", "New feed"
+      label: 'Note feeds', // the heading, else the key's words
+      title: 'name', // the field that names an entry, 'name' unless said
+      secrets: ['clientSecret'],
+      // A new entry: every setting of one, in the order shown.
+      fields: { id: '', name: '', host: '', clientSecret: '', tags: ['inbox'], iconUrl: '' },
+    },
+  },
+  callbacks: {
+    // At the top of each entry of a list, or of a group.
+    'notes.feeds': [{ path: '/api/v1/notes/feeds/{id}/events', hint: 'Set this as the webhook URL at the feed.' }],
+  },
+}
+```
+
+- A list `lists` does not name is one field, comma separated. A field is a
+  text, a number for a number, a switch for a boolean, and a list of texts
+  comma separated; `iconUrl` also takes an upload.
+- **A secret is one by its name**: the server masks a setting whose name
+  contains `secret`, `password`, `token`, `privateKey`, `apiKey` or
+  `licenseKey`, or is `key` (but not one ending in `Url`), and `secrets` does
+  not change that. Name the field so, and list it in `secrets`; the browser
+  console says when a listed name is not.
+- **The server keeps an entry's secret by its `id`**, so a list with a secret
+  has an `id` field. Sent back masked, the secret stays, wherever the entry now
+  is. Under another id the page shows it unset, to be typed again. Entries
+  saved through the API are paired the same way: send a mask only for the entry
+  whose secret it is.
+- A callback's `path` is a path of this server's web app, a `{field}` in it
+  filled from the entry or the group; the copy button waits until it is. A
+  secret is never filled in, so name none. With
+  `signIn: true`, for one a sign-in finishes at, it is shown at every address
+  the server signs people in at, as `Callback URL`; else once, under `label`
+  (`Callback URL` unless said).
+- What an add-on describes itself comes before what `like` borrows, path by
+  path.
 
 ### Signing people in
 
