@@ -637,15 +637,9 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 
 	heard := m
 	var msg *model.Message
-	var saved []int // the attachments whose files are this request's own
+	unsave := func() {} // removes the files this request saved
 	if createMsg && (msgText != "" || len(req.Attachments) > 0) {
-		// Save attachments
-		for i, a := range req.Attachments {
-			if a.Data != "" {
-				saved = append(saved, i)
-			}
-		}
-		c.saveAttachments(w.ContentID(), req.TaskID, req.Attachments)
+		unsave = c.saveAttachments(w.ContentID(), req.TaskID, req.Attachments)
 
 		var attsData []byte
 		if len(req.Attachments) > 0 {
@@ -679,13 +673,13 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		// The same message, sent twice at once: the other one is in. Asked,
 		// since another row of the transaction, an add-on's, may have clashed.
 		if sent, herr := c.repository.HasMessage(ctx, m.ID, msg.ClientKey); herr == nil && sent {
-			for _, i := range saved {
-				_ = c.storage.Delete(storage.AttachmentKey(w.ContentID(), req.TaskID, req.Attachments[i].ID))
-			}
+			unsave()
 			return c.respondedAlready(ctx, req, heard, uid)
 		}
 	}
 	if err != nil {
+		// The task may have gone since it was read: no message, so no file.
+		unsave()
 		return nil, err
 	}
 	if msg != nil {
@@ -1053,8 +1047,7 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		return nil, err
 	}
 
-	// Save attachments
-	c.saveAttachments(w.ContentID(), req.TaskID, req.Attachments)
+	unsave := c.saveAttachments(w.ContentID(), req.TaskID, req.Attachments)
 
 	var attsData []byte
 	if len(req.Attachments) > 0 {
@@ -1085,20 +1078,16 @@ func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequ
 		Attachments: datatypes.JSON(attsData),
 		Metadata:    metadataJSON,
 	}
-	t, err := c.postHumanMessage(ctx, req.WorkspaceID, m, msg)
+	// The task may have gone since it was read: no message, so no file.
+	if err := c.repository.CreateMessage(ctx, msg); err != nil {
+		unsave()
+		return nil, err
+	}
+	t, err := c.humanMessagePosted(ctx, req.WorkspaceID, m, msg)
 	if err != nil {
 		return nil, err
 	}
 	return &entity.ReplyToTaskResponse{Task: t, MessageID: msg.ID, Reopened: reopenedByMessage(m)}, nil
-}
-
-// postHumanMessage stores a person's message on task m, which it resumes, and
-// returns the task with its messages.
-func (c *controller) postHumanMessage(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (entity.Task, error) {
-	if err := c.repository.CreateMessage(ctx, msg); err != nil {
-		return entity.Task{}, err
-	}
-	return c.humanMessagePosted(ctx, workspaceID, m, msg)
 }
 
 // humanMessagePosted announces the person's stored message and resumes its
@@ -1143,7 +1132,7 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 	}
 
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	if err := c.deleteTaskOf(ctx, w, req.TaskID, uid, entity.ActorHuman, func() error {
+	if err := c.deleteTaskOf(ctx, w, req.TaskID, uid, entity.ActorHuman, func() ([]model.TaskAttachment, error) {
 		return c.repository.DeleteTask(ctx, req.WorkspaceID, req.TaskID, uid)
 	}); err != nil {
 		return nil, err
@@ -1151,54 +1140,10 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 	return &entity.DeleteTaskResponse{}, nil
 }
 
-// deleteTaskOf deletes w's task by remove, which deletes its rows, with its
-// files, and tells of it as actor's.
-func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID, uid int64, actor entity.Actor, remove func() error) error {
-	// 1. Get task information to collect attachment IDs before deleting
-	t, err := c.repository.GetTask(ctx, w.ID, taskID, uid)
-	if err != nil {
-		return err
-	}
-
-	var attachmentIDs []string
-	// A schedule and its runs name the same files. One kept flat, from before
-	// each task had its own, has no other copy, so deleting either leaves it.
-	sharedIDs := map[string]bool{}
-	// A moved task's files stay under the workspace their links name.
-	links := map[string]string{}
-	scheduled := t.ParentID != 0 || t.CronSchedule != ""
-	if !scheduled && len(t.Attachments) > 0 {
-		// Its schedule may have been removed since it ran. A count that
-		// fails keeps the files too.
-		runs, err := c.repository.CountRuns(ctx, taskID, uid)
-		scheduled = err != nil || runs > 0
-	}
-	var atts []entity.Attachment
-	if len(t.Attachments) > 0 {
-		if err := json.Unmarshal(t.Attachments, &atts); err == nil {
-			for _, a := range atts {
-				if a.ID != "" {
-					attachmentIDs = append(attachmentIDs, a.ID)
-					sharedIDs[a.ID] = scheduled
-					links[a.ID] = a.URL
-				}
-			}
-		}
-	}
-	for _, m := range t.Messages {
-		var mAtts []entity.Attachment
-		if len(m.Attachments) > 0 {
-			if err := json.Unmarshal(m.Attachments, &mAtts); err == nil {
-				for _, a := range mAtts {
-					if a.ID != "" {
-						attachmentIDs = append(attachmentIDs, a.ID)
-						links[a.ID] = a.URL
-					}
-				}
-			}
-		}
-	}
-
+// deleteTaskOf deletes w's task by remove, which deletes its rows and answers
+// the files they named, removes those nothing names any more, and tells of it
+// as actor's.
+func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID, uid int64, actor entity.Actor, remove func() ([]model.TaskAttachment, error)) error {
 	// The delete unlinks the task from its Pano docs, so read them first.
 	// Best effort: a doc's count is recounted on its next save anyway.
 	docIDs, err := c.repository.ListPanoDocIDsOfTask(ctx, uid, taskID)
@@ -1206,8 +1151,8 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 		zlog.Warn().Err(err).Int64("taskID", taskID).Msg("could not list the task's docs: their counts wait for their next save")
 	}
 
-	// 2. Delete from DB (repository handles cascaded message delete)
-	if err := remove(); err != nil {
+	files, err := remove()
+	if err != nil {
 		return err
 	}
 	// Its items lose their assignee, so their docs' counts are recounted.
@@ -1221,24 +1166,7 @@ func (c *controller) deleteTaskOf(ctx context.Context, w model.Workspace, taskID
 		Actor:        actor,
 	})
 
-	// 3. Purge storage files
-	if len(attachmentIDs) > 0 {
-		for _, wsID := range c.fileIDs(ctx, uid, w.ContentID()) {
-			for _, id := range attachmentIDs {
-				flatUID := uid
-				if sharedIDs[id] {
-					flatUID = 0 // nobody's flat file is deleted
-				}
-				storage.DeleteAttachment(c.storage, flatUID, wsID, taskID, id)
-			}
-		}
-		for _, id := range attachmentIDs {
-			for _, key := range storage.AttachmentKeys(w.ContentID(), taskID, id, links[id])[1:] {
-				_ = c.storage.Delete(key)
-			}
-		}
-	}
-
+	c.deleteNamedFiles(ctx, uid, w.ContentID(), files)
 	return nil
 }
 
@@ -1287,7 +1215,7 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 	// Load task with messages — also verifies the user owns the task (GetTask filters by user_id).
 	t, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
-		return nil, base.ErrNotFound
+		return nil, err
 	}
 
 	lists := []datatypes.JSON{t.Attachments}
@@ -1312,11 +1240,16 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 			}
 			contentID, err := c.ContentWorkspaceID(ctx, t.WorkspaceID, uid)
 			if err != nil {
+				return nil, err
+			}
+			data, err := storage.LoadAttachment(c.storage, t.UserID, contentID, storage.AttachmentRef{TaskID: t.ID, ParentID: t.ParentID, ID: a.ID, Link: a.URL})
+			// Only a file that is not there is not found: the app says it is
+			// gone for good. A bucket without s3:ListBucket refuses such a one.
+			if storage.NoFile(err) || storage.Refused(err) {
 				return nil, base.ErrNotFound
 			}
-			data, err := storage.LoadAttachment(c.storage, t.UserID, contentID, t.ID, a.ID)
 			if err != nil {
-				return nil, base.ErrNotFound
+				return nil, err
 			}
 			res.Data = data
 			return res, nil
@@ -1326,8 +1259,22 @@ func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachment
 	return nil, base.ErrNotFound
 }
 
-func (c *controller) saveAttachments(workspaceID, taskID int64, atts []entity.Attachment) {
+// saveAttachments is SaveAttachments, and returns what removes the files it
+// stored again, for a write that did not come: never an attachment that came
+// with no data and an id of its own, which may be another message's.
+func (c *controller) saveAttachments(workspaceID, taskID int64, atts []entity.Attachment) (unsave func()) {
+	var stored []int
+	for i := range atts {
+		if atts[i].Data != "" {
+			stored = append(stored, i)
+		}
+	}
 	SaveAttachments(c.storage, c.idgen, workspaceID, taskID, atts)
+	return func() {
+		for _, i := range stored {
+			_ = c.storage.Delete(storage.AttachmentKey(workspaceID, taskID, atts[i].ID))
+		}
+	}
 }
 
 // SaveAttachments stores each attachment of a task that carries data, and

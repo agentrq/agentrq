@@ -192,15 +192,8 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 		return err
 	}
 
-	// 1. Get all task and message attachment IDs directly from DB
-	// Unread, the delete would leave their files behind for good.
-	attachments, err := c.repository.GetWorkspaceAttachments(ctx, req.ID)
+	files, err := c.repository.DeleteWorkspace(ctx, req.ID, uid)
 	if err != nil {
-		return err
-	}
-
-	// 2. Delete from DB (repository handles cascaded DB delete)
-	if err := c.repository.DeleteWorkspace(ctx, req.ID, uid); err != nil {
 		return err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -211,16 +204,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 		ResourceID:   req.ID,
 		Actor:        entity.ActorHuman,
 	})
-
-	// 3. Purge storage files
-	if len(attachments) > 0 {
-		for _, id := range c.fileIDs(ctx, uid, req.ID) {
-			for _, a := range attachments {
-				storage.DeleteAttachment(c.storage, uid, id, a.TaskID, a.ID)
-			}
-		}
-	}
-
+	c.deleteNamedFiles(ctx, uid, req.ID, files)
 	return nil
 }
 

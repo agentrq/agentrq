@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/golang/mock/gomock"
@@ -1497,20 +1499,12 @@ func TestUpdateMessageMetadata_Success(t *testing.T) {
 func TestDeleteTask_Success(t *testing.T) {
 	e := newTestController(t)
 
-	task := model.Task{
-		ID:          10,
-		WorkspaceID: 1,
-		Attachments: []byte(`[{"id":"a1"}]`),
-		Messages: []model.Message{
-			{ID: 101, Attachments: []byte(`[{"id":"a2"}]`)},
-		},
-	}
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
 	e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
-	e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(nil)
+	e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(
+		[]model.TaskAttachment{{TaskID: 10, ID: "a1"}, {TaskID: 10, ID: "a2"}}, nil)
+	e.repo.EXPECT().ListFileKeepers(gomock.Any(), testUserID, []int64{10}).Return(nil, nil)
 	e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
-	e.repo.EXPECT().CountRuns(gomock.Any(), int64(10), testUserID).Return(int64(0), nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, "a1")).Return(nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(1, 10, "a2")).Return(nil)
 
@@ -1521,17 +1515,27 @@ func TestDeleteTask_Success(t *testing.T) {
 }
 
 // A schedule and its runs share the files kept flat from before each task had
-// its own, so deleting either leaves those; a message's files are its own.
-func TestDeleteTask_KeepsAScheduleSharedFlatFile(t *testing.T) {
-	for name, task := range map[string]model.Task{
-		"a run":                 {ID: 10, WorkspaceID: 1, ParentID: 9},
-		"a schedule":            {ID: 10, WorkspaceID: 1, CronSchedule: "0 9 * * *"},
-		"a schedule once":       {ID: 10, WorkspaceID: 1},
-		"runs that stay unread": {ID: 10, WorkspaceID: 1},
+// its own: deleting one leaves them while another task names them, and the
+// last takes them. Nothing goes when that cannot be read.
+func TestDeleteTask_AScheduleSharedFlatFile(t *testing.T) {
+	const task, schedule = int64(10), int64(9)
+	for name, tc := range map[string]struct {
+		parent  int64
+		owners  []int64
+		keepers []model.TaskAttachment
+		err     error
+		kept    bool
+	}{
+		"a run of a schedule that names it": {parent: schedule, owners: []int64{schedule, task}, keepers: []model.TaskAttachment{{TaskID: schedule, ID: "a1"}}, kept: true},
+		"a run beside another":              {parent: schedule, owners: []int64{schedule, task}, keepers: []model.TaskAttachment{{TaskID: 11, ParentID: schedule, ID: "a1"}}, kept: true},
+		"a schedule with a run":             {owners: []int64{task}, keepers: []model.TaskAttachment{{TaskID: 11, ParentID: task, ID: "a1"}}, kept: true},
+		// A run's own message file, which its schedule never named.
+		"a run's own, the schedule staying": {parent: schedule, owners: []int64{schedule, task}, keepers: []model.TaskAttachment{{TaskID: schedule, ID: "other"}}},
+		"the last to name it":               {parent: schedule, owners: []int64{schedule, task}},
+		"unread":                            {owners: []int64{task}, err: errors.New("down"), kept: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			flat, err := storage.New(dir)
+			flat, err := storage.New(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1539,39 +1543,27 @@ func TestDeleteTask_KeepsAScheduleSharedFlatFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, id := range []string{"a1", "a2"} {
-				if err := flat.Save(id, "cG5n"); err != nil {
-					t.Fatal(err)
-				}
+			if err := flat.Save("a1", "cG5n"); err != nil {
+				t.Fatal(err)
 			}
 			e := newTestController(t)
 			e.controller.(*controller).storage = storage.WithFlatOwners(nested, flat, func(string) int64 {
 				return monoflake.IDFromBase62(testUserIDStr).Int64()
 			})
-			task.Attachments = []byte(`[{"id":"a1"}]`)
-			task.Messages = []model.Message{{ID: 101, Attachments: []byte(`[{"id":"a2"}]`)}}
 			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
-			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, nil)
-			e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(nil)
-			e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
-			if task.ParentID == 0 && task.CronSchedule == "" {
-				var countErr error
-				runs := int64(1)
-				if name == "runs that stay unread" {
-					runs, countErr = 0, errors.New("down")
-				}
-				e.repo.EXPECT().CountRuns(gomock.Any(), int64(10), testUserID).Return(runs, countErr)
+			e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, task).Return(nil, nil)
+			e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), task, testUserID).Return(
+				[]model.TaskAttachment{{TaskID: task, ParentID: tc.parent, ID: "a1"}}, nil)
+			e.repo.EXPECT().ListFileKeepers(gomock.Any(), testUserID, tc.owners).Return(tc.keepers, tc.err)
+			if tc.err == nil {
+				e.repo.EXPECT().ListWorkspaceIDResets(gomock.Any(), gomock.Any()).Return(nil, nil)
 			}
 
-			if _, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: 10, UserID: testUserIDStr}); err != nil {
+			if _, err := e.controller.DeleteTask(context.Background(), entity.DeleteTaskRequest{WorkspaceID: 1, TaskID: task, UserID: testUserIDStr}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := flat.LoadRaw("a1"); err != nil {
-				t.Errorf("the shared file: %v", err)
-			}
-			if _, err := flat.LoadRaw("a2"); err == nil {
-				t.Error("the message's file is still there")
+			if _, err := flat.LoadRaw("a1"); (err == nil) != tc.kept {
+				t.Errorf("the flat file kept: %v, want %v", err == nil, tc.kept)
 			}
 		})
 	}
@@ -1664,24 +1656,32 @@ func TestGetAttachment_AttachmentNotFound(t *testing.T) {
 	}
 }
 
+// Only a file that is not there is not found, which the app says is gone for
+// good. A store that fails for a moment is an error of its own.
 func TestGetAttachment_FileNotFound(t *testing.T) {
-	e := newTestController(t)
+	down := errors.New("the store timed out")
+	for name, tc := range map[string]struct{ read, want error }{
+		"no file":                    {fs.ErrNotExist, base.ErrNotFound},
+		"a bucket that will not say": {s3.ErrAccessDenied, base.ErrNotFound},
+		"a failed read":              {down, down},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestController(t)
+			attsJSON, _ := json.Marshal([]entity.Attachment{{ID: "att-1", Filename: "f.txt", MimeType: "text/plain"}})
+			task := model.Task{ID: 10, WorkspaceID: 1, Attachments: datatypes.JSON(attsJSON)}
 
-	attsJSON, _ := json.Marshal([]entity.Attachment{{ID: "att-1", Filename: "f.txt", MimeType: "text/plain"}})
-	task := model.Task{ID: 10, WorkspaceID: 1, Attachments: datatypes.JSON(attsJSON)}
+			e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+			expectOwnWorkspace(e, 1)
+			e.storage.EXPECT().LoadRaw(storage.AttachmentKey(1, 10, "att-1")).Return(nil, tc.read)
 
-	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
-	expectOwnWorkspace(e, 1)
-	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(1, 10, "att-1")).Return(nil, fmt.Errorf("no such file"))
-
-	_, err := e.controller.GetAttachment(context.Background(), entity.GetAttachmentRequest{
-		WorkspaceID:  1,
-		TaskID:       10,
-		AttachmentID: "att-1",
-		UserID:       testUserIDStr,
-	})
-	if err == nil {
-		t.Fatal("expected error for missing file")
+			_, err := e.controller.GetAttachment(context.Background(), entity.GetAttachmentRequest{
+				WorkspaceID:  1,
+				TaskID:       10,
+				AttachmentID: "att-1",
+				UserID:       testUserIDStr,
+			})
+			wantErrIs(t, "GetAttachment", err, tc.want)
+		})
 	}
 }
 

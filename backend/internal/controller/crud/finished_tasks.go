@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
@@ -91,7 +92,7 @@ func (c *controller) deleteFinishedTask(ctx context.Context, req entity.Finished
 		return err
 	}
 	// No actor: the server's own, as its audit line says.
-	if err := c.deleteTaskOf(ctx, w, taskID, req.UserID, 0, func() error {
+	if err := c.deleteTaskOf(ctx, w, taskID, req.UserID, 0, func() ([]model.TaskAttachment, error) {
 		return c.repository.DeleteFinishedTask(ctx, workspaceID, taskID, req.UserID, req.Before)
 	}); err != nil {
 		return err

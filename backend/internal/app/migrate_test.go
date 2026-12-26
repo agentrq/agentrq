@@ -517,6 +517,48 @@ func eachMigrateDB(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
 	t.Run("postgres", func(t *testing.T) { fn(t, openPostgres(t, freshPostgres(t))) })
 }
 
+// SQLite's guard on messages comes off for the migration, so one that rebuilds
+// the tasks table goes through, and goes back on. A start that cannot do
+// either says so.
+func TestAStartRebuildsTheTasksTableUnderTheGuard(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")+"?_pragma=synchronous(OFF)"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	// A column of another type than the model's, which AutoMigrate alters by
+	// rebuilding the table.
+	for _, change := range []string{"ALTER TABLE tasks DROP COLUMN title", "ALTER TABLE tasks ADD COLUMN title integer"} {
+		if err := db.Exec(change).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrateSchema(db); err != nil {
+		t.Fatalf("a start that rebuilds tasks: %v", err)
+	}
+	if err := db.Create(&model.Message{ID: 1, TaskID: 99}).Error; err == nil {
+		t.Error("a message of no task was written: the guard is off")
+	}
+
+	broken := errors.New("refused")
+	var fails string
+	if err := db.Callback().Raw().Before("gorm:raw").Register("test:refuse", func(tx *gorm.DB) {
+		if fails != "" && strings.HasPrefix(tx.Statement.SQL.String(), fails) {
+			_ = tx.AddError(broken)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{"DROP TRIGGER", "CREATE TRIGGER"} {
+		fails = statement
+		if err := migrateSchema(db); !errors.Is(err, broken) {
+			t.Errorf("%s refused: %v", statement, err)
+		}
+	}
+}
+
 // A start with nothing to change makes no index again: on a large table that
 // keeps everybody waiting who writes to it. What it drops is not there.
 func TestASecondStartRebuildsNoIndex(t *testing.T) {
@@ -544,6 +586,11 @@ func TestASecondStartRebuildsNoIndex(t *testing.T) {
 			t.Fatalf("indexes: %d, %v", len(indexes), err)
 		}
 		for _, s := range ran {
+			// SQLite's guard on messages is put back at every start, which
+			// reads no row.
+			if strings.HasPrefix(s, "CREATE TRIGGER IF NOT EXISTS messages_need_their_task") {
+				continue
+			}
 			if strings.HasPrefix(s, "CREATE") || strings.HasPrefix(s, "REINDEX") {
 				t.Errorf("a start with nothing to change ran %s", s)
 			}

@@ -224,7 +224,8 @@ func deleteAccountRows(tx *gorm.DB, userID int64, at time.Time) (model.DeletedAc
 		return out, err
 	}
 	for _, w := range workspaces {
-		if err := deleteWorkspaceRows(tx, w.ID, userID); err != nil {
+		// Its files were queued already, with the account's.
+		if _, err := deleteWorkspaceRows(tx, w.ID, userID); err != nil {
 			return out, err
 		}
 	}
@@ -293,8 +294,8 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 		content[w.ID] = w.ContentID()
 	}
 	type row struct {
-		TaskID, WorkspaceID int64
-		Attachments         string
+		TaskID, ParentID, WorkspaceID int64
+		Attachments                   string
 	}
 	var ofTasks, ofMessages []row
 	// An id reset told to skip a file left it under the id the workspace had.
@@ -303,11 +304,11 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 	if err := tx.Model(&model.WorkspaceIDReset{}).Where("user_id = ?", userID).Pluck("old_id", &former).Error; err != nil {
 		return nil, err
 	}
-	if err := tx.Model(&model.Task{}).Select("id AS task_id, workspace_id, attachments").
+	if err := tx.Model(&model.Task{}).Select("id AS task_id, parent_id, workspace_id, attachments").
 		Where("user_id = ?", userID).Scan(&ofTasks).Error; err != nil {
 		return nil, err
 	}
-	if err := tx.Model(&model.Message{}).Select("messages.task_id, tasks.workspace_id, messages.attachments").
+	if err := tx.Model(&model.Message{}).Select("messages.task_id, tasks.parent_id, tasks.workspace_id, messages.attachments").
 		Joins("JOIN tasks ON tasks.id = messages.task_id").Where("tasks.user_id = ?", userID).Scan(&ofMessages).Error; err != nil {
 		return nil, err
 	}
@@ -321,9 +322,14 @@ func accountFiles(tx *gorm.DB, userID int64, workspaces []model.Workspace) (map[
 			ws = c
 		}
 		for _, a := range atts {
-			keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], storage.AttachmentKeys(ws, rw.TaskID, a.ID, a.URL)...)
+			// A run names its schedule's files, which may be all that is
+			// left naming them.
+			ref := storage.AttachmentRef{TaskID: rw.TaskID, ParentID: rw.ParentID, ID: a.ID, Link: a.URL}
+			keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], ref.Keys(ws)...)
 			for _, old := range former {
-				keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], storage.AttachmentKey(old, rw.TaskID, a.ID))
+				for _, owner := range ref.Owners() {
+					keys[model.FileStoreAttachments] = append(keys[model.FileStoreAttachments], storage.AttachmentKey(old, owner, a.ID))
+				}
 			}
 		}
 	}

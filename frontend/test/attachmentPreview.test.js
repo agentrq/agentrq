@@ -133,6 +133,80 @@ describe('what it draws', () => {
   })
 })
 
+describe('a file gone from storage', () => {
+  const message = () => el.querySelector('[role=alert]')?.textContent
+  const answers = (status) => {
+    const fetch = vi.fn(() => Promise.resolve({ ok: status === 200, status }))
+    vi.stubGlobal('fetch', fetch)
+    return fetch
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['image/png', 'img'],
+    ['video/mp4', 'video'],
+    ['audio/mpeg', 'audio'],
+  ])('is said in place of a %s that fails to load', async (mime, tag) => {
+    const fetch = answers(404)
+    mount(file(mime))
+    el.querySelector(tag).dispatchEvent(new Event('error'))
+    await vi.waitFor(() => expect(message()).toBe('File no longer available'))
+    expect(el.querySelector(tag)).toBeNull()
+    expect(fetch).toHaveBeenCalledWith(SRC, { method: 'HEAD' })
+  })
+
+  it('is not said of a file that is there and does not load', async () => {
+    const fetch = answers(200)
+    mount(file('image/png'))
+    el.querySelector('img').dispatchEvent(new Event('error'))
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+    await nextTick()
+    expect(el.querySelector('img')).not.toBeNull()
+    expect(message()).toBeUndefined()
+  })
+
+  it.each([['application/pdf'], ['text/html']])('is said on opening a %s', async (mime) => {
+    const fetch = answers(404)
+    mount(file(mime))
+    await vi.waitFor(() => expect(message()).toBe('File no longer available'))
+    expect(el.querySelector('iframe')).toBeNull()
+    expect(fetch).toHaveBeenCalledWith(SRC, { method: 'HEAD' })
+  })
+
+  it('is said when a download finds it so, and not of the next file', async () => {
+    downloadAttachment.mockImplementationOnce(() => Promise.resolve(null))
+    mount(file('text/csv'))
+    button('Download').click()
+    await vi.waitFor(() => expect(message()).toBe('File no longer available'))
+    attachment.value = file('image/png', { id: 'a2' })
+    await nextTick()
+    expect(message()).toBeUndefined()
+    expect(el.querySelector('img')).not.toBeNull()
+  })
+
+  it('is not said of a file opened while the gone one was downloading', async () => {
+    let finish
+    downloadAttachment.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    mount(file('text/csv'))
+    button('Download').click()
+    attachment.value = file('image/png', { id: 'a2' })
+    await nextTick()
+    finish(null)
+    await vi.waitFor(() => expect(button('Download').getAttribute('aria-busy')).toBe('false'))
+    expect(message()).toBeUndefined()
+    expect(el.querySelector('img')).not.toBeNull()
+  })
+
+  it('is not said when the server cannot be asked', async () => {
+    const fetch = vi.fn(() => Promise.reject(new Error('offline')))
+    vi.stubGlobal('fetch', fetch)
+    mount(file('application/pdf'))
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+    await nextTick()
+    expect(el.querySelector('iframe')).not.toBeNull()
+  })
+})
+
 describe('full screen', () => {
   const panel = () => el.querySelector('[data-test=preview-panel]')
 

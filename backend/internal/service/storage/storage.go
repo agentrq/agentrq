@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -96,30 +97,97 @@ func ownsFlat(svc Service, userID int64, id string) bool {
 	return ok && legacyID(id) && s.OwnsFlat(userID, id)
 }
 
+// AttachmentRef is an attachment as a task, or a message of it, names it.
+type AttachmentRef struct {
+	TaskID int64
+	// ParentID is the task's parent: for a scheduled run, its schedule,
+	// whose files the run names.
+	ParentID int64
+	ID       string
+	Link     string
+}
+
+// attachmentLink finds the workspace and task parts of an attachment's link.
+var attachmentLink = regexp.MustCompile(`/(w-[0-9A-Za-z]{11}/)([0-9A-Za-z]{11})/`)
+
+// LinkedKey is the key a saved file link names for the attachment id, "" for
+// a link that names none. It is another task's for a run, and another
+// workspace's for a task moved since.
+func LinkedKey(link, id string) string {
+	if m := attachmentLink.FindStringSubmatch(link); m != nil {
+		return m[1] + m[2] + "/" + id
+	}
+	return ""
+}
+
+// Owners are the tasks the file may be kept under: the one that saved it,
+// which its link names. Without a link, as for a file kept flat, that is the
+// task or, for a run, its schedule. Only a task under another, as a run is,
+// names a file not its own: any other's link reaches no other task's file.
+func (a AttachmentRef) Owners() []int64 {
+	if a.ParentID == 0 {
+		return []int64{a.TaskID}
+	}
+	if m := attachmentLink.FindStringSubmatch(a.Link); m != nil {
+		return []int64{monoflake.IDFromBase62(m[2]).Int64()}
+	}
+	return []int64{a.TaskID, a.ParentID}
+}
+
+// Keys are the keys the file may be kept under: in the workspace the task is
+// in, and in the one its link names, where it stayed if the task was moved
+// since.
+func (a AttachmentRef) Keys(workspaceID int64) []string {
+	var named string
+	if m := attachmentLink.FindStringSubmatch(a.Link); m != nil && m[1] != AttachmentPrefix(workspaceID) {
+		named = m[1]
+	}
+	var keys []string
+	for _, owner := range a.Owners() {
+		keys = append(keys, AttachmentKey(workspaceID, owner, a.ID))
+		if named != "" {
+			keys = append(keys, named+monoflake.ID(owner).String()+"/"+a.ID)
+		}
+	}
+	return keys
+}
+
+// DeleteAttachmentRef removes an attachment wherever it may be kept: under
+// each of workspaceIDs, the workspace's own and former ones, where its link
+// names, and flat when it is the account userID's. Each key is deleted once.
+func DeleteAttachmentRef(svc Service, userID int64, workspaceIDs []int64, a AttachmentRef) {
+	var keys []string
+	for _, workspaceID := range workspaceIDs {
+		keys = append(keys, a.Keys(workspaceID)...)
+	}
+	slices.Sort(keys)
+	for _, key := range slices.Compact(keys) {
+		_ = svc.Delete(key)
+	}
+	if ownsFlat(svc, userID, a.ID) {
+		_ = svc.Delete(a.ID)
+	}
+}
+
 // LoadAttachment reads an attachment of a task of the account userID. One
 // saved before keys named the workspace and task is looked for under its
 // bare id, when it is that account's.
-func LoadAttachment(svc Service, userID, workspaceID, taskID int64, id string) ([]byte, error) {
-	data, err := svc.LoadRaw(AttachmentKey(workspaceID, taskID, id))
-	if err != nil && ownsFlat(svc, userID, id) {
-		return svc.LoadRaw(id)
+func LoadAttachment(svc Service, userID, workspaceID int64, a AttachmentRef) ([]byte, error) {
+	var failed error
+	for _, key := range a.Keys(workspaceID) {
+		data, err := svc.LoadRaw(key)
+		if err == nil {
+			return data, nil
+		}
+		// The error worth hearing: a failed read over a "no such file".
+		if failed == nil || NoFile(failed) && !NoFile(err) {
+			failed = err
+		}
 	}
-	return data, err
-}
-
-// attachmentWorkspace finds the workspace part of an attachment's link.
-var attachmentWorkspace = regexp.MustCompile(`/(w-[0-9A-Za-z]{11}/)`)
-
-// AttachmentKeys are the keys a task's attachment may be kept under: that of
-// the workspace the task is in, and that of the one its link names, where it
-// stayed if the task was moved since. The task's own id is in both, so a link
-// a client wrote reaches no other task's file.
-func AttachmentKeys(workspaceID, taskID int64, id, link string) []string {
-	key := AttachmentKey(workspaceID, taskID, id)
-	if m := attachmentWorkspace.FindStringSubmatch(link); m != nil && m[1] != AttachmentPrefix(workspaceID) {
-		return []string{key, m[1] + monoflake.ID(taskID).String() + "/" + id}
+	if ownsFlat(svc, userID, a.ID) {
+		return svc.LoadRaw(a.ID)
 	}
-	return []string{key}
+	return nil, failed
 }
 
 // FlatFile is a file kept under its bare id, from before keys named the

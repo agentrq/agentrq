@@ -176,11 +176,11 @@ func TestLocalAttachments(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "w-00000000010", "00000000011", "a1")); err != nil {
 		t.Fatalf("not filed by workspace and task: %v", err)
 	}
-	if raw, err := LoadAttachment(s, 7, 62, 63, "a1"); err != nil || string(raw) != "hi" {
+	if raw, err := LoadAttachment(s, 7, 62, AttachmentRef{TaskID: 63, ID: "a1"}); err != nil || string(raw) != "hi" {
 		t.Fatalf("load: %q, %v", raw, err)
 	}
 	// Another task's attachment is not this one.
-	if _, err := LoadAttachment(s, 7, 62, 64, "a1"); err == nil {
+	if _, err := LoadAttachment(s, 7, 62, AttachmentRef{TaskID: 64, ID: "a1"}); err == nil {
 		t.Error("loaded under the wrong task")
 	}
 	DeleteAttachment(s, 7, 62, 63, "a1")
@@ -205,7 +205,7 @@ func TestLocalAttachments(t *testing.T) {
 		"a store that knows no owners":  {WithFallback(s, s), 7},
 		"a plain store":                 {nestedOnly{s}, 7},
 	} {
-		if raw, err := LoadAttachment(c.store, c.user, 62, 63, "old"); err == nil {
+		if raw, err := LoadAttachment(c.store, c.user, 62, AttachmentRef{TaskID: 63, ID: "old"}); err == nil {
 			t.Errorf("%s: read %q", name, raw)
 		}
 		DeleteAttachment(c.store, c.user, 62, 63, "old")
@@ -213,7 +213,7 @@ func TestLocalAttachments(t *testing.T) {
 			t.Fatalf("%s: the file is gone: %v", name, err)
 		}
 	}
-	if raw, err := LoadAttachment(owned, 7, 62, 63, "old"); err != nil || string(raw) != "legacy" {
+	if raw, err := LoadAttachment(owned, 7, 62, AttachmentRef{TaskID: 63, ID: "old"}); err != nil || string(raw) != "legacy" {
 		t.Fatalf("legacy load: %q, %v", raw, err)
 	}
 	DeleteAttachment(owned, 7, 62, 63, "old")
@@ -236,7 +236,7 @@ func TestAttachment_NeverReachesTheDatabase(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("secret"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if raw, err := LoadAttachment(owned, 7, 62, 63, name); err == nil {
+		if raw, err := LoadAttachment(owned, 7, 62, AttachmentRef{TaskID: 63, ID: name}); err == nil {
 			t.Errorf("LoadAttachment(%q) read %q, want an error", name, raw)
 		}
 		DeleteAttachment(owned, 7, 62, 63, name)
@@ -428,18 +428,99 @@ type failingStore struct {
 func (f *failingStore) Delete(id string) error { f.keys = append(f.keys, id); return f.err }
 
 func TestAttachmentKeys(t *testing.T) {
-	here := AttachmentKey(2, 7, "f")
-	for link, want := range map[string][]string{
-		"":                  {here},
-		"https://x/" + here: {here},
-		"https://x/storage/artifacts/" + AttachmentKey(1, 7, "f"): {here, AttachmentKey(1, 7, "f")},
+	task, schedule, other := monoflake.ID(7).Int64(), monoflake.ID(5).Int64(), int64(99)
+	own, moved := AttachmentKey(2, task, "f"), AttachmentKey(1, task, "f")
+	link := func(workspace, owner int64) string {
+		return "https://x/storage/artifacts/" + AttachmentKey(workspace, owner, "f")
+	}
+	for _, c := range []struct {
+		name   string
+		parent int64
+		link   string
+		want   []string
+	}{
+		{"no link", 0, "", []string{own}},
+		{"its own link", 0, link(2, task), []string{own}},
+		{"moved since", 0, link(1, task), []string{own, moved}},
 		// Another task's file is never named, whatever the link says.
-		"https://x/" + AttachmentKey(1, 99, "secret"): {here, AttachmentKey(1, 7, "f")},
+		{"a link to another task's", 0, link(1, other), []string{own, moved}},
+		{"a run's", schedule, link(2, schedule), []string{AttachmentKey(2, schedule, "f")}},
+		{"a run's, moved since", schedule, link(1, schedule), []string{AttachmentKey(2, schedule, "f"), AttachmentKey(1, schedule, "f")}},
+		{"a run of a run's", other, link(2, schedule), []string{AttachmentKey(2, schedule, "f")}},
+		{"a run's with no link", schedule, "", []string{own, AttachmentKey(2, schedule, "f")}},
+		{"a sub-task's own", schedule, link(2, task), []string{own}},
 	} {
-		if got := AttachmentKeys(2, 7, "f", link); !slices.Equal(got, want) {
-			t.Errorf("%q: %v, want %v", link, got, want)
+		got := AttachmentRef{TaskID: task, ParentID: c.parent, ID: "f", Link: c.link}.Keys(2)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
+}
+
+// A removed attachment goes from every id of the workspace, from where its
+// link says, and flat when it is the account's, each once.
+func TestDeleteAttachmentRef(t *testing.T) {
+	task := monoflake.ID(7).Int64()
+	moved := AttachmentKey(9, task, "f")
+	f := &failingStore{err: errors.New("no")}
+	owned := &fallbackService{primary: f, fallback: f, flatOwner: func(string) int64 { return 1 }}
+	DeleteAttachmentRef(owned, 1, []int64{2, 3, 2}, AttachmentRef{TaskID: task, ID: "f", Link: "https://x/" + moved})
+	// The fallback store is asked too, hence each key twice.
+	var keys []string
+	for _, key := range []string{AttachmentKey(2, task, "f"), AttachmentKey(3, task, "f"), moved, "f"} {
+		keys = append(keys, key, key)
+	}
+	slices.Sort(keys)
+	slices.Sort(f.keys)
+	if !slices.Equal(f.keys, keys) {
+		t.Errorf("deleted %v, want %v", f.keys, keys)
+	}
+}
+
+func TestLinkedKey(t *testing.T) {
+	key := AttachmentKey(2, monoflake.ID(7).Int64(), "f")
+	for link, want := range map[string]string{"https://x/storage/artifacts/" + key: key, "https://x/storage/f": "", "": ""} {
+		if got := LinkedKey(link, "f"); got != want {
+			t.Errorf("LinkedKey(%q) = %q, want %q", link, got, want)
+		}
+	}
+}
+
+// A file is read wherever it may be, and a store that fails is told over a
+// file that is only missing.
+func TestLoadAttachment_TriesEveryKey(t *testing.T) {
+	svc, err := NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := AttachmentRef{TaskID: 7, ParentID: 5, ID: "f"}
+	if _, err := LoadAttachment(svc, 1, 2, ref); !NoFile(err) {
+		t.Errorf("with no file: %v", err)
+	}
+	if err := svc.Save(AttachmentKey(2, 5, "f"), "aGk="); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := LoadAttachment(svc, 1, 2, ref); err != nil || string(data) != "hi" {
+		t.Errorf("the schedule's file: %q, %v", data, err)
+	}
+	down := errors.New("the store is down")
+	if _, err := LoadAttachment(&failsAt{Service: svc, key: AttachmentKey(2, 7, "f"), err: down}, 1, 2, AttachmentRef{TaskID: 7, ParentID: 6, ID: "f"}); !errors.Is(err, down) {
+		t.Errorf("a failed read: %v", err)
+	}
+}
+
+// failsAt fails to read key with err.
+type failsAt struct {
+	Service
+	key string
+	err error
+}
+
+func (f *failsAt) LoadRaw(id string) ([]byte, error) {
+	if id == f.key {
+		return nil, f.err
+	}
+	return f.Service.LoadRaw(id)
 }
 
 func TestStorable(t *testing.T) {
