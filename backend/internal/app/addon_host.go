@@ -93,8 +93,8 @@ type addOnServices struct {
 	accounts func() addon.Accounts
 	// storageDir holds each add-on's DataDir.
 	storageDir string
-	// tokenKey seals what the add-ons store.
-	tokenKey string
+	// tokenKey seals what the add-ons store; otherKey only opens it.
+	tokenKey, otherKey string
 	// offer offers a task a person made to its agent: the REST handler,
 	// set once it is built.
 	offer handlerapi.TaskOfferer
@@ -493,7 +493,7 @@ func (s *addOnServices) mail(ctx context.Context, to, subject, body string) erro
 
 // seal encrypts a secret with the server's key, its nonce in front.
 func (s *addOnServices) seal(plain string) (string, error) {
-	sealed, nonce, err := security.Encrypt(plain, s.tokenKey)
+	sealed, nonce, err := s.keys().Encrypt(plain)
 	if err != nil {
 		return "", err
 	}
@@ -506,7 +506,11 @@ func (s *addOnServices) open(stored string) (string, error) {
 	if !ok {
 		return "", errNotSealed
 	}
-	return security.Decrypt(sealed, s.tokenKey, nonce)
+	return s.keys().Decrypt(sealed, nonce)
+}
+
+func (s *addOnServices) keys() security.Keys {
+	return security.Keys{Current: s.tokenKey, Other: s.otherKey}
 }
 
 // count counts an add-on's action as the server's addon action, under its

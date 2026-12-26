@@ -79,11 +79,11 @@ func (r *repository) Unused(ctx context.Context) (bool, error) {
 // change: instances of two releases have to agree on it.
 const changeLockKey int64 = 0x61707063666773 // "appcfgs"
 
-// lock keeps every other change to the config waiting until tx ends. Row locks
+// Lock keeps every other change to the config waiting until tx ends. Row locks
 // alone would miss the rows another instance is adding. On SQLite a write that
 // changes nothing takes the one writer's lock: a transaction that reads first
 // can't wait for it later.
-func lock(tx *gorm.DB) error {
+func Lock(tx *gorm.DB) error {
 	take := func() error { return tx.Exec("UPDATE _app_configurations SET nonce = nonce WHERE 1 = 0").Error }
 	if tx.Name() == "postgres" {
 		take = func() error { return tx.Exec("SELECT pg_advisory_xact_lock(?)", changeLockKey).Error }
@@ -96,7 +96,7 @@ func lock(tx *gorm.DB) error {
 
 func (r *repository) Change(ctx context.Context, change func(current []model.AppConfiguration) ([]model.AppConfiguration, error)) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lock(tx); err != nil {
+		if err := Lock(tx); err != nil {
 			return err
 		}
 		// An older release's save waits for these alone, in Replace.
@@ -120,7 +120,7 @@ func (r *repository) Change(ctx context.Context, change func(current []model.App
 func (r *repository) Replace(ctx context.Context, current, changed []model.AppConfiguration, replaced model.AppConfigurationHistory, keep int64) (bool, error) {
 	ok := false
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lock(tx); err != nil {
+		if err := Lock(tx); err != nil {
 			return err
 		}
 		rows, err := list(tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}))

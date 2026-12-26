@@ -19,5 +19,12 @@ type AppConfigurationHistory struct {
 	OverrideReason string    `gorm:"type:varchar(255);not null"`
 }
 
+// AppConfigurationHistoryBlock is one block in AppConfigurationHistory.Val,
+// by its key: the row it was, encrypted.
+type AppConfigurationHistoryBlock struct {
+	Val   string `json:"val"`
+	Nonce string `json:"nonce"`
+}
+
 // TableName names the table beside _app_configurations.
 func (AppConfigurationHistory) TableName() string { return "_app_configuration_histories" }

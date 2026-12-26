@@ -159,8 +159,8 @@ up to v0.28.2) is not exactly 32 bytes, or is not the key the database was
 first started with.
 
 **Solution**: put the original key back in `.env`, under the new name only, and
-run `docker compose up -d`. A new key can't read what is stored. Generate one,
-with `openssl rand -hex 16`, only for a server that has never run.
+run `docker compose up -d`. A new key alone can't read what is stored. To move
+to a new one, see [Change the encryption key](ENCRYPTION_KEY.md).
 
 ### Admin Pages or Root Sign-in Are Closed
 

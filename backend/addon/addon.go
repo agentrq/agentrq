@@ -66,6 +66,10 @@ type AddOn struct {
 	Adopts []Adoption
 	// Models are the add-on's tables, migrated with core's.
 	Models []any
+	// Sealed says where the add-on keeps what Host.Seal gave it. One that
+	// seals nothing says so with &Sealed{}: with nil, the rekey command does
+	// not know and refuses to change the server's key.
+	Sealed *Sealed
 	// Hooks are the add-on's part in the server's own changes. They run
 	// whether the add-on is on or not, as its tables are there either way:
 	// its rows follow the server's even while it is off.
@@ -637,7 +641,8 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s's table %s does not start with %s", a.Name, s.Table, prefix)
 		}
 	}
-	return nil
+	_, err := SealedTables(a)
+	return err
 }
 
 // checkEnabledEnv refuses an EnabledEnv that names no variable of the

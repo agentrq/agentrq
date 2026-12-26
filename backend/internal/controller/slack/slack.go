@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -55,7 +56,9 @@ type Params struct {
 	PubSub     pubsub.Service
 	TokenSvc   auth.TokenService
 	TokenKey   string
-	BaseURL    string
+	// TokenOtherKey only opens what TokenKey does not.
+	TokenOtherKey string
+	BaseURL       string
 }
 
 // Controller defines all Slack-related business operations.
@@ -128,10 +131,15 @@ type controller struct {
 	pubsub   pubsub.Service
 	tokenSvc auth.TokenService
 	tokenKey string
+	otherKey string
 	baseURL  string
 }
 
 // New creates a new Slack controller.
+func (c *controller) keys() security.Keys {
+	return security.Keys{Current: c.tokenKey, Other: c.otherKey}
+}
+
 func New(p Params) Controller {
 	return &controller{
 		repo:     p.Repository,
@@ -141,6 +149,7 @@ func New(p Params) Controller {
 		pubsub:   p.PubSub,
 		tokenSvc: p.TokenSvc,
 		tokenKey: p.TokenKey,
+		otherKey: p.TokenOtherKey,
 		baseURL:  p.BaseURL,
 	}
 }
@@ -164,7 +173,7 @@ func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error 
 		return nil // no channel configured or authorized — silently skip
 	}
 
-	decryptedToken, err := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
+	decryptedToken, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
 		zlog.Error().Err(err).Int64("workspaceID", task.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token")
 		return err
@@ -219,7 +228,7 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 		return nil // not configured or authorized
 	}
 
-	decryptedToken, err := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
+	decryptedToken, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
 		zlog.Error().Err(err).Int64("workspaceID", task.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token")
 		return err
@@ -340,7 +349,7 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 		return nil
 	}
 
-	decryptedToken, err := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
+	decryptedToken, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
 		zlog.Error().Err(err).Int64("workspaceID", task.WorkspaceID).Msg("[slack] failed to decrypt workspace bot token in OnMessageUpdated")
 		return err
@@ -368,14 +377,15 @@ func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWork
 	if ok, err := c.crud.CheckWorkspaceAccess(ctx, req.WorkspaceID, req.UserID); err != nil || !ok {
 		return fmt.Errorf("access denied")
 	}
-	link, err := c.repo.GetSlackWorkspaceLink(ctx, req.WorkspaceID)
-	if err != nil {
+	if _, err := c.repo.GetSlackWorkspaceLink(ctx, req.WorkspaceID); err != nil {
 		return entity.ErrSlackNotAuthorized
 	}
-	link.SlackChannelID = req.ChannelID
-	link.SlackChannelName = req.ChannelName
-	link.AutoCreated = req.AutoCreated
-	if err := c.repo.UpsertSlackWorkspaceLink(ctx, link); err != nil {
+	// The channel alone: the link's token, written back, could be one under
+	// the key the server is moving from.
+	if err := c.repo.SetSlackWorkspaceChannel(ctx, req.WorkspaceID, req.ChannelID, req.ChannelName, req.AutoCreated); err != nil {
+		if errors.Is(err, base.ErrNotFound) {
+			return entity.ErrSlackNotAuthorized // disconnected meanwhile
+		}
 		return err
 	}
 	audit.SuccessFromContext(ctx, audit.WorkspaceSlackChannelUpdate).Str("workspace_id", monoflake.ID(req.WorkspaceID).String()).Msg("slack channel set")
@@ -390,7 +400,7 @@ func (c *controller) RemoveWorkspaceChannel(ctx context.Context, req entity.Remo
 	// Try to send a disconnect notification to the Slack channel
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, req.WorkspaceID)
 	if err == nil && link.AccessToken != "" && link.SlackChannelID != "" {
-		decryptedToken, decErr := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
+		decryptedToken, decErr := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 		if decErr == nil {
 			blocks := slacksvc.BuildResultBlocks("🔌 *AgentRQ has been unlinked from this channel.* Tasks will no longer be synchronized here.")
 			_, postErr := c.slack.PostMessage(ctx, decryptedToken, link.SlackChannelID, blocks)
@@ -466,7 +476,7 @@ func (c *controller) HandleOAuthCallback(ctx context.Context, workspaceID62 stri
 		return fmt.Errorf("slack: oauth exchange failed: %w", err)
 	}
 
-	encToken, nonce, err := security.Encrypt(token, c.tokenKey)
+	encToken, nonce, err := c.keys().Encrypt(token)
 	if err != nil {
 		return fmt.Errorf("slack: failed to encrypt token: %w", err)
 	}
@@ -543,7 +553,7 @@ func (c *controller) HandleSlackEvent(ctx context.Context, payload SlackEventPay
 	if err == nil {
 		botUserID = link.BotUserID
 		if link.AccessToken != "" {
-			dec, decErr := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
+			dec, decErr := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 			if decErr == nil {
 				decryptedToken = dec
 			} else {
@@ -867,7 +877,7 @@ func (c *controller) botToken(ctx context.Context, workspaceID int64) (string, e
 	if link.AccessToken == "" {
 		return "", fmt.Errorf("slack workspace credentials not found: the link has no bot token")
 	}
-	token, err := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
+	token, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
 		return "", fmt.Errorf("slack decryption failed: %w", err)
 	}
@@ -1095,7 +1105,7 @@ func (c *controller) onAgentAsking(ctx context.Context, workspaceID int64) {
 	if err != nil || link.AccessToken == "" {
 		return
 	}
-	token, err := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
+	token, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
 	if err != nil {
 		zlog.Error().Err(err).Int64("workspaceID", workspaceID).Msg("[slack] failed to decrypt workspace bot token")
 		return

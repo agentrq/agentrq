@@ -147,18 +147,22 @@ func (c *controller) revokeGitLab(ctx context.Context, row model.GitLabConnectio
 	if !c.gitlabEnabled() || row.Host != c.gitlabHost() {
 		return
 	}
-	if refresh, err := security.Decrypt(row.RefreshToken, c.tokenKey, row.RefreshNonce); err == nil {
+	if refresh, err := c.keys().Decrypt(row.RefreshToken, row.RefreshNonce); err == nil {
 		if err := c.gitlabApp.Revoke(ctx, refresh); err != nil {
 			zlog.Warn().Err(err).Msg("[skills] revoke GitLab token")
 		}
 	}
 }
 
+func (c *controller) keys() security.Keys {
+	return security.Keys{Current: c.tokenKey, Other: c.otherKey}
+}
+
 // sealGitLabToken puts tok in row, encrypted.
 func (c *controller) sealGitLabToken(row *model.GitLabConnection, tok gitlabapp.Token, now time.Time) error {
 	var aerr, rerr error
-	row.AccessToken, row.AccessNonce, aerr = security.Encrypt(tok.Access, c.tokenKey)
-	row.RefreshToken, row.RefreshNonce, rerr = security.Encrypt(tok.Refresh, c.tokenKey)
+	row.AccessToken, row.AccessNonce, aerr = c.keys().Encrypt(tok.Access)
+	row.RefreshToken, row.RefreshNonce, rerr = c.keys().Encrypt(tok.Refresh)
 	if err := errors.Join(aerr, rerr); err != nil {
 		return err
 	}
@@ -186,7 +190,7 @@ func (c *controller) gitlabToken(ctx context.Context, uid int64) string {
 	if time.Until(row.ExpiresAt) > gitlabRenewBefore {
 		return c.openGitLabAccess(row)
 	}
-	refresh, err := security.Decrypt(row.RefreshToken, c.tokenKey, row.RefreshNonce)
+	refresh, err := c.keys().Decrypt(row.RefreshToken, row.RefreshNonce)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("[skills] decrypt GitLab connection")
 		return ""
@@ -195,7 +199,7 @@ func (c *controller) gitlabToken(ctx context.Context, uid int64) string {
 	if err != nil {
 		// GitLab spends a refresh token once: another import may have
 		// renewed it a moment ago, and stored what it got.
-		if now, rerr := c.repository.GetGitLabConnection(ctx, uid); rerr == nil && now.RefreshToken != row.RefreshToken {
+		if now, rerr := c.repository.GetGitLabConnection(ctx, uid); rerr == nil && !c.holdsRefresh(now, refresh) {
 			return c.openGitLabAccess(now)
 		}
 		if errors.Is(err, gitlabapp.ErrRevoked) {
@@ -210,14 +214,40 @@ func (c *controller) gitlabToken(ctx context.Context, uid int64) string {
 		zlog.Warn().Err(err).Msg("[skills] encrypt GitLab connection")
 		return tok.Access
 	}
-	if _, err := c.repository.RenewGitLabConnection(ctx, renewed, row.RefreshToken); err != nil {
+	if err := c.storeRenewedGitLab(ctx, renewed, row.RefreshToken, refresh); err != nil {
 		zlog.Warn().Err(err).Msg("[skills] store renewed GitLab connection")
 	}
 	return tok.Access
 }
 
+// holdsRefresh is whether row's refresh token is refresh, however it is
+// encrypted: a change of key alone makes it no other token.
+func (c *controller) holdsRefresh(row model.GitLabConnection, refresh string) bool {
+	stored, err := c.keys().Decrypt(row.RefreshToken, row.RefreshNonce)
+	return err == nil && stored == refresh
+}
+
+// storeRenewedGitLab stores renewed over the refresh token it was renewed
+// from, stored as from and reading spent. One encrypted again meanwhile is
+// still that token; one replaced by another renewal is left alone.
+func (c *controller) storeRenewedGitLab(ctx context.Context, renewed model.GitLabConnection, from, spent string) error {
+	ok, err := c.repository.RenewGitLabConnection(ctx, renewed, from)
+	if err != nil || ok {
+		return err
+	}
+	now, err := c.repository.GetGitLabConnection(ctx, renewed.UserID)
+	if errors.Is(err, base.ErrNotFound) {
+		return nil // disconnected meanwhile
+	}
+	if err != nil || now.RefreshToken == from || !c.holdsRefresh(now, spent) {
+		return err
+	}
+	_, err = c.repository.RenewGitLabConnection(ctx, renewed, now.RefreshToken)
+	return err
+}
+
 func (c *controller) openGitLabAccess(row model.GitLabConnection) string {
-	access, err := security.Decrypt(row.AccessToken, c.tokenKey, row.AccessNonce)
+	access, err := c.keys().Decrypt(row.AccessToken, row.AccessNonce)
 	if err != nil {
 		zlog.Warn().Err(err).Msg("[skills] decrypt GitLab connection")
 		return ""

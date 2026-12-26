@@ -70,6 +70,8 @@ const (
 	AdminUserCreate Action = "admin.user.create"
 	AdminUserDelete Action = "admin.user.delete"
 	AdminOidcUpdate Action = "admin.oidc.update"
+	// Everything stored encrypted was encrypted with a new key.
+	AdminEncryptionKeyRotate Action = "admin.encryption_key.rotate"
 )
 
 // Data leaving the server or being destroyed.
