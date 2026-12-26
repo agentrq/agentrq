@@ -256,7 +256,8 @@ even with nothing open: that request is not relayed.
 session itself set ongoing last, while it is open and not handed on. Anything else is
 a guess, and the person is asked: read off the task alone, one task's setting
 approves another's commands. The one guess trusted, so that a run survives a
-restart, is `surelyStillOn`; loosen none of its conditions.
+restart, is `surelyStillOn`; loosen none of its conditions, among them
+`reconnectGrace`: right after a start, the first of two sessions back looks alone.
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the

@@ -166,12 +166,14 @@ type WorkspaceServer struct {
 	requestTools         map[string]string // requestID -> toolName
 	requestParamsMu      sync.RWMutex
 	requestParams        map[string]*agentlink.PermissionRequest
-	sessionTasksMu       sync.RWMutex
-	sessionTasks         map[string]int64        // sessionID -> taskID
-	sessionGuesses       map[string]sessionGuess // sessionID -> the task its last request fell back to
-	sessionTaken         map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
-	takeUps              uint64
-	sessionSince         map[string]uint64 // sessionID -> takeUps when its stream first opened
+	startedAt            time.Time // when this server was made
+
+	sessionTasksMu sync.RWMutex
+	sessionTasks   map[string]int64        // sessionID -> taskID
+	sessionGuesses map[string]sessionGuess // sessionID -> the task its last request fell back to
+	sessionTaken   map[string][]takenTask  // sessionID -> the tasks it set ongoing itself, the last one last
+	takeUps        uint64
+	sessionSince   map[string]uint64 // sessionID -> takeUps when its stream first opened
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -523,6 +525,7 @@ func NewWorkspaceServer(
 		contentWorkspaceID:     contentWorkspaceID,
 		userID:                 userID,
 		done:                   make(chan struct{}),
+		startedAt:              time.Now(),
 		createTask:             createTask,
 		updateStatus:           updateStatus,
 		registerTaskAgent:      registerTaskAgent,

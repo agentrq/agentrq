@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -369,6 +370,42 @@ func TestATaskMovedFromAnAgentThatLeft(t *testing.T) {
 			t.Errorf("taken up by %s: trusted %v, want %v", from, got, trusted)
 		}
 	}
+}
+
+// Just after a server start the first session back may not be the only one, so
+// nothing is taken on trust until the rest have had time to come back.
+func TestNoTaskIsTakenOnTrustJustAfterAStart(t *testing.T) {
+	for _, tc := range []struct {
+		age     time.Duration
+		unasked bool
+	}{{0, false}, {reconnectGrace - time.Second, false}, {reconnectGrace, true}} {
+		b := boardBesideCodex(t, allowingAll(namedTask(taskA, "ongoing", "claude-code")))
+		b.ps.startedAt = time.Now().Add(-tc.age)
+		b.runCommand(t)
+		if tc.unasked {
+			b.wantUnasked(t, taskA)
+			continue
+		}
+		b.wantAsked(t, taskA)
+	}
+}
+
+// The wait counts from when the server is made.
+func TestANewServerNotesWhenItWasMade(t *testing.T) {
+	before := time.Now()
+	ps, _, _ := extended(t)
+	if ps.startedAt.Before(before) || ps.startedAt.After(time.Now()) {
+		t.Errorf("made at %v, want between %v and now", ps.startedAt, before)
+	}
+}
+
+// A task the session takes up itself needs no such wait.
+func TestATaskTakenUpNeedsNoWait(t *testing.T) {
+	b := boardBesideCodex(t, allowingAll(agentTask(taskA, "notstarted")))
+	b.ps.startedAt = time.Now()
+	b.setStatus(t, taskA, "ongoing")
+	b.runCommand(t)
+	b.wantUnasked(t, taskA)
 }
 
 // A list of ongoing tasks as long as one can be may be cut: another task of the

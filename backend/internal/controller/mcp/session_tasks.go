@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -261,12 +262,18 @@ func (ps *WorkspaceServer) allowsAllRequest(ctx context.Context, requestID strin
 	return ps.allowsAll(ctx, ps.askedBy(requestID), p, t)
 }
 
+// reconnectGrace is how long after a server is made it takes no session's task
+// on trust: long enough for every agent to reconnect.
+const reconnectGrace = 2 * time.Minute
+
 // surelyStillOn reports whether a session that has no open task it set ongoing,
 // as after a reconnect or a restart, can only be on t: t is ongoing, names its agent, and
 // is the only such task, and no other session of that agent is attached.
-// Without it a run left on allow-all would stop to ask after every restart.
+// Without it a run left on allow-all would stop to ask after every reconnect.
+// Not in the first reconnectGrace of this server: after a restart the first of
+// two sessions back looks like the only one until the other is.
 func (ps *WorkspaceServer) surelyStillOn(ctx context.Context, sessID string, t entity.Task) bool {
-	return t.Status == "ongoing" && ps.names(sessID, t) && !ps.attachedElsewhere(sessID, t.ChosenAgentID) &&
+	return time.Since(ps.startedAt) >= reconnectGrace && t.Status == "ongoing" && ps.names(sessID, t) && !ps.attachedElsewhere(sessID, t.ChosenAgentID) &&
 		!ps.takenByAnotherSince(sessID, t) && !ps.maybeOnAnother(ctx, sessID, t)
 }
 
