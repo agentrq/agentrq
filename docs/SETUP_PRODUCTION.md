@@ -452,6 +452,7 @@ Verify secrets are strong (32+ characters):
 ```bash
 openssl rand -base64 32  # JWT secret
 openssl rand -hex 16     # Token key (32 bytes)
+openssl rand -hex 24     # Root access token, which the admin sign-in needs
 ```
 
 ### 4. Backup Strategy

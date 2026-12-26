@@ -545,6 +545,11 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 		h.clearSession(c)
 		return addon.ErrNotSignedIn
 	}
+	// Closed root sign-in is closed to a session from before it, too.
+	if h.rootToken == "" && rootaccount.IsEmail(user.Email) {
+		h.clearSession(c)
+		return addon.ErrNotSignedIn
+	}
 
 	userID := monoflake.ID(user.ID).String()
 	// A session is not renewed for a person kept out. Only a clear refusal ends

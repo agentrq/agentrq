@@ -20,6 +20,7 @@ var publishedRootTokens = []string{
 	"change-me-root-token",
 	"qa-root-token",
 	"...",
+	"<a long random string: it opens the admin pages>",
 }
 
 // UsableRootToken reports whether token is the operator's own: not blank, and
