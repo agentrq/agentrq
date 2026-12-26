@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,7 +33,7 @@ func siteShareDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.AgentNote{}, &model.PanoDocTask{}); err != nil {
+	if err := db.AutoMigrate(&model.SiteShare{}, &model.SiteShareEnd{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.AgentNote{}, &model.PanoDocTask{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db
@@ -48,7 +49,7 @@ func share(id, userID, workspaceID int64, origin string) model.SiteShare {
 
 func upsert(t *testing.T, r Repository, s model.SiteShare) model.SiteShare {
 	t.Helper()
-	got, err := r.UpsertSiteShare(context.Background(), s)
+	got, err := r.UpsertSiteShare(context.Background(), s, false)
 	if err != nil {
 		t.Fatalf("UpsertSiteShare: %v", err)
 	}
@@ -198,14 +199,28 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 		call func(r Repository) error
 	}{
 		{"upsert", func(r Repository) error {
-			_, err := r.UpsertSiteShare(ctx, share(2, ssUser, ssWS2, ssOrigin))
+			_, err := r.UpsertSiteShare(ctx, share(2, ssUser, ssWS2, ssOrigin), false)
 			return err
 		}},
-		{"update", func(r Repository) error {
-			_, err := r.UpdateSiteShare(ctx, share(2, ssUser, ssWS2, ssOrigin))
+		{"move by another, and follow", func(r Repository) error {
+			moved := share(2, ssUser, ssWS2, ssOrigin)
+			moved.BrowserID = "browser-2"
+			if _, err := r.UpsertSiteShare(ctx, moved, false); err != nil {
+				return err
+			}
+			_, err := r.UpsertSiteShare(ctx, share(2, ssUser, ssWS2, ssOrigin), false)
 			return err
 		}},
 		{"delete", func(r Repository) error {
+			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1")
+			return err
+		}},
+		{"delete of another's too", func(r Repository) error {
+			theirs := share(2, ssUser, ssWS, ssOrigin)
+			theirs.BrowserID = "browser-2"
+			if _, err := r.UpsertSiteShare(ctx, theirs, false); err != nil {
+				return err
+			}
 			_, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "browser-1")
 			return err
 		}},
@@ -256,7 +271,7 @@ func TestSiteShareRepository_EveryStatementFailure(t *testing.T) {
 // A deleted workspace takes its site shares with it, and nobody else's.
 func TestDeleteWorkspace_DeletesItsSiteShares(t *testing.T) {
 	db := deleteTaskDB(t)
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.AgentNote{}, &model.PanoDocTask{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.SiteShareEnd{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.AgentNote{}, &model.PanoDocTask{}, &model.TaskStateTransition{}, &model.TaskLatency{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	now := time.Now()
@@ -329,7 +344,7 @@ func TestDeleteSiteShareAsFiled(t *testing.T) {
 // one lost could not end it.
 func TestUpsertSiteShare_KeepsEveryHolder(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.SiteShare{}); err != nil {
+		if err := db.AutoMigrate(&model.SiteShare{}, &model.SiteShareEnd{}); err != nil {
 			t.Fatal(err)
 		}
 		by := func(browser string) model.SiteShare {
@@ -349,7 +364,7 @@ func TestUpsertSiteShare_KeepsEveryHolder(t *testing.T) {
 		var wg sync.WaitGroup
 		for i := range 8 {
 			wg.Go(func() {
-				if _, err := r.UpsertSiteShare(context.Background(), by(fmt.Sprintf("at-once-%d", i))); err != nil {
+				if _, err := r.UpsertSiteShare(context.Background(), by(fmt.Sprintf("at-once-%d", i)), false); err != nil {
 					t.Error(err)
 				}
 			})
@@ -364,61 +379,120 @@ func TestUpsertSiteShare_KeepsEveryHolder(t *testing.T) {
 	})
 }
 
-// A share had before is updated as an upsert would, and never made: not once
-// it has ended, and not in place of one made elsewhere since.
-func TestUpdateSiteShare(t *testing.T) {
+// ssStep is one browser's announce, or with into 0 its Stop sharing.
+type ssStep struct {
+	browser string
+	into    int64
+	fork    int64
+	made    bool
+	want    int64 // where the site is shared then, 0 for not
+	refused bool  // ErrSiteShareEnded
+}
+
+// A browser not told that its share was ended or moved in another one changes
+// nothing by announcing it. It is told once: what it announces after its own
+// withdraw, or where the site is now, is taken.
+func TestSiteShareEnds(t *testing.T) {
+	ctx := context.Background()
+	const a, b, c, one, two, three = "b-a", "b-b", "b-c", ssWS, ssWS2, int64(498041479541817999)
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		if err := db.AutoMigrate(&model.SiteShare{}, &model.SiteShareEnd{}); err != nil {
+			t.Fatal(err)
+		}
+		both := []ssStep{{browser: a, into: one, want: one}, {browser: b, into: one, want: one}}
+		for name, steps := range map[string][]ssStep{
+			"stopped": {{browser: a}, {browser: b, into: one, refused: true}, {browser: b, into: one, refused: true}, {browser: b},
+				{browser: b, into: one, want: one}},
+			"stopped, by the one that shared it first": {{browser: a}, {browser: a, into: one, want: one}, {browser: b, into: one, want: one}},
+			"stopped, and shared elsewhere here":       {{browser: a}, {browser: b, into: two, want: two}},
+			"moved": {{browser: b, into: two, want: two}, {browser: a, into: one, want: two, refused: true},
+				{browser: a, into: two, want: two}, {browser: a, into: one, want: one}},
+			"moved twice": {{browser: b, into: two, want: two}, {browser: b, into: three, want: three},
+				{browser: a, into: one, want: three, refused: true}, {browser: a, into: three, want: three}},
+			"moved and back": {{browser: b, into: two, want: two}, {browser: b, into: one, want: one}, {browser: a, into: one, want: one}},
+			"moved into a fork": {{browser: b, into: one, fork: two, want: one}, {browser: a, into: one, want: one, refused: true},
+				{browser: a, into: one, fork: two, want: one}},
+			"moved, then stopped":                     {{browser: b, into: two, want: two}, {browser: b}, {browser: a, into: one, refused: true}},
+			"moved, then stopped by the one not told": {{browser: b, into: two, want: two}, {browser: a}, {browser: b, into: two, refused: true}},
+			"never had it":                            {{browser: c, want: one}, {browser: a}, {browser: c, into: one, want: one}},
+			"made, and gone":                          {{browser: a}, {browser: c, into: one, made: true, refused: true}},
+			"made":                                    {{browser: c, into: one, made: true, want: one}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				for _, m := range []any{&model.SiteShare{}, &model.SiteShareEnd{}} {
+					if err := db.Where("1 = 1").Delete(m).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				theirs := share(99, ssOther, one, ssOrigin)
+				theirs.BrowserID = b
+				upsert(t, r, theirs)
+				for n, step := range append(slices.Clone(both), steps...) {
+					var err error
+					if step.into == 0 {
+						_, err = r.DeleteSiteShare(ctx, ssUser, ssOrigin, step.browser)
+					} else {
+						s := share(int64(n+1), ssUser, step.into, ssOrigin)
+						s.BrowserID, s.ForkWorkspaceID = step.browser, step.fork
+						_, err = r.UpsertSiteShare(ctx, s, step.made)
+					}
+					if errors.Is(err, ErrSiteShareEnded) != step.refused || err != nil && !step.refused {
+						t.Fatalf("step %d %+v: %v", n, step, err)
+					}
+					rows, err := r.ListSiteSharesForUser(ctx, ssUser)
+					if err != nil || (len(rows) == 1) != (step.want != 0) || len(rows) == 1 && rows[0].WorkspaceID != step.want {
+						t.Fatalf("step %d %+v: %+v, %v", n, step, rows, err)
+					}
+				}
+				if got, err := r.GetSiteShare(ctx, one, ssOther, ssOrigin); err != nil || got.BrowserID != b {
+					t.Errorf("another account's: %+v, %v", got, err)
+				}
+			})
+		}
+	})
+}
+
+// However a stop and the announces of the other browsers meet, the site ends
+// up not shared: each announce comes before the stop, or is out of date.
+func TestSiteShareEnds_AtOnce(t *testing.T) {
 	ctx := context.Background()
 	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		if err := db.AutoMigrate(&model.SiteShare{}); err != nil {
+		if err := db.AutoMigrate(&model.SiteShare{}, &model.SiteShareEnd{}); err != nil {
 			t.Fatal(err)
 		}
-		by := func(browser string, workspace int64) model.SiteShare {
-			s := share(9, ssUser, workspace, ssOrigin)
-			s.BrowserID, s.LastURL = browser, ssOrigin+"/"+browser
+		by := func(id int64, browser string) model.SiteShare {
+			s := share(id, ssUser, ssWS, ssOrigin)
+			s.BrowserID = browser
 			return s
 		}
-		if ok, err := r.UpdateSiteShare(ctx, by("b-1", ssWS)); ok || err != nil {
-			t.Fatalf("made one: %v, %v", ok, err)
-		}
-		first := upsert(t, r, share(1, ssUser, ssWS, ssOrigin)) // browser-1's
-		upsert(t, r, share(2, ssOther, ssWS, ssOrigin))
-		if err := r.SetSiteShareAlwaysAllow(ctx, first.ID, []string{"search"}); err != nil {
-			t.Fatal(err)
-		}
-		for _, step := range []struct {
-			browser   string
-			workspace int64
-			old       bool // a row older than the holders
-			ok        bool
-			holders   string
-			allow     string
-		}{
-			{browser: "b-2", workspace: ssWS2, holders: ",browser-1,", allow: `["search"]`},
-			{browser: "b-2", workspace: ssWS, ok: true, holders: ",browser-1,,b-2,", allow: `["search"]`},
-			{browser: "b-2", workspace: ssWS, ok: true, holders: ",browser-1,,b-2,", allow: `["search"]`},
-			{browser: "b-3", workspace: ssWS, old: true, ok: true, holders: ",b-2,,b-3,", allow: `["search"]`},
-			{browser: "b-3", workspace: ssWS, old: true, ok: true, holders: ",b-3,", allow: `["search"]`},
-			{browser: "b-3", workspace: ssWS2, ok: true, holders: ",b-3,", allow: "[]"},
-		} {
-			if step.old {
-				if err := db.Model(&model.SiteShare{}).Where("id = ?", first.ID).Update("holders", "").Error; err != nil {
+		for round := range int64(25) {
+			for i := range int64(5) {
+				upsert(t, r, by(round*100+i, fmt.Sprintf("b-%d", i)))
+			}
+			var wg sync.WaitGroup
+			for i := range int64(4) {
+				wg.Go(func() {
+					for n := range int64(3) {
+						if _, err := r.UpsertSiteShare(ctx, by(round*100+10*(i+1)+n, fmt.Sprintf("b-%d", i)), false); err != nil && !errors.Is(err, ErrSiteShareEnded) {
+							t.Error(err)
+						}
+					}
+				})
+			}
+			wg.Go(func() {
+				if ok, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, "b-4"); !ok || err != nil {
+					t.Errorf("stop: %v, %v", ok, err)
+				}
+			})
+			wg.Wait()
+			if rows, err := r.ListSiteSharesForUser(ctx, ssUser); err != nil || len(rows) != 0 {
+				t.Fatalf("round %d: still shared %+v, %v", round, rows, err)
+			}
+			for i := range 4 {
+				if _, err := r.DeleteSiteShare(ctx, ssUser, ssOrigin, fmt.Sprintf("b-%d", i)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			ok, err := r.UpdateSiteShare(ctx, by(step.browser, step.workspace))
-			var got model.SiteShare
-			if err := db.First(&got, first.ID).Error; err != nil {
-				t.Fatal(err)
-			}
-			if ok != step.ok || err != nil || got.Holders != step.holders || got.AlwaysAllow != step.allow {
-				t.Fatalf("%+v: %v, %v, %+v", step, ok, err, got)
-			}
-			if ok && (got.BrowserID != step.browser || got.WorkspaceID != step.workspace || got.LastURL != ssOrigin+"/"+step.browser) {
-				t.Fatalf("%+v: %+v", step, got)
-			}
-		}
-		if got, err := r.GetSiteShare(ctx, ssWS, ssOther, ssOrigin); err != nil || got.BrowserID != "browser-1" {
-			t.Errorf("another account's share: %+v, %v", got, err)
 		}
 	})
 }

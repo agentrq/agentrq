@@ -53,16 +53,12 @@ func (s Store) Upsert(ctx context.Context, sh entity.SiteShare, made bool) (int6
 	if err != nil {
 		return 0, false, err
 	}
-	if made {
-		updated, err := s.Repo.UpdateSiteShare(ctx, mapper.FromSiteShareEntityToSiteShareModel(0, sh))
-		if err != nil {
-			return 0, false, err
-		}
-		if !updated {
-			return 0, false, sitetools.ErrEnded
-		}
-	} else if _, err := s.Repo.UpsertSiteShare(ctx, mapper.FromSiteShareEntityToSiteShareModel(s.IDs.NextID(), sh)); err != nil {
-		// The id is kept on conflict, so a fresh one is only used by a new row.
+	// The id is kept on conflict, so a fresh one is only used by a new row.
+	_, err = s.Repo.UpsertSiteShare(ctx, mapper.FromSiteShareEntityToSiteShareModel(s.IDs.NextID(), sh), made)
+	if errors.Is(err, base.ErrSiteShareEnded) {
+		return 0, false, sitetools.ErrEnded
+	}
+	if err != nil {
 		return 0, false, err
 	}
 	return home, !found || prev.WorkspaceID != sh.WorkspaceID, nil

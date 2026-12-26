@@ -5,8 +5,11 @@
 package base
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -14,57 +17,106 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
+// ErrSiteShareEnded is an announce of a share that was ended or moved in
+// another browser, by one that has not been told.
+var ErrSiteShareEnded = errors.New("the site's share has ended")
+
 // UpsertSiteShare stores the share of s.Origin for s.UserID, replacing any
 // earlier one. The always-allowed tools survive only while the workspace stays
 // the same: approvals given for one workspace do not carry to another. The
 // browser is added to the holders in the same statement, so that two
 // announcing at once are both kept, after the browser of a row older than the
 // holders.
-func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare) (model.SiteShare, error) {
+//
+// It is ErrSiteShareEnded, and nothing is stored, when the browser names a
+// share that ended or moved without its knowing, or with made, for one known
+// to be shared already, when there is none any more.
+func (r *repository) UpsertSiteShare(ctx context.Context, s model.SiteShare, made bool) (model.SiteShare, error) {
 	s.Holders = "," + s.BrowserID + ","
-	err := r.conn(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "user_id"}, {Name: "origin"}},
-		DoUpdates: append(clause.AssignmentColumns([]string{"workspace_id", "fork_workspace_id", "browser_id", "instance_id", "last_url", "tools", "updated_at"}),
-			clause.Assignment{Column: clause.Column{Name: "always_allow"}, Value: gorm.Expr(
-				"CASE WHEN site_shares.workspace_id = excluded.workspace_id THEN site_shares.always_allow ELSE '[]' END")},
-			clause.Assignment{Column: clause.Column{Name: "holders"}, Value: gorm.Expr(
-				"CASE WHEN site_shares.holders LIKE '%' || excluded.holders || '%' THEN site_shares.holders" +
-					" WHEN site_shares.holders = '' AND site_shares.browser_id <> excluded.browser_id THEN ',' || site_shares.browser_id || ',' || excluded.holders" +
-					" ELSE site_shares.holders || excluded.holders END")}),
-	}).Create(&s).Error
-	if err != nil {
-		return model.SiteShare{}, err
-	}
 	var got model.SiteShare
-	err = r.conn(ctx).Where("user_id = ? AND origin = ?", s.UserID, s.Origin).First(&got).Error
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// Locked first: what another browser is ending now is then read below.
+		var prev []model.SiteShare
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ? AND origin = ?", s.UserID, s.Origin).Find(&prev).Error
+		if err != nil {
+			return err
+		}
+		moved := len(prev) > 0 && sharedInto(prev[0]) != sharedInto(s)
+		if made && len(prev) == 0 {
+			return ErrSiteShareEnded
+		}
+		var untold []model.SiteShareEnd
+		if err := tx.Where("user_id = ? AND origin = ? AND browser_id = ?", s.UserID, s.Origin, s.BrowserID).Find(&untold).Error; err != nil {
+			return err
+		}
+		if len(untold) > 0 {
+			if (moved || len(prev) == 0) && untold[0].WorkspaceID == sharedInto(s) {
+				return ErrSiteShareEnded
+			}
+			if err := tx.Delete(&untold).Error; err != nil {
+				return err
+			}
+		}
+		if moved {
+			if err := endForOthers(tx, prev[0], s.BrowserID); err != nil {
+				return err
+			}
+		}
+		err = tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "user_id"}, {Name: "origin"}},
+			DoUpdates: append(clause.AssignmentColumns([]string{"workspace_id", "fork_workspace_id", "browser_id", "instance_id", "last_url", "tools", "updated_at"}),
+				clause.Assignment{Column: clause.Column{Name: "always_allow"}, Value: gorm.Expr(
+					"CASE WHEN site_shares.workspace_id = excluded.workspace_id THEN site_shares.always_allow ELSE '[]' END")},
+				clause.Assignment{Column: clause.Column{Name: "holders"}, Value: gorm.Expr(
+					"CASE WHEN site_shares.holders LIKE '%' || excluded.holders || '%' THEN site_shares.holders" +
+						" WHEN site_shares.holders = '' AND site_shares.browser_id <> excluded.browser_id THEN ',' || site_shares.browser_id || ',' || excluded.holders" +
+						" ELSE site_shares.holders || excluded.holders END")}),
+		}).Create(&s).Error
+		if err != nil {
+			return err
+		}
+		return tx.Where("user_id = ? AND origin = ?", s.UserID, s.Origin).First(&got).Error
+	})
 	return got, err
 }
 
-// UpdateSiteShare is UpsertSiteShare for a browser that had the share before:
-// it makes none, and reports whether there was one to update. One that is in
-// another workspace, and that the browser never had, was made after its own
-// ended, and is left. One statement, so a share cannot end in between.
-func (r *repository) UpdateSiteShare(ctx context.Context, s model.SiteShare) (bool, error) {
-	holder := "," + s.BrowserID + ","
-	res := r.conn(ctx).Model(&model.SiteShare{}).
-		Where("user_id = ? AND origin = ?", s.UserID, s.Origin).
-		Where("browser_id = ? OR holders LIKE ? OR (workspace_id = ? AND fork_workspace_id = ?)", s.BrowserID, "%"+holder+"%", s.WorkspaceID, s.ForkWorkspaceID).
-		Updates(map[string]any{
-			"workspace_id": s.WorkspaceID, "fork_workspace_id": s.ForkWorkspaceID, "browser_id": s.BrowserID,
-			"instance_id": s.InstanceID, "last_url": s.LastURL, "tools": s.Tools,
-			"always_allow": gorm.Expr("CASE WHEN workspace_id = ? THEN always_allow ELSE '[]' END", s.WorkspaceID),
-			"holders": gorm.Expr("CASE WHEN holders LIKE ? THEN holders WHEN holders = '' AND browser_id <> ? THEN ',' || browser_id || ',' || ? ELSE holders || ? END",
-				"%"+holder+"%", s.BrowserID, holder, holder),
-		})
-	return res.RowsAffected > 0, res.Error
+// sharedInto is the workspace the browsers that have s announce.
+func sharedInto(s model.SiteShare) int64 { return cmp.Or(s.ForkWorkspaceID, s.WorkspaceID) }
+
+// endForOthers notes for each browser that has s, but browserID, that it is
+// over. One not told of an earlier end still announces that one.
+func endForOthers(tx *gorm.DB, s model.SiteShare, browserID string) error {
+	var ends []model.SiteShareEnd
+	for _, holder := range append(strings.Split(s.Holders, ","), s.BrowserID) {
+		if holder != "" && holder != browserID {
+			ends = append(ends, model.SiteShareEnd{UserID: s.UserID, Origin: s.Origin, BrowserID: holder, WorkspaceID: sharedInto(s)})
+		}
+	}
+	if len(ends) == 0 {
+		return nil
+	}
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&ends).Error
 }
 
 // DeleteSiteShare removes the user's share of origin for a browser that
-// holds it, and reports whether it did. A browser id has no LIKE wildcard.
+// holds it, and reports whether it did. The others that hold it are to be
+// told, and this one knows. A browser id has no LIKE wildcard.
 func (r *repository) DeleteSiteShare(ctx context.Context, userID int64, origin, browserID string) (bool, error) {
-	res := r.conn(ctx).Where("user_id = ? AND origin = ? AND (browser_id = ? OR holders LIKE ?)",
-		userID, origin, browserID, "%,"+browserID+",%").Delete(&model.SiteShare{})
-	return res.RowsAffected > 0, res.Error
+	var ended []model.SiteShare
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		err := tx.Clauses(clause.Returning{}).Where("user_id = ? AND origin = ? AND (browser_id = ? OR holders LIKE ?)",
+			userID, origin, browserID, "%,"+browserID+",%").Delete(&ended).Error
+		if err != nil {
+			return err
+		}
+		if len(ended) > 0 {
+			if err := endForOthers(tx, ended[0], browserID); err != nil {
+				return err
+			}
+		}
+		return tx.Where("user_id = ? AND origin = ? AND browser_id = ?", userID, origin, browserID).Delete(&model.SiteShareEnd{}).Error
+	})
+	return err == nil && len(ended) > 0, err
 }
 
 // DeleteSiteShareAsFiled removes the user's share of origin only while it is

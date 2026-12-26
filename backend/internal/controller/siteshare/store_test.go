@@ -78,7 +78,7 @@ func TestStoreUpsert(t *testing.T) {
 			repo.EXPECT().UpsertSiteShare(gomock.Any(), model.SiteShare{
 				ID: 900, UserID: 7, WorkspaceID: 70, ForkWorkspaceID: fork, Origin: "https://a.com", BrowserID: "b1", InstanceID: "pod-a",
 				LastURL: "https://a.com/x", Tools: `[{"name":"search","description":""}]`, AlwaysAllow: "[]",
-			}).Return(model.SiteShare{}, nil)
+			}, false).Return(model.SiteShare{}, nil)
 			filed, changed, err := s.Upsert(context.Background(), share, false)
 			if err != nil || filed != 70 || changed != tc.changed {
 				t.Fatalf("Upsert = %d, %v, %v; want 70, changed %v", filed, changed, err, tc.changed)
@@ -93,8 +93,8 @@ func TestStoreUpsertNoTools(t *testing.T) {
 	expectWorkspace(repo, 70, 0)
 	repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, nil)
 	ids.EXPECT().NextID().Return(int64(900))
-	repo.EXPECT().UpsertSiteShare(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, m model.SiteShare) (model.SiteShare, error) {
+	repo.EXPECT().UpsertSiteShare(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, m model.SiteShare, _ bool) (model.SiteShare, error) {
 			if m.Tools != "[]" {
 				t.Errorf("tools = %q, want []", m.Tools)
 			}
@@ -126,36 +126,26 @@ func TestStoreUpsertErrors(t *testing.T) {
 		expectWorkspace(repo, 0, 0)
 		repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, nil)
 		ids.EXPECT().NextID().Return(int64(900))
-		repo.EXPECT().UpsertSiteShare(gomock.Any(), gomock.Any()).Return(model.SiteShare{}, errRepo)
+		repo.EXPECT().UpsertSiteShare(gomock.Any(), gomock.Any(), gomock.Any()).Return(model.SiteShare{}, errRepo)
 		if _, _, err := s.Upsert(context.Background(), entity.SiteShare{UserID: 7}, false); !errors.Is(err, errRepo) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 }
 
-// A share its browser had already is updated, and never made again once ended.
-func TestStoreUpsertOfAShareHadBefore(t *testing.T) {
-	const origin = "https://a.com"
-	for name, tc := range map[string]struct {
-		updated     bool
-		fails, want error
-	}{
-		"still there": {updated: true},
-		"ended":       {want: sitetools.ErrEnded},
-		"error":       {fails: errRepo, want: errRepo},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s, repo, _ := newStore(t)
-			expectWorkspace(repo, 71, 70)
-			repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return([]model.SiteShare{{Origin: origin, WorkspaceID: 70}}, nil)
-			repo.EXPECT().UpdateSiteShare(gomock.Any(), model.SiteShare{
-				UserID: 7, WorkspaceID: 70, ForkWorkspaceID: 71, Origin: origin, BrowserID: "b1", Tools: "[]", AlwaysAllow: "[]",
-			}).Return(tc.updated, tc.fails)
-			_, changed, err := s.Upsert(context.Background(), entity.SiteShare{UserID: 7, WorkspaceID: 71, Origin: origin, BrowserID: "b1"}, true)
-			if changed || !errors.Is(err, tc.want) {
-				t.Fatalf("Upsert = %v, %v; want %v", changed, err, tc.want)
-			}
-		})
+// What is known to be shared is asked for as that, and one that has ended is
+// said to be so.
+func TestStoreUpsertOfAnEndedShare(t *testing.T) {
+	for _, made := range []bool{false, true} {
+		s, repo, ids := newStore(t)
+		expectWorkspace(repo, 70, 70)
+		ids.EXPECT().NextID().Return(int64(9))
+		repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, nil)
+		repo.EXPECT().UpsertSiteShare(gomock.Any(), gomock.Any(), made).Return(model.SiteShare{}, base.ErrSiteShareEnded)
+		_, changed, err := s.Upsert(context.Background(), entity.SiteShare{UserID: 7, WorkspaceID: 70, Origin: "https://a.com", BrowserID: "b1"}, made)
+		if changed || !errors.Is(err, sitetools.ErrEnded) {
+			t.Fatalf("Upsert = %v, %v", changed, err)
+		}
 	}
 }
 

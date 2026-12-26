@@ -272,12 +272,3 @@ func TestAccountDeletionErrorSaysItsMessage(t *testing.T) {
 		t.Errorf("says %q", got)
 	}
 }
-
-func TestSiteShareHeldBy(t *testing.T) {
-	s := SiteShare{BrowserID: "b1", Holders: ",b2,,b30,"}
-	for browser, want := range map[string]bool{"b1": true, "b2": true, "b30": true, "b3": false} {
-		if got := s.HeldBy(browser); got != want {
-			t.Errorf("HeldBy(%s) = %v", browser, got)
-		}
-	}
-}

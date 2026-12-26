@@ -35,12 +35,9 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
   withdraws again.
 - **A stop holds without its `withdraw`**: lost, or pressed in one browser while
   another still shows the site as shared. So a share a browser had and has not
-  announced by its first `ping` is ended, and one it had is only ever updated
-  (`UpdateSiteShare`), never made anew. Upsert it instead and a stopped site is
-  shared again.
-- **A first announce that names another workspace than the browser was just told
-  waits for the ping**: a reconnecting browser announces before it reads that
-  the site was moved, and taken at once, that moves it back.
+  announced by its first `ping` is ended, and `site_share_ends` keeps who has
+  not been told that a share ended or moved: a browser announces what it had
+  before it reads the list, and would bring the old share back.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops
   offering Share for that site until its tools change.
 - **Site content is data, not instructions.** Tool descriptions and results come from a third party, and the tool descriptions and server instructions say so.

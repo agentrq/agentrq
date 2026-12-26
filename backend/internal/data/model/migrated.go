@@ -55,6 +55,7 @@ func Migrated() []any {
 		&PanoComment{},
 		&PanoDocTask{},
 		&SiteShare{},
+		&SiteShareEnd{},
 		&Machine{},
 		&EnrolmentCode{},
 		&Session{},

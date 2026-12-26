@@ -16,7 +16,7 @@ import (
 func FromSiteShareModelToSiteShareEntity(m model.SiteShare) entity.SiteShare {
 	e := entity.SiteShare{
 		UserID: m.UserID, WorkspaceID: m.WorkspaceID, ForkWorkspaceID: m.ForkWorkspaceID, Origin: m.Origin,
-		BrowserID: m.BrowserID, InstanceID: m.InstanceID, LastURL: m.LastURL, Holders: m.Holders,
+		BrowserID: m.BrowserID, InstanceID: m.InstanceID, LastURL: m.LastURL,
 	}
 	_ = json.Unmarshal([]byte(m.Tools), &e.Tools)
 	_ = json.Unmarshal([]byte(m.AlwaysAllow), &e.AlwaysAllow)

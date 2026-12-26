@@ -28,3 +28,15 @@ type SiteShare struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
+
+// SiteShareEnd is what a browser has not been told yet: the share of Origin
+// it had, into WorkspaceID, was ended or moved in another browser. An announce
+// that still names it is out of date, and brings nothing back.
+type SiteShareEnd struct {
+	UserID    int64  `gorm:"primaryKey;autoIncrement:false"`
+	Origin    string `gorm:"type:varchar(255);primaryKey"`
+	BrowserID string `gorm:"type:varchar(64);primaryKey"`
+	// WorkspaceID is the one the browser announces: a fork's own.
+	WorkspaceID int64     `gorm:"not null;index"`
+	CreatedAt   time.Time `gorm:"not null"`
+}

@@ -7,7 +7,6 @@ package crud
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -3453,9 +3452,7 @@ type SiteShare struct {
 	UserID, WorkspaceID int64
 	// ForkWorkspaceID is the fork it was shared into, filed under its parent
 	// in WorkspaceID; zero otherwise.
-	ForkWorkspaceID int64
-	// Holders are the browsers that have had it accepted, each as ",id,".
-	Holders                       string
+	ForkWorkspaceID               int64
 	Origin, BrowserID, InstanceID string
 	LastURL                       string
 	Tools                         []SiteTool
@@ -3463,11 +3460,6 @@ type SiteShare struct {
 	// Online is set only for the agent: the browser that shared the site is
 	// connected to this instance.
 	Online bool
-}
-
-// HeldBy reports whether browserID has had the share accepted.
-func (s SiteShare) HeldBy(browserID string) bool {
-	return s.BrowserID == browserID || strings.Contains(s.Holders, ","+browserID+",")
 }
 
 // SiteTool is one WebMCP tool a page registered.

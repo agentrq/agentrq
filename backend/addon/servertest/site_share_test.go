@@ -123,7 +123,6 @@ func TestARefusedSiteShareEndsNoOtherBrowsers(t *testing.T) {
 	a.done()
 
 	b, _ := connect(t, s, server, "b")
-	b.send("announce", site, b62(999)) // waits, naming another workspace than b was told
 	b.send("announce", site, b62(999))
 	b.refused(site)
 	b.send("withdraw", site, "")
@@ -191,5 +190,36 @@ func TestAStoppedSiteShareStaysStopped(t *testing.T) {
 	a.done()
 	if _, got := connect(t, s, server, "c"); len(got) != 0 {
 		t.Fatalf("a share stopped offline was left: %v", got)
+	}
+}
+
+// A site stopped or moved in one browser while another has no connection stays
+// so when that one comes back: it announces what it had, before it reads the
+// list.
+func TestABrowserThatWasAwayBringsNoShareBack(t *testing.T) {
+	s, _, server := twoWorkspaces(t)
+	first, second := b62(api), b62(forkOfAPI)
+	const stopped, moved = "https://stopped.example.com", "https://moved.example.com"
+	a, _ := connect(t, s, server, "a")
+	b, _ := connect(t, s, server, "b")
+	for _, site := range []string{stopped, moved} {
+		for _, e := range []*extension{a, b} {
+			e.send("announce", site, first)
+			e.listed()
+		}
+	}
+	b.ws.Close()
+	a.send("withdraw", stopped, "")
+	a.send("announce", moved, second)
+	a.done()
+
+	b, _ = connect(t, s, server, "b")
+	for range 3 {
+		for _, site := range []string{stopped, moved} {
+			b.send("announce", site, first)
+			if got := b.listed(); got[stopped] != "" || got[moved] != second {
+				t.Fatalf("after %s: %v", site, got)
+			}
+		}
 	}
 }
