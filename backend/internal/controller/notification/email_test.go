@@ -6,6 +6,7 @@ package notification
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -112,11 +113,16 @@ func TestEmailNotifications(t *testing.T) {
 		c.NotifyWorkspaceUnarchived(ws)
 	})
 
-	t.Run("EnqueueEmail_UserNotFound", func(t *testing.T) {
-		mockRepo.EXPECT().SystemGetUser(gomock.Any(), gomock.Any()).Return(model.User{}, nil)
-		mockMemQ.EXPECT().AddTask(gomock.Any(), gomock.Any()).Return(nil)
-
-		c.enqueueEmail("not_an_id", "Sub", "Body")
+	// An account the server does not keep, or with no address, gets nothing,
+	// and neither does one that cannot be read: the queue has no call.
+	t.Run("EnqueueEmail_NoAddress", func(t *testing.T) {
+		for _, answer := range []struct {
+			user model.User
+			err  error
+		}{{err: entity.ErrNotFound}, {}, {err: errors.New("database unavailable")}} {
+			mockRepo.EXPECT().SystemGetUser(gomock.Any(), int64(100)).Return(answer.user, answer.err)
+			c.enqueueEmail(100, "Sub", "Body")
+		}
 	})
 }
 

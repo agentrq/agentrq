@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -30,11 +31,11 @@ func identityOf(ctx context.Context, accounts Accounts, userID int64) (auth.Iden
 }
 
 // NewAuthenticator says who a session stands for: the server's own check, and
-// then the add-on that signs people in, when there is one, asked again every
-// recheckEvery about a connection that stays open.
+// then the add-on that signs people in, asked again every recheckEvery about a
+// connection that stays open. With no add-on, only root's session is one.
 func NewAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery time.Duration) auth.Authenticator {
 	if a == nil {
-		return auth.NewAuthenticator(tokens)
+		return auth.NewRootAuthenticator(tokens)
 	}
 	return auth.NewAddOnAuthenticator(tokens, recheckEvery, func(ctx context.Context, token string) (auth.Identity, error) {
 		id, err := a.Authenticate(ctx, token)
@@ -46,10 +47,14 @@ func NewAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery tim
 }
 
 // KeptOut watches over an account's open connection, and closes the channel
-// once the add-on that signs people in keeps the account out. The account is
-// read each time: a ticket names it by id alone, and root is known by address.
+// once the account is kept out. It is read each time, as a ticket names it by
+// id alone. Root's is never kept out, so not read: a database that fails for a
+// moment would close its connections.
 func KeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, userID int64) <-chan struct{} {
 	return func(ctx context.Context, userID int64) <-chan struct{} {
+		if userID == rootaccount.ID {
+			return nil
+		}
 		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) { return identityOf(ctx, accounts, userID) })
 	}
 }
@@ -61,12 +66,14 @@ const (
 	sendRest = 30 * time.Second
 )
 
-// IsKeptOut asks once, before an account is sent something; nil without an
-// add-on. One that only fails keeps nobody out. One that hangs is left alone
-// for a while: every account's email waits on the same two workers.
+// IsKeptOut asks once, before an account is sent something. a is the add-on
+// that signs people in; nil, nothing is sent to anyone but root. One that only
+// fails, as one that is on but not running does, keeps nobody out. One that
+// hangs is left alone for a while: every account's email waits on the same two
+// workers.
 func IsKeptOut(a *addon.Authn, authn auth.Authenticator, accounts Accounts, wait time.Duration) func(ctx context.Context, userID int64) bool {
 	if a == nil {
-		return nil
+		return func(_ context.Context, userID int64) bool { return userID != rootaccount.ID }
 	}
 	var hung atomic.Int64 // when it last did, in Unix nanoseconds
 	return func(ctx context.Context, userID int64) bool {

@@ -14,14 +14,14 @@ import (
 type AppConfiguration struct {
 	Key   string
 	Value json.RawMessage
-	// TakenOver are the block's settings that an add-on the server runs with
-	// has taken over, a dot between a path's parts.
-	TakenOver []string
 	// Revision names the block as it is stored, new at every change.
 	Revision string
 	// SecretsRenewed names the secrets the server made anew at its start, as
 	// they were blank or an example from a guide; never their values.
 	SecretsRenewed []string
+	// UnusedAccounts is how many accounts besides root are kept and cannot
+	// sign in, on the auth block.
+	UnusedAccounts int64
 	// PublishedEncryptionKey, on the auth block, is a server that encrypts
 	// with the built-in key or a guide's example.
 	PublishedEncryptionKey bool

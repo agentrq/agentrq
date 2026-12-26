@@ -478,9 +478,9 @@ type repository struct {
 	accounts func() addon.Accounts
 }
 
-// New returns the repository on db, with the accounts in the users table.
+// New returns the repository on db, with root's account alone.
 func New(db dbconn.DBConn) Repository {
-	return NewWithAccounts(db, accounts.Users)
+	return NewWithAccounts(db, accounts.RootOnly)
 }
 
 // NewWithAccounts returns the repository on db, with the accounts in the store
@@ -2490,7 +2490,7 @@ func (r *repository) CreateUser(ctx context.Context, u model.User) (model.User, 
 		if err := r.accounts().Create(tx, a); err != nil {
 			return err
 		}
-		if u.ID == rootaccount.ID && !accounts.HasRoot(r.accounts()) {
+		if u.ID == rootaccount.ID {
 			return nil // no account an add-on could read
 		}
 		return runHooks(hooks.accountCreated, func(f func(*gorm.DB, addon.Account) error) error { return f(tx, a) })

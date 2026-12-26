@@ -17,12 +17,12 @@ type (
 		Value json.RawMessage `json:"value"`
 		// Revision names the block as it is stored: a save sends it back.
 		Revision string `json:"revision,omitempty"`
-		// TakenOver are the settings an add-on the server runs with has
-		// taken over.
-		TakenOver []string `json:"takenOver,omitempty"`
 		// SecretsRenewed names the secrets the server made anew at its start, as
 		// they were blank or an example from a guide; never their values.
 		SecretsRenewed []string `json:"secretsRenewed,omitempty"`
+		// UnusedAccounts is how many accounts besides root are kept and
+		// cannot sign in, on the auth block; absent for none.
+		UnusedAccounts int64 `json:"unusedAccounts,omitempty"`
 		// PublishedEncryptionKey, on the auth block, is a server that encrypts
 		// with the built-in key or a guide's example.
 		PublishedEncryptionKey bool `json:"publishedEncryptionKey,omitempty"`

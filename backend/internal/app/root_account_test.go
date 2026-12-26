@@ -151,7 +151,7 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 	t.Setenv("AGENTRQ_AUTH_ROOT_LOGIN_ENABLED", "true")
 	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", "let-root-in")
 	t.Setenv("AGENTRQ_HOOKS_ALLOW_USER_HOOKS", "true")
-	cfg := testConfig(t, configure)
+	cfg := testConfig(t, configure, signingIn(t))
 	if err := cfg.ConfigSvc.Populate("hooks", &cfg.Hooks); err != nil {
 		t.Fatal(err)
 	}
@@ -190,9 +190,9 @@ func upgradeRoot(t *testing.T, configure func(*Config)) {
 		t.Fatal(err)
 	}
 	conn := a.db.Conn(ctx)
+	seedOldUsers(t, conn, model.User{ID: formerRoot, Email: "later-root@example.com", Name: "Root Administrator"},
+		model.User{ID: adaUser, Email: "ada@example.com", Name: "Ada"})
 	for _, row := range []any{
-		&model.User{ID: formerRoot, Email: "later-root@example.com", Name: "Root Administrator"},
-		&model.User{ID: adaUser, Email: "ada@example.com", Name: "Ada"},
 		&model.Workspace{ID: rootWS, UserID: formerRoot, Name: model.SupervisorWorkspaceName},
 		&model.Workspace{ID: rootOther, UserID: formerRoot, Name: "Second"},
 		&model.Workspace{ID: adaWS, UserID: adaUser, Name: "Hers"},
@@ -584,9 +584,7 @@ func TestInstancesStartingTogetherMoveRootOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close(ctx)
-	if err := db.Conn(ctx).Create(&model.User{ID: formerRoot, Email: rootaccount.Email}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedOldUsers(t, db.Conn(ctx), model.User{ID: formerRoot, Email: rootaccount.Email})
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
@@ -639,10 +637,8 @@ func TestAHookTokenThatCannotBeDroppedStopsTheMigration(t *testing.T) {
 	if err := db.AutoMigrate(migratedModels()...); err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(
-		db.Exec("ALTER TABLE hook_registrations ADD COLUMN token char(8)").Error,
-		db.Create(&model.User{ID: formerRoot, Email: rootaccount.Email}).Error,
-	); err != nil {
+	seedOldUsers(t, db, model.User{ID: formerRoot, Email: rootaccount.Email})
+	if err := db.Exec("ALTER TABLE hook_registrations ADD COLUMN token char(8)").Error; err != nil {
 		t.Fatal(err)
 	}
 	stuck := errors.New("the disk is full")

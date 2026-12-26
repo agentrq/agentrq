@@ -23,18 +23,12 @@ func cutAPIPrefix(path string) (string, bool) {
 // publicRoutes are the routes under /api/v1 registered before the sign-in
 // check. Any other route there is behind it, and needs its scope.
 var publicRoutes = map[string]bool{
-	"GET /auth/config":              true,
-	"POST /auth/root/login":         true,
-	"POST /auth/refresh":            true,
-	"POST /auth/logout":             true,
-	"GET /auth/google/login":        true,
-	"GET /auth/google/callback":     true,
-	"GET /auth/github/login":        true,
-	"GET /auth/github/callback":     true,
-	"GET /auth/oauth2/:id/login":    true,
-	"GET /auth/oauth2/:id/callback": true,
-	"POST /machines/enroll":         true,
-	"POST /hooks/in/:id":            true,
+	"GET /auth/config":      true,
+	"POST /auth/root/login": true,
+	"POST /auth/refresh":    true,
+	"POST /auth/logout":     true,
+	"POST /machines/enroll": true,
+	"POST /hooks/in/:id":    true,
 }
 
 // routeScopes is every route behind the sign-in, with its scope. A route's

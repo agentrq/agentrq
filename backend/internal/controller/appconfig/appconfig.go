@@ -74,6 +74,9 @@ type (
 		// AddOnsBuilt tells List why each add-on that is turned on is off in
 		// this start, by block.
 		AddOnsBuilt(off map[string]string)
+		// AccountsUnused tells List how many accounts are kept and cannot
+		// sign in, on the auth block.
+		AccountsUnused(n int64)
 		List(ctx context.Context) ([]entity.AppConfiguration, error)
 		// Update replaces a block, once the config it makes passes Check. The
 		// config it replaces is kept in the history.
@@ -133,9 +136,6 @@ type (
 		// alone writes it, before anything else reads it.
 		held   map[string]string
 		adopts []Adoption
-		// taken are the adoptions the add-ons the server runs with have taken
-		// over, once AddOnsOn says.
-		taken atomic.Pointer[[]Adoption]
 		// checkAddOn is Params.CheckAddOn.
 		checkAddOn func(string, config.Service) error
 
@@ -146,6 +146,8 @@ type (
 		// renewed are the secrets this process made at its start, as
 		// block.setting. Load alone writes it, before anything else reads it.
 		renewed []string
+		// unused is what AccountsUnused was told.
+		unused atomic.Int64
 	}
 )
 
@@ -522,7 +524,10 @@ func (c *controller) checkEnabled(key string, block, old map[string]any) error {
 // it stands for, so the page shows the address in effect, and a save of the
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
-	out := entity.AppConfiguration{TakenOver: c.takenOver(key), Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
+	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
+	if key == "auth" {
+		out.UnusedAccounts = c.unused.Load()
+	}
 	for _, field := range ownSecrets[key] {
 		if slices.Contains(c.renewed, key+"."+field) {
 			out.SecretsRenewed = append(out.SecretsRenewed, field)
@@ -927,6 +932,8 @@ func (c *controller) addOn(key string) *entity.AppConfigurationAddOn {
 	}
 	return &a
 }
+
+func (c *controller) AccountsUnused(n int64) { c.unused.Store(n) }
 
 func (c *controller) AddOnsBuilt(off map[string]string) {
 	c.built.Lock()

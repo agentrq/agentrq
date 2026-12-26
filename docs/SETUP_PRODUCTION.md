@@ -5,7 +5,6 @@
 ## Pre-Deployment Checklist
 
 - [ ] Public domain registered and DNS configured
-- [ ] Google OAuth2 credentials created (optional)
 - [ ] PostgreSQL database (external or Docker Compose service)
 - [ ] Backup strategy planned
 - [ ] Ports 80 and 443 of the server reachable from the internet (it obtains its own certificate)
@@ -24,9 +23,7 @@ Will prompt you for:
 - PostgreSQL connection details (optional)
 - Slack integration (optional)
 
-It also makes the root access token, which signs you in, and prints it. Google
-sign-in is optional: add its client to `.env` before the first start, or on
-`/admin/config`, under Auth.
+It also makes the root access token, which signs you in, and prints it.
 
 ### Where the settings live
 
@@ -197,7 +194,7 @@ names. A server that ran before you added regions becomes the home
 region.
 
 A server asked for another region's host refuses, with a message that names
-its own once the regions are listed (step 6). A token, too, works only in the region that issued it; used
+its own once the regions are listed (step 5). A token, too, works only in the region that issued it; used
 elsewhere, it is refused with the URL to use instead.
 
 ### 1. DNS
@@ -261,28 +258,7 @@ Each region's server answers on ports 80 and 443 for its own names, as in
 a load balancer in front of a region, send that region's names to it, port 80
 included, since Let's Encrypt checks it there.
 
-### 5. Sign-in providers
-
-A sign-in finishes at the address it started at, so every provider needs a
-callback URL at each region's host, and the home region's needs a second one
-at `app.example.com`:
-
-- Google: add each as an authorized redirect URI,
-  `https://us.app.example.com/api/v1/auth/google/callback`,
-  `https://app.example.com/api/v1/auth/google/callback` and
-  `https://eu.app.example.com/api/v1/auth/google/callback`. One Google client
-  can hold them all.
-- GitHub: add each as a callback URL of the OAuth app, which takes up to ten,
-  with `/api/v1/auth/github/callback`; or create one app per region.
-- A provider added on `/admin/config`: the same addresses, with
-  `/api/v1/auth/oauth2/<id>/callback`.
-
-Each region stores its own settings, so add the provider on each region's
-`/admin/config` too, with the id and secret that region uses. The **Auth** tab
-there shows that region's callback URLs for each provider, both of them in the
-home region.
-
-### 6. List the regions, in every region
+### 5. List the regions, in every region
 
 Start each region's server, then on each region sign in to its admin pages, at
 `https://<region>.app.example.com/admin/login`, with that region's root access
@@ -298,7 +274,7 @@ Until the list is saved and the server restarted, the region's server already
 answers at its own hosts, but it creates no account: only the root
 administrator can sign in, and everyone else's sign-up is refused.
 
-### 7. Check
+### 6. Check
 
 In a private window:
 
@@ -366,10 +342,8 @@ any domain that is not on the internet.
    ```
 
 5. Start each region with `docker compose up -d` from its own directory, and
-   follow steps 5 to 7 above. The browser warns about the certificate until
-   you trust `cert.pem`. Google refuses a callback on a domain that is not on
-   the internet: sign in with GitHub, or with a provider added on
-   `/admin/config`.
+   follow steps 5 and 6 above. The browser warns about the certificate until
+   you trust `cert.pem`.
 
 ### Integrations under regions
 
@@ -703,13 +677,11 @@ Every file is kept at a key that names its workspace and task, or its account an
 }
 ```
 
-**Profile pictures.** When `AGENTRQ_S3_BUCKET` is set, each Google or GitHub sign-in copies the account's picture to `avatars/u-<account id>/<hash>.png` as a 32×32 PNG, and the app shows it from there, through `<AGENTRQ_BASE_URL>/storage/avatars/...` (or under `AGENTRQ_S3_PUBLIC_URL` when set), since a provider's link can stop working. If the copy fails, the sign-in goes ahead with the provider's link.
+**Profile pictures.** When `AGENTRQ_S3_BUCKET` is set, each sign-in through the Sign-in add-on copies the account's picture to `avatars/u-<account id>/<hash>.png` as a 32×32 PNG, and the app shows it from there, through `<AGENTRQ_BASE_URL>/storage/avatars/...` (or under `AGENTRQ_S3_PUBLIC_URL` when set), since a provider's link can stop working. If the copy fails, the sign-in goes ahead with the provider's link.
 
 **Admins.** Whoever signs in to `/admin/login` with the root access token is the superadmin. To let others use the admin pages without that token, open `/admin/admins` as the superadmin, turn on **OIDC Config** with your identity provider's issuer URL, client ID and client secret, and add each person's email under **Admin Users**. Register `<AGENTRQ_BASE_URL>/auth/admin/oidc/callback` with the provider first (in a home region, also the same path at `app.<domain>`; the page lists every address to register). The issuer must publish an OpenID Connect discovery document with a userinfo endpoint, and its userinfo must say `email_verified`: an email it has not verified is refused. Microsoft Entra ID does not send that, so it cannot be used here directly. Only an email on the list can sign in, and deleting an admin signs them out at once and erases their email address, leaving a record with only their id and dates. An admin can do everything the superadmin can, except add or delete admins and change the provider. These settings take effect without a restart, and turning the provider off or replacing it signs out everyone it signed in. Keep the root access token set to a value of your own: it signs the admin sessions, so without one nobody can sign in, the admins who use your provider included. Every admin line of the audit log carries the admin's role (`actor`) and id (`user_id`); the superadmin's id is `00000000001`.
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. The upgrade turns that sign-in on by itself. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
-
-**Sign-in providers.** Besides Google and GitHub, any OAuth2 provider whose userinfo endpoint answers with the OpenID Connect claims (`email`, `email_verified`, `name`, `picture`) can be added on `/admin/config`, under Auth. Its callback URL is `<baseUrl>/api/v1/auth/oauth2/<id>/callback`, and in a home region also the same path at `app.<domain>` ([step 5](#5-sign-in-providers)); and a sign-in whose email the provider has not verified is refused. An icon uploaded for its button is cropped square and resized to a 40×40 PNG, kept under `login-icons/` in the bucket when `AGENTRQ_S3_BUCKET` is set, and in the storage directory otherwise. A new provider shows on the sign-in page once the server restarts.
+**Signing in with Google, GitHub and other providers** is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) from v0.31.0: without it, a server signs in with the root access token only. Upgrading a server whose people signed in with a provider deletes nothing: their accounts and data stay, and their agents and tokens go on working. To sign them in again, run the agentrq-pro image, add a Pro license and set `AGENTRQ_AUTHN_ENABLED=true`. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider is not affected. Tokens MCP clients already hold keep working; connecting a new one takes a sign-in, so for anyone but root it needs the add-on too.
 
 An attachment's upload type is kept only when a browser cannot run it; anything else is stored as `application/octet-stream`.
 

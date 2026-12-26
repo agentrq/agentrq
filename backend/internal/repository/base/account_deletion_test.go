@@ -34,7 +34,6 @@ const (
 // that hold none, with why. A new table fails the test below until it is
 // here or DeleteAccount deletes from it.
 var notTheAccounts = map[string]string{
-	"User":                    "the row kept, with no email, name or picture",
 	"DeletedFile":             "the files still to remove, by storage key; each goes with its file",
 	"FlatAttachment":          "whose an old attachment is: made nobody's, so no row claims the file again",
 	"RevokedWorkspace":        "what refuses a deleted workspace's tokens; ids only",
@@ -81,6 +80,7 @@ func seedAccount(t *testing.T, db *gorm.DB, id int64, tag string) {
 		}
 		mustCreate(t, db, v.Interface())
 	}
+	mustCreate(t, db, &model.User{ID: id, Email: tag, Name: tag})
 }
 
 // tablesCleared splits the core tables by whether one of the two seeded rows
@@ -90,11 +90,7 @@ func tablesCleared(t *testing.T, db *gorm.DB) (cleared, kept []string) {
 	for _, m := range model.Migrated() {
 		var n int64
 		name := reflect.TypeOf(m).Elem().Name()
-		rows := db.Unscoped().Model(m)
-		if name == "User" && storeOf(db) != accounts.Users() {
-			rows = db.Table(addontest.AccountsTable)
-		}
-		if err := rows.Count(&n).Error; err != nil {
+		if err := db.Unscoped().Model(m).Count(&n).Error; err != nil {
 			t.Fatal(err)
 		}
 		if n == 2 || name == "DeletedFile" {
@@ -135,39 +131,25 @@ func deleteWhole(r Repository, id int64, at time.Time) (model.DeletedAccount, er
 
 func userRow(t *testing.T, db *gorm.DB, id int64) (model.User, bool) {
 	t.Helper()
-	if s := storeOf(db); s != accounts.Users() {
-		a, err := s.Get(db, id)
-		if errors.Is(err, ErrNotFound) {
-			a, err = s.Deleted(db, id)
-		}
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			t.Fatal(err)
-		}
-		return accounts.ToModel(a), err == nil
+	a, err := keptAccounts.Get(db, id)
+	if errors.Is(err, ErrNotFound) {
+		a, err = keptAccounts.Deleted(db, id)
 	}
-	var us []model.User
-	if err := db.Unscoped().Where("id = ?", id).Find(&us).Error; err != nil {
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
-	if len(us) == 0 {
-		return model.User{}, false
-	}
-	return us[0], true
+	return accounts.ToModel(a), err == nil
 }
 
 func migrateAll(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	models := model.Migrated()
-	if storeOf(db) != accounts.Users() {
-		models = slices.DeleteFunc(models, func(m any) bool { _, users := m.(*model.User); return users })
-	}
-	if err := db.AutoMigrate(models...); err != nil {
+	if err := db.AutoMigrate(model.Migrated()...); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		seedAccount(t, db, delUser, "a")
 		seedAccount(t, db, delOther, "b")
@@ -191,6 +173,10 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 		}
 		if got := filesLeft(t, r); !slices.Equal(got, []string{"attachments a", "hooks a", "pano a", "skills a"}) {
 			t.Errorf("files to remove: %v", got)
+		}
+		var rows int64
+		if err := db.Table(addontest.AccountsTable).Count(&rows).Error; err != nil || rows != 2 {
+			t.Errorf("%d rows of accounts, %v, want both kept", rows, err)
 		}
 		_, kept := tablesCleared(t, db)
 		for _, name := range kept {
@@ -238,7 +224,7 @@ func TestDeleteAccount_DeletesFromEveryTableButItsOwnRow(t *testing.T) {
 // A fork goes before its parent, its files listed under the parent's id, and
 // a task whose workspace is already gone goes with its rows.
 func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
-	eachStore(t, testDeleteAccount_ForksFilesAndTasksWithNoWorkspace)
+	withKept(t, testDeleteAccount_ForksFilesAndTasksWithNoWorkspace)
 }
 
 func testDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T, in func(*gorm.DB, Repository) Repository) {
@@ -297,7 +283,7 @@ func testDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T, in func(*
 }
 
 func TestClearDeletedAccount_AHookThatRefusesUndoesIt(t *testing.T) {
-	eachStore(t, testClearDeletedAccount_AHookThatRefusesUndoesIt)
+	withKept(t, testClearDeletedAccount_AHookThatRefusesUndoesIt)
 }
 
 func testClearDeletedAccount_AHookThatRefusesUndoesIt(t *testing.T, in func(*gorm.DB, Repository) Repository) {
@@ -333,7 +319,7 @@ func testClearDeletedAccount_AHookThatRefusesUndoesIt(t *testing.T, in func(*gor
 }
 
 // Whichever statement fails, nothing is done and the error comes back.
-func TestDeleteAccount_IsAllOrNothing(t *testing.T) { eachStore(t, testDeleteAccount_IsAllOrNothing) }
+func TestDeleteAccount_IsAllOrNothing(t *testing.T) { withKept(t, testDeleteAccount_IsAllOrNothing) }
 
 func testDeleteAccount_IsAllOrNothing(t *testing.T, in func(*gorm.DB, Repository) Repository) {
 	db, r := crudDB(t)
@@ -379,7 +365,7 @@ func testDeleteAccount_IsAllOrNothing(t *testing.T, in func(*gorm.DB, Repository
 // What a request under way wrote after the deletion goes too; an account
 // that is not deleted is never touched.
 func TestClearDeletedAccount(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		ctx := context.Background()
 		seedAccount(t, db, delUser, "a")
@@ -415,7 +401,7 @@ func TestClearDeletedAccount(t *testing.T) {
 // The accounts deleted lately go by deleted_at alone: one never deleted, whose
 // deleted_at is null, is never among them.
 func TestListAccountsDeletedSince(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		deleted := func(at time.Time) gorm.DeletedAt { return gorm.DeletedAt{Time: at, Valid: true} }
 		mustCreate(t, db,
@@ -431,7 +417,7 @@ func TestListAccountsDeletedSince(t *testing.T) {
 
 // A sign-in under way while the account is deleted must not bring it back.
 func TestUpdateUser_NeverBringsADeletedAccountBack(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		ctx := context.Background()
 		u, err := r.CreateUser(ctx, model.User{ID: 7, Email: "ada@example.com", Name: "Ada"})
@@ -446,30 +432,6 @@ func TestUpdateUser_NeverBringsADeletedAccountBack(t *testing.T) {
 		}
 		if got, _ := userRow(t, db, 7); got.Email != model.DeletedEmail(7) || got.Name != "" || !got.DeletedAt.Valid {
 			t.Errorf("the row after: %+v", got)
-		}
-	})
-}
-
-// A server upgraded from a version without deleted_at keeps its accounts,
-// none of them deleted.
-func TestUsersTableUpgrades(t *testing.T) {
-	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
-		for _, stmt := range []string{
-			"DROP TABLE users",
-			"CREATE TABLE users (id bigint PRIMARY KEY, created_at timestamp, updated_at timestamp, email varchar(255), name varchar(255), picture text)",
-			"CREATE UNIQUE INDEX idx_users_email ON users(email)",
-			"INSERT INTO users (id, email, name) VALUES (1, 'ada@example.com', 'Ada')",
-		} {
-			if err := db.Exec(stmt).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
-		migrateAll(t, db)
-		if u, err := r.SystemGetUser(context.Background(), 1); err != nil || u.Name != "Ada" || u.DeletedAt.Valid {
-			t.Fatalf("after the upgrade: %+v, %v", u, err)
-		}
-		if err := r.DeleteAccount(context.Background(), 1, dbT0); err != nil {
-			t.Errorf("deleting one from before: %v", err)
 		}
 	})
 }
@@ -504,7 +466,7 @@ func TestDeletedFiles(t *testing.T) {
 // An account whose data was never deleted is listed however long ago it was,
 // until it is; one deleted lately is, either way; and one not deleted never.
 func TestListAccountsToClear(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		ctx := context.Background()
 		mustCreate(t, db, &model.User{ID: 5, Email: "active"}, &model.User{ID: 2, Email: "old"}, &model.User{ID: 3, Email: "lately"})
@@ -530,7 +492,7 @@ func TestListAccountsToClear(t *testing.T) {
 // and one whose row still names its address, from a build that kept it, loses
 // it.
 func TestListAccountsToClear_ComesBackToTheOldOnes(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		ctx := context.Background()
 		month, long := dbT0.AddDate(0, 0, -30), gorm.DeletedAt{Time: dbT0.AddDate(-1, 0, 0), Valid: true}
@@ -561,7 +523,7 @@ func TestListAccountsToClear_ComesBackToTheOldOnes(t *testing.T) {
 // must not go without its file: it stays for the next clear, or its file is
 // listed with it.
 func TestClearDeletedAccount_KeepsTheFileOfALateTask(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		if db.Name() != "postgres" {
 			t.Skip("SQLite has one writer")
 		}
@@ -613,7 +575,7 @@ func TestWrittenMeanwhile(t *testing.T) {
 // An agent at work when its account is deleted cannot make the deletion
 // fail: a write refused by a foreign key is tried again, not forever.
 func TestClearDeletedAccount_TriesAgainBehindAWorkingAgent(t *testing.T) {
-	eachStore(t, testClearDeletedAccount_TriesAgainBehindAWorkingAgent)
+	withKept(t, testClearDeletedAccount_TriesAgainBehindAWorkingAgent)
 }
 
 func testClearDeletedAccount_TriesAgainBehindAWorkingAgent(t *testing.T, in func(*gorm.DB, Repository) Repository) {
@@ -644,7 +606,7 @@ func testClearDeletedAccount_TriesAgainBehindAWorkingAgent(t *testing.T, in func
 // The same with a real agent: messages keep landing on the account's tasks
 // while it is deleted, from another connection.
 func TestClearDeletedAccount_WhileAnAgentWrites(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		if db.Name() != "postgres" {
 			t.Skip("SQLite has one writer")
 		}

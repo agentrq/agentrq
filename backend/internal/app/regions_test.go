@@ -98,9 +98,7 @@ func TestRegionsAcrossStarts(t *testing.T) {
 
 			// No accounts yet: the region may still change.
 			cfg = mustStart("eu")
-			if err := cfg.DB.Conn(ctx).Create(&model.User{ID: 11, Email: "a@example.com"}).Error; err != nil {
-				t.Fatal(err)
-			}
+			seedOldUsers(t, cfg.DB.Conn(ctx), model.User{ID: 11, Email: "a@example.com"})
 			cfg.DB.Close(ctx)
 			if _, err := start("us"); !errors.Is(err, regionctrl.ErrChanged) {
 				t.Fatalf("another region with accounts: %v", err)
@@ -175,39 +173,4 @@ func startRegions(t *testing.T, store memoryRegions) regionctrl.Controller {
 		t.Fatal(err)
 	}
 	return c
-}
-
-// Google is offered, and its sign-in started, only when the server has a
-// client for it: without one Google could only refuse the person.
-func TestGoogleSignInNeedsItsClient(t *testing.T) {
-	for clientID, want := range map[string]struct {
-		enabled bool
-		status  int
-	}{"": {false, http.StatusForbidden}, "g-client": {true, http.StatusFound}} {
-		a := newTestApp(t, func(c *Config) {
-			c.Auth.Google.ClientID = clientID
-			c.Auth.RootAccessToken = ""
-		})
-		get := func(path string) *httptest.ResponseRecorder {
-			rec := httptest.NewRecorder()
-			a.server.(http.Handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/api/v1"+path, nil))
-			return rec
-		}
-		var config struct {
-			GoogleLoginEnabled bool `json:"googleLoginEnabled"`
-		}
-		if err := json.Unmarshal(get("/auth/config").Body.Bytes(), &config); err != nil {
-			t.Fatal(err)
-		}
-		if config.GoogleLoginEnabled != want.enabled {
-			t.Errorf("client %q: googleLoginEnabled = %v", clientID, config.GoogleLoginEnabled)
-		}
-		rec := get("/auth/google/login")
-		if rec.Code != want.status {
-			t.Errorf("client %q: sign-in status = %d, want %d", clientID, rec.Code, want.status)
-		}
-		if loc := rec.Header().Get("Location"); (loc != "") != want.enabled || (want.enabled && !strings.Contains(loc, "client_id=g-client")) {
-			t.Errorf("client %q: sign-in sent to %q", clientID, loc)
-		}
-	}
 }

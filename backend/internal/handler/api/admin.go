@@ -305,3 +305,10 @@ func (h *handler) adminLogout() fiber.Handler {
 		return c.JSON(fiber.Map{"status": "ok"})
 	}
 }
+
+// sendError answers with the generic mapping of err.
+func sendError(c fiber.Ctx, err error) error {
+	c.Set(_headerContentType, _mimeJSON)
+	e, status := mapper.FromErrorToHTTPResponse(err)
+	return c.Status(status).Send(e)
+}

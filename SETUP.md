@@ -10,7 +10,6 @@
 | Requirement | Details |
 |---|---|
 | **Docker** | Only runtime dependency. Install from [docs.docker.com/get-docker](https://docs.docker.com/get-docker/) |
-| **Google OAuth2 credentials** | Client ID + Client Secret from [Google Cloud Console](https://console.cloud.google.com/apis/credentials) |
 | **Domain or localhost** | `http://localhost` for local dev; a public domain for production |
 
 ---
@@ -63,16 +62,11 @@ AGENTRQ_AUTH_JWT_SECRET=
 # Up to v0.28.2 it is named AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY.
 # Make one: openssl rand -hex 16
 AGENTRQ_SECRETS_ENCRYPTION_KEY=
-# Root sign-in. Before v0.31.0 it is off unless this is true, and hides the Google
-# button: turn it off at /admin/config, under Auth, once Google works. Newer
-# servers have it on anyway unless an add-on signs people in. Read once.
+# Root sign-in. Images before v0.31.0 leave it off unless this is true; newer ones
+# have it on anyway unless an add-on signs people in. Read once.
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 # Signs in as root and to /admin/login. Make one of your own: openssl rand -hex 24
 AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
-
-# ── Google OAuth2 ────────────────────────────────────────
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=
-AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=
 
 # ── SMTP (optional) ─────────────────────────────────────
 AGENTRQ_SMTP_ENABLED=false
@@ -231,26 +225,11 @@ docker run -d \
 
 ---
 
-## Google OAuth2 Setup
+## Signing In
 
-> **Changing in the next minor release.** Signing in with Google, GitHub and other providers moves to AgentRQ Pro. After it, a server without AgentRQ Pro signs in with the root access token only, to a root account of its own. The upgrade turns that sign-in on by itself. Set a strong AGENTRQ_AUTH_ROOT_ACCESS_TOKEN of your own first: without one nobody can sign in. Accounts and their data stay in the database. To keep everyone signing in, move to AgentRQ Pro before that upgrade. A server that already has AgentRQ Pro turns on its sign-in add-on before that upgrade. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider, MCP sign-in and agents are not affected. A server with a provider set logs this at each start.
+The root access token signs you in.
 
-Optional: the root access token signs you in without it. To add Google:
-
-1. Go to [Google Cloud Console → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials)
-2. Click **+ Create Credentials** → **OAuth 2.0 Client ID**
-3. Application type: **Web application**
-4. Add **Authorized Redirect URI**:
-   - Production: `https://app.your-domain.com/api/v1/auth/google/callback`
-   - With [regions](docs/SETUP_PRODUCTION.md#regions-optional), one for each region, `https://<region>.app.your-domain.com/api/v1/auth/google/callback`, and the production one above as well for the home region, where a sign-in started at `app.your-domain.com` finishes
-   - Local dev: `http://localhost:2026/api/v1/auth/google/callback`
-
-   The Auth tab of `/admin/config` shows the exact callback URL of the server you are signed in to.
-5. Click **Create** — copy the Client ID and Client Secret into your `.env`:
-   - `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID=<Client ID>`
-   - `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET=<Client Secret>`
-
-> Google allows multiple redirect URIs per credential, so you can use the same credential for both local and production.
+**Signing in with Google, GitHub and other providers** is part of [AgentRQ Pro](https://github.com/agentrq/agentrq-pro) from v0.31.0: without it, a server signs in with the root access token only. Upgrading a server whose people signed in with a provider deletes nothing: their accounts and data stay, and their agents and tokens go on working. To sign them in again, run the agentrq-pro image, add a Pro license and set `AGENTRQ_AUTHN_ENABLED=true`. To get AgentRQ Pro, email [hi@agentrq.com](mailto:hi@agentrq.com). The admin sign-in's own provider is not affected. Tokens MCP clients already hold keep working; connecting a new one takes a sign-in, so for anyone but root it needs the add-on too.
 
 ---
 
@@ -404,8 +383,6 @@ docker logs --tail 100 agentrq
 | `AGENTRQ_SECRETS_ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for the secrets the server stores (exactly 32 bytes; [change it with `rekey`](docs/ENCRYPTION_KEY.md)). `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2 |
 | `AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` | No | `false` | Counts only while an add-on signs people in: without one, root sign-in is always on (before v0.31.0 it counts always). After a wrong token its address waits 10 minutes: behind a proxy, set `AGENTRQ_TRUSTED_PROXIES`, or everyone waits. Read at the first start only: after it, change **Root login enabled** at `/admin/config`, under Auth, and restart |
 | `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` | Yes | — | Signs in as root, and to the admin pages. Both stay closed until it is a value of your own, such as one from `openssl rand -hex 24`; an example from a guide does not count |
-| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_ID` | No | — | Google OAuth2 Client ID |
-| `AGENTRQ_ACCOUNTS_OAUTH2_CLI_GOOGLE_CLIENT_SECRET` | No | — | Google OAuth2 Client Secret |
 | `AGENTRQ_SMTP_ENABLED` | No | `false` | Enable email notifications |
 | `AGENTRQ_SMTP_HOST` | If SMTP | — | SMTP server host |
 | `AGENTRQ_SMTP_PORT` | If SMTP | `587` | SMTP server port |

@@ -43,8 +43,8 @@ type (
 		// goes through Vue Router and has no way to learn this on its own, so
 		// the backend has to bake it into the URL it sends.
 		BasePath string
-		// KeptOut is whether the add-on that signs people in keeps an account
-		// out, which is then sent nothing; nil without one.
+		// KeptOut is whether an account is kept from signing in, which is then
+		// sent nothing; nil keeps nobody out.
 		KeptOut func(ctx context.Context, userID int64) bool
 	}
 

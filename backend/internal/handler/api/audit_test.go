@@ -7,13 +7,10 @@ package api
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -22,8 +19,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/audit"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // auditTrail captures zlog for the test and reads back its audit lines.
@@ -129,82 +124,6 @@ func TestAdminLoginFromAnotherSiteIsAudited(t *testing.T) {
 	adminLogin(t, adminApp("s3cret"), "s3cret", map[string]string{"Sec-Fetch-Site": "cross-site"})
 	trail.one(map[string]any{"action": "admin.login", "level": "warn", "outcome": "failure", "reason": "cross_site", "ip": "0.0.0.0", "actor": "sys_superadmin"})
 	trail.never("s3cret")
-}
-
-func TestOAuth2CallbackIsAudited(t *testing.T) {
-	exchanged := func(context.Context, string) (*auth.User, error) {
-		return &auth.User{Sub: "s1", Email: "a@b.com", Name: "Ada Lovelace"}, nil
-	}
-	unverified := func(context.Context, string) (*auth.User, error) {
-		return nil, fmt.Errorf("wrapped: %w", auth.ErrEmailNotVerified)
-	}
-	refused := func(context.Context, string) (*auth.User, error) { return nil, errors.New("bad code") }
-	state := "&state=" + url.QueryEscape(startedHere("oauth2:gitlab")+":/workspaces")
-
-	cases := []struct {
-		name, state, reason string
-		exchange            func(context.Context, string) (*auth.User, error)
-		crudErr             error
-		tokens              *authPathTokens
-	}{
-		{"signed in", state, "", exchanged, nil, &authPathTokens{}},
-		{"a state made for another provider", "&state=" + url.QueryEscape(startedHere("github")+":/"), "state_expired", exchanged, nil, &authPathTokens{}},
-		{"an unverified email", state, "email_unverified", unverified, nil, &authPathTokens{}},
-		{"a code the provider refuses", state, "exchange_failed", refused, nil, &authPathTokens{}},
-		{"no account in this region", state, "no_account_in_region", exchanged, entity.ErrNoAccountInRegion, &authPathTokens{}},
-		{"no room in the license", state, "license_user_limit", exchanged, entity.ErrLicenseUserLimit, &authPathTokens{}},
-		{"a user that cannot be synced", state, "user_sync_failed", exchanged, errors.New("db down"), &authPathTokens{}},
-		{"a session that cannot be signed", state, "token_sign_failed", exchanged, nil, &authPathTokens{tokenErr: errors.New("no key")}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			trail := captureAudit(t)
-			app, _ := oauth2App("", tc.exchange, tc.crudErr, tc.tokens)
-			errPathDo(t, app, http.MethodGet, "/auth/oauth2/gitlab/callback?code=c1"+tc.state, "")
-
-			want := map[string]any{"action": "auth.login", "method": "oauth2", "provider": "gitlab", "outcome": "failure", "reason": tc.reason}
-			if tc.reason == "" {
-				want = map[string]any{"action": "auth.login", "method": "oauth2", "provider": "gitlab", "outcome": "success", "user_id": "00000000007"}
-			}
-			trail.one(want)
-			trail.never("a@b.com", "Ada Lovelace")
-		})
-	}
-}
-
-// The provider callbacks no longer log who signed in by email and name: the
-// audit line names them by id.
-func TestProviderCallbacksAuditByIDAlone(t *testing.T) {
-	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
-	provider := &mockAuthService{exchangeFunc: func(context.Context, string) (*auth.User, error) {
-		return &auth.User{ID: "123", Email: "test@example.com", Name: "Test Person"}, nil
-	}}
-	crudCtrl := &mockCrudController{findOrCreateUserFunc: func(context.Context, entity.FindOrCreateUserRequest) (*entity.FindOrCreateUserResponse, error) {
-		return &entity.FindOrCreateUserResponse{User: entity.User{ID: 1}}, nil
-	}}
-	app := fiber.New()
-	h := &handler{auth: provider, githubAuth: provider, tokenSvc: tokens, crud: crudCtrl, baseURL: "http://localhost:3000"}
-	app.Get("/google/callback", h.googleCallback())
-	app.Get("/github/callback", h.githubCallback())
-
-	for _, method := range []string{"google", "github"} {
-		t.Run(method+" signed in", func(t *testing.T) {
-			trail := captureAudit(t)
-			state, _ := tokens.CreateOAuthStateToken("/", startedHere(method))
-			if _, err := app.Test(withSignInCookie(httptest.NewRequest(http.MethodGet, "/"+method+"/callback?code=c&state="+state, nil))); err != nil {
-				t.Fatal(err)
-			}
-			trail.one(map[string]any{"action": "auth.login", "method": method, "outcome": "success", "user_id": "00000000001"})
-			trail.never("test@example.com", "Test Person")
-		})
-		t.Run(method+" refused", func(t *testing.T) {
-			trail := captureAudit(t)
-			if _, err := app.Test(withSignInCookie(httptest.NewRequest(http.MethodGet, "/"+method+"/callback?code=c&state=forged", nil))); err != nil {
-				t.Fatal(err)
-			}
-			trail.one(map[string]any{"action": "auth.login", "method": method, "outcome": "failure", "reason": "state_expired"})
-		})
-	}
 }
 
 func TestLogoutIsAudited(t *testing.T) {

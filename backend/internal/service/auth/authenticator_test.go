@@ -320,3 +320,57 @@ func TestIdentifyWithoutAnAddOn(t *testing.T) {
 		t.Errorf("identified %+v %v", got, err)
 	}
 }
+
+// With no add-on that signs people in, root's session alone is one, at every
+// question: a session made before is refused like a new one.
+func TestRootAuthenticator(t *testing.T) {
+	tokens := newAuthenticatorTokens()
+	a := NewRootAuthenticator(tokens)
+	session := func(email string) string {
+		t.Helper()
+		token, err := tokens.CreateToken("00000000001", email, "N", "p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	root := Identity{UserID: "00000000001", Email: rootaccount.Email, Name: "N", Picture: "p"}
+	person := Identity{UserID: "00000000003", Email: "a@example.com"}
+
+	if who, err := a.Authenticate(t.Context(), session(rootaccount.Email)); err != nil || who != root {
+		t.Errorf("root: %+v, %v", who, err)
+	}
+	if who, err := a.Authenticate(t.Context(), session("a@example.com")); !errors.Is(err, addon.ErrNotSignedIn) || who != (Identity{}) {
+		t.Errorf("a person: %+v, %v", who, err)
+	}
+	if _, err := a.Authenticate(t.Context(), "not a token"); err == nil {
+		t.Error("let in no session")
+	}
+	if err := a.Recheck(t.Context(), root); err != nil {
+		t.Errorf("root, asked again: %v", err)
+	}
+	if err := a.Recheck(t.Context(), person); !errors.Is(err, addon.ErrNotSignedIn) {
+		t.Errorf("a person, asked again: %v", err)
+	}
+	if who, err := a.Identify(t.Context(), person); !errors.Is(err, addon.ErrNotSignedIn) || who != (Identity{}) {
+		t.Errorf("a person, identified: %+v, %v", who, err)
+	}
+
+	watched := func(who Identity, err error) bool {
+		select {
+		case <-a.Watch(t.Context(), func(context.Context) (Identity, error) { return who, err }):
+			return true
+		default:
+			return false
+		}
+	}
+	if watched(root, nil) {
+		t.Error("root's connection is closed")
+	}
+	if !watched(person, nil) {
+		t.Error("a person's connection stays open")
+	}
+	if !watched(root, errors.New("unread")) {
+		t.Error("a connection of nobody known stays open")
+	}
+}

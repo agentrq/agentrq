@@ -162,7 +162,7 @@ func TestClaimFlatAttachments_Schedules(t *testing.T) {
 // A deleted account's flat files are queued by their record, not by what its
 // rows name, and are then nobody's.
 func TestClearDeletedAccount_RemovesOnlyItsOwnFlatFiles(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		migrateAll(t, db)
 		ctx := context.Background()
 		mustCreate(t, db,
@@ -223,7 +223,7 @@ func TestClaimFlatAttachments_Failures(t *testing.T) {
 // The deletion is undone when the records cannot be read or written, so no
 // account goes with its old files left behind.
 func TestClearDeletedAccount_FlatRecordFailures(t *testing.T) {
-	eachStore(t, testClearDeletedAccount_FlatRecordFailures)
+	withKept(t, testClearDeletedAccount_FlatRecordFailures)
 }
 
 func testClearDeletedAccount_FlatRecordFailures(t *testing.T, in func(*gorm.DB, Repository) Repository) {
@@ -231,10 +231,7 @@ func testClearDeletedAccount_FlatRecordFailures(t *testing.T, in func(*gorm.DB, 
 	for _, op := range []string{"query", "update"} {
 		db := openSharedDB(t, sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")))
 		migrateAll(t, db)
-		if err := db.AutoMigrate(&model.User{}); err != nil {
-			t.Fatal(err)
-		}
-		r := in(db, New(&mockDB{db: db}))
+		r := keptByAddOn(t, db)
 		mustCreate(t, db, &model.User{ID: 10, Email: "a"}, &model.FlatAttachment{ID: "mine", UserID: 10})
 		ctx := context.Background()
 		if err := r.DeleteAccount(ctx, 10, dbT0); err != nil {

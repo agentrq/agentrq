@@ -23,7 +23,10 @@ func TestMigrate(t *testing.T) {
 	if err := Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"tasks", "users", "event_triggers"} {
+	if db.Migrator().HasTable("users") {
+		t.Error("made a users table, which no server makes")
+	}
+	for _, table := range []string{"tasks", "event_triggers"} {
 		if !db.Migrator().HasTable(table) {
 			t.Errorf("no %s table", table)
 		}

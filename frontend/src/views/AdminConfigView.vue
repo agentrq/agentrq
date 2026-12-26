@@ -49,6 +49,18 @@
           </div>
         </div>
 
+        <div v-if="unused" data-test="config-unused-accounts" role="note"
+          class="shrink-0 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
+          <svg class="mt-0.5 w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
+          <div class="min-w-0">
+            <p class="font-bold">{{ unused === 1 ? '1 account other than root is' : `${unused} accounts other than root are` }} kept and not used.</p>
+            <p class="mt-1">
+              Only root can sign in. Nothing is deleted, and their agents and tokens go on working.
+              To bring them back, run the agentrq-pro image, add a Pro license and set <code class="break-all">AGENTRQ_AUTHN_ENABLED=true</code>.
+            </p>
+          </div>
+        </div>
+
         <LoadingState v-if="blocks === null" class="py-8" />
 
         <div v-else-if="blocks.length" class="flex flex-col md:flex-row gap-4 md:gap-8 min-w-0 flex-1 min-h-0">
@@ -120,7 +132,7 @@
                 The MCP servers are at <code class="font-mono font-semibold text-gray-900 dark:text-white">{{ current.env.host || 'mcp.<domain>' }}</code>.
                 That is set by <code class="font-mono">AGENTRQ_MCP_HOST</code> in the server's environment, read at every start, not here.
               </p>
-              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :taken-over="current.takenOver" :enabled-env="current.addon?.enabledEnv" />
+              <AdminConfigFields v-if="current.key !== REGIONS" :fields="drafts[current.key]" :original="current.value" :path="current.key" :enabled-env="current.addon?.enabledEnv" />
               <StickyActions v-if="current.key !== REGIONS || current.env?.current">
                 <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
@@ -266,6 +278,9 @@ const navTabs = computed(() =>
   groups.value.flatMap((g) => g.blocks.map((b) => ({ id: b.key, label: title(b.key), group: g.name, dirty: dirty(b.key) }))),
 )
 
+/** The accounts the server keeps and cannot sign in. */
+const unused = computed(() => blocks.value?.find((b) => b.key === AUTH)?.unusedAccounts ?? 0)
+
 /** Whether the server encrypts with a key anybody can read. */
 const publishedKey = computed(() => blocks.value?.find((b) => b.key === AUTH)?.publishedEncryptionKey === true)
 
@@ -283,7 +298,7 @@ const current = computed(() => {
 const missingRegion = computed(() => (current.value.key === REGIONS ? missingOwnRegion(drafts.regions.list, current.value.env?.current) : ''))
 
 // The web app's address with the config as stored, for the callback URLs
-// sign-in providers need; the page's own origin until the config has loaded.
+// providers need; the page's own origin until the config has loaded.
 // The server works it out, as in a region app.baseUrl has another default, and
 // sends it with each block that decides it.
 const appUrl = ref('')

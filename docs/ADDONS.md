@@ -84,13 +84,6 @@ func init() {
   Add `Adopts` in the release that
   adds the setting: later, one filled in from an env var that has changed since
   can't be told from an admin's, and is kept, as the log says too.
-  In the web app's part, `adminConfig.like` has such a setting edited as the
-  server's own is: `{ 'authn.oauth2Providers': 'auth.oauth2Providers' }`,
-  with its list editor, its callback URLs to copy, and its help where the add-on
-  gives none. `like` borrows only what the server has for its own setting, so an
-  add-on that should keep its editor whatever becomes of that setting describes
-  it itself (see [The config page](#the-config-page)). While the add-on is on,
-  the page no longer says that a provider it adopts moves to AgentRQ Pro.
   A setting dropped also stays in the database for an older
   release: going back to one signs in with what an admin saved, and a change
   made there is adopted at the next upgrade, until the add-on has been on. Only
@@ -138,7 +131,7 @@ func init() {
   - `Mail`, a plain text email to any address, which says whether it went
     (`ErrMailOff` when the server sends none); `MailOn` says whether it does.
   - `Users` and `UserByEmail` (ignoring case), accounts' names, addresses and
-    pictures (a picture an add-on reads from `users` itself is passed through
+    pictures (a picture an add-on reads from a table of accounts itself is passed through
     `storedlink.Read`, `backend/storedlink`, before it is answered); `LockUser`, an account's row held until a transaction ends;
     `Seats`, the license's user limit and the accounts taken. They answer from
     wherever the accounts are kept: read them there, never from the `users`
@@ -293,10 +286,10 @@ func init() {
     transaction alone (another connection would wait for the lock, and the
     start never end), copies `addon.AccountsTable` with every id
     as it is, the deleted accounts too and root's row left out, then drops that
-    table. When the table is not there, they are moved already. The server
-    refuses to start while an add-on keeps the accounts and that table is still
-    there, on a new database too. Once dropped it is never made again: with the
-    add-on off, only root can sign in. In a cluster, stop the other instances
+    table. When the table is not there, they are moved already, or there were
+    none: the server no longer makes it. The server refuses to start while an
+    add-on keeps the accounts and that table is still there. With the add-on
+    off, only root has an account. In a cluster, stop the other instances
     before the start that moves them: one still running reads the table that
     is gone, and fails until it restarts. An add-on that can put the accounts
     back writes root's row too, made when `root_accounts` says, or the next
@@ -421,15 +414,13 @@ adminConfig: {
   `signIn: true`, for one a sign-in finishes at, it is shown at every address
   the server signs people in at, as `Callback URL`; else once, under `label`
   (`Callback URL` unless said).
-- What an add-on describes itself comes before what `like` borrows, path by
-  path.
 
 ### Signing people in
 
-An add-on with `Parts.Authn` takes over signing in with a provider. The
-server's own Google, GitHub and OAuth2 routes are then not registered, and the
-add-on's answer in their place. One add-on may do this, and says so with
-`AddOn.SignsIn`, so an admin cannot turn on a second.
+The server itself signs in root alone, and without a running add-on of this
+kind a session that is not root's is refused everywhere. An add-on with
+`Parts.Authn` signs everyone else in, through routes of its own. One add-on may
+do this, and says so with `AddOn.SignsIn`, so an admin cannot turn on a second.
 
 ```go
 Authn: &addon.Authn{
@@ -490,8 +481,8 @@ func callback(c fiber.Ctx) error {
 - While the add-on is on but does not run, without its license or an add-on it
   needs, only root can sign in, and the login page and the start log say why.
   Everyone else gets a 503, and their session works again once it runs.
-  Workspaces still send their owners push and email notifications. The server's
-  own providers come back when an admin turns the add-on off.
+  Workspaces still send their owners push and email notifications. Turned off,
+  the add-on leaves only root able to sign in, and notified.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and
   `/auth/logout` stay the server's. So does root: it signs in with its token
   while `auth.rootLoginEnabled` is on, and always while no add-on is signing
@@ -513,7 +504,7 @@ off, a page of it shows what an unknown path does, and none of its parts are
 drawn.
 
 `signIn`, `{ offered, component }`, is its place on the login and sign-up
-pages, after the server's own buttons; the root token form and the admins'
+pages, after the login page's own buttons; the root token form and the admins'
 page stay the server's. Nobody is signed in there, so the app cannot tell
 which add-ons are on: `offered(config)` says whether the add-on has a way in,
 from the server's public answer to `GET /api/v1/auth/config`. An add-on can't
@@ -649,8 +640,9 @@ These are for an add-on's tests:
   for a test of the add-on's queries. The test makes the add-on's, and those
   of an add-on it reads. `addontest.CheckAccounts` fails a test where a
   `Parts.Accounts` is not what `addon.Accounts` says, and
-  `addontest.AccountsAddOn` is an add-on that keeps the accounts: turn it on in
-  a `servertest` server to see yours work with the `users` table gone.
+  `addontest.AccountsAddOn` is an add-on that keeps the accounts. Without one
+  there is only root, so turn it on in a `servertest` server that makes any
+  other account.
 - `backend/addon/servertest` starts the whole server in the test, with the
   add-ons it names on, for a test of what the server answers:
 

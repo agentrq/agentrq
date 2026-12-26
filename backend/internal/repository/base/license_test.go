@@ -8,10 +8,19 @@ import (
 	"context"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
+
+// emptyDB is a database with no table.
+func emptyDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	_, db := licenseRepo(t)
+	return db
+}
 
 func licenseRepo(t *testing.T, models ...any) (Repository, *gorm.DB) {
 	t.Helper()
@@ -27,10 +36,10 @@ func licenseRepo(t *testing.T, models ...any) (Repository, *gorm.DB) {
 
 // The parts sign-up counts seats from: the accounts, and which of the
 // addresses an add-on holds seats for (Teams' invitations) have an account.
-func TestLicenseSeatParts(t *testing.T) { eachStore(t, testLicenseSeatParts) }
+func TestLicenseSeatParts(t *testing.T) { withKept(t, testLicenseSeatParts) }
 
 func testLicenseSeatParts(t *testing.T, in func(*gorm.DB, Repository) Repository) {
-	r, db := licenseRepo(t, &model.User{})
+	r, db := licenseRepo(t)
 	r = in(db, r)
 	ctx := context.Background()
 	mustCreate(t, db, &model.User{ID: 11, Email: "Ada@Example.com"}, &model.User{ID: 12, Email: "bo@example.com"})
@@ -48,15 +57,17 @@ func testLicenseSeatParts(t *testing.T, in func(*gorm.DB, Repository) Repository
 
 func TestLicenseSeatPartsPassOnAFailure(t *testing.T) {
 	ctx := context.Background()
-	r, _ := licenseRepo(t)
+	// No table of accounts to read.
+	r := NewWithAccounts(&mockDB{db: emptyDB(t)}, func() addon.Accounts { return keptAccounts })
 	if _, err := r.CountUsers(ctx); err == nil {
-		t.Fatal("CountUsers without a users table")
+		t.Fatal("CountUsers without a table of accounts")
 	}
 	if _, err := r.CountAccountsWithEmails(ctx, []string{"a@example.com"}); err == nil {
-		t.Fatal("no users table")
+		t.Fatal("no table of accounts")
 	}
-	r, db := licenseRepo(t)
-	if err := db.Exec("CREATE TABLE users (id INTEGER PRIMARY KEY)").Error; err != nil {
+	db := emptyDB(t)
+	r = NewWithAccounts(&mockDB{db: db}, func() addon.Accounts { return keptAccounts })
+	if err := db.Exec("CREATE TABLE " + addontest.AccountsTable + " (id INTEGER PRIMARY KEY)").Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.CountAccountsWithEmails(ctx, []string{"a@example.com"}); err == nil {

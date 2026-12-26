@@ -209,7 +209,7 @@ func TestSkillLinks_FailedWrites(t *testing.T) {
 // of the user's that does not hold its skills back: a link to it is
 // converted only then. No agent sees a link not yet converted.
 func TestLinkedSkills_ReadOnlyThroughASharingTeam(t *testing.T) {
-	forEachStore(t, func(t *testing.T, db *gorm.DB, r Repository) {
+	forEachKept(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx := context.Background()
 		seedSkillLinkTeams(t, db)
 		for _, row := range []any{

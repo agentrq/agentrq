@@ -131,7 +131,8 @@ func (h *handler) failAdminSignIn(c fiber.Ctx, reason, code string) error {
 }
 
 // refuseAdminSignIn sends a sign-in back to the admin login page, which shows
-// the message for code: a fixed one, as refuseSignIn's.
+// the message for code: a fixed one, so a crafted link cannot put its own
+// words on the page.
 func (h *handler) refuseAdminSignIn(c fiber.Ctx, code string) error {
 	return c.Redirect().Status(fiber.StatusFound).To(h.basePath + "/admin/login?error=" + code)
 }

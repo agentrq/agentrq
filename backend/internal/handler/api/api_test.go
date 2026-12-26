@@ -29,23 +29,6 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
-type mockAuthService struct {
-	auth.Service
-	exchangeFunc func(ctx context.Context, code string) (*auth.User, error)
-	// callbacks are the callback URLs each call was given, in order.
-	callbacks []string
-}
-
-func (m *mockAuthService) GetAuthURL(state, callbackURL string) string {
-	m.callbacks = append(m.callbacks, callbackURL)
-	return "https://google.com/auth?state=" + state
-}
-
-func (m *mockAuthService) Exchange(ctx context.Context, code, callbackURL string) (*auth.User, error) {
-	m.callbacks = append(m.callbacks, callbackURL)
-	return m.exchangeFunc(ctx, code)
-}
-
 type mockTokenSvc struct {
 	auth.TokenService
 	createTokenFunc    func(userID, email, name, picture string) (string, error)
@@ -117,99 +100,6 @@ func TestSanitizeRedirectURL(t *testing.T) {
 			t.Errorf("sanitizeRedirectURL(%q) = %q, want %q", tt.input, got, tt.want)
 		}
 	}
-}
-
-func TestGoogleCallback_StateJWT(t *testing.T) {
-	// Use a real token service so JWT state round-trips correctly.
-	realTokenSvc := auth.NewTokenService(auth.TokenConfig{APISecret: "test-secret", MCPSecret: "test-secret"})
-
-	app := fiber.New()
-	authSvc := &mockAuthService{}
-	crudCtrl := &mockCrudController{}
-
-	h := &handler{
-		auth:     authSvc,
-		tokenSvc: realTokenSvc,
-		crud:     crudCtrl,
-		baseURL:  "http://localhost:3000",
-	}
-	app.Get("/google/callback", h.googleCallback())
-
-	authSvc.exchangeFunc = func(ctx context.Context, code string) (*auth.User, error) {
-		return &auth.User{ID: "123", Email: "test@example.com", Name: "Test"}, nil
-	}
-	crudCtrl.findOrCreateUserFunc = func(ctx context.Context, req entity.FindOrCreateUserRequest) (*entity.FindOrCreateUserResponse, error) {
-		return &entity.FindOrCreateUserResponse{User: entity.User{ID: 1}}, nil
-	}
-
-	t.Run("Valid JWT state redirects correctly", func(t *testing.T) {
-		state, _ := realTokenSvc.CreateOAuthStateToken("/workspaces", startedHere("google"))
-		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil))
-		resp, _ := app.Test(req)
-		if resp.StatusCode != http.StatusFound {
-			t.Fatalf("expected 302, got %d", resp.StatusCode)
-		}
-		if loc := resp.Header.Get("Location"); loc != "/workspaces" {
-			t.Errorf("expected /workspaces, got %s", loc)
-		}
-	})
-
-	t.Run("A return address a browser reads as another site goes home", func(t *testing.T) {
-		// Signed as the login route would sign it, had the sanitiser let it through.
-		state, _ := realTokenSvc.CreateOAuthStateToken("/\t/evil.com", startedHere("google"))
-		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil))
-		resp, _ := app.Test(req)
-		if resp.StatusCode != http.StatusFound {
-			t.Fatalf("expected 302, got %d", resp.StatusCode)
-		}
-		if loc := resp.Header.Get("Location"); loc != "/" {
-			t.Errorf("expected /, got %q", loc)
-		}
-	})
-
-	t.Run("Forged state is refused, signing nobody in", func(t *testing.T) {
-		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code&state=forged-not-a-jwt", nil))
-		resp, _ := app.Test(req)
-		if resp.StatusCode != http.StatusFound {
-			t.Fatalf("expected 302, got %d", resp.StatusCode)
-		}
-		if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
-			t.Errorf("expected the sign-in page, got %s", loc)
-		}
-		if cookies := strings.Join(resp.Header.Values("Set-Cookie"), "\n"); strings.Contains(cookies, "at=") {
-			t.Errorf("signed in: %q", cookies)
-		}
-	})
-
-	t.Run("Wrong provider state is refused, signing nobody in", func(t *testing.T) {
-		// State signed for github should be rejected by google callback
-		state, _ := realTokenSvc.CreateOAuthStateToken("/workspaces", startedHere("github"))
-		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code&state="+state, nil))
-		resp, _ := app.Test(req)
-		if resp.StatusCode != http.StatusFound {
-			t.Fatalf("expected 302, got %d", resp.StatusCode)
-		}
-		if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
-			t.Errorf("expected the sign-in page, got %s", loc)
-		}
-		if cookies := strings.Join(resp.Header.Values("Set-Cookie"), "\n"); strings.Contains(cookies, "at=") {
-			t.Errorf("signed in: %q", cookies)
-		}
-	})
-
-	t.Run("Missing state is refused, signing nobody in", func(t *testing.T) {
-		req := withSignInCookie(httptest.NewRequest("GET", "/google/callback?code=valid-code", nil))
-		resp, _ := app.Test(req)
-		if resp.StatusCode != http.StatusFound {
-			t.Fatalf("expected 302, got %d", resp.StatusCode)
-		}
-		if loc := resp.Header.Get("Location"); loc != "/login?error=signInExpired" {
-			t.Errorf("expected the sign-in page, got %s", loc)
-		}
-		if cookies := strings.Join(resp.Header.Values("Set-Cookie"), "\n"); strings.Contains(cookies, "at=") {
-			t.Errorf("signed in: %q", cookies)
-		}
-	})
 }
 
 type mockCrudGetWorkspace struct {
@@ -961,6 +851,31 @@ func TestRefreshSession(t *testing.T) {
 
 		if res.StatusCode != http.StatusInternalServerError {
 			t.Errorf("status %d, want 500", res.StatusCode)
+		}
+		if cookies := res.Header.Values("Set-Cookie"); len(cookies) != 0 {
+			t.Errorf("the session cookies were touched: %q", cookies)
+		}
+	})
+
+	t.Run("keeps the session while the add-on that signs people in is not running", func(t *testing.T) {
+		h := &handler{
+			addOnSignInOff: true, // nobody but root can be read
+			tokenSvc: &refreshTokenSvc{
+				validateRefreshFunc: func(string) (*auth.Claims, error) {
+					return &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: "2"}}, nil
+				},
+			},
+			crud: &refreshCrud{
+				findUserByIDFunc: func(context.Context, int64) (entity.User, error) {
+					return entity.User{}, entity.ErrNotFound
+				},
+			},
+		}
+
+		res := post(newApp(h), "a-valid-refresh-token")
+
+		if res.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("status %d, want 503", res.StatusCode)
 		}
 		if cookies := res.Header.Values("Set-Cookie"); len(cookies) != 0 {
 			t.Errorf("the session cookies were touched: %q", cookies)

@@ -53,11 +53,12 @@
         <h1 v-if="signUp" class="mb-6 text-center text-lg font-bold text-gray-900 dark:text-zinc-50 lg:hidden">Create your account</h1>
 
         <div ref="step" class="space-y-4">
-          <div v-if="loadingConfig" class="flex justify-center py-6">
+          <div v-if="loadingConfig" class="flex flex-col items-center gap-3 py-6">
             <svg class="animate-spin h-6 w-6 text-gray-500" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
             </svg>
+            <p v-if="waiting" role="status" class="text-center text-sm text-gray-500 dark:text-zinc-400">{{ SERVER_AWAY }}</p>
           </div>
 
           <p v-if="moveError" role="alert" data-test="move-error" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ moveError }}</p>
@@ -113,7 +114,7 @@
             </p>
 
             <p v-else-if="noSignIn" data-test="no-sign-in" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
-              No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.
+              No way to sign in is set up on this server yet. Its admin sets one up on the Config page.
             </p>
 
             <a v-if="!admin && showGoogle" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
@@ -213,6 +214,7 @@
 
 <script setup>
 import { ref, reactive, computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
+import { SERVER_AWAY, serverIsAway, useServerWait } from '../composables/useServerWait'
 import { useRoute, useRouter } from 'vue-router'
 import { ADMIN_OIDC_LOGIN_URL, API_BASE_URL, BASE_PATH, adminLogin, fetchAdminSignIn } from '../api'
 import { signInOffers } from '../addons'
@@ -250,7 +252,7 @@ const githubLoginEnabled = ref(false)
 const googleLoginEnabled = ref(null)
 // Such a server has its Google button hidden while root login is on.
 const showGoogle = computed(() => googleLoginEnabled.value ?? !rootLoginEnabled.value)
-// Sign-in providers the operator added, each { id, name, iconUrl }.
+// The sign-in add-on's other providers, each { id, name, iconUrl }.
 const oauth2Providers = ref([])
 // Icons that failed to load, such as in the desktop app, show a key instead.
 const brokenIcons = reactive(new Set())
@@ -356,6 +358,16 @@ watch(() => route.fullPath, async () => {
   ;(at('input:checked') ?? at('input') ?? at('a[href*="/auth/"]'))?.focus()
 })
 
+// A server that is restarting is asked again until it answers.
+const { read: whenBack, waiting } = useServerWait()
+
+async function fetchAuthConfig() {
+  const res = await fetch(`${API_BASE_URL}/auth/config`)
+  const away = { status: res.status }
+  if (serverIsAway(away)) throw Object.assign(new Error('the server is away'), away)
+  return res.json()
+}
+
 const rootToken = ref('')
 const loggingIn = ref(false)
 const errorMsg = ref('')
@@ -368,8 +380,8 @@ onMounted(async () => {
     rootClosed.value = signIn?.closed === true
   }
   try {
-    const res = await fetch(`${API_BASE_URL}/auth/config`)
-    const data = await res.json()
+    // The admin pages' token form needs nothing from here, so it never waits.
+    const data = await (props.admin ? fetchAuthConfig() : whenBack(fetchAuthConfig))
     authConfig.value = data
     if (data && typeof data.rootLoginEnabled === 'boolean') {
       rootLoginEnabled.value = data.rootLoginEnabled
@@ -393,6 +405,8 @@ onMounted(async () => {
     pickedRegion.value = hint ?? ''
   } catch (err) {
     console.warn('Failed to fetch auth config:', err)
+    // Unread, offer what every server takes.
+    if (!props.admin) rootLoginEnabled.value = true
   } finally {
     loadingConfig.value = false
   }

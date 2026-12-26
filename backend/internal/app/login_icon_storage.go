@@ -7,11 +7,8 @@ package app
 import (
 	"fmt"
 
-	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
-	"github.com/agentrq/agentrq/backend/storedlink"
 )
 
 // loginIconS3Namespace is the key prefix sign-in providers' icons get in the
@@ -40,15 +37,4 @@ func newLoginIconStorage(c config.Service, localDir, urlBase string) (storage.Se
 		return nil, err
 	}
 	return storage.WithFallback(storage.NewS3Public(client, loginIconS3Namespace, urlBase), local), nil
-}
-
-// newOAuth2Logins signs in with each provider the operator added, which come
-// back to <baseURL>/api/v1/auth/oauth2/<id>/callback.
-func newOAuth2Logins(baseURL string, providers []auth.OAuth2Provider) []handlerapi.OAuth2Login {
-	out := make([]handlerapi.OAuth2Login, len(providers))
-	for i, p := range providers {
-		callback := fmt.Sprintf("%s/api/v1/auth/oauth2/%s/callback", baseURL, p.ID)
-		out[i] = handlerapi.OAuth2Login{ID: p.ID, Name: p.Name, IconURL: storedlink.Read(p.IconURL), Service: auth.NewOAuth2(p, callback)}
-	}
-	return out
 }
