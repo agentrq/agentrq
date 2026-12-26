@@ -531,6 +531,7 @@ func (h *handler) streamableHandler() http.Handler {
 			ctx = entity.WithCallingSupervisor(ctx, id)
 		}
 		ctx = context.WithValue(ctx, auth.CtxKeyMCPClaims, claims)
+		ctx = entity.WithAccountServer(ctx)
 		// Every write a tool makes is audited as the supervisor's agent's.
 		ctx = audit.ContextWithClient(ctx, audit.ClientFromRequest(r, audit.ActorAgent, audit.RequestSourceCoreMCP, userID))
 		if resource == resourceSupervisorReadOnly {

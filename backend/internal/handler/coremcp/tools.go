@@ -8,6 +8,7 @@ import (
 	"context"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -96,6 +97,10 @@ const (
 		"With no action, every tool and its actions; with action set to a tool, like task, its actions; with tool.action, like task.create, that action's payload and an example."
 )
 
+// personNamesHelp is what create and update say of the supervisor's name; the
+// refusal is the server's own sentence.
+const personNamesHelp = "No workspace is given the name supervisor here, or renamed from it. " + string(entity.ErrPersonNamesSupervisor)
+
 func (s *WorkspaceServer) workspaceActions() []mcpevent.ToolAction {
 	return []mcpevent.ToolAction{
 		mcpevent.NewToolAction("list", "List the account's workspaces, and what each one's agent is doing.", s.handleListWorkspaces).
@@ -103,13 +108,14 @@ func (s *WorkspaceServer) workspaceActions() []mcpevent.ToolAction {
 			WithExample(`{"includeArchived": false}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("create", "Create a workspace.", s.handleCreateWorkspace).
-			WithDetails("Check list first for one with the same purpose. A human still has to connect an agent to it, or launch one with machines launchAgent.").
+			WithDetails("Check list first for one with the same purpose. A human still has to connect an agent to it, or launch one with machines launchAgent. " + personNamesHelp).
 			WithExample(`{"name": "release-notes", "description": "Writes the release notes for every tag."}`),
 		mcpevent.NewToolAction("get", "Get a workspace, with its mcpUrl and what its agent is doing.", s.handleGetWorkspace).
 			WithDetails(agentStateHelp).
 			WithExample(`{"id": "0ZzhYQG2qtl"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("update", "Update a workspace: only the fields sent change.", s.handleUpdateWorkspace).
+			WithDetails(personNamesHelp).
 			WithExample(`{"id": "0ZzhYQG2qtl", "description": "Writes and publishes the release notes."}`),
 		mcpevent.NewToolAction("stats", "Get a workspace's statistics over 7 or 30 days.", s.handleGetWorkspaceStats).
 			WithExample(`{"id": "0ZzhYQG2qtl", "range": "7d"}`).
@@ -167,14 +173,14 @@ func (s *WorkspaceServer) eventsActions() []mcpevent.ToolAction {
 			ReadOnly(),
 		s.triggerAction(mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace.", s.handleCreateEventTrigger),
 			mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace, or make an add-on's work in its target.", s.handleCreateTargetEventTrigger)).
-			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; the title only {{EVENT_SUBJECT}}, a hook's one-line subject such as Jira issue ABC-1234. emitEventId chains a second event to the task's completion. A cron schedule is at most hourly." + s.targetsDetails()).
+			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; the title only {{EVENT_SUBJECT}}, a hook's one-line subject such as Jira issue ABC-1234. emitEventId chains a second event to the task's completion. A cron schedule is at most hourly. " + allowAllHelp + s.targetsDetails()).
 			WithExample(`{"eventId": "0kEvt7hQx2M", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "body": "{{EVENT_PAYLOAD}}", "emitEventId": "0kEvt9notes"}`),
 		mcpevent.NewToolAction("getTrigger", "Get an event trigger.", s.handleGetEventTrigger).
 			WithExample(`{"triggerId": "0kTrg3aB9cD"}`).
 			ReadOnly(),
 		s.triggerAction(mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateEventTrigger),
 			mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateTargetEventTrigger)).
-			WithDetails("Every field is written as given, so send the ones to keep as well." + s.targetsDetails()).
+			WithDetails("Every field is written as given, so send the ones to keep as well. " + allowAllHelp + s.targetsDetails()).
 			WithExample(`{"triggerId": "0kTrg3aB9cD", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "body": "{{EVENT_PAYLOAD}}"}`),
 		mcpevent.NewToolAction("deleteTrigger", "Delete an event trigger, leaving its event in place.", s.handleDeleteEventTrigger).
 			WithExample(`{"triggerId": "0kTrg3aB9cD"}`),
@@ -205,7 +211,7 @@ func (s *WorkspaceServer) workflowsActions() []mcpevent.ToolAction {
 			WithExample(`{"workflowId": "0kWfl5mN2pQ"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("createStep", "Add a step: when its event fires, create a task in a workspace.", s.handleCreateWorkflowStep).
-			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; emitEventId hands off to the next step when the task completes.").
+			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; emitEventId hands off to the next step when the task completes. " + allowAllHelp).
 			WithExample(`{"workflowId": "0kWfl5mN2pQ", "eventId": "0kEvt7hQx2M", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "emitEventId": "0kEvt9notes"}`),
 		mcpevent.NewToolAction("deleteStep", "Delete a workflow step.", s.handleDeleteWorkflowStep).
 			WithExample(`{"workflowId": "0kWfl5mN2pQ", "stepId": "0kStp1xY2zA"}`),

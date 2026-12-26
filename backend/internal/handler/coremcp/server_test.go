@@ -144,7 +144,7 @@ func TestServerHandlers_EmitToolCallTelemetry(t *testing.T) {
 			return srv.handleUpdateTaskAllowAll(ctx, nil, UpdateTaskAllowAllParams{WorkspaceID: base62(testWorkspace), TaskID: base62(testTriggerID), AllowAll: true})
 		}},
 		{"updateScheduledTask", testWorkspace, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
-			return srv.handleUpdateScheduledTask(ctx, nil, UpdateScheduledTaskParams{WorkspaceID: base62(testWorkspace), TaskID: base62(testTriggerID), Title: "t"})
+			return srv.handleUpdateScheduledTask(ctx, nil, UpdateScheduledTaskParams{WorkspaceID: base62(testWorkspace), TaskID: base62(testTriggerID), Title: new("t")})
 		}},
 		{"getAttachment", testWorkspace, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
 			return srv.handleGetAttachment(ctx, nil, GetAttachmentParams{WorkspaceID: base62(testWorkspace), AttachmentID: "att1"})

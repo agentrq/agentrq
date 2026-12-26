@@ -221,6 +221,11 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 	if err := c.checkTriggerTarget(ctx, m); err != nil {
 		return nil, err
 	}
+	if m.AllowAllCommands {
+		if err := c.refuseAllowAll(ctx, m.WorkspaceID, uid); err != nil {
+			return nil, err
+		}
+	}
 
 	if req.Title == "" {
 		return nil, fmt.Errorf("title is required")
@@ -305,6 +310,12 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 	// its target.
 	if err := c.checkTriggerTarget(ctx, t); err != nil {
 		return nil, err
+	}
+	// One the person turned on there stays on through an edit of the rest.
+	if t.AllowAllCommands && (!prev.AllowAllCommands || prev.WorkspaceID != t.WorkspaceID) {
+		if err := c.refuseAllowAll(ctx, t.WorkspaceID, uid); err != nil {
+			return nil, err
+		}
 	}
 
 	if t.CronSchedule != "" {

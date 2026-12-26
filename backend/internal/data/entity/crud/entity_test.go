@@ -272,3 +272,13 @@ func TestAccountDeletionErrorSaysItsMessage(t *testing.T) {
 		t.Errorf("says %q", got)
 	}
 }
+
+// Only a request the account-wide server marked is its own.
+func TestByAccountServer(t *testing.T) {
+	if ByAccountServer(context.Background()) {
+		t.Error("an unmarked request counts as the account-wide server's")
+	}
+	if !ByAccountServer(WithCallingSupervisor(WithAccountServer(context.Background()), 42)) {
+		t.Error("a marked request does not count as the account-wide server's")
+	}
+}

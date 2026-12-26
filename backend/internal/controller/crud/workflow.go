@@ -215,6 +215,11 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 	if err := c.checkActionWorkspace(ctx, req.WorkspaceID, uid); err != nil {
 		return nil, err
 	}
+	if req.AllowAllCommands {
+		if err := c.refuseAllowAll(ctx, req.WorkspaceID, uid); err != nil {
+			return nil, err
+		}
+	}
 
 	if req.Title == "" {
 		return nil, fmt.Errorf("title is required")
@@ -255,7 +260,7 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 		return nil, err
 	}
 	auditOwnedWrite(ctx, audit.AccountWorkflowStepCreate, uid).Str("workflow_step_id", monoflake.ID(created.ID).String()).
-		Str("workflow_id", monoflake.ID(req.WorkflowID).String()).Msg("workflow step created")
+		Str("workflow_id", monoflake.ID(req.WorkflowID).String()).Bool("allow_all", created.AllowAllCommands).Msg("workflow step created")
 	return &entity.CreateWorkflowStepResponse{WorkflowStep: modelMapper.FromWorkflowStepModelToWorkflowStepEntity(created)}, nil
 }
 
