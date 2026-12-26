@@ -148,15 +148,12 @@ func TestAnAccountsLifeInEachStore(t *testing.T) {
 // answers their ids.
 func oldUsers(t *testing.T, db *gorm.DB, emails ...string) []int64 {
 	t.Helper()
-	if err := db.AutoMigrate(&model.User{}); err != nil {
-		t.Fatal(err)
-	}
 	var ids []int64
 	for i, email := range emails {
 		id := int64(5_001 + i)
 		ids = append(ids, id)
-		if err := errors.Join(db.Create(&model.User{ID: id, Email: email, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error,
-			db.Create(&model.Workspace{ID: id + 100, UserID: id, Name: model.SupervisorWorkspaceName}).Error); err != nil {
+		seedOldUsers(t, db, model.User{ID: id, Email: email, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+		if err := db.Create(&model.Workspace{ID: id + 100, UserID: id, Name: model.SupervisorWorkspaceName}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -350,7 +347,14 @@ func TestAStartWithTwoAccountStoresStops(t *testing.T) {
 			Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{Accounts: addontest.Accounts{}}, nil }}
 	}
 	withAddOns(t, keeps("one"), keeps("two"))
-	if _, err := New(testConfig(t, overlaid(t, map[string]string{"one": "enabled: true\n"}))); !errors.Is(err, accounts.ErrNotMoved) {
+	old := testConfig(t, overlaid(t, map[string]string{"one": "enabled: true\n"}))
+	db, err := openMigratedDatabase(old.ConfigSvc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedOldUsers(t, db.Conn(context.Background()), model.User{ID: 5, Email: "a@example.com"})
+	db.Close(context.Background())
+	if _, err := New(old); !errors.Is(err, accounts.ErrNotMoved) {
 		t.Errorf("beside the users table: %v, want ErrNotMoved", err)
 	}
 	both := overlaid(t, map[string]string{"one": "enabled: true\n", "two": "enabled: true\n"})
@@ -516,6 +520,10 @@ func TestAStartThatCannotFindTheAccountsStops(t *testing.T) {
 			t.Errorf("migrating, with no %s: %v", failing, err)
 		}
 	}
+	// And where an add-on would keep them, before it does.
+	withAddOns(t, addon.AddOn{Name: "one", Block: "one", Defaults: []byte("enabled: false\n"),
+		Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{Accounts: addontest.Accounts{}}, nil }})
+	overlaid(t, map[string]string{"one": "enabled: true\n"})(&cfg)
 	failing = "find"
 	cfg.DB = db
 	if _, err := New(cfg); !errors.Is(err, boom) || !strings.HasPrefix(err.Error(), "accounts: ") {

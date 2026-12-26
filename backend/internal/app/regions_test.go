@@ -98,9 +98,7 @@ func TestRegionsAcrossStarts(t *testing.T) {
 
 			// No accounts yet: the region may still change.
 			cfg = mustStart("eu")
-			if err := cfg.DB.Conn(ctx).Create(&model.User{ID: 11, Email: "a@example.com"}).Error; err != nil {
-				t.Fatal(err)
-			}
+			seedOldUsers(t, cfg.DB.Conn(ctx), model.User{ID: 11, Email: "a@example.com"})
 			cfg.DB.Close(ctx)
 			if _, err := start("us"); !errors.Is(err, regionctrl.ErrChanged) {
 				t.Fatalf("another region with accounts: %v", err)

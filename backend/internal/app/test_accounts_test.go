@@ -7,8 +7,11 @@ package app
 import (
 	"testing"
 
+	"gorm.io/gorm"
+
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
@@ -22,6 +25,20 @@ func keepingAccounts(t *testing.T) func(*Config) {
 	t.Helper()
 	withAddOns(t, append(addon.Registered(), addontest.AccountsAddOn())...)
 	return overlaid(t, map[string]string{"addontest": "enabled: true\n"})
+}
+
+// seedOldUsers puts accounts in the users table an earlier release kept them
+// in, which a server of its own never makes.
+func seedOldUsers(t *testing.T, db *gorm.DB, users ...model.User) {
+	t.Helper()
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range users {
+		if err := db.Create(&users[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // testRepo is a repository of the test's own on such a server's database.

@@ -25,15 +25,15 @@ import (
 // A server that cannot read who was deleted does not start: it would take
 // their tokens. The row here says it was made at a time no read understands.
 func TestAServerThatCannotReadTheDeletedAccountsDoesNotStart(t *testing.T) {
-	cfg := testConfig(t)
+	cfg := testConfig(t, keepingAccounts(t))
 	db, err := gorm.Open(sqlite.Open(filepath.Join(cfg.Storage.StorageDir, "agentrq.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("CREATE TABLE users (id bigint, email varchar(255), name varchar(255), picture text, created_at datetime, updated_at datetime, deleted_at datetime, PRIMARY KEY (id))").Error; err != nil {
+	if err := (addontest.Accounts{}).Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("INSERT INTO users (id, email, created_at, deleted_at) VALUES (5, 'x', 'unreadable', ?)", time.Now().UTC()).Error; err != nil {
+	if err := db.Exec("INSERT INTO "+addontest.AccountsTable+" (id, email, created_at, deleted_at) VALUES (5, 'x', 'unreadable', ?)", time.Now().UTC()).Error; err != nil {
 		t.Fatal(err)
 	}
 	if sqlDB, err := db.DB(); err == nil {

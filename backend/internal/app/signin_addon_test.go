@@ -120,7 +120,8 @@ func signingIn(t *testing.T) func(*Config) {
 // admin's config page say how many there are, and their rows and work stay for
 // the add-ons to take.
 func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
-	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", "let-root-in")
+	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", testRootToken)
+	t.Setenv(newKeyEnv, testTokenKey)
 	p := &provider{}
 	cfg := testConfig(t)
 	cfg.InTest = true // or a start replaces the logger the test reads
@@ -130,6 +131,13 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 		withAddOns(t, linked...)
 		cfg := cfg
 		configure(&cfg)
+		// The admin's config page is there only with the config stored.
+		stored, err := Load(cfg.ConfigSvc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stored.DB.Close(context.Background())
+		cfg.AppConfig = stored.AppConfig
 		a, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -146,24 +154,22 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 	plain := func(*Config) {}
 	rootIn := func(a *App) {
 		t.Helper()
-		if rec := asRequest(a, http.MethodPost, "/api/v1/auth/root/login", `{"rootToken":"let-root-in"}`, nil); rec.Code != http.StatusOK {
+		if rec := asRequest(a, http.MethodPost, "/api/v1/auth/root/login", `{"rootToken":"`+testRootToken+`"}`, nil); rec.Code != http.StatusOK {
 			t.Fatalf("root sign-in = %d %s", rec.Code, rec.Body)
 		}
 	}
 	// The count the admin's config page is sent, on the auth block.
 	onAdminPage := func(a *App) int64 {
 		t.Helper()
-		rec := asRequest(a, http.MethodGet, "/admin/v1/configurations", "", func(r *http.Request) {
-			r.Header.Set("Authorization", "Bearer let-root-in")
-		})
+		code, body := adminGet(t, a, "/admin/v1/configurations")
 		var list struct {
 			Configurations []struct {
 				Key            string
 				UnusedAccounts int64
 			}
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &list); rec.Code != http.StatusOK || err != nil {
-			t.Fatalf("the admin's config: %d %s", rec.Code, rec.Body)
+		if err := json.Unmarshal([]byte(body), &list); code != http.StatusOK || err != nil {
+			t.Fatalf("the admin's config: %d %s", code, body)
 		}
 		var n int64
 		for _, c := range list.Configurations {
