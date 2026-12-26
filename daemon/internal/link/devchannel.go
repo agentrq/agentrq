@@ -26,7 +26,9 @@ var (
 // the only channel it lists is the one agentrqd passed (#1446). Claude Code
 // asks on every start and nothing pre-accepts it, so an unattended session —
 // launched, restored or a fork's — would never reach its first task. Any other
-// channel list, or no warning within wait, is left for a person.
+// channel list, or no warning within wait, is left for a person. The wait
+// starts over while another question is open: "Trust this folder?" comes first,
+// and a person may take longer than that to answer it.
 //
 // A press is checked rather than trusted: one that lands before Claude Code
 // reads its input is lost, so Enter is pressed again while the warning stays.
@@ -56,6 +58,9 @@ func (l *Link) confirmDevChannel(sess *supervisor.Session, screen *stream.Screen
 				"session", sess.ID, "channel", want)
 			return
 		case !ok:
+			if screen.Asking() {
+				deadline.Reset(wait)
+			}
 			continue
 		case len(channels) != 1 || channels[0] != want:
 			l.Log.Warn("left Claude Code's development-channels warning for a person: it lists channels agentrqd did not pass",

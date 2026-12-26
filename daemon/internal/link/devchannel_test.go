@@ -163,6 +163,38 @@ func TestWatchingForTheDevChannelWarningStops(t *testing.T) {
 	}
 }
 
+// "Trust this folder?" comes before the warning, and may be answered long after
+// the wait would have run out.
+func TestTheDevChannelWarningIsWaitedForBehindAnotherQuestion(t *testing.T) {
+	var logged syncBuffer
+	h := start(t, newBackend(t), logTo(&logged))
+	sess := restoreClaudeCode(t, h, "agentrq-workspace")
+
+	screen := stream.NewScreen(100, 30)
+	show := func(out []byte) {
+		t.Helper()
+		if _, err := screen.Write(append([]byte("\x1b[2J\x1b[H"), out...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	show([]byte("Trust this folder?\r\n\r\n❯ No, exit\r\n  Yes, I trust this folder\r\n\r\nenter to confirm · esc to cancel"))
+	const wait = 200 * time.Millisecond
+	done := make(chan struct{})
+	go func() { defer close(done); h.link.confirmDevChannel(sess, screen, wait) }()
+
+	time.Sleep(3 * wait)
+	if got := h.tty.written(); len(got) != 0 {
+		t.Fatalf("typed %q at a question that is the person's", got)
+	}
+	show(devChannelPrompt(t))
+	waitFor(t, func() bool { return len(h.tty.written()) > 0 }, "the warning was never confirmed")
+	show(nil)
+	<-done
+	if !strings.Contains(logged.String(), "confirmed") {
+		t.Errorf("the confirmation was not logged: %s", logged.String())
+	}
+}
+
 // Only Claude Code is started with a development channel.
 func TestAGatewayIsNotWatchedForTheDevChannelWarning(t *testing.T) {
 	h := start(t, newBackend(t))

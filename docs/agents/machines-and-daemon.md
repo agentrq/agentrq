@@ -348,6 +348,8 @@ Claude Code asks on every `--dangerously-load-development-channels` start and no
 
 It reads the daemon's own `stream.Screen`, not the viewer's terminal, so a prompt can look right in the browser and be garbled there. vt10x ignores a CSI sequence's private marker (`ESC[?u` restored the cursor): keep `dropPrivateLocked` in front of it.
 
+Match what a phone-sized terminal still shows: there the title has scrolled off and the choice wraps. "Trust this folder?" comes first and its choices have no numbers, so `Asking` also reads "Enter to confirm"; without it the watch ends before a late answer.
+
 ## A machine is the only way the UI sets up an agent
 
 A machine is the account's, so it is enrolled on the machines page and nowhere else; a workspace has no Setup tab, and its own page offers only starting its agent, or a link to the machines page when there is no machine. No `.mcp.json`, permissions or gateway commands to copy: agents connected by hand over MCP are being retired, so add no setup or config for them.
