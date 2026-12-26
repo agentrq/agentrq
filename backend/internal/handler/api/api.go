@@ -249,7 +249,7 @@ func New(p Params) (Handler, error) {
 		cookieSecure:     p.CookieSecure,
 		basePath:         p.BasePath,
 		rootLoginEnabled: p.RootLoginEnabled,
-		rootToken:        p.RootToken,
+		rootToken:        ownRootToken(p.RootToken),
 		redirectDomains:  withOwnHosts(p.RedirectDomains, p.Deployment),
 		router:           p.Router,
 		slackCtrl:        p.SlackCtrl,
@@ -545,6 +545,11 @@ func (h *handler) renewSession(c fiber.Ctx) error {
 		h.clearSession(c)
 		return addon.ErrNotSignedIn
 	}
+	// Closed root sign-in is closed to a session from before it, too.
+	if h.rootToken == "" && rootaccount.IsEmail(user.Email) {
+		h.clearSession(c)
+		return addon.ErrNotSignedIn
+	}
 
 	userID := monoflake.ID(user.ID).String()
 	// A session is not renewed for a person kept out. Only a clear refusal ends
@@ -691,8 +696,8 @@ func (h *handler) authConfig() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		regions := h.currentRegions()
 		page := h.loginPage(c.Context())
-		return c.JSON(fiber.Map{
-			"rootLoginEnabled":   h.rootLoginEnabled,
+		out := fiber.Map{
+			"rootLoginEnabled":   h.rootLoginEnabled && h.rootToken != "",
 			"githubLoginEnabled": page.GitHub,
 			"googleLoginEnabled": page.Google,
 			"oauth2Providers":    oauth2LoginViews(page.Providers),
@@ -705,7 +710,12 @@ func (h *handler) authConfig() fiber.Handler {
 			// The regions there are, and this server's own: [] and "" with none.
 			"regions": mapper.FromRegionEntitiesToViews(regions.List, h.deployment.RegionAppURL),
 			"region":  regions.Current,
-		})
+		}
+		// The page then says so in place of the form.
+		if h.rootLoginEnabled && h.rootToken == "" {
+			out["rootLoginClosed"] = true
+		}
+		return c.JSON(out)
 	}
 }
 

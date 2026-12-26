@@ -244,6 +244,22 @@ describe('the login page', () => {
     expect(el.querySelector('[role=alert]')).toBeNull()
   })
 
+  it('says what the operator has to set in place of the root token form, and keeps the other ways to sign in', async () => {
+    const config = { rootLoginEnabled: false, rootLoginClosed: true, githubLoginEnabled: false }
+    const only = await mount({ config: { ...config, googleLoginEnabled: false } })
+    const closed = "Root sign-in is closed until this server's operator sets AGENTRQ_AUTH_ROOT_ACCESS_TOKEN to a value of their own, such as one made with openssl rand -hex 24."
+    expect(only.querySelector('[data-test="root-closed"]').textContent.trim()).toBe(closed)
+    expect(only.querySelector('form')).toBeNull()
+    expect(only.querySelector('[data-test="no-sign-in"]')).toBeNull()
+
+    const google = await mount({ config: { ...config, googleLoginEnabled: true } })
+    expect(google.querySelector('a[href*="/auth/google/login"]')).not.toBeNull()
+    expect(google.textContent).toContain(closed)
+
+    const open = await mount({ config: { rootLoginEnabled: true } })
+    expect(open.querySelector('[data-test="root-closed"]')).toBeNull()
+  })
+
   it('says how long to wait once root sign-in has no tries left', async () => {
     const el = await mount({
       config: { rootLoginEnabled: true },

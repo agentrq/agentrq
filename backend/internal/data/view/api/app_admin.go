@@ -58,6 +58,8 @@ type (
 	AdminAuthConfig struct {
 		// OIDC is null while sign-in with it is off.
 		OIDC *AdminOIDCButton `json:"oidc"`
+		// Closed is set only while the server has no usable root access token.
+		Closed bool `json:"closed,omitempty"`
 	}
 
 	AdminOIDCButton struct {

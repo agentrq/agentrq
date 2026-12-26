@@ -338,11 +338,11 @@ func TestFenceWhenBeatsFail(t *testing.T) {
 func TestCleanupDeletesOnlyStaleRows(t *testing.T) {
 	dsn := freshPostgres(t)
 	timings := handMembers()
-	timings.Stale = 2 * time.Second
+	timings.Stale = 30 * time.Minute
 	a := newMember(t, dsn, "a", timings)
 	db := a.pool.DB
 	if _, err := db.Exec(`INSERT INTO cluster_instances (instance_id, upstream_addr, internal_addr, started_at, last_seen) VALUES
-('stale', 's:1', 's:2', now() - interval '1 hour', now() - interval '3 seconds'),
+('stale', 's:1', 's:2', now() - interval '1 hour', now() - interval '1 hour'),
 ('quiet', 'q:1', 'q:2', now() - interval '1 hour', now() - interval '1 second')`); err != nil {
 		t.Fatal(err)
 	}
@@ -644,10 +644,13 @@ func TestDrainStopsAtItsContext(t *testing.T) {
 // instance gone.
 func TestRefuseALiveInstanceWithTheSameID(t *testing.T) {
 	dsn := freshPostgres(t)
-	live := startMember(t, dsn, "x1", fastMembers)
+	// x1 counts as live however long a busy machine keeps its loop from beating.
+	patient := fastMembers
+	patient.Live = time.Minute
+	live := startMember(t, dsn, "x1", patient)
 	waitMembers(t, 5*time.Second, "x1 beats", live.started.Load)
 	start := func(self entity.ClusterMember) error {
-		ms, err := join(context.Background(), membersPool(t, dsn), self, fastMembers, newFakeMetrics())
+		ms, err := join(context.Background(), membersPool(t, dsn), self, patient, newFakeMetrics())
 		if ms != nil {
 			ms.watchdog.Stop()
 		}

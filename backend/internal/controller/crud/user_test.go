@@ -6,7 +6,9 @@ package crud
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_avatar "github.com/agentrq/agentrq/backend/internal/service/mocks/avatar"
+	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
@@ -286,6 +289,24 @@ func TestFindOrCreateUser_Avatars(t *testing.T) {
 		resp, err := e.controller.FindOrCreateUser(context.Background(), req)
 		if err != nil || resp.User.Picture != req.Picture {
 			t.Fatalf("FindOrCreateUser returned %+v, %v, want the provider's picture", resp, err)
+		}
+	})
+
+	t.Run("an account that is not made leaves no copy", func(t *testing.T) {
+		e, avatars := newAvatarTestController(t)
+		gone := &deletes{}
+		e.controller.(*controller).avatarStorage = gone
+		copied, full := "https://cdn.example/"+storage.AvatarPrefix(testUserID)+"0123456789abcdef.png", errors.New("disk full")
+		e.repo.EXPECT().FindUserByEmail(gomock.Any(), req.Email).Return(model.User{}, base.ErrNotFound)
+		e.idgen.EXPECT().NextID().Return(testUserID)
+		avatars.EXPECT().Mirror(gomock.Any(), testUserID, req.Picture, "").Return(copied, nil)
+		e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).Return(model.User{}, full)
+
+		if _, err := e.controller.FindOrCreateUser(context.Background(), req); !errors.Is(err, full) {
+			t.Fatalf("err = %v", err)
+		}
+		if want := []string{storage.AvatarPrefix(testUserID) + "0123456789abcdef.png"}; !slices.Equal(gone.keys, want) {
+			t.Errorf("removed %v, want %v", gone.keys, want)
 		}
 	})
 

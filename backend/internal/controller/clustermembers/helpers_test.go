@@ -37,10 +37,8 @@ var fastMembers = Timings{
 	Stale:      time.Minute,
 }
 
-// handMembers are fastMembers for a member a test drives by hand, with no
-// loop to keep it: Tick limits each call, and three of them how long the
-// lock's session may sit idle, and Live how old a beat may be. The loops'
-// values are shorter than a busy machine takes between two of a test's steps.
+// handMembers are fastMembers for a member driven by hand: a busy machine
+// takes longer between two steps than the loops' Tick and Live allow.
 func handMembers() Timings {
 	t := fastMembers
 	t.Tick, t.Live = 10*time.Second, time.Minute

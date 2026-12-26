@@ -67,6 +67,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
 	handlermcp "github.com/agentrq/agentrq/backend/internal/handler/mcp"
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	appadminsrepo "github.com/agentrq/agentrq/backend/internal/repository/appadmins"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
@@ -406,7 +407,12 @@ func New(cfg Config) (*App, error) {
 	if lease != nil {
 		ids = lease.Mint(ids)
 	}
-	repo := base.New(db)
+	// Where the accounts are kept: an add-on's own store once it is built.
+	kept := &accounts.Current{}
+	if err := chooseAccounts(appCtx, db, kept, nil); err != nil {
+		return nil, err
+	}
+	repo := base.NewWithAccounts(db, kept.Store)
 	taskAgentCtrl, err := startTaskAgents(appCtx, repo)
 	if err != nil {
 		return nil, err
@@ -504,10 +510,8 @@ func New(cfg Config) (*App, error) {
 		clusterStats = newClusterMetrics(metricsRegisterer)
 		clusterNodeLeaseMetrics(clusterStats, lease)
 	}
-	deletedAccounts, err := newDeletedAccounts(appCtx, repo)
-	if err != nil {
-		return nil, err
-	}
+	// Read once the add-ons are built, before anything asks.
+	deletedAccounts := deletedaccounts.New(deletedaccounts.Params{Repository: repo})
 	accountIDs, err := accountids.Load(appCtx, repo)
 	if err != nil {
 		return nil, fmt.Errorf("account ids: %w", err)
@@ -543,17 +547,29 @@ func New(cfg Config) (*App, error) {
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
 		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey,
-		authn: auth.NewAuthenticator(tokenSvc),
+		accounts: kept.Store,
+		authn:    auth.NewAuthenticator(tokenSvc),
 	}
 	addOns, addOnsOff, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
 	if err != nil {
 		return nil, err
 	}
 	addOnsBuilt(cfg.AppConfig, addOnsOff)
+	if err := chooseAccounts(appCtx, db, kept, addOnAccounts(addOns)); err != nil {
+		return nil, err
+	}
+	if err := deletedAccounts.Load(appCtx); err != nil {
+		return nil, fmt.Errorf("deleted accounts: %w", err)
+	}
 	// One check of a session for every reader of its cookie.
-	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns)
+	moved := kept.Store() != accounts.Users()
+	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, moved)
 	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)
+	if !signInOff {
+		warnOnlyRoot(kept.Store())
+	}
 	warnSignInMoves(cfg, addOns)
+	warnRootToken(cfg)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
 	teamSkillFiles, err := addOnSvc.files(teamsFiles)

@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 )
 
@@ -63,9 +64,9 @@ func (r *repository) Record(ctx context.Context, id string) error {
 }
 
 func (r *repository) HasAccounts(ctx context.Context) (bool, error) {
-	var ids []int64
-	if err := r.db.Conn(ctx).Model(&model.User{}).Limit(1).Pluck("id", &ids).Error; err != nil {
+	has, err := accounts.Any(r.db.Conn(ctx))
+	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrAccounts, err)
 	}
-	return len(ids) > 0, nil
+	return has, nil
 }

@@ -174,6 +174,15 @@ func (h *handler) adminCookiePath() string {
 	return h.basePath + "/admin/v1"
 }
 
+// ownRootToken is the root access token, or empty when it is not the operator's
+// own: everything it opens or signs is then closed, as with none set.
+func ownRootToken(token string) string {
+	if security.UsableRootToken(token) {
+		return token
+	}
+	return ""
+}
+
 // adminKey signs admin tokens. Derived from the root access token rather than
 // the JWT secrets, so a user token can never verify as an admin one, and
 // rotating the root token ends every admin session. Stateless, so any

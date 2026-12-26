@@ -61,7 +61,7 @@ func (h *handler) adminAuthConfig() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
 		if h.rootToken == "" {
-			return c.Send(mapper.FromAdminOIDCEntityToAuthConfigHTTPResponse(nil))
+			return c.Send(mapper.AdminSignInClosedHTTPResponse())
 		}
 		oidc, err := h.appAdmins.OIDC(c.Context())
 		if err != nil {
