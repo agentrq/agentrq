@@ -1584,33 +1584,57 @@ func TestAnAnnounceOnItsWayAtAStop(t *testing.T) {
 }
 
 // A browser that shares nothing else closes the socket as it stops a site. A
-// store that fails then, and not for long, does not leave the site shared.
+// store that fails then, and not for long, does not leave the site shared. One
+// that is back and shares the site again keeps it.
 func TestAFailedStopHoldsWithoutTheBrowser(t *testing.T) {
 	const origin = "https://site.example.com"
-	store := newMemStore()
-	r := newRig(t, store, func(h *Handler) { h.stopWait = 10 * time.Second })
-	ws, _ := r.dial(t)
-	listedIn(t, ws, announce(origin, wsID), origin, wsID)
-	fail := func(on bool) {
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		store.fail["Delete"] = on
+	for name, back := range map[string]bool{"gone": false, "back": true} {
+		t.Run(name, func(t *testing.T) {
+			store := newMemStore()
+			r := newRig(t, store, func(h *Handler) { h.stopWait = time.Second })
+			ws, _ := r.dial(t)
+			listedIn(t, ws, announce(origin, wsID), origin, wsID)
+			fail := func(on bool) {
+				store.mu.Lock()
+				defer store.mu.Unlock()
+				store.fail["Delete"] = on
+			}
+			fail(true)
+			send(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
+			if f := next(t, ws); f.Type != FrameRefused {
+				t.Fatalf("got %+v", f)
+			}
+			ws.Close()
+			eventually(t, func() bool { return !r.hub.Online(testUser, "b1") })
+			if back {
+				ws, _ = r.dial(t)
+				listedIn(t, ws, announce(origin, wsID), origin, wsID)
+				fail(false)
+				time.Sleep(200 * time.Millisecond) // several tries
+				quiet(t, ws, Frame{Type: FramePing})
+				if _, ok := store.get(origin); !ok {
+					t.Fatal("the share made again was ended")
+				}
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+			if _, ok := store.get(origin); !ok {
+				t.Fatal("ended while the store fails")
+			}
+			fail(false)
+			eventually(t, func() bool { _, ok := store.get(origin); return !ok })
+		})
 	}
-	fail(true)
-	send(t, ws, Frame{Type: FrameWithdraw, Origin: origin})
-	ws.Close()
-	time.Sleep(50 * time.Millisecond)
-	if _, ok := store.get(origin); !ok {
-		t.Fatal("ended while the store fails")
-	}
-	fail(false)
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, ok := store.get(origin); !ok {
-			return
-		}
-		if time.Now().After(end) {
-			t.Fatal("the stopped site was left shared")
-		}
+}
+
+// An earlier stop says nothing of what is withdrawn now.
+func TestAnOldStopNamesNoShare(t *testing.T) {
+	const origin = "https://site.example.com"
+	s := newSocket(&Handler{Hub: NewHub("instance-a", nil), Store: newMemStore(), announceWait: time.Hour}, nil, &wsConn{closed: true}, testUser, "b1")
+	s.withdrawn[origin] = past{time.Now().Add(-2 * time.Hour), wsID}
+	s.handle(t.Context(), Frame{Type: FrameWithdraw, Origin: origin})
+	if got := s.withdrawn[origin].workspaceID; got != "" {
+		t.Errorf("withdrawn from %q", got)
 	}
 }
 

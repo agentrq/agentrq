@@ -91,7 +91,8 @@ type Handler struct {
 	announceWait time.Duration
 	// listWait is how long a browser may take to read a list and withdraw.
 	listWait time.Duration
-	// stopWait is how long a stop that fails is tried again at once.
+	// stopWait is how long a stop that failed is tried again once the browser
+	// has gone.
 	stopWait time.Duration
 }
 
@@ -180,16 +181,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if old := h.Hub.Add(userID, browserID, conn); old != nil {
 		_ = old.Close()
 	}
+	s := newSocket(h, r, conn, userID, browserID)
 	defer func() {
 		h.Hub.Remove(userID, browserID, conn)
 		_ = conn.Close()
+		s.finish()
 	}()
 
 	// Outlives the request's context, which ends when ServeHTTP would.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	s := newSocket(h, r, conn, userID, browserID)
 	if err := s.greet(ctx); err != nil {
 		// An empty list would make the extension forget its shares.
 		log.Warn().Err(err).Int64("user_id", userID).Msg("[sitetools] shares")
@@ -282,6 +284,9 @@ type socket struct {
 	// of them on connecting, or stopped and could not be ended, under mu. The
 	// Store leaves those it never had.
 	unclaimed map[string]bool
+	// stops are the origins of unclaimed that the person stopped on this
+	// socket, under mu.
+	stops map[string]bool
 	// greeted is the instance each share was filed on as this connection
 	// opened, for the origins it has not saved since, under mu.
 	greeted map[string]string
@@ -296,7 +301,7 @@ type past struct {
 
 func newSocket(h *Handler, r *http.Request, conn *wsConn, userID int64, browserID string) *socket {
 	return &socket{h: h, r: r, conn: conn, userID: userID, browserID: browserID,
-		accepted: map[string]bool{}, unclaimed: map[string]bool{}, greeted: map[string]string{},
+		accepted: map[string]bool{}, unclaimed: map[string]bool{}, stops: map[string]bool{}, greeted: map[string]string{},
 		ended: map[string]past{}, withdrawn: map[string]past{}, last: map[string]string{},
 		announceWait: cmp.Or(h.announceWait, defaultAnnounceWait), listWait: cmp.Or(h.listWait, defaultListWait), stopWait: cmp.Or(h.stopWait, storeWait)}
 }
@@ -315,21 +320,19 @@ func (s *socket) handle(ctx context.Context, f Frame) {
 		delete(s.unanswered, f.Origin)
 		delete(s.accepted, f.Origin)
 		delete(s.ended, f.Origin)
-		err := s.end(ctx, f.Origin)
-		// Tried for a while: a browser that shares nothing else has closed the
-		// socket, and sends no ping.
-		for until := time.Now().Add(s.stopWait); err != nil && time.Now().Before(until); err = s.end(ctx, f.Origin) {
-			time.Sleep(s.stopWait / 20)
+		before := s.withdrawn[f.Origin]
+		if time.Since(before.at) >= s.announceWait {
+			before = past{}
 		}
-		if err != nil {
+		if err := s.end(ctx, f.Origin); err != nil {
+			s.stops[f.Origin] = true
 			s.refuse(f.Origin, err)
 		}
-		before := s.withdrawn[f.Origin].workspaceID
 		// Timed once it is ended, which may take longer than the wait.
 		maps.DeleteFunc(s.withdrawn, func(_ string, p past) bool { return time.Since(p.at) >= s.announceWait })
 		if checkOrigin(f.Origin) == nil {
 			// Withdrawn twice, it is still the same share.
-			s.withdrawn[f.Origin] = past{time.Now(), cmp.Or(s.last[f.Origin], before)}
+			s.withdrawn[f.Origin] = past{time.Now(), cmp.Or(s.last[f.Origin], before.workspaceID)}
 		}
 		delete(s.last, f.Origin)
 	case FramePing:
@@ -357,6 +360,25 @@ func (s *socket) settle(ctx context.Context) {
 	}
 }
 
+// finish tries the stops that failed again once the browser has gone: the
+// extension closes the socket as the last site is stopped, and sends no ping.
+// One that is back says itself what it shares.
+func (s *socket) finish() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for until := time.Now().Add(s.stopWait); len(s.stops) > 0 && time.Now().Before(until); {
+		s.mu.Unlock()
+		time.Sleep(s.stopWait / 20)
+		s.mu.Lock()
+		if s.h.Hub.Online(s.userID, s.browserID) {
+			return
+		}
+		for origin := range s.stops {
+			_ = s.end(context.Background(), origin)
+		}
+	}
+}
+
 // forget leaves this browser no share of origin, so that the withdraw it
 // answers a refusal with ends no other browser's; s.mu is held.
 func (s *socket) forget(ctx context.Context, origin string) bool {
@@ -379,6 +401,7 @@ func (s *socket) end(ctx context.Context, origin string) error {
 		return errTryAgain(err)
 	}
 	delete(s.unclaimed, origin)
+	delete(s.stops, origin)
 	if deleted {
 		s.h.OnUnshare(s.userID, ws, origin)
 	}
@@ -412,6 +435,7 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 	}
 	delete(s.unanswered, f.Origin)
 	delete(s.unclaimed, f.Origin)
+	delete(s.stops, f.Origin)
 	s.mu.Unlock()
 	return s.share(ctx, &f, false)
 }
