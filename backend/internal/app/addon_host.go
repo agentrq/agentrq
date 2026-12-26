@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/access"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonevent"
 	"github.com/agentrq/agentrq/backend/internal/controller/addonread"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
@@ -132,7 +133,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
 		UserID:         signedInUserID,
 		Identity:       signedInIdentity,
-		Authorize:      hostAuthorize(func() *authz.Checker { return s.authz }, func() userFinder { return s.workspaces }),
+		Authorize:      access.HostAuthorize(func() *authz.Checker { return s.authz }, func() access.Accounts { return s.workspaces }),
 		SignIn:         s.signIn(),
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
@@ -589,7 +590,7 @@ func (s *addOnServices) accountIDResets(ctx context.Context, since time.Time) ([
 	}
 	out := make([]addon.AccountIDReset, len(rows))
 	for i, r := range rows {
-		out[i] = addon.AccountIDReset{OldID: r.OldID, NewID: r.NewID, At: r.ResetAt}
+		out[i] = modelmapper.FromAccountIDResetModelToAddOnAccountIDReset(r)
 	}
 	return out, nil
 }

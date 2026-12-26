@@ -573,6 +573,37 @@ func TestWithdrawStoreFailureIsRefused(t *testing.T) {
 	}
 }
 
+// The Chrome extension forgets a stop on this: the server says nothing to a
+// withdraw, and its refusal of an announce of no site, which names no origin,
+// comes after all that was sent before it.
+func TestAnAnnounceOfNoSiteIsAnsweredAfterTheWithdrawsBeforeIt(t *testing.T) {
+	store := newMemStore()
+	r := newRig(t, store)
+	ws, _ := r.dial(t)
+	send(t, ws, announce("https://a.com", wsID))
+	next(t, ws) // listed
+
+	send(t, ws, Frame{Type: FrameWithdraw, Origin: "https://a.com"})
+	send(t, ws, Frame{Type: FrameAnnounce})
+	if f := next(t, ws); f.Type != FrameRefused || f.Origin != "" {
+		t.Fatalf("got %+v, want a refusal that names no origin", f)
+	}
+	if _, ok := store.get("https://a.com"); ok {
+		t.Fatal("still shared when the answer came")
+	}
+
+	store.mu.Lock()
+	store.fail["Delete"] = true
+	store.mu.Unlock()
+	send(t, ws, Frame{Type: FrameWithdraw, Origin: "https://a.com"})
+	send(t, ws, Frame{Type: FrameAnnounce})
+	for _, origin := range []string{"https://a.com", ""} {
+		if f := next(t, ws); f.Type != FrameRefused || f.Origin != origin {
+			t.Fatalf("got %+v, want a refusal of %q", f, origin)
+		}
+	}
+}
+
 func TestResultReachesPendingCall(t *testing.T) {
 	r := newRig(t, newMemStore())
 	ws, _ := r.dial(t)

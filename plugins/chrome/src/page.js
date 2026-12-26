@@ -407,9 +407,10 @@ export function createPage(chrome, timers = globalThis) {
 
   /**
    * Run page tool `tool` on a tab of origin: { text, image } or { error }. A
-   * tab that has left the shared site by the time it loads is not used.
+   * tab that has left the shared site by the time it loads is not used, nor is
+   * one whose site `stillShared` says no longer is.
    */
-  const run = async (origin, tool, args, lastUrl) => {
+  const run = async (origin, tool, args, lastUrl, stillShared = async () => true) => {
     args ??= {}
     try {
       if (stopped.has(origin)) {
@@ -418,6 +419,7 @@ export function createPage(chrome, timers = globalThis) {
       const tabId = await tabOf(origin, args, lastUrl)
       await loaded(tabId)
       if (parse((await chrome.tabs.get(tabId)).url)?.origin !== origin) throw failed(`the tab has left ${origin}`)
+      if (!(await stillShared())) throw failed(`${origin} is no longer shared`)
       const state = await attach(tabId, origin)
       return await tools[tool](tabId, origin, state, args)
     } catch (err) {
