@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
@@ -22,6 +23,7 @@ const (
 	errACPUnauthorized err = "not a workspace access token"
 	errACPForbidden    err = "no access to this workspace"
 	errACPArchived     err = "workspace is archived"
+	errACPUnavailable  err = "the workspace cannot be looked up"
 )
 
 // acpWorkspaces is what the token check needs from the CRUD controller.
@@ -52,12 +54,21 @@ func (a acpTokenAuth) resolve(ctx context.Context, token string) (int64, string,
 		return 0, "", errACPUnauthorized
 	}
 	workspaceID := monoflake.IDFromBase62(workspace).Int64()
-	if ok, err := a.workspaces.CheckWorkspaceAccess(ctx, workspaceID, claims.Subject); err != nil || !ok {
+	// A lookup that fails has refused nothing: acp-gateway tries it again,
+	// where "no access" ends it.
+	ok, err := a.workspaces.CheckWorkspaceAccess(ctx, workspaceID, claims.Subject)
+	if err != nil {
+		return 0, "", fmt.Errorf("%w: %w", errACPUnavailable, err)
+	}
+	if !ok {
 		return 0, "", errACPForbidden
 	}
 	ws, err := a.workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: claims.Subject})
-	if err != nil {
+	switch {
+	case errors.Is(err, dataerr.ErrNotFound):
 		return 0, "", errACPForbidden
+	case err != nil:
+		return 0, "", fmt.Errorf("%w: %w", errACPUnavailable, err)
 	}
 	if ws.Workspace.ArchivedAt != nil {
 		return 0, "", errACPArchived
@@ -75,6 +86,8 @@ func (a acpV1Auth) WorkspaceForToken(ctx context.Context, token string) (int64, 
 		return 0, "", acpv1.ErrForbidden
 	case errors.Is(err, errACPArchived):
 		return 0, "", acpv1.ErrArchived
+	case errors.Is(err, errACPUnavailable):
+		return 0, "", fmt.Errorf("%w: %w", acpv1.ErrUnavailable, err)
 	case errors.Is(err, auth.ErrOtherRegion):
 		return 0, "", fmt.Errorf("%w: %w", acpv1.ErrOtherRegion, err)
 	case err != nil:
