@@ -27,6 +27,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/access"
 	"github.com/agentrq/agentrq/backend/internal/controller/accountids"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
@@ -40,6 +41,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/controller/deletedaccounts"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
+	"github.com/agentrq/agentrq/backend/internal/controller/flatfiles"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
@@ -427,12 +429,12 @@ func New(cfg Config) (*App, error) {
 	// Local files are read publicly through the public file routes; see handlerapi.
 	filesURL := cfg.App.BaseURL + handlerapi.PublicFilesPrefix
 	moveBucketLinks(cfg.ConfigSvc, filesURL)
-	storageSvc, err := newAttachmentStorage(cfg.ConfigSvc, cfg.Storage.StorageDir, filesURL+"/"+handlerapi.PublicFilesArtifacts, flatOwner(appCtx, repo))
+	storageSvc, err := newAttachmentStorage(cfg.ConfigSvc, cfg.Storage.StorageDir, filesURL+"/"+handlerapi.PublicFilesArtifacts, flatfiles.Owner(appCtx, repo))
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
 	// Before anything is served: a file not yet recorded is nobody's.
-	if err := claimFlatAttachments(appCtx, repo, cfg.Storage.StorageDir); err != nil {
+	if err := flatfiles.Claim(appCtx, repo, cfg.Storage.StorageDir); err != nil {
 		return nil, err
 	}
 
@@ -569,7 +571,7 @@ func New(cfg Config) (*App, error) {
 	// One check of a session for every reader of its cookie.
 	moved := kept.Store() != accounts.Users()
 	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, moved)
-	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)
+	authn := access.NewAuthenticator(tokenSvc, signInAddOn, recheckEvery)
 	if !signInOff {
 		warnOnlyRoot(kept.Store())
 	}
@@ -785,7 +787,7 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
 
-	sendsNothing := isKeptOut(signInAddOn, authn, crudCtrl, sendWait)
+	sendsNothing := access.IsKeptOut(signInAddOn, authn, crudCtrl, access.SendWait)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
 		PubSub:     pubsubSvc,
@@ -1076,8 +1078,8 @@ func New(cfg Config) (*App, error) {
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
 		Relay:   machineRelay,
-		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: terminalAllowed(checker, authn)},
-		KeptOut: keptOut(authn, crudCtrl),
+		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn, Allowed: access.TerminalAllowed(checker, authn)},
+		KeptOut: access.KeptOut(authn, crudCtrl),
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
 		},
@@ -1093,10 +1095,10 @@ func New(cfg Config) (*App, error) {
 		Hub:       siteHub,
 		Store:     siteshare.Store{Repo: repo, IDs: ids},
 		Auth:      browserTicketAuth(tokenSvc),
-		KeptOut:   keptOut(authn, crudCtrl),
+		KeptOut:   access.KeptOut(authn, crudCtrl),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),
-		MayShare:  shareAllowed(checker, authn, crudCtrl),
+		MayShare:  access.ShareAllowed(checker, authn, crudCtrl),
 		// As the streams and terminals are asked again.
 		RecheckPeriod: recheckEvery,
 	})
@@ -1439,7 +1441,7 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		}
 		// Asked before it is looked up, so one refused is answered as one that
 		// is not there, and an add-on failing too.
-		scope, objects := streamQuestion(workspaceID)
+		scope, objects := access.StreamQuestion(workspaceID)
 		if refused, err := checker.Allow(r.Context(), who, scope, objects...); err != nil {
 			authz.Answer(w, r, audit.RequestSourceAPI, userID, scope, refused, err)
 			return
@@ -1481,7 +1483,7 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authentic
 		defer ticker.Stop()
 		keptOut := authn.Watch(r.Context(), func(context.Context) (auth.Identity, error) { return who, nil })
 		if checker != nil {
-			keptOut = checker.Watch(r.Context(), keptOut, asPerson(checker, authn, r, who, scope, objects))
+			keptOut = checker.Watch(r.Context(), keptOut, access.AsPerson(checker, authn, r, who, scope, objects))
 		}
 
 		for {

@@ -6,18 +6,14 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"sync/atomic"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -78,84 +74,6 @@ func addOnAuthn(c config.Service, built []builtAddOn, moved bool) (authn *addon.
 	return nil, false
 }
 
-// newAuthenticator says who a session stands for: the server's own check, and
-// then the add-on that signs people in, when there is one, asked again every
-// recheckEvery about a connection that stays open.
-func newAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery time.Duration) auth.Authenticator {
-	if a == nil {
-		return auth.NewAuthenticator(tokens)
-	}
-	return auth.NewAddOnAuthenticator(tokens, recheckEvery, func(ctx context.Context, token string) (auth.Identity, error) {
-		id, err := a.Authenticate(ctx, token)
-		if err != nil {
-			return auth.Identity{}, err
-		}
-		return auth.Identity{
-			UserID: monoflake.ID(id.UserID).String(), OrganizationID: id.OrganizationID,
-			Email: id.Email, Name: id.Name, Picture: id.Picture,
-		}, nil
-	})
-}
-
-// keptOut watches over an account's open connection, and closes the channel
-// once the add-on that signs people in keeps the account out. The account is
-// read each time: a ticket names it by id alone, and root is known by address.
-func keptOut(authn auth.Authenticator, accounts userFinder) func(ctx context.Context, userID int64) <-chan struct{} {
-	return func(ctx context.Context, userID int64) <-chan struct{} {
-		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) { return identityOf(ctx, accounts, userID) })
-	}
-}
-
-const (
-	// sendWait is an add-on's to answer in before something is sent.
-	sendWait = 2 * time.Second
-	// sendRest is how long one that let it pass is not asked again.
-	sendRest = 30 * time.Second
-)
-
-// isKeptOut asks once, before an account is sent something; nil without an
-// add-on. One that only fails keeps nobody out. One that hangs is left alone
-// for a while: every account's email waits on the same two workers.
-func isKeptOut(a *addon.Authn, authn auth.Authenticator, accounts userFinder, wait time.Duration) func(ctx context.Context, userID int64) bool {
-	if a == nil {
-		return nil
-	}
-	var hung atomic.Int64 // when it last did, in Unix nanoseconds
-	return func(ctx context.Context, userID int64) bool {
-		if time.Since(time.Unix(0, hung.Load())) < sendRest {
-			return false
-		}
-		who, err := identityOf(ctx, accounts, userID)
-		if err != nil {
-			return false
-		}
-		ctx, cancel := context.WithTimeout(ctx, wait)
-		defer cancel()
-		asked := time.Now()
-		err = authn.Recheck(ctx, who)
-		if errors.Is(err, auth.ErrUnavailable) && time.Since(asked) >= wait/2 {
-			hung.Store(time.Now().UnixNano())
-		}
-		return errors.Is(err, addon.ErrNotSignedIn)
-	}
-}
-
-type userFinder interface {
-	FindUserByID(ctx context.Context, id int64) (entity.User, error)
-}
-
-func identityOf(ctx context.Context, accounts userFinder, userID int64) (auth.Identity, error) {
-	u, err := accounts.FindUserByID(ctx, userID)
-	return auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}, err
-}
-
-func toAddOnIdentity(id auth.Identity) addon.Identity {
-	return addon.Identity{
-		UserID: monoflake.IDFromBase62(id.UserID).Int64(), OrganizationID: id.OrganizationID,
-		Email: id.Email, Name: id.Name, Picture: id.Picture,
-	}
-}
-
 // signIn is Host.SignIn. All but Authenticate is the REST handler's, which is
 // built after the add-ons, so each function reads it when called.
 func (s *addOnServices) signIn() addon.SignIn {
@@ -165,7 +83,7 @@ func (s *addOnServices) signIn() addon.SignIn {
 			if err != nil {
 				return addon.Identity{}, err
 			}
-			return toAddOnIdentity(id), nil
+			return mapper.FromIdentityToAddOnIdentity(id), nil
 		},
 		Begin: func(c fiber.Ctx, provider string) (string, error) { return s.sessions.SignIn().Begin(c, provider) },
 		Finish: func(c fiber.Ctx, provider string) (addon.StartedSignIn, error) {
@@ -184,4 +102,6 @@ func (s *addOnServices) signIn() addon.SignIn {
 }
 
 // signedInIdentity is Host.Identity.
-func signedInIdentity(c fiber.Ctx) addon.Identity { return toAddOnIdentity(handlerapi.SignedIn(c)) }
+func signedInIdentity(c fiber.Ctx) addon.Identity {
+	return mapper.FromIdentityToAddOnIdentity(handlerapi.SignedIn(c))
+}
