@@ -13,17 +13,20 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
-	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
 
 // Deps is what every workspace's controller shares.
 type Deps struct {
-	Repo   base.Repository
-	IDs    idgen.Service
-	PubSub pubsub.Service
+	Repo base.Repository
+	IDs  idgen.Service
+	// Events makes what an event the agent publishes sets off.
+	Events interface {
+		Publish(ev entity.EventPublishedPayload) error
+	}
 	// Changed hears of each memory saved or deleted, by its owner, for the
 	// workspace's git sync. Nil hears nothing.
 	Changed func(ctx context.Context, userID int64)

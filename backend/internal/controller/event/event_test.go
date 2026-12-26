@@ -37,6 +37,24 @@ func newTestController(t *testing.T) (*controller, *mock_repo.MockRepository, *m
 
 // ── renderTemplate ────────────────────────────────────────────────────────────
 
+// publish publishes ev, which has to be taken.
+func publish(t *testing.T, c *controller, ev entity.EventPublishedPayload) {
+	t.Helper()
+	if err := c.Publish(ev); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+}
+
+// each is a CreateTasks that stores all it is given, showing f each task.
+func each(f func(context.Context, model.Task)) func(context.Context, []model.Task) error {
+	return func(ctx context.Context, tasks []model.Task) error {
+		for _, task := range tasks {
+			f(ctx, task)
+		}
+		return nil
+	}
+}
+
 func TestRenderTemplate_PayloadSubstitution(t *testing.T) {
 	result := renderTemplate("Deploy: {{EVENT_PAYLOAD}}", "v1.2.3", "")
 	if result != "Deploy: v1.2.3" {
@@ -121,7 +139,7 @@ func TestProcessEvent_NoTriggers(t *testing.T) {
 		Return(nil, nil)
 
 	// No other repo calls expected
-	c.processEvent(context.Background(), entity.EventPublishedPayload{
+	publish(t, c, entity.EventPublishedPayload{
 		EventID: 42,
 		Name:    "deploy_done",
 		Payload: "v1",
@@ -152,18 +170,16 @@ func TestProcessEvent_SingleTrigger(t *testing.T) {
 
 	var created model.Task
 	mockRepo.EXPECT().
-		CreateTask(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, task model.Task) (model.Task, error) {
+		CreateTasks(gomock.Any(), gomock.Any()).
+		DoAndReturn(each(func(_ context.Context, task model.Task) {
 			created = task
-			task.CreatedAt = time.Now()
-			return task, nil
-		})
+		}))
 
 	mockPubSub.EXPECT().
 		Publish(gomock.Any(), gomock.Any()).
 		Return(&pubsub.PublishResponse{}, nil)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{
+	publish(t, c, entity.EventPublishedPayload{
 		EventID: 42,
 		Name:    "deploy_done",
 		Subject: "Jira issue ABC-1234",
@@ -224,12 +240,12 @@ func TestProcessEvent_MultipleWorkspaces(t *testing.T) {
 	mockIDGen.EXPECT().NextID().Return(int64(111)).Times(1)
 	mockIDGen.EXPECT().NextID().Return(int64(222)).Times(1)
 
-	mockRepo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).Return(model.Task{ID: 111}, nil).Times(1)
-	mockRepo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).Return(model.Task{ID: 222}, nil).Times(1)
+	// Both in one call, so a stop leaves both or neither.
+	mockRepo.EXPECT().CreateTasks(gomock.Any(), gomock.Len(2)).Return(nil)
 
 	mockPubSub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).Times(2)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{
+	publish(t, c, entity.EventPublishedPayload{
 		EventID: 42,
 		Name:    "deploy_done",
 		Payload: "v1.2.3",
@@ -252,7 +268,7 @@ func TestProcessEvent_EmptyTitleSkipped(t *testing.T) {
 		Return([]model.EventTrigger{trigger}, nil)
 
 	// SystemGetWorkspace and CreateTask must NOT be called — empty title guard fires first
-	c.processEvent(context.Background(), entity.EventPublishedPayload{
+	publish(t, c, entity.EventPublishedPayload{
 		EventID: 42,
 		Name:    "deploy_done",
 		Payload: "some payload",
@@ -275,7 +291,7 @@ func TestProcessEvent_WorkspaceNotFound(t *testing.T) {
 		Return(model.Workspace{}, base.ErrNotFound)
 
 	// No CreateTask call expected
-	c.processEvent(context.Background(), entity.EventPublishedPayload{
+	publish(t, c, entity.EventPublishedPayload{
 		EventID: 42,
 		Name:    "deploy_done",
 	})
@@ -304,17 +320,16 @@ func TestProcessEvent_WithCronSchedule(t *testing.T) {
 	mockIDGen.EXPECT().NextID().Return(int64(500))
 
 	mockRepo.EXPECT().
-		CreateTask(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, t model.Task) (model.Task, error) {
-			if t.Status != "cron" {
-				return model.Task{}, nil
+		CreateTasks(gomock.Any(), gomock.Any()).
+		DoAndReturn(each(func(_ context.Context, task model.Task) {
+			if task.Status != "notstarted" || task.CronSchedule != "" {
+				t.Errorf("status %q, schedule %q: a triggered task is not scheduled", task.Status, task.CronSchedule)
 			}
-			return t, nil
-		})
+		}))
 
 	mockPubSub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{
+	publish(t, c, entity.EventPublishedPayload{
 		EventID: 42,
 		Name:    "deploy_done",
 	})
@@ -348,16 +363,14 @@ func TestProcessEvent_WorkflowRunsStepsAndGlobalTriggers(t *testing.T) {
 
 	created := make(map[string]model.Task)
 	mockRepo.EXPECT().
-		CreateTask(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, task model.Task) (model.Task, error) {
+		CreateTasks(gomock.Any(), gomock.Any()).
+		DoAndReturn(each(func(_ context.Context, task model.Task) {
 			created[task.Title] = task
-			task.CreatedAt = time.Now()
-			return task, nil
-		}).Times(2)
+		}))
 
 	mockPubSub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).Times(2)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{
+	publish(t, c, entity.EventPublishedPayload{
 		EventID:    42,
 		Name:       "code_changed",
 		Payload:    "v1",
@@ -398,10 +411,10 @@ func TestProcessEvent_NoWorkflowSkipsWorkflowLookup(t *testing.T) {
 		}, nil)
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100}, nil)
 	mockIDGen.EXPECT().NextID().Return(int64(1))
-	mockRepo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).Return(model.Task{ID: 1}, nil)
+	mockRepo.EXPECT().CreateTasks(gomock.Any(), gomock.Any()).Return(nil)
 	mockPubSub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42, Name: "deploy_done"})
+	publish(t, c, entity.EventPublishedPayload{EventID: 42, Name: "deploy_done"})
 }
 
 // The hop cap stops a runaway run. Cycles are refused at setup, so this only
@@ -418,10 +431,10 @@ func TestProcessEvent_WorkflowDepthLimit(t *testing.T) {
 		}, nil)
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100}, nil)
 	mockIDGen.EXPECT().NextID().Return(int64(1))
-	mockRepo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).Return(model.Task{ID: 1}, nil)
+	mockRepo.EXPECT().CreateTasks(gomock.Any(), gomock.Any()).Return(nil)
 	mockPubSub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{
+	publish(t, c, entity.EventPublishedPayload{
 		EventID:    42,
 		Name:       "looped",
 		WorkflowID: 7,
@@ -456,14 +469,13 @@ func TestProcessEvent_TasksInheritWorkspaceClearContextDefault(t *testing.T) {
 
 			created := make(map[string]model.Task)
 			mockRepo.EXPECT().
-				CreateTask(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, task model.Task) (model.Task, error) {
+				CreateTasks(gomock.Any(), gomock.Any()).
+				DoAndReturn(each(func(_ context.Context, task model.Task) {
 					created[task.Title] = task
-					return task, nil
-				}).Times(2)
+				}))
 			mockPubSub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).Times(2)
 
-			c.processEvent(context.Background(), entity.EventPublishedPayload{
+			publish(t, c, entity.EventPublishedPayload{
 				EventID:    42,
 				Name:       "code_changed",
 				WorkflowID: 7,
@@ -506,14 +518,13 @@ func TestProcessEvent_ArchivedTargetsAreSkipped(t *testing.T) {
 	mockIDGen.EXPECT().NextID().Return(int64(111))
 	var created []model.Task
 	mockRepo.EXPECT().
-		CreateTask(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, task model.Task) (model.Task, error) {
+		CreateTasks(gomock.Any(), gomock.Any()).
+		DoAndReturn(each(func(_ context.Context, task model.Task) {
 			created = append(created, task)
-			return task, nil
-		})
+		}))
 	mockPubSub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{
+	publish(t, c, entity.EventPublishedPayload{
 		EventID: 42, Name: "code_changed", WorkflowID: 7,
 	})
 
@@ -536,7 +547,7 @@ func TestProcessEvent_ForkTargetsAreSkipped(t *testing.T) {
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100, ForkOfID: 9}, nil).Times(2)
 
 	// No CreateTask call expected.
-	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42, Name: "code_changed", WorkflowID: 7})
+	publish(t, c, entity.EventPublishedPayload{EventID: 42, Name: "code_changed", WorkflowID: 7})
 }
 
 func TestProcessEvent_WorkflowStepWorkspaceNotFound(t *testing.T) {
@@ -549,36 +560,26 @@ func TestProcessEvent_WorkflowStepWorkspaceNotFound(t *testing.T) {
 	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(99)).Return(model.Workspace{}, base.ErrNotFound)
 
 	// No CreateTask call expected
-	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42, WorkflowID: 7})
+	publish(t, c, entity.EventPublishedPayload{EventID: 42, WorkflowID: 7})
 }
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 
 // Start sweeps triggers and steps orphaned by workspaces deleted before
-// DeleteWorkspace removed them, and a failed sweep does not stop the consumer.
+// DeleteWorkspace removed them; a failed sweep is only logged.
 func TestStart_DeletesOrphanedEventRouting(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		n    int64
-		err  error
+	for name, tc := range map[string]struct {
+		n   int64
+		err error
 	}{
-		{"some deleted", 3, nil},
-		{"nothing to delete", 0, nil},
-		{"sweep fails", 0, fmt.Errorf("database unavailable")},
+		"some deleted":      {n: 3},
+		"nothing to delete": {},
+		"sweep fails":       {err: errRead},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c, mockRepo, mockPubSub, _ := newTestController(t)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-
-			mockPubSub.EXPECT().
-				Subscribe(gomock.Any(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicEvents}).
-				Return(&pubsub.SubscribeResponse{Events: make(chan any)}, nil)
+		t.Run(name, func(t *testing.T) {
+			c, mockRepo, _, _ := newTestController(t)
 			mockRepo.EXPECT().SystemDeleteOrphanedEventRouting(gomock.Any()).Return(tc.n, tc.err)
-
-			if err := c.Start(ctx); err != nil {
-				t.Fatalf("Start: %v", err)
-			}
+			c.Start(context.Background())
 		})
 	}
 }

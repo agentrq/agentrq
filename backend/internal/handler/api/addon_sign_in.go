@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
@@ -93,9 +94,7 @@ func (h *handler) addOnAccount(ctx context.Context, p addon.Person) (addon.User,
 	if strings.TrimSpace(p.Email) == "" {
 		return addon.User{}, errNoEmail
 	}
-	rs, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
-		Email: p.Email, Name: p.Name, Picture: p.Picture, SignUpRegion: p.SignUpRegion,
-	})
+	rs, err := h.crud.FindOrCreateUser(ctx, mapper.FromAddOnPersonToFindOrCreateUserRequestEntity(p))
 	switch {
 	case errors.Is(err, entity.ErrRootAccountEmail):
 		return addon.User{}, addon.ErrRootAccount
@@ -106,7 +105,7 @@ func (h *handler) addOnAccount(ctx context.Context, p addon.Person) (addon.User,
 	case err != nil:
 		return addon.User{}, err
 	}
-	return addon.User{ID: rs.User.ID, Name: rs.User.Name, Email: rs.User.Email, Picture: rs.User.Picture}, nil
+	return mapper.FromUserEntityToAddOnUser(rs.User), nil
 }
 
 // startAddOnSession refuses root by the account's address and by the one the

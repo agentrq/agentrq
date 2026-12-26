@@ -1,0 +1,41 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package model
+
+import (
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+)
+
+// FromAddOnIdentityToIdentity is who an add-on answered a session stands for.
+func FromAddOnIdentityToIdentity(id addon.Identity) auth.Identity {
+	return auth.Identity{
+		UserID: monoflake.ID(id.UserID).String(), OrganizationID: id.OrganizationID,
+		Email: id.Email, Name: id.Name, Picture: id.Picture,
+	}
+}
+
+// FromIdentityToAddOnIdentity is who a session stands for, as an add-on is
+// told.
+func FromIdentityToAddOnIdentity(id auth.Identity) addon.Identity {
+	return addon.Identity{
+		UserID: monoflake.IDFromBase62(id.UserID).Int64(), OrganizationID: id.OrganizationID,
+		Email: id.Email, Name: id.Name, Picture: id.Picture,
+	}
+}
+
+// FromUserEntityToIdentity is who the account userID is, as read into u.
+func FromUserEntityToIdentity(userID int64, u entity.User) auth.Identity {
+	return auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
+}
+
+// FromUserModelToIdentity is who the account userID is, as read into u.
+func FromUserModelToIdentity(userID int64, u model.User) auth.Identity {
+	return auth.Identity{UserID: monoflake.ID(userID).String(), Email: u.Email, Name: u.Name, Picture: u.Picture}
+}

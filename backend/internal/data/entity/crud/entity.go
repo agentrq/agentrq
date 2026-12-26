@@ -1638,9 +1638,8 @@ type (
 )
 
 const (
-	PubSubTopicCRUD   int64 = 1
-	PubSubTopicMCP    int64 = 2
-	PubSubTopicEvents int64 = 3
+	PubSubTopicCRUD int64 = 1
+	PubSubTopicMCP  int64 = 2
 )
 
 // What a task fires when it completes. Stored on Task.CompletionTriggerType to
@@ -1652,7 +1651,7 @@ const (
 	CompletionTriggerWorkflow int16 = 2
 )
 
-// EventPublishedPayload is the message sent on PubSubTopicEvents when an event fires.
+// EventPublishedPayload is an event as it was published, by an agent or a hook.
 type EventPublishedPayload struct {
 	EventID int64
 	Name    string

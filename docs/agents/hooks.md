@@ -38,7 +38,7 @@ only while `hooks.allowUserHooks` is on.
   turned off (say, its URL leaked) fails its queued and retrying deliveries,
   and refuses replay; otherwise they fire for up to the 2h backoff.
 - **A routed delivery's tasks are stored in the transaction that marks it
-  published.** Sent over the in-memory events topic instead, a stop loses a
+  published.** Handed over in memory instead, a stop loses a
   task or makes it twice. An add-on's target cannot join that transaction, so
   each is noted in `pending` once made.
 - **A routed or published row is never written back.** A commit whose reply was

@@ -15,6 +15,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 )
 
 // Repository reads the record of the accounts' id resets.
@@ -52,7 +53,7 @@ func Load(ctx context.Context, repo Repository) (Controller, error) {
 	for _, r := range resets {
 		c.current[r.OldID] = r.NewID
 		c.base62[monoflake.ID(r.OldID).String()] = monoflake.ID(r.NewID).String()
-		c.all = append(c.all, entity.FormerAccount{Former: r.OldID, Account: r.NewID})
+		c.all = append(c.all, mapper.FromAccountIDResetModelToFormerAccountEntity(r))
 	}
 	return c, nil
 }

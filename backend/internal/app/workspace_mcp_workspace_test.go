@@ -38,6 +38,58 @@ func TestWorkspaceMCP_Workspace(t *testing.T) {
 	}
 }
 
+// Once publishEvent answers, every task the event sets off is stored, its
+// triggers' and its workflow's: nothing is left for a stop of the server to
+// lose. One that cannot be published makes nothing, and says so.
+func TestWorkspaceMCP_PublishEventStoresItsTasks(t *testing.T) {
+	env := newPinEnv(t, "claude-code")
+	ctx := context.Background()
+	const eventID, workflowID, runID int64 = 4_300_001, 4_300_002, 4_300_003
+	if _, err := env.repo.CreateEvent(ctx, model.Event{ID: eventID, UserID: pinUserID, Name: "built"}); err != nil {
+		t.Fatal(err)
+	}
+	for id := range int64(3) {
+		if _, err := env.repo.CreateEventTrigger(ctx, model.EventTrigger{ID: 4_300_010 + id, EventID: eventID, UserID: pinUserID, WorkspaceID: pinWorkspaceID, Title: "triggered", Assignee: "human"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := env.repo.CreateWorkflow(ctx, model.Workflow{ID: workflowID, UserID: pinUserID, Name: "flow", StartEventID: eventID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.repo.CreateWorkflowStep(ctx, model.WorkflowStep{ID: 4_300_020, WorkflowID: workflowID, EventID: eventID, UserID: pinUserID, WorkspaceID: pinWorkspaceID, Title: "step", Body: "{{EVENT_PAYLOAD}}", Assignee: "human"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.repo.CreateTask(ctx, model.Task{ID: runID, WorkspaceID: pinWorkspaceID, UserID: pinUserID, Status: "ongoing", Assignee: "agent", Title: "run", WorkflowID: workflowID, WorkflowDepth: 1}); err != nil {
+		t.Fatal(err)
+	}
+	made := func(title string) (tasks []model.Task) {
+		if err := env.app.db.Conn(ctx).Where("title = ?", title).Find(&tasks).Error; err != nil {
+			t.Fatal(err)
+		}
+		return tasks
+	}
+	publish := map[string]any{"name": "built", "payload": "green", "taskId": monoflake.ID(runID).String()}
+
+	if text, refused := env.agent.tool("workspace", "publishEvent", publish); refused {
+		t.Fatal(text)
+	}
+	steps := made("step")
+	if len(made("triggered")) != 3 || len(steps) != 1 || steps[0].Body != "green" || steps[0].WorkflowID != workflowID || steps[0].WorkflowDepth != 2 {
+		t.Errorf("made %d triggered tasks and the steps %+v", len(made("triggered")), steps)
+	}
+
+	if err := env.app.db.Conn(ctx).Migrator().DropTable(&model.EventTrigger{}); err != nil {
+		t.Fatal(err)
+	}
+	want := `failed to publish event: event "built" could not be published and nothing was made of it; publish it again`
+	if text, refused := env.agent.tool("workspace", "publishEvent", publish); text != want || !refused {
+		t.Errorf("answered %q (refused: %v)", text, refused)
+	}
+	if n := len(made("step")); n != 1 {
+		t.Errorf("a refused publish made %d steps", n-1)
+	}
+}
+
 func TestWorkspaceMCP_Memory(t *testing.T) {
 	env := newPinEnv(t, "claude-code")
 	for _, c := range []struct {

@@ -49,6 +49,16 @@ type Object struct {
 	ID   int64
 }
 
+// SessionObjects are what a session is asked about: the workspace it works
+// in, when it has one, then the machine it runs on.
+func SessionObjects(workspaceID, machineID int64) []Object {
+	machine := Object{Type: addon.ObjectMachine, ID: machineID}
+	if workspaceID == 0 {
+		return []Object{machine}
+	}
+	return []Object{{Type: addon.ObjectWorkspace, ID: workspaceID}, machine}
+}
+
 // Checker puts questions to an add-on's Authz.
 type Checker struct {
 	ask   func(ctx context.Context, r addon.AuthzRequest) (bool, error)

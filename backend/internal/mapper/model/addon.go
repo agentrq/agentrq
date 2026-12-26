@@ -87,3 +87,9 @@ func FromAddOnNewTaskToCreateTaskRequest(ctx context.Context, t addon.NewTask) e
 		BySupervisor: t.BySupervisor,
 	}
 }
+
+// FromAccountIDResetModelToAddOnAccountIDReset is a recorded account id reset
+// as an add-on reads it.
+func FromAccountIDResetModelToAddOnAccountIDReset(r model.AccountIDReset) addon.AccountIDReset {
+	return addon.AccountIDReset{OldID: r.OldID, NewID: r.NewID, At: r.ResetAt}
+}

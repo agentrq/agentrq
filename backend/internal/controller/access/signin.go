@@ -1,0 +1,89 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+// Package access answers, on the doors outside the REST routes, who is at one
+// and what they may do there: the event streams, the terminals, the shared
+// websites, and what is sent to an account.
+package access
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+)
+
+// Accounts reads an account.
+type Accounts interface {
+	FindUserByID(ctx context.Context, id int64) (entity.User, error)
+}
+
+func identityOf(ctx context.Context, accounts Accounts, userID int64) (auth.Identity, error) {
+	u, err := accounts.FindUserByID(ctx, userID)
+	return mapper.FromUserEntityToIdentity(userID, u), err
+}
+
+// NewAuthenticator says who a session stands for: the server's own check, and
+// then the add-on that signs people in, when there is one, asked again every
+// recheckEvery about a connection that stays open.
+func NewAuthenticator(tokens auth.TokenService, a *addon.Authn, recheckEvery time.Duration) auth.Authenticator {
+	if a == nil {
+		return auth.NewAuthenticator(tokens)
+	}
+	return auth.NewAddOnAuthenticator(tokens, recheckEvery, func(ctx context.Context, token string) (auth.Identity, error) {
+		id, err := a.Authenticate(ctx, token)
+		if err != nil {
+			return auth.Identity{}, err
+		}
+		return mapper.FromAddOnIdentityToIdentity(id), nil
+	})
+}
+
+// KeptOut watches over an account's open connection, and closes the channel
+// once the add-on that signs people in keeps the account out. The account is
+// read each time: a ticket names it by id alone, and root is known by address.
+func KeptOut(authn auth.Authenticator, accounts Accounts) func(ctx context.Context, userID int64) <-chan struct{} {
+	return func(ctx context.Context, userID int64) <-chan struct{} {
+		return authn.Watch(ctx, func(ctx context.Context) (auth.Identity, error) { return identityOf(ctx, accounts, userID) })
+	}
+}
+
+const (
+	// SendWait is an add-on's to answer in before something is sent.
+	SendWait = 2 * time.Second
+	// sendRest is how long one that let it pass is not asked again.
+	sendRest = 30 * time.Second
+)
+
+// IsKeptOut asks once, before an account is sent something; nil without an
+// add-on. One that only fails keeps nobody out. One that hangs is left alone
+// for a while: every account's email waits on the same two workers.
+func IsKeptOut(a *addon.Authn, authn auth.Authenticator, accounts Accounts, wait time.Duration) func(ctx context.Context, userID int64) bool {
+	if a == nil {
+		return nil
+	}
+	var hung atomic.Int64 // when it last did, in Unix nanoseconds
+	return func(ctx context.Context, userID int64) bool {
+		if time.Since(time.Unix(0, hung.Load())) < sendRest {
+			return false
+		}
+		who, err := identityOf(ctx, accounts, userID)
+		if err != nil {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		asked := time.Now()
+		err = authn.Recheck(ctx, who)
+		if errors.Is(err, auth.ErrUnavailable) && time.Since(asked) >= wait/2 {
+			hung.Store(time.Now().UnixNano())
+		}
+		return errors.Is(err, addon.ErrNotSignedIn)
+	}
+}

@@ -84,12 +84,7 @@ func (r *repository) PublishHookDelivery(ctx context.Context, d model.HookDelive
 		if err := saveHookDelivery(tx, d); err != nil {
 			return err
 		}
-		for _, t := range tasks {
-			if err := createTask(tx, t); err != nil {
-				return err
-			}
-		}
-		return nil
+		return createTasks(tx, tasks)
 	})
 }
 
