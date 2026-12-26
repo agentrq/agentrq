@@ -52,11 +52,12 @@ func (ms *membership) Stop() {
 // Drain beats at once, draining. Until a list without this instance is in
 // force, and it fenced, the proxy still sends it its accounts. A list may be
 // waiting already, so that is up to two leads and the ticks to read them;
-// with the reads failing it fences after one. ctx ends it sooner.
+// with the reads failing it fences within one. ctx ends it sooner.
 func (ms *membership) Drain(ctx context.Context) {
 	ms.mu.Lock()
 	ms.draining.Store(true)
-	ms.doubtLocked(ms.now(), ms.t.Lead)
+	// The publisher may be at it already: as after a read.
+	ms.doubtLocked(ms.now(), ms.unseen())
 	ms.mu.Unlock()
 	_ = ms.beat(ctx)
 	ctx, cancel := context.WithTimeout(ctx, ms.settled())

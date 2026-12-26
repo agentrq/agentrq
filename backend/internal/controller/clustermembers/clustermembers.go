@@ -175,10 +175,8 @@ type membership struct {
 	// doubt is whether a list that leaves this instance out may be stored,
 	// unread; see doubt.go.
 	doubt *doubt
-	// unread is whether doubt alone fences this instance.
-	unread bool
-	// wall is the wall clock, time.Now when nil.
-	wall func() time.Time
+	// boot is the time since the machine started, sinceBoot when nil.
+	boot func() time.Duration
 	// wake makes the tick loop tick now, and asking the ask loop ask.
 	wake, asking chan struct{}
 

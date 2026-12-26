@@ -125,8 +125,8 @@ func TestFailingReadsAloneNeverFence(t *testing.T) {
 }
 
 // When the row was gone or stale, a list may leave this instance out: with
-// the reads failing it closes before that list could be in force, and opens
-// again once a later one must name it. A read in time settles it.
+// the reads failing it closes before that list could be in force. A read in
+// time settles it.
 func TestAMissedListFencesInTime(t *testing.T) {
 	for name, c := range map[string]struct {
 		lose func(r *clockRepo)
@@ -154,13 +154,16 @@ func TestAMissedListFencesInTime(t *testing.T) {
 				if metrics.fenceCount(FenceUnread) != 1 {
 					t.Errorf("fences %v", metrics.fences)
 				}
-				closed := time.Now()
-				for ms.fenced.Load() && time.Since(closed) < time.Minute {
-					time.Sleep(10 * time.Millisecond)
-					synctest.Wait()
+				// Time alone never opens it: only a list read that names it.
+				time.Sleep(time.Hour)
+				synctest.Wait()
+				if !ms.fenced.Load() {
+					t.Error("opened again without a read")
 				}
-				if d := time.Since(closed); d < 7*time.Second || d > 10*time.Second {
-					t.Errorf("opened again after %s", d)
+				r.set(func() { r.failReads = false })
+				time.Sleep(1100 * time.Millisecond)
+				if ms.fenced.Load() {
+					t.Error("a list read names it, and it stays closed")
 				}
 			})
 			inSync(t, func(ms *membership, r *clockRepo, _ *fakeMetrics) {
@@ -185,14 +188,12 @@ func TestAReadRightAfterADoubtDoesNotSettleIt(t *testing.T) {
 		r.set(func() { r.started = time.Now() })
 		// The one read that lands.
 		r.set(func() { r.duringRead = func() { r.set(func() { r.failReads = true }) } })
-		if got := servesFor(ms, time.Minute); got < 5*time.Second || got > 5500*time.Millisecond {
-			t.Errorf("fenced after %s, want 5 s after the read", got)
+		if got := servesFor(ms, time.Minute); got < 4*time.Second || got > 4500*time.Millisecond {
+			t.Errorf("fenced after %s, want 4 s after the read", got)
 		}
 		r.set(func() { r.failReads = false })
 		time.Sleep(1100 * time.Millisecond)
-		ms.mu.Lock()
-		defer ms.mu.Unlock()
-		if ms.fenced.Load() || ms.unread {
+		if ms.fenced.Load() {
 			t.Error("a list read names it, and it stays closed")
 		}
 	})
@@ -248,14 +249,14 @@ func TestASecondDoubtKeepsTheEarlierTime(t *testing.T) {
 	})
 }
 
-// Stopping, with the reads failing, it closes one lead on, not when it gives
+// Stopping, with the reads failing, it closes within a lead, not when it gives
 // up waiting, and never opens again by itself.
 func TestDrainWithFailingReads(t *testing.T) {
 	inSync(t, func(ms *membership, r *clockRepo, _ *fakeMetrics) {
 		r.set(func() { r.failReads = true })
 		start := time.Now()
 		ms.Drain(context.Background())
-		if took := time.Since(start); took > 5*time.Second || took < 4500*time.Millisecond {
+		if took := time.Since(start); took > 4*time.Second || took < 3500*time.Millisecond {
 			t.Errorf("closed after %s", took)
 		}
 		time.Sleep(time.Minute)
@@ -273,12 +274,14 @@ func TestDrainWithFailingReads(t *testing.T) {
 	})
 }
 
-// sleepFor is the machine suspended for d: the wall clock, and the
+// sleepFor is the machine suspended for d: the clock since boot, and the
 // database's, go on; the monotonic one does not.
 func sleepFor(ms *membership, r *clockRepo, d time.Duration) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	ms.wall = func() time.Time { return time.Now().Round(0).Add(d) }
+	start := time.Now()
+	booted := ms.now().boot + d
+	ms.boot = func() time.Duration { return booted + time.Since(start) }
 	r.set(func() { r.ahead += d })
 }
 
@@ -324,6 +327,24 @@ func TestASwitchSleptThrough(t *testing.T) {
 	})
 }
 
+// A beat that lands as the watchdog fires wins: the instance serves on.
+func TestABeatAsTheWatchdogFires(t *testing.T) {
+	metrics := newFakeMetrics()
+	ms := &membership{t: DefaultTimings, metrics: metrics, fencer: noFencer}
+	ms.lastBack = ms.now()
+	if ms.lapse(); ms.fenced.Load() || ms.lapsed {
+		t.Errorf("fenced %v, lapsed %v", ms.fenced.Load(), ms.lapsed)
+	}
+}
+
+// The clock since boot goes on, and not backwards.
+func TestSinceBoot(t *testing.T) {
+	first := sinceBoot()
+	if first < 0 || sinceBoot() < first {
+		t.Errorf("%s, then less", first)
+	}
+}
+
 // An answer that was on its way while the machine slept says nothing of now:
 // neither a beat's nor a read's opens the instance, or keeps it open.
 func TestAnswersFromBeforeASleep(t *testing.T) {
@@ -354,8 +375,7 @@ func TestAReadAfterTheBeatsLapsedDoesNotUnfence(t *testing.T) {
 		r.set(func() {
 			r.duringRead = func() { r.set(func() { r.failBeats = true }); time.Sleep(2900 * time.Millisecond) }
 		})
-		time.Sleep(3300 * time.Millisecond)
-		ms.lapse()
+		time.Sleep(4 * time.Second)
 		ms.judge(entity.ClusterMembers{Now: time.Now(), Current: &entity.ClusterMemberList{Epoch: 1, Members: []entity.ClusterMember{{ID: "a"}}}}, ms.now())
 		if !ms.fenced.Load() {
 			t.Fatal("a read opened it while its beats fail")

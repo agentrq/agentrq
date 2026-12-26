@@ -333,7 +333,8 @@ RETURNING effective_at`).Scan(&effective); err != nil {
 	if late := b.metrics.lastFence().Add(lo).Sub(effective); late > 100*time.Millisecond {
 		t.Errorf("closed %s after the list without it was in force", late)
 	}
-	// Another list names it, and it serves again, its reads still failing.
+	// Another list names it, and it serves again once it can read that.
+	b.pool.failQuery.Store(false)
 	waitFor(t, "b serves again", func() bool { return !b.fenced.Load() })
 }
 

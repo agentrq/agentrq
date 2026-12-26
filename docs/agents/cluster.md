@@ -134,11 +134,13 @@ serves, and the signed calls it accepts.
     for accounts nobody else takes. **They do once a list may have left it
     out** (`doubt.go`): a beat's answer tells that its row was gone or 3 s
     old, or it is draining. Then it fences by the earliest time that list
-    could be in force, and, with beats landing, unfences 13 s on without a
-    read, or it would stay closed as long as the reads fail. While in doubt
-    it also reads with a longer limit, or a slow database would fence it.
-    **Time since a beat is measured on both clocks**: the monotonic one, and
-    every timer, stands still while a machine is suspended. **Every call of the fencer is under
+    could be in force, and only a read opens it again: after any wait, a
+    publisher that cannot use the lists either has left that list in force.
+    While in doubt it also reads with a longer limit, or a slow database
+    would fence it. **Time since a beat is measured on two clocks**: Go's,
+    and every timer, stands still while a machine is suspended; the one
+    since boot does not. Never the wall clock: setting it would close a
+    healthy instance. **Every call of the fencer is under
     `mu`**, the tick's repeated one too: one that lands after an unfence
     closes the instance for good. **A read sent before a switch never
     undoes it**, nor does one in the moment an early fence came ahead of the

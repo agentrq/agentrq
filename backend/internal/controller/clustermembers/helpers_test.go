@@ -329,8 +329,8 @@ func waitMembers(t *testing.T, within time.Duration, what string, cond func() bo
 	}
 }
 
-// stampOf is a moment both clocks agree on.
-func stampOf(t time.Time) stamp { return stamp{t, t.Round(0)} }
+// stampOf is t on both clocks.
+func stampOf(t time.Time) stamp { return stamp{t, sinceBoot() - time.Since(t)} }
 
 // waitFor waits for cond, named what, for as long as the test may run: a
 // loaded machine only makes it slower, never a failure. What must happen

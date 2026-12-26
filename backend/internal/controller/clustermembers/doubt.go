@@ -11,22 +11,26 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// stamp is a moment on both clocks: the monotonic one stands still while the
-// machine is suspended, the wall clock does not.
-type stamp struct{ mono, wall time.Time }
+// stamp is a moment on two clocks: Go's, which stands still while the machine
+// is suspended, and the one since boot, which does not. Neither moves when
+// the wall clock is set: a healthy instance must not close for that.
+type stamp struct {
+	mono time.Time
+	boot time.Duration
+}
 
 func (ms *membership) now() stamp {
-	mono := time.Now()
-	if ms.wall == nil {
-		return stamp{mono, mono.Round(0)}
+	boot := ms.boot
+	if boot == nil {
+		boot = sinceBoot
 	}
-	return stamp{mono, ms.wall()}
+	return stamp{time.Now(), boot()}
 }
 
 // since is the longer of what the two clocks say has passed.
 func (ms *membership) since(s stamp) time.Duration {
 	now := ms.now()
-	return max(now.mono.Sub(s.mono), now.wall.Sub(s.wall))
+	return max(now.mono.Sub(s.mono), now.boot-s.boot)
 }
 
 // doubt is that a list that leaves this instance out may be stored, in force
@@ -37,7 +41,9 @@ type doubt struct {
 	from   stamp
 	within time.Duration
 	// raised is when the beat that raised it was answered: from then on its
-	// row is live again, and no new list leaves it out.
+	// row is live again, and no new list leaves it out. Time alone never
+	// settles a doubt, though: a publisher that cannot use the lists either
+	// leaves the one without this instance in force.
 	raised stamp
 }
 
@@ -69,15 +75,9 @@ func (ms *membership) beaten(b model.ClusterBeat, sent stamp) {
 	ms.last, ms.lastSent, ms.lastBack = b, sent, ms.now()
 }
 
-// doubtLocked raises a doubt, or raises it again, keeping the earlier time. A
-// list stored before the last read judged was sent would have been in it.
+// doubtLocked raises a doubt, or raises it again, keeping the earlier time.
 func (ms *membership) doubtLocked(from stamp, within time.Duration) {
 	left := within - ms.since(from)
-	if !ms.readSent.mono.IsZero() {
-		if byRead := ms.t.Lead - ms.since(ms.readSent); byRead > left {
-			from, within, left = ms.readSent, ms.t.Lead, byRead
-		}
-	}
 	if d := ms.doubt; d != nil && d.within-ms.since(d.from) < left {
 		from, within = d.from, d.within
 	}
@@ -87,12 +87,13 @@ func (ms *membership) doubtLocked(from stamp, within time.Duration) {
 
 // ask reads the lists while there is a doubt, beside the ticks, and waits
 // longer than they do: a database too slow for them would fence otherwise.
+// One read does not wait for another, as there may be time for no second.
 func (ms *membership) ask(ctx context.Context) {
 	ms.mu.Lock()
 	doubted := ms.doubt != nil
 	ms.mu.Unlock()
 	if doubted {
-		ms.look(ctx, ms.t.Live)
+		ms.done.Go(func() { ms.look(ctx, ms.t.Live) })
 	}
 }
 
@@ -111,9 +112,9 @@ func (ms *membership) readLocked(sent stamp) {
 	ms.readSent = sent
 	switch {
 	case ms.draining.Load():
-		ms.doubt = &doubt{from: sent, within: ms.t.Lead, raised: sent}
+		ms.doubt = &doubt{from: sent, within: ms.unseen(), raised: sent}
 	case ms.doubt != nil && sent.mono.Sub(ms.doubt.raised.mono) < ms.t.Tick:
-		ms.doubt.from, ms.doubt.within = sent, ms.t.Lead
+		ms.doubt.from, ms.doubt.within = sent, ms.unseen()
 	default:
 		ms.doubt = nil
 	}
@@ -126,7 +127,6 @@ func (ms *membership) watch(context.Context) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	if ms.fenced.Load() {
-		ms.reopenLocked()
 		return
 	}
 	switch {
@@ -142,15 +142,10 @@ func (ms *membership) watch(context.Context) {
 	}
 }
 
-// reopenLocked unfences an instance that only a doubt fenced, once a list
-// published since its row was live again must be in force. Otherwise reads
-// that go on failing would keep it closed while the list names it.
-func (ms *membership) reopenLocked() {
-	if ms.unread && !ms.draining.Load() && ms.since(ms.doubt.raised) >= ms.settled() {
-		ms.doubt = nil
-		ms.unfenceLocked()
-	}
-}
+// unseen is how long after a read was sent a list it did not show may be in
+// force, at the earliest. A list's time counts from when its transaction
+// began, up to a tick before a read could see it.
+func (ms *membership) unseen() time.Duration { return ms.t.Lead - ms.t.Tick }
 
 // settled is how long a change of the live set may take to be in force: a
 // list may wait already, so two leads, and the ticks to publish and read.

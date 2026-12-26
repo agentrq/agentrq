@@ -91,6 +91,10 @@ func (ms *membership) disarmLocked() {
 func (ms *membership) lapse() {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	if ms.since(ms.lastBack) < ms.t.FenceAfter {
+		// A beat landed as the timer fired, while this waited for the lock.
+		return
+	}
 	ms.lapseLocked()
 }
 
@@ -116,7 +120,6 @@ func (ms *membership) sweep() {
 // fenceLocked sets fenced last, as unfenceLocked does: who reads it without
 // mu, as Drain does, finds the fencer already switched.
 func (ms *membership) fenceLocked(reason string) {
-	ms.unread = reason == FenceUnread
 	if ms.fenced.Load() {
 		return
 	}
@@ -130,7 +133,6 @@ func (ms *membership) unfenceLocked() {
 	if !ms.fenced.Load() || ms.lapsed {
 		return
 	}
-	ms.unread = false
 	ms.fencer.Unfence()
 	ms.metrics.FencedNow(false)
 	ms.fenced.Store(false)
