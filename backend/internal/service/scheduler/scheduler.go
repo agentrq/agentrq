@@ -96,6 +96,18 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 	// write it causes.
 	ctx = audit.ContextWithClient(ctx, audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceScheduler,
 		UserID: monoflake.ID(parent.UserID).String()})
+	// A schedule is one-time only when BOTH day-of-month and month are fixed (e.g.
+	// "0 9 1 1 *"), matching the frontend contract (useCron.js and the task-form
+	// generators). A fixed month with a wildcard day-of-month (e.g. "0 9 * 6 *" —
+	// every day in June) is recurring and must keep its template.
+	// It is started as itself, once, so a task filed under it is no run to wait
+	// for: held back, it would miss its only minute.
+	parts := strings.Fields(parent.CronSchedule)
+	if len(parts) == 5 && parts[2] != "*" && parts[3] != "*" {
+		s.startOneTime(ctx, parent, at)
+		return
+	}
+
 	// Check if ANY active task with ParentID exists (notstarted OR ongoing)
 	// This prevents double-spawning if the first one was already picked up by an agent.
 	exists, err := s.repo.SystemCheckTaskExists(ctx, parent.WorkspaceID, parent.ID, "notstarted")
@@ -108,16 +120,6 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 		return
 	}
 	if exists {
-		return
-	}
-
-	// A schedule is one-time only when BOTH day-of-month and month are fixed (e.g.
-	// "0 9 1 1 *"), matching the frontend contract (useCron.js and the task-form
-	// generators). A fixed month with a wildcard day-of-month (e.g. "0 9 * 6 *" —
-	// every day in June) is recurring and must keep its template.
-	parts := strings.Fields(parent.CronSchedule)
-	if len(parts) == 5 && parts[2] != "*" && parts[3] != "*" {
-		s.startOneTime(ctx, parent, at)
 		return
 	}
 
