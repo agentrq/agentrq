@@ -2570,6 +2570,12 @@ paths:
               type: object
               required: [requestId, behavior]
               properties:
+                messageId:
+                  type: string
+                  description: |
+                    The id of the message that shows the request. Without it
+                    the answer goes by `requestId`, which is refused with a
+                    409 when the task has more than one request with that id.
                 requestId: { type: string }
                 behavior: { type: string, enum: [allow, deny] }
       responses:
@@ -2593,7 +2599,9 @@ paths:
           description: |
             The agent is not reachable right now, so the answer has not reached
             it. It is sent again if the agent reconnects; an agent that was
-            restarted may have to ask again.
+            restarted may have to ask again. Or the task has more than one
+            request with this `requestId` and no `messageId` was sent: nothing
+            was answered. The message says which.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

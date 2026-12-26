@@ -441,3 +441,17 @@ func TestCardCallOfACardThatIsGone(t *testing.T) {
 		t.Errorf("filed %+v from an unreadable task", call)
 	}
 }
+
+// So is one whose task is deleted between the two reads.
+func TestTakenRequestOfACardThatGoes(t *testing.T) {
+	m := newMoving(t)
+	m.says(5, 1, "agent", lsCard)
+	read := m.ps.getTask
+	m.ps.getTask = func(ctx context.Context, id int64) (entity.Task, error) {
+		m.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, entity.ErrNotFound }
+		return read(ctx, id)
+	}
+	if id, behavior := m.ps.TakenRequest(context.Background(), "acp1:new", m.turn, "s1:c1", lsCall, noWait); id != "" || behavior != "" {
+		t.Errorf("took %q, %q from a card that is gone", id, behavior)
+	}
+}

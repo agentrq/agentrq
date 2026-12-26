@@ -537,3 +537,37 @@ func TestTwoAnswersAtOnce(t *testing.T) {
 		c.want(t, 42, "allow")
 	})
 }
+
+// Allow-all of no task answers a request nobody was asked about.
+func TestAllowAllLeavesARequestWithNoTask(t *testing.T) {
+	c := newCards(t)
+	one := attachLink(c.ps, "one")
+	call := fileID(c.ps, "one", 0, 0, "r")
+	c.ps.getTask = func(context.Context, int64) (entity.Task, error) {
+		return entity.Task{AllowAllCommands: true}, nil
+	}
+	c.ps.recheckAllowAll(context.Background(), call)
+	wantSent(t, one)
+}
+
+// A Stop that comes while an answer is on its way changes nothing about the
+// answer once it has arrived.
+func TestStopAsAnAnswerArrives(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		c := newCards(t)
+		one := &fakeLink{id: "one", hasTask: map[int64]bool{42: true}}
+		c.ps.AttachAgentLink(&raceLink{fakeLink: one, during: func() bool {
+			go c.ps.SendCancelNotification(ctx, 42)
+			synctest.Wait()
+			return true
+		}})
+		c.ask("one", bash("r", "ls"))
+		if err := c.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		wantSent(t, one, "r=allow")
+		c.want(t, 42, "allow")
+	})
+}

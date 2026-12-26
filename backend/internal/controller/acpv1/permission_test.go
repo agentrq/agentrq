@@ -408,6 +408,28 @@ func TestPermissions(t *testing.T) {
 		rec.wait(t, func() bool { return slices.Contains(rec.closed, asked.RequestID) })
 	})
 
+	t.Run("withdrawing a request that was asked again leaves its card to the later one", func(t *testing.T) {
+		rec, a, l := midTurn(t, agentOpts{})
+		a.request(9, methodRequestPermission, request)
+		asked := rec.permissionRequests(t, 1)[0]
+		// The later request has taken the id, and the earlier one is not told yet.
+		e := l.(*link).e
+		later := make(chan permissionOutcome, 1)
+		e.mu.Lock()
+		e.permissions[asked.RequestID] = &pendingPermission{sessionID: "sess-1", ask: asked,
+			options: []permissionOption{{OptionID: "approved", Kind: "allow_once"}},
+			settle:  func(o permissionOutcome) { later <- o }}
+		e.mu.Unlock()
+		a.write(`{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":9}}`)
+		a.answerTo(9)
+		if closed := rec.closedRequests(); len(closed) != 0 {
+			t.Fatalf("closed %q, want the card left open", closed)
+		}
+		if !l.DeliverVerdict(ctx, asked, "allow") || (<-later).OptionID != "approved" {
+			t.Fatal("the later request did not get the answer")
+		}
+	})
+
 	t.Run("asking again for the same call answers the earlier request cancelled", func(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, request)

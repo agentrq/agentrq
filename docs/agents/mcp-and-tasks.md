@@ -76,9 +76,12 @@ never opened a push stream: a ping cannot reach that client at all, and a
 client that only POSTs (Antigravity) took the 404 as final. Such a session
 goes after 24 h with no request, the longest idle first past 100 a workspace.
 
-An agent that comes back while a permission verdict is on its way, by a re-send
-or a reopened stream, waits for it (`awaitVerdict`) and gets it if it failed.
-Without the wait it finds nothing held yet, and is never answered.
+**A permission answer belongs to a card, never to a request id**: agents use an
+id again. Each request is a `permissionCall` with a lock of its own; asking,
+answering and closing all hold it, so an agent that comes back meanwhile waits
+and gets the answer. Do not look a call up by its id alone, nor wait for its
+lock while holding `callsMu` or `takingMu`. Its card is written before the call
+is forgotten: what the server does not know, it reads from the card.
 A stream that drops takes nothing more, even while `streamOpened` still runs
 (`serveGET` releases it at once), and its wait ends: a second stream is refused
 until the first has returned.
