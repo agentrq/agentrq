@@ -70,6 +70,10 @@ type AddOn struct {
 	// whether the add-on is on or not, as its tables are there either way:
 	// its rows follow the server's even while it is off.
 	Hooks Hooks
+	// SignsIn says that Parts has Authn. One add-on that is on may: an admin
+	// cannot turn on a second. While one is on but does not run, by
+	// ErrNotLicensed or ErrDependencyOff, only root can sign in.
+	SignsIn bool
 	// Check refuses a config the add-on would not start with; nil accepts
 	// any. It runs whether the add-on is on or not, so an admin cannot save
 	// a block that would stop the next start.
@@ -144,6 +148,12 @@ type Host struct {
 	// UserID is the signed-in user's id, in a request to one of the add-on's
 	// routes.
 	UserID func(c fiber.Ctx) string
+	// Identity is who is signed in, in a request to one of the add-on's
+	// Parts.Routes, with the organization Authn.Authenticate answered.
+	Identity func(c fiber.Ctx) Identity
+	// SignIn is for the add-on whose Parts.Authn signs people in: the
+	// sessions, state and redirect checks the server keeps.
+	SignIn SignIn
 	// CanOpenWorkspace is nil when the user may open the workspace, by the
 	// check the server's own routes make, and an error when not, which a
 	// route answers as not found. A route that takes a workspace id makes it
@@ -339,6 +349,9 @@ type Host struct {
 type Parts struct {
 	// Routes registers routes on the signed-in /api/v1 router.
 	Routes func(r fiber.Router)
+	// Authn signs people in, in place of the server's own providers. One
+	// add-on's alone: the server refuses to start with two.
+	Authn *Authn
 	// Start begins the add-on's background work, until ctx ends.
 	Start func(ctx context.Context) error
 	// Stop waits for that work to finish, within ctx.

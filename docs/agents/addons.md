@@ -117,7 +117,8 @@ are in agentrq-pro.
   address is erased and matches nothing.
 - **`addon/servertest` starts the released server in a test**, not one put
   together for it: what it changes goes through `app.Config.InTest` and is
-  only what paces people (write limits, the Git Sync wait) and the logger.
+  only what paces people (write limits, the Git Sync wait, how soon an add-on is asked
+  again about an open connection) and the logger.
   Never add a way to skip a check there: a test would pass on what no server
   does.
 - **`servertest` sets the process's logger and default transport once**, and
@@ -125,6 +126,33 @@ are in agentrq-pro.
   still read both, so swapping them per test is a race under `-race`, which
   add-on repositories run. `FailDB`'s callbacks go in before `app.New` for
   the same reason: the server's start-up backfills are already querying.
+- **A session is read through one `auth.Authenticator`**, never
+  `ValidateSessionToken`, or the people an add-on refuses are let in there; a
+  test fails on a new caller. The server checks the token first, so an add-on
+  can only refuse or add an organization.
+- **Root is let in before the add-on is asked, and `/auth`'s own routes are
+  registered before the add-on's**: either the other way round, and a broken
+  add-on locks everyone out, or takes the root token.
+- **A sign-in add-on that is on but not running leaves root alone let in**
+  (`addOnAuthn`), never the server's own providers: those would let in the
+  people it keeps out. The rest get a 503 and not a 401, which would end their
+  sessions for good over a license that lapsed.
+- **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
+  or cannot answer about, leaves their session in the browser.
+- **A refresh and `/auth/logout` leave the cookies alone for another
+  site's request that carries none** (`anotherSitesForm`), a form it would sign
+  the person out with. Not in `clearSession`: an add-on's `End` may run on the
+  way back from another site, and must always remove them. Never refuse
+  `/auth/refresh` over its headers: a browser that sends others than expected
+  would sign people out.
+- **The rate limiter asks the server's own check, never the add-on**: it runs on
+  every request, static files too, and a slow add-on would hold up the app.
+- **A connection that stays open is watched (`Authenticator.Watch`)**, apart
+  from its own loop, which a slow add-on would stall. Only
+  `addon.ErrNotSignedIn` ends it or a session; the add-on failing is
+  `auth.ErrUnavailable`, a 503, since the web app takes a 401 for signed out.
+- **`Host.SignIn.Account` and `Start` refuse root's address**: a session with
+  it is root's, whoever's id it carries.
 - **Core's own tests name no add-on**: what an add-on gives is a stand-in's
   (`groupSkills` in `internal/app`). The team tables' moves are core's for
   good, since a server may be upgraded from one that had Teams, and tested on

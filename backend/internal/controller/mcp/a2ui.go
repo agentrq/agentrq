@@ -203,7 +203,7 @@ func (ps *WorkspaceServer) attachmentURLs(taskID int64, atts []entity.Attachment
 		}
 		u := a.URL
 		if u == "" {
-			u = fmt.Sprintf("/api/v1/workspaces/%s/tasks/%s/attachments/%s", monoflake.ID(ps.workspaceID).String(), monoflake.ID(taskID).String(), a.ID)
+			u = storage.AttachmentRoute(ps.workspaceID, taskID, a.ID)
 		}
 		urls[a.Filename] = u
 	}

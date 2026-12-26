@@ -40,4 +40,5 @@ test('signed out when there is nothing to refresh, or the refresh does not take'
 
 test('any other answer is a failure, not a sign-out', async () => {
   await assert.rejects(isSignedIn(server({ user: [502] }).fetchImpl, 'https://s'), /502/)
+  await assert.rejects(isSignedIn(server({ user: [401], refresh: [503] }).fetchImpl, 'https://s'), /503/)
 })

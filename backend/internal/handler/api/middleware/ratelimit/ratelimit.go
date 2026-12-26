@@ -23,7 +23,7 @@ type clientInfo struct {
 	windowStart  time.Time
 }
 
-func New(enabled bool, maxPerIP int, maxPerUser int, window time.Duration, tokenSvc auth.TokenService) func(http.Handler) http.Handler {
+func New(enabled bool, maxPerIP int, maxPerUser int, window time.Duration, tokenSvc auth.TokenService, authn auth.Authenticator) func(http.Handler) http.Handler {
 	if !enabled {
 		return func(next http.Handler) http.Handler {
 			return next
@@ -64,8 +64,8 @@ func New(enabled bool, maxPerIP int, maxPerUser int, window time.Duration, token
 
 			// 1. Try resolving authenticated User ID from JWT cookie
 			if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
-				if claims, err := tokenSvc.ValidateSessionToken(cookie.Value); err == nil && claims.Subject != "" {
-					userKey = "user:" + claims.Subject
+				if who, err := authn.Authenticate(r.Context(), cookie.Value); err == nil && who.UserID != "" {
+					userKey = "user:" + who.UserID
 				}
 			}
 

@@ -228,15 +228,16 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 	}
 
 	newID := c.idgen.NextID()
-	copied, err := c.copyWorkspaceAttachments(ctx, m, forkIDs, newID)
+	copied, seen, err := c.copyWorkspaceAttachments(ctx, m, forkIDs, newID)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.repository.ResetWorkspaceID(ctx, m.ID, newID, uid); err != nil {
+	moved, err := c.repository.ResetWorkspaceID(ctx, m.ID, newID, uid)
+	if err != nil {
 		c.deleteAttachments(newID, copied)
 		return nil, err
 	}
-	c.deleteAttachments(m.ID, copied)
+	c.deleteAttachments(m.ID, append(copied, c.copyLateAttachments(m, newID, moved, seen)...))
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionWorkspaceResetID,
 		WorkspaceID:  newID,
@@ -249,34 +250,88 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 }
 
 // copyWorkspaceAttachments copies the attachment files kept under a workspace's id,
-// its own tasks' and its forks', to newID and returns those it copied. A fork
-// keeps none: its files are kept under its parent.
-func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, forkIDs []int64, newID int64) ([]model.TaskAttachment, error) {
+// its own tasks' and its forks', to newID and returns those it copied, and
+// all it saw listed. A fork keeps none: its files are kept under its parent.
+func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, forkIDs []int64, newID int64) ([]model.TaskAttachment, map[model.TaskAttachment]bool, error) {
+	seen := map[model.TaskAttachment]bool{}
 	if m.ForkOfID != 0 {
-		return nil, nil
+		return nil, seen, nil
 	}
 	var copied []model.TaskAttachment
+	refused := 0
 	for _, id := range append([]int64{m.ID}, forkIDs...) {
 		atts, err := c.repository.GetWorkspaceAttachments(ctx, id)
 		if err != nil {
 			c.deleteAttachments(newID, copied)
-			return nil, err
+			return nil, nil, err
 		}
 		for _, a := range atts {
-			data, err := c.storage.LoadRaw(storage.AttachmentKey(m.ID, a.TaskID, a.ID))
-			if err != nil {
-				// Kept under its bare id, from before keys named the
-				// workspace, which is found the same way under the new one.
-				continue
-			}
-			if _, err := storage.SaveAttachment(c.storage, newID, a.TaskID, a.ID, base64.StdEncoding.EncodeToString(data), a.MimeType); err != nil {
+			seen[a] = true
+			switch ok, err := c.copyAttachment(m.ID, newID, a); {
+			case storage.Refused(err):
+				refused++
+			case err != nil:
 				c.deleteAttachments(newID, copied)
-				return nil, err
+				return nil, nil, err
+			case ok:
+				copied = append(copied, a)
 			}
+		}
+	}
+	// A bucket without s3:ListBucket refuses to say a file is missing. One
+	// that refuses every read is told apart, or each link would move alone.
+	if refused > 0 {
+		if err := storage.Readable(c.storage, storage.AttachmentPrefix(newID)+"probe"); err != nil {
+			c.deleteAttachments(newID, copied)
+			return nil, nil, err
+		}
+		zlog.Warn().Int64("workspaceID", m.ID).Int("files", refused).Msg("workspace id reset: files the bucket refused are taken for missing")
+	}
+	return copied, seen, nil
+}
+
+// copyLateAttachments copies the files of moved that were attached since seen
+// was listed, and returns those it copied. The rows have moved by now, so one
+// that fails is logged and the rest are still copied.
+func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved []model.TaskAttachment, seen map[model.TaskAttachment]bool) []model.TaskAttachment {
+	var copied []model.TaskAttachment
+	for _, a := range moved {
+		if m.ForkOfID != 0 || seen[a] {
+			continue
+		}
+		seen[a] = true
+		ok, err := c.copyAttachment(m.ID, newID, a)
+		if err != nil {
+			zlog.Error().Err(err).Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
+				Msg("workspace id reset: a file attached meanwhile was not copied")
+		}
+		if ok {
 			copied = append(copied, a)
 		}
 	}
-	return copied, nil
+	return copied
+}
+
+// copyAttachment copies one file from a workspace's id to another's, and
+// reports whether there was one to copy. A file from before keys named the
+// workspace is kept under its bare id, which the new id finds the same way.
+func (c *controller) copyAttachment(fromID, toID int64, a model.TaskAttachment) (bool, error) {
+	// An id a client made up has no file, and a store's error for one, such
+	// as a key too long, would fail every reset.
+	if !storage.ServerID(a.ID) {
+		return false, nil
+	}
+	data, err := c.storage.LoadRaw(storage.AttachmentKey(fromID, a.TaskID, a.ID))
+	if storage.NoFile(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := storage.SaveAttachment(c.storage, toID, a.TaskID, a.ID, base64.StdEncoding.EncodeToString(data), a.MimeType); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // deleteAttachments deletes the files of atts kept under workspaceID.

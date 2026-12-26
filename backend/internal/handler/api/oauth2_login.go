@@ -5,8 +5,12 @@
 package api
 
 import (
+	"cmp"
+	"context"
 	"errors"
+	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -16,11 +20,34 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-// oauth2LoginViews are the sign-in buttons for the providers the operator
-// added; never null, so the login page can read it as a list.
-func (h *handler) oauth2LoginViews() []view.OAuth2LoginProvider {
-	out := make([]view.OAuth2LoginProvider, len(h.oauth2Logins))
-	for i, p := range h.oauth2Logins {
+// loginPageWait bounds an add-on's answer: the page waits for it, and root
+// signs in there too.
+const loginPageWait = 5 * time.Second
+
+// loginPage is what the login page offers besides the root access token: the
+// add-on's providers when one signs people in, else the server's own.
+func (h *handler) loginPage(ctx context.Context) addon.LoginPage {
+	if h.addOnAuthn != nil {
+		page, err := auth.AskAddOn(ctx, cmp.Or(h.loginPageWait, loginPageWait), func(ctx context.Context) (addon.LoginPage, error) {
+			return h.addOnAuthn.LoginPage(ctx), nil
+		})
+		if err != nil {
+			zlog.Error().Err(err).Msg("the login page offers no providers: the add-on did not answer")
+		}
+		return page
+	}
+	page := addon.LoginPage{Google: h.googleClientID != "", GitHub: h.githubClientID != ""}
+	for _, p := range h.oauth2Logins {
+		page.Providers = append(page.Providers, addon.LoginProvider{ID: p.ID, Name: p.Name, IconURL: p.IconURL})
+	}
+	return page
+}
+
+// oauth2LoginViews are the sign-in buttons for the providers besides Google
+// and GitHub; never null, so the login page can read it as a list.
+func oauth2LoginViews(providers []addon.LoginProvider) []view.OAuth2LoginProvider {
+	out := make([]view.OAuth2LoginProvider, len(providers))
+	for i, p := range providers {
 		out[i] = view.OAuth2LoginProvider{ID: p.ID, Name: p.Name, IconURL: p.IconURL}
 	}
 	return out
