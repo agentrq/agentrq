@@ -105,7 +105,7 @@ func TestEveryAccountUniqueKeyHasAMoveRule(t *testing.T) {
 // same unique key in every table that has one.
 func bothIDs(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	migrateAll(t, db)
+	migrateOld(t, db)
 	one := rootaccount.ID
 	seedAccount(t, db, one, "a")
 	must := func(err error) {
@@ -353,7 +353,7 @@ func TestInTableWithNoTable(t *testing.T) {
 // them than either database takes as parameters of one statement.
 func TestMoveRootAccountWithALongHistory(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
-		migrateAll(t, db)
+		migrateOld(t, db)
 		mustCreate(t, db, &model.User{ID: oldRoot, Email: rootaccount.Email})
 		rows := make([]model.HourlyTaskLatency, 66_000) // above both limits
 		for i := range rows {

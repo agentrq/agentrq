@@ -23,7 +23,7 @@ var dbT0 = time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 
 // sharedDBTables are the tables forEachDB makes; a test migrates any other
 // it needs.
-var sharedDBTables = []any{&model.User{}, &model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.PanoDoc{}}
+var sharedDBTables = []any{&model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.PanoDoc{}}
 
 func openSharedDB(t *testing.T, d gorm.Dialector) *gorm.DB {
 	t.Helper()

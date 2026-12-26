@@ -80,11 +80,16 @@ func TestANewServersConfigThatCannotBeReadStopsIt(t *testing.T) {
 // A server that has run gets new secrets where it had an example, one from
 // before the config was stored too, and the page is told which.
 func TestAServerThatHasRunGetsSecretsOfItsOwn(t *testing.T) {
-	for name, before := range map[string]any{"its config is stored": nil, "it has an account": &model.User{ID: 5, Email: "a@example.com"}, "it has a workspace": &model.Workspace{ID: 6, Name: "w"}} {
+	for name, before := range map[string]any{"its config is stored": nil, "it has an earlier release's account": &model.User{ID: 5, Email: "a@example.com"}, "it has a workspace": &model.Workspace{ID: 6, Name: "w"}} {
 		t.Run(name, func(t *testing.T) {
 			db := testDB(t)
 			if before == nil {
 				before = authRow(t, db, example, example)
+			}
+			if _, ok := before.(*model.User); ok {
+				if err := db.AutoMigrate(&model.User{}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := db.Create(before).Error; err != nil {
 				t.Fatal(err)
@@ -259,7 +264,7 @@ func TestExampleSecretsAreRenewedOnce(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := testDB(t)
-			if err := db.Create(&model.User{ID: 5, Email: "a@example.com"}).Error; err != nil {
+			if err := errors.Join(db.AutoMigrate(&model.User{}), db.Create(&model.User{ID: 5, Email: "a@example.com"}).Error); err != nil {
 				t.Fatal(err)
 			}
 			c, log := logged(t, db, secretsYAML(tc.api, tc.mcp))
@@ -377,5 +382,17 @@ func TestStored(t *testing.T) {
 	}
 	if _, err := c.Stored(t.Context()); err == nil {
 		t.Error("read without a table")
+	}
+}
+
+// The auth block says how many accounts cannot sign in, as long as there are
+// any.
+func TestTheAuthBlockCountsTheUnusedAccounts(t *testing.T) {
+	c := loaded(t, testDB(t), secretsYAML("own-1", "own-2"), nil)
+	for _, n := range []int64{0, 3} {
+		c.AccountsUnused(n)
+		if got := authBlock(t, c).UnusedAccounts; got != n {
+			t.Errorf("counts %d, want %d", got, n)
+		}
 	}
 }

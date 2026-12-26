@@ -27,7 +27,7 @@ let app
 async function mount(config, { props = {}, query = {} } = {}) {
   route.query = query
   vi.stubGlobal('fetch', vi.fn((url) => (config || !url.endsWith('/auth/config')
-    ? Promise.resolve({ ok: false, json: () => Promise.resolve(config ?? {}) })
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve(config ?? {}) })
     : Promise.reject(new Error('offline')))))
   const el = document.createElement('div')
   document.body.appendChild(el)

@@ -6,7 +6,6 @@ package app
 
 import (
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -86,11 +85,10 @@ func migrateSchema(conn *gorm.DB) error {
 	if err := renameHistoryColumns(conn); err != nil {
 		return err
 	}
-	if err := accounts.Migrate(conn); err != nil {
-		return err
+	if err := accounts.Upgrade(conn); err != nil {
+		return fmt.Errorf("upgrade the users table: %w", err)
 	}
-	others := slices.DeleteFunc(migratedModels(), func(m any) bool { _, users := m.(*model.User); return users })
-	if err := conn.AutoMigrate(others...); err != nil {
+	if err := conn.AutoMigrate(migratedModels()...); err != nil {
 		return err
 	}
 	if err := handOverTeamSkills(conn); err != nil {

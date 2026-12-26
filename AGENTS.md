@@ -114,8 +114,8 @@ Each line says what the note will stop you getting wrong.
   OIDC sign-in. Why only the superadmin picks the provider, why an admin is
   looked up at every request, and why a deleted one keeps its row.
 - **[Deleting an account](docs/agents/account-deletion.md)** — what stays and
-  why, why a new table must be cleared with its account, why only
-  `repository/accounts` names the `users` table, and what stops a deleted
+  why, why a new table must be cleared with its account, why the server never
+  makes or drops an earlier release's `users` table, and what stops a deleted
   account's tokens.
 - **[Root is account 1](docs/agents/root-account.md)** — read before adding a
   column that names an account: its name is how the move of an older server's

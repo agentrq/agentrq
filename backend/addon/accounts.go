@@ -88,11 +88,11 @@ type Account struct {
 // RootAccountID is the id of the server's root account, on every server.
 const RootAccountID int64 = 1
 
-// AccountsTable is the table the server keeps accounts in when no add-on
-// does. An add-on that keeps them moves its rows, deleted ones included and
-// root's left out, then drops it, in one transaction that begins with
-// Host.LockAccounts. The server never makes a dropped one again: from then
-// on, with no add-on keeping accounts, only root has one.
+// AccountsTable is the table earlier releases kept the accounts in. An add-on
+// that keeps them moves its rows, deleted ones included and root's left out,
+// then drops it, in one transaction that begins with Host.LockAccounts. The
+// server never makes it and never drops it: with no add-on keeping accounts,
+// only root has one, and whoever else the table holds is kept and not used.
 const AccountsTable = "users"
 
 // AccountsDeletedAt is when each of ids that is a deleted account was

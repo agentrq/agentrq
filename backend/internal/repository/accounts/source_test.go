@@ -20,7 +20,9 @@ var (
 	// usersSQL is SQL text that names the users table.
 	usersSQL = regexp.MustCompile(`(?i)\b(from|into|update|join|table|exists|on)\s+["'` + "`" + `]?users\b|\busers\.[a-z]|^users$`)
 	// gormRows are the gorm methods that take a model or rows of one.
-	gormRows = []string{"Model", "Create", "Save", "First", "Find", "Take", "Last", "Scan", "Delete", "AutoMigrate", "FirstOrCreate", "FirstOrInit", "FindInBatches", "HasTable", "DropTable", "Table", "CreateInBatches"}
+	// tableSQL is SQL that makes or drops the users table.
+	tableSQL = regexp.MustCompile(`(?i)\b(create|drop)\s+table\s+(if\s+(not\s+)?exists\s+)?["'` + "`" + `]?users\b`)
+	gormRows = []string{"Model", "Create", "Save", "First", "Find", "Take", "Last", "Scan", "Delete", "AutoMigrate", "FirstOrCreate", "FirstOrInit", "FindInBatches", "HasTable", "DropTable", "Table", "CreateInBatches", "CreateTable"}
 )
 
 // usersTableUses are the places in a file that read or write the users table:
@@ -99,9 +101,10 @@ func usersTableUses(fset *token.FileSet, f *ast.File) []string {
 	return found
 }
 
-// Only this package reads or writes the users table: anything else would miss
-// the accounts an add-on keeps, and stop working when the table is gone.
-func TestOnlyTheStoreNamesUsers(t *testing.T) {
+// Only the upgrade of an earlier release's users table, and the move lock,
+// name it: anything else would miss the accounts an add-on keeps, and stop
+// working where the table is not there. None of them makes or drops it.
+func TestOnlyTheUpgradeNamesUsers(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	fset, files := token.NewFileSet(), 0
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -110,13 +113,14 @@ func TestOnlyTheStoreNamesUsers(t *testing.T) {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			// The store itself, and the add-on's side of the move.
-			if rel == filepath.Join("internal", "repository", "accounts") || rel == filepath.Join("addon", "addontest") || d.Name() == "testdata" {
+			// The add-on's side of the move.
+			if rel == filepath.Join("addon", "addontest") || d.Name() == "testdata" {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		// addon/accounts.go gives the table its public name.
+		store := filepath.Join("internal", "repository", "accounts")
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || rel == filepath.Join("addon", "accounts.go") {
 			return nil
 		}
@@ -125,6 +129,12 @@ func TestOnlyTheStoreNamesUsers(t *testing.T) {
 			return err
 		}
 		files++
+		if made := tableMadeOrDropped(fset, f); len(made) > 0 {
+			t.Errorf("%v: the server never makes or drops the users table", made)
+		}
+		if rel == filepath.Join(store, "upgrade.go") || rel == filepath.Join(store, "lock.go") {
+			return nil
+		}
 		for _, use := range usersTableUses(fset, f) {
 			t.Errorf("%s: go through addon.Accounts", use)
 		}
@@ -135,7 +145,51 @@ func TestOnlyTheStoreNamesUsers(t *testing.T) {
 	}
 }
 
-func TestOnlyTheStoreNamesUsers_SeesEachWay(t *testing.T) {
+// tableMadeOrDropped are the places in a file that would make or drop the
+// users table.
+func tableMadeOrDropped(fset *token.FileSet, f *ast.File) []string {
+	var found []string
+	for _, use := range usersTableUses(fset, f) {
+		if _, what, _ := strings.Cut(use, ": "); strings.HasPrefix(what, "AutoMigrate ") || strings.HasPrefix(what, "DropTable ") || strings.HasPrefix(what, "CreateTable ") {
+			found = append(found, use)
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if x, ok := n.(*ast.BasicLit); ok && x.Kind == token.STRING && tableSQL.MatchString(x.Value) {
+			found = append(found, fset.Position(x.Pos()).String()+": "+x.Value)
+		}
+		return true
+	})
+	return found
+}
+
+func TestTheUsersTableIsNeverMadeOrDropped_SeesEachWay(t *testing.T) {
+	const src = `package probe
+func f(tx *gorm.DB) {
+	tx.AutoMigrate(&model.User{})
+	tx.Migrator().CreateTable(&model.User{})
+	tx.Migrator().DropTable(&model.User{})
+	tx.Exec("DROP TABLE IF EXISTS users")
+	tx.Exec("CREATE TABLE users (id bigint)")
+	tx.Migrator().AddColumn(&model.User{}, "DeletedAt")
+	tx.Exec("DROP TABLE webhooks")
+}`
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "probe.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, use := range tableMadeOrDropped(fset, f) {
+		lines = append(lines, strings.Split(use, ":")[1])
+	}
+	slices.Sort(lines)
+	if want := []string{"3", "4", "5", "6", "7"}; !slices.Equal(lines, want) {
+		t.Errorf("seen on lines %v, want %v", lines, want)
+	}
+}
+
+func TestOnlyTheUpgradeNamesUsers_SeesEachWay(t *testing.T) {
 	const src = `package probe
 func f(tx *gorm.DB, in model.User, q string) {
 	var u model.User

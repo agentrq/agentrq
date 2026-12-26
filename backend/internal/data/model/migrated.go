@@ -24,7 +24,6 @@ func Migrated() []any {
 		&AgentEffort{},
 		&AgentMode{},
 		&AgentNote{},
-		&User{},
 		&AccountDeletion{},
 		&RootAccount{},
 		&DeletedFile{},

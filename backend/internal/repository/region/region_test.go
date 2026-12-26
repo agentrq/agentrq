@@ -28,7 +28,7 @@ func TestRepository(t *testing.T) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { sqlDB.Close() })
-	if err := db.AutoMigrate(&model.ServerRegion{}, &model.User{}); err != nil {
+	if err := db.AutoMigrate(&model.ServerRegion{}, &model.User{}, &model.Workspace{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, r := context.Background(), New(dbConn{db})

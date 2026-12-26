@@ -41,9 +41,7 @@ func TestAnExampleSecretStopsOnlyANewServer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Conn(context.Background()).Create(&model.User{ID: 5, Email: "a@example.com"}).Error; err != nil {
-				t.Fatal(err)
-			}
+			seedOldUsers(t, db.Conn(context.Background()), model.User{ID: 5, Email: "a@example.com"})
 			db.Close(context.Background())
 			var api, mcp string
 			for range 2 {

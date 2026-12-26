@@ -58,8 +58,8 @@ type Hooks struct {
 	// whose lock an add-on's link to it may wait on.
 	PanoDocDeleted func(tx *gorm.DB, docID int64) error
 	// AccountCreated follows an account created by a sign-up, whichever
-	// store keeps it. Root's runs only where its row is in AccountsTable:
-	// anywhere else no store has it, and the server keeps it for itself.
+	// store keeps it. Root's runs none: no store an add-on reads has it, and
+	// the server keeps it for itself.
 	AccountCreated func(tx *gorm.DB, a Account) error
 	// ObjectCreated follows a top-level object created, whoever made it and
 	// however: a person, an agent, an import, a fork, a sign-up's first

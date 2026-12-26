@@ -41,7 +41,7 @@ func testDB(t *testing.T) *gorm.DB {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { sqlDB.Close() })
-	if err := db.AutoMigrate(&model.AppConfiguration{}, &model.AppConfigurationHistory{}, &model.User{}, &model.Workspace{}); err != nil {
+	if err := db.AutoMigrate(&model.AppConfiguration{}, &model.AppConfigurationHistory{}, &model.Workspace{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

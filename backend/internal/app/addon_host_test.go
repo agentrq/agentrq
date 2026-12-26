@@ -32,6 +32,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 
@@ -420,6 +421,10 @@ func TestAddOnEmail(t *testing.T) {
 	m.sent, m.err = nil, nil
 	if err := s.email(ctx, 7, "s", "b"); err != nil || len(m.sent) != 0 {
 		t.Errorf("no address: sent %+v, %v", m.sent, err)
+	}
+	repo.err = base.ErrNotFound
+	if err := s.email(ctx, 7, "s", "b"); err != nil || len(m.sent) != 0 {
+		t.Errorf("an account the server does not keep: sent %+v, %v", m.sent, err)
 	}
 	repo.err = errors.New("db down")
 	if err := s.email(ctx, 7, "s", "b"); !errors.Is(err, repo.err) {

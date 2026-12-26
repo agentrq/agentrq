@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
@@ -30,35 +29,6 @@ func WithRoot(s addon.Accounts) addon.Accounts { return withRoot{s} }
 // RootOnly is the store of a server whose accounts an add-on moved, and that
 // runs without it: root's account and no other, with no sign-up.
 func RootOnly() addon.Accounts { return withRoot{none{}} }
-
-// RecordRoot keeps when root's account was made, from its row in the users
-// table: at every start, so it is known once an add-on drops the table. Where
-// the table is gone and nothing was kept, root was made now if it has a
-// workspace, and is not made yet if it has none.
-func RecordRoot(db *gorm.DB) error {
-	there, err := hasTable(db, addon.AccountsTable)
-	if err != nil {
-		return err
-	}
-	var made []time.Time
-	if there {
-		err = db.Model(&model.User{}).Where("id = ?", rootaccount.ID).Pluck("created_at", &made).Error
-	} else {
-		var own []int64
-		err = db.Model(&model.Workspace{}).Where("user_id = ?", rootaccount.ID).Limit(1).Pluck("id", &own).Error
-		if len(own) > 0 {
-			made = []time.Time{time.Now()}
-		}
-	}
-	if err != nil || len(made) == 0 {
-		return err
-	}
-	keep := clause.OnConflict{DoNothing: true}
-	if there {
-		keep = clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"created_at"})}
-	}
-	return db.Clauses(keep).Create(&model.RootAccount{ID: rootaccount.ID, CreatedAt: made[0]}).Error
-}
 
 // root is root's account; ErrNotFound until it is made.
 func root(db *gorm.DB) (addon.Account, error) {
@@ -170,6 +140,14 @@ func (s withRoot) Deleted(db *gorm.DB, id int64) (addon.Account, error) {
 		return addon.Account{}, addon.ErrNotFound
 	}
 	return s.Accounts.Deleted(db, id)
+}
+
+// changed is ErrNotFound for a write that found no row.
+func changed(res *gorm.DB) error {
+	if res.Error == nil && res.RowsAffected == 0 {
+		return addon.ErrNotFound
+	}
+	return res.Error
 }
 
 // none keeps no accounts, and takes none.

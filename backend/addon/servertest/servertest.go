@@ -14,8 +14,9 @@
 // calls come all at once. GitHub and GitLab are stood in for in memory (Repos),
 // and any other host reached over http.DefaultTransport fails the test.
 // Host.HTTPClient has a transport of its own, and still reaches out. As on a
-// real server, only root's session holds unless an add-on signs people in:
-// list addontest.SignInAddOn(), or one of yours, to sign others in.
+// real server, only root has an account and a session unless add-ons keep
+// accounts and sign people in: list addontest.AccountsAddOn() and
+// addontest.SignInAddOn(), or ones of yours, for others.
 //
 // A server takes the process's add-on registry, environment, logger and
 // default transport for as long as its test runs: such tests cannot run in
@@ -353,14 +354,16 @@ func (s *Server) Host(name string) addon.Host {
 func (s *Server) DB() *gorm.DB { return s.db }
 
 // AddUser makes an account, its address name@example.com, wherever the server
-// keeps them. It is a row and no sign-up: no hook runs. Where an add-on keeps
-// the accounts, addon.RootAccountID makes root's, with root's own address.
+// keeps them. It is a row and no sign-up: no hook runs. addon.RootAccountID
+// makes root's, with root's own address. Only an add-on keeps any other: a
+// test that needs one has addontest.AccountsAddOn, or its own, in its
+// Options.
 func (s *Server) AddUser(id int64, name string) {
 	s.t.Helper()
 	store, err := accounts.Choose(s.db, s.accounts)
 	s.must(err)
 	now, email := time.Now(), strings.ToLower(name)+"@example.com"
-	if s.accounts != nil && id == addon.RootAccountID {
+	if id == addon.RootAccountID {
 		email = rootaccount.Email
 	}
 	s.must(store.Create(s.db, addon.Account{ID: id, Name: name, Email: email, CreatedAt: now, UpdatedAt: now}))

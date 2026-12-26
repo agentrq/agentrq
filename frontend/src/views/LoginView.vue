@@ -198,7 +198,7 @@
             </form>
           </template>
 
-          <p v-if="!loadingConfig && (signUp || (!admin && regions.current && !noAccount))" data-test="other-page" class="text-center text-sm text-gray-500 dark:text-zinc-400">
+          <p v-if="!loadingConfig && (signUp || (!admin && regions.current && anyProvider && !noAccount))" data-test="other-page" class="text-center text-sm text-gray-500 dark:text-zinc-400">
             <template v-if="signUp">Already have an account? <router-link :to="pageLink('/login')" :class="TEXT_LINK">Sign in</router-link></template>
             <template v-else>New to AgentRQ? <router-link :to="pageLink('/signup')" :class="TEXT_LINK">Create an account</router-link></template>
           </p>
@@ -369,6 +369,8 @@ async function fetchAuthConfig() {
   const res = await fetch(`${API_BASE_URL}/auth/config`)
   const away = { status: res.status }
   if (serverIsAway(away)) throw Object.assign(new Error('the server is away'), away)
+  // An error's body is no config: read as one, it offers a Google button.
+  if (!res.ok) throw new Error(`the sign-in config answered ${res.status}`)
   return res.json()
 }
 

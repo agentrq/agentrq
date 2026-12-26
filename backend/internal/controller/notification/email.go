@@ -6,6 +6,7 @@ package notification
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -48,7 +49,7 @@ func (c *controller) NotifyTaskCreated(workspace entity.Workspace, task entity.T
 		return
 	}
 
-	c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("New Task: %s [%s]", task.Title, workspace.Name),
+	c.enqueueEmail(workspace.UserID, fmt.Sprintf("New Task: %s [%s]", task.Title, workspace.Name),
 		fmt.Sprintf("Workspace: %s\n\nA new task has been created in your workspace:\n\nTitle: %s\nDetails: %s\n\nView Task: %s",
 			workspace.Name, task.Title, task.Body, c.taskURL(workspace, task)))
 }
@@ -59,7 +60,7 @@ func (c *controller) NotifyTaskStatusUpdated(workspace entity.Workspace, task en
 		return
 	}
 
-	c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("Task Status Updated: %s [%s]", task.Title, workspace.Name),
+	c.enqueueEmail(workspace.UserID, fmt.Sprintf("Task Status Updated: %s [%s]", task.Title, workspace.Name),
 		fmt.Sprintf("Workspace: %s\n\nThe status of task %s has been updated to: %s.\n\nView Task: %s",
 			workspace.Name, task.Title, task.Status, c.taskURL(workspace, task)))
 }
@@ -75,7 +76,7 @@ func (c *controller) NotifyTaskAllowAllCommandsToggled(workspace entity.Workspac
 		state = "ON"
 	}
 
-	c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("Auto-Allow Commands Toggled: %s [%s]", task.Title, workspace.Name),
+	c.enqueueEmail(workspace.UserID, fmt.Sprintf("Auto-Allow Commands Toggled: %s [%s]", task.Title, workspace.Name),
 		fmt.Sprintf("Workspace: %s\n\nThe Auto-Allow Commands (YOLO) setting for task %s has been turned %s.\n\nView Task: %s",
 			workspace.Name, task.Title, state, c.taskURL(workspace, task)))
 }
@@ -84,7 +85,7 @@ func (c *controller) NotifyTaskReceivedMessage(workspace entity.Workspace, task 
 	settings := workspace.NotificationSettings
 	// An approval asked for is the one email, not a second beside the message's.
 	if isPermissionRequest(msg) && c.emailsAgentNeedsInput(settings) {
-		c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("Approval Needed: %s [%s]", task.Title, workspace.Name),
+		c.enqueueEmail(workspace.UserID, fmt.Sprintf("Approval Needed: %s [%s]", task.Title, workspace.Name),
 			fmt.Sprintf("Workspace: %s\n\nThe agent is waiting for your approval in task %s:\n\n%s\n\nAllow or deny: %s",
 				workspace.Name, task.Title, msg.Text, c.taskURL(workspace, task)))
 		return
@@ -93,7 +94,7 @@ func (c *controller) NotifyTaskReceivedMessage(workspace entity.Workspace, task 
 		return
 	}
 
-	c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("New Message in Task: %s [%s]", task.Title, workspace.Name),
+	c.enqueueEmail(workspace.UserID, fmt.Sprintf("New Message in Task: %s [%s]", task.Title, workspace.Name),
 		fmt.Sprintf("Workspace: %s\n\nAn agent sent a new message in task %s:\n\n%s\n\nReply to Task: %s",
 			workspace.Name, task.Title, msg.Text, c.taskURL(workspace, task)))
 }
@@ -106,7 +107,7 @@ func (c *controller) NotifyAgentAsking(workspace entity.Workspace, task *entity.
 	if task != nil {
 		link = c.taskURL(workspace, *task)
 	}
-	c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("Agent Needs You [%s]", workspace.Name),
+	c.enqueueEmail(workspace.UserID, fmt.Sprintf("Agent Needs You [%s]", workspace.Name),
 		fmt.Sprintf("Workspace: %s\n\nThe agent has a question waiting for you in its terminal.\n\nAnswer it: %s",
 			workspace.Name, link))
 }
@@ -117,7 +118,7 @@ func (c *controller) NotifyWorkspaceArchived(workspace entity.Workspace) {
 		return
 	}
 
-	c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("Mission Vaulted [%s]", workspace.Name),
+	c.enqueueEmail(workspace.UserID, fmt.Sprintf("Mission Vaulted [%s]", workspace.Name),
 		fmt.Sprintf("Workspace: %s\n\nYour workspace has been archived and is now read-only.\n\nGo to Dashboard: %s/",
 			workspace.Name, c.baseURL))
 }
@@ -128,7 +129,7 @@ func (c *controller) NotifyWorkspaceUnarchived(workspace entity.Workspace) {
 		return
 	}
 
-	c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("Mission Restored [%s]", workspace.Name),
+	c.enqueueEmail(workspace.UserID, fmt.Sprintf("Mission Restored [%s]", workspace.Name),
 		fmt.Sprintf("Workspace: %s\n\nYour workspace has been restored and is now active for operations.\n\nView Mission: %s",
 			workspace.Name, c.workspaceURL(workspace)))
 }
@@ -166,23 +167,23 @@ func (c *controller) hasChannel(ns *entity.NotificationSettings, channel string)
 	return false
 }
 
-func (c *controller) enqueueEmail(to, subject, body string) {
-	// Resolve user email if 'to' is a base62 ID
-	email := to
-	var userID int64
-	id := monoflake.IDFromBase62(to).Int64()
-	if id != 0 {
-		u, err := c.repo.SystemGetUser(context.Background(), id)
-		if err == nil && u.Email != "" {
-			email, userID = u.Email, id
-		}
+// enqueueEmail queues an email to the account. One the server does not keep,
+// or with no address, gets none.
+func (c *controller) enqueueEmail(userID int64, subject, body string) {
+	u, err := c.repo.SystemGetUser(context.Background(), userID)
+	if errors.Is(err, entity.ErrNotFound) || err == nil && u.Email == "" {
+		return
+	}
+	if err != nil {
+		zlog.Error().Err(err).Int64("userID", userID).Msg("[notification] failed to get user")
+		return
 	}
 
-	err := c.memq.AddTask(context.Background(), memq.AddTaskRequest{
+	err = c.memq.AddTask(context.Background(), memq.AddTaskRequest{
 		QueueID: c.queueID,
 		Task: memq.Task{
 			Val: emailTask{
-				To:      email,
+				To:      u.Email,
 				Subject: "[AgentRQ] " + subject,
 				Body:    body,
 				UserID:  userID,

@@ -474,6 +474,10 @@ func (s *addOnServices) email(ctx context.Context, userID int64, subject, body s
 		return nil
 	}
 	u, err := s.repo.SystemGetUser(ctx, userID)
+	// An account the server does not keep has no address.
+	if errors.Is(err, base.ErrNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

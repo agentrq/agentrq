@@ -12,6 +12,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 )
@@ -31,27 +32,49 @@ func chooseAccounts(ctx context.Context, db dbconn.DBConn, kept *accounts.Curren
 // accounts: with it off, nobody but root has one.
 const rootOnlyWayBack = "To have them, run it again, with a license that covers it. To go back to a release that signs people in itself, first make one start with the add-on's setting that puts the accounts back (its documentation names it)"
 
-// warnOnlyRoot says how to get everybody back where an add-on took the
-// accounts and does not keep them in this start: it is off, or its license
-// has ended.
-func warnOnlyRoot(store addon.Accounts) {
-	if store == accounts.RootOnly() {
-		zlog.Warn().Msg("[app] only root can sign in: an add-on took the accounts and is not running, and turning it off brings nobody back. " + rootOnlyWayBack)
+// unusedAccounts counts the accounts nobody can sign in to, where store is
+// root's alone.
+func unusedAccounts(ctx context.Context, db dbconn.DBConn, store addon.Accounts) accounts.Kept {
+	if store != accounts.RootOnly() {
+		return accounts.Kept{}
 	}
+	kept, err := accounts.Unused(db.Conn(ctx))
+	if err != nil {
+		zlog.Warn().Err(err).Msg("[app] could not count the accounts that cannot sign in")
+	}
+	return kept
 }
 
-// warnAccountsUnused says how many accounts are kept and cannot sign in, where
-// no add-on signs people in, and reports whether there are any.
-func warnAccountsUnused(ctx context.Context, db dbconn.DBConn) bool {
-	n, err := accounts.Others(db.Conn(ctx))
-	switch {
-	case err != nil:
-		zlog.Warn().Err(err).Msg("[app] could not count the accounts that cannot sign in")
-	case n > 0:
-		zlog.Warn().Int64("accounts", n).Msg("[app] accounts other than root are kept and cannot sign in: only root signs in here. Nothing is deleted, and their agents and tokens go on working, but they are sent no email or push notifications. " +
-			"To sign them in, run the agentrq-pro image, add a Pro license and set AGENTRQ_AUTHN_ENABLED=true")
+// warnUnused says how many accounts are kept and not used, and how to get
+// them back. off is that the add-on to sign them in is on but not running: a
+// fault to repair, unlike a server without one, which addOnAuthn says more of.
+// No email reaches them either way, as the server has no address for them.
+func warnUnused(kept accounts.Kept, off bool) {
+	if kept.Accounts == 0 {
+		return
 	}
-	return n > 0
+	if off {
+		// Push still goes out, as an add-on that only fails keeps nobody out.
+		zlog.Error().Int64("accounts", kept.Accounts).Msg("[app] a fault to repair: the add-on that signs people in is on but not running, " +
+			"so accounts other than root cannot sign in and are sent no email (push notifications still reach them). " +
+			"Nothing is deleted, and their agents and tokens go on working. Run it, with a license that covers it")
+		return
+	}
+	text := "[app] accounts other than root are kept and not used: they cannot sign in. Nothing is deleted, and their agents and tokens go on working. " +
+		"To bring them back, run the agentrq-pro image, add a Pro license and set AGENTRQ_AUTHN_ENABLED=true. " +
+		"Until then they are sent no email or push notifications"
+	if kept.Moved {
+		text += ". " + rootOnlyWayBack
+	}
+	zlog.Warn().Int64("accounts", kept.Accounts).Msg(text)
+}
+
+// accountsUnused tells the admin's config page how many accounts are kept and
+// not used.
+func accountsUnused(stored appconfig.Controller, n int64) {
+	if stored != nil {
+		stored.AccountsUnused(n)
+	}
 }
 
 // closeAccount closes what this instance holds open for a deleted account:

@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -115,8 +117,13 @@ func signingIn(t *testing.T) func(*Config) {
 	}
 }
 
+// A server with the people of an earlier release and nothing to sign them in:
+// only root signs in, a session of theirs is refused, the start and the
+// admin's config page say how many there are, and their rows and work stay for
+// the add-ons to take.
 func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
-	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", "let-root-in")
+	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", testRootToken)
+	t.Setenv(newKeyEnv, testTokenKey)
 	p := &provider{}
 	cfg := testConfig(t)
 	cfg.InTest = true // or a start replaces the logger the test reads
@@ -126,6 +133,13 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 		withAddOns(t, linked...)
 		cfg := cfg
 		configure(&cfg)
+		// The admin's config page is there only with the config stored.
+		stored, err := Load(cfg.ConfigSvc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stored.DB.Close(context.Background())
+		cfg.AppConfig = stored.AppConfig
 		a, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -142,11 +156,34 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 	plain := func(*Config) {}
 	rootIn := func(a *App) {
 		t.Helper()
-		if rec := asRequest(a, http.MethodPost, "/api/v1/auth/root/login", `{"rootToken":"let-root-in"}`, nil); rec.Code != http.StatusOK {
+		if rec := asRequest(a, http.MethodPost, "/api/v1/auth/root/login", `{"rootToken":"`+testRootToken+`"}`, nil); rec.Code != http.StatusOK {
 			t.Fatalf("root sign-in = %d %s", rec.Code, rec.Body)
 		}
 	}
-	const unused = "accounts other than root are kept and cannot sign in"
+	// The count the admin's config page is sent, on the auth block.
+	onAdminPage := func(a *App) int64 {
+		t.Helper()
+		code, body := adminGet(t, a, "/admin/v1/configurations")
+		var list struct {
+			Configurations []struct {
+				Key            string
+				UnusedAccounts int64
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &list); code != http.StatusOK || err != nil {
+			t.Fatalf("the admin's config: %d %s", code, body)
+		}
+		var n int64
+		for _, c := range list.Configurations {
+			if c.Key != "auth" && c.UnusedAccounts != 0 {
+				t.Errorf("block %s carries the count", c.Key)
+			}
+			n += c.UnusedAccounts
+		}
+		return n
+	}
+	const unused = "accounts other than root are kept and not used"
+
 	// The login page is told that there is no sign-in with a provider, and
 	// nothing of the accounts themselves.
 	page := func(a *App, unavailable bool) {
@@ -160,40 +197,37 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 	during(nil, plain, func(a *App) {
 		rootIn(a)
 		page(a, false)
-		if strings.Contains(log.String(), unused) {
-			t.Errorf("a server with root alone:\n%s", log)
+		if strings.Contains(log.String(), unused) || onAdminPage(a) != 0 {
+			t.Errorf("a new server:\n%s", log)
+		}
+		if a.db.Conn(context.Background()).Migrator().HasTable(addon.AccountsTable) {
+			t.Fatal("a new server has a users table")
 		}
 	})
 
 	var ada int64
-	during([]addon.AddOn{p.addOn()}, p.configure, func(a *App) {
-		if res := p.signIn(t, a, "ada@example.com"); !signedInTo(res) {
-			t.Fatalf("signing up: %d %s", res.Code, res.Body)
-		}
-		u, err := accounts.Users().ByEmail(a.db.Conn(context.Background()), "ada@example.com")
-		if err != nil {
-			t.Fatal(err)
-		}
-		ada = u.ID
-		if code, body := signedIn(t, a, ada, http.MethodGet, "/api/v1/auth/user", nil); code != http.StatusOK {
-			t.Fatalf("with the add-on: %d %s", code, body)
-		}
-		page(a, false)
+	during(nil, plain, func(a *App) {
+		ada = oldUsers(t, a.db.Conn(context.Background()), "ada@example.com")[0]
 	})
 
 	log.Reset()
 	during(nil, plain, func(a *App) {
-		if got := log.String(); !strings.Contains(got, `"accounts":1`) || !strings.Contains(got, unused) || strings.Contains(got, "ada@") {
+		got := log.String()
+		if !strings.Contains(got, `"accounts":1`) || !strings.Contains(got, unused) || !strings.Contains(got, "AGENTRQ_AUTHN_ENABLED=true") ||
+			strings.Contains(got, "first make one start") || strings.Contains(got, "ada@") {
 			t.Errorf("the start:\n%s", got)
+		}
+		if n := onAdminPage(a); n != 1 {
+			t.Errorf("the admin's page counts %d", n)
 		}
 		if code, body := signedIn(t, a, ada, http.MethodGet, "/api/v1/auth/user", nil); code != http.StatusUnauthorized {
 			t.Errorf("a session that is not root's: %d %s", code, body)
 		}
 		rootIn(a)
 		page(a, true)
-		// The log names a variable to set and what stops meanwhile, and the
-		// compose file hands that variable to the container.
-		if got := log.String(); !strings.Contains(got, "no email or push notifications") || !strings.Contains(got, "AGENTRQ_AUTHN_ENABLED=true") {
+		// The log says what stops meanwhile, and the compose file hands the
+		// variable it names to the container.
+		if !strings.Contains(got, "no email or push notifications") {
 			t.Errorf("the start says:\n%s", got)
 		}
 		compose, err := os.ReadFile("../../../docker-compose.yml")
@@ -203,27 +237,61 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 		if !strings.Contains(string(compose), "\n      AGENTRQ_AUTHN_ENABLED: ${AGENTRQ_AUTHN_ENABLED:-}\n") {
 			t.Error("docker-compose.yml does not pass AGENTRQ_AUTHN_ENABLED on, so setting it does nothing")
 		}
-		if _, err := accounts.Users().ByEmail(a.db.Conn(context.Background()), "ada@example.com"); err != nil {
-			t.Errorf("the account is gone: %v", err)
+		var n int64
+		if err := a.db.Conn(context.Background()).Model(&model.User{}).Where("id = ?", ada).Count(&n).Error; err != nil || n != 1 {
+			t.Errorf("the account is gone: %d, %v", n, err)
 		}
 	})
 
-	during([]addon.AddOn{p.addOn()}, p.configure, func(a *App) {
-		if code, body := signedIn(t, a, ada, http.MethodGet, "/api/v1/auth/user", nil); code != http.StatusOK {
-			t.Errorf("with the add-on again: %d %s", code, body)
+	withBoth := []addon.AddOn{p.addOn(), addontest.AccountsAddOn()}
+	configure := func(cfg *Config) {
+		p.configure(cfg)
+		overlaid(t, map[string]string{"addontest": "enabled: true\n"})(cfg)
+	}
+	log.Reset()
+	during(withBoth, configure, func(a *App) {
+		if strings.Contains(log.String(), unused) || onAdminPage(a) != 0 {
+			t.Errorf("with the accounts kept:\n%s", log)
+		}
+		if res := p.signIn(t, a, "ada@example.com"); !signedInTo(res) {
+			t.Errorf("Ada with the add-ons: %d %s", res.Code, res.Body)
+		}
+		if u, err := (addontest.Accounts{}).ByEmail(a.db.Conn(context.Background()), "ada@example.com"); err != nil || u.ID != ada {
+			t.Errorf("Ada's account: %+v, %v, want id %d", u, err, ada)
 		}
 	})
 }
 
-// A count that fails is said, and stops nothing.
-func TestWarnAccountsUnusedSaysAFailedCount(t *testing.T) {
+// A count that fails is said, and stops nothing; an add-on's store is not
+// counted.
+func TestUnusedAccountsSaysAFailedCount(t *testing.T) {
 	db := newTestApp(t).db
-	if err := db.Conn(context.Background()).Migrator().DropTable(addon.AccountsTable); err != nil {
+	if err := db.Conn(context.Background()).Migrator().DropTable(&model.Workspace{}); err != nil {
 		t.Fatal(err)
 	}
 	log := captureLog(t)
-	warnAccountsUnused(context.Background(), db)
-	if !strings.Contains(log.String(), "could not count the accounts") {
-		t.Errorf("logged %q", log)
+	if got := unusedAccounts(context.Background(), db, accounts.WithRoot(addontest.Accounts{})); got != (accounts.Kept{}) || log.Len() != 0 {
+		t.Errorf("with an add-on keeping them: %+v, %q", got, log)
+	}
+	if got := unusedAccounts(context.Background(), db, accounts.RootOnly()); got != (accounts.Kept{}) || !strings.Contains(log.String(), "could not count the accounts") {
+		t.Errorf("%+v, logged %q", got, log)
+	}
+	accountsUnused(nil, 1) // a server with no stored config has no page
+}
+
+// With the add-on on but not running, the log says a fault, and that push still
+// goes out where email does not; without one, neither does.
+func TestWarnUnusedSaysWhatStops(t *testing.T) {
+	for off, want := range map[bool][]string{
+		true:  {`"level":"error"`, "a fault to repair", "sent no email (push notifications still reach them)"},
+		false: {`"level":"warn"`, "sent no email or push notifications"},
+	} {
+		log := captureLog(t)
+		warnUnused(accounts.Kept{Accounts: 1}, off)
+		for _, w := range want {
+			if !strings.Contains(log.String(), w) {
+				t.Errorf("off %v: no %q in %s", off, w, log)
+			}
+		}
 	}
 }
