@@ -14,6 +14,8 @@ The workspace follows a standard Go layered architecture:
 - `internal/mapper`: Functions to map between models, entities, and views.
 - `internal/repository`: Data access layer.
 
+`internal/app`, and the root package of an add-on (`addon/`), only wire: no logic and no SQL. `depguard` in `.golangci.yml` holds every layer to what it may import (CI's "Lint layers"); its `!` lists are old offenders, and none is added.
+
 ## 2. Naming Conventions
 
 ### Handlers (`internal/handler/{transport}/`)

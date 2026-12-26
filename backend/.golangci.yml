@@ -1,8 +1,16 @@
 # Layer rules and the errors.New ban, checked in CI by the "Lint layers"
 # job. Only the linters below run: the rest of golangci-lint's defaults find
-# old issues this file is not about. The layer rules are scoped to cluster
-# mode's packages for now, which follow them in full; widen the globs as
-# other areas are moved into the layers.
+# old issues this file is not about.
+#
+#   handler:    views in and out, entities to a controller
+#   controller: entities; mappers turn them into models or a service's types
+#   repository: models only
+#   service:    types of its own only
+#   app, addon: wiring only, no logic and no SQL
+#
+# A file named with "!" broke its rule before the rule reached it. Take it off
+# the list when it is fixed, and add none. Cluster mode's packages follow the
+# layers in full and have stricter rules of their own.
 version: "2"
 
 linters:
@@ -13,6 +21,179 @@ linters:
   settings:
     depguard:
       rules:
+        handlers:
+          # The workspace MCP server counts as a handler.
+          files:
+            - "**/internal/handler/**"
+            - "**/internal/controller/mcp/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/repository
+              desc: "a handler talks to controllers, in entities"
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/model
+              desc: "a handler talks to controllers, in entities"
+        controllers:
+          files:
+            - "**/internal/controller/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/handler
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq/backend/internal/app
+              desc: "a controller never reaches into the wiring"
+        controller-views:
+          # Views belong to handlers and their mapper.
+          files:
+            - "**/internal/controller/**"
+            - "!$test"
+            - "!**/internal/controller/addonread/addonread.go"
+            - "!**/internal/controller/agenttask/agenttask.go"
+            - "!**/internal/controller/agenttask/messages.go"
+            - "!**/internal/controller/agenttask/plans.go"
+            - "!**/internal/controller/agenttask/tool_calls.go"
+            - "!**/internal/controller/clusternotify/publish.go"
+            - "!**/internal/controller/clusternotify/receive.go"
+            - "!**/internal/controller/forkmerge/forkmerge.go"
+            - "!**/internal/controller/livestream/livestream.go"
+            - "!**/internal/controller/mcp/agent_link_entry.go"
+            - "!**/internal/controller/mcp/server.go"
+            - "!**/internal/controller/mcp/task_body.go"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/view
+              desc: "a controller works on entities"
+            - pkg: github.com/agentrq/agentrq/backend/internal/mapper/api
+              desc: "a controller works on entities: views are the handler's"
+        controller-database:
+          files:
+            - "**/internal/controller/**"
+            - "!$test"
+            - "!**/internal/controller/crud/addon_skills.go"
+            - "!**/internal/controller/crud/addons.go"
+            - "!**/internal/controller/crud/event.go"
+            - "!**/internal/controller/crud/skill.go"
+            - "!**/internal/controller/siteshare/tools.go"
+            - "!**/internal/controller/telemetry/telemetry.go"
+          deny:
+            - pkg: database/sql
+              desc: "a controller runs no SQL: use a repository"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "a controller runs no SQL: use a repository"
+            - pkg: gorm.io/gorm
+              desc: "a controller runs no SQL: use a repository"
+        repositories:
+          files:
+            - "**/internal/repository/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/entity
+              desc: "a repository works on models, never entities"
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/view
+              desc: "a repository works on models, never views"
+            - pkg: github.com/agentrq/agentrq/backend/internal/controller
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq/backend/internal/handler
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq/backend/internal/mapper
+              desc: "a repository takes models: map before calling it"
+            - pkg: github.com/agentrq/agentrq/backend/internal/app
+              desc: "a repository never reaches into the wiring"
+        repository-services:
+          files:
+            - "**/internal/repository/**"
+            - "!$test"
+            - "!**/internal/repository/base/account_deletion.go"
+            - "!**/internal/repository/base/repository.go"
+            - "!**/internal/repository/base/root_account_taken.go"
+            - "!**/internal/repository/base/task_latency.go"
+            - "!**/internal/repository/postgres/postgres.go"
+            - "!**/internal/repository/sqlite/sqlite.go"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/service
+              desc: "a repository never calls a service"
+        services:
+          files:
+            - "**/internal/service/**"
+            - "!**/internal/service/mocks/**"
+            - "!$test"
+            - "!**/internal/service/latencyaggregator/latencyaggregator.go"
+            - "!**/internal/service/pubsub/pubsub.go"
+            - "!**/internal/service/scheduler/scheduler.go"
+            - "!**/internal/service/telemetryaggregator/telemetryaggregator.go"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/entity
+              desc: "a service has types of its own only"
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/view
+              desc: "a service has types of its own only"
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/model
+              desc: "a service has types of its own only"
+            - pkg: github.com/agentrq/agentrq/backend/internal/controller
+              desc: "a service is called, and calls none of these"
+            - pkg: github.com/agentrq/agentrq/backend/internal/handler
+              desc: "a service is called, and calls none of these"
+            - pkg: github.com/agentrq/agentrq/backend/internal/repository
+              desc: "a service is called, and calls none of these"
+            - pkg: github.com/agentrq/agentrq/backend/internal/mapper
+              desc: "a service is called, and calls none of these"
+            - pkg: github.com/agentrq/agentrq/backend/internal/app
+              desc: "a service is called, and calls none of these"
+        mappers:
+          files:
+            - "**/internal/mapper/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/repository
+              desc: "a mapper only turns one type into another"
+            - pkg: github.com/agentrq/agentrq/backend/internal/controller
+              desc: "a mapper only turns one type into another"
+            - pkg: github.com/agentrq/agentrq/backend/internal/handler
+              desc: "a mapper only turns one type into another"
+            - pkg: github.com/agentrq/agentrq/backend/internal/app
+              desc: "a mapper only turns one type into another"
+        app-wires-only:
+          # internal/app builds, starts and stops the pieces.
+          files:
+            - "**/internal/app/**"
+            - "!$test"
+          deny:
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "Postgres belongs in a repository or a service"
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/view
+              desc: "views belong to handlers"
+        app-database:
+          files:
+            - "**/internal/app/**"
+            - "!$test"
+            - "!**/internal/app/addon_host.go"
+            - "!**/internal/app/addon_parts.go"
+            - "!**/internal/app/app.go"
+            - "!**/internal/app/cluster_wiring.go"
+            - "!**/internal/app/migrate.go"
+            - "!**/internal/app/team_skill_handover.go"
+          deny:
+            - pkg: gorm.io/gorm
+              desc: "SQL belongs in a repository"
+        addon-api:
+          # The add-ons' public package hands the work to the layers.
+          files:
+            - "**/backend/addon/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/data
+              desc: "the public API wires: ask a repository, or take it as a Host function"
+            - pkg: github.com/agentrq/agentrq/backend/internal/controller
+              desc: "the public API wires: ask a repository, or take it as a Host function"
+            - pkg: github.com/agentrq/agentrq/backend/internal/handler
+              desc: "the public API wires: ask a repository, or take it as a Host function"
+            - pkg: github.com/agentrq/agentrq/backend/internal/service
+              desc: "the public API wires: ask a repository, or take it as a Host function"
+            - pkg: github.com/agentrq/agentrq/backend/internal/app
+              desc: "the public API wires: ask a repository, or take it as a Host function"
+            - pkg: github.com/agentrq/agentrq/backend/internal/mapper
+              desc: "the public API wires: ask a repository, or take it as a Host function"
+            - pkg: database/sql
+              desc: "SQL belongs in a repository"
         cluster-app-wires-only:
           # internal/app wires cluster mode: it builds, starts and stops the
           # pieces, and never runs SQL itself.
