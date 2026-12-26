@@ -20,6 +20,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -406,6 +407,8 @@ type fakeLaunchCrud struct {
 	// parent answers a read of the fork's parent; parentErr fails it.
 	parent    entity.Workspace
 	parentErr error
+	// createErr refuses the session.
+	createErr error
 
 	recordTelemetryFunc func(ctx context.Context, rq entity.RecordTelemetryRequest) error
 }
@@ -433,6 +436,9 @@ func (f *fakeLaunchCrud) GetMachine(ctx context.Context, req entity.GetMachineRe
 }
 
 func (f *fakeLaunchCrud) CreateSession(ctx context.Context, req entity.CreateSessionRequest) (*entity.CreateSessionResponse, error) {
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
 	return &entity.CreateSessionResponse{Session: entity.SessionView{
 		ID:        monoflake.ID(999).String(),
 		Kind:      req.Kind,
@@ -487,6 +493,28 @@ func launchApp(h *handler, userID string) *fiber.App {
 		return h.launchAgent()(c)
 	})
 	return app
+}
+
+// An add-on's refusal of the session is the answer, in its own words, and the
+// machine is asked for nothing.
+func TestLaunchAgent_AnAddOnsRefusalIsTheAnswer(t *testing.T) {
+	machineID := monoflake.ID(5)
+	h := launchTestHandler(t, machineID.Int64(), &fakeLaunchCrud{
+		workspace: entity.Workspace{ID: 1, Name: "agentrq", WorkingDirectory: "/srv/app"},
+		machine:   entity.MachineView{ID: machineID.String(), Enabled: true},
+		createErr: &addon.Refusal{Status: http.StatusForbidden, Message: "not on a Sunday"},
+	}, &fakeConn{sendErr: errors.New("the machine was asked")})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+monoflake.ID(1).String()+"/agent",
+		strings.NewReader(`{"machineId":"`+machineID.String()+`","kind":"claude-code"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res, err := launchApp(h, monoflake.ID(100).String()).Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusForbidden || !strings.Contains(string(body), `"message":"not on a Sunday"`) {
+		t.Errorf("%d %s", res.StatusCode, body)
+	}
 }
 
 // Counted right after the start frame reaches the machine, once per kind, so

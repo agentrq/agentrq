@@ -228,7 +228,7 @@ func TestActiveSessionsForWorkspace(t *testing.T) {
 		{ID: 22, MachineID: 1, UserID: memUserID, WorkspaceID: 7, Status: "exited", CreatedAt: now.Add(time.Hour)},
 		{ID: 23, MachineID: 1, UserID: memOtherUserID, WorkspaceID: 7, Status: "running", CreatedAt: now},
 	} {
-		if _, err := repo.CreateSession(ctx, s); err != nil {
+		if _, err := repo.CreateSession(ctx, s, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -255,7 +255,7 @@ func TestSessionReads(t *testing.T) {
 		// Away is not live, and not listed: the machine has not said so.
 		{ID: 14, MachineID: 1, UserID: memUserID, WorkspaceID: 7, Status: "away", CreatedAt: now.Add(time.Hour)},
 	} {
-		if _, err := repo.CreateSession(ctx, s); err != nil {
+		if _, err := repo.CreateSession(ctx, s, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -300,7 +300,7 @@ func TestSessionReads(t *testing.T) {
 func TestUpdateSessionState(t *testing.T) {
 	_, repo := machineDB(t)
 	ctx := context.Background()
-	if _, err := repo.CreateSession(ctx, model.Session{ID: 10, MachineID: 1, UserID: memUserID, Status: "starting"}); err != nil {
+	if _, err := repo.CreateSession(ctx, model.Session{ID: 10, MachineID: 1, UserID: memUserID, Status: "starting"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.UpdateSessionState(ctx, 10, 1, "running", nil, nil, true); err != nil {
@@ -331,7 +331,7 @@ func TestUpdateSessionStateScoped(t *testing.T) {
 		{ID: 11, MachineID: 1, UserID: memUserID, Status: "away"},
 		{ID: 12, MachineID: 1, UserID: memUserID, Status: "away"},
 	} {
-		if _, err := repo.CreateSession(ctx, s); err != nil {
+		if _, err := repo.CreateSession(ctx, s, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -364,7 +364,7 @@ func TestDeleteFinishedSession(t *testing.T) {
 		{ID: 10, UserID: memUserID, Status: "running"},
 		{ID: 11, UserID: memUserID, Status: "killed"},
 	} {
-		if _, err := repo.CreateSession(ctx, s); err != nil {
+		if _, err := repo.CreateSession(ctx, s, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -395,7 +395,7 @@ func TestReconcileSessions(t *testing.T) {
 		{ID: 17, MachineID: 1, UserID: memUserID, Status: "starting", CreatedAt: time.Now()},
 		{ID: 18, MachineID: 1, UserID: memUserID, Status: "running", CreatedAt: time.Now()},
 	} {
-		if _, err := repo.CreateSession(ctx, s); err != nil {
+		if _, err := repo.CreateSession(ctx, s, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -430,7 +430,7 @@ func TestMachineRepositoryPassesOnFailures(t *testing.T) {
 	_, checks["GetMachineByTokenHash"] = repo.GetMachineByTokenHash(ctx, "t")
 	_, checks["GetMachine"] = repo.GetMachine(ctx, 1, 2)
 	_, checks["UpdateMachine"] = repo.UpdateMachine(ctx, model.Machine{ID: 1})
-	_, checks["CreateSession"] = repo.CreateSession(ctx, model.Session{ID: 1})
+	_, checks["CreateSession"] = repo.CreateSession(ctx, model.Session{ID: 1}, false)
 	_, checks["GetSession"] = repo.GetSession(ctx, 1, 2)
 	_, checks["ActiveSessionForWorkspace"] = repo.ActiveSessionForWorkspace(ctx, 1, 2)
 	_, checks["ActiveSessionsForWorkspace"] = repo.ActiveSessionsForWorkspace(ctx, 1, 2)
@@ -458,7 +458,7 @@ func TestSessionsOnMachine(t *testing.T) {
 		{ID: 10, MachineID: 1, UserID: memUserID, Status: "away"},
 		{ID: 11, MachineID: 2, UserID: memUserID, Status: "running"},
 	} {
-		if _, err := repo.CreateSession(ctx, s); err != nil {
+		if _, err := repo.CreateSession(ctx, s, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -479,7 +479,7 @@ func TestResumeSession(t *testing.T) {
 		{ID: 10, MachineID: 1, UserID: memUserID, Status: "away"},
 		{ID: 11, MachineID: 1, UserID: memUserID, Status: "exited"},
 	} {
-		if _, err := repo.CreateSession(ctx, s); err != nil {
+		if _, err := repo.CreateSession(ctx, s, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -504,7 +504,7 @@ func TestASignInIsNoAgent(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	login := model.Session{ID: 30, MachineID: 1, UserID: memUserID, WorkspaceID: 7, Kind: model.SessionKindACPLogin, Status: "running", CreatedAt: now}
-	if _, err := repo.CreateSession(ctx, login); err != nil {
+	if _, err := repo.CreateSession(ctx, login, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.ActiveSessionForWorkspace(ctx, 7, memUserID); !errors.Is(err, ErrNotFound) {

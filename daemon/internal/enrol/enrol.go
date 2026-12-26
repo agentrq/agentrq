@@ -36,6 +36,7 @@ const Path = "/api/v1/machines/enroll"
 // person can fix by fetching a new one; the others are not.
 var (
 	ErrCodeRejected = errors.New("enrol: the enrolment code was rejected")
+	ErrRefused      = errors.New("enrol: the server refused this machine")
 	ErrServer       = errors.New("enrol: the server could not complete enrolment")
 	ErrMalformed    = errors.New("enrol: the server's answer could not be understood")
 )
@@ -125,6 +126,10 @@ func Enrol(ctx context.Context, client Doer, serverURL, code string, m Machine) 
 
 	switch {
 	case resp.StatusCode == http.StatusOK, resp.StatusCode == http.StatusCreated:
+	case resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusForbidden ||
+		resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusTooManyRequests:
+		// Not the code's fault: the server will not take the machine.
+		return Response{}, fmt.Errorf("%w (%s): %s", ErrRefused, resp.Status, serverMessage(payload))
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		return Response{}, fmt.Errorf("%w (%s): %s", ErrCodeRejected, resp.Status, serverMessage(payload))
 	default:
@@ -147,6 +152,14 @@ func Enrol(ctx context.Context, client Doer, serverURL, code string, m Machine) 
 // enrolment needs whatever the server actually said, even when it is not the
 // shape we hoped for.
 func serverMessage(payload []byte) string {
+	var nested struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(payload, &nested); err == nil && nested.Error.Message != "" {
+		return nested.Error.Message
+	}
 	var body struct {
 		Error   string `json:"error"`
 		Message string `json:"message"`

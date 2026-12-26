@@ -268,8 +268,8 @@ func TestCreateSessionCountsItAgainstItsWorkspace(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	env.idgen.EXPECT().NextID().Return(int64(500))
 	var stored model.Session
-	env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, s model.Session) (model.Session, error) { stored = s; return s, nil })
+	env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any(), false).
+		DoAndReturn(func(_ context.Context, s model.Session, _ bool) (model.Session, error) { stored = s; return s, nil })
 
 	_, err := env.controller.CreateSession(t.Context(), entity.CreateSessionRequest{
 		UserID:      testUserIDStr,
@@ -648,8 +648,8 @@ func strPtr(s string) *string { return &s }
 func TestASignInIsNotCountedAsASession(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	env.idgen.EXPECT().NextID().Return(int64(500))
-	env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, s model.Session) (model.Session, error) { return s, nil })
+	env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any(), false).
+		DoAndReturn(func(_ context.Context, s model.Session, _ bool) (model.Session, error) { return s, nil })
 	if _, err := env.controller.CreateSession(t.Context(), entity.CreateSessionRequest{
 		UserID: testUserIDStr, MachineID: monoflake.ID(9).String(), WorkspaceID: monoflake.ID(testWorkspaceID).String(), Kind: model.SessionKindACPLogin,
 	}); err != nil {
