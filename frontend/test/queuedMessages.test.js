@@ -460,7 +460,7 @@ describe('a message rewritten', () => {
 })
 
 describe('a message another tab is sending', () => {
-  const underWay = () => queue.queued.value.map(queue.underWay)
+  const underWay = () => queue.queued.value.map((m) => queue.underWay(m))
   const theirs = (fields) => storage.setItem(KEY_A, JSON.stringify([{ id: 1, key: 'k1', text: 'first', atts: [], tried: true, ...fields }]))
   const tell = () => window.dispatchEvent(new StorageEvent('storage', { key: KEY_A }))
   beforeEach(() => vi.useFakeTimers())
@@ -483,21 +483,11 @@ describe('a message another tab is sending', () => {
     expect(onOverdue).toHaveBeenCalledOnce()
   })
 
-  // An upload can take minutes, and a crash must not hold the queue as long.
-  it('is said to be on its way for as long as it is, and not after', async () => {
-    const { answer, reject } = held()
-    const item = queue.put(TASK_A, { text: 'now' })
-    const sent = queue.send(item, TASK_A, { post: () => answer, messages: [] })
-    for (let i = 0; i < 20; i += 1) {
-      vi.advanceTimersByTime(10000)
-      expect(stored()[0].overdueAt).toBeGreaterThan(Date.now())
-    }
-    expect(stored()[0].overdueAt - Date.now()).toBeLessThanOrEqual(35000)
-
-    reject(new Error('no answer'))
-    await sent
-    vi.advanceTimersByTime(60000)
-    expect(stored()[0].overdueAt).toBeUndefined()
+  // As long as respondToTask gives it.
+  it('is given longer the more there is to upload', async () => {
+    const item = queue.put(TASK_A, { text: 'now', atts: [{ filename: 'a', data: 'x'.repeat(1000000) }] })
+    queue.send(item, TASK_A, { post: () => new Promise(() => {}), messages: [] })
+    expect(stored()[0].overdueAt - Date.now()).toBeGreaterThan(130000)
   })
 
   it('is free again as soon as that tab says it failed', () => {
@@ -660,12 +650,18 @@ describe('a storage that will not cooperate', () => {
     expect(page.queued.value.map((m) => m.text)).toEqual(['big'])
   })
 
-  it('writes nothing for a page being left after its writer signed out elsewhere', () => {
-    storeNoMore()
-    queue.put(TASK_A, { text: 'was waiting' })
+  it('writes and sends nothing for a page being left after its writer signed out elsewhere', async () => {
+    const pageIsGone = storeNoMore()
+    // The next person's first read, while the page is still being left.
+    forgetUnsaved()
+    const item = queue.put(TASK_A, { text: 'was waiting' })
+    const post = vi.fn()
+    expect(await queue.send(item, TASK_A, { post, messages: [] })).toEqual({})
+    expect(post).not.toHaveBeenCalled()
     expect(storage.data.size).toBe(0)
     expect(countUnsaved()).toBe(1)
-    forgetUnsaved()
+    pageIsGone()
+    expect(countUnsaved()).toBe(0)
     queue.enqueue({ text: 'the next person' })
     expect(storage.data.size).toBe(1)
   })

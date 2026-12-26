@@ -1729,7 +1729,7 @@ const busyElapsed = computed(() => formatElapsed(
 // Everything queued for this task, as bubbles the thread can render. Only the
 // first goes when the turn ends, so only the first can say so.
 // One sent at once is no more than sent, until its send fails.
-const queuedBubbles = computed(() => queuedMessages.value.filter((m) => !(m.direct && messageUnderWay(m))).map((m) => ({
+const queuedBubbles = computed(() => queuedMessages.value.filter((m) => !(m.direct && messageUnderWay(m, { here: true }))).map((m) => ({
   id: `__queued-${m.id}__`,
   sender: 'human',
   text: m.text,

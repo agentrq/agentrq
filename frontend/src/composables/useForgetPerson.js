@@ -164,6 +164,8 @@ export function countUnsent(storage = globalThis.localStorage) {
 let tabPerson = null
 /** Who it showed last, their session's end included: whose the unsent messages in memory are. */
 let lastPerson = null
+/** Whether storage took their name: gone from it since, they signed out in another tab. */
+let ownerKept = false
 
 let signedOutHere = false
 
@@ -206,9 +208,9 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   const shown = tabPerson
   tabPerson = person
   signedOutHere = false
-  if (lastPerson !== person) forgetUnsaved()
-  lastPerson = person
   const owner = attempt(() => env.storage.getItem(OWNER_KEY))
+  if (lastPerson !== person || (ownerKept && !owner)) forgetUnsaved()
+  lastPerson = person
   // Signed in over somebody else with no reload: what this tab holds is theirs.
   // Only then, so that a page's first read is not dropped with it.
   const takenOver = shown !== null && shown !== person
@@ -230,9 +232,10 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   if (owner === person) await Promise.resolve(env.caches?.delete(PUSH_LAPSED_CACHE)).catch(() => {})
   // One the push service never answered for is tried again.
   if (await pushDropMarked(env.caches)) dropPushSubscription(env)
-  attempt(() => {
+  ownerKept = !!attempt(() => {
     env.storage.setItem(OWNER_KEY, person)
     env.storage.setItem(SIGNED_IN_KEY, person)
+    return true
   })
 }
 
@@ -248,11 +251,11 @@ export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
     if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return
     // Signed out there, or somebody else in, and not only the session's end.
     const gone = attempt(() => (env ?? defaultEnv()).storage.getItem(OWNER_KEY)) !== mine
-    if (gone) storeNoMore()
+    const pageIsGone = gone ? storeNoMore() : null
     try {
       await leave()
     } finally {
-      if (gone) forgetUnsaved()
+      pageIsGone?.()
       // Not forgotten first: whoever signed in meanwhile is this tab's now.
       if (tabPerson === mine) tabPerson = null
       forgetPersonState()

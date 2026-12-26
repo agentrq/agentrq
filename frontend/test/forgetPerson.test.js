@@ -150,26 +150,28 @@ describe('forgetPerson', () => {
     expect(order.indexOf(OWNER_KEY)).toBeLessThan(order.indexOf(SIGNED_IN_KEY))
   })
 
-  // Their session ended here, and storage says nothing of whose the unsent ones
-  // in memory are: it is refused, or another tab has signed somebody in.
-  it.each([[null], ['bob']])('keeps what storage would not take for its writer alone, with %s as its owner', async (owner) => {
-    const env = world().env
-    const ends = async () => {
+  // Their session ended here: whose the unsent ones in memory are, and whether
+  // they are still wanted, by what happened since.
+  describe('what storage would not take, after the session ended', () => {
+    const refuse = () => { throw new Error('SecurityError') }
+    const refusing = { getItem: refuse, setItem: refuse, removeItem: refuse }
+    it.each([
+      ['stays for its writer', localStorage, 'alice', 'alice', 1],
+      ['stays for its writer where storage is refused', refusing, null, 'alice', 1],
+      ['goes with its writer signed out in another tab', localStorage, null, 'alice', 0],
+      ['goes for somebody else', localStorage, 'alice', 'bob', 0],
+      ['goes for somebody else signed in in another tab first', localStorage, 'bob', 'bob', 0],
+    ])('%s', async (_, storage, owner, next, kept) => {
+      const env = { ...world().env, storage }
+      await noteSignedIn({ id: 'alice' }, { env })
+      useQueuedMessages({ target: () => ({ workspaceId: 'w1', taskId: 't1' }), storage: null }).enqueue({ text: 'too big' })
       await forgetPerson({ env })
       if (owner) localStorage.setItem(OWNER_KEY, owner)
       else localStorage.removeItem(OWNER_KEY)
-    }
-    await noteSignedIn({ id: 'alice' }, { env })
-    useQueuedMessages({ target: () => ({ workspaceId: 'w1', taskId: 't1' }), storage: null }).enqueue({ text: 'too big' })
-    if (!owner) {
-      await ends()
-      await noteSignedIn({ id: 'alice' }, { env })
-      expect(countUnsent()).toBe(1)
-    }
 
-    await ends()
-    await noteSignedIn({ id: 'bob' }, { env })
-    expect(countUnsent()).toBe(0)
+      await noteSignedIn({ id: next }, { env })
+      expect(countUnsent()).toBe(kept)
+    })
   })
 
   it('counts those storage would not take, once, and deletes them with the rest', async () => {
