@@ -134,7 +134,7 @@ refused this way: one that says so is looking at an empty database.
 
 ### Everybody Is Signed Out, or Every Agent Stopped
 
-**Cause**: the Api jwt secret, for people, or the Mcp jwt secret, for agents,
+**Cause**: the API JWT secret, for people, or the MCP JWT secret, for agents,
 was replaced: at `/admin/config`, or by the server at its first start on
 v0.29.0, if it was blank or an example from a guide. The log line then says
 `the server made and stored a new`

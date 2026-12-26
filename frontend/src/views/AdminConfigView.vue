@@ -78,8 +78,10 @@
           </div>
 
           <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
-            class="flex-1 min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
-            <!-- The panel scrolls; its Cancel and Save stay at its bottom. -->
+            class="relative flex-1 min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
+            <!-- The panel scrolls; its Cancel and Save stay at its bottom. It is
+                 relative, or a field's hidden file input makes the whole page
+                 scroll, the title with it. -->
             <div class="p-4 sm:p-8 flex flex-col gap-6 min-h-full">
             <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
               <div class="flex items-start justify-between gap-4">
@@ -162,7 +164,7 @@
  * The operator's config: one vertical tab per block of the server's config,
  * each a form built from the block as the database holds it.
  */
-import { computed, onMounted, provide, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, provide, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'
@@ -179,6 +181,7 @@ import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { adminConfig } from '../addons'
 import { asSent, keepEntries } from '../utils/configEntries'
+import { refusedSetting, settingLabel, settingPlace } from '../utils/settingName'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
@@ -193,7 +196,11 @@ const busy = ref(false)
 // Asked for before a save, and kept through one that is refused.
 const asking = ref(false)
 const reason = ref('')
-watch(active, () => { reason.value = '' })
+// A tab's error is about its block, and goes with it.
+watch(active, () => {
+  reason.value = ''
+  error.value = ''
+})
 
 /**
  * Cluster mode's tab, shown only when the server answers for it: off, its
@@ -222,14 +229,15 @@ const REPLACE_SECRET_GUIDE = 'https://github.com/agentrq/agentrq/blob/main/docs/
 
 /** What each of them is called on its field, and what a new one asks of people. */
 const SECRETS = {
-  apiJwtSecret: { name: 'Api jwt secret', after: 'Everybody signs in again.' },
-  mcpJwtSecret: { name: 'Mcp jwt secret', after: 'The agents of a machine start again by themselves once it connects. Start any other agent again, and connect every MCP client again.' },
+  apiJwtSecret: { name: 'API JWT secret', after: 'Everybody signs in again.' },
+  mcpJwtSecret: { name: 'MCP JWT secret', after: 'The agents of a machine start again by themselves once it connects. Start any other agent again, and connect every MCP client again.' },
 }
 
 /** The names a block is known by, where its key does not read as one. */
 const TITLES = {
   cluster: 'Cluster mode', ddos: 'DDoS', mcp: 'MCP', pubsub: 'Pub/Sub', ratelimit: 'Rate limit',
   prometheus: 'Prometheus', s3: 'S3', sentry: 'Sentry', sentryFrontend: 'Sentry (frontend)', smtp: 'SMTP', ssl: 'SSL', webPush: 'Web push', githubApp: 'GitHub App', gitlabApp: 'GitLab app',
+  ...adminConfig().titles,
 }
 
 // licenseMail is the mail link that asks an add-on's licensor for another
@@ -240,11 +248,10 @@ function licenseMail(addon) {
   return `mailto:${addon.licenseEmail}${subject}`
 }
 
-function title(key) {
-  if (TITLES[key]) return TITLES[key]
-  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
+/** What an entry of each list is called, by the list's path. */
+const LISTS = { 'regions.list': { noun: 'region' }, ...adminConfig().lists }
+
+const title = (key) => TITLES[key] ?? settingLabel(key)
 
 /**
  * The sidebar's categories, in order. The add-ons' blocks are listed under
@@ -313,8 +320,46 @@ const stored = (key) => blocks.value.find((b) => b.key === key).value
 const dirty = (key) => key !== CLUSTER && key !== HISTORY && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))
 
+// The setting the last save was refused for, marked at its field until it is
+// changed or saved again: { path, message, holder, field }. holder is the object
+// the field is in, so the mark stays with a list entry that moves.
+const refusal = ref(null)
+provide('configRefusal', refusal)
+const valueAt = (steps) => steps.reduce((v, k) => v?.[k], drafts)
+watch(() => refusal.value && JSON.stringify(refusal.value.holder[refusal.value.field]), (now, was) => {
+  if (was !== null && now !== null) refusal.value = null
+})
+
+/**
+ * Marks the setting a refused save of the block key named, says where it is in
+ * the page's own words, and goes to its field. An error that names none says
+ * its block only when another tab was opened meanwhile.
+ */
+async function showRefusal(key) {
+  const named = refusedSetting(error.value)
+  const place = named?.path.startsWith(`${key}.`) && settingPlace(named.path, drafts[key], LISTS)
+  if (!place) {
+    if (error.value && active.value !== key) error.value = `${title(key)}: ${error.value}`
+    return
+  }
+  const steps = named.path.split('.')
+  refusal.value = { ...named, field: steps.pop(), holder: valueAt(steps) }
+  error.value = `${title(key)}, ${place}: ${named.message}`
+  await nextTick()
+  const field = document.getElementById(`config-input-${named.path}`)
+  field?.focus()
+  field?.scrollIntoView?.({ block: 'center' })
+}
+
 function reset(key) {
   drafts[key] = copy(stored(key))
+  error.value = ''
+  forgetRefusal(key)
+}
+
+/** Takes the mark of the block key's refused save away; another block's stays. */
+function forgetRefusal(key) {
+  if (refusal.value?.path.startsWith(`${key}.`)) refusal.value = null
 }
 
 /** Runs one call, saying what went wrong; false once the session has ended. */
@@ -359,6 +404,7 @@ async function load() {
     return
   }
   for (const b of list) drafts[b.key] = copy(b.value)
+  refusal.value = null
   blocks.value = list
   appUrl.value = list.find((b) => b.appUrl)?.appUrl ?? ''
   signInUrls.value = list.find((b) => b.signInUrls)?.signInUrls ?? []
@@ -374,8 +420,9 @@ function closeReason() {
 async function save(key) {
   asking.value = false
   const { revision } = blocks.value.find((b) => b.key === key)
+  forgetRefusal(key)
   const saved = await act(() => updateAdminConfiguration(key, asSent(drafts[key]), reason.value, revision))
-  if (!saved) return
+  if (!saved) return showRefusal(key)
   reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   if (saved.appUrl) appUrl.value = saved.appUrl

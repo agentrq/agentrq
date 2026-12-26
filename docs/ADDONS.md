@@ -390,6 +390,8 @@ The web app part's `adminConfig` says the rest, each entry by its setting path
 
 ```js
 adminConfig: {
+  titles: { notes: 'Meeting notes' }, // the block's name, else its key's words
+  order: { notes: ['feeds', 'maxNotes'] }, // its settings in this order, any other after them; else by name
   help: { 'notes.feeds': 'The feeds notes are read from.', 'notes.feeds.host': 'Its host name.' },
   lists: {
     'notes.feeds': {
@@ -397,7 +399,7 @@ adminConfig: {
       label: 'Note feeds', // the heading, else the key's words
       title: 'name', // the field that names an entry, 'name' unless said
       secrets: ['clientSecret'],
-      // A new entry: every setting of one, in the order shown.
+      // A new entry: every setting of one, in the order shown, a stored one's too.
       fields: { id: '', name: '', host: '', clientSecret: '', tags: ['inbox'], iconUrl: '' },
     },
   },
