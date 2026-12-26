@@ -268,7 +268,13 @@ func init() {
   made reads those from the server's tables when it starts.
   `AgentStarting` follows the session of an agent about to be started on a
   machine, before the machine is asked. An agent started again after it
-  ended runs none, and neither does an agent's sign-in.
+  ended runs none, and neither does an agent's sign-in; one waiting to start
+  again keeps its session with `restart_at` set, so a hook that counts agents
+  counts it too.
+  A hook holds its change's transaction open, on SQLite with the database's
+  one write lock: answer from `tx`, and never wait on something outside. On
+  Postgres two changes can run it at once, so a hook that counts locks a row
+  first.
   A hook that refuses a change answers an `*addon.Refusal`: its status and
   message are the answer of the server's REST API and of its MCP tools, and
   so what the person or the agent reads. The REST API answers any other error

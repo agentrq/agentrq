@@ -91,6 +91,8 @@ func TestEnrolDistinguishesARejectedCodeFromAServerFault(t *testing.T) {
 		{"not found", http.StatusNotFound, ``, ErrCodeRejected},
 		{"forbidden", http.StatusForbidden, `{"error":{"message":"no more machines","code":403}}`, ErrRefused},
 		{"conflict", http.StatusConflict, `{"error":{"message":"no more machines","code":409}}`, ErrRefused},
+		{"payment required", http.StatusPaymentRequired, `{"error":{"message":"no more machines","code":402}}`, ErrRefused},
+		{"too many requests", http.StatusTooManyRequests, `{"error":{"message":"rate limit exceeded","code":429}}`, ErrRefused},
 		{"server error", http.StatusInternalServerError, `{"error":"database down"}`, ErrServer},
 		{"bad gateway", http.StatusBadGateway, `<html>proxy</html>`, ErrServer},
 	}
@@ -105,6 +107,10 @@ func TestEnrolDistinguishesARejectedCodeFromAServerFault(t *testing.T) {
 			_, err := Enrol(t.Context(), srv.Client(), srv.URL, "ABCD-1234", testMachine())
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+			// A proxy or a wrong address answers these too: the status says so.
+			if tc.want == ErrRefused && !strings.Contains(err.Error(), http.StatusText(tc.status)) {
+				t.Errorf("error %v does not name the status", err)
 			}
 		})
 	}

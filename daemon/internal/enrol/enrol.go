@@ -126,9 +126,10 @@ func Enrol(ctx context.Context, client Doer, serverURL, code string, m Machine) 
 
 	switch {
 	case resp.StatusCode == http.StatusOK, resp.StatusCode == http.StatusCreated:
-	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusConflict:
-		// The code was right: the server will not take the machine.
-		return Response{}, fmt.Errorf("%w: %s", ErrRefused, serverMessage(payload))
+	case resp.StatusCode == http.StatusPaymentRequired || resp.StatusCode == http.StatusForbidden ||
+		resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusTooManyRequests:
+		// Not the code's fault: the server will not take the machine.
+		return Response{}, fmt.Errorf("%w (%s): %s", ErrRefused, resp.Status, serverMessage(payload))
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		return Response{}, fmt.Errorf("%w (%s): %s", ErrCodeRejected, resp.Status, serverMessage(payload))
 	default:
