@@ -49,8 +49,7 @@ type Link struct {
 
 	// Rand is the jitter source, injected so backoff can be tested.
 	Rand func() float64
-	// Now and After are the reconnect loop's clock, injected for the same.
-	Now   func() time.Time
+	// After is the reconnect loop's clock, injected for the same.
 	After func(time.Duration) <-chan time.Time
 
 	// Updater replaces this daemon's binary when somebody approves it. Nil in
@@ -88,10 +87,10 @@ type Link struct {
 	streams  *streams
 	viewers  *viewerCount
 	restored bool
-	// connectedAt is when the last dial succeeded, zero while none has since
-	// Run last looked. Run's goroutine only, like restored.
-	connectedAt time.Time
-	switches    typedSwitches
+	// answered is whether the last connection's server answered a keepalive.
+	// Run's goroutine only, which is also the one that reads the socket.
+	answered bool
+	switches typedSwitches
 	// beat asks for a heartbeat now, so the panel hears a new cap at once.
 	beat chan struct{}
 
@@ -110,7 +109,6 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 		Supervisor:     s,
 		Log:            log,
 		Rand:           rand.Float64,
-		Now:            time.Now,
 		After:          time.After,
 		HeartbeatEvery: DefaultHeartbeat,
 		streams:        newStreams(),
@@ -123,7 +121,7 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 func (l *Link) Run(ctx context.Context) error {
 	attempt := 0
 	for {
-		l.connectedAt = time.Time{}
+		l.answered = false
 		err := l.once(ctx)
 		if ctx.Err() != nil {
 			return nil
@@ -131,8 +129,10 @@ func (l *Link) Run(ctx context.Context) error {
 
 		attempt++
 		wait := Backoff(attempt, l.Rand)
-		if !l.connectedAt.IsZero() && l.Now().Sub(l.connectedAt) >= StableAfter {
-			// What failed before this connection says nothing about the next.
+		// The first ping goes out pingPeriod after the dial, so an answer means
+		// the server kept this daemon that long and was still there. One that
+		// refuses it, or stays silent, is backed off as before.
+		if l.answered {
 			attempt, wait = 1, Resume(l.Rand)
 		}
 		// Logged at the level it deserves: a machine that cannot reach its
@@ -163,7 +163,6 @@ func (l *Link) once(ctx context.Context) error {
 		}
 		return fmt.Errorf("dial: %w", err)
 	}
-	l.connectedAt = l.Now()
 
 	conn := NewConn(ws)
 	defer func() {
@@ -180,6 +179,7 @@ func (l *Link) once(ctx context.Context) error {
 	ws.SetReadLimit(maxFrame)
 	_ = ws.SetReadDeadline(time.Now().Add(pongWait))
 	ws.SetPongHandler(func(string) error {
+		l.answered = true
 		_ = ws.SetReadDeadline(time.Now().Add(pongWait))
 		return nil
 	})
