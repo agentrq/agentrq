@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { setActivePinia, createPinia } from 'pinia'
 
+import { loginErrorMessage } from '../src/utils/loginRedirect'
 import { routes, adminRoutes, clickOutside, createAuthGuard, createAgentRQApp } from '../src/app'
 import { usePlatformStore } from '../src/stores/platformStore'
 import { fetchUser as signedInUser, fetchMachines } from '../src/api'
@@ -204,6 +205,16 @@ describe('createAuthGuard', () => {
     })({ meta: {} })
 
     expect(destination).toBe('/login')
+  })
+
+  it('says that the server cannot tell who is signed in, and keeps the way back', async () => {
+    const guard = createAuthGuard(async () => { throw Object.assign(new Error('busy'), { status: 503 }) })
+
+    expect(await guard({ meta: {}, fullPath: '/workspaces/x/tasks/y?tab=files' })).toEqual({
+      path: '/login',
+      query: { error: 'signInUnavailable', redirect_url: '/workspaces/x/tasks/y?tab=files' },
+    })
+    expect(loginErrorMessage('signInUnavailable')).toContain('You may still be signed in')
   })
 
   it('reports a signed-in user, and nobody else', async () => {

@@ -307,12 +307,12 @@ func TestWorkspaceHooks(t *testing.T) {
 	}
 
 	rec.fail = "WorkspaceIDReset"
-	if err := r.ResetWorkspaceID(ctx, 101, 102, 10); !errors.Is(err, errHook) {
+	if _, err := r.ResetWorkspaceID(ctx, 101, 102, 10); !errors.Is(err, errHook) {
 		t.Errorf("a refused reset: %v", err)
 	}
 	rec.fail = ""
 	rec.took()
-	if err := r.ResetWorkspaceID(ctx, 101, 102, 10); err != nil {
+	if _, err := r.ResetWorkspaceID(ctx, 101, 102, 10); err != nil {
 		t.Fatal(err)
 	}
 	if got := rec.took(); got != "WorkspaceIDReset 10 101 102; after WorkspaceIDReset" {

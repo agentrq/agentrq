@@ -571,3 +571,20 @@ func TestProcessEvent_ApprovalNeeded(t *testing.T) {
 		}
 	})
 }
+
+// A workspace's email is not sent to an owner the sign-in add-on keeps out; one
+// about the account itself is, and names no owner to ask about.
+func TestHandleEmailTask_SkipsAnAccountKeptOut(t *testing.T) {
+	for _, tc := range []struct {
+		userID int64
+		out    bool
+		sent   int
+	}{{7, true, 0}, {7, false, 1}, {0, true, 1}} {
+		mail := mock_smtp.NewMockService(gomock.NewController(t))
+		mail.EXPECT().Send(gomock.Any(), gomock.Any()).Return(nil).Times(tc.sent)
+		c := &controller{smtp: mail, keptOut: func(context.Context, int64) bool { return tc.out }}
+		if err := c.handleEmailTask(context.Background(), memq.Task{Val: emailTask{To: "a@example.com", UserID: tc.userID}}); err != nil {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}

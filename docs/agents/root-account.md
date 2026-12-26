@@ -13,6 +13,9 @@
   is an integer**: that is how the move finds it. Any other name fails
   `TestEveryAccountIDColumnIsKnown`, and a row it missed would be nobody's.
   An add-on moves its own in the `AccountIDReset` hook.
+- **A unique key with an account id needs its rule in `takenKeys`**: after an
+  older release ran in between, both of root's ids have rows, and the start
+  fails on every try.
 - **A key made from an account id is moved too, or its row is lost**: an agent
   note's id is a hash of it (`rekeyAgentNotes`).
 - **Files are never moved**, so find one by the key on its row, not one built

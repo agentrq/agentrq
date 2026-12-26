@@ -123,6 +123,12 @@ func (c Controller) GetTask(ctx context.Context, taskID int64) (entity.Task, err
 	return modelMapper.FromTaskModelToTaskEntity(m), err
 }
 
+// GetTaskRow is GetTask without the thread, for a check every tool call makes.
+func (c Controller) GetTaskRow(ctx context.Context, taskID int64) (entity.Task, error) {
+	m, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, c.uid())
+	return modelMapper.FromTaskModelToTaskEntity(m), err
+}
+
 // NextTask is the next task waiting for the agent.
 func (c Controller) NextTask(ctx context.Context) (entity.Task, error) {
 	m, err := c.Repo.GetNextTask(ctx, c.workspaceID, c.uid())

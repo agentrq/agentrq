@@ -8,7 +8,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"io/fs"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/golang/mock/gomock"
@@ -20,6 +22,7 @@ import (
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	mock_storage "github.com/agentrq/agentrq/backend/internal/service/mocks/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -92,12 +95,22 @@ func TestResetWorkspaceID_MovesTheWorkspaceAndTheFilesKeptUnderIt(t *testing.T) 
 		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil),
 		e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil),
 		// Kept under its bare id, which the new id finds just the same.
-		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "legacy")).Return(nil, errors.New("attachment not found")),
+		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "legacy")).Return(nil, fs.ErrNotExist),
 		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 6, "a3")).Return(fileData, nil),
 		e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 6, "a3"), fileBase64).Return(nil),
-		e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(nil),
+		// The rows listed one attached meanwhile, one that is missing still,
+		// and the late one twice over.
+		e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return([]model.TaskAttachment{
+			{TaskID: 2, ID: "a1", MimeType: "image/png"},
+			{TaskID: 3, ID: "legacy", MimeType: "image/png"},
+			{TaskID: 4, ID: "late", MimeType: "image/png"},
+			{TaskID: 4, ID: "late", MimeType: "image/png"},
+		}, nil),
+		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 4, "late")).Return(fileData, nil),
+		e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 4, "late"), fileBase64).Return(nil),
 		e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil),
 		e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 6, "a3")).Return(nil),
+		e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 4, "late")).Return(nil),
 	)
 
 	rs, err := e.reset()
@@ -121,7 +134,7 @@ func TestResetWorkspaceID_MovesTheWorkspaceAndTheFilesKeptUnderIt(t *testing.T) 
 func TestResetWorkspaceID_AForkMovesNoFiles(t *testing.T) {
 	e := newResetEnv(t)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(model.Workspace{ID: resetOldID, UserID: testUserID, ForkOfID: 7}, nil)
-	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(nil)
+	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(nil, nil)
 
 	rs, err := e.reset()
 	if err != nil {
@@ -194,11 +207,118 @@ func TestResetWorkspaceID_AFailedMoveRemovesTheCopiesAndKeepsTheOriginals(t *tes
 	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil)
-	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(errDB)
+	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(nil, errDB)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 2, "a1")).Return(nil)
 
 	if _, err := e.reset(); !errors.Is(err, errDB) {
 		t.Fatalf("the reset returned %v, want %v", err, errDB)
 	}
 	e.expectNoEvent(t)
+}
+
+// A read that fails is not a file that is missing: the reset stops, and the
+// workspace is as it was.
+func TestResetWorkspaceID_AFileThatCannotBeReadRemovesTheCopies(t *testing.T) {
+	e := newResetEnv(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}}, nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
+	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(nil, errStorage)
+	e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 2, "a1")).Return(nil)
+
+	if _, err := e.reset(); !errors.Is(err, errStorage) {
+		t.Fatalf("the reset returned %v, want %v", err, errStorage)
+	}
+	e.expectNoEvent(t)
+}
+
+// The rows have moved by then, so a file attached meanwhile that cannot be
+// copied fails nothing: the rest are still copied, and its original stays.
+func TestResetWorkspaceID_AFailedLateCopyStillResets(t *testing.T) {
+	e := newResetEnv(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(nil, nil)
+	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(
+		[]model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}, {TaskID: 4, ID: "a3"}}, nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil, errStorage)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(fileData, nil)
+	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 3, "a2"), fileBase64).Return(errStorage)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 4, "a3")).Return(fileData, nil)
+	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 4, "a3"), fileBase64).Return(nil)
+	e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 4, "a3")).Return(nil)
+
+	if rs, err := e.reset(); err != nil || rs.ID != resetNewID {
+		t.Fatalf("the reset returned %+v, %v", rs, err)
+	}
+}
+
+// refusedReset is a reset of a workspace with one file to copy, one the
+// bucket refuses, and one under an id no file has.
+func refusedReset(t *testing.T) *resetEnv {
+	t.Helper()
+	e := newResetEnv(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}, {TaskID: 4, ID: "a\x00"}}, nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
+	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(nil, s3.ErrAccessDenied)
+	return e
+}
+
+var probeKey = storage.AttachmentPrefix(resetNewID) + "probe"
+
+// A bucket that reads what was just written refused only a missing file.
+func TestResetWorkspaceID_ARefusedFileIsMissingWhenTheBucketReads(t *testing.T) {
+	e := refusedReset(t)
+	gomock.InOrder(
+		e.storage.EXPECT().Save(probeKey, gomock.Any()).Return(nil),
+		e.storage.EXPECT().LoadRaw(probeKey).Return([]byte("probe"), nil),
+		e.storage.EXPECT().Delete(probeKey).Return(nil),
+		e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(nil, nil),
+		e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil),
+	)
+	if _, err := e.reset(); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+}
+
+// One that refuses that too reads nothing: the reset stops.
+func TestResetWorkspaceID_ABucketThatReadsNothingStopsTheReset(t *testing.T) {
+	for name, probe := range map[string]func(e *resetEnv){
+		"reads": func(e *resetEnv) {
+			e.storage.EXPECT().Save(probeKey, gomock.Any()).Return(nil)
+			e.storage.EXPECT().LoadRaw(probeKey).Return(nil, errStorage)
+			e.storage.EXPECT().Delete(probeKey).Return(nil)
+		},
+		"writes": func(e *resetEnv) { e.storage.EXPECT().Save(probeKey, gomock.Any()).Return(errStorage) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := refusedReset(t)
+			probe(e)
+			e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 2, "a1")).Return(nil)
+			if _, err := e.reset(); !errors.Is(err, errStorage) {
+				t.Fatalf("the reset returned %v, want %v", err, errStorage)
+			}
+			e.expectNoEvent(t)
+		})
+	}
+}
+
+// An id a client made up, such as one too long for a bucket's key, is never
+// read: the store's error for it would fail every reset.
+func TestResetWorkspaceID_AMadeUpIDIsNotRead(t *testing.T) {
+	e := newResetEnv(t)
+	atts := []model.TaskAttachment{{TaskID: 2, ID: strings.Repeat("a", 990)}, {TaskID: 2, ID: "report.pdf"}}
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(atts, nil)
+	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(atts, nil)
+
+	if _, err := e.reset(); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
 }

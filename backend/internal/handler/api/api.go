@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/appadmin"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
@@ -56,6 +57,15 @@ type (
 		// GoogleClientID is empty when Google sign-in is not set up.
 		GoogleClientID string
 		TokenSvc       auth.TokenService
+		// Authn says who a session stands for; nil, the server's own check
+		// of TokenSvc's tokens.
+		Authn auth.Authenticator
+		// AddOnAuthn is the add-on that signs people in, in place of Google,
+		// GitHub and OAuth2Logins; nil, those do.
+		AddOnAuthn *addon.Authn
+		// AddOnSignInOff is that add-on on but not running: only root signs in,
+		// and the login page says why.
+		AddOnSignInOff bool
 		MCPManager     *mcpctrl.Manager
 		// ClusterStatus is cluster mode as it is in effect here, for the
 		// admin; nil unless cluster mode is on, when its route is absent.
@@ -148,12 +158,17 @@ type (
 	}
 
 	handler struct {
-		crud             crud.Controller
-		auth             auth.Service
-		githubAuth       auth.Service
-		githubClientID   string
-		googleClientID   string
-		tokenSvc         auth.TokenService
+		crud           crud.Controller
+		auth           auth.Service
+		githubAuth     auth.Service
+		githubClientID string
+		googleClientID string
+		tokenSvc       auth.TokenService
+		authn          auth.Authenticator
+		// loginPageWait is the constant's in a test, which need not wait.
+		loginPageWait    time.Duration
+		addOnAuthn       *addon.Authn
+		addOnSignInOff   bool
 		mcpManager       mcpManager
 		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry
@@ -216,6 +231,9 @@ func New(p Params) (Handler, error) {
 		githubClientID:   p.GithubClientID,
 		googleClientID:   p.GoogleClientID,
 		tokenSvc:         p.TokenSvc,
+		authn:            p.Authn,
+		addOnAuthn:       p.AddOnAuthn,
+		addOnSignInOff:   p.AddOnSignInOff,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
@@ -334,17 +352,21 @@ func (h *handler) coreMCPURL() string {
 func (h *handler) registerPublicAuthRoutes() {
 	r := h.router.Group("/auth")
 	r.Get("/config", h.authConfig())
+	r.Post("/root/login", h.rootLogin())
+	// Public on purpose: the whole point is that the access token has expired,
+	// so this route cannot sit behind the middleware that checks it. It
+	// authenticates with the refresh cookie instead.
+	r.Post("/refresh", h.refreshSession())
+	if h.addOnAuthn != nil {
+		h.registerAddOnAuthRoutes(r)
+		return
+	}
 	r.Get("/google/login", h.googleLogin())
 	r.Get("/google/callback", h.googleCallback())
 	r.Get("/github/login", h.githubLogin())
 	r.Get("/github/callback", h.githubCallback())
 	r.Get("/oauth2/:id/login", h.oauth2Login())
 	r.Get("/oauth2/:id/callback", h.oauth2Callback())
-	r.Post("/root/login", h.rootLogin())
-	// Public on purpose: the whole point is that the access token has expired,
-	// so this route cannot sit behind the middleware that checks it. It
-	// authenticates with the refresh cookie instead.
-	r.Post("/refresh", h.refreshSession())
 }
 
 func (h *handler) registerProtectedAuthRoutes() {
@@ -467,50 +489,86 @@ func (h *handler) clearSession(c fiber.Ctx) {
 	h.setSession(c, _refreshCookie, "", expired, h.refreshCookiePath())
 }
 
-// refreshSession exchanges a valid refresh cookie for a fresh session.
-//
-// Both cookies are reissued, so a session in regular use never reaches the idle
-// limit while one that is genuinely abandoned still expires.
+// anotherSitesForm reports whether another site's page posted to a refresh or
+// to /logout: it carries neither cookie, and answering it by removing them would
+// sign the person out. Their own request may carry none either, as the refresh
+// cookie is not sent to /logout, but the app's names itself with a header no
+// other site can send.
+func (h *handler) anotherSitesForm(c fiber.Ctx) bool {
+	return c.Cookies(_accessCookie) == "" && c.Cookies(_refreshCookie) == "" &&
+		c.Get(fiber.HeaderXRequestedWith) == "" && h.fromAnotherSite(c)
+}
+
+// refreshSession answers the web app's refresh of its session.
 func (h *handler) refreshSession() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
-
-		claims, err := h.tokenSvc.ValidateRefreshToken(c.Cookies(_refreshCookie))
-		if err != nil || claims == nil {
-			// Missing or expired is the ordinary end of a session, not a fault.
-			// Clearing both cookies stops the client retrying with a credential
-			// that will never work again.
-			h.clearSession(c)
+		switch err := h.renewSession(c); {
+		case errors.Is(err, addon.ErrNotSignedIn):
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
-		}
-
-		ctx, cancel := newContext(c)
-		defer cancel()
-
-		user, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(claims.Subject).Int64())
-		if err != nil {
-			// A token that outlived the account it names.
-			h.clearSession(c)
-			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "session expired"})
-		}
-
-		userID := monoflake.ID(user.ID).String()
-		accessToken, err := h.tokenSvc.CreateToken(userID, user.Email, user.Name, user.Picture)
-		if err != nil {
-			zlog.Error().Err(err).Msg("Failed to mint access token on refresh")
+		case errors.Is(err, auth.ErrUnavailable):
+			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
+		case err != nil:
+			zlog.Error().Err(err).Msg("Failed to refresh session")
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "could not refresh session"})
 		}
-
-		h.issueSession(c, accessToken, userID)
 		return c.JSON(fiber.Map{"status": "ok"})
 	}
 }
 
+// renewSession exchanges a valid refresh cookie for a fresh session;
+// addon.ErrNotSignedIn when there is none.
+//
+// Both cookies are reissued, so a session in regular use never reaches the idle
+// limit while one that is genuinely abandoned still expires.
+func (h *handler) renewSession(c fiber.Ctx) error {
+	claims, err := h.tokenSvc.ValidateRefreshToken(c.Cookies(_refreshCookie))
+	if err != nil || claims == nil {
+		// Missing or expired is the ordinary end of a session, not a fault.
+		// Clearing both cookies stops the client retrying with a credential
+		// that will never work again.
+		if !h.anotherSitesForm(c) {
+			h.clearSession(c)
+		}
+		return addon.ErrNotSignedIn
+	}
+
+	ctx, cancel := newContext(c)
+	defer cancel()
+
+	user, err := h.crud.FindUserByID(ctx, monoflake.IDFromBase62(claims.Subject).Int64())
+	if err != nil {
+		// A token that outlived the account it names.
+		h.clearSession(c)
+		return addon.ErrNotSignedIn
+	}
+
+	userID := monoflake.ID(user.ID).String()
+	// A session is not renewed for a person kept out. Only a clear refusal ends
+	// it: an add-on that fails to answer leaves the cookies for another try.
+	err = auth.AuthenticatorOr(h.authn, h.tokenSvc).Recheck(ctx, auth.Identity{UserID: userID, Email: user.Email, Name: user.Name, Picture: user.Picture})
+	if errors.Is(err, addon.ErrNotSignedIn) {
+		h.clearSession(c)
+		return addon.ErrNotSignedIn
+	}
+	if err != nil {
+		return err
+	}
+	accessToken, err := h.tokenSvc.CreateToken(userID, user.Email, user.Name, user.Picture)
+	if err != nil {
+		return err
+	}
+
+	h.issueSession(c, accessToken, userID)
+	return nil
+}
+
 func (h *handler) logout() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		h.clearSession(c)
-		h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: sessionUser(c), SignOut: true})
-		auditOK(c, audit.AuthLogout).Msg("signed out")
+		if !h.anotherSitesForm(c) {
+			h.endSession(c)
+		}
 		return c.SendStatus(fiber.StatusNoContent)
 	}
 }
@@ -594,26 +652,34 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 // auth middleware and token generation now use internal/service/auth common logic
 
 func (h *handler) authMiddleware() fiber.Handler {
+	authn := auth.AuthenticatorOr(h.authn, h.tokenSvc)
 	return func(c fiber.Ctx) error {
 		tokenStr := c.Cookies("at")
 		if tokenStr == "" {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
 
-		claims, err := h.tokenSvc.ValidateSessionToken(tokenStr)
+		who, err := authn.Authenticate(c.Context(), tokenStr)
 		if errors.Is(err, auth.ErrOtherRegion) {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": err.Error()})
+		}
+		if errors.Is(err, auth.ErrUnavailable) {
+			// Not a 401, which the web app takes for signed out.
+			zlog.Error().Err(err).Msg("the add-on that signs people in did not answer")
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": auth.ErrUnavailable.Error()})
 		}
 		if err != nil {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
 
-		c.Locals("user_id", claims.Subject)
-		c.Locals("user_email", claims.Email)
-		c.Locals("user_name", claims.Name)
 		// A picture saved at a bucket that is private now reads at the server.
-		c.Locals("user_picture", storedlink.Read(claims.Picture))
-		c.Locals("claims", claims)
+		who.Picture = storedlink.Read(who.Picture)
+		c.Locals("user_id", who.UserID)
+		c.Locals("user_email", who.Email)
+		c.Locals("user_name", who.Name)
+		c.Locals("user_picture", who.Picture)
+		c.Locals("claims", who.Claims())
+		c.Locals(_localIdentity, who)
 		c.SetContext(audit.ContextWithClient(c.Context(), auditClient(c)))
 		return c.Next()
 	}
@@ -622,12 +688,16 @@ func (h *handler) authMiddleware() fiber.Handler {
 func (h *handler) authConfig() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		regions := h.currentRegions()
+		page := h.loginPage(c.Context())
 		return c.JSON(fiber.Map{
 			"rootLoginEnabled":   h.rootLoginEnabled,
-			"githubLoginEnabled": h.githubClientID != "",
-			"googleLoginEnabled": h.googleClientID != "",
-			"oauth2Providers":    h.oauth2LoginViews(),
-			"basePath":           h.basePath,
+			"githubLoginEnabled": page.GitHub,
+			"googleLoginEnabled": page.Google,
+			"oauth2Providers":    oauth2LoginViews(page.Providers),
+			// Root sign-in hides the server's own Google button, not an add-on's.
+			"addOnSignIn":    h.addOnAuthn != nil,
+			"addOnSignInOff": h.addOnSignInOff,
+			"basePath":       h.basePath,
 			// Never null, so the login page can read it as a list.
 			"allowedRedirectDomains": append([]string{}, h.redirectDomains...),
 			// The regions there are, and this server's own: [] and "" with none.
@@ -679,7 +749,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		// Issue JWT for root user
 		dbUser, err := h.crud.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{
-			Email: rootaccount.Email,
+			Email: auth.RootEmail,
 			Name:  "Root Administrator",
 			Root:  true,
 		})
@@ -694,7 +764,7 @@ func (h *handler) rootLogin() fiber.Handler {
 
 		userID := monoflake.ID(dbUser.User.ID).String()
 
-		tokenString, err := h.tokenSvc.CreateToken(userID, rootaccount.Email, "Root Administrator", "")
+		tokenString, err := h.tokenSvc.CreateToken(userID, auth.RootEmail, "Root Administrator", "")
 		if err != nil {
 			signInFailed(c, _methodRoot, "", "token_sign_failed")
 			zlog.Error().Err(err).Msg("Failed to sign root token")

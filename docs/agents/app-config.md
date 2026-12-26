@@ -31,6 +31,9 @@
   on `/admin/config`, whose forms are built from the stored JSON. A new
   startup check goes in `checkConfig` too, or an admin save can stop the next
   start.
+- **A secret is masked by its setting's name, never by its value's type**: an
+  env var of digits reads as a number. `keepsText` keeps one yaml would change
+  (`0012345` reads as 5349) as text.
 - **Every write to `_app_configurations` but `Load`'s goes through
   `appconfigs.Replace`**, which keeps the config it replaces in
   `_app_configuration_histories`: a write beside it loses a version. `Check`

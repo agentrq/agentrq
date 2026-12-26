@@ -42,8 +42,9 @@ effect at the next restart. A script that saves a block sends the reason too:
 `PUT /admin/v1/configurations/<block>` with `{"value": {...}, "reason": "..."}`.
 Add the block's `revision` from `GET /admin/v1/configurations` to have the save
 refused if the block has changed since. Without it, a setting an add-on took
-over can't change a client beside a secret sent back masked. A setting the
-server does not have is ignored.
+over can't change a client beside a secret sent back masked or left out. A
+setting the server never had is ignored; a change to one a release dropped is
+refused.
 
 These stay in env vars and are never stored: the database (`AGENTRQ_POSTGRES_*`,
 `AGENTRQ_SQLITE_*`), the node id (`AGENTRQ_NODE_ID`), the server's own region

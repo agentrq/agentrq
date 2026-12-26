@@ -127,7 +127,7 @@ func (ps *WorkspaceServer) AskHuman(ctx context.Context, taskID int64, q agentli
 	default:
 		return agentlink.Answer{}, ErrBadQuestion
 	}
-	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.Reaches)
+	resp, err := ps.askOnCard(ctx, taskID, q.Message, metadata, questionTimeout(q.Timeout), q.Card, q.Reaches, nil)
 	if err != nil {
 		return agentlink.Answer{}, err
 	}

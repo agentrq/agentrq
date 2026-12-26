@@ -78,19 +78,17 @@ func TestMergeForkIntoParent_RevokesOnlyASupervisorsFork(t *testing.T) {
 
 // Resetting the supervisor's id revokes the old one, not the new.
 func TestResetWorkspaceID_RevokesASupervisorsOldID(t *testing.T) {
-	db, repo := resetDB(t)
-	if err := db.AutoMigrate(&model.RevokedWorkspace{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.Workspace{}).Where("id = ?", rsOld).UpdateColumn("name", model.SupervisorWorkspaceName).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
-		t.Fatalf("reset: %v", err)
-	}
-	if got := revokedIDs(t, db); !slices.Equal(got, []int64{rsOld}) {
-		t.Errorf("revoked %v, want the old id %d", got, rsOld)
-	}
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		if err := db.Model(&model.Workspace{}).Where("id = ?", rsOld).UpdateColumn("name", model.SupervisorWorkspaceName).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err != nil {
+			t.Fatalf("reset: %v", err)
+		}
+		if got := revokedIDs(t, db); !slices.Equal(got, []int64{rsOld}) {
+			t.Errorf("revoked %v, want the old id %d", got, rsOld)
+		}
+	})
 }
 
 // A revocation older than a launch token's lifetime, and an hour, is pruned
@@ -137,11 +135,12 @@ func TestDeleteWorkspace_FailsWhenTheRevocationCannotBeWritten(t *testing.T) {
 
 // A reset that cannot read which workspace it is fails.
 func TestResetWorkspaceID_FailsWhenTheRevocationCannotBeChecked(t *testing.T) {
-	db, repo := resetDB(t)
-	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err == nil {
-		t.Error("no workspaces table: want an error")
-	}
+	forEachResetDB(t, func(t *testing.T, db *gorm.DB, repo Repository) {
+		if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.ResetWorkspaceID(context.Background(), rsOld, rsNew, rsUser); err == nil {
+			t.Error("no workspaces table: want an error")
+		}
+	})
 }

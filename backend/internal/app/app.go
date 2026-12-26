@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -250,7 +251,8 @@ type (
 		Web fs.FS `yaml:"-"`
 		// InTest is a server started inside a test (addon/servertest), where
 		// calls come all at once: nothing limits how fast an account writes,
-		// and a Git Sync push waits for no more changes. It logs to the
+		// a Git Sync push waits for no more changes, and the add-on that signs
+		// people in is soon asked again about an open connection. It logs to the
 		// process's logger as it is, which the test has set up.
 		InTest bool `yaml:"-"`
 	}
@@ -522,9 +524,9 @@ func New(cfg Config) (*App, error) {
 		CurrentAccount: accountIDs.CurrentBase62,
 	})
 
-	rateLimiter, gitSyncDelay := svclimit.New(), time.Duration(0)
+	rateLimiter, gitSyncDelay, recheckEvery := svclimit.New(), time.Duration(0), time.Duration(0)
 	if cfg.InTest {
-		rateLimiter, gitSyncDelay = nil, time.Millisecond
+		rateLimiter, gitSyncDelay, recheckEvery = nil, time.Millisecond, 50*time.Millisecond
 	}
 
 	// The daemon sockets this process holds. Created up here because
@@ -546,6 +548,7 @@ func New(cfg Config) (*App, error) {
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
 		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey,
 		accounts: kept.Store,
+		authn:    auth.NewAuthenticator(tokenSvc),
 	}
 	addOns, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
 	if err != nil {
@@ -557,7 +560,13 @@ func New(cfg Config) (*App, error) {
 	if err := deletedAccounts.Load(appCtx); err != nil {
 		return nil, fmt.Errorf("deleted accounts: %w", err)
 	}
-	warnOnlyRoot(kept.Store())
+	// One check of a session for every reader of its cookie.
+	moved := kept.Store() != accounts.Users()
+	signInAddOn, signInOff := addOnAuthn(cfg.ConfigSvc, addOns, moved)
+	authn := newAuthenticator(tokenSvc, signInAddOn, recheckEvery)
+	if !signInOff {
+		warnOnlyRoot(kept.Store())
+	}
 	warnSignInMoves(cfg, addOns)
 	// The team skills' files are kept in the Teams add-on's own store; those
 	// the migration handed over are moved there first.
@@ -738,6 +747,7 @@ func New(cfg Config) (*App, error) {
 		}
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetTaskBodies(tasks.UpdateBody)
+		srv.SetTaskRow(tasks.GetTaskRow)
 		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()
@@ -758,6 +768,7 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
 
+	sendsNothing := isKeptOut(signInAddOn, authn, crudCtrl, sendWait)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
 		PubSub:     pubsubSvc,
@@ -766,6 +777,7 @@ func New(cfg Config) (*App, error) {
 		BaseURL:    cfg.App.BaseURL,
 
 		SMTPEnabled: cfg.SMTP.Enabled && cfg.SMTP.Host != "",
+		KeptOut:     sendsNothing,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("notification: %w", err)
@@ -780,6 +792,7 @@ func New(cfg Config) (*App, error) {
 		PubSub:     pubsubSvc,
 		IDGen:      ids,
 		BasePath:   cfg.App.BasePath,
+		KeptOut:    sendsNothing,
 	})
 	if err := pushCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start push controller")
@@ -874,6 +887,7 @@ func New(cfg Config) (*App, error) {
 		Agents:     mcpManager,
 		Notifier:   mcpManager,
 		TokenSvc:   tokenSvc,
+		Authn:      authn,
 		Deployment: deployment,
 		Mux:        mux,
 		PubSub:     pubsubSvc,
@@ -891,6 +905,7 @@ func New(cfg Config) (*App, error) {
 		MCPManager:   mcpManager,
 		Crud:         crudCtrl,
 		TokenSvc:     tokenSvc,
+		Authn:        authn,
 		BaseURL:      deployment.AppURL(),
 		CoreMCPHosts: deployment.CoreMCPHosts(),
 		Deployment:   deployment,
@@ -916,6 +931,9 @@ func New(cfg Config) (*App, error) {
 		Auth:             authSvc,
 		GithubAuth:       githubAuthSvc,
 		TokenSvc:         tokenSvc,
+		Authn:            authn,
+		AddOnAuthn:       signInAddOn,
+		AddOnSignInOff:   signInOff,
 		MCPManager:       mcpManager,
 		MachineRegistry:  machineRegistry,
 		EventBus:         bus,
@@ -958,6 +976,9 @@ func New(cfg Config) (*App, error) {
 	// handler offers the person's own.
 	if o, ok := apiHandler.(handlerapi.TaskOfferer); ok {
 		addOnSvc.offer = o
+	}
+	if s, ok := apiHandler.(handlerapi.AddOnSignIn); ok {
+		addOnSvc.sessions = s
 	}
 
 	fiberApp.Get(a2ui.CatalogPath, a2uiCatalogHandler(a2ui.Catalog))
@@ -1042,8 +1063,9 @@ func New(cfg Config) (*App, error) {
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
-		Relay:  machineRelay,
-		Lookup: terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc},
+		Relay:   machineRelay,
+		Lookup:  terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc, Authn: authn},
+		KeptOut: keptOut(authn, crudCtrl),
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
 		},
@@ -1059,6 +1081,7 @@ func New(cfg Config) (*App, error) {
 		Hub:       siteHub,
 		Store:     siteshare.Store{Repo: repo, IDs: ids},
 		Auth:      browserTicketAuth(tokenSvc),
+		KeptOut:   keptOut(authn, crudCtrl),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),
 	})
@@ -1081,15 +1104,17 @@ func New(cfg Config) (*App, error) {
 		Close: closeAccount(acpV1Hub, mcpManager, siteHub, bus),
 	})
 
-	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, tokenSvc))
-	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, tokenSvc))
+	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(crudCtrl, bus, authn))
+	mux.Handle("/api/v1/events/stream", eventsHandler(crudCtrl, bus, authn))
 	fiberHandler := adaptor.FiberApp(fiberApp)
 	mux.Handle("/", fiberHandler)
 
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
 	// Inside the throttles, so a locked server still counts what it refuses.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
-	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc)(finalRouter)
+	// By the server's own check, never the add-on's: this runs on every request,
+	// static files too, and only asks whose it is.
+	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc, addOnSvc.authn)(finalRouter)
 	floodGuard := ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)
 	finalRouter = floodGuard(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)
@@ -1364,19 +1389,23 @@ var streamPing = []byte("event: ping\ndata: {}\n\n")
 // streamPingInterval is how often it goes out; a var so a test need not wait.
 var streamPingInterval = 30 * time.Second
 
-func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, tokenSvc auth.TokenService) http.Handler {
+func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, authn auth.Authenticator) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("at")
 		if err != nil {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		claims, err := tokenSvc.ValidateSessionToken(cookie.Value)
+		who, err := authn.Authenticate(r.Context(), cookie.Value)
+		if errors.Is(err, auth.ErrUnavailable) {
+			http.Error(w, auth.ErrUnavailable.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		if err != nil {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
-		userID := claims.Subject
+		userID := who.UserID
 
 		workspaceIDParam := r.PathValue("id")
 		var workspaceID int64
@@ -1417,9 +1446,12 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, tokenSvc auth.TokenS
 
 		ticker := time.NewTicker(streamPingInterval)
 		defer ticker.Stop()
+		keptOut := authn.Watch(r.Context(), func(context.Context) (auth.Identity, error) { return who, nil })
 
 		for {
 			select {
+			case <-keptOut:
+				return
 			case data, ok := <-ch:
 				if !ok {
 					return

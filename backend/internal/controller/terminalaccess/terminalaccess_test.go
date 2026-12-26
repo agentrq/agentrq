@@ -39,7 +39,7 @@ func TestLookupDescribesTheAttach(t *testing.T) {
 		Return(model.User{ID: userID, Name: "Ada"}, nil)
 
 	tokens := newTestTokenService(t)
-	l := Lookup{Repo: repo, Tokens: tokens}
+	l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens)}
 
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/x/terminal", nil)
 	r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, userBase62)})
@@ -82,7 +82,7 @@ func TestLookupNamesAnAnonymousViewer(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
 	r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, monoflake.ID(userID).String())})
 
-	l := Lookup{Repo: repo, Tokens: tokens}
+	l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens)}
 	at, err := l.LookupSession(r, 500)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestLookupRefusals(t *testing.T) {
 
 	t.Run("no cookie", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		l := Lookup{Repo: mock_repository.NewMockRepository(ctrl), Tokens: newTestTokenService(t)}
+		l := Lookup{Repo: mock_repository.NewMockRepository(ctrl), Tokens: newTestTokenService(t), Authn: auth.NewAuthenticator(newTestTokenService(t))}
 		if _, err := l.LookupSession(httptest.NewRequest(http.MethodGet, "/x", nil), 500); err == nil {
 			t.Fatal("expected a refusal")
 		}
@@ -108,7 +108,7 @@ func TestLookupRefusals(t *testing.T) {
 
 	t.Run("unreadable token", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		l := Lookup{Repo: mock_repository.NewMockRepository(ctrl), Tokens: newTestTokenService(t)}
+		l := Lookup{Repo: mock_repository.NewMockRepository(ctrl), Tokens: newTestTokenService(t), Authn: auth.NewAuthenticator(newTestTokenService(t))}
 		r := httptest.NewRequest(http.MethodGet, "/x", nil)
 		r.AddCookie(&http.Cookie{Name: "at", Value: "not-a-token"})
 		if _, err := l.LookupSession(r, 500); err == nil {
@@ -126,7 +126,7 @@ func TestLookupRefusals(t *testing.T) {
 		tokens := newTestTokenService(t)
 		r := httptest.NewRequest(http.MethodGet, "/x", nil)
 		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, userBase62)})
-		l := Lookup{Repo: repo, Tokens: tokens}
+		l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens)}
 		if _, err := l.LookupSession(r, 500); err == nil {
 			t.Fatal("expected a refusal")
 		}
@@ -142,7 +142,7 @@ func TestLookupRefusals(t *testing.T) {
 		tokens := newTestTokenService(t)
 		r := httptest.NewRequest(http.MethodGet, "/x", nil)
 		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, userBase62)})
-		l := Lookup{Repo: repo, Tokens: tokens}
+		l := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens)}
 		if _, err := l.LookupSession(r, 500); err == nil {
 			t.Fatal("expected a refusal")
 		}
@@ -178,7 +178,7 @@ func TestLookupAcceptsATerminalTicket(t *testing.T) {
 	// No cookie at all, which is the situation being reproduced.
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/x/terminal?ticket="+ticket, nil)
 
-	at, err := Lookup{Repo: repo, Tokens: tokens}.LookupSession(r, 500)
+	at, err := Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens)}.LookupSession(r, 500)
 	if err != nil {
 		t.Fatalf("a ticket-authenticated attach was refused: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestLookupTicketRefusals(t *testing.T) {
 		t.Helper()
 		tokens := newTestTokenService(t)
 		repo := mock_repository.NewMockRepository(gomock.NewController(t))
-		return Lookup{Repo: repo, Tokens: tokens}, tokens
+		return Lookup{Repo: repo, Tokens: tokens, Authn: auth.NewAuthenticator(tokens)}, tokens
 	}
 
 	t.Run("a ticket for another session", func(t *testing.T) {

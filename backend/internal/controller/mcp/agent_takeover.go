@@ -234,15 +234,7 @@ func nativeRequest(requestID string) bool { return strings.HasPrefix(requestID, 
 // mcpAgentHas reports whether an agent streaming over MCP works on the task,
 // which nothing here can stop.
 func (ps *WorkspaceServer) mcpAgentHas(taskID int64) bool {
-	ps.sessionTasksMu.RLock()
-	var on []string
-	for sessID, id := range ps.sessionTasks {
-		if id == taskID {
-			on = append(on, sessID)
-		}
-	}
-	ps.sessionTasksMu.RUnlock()
-	return slices.ContainsFunc(on, ps.isStreaming)
+	return slices.ContainsFunc(ps.sessionsOn(taskID), ps.isStreaming)
 }
 
 // askedBy is the session waiting on a permission request, "" for none.

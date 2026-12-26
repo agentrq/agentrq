@@ -19,10 +19,11 @@ import './style.css'
 import '@fontsource-variable/inter'
 
 import App from './App.vue'
-import { fetchUser, forgetUser } from './api'
+import { BASE_PATH, fetchUser, forgetUser } from './api'
 import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
 import { onAdminPage } from './utils/adminPages'
+import { SIGN_IN_UNAVAILABLE } from './utils/loginRedirect'
 import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
 import { startSentry } from './utils/sentry'
 import { pageModeRoutes } from './pageModes'
@@ -184,7 +185,8 @@ export const clickOutside = {
  * signed-in user.
  *
  * A failed lookup is treated the same as no user — if we cannot confirm who is
- * signed in, the login page is the safe destination.
+ * signed in, the login page is the safe destination. A 503 is a server that
+ * cannot tell right now: the page says so, and keeps where they were going.
  *
  * `fetchUserFn` is a parameter so the guard can be tested without a network.
  */
@@ -201,8 +203,9 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
         lockMessage.value = user.license.message
         return LOCKED_PATH
       }
-    } catch {
-      return '/login'
+    } catch (err) {
+      if (err?.status !== 503) return '/login'
+      return { path: '/login', query: { error: SIGN_IN_UNAVAILABLE, redirect_url: BASE_PATH + to.fullPath } }
     }
     onSignedIn()
   }

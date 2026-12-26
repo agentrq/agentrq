@@ -50,7 +50,9 @@ type Hooks struct {
 	// AccountIDReset moves every account id oldID in the add-on's tables,
 	// in any column that names an account, to newID. The server's root
 	// account gets one, once, as the server starts: after the add-on's
-	// tables are migrated and before Build, so there is no Host yet.
+	// tables are migrated and before Build, so there is no Host yet. newID
+	// may hold rows already, under the same unique keys, where an older
+	// release ran in between and gave root another id.
 	AccountIDReset func(tx *gorm.DB, oldID, newID int64) error
 	// PanoDocDeleted follows a Pano doc deleted, after its row is gone,
 	// whose lock an add-on's link to it may wait on.

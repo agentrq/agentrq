@@ -15,11 +15,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/audit"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/appconfigs"
@@ -110,6 +113,9 @@ type (
 		check  func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
 		adopts []Adoption
+		// taken are the adoptions the add-ons the server runs with have taken
+		// over, once AddOnsOn says.
+		taken atomic.Pointer[[]Adoption]
 		// checkAddOn is Params.CheckAddOn.
 		checkAddOn func(string, config.Service) error
 
@@ -146,7 +152,7 @@ func (c *controller) yamlBlock(key string) (map[string]any, error) {
 func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	var logs []func()
 	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) (changed []model.AppConfiguration, err error) {
-		changed, logs, err = c.upToDate(rows)
+		changed, logs, err = c.upToDate(ctx, rows)
 		return changed, err
 	})
 	if err != nil {
@@ -167,7 +173,7 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 // yaml's. A stored one takes the settings added to yaml since. Those removed
 // are set aside, for an add-on that adopts them, and stay in the row, unread,
 // for an older release run again: one missing there it takes from env vars.
-func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfiguration, []func(), error) {
+func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration) ([]model.AppConfiguration, []func(), error) {
 	stored, err := c.decrypt(rows)
 	if err != nil {
 		return nil, nil, err
@@ -222,8 +228,8 @@ func (c *controller) upToDate(rows []model.AppConfiguration) ([]model.AppConfigu
 	}
 	for _, a := range moved {
 		logs = append(logs, func() {
-			zlog.Info().Str("block", a.Block).Str("setting", strings.Join(a.To, ".")).Str("from", a.FromBlock+"."+strings.Join(a.From, ".")).
-				Msg("config: the add-on's block took a setting over")
+			audit.SuccessFromContext(ctx, audit.AdminConfigAdopt).Str("block", a.Block).Str("setting", strings.Join(a.To, ".")).
+				Str("from", a.FromBlock+"."+strings.Join(a.From, ".")).Msg("config: the add-on's block took a setting over")
 		})
 	}
 	for setting, err := range skipped {
@@ -348,7 +354,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 // it stands for, so the page shows the address in effect, and a save of the
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
-	out := entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
+	out := entity.AppConfiguration{TakenOver: c.takenOver(key), Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
 	if key != "app" || c.defURL == nil {
 		return out
 	}
@@ -367,8 +373,8 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 
 // keepSecrets gives each secret in old that block sends back as the mask, or
 // leaves out, its stored value; nested blocks alike, and each block in a list
-// alike the stored one with its id. A mask with nothing stored behind it is
-// unset. An empty string clears a secret.
+// alike the stored one it is (storedItems). A mask with nothing stored behind
+// it is unset. An empty string clears a secret.
 func keepSecrets(block, old map[string]any) {
 	for k, ov := range old {
 		if oldGroup, ok := ov.(map[string]any); ok {
@@ -382,38 +388,159 @@ func keepSecrets(block, old map[string]any) {
 					block[k] = group
 				}
 			}
-			continue
-		}
-		if v, present := block[k]; addon.IsSecret(k) && (!present || v == SecretMask) {
-			block[k] = ov
 		}
 	}
 	for k, v := range block {
-		if v == SecretMask {
-			block[k] = ""
+		ov, had := old[k]
+		_, wasGroup := ov.(map[string]any)
+		switch v := v.(type) {
+		case map[string]any:
+			if !wasGroup {
+				keepSecrets(v, nil)
+			}
+			continue
+		case []any:
+			oldList, _ := ov.([]any)
+			keepListSecrets(v, oldList)
 		}
-		if list, ok := v.([]any); ok {
-			oldList, _ := old[k].([]any)
-			for _, item := range list {
-				if item, ok := item.(map[string]any); ok {
-					keepSecrets(item, byID(oldList, item["id"]))
-				}
+		switch {
+		case v == SecretMask && (!had || wasGroup || !addon.IsSecret(k)):
+			block[k] = ""
+		case v == SecretMask:
+			block[k] = ov
+		case addon.IsSecret(k):
+			block[k] = typedLike(v, ov)
+		}
+	}
+	for k, ov := range old {
+		_, isGroup := ov.(map[string]any)
+		if _, present := block[k]; !present && !isGroup && addon.IsSecret(k) {
+			block[k] = ov
+		}
+	}
+}
+
+// keepListSecrets is keepSecrets for the blocks in a list, and in the lists
+// in it, each paired with the one in its place.
+func keepListSecrets(list, old []any) {
+	was := storedItems(old, list)
+	for i, item := range list {
+		switch item := item.(type) {
+		case map[string]any:
+			keepSecrets(item, was[i])
+		case []any:
+			var oldItem []any
+			if i < len(old) {
+				oldItem, _ = old[i].([]any)
+			}
+			keepListSecrets(item, oldItem)
+		}
+	}
+}
+
+// typedLike is v, sent for a secret stored as was, as the type was has: the
+// page, which can't tell a masked number, switch or list, sends a text. A
+// number not written as one, such as 0012345, stays the text it is.
+func typedLike(v, was any) any {
+	if _, ok := v.([]any); ok && was == nil {
+		return sentList(v, nil)
+	}
+	text, isText := v.(string)
+	switch was := was.(type) {
+	case []any:
+		return sentList(v, was)
+	case json.Number:
+		if n, err := strconv.ParseInt(text, 10, 64); isText && err == nil && strconv.FormatInt(n, 10) == text {
+			return json.Number(text)
+		}
+	case bool:
+		if isText && (text == "true" || text == "false") {
+			return text == "true"
+		}
+	}
+	return v
+}
+
+// sentList is what is sent for a secret list, was: as text, comma separated,
+// from the page, which can't tell a masked list from a text. A mask among its
+// items stands for those it had.
+func sentList(v any, was []any) any {
+	list, isList := v.([]any)
+	if text, ok := v.(string); ok {
+		isList = true
+		for _, item := range strings.Split(text, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				list = append(list, item)
 			}
 		}
 	}
-}
-
-// byID is the block in list whose id is id, or an empty one.
-func byID(list []any, id any) map[string]any {
+	if !isList {
+		return v
+	}
+	out := []any{}
 	for _, item := range list {
-		if item, ok := item.(map[string]any); ok && id != nil && item["id"] == id {
-			return item
+		if item == SecretMask {
+			out = append(out, was...)
+		} else {
+			out = append(out, item)
 		}
 	}
-	return map[string]any{}
+	return out
 }
 
-// masked is a block with each secret that is set replaced by the mask.
+// storedItems is, for each block in sent, the one in old it is: the one shown
+// to the page as it is, as ids may be missing or alike, else the one with its
+// id, else an empty one. Several shown alike are paired in order while all are
+// still sent; once one is not, nothing tells whose secret another has, and it
+// is none's.
+func storedItems(old, sent []any) []map[string]any {
+	shown := map[string][]map[string]any{}
+	for _, item := range old {
+		if block, ok := item.(map[string]any); ok {
+			val, _ := json.Marshal(block)
+			key := string(masked(val))
+			shown[key] = append(shown[key], block)
+		}
+	}
+	keys, left := make([]string, len(sent)), map[string]int{}
+	for i, item := range sent {
+		key, _ := json.Marshal(item)
+		keys[i] = string(key)
+		left[keys[i]]++
+	}
+	out := make([]map[string]any, len(sent))
+	for i, item := range sent {
+		block, _ := item.(map[string]any)
+		switch alike := shown[keys[i]]; {
+		case len(alike) == 0:
+			out[i] = byID(old, block["id"])
+		case len(alike) == 1:
+			out[i] = alike[0]
+		case len(alike) == left[keys[i]]:
+			out[i], shown[keys[i]] = alike[0], alike[1:]
+			left[keys[i]]--
+		}
+	}
+	return out
+}
+
+// byID is the block in list whose id is id, or an empty one when none is, or
+// more than one: the secret may be another's.
+func byID(list []any, id any) map[string]any {
+	var found []map[string]any
+	for _, item := range list {
+		if item, ok := item.(map[string]any); ok && id != nil && item["id"] == id {
+			found = append(found, item)
+		}
+	}
+	if len(found) != 1 {
+		return map[string]any{}
+	}
+	return found[0]
+}
+
+// masked is a block with each secret that is set replaced by the mask,
+// whatever its type: an env var of digits is read as a number.
 func masked(val []byte) json.RawMessage {
 	block, _ := decodeObject(val)
 	mask(block)
@@ -421,21 +548,34 @@ func masked(val []byte) json.RawMessage {
 	return out
 }
 
+// mask masks a block's secrets in place. A group is none itself: its settings
+// go by their own names.
 func mask(block map[string]any) {
 	for k, v := range block {
-		switch v := v.(type) {
-		case map[string]any:
-			mask(v)
-		case []any:
-			for _, item := range v {
-				if item, ok := item.(map[string]any); ok {
-					mask(item)
-				}
-			}
-		case string:
-			if v != "" && addon.IsSecret(k) {
+		if group, ok := v.(map[string]any); ok {
+			mask(group)
+			continue
+		}
+		if addon.IsSecret(k) {
+			if !unset(v) {
 				block[k] = SecretMask
 			}
+			continue
+		}
+		if list, ok := v.([]any); ok {
+			maskList(list)
+		}
+	}
+}
+
+// maskList masks the secrets of the blocks in a list, and in the lists in it.
+func maskList(list []any) {
+	for _, item := range list {
+		switch item := item.(type) {
+		case map[string]any:
+			mask(item)
+		case []any:
+			maskList(item)
 		}
 	}
 }
