@@ -41,7 +41,7 @@ func testDB(t *testing.T) *gorm.DB {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { sqlDB.Close() })
-	if err := db.AutoMigrate(&model.AppConfiguration{}, &model.AppConfigurationHistory{}); err != nil {
+	if err := db.AutoMigrate(&model.AppConfiguration{}, &model.AppConfigurationHistory{}, &model.User{}, &model.Workspace{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -294,7 +294,7 @@ func TestLoadErrors(t *testing.T) {
 		db := testDB(t)
 		db.Migrator().DropTable(&model.AppConfiguration{})
 		_, err := newTestController(t, db, testBase(t, baseYAML), nil).Load(ctx)
-		if err == nil || !strings.HasPrefix(err.Error(), "take the config lock: ") {
+		if err == nil || !strings.HasPrefix(err.Error(), "read config: ") {
 			t.Fatalf("Load: %v", err)
 		}
 	})
@@ -333,14 +333,18 @@ func TestLoadErrors(t *testing.T) {
 	t.Run("the read back after seeding", func(t *testing.T) {
 		db := testDB(t)
 		reads := 0
-		db.Callback().Query().Before("gorm:query").Register("second", func(tx *gorm.DB) {
-			if reads++; reads == 2 {
+		// After the three that say whether the server is new, and Change's.
+		db.Callback().Query().Before("gorm:query").Register("fifth", func(tx *gorm.DB) {
+			if reads++; reads == 5 {
 				tx.AddError(errors.New("connection lost"))
 			}
 		})
 		_, err := newTestController(t, db, testBase(t, baseYAML), nil).Load(ctx)
 		if err == nil || err.Error() != "read config: connection lost" {
 			t.Fatalf("Load: %v", err)
+		}
+		if rows := plainRows(t, db); len(rows) == 0 {
+			t.Error("the read that failed was one before the seeding")
 		}
 	})
 
