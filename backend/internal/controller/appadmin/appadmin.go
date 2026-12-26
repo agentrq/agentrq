@@ -71,6 +71,8 @@ type Params struct {
 	Image      image.Service
 	// Key encrypts the client secret: auth.secretsEncryptionKey, 32 bytes.
 	Key string
+	// OtherKey only opens what Key does not.
+	OtherKey string
 	// CallbackURL is where the provider sends a sign-in back to.
 	CallbackURL string
 }
@@ -80,13 +82,14 @@ type controller struct {
 	ids         idgen.Service
 	image       image.Service
 	key         string
+	otherKey    string
 	callbackURL string
 	client      *http.Client
 }
 
 // New returns the controller.
 func New(p Params) Controller {
-	return &controller{repo: p.Repository, ids: p.IDs, image: p.Image, key: p.Key, callbackURL: p.CallbackURL, client: &http.Client{Timeout: _discovery}}
+	return &controller{repo: p.Repository, ids: p.IDs, image: p.Image, key: p.Key, otherKey: p.OtherKey, callbackURL: p.CallbackURL, client: &http.Client{Timeout: _discovery}}
 }
 
 func (c *controller) List(ctx context.Context) ([]entity.AppAdmin, error) {
@@ -181,11 +184,37 @@ func (c *controller) UpdateOIDC(ctx context.Context, rq entity.UpdateAdminOIDCRe
 	if next.Enabled != old.Enabled || next.Issuer != old.Issuer || next.ClientID != old.ClientID || next.ClientSecret != old.ClientSecret {
 		next.SignInID = c.ids.NextID()
 	}
+	fields := changed(old, next)
+	if secret == "" {
+		next.ClientSecret, next.Nonce = c.resealed(next.ClientSecret, next.Nonce)
+	}
 	if err := c.repo.SaveOIDC(ctx, next); err != nil {
 		return nil, err
 	}
-	audit.SuccessFromContext(ctx, audit.AdminOidcUpdate).Bool("enabled", next.Enabled).Strs("changed", changed(old, next)).Msg("admin sign-in provider changed")
+	audit.SuccessFromContext(ctx, audit.AdminOidcUpdate).Bool("enabled", next.Enabled).Strs("changed", fields).Msg("admin sign-in provider changed")
 	return shown(next), nil
+}
+
+func (c *controller) keys() security.Keys {
+	return security.Keys{Current: c.key, Other: c.otherKey}
+}
+
+// resealed is a secret the save keeps, encrypted with the current key: what
+// was read may be under the other one, and writing it back would undo a
+// change of key that ran in between. One neither key opens is kept as it is.
+func (c *controller) resealed(secret, nonce string) (string, string) {
+	if secret == "" {
+		return secret, nonce
+	}
+	plain, err := c.keys().Decrypt(secret, nonce)
+	if err != nil {
+		return secret, nonce
+	}
+	next, fresh, err := c.keys().Encrypt(plain)
+	if err != nil {
+		return secret, nonce
+	}
+	return next, fresh
 }
 
 // checkOIDC refuses a provider nobody could sign in with, and fills in the
@@ -273,7 +302,7 @@ func (c *controller) provider(ctx context.Context) (auth.Service, int64, error) 
 	if !row.Enabled {
 		return nil, 0, entity.ErrAdminOIDCOff
 	}
-	secret, err := security.Decrypt(row.ClientSecret, c.key, row.Nonce)
+	secret, err := c.keys().Decrypt(row.ClientSecret, row.Nonce)
 	if err != nil {
 		return nil, 0, fmt.Errorf("admin OIDC client secret: %w", err)
 	}

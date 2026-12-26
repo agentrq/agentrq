@@ -130,6 +130,17 @@ func (r *repository) UpdateHookRegistration(ctx context.Context, reg model.HookR
 	return res.Error
 }
 
+// SetHookRegistrationSwitch saves a registration's name and switch and leaves
+// its inputs alone, and returns ErrNotFound when it is gone.
+func (r *repository) SetHookRegistrationSwitch(ctx context.Context, id, userID int64, name string, enabled bool) error {
+	res := r.conn(ctx).Model(&model.HookRegistration{}).Where("id = ? AND user_id = ?", id, userID).
+		Updates(map[string]any{"name": name, "enabled": enabled})
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return res.Error
+}
+
 // SetHookRegistrationTokenHash replaces a registration's token, and returns
 // ErrNotFound when it is gone.
 func (r *repository) SetHookRegistrationTokenHash(ctx context.Context, id, userID int64, hash string) error {

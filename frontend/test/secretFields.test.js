@@ -34,6 +34,7 @@ const DECIDED = {
   token: true, // Prometheus
   vapidPrivateKey: true,
   secretsEncryptionKey: true,
+  secretsEncryptionOtherKey: true,
   // Not secrets. An S3 access key is the key's id, sent with every request;
   // a Sentry DSN is public by design, served to every browser; the Postgres
   // DSN, which has a password, is kept in env vars and never sent; the

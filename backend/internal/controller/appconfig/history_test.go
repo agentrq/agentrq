@@ -71,12 +71,12 @@ func TestASaveKeepsTheVersionItReplaced(t *testing.T) {
 	// The whole config as it was stored, still encrypted.
 	var row model.AppConfigurationHistory
 	db.First(&row)
-	var blocks map[string]historyBlock
+	var blocks map[string]model.AppConfigurationHistoryBlock
 	if err := json.Unmarshal(row.Val, &blocks); err != nil || len(blocks) != len(before) {
 		t.Fatalf("val = %s, %v", row.Val, err)
 	}
 	for _, r := range before {
-		if blocks[r.ConfigKey] != (historyBlock{Val: r.Val, Nonce: r.Nonce}) {
+		if blocks[r.ConfigKey] != (model.AppConfigurationHistoryBlock{Val: r.Val, Nonce: r.Nonce}) {
 			t.Errorf("%s = %+v, want %+v", r.ConfigKey, blocks[r.ConfigKey], r)
 		}
 	}
