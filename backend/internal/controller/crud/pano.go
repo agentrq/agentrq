@@ -69,6 +69,8 @@ const (
 	PanoMaxCommentBytes  = 16 << 10
 	panoExcerptChars     = 280
 	panoMaxFilenameBytes = 255
+	// PanoMaxLinkedNameChars is the longest name of a file the markdown links.
+	PanoMaxLinkedNameChars = 128
 	// DefaultPanoMaxTTLDays is pano.maxTtlDays when it is not set.
 	DefaultPanoMaxTTLDays = 365
 	// panoSweepBatch is how many expired docs one sweep query takes.
@@ -99,7 +101,7 @@ func panoRefuse(format string, a ...any) error {
 
 // panoLinkedName is a linked file's name: one plain path segment, so a link
 // to it in the markdown is the name itself.
-var panoLinkedName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var panoLinkedName = regexp.MustCompile(fmt.Sprintf(`^[A-Za-z0-9][A-Za-z0-9._-]{0,%d}$`, PanoMaxLinkedNameChars-1))
 
 // The places a markdown doc names a file: an inline link or image, a
 // reference definition, and an HTML src or href.
@@ -735,7 +737,7 @@ func decodePanoUploads(files []entity.PanoUpload, linked bool) ([]panoUpload, er
 		case name == "":
 			return nil, panoRefuse("every file needs a filename")
 		case linked && !panoLinkedName.MatchString(name):
-			return nil, panoRefuse("%q cannot be linked: a linked file's name is letters, digits, '.', '_' and '-', up to 128 characters", name)
+			return nil, panoRefuse("%q cannot be linked: a linked file's name is letters, digits, '.', '_' and '-', up to %d characters", name, PanoMaxLinkedNameChars)
 		case len(name) > panoMaxFilenameBytes:
 			return nil, panoRefuse("the filename %q is longer than %d bytes", name, panoMaxFilenameBytes)
 		}

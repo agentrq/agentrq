@@ -73,7 +73,7 @@ func memoryToolDescription() string {
 // skillsToolDescription is the skills tool's description, built like
 // memoryToolDescription: skills.maxFileSize and skills.maxFiles set its limits.
 func skillsToolDescription() string {
-	return SkillsToolDescription + fmt.Sprintf(" Limits: a skill's name is lowercase letters and digits joined by single hyphens, at most %d characters, its description at most %d; SKILL.md %d KiB, other files %d KiB, %d files per skill.",
+	return SkillsToolDescription + fmt.Sprintf(" Limits: a skill's name is lowercase letters and digits joined by single hyphens, at most %d characters, its description at most %d, with no < or >; SKILL.md %d KiB, other files %d KiB, %d files per skill.",
 		skill.MaxNameLength, skill.MaxDescriptionLength, skill.MaxSkillFileBytes/1024, skill.MaxSubFileBytes/1024, skill.MaxFiles) +
 		SkillsSlashHint
 }
@@ -136,7 +136,7 @@ func (ps *WorkspaceServer) skillsActions() []ToolAction {
 				"A SKILL.md comes with the URIs of the skill's other files: load those only when it points you to them. A skill or file that does not exist, or one turned off, is not an error.").
 			WithExample(`{"uri": "skill://release-notes"}`),
 		ps.saveSkillAction("Write one file of a skill, replacing it completely.").
-			WithDetails("Writing skill://<name>/SKILL.md creates or updates the skill: it must start with YAML frontmatter holding a description of at most 1024 characters, and a name, if any, equal to <name>. " +
+			WithDetails("Writing skill://<name>/SKILL.md creates or updates the skill: it must start with YAML frontmatter holding a description of at most 1024 characters with no < or >, and a name, if any, equal to <name>. " +
 				"Names are lowercase letters and digits joined by single hyphens, at most 64 characters. Any other path, at most 255 characters, adds or replaces a file of an existing skill. " +
 				fmt.Sprintf("Limits: SKILL.md %d KiB, other files %d KiB, UTF-8 text only, %d files per skill. A new skill belongs to the account and is turned on in this workspace", skill.MaxSkillFileBytes/1024, skill.MaxSubFileBytes/1024, skill.MaxFiles) +
 				newSkillHome(ps.skillGroups.Texts.Save)).

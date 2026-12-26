@@ -66,7 +66,7 @@ type (
 		Markdown string          `json:"markdown" jsonschema:"The doc's full markdown, replacing what it had. A fenced a2ui block holds an A2UI card the doc draws: a chart, tabs, cards, images, video or audio (the agentrq skill's references/pano-a2ui.md)."`
 		TTLDays  int             `json:"ttlDays,omitempty" jsonschema:"How many days the doc lives from this save before it is deleted. Leave it out to keep the doc's own, the server's default for a new doc."`
 		Color    string          `json:"color,omitempty" jsonschema:"enum: yellow, pink, green, blue, orange, purple, amber"`
-		Files    []PanoFileParam `json:"files,omitempty" jsonschema:"Linked files, each linked from the markdown by its filename, which is at most 255 bytes. A call is at most 4 MiB, base64 included."`
+		Files    []PanoFileParam `json:"files,omitempty" jsonschema:"Linked files, each linked from the markdown by its filename: at most 128 letters, digits, '.', '_' or '-', starting with a letter or digit. A call is at most 4 MiB, base64 included."`
 	}
 	PanoEditPayload struct {
 		ID      string       `json:"id" jsonschema:"The doc's ID (base62)."`

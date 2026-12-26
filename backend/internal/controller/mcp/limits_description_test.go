@@ -43,18 +43,18 @@ func TestLimitsAreStatedBeforeTheyRefuse(t *testing.T) {
 		text string
 		want []string
 	}{
-		"task description":      {descriptions["task"], append([]string{"a title " + width + " characters"}, catalogs...)},
+		"task description":      {descriptions["task"], append([]string{"a title at most " + width + " characters"}, catalogs...)},
 		"task.create help":      {help(ps.taskActions(), "create"), []string{"at most " + width + " characters", request}},
 		"task.reply help":       {help(ps.taskActions(), "reply"), append([]string{request}, catalogs...)},
 		"memory description":    {descriptions["memory"], []string{"a name " + memoryName, fmt.Sprintf("a memory at most %d KiB", MaxMemoryBytes/1024)}},
 		"memory.load help":      {help(ps.memoryActions(), "load"), []string{memoryName}},
 		"memory.save help":      {help(ps.memoryActions(), "save"), []string{".md, " + memoryName}},
 		"memory.delete help":    {help(ps.memoryActions(), "delete"), []string{memoryName}},
-		"skills description":    {descriptions["skills"], []string{fmt.Sprintf("at most %d characters, its description at most %d; SKILL.md %d KiB, other files %d KiB, %d files per skill", skill.MaxNameLength, skill.MaxDescriptionLength, skill.MaxSkillFileBytes/1024, skill.MaxSubFileBytes/1024, skill.MaxFiles)}},
-		"skills.save help":      {help(ps.skillsActions(), "save"), []string{fmt.Sprintf("at most %d characters", skill.MaxPathLength)}},
+		"skills description":    {descriptions["skills"], []string{fmt.Sprintf("at most %d characters, its description at most %d, with no < or >; SKILL.md %d KiB, other files %d KiB, %d files per skill", skill.MaxNameLength, skill.MaxDescriptionLength, skill.MaxSkillFileBytes/1024, skill.MaxSubFileBytes/1024, skill.MaxFiles)}},
+		"skills.save help":      {help(ps.skillsActions(), "save"), []string{fmt.Sprintf("at most %d characters", skill.MaxPathLength), "with no < or >"}},
 		"skills.search help":    {help(ps.skillsActions(), "search"), []string{query}},
 		"siteTools description": {descriptions["siteTools"], []string{fmt.Sprintf("%d to %d characters", minSiteToolsQuery, maxSiteToolsQuery)}},
-		"pano.save help":        {help(PanoActions(nil, "", 0), "save"), []string{fmt.Sprintf("From 1 to %d.", crud.PanoMaxTTLDays), "at most 255 bytes", request}},
+		"pano.save help":        {help(PanoActions(nil, "", 0), "save"), []string{fmt.Sprintf("From 1 to %d.", crud.PanoMaxTTLDays), fmt.Sprintf("at most %d letters", crud.PanoMaxLinkedNameChars), request}},
 		"pano.comment help":     {help(PanoActions(nil, "", 0), "comment"), []string{fmt.Sprintf("at most %d KiB", crud.PanoMaxCommentBytes>>10)}},
 		"pano.attach help":      {help(PanoActions(nil, "", 0), "attach"), []string{"at most 255 bytes", "at most 4 MiB"}},
 	} {
