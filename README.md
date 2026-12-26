@@ -637,10 +637,11 @@ Bug reports go in a [GitHub issue](https://github.com/agentrq/agentrq/issues/new
 - [HasMCP](https://hasmcp.com) — Bridge the Gap Between APIs and Agents.
 
 ## 📝 License
-AgentRQ is dual-licensed, and free for personal use with AgentRQ Pro's features:
+AgentRQ is dual-licensed:
 
 - **Open source:** [AGPL-3.0-only](LICENSE).
 - **Commercial:** a [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. It lets you modify the source for internal use while your subscription lasts, without changing its branding or licensing, though Contextual makes no warranty that updates will apply to modified code. Contact [hi@agentrq.com](mailto:hi@agentrq.com).
-- **Personal use:** a [free license](#free-license-for-personal-use) for self-hosting AgentRQ and AgentRQ Pro, by email to [license@agentrq.com](mailto:license@agentrq.com).
+
+For personal self-hosting with the features of AgentRQ Pro, there is a [free license](#free-license-for-personal-use).
 
 The [`agentrqd`](daemon) machine daemon, the desktop and `agentrqd` [install scripts](installers), and the separately published packages — the plugins under [`plugins/`](plugins) — keep their own Apache-2.0 licence.
