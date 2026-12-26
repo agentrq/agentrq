@@ -356,6 +356,19 @@ describe('createAgentRQApp', () => {
     signedInUser.mockResolvedValue(null)
   })
 
+  it('forgets nobody a second time when a read ends after they signed out here', async () => {
+    const { forgetPerson } = await import('../src/composables/useForgetPerson')
+    const { onForgetPerson } = await import('../src/utils/personState')
+    createAgentRQApp({ history: createMemoryHistory() })
+    const reset = vi.fn()
+    const stop = onForgetPerson(reset)
+    await forgetPerson({ signedOut: true })
+    sessionEnded()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(reset).not.toHaveBeenCalled()
+    stop()
+  })
+
   it('stays on a public page when the server ends the session', async () => {
     const { router } = createAgentRQApp({ history: createMemoryHistory() })
     await router.push('/signup')

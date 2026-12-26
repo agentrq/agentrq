@@ -213,7 +213,7 @@ describe('noteSignedIn', () => {
     expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
     expect(localStorage.getItem(OWNER_KEY)).toBe('bob')
     expect(w.notification.close).toHaveBeenCalled()
-    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
     expect(w.bridge.attachments.forgetAll).toHaveBeenCalled()
   })
 
@@ -301,6 +301,20 @@ describe('a push subscription the push service does not let go', () => {
     await noteSignedIn({ id: 'bob' }, { env: w.env })
     await vi.waitFor(() => expect([...w.marks]).toEqual([]))
     expect(w.subscription.unsubscribe).toHaveBeenCalled()
+  })
+
+  it('waits for it only where the mark cannot be kept', async () => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    w.env.caches.open.mockRejectedValue(new Error('no space'))
+    let answer
+    w.subscription.unsubscribe.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const signedIn = noteSignedIn({ id: 'bob' }, { env: w.env })
+    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalledOnce())
+    expect(localStorage.getItem(OWNER_KEY)).toBe('alice')
+    answer(true)
+    await signedIn
+    expect(localStorage.getItem(OWNER_KEY)).toBe('bob')
   })
 
   it('does not hold up a log out', async () => {

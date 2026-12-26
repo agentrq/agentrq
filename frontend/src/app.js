@@ -20,7 +20,7 @@ import '@fontsource-variable/inter'
 
 import App from './App.vue'
 import { BASE_PATH, fetchUser, forgetUser } from './api'
-import { forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
+import { alreadySignedOut, forgetPerson, noteSignedIn, watchOtherTabs } from './composables/useForgetPerson'
 import { forgetPersonState, onSessionEnded } from './utils/personState'
 import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
@@ -251,8 +251,12 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     try {
       await leave()
     } finally {
-      forgetPersonState()
-      await forgetPerson()
+      // A read still out when they signed out here: all of it is forgotten, and
+      // what the sign-in page now says is not theirs.
+      if (!alreadySignedOut()) {
+        forgetPersonState()
+        await forgetPerson()
+      }
     }
   })
   watchOtherTabs(leave)

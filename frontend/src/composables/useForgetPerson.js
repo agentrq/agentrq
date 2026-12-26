@@ -13,6 +13,7 @@
  */
 
 import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from '../utils/personCaches'
+import { finishPushDrop, pushDropMarked } from '../utils/pushDrop'
 import { forgetPersonState } from '../utils/personState'
 import { forgetInParts } from '../shellParts'
 import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
@@ -117,22 +118,24 @@ async function closeNotifications({ serviceWorker }) {
 }
 
 // The subscription is somebody else's from now on. Marked first: dropping it is
-// a round trip to the push service, which no page waits on, and which may fail.
-async function markPushForDrop({ caches }) {
-  await Promise.resolve(caches?.open(PUSH_DROP_CACHE)).catch(() => {})
+// a round trip to the push service, which no page waits on, and which may fail:
+// the next sign-in tries again. Only where the mark cannot be written is it
+// waited for, as nothing would try again.
+async function markPushForDrop(env) {
+  try {
+    await env.caches.open(PUSH_DROP_CACHE)
+  } catch {
+    await dropPushSubscription(env, { unmarked: true })
+  }
 }
 
 // Only the browser's own half: the server drops its row when the next push to
-// it is refused. The marks stay until the push service has let it go.
-async function dropPushSubscription({ serviceWorker, caches }) {
+// it is refused.
+async function dropPushSubscription({ serviceWorker, caches }, { unmarked } = {}) {
   try {
-    const registration = await serviceWorker?.getRegistration()
-    const subscription = await registration?.pushManager?.getSubscription()
-    if (subscription && (await subscription.unsubscribe()) === false) return
-    await caches?.delete(PUSH_LAPSED_CACHE)
-    await caches?.delete(PUSH_DROP_CACHE)
+    await finishPushDrop({ registration: await serviceWorker?.getRegistration(), caches, unmarked })
   } catch {
-    // No push here, or none that answers: the next sign-in tries again.
+    // No push here.
   }
 }
 
@@ -157,6 +160,11 @@ export function countUnsent(storage = globalThis.localStorage) {
 /** Who this tab shows, for telling a change in another tab from its own. */
 let tabPerson = null
 
+let signedOutHere = false
+
+/** Whether the last person signed out in this tab, and nobody is in since. */
+export const alreadySignedOut = () => signedOutHere
+
 /**
  * Everything the browser holds for the person signed in, gone.
  *
@@ -167,6 +175,7 @@ let tabPerson = null
 export async function forgetPerson({ signedOut = false, userId, env = defaultEnv() } = {}) {
   const owner = attempt(() => env.storage.getItem(OWNER_KEY))
   tabPerson = null
+  signedOutHere ||= signedOut
   forgetStorage(env, { gone: signedOut })
   attempt(() => {
     env.storage.removeItem(SIGNED_IN_KEY)
@@ -190,21 +199,19 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   if (!person) return
   const shown = tabPerson
   tabPerson = person
+  signedOutHere = false
   const owner = attempt(() => env.storage.getItem(OWNER_KEY))
   // Signed in over somebody else with no reload: what this tab holds is theirs.
   // Only then, so that a page's first read is not dropped with it.
   const takenOver = shown !== null && shown !== person
   if (takenOver) forgetPersonState({ gone: !!owner && owner !== person })
-  let drop = false
   if (owner !== person) {
     if (owner) {
       forgetStorage(env, { gone: true })
       if (!takenOver) forgetInParts({ gone: true })
-      drop = true
       await Promise.all([closeNotifications(env), markPushForDrop(env), tellShellToForgetAll(env.bridge)])
     } else if (await Promise.resolve(env.caches?.has(PUSH_LAPSED_CACHE)).catch(() => false)) {
       // Whose it was is no longer known.
-      drop = true
       await markPushForDrop(env)
     }
     // With no owner recorded, the caches may still be an earlier person's.
@@ -214,7 +221,7 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   // Theirs again, if it was waiting for them.
   if (owner === person) await Promise.resolve(env.caches?.delete(PUSH_LAPSED_CACHE)).catch(() => {})
   // One the push service never answered for is tried again.
-  if (drop || await Promise.resolve(env.caches?.has(PUSH_DROP_CACHE)).catch(() => false)) dropPushSubscription(env)
+  if (await pushDropMarked(env.caches)) dropPushSubscription(env)
   attempt(() => {
     env.storage.setItem(OWNER_KEY, person)
     env.storage.setItem(SIGNED_IN_KEY, person)
