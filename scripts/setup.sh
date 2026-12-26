@@ -137,10 +137,17 @@ fi
 # The encryption key is not made anew: what a server has stored opens only with
 # the key it was stored with. Asked after the database, as one elsewhere cannot
 # be looked for here.
-# An example from a guide is no key of one's own: a new server does not start on
-# it, and one that has stored data with it needs it.
+# An example from a guide is no key of one's own, nor is one that is not 32
+# bytes: a new server does not start on it, and one that has stored data with it
+# needs it.
 own_key() {
-    [ -n "$1" ] && ! printf '%s' "$1" | grep -qi 'change-me'
+    local key=$1
+    case $key in
+        \"*) key=${key#\"}; key=${key%%\"*} ;;
+        \'*) key=${key#\'}; key=${key%%\'*} ;;
+    esac
+    [ "$(printf '%s' "$key" | wc -c)" -eq 32 ] || return 1
+    ! printf '%s' "$key" | grep -qiE 'change-me|^(0123456789abcdef|fedcba9876543210){2}$'
 }
 TOKEN_KEY=$(env_value AGENTRQ_SECRETS_ENCRYPTION_KEY || true)
 if ! own_key "$TOKEN_KEY"; then

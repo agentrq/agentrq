@@ -267,6 +267,12 @@ func TestSetupScriptsKey(t *testing.T) {
 		"an example in lower case":       {newKeyEnv + "=please-change-me-32-bytes-long-x", "n", made},
 		"an example, no data":            {newKeyEnv + "=" + example, "n", made},
 		"an example, a server has run":   {newKeyEnv + "=" + example, "\n", example},
+		"digits of a guide, no data":     {newKeyEnv + "=" + strings.Repeat("0123456789abcdef", 2), "n", made},
+		"digits of a guide, in quotes":   {newKeyEnv + `="` + strings.Repeat("fedcba9876543210", 2) + `"`, "n", made},
+		"too short, no data":             {newKeyEnv + "=your-32-byte-key-here", "n", made},
+		"too short, a server has run":    {newKeyEnv + "=your-32-byte-key-here", "\n", "your-32-byte-key-here"},
+		"in quotes, a comment after it":  {newKeyEnv + `="` + own + `" # keep`, "", `"` + own + `" # keep`},
+		"in single quotes":               {newKeyEnv + "='" + own + "'", "", "'" + own + "'"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
