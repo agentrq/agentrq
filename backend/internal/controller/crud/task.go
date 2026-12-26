@@ -768,6 +768,19 @@ func (c *controller) UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskO
 	return &entity.UpdateTaskOrderResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
+// assign assigns a task, noting when the human gave it back to the agent, and
+// returns the columns to write.
+func assign(m *model.Task, to string) []string {
+	from := m.Assignee
+	m.Assignee = to
+	if from != "human" || to != "agent" {
+		return []string{"Assignee"}
+	}
+	now := time.Now()
+	m.GivenBackAt = &now
+	return []string{"Assignee", "GivenBackAt"}
+}
+
 func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTaskAssigneeRequest) (*entity.UpdateTaskAssigneeResponse, error) {
 	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
 		return nil, err
@@ -782,10 +795,10 @@ func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTa
 		return nil, entity.ErrInvalidAssignee
 	}
 
-	m.Assignee = req.Assignee
+	columns := assign(&m, req.Assignee)
 	m.UpdatedAt = time.Now()
 
-	updated, err := c.repository.UpdateTask(ctx, m, "Assignee")
+	updated, err := c.repository.UpdateTask(ctx, m, columns...)
 	if err != nil {
 		return nil, err
 	}
@@ -914,8 +927,13 @@ func (c *controller) updateTaskAllowAllCommands(ctx context.Context, req entity.
 
 	m.AllowAllCommands = req.AllowAllCommands
 	m.UpdatedAt = time.Now()
+	columns := []string{"AllowAllCommands"}
+	if req.AllowAllCommands { // answers what waits, whoever had the task
+		m.GivenBackAt = nil
+		columns = append(columns, "GivenBackAt")
+	}
 
-	updated, err := c.repository.UpdateTask(ctx, m, "AllowAllCommands")
+	updated, err := c.repository.UpdateTask(ctx, m, columns...)
 	if err != nil {
 		return nil, err
 	}
@@ -1259,7 +1277,8 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 
 	m.Title = req.Title
 	m.Body = req.Body
-	m.Assignee = req.Assignee
+	columns := append([]string{"Status", "CronSchedule", "Title", "Body"}, assign(&m, req.Assignee)...)
+	columns = append(columns, "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
 	m.AllowAllCommands = req.AllowAllCommands
 	m.ClearContext = req.ClearContext
 	choice := entity.Task{ChosenAgent: req.ChosenAgent, ChosenModel: req.ChosenModel, ChosenEffort: req.ChosenEffort, ChosenMode: req.ChosenMode}
@@ -1267,8 +1286,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	putTaskChoice(&m, choice)
 	m.UpdatedAt = time.Now()
 
-	updated, err := c.repository.UpdateTask(ctx, m, "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext",
-		"AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
+	updated, err := c.repository.UpdateTask(ctx, m, columns...)
 	if err != nil {
 		return nil, err
 	}

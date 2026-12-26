@@ -72,6 +72,10 @@ type (
 		// Unix-seconds order to 128 s and puts a dragged card back where it was.
 		SortOrder        float64 `gorm:"default:0"`
 		AllowAllCommands bool    `gorm:"default:false"`
+		// GivenBackAt is when the human last assigned the task back to the agent:
+		// allow-all answers no command that waited before it. NULL when they never
+		// did, or turned allow-all on since.
+		GivenBackAt *time.Time
 		// ClearContext asks the agent to start this task on a clean slate: the
 		// backend sends /clear down the session's terminal before it pushes the
 		// task. Stored per task rather than read from the workspace at push
