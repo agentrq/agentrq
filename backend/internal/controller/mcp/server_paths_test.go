@@ -549,19 +549,23 @@ func TestSendVerdict_FilesUnderTheRequestsOwnTask(t *testing.T) {
 }
 
 // "Allow always" writes its rule once: a rule already there is not added again,
-// and a new one is saved for the workspace.
+// a new one is saved for the workspace, and the list is then the stored one: a
+// rule removed meanwhile is gone here too. One not saved is asked about again.
 func TestSendVerdict_AllowAlwaysWritesEachRuleOnce(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
 	ss := namedSession(t, ps, "session-always")
-	ps.autoAllowedTools = []string{"Read"}
-	var saved [][]string
-	ps.updateAutoAllowed = func(_ context.Context, tools []string) error {
-		saved = append(saved, slices.Clone(tools))
-		return nil
+	ps.autoAllowedTools = []string{"Read", "Removed"}
+	var saved []string
+	ps.allowTool = func(_ context.Context, rule string) ([]string, error) {
+		saved = append(saved, rule)
+		if rule == "Glob" {
+			return nil, errors.New("down")
+		}
+		return []string{"Read", rule}, nil
 	}
 
-	for _, req := range []struct{ id, tool string }{{"req-read", "Read"}, {"req-grep", "Grep"}} {
+	for _, req := range []struct{ id, tool string }{{"req-read", "Read"}, {"req-glob", "Glob"}, {"req-grep", "Grep"}} {
 		ps.permissionRequests[req.id] = ss.ID()
 		ps.requestTools[req.id] = req.tool
 		if err := ps.SendPermissionVerdict(context.Background(), 42, req.id, "allow_always"); err != nil {
@@ -570,10 +574,10 @@ func TestSendVerdict_AllowAlwaysWritesEachRuleOnce(t *testing.T) {
 	}
 
 	if !slices.Equal(ps.autoAllowedTools, []string{"Read", "Grep"}) {
-		t.Errorf("rules are %v, want Read then Grep", ps.autoAllowedTools)
+		t.Errorf("rules are %v, want Read and Grep", ps.autoAllowedTools)
 	}
-	if len(saved) != 1 || !slices.Equal(saved[0], []string{"Read", "Grep"}) {
-		t.Errorf("saved %v, want only the new rule's save", saved)
+	if !slices.Equal(saved, []string{"Glob", "Grep"}) {
+		t.Errorf("saved %v, want only the new rules", saved)
 	}
 }
 

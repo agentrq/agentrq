@@ -7,7 +7,6 @@ package base
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -216,11 +215,24 @@ func (r *repository) GetSiteShare(ctx context.Context, workspaceID, userID int64
 	return s, err
 }
 
-// SetSiteShareAlwaysAllow replaces the tools a share may call without asking.
-func (r *repository) SetSiteShareAlwaysAllow(ctx context.Context, id int64, names []string) error {
-	if names == nil {
-		names = []string{}
-	}
-	b, _ := json.Marshal(names)
-	return r.conn(ctx).Model(&model.SiteShare{}).Where("id = ?", id).Update("always_allow", string(b)).Error
+// AllowSiteTool lets a workspace call a tool of the site it is shared without
+// asking, and reports whether it had to ask until now; gorm.ErrRecordNotFound
+// when the site is not shared there. It adds to the list as stored, held
+// meanwhile: a share moved to another workspace since takes no approval along.
+func (r *repository) AllowSiteTool(ctx context.Context, workspaceID, userID int64, origin, tool string) (bool, error) {
+	added := false
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		var s model.SiteShare
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("workspace_id = ? AND user_id = ? AND origin = ?", workspaceID, userID, origin).Take(&s).Error
+		if err != nil {
+			return err
+		}
+		var list string
+		if list, added = withName(s.AlwaysAllow, tool); !added {
+			return nil
+		}
+		return tx.Model(&model.SiteShare{}).Where("id = ?", s.ID).Update("always_allow", list).Error
+	})
+	return added && err == nil, err
 }

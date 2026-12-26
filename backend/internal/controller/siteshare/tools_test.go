@@ -101,25 +101,19 @@ func TestToolsGet(t *testing.T) {
 }
 
 func TestToolsAllowAlways(t *testing.T) {
-	b, repo, _ := newTools(t)
-	repo.EXPECT().GetSiteShare(gomock.Any(), int64(70), int64(7), "https://a.test").
-		Return(model.SiteShare{ID: 9, AlwaysAllow: `["fork"]`}, nil).Times(2)
-	repo.EXPECT().SetSiteShareAlwaysAllow(gomock.Any(), int64(9), []string{"fork", "star"}).Return(nil)
-
-	if err := b.AllowAlways(context.Background(), 70, 7, "https://a.test", "star"); err != nil {
-		t.Fatal(err)
-	}
-	// Already allowed: nothing to write.
-	if err := b.AllowAlways(context.Background(), 70, 7, "https://a.test", "fork"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestToolsAllowAlwaysLookupFails(t *testing.T) {
-	b, repo, _ := newTools(t)
-	repo.EXPECT().GetSiteShare(gomock.Any(), int64(70), int64(7), "https://a.test").Return(model.SiteShare{}, errRepo)
-	if err := b.AllowAlways(context.Background(), 70, 7, "https://a.test", "star"); !errors.Is(err, errRepo) {
-		t.Fatalf("err = %v", err)
+	for _, tc := range []struct {
+		added bool
+		err   error
+	}{{true, nil}, {false, nil}, {false, errRepo}} {
+		l := auditCapture(t)
+		b, repo, _ := newTools(t)
+		repo.EXPECT().AllowSiteTool(gomock.Any(), int64(70), int64(7), "https://a.test", "star").Return(tc.added, tc.err)
+		if err := b.AllowAlways(context.Background(), 70, 7, "https://a.test", "star"); !errors.Is(err, tc.err) {
+			t.Errorf("err = %v, want %v", err, tc.err)
+		}
+		if !tc.added {
+			l.none(t)
+		}
 	}
 }
 

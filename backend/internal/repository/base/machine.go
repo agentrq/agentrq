@@ -112,12 +112,10 @@ func (r *repository) ListMachines(ctx context.Context, userID int64) ([]model.Ma
 	return out, err
 }
 
-// UpdateMachine writes a machine back.
-func (r *repository) UpdateMachine(ctx context.Context, m model.Machine) (model.Machine, error) {
-	if err := r.conn(ctx).Save(&m).Error; err != nil {
-		return model.Machine{}, err
-	}
-	return m, nil
+// UpdateMachine writes the fields of m it names over the machine that is still
+// there, and returns it as it now stands.
+func (r *repository) UpdateMachine(ctx context.Context, m model.Machine, columns ...string) (model.Machine, error) {
+	return updateRow(r.conn(ctx), m, owned(m.ID, m.UserID), machineColumns, columns)
 }
 
 // DeleteMachine deletes a machine, which is how a token is revoked, and with

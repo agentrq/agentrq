@@ -153,8 +153,8 @@ func TestReplaceWorkflowFromText_ReplacesStepsAndRenames(t *testing.T) {
 			}
 			return nil
 		})
-	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, w model.Workflow) (model.Workflow, error) {
+	e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, w model.Workflow, _ ...string) (model.Workflow, error) {
 			if w.Name != "renamed" || w.StartEventID != 1 {
 				t.Errorf("unexpected workflow update: %+v", w)
 			}
@@ -224,7 +224,7 @@ func TestReplaceWorkflowFromText_RepositoryErrors(t *testing.T) {
 				expectTextLookups(e)
 				e.idgen.EXPECT().NextID().Return(int64(400)).Times(3)
 				e.repo.EXPECT().ReplaceWorkflowSteps(gomock.Any(), int64(5), testUserID, gomock.Any()).Return(nil)
-				e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any()).Return(model.Workflow{}, errWorkflowRepo)
+				e.repo.EXPECT().UpdateWorkflow(gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Workflow{}, errWorkflowRepo)
 			},
 			want: errWorkflowRepo,
 		},

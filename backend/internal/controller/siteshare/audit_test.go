@@ -16,7 +16,6 @@ import (
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 // Allowing a site tool always is audited by the workspace and the tool's
@@ -32,8 +31,7 @@ func TestAudit_SiteTools(t *testing.T) {
 	l := auditCapture(t)
 	b, repo, hub := newTools(t)
 
-	repo.EXPECT().GetSiteShare(gomock.Any(), int64(70), int64(7), "https://a.test").Return(model.SiteShare{ID: 9, AlwaysAllow: `[]`}, nil)
-	repo.EXPECT().SetSiteShareAlwaysAllow(gomock.Any(), int64(9), []string{"star"}).Return(nil)
+	repo.EXPECT().AllowSiteTool(gomock.Any(), int64(70), int64(7), "https://a.test", "star").Return(true, nil)
 	if err := b.AllowAlways(agentCtx, 70, 7, "https://a.test", "star"); err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +46,7 @@ func TestAudit_SiteTools(t *testing.T) {
 	l.none(t)
 
 	// With the person named on ctx, theirs is the user_id.
-	repo.EXPECT().GetSiteShare(gomock.Any(), int64(70), int64(7), "https://a.test").Return(model.SiteShare{ID: 9, AlwaysAllow: `[]`}, nil)
-	repo.EXPECT().SetSiteShareAlwaysAllow(gomock.Any(), int64(9), []string{"fork"}).Return(nil)
+	repo.EXPECT().AllowSiteTool(gomock.Any(), int64(70), int64(7), "https://a.test", "fork").Return(true, nil)
 	if err := b.AllowAlways(auditCtx(audit.ActorUser, audit.RequestSourceAPI, "u"), 70, 7, "https://a.test", "fork"); err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +56,7 @@ func TestAudit_SiteTools(t *testing.T) {
 func TestAudit_SiteToolAllowAlwaysNotSaved(t *testing.T) {
 	l := auditCapture(t)
 	b, repo, _ := newTools(t)
-	repo.EXPECT().GetSiteShare(gomock.Any(), int64(70), int64(7), "https://a.test").Return(model.SiteShare{ID: 9, AlwaysAllow: `[]`}, nil)
-	repo.EXPECT().SetSiteShareAlwaysAllow(gomock.Any(), int64(9), []string{"star"}).Return(errRepo)
+	repo.EXPECT().AllowSiteTool(gomock.Any(), int64(70), int64(7), "https://a.test", "star").Return(false, errRepo)
 	if err := b.AllowAlways(context.Background(), 70, 7, "https://a.test", "star"); !errors.Is(err, errRepo) {
 		t.Fatalf("err = %v, want the repository's", err)
 	}

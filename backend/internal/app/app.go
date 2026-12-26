@@ -704,10 +704,10 @@ func New(cfg Config) (*App, error) {
 			tasks.Reply,
 			tasks.UpdateMessageMetadata,
 			tasks.EditMessage,
-			func(ctx context.Context, tools []string) error {
-				return crudCtrl.UpdateWorkspaceAutoAllowedTools(ctx, entity.UpdateWorkspaceAutoAllowedToolsRequest{
+			func(ctx context.Context, rule string) ([]string, error) {
+				return crudCtrl.AllowWorkspaceTool(ctx, entity.AllowWorkspaceToolRequest{
 					WorkspaceID: workspace.ID,
-					Tools:       tools,
+					Rule:        rule,
 					UserID:      monoflake.ID(workspace.UserID).String(),
 				})
 			},
