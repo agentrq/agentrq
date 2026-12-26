@@ -19,12 +19,20 @@ type emailTask struct {
 	To      string
 	Subject string
 	Body    string
+	// UserID is the account a workspace's email goes to, sent nothing while it
+	// is kept out; 0 for an email about the account itself.
+	UserID int64
 }
 
 func (c *controller) handleEmailTask(ctx context.Context, t memq.Task) error {
 	task, ok := t.Val.(emailTask)
 	if !ok {
 		return fmt.Errorf("invalid email task payload")
+	}
+	// Asked here and not when queued: a slow add-on would stall the event loop,
+	// which then drops events.
+	if task.UserID != 0 && c.keptOut != nil && c.keptOut(ctx, task.UserID) {
+		return nil
 	}
 
 	return c.smtp.Send(ctx, smtp.SendRequest{
@@ -161,11 +169,12 @@ func (c *controller) hasChannel(ns *entity.NotificationSettings, channel string)
 func (c *controller) enqueueEmail(to, subject, body string) {
 	// Resolve user email if 'to' is a base62 ID
 	email := to
+	var userID int64
 	id := monoflake.IDFromBase62(to).Int64()
 	if id != 0 {
 		u, err := c.repo.SystemGetUser(context.Background(), id)
 		if err == nil && u.Email != "" {
-			email = u.Email
+			email, userID = u.Email, id
 		}
 	}
 
@@ -176,6 +185,7 @@ func (c *controller) enqueueEmail(to, subject, body string) {
 				To:      email,
 				Subject: "[AgentRQ] " + subject,
 				Body:    body,
+				UserID:  userID,
 			},
 		},
 	})

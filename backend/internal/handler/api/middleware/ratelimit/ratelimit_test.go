@@ -40,7 +40,7 @@ func withPrefix(s, prefix string) (*auth.Claims, error) {
 
 func newHandler(perIP, perUser int) http.Handler {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	return New(true, perIP, perUser, time.Minute, tokens{})(ok)
+	return New(true, perIP, perUser, time.Minute, tokens{}, auth.NewAuthenticator(tokens{}))(ok)
 }
 
 func serve(h http.Handler, remote string, headers map[string]string) *httptest.ResponseRecorder {
@@ -135,7 +135,7 @@ func TestATrustedProxysClientsAreCountedApart(t *testing.T) {
 
 func TestDisabledPassesEverythingThrough(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	h := New(false, 1, 1, time.Minute, tokens{})(ok)
+	h := New(false, 1, 1, time.Minute, tokens{}, auth.NewAuthenticator(tokens{}))(ok)
 	for i := 0; i < 5; i++ {
 		w := serve(h, "203.0.113.7:4000", nil)
 		if w.Code != http.StatusOK {
@@ -197,7 +197,7 @@ func TestQuotaResetsAfterTheWindow(t *testing.T) {
 	bearer := map[string]string{"Authorization": "Bearer tok-alice"}
 
 	// One peer, so the peer's count is what limits.
-	h := New(true, 1, 100, window, tokens{})(ok)
+	h := New(true, 1, 100, window, tokens{}, auth.NewAuthenticator(tokens{}))(ok)
 	if w := serve(h, "203.0.113.7:4000", nil); w.Code != http.StatusOK {
 		t.Fatalf("peer's first request: got %d", w.Code)
 	}
@@ -206,7 +206,7 @@ func TestQuotaResetsAfterTheWindow(t *testing.T) {
 	}
 
 	// One user from many peers, so the user's count is what limits.
-	u := New(true, 100, 1, window, tokens{})(ok)
+	u := New(true, 100, 1, window, tokens{}, auth.NewAuthenticator(tokens{}))(ok)
 	if w := serve(u, "203.0.113.8:4000", bearer); w.Code != http.StatusOK {
 		t.Fatalf("user's first request: got %d", w.Code)
 	}

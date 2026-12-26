@@ -88,7 +88,7 @@ func connect(t *testing.T, srv *httptest.Server, path, token string, timeout tim
 // the 30-second tick, so this fails outright against the unflushed handler.
 func TestEventsHandlerSendsHeadersOnConnect(t *testing.T) {
 	tokenSvc := newTestTokenService(t)
-	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), tokenSvc))
+	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), auth.NewAuthenticator(tokenSvc)))
 	defer srv.Close()
 
 	resp, cancel, elapsed := connect(t, srv, "/", newTestToken(t, tokenSvc, "user-1"), 3*time.Second)
@@ -112,7 +112,7 @@ func TestEventsHandlerSendsHeadersOnConnect(t *testing.T) {
 func TestEventsHandlerStreamsPublishedEvents(t *testing.T) {
 	tokenSvc := newTestTokenService(t)
 	bus := eventbus.New()
-	srv := httptest.NewServer(eventsHandler(nil, bus, tokenSvc))
+	srv := httptest.NewServer(eventsHandler(nil, bus, auth.NewAuthenticator(tokenSvc)))
 	defer srv.Close()
 
 	resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokenSvc, "user-1"), 3*time.Second)
@@ -143,7 +143,7 @@ func TestEventsHandlerSendsAVisiblePing(t *testing.T) {
 	t.Cleanup(func() { streamPingInterval = old })
 
 	tokenSvc := newTestTokenService(t)
-	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), tokenSvc))
+	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), auth.NewAuthenticator(tokenSvc)))
 	defer srv.Close()
 
 	resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokenSvc, "user-1"), 3*time.Second)
@@ -167,7 +167,7 @@ func TestEventsHandlerSendsAVisiblePing(t *testing.T) {
 func TestEventsHandlerDoesNotLeakEventsAcrossUsers(t *testing.T) {
 	tokenSvc := newTestTokenService(t)
 	bus := eventbus.New()
-	srv := httptest.NewServer(eventsHandler(nil, bus, tokenSvc))
+	srv := httptest.NewServer(eventsHandler(nil, bus, auth.NewAuthenticator(tokenSvc)))
 	defer srv.Close()
 
 	resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokenSvc, "user-1"), 3*time.Second)
@@ -198,7 +198,7 @@ func TestEventsHandlerDoesNotLeakEventsAcrossUsers(t *testing.T) {
 
 func TestEventsHandlerRejectsUnauthenticated(t *testing.T) {
 	tokenSvc := newTestTokenService(t)
-	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), tokenSvc))
+	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), auth.NewAuthenticator(tokenSvc)))
 	defer srv.Close()
 
 	tests := []struct {
@@ -231,7 +231,7 @@ func TestEventsHandlerRejectsUnparseableWorkspaceID(t *testing.T) {
 	// bare handler used elsewhere in this file always sees an empty id, which is
 	// the global-stream case.
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(nil, eventbus.New(), tokenSvc))
+	mux.Handle("/api/v1/workspaces/{id}/events", eventsHandler(nil, eventbus.New(), auth.NewAuthenticator(tokenSvc)))
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 

@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,6 +68,9 @@ type Options struct {
 	AddOns []addon.AddOn
 	// Config is laid over the server's config: YAML, by block.
 	Config map[string]string
+	// Hosts are more pretend hosts the server reaches, by name, such as the
+	// sign-in provider of an add-on that signs people in.
+	Hosts map[string]http.Handler
 	// Postgres runs the server on a new database of the Postgres that
 	// AGENTRQ_TEST_POSTGRES_DSN names, and skips the test when it names none.
 	// The database is SQLite otherwise.
@@ -98,6 +102,7 @@ func Start(t testing.TB, o Options) *Server {
 	t.Helper()
 	s := &Server{t: t, hosts: map[string]addon.Host{}, GitHub: newRepos(), GitLab: newRepos()}
 	s.outside = s.world()
+	maps.Copy(s.outside, o.Hosts)
 	s.ownEnvironment()
 	s.ownRegistry(o.AddOns)
 	conf := s.config(o, t.TempDir())
