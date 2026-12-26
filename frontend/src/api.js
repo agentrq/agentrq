@@ -13,6 +13,7 @@ export const ADMIN_BASE_URL = `${cleanBase}/admin/v1`;
 import { createAuthedFetch } from './composables/useAuthedFetch';
 import { apiBreaker } from './utils/circuitBreaker';
 import { watchForLock } from './utils/licenseLock';
+import { tooManyAttempts } from './utils/tooManyAttempts';
 
 /**
  * Every call in this module goes through here rather than through fetch.
@@ -1820,15 +1821,16 @@ export function recordTelemetry(action, workspaceId) {
 // short-lived token, set as a cookie from the root access token, so a 401 means
 // signed out of admin and there is no user session to renew.
 export async function adminLogin(rootToken) {
-  const res = await fetch(`${cleanBase}/auth/admin/login`, {
+  const post = (headers) => fetch(`${cleanBase}/auth/admin/login`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify({ rootToken })
   });
-  if (res.status === 429) {
-    const minutes = Math.ceil(Number(res.headers.get('Retry-After') || 600) / 60);
-    throw new Error(`Too many attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`);
-  }
+  let res = await post();
+  // Behind a proxy that changes the Host the server may take its own page for
+  // another site's. That uses up no try, and no other site can send this header.
+  if (res.status === 403) res = await post({ 'X-Requested-With': 'fetch' });
+  if (res.status === 429) throw new Error(tooManyAttempts(res));
   if (res.status === 401) throw new Error('Invalid root access token');
   if (!res.ok) throw new Error('Failed to sign in');
 }

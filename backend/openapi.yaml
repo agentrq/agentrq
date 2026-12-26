@@ -272,6 +272,9 @@ paths:
       description: |
         Only available when root login is enabled for the deployment; check
         `rootLoginEnabled` from `/auth/config` first.
+
+        After a wrong token, the client's address waits 10 minutes before it
+        may try again.
       security: []
       requestBody:
         required: true
@@ -280,7 +283,7 @@ paths:
             schema:
               type: object
               properties:
-                token: { type: string }
+                rootToken: { type: string }
       responses:
         '200':
           description: Session cookies set
@@ -301,7 +304,17 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
         '403':
-          description: Root login disabled
+          description: Root login disabled, or the request came from another site's page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '429':
+          description: >
+            This address sent a wrong token in the last 10 minutes. Retry-After
+            says in how many seconds it may try again.
+          headers:
+            Retry-After:
+              schema: { type: integer }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
