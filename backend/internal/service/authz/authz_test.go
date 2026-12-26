@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
@@ -70,7 +71,7 @@ func TestAllowAsksAboutEachObject(t *testing.T) {
 		t.Errorf("asked %+v %v", asked, err)
 	}
 	asked = nil
-	if _, err := c.Allow(t.Context(), auth.Identity{Email: auth.RootEmail}, "a:list"); err != nil || len(asked) != 0 {
+	if _, err := c.Allow(t.Context(), auth.Identity{Email: rootaccount.Email}, "a:list"); err != nil || len(asked) != 0 {
 		t.Errorf("root was asked about: %+v %v", asked, err)
 	}
 }

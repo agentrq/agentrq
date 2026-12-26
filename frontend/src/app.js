@@ -19,7 +19,7 @@ import './style.css'
 import '@fontsource-variable/inter'
 
 import App from './App.vue'
-import { BASE_PATH, fetchUser } from './api'
+import { BASE_PATH, fetchUser, forgetUser } from './api'
 import { usePlatformStore } from './stores/platformStore'
 import { firstMachineLanding } from './composables/useFirstMachine'
 import { onAdminPage } from './utils/adminPages'
@@ -191,8 +191,10 @@ export const clickOutside = {
  * `fetchUserFn` is a parameter so the guard can be tested without a network.
  */
 export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) {
-  return async function authGuard(to) {
+  return async function authGuard(to, from) {
     if (to.meta.public) return
+    // A sign-in leaves a public page without a reload, perhaps as someone else.
+    if (from?.meta.public) forgetUser()
 
     try {
       const user = await fetchUserFn()

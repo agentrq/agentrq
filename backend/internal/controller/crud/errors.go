@@ -7,3 +7,6 @@ package crud
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// errStorageTooSlow is why an id reset that skips files left one untried.
+const errStorageTooSlow err = "not tried: the storage took too long on the files before it"

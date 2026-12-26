@@ -42,6 +42,7 @@ var notTheAccounts = map[string]string{
 	"ServerRegion":            "the server's",
 	"AppAdmin":                "the server's",
 	"AppAdminOIDC":            "the server's",
+	"AccountIDReset":          "tokens of the old id are refused with the account by it",
 	"MCPClient":               "names every account shares",
 	"Agent":                   "names every account shares",
 	"AgentModel":              "names every account shares",
@@ -227,6 +228,9 @@ func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
 		&model.Task{ID: 2, UserID: 10, WorkspaceID: 101},
 		&model.Message{ID: 5, TaskID: 2, UserID: 10, Attachments: moved},
 		&model.Task{ID: 3, UserID: 10, WorkspaceID: 999, Attachments: file},
+		// The parent was 98, then 99: a reset may have left a file under either.
+		&model.WorkspaceIDReset{OldID: 98, NewID: 99, UserID: 10, ResetAt: dbT0},
+		&model.WorkspaceIDReset{OldID: 99, NewID: 100, UserID: 10, ResetAt: dbT0},
 		&model.Message{ID: 6, TaskID: 3, UserID: 10},
 		&model.PanoDoc{ID: 8, UserID: 10})
 	at := dbT0
@@ -234,6 +238,12 @@ func TestDeleteAccount_ForksFilesAndTasksWithNoWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
+		"attachments " + storage.AttachmentKey(98, 1, "f1"),
+		"attachments " + storage.AttachmentKey(98, 2, "f2"),
+		"attachments " + storage.AttachmentKey(98, 3, "f1"),
+		"attachments " + storage.AttachmentKey(99, 1, "f1"),
+		"attachments " + storage.AttachmentKey(99, 2, "f2"),
+		"attachments " + storage.AttachmentKey(99, 3, "f1"),
 		"attachments " + storage.AttachmentKey(100, 1, "f1"), // the fork's, under its parent
 		"attachments " + storage.AttachmentKey(100, 2, "f2"), // where the move left it
 		"attachments " + storage.AttachmentKey(101, 2, "f2"),

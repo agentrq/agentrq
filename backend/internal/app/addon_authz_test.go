@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/authz"
 )
@@ -169,7 +170,7 @@ func TestHostAuthorize(t *testing.T) {
 	if ok, err := ask(t.Context(), rq); ok || err != nil {
 		t.Errorf("a no: %v %v", ok, err)
 	}
-	accounts.email = auth.RootEmail
+	accounts.email = rootaccount.Email
 	if ok, err := ask(t.Context(), rq); !ok || err != nil {
 		t.Errorf("root: %v %v", ok, err)
 	}

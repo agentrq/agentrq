@@ -30,7 +30,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 )
 
 // gate is an add-on that decides what a signed-in person may do.
@@ -560,11 +560,11 @@ func TestRootPaysNothingForTheCheck(t *testing.T) {
 	paths := []string{"/workspaces/" + b62(api), "/skills/tdd", "/sessions/" + b62(sessionID), "/sessions/" + b62(sessionID) + "/terminal"}
 	reads := func(t *testing.T, o Options) map[string]int64 {
 		s := Start(t, o)
-		s.must(s.db.Create(&model.User{ID: alice, Name: "Root", Email: auth.RootEmail}).Error)
+		s.must(s.db.Create(&model.User{ID: alice, Name: "Root", Email: rootaccount.Email}).Error)
 		s.AddWorkspace(api, alice, "api")
 		s.addTerminal(alice)
 		s.must(s.db.Create(&model.Skill{ID: 77, UserID: alice, Name: "tdd"}).Error)
-		token, err := s.tokens.CreateToken(b62(alice), auth.RootEmail, "", "")
+		token, err := s.tokens.CreateToken(b62(alice), rootaccount.Email, "", "")
 		s.must(err)
 		// The least of many tries: the server's own work reads as well.
 		count := func(path string) int64 {

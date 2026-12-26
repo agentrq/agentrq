@@ -265,6 +265,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: The provider gave the root account's address, which only the root access token signs in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404':
           description: No such provider
           content:
@@ -635,6 +640,21 @@ paths:
         files move to the new id, so the links to it and its tasks change. Its
         MCP URL does not. A running agent must be started again, to get a new
         token.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                skipUncopiedFiles:
+                  type: boolean
+                  description: |
+                    Reset even when some attachment files cannot be copied to
+                    the new id, or are not tried because the storage stopped
+                    answering. They are left behind and can no longer be
+                    opened from the workspace. The stored copies are not
+                    deleted, so a link saved before may still open one.
       responses:
         '200':
           description: The new id
@@ -645,6 +665,10 @@ paths:
                 properties:
                   id: { type: string }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: >
+            Some attachment files could not be copied, so nothing was changed.
+            Try again, or send skipUncopiedFiles.
 
   /stats:
     get:
@@ -920,7 +944,7 @@ paths:
         '204': { description: The account is deleted; no body. }
         '404': { $ref: '#/components/responses/NotFound' }
         '422':
-          description: The confirmation is missing or is not the sentence.
+          description: The confirmation is missing or is not the sentence, or the account is root's, which cannot be deleted.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3916,6 +3940,12 @@ components:
         email: { type: string }
         name: { type: string }
         picture: { type: string }
+        cacheKey:
+          type: string
+          description: >-
+            Given for the root account, whose id is the same on every server:
+            what a client names the data it keeps for the account, empty when
+            it must keep none. Any other account's is its id.
         addons:
           type: array
           items: { type: string }

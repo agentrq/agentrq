@@ -63,6 +63,14 @@ func TestResetWorkspaceIDRoute_AnswersTheNewIDAndDropsTheServers(t *testing.T) {
 	}
 }
 
+func TestResetWorkspaceIDRoute_SkipsFilesOnlyWhenAsked(t *testing.T) {
+	ctrl := &mockCrudResetWorkspaceID{}
+	path := "/workspaces/" + monoflake.ID(wfParentID).String() + "/reset-id"
+	if status, body := send(t, resetApp(ctrl, &fakeMCPManager{}), http.MethodPost, path, `{"skipUncopiedFiles":true}`); status != http.StatusOK || !ctrl.got.SkipUncopiedFiles {
+		t.Fatalf("the reset answered %d %s and asked for %+v", status, body, ctrl.got)
+	}
+}
+
 func TestResetWorkspaceIDRoute_ABadIDIsRefused(t *testing.T) {
 	ctrl := &mockCrudResetWorkspaceID{}
 	if status, body := send(t, resetApp(ctrl, &fakeMCPManager{}), http.MethodPost, "/workspaces/0/reset-id", ""); status != http.StatusUnprocessableEntity {
@@ -79,6 +87,7 @@ func TestResetWorkspaceIDRoute_AFailureKeepsTheServers(t *testing.T) {
 		status int
 	}{
 		{base.ErrNotFound, http.StatusNotFound},
+		{entity.ErrFilesNotCopied, http.StatusConflict},
 		{errors.New("database unavailable"), http.StatusInternalServerError},
 	} {
 		mgr := &fakeMCPManager{}

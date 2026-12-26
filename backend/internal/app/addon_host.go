@@ -58,6 +58,7 @@ type addOnRepo interface {
 	CountUsers(ctx context.Context) (int64, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	ListWorkspaceIDResets(ctx context.Context, since time.Time) ([]model.WorkspaceIDReset, error)
+	ListAccountIDResets(ctx context.Context, since time.Time) ([]model.AccountIDReset, error)
 }
 
 // addOnPubSub is the event bus an add-on's host reads and counts on.
@@ -171,6 +172,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		ImportSkills:      crud.AddOnSkillImport(func() crud.AddOnSkillImporter { return s.workspaces }),
 		AccountSkills:     crud.AddOnAccountSkills(func() crud.AddOnAccountSkiller { return s.workspaces }, s.nextID),
 		WorkspaceIDResets: s.workspaceIDResets,
+		AccountIDResets:   s.accountIDResets,
 		GitSyncChanged: func(ctx context.Context, userID int64) {
 			if s.workspaces != nil {
 				s.workspaces.GitSyncChanged(ctx, userID)
@@ -574,6 +576,19 @@ func (s *addOnServices) workspaceIDResets(ctx context.Context, since time.Time) 
 	out := make([]addon.WorkspaceIDReset, len(rows))
 	for i, r := range rows {
 		out[i] = addon.WorkspaceIDReset{OldID: r.OldID, NewID: r.NewID, UserID: r.UserID, At: r.ResetAt}
+	}
+	return out, nil
+}
+
+// accountIDResets is Host.AccountIDResets.
+func (s *addOnServices) accountIDResets(ctx context.Context, since time.Time) ([]addon.AccountIDReset, error) {
+	rows, err := s.repo.ListAccountIDResets(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]addon.AccountIDReset, len(rows))
+	for i, r := range rows {
+		out[i] = addon.AccountIDReset{OldID: r.OldID, NewID: r.NewID, At: r.ResetAt}
 	}
 	return out, nil
 }

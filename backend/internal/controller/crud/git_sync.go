@@ -334,7 +334,12 @@ func (c *controller) runGitSync(ctx context.Context) {
 		data, err := c.queue.Pop(ctx, gitSyncQueueID)
 		switch {
 		case err == nil && len(data) == 8:
-			if err := c.handleGitSync(ctx, int64(binary.BigEndian.Uint64(data))); err != nil {
+			userID := int64(binary.BigEndian.Uint64(data))
+			if c.accountIDs != nil {
+				// Queued before a restart that gave the account its id now.
+				userID = c.accountIDs.Current(userID)
+			}
+			if err := c.handleGitSync(ctx, userID); err != nil {
 				zlog.Warn().Err(err).Msg("[git sync] list the syncs to push")
 			}
 			continue
@@ -639,13 +644,14 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 		peers = []addon.MemoryPeer{{UserID: row.UserID, WorkspaceID: row.WorkspaceID}}
 	}
 	mems := []gitMemory{}
-	ownMemory := gitMemoryDir(row.UserID, row.WorkspaceID)
+	account := c.AccountName(row.UserID)
+	ownMemory := gitMemoryDir(account, row.WorkspaceID)
 	for _, p := range peers {
 		ms, err := c.repository.ListMemoriesByWorkspace(ctx, p.UserID, p.WorkspaceID)
 		if err != nil {
 			return gitsync.Snapshot{}, "", err
 		}
-		dir, by := gitMemoryDir(p.UserID, p.WorkspaceID), ""
+		dir, by := gitMemoryDir(c.AccountName(p.UserID), p.WorkspaceID), ""
 		if dir != ownMemory {
 			by = c.memoryPeersBy
 		}
@@ -660,7 +666,7 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 	if err != nil {
 		return gitsync.Snapshot{}, "", err
 	}
-	ownSkills := gitsync.Folder + "/skills/" + monoflake.ID(row.UserID).String()
+	ownSkills := gitsync.Folder + "/skills/" + account
 	skills := make([]gitSkill, 0, len(own))
 	for _, s := range own {
 		skills = append(skills, gitSkill{dir: ownSkills + "/" + s.Name, Skill: s})
@@ -688,9 +694,10 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 	return snap, digest, err
 }
 
-// gitMemoryDir is the folder a push writes userID's workspace's memory in.
-func gitMemoryDir(userID, workspaceID int64) string {
-	return gitsync.Folder + "/memories/" + monoflake.ID(userID).String() + "/" + monoflake.ID(workspaceID).String()
+// gitMemoryDir is the folder a push writes the memory of account's
+// workspace in; account is AccountName's.
+func gitMemoryDir(account string, workspaceID int64) string {
+	return gitsync.Folder + "/memories/" + account + "/" + monoflake.ID(workspaceID).String()
 }
 
 // addOnGitSkills are an add-on's skills as a push writes them, each under

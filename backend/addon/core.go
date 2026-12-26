@@ -47,6 +47,11 @@ type Hooks struct {
 	// WorkspaceIDReset moves what userID's workspace oldID made, in the
 	// add-on's tables, to newID.
 	WorkspaceIDReset func(tx *gorm.DB, userID, oldID, newID int64) error
+	// AccountIDReset moves every account id oldID in the add-on's tables,
+	// in any column that names an account, to newID. The server's root
+	// account gets one, once, as the server starts: after the add-on's
+	// tables are migrated and before Build, so there is no Host yet.
+	AccountIDReset func(tx *gorm.DB, oldID, newID int64) error
 	// PanoDocDeleted follows a Pano doc deleted, after its row is gone,
 	// whose lock an add-on's link to it may wait on.
 	PanoDocDeleted func(tx *gorm.DB, docID int64) error
@@ -178,4 +183,12 @@ type WorkspaceIDReset struct {
 	NewID  int64
 	UserID int64
 	At     time.Time
+}
+
+// AccountIDReset is an account that got NewID in place of OldID at At: the
+// server's root account, which is NewID everywhere since.
+type AccountIDReset struct {
+	OldID int64
+	NewID int64
+	At    time.Time
 }

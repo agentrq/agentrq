@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -205,17 +206,40 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 	})
 
 	// 3. Purge storage files
-	for _, a := range attachments {
-		storage.DeleteAttachment(c.storage, req.ID, a.TaskID, a.ID)
+	if len(attachments) > 0 {
+		for _, id := range c.fileIDs(ctx, uid, req.ID) {
+			for _, a := range attachments {
+				storage.DeleteAttachment(c.storage, id, a.TaskID, a.ID)
+			}
+		}
 	}
 
 	return nil
 }
 
+// fileIDs are the ids a file of the workspace may be kept under: its own, and
+// every former one of the user's, as an id reset told to skip a file leaves it
+// there and its task may have moved since.
+func (c *controller) fileIDs(ctx context.Context, userID, workspaceID int64) []int64 {
+	ids := []int64{workspaceID}
+	resets, err := c.repository.ListWorkspaceIDResets(ctx, time.Time{})
+	if err != nil {
+		zlog.Warn().Err(err).Int64("workspaceID", workspaceID).Msg("could not read the id resets: a file one left behind stays")
+	}
+	for _, r := range resets {
+		if r.UserID == userID {
+			ids = append(ids, r.OldID)
+		}
+	}
+	return ids
+}
+
 // ResetWorkspaceID gives a workspace a new id, the one way to revoke its MCP
 // tokens: each names the id and nothing else. The attachment files kept under
 // it are copied to the new id first, and the old ones deleted only once the
-// rows have moved, so a failure leaves the workspace as it was.
+// rows have moved, so a failure leaves the workspace as it was. A file that
+// cannot be copied stops the reset, unless the owner asks to skip such files:
+// a leaked token can then be revoked whatever state the files are in.
 func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorkspaceIDRequest) (*entity.ResetWorkspaceIDResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	m, err := c.repository.GetWorkspace(ctx, req.ID, uid)
@@ -234,7 +258,7 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 	}
 
 	newID := c.idgen.NextID()
-	copied, seen, err := c.copyWorkspaceAttachments(ctx, m, forkIDs, newID)
+	copied, seen, err := c.copyWorkspaceAttachments(ctx, m, forkIDs, newID, req.SkipUncopiedFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -255,16 +279,33 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 	return &entity.ResetWorkspaceIDResponse{ID: newID, ForkIDs: forkIDs}, nil
 }
 
+// skipBudget is how long a reset that skips files spends on ones that fail
+// before it leaves the rest untried: a store that hangs would otherwise keep a
+// leaked token working for as long as there are files. It takes two failures in
+// a row too: one stall on a healthy store would cost every file after it.
+const skipBudget = 30 * time.Second
+
+// attachmentFile names one file of a workspace: entries that share it share
+// the file, whatever type each names.
+type attachmentFile struct {
+	taskID int64
+	id     string
+}
+
 // copyWorkspaceAttachments copies the attachment files kept under a workspace's id,
 // its own tasks' and its forks', to newID and returns those it copied, and
 // all it saw listed. A fork keeps none: its files are kept under its parent.
-func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, forkIDs []int64, newID int64) ([]model.TaskAttachment, map[model.TaskAttachment]bool, error) {
-	seen := map[model.TaskAttachment]bool{}
+// With skip, a file that cannot be copied is left behind.
+func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, forkIDs []int64, newID int64, skip bool) ([]model.TaskAttachment, map[attachmentFile]bool, error) {
+	seen := map[attachmentFile]bool{}
 	if m.ForkOfID != 0 {
 		return nil, seen, nil
 	}
 	var copied []model.TaskAttachment
 	refused := 0
+	var refusal error
+	var failing time.Duration
+	failed := 0 // in a row
 	for _, id := range append([]int64{m.ID}, forkIDs...) {
 		atts, err := c.repository.GetWorkspaceAttachments(ctx, id)
 		if err != nil {
@@ -272,24 +313,45 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 			return nil, nil, err
 		}
 		for _, a := range atts {
-			seen[a] = true
-			switch ok, err := c.copyAttachment(m.ID, newID, a); {
-			case storage.Refused(err):
-				refused++
-			case err != nil:
+			// The first entry is the one the file was saved with.
+			f := attachmentFile{a.TaskID, a.ID}
+			if seen[f] {
+				continue
+			}
+			seen[f] = true
+			start, ok, err := time.Now(), false, error(errStorageTooSlow)
+			if !skip || failed < 2 || failing < skipBudget {
+				ok, err = c.copyAttachment(m.ID, newID, a)
+			}
+			switch {
+			case err == nil:
+				failing, failed = 0, 0
+				if ok {
+					copied = append(copied, a)
+				}
+			case skip:
+				// A refusal is an answer, as of a file that is missing.
+				if !storage.Refused(err) {
+					failing += time.Since(start)
+					failed++
+				}
+				zlog.Warn().Err(err).Str("key", storage.AttachmentKey(m.ID, a.TaskID, a.ID)).
+					Msg("workspace id reset: a file that could not be copied is left behind")
+			case !ok && storage.Refused(err):
+				refused, refusal = refused+1, err
+			default:
 				c.deleteAttachments(newID, copied)
-				return nil, nil, err
-			case ok:
-				copied = append(copied, a)
+				return nil, nil, fmt.Errorf("%w: %w", entity.ErrFilesNotCopied, err)
 			}
 		}
 	}
-	// A bucket without s3:ListBucket refuses to say a file is missing. One
-	// that refuses every read is told apart, or each link would move alone.
+	// A bucket without s3:ListBucket refuses to say a file is missing. A read
+	// refused for any other reason stops the reset, or its link moves alone.
+	// Such a bucket cannot tell us which of the two a refusal was.
 	if refused > 0 {
-		if err := storage.Readable(c.storage, storage.AttachmentPrefix(newID)+"probe"); err != nil {
+		if err := storage.RefusalMeansMissing(c.storage, storage.AttachmentPrefix(newID)+"probe"); err != nil {
 			c.deleteAttachments(newID, copied)
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("%w: %w: %w", entity.ErrFilesNotCopied, refusal, err)
 		}
 		zlog.Warn().Int64("workspaceID", m.ID).Int("files", refused).Msg("workspace id reset: files the bucket refused are taken for missing")
 	}
@@ -299,27 +361,33 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 // copyLateAttachments copies the files of moved that were attached since seen
 // was listed, and returns those it copied. The rows have moved by now, so one
 // that fails is logged and the rest are still copied.
-func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved []model.TaskAttachment, seen map[model.TaskAttachment]bool) []model.TaskAttachment {
+func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved []model.TaskAttachment, seen map[attachmentFile]bool) []model.TaskAttachment {
 	var copied []model.TaskAttachment
 	for _, a := range moved {
-		if m.ForkOfID != 0 || seen[a] {
+		f := attachmentFile{a.TaskID, a.ID}
+		if m.ForkOfID != 0 || seen[f] {
 			continue
 		}
-		seen[a] = true
-		ok, err := c.copyAttachment(m.ID, newID, a)
-		if err != nil {
+		seen[f] = true
+		switch ok, err := c.copyAttachment(m.ID, newID, a); {
+		case err == nil:
+			if ok {
+				copied = append(copied, a)
+			}
+		case !ok && storage.Refused(err) && storage.RefusalMeansMissing(c.storage, storage.AttachmentPrefix(newID)+"probe") == nil:
+			zlog.Warn().Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
+				Msg("workspace id reset: a file attached meanwhile, refused by the bucket, is taken for missing")
+		default:
 			zlog.Error().Err(err).Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
 				Msg("workspace id reset: a file attached meanwhile was not copied")
-		}
-		if ok {
-			copied = append(copied, a)
 		}
 	}
 	return copied
 }
 
 // copyAttachment copies one file from a workspace's id to another's, and
-// reports whether there was one to copy. A file from before keys named the
+// reports whether there was one to copy: true with an error when it was read
+// and could not be saved. A file from before keys named the
 // workspace is kept under its bare id, which the new id finds the same way.
 func (c *controller) copyAttachment(fromID, toID int64, a model.TaskAttachment) (bool, error) {
 	// An id a client made up has no file, and a store's error for one, such
@@ -335,7 +403,12 @@ func (c *controller) copyAttachment(fromID, toID int64, a model.TaskAttachment) 
 		return false, err
 	}
 	if _, err := storage.SaveAttachment(c.storage, toID, a.TaskID, a.ID, base64.StdEncoding.EncodeToString(data), a.MimeType); err != nil {
-		return false, err
+		// A disk that filled up keeps a part of it. A store that timed out is
+		// not waited for twice.
+		if !errors.Is(err, context.DeadlineExceeded) {
+			_ = c.storage.Delete(storage.AttachmentKey(toID, a.TaskID, a.ID))
+		}
+		return true, err
 	}
 	return true, nil
 }
