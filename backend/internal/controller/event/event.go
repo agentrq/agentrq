@@ -109,13 +109,20 @@ const (
 	lookTimeout = time.Second
 )
 
+// publishTimeout ends the reads and the store of a publish, and each add-on's
+// work: a connection that broke unnoticed answers nothing for minutes, and an
+// agent that gives up on its answer, often after one, publishes again.
+const publishTimeout = 15 * time.Second
+
 // Publish answers only once the tasks are stored: made after the answer, a
 // stop of the server lost them.
 func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 	// The server's own work for the triggers' owners: neither the agent's name
 	// nor the end of its request comes with it.
 	ctx := context.Background()
-	works, err := c.Prepare(ctx, ev)
+	storeCtx, cancel := context.WithTimeout(ctx, publishTimeout)
+	defer cancel()
+	works, err := c.Prepare(storeCtx, ev)
 	if err != nil {
 		return err
 	}
@@ -130,7 +137,7 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 	}
 	if len(tasks) > 0 {
 		// Every trigger and step of an account's event is that account's.
-		if err := c.repo.CreateTasks(audit.ContextWithClient(ctx, stored[0].Client), tasks); err != nil {
+		if err := c.repo.CreateTasks(audit.ContextWithClient(storeCtx, stored[0].Client), tasks); err != nil {
 			if !errors.Is(err, base.ErrCommit) {
 				return fmt.Errorf("store tasks: %w", err)
 			}
@@ -144,7 +151,9 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 	}
 	// After the tasks, so that a failure to store them means nothing was made.
 	for _, w := range toMake {
-		_ = w.Make(ctx) // logged there
+		makeCtx, cancel := context.WithTimeout(ctx, publishTimeout)
+		_ = w.Make(makeCtx) // logged there
+		cancel()
 	}
 	return nil
 }

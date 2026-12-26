@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/golang/mock/gomock"
 
@@ -92,6 +93,63 @@ func TestPublishAnswersForWhatItMade(t *testing.T) {
 				}
 				if errors.Is(tc.want, ErrUnknown) != errors.Is(err, ErrUnknown) {
 					t.Errorf("err %q, want %q", err, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// A database, or an add-on, that never answers does not keep the agent
+// waiting: one that gives up on its answer publishes again.
+func TestPublishEndsWhatGetsNoAnswer(t *testing.T) {
+	silent := func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	answers := func(context.Context) error { return nil }
+	for name, tc := range map[string]struct {
+		read, store, fire func(context.Context) error
+		look, want        error
+		told              int
+	}{
+		"the read":                       {read: silent, store: answers, fire: answers, want: context.DeadlineExceeded},
+		"the commit, which stored them":  {read: answers, store: silent, fire: answers, told: 1},
+		"the commit, which did not":      {read: answers, store: silent, fire: answers, look: base.ErrNotFound, want: base.ErrCommit},
+		"the add-on, after the tasks":    {read: answers, store: answers, fire: silent, told: 1},
+		"the commit and then the add-on": {read: answers, store: silent, fire: silent, told: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, repo, ps, ids := newTestController(t)
+				c.targets = []*addon.TriggerTarget{{Kind: "box", Fire: func(ctx context.Context, _ addon.Trigger, _, _ string) error { return tc.fire(ctx) }}}
+				repo.EXPECT().SystemListEventTriggersByEventID(gomock.Any(), int64(42)).DoAndReturn(func(ctx context.Context, _ int64) ([]model.EventTrigger, error) {
+					return []model.EventTrigger{
+						{ID: 1, EventID: 42, UserID: 100, TargetKind: "box", TargetID: 7, Title: "an issue"},
+						{ID: 2, EventID: 42, UserID: 100, WorkspaceID: 20, Title: "a task"},
+					}, tc.read(ctx)
+				})
+				repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(20)).Return(model.Workspace{ID: 20, UserID: 100}, nil).MaxTimes(1)
+				ids.EXPECT().NextID().Return(int64(111)).MaxTimes(1)
+				repo.EXPECT().CreateTasks(gomock.Any(), gomock.Len(1)).DoAndReturn(func(ctx context.Context, _ []model.Task) error {
+					if err := tc.store(ctx); err != nil {
+						return errors.Join(base.ErrCommit, err)
+					}
+					return nil
+				}).MaxTimes(1)
+				repo.EXPECT().SystemGetTask(gomock.Any(), int64(111)).Return(model.Task{}, tc.look).AnyTimes()
+				told := 0
+				ps.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
+					told++
+					return nil, nil
+				}).MaxTimes(1)
+
+				start := time.Now()
+				err := c.Publish(entity.EventPublishedPayload{EventID: 42})
+				if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) || told != tc.told {
+					t.Errorf("err %v, told of %d tasks; want %v, %d", err, told, tc.want, tc.told)
+				}
+				if waited := time.Since(start); waited < publishTimeout || waited > 45*time.Second {
+					t.Errorf("the agent waited %v", waited)
 				}
 			})
 		})
