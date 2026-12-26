@@ -96,6 +96,7 @@ func TestTaskTool_HelpPrintsEachActionsPayload(t *testing.T) {
 		`Usage: task {"action": "respond", "payload": {"workspaceId": <string>, "taskId": <string>, "action": <string>, ...}}`,
 		"  action               string   One of: allow, allow_all, reject, text.",
 		"\nOptional:\n  text                 string   With action text, the reply to post.",
+		"never answers a permission request: only the person does, on its card in AgentRQ",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("help respond lacks %q:\n%s", want, text)
@@ -164,6 +165,28 @@ func TestTaskTool_RecordsHelpAsItself(t *testing.T) {
 		srv.handleTask(authedContext(), nil, TaskParams{Action: action})
 		if got.ToolName != "task" {
 			t.Errorf("%s was recorded as %q, want task", action, got.ToolName)
+		}
+	}
+}
+
+// respond leaves a permission request waiting, so nothing an agent reads may
+// say that it answers one.
+func TestTaskTool_NoTextSaysThatRespondAnswersAPermissionRequest(t *testing.T) {
+	guide := func(name string) string {
+		b, err := builtinSkillFiles.ReadFile("skills/agentrq/references/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for name, tc := range map[string]struct{ text, want string }{
+		"tool description": {taskToolDescription, "respond approves or rejects a task; only a person answers a permission request, on its card"},
+		"instructions":     {serverInstructions, "Only a person answers permission requests."},
+		"task guide":       {guide("task.md"), "Never a permission request: only the person answers it, on its card."},
+		"example":          {guide("examples-more.md"), "A permission request is answered only by the person, on its card in AgentRQ"},
+	} {
+		if !strings.Contains(tc.text, tc.want) {
+			t.Errorf("the %s lacks %q", name, tc.want)
 		}
 	}
 }

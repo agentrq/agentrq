@@ -5,7 +5,7 @@ Every action but `listAll` and `changes` takes `workspaceId`. Following tasks up
 - `create` with `title`, `body`, `assignee` (`human`/`agent`), optional `cronSchedule`, `parentId` and `allowAllCommands` (set it here, not after); the supervisor is its `createdByWorkspaceId`.
 - `get`: the whole task, too big to poll with; tool calls with `includeToolCalls: true`; `messagesSince` (RFC3339) keeps newer ones.
 - `reply` posts to a task; an agent ignores replies on a task it finished. `followUp` (`text`) asks it for more instead of a new task: the task reopens and the agent reads the follow-up first (now, if still `ongoing`). Not on a human's task.
-- `respond` answers a permission request: `action` `allow`, `allow_all`, `reject`, or `text` (no decision).
+- `respond`: `action` `allow` or `allow_all` starts the task, `reject` rejects it, `text` only posts. Never a permission request: only the person answers it, on its card.
 - `updateStatus` (`notstarted`, `ongoing`, `blocked`, `completed`, `rejected`; `cron` is the server's), `updateAssignee`, `updateSortingOrder`, `updateAllowAll` and `updateSchedule` (a scheduled task's title, body or cron).
 - `updateBody` replaces a task's `body`, its description, **only while the task is not started**; refused once it starts. Example:
 ```json

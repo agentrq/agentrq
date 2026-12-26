@@ -73,7 +73,7 @@ const (
 		"Each workspace is one agent with its own mission; give it work by creating a task there rather than doing the work yourself.\n" +
 		"Tools take {action, payload}; call `help` for a tool's actions and payloads before its first use.\n" +
 		"- `workspace` list/get: what each agent is doing; create, fork, mergeFork.\n" +
-		"- `task` create to delegate; messages to follow up; respond to a waiting permission request.\n" +
+		"- `task` create to delegate; messages to follow up. Only a person answers permission requests.\n" +
 		"- `memory`, `skills`: what a workspace knows, read-only.\n" +
 		"- `events`, `workflows`: let one workspace's task start tasks in another.\n" +
 		"- `machines`: agentrqd machines; launch or stop their agents.\n" +

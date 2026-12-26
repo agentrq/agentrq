@@ -2,7 +2,7 @@
 
 ## 5. Responding to a Task
 
-Answer a permission request a task is waiting on. The payload's own `action` is `allow`, `allow_all`, `reject`, or `text`:
+Approve a task, which sets it ongoing. The payload's own `action` is `allow`, `allow_all`, `reject`, or `text`. A permission request is answered only by the person, on its card in AgentRQ:
 
 **task**
 ```json
