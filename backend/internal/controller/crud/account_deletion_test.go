@@ -322,7 +322,7 @@ func TestRemoveDeletedFiles_KeepsWhatFails(t *testing.T) {
 func TestRemoveDeletedFiles_StopsWhenTheStoreIsDown(t *testing.T) {
 	e := newDeletionEnv(t)
 	down := errors.New("bucket down")
-	e.skills.fail = map[string]error{}
+	e.skills.fail = map[string]error{removalProbeKey: down}
 	for i := range 2 * deletedFilesGiveUp {
 		key := fmt.Sprintf("s%03d", i)
 		e.left = append(e.left, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: key})
@@ -333,11 +333,40 @@ func TestRemoveDeletedFiles_StopsWhenTheStoreIsDown(t *testing.T) {
 	e.left = append(e.left, pano)
 	var forgotten []model.DeletedFile
 	e.forgetting(&forgotten)
-	if err := e.c.RemoveDeletedFiles(context.Background()); !errors.Is(err, down) || len(e.skills.keys) != deletedFilesGiveUp {
-		t.Errorf("tried %d files, %v; want it to stop at %d", len(e.skills.keys), err, deletedFilesGiveUp)
+	err := e.c.RemoveDeletedFiles(context.Background())
+	if !errors.Is(err, down) || len(e.skills.keys) != deletedFilesGiveUp+1 || e.skills.keys[deletedFilesGiveUp] != removalProbeKey {
+		t.Errorf("tried %v, %v; want it to stop after %d and one probe", e.skills.keys, err, deletedFilesGiveUp)
 	}
 	if !slices.Equal(forgotten, []model.DeletedFile{pano}) {
 		t.Errorf("forgot %v, want the pano file: only one store is down", forgotten)
+	}
+}
+
+// Files the store refuses for good, however many in a row, hold up none after
+// them, stay listed, and are counted in what is logged.
+func TestRemoveDeletedFiles_GoesPastRefusedFiles(t *testing.T) {
+	e := newDeletionEnv(t)
+	refused := errors.New("object name refused")
+	e.skills.fail = map[string]error{}
+	for i := range 2*deletedFilesGiveUp + 1 {
+		key := fmt.Sprintf("s%03d", i)
+		e.left = append(e.left, model.DeletedFile{Store: model.FileStoreSkills, StorageKey: key})
+		e.skills.fail[key] = refused
+	}
+	good := model.DeletedFile{Store: model.FileStoreSkills, StorageKey: "z"}
+	pano := model.DeletedFile{Store: model.FileStorePano, StorageKey: "p"}
+	e.pano.fail = map[string]error{"p": errDBDown}
+	e.left = append(e.left, good, pano)
+	var forgotten []model.DeletedFile
+	e.forgetting(&forgotten)
+	err := e.c.RemoveDeletedFiles(context.Background())
+	if !slices.Equal(forgotten, []model.DeletedFile{good}) {
+		t.Errorf("forgot %v, want only the file that was removed", forgotten)
+	}
+	// Every store's failures are told, not only the first's.
+	want := fmt.Sprintf("%d skills files not removed, the first %q", 2*deletedFilesGiveUp+1, "s000")
+	if !errors.Is(err, refused) || !errors.Is(err, errDBDown) || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to say %q and the pano failure", err, want)
 	}
 }
 

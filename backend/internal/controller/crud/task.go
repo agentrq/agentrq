@@ -1220,7 +1220,9 @@ func (c *controller) saveAttachments(workspaceID, taskID int64, atts []entity.At
 
 // SaveAttachments stores each attachment of a task that carries data, and
 // records its public link when the store makes one. A url the caller sent is
-// dropped: only the store makes links, so nobody can plant one.
+// dropped: only the store makes links, so nobody can plant one. An id sent
+// with no data is kept only when the task has a file under it, as the server
+// names files, not the caller.
 func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, taskID int64, atts []entity.Attachment) {
 	for i := range atts {
 		atts[i].URL = ""
@@ -1230,6 +1232,10 @@ func SaveAttachments(store storage.Service, ids idgen.Service, workspaceID, task
 			atts[i].ID = monoflake.ID(ids.NextID()).String()
 			atts[i].URL, _ = storage.SaveAttachment(store, workspaceID, taskID, atts[i].ID, atts[i].Data, atts[i].MimeType)
 			atts[i].Data = "" // clear from metadata
+		} else if atts[i].ID != "" {
+			if _, err := store.LoadRaw(storage.AttachmentKey(workspaceID, taskID, atts[i].ID)); err != nil {
+				atts[i].ID = monoflake.ID(ids.NextID()).String()
+			}
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/mustafaturan/fq"
@@ -45,8 +46,11 @@ const (
 	// deletedFilesPage is how many files are read at a time.
 	deletedFilesPage = 500
 	// deletedFilesGiveUp is how many removals may fail in a row before the
-	// rest of a store waits for the next day: the store itself is failing.
+	// store is asked whether it is the one failing.
 	deletedFilesGiveUp = 20
+	// removalProbeKey is removed to ask a store that: no file is ever kept
+	// under it, as no id the server gives has a dot.
+	removalProbeKey = ".removal-probe"
 )
 
 // AccountDeletionController deletes an account with everything it owns.
@@ -224,30 +228,35 @@ func (c *controller) ClearDeletedAccount(ctx context.Context, userID int64) erro
 
 // RemoveDeletedFiles removes the files deleted accounts left, each with its
 // row once it is gone. One that fails keeps its row, and is tried at the next
-// call; it answers the first failure. A store that is down, or not on this
-// server, does not keep the others' files. Two at once do the same work
-// twice, and no harm.
+// call; it answers, for each store, how many failed and why. A file its store
+// will never remove does not keep the others, nor does a store that is down,
+// or not on this server. Two at once do the same work twice, and no harm.
 func (c *controller) RemoveDeletedFiles(ctx context.Context) error {
-	var failed error
+	var failed []error
 	for _, store := range model.FileStores {
-		if err := c.removeDeletedFilesIn(ctx, store); err != nil && failed == nil {
-			failed = err
-		}
+		failed = append(failed, c.removeDeletedFilesIn(ctx, store))
 	}
-	return failed
+	return errors.Join(failed...)
 }
 
 func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) error {
 	remove := c.fileRemover(store)
-	var failed error
-	after, inARow := "", 0
+	var first error
+	var firstKey string
+	after, inARow, left := "", 0, 0
+	failed := func() error {
+		if first == nil {
+			return nil
+		}
+		return fmt.Errorf("%d %s files not removed, the first %q: %w", left, store, firstKey, first)
+	}
 	for {
 		files, err := c.repository.ListDeletedFiles(ctx, store, after, deletedFilesPage)
 		if err != nil {
 			return err
 		}
 		if len(files) == 0 {
-			return failed
+			return failed()
 		}
 		if remove == nil {
 			return errNoFileStore
@@ -262,11 +271,17 @@ func (c *controller) removeDeletedFilesIn(ctx context.Context, store string) err
 				inARow = 0
 				continue
 			}
-			if failed == nil {
-				failed = err
+			if first == nil {
+				first, firstKey = err, f.StorageKey
 			}
+			left++
 			if inARow++; inARow == deletedFilesGiveUp {
-				return failed
+				// A store that still removes is refusing these files, not
+				// failing: stopping here would keep every file after them.
+				if remove(removalProbeKey) != nil {
+					return failed()
+				}
+				inARow = 0
 			}
 		}
 	}
