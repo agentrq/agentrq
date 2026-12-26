@@ -397,6 +397,10 @@ instance too, so do not use one for this upgrade.
 The former id is in the server's log at the move, and in the `old_id` column
 of the `account_id_resets` table.
 
+If you go back to an older version after the move, do not delete root's account
+there. The upgrade after that does not start until you give the deleted account
+in the `users` table, the one with id 1, another id.
+
 Root's machines stay connected; there is no need to enrol them again.
 
 In cluster mode, the cluster proxy must read root's former id as 1 too. Until

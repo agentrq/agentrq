@@ -12,6 +12,9 @@
   An add-on moves its own in the `AccountIDReset` hook.
 - **A key made from an account id is moved too, or its row is lost**: an agent
   note's id is a hash of it (`rekeyAgentNotes`).
+- **A unique key with an account id needs its rule in `takenKeys`**: after an
+  older release ran in between, both of root's ids can have rows, and the
+  start would fail on every try.
 - **Files are never moved.** Their rows hold the whole key, `u-<former id>/`
   included, and the public link names it. Never rebuild a key from the
   account's id to find a file; use the one on the row.
