@@ -189,7 +189,7 @@ func TestDeleteWorkspace_RemovesItsPresets(t *testing.T) {
 	if _, err := repo.CreatePreset(ctx, preset(1, wfUser, wfParent, "deploy", "x")); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
+	if _, err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
 		t.Fatalf("DeleteWorkspace returned %v", err)
 	}
 	var n int64

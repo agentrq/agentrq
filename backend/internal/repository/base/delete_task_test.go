@@ -77,7 +77,7 @@ func TestDeleteTask_WithToolCalls(t *testing.T) {
 	seedTask(t, db)
 	repo := New(&mockDB{db: db})
 
-	if err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID); err != nil {
+	if _, err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID); err != nil {
 		t.Fatalf("DeleteTask: %v", err)
 	}
 
@@ -125,7 +125,7 @@ func TestDeleteTask_LeavesOtherTasksAlone(t *testing.T) {
 	}
 
 	repo := New(&mockDB{db: db})
-	if err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID); err != nil {
+	if _, err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID); err != nil {
 		t.Fatalf("DeleteTask: %v", err)
 	}
 
@@ -154,7 +154,7 @@ func TestDeleteTask_WrongOwnerChangesNothing(t *testing.T) {
 	seedTask(t, db)
 	repo := New(&mockDB{db: db})
 
-	err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID+1)
+	_, err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID+1)
 	if err != ErrNotFound {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
@@ -195,7 +195,7 @@ func TestDeleteWorkspace_WithToolCalls(t *testing.T) {
 	seedTask(t, db)
 
 	repo := New(&mockDB{db: db})
-	if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
+	if _, err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
 
@@ -249,7 +249,7 @@ func TestDeleteTask_RollsBackWhenAChildDeleteFails(t *testing.T) {
 			}
 
 			repo := New(&mockDB{db: db})
-			if err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID); err == nil {
+			if _, err := repo.DeleteTask(context.Background(), dtWorkspaceID, dtTaskID, dtUserID); err == nil {
 				t.Fatal("expected an error when a child delete fails")
 			}
 
@@ -304,7 +304,7 @@ func TestDeleteWorkspace_RollsBackWhenAChildDeleteFails(t *testing.T) {
 			}
 
 			repo := New(&mockDB{db: db})
-			if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err == nil {
+			if _, err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err == nil {
 				t.Fatal("expected an error when a child delete fails")
 			}
 
@@ -334,7 +334,7 @@ func TestDeleteWorkspace_WrongOwnerChangesNothing(t *testing.T) {
 	}
 
 	repo := New(&mockDB{db: db})
-	if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID+1); err != ErrNotFound {
+	if _, err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID+1); err != ErrNotFound {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 
@@ -389,7 +389,7 @@ func TestDeleteWorkspace_LeavesOtherWorkspacesAlone(t *testing.T) {
 	}
 
 	repo := New(&mockDB{db: db})
-	if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
+	if _, err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
 
@@ -440,7 +440,7 @@ func TestDeleteWorkspace_DeletesItsTriggersAndSteps(t *testing.T) {
 	}
 
 	repo := New(&mockDB{db: db})
-	if err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
+	if _, err := repo.DeleteWorkspace(context.Background(), dtWorkspaceID, dtUserID); err != nil {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
 

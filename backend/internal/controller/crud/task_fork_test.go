@@ -257,7 +257,7 @@ func TestCopyAttachments_NothingToCopy(t *testing.T) {
 	e := newTestController(t)
 	c := e.controller.(*controller)
 	for _, raw := range []datatypes.JSON{nil, datatypes.JSON(`not json`), datatypes.JSON(`[]`)} {
-		if out, ids := c.copyAttachments(0, 1, 2, 3, raw); out != nil || ids != nil {
+		if out, ids := c.copyAttachments(model.Task{ID: 2}, 1, 3, raw); out != nil || ids != nil {
 			t.Errorf("copyAttachments(%s) = %s, %v", raw, out, ids)
 		}
 	}

@@ -120,11 +120,14 @@ type (
 
 	// TaskAttachment names an attachment of a task or of one of its
 	// messages, and the task. Not a table: the repository reads it out of
-	// their attachments columns.
+	// their attachments columns. ParentID and URL are the task's parent and
+	// the file's link, set where a file may have to be found for deleting.
 	TaskAttachment struct {
 		TaskID   int64
+		ParentID int64
 		ID       string
 		MimeType string
+		URL      string
 	}
 
 	// ToolCall records a single tool-call permission decision for a task: either

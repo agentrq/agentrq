@@ -46,10 +46,10 @@ func TestNewAttachmentStorage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := storage.LoadAttachment(got, 6, 1, 2, "old"); err == nil {
+		if _, err := storage.LoadAttachment(got, 6, 1, storage.AttachmentRef{TaskID: 2, ID: "old"}); err == nil {
 			t.Error("read for an account it is not")
 		}
-		if raw, err := storage.LoadAttachment(got, 5, 1, 2, "old"); err != nil || string(raw) != "legacy" {
+		if raw, err := storage.LoadAttachment(got, 5, 1, storage.AttachmentRef{TaskID: 2, ID: "old"}); err != nil || string(raw) != "legacy" {
 			t.Fatalf("got %q, %v", raw, err)
 		}
 		storage.DeleteAttachment(got, 5, 1, 2, "old")

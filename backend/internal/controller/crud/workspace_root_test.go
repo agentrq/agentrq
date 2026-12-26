@@ -326,12 +326,14 @@ func TestGetAttachment_WorkspaceLookupFails(t *testing.T) {
 	e := newTestController(t)
 	attsJSON, _ := json.Marshal([]entity.Attachment{{ID: "att-1", Filename: "f.txt"}})
 	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Attachments: datatypes.JSON(attsJSON)}, nil)
-	e.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(model.Workspace{}, errors.New("database unavailable"))
+	down := errors.New("database unavailable")
+	e.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(model.Workspace{}, down)
 
 	_, err := e.controller.GetAttachment(context.Background(), entity.GetAttachmentRequest{WorkspaceID: 1, TaskID: 10, AttachmentID: "att-1", UserID: testUserIDStr})
 
-	if !errors.Is(err, base.ErrNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
+	// Not "not found": the file may well be there.
+	if !errors.Is(err, down) {
+		t.Fatalf("err = %v, want the failure", err)
 	}
 }
 

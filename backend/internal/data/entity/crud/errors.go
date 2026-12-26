@@ -7,3 +7,11 @@ package crud
 type err string
 
 func (e err) Error() string { return string(e) }
+
+// MayBeStoredError is the failure of a write that may have been stored all
+// the same: it came as the database committed.
+type MayBeStoredError struct{ Err error }
+
+func (e MayBeStoredError) Error() string { return e.Err.Error() }
+
+func (e MayBeStoredError) Unwrap() error { return e.Err }

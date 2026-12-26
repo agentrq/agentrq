@@ -41,7 +41,8 @@ export const REVOKE_DELAY_MS = 40_000
  * @param {string} links.source          same-origin URL to read the bytes from
  * @param {string} links.fallback        URL to follow when that read fails
  * @param {object} [deps]
- * @returns {Promise<boolean>} whether the named, typed copy was saved
+ * @returns {Promise<boolean|null>} whether the named, typed copy was saved;
+ *   null when the server no longer has the file, and nothing is followed
  */
 export async function downloadAttachment(att, { source, fallback }, deps = {}) {
   const {
@@ -54,6 +55,7 @@ export async function downloadAttachment(att, { source, fallback }, deps = {}) {
   let objectUrl = null
   try {
     const res = await fetchImpl(source)
+    if (res.status === 404) return null
     if (!res.ok) throw new Error(`attachment fetch failed: ${res.status}`)
     const bytes = await res.blob()
     const type = att.mimeType || bytes.type || 'application/octet-stream'
