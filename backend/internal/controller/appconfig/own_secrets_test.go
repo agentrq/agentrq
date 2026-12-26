@@ -349,3 +349,33 @@ func TestANewServerIsNotGivenSecrets(t *testing.T) {
 		t.Errorf("Load = %v", err)
 	}
 }
+
+// It is yaml's until one is stored, then the stored one whatever yaml says.
+func TestStored(t *testing.T) {
+	db := testDB(t)
+	c := newTestController(t, db, testBase(t, secretsYAML("own-1", "own-2")), nil)
+	read := func(want string) {
+		t.Helper()
+		stored, err := c.Stored(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var auth struct {
+			MCPJWTSecret string `yaml:"mcpJwtSecret"`
+		}
+		if err := stored.Populate("auth", &auth); err != nil || auth.MCPJWTSecret != want {
+			t.Errorf("stored %q, %v; want %q", auth.MCPJWTSecret, err, want)
+		}
+	}
+	read("own-2")
+	if err := db.Create(authRow(t, db, "own-3", "own-4")).Error; err != nil {
+		t.Fatal(err)
+	}
+	read("own-4")
+	if err := db.Migrator().DropTable(&model.AppConfiguration{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Stored(t.Context()); err == nil {
+		t.Error("read without a table")
+	}
+}
