@@ -232,8 +232,8 @@ func TestTwoInstancesRecurringRunConcurrently(t *testing.T) {
 	}
 }
 
-// A one-time task filed under a schedule of another workspace is no run of it:
-// both start in one minute, whichever is first.
+// A one-time task filed under a schedule is no run of it: both start in one
+// minute, whichever is first.
 func TestOneTimeTaskUnderAScheduleLeavesItsRun(t *testing.T) {
 	for _, d := range dialects(t) {
 		for _, first := range []string{"schedule", "one-time"} {
@@ -241,8 +241,8 @@ func TestOneTimeTaskUnderAScheduleLeavesItsRun(t *testing.T) {
 				db := freshDB(t, d)
 				schedule := seedTemplate(t, db, 1, "* * * * *")
 				once := seedTemplate(t, db, 2, "0 9 1 1 *")
-				once.ParentID, once.WorkspaceID = schedule.ID, 20
-				if err := db.Select("ParentID", "WorkspaceID").Updates(&once).Error; err != nil {
+				once.ParentID = schedule.ID
+				if err := db.Select("ParentID").Updates(&once).Error; err != nil {
 					t.Fatal(err)
 				}
 				order := []model.Task{schedule, once}
