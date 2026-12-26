@@ -30,8 +30,11 @@ export function storedEntry(list, item) {
   if (!isBlock(item)) return {}
   const raw = toRaw(item)
   if (!shown.has(raw)) {
-    const stored = Array.isArray(list) && list.find((o) => o && item.id && o.id === item.id)
-    shown.set(raw, { id: item.id, stored: stored || {} })
+    const all = Array.isArray(list) ? list.filter(isBlock) : []
+    const stored = all.find((o) => item.id && o.id === item.id)
+    // The secrets any entry of the list has set.
+    const secrets = all.flatMap((o) => Object.keys(o).filter((k) => o[k] === SECRET_MASK))
+    shown.set(raw, { id: item.id, stored: stored || {}, secrets })
   }
   return shown.get(raw).stored
 }
@@ -50,8 +53,11 @@ export function asSent(value, renamed = false) {
   if (value === SECRET_MASK) return renamed ? '' : value
   if (Array.isArray(value)) return value.map((v) => asSent(v, renamed))
   if (!isBlock(value)) return value
-  const none = renamed || isRenamed(value)
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, asSent(v, none)]))
+  const own = isRenamed(value)
+  const sent = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, asSent(v, renamed || own)]))
+  if (!own) return sent
+  // The server fills a secret left out from the entry that had the id before.
+  return { ...Object.fromEntries(shown.get(toRaw(value)).secrets.map((k) => [k, ''])), ...sent }
 }
 
 /**

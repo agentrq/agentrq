@@ -141,7 +141,7 @@
 import { adminConfig } from '../addons'
 import { isSecretSetting } from '../utils/secretFields'
 
-const hasSecret = (fields) => Object.entries(fields).some(([k, v]) => (v && typeof v === 'object' ? hasSecret(v) : isSecretSetting(k)))
+const hasSecret = (fields) => Object.entries(fields).some(([k, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? hasSecret(v) : isSecretSetting(k)))
 
 // Says so when an add-on describes a list the page cannot edit as meant.
 for (const [path, { fields, secrets = [] }] of Object.entries(adminConfig().lists)) {

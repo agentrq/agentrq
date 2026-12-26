@@ -265,6 +265,14 @@ describe('the secret of an entry in an add-on\'s list', () => {
     expect((await save()).nested).toEqual([{ id: 'one', name: 'two', headers: [{ id: 'h', token: '' }] }])
   })
 
+  it('is sent empty by a renamed entry that has no such setting, which the server would fill', async () => {
+    const bare = { id: 'bare', label: 'Bare' }
+    const { el, save } = await open({ sources: [bare, source('one')] })
+    await click(qa(el, 'config-list-remove')[1])
+    await type(field(el, 'sources.0.id'), 'one')
+    expect((await save()).sources).toEqual([{ id: 'one', label: 'Bare', password: '' }])
+  })
+
   it('is not taken by an entry stored without an id that is given one', async () => {
     const { el, save } = await open({ sources: [source('', { label: 'bare' }), source('one')] })
     await click(qa(el, 'config-list-remove')[1])
@@ -359,6 +367,7 @@ describe('a list an add-on describes wrongly', () => {
     mirrors.adminConfig.lists = {
       'mirrors.bad': { noun: 'bad', secrets: ['passphrase'], fields: { name: '' } },
       'mirrors.deep': { noun: 'deep', fields: { name: '', auth: { apiKey: '' } } },
+      'mirrors.many': { noun: 'many', fields: { name: '', tokens: [] } },
       'mirrors.none': { noun: 'none' },
     }
     try {
@@ -368,6 +377,7 @@ describe('a list an add-on describes wrongly', () => {
         "adminConfig.lists['mirrors.bad']: the server masks a secret by its name, and sends passphrase as it is",
         "adminConfig.lists['mirrors.bad']: the server keeps a secret by its entry's id, which the fields do not name",
         "adminConfig.lists['mirrors.deep']: the server keeps a secret by its entry's id, which the fields do not name",
+        "adminConfig.lists['mirrors.many']: the server keeps a secret by its entry's id, which the fields do not name",
         "adminConfig.lists['mirrors.none']: names no fields",
       ])
     } finally {
