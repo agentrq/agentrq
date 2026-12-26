@@ -127,9 +127,6 @@ type (
 		ACPVersion string
 		Cols       uint16
 		Rows       uint16
-		// wanted, when set, is asked once the session's row is there, and
-		// says whether to start it still.
-		wanted func() bool
 	}
 
 	// StopRequest names the workspace whose agent to stop, and which agent
@@ -149,6 +146,12 @@ func busy(message string) error { return entity.NewLaunchError(entity.ErrLaunchB
 // that can refuse does so before a session row exists or a frame is sent, so a
 // refused launch leaves nothing behind to clean up.
 func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessionResponse, error) {
+	return l.launch(ctx, rq, nil)
+}
+
+// launch is Launch, asking wanted, when set, once the session's row is there
+// whether to start it still.
+func (l *Launcher) launch(ctx context.Context, rq Request, wanted func() bool) (*entity.CreateSessionResponse, error) {
 	workspaceID := monoflake.IDFromBase62(rq.WorkspaceID).Int64()
 	machineID := monoflake.IDFromBase62(rq.MachineID).Int64()
 	if workspaceID == 0 || machineID == 0 {
@@ -365,7 +368,7 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	start.SessionID = uint64(monoflake.IDFromBase62(session.Session.ID).Int64())
 
 	// A stop before the row was there could not find it; a later one does.
-	if rq.wanted != nil && !rq.wanted() {
+	if wanted != nil && !wanted() {
 		l.markSessionFailed(machineID, session.Session.ID, "stopped before it was started")
 		return nil, entity.ErrStartLater
 	}

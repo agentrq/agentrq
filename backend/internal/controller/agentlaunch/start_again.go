@@ -52,7 +52,7 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	holder, machineID := rand.Text(), monoflake.IDFromBase62(s.MachineID).Int64()
-	rq.wanted = func() bool {
+	wanted := func() bool {
 		held, err := l.Crud.ClaimRestart(ctx, s.ID, holder, startAgainHold)
 		return err == nil && held
 	}
@@ -70,7 +70,7 @@ func (l *Launcher) StartAgain(ctx context.Context, userID string, s entity.Sessi
 			l.Crud.ReleaseRestart(ctx, s.ID, holder)
 			return entity.ErrStartLater
 		}
-		_, err = l.Launch(ctx, rq)
+		_, err = l.launch(ctx, rq, wanted)
 		switch {
 		case err == nil:
 			return nil
