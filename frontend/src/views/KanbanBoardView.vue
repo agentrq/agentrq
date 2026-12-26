@@ -408,6 +408,7 @@ async function paintFromCache() {
 const reads = freshReads();
 
 const { read, abandon, waiting } = useServerWait();
+const { read: readNames, abandon: abandonNames } = useServerWait();
 
 async function loadColumn(colId, isLoadMore = false) {
   // A later page has its button to try again with.
@@ -715,11 +716,17 @@ watch(() => events.value.length, (newLen, oldLen) => {
   });
 });
 
-onMounted(async () => {
-  // The cards name their workspace, so the list has to be there to name it.
-  // The shell fetches it too; this only matters on a first load straight here.
-  if (inMode.value) pageMode.loadWorkspaces().catch(() => {});
-  else if (isGlobal.value && workspaceStore.workspaces.length === 0) await read(() => workspaceStore.fetchWorkspaces({ rethrow: true })).catch(() => {});
+// The cards name their workspace, so the list has to be there to name it.
+// The shell fetches it too; this only matters on a first load straight here.
+// Beside the board, never before it: the tasks on this device show meanwhile.
+function loadNames() {
+  abandonNames();
+  if (inMode.value) readNames(() => pageMode.loadWorkspaces()).catch(() => {});
+  else if (isGlobal.value && workspaceStore.workspaces.length === 0) readNames(() => workspaceStore.fetchWorkspaces({ rethrow: true })).catch(() => {});
+}
+
+onMounted(() => {
+  loadNames();
   loadAll();
   connect();
   clock = setInterval(() => { now.value = Date.now(); }, 30000);
@@ -732,6 +739,8 @@ onUnmounted(() => {
 
 // A page mode's filters are in the URL: a new one reads the board again.
 const modeFilters = computed(() => (inMode.value ? JSON.stringify(pageMode.filters.value) : ''));
+
+watch([workspaceId, modeKey], loadNames);
 
 watch([workspaceId, modeKey, modeFilters], () => {
   tasks.value = [];

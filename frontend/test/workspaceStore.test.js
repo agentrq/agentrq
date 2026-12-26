@@ -88,6 +88,27 @@ describe('workspaceStore', () => {
       expect(store.workspaces.map(w => w.id)).toEqual(['a', 'f'])
     })
 
+    it('stands or falls with a newer read, for a page that tries again', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const answers = []
+      fetchWorkspaces.mockImplementation(() => new Promise((resolve, reject) => { answers.push({ resolve, reject }) }))
+      const store = useWorkspaceStore()
+
+      const page = store.fetchWorkspaces({ rethrow: true })
+      const shell = store.fetchWorkspaces()
+      answers[0].resolve({ workspaces: [ws('a', 'alpha')] })
+      answers[1].reject(new TypeError('Failed to fetch'))
+      await expect(page).rejects.toThrow('Failed to fetch')
+      await shell
+
+      const again = store.fetchWorkspaces({ rethrow: true })
+      const newer = store.fetchWorkspaces()
+      answers[2].resolve({ workspaces: [ws('a', 'alpha')] })
+      answers[3].resolve({ workspaces: [ws('b', 'beta')] })
+      await Promise.all([again, newer])
+      expect(store.workspaces.map(w => w.id)).toEqual(['b'])
+    })
+
     it('hands a failure to a page that asks for it, and still ends loading', async () => {
       const away = new TypeError('Failed to fetch')
       fetchWorkspaces.mockRejectedValueOnce(away)

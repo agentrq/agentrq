@@ -508,11 +508,15 @@ const reorderTask = async (groupTasks, task, direction) => {
 // them, so refreshes overlap. Only the latest may write the list: an older one
 // answering late appended its first page to the newer one's, once per event.
 let generation = 0;
+let firstPageDue = false;
 const { read, abandon, waiting } = useServerWait();
 
 const fetchInitial = async () => {
   abandon();
   const gen = (generation += 1);
+  firstPageDue = true;
+  // One that waited for the server was dropped above, and never ends itself.
+  loadingMore.value = false;
   loading.value = true;
   tasks.value = [];
   offset.value = 0;
@@ -535,7 +539,9 @@ const fetchInitial = async () => {
     // stream would be a request per event plus a re-render everywhere it is
     // rendered.
     if (inMode.value) {
-      if (!pageMode.loadedWorkspaces()) await pageMode.loadWorkspaces();
+      if (!pageMode.loadedWorkspaces()) {
+        await read(() => pageMode.loadWorkspaces()).catch((err) => { if (pageMode.lost(err)) throw err; });
+      }
     } else if (workspaceStore.workspaces.length === 0) await read(() => workspaceStore.fetchWorkspaces({ rethrow: true })).catch(() => {});
 
     await fetchNext();
@@ -544,6 +550,7 @@ const fetchInitial = async () => {
     if (pageMode.lost(err)) return pageMode.leave();
     console.error('Failed to fetch tasks:', err);
   } finally {
+    if (gen === generation) firstPageDue = false;
     loading.value = false;
   }
 };
@@ -582,7 +589,7 @@ const fetchNext = async () => {
 // Its own flag, not `loading`: that one swaps the whole list for a spinner, so
 // a load more used to blank every row already on screen until the page landed.
 const loadMore = async () => {
-  if (loading.value || loadingMore.value) return;
+  if (loading.value || loadingMore.value || firstPageDue) return;
   loadingMore.value = true;
   try {
     await fetchNext();

@@ -68,6 +68,29 @@ describe('tabs sharing their streams', () => {
     expect(FakeEventSource.live()).toHaveLength(1)
   })
 
+  it('lets every tab call the server again when the stream opens, and not when it is only told its state', async () => {
+    const a = await openTab()
+    a.bus('w')
+    await flush()
+    const b = await openTab()
+    const { apiBreaker } = await import('../src/utils/circuitBreaker')
+    const trip = async () => {
+      const call = apiBreaker.wrap(async () => ({ status: 502, headers: new Headers() }))
+      for (let i = 0; i < 3; i++) await call('/x')
+    }
+    b.bus('w')
+    await flush()
+    await trip()
+    FakeEventSource.live(ws('w'))[0].open()
+    await flush()
+    expect(apiBreaker.retryIn()).toBe(0)
+
+    await trip()
+    b.bus('w')
+    await flush()
+    expect(apiBreaker.retryIn()).toBeGreaterThan(0)
+  })
+
   it('opens a URL only another tab wants, and closes it when that tab leaves it', async () => {
     const a = await openTab()
     a.bus()

@@ -179,10 +179,11 @@ const workspaceId = route.params.id;
 // Whether this workspace has a terminal to type /clear into. Asked once, on
 // mount; a workspace with no running Claude Code session simply never shows
 // the icon.
+const { read, waiting } = useServerWait();
 const {
   offered: clearContextOffered,
   load: loadClearContext,
-} = useClearContext({ workspaceId });
+} = useClearContext({ workspaceId, read });
 const taskId = route.params.taskId;
 const isEditMode = computed(() => !!taskId);
 const formReady = ref(!taskId);
@@ -238,8 +239,6 @@ function onDescriptionKeydown(event) {
 }
 
 const bodyInput = ref(null);
-const { read, waiting } = useServerWait();
-
 const scroller = ref(null);
 const formColumn = ref(null);
 const {
@@ -336,7 +335,9 @@ onMounted(async () => {
       document.title = `Edit Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     } else {
       // The form is in use while this is waited for: what was switched on stays.
-      if (!opts.allowAllCommands.value && !opts.clearContext.value) opts.applyWorkspaceDefaults(wsRes.workspace);
+      const on = [opts.allowAllCommands, opts.clearContext].filter((option) => option.value);
+      opts.applyWorkspaceDefaults(wsRes.workspace);
+      for (const option of on) option.value = true;
       document.title = `New Task | ${workspace.value?.name || 'Workspace'} | AgentRQ`;
     }
   } catch (err) {

@@ -282,13 +282,13 @@ const columnCount = computed(() => (singleColumn.value ? 1 : twoColumns.value ? 
 const GRID_COLS = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3' };
 const columns = computed(() => splitIntoColumns(cardGroups.value, columnCount.value));
 
+const { read, waiting } = useServerWait();
+
 // Every workspace's counts and first few tasks, by workspace id.
 const overview = ref(new Map());
 const loadOverview = coalesce(async () => {
-  overview.value = indexOverview(await fetchTaskOverview());
+  overview.value = indexOverview(await read(() => fetchTaskOverview()));
 });
-
-const { read, waiting } = useServerWait();
 
 async function loadWorkspaces() {
   try {

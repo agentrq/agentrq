@@ -149,6 +149,16 @@ describe('useServerWait', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
+  it('tries a read once when its page is gone already', async () => {
+    let wait
+    const app = createApp({ setup() { wait = useServerWait({ breaker: fakeBreaker() }); return () => h('div') } })
+    app.mount(document.createElement('div'))
+    app.unmount()
+    const fetch = vi.fn().mockRejectedValue(down())
+    await expect(wait.read(fetch)).rejects.toThrow('Failed to fetch')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('brings back every read of a page as soon as one gets through', async () => {
     let t = 0
     const breaker = createCircuitBreaker({ now: () => t })

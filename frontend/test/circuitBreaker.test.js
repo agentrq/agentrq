@@ -43,6 +43,16 @@ describe('createCircuitBreaker', () => {
     stop()
   })
 
+  it('keeps a pause the server asked for, whatever its stream says, until it is over', async () => {
+    const { call, breaker, advance } = rig(res(429, '30'), res(200))
+    await call('/x')
+    breaker.answered()
+    expect(breaker.retryIn()).toBe(30000)
+    advance(30000)
+    breaker.answered()
+    expect((await call('/x')).status).toBe(200)
+  })
+
   it('lets every call through once the server has answered elsewhere', async () => {
     const { call, server, breaker } = rig(res(502), res(502), res(502), res(200), res(200))
     const recovered = vi.fn()

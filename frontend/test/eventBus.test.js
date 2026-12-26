@@ -498,6 +498,19 @@ describe('useEventBus', () => {
       expect(apiBreaker.retryIn()).toBe(0)
     })
 
+    it('takes a page joining an open stream for no answer from the server', async () => {
+      const first = useEventBus()
+      first.connect()
+      FakeEventSource.last().open()
+      const call = apiBreaker.wrap(async () => ({ status: 502, headers: new Headers() }))
+      for (let i = 0; i < 3; i++) await call('/x')
+
+      useEventBus().connect()
+
+      expect(apiBreaker.retryIn()).toBeGreaterThan(0)
+      apiBreaker.answered()
+    })
+
     it('reports disconnected on failure', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       const bus = useEventBus()

@@ -2006,15 +2006,29 @@ async function loadModeTask() {
   }
 }
 
+function paintCached() {
+  readCachedTask(sharedCache(), workspaceId.value, taskId.value).then((cached) => {
+    if (cached?.id === taskId.value && !task.value) task.value = cached;
+  });
+}
+
+// While the server is away the task last open would stay under this one's
+// address, and take a reply meant for the other.
+function dropOtherTask() {
+  if (!waiting.value || !task.value || task.value.id === taskId.value) return;
+  task.value = null;
+  if (!inMode.value) paintCached();
+}
+watch(waiting, dropOtherTask);
+
 async function load() {
+  dropOtherTask();
   abandon();
   if (inMode.value) return loadModeTask();
   try {
     // The first frame, and only the first frame. Everything below replaces
     // this; nothing merges into it.
-    readCachedTask(sharedCache(), workspaceId.value, taskId.value).then((cached) => {
-      if (cached && !task.value) task.value = cached;
-    });
+    paintCached();
 
     const [me, pRes, tRes] = await read(async () => [
       await fetchUser(),

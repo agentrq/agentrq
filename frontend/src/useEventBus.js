@@ -85,7 +85,6 @@ function createStream(url) {
 
   // A stream opening again is a new connection, which starts its events anew.
   function setOpen(value) {
-    if (value) apiBreaker.answered();
     if (value && !open) for (const sub of subscribers) sub.events.value = [];
     open = value;
     for (const sub of subscribers) sub.isConnected.value = value;
@@ -545,9 +544,11 @@ function sync() {
 
 function sinkFor(url) {
   return {
+    // `answered`: it opened just now, unlike the state a tab is told on asking.
     open(value) {
+      if (value) apiBreaker.answered();
       streams.get(url)?.setOpen(value);
-      post({ t: 'open', url, open: value, pinging: pingingUrls.has(url) });
+      post({ t: 'open', url, open: value, answered: value, pinging: pingingUrls.has(url) });
     },
     event(payload) {
       streams.get(url)?.deliver(payload);
@@ -634,6 +635,7 @@ function receive(message) {
   }
   if (message.pinging || message.t === 'alive') pingingUrls.add(message.url);
   if (!locks && message.t === 'alive' && Date.now() - announcedAt >= REANNOUNCE_MS) announce();
+  if (message.answered) apiBreaker.answered();
   const stream = streams.get(message.url);
   if (!stream) return;
   if (message.t === 'unauthorized') {

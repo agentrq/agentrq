@@ -480,7 +480,7 @@ export async function fetchMachineSessions(machineId) {
  */
 export async function fetchWorkspaceSession(workspaceId) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/session`);
-  if (!res.ok) throw new Error('Failed to fetch the workspace session');
+  if (!res.ok) throw readError(res, 'Failed to fetch the workspace session');
   const body = await res.json();
   return body?.session ?? null;
 }
@@ -1467,7 +1467,7 @@ export async function fetchGlobalTaskStats() {
 // the workspaces page shows on each card.
 export async function fetchTaskOverview() {
   const res = await apiFetch(`${API_BASE_URL}/tasks/overview`);
-  if (!res.ok) throw new Error('Failed to fetch the task overview');
+  if (!res.ok) throw readError(res, 'Failed to fetch the task overview');
   return res.json();
 }
 

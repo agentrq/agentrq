@@ -65,6 +65,8 @@ export function createCircuitBreaker({ now = () => Date.now() } = {}) {
   let generation = 0;
   let probes = 0;
   let probeHeldUntil = 0;
+  // The server itself said when to come back.
+  let told = false;
   const recoveries = new Set();
 
   // A trip or a close starts a new generation, and drops the hold of a probe
@@ -74,6 +76,7 @@ export function createCircuitBreaker({ now = () => Date.now() } = {}) {
     probeHeldUntil = 0;
     trips += 1;
     failures = 0;
+    told = overrideMs != null;
     const cooldown = overrideMs ?? Math.min(BASE_MS * 2 ** (trips - 1), MAX_MS);
     openUntil = now() + cooldown;
   }
@@ -92,6 +95,16 @@ export function createCircuitBreaker({ now = () => Date.now() } = {}) {
   function onRecover(listener) {
     recoveries.add(listener);
     return () => recoveries.delete(listener);
+  }
+
+  /**
+   * The server has answered outside `wrap`, as the event stream opening does.
+   * Every page re-reads on that, and after a trip all but one would be refused.
+   * Not heeded while it has asked for a pause: a throttled client's stream
+   * opens all the same.
+   */
+  function answered() {
+    if (!told || retryIn() === 0) close();
   }
 
   /** How long until a call may reach the server; 0 when it may now. */
@@ -141,11 +154,7 @@ export function createCircuitBreaker({ now = () => Date.now() } = {}) {
     wrap,
     retryIn,
     onRecover,
-    /**
-     * The server answered outside `wrap`, as the event stream opening does. Every
-     * page re-reads on that, and after a trip all but one would be refused.
-     */
-    answered: close,
+    answered,
   };
 }
 

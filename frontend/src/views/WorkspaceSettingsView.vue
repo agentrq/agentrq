@@ -920,7 +920,8 @@ const navItems = [
 const EXTENSION_ICON = 'M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z';
 // Git Sync is offered only once an admin has set up GitHub or GitLab.
 const canGitSync = ref(false);
-gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
+const offerGitSync = () => gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
+offerGitSync();
 // The add-ons the server has on add their tabs after the built-in tab each
 // names, or else after every built-in one.
 const addOns = useAddOns();
@@ -1034,6 +1035,8 @@ async function load() {
     };
     showSlack();
     loading.value = false;
+    // Asked before the server was back, it found no host. Read once and shared.
+    offerGitSync();
 
     // Load local voice preference
     voiceLanguage.value = localStorage.getItem(`stt_lang_${workspaceId.value}`) || 'auto';

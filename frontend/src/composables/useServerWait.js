@@ -31,7 +31,8 @@ export function retryDelay(attempt, random = Math.random) {
  * Reads a page cannot do without: `read(fetch)` keeps trying while the server
  * is away, and settles once it answers, with what it said. `waiting` is true
  * meanwhile. `abandon()` drops every read under way, for a page that now
- * shows something else: those never settle, so nothing of theirs is written.
+ * shows something else: those never settle, so nothing of theirs is written,
+ * and nothing that must happen may be put behind one.
  *
  * The API's breaker sets the pace: a try while it is open would be refused
  * without reaching the server, and its recovery wakes every read at once.
@@ -40,6 +41,7 @@ export function useServerWait({ breaker = apiBreaker } = {}) {
   const waits = ref(0)
   const sleepers = new Set()
   let generation = 0
+  let left = false
 
   function pause(ms) {
     return new Promise((resolve) => {
@@ -56,6 +58,8 @@ export function useServerWait({ breaker = apiBreaker } = {}) {
   }
 
   async function read(fetch) {
+    // Its page is gone: nobody waits, and nothing would stop it.
+    if (left) return fetch()
     const mine = generation
     const abandoned = () => mine !== generation
     const never = () => new Promise(() => {})
@@ -91,7 +95,12 @@ export function useServerWait({ breaker = apiBreaker } = {}) {
     for (const wake of [...sleepers]) wake()
   }
 
-  if (getCurrentInstance()) onUnmounted(abandon)
+  if (getCurrentInstance()) {
+    onUnmounted(() => {
+      left = true
+      abandon()
+    })
+  }
 
   return { read, abandon, waiting: computed(() => waits.value > 0) }
 }

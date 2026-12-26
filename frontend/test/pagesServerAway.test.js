@@ -37,6 +37,14 @@ vi.mock('../src/composables/useCachedTasks', async (importOriginal) => ({
 
 /** What the server does with every read: answers, or fails with this error. */
 let failure = null
+const cache = vi.hoisted(() => ({ tasks: [], paint: false }))
+vi.mock('../src/composables/useCachedReads', async (importOriginal) => ({
+  ...(await importOriginal()),
+  readAllCachedTasks: async () => cache.tasks,
+  readCachedTasks: async () => cache.tasks,
+  readCachedTask: async (_db, _w, id) => cache.tasks.find((t) => t.id === id) ?? null,
+  shouldPaintCache: () => cache.paint,
+}))
 const away = () => Object.assign(new Error('Failed'), { status: 502 })
 const answers = (body) => vi.fn(async () => {
   if (failure) throw failure
@@ -51,7 +59,9 @@ const api = {
   fetchTasks: answers({ tasks: [TASK] }),
   fetchGlobalTasks: answers({ tasks: [TASK] }),
   fetchTaskCounts: answers({ notstarted: 1 }),
-  fetchTaskOverview: answers({ workspaces: [] }),
+  fetchTaskOverview: answers({ workspaces: [{ workspaceId: 'w1', tasks: [TASK], counts: { notstarted: 1 } }] }),
+  fetchWorkspaceSession: answers({ id: 's1', kind: 'claude-code', status: 'running' }),
+  updateScheduledTask: vi.fn(async () => ({ task: TASK })),
   fetchGlobalTaskStats: answers({ pendingTasks: 0 }),
   fetchEvents: answers({ events: [{ id: 'e1', name: 'shipped' }] }),
   fetchWorkflows: answers({ workflows: [{ id: 'f1', name: 'release' }] }),
@@ -64,7 +74,6 @@ vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   ...Object.fromEntries(Object.keys(api).map((name) => [name, (...a) => api[name](...a)])),
   fetchMachines: async () => ({ machines: [] }),
-  fetchWorkspaceSession: async () => null,
   getTaskPlan: async () => null,
 }))
 
@@ -83,6 +92,7 @@ for (const [name, load] of Object.entries({
   account: () => import('../src/views/AccountSettingsView.vue'),
   feed: () => import('../src/components/TaskFeed.vue'),
 })) views[name] = (await load()).default
+const { resetGitHosts } = await import('../src/composables/useGitHosts')
 const { SERVER_AWAY } = await import('../src/composables/useServerWait')
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 const { useToasts } = await import('../src/composables/useToasts')
@@ -114,6 +124,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   failure = null
+  cache.tasks = []
+  cache.paint = false
+  resetGitHosts()
   isConnected.value = false
   localStorage.clear()
   useToasts().toasts.value = []
@@ -193,6 +206,88 @@ describe('a page opened while the server is away', () => {
     await back()
     expect(el.textContent).toContain('Ship it')
     expect(useToasts().toasts.value).toEqual([])
+  })
+})
+
+describe('what a page waits for beside its content', () => {
+  const cached = { ...TASK, title: 'From this device' }
+
+  it('shows the board kept on this device meanwhile, and follows the stream at once', async () => {
+    cache.tasks = [cached]
+    cache.paint = true
+    failure = away()
+    await open('board', { path: '/kanban' })
+    expect(el.textContent).toContain('From this device')
+    expect(connect).toHaveBeenCalled()
+  })
+
+  it('loads more once the first page is there, and not before', async () => {
+    cache.tasks = Array.from({ length: 30 }, (_, i) => ({ ...cached, id: `c${i}` }))
+    cache.paint = true
+    failure = away()
+    await open('list', PAGES.list.at)
+    const more = () => [...el.querySelectorAll('button')].find((b) => /load more/i.test(b.textContent))
+    more().click()
+    await pass()
+    const page = (n) => ({ tasks: Array.from({ length: 50 }, (_, i) => ({ ...TASK, id: `${n}-${i}` })) })
+    api.fetchGlobalTasks.mockImplementation(async ({ offset }) => { if (failure) throw failure; return page(offset) })
+    await back()
+    api.fetchGlobalTasks.mockClear()
+    more().click()
+    await pass()
+    expect(api.fetchGlobalTasks.mock.calls.map(([q]) => q.offset)).toEqual([50])
+  })
+
+  it('fills the home page\'s cards', async () => {
+    failure = away()
+    await open('home', { path: '/' })
+    const tries = api.fetchTaskOverview.mock.calls.length
+    await back()
+    expect(api.fetchTaskOverview.mock.calls.length).toBeGreaterThan(tries)
+  })
+
+  it('offers Git Sync in the settings', async () => {
+    failure = away()
+    await open('settings', PAGES.settings.at)
+    await back()
+    expect(el.textContent).toContain('Git Sync')
+  })
+
+  it('shows the task opened meanwhile, never the one before under its address', async () => {
+    await open('task', PAGES.task.at)
+    expect(el.textContent).toContain('Ship it')
+    failure = away()
+    route.params = { id: 'w1', taskId: 't2' }
+    await pass(10)
+    expect(el.textContent).not.toContain('Ship it')
+    expect(el.textContent).toContain(SERVER_AWAY)
+
+    cache.tasks = [{ ...cached, id: 't3' }]
+    route.params = { id: 'w1', taskId: 't3' }
+    await pass(10)
+    expect(el.textContent).toContain('From this device')
+  })
+})
+
+describe('a new or edited task', () => {
+  it('takes the workspace\'s other default when one switch is on already', async () => {
+    api.getWorkspace.mockImplementation(async () => { if (failure) throw failure; return { workspace: { ...WORKSPACE, clearContextDefault: true } } })
+    failure = away()
+    await open('form', { path: '/workspaces/w1/tasks/new', params: { id: 'w1' } })
+    const on = (name) => field(`[data-test="${name}"]`).classList.contains('bg-gray-900')
+    field('[data-test="task-yolo"]').click()
+    await back()
+    await pass()
+    expect([on('task-yolo'), on('task-clear-context')]).toEqual([true, true])
+    api.getWorkspace.mockImplementation(async () => { if (failure) throw failure; return structuredClone({ workspace: WORKSPACE }) })
+  })
+
+  it('knows of the session it can clear once the server is back', async () => {
+    failure = away()
+    await open('form', { path: '/workspaces/w1/tasks/t1/edit', params: { id: 'w1', taskId: 't1' } })
+    await back()
+    await back()
+    expect(api.fetchWorkspaceSession.mock.calls.length).toBeGreaterThan(1)
   })
 })
 
