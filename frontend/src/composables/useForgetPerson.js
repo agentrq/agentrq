@@ -230,14 +230,9 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   if (await pushDropMarked(env.caches)) dropPushSubscription(env)
   // Another tab signed them out, or somebody else in, while this one was at it.
   if (owner === person && browserOwner(env.storage) !== person) return
-  for (const key of [OWNER_KEY, SIGNED_IN_KEY]) {
-    const store = () => attempt(() => { env.storage.setItem(key, person); return true })
-    // Full, it would go on naming the person before, whose name makes room.
-    if (!store()) {
-      attempt(() => env.storage.removeItem(key))
-      store()
-    }
-  }
+  // Each on its own: a full storage may take one. A name in place of another
+  // always fits, as ids are of one length.
+  for (const key of [OWNER_KEY, SIGNED_IN_KEY]) attempt(() => env.storage.setItem(key, person))
   lastShown.ownerKept = browserOwner(env.storage) === person
 }
 
@@ -251,7 +246,7 @@ export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
   const onStorage = async (event) => {
     const mine = tabPerson
     // All of it was cleared, by hand: no name there says nothing of a sign-out.
-    if (event.key === null) lastShown.ownerKept = false
+    if (event.key === null && mine) lastShown.ownerKept = false
     if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return
     // Signed out there, or somebody else in, and not only the session's end.
     if (browserOwner((env ?? defaultEnv()).storage) !== mine) {

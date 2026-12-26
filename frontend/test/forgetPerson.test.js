@@ -181,15 +181,6 @@ describe('forgetPerson', () => {
       setItem: (k, v) => { if (refused.includes(k)) throw new Error('QuotaExceededError'); localStorage.setItem(k, v) },
     })
 
-    it('does not go on being the person before', async () => {
-      localStorage.setItem(OWNER_KEY, 'alice')
-      localStorage.setItem(SIGNED_IN_KEY, 'alice')
-      // Room for one name of each only.
-      const tight = { ...full(), setItem: (k, v) => { if (localStorage.getItem(k)) throw new Error('QuotaExceededError'); localStorage.setItem(k, v) } }
-      await noteSignedIn({ id: 'bob' }, { env: { ...world().env, storage: tight } })
-      expect([localStorage.getItem(OWNER_KEY), localStorage.getItem(SIGNED_IN_KEY)]).toEqual(['bob', 'bob'])
-    })
-
     it('is theirs where their name was never stored, until another tab has', async () => {
       await noteSignedIn({ id: 'bob' }, { env: { ...world().env, storage: full(OWNER_KEY) } })
       expect(stillTheirs('bob')).toBe(true)
@@ -558,6 +549,8 @@ describe('watchOtherTabs', () => {
     changed(null)
     expect(stillTheirs('alice')).toBe(false)
     await settle()
+    changed(null, null)
+    expect(stillTheirs('alice')).toBe(false)
     stop()
   })
 
