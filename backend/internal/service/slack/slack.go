@@ -351,15 +351,13 @@ func BuildResultBlocks(text string) []slackapi.Block {
 
 // BuildChannelNameFromWorkspace generates a Slack-safe private channel name.
 // Format: agentrq-<slug(name, 60 chars)>-<base36(workspaceID)>
-// Total max length: 8 + 60 + 1 + ~13 = well under 80.
+// The slug gives way so that the whole fits in Slack's 80 characters.
 func BuildChannelNameFromWorkspace(name string, workspaceID int64) string {
+	id36 := strings.ToLower(strconv.FormatInt(workspaceID, 36))
 	slug := slugify(name)
-	if len(slug) > 60 {
-		slug = slug[:60]
-	}
+	slug = slug[:min(len(slug), 60, 80-len("agentrq--")-len(id36))]
 	// Trim trailing hyphens from truncation
 	slug = strings.TrimRight(slug, "-")
-	id36 := strings.ToLower(strconv.FormatInt(workspaceID, 36))
 	return fmt.Sprintf("agentrq-%s-%s", slug, id36)
 }
 

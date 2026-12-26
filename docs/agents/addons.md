@@ -18,6 +18,8 @@ are in agentrq-pro.
 - **Its tables are migrated whether it is on or not**, so turning it on needs
   no migration, and are named `addon_<name>_<plural>`: `Register` refuses any
   other, at start.
+- **It declares `Sealed`, empty when it encrypts nothing**: `rekey` changes
+  only the columns named there, and refuses an add-on that says nothing.
 - **What it `Adopts` is its own only once a server listened with it built**
   (`recordAddOnsOn`), not when `enabled` is saved: an unlicensed add-on, or a
   start that failed, left sign-in on the old settings, which must still count.

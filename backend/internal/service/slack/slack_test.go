@@ -596,6 +596,7 @@ func TestBuildChannelNameFromWorkspace(t *testing.T) {
 		{"spaces and punctuation", "My Cool_Project! (v2)", 35, "agentrq-my-cool-project-v2-z"},
 		{"edges trimmed", "--Hello--", 36, "agentrq-hello-10"},
 		{"long name cut to sixty without a trailing hyphen", strings.Repeat("a", 59) + " bcd", 1, "agentrq-" + strings.Repeat("a", 59) + "-1"},
+		{"a long id, eighty in all", strings.Repeat("a", 70), 1<<63 - 1, "agentrq-" + strings.Repeat("a", 58) + "-1y2p0ij32e8e7"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

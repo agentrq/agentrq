@@ -855,7 +855,6 @@ type (
 		WorkspaceID    int64  `gorm:"index"`
 		SlackChannelID string `gorm:"type:varchar(32)"`
 		ThreadTS       string `gorm:"type:varchar(32)"` // Slack message ts that anchors the thread
-		TeamID         string `gorm:"type:varchar(32)"` // the team of the link it was posted by; empty on threads saved before it was kept
 	}
 )
 

@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -54,13 +55,23 @@ func TestClaimSlackWorkspaceLink(t *testing.T) {
 				before := tc.claim
 				before.SlackChannelID = "C0"
 				slackLinks(t, db, append(tc.there, before)...)
-				got, err := r.ClaimSlackWorkspaceLink(context.Background(), tc.claim)
-				if got != tc.want || err != nil {
-					t.Errorf("claimed %v, %v; want %v", got, err, tc.want)
-				}
-				saved, err := r.GetSlackWorkspaceLink(context.Background(), tc.claim.WorkspaceID)
-				if want := map[bool]string{true: "C1", false: "C0"}[tc.want]; err != nil || saved.SlackChannelID != want {
-					t.Errorf("saved %+v, %v; want channel %s", saved, err, want)
+				for how, claim := range map[string]func() (bool, error){
+					"link": func() (bool, error) { return r.ClaimSlackWorkspaceLink(context.Background(), tc.claim) },
+					"channel": func() (bool, error) {
+						return r.ClaimSlackWorkspaceChannel(context.Background(), tc.claim.WorkspaceID, "C1", "ops", false)
+					},
+				} {
+					if err := r.UpsertSlackWorkspaceLink(context.Background(), before); err != nil {
+						t.Fatal(err)
+					}
+					got, err := claim()
+					if got != tc.want || err != nil {
+						t.Errorf("%s: claimed %v, %v; want %v", how, got, err, tc.want)
+					}
+					saved, err := r.GetSlackWorkspaceLink(context.Background(), tc.claim.WorkspaceID)
+					if want := map[bool]string{true: "C1", false: "C0"}[tc.want]; err != nil || saved.SlackChannelID != want || saved.TeamID != tc.claim.TeamID {
+						t.Errorf("%s: saved %+v, %v; want channel %s", how, saved, err, want)
+					}
 				}
 			})
 		})
@@ -99,8 +110,15 @@ func TestClaimSlackWorkspaceLinkThatCannotBeRead(t *testing.T) {
 	if err := db.Migrator().DropTable(&model.Workspace{}); err != nil {
 		t.Fatal(err)
 	}
+	if ok, err := r.ClaimSlackWorkspaceChannel(context.Background(), 1, "C1", "ops", false); ok || !errors.Is(err, ErrNotFound) {
+		t.Errorf("no link: claimed %v, %v", ok, err)
+	}
+	mustCreate(t, db, &model.SlackWorkspaceLink{WorkspaceID: 1})
 	if ok, err := r.ClaimSlackWorkspaceLink(context.Background(), model.SlackWorkspaceLink{WorkspaceID: 1, SlackChannelID: "C1"}); ok || err == nil {
 		t.Errorf("claimed %v, %v", ok, err)
+	}
+	if ok, err := r.ClaimSlackWorkspaceChannel(context.Background(), 1, "C1", "ops", false); ok || err == nil {
+		t.Errorf("claimed the channel %v, %v", ok, err)
 	}
 }
 

@@ -637,11 +637,18 @@ func TestSetWorkspaceChannel(t *testing.T) {
 		link := authorizedLink(t, 42)
 		link.AutoCreated = true
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil)
-		want := link
-		want.SlackChannelID, want.SlackChannelName, want.AutoCreated = "C9", "ops", false
-		f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), want).Return(true, nil)
+		// The channel alone: the token read is not written back.
+		f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(true, nil)
 		if err := f.controller().SetWorkspaceChannel(context.Background(), req); err != nil {
 			t.Fatalf("SetWorkspaceChannel: %v", err)
+		}
+	})
+	t.Run("disconnected meanwhile", func(t *testing.T) {
+		f := newFlowFixture(t)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+		f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(false, base.ErrNotFound)
+		if err := f.controller().SetWorkspaceChannel(context.Background(), req); !errors.Is(err, entity.ErrSlackNotAuthorized) {
+			t.Fatalf("err = %v", err)
 		}
 	})
 }
@@ -915,6 +922,7 @@ func TestHandleSlackEventIgnoresAnEmptyMention(t *testing.T) {
 	link := authorizedLink(t, 42)
 	link.BotUserID = "B_BOT"
 	f.expectMentionThread(link, nil)
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42, UserID: 100}, nil)
 	if err := f.controller().HandleSlackEvent(context.Background(), mention("  <@B_BOT>  ", "1.1")); err != nil {
 		t.Fatalf("err = %v", err)
 	}
@@ -1032,7 +1040,7 @@ func TestHandleSlackEventSkipsDownloadsWithAnUndecryptableToken(t *testing.T) {
 func TestHandleSlackEventFailures(t *testing.T) {
 	t.Run("workspace gone", func(t *testing.T) {
 		f := newFlowFixture(t)
-		f.expectMentionThread(model.SlackWorkspaceLink{}, nil)
+		f.repo.EXPECT().GetSlackTaskThreadByChannel(gomock.Any(), "C1", "1.1").Return(model.SlackTaskThread{TaskID: 9, WorkspaceID: 42, SlackChannelID: "C1"}, nil)
 		f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{}, errNotFound)
 		if err := f.controller().HandleSlackEvent(context.Background(), mention("hi", "1.1")); err == nil {
 			t.Fatal("expected an error")

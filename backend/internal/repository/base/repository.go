@@ -176,6 +176,7 @@ type Repository interface {
 	GetHookRegistration(ctx context.Context, id, userID int64) (model.HookRegistration, error)
 	ListHookRegistrations(ctx context.Context, userID int64) ([]model.HookRegistration, error)
 	UpdateHookRegistration(ctx context.Context, reg model.HookRegistration) error
+	SetHookRegistrationSwitch(ctx context.Context, id, userID int64, name string, enabled bool) error
 	SetHookRegistrationTokenHash(ctx context.Context, id, userID int64, hash string) error
 	DeleteHookRegistration(ctx context.Context, id, userID int64) error
 	GetHookRegistrationByID(ctx context.Context, id int64) (model.HookRegistration, error)
@@ -292,7 +293,7 @@ type Repository interface {
 	ClaimRestart(ctx context.Context, id int64, holder string, now, until time.Time) (bool, error)
 	ReleaseRestart(ctx context.Context, id int64, holder string) error
 	DeleteSessionStartedAgain(ctx context.Context, id int64) error
-	FillSessionTokenKeys(ctx context.Context, tokenKey string) error
+	FillSessionTokenKeys(ctx context.Context, tokenKey, otherKey string) error
 	RecordStopAsked(ctx context.Context, id, userID int64) error
 	MarkStaleSessionsAway(ctx context.Context, seenBefore time.Time) (int64, error)
 	DeleteExpiredAwaySessions(ctx context.Context, awayBefore time.Time) (int64, error)
@@ -405,12 +406,16 @@ type Repository interface {
 
 	// Slack integration
 	UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error
+	SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error
 	GetSlackWorkspaceLink(ctx context.Context, workspaceID int64) (model.SlackWorkspaceLink, error)
 	// ClaimSlackWorkspaceLink saves link, unless another account's workspace
 	// is linked to its channel in the same Slack team, in the organisation-wide
 	// install over it, or in a team not known: then it saves nothing and
 	// answers false. Two teams may share a channel.
 	ClaimSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) (bool, error)
+	// ClaimSlackWorkspaceChannel is SetSlackWorkspaceChannel for a channel new
+	// to the link, under the rule of ClaimSlackWorkspaceLink.
+	ClaimSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) (bool, error)
 	// ListSlackWorkspaceLinksByChannel lists the channel's links whose
 	// workspace is still there, the oldest workspace first.
 	ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error)
@@ -2557,9 +2562,28 @@ func (r *repository) UpsertSlackWorkspaceLink(ctx context.Context, link model.Sl
 	return r.conn(ctx).Save(&link).Error
 }
 
+// SetSlackWorkspaceChannel changes the channel of a workspace's link and
+// leaves its token alone; ErrNotFound when the link is gone.
+func (r *repository) SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error {
+	return setSlackChannel(r.conn(ctx), workspaceID, channelID, name, autoCreated)
+}
+
+func setSlackChannel(db *gorm.DB, workspaceID int64, channelID, name string, autoCreated bool) error {
+	res := db.Model(&model.SlackWorkspaceLink{}).Where("workspace_id = ?", workspaceID).
+		Updates(map[string]any{"slack_channel_id": channelID, "slack_channel_name": name, "auto_created": autoCreated})
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return res.Error
+}
+
 func (r *repository) GetSlackWorkspaceLink(ctx context.Context, workspaceID int64) (model.SlackWorkspaceLink, error) {
+	return slackLinkOf(r.conn(ctx), workspaceID)
+}
+
+func slackLinkOf(db *gorm.DB, workspaceID int64) (model.SlackWorkspaceLink, error) {
 	var l model.SlackWorkspaceLink
-	err := r.conn(ctx).First(&l, "workspace_id = ?", workspaceID).Error
+	err := db.First(&l, "workspace_id = ?", workspaceID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return model.SlackWorkspaceLink{}, ErrNotFound
 	}
@@ -2572,6 +2596,30 @@ func (r *repository) GetSlackWorkspaceLink(ctx context.Context, workspaceID int6
 const slackLinksLockKey int64 = 0x736c61636b6c6e // "slackln"
 
 func (r *repository) ClaimSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) (bool, error) {
+	return r.claimSlackChannel(ctx, func(tx *gorm.DB) (bool, error) {
+		if taken, err := slackChannelTaken(tx, link); taken || err != nil {
+			return false, err
+		}
+		return true, tx.Save(&link).Error
+	})
+}
+
+func (r *repository) ClaimSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) (bool, error) {
+	return r.claimSlackChannel(ctx, func(tx *gorm.DB) (bool, error) {
+		link, err := slackLinkOf(tx, workspaceID)
+		if err != nil {
+			return false, err
+		}
+		link.SlackChannelID = channelID
+		if taken, err := slackChannelTaken(tx, link); taken || err != nil {
+			return false, err
+		}
+		return true, setSlackChannel(tx, workspaceID, channelID, name, autoCreated)
+	})
+}
+
+// claimSlackChannel runs claim while no other claim runs.
+func (r *repository) claimSlackChannel(ctx context.Context, claim func(tx *gorm.DB) (bool, error)) (bool, error) {
 	claimed := false
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		// On SQLite a write that changes nothing takes the one writer's lock.
@@ -2582,22 +2630,23 @@ func (r *repository) ClaimSlackWorkspaceLink(ctx context.Context, link model.Sla
 		if lock.Error != nil {
 			return lock.Error
 		}
-		var others int64
-		taken := slackLinksOn(tx, link.SlackChannelID).
-			Where("workspaces.user_id <> (SELECT user_id FROM workspaces WHERE id = ?)", link.WorkspaceID)
-		if link.TeamID != "" {
-			taken = taken.Where("slack_workspace_links.team_id IN ? OR slack_workspace_links.enterprise_id = ?", []string{link.TeamID, link.EnterpriseID, ""}, link.TeamID)
-		}
-		if err := taken.Count(&others).Error; err != nil {
-			return err
-		}
-		if others > 0 {
-			return nil
-		}
-		claimed = true
-		return tx.Save(&link).Error
+		var err error
+		claimed, err = claim(tx)
+		return err
 	})
 	return claimed && err == nil, err
+}
+
+// slackChannelTaken reports whether another account has link's channel.
+func slackChannelTaken(tx *gorm.DB, link model.SlackWorkspaceLink) (bool, error) {
+	var others int64
+	taken := slackLinksOn(tx, link.SlackChannelID).
+		Where("workspaces.user_id <> (SELECT user_id FROM workspaces WHERE id = ?)", link.WorkspaceID)
+	if link.TeamID != "" {
+		taken = taken.Where("slack_workspace_links.team_id IN ? OR slack_workspace_links.enterprise_id = ?", []string{link.TeamID, link.EnterpriseID, ""}, link.TeamID)
+	}
+	err := taken.Count(&others).Error
+	return others > 0, err
 }
 
 func (r *repository) ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error) {

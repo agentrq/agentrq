@@ -159,6 +159,9 @@ type (
 			RootAccessToken      string `yaml:"rootAccessToken"`
 			RootLoginEnabled     bool   `yaml:"rootLoginEnabled"`
 			SecretsEncryptionKey string `yaml:"secretsEncryptionKey"`
+			// SecretsEncryptionOtherKey is only read with, while the key
+			// changes.
+			SecretsEncryptionOtherKey string `yaml:"secretsEncryptionOtherKey"`
 			// Hosts besides baseUrl's a sign-in may return to via redirect_url.
 			AllowedRedirectDomains handlerapi.RedirectDomains `yaml:"allowedRedirectDomains"`
 			// OAuth2Providers are sign-in providers besides Google and GitHub.
@@ -554,7 +557,7 @@ func New(cfg Config) (*App, error) {
 	// once it exists.
 	addOnSvc := &addOnServices{
 		cfg: cfg, deployment: deployment, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
-		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey,
+		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.SecretsEncryptionKey, otherKey: cfg.Auth.SecretsEncryptionOtherKey,
 		accounts: kept.Store,
 		authn:    auth.NewAuthenticator(tokenSvc),
 	}
@@ -615,6 +618,7 @@ func New(cfg Config) (*App, error) {
 		GitHubApp:        githubapp.New(cfg.GitHubApp),
 		GitLabApp:        gitlabapp.New(cfg.GitLabApp, cfg.App.BaseURL),
 		TokenKey:         cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
 		TaskAgents:       taskAgentCtrl,
 		GitSync:          gitsync.New(),
 		Queue:            queue,
@@ -657,6 +661,7 @@ func New(cfg Config) (*App, error) {
 		// Off, an account's own hooks can be neither registered nor run.
 		AllowUserHooks:    hookSettings.AllowUserHooks,
 		TokenKey:          cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey:     cfg.Auth.SecretsEncryptionOtherKey,
 		BaseURL:           cfg.App.BaseURL,
 		DeliveryRetention: hookSettings.DeliveryRetention,
 		OnLabelRead:       clusterStats.HookLabelReads(),
@@ -775,14 +780,15 @@ func New(cfg Config) (*App, error) {
 	})
 
 	slackCtrl := slackctrl.New(slackctrl.Params{
-		Repository: repo,
-		SlackSvc:   slackSvc,
-		Crud:       crudCtrl,
-		MCPManager: mcpManager,
-		PubSub:     pubsubSvc,
-		TokenSvc:   tokenSvc,
-		TokenKey:   cfg.Auth.SecretsEncryptionKey,
-		BaseURL:    cfg.App.BaseURL,
+		Repository:    repo,
+		SlackSvc:      slackSvc,
+		Crud:          crudCtrl,
+		MCPManager:    mcpManager,
+		PubSub:        pubsubSvc,
+		TokenSvc:      tokenSvc,
+		TokenKey:      cfg.Auth.SecretsEncryptionKey,
+		TokenOtherKey: cfg.Auth.SecretsEncryptionOtherKey,
+		BaseURL:       cfg.App.BaseURL,
 	})
 	if err := slackCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
@@ -980,6 +986,7 @@ func New(cfg Config) (*App, error) {
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		AppAdmins: appadmin.New(appadmin.Params{
 			Repository: appAdmins, IDs: ids, Image: imgSvc, Key: cfg.Auth.SecretsEncryptionKey,
+			OtherKey:    cfg.Auth.SecretsEncryptionOtherKey,
 			CallbackURL: cfg.App.BaseURL + handlerapi.AdminOIDCCallbackPath,
 		}),
 		OAuth2Logins: oauth2Logins,

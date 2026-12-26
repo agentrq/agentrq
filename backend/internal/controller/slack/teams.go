@@ -5,10 +5,13 @@
 package slack
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // errOtherTeam refuses a button pressed in a Slack team its workspace is not
@@ -31,39 +34,52 @@ func ofTeam(link model.SlackWorkspaceLink, teams []string) bool {
 	return link.TeamID == "" || slices.Contains(teams, link.TeamID)
 }
 
-// threadTeam is the Slack team a task's thread was posted in, which stays its
-// own when the task moves to a workspace linked elsewhere, or not at all. For
-// a thread saved without one it is the team of the workspace's link, if that
-// is to the thread's channel, and else not known.
-func threadTeam(thread model.SlackTaskThread, link model.SlackWorkspaceLink) string {
-	if thread.TeamID == "" && link.SlackChannelID == thread.SlackChannelID {
-		return link.TeamID
+// mentionLink is the link a mention in thread counts for: its workspace's, or
+// else one that userID, the workspace's account, has on the thread's channel.
+// A task that moved to a workspace linked elsewhere, or not at all, leaves its
+// thread where it was.
+func (c *controller) mentionLink(ctx context.Context, p SlackEventPayload, thread model.SlackTaskThread, userID int64) (model.SlackWorkspaceLink, bool, error) {
+	link, err := c.repo.GetSlackWorkspaceLink(ctx, thread.WorkspaceID)
+	if err == nil && p.countsFor(link) {
+		return link, true, nil
 	}
-	return thread.TeamID
+	if err != nil && !errors.Is(err, base.ErrNotFound) {
+		return link, false, err
+	}
+	links, err := c.repo.ListSlackWorkspaceLinksByChannel(ctx, thread.SlackChannelID)
+	for _, l := range links {
+		if l.UserID == userID && p.countsFor(l.SlackWorkspaceLink) {
+			return l.SlackWorkspaceLink, true, nil
+		}
+	}
+	return model.SlackWorkspaceLink{}, false, err
 }
 
 // commandLink is the one of a channel's links a command from teams is for:
 // one of its team, or else one that has no team stored. Of several, an
 // archived workspace's goes last, then the one the channel was made for goes
-// first, then the oldest workspace's. When they are of two accounts and
-// nothing tells which is right, it is neither's, and shared is true.
+// first, then the oldest workspace's. When two accounts have linked the
+// channel and nothing tells which is right, it is neither's, and shared is
+// true.
 func commandLink(links []model.SlackChannelLink, teams []string) (link model.SlackWorkspaceLink, found, shared bool) {
 	own := slackLinksWhere(links, func(l model.SlackChannelLink) bool { return l.TeamID != "" && slices.Contains(teams, l.TeamID) })
+	rivals := own
 	if len(own) == 0 {
 		own = slackLinksWhere(links, func(l model.SlackChannelLink) bool { return l.TeamID == "" })
-	}
-	for _, better := range []func(model.SlackChannelLink) bool{
-		func(l model.SlackChannelLink) bool { return l.ArchivedAt == nil },
-		func(l model.SlackChannelLink) bool { return l.AutoCreated },
-	} {
-		if some := slackLinksWhere(own, better); len(some) > 0 {
-			own = some
-		}
+		rivals = links // whichever team the link is of, it may not be this one
 	}
 	if len(own) == 0 {
 		return link, false, false
 	}
-	if len(slackLinksWhere(own, func(l model.SlackChannelLink) bool { return l.UserID != own[0].UserID })) > 0 {
+	active := func(l model.SlackChannelLink) bool { return l.ArchivedAt == nil }
+	made := func(l model.SlackChannelLink) bool { return l.AutoCreated }
+	for _, better := range []func(model.SlackChannelLink) bool{active, made} {
+		if some := slackLinksWhere(own, better); len(some) > 0 {
+			own = some
+			rivals = slackLinksWhere(rivals, better)
+		}
+	}
+	if slices.ContainsFunc(rivals, func(l model.SlackChannelLink) bool { return l.UserID != own[0].UserID }) {
 		return link, false, true
 	}
 	return own[0].SlackWorkspaceLink, true, false

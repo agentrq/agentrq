@@ -24,7 +24,7 @@ func TestAudit_SlackChannel(t *testing.T) {
 
 	f := newFlowFixture(t)
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
-	f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(true, nil)
+	f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(true, nil)
 	if err := f.controller().SetWorkspaceChannel(ctx, entity.SetWorkspaceSlackChannelRequest{WorkspaceID: 42, ChannelID: "C9", ChannelName: "ops", UserID: "u"}); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestAudit_SlackChannelNotSaved(t *testing.T) {
 	f := newFlowFixture(t)
 	failed := errors.New("database unavailable")
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
-	f.repo.EXPECT().ClaimSlackWorkspaceLink(gomock.Any(), gomock.Any()).Return(false, failed)
+	f.repo.EXPECT().ClaimSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "", false).Return(false, failed)
 	if err := f.controller().SetWorkspaceChannel(context.Background(), entity.SetWorkspaceSlackChannelRequest{WorkspaceID: 42, ChannelID: "C9", UserID: "u"}); !errors.Is(err, failed) {
 		t.Fatalf("err = %v, want the repository's", err)
 	}
