@@ -248,8 +248,8 @@ describe('useEventBus', () => {
     it('stays on a public page when any subscriber is on one', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       vi.spyOn(console, 'warn').mockImplementation(() => {})
-      // The renewal fails without refusing: a refusal ends the session by itself.
-      fetchMock.mockImplementation(async (url) => ({ status: url.endsWith('/auth/refresh') ? 500 : 401 }))
+      // Still refused after a renewal: a refused renewal ends the session by itself.
+      fetchMock.mockImplementation(async (url) => (url.endsWith('/auth/refresh') ? { ok: true, status: 200 } : { status: 401 }))
       const ended = vi.fn()
       onSessionEnded(ended)
 
@@ -741,11 +741,25 @@ describe('useEventBus', () => {
       expect(FakeEventSource.last().url).toBe('/api/v1/workspaces/0n1RenewTest/events')
     })
 
+    it('keeps reconnecting when the renewal only fails, as while the server restarts', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fetchMock.mockImplementation(async (url) => ({ status: url.endsWith('/auth/refresh') ? 502 : 401 }))
+      const ended = vi.fn()
+      onSessionEnded(ended)
+
+      useEventBus().connect()
+      FakeEventSource.last().fail()
+      await vi.advanceTimersByTimeAsync(1000)
+
+      expect(ended).not.toHaveBeenCalled()
+      expect(FakeEventSource.instances).toHaveLength(2)
+    })
+
     it('stays on a public page, which offers its own sign-in', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       vi.spyOn(console, 'warn').mockImplementation(() => {})
-      // The renewal fails without refusing: a refusal ends the session by itself.
-      fetchMock.mockImplementation(async (url) => ({ status: url.endsWith('/auth/refresh') ? 500 : 401 }))
+      // Still refused after a renewal: a refused renewal ends the session by itself.
+      fetchMock.mockImplementation(async (url) => (url.endsWith('/auth/refresh') ? { ok: true, status: 200 } : { status: 401 }))
       const ended = vi.fn()
       onSessionEnded(ended)
 

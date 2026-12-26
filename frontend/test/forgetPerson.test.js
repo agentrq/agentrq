@@ -29,8 +29,8 @@ import { forgetPersonState, onForgetPerson, onSessionEnded, personEpoch, session
 
 const LAPSED = 'agentrq-push-lapsed'
 const QUEUED = `${UNSENT_PREFIX}w1:t1`
-const PERSONS = ['agentrq.toastSilence', 'agentrq:sidebarCollapsedForks', 'agentrq:lastLaunch', 'stt_lang_w1', 'auto_title_w1', 'agentrq.cardPins.t1']
-const BROWSERS = ['theme', 'agentrq:tasks:view', 'local_cache_w1', 'local_cache_days_w1', 'iosHomeScreenHintShown', 'someone-elses-app']
+const PERSONS = ['agentrq.toastSilence', 'agentrq:sidebarCollapsedForks', 'agentrq:lastLaunch', 'auto_title_w1', 'agentrq.cardPins.t1']
+const BROWSERS = ['theme', 'stt_lang_w1', 'agentrq:tasks:view', 'local_cache_w1', 'local_cache_days_w1', 'iosHomeScreenHintShown', 'someone-elses-app']
 
 function fill() {
   for (const key of [...PERSONS, ...BROWSERS, QUEUED]) localStorage.setItem(key, 'x')
@@ -101,7 +101,7 @@ describe('forgetPerson', () => {
     expect([...w.marks]).toEqual([])
   })
 
-  it('on a session the server ended, keeps only unsent messages and whose they are', async () => {
+  it('on a session the server ended, keeps what they chose or have not sent, and whose it is', async () => {
     const w = world()
     fill()
     await noteSignedIn({ id: 'alice' }, { env: w.env })
@@ -109,8 +109,10 @@ describe('forgetPerson', () => {
 
     await forgetPerson({ env: w.env })
 
-    for (const key of PERSONS) expect(localStorage.getItem(key), key).toBeNull()
-    expect(localStorage.getItem(QUEUED)).toBe('x')
+    for (const key of [...PERSONS, ...BROWSERS, QUEUED]) expect(localStorage.getItem(key), key).toBe('x')
+    // The page open in the side panel is on the screen no longer.
+    expect(JSON.parse(localStorage.getItem('agentrq:side-panel'))).toEqual({ open: true, width: 400 })
+    expect(sessionStorage.length).toBe(0)
     expect(localStorage.getItem(OWNER_KEY)).toBe('alice')
     expect(localStorage.getItem(SIGNED_IN_KEY)).toBeNull()
     expect(await held(w.env)).toEqual([])
@@ -181,13 +183,13 @@ describe('forgetPerson', () => {
     fill()
     await noteSignedIn({ id: 'alice' })
     await forgetPerson({ signedOut: true })
-    expect(localStorage.getItem('stt_lang_w1')).toBeNull()
+    expect(localStorage.getItem('auto_title_w1')).toBeNull()
     expect(localStorage.getItem('theme')).toBe('x')
   })
 
   it('leaves a side panel entry it cannot read', () => {
     localStorage.setItem('agentrq:side-panel', 'not json')
-    forgetStorage({ storage: localStorage, session: sessionStorage }, { unsent: true })
+    forgetStorage({ storage: localStorage, session: sessionStorage }, { gone: true })
     expect(localStorage.getItem('agentrq:side-panel')).toBe('not json')
   })
 })
@@ -251,6 +253,34 @@ describe('noteSignedIn', () => {
   })
 })
 
+describe('somebody else signing in with no sign-out before', () => {
+  it('drops what the same tab holds in memory, and nothing on a tab\'s first read', async () => {
+    vi.resetModules()
+    const { noteSignedIn: note } = await import('../src/composables/useForgetPerson')
+    const state = await import('../src/utils/personState')
+    const reset = vi.fn()
+    state.onForgetPerson(reset)
+    localStorage.setItem(OWNER_KEY, 'carol')
+    const w = world()
+
+    await note({ id: 'alice' }, { env: w.env })
+    expect(reset).not.toHaveBeenCalled()
+    await note({ id: 'alice' }, { env: w.env })
+    expect(reset).not.toHaveBeenCalled()
+    await note({ id: 'bob' }, { env: w.env })
+    expect(reset).toHaveBeenCalledOnce()
+  })
+
+  it('does not wait on the push service', async () => {
+    const w = world()
+    w.subscription.unsubscribe.mockReturnValue(new Promise(() => {}))
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await noteSignedIn({ id: 'bob' }, { env: w.env })
+    expect(localStorage.getItem(OWNER_KEY)).toBe('bob')
+    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
+  })
+})
+
 describe('push after a session the server ended', () => {
   const lapse = async () => {
     const w = world()
@@ -269,16 +299,16 @@ describe('push after a session the server ended', () => {
   it('is never another person\'s', async () => {
     const w = await lapse()
     await noteSignedIn({ id: 'bob' }, { env: w.env })
-    expect(w.subscription.unsubscribe).toHaveBeenCalled()
-    expect([...w.marks]).toEqual([])
+    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
+    await vi.waitFor(() => expect([...w.marks]).toEqual([]))
   })
 
   it('goes where whose it was is no longer known', async () => {
     const w = await lapse()
     localStorage.clear()
     await noteSignedIn({ id: 'alice' }, { env: w.env })
-    expect(w.subscription.unsubscribe).toHaveBeenCalled()
-    expect([...w.marks]).toEqual([])
+    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
+    await vi.waitFor(() => expect([...w.marks]).toEqual([]))
   })
 })
 
@@ -340,6 +370,27 @@ describe('watchOtherTabs', () => {
     expect(leave).toHaveBeenCalledOnce()
     expect(reset).toHaveBeenCalledOnce()
     expect(w.deleted).toEqual(['attachment-cache', 'api-cache'])
+    stop()
+    off()
+  })
+
+  it('forgets them even where their page cannot be left', async () => {
+    const w = world()
+    const reset = vi.fn()
+    const off = onForgetPerson(reset)
+    const onError = vi.fn()
+    const add = vi.fn()
+    const stop = watchOtherTabs(() => Promise.reject(new Error('no such chunk')), {
+      env: w.env,
+      win: { addEventListener: (_, fn) => add.mockImplementation((e) => fn(e).catch(onError)), removeEventListener: () => {} },
+    })
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    reset.mockClear()
+
+    await add({ key: SIGNED_IN_KEY, newValue: null })
+
+    expect(reset).toHaveBeenCalledOnce()
+    expect(onError).toHaveBeenCalled()
     stop()
     off()
   })

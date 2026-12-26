@@ -342,7 +342,7 @@ describe('createAgentRQApp', () => {
   })
 
   it('records who is signed in before their page draws, and leaves it when the server ends the session', async () => {
-    localStorage.setItem('stt_lang_w1', 'tr')
+    localStorage.setItem('agentrq:side-panel', JSON.stringify({ width: 400, page: '/pano/x' }))
     const { router } = createAgentRQApp({ history: createMemoryHistory() })
     signedInUser.mockResolvedValue({ id: 'user-1' })
     await router.push('/events')
@@ -351,7 +351,7 @@ describe('createAgentRQApp', () => {
     sessionEnded()
 
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
-    await vi.waitFor(() => expect(localStorage.getItem('stt_lang_w1')).toBeNull())
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem('agentrq:side-panel'))).toEqual({ width: 400 }))
     expect(localStorage.getItem(SIGNED_IN_KEY)).toBeNull()
     signedInUser.mockResolvedValue(null)
   })

@@ -7,9 +7,9 @@
  *
  * Three things end their turn here: signing out, the server ending the session,
  * and somebody else signing in. What belongs to the browser stays (the theme,
- * the layout). Messages still queued for an agent are the one thing kept when
- * the server ends a session, so the same person finds them on signing back in;
- * signing out, or anybody else signing in, deletes them.
+ * the layout, the dictation language). When the server ends a session, what the
+ * person chose or has not sent yet stays in storage, so they find it on signing
+ * back in; signing out, or anybody else signing in, deletes it.
  */
 
 import { PERSON_CACHES, PUSH_LAPSED_CACHE } from '../utils/personCaches'
@@ -39,7 +39,7 @@ export const PERSON_KEYS = [
   'agentrq:lastClaudeCode',
   'agentrq:lastLaunch',
 ]
-export const PERSON_PREFIXES = ['stt_lang_', 'auto_title_', 'agentrq.cardPins.']
+export const PERSON_PREFIXES = ['auto_title_', 'agentrq.cardPins.']
 export const PERSON_SESSION_KEYS = [GITHUB_RETURN_KEY, GITLAB_RETURN_KEY]
 
 /**
@@ -58,7 +58,7 @@ export const BROWSER_KEYS = [
   // Written by a signed-out visitor on the way to another region.
   'agentrq:region-page',
 ]
-export const BROWSER_PREFIXES = ['local_cache_']
+export const BROWSER_PREFIXES = ['local_cache_', 'stt_lang_']
 
 const defaultEnv = () => ({
   storage: globalThis.localStorage,
@@ -78,14 +78,19 @@ function attempt(run) {
   }
 }
 
-/** Delete the person's storage keys, and their unsent messages with `unsent`. */
-export function forgetStorage({ storage, session }, { unsent }) {
-  attempt(() => {
-    const prefixes = unsent ? [...PERSON_PREFIXES, UNSENT_PREFIX] : PERSON_PREFIXES
-    for (const key of Object.keys(storage)) {
-      if (PERSON_KEYS.includes(key) || prefixes.some((p) => key.startsWith(p))) storage.removeItem(key)
-    }
-  })
+/**
+ * Drop what storage shows of the person, and with `gone` also what they chose
+ * and have not sent: they signed out, or somebody else is here.
+ */
+export function forgetStorage({ storage, session }, { gone }) {
+  if (gone) {
+    attempt(() => {
+      const prefixes = [...PERSON_PREFIXES, UNSENT_PREFIX]
+      for (const key of Object.keys(storage)) {
+        if (PERSON_KEYS.includes(key) || prefixes.some((p) => key.startsWith(p))) storage.removeItem(key)
+      }
+    })
+  }
   // The side panel's width is the browser's; the page open in it is not.
   attempt(() => {
     const panel = JSON.parse(storage.getItem(SIDE_PANEL_STORAGE_KEY))
@@ -148,13 +153,13 @@ let tabPerson = null
  * Everything the browser holds for the person signed in, gone.
  *
  * @param {object} [options]
- * @param {boolean} [options.signedOut]  they asked: unsent messages go too
+ * @param {boolean} [options.signedOut]  they asked: their choices and unsent messages go too
  * @param {string} [options.userId]  the name of their local database
  */
 export async function forgetPerson({ signedOut = false, userId, env = defaultEnv() } = {}) {
   const owner = attempt(() => env.storage.getItem(OWNER_KEY))
   tabPerson = null
-  forgetStorage(env, { unsent: signedOut })
+  forgetStorage(env, { gone: signedOut })
   attempt(() => {
     env.storage.removeItem(SIGNED_IN_KEY)
     if (signedOut) env.storage.removeItem(OWNER_KEY)
@@ -175,16 +180,24 @@ export async function forgetPerson({ signedOut = false, userId, env = defaultEnv
 export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   const person = String(cacheUser(user) || user?.id || '')
   if (!person) return
+  const shown = tabPerson
   tabPerson = person
   const owner = attempt(() => env.storage.getItem(OWNER_KEY))
+  // Signed in over somebody else with no reload: what this tab holds is theirs.
+  // Only then, so that a page's first read is not dropped with it.
+  const takenOver = shown !== null && shown !== person
+  if (takenOver) forgetPersonState()
   if (owner !== person) {
+    // Dropping a push subscription is a round trip to the push service: no page
+    // waits on it.
     if (owner) {
-      forgetStorage(env, { unsent: true })
-      forgetInParts()
-      await Promise.all([closeNotifications(env), dropPushSubscription(env), tellShellToForgetAll(env.bridge)])
+      forgetStorage(env, { gone: true })
+      if (!takenOver) forgetInParts()
+      dropPushSubscription(env)
+      await Promise.all([closeNotifications(env), tellShellToForgetAll(env.bridge)])
     } else if (await Promise.resolve(env.caches?.has(PUSH_LAPSED_CACHE)).catch(() => false)) {
       // Whose it was is no longer known.
-      await dropPushSubscription(env)
+      dropPushSubscription(env)
     }
     // With no owner recorded, the caches may still be an earlier person's.
     const others = (await cachedUsers(env.factory)).filter((id) => id !== person)
@@ -208,12 +221,15 @@ export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
   const onStorage = async (event) => {
     const mine = tabPerson
     if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return
-    await leave()
-    // Not forgotten first: whoever signed in meanwhile is this tab's now.
-    if (tabPerson === mine) tabPerson = null
-    forgetPersonState()
-    // This tab's own requests may have filled them again since the other's.
-    await forgetWorkerCaches(env ?? defaultEnv())
+    try {
+      await leave()
+    } finally {
+      // Not forgotten first: whoever signed in meanwhile is this tab's now.
+      if (tabPerson === mine) tabPerson = null
+      forgetPersonState()
+      // This tab's own requests may have filled them again since the other's.
+      await forgetWorkerCaches(env ?? defaultEnv())
+    }
   }
   win.addEventListener('storage', onStorage)
   return () => win.removeEventListener('storage', onStorage)

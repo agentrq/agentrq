@@ -248,9 +248,12 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     if (page.matched.length && !page.meta.public) await router.replace('/login')
   }
   onSessionEnded(async () => {
-    await leave()
-    forgetPersonState()
-    await forgetPerson()
+    try {
+      await leave()
+    } finally {
+      forgetPersonState()
+      await forgetPerson()
+    }
   })
   watchOtherTabs(leave)
   router.beforeEach(createAuthGuard(readUser, () => {

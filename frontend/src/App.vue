@@ -1342,6 +1342,7 @@ async function logout() {
     // Saying otherwise would leave them signed in behind a sign-in page.
     // Nothing is deleted: it is all still theirs, unsent messages and all.
     notifyError('The server could not be reached, so you are still signed in. Try logging out again.')
+    offerWebMCPTools()
     return
   }
   // Every stream still carries this person's session.
@@ -1451,10 +1452,14 @@ const loadUser = async () => {
  */
 async function offerWebMCPTools() {
   if (webmcp) return
+  const epoch = personEpoch()
   try {
     // The add-ons' calls and tools too, of those that are on.
     const addOns = addOnsOn(user.value)
-    webmcp = await connectWebMCP({ api: { ...api, ...addOnApi(addOns) }, router, addOns })
+    const offered = await connectWebMCP({ api: { ...api, ...addOnApi(addOns) }, router, addOns })
+    // Signed out while they were registered.
+    if (epoch !== personEpoch()) return offered.unregister()
+    webmcp = offered
   } catch (err) {
     // An agent-facing extra must never cost the person their interface.
     console.error('Failed to register WebMCP tools:', err)

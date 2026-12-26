@@ -29,6 +29,10 @@ vi.mock('vue-router', async () => {
 // An add-on's own page a sign-in happens on, such as an invitation's.
 vi.mock('../addons/index.js', () => ({ default: [{ name: 'rooms', shell: { signInPaths: ['/join'] } }] }))
 
+const unregister = vi.hoisted(() => vi.fn())
+const connectWebMCP = vi.hoisted(() => vi.fn())
+vi.mock('../src/composables/useWebMCP', async (importOriginal) => ({ ...(await importOriginal()), connectWebMCP }))
+
 const reopenStreams = vi.hoisted(() => vi.fn())
 const connect = vi.hoisted(() => vi.fn())
 vi.mock('../src/useEventBus', async () => {
@@ -57,6 +61,9 @@ let el
 const shell = {}
 
 beforeEach(() => {
+  connectWebMCP.mockReset()
+  connectWebMCP.mockResolvedValue({ unregister })
+  unregister.mockClear()
   reopenStreams.mockClear()
   connect.mockClear()
   nav.push.mockClear()
@@ -105,7 +112,7 @@ describe('the shell\'s streams and the session', () => {
 
   // The page is not reloaded: what it holds for the person goes by hand.
   it('forgets the person on sign-out, in storage and in the shell', async () => {
-    localStorage.setItem('stt_lang_w1', 'tr')
+    localStorage.setItem('auto_title_w1', 'off')
     localStorage.setItem('theme', 'dark')
     await mount()
     const avatar = () => el.querySelector('button[aria-expanded]').textContent.trim()
@@ -119,8 +126,48 @@ describe('the shell\'s streams and the session', () => {
 
     expect(avatar()).toBe('?')
     expect(toasts.value).toEqual([])
-    expect(localStorage.getItem('stt_lang_w1')).toBeNull()
+    expect(localStorage.getItem('auto_title_w1')).toBeNull()
     expect(localStorage.getItem('theme')).toBe('dark')
+  })
+
+  it('offers the browser agent its tools again after a log out that failed', async () => {
+    await mount()
+    connectWebMCP.mockClear()
+    unregister.mockClear()
+    fetch.mockImplementation(async () => new Response('{}', { status: 500 }))
+
+    await shell.signOut()
+
+    expect(unregister).toHaveBeenCalledOnce()
+    expect(connectWebMCP).toHaveBeenCalledOnce()
+  })
+
+  it('keeps no tools that were still registering when the person went', async () => {
+    let registered
+    connectWebMCP.mockImplementationOnce(() => new Promise((r) => { registered = r }))
+    await mount()
+    await shell.signOut()
+    unregister.mockClear()
+
+    registered({ unregister })
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(unregister).toHaveBeenCalledOnce()
+  })
+
+  // Failed calls open the breaker, which would answer for the server.
+  it('asks the server to log out while the app is backing off it', async () => {
+    const { apiBreaker } = await import('../src/utils/circuitBreaker')
+    await mount()
+    const busy = apiBreaker.wrap(async () => new Response('', { status: 429, headers: { 'Retry-After': '60' } }))
+    await busy('/x')
+    expect(apiBreaker.retryIn()).toBeGreaterThan(0)
+    fetch.mockClear()
+
+    await shell.signOut()
+
+    expect(fetch.mock.calls.map(([url]) => url)).toContain('/api/v1/auth/logout')
+    expect(nav.push).toHaveBeenCalledWith('/login')
   })
 
   it('keeps what was open over the page from the next person', async () => {

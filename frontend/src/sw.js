@@ -62,9 +62,10 @@ cleanupOutdatedCaches()
 const [ATTACHMENT_CACHE, API_CACHE] = PERSON_CACHES
 
 // Opened by its link: before the route below, which would answer from the
-// cache with nobody signed in.
+// cache with nobody signed in. Not a preview's frame, which only a page of the
+// app draws, and which the route below keeps for when there is no network.
 registerRoute(
-  ({ url, request }) => request.mode === 'navigate' && isAttachmentRequest(url.pathname),
+  ({ url, request }) => request.mode === 'navigate' && request.destination === 'document' && isAttachmentRequest(url.pathname),
   ({ request }) => serveOpenedAttachment(request, { cacheNames: PERSON_CACHES })
 )
 
