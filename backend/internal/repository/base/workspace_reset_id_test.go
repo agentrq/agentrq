@@ -66,6 +66,9 @@ func seedReset(t *testing.T, db *gorm.DB) {
 	for i, m := range resetTables() {
 		row := reflect.New(reflect.TypeOf(m).Elem())
 		row.Elem().FieldByName("WorkspaceID").SetInt(rsOld)
+		if fork := row.Elem().FieldByName("ForkWorkspaceID"); fork.IsValid() {
+			fork.SetInt(rsOld)
+		}
 		if id := row.Elem().FieldByName("ID"); id.IsValid() && id.Kind() == reflect.Int64 {
 			id.SetInt(int64(i + 1))
 		}
@@ -170,6 +173,11 @@ func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
 		}
 		if log, err := repo.ListWorkspaceIDResets(context.Background(), time.Now().Add(time.Minute)); err != nil || len(log) != 0 {
 			t.Errorf("the reset log after now %+v, %v", log, err)
+		}
+		var intoFork int64
+		db.Model(&model.SiteShare{}).Where("fork_workspace_id = ?", rsNew).Count(&intoFork)
+		if intoFork != 1 {
+			t.Errorf("%d sites shared into it name its new id, want 1", intoFork)
 		}
 		var share model.SkillShare
 		db.First(&share, 1)
@@ -355,6 +363,7 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 	}
 	covered := map[string]bool{
 		"Workspace.ForkOfID":                true,
+		"SiteShare.ForkWorkspaceID":         true,
 		"SkillShare.TargetWorkspaceID":      true,
 		"PanoDoc.CreatedByWorkspaceID":      true,
 		"PanoDoc.UpdatedByWorkspaceID":      true,

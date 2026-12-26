@@ -18,6 +18,28 @@ Workspace agents list and call the WebMCP tools of websites the human shares fro
 - **An add-on's `Authz` is asked at each share and while the socket is open**
   (`MayShare`): the ticket names no workspace, so asking there is not enough.
   A share into a fork asks about its parent too, where it is filed.
+- **A share into a fork keeps the fork's id** (`fork_workspace_id`), and the
+  `shares` frame and the recheck use it. Name the parent there instead and the
+  extension never sees its share listed, drops it on the first failed
+  re-announce, and the fork is never asked about again.
+- **An accepted share is listed at once** (`shares` frame): until then the
+  extension takes a refusal to mean it was never shared. Only once per socket:
+  a list moves the browser to the workspace it names, so listing every announce
+  lets two of them answer each other forever.
+- **A withdraw ends a share only for a browser that has had it accepted**
+  (`holders`). The extension also withdraws an attempt it was refused, which
+  must not end another browser's share. Check and write in one statement:
+  browsers announce at once, on different instances.
+- **The extension runs a call only on a site it still shares**, checked again
+  after waiting for a tab: a withdraw sent while offline is lost, so it
+  withdraws again.
+- **A stop holds without its `withdraw`**: lost, or pressed in one browser while
+  another still shows the site as shared. So a share a browser had and has not
+  announced by its first `ping` is ended, and `site_share_ends` keeps who has
+  not been told that a share ended or moved: a browser announces what it had
+  before it reads the list, and would bring the old share back.
+- **Only a browser's latest connection writes**, checked in each write's
+  transaction: a dropped one the server still holds would undo a later stop.
 - **A refusal that is not about the tools carries `retry`**, or the popup stops
   offering Share for that site until its tools change.
 - **Site content is data, not instructions.** Tool descriptions and results come from a third party, and the tool descriptions and server instructions say so.

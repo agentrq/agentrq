@@ -34,6 +34,7 @@ const (
 // moves it.
 var otherIDs = map[string]string{
 	"id": "the row's own; users' is moved by name", "workspace_id": "a workspace", "fork_of_id": "a workspace",
+	"fork_workspace_id":       "a workspace",
 	"created_by_workspace_id": "a workspace", "updated_by_workspace_id": "a workspace", "by_workspace_id": "a workspace",
 	"target_workspace_id": "a workspace", "team_workspace_id": "a team workspace", "team_id": "a Slack team",
 	"task_id": "a task", "parent_id": "a task", "trigger_id": "an event trigger", "event_id": "an event, or Slack's",
@@ -47,7 +48,7 @@ var otherIDs = map[string]string{
 	"skill_id": "a skill", "linked_skill_id": "a skill", "storage_id": "a file's key, which stays", "doc_id": "a Pano doc",
 	"browser_id": "a browser", "instance_id": "a server instance", "machine_id": "a machine",
 	"old_id": "the record of a reset", "new_id": "the record of a reset", "hook_id": "a hook",
-	"registration_id": "a hook registration",
+	"registration_id": "a hook registration", "connection_id": "a browser's connection",
 }
 
 // unknownIDs are the columns of models that look like an id and are in
