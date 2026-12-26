@@ -38,6 +38,7 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
 		{"Slack link used", entity.ErrSlackConnectUsed, http.StatusConflict, entity.ErrSlackConnectUsed.Error()},
+		{"Slack switched off", entity.ErrSlackConnectOff, http.StatusConflict, entity.ErrSlackConnectOff.Error()},
 		{"Slack link expired", fmt.Errorf("%w: token is expired", entity.ErrSlackConnectExpired), http.StatusUnprocessableEntity, entity.ErrSlackConnectExpired.Error()},
 		{"Slack link of another account", entity.ErrSlackConnectAccount, http.StatusUnprocessableEntity, entity.ErrSlackConnectAccount.Error()},
 		{"Slack refuses", fmt.Errorf("%w: invalid_code", entity.ErrSlackConnectFailed), http.StatusBadGateway, entity.ErrSlackConnectFailed.Error()},

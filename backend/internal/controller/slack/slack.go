@@ -530,6 +530,9 @@ func (c *controller) ConnectWorkspace(ctx context.Context, req entity.ConnectSla
 	if err != nil {
 		return err
 	}
+	if !c.slack.IsEnabled() {
+		return entity.ErrSlackConnectOff
+	}
 	if err := c.checkAccess(ctx, workspaceID, req.UserID); err != nil {
 		return err
 	}

@@ -50,6 +50,15 @@ func TestConnectWorkspaceIsForWhoStartedIt(t *testing.T) {
 	}
 }
 
+// Switched off while the person was at Slack: it says so, and spends nothing.
+func TestConnectWorkspaceWithSlackSwitchedOff(t *testing.T) {
+	f := newFlowFixture(t) // its repository expects no call
+	f.slack.disabled = true
+	if err := f.controller().ConnectWorkspace(context.Background(), connect42); !errors.Is(err, entity.ErrSlackConnectOff) {
+		t.Errorf("err = %v, want %v", err, entity.ErrSlackConnectOff)
+	}
+}
+
 func TestConnectWorkspaceCountsOnce(t *testing.T) {
 	down := errors.New("database unavailable")
 	for _, tc := range []struct {

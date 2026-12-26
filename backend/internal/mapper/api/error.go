@@ -130,7 +130,8 @@ func FromErrorToStatus(err error) (int, string) {
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) ||
 		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) ||
-		errors.Is(err, entity.ErrSlackChannelTaken) || errors.Is(err, entity.ErrSlackConnectUsed) {
+		errors.Is(err, entity.ErrSlackChannelTaken) || errors.Is(err, entity.ErrSlackConnectUsed) ||
+		errors.Is(err, entity.ErrSlackConnectOff) {
 		code = http.StatusConflict
 		msg = err.Error()
 	} else if errors.Is(err, entity.ErrSlackConnectExpired) {

@@ -3476,6 +3476,9 @@ const (
 	ErrSlackConnectAccount err = "This Slack connection was started by another account. Sign in to that account, or choose Add to Slack in a workspace of this one."
 	// ErrSlackConnectUsed is a state that counted already.
 	ErrSlackConnectUsed err = "This Slack link was used already. If Slack is not connected, choose Add to Slack to start again."
+	// ErrSlackConnectOff is Slack switched off while the person was there. The
+	// state is not spent.
+	ErrSlackConnectOff err = "Slack was switched off on this server, so nothing was connected. Ask the server's admin."
 	// ErrSlackConnectFailed is Slack refusing, or not answering.
 	ErrSlackConnectFailed err = "Slack did not finish the connection. Choose Add to Slack to try again."
 )

@@ -38,7 +38,9 @@ const RETURNS = {
   expired: 'This Slack link has expired or is not valid. Choose Add to Slack to start again.',
 };
 const FAILED = 'Slack did not finish the connection. Choose Add to Slack to try again.';
-const NOT_YOURS = 'The account you are signed in to does not have this workspace. Sign in to the account you started with, then choose Add to Slack again.';
+// A server that asks an add-on about each request answers so to another account
+// too, before it looks at who started.
+const NOT_THERE = 'The account you are signed in to does not have this workspace. It may have been deleted, or you may have started with another account.';
 
 const route = useRoute();
 const router = useRouter();
@@ -62,7 +64,7 @@ onMounted(async () => {
     notifySuccess('Slack connected.');
     router.replace(back);
   } catch (e) {
-    message.value = e.status === 404 ? NOT_YOURS : e.message;
+    message.value = e.status === 404 ? NOT_THERE : e.message;
   }
 });
 </script>

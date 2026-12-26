@@ -31,7 +31,8 @@
   at `/`, which the path checks alone let through. `/mcp/workspace` is locked
   on every host. Paths are compared in
   lower case, since Fiber routes `/API/` as `/api/`, and `/slack/` is locked
-  too: users work there.
+  too: users work there. Not `/slack/callback`, a page of the web app, which
+  leads to the locked page.
 - **A key may name the domain instead of the app's host** (`licenseNames`), so
   one key covers agentrq-rp, which takes only the domain, and every server
   behind it. With no region, only while the app's host is the domain or under

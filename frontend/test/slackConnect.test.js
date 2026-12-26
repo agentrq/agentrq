@@ -64,7 +64,7 @@ describe('the page Slack returns to', () => {
   it('says so when the account signed in here does not have the workspace', async () => {
     connectSlack.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }));
     const { el } = await open('workspace=W42&code=c1&state=s1');
-    expect(q(el, 'slack-callback-message').textContent).toContain('Sign in to the account you started with');
+    expect(q(el, 'slack-callback-message').textContent).toBe('The account you are signed in to does not have this workspace. It may have been deleted, or you may have started with another account.');
   });
 
   it('has a sentence of its own for a return that connects nothing', async () => {
