@@ -219,6 +219,10 @@ func TestMakeNameIndexesIsAllOrNothing(t *testing.T) {
 	})
 }
 
+// ownPragmas are a SQLite DSN's when the operator wrote their own, which the
+// app leaves as they are: a transaction then starts as a reader.
+const ownPragmas = "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+
 // secondServer is another server's connection to db's database, opened as the
 // app opens it.
 func secondServer(t *testing.T, db *gorm.DB) *gorm.DB {
@@ -226,11 +230,17 @@ func secondServer(t *testing.T, db *gorm.DB) *gorm.DB {
 	if db.Dialector.Name() == "postgres" {
 		return openSharedDB(t, postgres.Open(db.Dialector.(*postgres.Dialector).DSN))
 	}
+	return sqliteServer(t, db, ownPragmas+"&_txlock=immediate")
+}
+
+// sqliteServer is another connection to db's SQLite file, with params.
+func sqliteServer(t *testing.T, db *gorm.DB, params string) *gorm.DB {
+	t.Helper()
 	var file string
 	if err := db.Raw("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file).Error; err != nil {
 		t.Fatal(err)
 	}
-	return openSharedDB(t, sqlite.Open("file:"+filepath.ToSlash(file)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate"))
+	return openSharedDB(t, sqlite.Open("file:"+filepath.ToSlash(file)+params))
 }
 
 // A server that starts while another makes an index waits, and then finds it
@@ -276,28 +286,46 @@ func TestMakeNameIndexesOfTwoServersAtOnce(t *testing.T) {
 // the start.
 func TestMakeNameIndexesWaitsForARowBeingWritten(t *testing.T) {
 	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
-		nameTables(t, db)
-		execAll(t, db, "DROP INDEX idx_events_name_user_id")
-		mustCreate(t, db, &model.Event{ID: 1, UserID: 5, Name: "deploy"})
-		serving, starting := secondServer(t, db), secondServer(t, db)
-		done := make(chan error, 1)
-		err := serving.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Create(&model.Event{ID: 2, UserID: 5, Name: "deploy"}).Error; err != nil {
-				return err
-			}
-			go func() { done <- MakeNameIndexes(starting) }()
-			time.Sleep(300 * time.Millisecond)
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; err != nil {
-			t.Fatalf("the starting server: %v", err)
-		}
-		if got := eventNames(t, db); !slices.Equal(got, []string{"1:5:deploy", "2:5:deploy_2"}) {
-			t.Errorf("events = %q", got)
-		}
-		wantNameIndexes(t, db)
+		waitsForARowBeingWritten(t, db, secondServer(t, db))
 	})
+}
+
+// So does a start whose SQLite transaction begins as a reader: it asks for
+// the write lock before it reads, or it could not have it at all.
+func TestMakeNameIndexesWaitsOnAnOperatorsSQLiteDSN(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		if db.Dialector.Name() != "sqlite" {
+			t.Skip("Postgres has no such DSN")
+		}
+		waitsForARowBeingWritten(t, db, sqliteServer(t, db, ownPragmas))
+	})
+}
+
+// waitsForARowBeingWritten starts starting while another server writes a
+// second event of one name.
+func waitsForARowBeingWritten(t *testing.T, db, starting *gorm.DB) {
+	t.Helper()
+	nameTables(t, db)
+	execAll(t, db, "DROP INDEX idx_events_name_user_id")
+	mustCreate(t, db, &model.Event{ID: 1, UserID: 5, Name: "deploy"})
+	serving := secondServer(t, db)
+	done := make(chan error, 1)
+	err := serving.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&model.Event{ID: 2, UserID: 5, Name: "deploy"}).Error; err != nil {
+			return err
+		}
+		go func() { done <- MakeNameIndexes(starting) }()
+		time.Sleep(300 * time.Millisecond)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the starting server: %v", err)
+	}
+	if got := eventNames(t, db); !slices.Equal(got, []string{"1:5:deploy", "2:5:deploy_2"}) {
+		t.Errorf("events = %q", got)
+	}
+	wantNameIndexes(t, db)
 }

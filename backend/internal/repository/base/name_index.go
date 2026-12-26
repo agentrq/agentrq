@@ -72,11 +72,17 @@ func (x nameIndex) make(conn *gorm.DB) error {
 	err = conn.Transaction(func(tx *gorm.DB) error {
 		table := clause.Table{Name: tableName(tx, x.model)}
 		// Nobody writes a row between the look for two of one name and the new
-		// index. A transaction on SQLite is the only one that writes.
+		// index. SQLite has one writer, which a DSN of the operator's own lets
+		// a transaction be only from its first write: one that reads first
+		// fails at once while another writes.
+		var lock *gorm.DB
 		if tx.Dialector.Name() == "postgres" {
-			if err := tx.Exec("LOCK TABLE ? IN ACCESS EXCLUSIVE MODE", table).Error; err != nil {
-				return err
-			}
+			lock = tx.Exec("LOCK TABLE ? IN ACCESS EXCLUSIVE MODE", table)
+		} else {
+			lock = tx.Exec("UPDATE ? SET id = id WHERE 0", table)
+		}
+		if lock.Error != nil {
+			return lock.Error
 		}
 		// Another server starting on the same SQLite file may have made it.
 		if made, err := x.made(tx); err != nil || made {
