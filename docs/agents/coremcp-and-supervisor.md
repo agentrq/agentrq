@@ -73,6 +73,11 @@ default `logging`, so `skillsCapabilities` keeps it.
 `WorkspaceServer` in `server.go`, first line of the handler, same as the
 per-workspace server.
 
+**`task respond` never answers a request of a supervisor workspace**: an OAuth
+token does not say which agent holds it, so its own would pass for a person's.
+Its verdict names `supervisor` as the decider, which keeps it from replacing a
+person's answer; sent without one, it could turn a deny into an allow.
+
 **This server is stateless** (`StreamableHTTPOptions.Stateless = true`), which
 is how it serves protocol revision 2026-07-28 — the mcp package offers that
 revision only on a stateless transport. Older revisions are served exactly as before;

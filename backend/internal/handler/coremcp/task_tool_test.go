@@ -72,7 +72,7 @@ func TestTaskTool_RefusesABadCall(t *testing.T) {
 		want    string
 	}{
 		{"create", map[string]any{"title": "t"}, "create: payload needs workspaceId; create takes {workspaceId, title, body?"},
-		{"respond", map[string]any{"workspaceId": "a", "taskId": "b", "decision": "allow"}, `respond: bad payload: unknown field "decision"; respond takes {workspaceId, taskId, action, text?, verbose?}, like {"workspaceId"`},
+		{"respond", map[string]any{"workspaceId": "a", "taskId": "b", "decision": "allow"}, `respond: bad payload: unknown field "decision"; respond takes {workspaceId, taskId, action, text?, messageId?, verbose?}, like {"workspaceId"`},
 		{"archive", nil, `unknown action "archive": use list, listAll, create, get, messages, changes, reply, followUp, respond, updateStatus, updateSortingOrder, updateAssignee, updateAllowAll, updateBody, updateSchedule, delete, getAttachment or help`},
 	} {
 		res := toolResult(srv.handleTask(authedContext(), nil, TaskParams{Action: tc.action, Payload: tc.payload}))
@@ -95,7 +95,7 @@ func TestTaskTool_HelpPrintsEachActionsPayload(t *testing.T) {
 	for _, want := range []string{
 		`Usage: task {"action": "respond", "payload": {"workspaceId": <string>, "taskId": <string>, "action": <string>, ...}}`,
 		"  action               string   One of: allow, allow_all, reject, text.",
-		"\nOptional:\n  text                 string   With action text, the reply to post.",
+		"\nOptional:\n  text                 string   The message to post: the reply itself with action text, optional with the others.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("help respond lacks %q:\n%s", want, text)

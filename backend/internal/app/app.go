@@ -899,6 +899,7 @@ func New(cfg Config) (*App, error) {
 
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
+		Permissions:         mcpManager,
 		AddOns:              addOnSupervisorParts(addOns, taskAgentCtrl.Register),
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)

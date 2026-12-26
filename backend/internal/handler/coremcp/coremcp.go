@@ -46,7 +46,9 @@ type Params struct {
 	Agents AgentPresence
 	// Notifier sends a follow-up to an agent working on its task.
 	Notifier TaskNotifier
-	TokenSvc auth.TokenService
+	// Permissions hands an answer to the agent that asked for a permission.
+	Permissions PermissionAnswerer
+	TokenSvc    auth.TokenService
 	// Authz asks the add-on that decides what a signed-in person may do;
 	// nil without one.
 	Authz *authz.Checker
@@ -136,6 +138,7 @@ func New(p Params) (Handler, error) {
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
 	srv.notifier = p.Notifier
+	srv.permissions = p.Permissions
 	srv.workspaceMCPURL = p.Deployment.WorkspaceMCPURL()
 	if p.Pano != nil {
 		srv.pano = p.Pano

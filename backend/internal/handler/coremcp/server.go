@@ -41,6 +41,7 @@ type WorkspaceServer struct {
 	launcher     AgentLauncher
 	agents       AgentPresence
 	notifier     TaskNotifier
+	permissions  PermissionAnswerer
 	baseURL      string
 	// workspaceMCPURL is the mcpUrl each workspace is answered with.
 	workspaceMCPURL string
@@ -341,9 +342,11 @@ type RespondToTaskParams struct {
 	WorkspaceID string `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
 	TaskID      string `json:"taskId" jsonschema:"The task's ID (base62)."`
 	// Must match crud.ValidTaskResponseActions. `reject`, not `deny`.
-	Action  string `json:"action" jsonschema:"enum: allow, allow_all, reject, text"`
-	Text    string `json:"text,omitempty" jsonschema:"With action text, the reply to post."`
-	Verbose bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
+	Action string `json:"action" jsonschema:"enum: allow, allow_all, reject, text"`
+	Text   string `json:"text,omitempty" jsonschema:"The message to post: the reply itself with action text, optional with the others."`
+	// MessageID names the request's card: an agent may use a request id again.
+	MessageID string `json:"messageId,omitempty" jsonschema:"The permission request to answer: the id (base62) of its message in get. Needed when more than one waits."`
+	Verbose   bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
 
 type ReplyToTaskParams struct {
@@ -824,6 +827,15 @@ func (s *WorkspaceServer) handleTaskMessages(ctx context.Context, req *mcp.CallT
 
 func (s *WorkspaceServer) handleRespondToTask(ctx context.Context, req *mcp.CallToolRequest, args RespondToTaskParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "respondToTask", parseID(args.WorkspaceID))
+	if args.Action == "allow" || args.Action == "allow_all" || args.Action == "reject" {
+		if t, answered, err := s.answerPermission(ctx, args); err != nil {
+			return errorResponse(err), nil, nil
+		} else if answered {
+			return taskChanged(args.Verbose, t, 0, func() []byte {
+				return apiMapper.FromRespondToTaskResponseEntityToHTTPResponse(&entity.RespondToTaskResponse{Task: t})
+			}), nil, nil
+		}
+	}
 	userID := getUserID(ctx)
 	res, err := s.crud.RespondToTask(ctx, entity.RespondToTaskRequest{
 		UserID:       userID,

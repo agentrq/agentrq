@@ -65,7 +65,8 @@ them only when the tool list has them.
    `completed` and `rejected`; `cron` is set by the server for scheduled tasks. There is
    no failure status: explain what went wrong in the thread and leave the task `blocked`.
 6. **Answer permission requests** with `task.respond`, whose payload's `action` is `allow`,
-   `allow_all`, `reject`, or `text` to reply without deciding.
+   `allow_all`, `reject`, or `text` to reply without deciding. When several wait, name one
+   with `messageId`, its message's id in `task.get`.
 7. **Ask before anything irreversible.** `task.delete`, `events.delete`, `workflows.delete`
    and the other deletes cannot be undone; to stop a scheduled task but keep its history,
    set it to `rejected` instead.
