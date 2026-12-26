@@ -242,6 +242,7 @@ func TestOpenAPIContract(t *testing.T) {
 	// server has: whatever it answers must be documented.
 	// Slack never authorized: a conflict with the account's state.
 	c.Expect(http.StatusConflict, http.MethodPut, "/workspaces/"+ws+"/slack", map[string]any{"channelId": "C123", "channelName": "contract"})
+	c.Expect(http.StatusUnprocessableEntity, http.MethodPost, "/workspaces/"+ws+"/slack", map[string]any{"code": "c", "state": "not-one-of-ours"})
 	c.Call(http.MethodDelete, "/workspaces/"+ws+"/slack", nil)
 	c.Call(http.MethodPut, "/workspaces/"+ws+"/git-sync", map[string]any{"provider": "github", "repo": "acme/contract"})
 	c.Call(http.MethodDelete, "/workspaces/"+ws+"/git-sync", nil)

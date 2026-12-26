@@ -76,12 +76,26 @@ never opened a push stream: a ping cannot reach that client at all, and a
 client that only POSTs (Antigravity) took the 404 as final. Such a session
 goes after 24 h with no request, the longest idle first past 100 a workspace.
 
+An agent that comes back while a permission verdict is on its way, by a re-send
+or a reopened stream, waits for it (`awaitVerdict`) and gets it if it failed.
+Without the wait it finds nothing held yet, and is never answered.
+A stream that drops takes nothing more, even while `streamOpened` still runs
+(`serveGET` releases it at once), and its wait ends: a second stream is refused
+until the first has returned.
+
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's
 fetch (Claude Code) at five minutes and by proxies sooner. A call that named a
 `progressToken` gets a `notifications/progress` instead: Claude Code also
 aborts a call with no response or progress for five minutes, and a comment is
 neither.
+
+Each 64 KiB written to a stream has a minute (`streamWriteTimeout`), or a client
+that stops reading holds every later message to it. Over HTTP/2 the same minute
+then goes for the connection (`stallConn`), as a stuck socket holds the stream's
+reset too: it is closed once nothing gets out, never for being slow, and one
+that carries no agent's stream has no limit, so a paused download goes on. A
+`ResponseWriter` wrapper must pass on `SetWriteDeadline` and `FlushError`.
 
 coremcp is stateless and does serve 2026-07-28 — it pushes nothing, so it has
 no stream to lose. The two servers differ on purpose; see

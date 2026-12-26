@@ -811,7 +811,7 @@ export async function sendPermissionVerdict(workspaceId, taskId, requestId, beha
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ requestId, behavior })
   });
-  if (!res.ok) throw new Error('Failed to send verdict');
+  if (!res.ok) throw await refusal(res, 'Failed to send verdict');
   return res;
 }
 
@@ -1010,6 +1010,19 @@ export async function setWorkspaceSlackChannel(id, channelId, channelName) {
   });
   if (!res.ok) throw await responseError(res, 'Failed to set workspace Slack channel');
   return res.json();
+}
+
+// Finishes a connect with what Slack sent back to /slack/callback.
+export async function connectSlack(id, code, state) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${encodeURIComponent(id)}/slack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, state }),
+  });
+  if (!res.ok) {
+    throw Object.assign(await refusal(res, 'Slack did not finish the connection. Choose Add to Slack to try again.'), { status: res.status });
+  }
+  return true;
 }
 
 export async function removeWorkspaceSlackChannel(id) {

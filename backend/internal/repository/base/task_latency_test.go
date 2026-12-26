@@ -317,8 +317,8 @@ func TestTaskLatency_ReadFailures(t *testing.T) {
 	repo := New(&mockDB{db: db})
 	ctx := context.Background()
 	failOn(t, db, "query", "task_latencies")
-	failOn(t, db, "row", hourlyTaskLatencies)
-	failOn(t, db, "row", dailyTaskLatencies)
+	failOn(t, db, "query", hourlyTaskLatencies)
+	failOn(t, db, "query", dailyTaskLatencies)
 	failOn(t, db, "query", "telemetry_aggregations")
 
 	for name, err := range map[string]error{

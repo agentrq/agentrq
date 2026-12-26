@@ -20,6 +20,16 @@ type DBConn interface {
 	Close(ctx context.Context)
 }
 
+// GormConfig is how every database is opened.
+//
+// QueryFields has a read name its columns instead of SELECT *. With *, an
+// upgrade that adds a column fails the next such read on every open Postgres
+// connection of an instance still on the old build ("cached plan must not
+// change result type"), a transaction's reads among them.
+func GormConfig() *gorm.Config {
+	return &gorm.Config{TranslateError: true, Logger: Logger, QueryFields: true}
+}
+
 // closePoll is how often CloseAndWait looks for connections still open.
 const closePoll = 10 * time.Millisecond
 

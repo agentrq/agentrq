@@ -90,10 +90,23 @@ type handler struct {
 	addOns AddOns
 }
 
+// isLocalOrigin reports whether origin is a page on this machine: http or
+// https at localhost or 127.0.0.1, on any port. [::1] is not one, as the
+// server does not answer there by default either (hosts.Classify).
+func isLocalOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	host := u.Hostname()
+	return host == "localhost" || host == "127.0.0.1"
+}
+
 func corsWrapper(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-		if origin != "" && (strings.HasPrefix(origin, "http://localhost") || strings.HasPrefix(origin, "http://127.0.0.1") || strings.HasPrefix(origin, "https://localhost") || strings.HasPrefix(origin, "https://127.0.0.1")) {
+		// The answer names the origin, so a cache keeps one for each.
+		w.Header().Add("Vary", "Origin")
+		if origin := r.Header.Get("Origin"); isLocalOrigin(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 		} else {

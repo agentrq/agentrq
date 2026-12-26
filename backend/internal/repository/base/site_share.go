@@ -151,7 +151,7 @@ func endForOthers(tx *gorm.DB, s model.SiteShare, browserID string) error {
 func (r *repository) DeleteSiteShare(ctx context.Context, by model.SiteBrowser, origin string) (bool, error) {
 	var ended []model.SiteShare
 	err := r.asLatest(ctx, by, func(tx *gorm.DB) error {
-		err := tx.Clauses(clause.Returning{}).Where("user_id = ? AND origin = ? AND (browser_id = ? OR holders LIKE ?)",
+		err := tx.Clauses(returning(tx, &model.SiteShare{})).Where("user_id = ? AND origin = ? AND (browser_id = ? OR holders LIKE ?)",
 			by.UserID, origin, by.BrowserID, "%,"+by.BrowserID+",%").Delete(&ended).Error
 		if err != nil {
 			return err

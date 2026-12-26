@@ -6,6 +6,7 @@ package agenttask
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // hearing is the env with the add-ons hearing its messages.
@@ -65,17 +67,17 @@ func TestTheAddOnsHearTheAgentsMessages(t *testing.T) {
 	// one of another task's message, is not heard.
 	e, heard = hearing(t)
 	stored := model.Message{ID: 555, TaskID: 101, Sender: "agent", ByWorkspaceID: memParent, AgentID: 4, Text: "card", Metadata: datatypes.JSON(`{"type":"a2ui","surfaceId":"s"}`)}
-	e.repo.EXPECT().SystemGetMessage(gomock.Any(), int64(555)).Return(stored, nil).Times(3)
-	e.repo.EXPECT().UpdateMessageMetadata(gomock.Any(), gomock.Any(), int64(555), gomock.Any()).Return(nil).Times(3)
-	e.repo.EXPECT().GetTask(gomock.Any(), memParent, gomock.Any(), memUser).Return(row, nil).Times(3)
+	e.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(101), int64(555), gomock.Any()).DoAndReturn(merges(stored, new(string))).Times(2)
+	e.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(102), int64(555), gomock.Any()).Return(model.Message{}, base.ErrNotFound)
+	e.repo.EXPECT().GetTask(gomock.Any(), memParent, int64(101), memUser).Return(row, nil).Times(2)
 	if err := e.c.UpdateMessageMetadata(ctx, 101, 555, map[string]any{"type": "a2ui", "surfaceId": "s", "messages": []int{1}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.c.UpdateMessageMetadata(ctx, 101, 555, map[string]any{"sessionEnded": true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.c.UpdateMessageMetadata(ctx, 102, 555, map[string]any{"type": "a2ui"}); err != nil {
-		t.Fatal(err)
+	if err := e.c.UpdateMessageMetadata(ctx, 102, 555, map[string]any{"type": "a2ui"}); !errors.Is(err, base.ErrNotFound) {
+		t.Fatalf("another task's message: %v", err)
 	}
 	want = addon.Message{ID: 555, TaskID: 101, UserID: memUser, WorkspaceID: memParent, Sender: "agent", ByWorkspaceID: memParent, AgentID: 4}
 	if len(*heard) != 1 || string((*heard)[0].Card) != `{"messages":[1],"surfaceId":"s","type":"a2ui"}` {

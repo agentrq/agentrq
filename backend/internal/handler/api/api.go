@@ -428,7 +428,7 @@ func (h *handler) cookieHostInDomain(c fiber.Ctx) bool {
 		host = host[:col]
 	}
 	domain := strings.ToLower(h.domain)
-	return host == domain || strings.HasSuffix(host, "."+domain) || strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.0.0.1")
+	return host == domain || strings.HasSuffix(host, "."+domain) || host == "localhost" || host == "127.0.0.1"
 }
 
 // issueSession sets both halves of a session.
@@ -861,6 +861,7 @@ func (h *handler) registerWorkspaceRoutes() error {
 	h.registerSkillRoutes(r)
 	h.registerGitSyncRoutes(r)
 	r.Put("/:id/slack", h.setWorkspaceSlackChannel()).Name("workspace_slack:update")
+	r.Post("/:id/slack", h.connectWorkspaceSlack()).Name("workspace_slack:update")
 	r.Delete("/:id/slack", h.removeWorkspaceSlackChannel()).Name("workspace_slack:delete")
 	r.Post("/:id/agent/model", h.setAgentModel()).Name("workspace_agent_model:update")
 	r.Post("/:id/agent/effort", h.setAgentEffort()).Name("workspace_agent_effort:update")
@@ -1094,7 +1095,7 @@ func (h *handler) createWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, c.Locals("user_id").(string))
 
 		c.Status(http.StatusCreated)
 		return c.Send(mapper.FromCreateWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
@@ -1128,7 +1129,7 @@ func (h *handler) getWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, c.Locals("user_id").(string))
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromGetWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
@@ -1185,7 +1186,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 			rs.Workspaces[i].AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspaces[i].ID))
 			rs.Workspaces[i].AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspaces[i].ID))
 			rs.Workspaces[i].Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspaces[i].ID))
-			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i])
+			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i], c.Locals("user_id").(string))
 		}
 
 		c.Status(http.StatusOK)
@@ -1296,7 +1297,7 @@ func (h *handler) forkWorkspace() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, c.Locals("user_id").(string))
 		c.Status(http.StatusCreated)
 		return c.Send(mapper.FromForkWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
 	}
@@ -1394,7 +1395,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rq.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rq.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rq.Workspace.ID))
-		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
+		h.enrichWorkspaceSlack(ctx, &rs.Workspace, c.Locals("user_id").(string))
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromUpdateWorkspaceResponseEntityToHTTPResponse(&rs.Workspace, h.mcpURL()))
@@ -1697,6 +1698,31 @@ func (h *handler) setWorkspaceSlackChannel() fiber.Handler {
 	}
 }
 
+// connectWorkspaceSlack finishes connecting Slack. Slack returns the person to
+// the web app, which posts what it sent with the session cookie, so a connect is
+// finished by the account it is for.
+func (h *handler) connectWorkspaceSlack() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToConnectSlackRequestEntity(c)
+		if rq == nil {
+			return c.Status(http.StatusUnprocessableEntity).Send(_invalidPayload)
+		}
+		rq.UserID = c.Locals("user_id").(string)
+		if h.slackCtrl == nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "Slack integration is not enabled"})
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+		if err := h.slackCtrl.ConnectWorkspace(ctx, *rq); err != nil {
+			zlog.Error().Err(err).Int64("workspace_id", rq.WorkspaceID).Msg("Failed to connect Slack")
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			return c.Status(status).Send(e)
+		}
+		return c.JSON(fiber.Map{"status": "success"})
+	}
+}
+
 func (h *handler) removeWorkspaceSlackChannel() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
@@ -1728,11 +1754,13 @@ func (h *handler) removeWorkspaceSlackChannel() fiber.Handler {
 	}
 }
 
-func (h *handler) enrichWorkspaceSlack(ctx context.Context, ws *entity.Workspace) {
+// enrichWorkspaceSlack adds what the workspace's Slack tab shows, with the link
+// userID connects it with.
+func (h *handler) enrichWorkspaceSlack(ctx context.Context, ws *entity.Workspace, userID string) {
 	if h.slackCtrl == nil || ws == nil {
 		return
 	}
-	cfg, err := h.slackCtrl.GetWorkspaceSlackConfig(ctx, ws.ID)
+	cfg, err := h.slackCtrl.GetWorkspaceSlackConfig(ctx, ws.ID, userID)
 	if err == nil && cfg != nil {
 		ws.Slack = cfg
 	}

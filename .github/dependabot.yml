@@ -1,0 +1,11 @@
+# The workflows pin every action to a commit (see action-pins.yml); this moves
+# the pins, and the version beside each, in one pull request a week.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

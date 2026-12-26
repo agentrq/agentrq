@@ -1086,6 +1086,10 @@ func (h *handler) sendPermissionVerdict() fiber.Handler {
 			if errors.Is(err, mcpctrl.ErrBadDecider) || errors.Is(err, mcpctrl.ErrExtensionCannotRemember) {
 				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 			}
+			if errors.Is(err, mcpctrl.ErrVerdictHeld) {
+				c.Set(_headerContentType, _mimeJSON)
+				return c.Status(http.StatusConflict).Send(mapper.FromMessageToHTTPResponse(err.Error(), http.StatusConflict))
+			}
 			zlog.Error().Err(err).Msg("Failed to send permission verdict")
 			c.Set(_headerContentType, _mimeJSON)
 			e, status := mapper.FromErrorToHTTPResponse(err)

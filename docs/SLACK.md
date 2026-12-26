@@ -96,8 +96,8 @@ Restart your backend server (`make dev`) to load the new settings.
 1. Open the AgentRQ web UI.
 2. Select your workspace and navigate to the **Settings** tab.
 3. Click the **Slack** sub-tab.
-4. Click **Link Slack Channel** (this initiates the OAuth2 v2 flow).
-5. Review the requested permissions in Slack and authorize the app.
+4. Click **Add to Slack**.
+5. Review the requested permissions in Slack and authorize the app, within 15 minutes. If the browser you return in is not signed in to AgentRQ, as when you start in the desktop app, sign in there with the same account and the connection finishes.
 6. Upon redirect, associate your workspace with a private Slack channel. **Each AgentRQ workspace maps to exactly one private channel** to guarantee strict data separation between your projects:
    - **Automatic Provisioning (Recommended)**: If left blank, the app automatically creates a secure private channel named `agentrq-<workspace-name>` and invites the installer.
    - **Manual Provisioning**: Enter your preferred Slack Channel ID and Name manually in the input fields. A channel another account has already linked in the same Slack workspace is refused.

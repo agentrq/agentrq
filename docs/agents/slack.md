@@ -27,8 +27,19 @@
 - **Two accounts on one channel in one team: `/t` makes no task**, and says so,
   unless the channel was made for one of them (`AutoCreated`), whose it stays
   while that workspace is archived. Nothing else says which one is meant.
+- **A request id may hold colons** (a native agent's is
+  `acp1:<link>:<session>:<call>`): a button's fields before it are read from the
+  left, the answer after it from the right. Posted buttons outlive an update.
 - **`slackctrl.Accounts` and the controller pick a command's link with the same
   `commandLink`**, or a cluster runs it on the wrong owner.
 - **`channel_not_found` deletes the link only when it is the link's own
   channel** (`DeleteSlackWorkspaceLinkTo`): a moved task still posts to its old
   thread, which the new workspace's team may not have.
+- **A connect is bound to the signed-in account, not to a browser's cookie.**
+  The desktop app opens Slack in the real browser, which has another cookie
+  jar: a cookie would stop everybody who starts there. So `/slack/oauth/callback`
+  only goes on to the web app's `/slack/callback`, which posts with the session
+  and can sign the person in first (`meta.resume`).
+- **Check a connect's state before spending it**: its account and workspace
+  first, then `RedeemOAuthCode`, then Slack. Spent first, a stranger opening
+  the link would use up the person's own.

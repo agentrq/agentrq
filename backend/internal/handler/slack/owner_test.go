@@ -274,8 +274,8 @@ func TestOwnerUnsignedUnreadableAndFailed(t *testing.T) {
 }
 
 // Only the signed POST routes are guarded: another method reaches the
-// handler as it is, and the OAuth callback, which carries the person's
-// session, is never wrapped.
+// handler as it is, and the OAuth callback, a person's
+// browser on its way to the web app, is never wrapped.
 func TestOwnerGuardsOnlySignedPosts(t *testing.T) {
 	f := newOwnerFixture(false)
 	if rr := f.serve(httptest.NewRequest(http.MethodGet, PathEvents, nil)); rr.Code != http.StatusMethodNotAllowed {

@@ -199,13 +199,16 @@ func (c *controller) gitlabToken(ctx context.Context, uid int64) string {
 	if err != nil {
 		// GitLab spends a refresh token once: another import may have
 		// renewed it a moment ago, and stored what it got.
-		if now, rerr := c.repository.GetGitLabConnection(ctx, uid); rerr == nil && !c.holdsRefresh(now, refresh) {
+		now, rerr := c.repository.GetGitLabConnection(ctx, uid)
+		if rerr == nil && !c.holdsRefresh(now, refresh) {
 			return c.openGitLabAccess(now)
 		}
-		if errors.Is(err, gitlabapp.ErrRevoked) {
+		// Deleted only when read to hold the spent token still: unread, it
+		// may be the one that renewal stored.
+		if errors.Is(err, gitlabapp.ErrRevoked) && rerr == nil {
 			_ = c.repository.DeleteGitLabConnection(ctx, uid)
 		} else {
-			zlog.Warn().Err(err).Msg("[skills] renew GitLab connection")
+			zlog.Warn().Err(err).AnErr("readError", rerr).Msg("[skills] renew GitLab connection")
 		}
 		return ""
 	}

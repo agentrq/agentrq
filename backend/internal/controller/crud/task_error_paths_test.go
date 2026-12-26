@@ -392,6 +392,29 @@ func TestDeleteTask_Failures(t *testing.T) {
 		_, err := e.controller.DeleteTask(context.Background(), req)
 		wantErrIs(t, "DeleteTask", err, errDBDown)
 	})
+	// The docs' counts wait for their next save, and the task is still deleted.
+	t.Run("docs unread", func(t *testing.T) {
+		e := newTestController(t)
+		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+		e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1}, nil)
+		e.repo.EXPECT().ListPanoDocIDsOfTask(gomock.Any(), testUserID, int64(10)).Return(nil, errDBDown)
+		e.repo.EXPECT().DeleteTask(gomock.Any(), int64(1), int64(10), testUserID).Return(nil)
+		if _, err := e.controller.DeleteTask(context.Background(), req); err != nil {
+			t.Errorf("DeleteTask: %v", err)
+		}
+	})
+}
+
+// A workspace whose files could not be listed is not deleted: its files would
+// stay in storage with nothing naming them.
+func TestDeleteWorkspace_AttachmentsUnread(t *testing.T) {
+	e := newTestController(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().CountForks(gomock.Any(), int64(1), testUserID).Return(int64(0), nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), int64(1)).Return(nil, errDBDown)
+
+	err := e.controller.DeleteWorkspace(context.Background(), entity.DeleteWorkspaceRequest{ID: 1, UserID: testUserIDStr})
+	wantErrIs(t, "DeleteWorkspace", err, errDBDown)
 }
 
 func TestUpdateMessageMetadata_Failures(t *testing.T) {
