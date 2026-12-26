@@ -594,12 +594,30 @@ func TestAPersonKeptOutLosesTheirSession(t *testing.T) {
 	if got := post(b, "/refresh"); got != http.StatusUnauthorized {
 		t.Errorf("a refresh after it: %d", got)
 	}
+}
 
-	// Another site's form sends no cookies, and must not remove them either.
-	res, err := s.Browser().Post(Origin+"/api/v1/auth/logout", "application/x-www-form-urlencoded", nil)
-	s.must(err)
-	if res.StatusCode != http.StatusForbidden || res.Header.Get("Set-Cookie") != "" {
-		t.Errorf("signed out by another site: %d %v", res.StatusCode, res.Header)
+// Another site's form sends none of the session's cookies, and must not remove
+// them either.
+func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
+	for name, s := range map[string]func(t *testing.T) *Server{
+		"the server signs in": func(t *testing.T) *Server { return Start(t, Options{}) },
+		"an add-on signs in":  func(t *testing.T) *Server { return (&signer{}).start(t, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := s(t).Browser()
+			for _, path := range []string{"/auth/refresh", "/auth/logout"} {
+				for _, form := range []string{"application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "text/plain"} {
+					res, err := b.Post(Origin+"/api/v1"+path, form, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body(t, res, nil)
+					if res.StatusCode < 400 || res.Header.Get("Set-Cookie") != "" {
+						t.Errorf("%s from a %s form: %d %v", path, form, res.StatusCode, res.Header)
+					}
+				}
+			}
+		})
 	}
 }
 

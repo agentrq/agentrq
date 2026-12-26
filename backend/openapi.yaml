@@ -334,6 +334,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: The request has a content type, as another site's form does; send none.
         '503':
           description: The add-on that signs people in did not answer. The session is kept; try again.
           content:

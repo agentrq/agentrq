@@ -354,7 +354,7 @@ func (h *handler) registerPublicAuthRoutes() {
 	// Public on purpose: the whole point is that the access token has expired,
 	// so this route cannot sit behind the middleware that checks it. It
 	// authenticates with the refresh cookie instead.
-	r.Post("/refresh", h.refreshSession())
+	r.Post("/refresh", refuseForms, h.refreshSession())
 	if h.addOnAuthn != nil {
 		h.registerAddOnAuthRoutes(r)
 		return
@@ -485,6 +485,17 @@ func (h *handler) clearSession(c fiber.Ctx) {
 	expired := time.Now().Add(-1 * time.Hour)
 	h.setSession(c, _accessCookie, "", expired, "/")
 	h.setSession(c, _refreshCookie, "", expired, h.refreshCookiePath())
+}
+
+// refuseForms goes before a public route that removes the session's cookies:
+// another site's form carries none of them, and would sign the person out. A
+// form always names its content type and the app's own request has none;
+// Sec-Fetch-Site is not sent over plain HTTP.
+func refuseForms(c fiber.Ctx) error {
+	if c.Get(fiber.HeaderContentType) != "" {
+		return c.SendStatus(fiber.StatusForbidden)
+	}
+	return c.Next()
 }
 
 // refreshSession answers the web app's refresh of its session.
