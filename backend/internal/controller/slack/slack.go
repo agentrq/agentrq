@@ -36,7 +36,7 @@ import (
 // MCPManager is a minimal interface so the Slack controller can dispatch
 // permission verdicts and channel notifications without importing the full mcp.Manager.
 type MCPManager interface {
-	SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, taskID int64, requestID, behavior string) error
+	SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, v entity.PermissionVerdict) error
 	SendChannelNotification(ctx context.Context, workspaceID int64, userID string, taskID int64, content string, attachments ...entity.Attachment)
 	AgentTaskBody(ctx context.Context, workspaceID int64, userID string, taskID, agentNoteID int64, body string) string
 }
@@ -917,7 +917,6 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 	workspaceID62, taskID62, requestID, behavior := parts[1], parts[2], parts[3], action.ActionID[last+1:]
 	workspaceID := monoflake.IDFromBase62(workspaceID62).Int64()
 	taskID := monoflake.IDFromBase62(taskID62).Int64()
-	_ = taskID // used for context; MCP verdict is by requestID
 
 	if workspaceID == 0 {
 		return fmt.Errorf("slack: invalid workspaceID in action_id")
@@ -938,40 +937,10 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 		return fmt.Errorf("slack: MCP manager not available")
 	}
 
-	// Try to find the permission request message and save the slack decision flag in its metadata first,
-	// so that OnMessageUpdated can skip overwriting the slack-initiated UI update.
-	messages, listErr := c.repo.ListMessages(ctx, taskID)
-	if listErr == nil {
-		// Newest first: a native agent's request id comes back when it asks again
-		// for a call already answered, and the card waiting is the last one.
-		for _, m := range slices.Backward(messages) {
-			var metadata map[string]any
-			if len(m.Metadata) > 0 {
-				_ = json.Unmarshal(m.Metadata, &metadata)
-			}
-			if metadata != nil && metadata["type"] == "permission_request" {
-				reqID, _ := metadata["request_id"].(string)
-				if reqID == "" {
-					reqID, _ = metadata["requestId"].(string)
-				}
-				if reqID == requestID {
-					if _, err := c.repo.MergeMessageMetadata(ctx, taskID, m.ID, func(card map[string]any) error {
-						card["decided_in_slack"] = true
-						card["slack_user_id"] = action.UserID
-						card["slack_user_name"] = action.UserName
-						return nil
-					}); err != nil {
-						zlog.Error().Err(err).Int64("messageID", m.ID).Msg("[slack] failed to mark the decision on the message")
-					}
-					break
-				}
-			}
-		}
-	} else {
-		zlog.Error().Err(listErr).Int64("taskID", taskID).Msg("[slack] failed to list messages: the decision is not marked")
-	}
-
-	if err := c.mcp.SendPermissionVerdict(ctx, workspaceID, ownerID, taskID, requestID, behavior); err != nil {
+	if err := c.mcp.SendPermissionVerdict(ctx, workspaceID, ownerID, entity.PermissionVerdict{
+		TaskID: taskID, RequestID: requestID, Behavior: behavior,
+		SlackUserID: action.UserID, SlackUserName: action.UserName,
+	}); err != nil {
 		errMsg := err.Error()
 		var updateErr error
 		if strings.Contains(errMsg, "expired") {

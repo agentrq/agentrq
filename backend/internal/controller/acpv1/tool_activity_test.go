@@ -110,7 +110,7 @@ func TestToolActivity(t *testing.T) {
 		if got := rec.streamed(); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 			t.Fatalf("streamed %+v, want %+v with the card", got, want)
 		}
-		l.DeliverVerdict(ctx, p.RequestID, "allow")
+		l.DeliverVerdict(ctx, p, "allow")
 		a.answerTo(5)
 		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"completed","rawOutput":"written"}`)
 		a.sync(l)

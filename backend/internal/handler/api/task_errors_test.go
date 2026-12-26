@@ -542,7 +542,7 @@ type verdictServer struct {
 	err error
 }
 
-func (v verdictServer) SendPermissionVerdictFrom(ctx context.Context, taskID int64, requestID, behavior, decidedBy string) error {
+func (v verdictServer) SendPermissionVerdict(context.Context, entity.PermissionVerdict) error {
 	return v.err
 }
 
@@ -564,6 +564,11 @@ func TestSendPermissionVerdict_ErrorPaths(t *testing.T) {
 			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrExtensionCannotRemember}, http.StatusBadRequest},
 		{"an agent that takes nothing now", `{"requestId":"r1","behavior":"allow"}`,
 			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrVerdictHeld}, http.StatusConflict},
+		{"an id more than one card has", `{"requestId":"r1","behavior":"allow"}`,
+			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrAnswerOnCard}, http.StatusConflict},
+		{"a task that is no longer here", `{"requestId":"r1","behavior":"allow"}`,
+			verdictServer{&fakeWorkspaceServer{}, mcpctrl.ErrAnswerElsewhere}, http.StatusConflict},
+		{"a card named by no id", `{"messageId":"?","requestId":"r1","behavior":"allow"}`, &fakeWorkspaceServer{}, http.StatusBadRequest},
 		{"any other failure", `{"requestId":"r1","behavior":"allow"}`,
 			verdictServer{&fakeWorkspaceServer{}, errPathDBDown}, http.StatusInternalServerError},
 		{"a verdict delivered", `{"requestId":"r1","behavior":"allow"}`, &fakeWorkspaceServer{}, http.StatusOK},
@@ -578,10 +583,29 @@ func TestSendPermissionVerdict_ErrorPaths(t *testing.T) {
 			if resp.StatusCode != tc.want {
 				t.Fatalf("status = %d, want %d (body %s)", resp.StatusCode, tc.want, body)
 			}
-			if tc.want == http.StatusConflict && !strings.Contains(body, `"message":"`+mcpctrl.ErrVerdictHeld.Error()) {
+			v, _ := tc.server.(verdictServer)
+			if tc.want == http.StatusConflict && !strings.Contains(body, `"message":"`+v.err.Error()) {
 				t.Errorf("the person is not told what became of the answer: %s", body)
 			}
 		})
+	}
+}
+
+// An answer reaches the workspace's server with the card it names; one from
+// before cards were named, without.
+func TestSendPermissionVerdict_NamesTheCard(t *testing.T) {
+	task := monoflake.IDFromBase62(errPathTask).Int64()
+	for body, want := range map[string]entity.PermissionVerdict{
+		`{"messageId":"` + monoflake.ID(77).String() + `","requestId":"r1","behavior":"allow","decidedBy":"guardrail"}`: {
+			TaskID: task, CardID: 77, RequestID: "r1", Behavior: "allow", DecidedBy: "guardrail"},
+		`{"requestId":"r1","behavior":"deny"}`: {TaskID: task, RequestID: "r1", Behavior: "deny"},
+	} {
+		srv := &fakeWorkspaceServer{}
+		app := errPathTaskApp(&handler{crud: &errPathCrud{access: true}, mcpManager: &fakeMCPManager{server: srv}})
+		resp, out := errPathDo(t, app, http.MethodPost, "/workspaces/"+errPathWorkspace+"/tasks/"+errPathTask+"/permission", body)
+		if resp.StatusCode != http.StatusOK || srv.verdict != want {
+			t.Errorf("%s: status %d (%s), verdict %+v, want %+v", body, resp.StatusCode, out, srv.verdict, want)
+		}
 	}
 }
 

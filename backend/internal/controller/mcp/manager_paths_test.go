@@ -19,7 +19,7 @@ import (
 func TestManager_SendPermissionVerdict(t *testing.T) {
 	t.Run("a server that cannot be built", func(t *testing.T) {
 		m := NewManager(func(int64, string) *WorkspaceServer { return nil })
-		err := m.SendPermissionVerdict(context.Background(), 1, "user", 7, "req-1", "allow")
+		err := m.SendPermissionVerdict(context.Background(), 1, "user", byID(7, "req-1", "allow"))
 		if err == nil || !strings.Contains(err.Error(), "workspace server 1 not found") {
 			t.Fatalf("err = %v, want workspace server 1 not found", err)
 		}
@@ -30,7 +30,7 @@ func TestManager_SendPermissionVerdict(t *testing.T) {
 		ps := permissionServer(t, &replies)
 		m := NewManager(func(int64, string) *WorkspaceServer { return ps })
 
-		err := m.SendPermissionVerdict(context.Background(), 1, "user", 7, "req-unknown", "allow")
+		err := m.SendPermissionVerdict(context.Background(), 1, "user", byID(7, "req-unknown", "allow"))
 		if err == nil || !strings.Contains(err.Error(), "unknown request ID") {
 			t.Fatalf("err = %v, want the server's own unknown request ID", err)
 		}

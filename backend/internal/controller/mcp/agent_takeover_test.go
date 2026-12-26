@@ -224,7 +224,7 @@ func TestTakenRequest(t *testing.T) {
 		if n := len(m.postedMessages()); n != 0 {
 			t.Fatalf("%d more cards were posted", n)
 		}
-		if err := m.ps.SendPermissionVerdict(ctx, 42, id, "allow"); err != nil {
+		if err := m.ps.SendPermissionVerdict(ctx, byID(42, id, "allow")); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(link.verdicts, []string{id + "=allow"}) || !slices.Equal(m.statuses, []string{"7|allowed"}) || m.card(t, 5)["status"] != "allow" {
@@ -236,7 +236,7 @@ func TestTakenRequest(t *testing.T) {
 		for behavior, want := range map[string]string{"allow": "allow", "allow_always": "allow", "deny": "deny"} {
 			m := newMoving(t)
 			m.says(5, 1, "agent", lsCard)
-			if err := m.ps.SendPermissionVerdict(ctx, 42, "acp1:old:s1:c1", behavior); err != nil {
+			if err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:old:s1:c1", behavior)); err != nil {
 				t.Fatalf("%s: %v", behavior, err)
 			}
 			if _, got := m.ps.TakenRequest(ctx, "acp1:new", m.turn, "s1:c1", lsCall, func(string) {}); got != want {
@@ -274,11 +274,11 @@ func TestTakenRequest(t *testing.T) {
 		m := newMoving(t)
 		m.says(5, 1, "agent", lsCard)
 		m.store.running = nil
-		if err := m.ps.SendPermissionVerdict(ctx, 42, "acp1:old:s1:c1", "allow"); err == nil {
+		if err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:old:s1:c1", "allow")); err == nil {
 			t.Error("an answer nobody will read was accepted")
 		}
 		m.store.running, m.readErr = &m.turn, errNoDatabase
-		if err := m.ps.SendPermissionVerdict(ctx, 42, "acp1:old:s1:c1", "allow"); err == nil {
+		if err := m.ps.SendPermissionVerdict(ctx, byID(42, "acp1:old:s1:c1", "allow")); err == nil {
 			t.Error("an answer to a card that cannot be read was accepted")
 		}
 	})

@@ -271,7 +271,7 @@ func TestACommandAskedWhileTheHumanHadTheTaskStaysAsked(t *testing.T) {
 		},
 		"asked meanwhile, over a link": func(t *testing.T, b *taskBoard) {
 			b.task(taskA).Assignee = "human"
-			b.ps.relayPermissionRequest(ctx, "sess-agent", agentlink.PermissionRequest{RequestID: "req-1", ToolName: "Bash"})
+			b.ps.relayPermissionRequest(ctx, "sess-agent", agentlink.PermissionRequest{RequestID: "req-1", ToolName: "Bash"}, clientIdentity{})
 		},
 		"asked before": func(t *testing.T, b *taskBoard) {
 			b.task(taskA).AllowAllCommands = false
@@ -307,13 +307,16 @@ func TestACommandAskedWhileTheHumanHadTheTaskStaysAsked(t *testing.T) {
 	}
 }
 
-// A server started since knows no request: the card says whose it is.
+// A server started since knows no request: the card says whose it is, and goes
+// on as the request's one card.
 func TestACommandAskedAgainAfterARestartStaysAsked(t *testing.T) {
 	ctx := context.Background()
 	named := agentlink.PermissionRequest{RequestID: "req-1", ToolName: "Bash", TaskID: monoflake.ID(taskA).String()}
 	for name, ask := range map[string]func(*testing.T, *taskBoard){
 		"a notification": func(t *testing.T, b *taskBoard) { relayThroughMiddleware(t, b.ps, middlewareRequest(b.ss, named)) },
-		"a link":         func(_ *testing.T, b *taskBoard) { b.ps.relayPermissionRequest(ctx, "sess-agent", named) },
+		"a link": func(_ *testing.T, b *taskBoard) {
+			b.ps.relayPermissionRequest(ctx, "sess-agent", named, clientIdentity{})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newTaskBoard(t, allowingAll(agentTask(taskA, "ongoing")))
@@ -323,7 +326,12 @@ func TestACommandAskedAgainAfterARestartStaysAsked(t *testing.T) {
 
 			b = newTaskBoard(t, *b.task(taskA))
 			ask(t, b)
-			b.wantAsked(t, taskA)
+			if len(b.asked) != 0 {
+				t.Errorf("a second card was posted on %v", b.asked)
+			}
+			if _, card := b.ps.cardPlace(callNamed(b.ps, "req-1")); card == 0 || card != b.task(taskA).Messages[0].ID {
+				t.Errorf("the request goes on on card %d, want that of %+v", card, b.task(taskA).Messages)
+			}
 			b.ps.streamOpened(ctx, "sess-agent")
 			b.wantStillWaiting(t)
 		})

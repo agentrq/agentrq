@@ -1,0 +1,645 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/audit"
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
+)
+
+// permissionCall is one permission request, from when an agent makes it until
+// it is answered or closed. Whatever answers or closes it holds the call, never
+// its request id: an agent may use an id again.
+type permissionCall struct {
+	p agentlink.PermissionRequest
+	// busy holds a value while the call is asked, answered or closed.
+	busy chan struct{}
+
+	// Under busy.
+	row    int64                    // its tool_calls row, 0 for none
+	answer entity.PermissionVerdict // no Behavior: none yet
+	marked bool                     // its card says that answer, written here
+
+	// Under the server's callsMu.
+	taskID  int64
+	cardID  int64  // its card's message id, 0 for none
+	session string // the connection waiting for the answer
+	asks    int    // how often it was asked, the last time by session
+	// replacedAt is asks as its connection asked something else under its id.
+	replacedAt int
+	end        callEnd
+}
+
+// callEnd is how a call ended.
+type callEnd uint8
+
+const (
+	callOpen     callEnd = iota
+	callAnswered         // the connection waiting for it has the answer
+	callClosed           // stopped, withdrawn or replaced
+)
+
+// lock waits for whoever has the call; false when gone closes first. A call
+// nobody has is locked even then.
+func (c *permissionCall) lock(gone <-chan struct{}) bool {
+	select {
+	case c.busy <- struct{}{}:
+		return true
+	default:
+	}
+	select {
+	case c.busy <- struct{}{}:
+		return true
+	case <-gone:
+		return false
+	}
+}
+
+func (c *permissionCall) unlock() { <-c.busy }
+
+// verdictFor is what the agent is told: "always" is between the person and the
+// workspace's rules.
+func verdictFor(behavior string) string {
+	if behavior == "allow_always" {
+		return "allow"
+	}
+	return behavior
+}
+
+func (ps *WorkspaceServer) callsWhere(which func(*permissionCall) bool) []*permissionCall {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	var found []*permissionCall
+	for _, c := range ps.calls {
+		if which(c) {
+			found = append(found, c)
+		}
+	}
+	return found
+}
+
+// outstandingCalls are the calls a task is waiting on.
+func (ps *WorkspaceServer) outstandingCalls(taskID int64) []*permissionCall {
+	return ps.callsWhere(func(c *permissionCall) bool { return c.taskID == taskID })
+}
+
+// fileCall is the open call that p asks again, now waited on by session, or a
+// new one, locked for its caller. ask counts the times it was asked, and filed
+// says that the call is new: one read from its card was never asked here. older
+// are other calls of the session under p's id: it could not tell their answers
+// from this one's.
+func (ps *WorkspaceServer) fileCall(session string, taskID int64, p agentlink.PermissionRequest) (call *permissionCall, ask int, filed bool, older []*permissionCall) {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	for _, c := range ps.calls {
+		switch {
+		case c.p.RequestID != p.RequestID:
+		case call == nil && c.p.SameCall(p) && (taskID == 0 || c.taskID == 0 || c.taskID == taskID):
+			call = c
+		case c.session == session:
+			c.replacedAt = c.asks
+			older = append(older, c)
+		}
+	}
+	if call == nil {
+		call = &permissionCall{p: p, busy: make(chan struct{}, 1), taskID: taskID}
+		call.busy <- struct{}{}
+		ps.calls = append(ps.calls, call)
+		filed = true
+	}
+	if call.taskID == 0 {
+		call.taskID = taskID
+	}
+	call.session = session
+	call.asks++
+	return call, call.asks, filed, older
+}
+
+// waitsOn is the connection waiting for a call's answer, and how often the call
+// was asked by then.
+func (ps *WorkspaceServer) waitsOn(c *permissionCall) (session string, asks int) {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	return c.session, c.asks
+}
+
+// replaced reports whether a call's connection asked something else under its id
+// since: it would take an answer for that one's.
+func (ps *WorkspaceServer) replaced(c *permissionCall) bool {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	return c.replacedAt != 0 && c.replacedAt == c.asks
+}
+
+// cardPlace is a call's task and card, 0 for one it has not.
+func (ps *WorkspaceServer) cardPlace(c *permissionCall) (taskID, cardID int64) {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	return c.taskID, c.cardID
+}
+
+func (ps *WorkspaceServer) placeCall(c *permissionCall, taskID, cardID int64) {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	c.taskID, c.cardID = taskID, cardID
+}
+
+// awaitPosting waits for the calls that which picks and that have no card yet:
+// one may be posting it.
+func (ps *WorkspaceServer) awaitPosting(which func(*permissionCall) bool) {
+	for _, c := range ps.callsWhere(func(c *permissionCall) bool { return c.cardID == 0 && which(c) }) {
+		c.lock(nil)
+		c.unlock()
+	}
+}
+
+// endCall forgets a call, whose card must say so by now: a call this server does
+// not know is read from its card.
+func (ps *WorkspaceServer) endCall(c *permissionCall, end callEnd) {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	ps.endCallLocked(c, end)
+}
+
+func (ps *WorkspaceServer) endCallLocked(c *permissionCall, end callEnd) {
+	c.end = end
+	ps.calls = slices.DeleteFunc(ps.calls, func(o *permissionCall) bool { return o == c })
+}
+
+// endIfAnswered ends a call whose answer was given at its asks-th asking; false
+// when it was asked again since.
+func (ps *WorkspaceServer) endIfAnswered(c *permissionCall, asks int) bool {
+	ps.callsMu.Lock()
+	defer ps.callsMu.Unlock()
+	if c.asks != asks {
+		return false
+	}
+	ps.endCallLocked(c, callAnswered)
+	return true
+}
+
+// relayPermissionRequest is how an agent's permission request reaches the
+// human: the auto-allow rules, a task's allow-all, the card and the tool_calls
+// row. An MCP notification and a native link both come here.
+//
+// The same request arriving again means that the agent reconnected while it
+// waits, not that it wants to ask twice.
+func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID string, p agentlink.PermissionRequest, client clientIdentity) {
+	taskID := ps.knownTask(ctx, sessionID, p.TaskID)
+	for ps.fileAndAsk(ctx, sessionID, taskID, p, client) {
+		zlog.Info().Str("request_id", p.RequestID).Msg("a permission request was closed as it was asked again; asking anew")
+	}
+}
+
+// fileAndAsk handles one asking; true when the call it asked again was closed
+// meanwhile, and it is a new question now.
+func (ps *WorkspaceServer) fileAndAsk(ctx context.Context, sessionID string, taskID int64, p agentlink.PermissionRequest, client clientIdentity) (anew bool) {
+	call, ask, filed, older := ps.fileCall(sessionID, taskID, p)
+	for _, c := range older {
+		// Even as the connection ends: its card would stay open for good.
+		ps.closeCall(context.WithoutCancel(ctx), c)
+	}
+	if !filed {
+		zlog.Info().Str("request_id", p.RequestID).Str("session_id", sessionID).Msg("permission request asked again; its answer goes to the new session")
+		call.lock(nil)
+		ps.endIfSettled(ctx, call)
+	}
+	asked := false
+	switch _, asks := ps.waitsOn(call); {
+	case asks != ask: // asked once more since, and that one goes on
+	case call.end == callClosed:
+		anew = !ps.replaced(call)
+	case call.end != callOpen:
+	case call.answer.Behavior != "":
+		_ = ps.giveAnswer(ctx, call)
+	default:
+		asked = ps.askCall(ctx, call, client)
+	}
+	call.unlock()
+	if asked {
+		// For a switch to allow-all made on another server meanwhile.
+		ps.recheckAllowAll(ctx, call)
+	}
+	return anew
+}
+
+// askCall puts a call that has no card yet to the rules, the task's allow-all or
+// the person, and reports whether a person was asked. The caller has its lock.
+func (ps *WorkspaceServer) askCall(ctx context.Context, call *permissionCall, client clientIdentity) bool {
+	p := call.p
+	taskID, cardID := ps.cardPlace(call)
+	if cardID != 0 {
+		return false // asked already
+	}
+	sessionID, _ := ps.waitsOn(call)
+	if taskID == 0 {
+		taskID, _ = ps.guessTask(ctx, sessionID)
+		ps.placeCall(call, taskID, 0)
+	}
+	ps.autoAllowedToolsMu.RLock()
+	ruled := ps.checkAutoAllow(p.AutoAllowName(), p.InputPreview)
+	ps.autoAllowedToolsMu.RUnlock()
+	if ruled {
+		ps.allowUnasked(ctx, call, taskID, client)
+		return false
+	}
+	if taskID == 0 {
+		zlog.Warn().Str("request_id", p.RequestID).Str("session_id", sessionID).Msg("could not relay permission request: no active task")
+		return false
+	}
+	if task, err := ps.getTask(ctx, taskID); err == nil {
+		if cardID = openCard(task, p); cardID != 0 { // from before a restart
+			ps.placeCall(call, taskID, cardID)
+		}
+		if ps.allowsAll(ctx, sessionID, p, task) && !waitedForHuman(task, p.RequestID) {
+			ps.allowUnasked(ctx, call, taskID, client)
+			return false
+		}
+	}
+	zlog.Info().Str("request_id", p.RequestID).Int64("task_id", taskID).Str("session_id", sessionID).Msg("relaying permission request")
+	if call.row == 0 {
+		call.row = ps.persistToolCall(ctx, taskID, p, "pending")
+	}
+	if cardID == 0 {
+		cardID, _ = ps.reply(ctx, monoflake.ID(taskID).String(), permissionRequestMessageText(p.ToolName, p.Description), nil, map[string]any{
+			"type":         messageTypePermission,
+			"requestId":    p.RequestID,
+			"toolName":     p.ToolName,
+			"description":  p.Description,
+			"inputPreview": p.InputPreview,
+			"status":       "pending",
+		})
+		ps.placeCall(call, taskID, cardID)
+	}
+	return true
+}
+
+// openCard is the newest card of a task that still waits for an answer to p.
+func openCard(t entity.Task, p agentlink.PermissionRequest) int64 {
+	for _, m := range slices.Backward(oldestFirst(t)) {
+		if c := cardOf(m); c.Type == messageTypePermission && c.RequestID == p.RequestID && c.Status == "pending" && c.asksFor(p) {
+			return m.ID
+		}
+	}
+	return 0
+}
+
+// autoAllowDelay gives a session time to stabilize before it is answered.
+const autoAllowDelay = 100 * time.Millisecond
+
+// allowUnasked allows a call by a rule or by its task's allow-all, and tells its
+// agent a moment later. The caller has its lock.
+func (ps *WorkspaceServer) allowUnasked(ctx context.Context, call *permissionCall, taskID int64, client clientIdentity) {
+	zlog.Info().Str("request_id", call.p.RequestID).Str("tool", call.p.ToolName).Int64("task_id", taskID).Msg("auto-allowing permission request")
+	call.answer = entity.PermissionVerdict{Behavior: "allow"}
+	ps.emitTelemetry(context.Background(), ActionMCPNotification, "permission_auto_allow", client)
+	if taskID != 0 {
+		call.row = ps.persistToolCall(ctx, taskID, call.p, "auto_allowed")
+	}
+	go func() {
+		time.Sleep(autoAllowDelay)
+		call.lock(nil)
+		defer call.unlock()
+		if call.end == callOpen {
+			_ = ps.giveAnswer(context.Background(), call)
+		}
+	}()
+}
+
+// giveAnswer hands a call's answer to its agent, says so on the card and ends
+// the call. ErrVerdictHeld when the agent is not reachable: the call then keeps
+// the answer for the connection that asks again. The caller has its lock.
+func (ps *WorkspaceServer) giveAnswer(ctx context.Context, call *permissionCall) error {
+	behavior := verdictFor(call.answer.Behavior)
+	had, asks, ok := ps.hand(ctx, call, behavior, "")
+	if !ok && ps.replaced(call) {
+		return errAnswered(call)
+	}
+	taskID, _ := ps.cardPlace(call)
+	// A turn on its way to another connection, maybe on another server, reads
+	// the answer off the card.
+	held := !ok && nativeRequest(call.p.RequestID) && ps.turnMoves(ctx, taskID)
+	if !ok && !held {
+		zlog.Warn().Str("request_id", call.p.RequestID).Str("behavior", behavior).
+			Msg("permission verdict could not be delivered; holding it for the agent's next connection")
+		return ErrVerdictHeld
+	}
+	ps.markAnswered(ctx, call, held)
+	for !ps.endIfAnswered(call, asks) {
+		// Asked again as the connection it left took the answer.
+		if had, asks, ok = ps.hand(ctx, call, behavior, had); !ok {
+			return nil // kept for that connection's stream to open
+		}
+	}
+	return nil
+}
+
+// markAnswered has a call's card say its answer, and who gave it. held marks one
+// whose agent is yet to take it.
+func (ps *WorkspaceServer) markAnswered(ctx context.Context, call *permissionCall, held bool) {
+	taskID, cardID := ps.cardPlace(call)
+	if cardID == 0 || ps.updateMessageMetadata == nil {
+		return
+	}
+	update := map[string]any{"status": call.answer.Behavior}
+	if held {
+		update[messageMetadataHeld] = true
+	}
+	if call.answer.DecidedBy != "" { // absent says that the user decided
+		update["decidedBy"] = call.answer.DecidedBy
+	}
+	if call.answer.SlackUserID != "" {
+		update["decided_in_slack"] = true
+		update["slack_user_id"] = call.answer.SlackUserID
+		update["slack_user_name"] = call.answer.SlackUserName
+	}
+	ps.patchMessage(ctx, taskID, cardID, update)
+	call.marked = true
+}
+
+// hand gives an answer to the connection waiting for it, or to the one the call
+// moves to as that fails: which has it now, and at which asking. had is the one
+// that has it already.
+func (ps *WorkspaceServer) hand(ctx context.Context, call *permissionCall, behavior, had string) (session string, asks int, ok bool) {
+	native := nativeRequest(call.p.RequestID)
+	for {
+		session, asks = ps.waitsOn(call)
+		if ps.replaced(call) {
+			return "", asks, false
+		}
+		// Each asking of a native agent is a question of its own that needs an
+		// answer; an MCP agent's goes by the id, and it has that one.
+		if session == had && had != "" && !native {
+			return session, asks, true
+		}
+		if ps.deliverVerdict(ctx, session, call.p, behavior) || session == had && had != "" {
+			return session, asks, true
+		}
+		if _, now := ps.waitsOn(call); now == asks {
+			return "", asks, false
+		}
+	}
+}
+
+// answerCall answers a call and tells its agent.
+func (ps *WorkspaceServer) answerCall(ctx context.Context, call *permissionCall, v entity.PermissionVerdict, origin verdictOrigin) error {
+	call.lock(nil)
+	defer call.unlock()
+	if call.end != callOpen || ps.replaced(call) || ps.endIfSettled(ctx, call) {
+		return errAnswered(call)
+	}
+	// An answer the agent has not got yet stands: neither allow-all nor an
+	// extension may turn a person's deny into an allow.
+	if call.answer.Behavior != "" && origin != verdictFromHuman {
+		return fmt.Errorf("request already answered: %s", call.p.RequestID)
+	}
+	taskID, _ := ps.cardPlace(call)
+	if v.Behavior == "allow_always" {
+		ps.allowAlways(ctx, call, taskID)
+	}
+	call.answer = v
+	behavior := verdictFor(v.Behavior)
+	ps.countVerdict(ctx, behavior, origin)
+	if call.row != 0 {
+		status := "denied"
+		if behavior == "allow" {
+			status = "allowed"
+		}
+		ps.markRow(ctx, call.row, status)
+	}
+	return ps.giveAnswer(ctx, call)
+}
+
+// markRow moves a call's tool_calls row on.
+func (ps *WorkspaceServer) markRow(ctx context.Context, row int64, status string) {
+	if ps.updateToolCallStatus == nil {
+		return
+	}
+	if err := ps.updateToolCallStatus(ctx, row, status, ""); err != nil {
+		zlog.Error().Err(err).Int64("tool_call_id", row).Str("status", status).Msg("failed to update tool call status")
+	}
+}
+
+// countVerdict reports a decision, once and under who made it. An automatic one
+// is reported where it is decided.
+//
+// No inbound MCP request is available here, so client identity is unknown.
+func (ps *WorkspaceServer) countVerdict(ctx context.Context, behavior string, origin verdictOrigin) {
+	by := map[verdictOrigin]string{verdictFromHuman: "permission_manual_", verdictFromExtension: "permission_extension_"}[origin]
+	if by != "" && (behavior == "allow" || behavior == "deny") {
+		ps.emitTelemetry(ctx, ActionMCPNotification, by+behavior, clientIdentity{})
+	}
+}
+
+// allowAlways saves the rule that a person's "allow always" for a call makes.
+func (ps *WorkspaceServer) allowAlways(ctx context.Context, call *permissionCall, taskID int64) {
+	tool := call.p.AutoAllowName()
+	if tool == "" || ps.allowTool == nil {
+		return
+	}
+	rule := ps.buildAutoAllowRule(tool, &call.p)
+	ps.autoAllowedToolsMu.Lock()
+	defer ps.autoAllowedToolsMu.Unlock()
+	if rule == "" || slices.Contains(ps.autoAllowedTools, rule) {
+		return
+	}
+	// The list as stored: a rule removed since this one was read is not added
+	// back, and one that could not be stored is asked about again.
+	stored, err := ps.allowTool(ctx, rule)
+	if err != nil {
+		zlog.Error().Err(err).Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Str("tool", tool).Msg("auto-allow rule not saved")
+		return
+	}
+	ps.autoAllowedTools = stored
+	ps.audited(ctx, audit.WorkspaceAutoAllowedToolsUpdate, taskID).Str("permission_request_id", call.p.RequestID).Str("tool", tool).
+		Msg("tool allowed always")
+}
+
+// endIfSettled ends a call whose card another server answered or closed, and
+// reports whether it did: what this one still holds, an answer included, is out
+// of date. The caller has its lock.
+func (ps *WorkspaceServer) endIfSettled(ctx context.Context, call *permissionCall) bool {
+	taskID, cardID := ps.cardPlace(call)
+	if call.end != callOpen || cardID == 0 || call.marked {
+		return false
+	}
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return false // gone, or not readable: what is held here is all there is
+	}
+	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
+	if i < 0 {
+		return false
+	}
+	if status := cardOf(t.Messages[i]).Status; status == "" || status == "pending" {
+		return false
+	}
+	ps.endCall(call, callClosed)
+	return true
+}
+
+// closeCall ends a call nobody answers any more: its card and its row say
+// cancelled, and an answer kept for its agent goes with it. It waits for a
+// delivery under way.
+func (ps *WorkspaceServer) closeCall(ctx context.Context, call *permissionCall) {
+	call.lock(nil)
+	defer call.unlock()
+	if call.end != callOpen {
+		return
+	}
+	if taskID, cardID := ps.cardPlace(call); cardID != 0 && ps.updateMessageMetadata != nil {
+		ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled"})
+	}
+	if call.row != 0 {
+		ps.markRow(ctx, call.row, "cancelled")
+	}
+	ps.endCall(call, callClosed)
+}
+
+// recheckAllowAll answers a call that waits, when allow-all is on for its task
+// by now.
+func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, call *permissionCall) {
+	taskID, _ := ps.cardPlace(call)
+	if taskID == 0 {
+		return // nobody was asked
+	}
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil || waitedForHuman(t, call.p.RequestID) || !ps.allowsAllCall(ctx, call, t) {
+		return
+	}
+	if ps.answerCall(ctx, call, entity.PermissionVerdict{Behavior: "allow"}, verdictAutomatic) == nil {
+		ps.emitTelemetry(ctx, ActionMCPNotification, "permission_auto_allow", clientIdentity{})
+	}
+}
+
+// allowsAllCall is allowsAll for a call already filed.
+func (ps *WorkspaceServer) allowsAllCall(ctx context.Context, call *permissionCall, t entity.Task) bool {
+	session, _ := ps.waitsOn(call)
+	return ps.allowsAll(ctx, session, call.p, t)
+}
+
+// streamOpened settles what waited for a session's push stream: the answers
+// kept for it, since after a restart or a dropped connection its client keeps
+// its session id and never asks again; and the calls it made before the stream
+// was back, when its agent was not known yet and so no allow-all could answer.
+func (ps *WorkspaceServer) streamOpened(stream context.Context, sessID string) {
+	// An answer is settled whole even when the stream drops again: cut between
+	// telling the agent and closing the card, the card would stay open for good.
+	ctx := context.WithoutCancel(stream)
+	ps.streamedSince(sessID)
+	var waiting []*permissionCall
+	for _, call := range ps.callsWhere(func(c *permissionCall) bool { return c.session == sessID }) {
+		// An answer under way may have missed the stream. Not waited for once the
+		// stream is gone: its client is refused a new one until this returns.
+		if !call.lock(stream.Done()) {
+			return
+		}
+		switch {
+		case call.end != callOpen || ps.endIfSettled(ctx, call):
+		case call.answer.Behavior != "":
+			_ = ps.giveAnswer(ctx, call)
+		default:
+			waiting = append(waiting, call)
+		}
+		call.unlock()
+	}
+	for _, call := range waiting {
+		ps.recheckAllowAll(ctx, call)
+	}
+}
+
+// ErrAnswerOnCard refuses an answer that names only a request id its task has
+// more than one card for. It is shown to the person as it is.
+const ErrAnswerOnCard err = "This task has more than one request with this id, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
+
+// ErrAnswerElsewhere refuses an answer that names only a request id and a task
+// that is not in the workspace and has no such request: another task's request
+// with the id is not the one the person saw. It is shown to the person as it is.
+const ErrAnswerElsewhere err = "This task is no longer in this workspace, so your answer was not used. Open the task in AgentRQ, reload the page and answer on the card there."
+
+func errExpired(v entity.PermissionVerdict) error {
+	return fmt.Errorf("unknown request ID (expired): %s", v.RequestID)
+}
+
+func errAnswered(c *permissionCall) error {
+	return fmt.Errorf("request already answered (expired): %s", c.p.RequestID)
+}
+
+// answeredCall is the open call a verdict is for: the one of the card it names.
+// An older client names only the request id, which is enough while the task has
+// one card with it.
+func (ps *WorkspaceServer) answeredCall(ctx context.Context, v entity.PermissionVerdict) (*permissionCall, error) {
+	if v.CardID == 0 {
+		return ps.callByRequestID(ctx, v)
+	}
+	ps.awaitPosting(func(c *permissionCall) bool { return c.taskID == v.TaskID })
+	if found := ps.callsWhere(func(c *permissionCall) bool { return c.cardID == v.CardID && c.taskID == v.TaskID }); len(found) > 0 {
+		return found[0], nil
+	}
+	return ps.movingCall(ctx, v, func(m entity.Message, _ cardMetadata) bool { return m.ID == v.CardID })
+}
+
+func (ps *WorkspaceServer) callByRequestID(ctx context.Context, v entity.PermissionVerdict) (*permissionCall, error) {
+	taskID := v.TaskID
+	ps.awaitPosting(func(c *permissionCall) bool { return c.p.RequestID == v.RequestID })
+	// One with no card was shown to nobody, so no answer is for it.
+	open := ps.callsWhere(func(c *permissionCall) bool {
+		return c.p.RequestID == v.RequestID && c.cardID != 0 && (taskID == 0 || c.taskID == taskID)
+	})
+	switch len(open) {
+	case 0:
+		if taskID != 0 {
+			_, err := ps.taskRow(ctx, taskID)
+			if errors.Is(err, entity.ErrNotFound) {
+				return nil, ErrAnswerElsewhere
+			}
+			if err != nil {
+				return nil, fmt.Errorf("could not read a verdict's task: %w", err)
+			}
+		}
+		if !nativeRequest(v.RequestID) {
+			return nil, errExpired(v)
+		}
+		if err := ps.oneCard(ctx, taskID, v.RequestID); err != nil {
+			return nil, err
+		}
+		return ps.movingCall(ctx, v, func(_ entity.Message, c cardMetadata) bool { return c.RequestID == v.RequestID })
+	case 1:
+		taskID, _ = ps.cardPlace(open[0])
+		return open[0], ps.oneCard(ctx, taskID, v.RequestID)
+	}
+	return nil, ErrAnswerOnCard
+}
+
+// oneCard is ErrAnswerOnCard when a task has several cards with a request id,
+// answered ones too: the answer may be for one of those.
+func (ps *WorkspaceServer) oneCard(ctx context.Context, taskID int64, requestID string) error {
+	t, err := ps.getTask(ctx, taskID)
+	if errors.Is(err, entity.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not read the cards of a verdict's task: %w", err)
+	}
+	cards := 0
+	for _, m := range t.Messages {
+		if c := cardOf(m); c.Type == messageTypePermission && c.RequestID == requestID {
+			cards++
+		}
+	}
+	if cards > 1 {
+		return ErrAnswerOnCard
+	}
+	return nil
+}

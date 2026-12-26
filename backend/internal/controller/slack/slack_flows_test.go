@@ -165,7 +165,7 @@ type verdictMCP struct {
 	notified   []entity.Attachment
 }
 
-func (m *verdictMCP) SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, taskID int64, requestID, behavior string) error {
+func (m *verdictMCP) SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, v entity.PermissionVerdict) error {
 	return m.verdictErr
 }
 
@@ -1360,11 +1360,10 @@ func TestHandleMCPPermissionEarlyFailures(t *testing.T) {
 	}
 }
 
-func (f *flowFixture) expectPermissionLookups(t *testing.T, messages []model.Message, listErr error) {
+func (f *flowFixture) expectPermissionLookups(t *testing.T) {
 	t.Helper()
 	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{UserID: 100}, nil)
 	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
-	f.repo.EXPECT().ListMessages(gomock.Any(), int64(9)).Return(messages, listErr)
 }
 
 // mergesCard is MergeMessageMetadata over the stored card, keeping what would
@@ -1388,43 +1387,6 @@ func metaJSON(m map[string]any) datatypes.JSON {
 	return datatypes.JSON(b)
 }
 
-// Of two cards with one request id the newest is marked: the older one was
-// answered before the agent asked again.
-func TestHandleMCPPermissionMarksTheCamelCaseRequest(t *testing.T) {
-	f := newFlowFixture(t)
-	f.expectPermissionLookups(t, []model.Message{
-		{ID: 1}, // no metadata
-		{ID: 2, Metadata: metaJSON(map[string]any{"type": "chat"})},
-		{ID: 3, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "R0"})},
-		{ID: 4, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "R1"})},
-		{ID: 5, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "R1"})},
-	}, nil)
-	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(5), gomock.Any()).Return(model.Message{}, nil)
-
-	if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "deny")); err != nil {
-		t.Fatalf("HandleMCPPermission: %v", err)
-	}
-	if len(f.slack.updates) != 1 || f.slack.updates[0] != "C1/5.5 ❌ Denied by <@U_REVIEWER>" {
-		t.Errorf("updates = %v", f.slack.updates)
-	}
-}
-
-// A card that cannot be marked leaves the decision made and Slack told.
-func TestHandleMCPPermissionCardNotMarked(t *testing.T) {
-	f := newFlowFixture(t)
-	f.expectPermissionLookups(t, []model.Message{
-		{ID: 4, Metadata: metaJSON(map[string]any{"type": "permission_request", "requestId": "R1"})},
-	}, nil)
-	f.repo.EXPECT().MergeMessageMetadata(gomock.Any(), int64(9), int64(4), gomock.Any()).Return(model.Message{}, errors.New("database unavailable"))
-
-	if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow")); err != nil {
-		t.Fatalf("HandleMCPPermission: %v", err)
-	}
-	if len(f.slack.updates) != 1 {
-		t.Errorf("updates = %v", f.slack.updates)
-	}
-}
-
 func TestHandleMCPPermissionFailedVerdicts(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -1438,7 +1400,7 @@ func TestHandleMCPPermissionFailedVerdicts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFlowFixture(t)
 			f.mcp.verdictErr = tt.verdictErr
-			f.expectPermissionLookups(t, nil, errors.New("database unavailable"))
+			f.expectPermissionLookups(t)
 
 			err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow"))
 			if !errors.Is(err, tt.verdictErr) {
@@ -1453,7 +1415,7 @@ func TestHandleMCPPermissionFailedVerdicts(t *testing.T) {
 
 func TestHandleMCPPermissionLabelsAnUnknownBehaviorDone(t *testing.T) {
 	f := newFlowFixture(t)
-	f.expectPermissionLookups(t, nil, nil)
+	f.expectPermissionLookups(t)
 	if err := f.controller().HandleMCPPermission(context.Background(), permissionAction(42, "allow_always")); err != nil {
 		t.Fatalf("HandleMCPPermission: %v", err)
 	}

@@ -131,7 +131,7 @@ func (m *Manager) ConnectionCount() int {
 }
 
 // SendPermissionVerdict dispatches a permission request verdict to the appropriate WorkspaceServer.
-func (m *Manager) SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, taskID int64, requestID, behavior string) error {
+func (m *Manager) SendPermissionVerdict(ctx context.Context, workspaceID int64, userID string, v entity.PermissionVerdict) error {
 	m.mu.RLock()
 	srv, ok := m.servers[workspaceID]
 	m.mu.RUnlock()
@@ -142,7 +142,7 @@ func (m *Manager) SendPermissionVerdict(ctx context.Context, workspaceID int64, 
 	if srv == nil {
 		return fmt.Errorf("mcp manager: workspace server %d not found or couldn't be loaded", workspaceID)
 	}
-	return srv.SendPermissionVerdict(ctx, taskID, requestID, behavior)
+	return srv.SendPermissionVerdict(ctx, v)
 }
 
 // AllowOutstandingRequests allows what a task is waiting on, once allow-all
