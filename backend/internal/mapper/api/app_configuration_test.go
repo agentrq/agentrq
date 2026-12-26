@@ -6,6 +6,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -36,5 +37,16 @@ func TestAppConfigurationEnvIsSentOnlyWhereSet(t *testing.T) {
 	}
 	if got := string(FromAppConfigurationEntityToHTTPResponse(&entity.AppConfiguration{Key: "smtp", Value: json.RawMessage(`{}`)})); got != `{"key":"smtp","value":{}}` {
 		t.Fatalf("a block with none: %s", got)
+	}
+}
+
+// The page is told which secrets to replace by their settings' names, and
+// nothing where there are none.
+func TestSecretsToReplaceAreNamed(t *testing.T) {
+	got := string(FromAppConfigurationEntitiesToHTTPResponse([]entity.AppConfiguration{
+		{Key: "auth", Value: []byte(`{}`), SecretsToReplace: []string{"apiJwtSecret"}, SecretsReplaced: []string{"mcpJwtSecret"}}, {Key: "smtp", Value: []byte(`{}`)},
+	}))
+	if strings.Count(got, "secretsToReplace") != 1 || !strings.Contains(got, `"secretsToReplace":["apiJwtSecret"],"secretsReplaced":["mcpJwtSecret"]`) || strings.Count(got, "secretsReplaced") != 1 {
+		t.Errorf("sent %s", got)
 	}
 }

@@ -61,7 +61,8 @@ type (
 	Controller interface {
 		// Load seeds every block the database lacks from the yaml config,
 		// brings the others and the settings add-ons adopt up to date, and
-		// returns that config with the stored blocks laid over it.
+		// returns that config with the stored blocks laid over it. It refuses
+		// a new server whose secrets are blank or an example from a guide.
 		Load(ctx context.Context) (config.Service, error)
 		// AddOnsOn records that the server runs with the add-ons reading
 		// blocks on: from here on Load leaves what they adopted as it is.
@@ -134,6 +135,10 @@ type (
 		signIn func(config.Service) []string
 		defURL func(config.Service) (string, bool)
 		saved  func(key string, next config.Service)
+		// runsOn are the secrets this process started with that are not the
+		// operator's own, by block. Load alone writes it, before anything else
+		// reads it.
+		runsOn map[string][]string
 	}
 )
 
@@ -161,6 +166,9 @@ func (c *controller) yamlBlock(key string) (map[string]any, error) {
 }
 
 func (c *controller) Load(ctx context.Context) (config.Service, error) {
+	if err := c.checkNewServer(ctx); err != nil {
+		return nil, err
+	}
 	var logs []func()
 	err := c.repo.Change(ctx, func(rows []model.AppConfiguration) ([]model.AppConfiguration, error) {
 		up, err := c.settled(ctx, rows)
@@ -181,6 +189,7 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.runsOn = secretsToReplace(stored)
 	return c.overlay(stored)
 }
 
@@ -305,6 +314,7 @@ func (c *controller) upToDate(ctx context.Context, rows []model.AppConfiguration
 			aside[key] = kept
 		}
 		blocks[key] = reconcile(was[key], yaml[key])
+		fillUnsetSecrets(key, blocks[key], yaml[key])
 	}
 	moved, skipped := c.adoptAll(blocks, aside, was, yaml, state)
 	refused, mayHold := c.judge(blocks, state)
@@ -397,6 +407,9 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	if prev, ok := stored[rq.Key]; ok {
 		old, _ = decodeObject(prev)
 	}
+	if err := checkSentSecrets(rq.Key, block); err != nil {
+		return nil, err
+	}
 	if err := c.checkEnabled(rq.Key, block, old); err != nil {
 		return nil, err
 	}
@@ -488,6 +501,8 @@ func (c *controller) checkEnabled(key string, block, old map[string]any) error {
 // empty field keeps the default.
 func (c *controller) shown(key string, val []byte, cfg config.Service) entity.AppConfiguration {
 	out := entity.AppConfiguration{TakenOver: c.takenOver(key), Key: key, Value: masked(val), Env: c.env(key), AppURL: c.appURLFor(key, cfg), SignInURLs: c.signInURLsFor(key, cfg), AddOn: c.addOn(key)}
+	out.SecretsToReplace = secretsToReplace(map[string][]byte{key: val})[key]
+	out.SecretsReplaced = without(c.runsOn[key], out.SecretsToReplace)
 	if key != "app" || c.defURL == nil {
 		return out
 	}
