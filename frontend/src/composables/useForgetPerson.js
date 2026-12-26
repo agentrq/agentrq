@@ -14,7 +14,7 @@
 
 import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from '../utils/personCaches'
 import { finishPushDrop, pushDropMarked } from '../utils/pushDrop'
-import { browserOwner, forgetPersonState, OWNER_KEY } from '../utils/personState'
+import { browserOwner, forgetPersonState, lastShown, OWNER_KEY } from '../utils/personState'
 import { forgetInParts } from '../shellParts'
 import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
 import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
@@ -161,10 +161,6 @@ export function countUnsent(storage = globalThis.localStorage) {
 
 /** Who this tab shows, for telling a change in another tab from its own. */
 let tabPerson = null
-/** Who it showed last, their session's end included: whose the unsent messages in memory are. */
-let lastPerson = null
-/** Whether storage took their name: gone from it since, they signed out in another tab. */
-let ownerKept = false
 
 let signedOutHere = false
 
@@ -208,8 +204,9 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   tabPerson = person
   signedOutHere = false
   const owner = browserOwner(env.storage)
-  if (lastPerson !== person || (ownerKept && !owner)) forgetUnsaved()
-  lastPerson = person
+  // Those in memory are whose this tab showed last, unless they signed out since.
+  if (lastShown.person !== person || (lastShown.ownerKept && !owner)) forgetUnsaved()
+  lastShown.person = person
   // Signed in over somebody else with no reload: what this tab holds is theirs.
   // Only then, so that a page's first read is not dropped with it.
   const takenOver = shown !== null && shown !== person
@@ -231,9 +228,13 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
   if (owner === person) await Promise.resolve(env.caches?.delete(PUSH_LAPSED_CACHE)).catch(() => {})
   // One the push service never answered for is tried again.
   if (await pushDropMarked(env.caches)) dropPushSubscription(env)
-  ownerKept = !!attempt(() => {
-    env.storage.setItem(OWNER_KEY, person)
-    env.storage.setItem(SIGNED_IN_KEY, person)
+  keepOwner(env, person)
+}
+
+function keepOwner({ storage }, person) {
+  lastShown.ownerKept = !!attempt(() => {
+    storage.setItem(OWNER_KEY, person)
+    storage.setItem(SIGNED_IN_KEY, person)
     return true
   })
 }
@@ -247,6 +248,8 @@ export async function noteSignedIn(user, { env = defaultEnv() } = {}) {
 export function watchOtherTabs(leave, { win = globalThis.window, env } = {}) {
   const onStorage = async (event) => {
     const mine = tabPerson
+    // All of it was cleared, by hand: they are still signed in.
+    if (event.key === null && mine) return keepOwner(env ?? defaultEnv(), mine)
     if (event.key !== SIGNED_IN_KEY || !mine || event.newValue === mine) return
     // Signed out there, or somebody else in, and not only the session's end.
     if (browserOwner((env ?? defaultEnv()).storage) !== mine) forgetUnsaved()

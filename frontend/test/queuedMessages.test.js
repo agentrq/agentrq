@@ -11,7 +11,7 @@ import {
   queueStorageKey,
   useQueuedMessages,
 } from '../src/composables/useQueuedMessages'
-import { forgetPersonState } from '../src/utils/personState'
+import { forgetPersonState, lastShown } from '../src/utils/personState'
 
 /** A localStorage stand-in that can be inspected, and made to fail. */
 function fakeStorage(initial = {}) {
@@ -36,6 +36,7 @@ let queue
 beforeEach(() => {
   // What storage refused is held for the person, past the test that wrote it.
   forgetUnsaved()
+  Object.assign(lastShown, { person: null, ownerKept: false })
   storage = fakeStorage()
   target = ref(TASK_A)
   queue = useQueuedMessages({ target: () => target.value, storage })
@@ -655,6 +656,7 @@ describe('a storage that will not cooperate', () => {
 
   it.each([['nobody', null], ['somebody else', 'bob']])('stores and sends nothing of a page whose browser is %s\'s by now', async (_, owner) => {
     storage.setItem('agentrq:owner', 'alice')
+    Object.assign(lastShown, { person: 'alice', ownerKept: true })
     const page = useQueuedMessages({ target: () => TASK_A, storage })
     page.enqueue({ text: 'queued' })
     expect(texts()).toEqual(['queued'])
@@ -670,6 +672,21 @@ describe('a storage that will not cooperate', () => {
     expect(post).not.toHaveBeenCalled()
     expect(storage.getItem(KEY_A)).toBeNull()
     expect(countUnsaved()).toBe(0)
+  })
+
+  // Full or refused when she signed in, so storage never had her name.
+  it('knows whose page it is where storage does not', () => {
+    Object.assign(lastShown, { person: 'alice', ownerKept: false })
+    const page = useQueuedMessages({ target: () => TASK_A, storage })
+    page.enqueue({ text: 'queued' })
+    expect(texts()).toEqual(['queued'])
+
+    storage.setItem('agentrq:owner', 'bob')
+    page.enqueue({ text: 'was waiting' })
+    storage.removeItem('agentrq:owner')
+    lastShown.person = 'bob'
+    page.enqueue({ text: 'was waiting too' })
+    expect(texts()).toEqual(['queued'])
   })
 
   it('still queues in memory when there is no storage at all', () => {

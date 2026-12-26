@@ -24,7 +24,7 @@
  *   signed in from another tab meanwhile, and the renewed session is theirs.
  */
 
-import { browserOwner } from '../utils/personState';
+import { lastShown, stillTheirs } from '../utils/personState';
 
 const unavailable = () => new Response(
   JSON.stringify({ error: { message: 'the session could not be renewed, try again shortly', code: 503 } }),
@@ -60,7 +60,7 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
   }
 
   return async function authedFetch(input, init) {
-    const writer = init?.method && init.method !== 'GET' ? browserOwner() : null;
+    const writer = init?.method && init.method !== 'GET' ? lastShown.person : null;
     const res = await fetchImpl(input, init);
     if (res?.status !== 401) return res;
 
@@ -68,7 +68,7 @@ export function createAuthedFetch({ fetchImpl, refreshUrl, onSessionEnded = () =
     if (input === refreshUrl) return res;
 
     const refreshed = await refreshOnce();
-    if (refreshed?.ok) return writer && writer !== browserOwner() ? res : fetchImpl(input, init);
+    if (refreshed?.ok) return stillTheirs(writer) ? fetchImpl(input, init) : res;
     // Only a 401 ends the session: the callers then forget the person. Each
     // gets a body of its own.
     if (refreshed?.status === 401) return res;

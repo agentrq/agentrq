@@ -4,7 +4,7 @@
 
 import { getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue';
 import { randomHex } from '../utils/hooks';
-import { browserOwner, personEpoch } from '../utils/personState';
+import { lastShown, personEpoch, stillTheirs } from '../utils/personState';
 
 /**
  * The messages of a task the server has not accepted yet, held in the browser.
@@ -115,12 +115,8 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   // Whose page this is. Signed out in another tab, or with somebody else in
   // there, it still has to be left, and queues what was waiting in it: that is
   // neither stored for whoever is next nor sent as them.
-  let writer = null;
-  function signedOutElsewhere() {
-    const owner = browserOwner(storage);
-    writer ??= owner;
-    return owner !== writer;
-  }
+  const writer = lastShown.person;
+  const signedOutElsewhere = () => !stillTheirs(writer, storage);
 
   function read(key) {
     if (!key) return [];
@@ -202,7 +198,6 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   const underWay = (m, { here } = {}) => sending.has(m.key) || (!here && now.value < m.overdueAt);
 
   function load() {
-    signedOutElsewhere();
     loadedTarget = target();
     loadedKey = queueStorageKey(loadedTarget.workspaceId, loadedTarget.taskId);
     show(read(loadedKey));

@@ -499,6 +499,22 @@ describe('watchOtherTabs', () => {
     stop()
   })
 
+  it('stays with its person when somebody clears storage by hand', async () => {
+    const w = world()
+    const leave = vi.fn()
+    const stop = watchOtherTabs(leave, { env: w.env })
+    changed(null, null)
+    expect(localStorage.length).toBe(0)
+
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    localStorage.clear()
+    changed(null, null)
+    await settle()
+    expect([localStorage.getItem(OWNER_KEY), localStorage.getItem(SIGNED_IN_KEY)]).toEqual(['alice', 'alice'])
+    expect(leave).not.toHaveBeenCalled()
+    stop()
+  })
+
   it('forgets them even where their page cannot be left', async () => {
     const w = world()
     const reset = vi.fn()
