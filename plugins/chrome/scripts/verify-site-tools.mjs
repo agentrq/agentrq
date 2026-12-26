@@ -177,6 +177,7 @@ function startServer(bin, port, dir) {
       // The server refuses to start without one; this one signs only the
       // run's own throwaway sessions.
       AGENTRQ_AUTH_JWT_SECRET: randomBytes(32).toString('hex'),
+      AGENTRQ_SECRETS_ENCRYPTION_KEY: randomBytes(16).toString('hex'),
       AGENTRQ_SQLITE_DSN: join(dir, 'agentrq.db'),
       AGENTRQ_STORAGE_DIR: join(dir, 'storage'),
       AGENTRQ_RATELIMIT_ENABLED: 'false',

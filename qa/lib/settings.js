@@ -18,5 +18,7 @@ export const dataDir = process.env.QA_DATA_DIR || ''
 // What the run's server signs sessions with, made for the run as the root token
 // is. A QA_DATA_DIR kept from an earlier run holds that run's: give it again.
 export const jwtSecret = (process.env.AGENTRQ_AUTH_JWT_SECRET ||= randomBytes(32).toString('hex'))
+// What the run's server encrypts with, made and kept as the session secret is.
+export const encryptionKey = (process.env.AGENTRQ_SECRETS_ENCRYPTION_KEY ||= randomBytes(16).toString('hex'))
 // The name of the run's GitHub App, in its github.com/apps/<slug> link.
 export const githubAppSlug = 'agentrq-qa'

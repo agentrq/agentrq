@@ -56,7 +56,8 @@ AGENTRQ_POSTGRES_DBNAME=agentrq
 # Signs people's sessions, and what agents and MCP clients hold. Read at the
 # first start only. Make one of your own: openssl rand -hex 32
 AGENTRQ_AUTH_JWT_SECRET=
-# Encrypts the secrets the server stores (AES-256-GCM). Must be exactly 32 bytes.
+# Encrypts the secrets the server stores (AES-256-GCM). Must be exactly 32 bytes:
+# openssl rand -hex 16. A new server does not start without one.
 # CRITICAL: Do not just change it once the server has run: it then refuses to
 # start. To change it, follow docs/ENCRYPTION_KEY.md.
 # Up to v0.28.2 it is named AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY.
@@ -360,7 +361,7 @@ docker logs --tail 100 agentrq
 
 - **File attachments** are stored in `_storage/` regardless of database choice — always back up this directory.
 - **`AGENTRQ_AUTH_JWT_SECRET`** signs people's sessions, and what agents and MCP clients hold. It is read at the first start only, and a new server does not start on a blank value or an example from a guide: make one with `openssl rand -hex 32`. To change it later, see [Replace a secret](docs/SETUP_PRODUCTION.md#replace-a-secret).
-- **`AGENTRQ_SECRETS_ENCRYPTION_KEY`** encrypts the secrets the server stores, via AES-256-GCM: its settings, and the Slack, GitLab and webhook credentials. Must be exactly 32 bytes. **Do not just replace it once the server has run: the stored settings become unreadable and the server refuses to start.** To change it, see [Change the encryption key](docs/ENCRYPTION_KEY.md). Back it up, apart from the database: a backup of the database can't be read without it. It was named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2; later releases still accept that name, so to rename it, keep the same value.
+- **`AGENTRQ_SECRETS_ENCRYPTION_KEY`** encrypts the secrets the server stores, via AES-256-GCM: its settings, and the Slack, GitLab and webhook credentials. Must be exactly 32 bytes: a new server does not start on a blank one or an example from a guide, so make one with `openssl rand -hex 16`. A server that has already run starts as before, and says so if it has no key of its own; give it one with `rekey`. **Do not just replace it once the server has run: the stored settings become unreadable and the server refuses to start.** To change it, see [Change the encryption key](docs/ENCRYPTION_KEY.md). Back it up, apart from the database: a backup of the database can't be read without it. It was named `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` up to v0.28.2; later releases still accept that name, so to rename it, keep the same value.
 - **Never commit `.env`** to version control — it contains secrets. Add it to `.gitignore`.
 
 ---

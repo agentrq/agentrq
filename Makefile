@@ -24,6 +24,13 @@ backend:
 			AGENTRQ_AUTH_JWT_SECRET="$$(cat .env.jwt-secret)"; \
 			export AGENTRQ_AUTH_JWT_SECRET; \
 		fi; \
+		if [ "$${ENV:-development}" = development ]; then \
+			key="$$(go run ../devkey .env.secrets-key | grep -Ex '[0-9a-f]{32}' || true)"; \
+			if [ -n "$$key" ]; then \
+				AGENTRQ_SECRETS_ENCRYPTION_KEY="$$key"; \
+				export AGENTRQ_SECRETS_ENCRYPTION_KEY; \
+			fi; \
+		fi; \
 		go build -o agentrq_binary .; ./agentrq_binary
 
 # Start the frontend dev server
