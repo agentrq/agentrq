@@ -115,6 +115,9 @@ type Repository interface {
 	// UpdateTask writes only the columns of t it names, and UpdatedAt.
 	UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
 	DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) error
+	CountFinishedTasks(ctx context.Context, userID int64, before time.Time) (int64, error)
+	ListFinishedTasks(ctx context.Context, userID int64, before time.Time, afterID int64, limit int) ([]model.Task, error)
+	DeleteFinishedTask(ctx context.Context, workspaceID, taskID, userID int64, before time.Time) error
 
 	// Message
 	CreateMessage(ctx context.Context, m model.Message) error
@@ -1669,51 +1672,53 @@ func (r *repository) updateTask(ctx context.Context, t model.Task, columns []str
 // delete — it is cleared anyway, because a row keyed by a task id that no
 // longer exists is never going to be read again.
 func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) error {
-	return r.change(ctx, func(tx *gorm.DB) error {
-		// 0. What an add-on keeps on it goes first.
-		if err := runHooks(hooks.taskDeleting, func(f func(*gorm.DB, *gorm.DB, int64, time.Time) error) error {
-			return f(tx, tx.Model(&model.Task{}).Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID), userID, time.Now().UTC())
-		}); err != nil {
-			return err
-		}
+	return r.change(ctx, func(tx *gorm.DB) error { return deleteTask(tx, workspaceID, taskID, userID) })
+}
 
-		// 1. Delete everything that references this task
-		if err := tx.Where("task_id = ?", taskID).Delete(&model.Message{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("task_id = ?", taskID).Delete(&model.ToolCall{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("id = ?", taskID).Delete(&model.TaskPlan{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("id = ?", taskID).Delete(&model.TaskAgentSession{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("task_id = ?", taskID).Delete(&model.SlackTaskThread{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("task_id = ?", taskID).Delete(&model.TaskStateTransition{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("task_id = ?", taskID).Delete(&model.PanoDocTask{}).Error; err != nil {
-			return err
-		}
-		if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, []int64{taskID}) }); err != nil {
-			return err
-		}
+func deleteTask(tx *gorm.DB, workspaceID, taskID, userID int64) error {
+	// 0. What an add-on keeps on it goes first.
+	if err := runHooks(hooks.taskDeleting, func(f func(*gorm.DB, *gorm.DB, int64, time.Time) error) error {
+		return f(tx, tx.Model(&model.Task{}).Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID), userID, time.Now().UTC())
+	}); err != nil {
+		return err
+	}
 
-		// 2. Delete the task
-		res := tx.Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID).
-			Delete(&model.Task{})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return ErrNotFound
-		}
-		return nil
-	})
+	// 1. Delete everything that references this task
+	if err := tx.Where("task_id = ?", taskID).Delete(&model.Message{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("task_id = ?", taskID).Delete(&model.ToolCall{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("id = ?", taskID).Delete(&model.TaskPlan{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("id = ?", taskID).Delete(&model.TaskAgentSession{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("task_id = ?", taskID).Delete(&model.SlackTaskThread{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("task_id = ?", taskID).Delete(&model.TaskStateTransition{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("task_id = ?", taskID).Delete(&model.PanoDocTask{}).Error; err != nil {
+		return err
+	}
+	if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, []int64{taskID}) }); err != nil {
+		return err
+	}
+
+	// 2. Delete the task
+	res := tx.Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID).
+		Delete(&model.Task{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // CreateMessage writes a message, put down to the workspace whose agent the
@@ -1766,15 +1771,19 @@ func (r *repository) ListMessages(ctx context.Context, taskID int64) ([]model.Me
 }
 
 func (r *repository) UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error {
-	update := func(tx *gorm.DB) error {
-		return tx.Model(&model.Message{}).Where("id = ? AND task_id = ?", messageID, taskID).Update("metadata", metadata).Error
-	}
-	if !hasRequestStatus(metadata) {
-		return update(r.conn(ctx))
-	}
 	return r.change(ctx, func(tx *gorm.DB) error {
-		if err := update(tx); err != nil {
-			return err
+		res := tx.Model(&model.Message{}).Where("id = ? AND task_id = ?", messageID, taskID).Update("metadata", metadata)
+		if res.Error != nil {
+			return res.Error
+		}
+		// A message that is not the task's changes nothing of it.
+		if res.RowsAffected > 0 {
+			if err := messageEdited(tx, taskID); err != nil {
+				return err
+			}
+		}
+		if !hasRequestStatus(metadata) {
+			return nil
 		}
 		return syncNeedsInput(tx, taskID)
 	})
@@ -1827,6 +1836,9 @@ func (r *repository) MergeMessageMetadata(ctx context.Context, taskID, messageID
 		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).Update("metadata", m.Metadata).Error; err != nil {
 			return err
 		}
+		if err := messageEdited(tx, taskID); err != nil {
+			return err
+		}
 		if !hasRequestStatus(b) {
 			return nil
 		}
@@ -1869,8 +1881,11 @@ func (r *repository) EditMessage(ctx context.Context, taskID int64, messageID in
 		if err != nil {
 			return err
 		}
-		return tx.Model(&model.Message{}).Where("id = ?", messageID).
-			Updates(map[string]any{"text": text, "metadata": datatypes.JSON(metadata)}).Error
+		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).
+			Updates(map[string]any{"text": text, "metadata": datatypes.JSON(metadata)}).Error; err != nil {
+			return err
+		}
+		return messageEdited(tx, taskID)
 	})
 }
 

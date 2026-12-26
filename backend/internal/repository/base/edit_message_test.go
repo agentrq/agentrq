@@ -19,6 +19,7 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -41,7 +42,11 @@ func editRepos(t *testing.T) map[string]*repository {
 		if err := db.Migrator().DropTable(&model.Message{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.AutoMigrate(&model.Message{}); err != nil {
+		if err := db.AutoMigrate(&model.Task{}, &model.Message{}); err != nil {
+			t.Fatal(err)
+		}
+		// The messages' task, which on Postgres they need.
+		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.Task{ID: 10}).Error; err != nil {
 			t.Fatal(err)
 		}
 		return New(&mockDB{db: db}).(*repository)
