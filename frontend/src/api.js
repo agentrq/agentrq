@@ -110,10 +110,16 @@ export async function deleteWorkspace(id) {
 }
 
 // Gives the workspace a new id, revoking every MCP token issued for the old
-// one; its MCP URL stays the same. Answers { id }, the new id.
-export async function resetWorkspaceId(id) {
-  const res = await apiFetch(`${API_BASE_URL}/workspaces/${id}/reset-id`, { method: 'POST' });
-  if (!res.ok) throw await refusal(res, 'Failed to reset workspace id');
+// one; its MCP URL stays the same. Answers { id }, the new id. A file that
+// cannot be copied to the new id refuses it (409, on the error's status);
+// skipUncopiedFiles resets anyway and leaves those files out of the workspace.
+export async function resetWorkspaceId(id, { skipUncopiedFiles = false } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${id}/reset-id`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ skipUncopiedFiles })
+  });
+  if (!res.ok) throw Object.assign(await refusal(res, 'Failed to reset workspace id'), { status: res.status });
   return res.json();
 }
 

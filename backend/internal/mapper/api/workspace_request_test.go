@@ -59,6 +59,8 @@ func TestFromHTTPRequestToWorkspaceIDRequestEntities(t *testing.T) {
 	})
 	checkRequest(t, "/workspaces/:id/reset-id", FromHTTPRequestToResetWorkspaceIDRequestEntity, []requestCase[entity.ResetWorkspaceIDRequest]{
 		{"a workspace", ws + "/reset-id", ``, &entity.ResetWorkspaceIDRequest{ID: 20}},
+		{"skipping files", ws + "/reset-id", `{"skipUncopiedFiles":true}`, &entity.ResetWorkspaceIDRequest{ID: 20, SkipUncopiedFiles: true}},
+		{"not JSON", ws + "/reset-id", `{`, nil},
 		{"workspace 0", "/workspaces/0/reset-id", ``, nil},
 	})
 }
