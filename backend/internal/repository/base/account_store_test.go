@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/addon/addontest"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 )
 
@@ -243,11 +245,31 @@ func TestDeletedAccountsPassOnAFailure(t *testing.T) {
 	_, since := r.ListAccountsDeletedSince(ctx, dbT0)
 	_, clearing := r.ListAccountsToClear(ctx, dbT0, dbT0)
 	_, list := r.SystemListUsers(ctx, []int64{5})
-	for what, err := range map[string]error{"ListAccountsDeletedSince": since, "ListAccountsToClear": clearing, "SystemListUsers": list} {
-		if err == nil {
-			t.Errorf("%s with no table to read worked", what)
+	_, clear := r.ClearDeletedAccount(ctx, 5, dbT0)
+	off := NewWithAccounts(&mockDB{db: db}, accounts.RootOnly)
+	if err := db.Migrator().DropTable(&model.AccountDeletion{}); err != nil {
+		t.Fatal(err)
+	}
+	_, offClearing := off.ListAccountsToClear(ctx, dbT0, dbT0)
+	_, offClear := off.ClearDeletedAccount(ctx, 5, dbT0)
+	for what, err := range map[string]error{"ListAccountsDeletedSince": since, "ListAccountsToClear": clearing, "SystemListUsers": list,
+		"ClearDeletedAccount": clear, "ListAccountsToClear, off": offClearing, "ClearDeletedAccount, off": offClear} {
+		if err == nil || errors.Is(err, ErrNotFound) {
+			t.Errorf("%s with no table to read: %v", what, err)
 		}
 	}
+	// The account's row is asked for only once it is not among the deleted.
+	db, r = crudDB(t)
+	reads := 0
+	if err := db.Callback().Query().Before("gorm:query").Register("test:second", func(tx *gorm.DB) {
+		if reads++; reads == 2 {
+			_ = tx.AddError(errInjected)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, clear = r.ClearDeletedAccount(ctx, 5, dbT0)
+	wantInjected(t, "ClearDeletedAccount", clear)
 }
 
 // A skill's write that cannot tell a new skill from an old one is not made.
@@ -259,4 +281,72 @@ func TestSaveSkillPassesOnAFailure(t *testing.T) {
 	if err := saveSkill(db, &model.Skill{ID: 20}); !errors.Is(err, errInjected) {
 		t.Errorf("saveSkill: %v", err)
 	}
+}
+
+// With the add-on that keeps the accounts off, what a deleted account left is
+// still deleted, by what is on record of it; an account that is there never is.
+func TestClearDeletedAccount_WithItsStoreNotRead(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, _ Repository) {
+		migrateAll(t, db)
+		kept := keptByAddOn(t, db)
+		off := NewWithAccounts(&mockDB{db: db}, accounts.RootOnly)
+		ctx := context.Background()
+		at, month := dbT0, dbT0.AddDate(0, 0, -30)
+		for id, email := range map[int64]string{7: "a", 8: "b", 9: "c"} {
+			mustCreate(t, db, &model.User{ID: id, Email: email}, &model.Workspace{ID: id * 100, UserID: id})
+		}
+		if err := kept.DeleteAccount(ctx, 7, at.AddDate(0, 0, -8)); err != nil {
+			t.Fatal(err)
+		}
+		// On record though it is there, as in a database put back in part.
+		mustCreate(t, db, &model.AccountDeletion{UserID: 8, DeletedAt: at})
+		toClear := func(when string, r Repository, want ...int64) {
+			t.Helper()
+			if ids, err := r.ListAccountsToClear(ctx, at, month); err != nil || !slices.Equal(ids, want) {
+				t.Errorf("%s, to clear: %v, %v, want %v", when, ids, err, want)
+			}
+		}
+		toClear("off", off, 7, 8)
+		if _, err := off.ClearDeletedAccount(ctx, 7, at); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := off.ClearDeletedAccount(ctx, 9, at); !errors.Is(err, ErrNotFound) {
+			t.Errorf("one nothing says was deleted: %v", err)
+		}
+		if _, err := kept.ClearDeletedAccount(ctx, 8, at); !errors.Is(err, ErrNotFound) {
+			t.Errorf("one that is there: %v", err)
+		}
+		if n := countRows(db, &model.Workspace{}, "user_id = 7"); n != 0 {
+			t.Error("the deleted account's workspace is left")
+		}
+		if n := countRows(db, &model.Workspace{}, "user_id IN (8, 9)"); n != 2 {
+			t.Errorf("%d workspaces of the others left, want 2", n)
+		}
+		if err := db.Where("user_id = 8").Delete(&model.AccountDeletion{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		toClear("off, cleared", off)
+		// On again, its own row says it was never cleared.
+		toClear("on again", kept, 7)
+		if _, err := kept.ClearDeletedAccount(ctx, 7, at); err != nil {
+			t.Fatal(err)
+		}
+		toClear("on again, cleared", kept)
+	})
+}
+
+// Root is made on a server whose accounts an add-on keeps with no hook run:
+// no store an add-on reads has it.
+func TestAccountCreatedHook_NotForARootWithNoRow(t *testing.T) {
+	eachStore(t, func(t *testing.T, in func(*gorm.DB, Repository) Repository) {
+		rec := &hookRec{}
+		db, r := hooked(t, rec)
+		r = in(db, r)
+		if _, err := r.CreateUser(context.Background(), model.User{ID: rootaccount.ID, Email: rootaccount.Email, CreatedAt: dbT0}); err != nil {
+			t.Fatal(err)
+		}
+		if ran, want := strings.Contains(rec.took(), "AccountCreated"), storeOf(db) == accounts.Users(); ran != want {
+			t.Errorf("AccountCreated ran: %v, want %v", ran, want)
+		}
+	})
 }

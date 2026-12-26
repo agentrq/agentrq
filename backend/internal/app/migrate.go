@@ -117,6 +117,9 @@ func migrateSchema(conn *gorm.DB) error {
 	if err := base.MoveRootAccount(conn); err != nil {
 		return fmt.Errorf("move the root account: %w", err)
 	}
+	if err := accounts.RecordDeletions(conn); err != nil {
+		return fmt.Errorf("deleted accounts: %w", err)
+	}
 	if err := accounts.RecordRoot(conn); err != nil {
 		return fmt.Errorf("record the root account: %w", err)
 	}

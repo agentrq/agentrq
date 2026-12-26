@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -207,6 +208,18 @@ func TestSeatsInEachStore(t *testing.T) {
 				t.Errorf("into a seat given back: %v", err)
 			}
 		})
+	}
+}
+
+// A store may say more of an account it does not have than ErrNotFound alone.
+func TestFindOrCreateUser_AWrappedNotFoundIsASignUp(t *testing.T) {
+	e := newTestController(t)
+	made := errors.New("made")
+	e.repo.EXPECT().FindUserByEmail(gomock.Any(), "new@example.com").Return(model.User{}, fmt.Errorf("accounts: %w", base.ErrNotFound))
+	e.idgen.EXPECT().NextID().Return(int64(9))
+	e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).Return(model.User{}, made)
+	if _, err := e.controller.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{Email: "new@example.com"}); !errors.Is(err, made) {
+		t.Errorf("err = %v, want it to go on to CreateUser", err)
 	}
 }
 

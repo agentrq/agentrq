@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/data/rootaccount"
 	"github.com/agentrq/agentrq/backend/internal/repository/accounts"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -2248,6 +2249,9 @@ func (r *repository) CreateUser(ctx context.Context, u model.User) (model.User, 
 		a := accounts.FromModel(u)
 		if err := r.accounts().Create(tx, a); err != nil {
 			return err
+		}
+		if u.ID == rootaccount.ID && !accounts.HasRoot(r.accounts()) {
+			return nil // no account an add-on could read
 		}
 		return runHooks(hooks.accountCreated, func(f func(*gorm.DB, addon.Account) error) error { return f(tx, a) })
 	})

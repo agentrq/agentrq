@@ -320,7 +320,7 @@ func TestAFailedReadIsNotAMissingTable(t *testing.T) {
 	_, choose := Choose(db, nil)
 	_, anyone := Any(db)
 	_, root := MoveRoot(db)
-	for what, err := range map[string]error{"Choose": choose, "Any": anyone, "MoveRoot": root, "Migrate": Migrate(db), "RecordRoot": RecordRoot(db)} {
+	for what, err := range map[string]error{"Choose": choose, "Any": anyone, "MoveRoot": root, "Migrate": Migrate(db), "RecordRoot": RecordRoot(db), "RecordDeletions": RecordDeletions(db)} {
 		if err == nil {
 			t.Errorf("%s on a closed database worked", what)
 		}
@@ -413,6 +413,30 @@ func TestHold(t *testing.T) {
 		must(t, db.Model(&model.User{}).Order("id").Pluck("id", &ids).Error)
 		if !slices.Contains(ids, 1) || !slices.Contains(ids, 2) {
 			t.Errorf("accounts %v", ids)
+		}
+	})
+}
+
+// Accounts deleted before deletions were recorded are recorded at a start,
+// each once, and what is on record already stays.
+func TestRecordDeletions(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *gorm.DB) {
+		must(t, db.AutoMigrate(&model.User{}, &model.AccountDeletion{}))
+		at := time.Date(2026, 1, 2, 3, 4, 5, 678000, time.UTC)
+		later := at.Add(time.Hour)
+		must(t, Users().Create(db, addon.Account{ID: 5, Email: "ada@example.com"}))
+		must(t, Users().Create(db, addon.Account{ID: 6, Email: "deleted-6", DeletedAt: &at, ClearedAt: &later}))
+		must(t, Users().Create(db, addon.Account{ID: 7, Email: "deleted-7", DeletedAt: &at}))
+		must(t, db.Create(&model.AccountDeletion{UserID: 7, DeletedAt: later}).Error)
+		for range 2 {
+			must(t, RecordDeletions(db))
+			var got []model.AccountDeletion
+			must(t, db.Order("user_id").Find(&got).Error)
+			if len(got) != 2 || got[0].UserID != 6 || !got[0].DeletedAt.Equal(at) || got[0].ClearedAt == nil || !got[0].ClearedAt.Equal(later) ||
+				got[1].UserID != 7 || !got[1].DeletedAt.Equal(later) {
+				t.Errorf("on record: %+v", got)
+			}
+			must(t, db.Migrator().DropTable(&model.User{})) // then with the table gone
 		}
 	})
 }

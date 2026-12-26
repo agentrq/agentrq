@@ -272,14 +272,14 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 		}
 	}
 
-	var ada, bob int64
+	var ada, bob, carl int64
 	during(false, func(a *App) {
 		rootIn(a)
 		if code, body := signedIn(t, a, rootaccount.ID, http.MethodPost, "/api/v1/workspaces", map[string]any{"workspace": map[string]any{"name": "mine"}}); code != 201 {
 			t.Fatalf("create a workspace: %d %s", code, body)
 		}
 		sameKey(a)
-		for email, id := range map[string]*int64{"ada@example.com": &ada, "bob@example.com": &bob} {
+		for email, id := range map[string]*int64{"ada@example.com": &ada, "bob@example.com": &bob, "carl@example.com": &carl} {
 			if res := p.signIn(t, a, email); !signedInTo(res) {
 				t.Fatalf("%s: %d %s", email, res.Code, res.Body)
 			}
@@ -288,6 +288,13 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 				t.Fatal(err)
 			}
 			*id = u.ID
+		}
+		if code, body := signedIn(t, a, carl, "DELETE", "/api/v1/account", map[string]any{"confirmation": "DELETE ALL MY DATA"}); code != 204 {
+			t.Fatalf("Carl's DELETE /account = %d %s", code, body)
+		}
+		// As a version before this one left it: on his row alone.
+		if err := a.db.Conn(context.Background()).Where("1 = 1").Delete(&model.AccountDeletion{}).Error; err != nil {
+			t.Fatal(err)
 		}
 	})
 	during(true, func(a *App) {
@@ -329,8 +336,10 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 					t.Errorf("%s signing in: %d %s, want 403", email, res.Code, res.Body)
 				}
 			}
-			if code, _ := signedIn(t, a, bob, "GET", "/api/v1/workspaces", nil); code != 401 {
-				t.Errorf("Bob, deleted before: %d, want 401", code)
+			for who, id := range map[string]int64{"Bob": bob, "Carl": carl} {
+				if code, _ := signedIn(t, a, id, "GET", "/api/v1/workspaces", nil); code != 401 {
+					t.Errorf("%s, deleted before: %d, want 401", who, code)
+				}
 			}
 		})
 	}
@@ -350,7 +359,8 @@ func rootWithoutUsers(t *testing.T, configure func(*Config)) {
 func TestRootsWorkspaceWithNoRow(t *testing.T) {
 	t.Setenv("AGENTRQ_AUTH_ROOT_LOGIN_ENABLED", "true")
 	t.Setenv("AGENTRQ_AUTH_ROOT_ACCESS_TOKEN", "let-root-in")
-	withAddOns(t, addontest.AccountsAddOn())
+	rec := &createdRec{}
+	withAddOns(t, addontest.AccountsAddOn(), rec.addOn())
 	a := newTestApp(t, overlaid(t, map[string]string{"addontest": "enabled: true\n"}))
 	for range 2 {
 		if rec := asRequest(a, http.MethodPost, "/api/v1/auth/root/login", `{"rootToken":"let-root-in"}`, nil); rec.Code != http.StatusOK {
@@ -360,6 +370,9 @@ func TestRootsWorkspaceWithNoRow(t *testing.T) {
 	var made []model.Workspace
 	if err := a.db.Conn(context.Background()).Find(&made).Error; err != nil || len(made) != 1 || made[0].UserID != rootaccount.ID || made[0].Name != model.SupervisorWorkspaceName {
 		t.Errorf("root's workspaces: %+v, %v", made, err)
+	}
+	if objects, users := rec.took(); len(users) != 0 || len(objects) != 1 || objects[0].UserID != rootaccount.ID {
+		t.Errorf("root's sign-in was heard as %v and %v, want its workspace alone", users, objects)
 	}
 }
 

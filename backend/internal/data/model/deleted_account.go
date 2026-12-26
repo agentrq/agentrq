@@ -19,11 +19,13 @@ const DeletedEmailSuffix = "@deleted"
 func DeletedEmail(id int64) string { return monoflake.ID(id).String() + DeletedEmailSuffix }
 
 // AccountDeletion records that an account was deleted, whichever store keeps
-// its row: what refuses its tokens where that store is not read. It holds
-// nothing of the person, and stays.
+// its row: what refuses its tokens, and has its data deleted, where that store
+// is not read. It holds nothing of the person, and stays.
 type AccountDeletion struct {
 	UserID    int64     `gorm:"primaryKey;autoIncrement:false"`
 	DeletedAt time.Time `gorm:"not null;index:idx_account_deletions_deleted_at"`
+	// ClearedAt is User.ClearedAt, for an account whose row cannot be read.
+	ClearedAt *time.Time
 }
 
 // DeletedAccount is what deleting an account's rows leaves outside the

@@ -89,9 +89,11 @@ func (r *repository) DeleteAccount(ctx context.Context, userID int64, at time.Ti
 func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at time.Time) (model.DeletedAccount, error) {
 	// Asked before the transaction, whose first statement holds the tasks: a
 	// deleted account never comes back, so the answer stays true.
-	if _, err := r.accounts().Deleted(r.conn(ctx), userID); err != nil {
+	deleted, err := r.deletion(ctx, userID)
+	if err != nil {
 		return model.DeletedAccount{}, err
 	}
+	deleted.ClearedAt = &at
 	for attempt := 1; ; attempt++ {
 		var out model.DeletedAccount
 		err := r.change(ctx, func(tx *gorm.DB) error {
@@ -106,16 +108,21 @@ func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at t
 			if err := accounts.Share(tx); err != nil {
 				return err
 			}
-			// Held, so two at once do not lock each other's rows.
-			err := r.accounts().Lock(tx, userID)
-			if err != nil {
+			// Held by its write, so two at once do not lock each other's rows.
+			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}}, DoUpdates: clause.AssignmentColumns([]string{"cleared_at"})}).
+				Create(&deleted).Error; err != nil {
 				return err
 			}
+			var err error
 			if out, err = deleteAccountRows(tx, userID, at); err != nil {
 				return err
 			}
 			// The email again: a build before this one kept the address in it.
-			return r.accounts().MarkCleared(tx, addon.Account{ID: userID, Email: model.DeletedEmail(userID), ClearedAt: &at})
+			err = r.accounts().MarkCleared(tx, addon.Account{ID: userID, Email: model.DeletedEmail(userID), ClearedAt: &at})
+			if errors.Is(err, ErrNotFound) {
+				return nil // its store is not read now; AccountDeletion has it
+			}
+			return err
 		}, snapshot(r.conn(ctx))...)
 		if err == nil {
 			return out, nil
@@ -124,6 +131,30 @@ func (r *repository) ClearDeletedAccount(ctx context.Context, userID int64, at t
 			return model.DeletedAccount{}, err
 		}
 	}
+}
+
+// deletion is the record of a deleted account, from its row or, when its store
+// is not read now, from AccountDeletion; ErrNotFound for one not deleted.
+func (r *repository) deletion(ctx context.Context, userID int64) (model.AccountDeletion, error) {
+	a, err := r.accounts().Deleted(r.conn(ctx), userID)
+	if err == nil {
+		return model.AccountDeletion{UserID: userID, DeletedAt: *a.DeletedAt}, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return model.AccountDeletion{}, err
+	}
+	// An account that is there is never cleared, whatever is on record.
+	if _, err := r.accounts().Get(r.conn(ctx), userID); err == nil {
+		return model.AccountDeletion{}, ErrNotFound
+	} else if !errors.Is(err, ErrNotFound) {
+		return model.AccountDeletion{}, err
+	}
+	var d model.AccountDeletion
+	err = r.conn(ctx).Where("user_id = ?", userID).Take(&d).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return d, ErrNotFound
+	}
+	return d, err
 }
 
 // snapshot makes a Postgres transaction see one moment: a row written after
@@ -339,12 +370,27 @@ func (r *repository) ListAccountsToClear(ctx context.Context, since, clearedBefo
 	if err != nil {
 		return nil, err
 	}
-	ids := []int64{}
+	// Those whose store is not read now: their data is still the server's to
+	// delete.
+	var recorded []model.AccountDeletion
+	if err := r.conn(ctx).Find(&recorded).Error; err != nil {
+		return nil, err
+	}
+	due := func(deletedAt time.Time, clearedAt *time.Time) bool {
+		return clearedAt == nil || !deletedAt.Before(since) || !clearedAt.After(clearedBefore)
+	}
+	ids, read := []int64{}, make(map[int64]bool, len(deleted))
 	for _, a := range deleted {
-		if a.ClearedAt == nil || !a.DeletedAt.Before(since) || !a.ClearedAt.After(clearedBefore) ||
-			!strings.HasSuffix(a.Email, model.DeletedEmailSuffix) {
+		read[a.ID] = true
+		if due(*a.DeletedAt, a.ClearedAt) || !strings.HasSuffix(a.Email, model.DeletedEmailSuffix) {
 			ids = append(ids, a.ID)
 		}
 	}
+	for _, d := range recorded {
+		if !read[d.UserID] && due(d.DeletedAt, d.ClearedAt) {
+			ids = append(ids, d.UserID)
+		}
+	}
+	slices.Sort(ids)
 	return ids, nil
 }

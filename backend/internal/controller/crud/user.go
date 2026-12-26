@@ -6,6 +6,7 @@ package crud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -110,7 +111,7 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 		}, nil
 	}
 
-	if err != base.ErrNotFound {
+	if !errors.Is(err, base.ErrNotFound) {
 		return nil, err
 	}
 

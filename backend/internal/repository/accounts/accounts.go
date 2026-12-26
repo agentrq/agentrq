@@ -70,6 +70,21 @@ func Migrate(db *gorm.DB) error {
 	return db.AutoMigrate(&model.User{})
 }
 
+// RecordDeletions keeps who was deleted in model.AccountDeletion, for the
+// accounts deleted by a version that did not: at every start, so it is known
+// once an add-on drops the users table.
+func RecordDeletions(db *gorm.DB) error {
+	there, err := hasTable(db, addon.AccountsTable)
+	if err != nil || !there {
+		return err
+	}
+	return db.Exec("INSERT INTO account_deletions (user_id, deleted_at, cleared_at) " +
+		"SELECT id, deleted_at, cleared_at FROM users WHERE deleted_at IS NOT NULL ON CONFLICT DO NOTHING").Error
+}
+
+// HasRoot is whether root's account is a row of s, not the server's own.
+func HasRoot(s addon.Accounts) bool { return s == Users() }
+
 // Any is whether anyone has an account here. It is asked before the add-ons
 // are built, so once they moved the accounts it asks for a workspace, which
 // each account gets with its first sign-in.
