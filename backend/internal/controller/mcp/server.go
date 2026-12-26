@@ -3258,8 +3258,7 @@ func (ps *WorkspaceServer) streamOpened(ctx context.Context, sessID string) {
 // dropped connection the client keeps its session id, so it never asks
 // again, and without this it would wait on the answer forever.
 // False when stream, the push stream's own context, ended while one was awaited:
-// the server lets go of a stream only once this returns, and a verdict sent to
-// it until then is lost.
+// its client is refused a new one until this returns.
 func (ps *WorkspaceServer) deliverHeldVerdicts(stream context.Context, sessID string) bool {
 	ctx := context.WithoutCancel(stream)
 	// One being delivered may have missed the stream and not be held yet.

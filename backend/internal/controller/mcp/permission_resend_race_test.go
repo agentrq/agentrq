@@ -169,15 +169,19 @@ func TestStreamOpenedWhileItsAnswerFails(t *testing.T) {
 	}
 }
 
-// A push stream that drops while it waits is let go at once: the server writes
-// into it until then, and the answer would count as taken.
+// A push stream that drops while it waits is let go at once: its client is
+// refused a new one until then.
 func TestStreamDroppedWhileItWaitsIsLetGo(t *testing.T) {
 	ctx := context.Background()
 	synctest.Test(t, func(t *testing.T) {
 		ps, _, _ := raceServer(t, nil)
 		link := &raceLink{fakeLink: &fakeLink{id: "sess-1"}}
-		returned := false
+		returned, first := false, true
 		link.during = func() bool {
+			if !first {
+				return true
+			}
+			first = false
 			streamCtx, drop := context.WithCancel(ctx)
 			done := make(chan struct{})
 			go func() {

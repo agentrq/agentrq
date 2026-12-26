@@ -1577,3 +1577,48 @@ func TestStreamableStreamUnits(t *testing.T) {
 		}
 	})
 }
+
+// A push sent after the GET's client left fails, even while the hook that runs
+// as the stream opens has not returned: it did not reach anyone.
+func TestStreamableDroppedStreamTakesNothing(t *testing.T) {
+	srv := shServer(nil)
+	ended, done := make(chan struct{}), make(chan struct{})
+	h := shHandler(srv, &StreamableHTTPOptions{
+		SessionIDs: newSHIDs(),
+		OnStreamOpen: func(ctx context.Context, _ string) {
+			<-ctx.Done()
+			close(ended)
+			<-done
+		},
+	})
+	hs := httptest.NewServer(h)
+	t.Cleanup(hs.Close)
+	t.Cleanup(func() { close(done) })
+
+	resp, _ := shPost(t, hs.URL, shInit(1, "2025-11-25", "c"), "Mcp-Protocol-Version", "2025-11-25")
+	id := resp.Header.Get("Mcp-Session-Id")
+	ss := shSession(t, srv, id)
+
+	get := shOpen(t, hs.URL, http.MethodGet, "", "Mcp-Session-Id", id, "Accept", "text/event-stream")
+	if line := get.next(t); line != ": ok" {
+		t.Fatalf("the stream opened with %q, want the comment", line)
+	}
+	_ = get.resp.Body.Close()
+	<-ended
+
+	// The release runs beside the hook, so it may be a moment.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := ss.Notify(context.Background(), "notifications/x", nil)
+		if err != nil {
+			if !strings.Contains(err.Error(), errStreamClosed.Error()) {
+				t.Fatalf("the push failed with %v, want %v", err, errStreamClosed)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pushes into the dropped stream still count as delivered")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
