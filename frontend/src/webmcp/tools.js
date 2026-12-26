@@ -311,7 +311,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         skipUncopiedFiles: {
           type: 'boolean',
           description:
-            'Reset even if some attached files cannot be copied to the new id: their links stop working. ' +
+            'Reset even if some attached files cannot be copied to the new id: the workspace loses them. ' +
             'Only after a reset was refused for that and the user agrees to lose them.',
         },
       },

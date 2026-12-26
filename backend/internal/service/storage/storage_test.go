@@ -373,6 +373,10 @@ func TestRefusalMeansMissingAndAKeyUnderAFile(t *testing.T) {
 	if err := RefusalMeansMissing(unreadable{Service: svc, err: s3.ErrAccessDenied}, "w/probe"); err == nil {
 		t.Error("a bucket that reads nothing passed")
 	}
+	down := errors.New("timed out")
+	if err := RefusalMeansMissing(unreadable{Service: svc, err: down}, "w/probe"); !errors.Is(err, down) {
+		t.Errorf("a probe that could not be read: %v", err)
+	}
 	if err := RefusalMeansMissing(unwritable{unreadable{Service: svc, err: s3.ErrAccessDenied}}, "w/probe"); err == nil {
 		t.Error("a probe that cannot be written passed")
 	}

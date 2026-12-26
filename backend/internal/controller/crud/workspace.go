@@ -251,6 +251,11 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 	return &entity.ResetWorkspaceIDResponse{ID: newID, ForkIDs: forkIDs}, nil
 }
 
+// skipBudget is how long a reset that skips files spends on ones that fail
+// before it leaves the rest untried: a store that hangs would otherwise keep a
+// leaked token working for as long as there are files.
+const skipBudget = time.Minute
+
 // attachmentFile names one file of a workspace: entries that share it share
 // the file, whatever type each names.
 type attachmentFile struct {
@@ -270,6 +275,7 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 	var copied []model.TaskAttachment
 	refused := 0
 	var refusal error
+	var failing time.Duration
 	for _, id := range append([]int64{m.ID}, forkIDs...) {
 		atts, err := c.repository.GetWorkspaceAttachments(ctx, id)
 		if err != nil {
@@ -283,13 +289,18 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 				continue
 			}
 			seen[f] = true
-			switch ok, err := c.copyAttachment(m.ID, newID, a); {
+			start, ok, err := time.Now(), false, error(errStorageTooSlow)
+			if !skip || failing < skipBudget {
+				ok, err = c.copyAttachment(m.ID, newID, a)
+			}
+			switch {
 			case err == nil:
 				if ok {
 					copied = append(copied, a)
 				}
 			case skip:
-				zlog.Warn().Err(err).Int64("workspaceID", m.ID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
+				failing += time.Since(start)
+				zlog.Warn().Err(err).Str("key", storage.AttachmentKey(m.ID, a.TaskID, a.ID)).
 					Msg("workspace id reset: a file that could not be copied is left behind")
 			case !ok && storage.Refused(err):
 				refused, refusal = refused+1, err
@@ -327,7 +338,7 @@ func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved [
 			if ok {
 				copied = append(copied, a)
 			}
-		case !ok && storage.Refused(err):
+		case !ok && storage.Refused(err) && storage.RefusalMeansMissing(c.storage, storage.AttachmentPrefix(newID)+"probe") == nil:
 			zlog.Warn().Int64("workspaceID", newID).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).
 				Msg("workspace id reset: a file attached meanwhile, refused by the bucket, is taken for missing")
 		default:
@@ -356,6 +367,8 @@ func (c *controller) copyAttachment(fromID, toID int64, a model.TaskAttachment) 
 		return false, err
 	}
 	if _, err := storage.SaveAttachment(c.storage, toID, a.TaskID, a.ID, base64.StdEncoding.EncodeToString(data), a.MimeType); err != nil {
+		// A disk that filled up keeps a part of it.
+		_ = c.storage.Delete(storage.AttachmentKey(toID, a.TaskID, a.ID))
 		return true, err
 	}
 	return true, nil

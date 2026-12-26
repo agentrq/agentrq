@@ -105,7 +105,7 @@ describe('resetting a workspace id', () => {
     button(dialog(), 'Reset ID').click()
     await settle()
     expect(replace).not.toHaveBeenCalled()
-    expect(toasts()).toContain('error: Reset failed: not found')
+    expect(toasts()).toContain("error: Reset of 'ops' failed: not found")
   })
 
   const refused = () => Object.assign(new Error('some attached files could not be copied to a new ID'), { status: 409 })
@@ -121,8 +121,7 @@ describe('resetting a workspace id', () => {
     resetWorkspaceId.mockRejectedValueOnce(refused()).mockResolvedValue({ id: 'w2' })
     const el = await mount()
     await reset(el)
-    expect(text(anyway())).toMatch(/Nothing was changed.*Resetting anyway leaves those files behind: their links stop working/)
-    expect(toasts()).toEqual([])
+    expect(text(anyway())).toMatch(/Nothing was changed.*Resetting anyway revokes every MCP token and leaves those files out/)
     button(anyway(), 'Reset anyway').click()
     await settle()
     expect(resetWorkspaceId).toHaveBeenLastCalledWith('w1', { skipUncopiedFiles: true })
@@ -149,6 +148,7 @@ describe('resetting a workspace id', () => {
     refuse(refused())
     await settle()
     expect(anyway()).toBeUndefined()
+    expect(toasts()).toEqual(["error: Reset of 'ops' failed: some attached files could not be copied to a new ID"])
   })
 
   it('says why when the reset without them fails too', async () => {
@@ -158,6 +158,6 @@ describe('resetting a workspace id', () => {
     button(anyway(), 'Reset anyway').click()
     await settle()
     expect(anyway()).toBeUndefined()
-    expect(toasts()).toContain('error: Reset failed: some attached files could not be copied to a new ID')
+    expect(toasts()).toContain("error: Reset of 'ops' failed: some attached files could not be copied to a new ID")
   })
 })

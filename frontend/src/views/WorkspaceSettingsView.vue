@@ -622,7 +622,7 @@
     <DeleteModal
       :show="skipFilesFor === workspaceId"
       title="Some Files Could Not Be Copied"
-      message="Nothing was changed, so you can try again later. Resetting anyway leaves those files behind: their links stop working, and every MCP token issued for this workspace is revoked."
+      message="Nothing was changed, so you can try again later. Resetting anyway revokes every MCP token and leaves those files out: this workspace can no longer open them, though links copied earlier may still work."
       confirmLabel="Reset anyway"
       @close="skipFilesFor = ''"
       @confirm="doResetId(true)"
@@ -1150,6 +1150,7 @@ async function doResetId(skipUncopiedFiles) {
   showResetIdConfirm.value = false;
   skipFilesFor.value = '';
   const asked = workspaceId.value;
+  const name = workspace.value?.name;
   try {
     const { id } = await resetWorkspaceId(asked, { skipUncopiedFiles });
     // Its tasks are kept under the old id, which no longer exists.
@@ -1159,7 +1160,8 @@ async function doResetId(skipUncopiedFiles) {
   } catch (err) {
     // 409 is a file that could not be copied.
     if (err.status === 409 && !skipUncopiedFiles) skipFilesFor.value = asked;
-    else notifyError("Reset failed: " + err.message);
+    // Said beside the dialog too, which is not seen once the page has moved on.
+    notifyError(`Reset of '${name}' failed: ${err.message}`);
   }
 }
 

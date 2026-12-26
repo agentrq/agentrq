@@ -642,8 +642,9 @@ paths:
                   type: boolean
                   description: |
                     Reset even when some attachment files cannot be copied to
-                    the new id. They are left behind and their links stop
-                    working.
+                    the new id. They are left behind and can no longer be
+                    opened from the workspace. The stored copies are not
+                    deleted, so a link saved before may still open one.
       responses:
         '200':
           description: The new id

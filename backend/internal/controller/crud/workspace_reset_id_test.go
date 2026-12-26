@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/golang/mock/gomock"
 
@@ -192,6 +194,7 @@ func TestResetWorkspaceID_AFileThatCannotBeCopiedRemovesTheCopies(t *testing.T) 
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 3, "a2"), fileBase64).Return(errStorage)
+	e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 3, "a2")).Return(nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 2, "a1")).Return(nil)
 
 	if _, err := e.reset(); !errors.Is(err, errStorage) || !errors.Is(err, entity.ErrFilesNotCopied) {
@@ -246,6 +249,7 @@ func TestResetWorkspaceID_AFailedLateCopyStillResets(t *testing.T) {
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil, errStorage)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 3, "a2"), fileBase64).Return(errStorage)
+	e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 3, "a2")).Return(nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 4, "a3")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 4, "a3"), fileBase64).Return(nil)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 4, "a3")).Return(nil)
@@ -342,6 +346,12 @@ func TestResetWorkspaceID_CopiesAFileOnce(t *testing.T) {
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil)
 	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return([]model.TaskAttachment{again, {TaskID: 3, ID: "a2"}}, nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(nil, s3.ErrAccessDenied)
+	gomock.InOrder(
+		e.storage.EXPECT().LoadRaw(probeKey).Return(nil, s3.ErrAccessDenied),
+		e.storage.EXPECT().Save(probeKey, gomock.Any()).Return(nil),
+		e.storage.EXPECT().LoadRaw(probeKey).Return([]byte("probe"), nil),
+		e.storage.EXPECT().Delete(probeKey).Return(nil),
+	)
 	e.storage.EXPECT().Delete(storage.AttachmentKey(resetOldID, 2, "a1")).Return(nil)
 	if _, err := e.reset(); err != nil {
 		t.Fatalf("reset: %v", err)
@@ -356,6 +366,7 @@ func TestResetWorkspaceID_ARefusedWriteStopsTheReset(t *testing.T) {
 	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(s3.ErrAccessDenied)
+	e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 2, "a1")).Return(nil)
 
 	if _, err := e.reset(); !errors.Is(err, s3.ErrAccessDenied) || !errors.Is(err, entity.ErrFilesNotCopied) {
 		t.Fatalf("the reset returned %v", err)
@@ -375,6 +386,7 @@ func TestResetWorkspaceID_SkipsTheFilesThatCannotBeCopied(t *testing.T) {
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(nil, errStorage)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 4, "a3")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 4, "a3"), fileBase64).Return(errStorage)
+	e.storage.EXPECT().Delete(storage.AttachmentKey(resetNewID, 4, "a3")).Return(nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 5, "a4")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 5, "a4"), fileBase64).Return(nil)
 	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(atts, nil)
@@ -384,5 +396,44 @@ func TestResetWorkspaceID_SkipsTheFilesThatCannotBeCopied(t *testing.T) {
 		entity.ResetWorkspaceIDRequest{ID: resetOldID, UserID: testUserIDStr, SkipUncopiedFiles: true})
 	if err != nil || rs.ID != resetNewID {
 		t.Fatalf("the reset returned %+v, %v", rs, err)
+	}
+}
+
+// A store that hangs must not keep a leaked token working: after a minute on
+// files that fail, a skipping reset leaves the rest untried.
+func TestResetWorkspaceID_SkippingGivesUpOnAStoreThatHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newResetEnv(t)
+		atts := []model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}, {TaskID: 4, ID: "a3"}}
+		e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+		e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+		e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(atts, nil)
+		hang := func(string) ([]byte, error) {
+			time.Sleep(30 * time.Second)
+			return nil, errStorage
+		}
+		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).DoAndReturn(hang)
+		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).DoAndReturn(hang)
+		e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(atts, nil)
+
+		if _, err := e.controller.ResetWorkspaceID(context.Background(),
+			entity.ResetWorkspaceIDRequest{ID: resetOldID, UserID: testUserIDStr, SkipUncopiedFiles: true}); err != nil {
+			t.Fatalf("reset: %v", err)
+		}
+	})
+}
+
+// A late file the bucket refuses, and could have said was missing, is there:
+// that is an error, not a missing file.
+func TestResetWorkspaceID_ALateFileThatIsThereIsProbed(t *testing.T) {
+	e := newResetEnv(t)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return(nil, nil)
+	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return([]model.TaskAttachment{{TaskID: 3, ID: "a2"}}, nil)
+	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(nil, s3.ErrAccessDenied)
+	e.storage.EXPECT().LoadRaw(probeKey).Return(nil, fs.ErrNotExist)
+	if _, err := e.reset(); err != nil {
+		t.Fatalf("reset: %v", err)
 	}
 }

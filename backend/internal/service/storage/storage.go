@@ -129,6 +129,10 @@ func ServerID(id string) bool { return len(id) <= 64 && legacyID(id) }
 // maxKey is the longest key S3 takes, in bytes.
 const maxKey = 1024
 
+// errMissingNotRefused is a store that says a file is missing, so refused the
+// other one for another reason.
+const errMissingNotRefused err = "a missing file is not refused: the refused one is there"
+
 // errInvalidID refuses an id no file is kept under.
 const errInvalidID err = "invalid storage id"
 
@@ -160,8 +164,12 @@ func Refused(err error) bool {
 // so cannot say a file is missing, yet reads a file once written there.
 func RefusalMeansMissing(svc Service, key string) error {
 	// One that answers "no such file" here did not refuse for that.
-	if _, err := svc.LoadRaw(key); !Refused(err) {
-		return fmt.Errorf("a missing file is not refused (%v): the refused one is there", err)
+	switch _, err := svc.LoadRaw(key); {
+	case Refused(err):
+	case err == nil || NoFile(err):
+		return errMissingNotRefused
+	default:
+		return err
 	}
 	if err := svc.Save(key, probeData); err != nil {
 		return err
