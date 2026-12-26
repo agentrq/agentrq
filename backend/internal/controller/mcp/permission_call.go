@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/audit"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/recovery"
 	"github.com/mustafaturan/monoflake"
@@ -712,6 +713,9 @@ func (ps *WorkspaceServer) closeLeftCards(ctx context.Context, taskID int64, whi
 // again meanwhile waits, and then asks anew. It never waits for another call:
 // its caller may hold one.
 func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int64) {
+	if ps.cardHeld != nil && ps.cardHeld(cardID) {
+		return // by this server, or by the one a moved task left
+	}
 	call, c, filed := ps.fileCardCall(ctx, taskID, cardID)
 	if !filed {
 		return
@@ -725,6 +729,29 @@ func (ps *WorkspaceServer) closeLeftCard(ctx context.Context, taskID, cardID int
 	})
 	if c.Status == "pending" && len(again) == 0 {
 		ps.patchMessage(ctx, taskID, cardID, map[string]any{"status": "cancelled", messageMetadataExpired: true})
+		ps.closeLeftRow(ctx, taskID, cardID)
+	}
+}
+
+// closeLeftRow cancels the tool call row of a card closed with no call, which
+// otherwise says that it waits for the person. A card does not name its row: it
+// is the last like it recorded before the card was posted.
+func (ps *WorkspaceServer) closeLeftRow(ctx context.Context, taskID, cardID int64) {
+	t, err := ps.getTask(ctx, taskID)
+	i := slices.IndexFunc(t.Messages, func(m entity.Message) bool { return m.ID == cardID })
+	if err != nil || i < 0 {
+		return
+	}
+	c := cardOf(t.Messages[i])
+	name, input := column.Fit(c.ToolName, toolCallNameMaxLen), truncateForStorage(c.InputPreview, toolCallInputPreviewMaxLen)
+	var row entity.ToolCall
+	for _, r := range t.ToolCalls {
+		if r.ToolName == name && r.InputPreview == input && !r.CreatedAt.After(t.Messages[i].CreatedAt) && !r.CreatedAt.Before(row.CreatedAt) {
+			row = r
+		}
+	}
+	if row.Status == "pending" {
+		ps.markRow(ctx, row.ID, "cancelled")
 	}
 }
 

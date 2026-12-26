@@ -29,6 +29,7 @@ type cards struct {
 
 	mu      sync.Mutex
 	msgs    map[int64][]entity.Message
+	rows    []entity.ToolCall
 	posting func() // called as a card is posted
 	readErr error
 	postErr error
@@ -38,6 +39,7 @@ func newCards(t *testing.T, allowed ...string) *cards {
 	c := &cards{msgs: map[int64][]entity.Message{42: nil, 43: nil}}
 	c.ps, c.rec = approvalServer(t, allowed)
 	c.ps.sessionTasks = map[string]int64{"one": 42, "two": 42}
+	c.ps.idgen = &fakeIDs{}
 	c.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -48,7 +50,23 @@ func newCards(t *testing.T, allowed ...string) *cards {
 		if !ok {
 			return entity.Task{}, entity.ErrNotFound
 		}
-		return entity.Task{ID: id, Status: "ongoing", Messages: slices.Clone(msgs)}, nil
+		return entity.Task{ID: id, Status: "ongoing", Messages: slices.Clone(msgs), ToolCalls: slices.Clone(c.rows)}, nil
+	}
+	c.ps.recordToolCall = func(_ context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.rows = append(c.rows, tc)
+		return tc, nil
+	}
+	c.ps.updateToolCallStatus = func(_ context.Context, id int64, status, _ string) error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i := range c.rows {
+			if c.rows[i].ID == id {
+				c.rows[i].Status = status
+			}
+		}
+		return nil
 	}
 	c.ps.reply = func(_ context.Context, chatID, text string, _ []entity.Attachment, metadata any) (int64, error) {
 		if c.posting != nil {
@@ -484,8 +502,35 @@ func leftCards(t *testing.T, asked ...agentlink.PermissionRequest) *cards {
 	for _, p := range asked {
 		before.ask("one", p)
 	}
-	c.msgs = before.msgs
+	c.msgs, c.rows = before.msgs, before.rows
 	return c
+}
+
+// rowStatuses is what the tool call rows say, oldest first.
+func (c *cards) rowStatuses() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var all []string
+	for _, r := range c.rows {
+		all = append(all, r.Status)
+	}
+	return strings.Join(all, " ")
+}
+
+// A card closed with no call takes its own tool call row with it, not the row
+// of a like call asked since, and not one that says something else by now.
+func TestAClosedLeftCardCancelsItsRow(t *testing.T) {
+	ctx := context.Background()
+	c := leftCards(t, bash("r", "ls"), bash("q", "ls"), bash("m", "make"))
+	c.rows[2].Status = "denied"
+	for _, card := range []int64{701, 703} {
+		wantExpired(t, c.ps.SendPermissionVerdict(ctx, onCard(42, card, "allow")))
+	}
+	c.ps.closeLeftRow(ctx, 42, 999) // no such card
+	// The two "ls" rows are alike: the one recorded after card 701 is not its.
+	if got, want := c.rowStatuses(), "cancelled pending denied"; got != want {
+		t.Errorf("the rows say %q, want %q", got, want)
+	}
 }
 
 // An answer that comes too late closes its card, and only that one: nobody waits
@@ -543,6 +588,35 @@ func TestANewRequestClosesTheCardsNobodyWaitsOn(t *testing.T) {
 	c.want(t, 42, "cancelled pending pending pending")
 	c.ask("one", bash("m", "make"))
 	c.want(t, 42, "cancelled pending pending pending pending")
+}
+
+// A task moved while its request waits takes the card, and leaves the request
+// with the server that was asked: nothing in the new workspace closes it. A card
+// no server has the request of still closes.
+func TestACardWaitedOnInAnotherWorkspaceStays(t *testing.T) {
+	ctx := context.Background()
+	from, to := leftCards(t, bash("q", "ls")), newCards(t)
+	to.msgs = from.msgs
+	servers := map[int64]*WorkspaceServer{1: from.ps, 2: to.ps}
+	m := NewManager(func(id int64, _ string) *WorkspaceServer { return servers[id] })
+	m.Get(1, "u")
+	m.Get(2, "u")
+	m.Get(3, "u") // one that could not be made
+	wantExpired(t, to.ps.SendPermissionVerdict(ctx, onCard(42, 701, "allow")))
+	to.want(t, 42, "cancelled")
+
+	one := attachLink(from.ps, "one")
+	from.ask("one", bash("r", "ls"))
+	wantExpired(t, to.ps.SendPermissionVerdict(ctx, onCard(42, 702, "allow")))
+	to.want(t, 42, "cancelled pending")
+	to.ask("two", bash("n", "make"))
+	to.want(t, 42, "cancelled pending pending")
+
+	// Moved back, the person still answers it.
+	if err := from.ps.SendPermissionVerdict(ctx, onCard(42, 702, "allow")); err != nil {
+		t.Fatal(err)
+	}
+	wantSent(t, one, "r=allow")
 }
 
 // A native agent's card closes only when it is known that no turn is on its way

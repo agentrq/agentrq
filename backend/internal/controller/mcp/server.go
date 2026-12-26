@@ -219,6 +219,8 @@ type WorkspaceServer struct {
 	lastUpdateCheckAt time.Time
 	agentConnections  atomic.Int32
 	openStreams       *atomic.Int64 // shared by the manager's workspace servers
+	// cardHeld is the Manager's; nil for a server that has none.
+	cardHeld func(cardID int64) bool
 
 	// Native agent links, in attach order (agent_link.go).
 	linksMu sync.RWMutex

@@ -83,10 +83,12 @@ and gets the answer. Do not look a call up by its id alone, nor wait for its
 lock while holding `callsMu` or `takingMu`. Its card is written before the call
 is forgotten: what the server does not know, it reads from the card. A card another
 server answered or closed wins over what a call still holds (`endIfSettled`).
-A card a restart left with no call is closed, `cancelled` and `expired`, once an
+A card a restart left with no call on any server here (a moved task leaves its
+call with the old workspace's) is closed, `cancelled` and `expired`, once an
 answer to it comes or the agent asks something new (`closeLeftCards`): pending,
-it would hold `respond` for good. `expired` is not a status of its own: older
-apps show one they do not know as Allowed.
+it would hold `respond` for good. Its tool call row is cancelled with it: the app
+drops an answered card from the chat, and the row is what stays. `expired` is not
+a status of its own, so that whatever reads the card reads `cancelled`.
 A stream that drops takes nothing more, even while `streamOpened` still runs
 (`serveGET` releases it at once), and its wait ends: a second stream is refused
 until the first has returned.

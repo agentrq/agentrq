@@ -414,7 +414,7 @@
                        </span>
                        <span class="text-[9px] font-semibold shrink-0"
                              :class="m.metadata.status === 'allow' || m.metadata.status === 'allow_always' ? 'text-gray-500 dark:text-zinc-400' : 'text-red-600 dark:text-red-500'">
-                         {{ m.metadata.status === 'deny' ? 'Denied' : m.metadata.status === 'cancelled' ? (m.metadata.expired ? 'Expired' : 'Stopped') : m.metadata.status === 'allow_always' ? 'Always' : 'Allowed' }}
+                         {{ m.metadata.status === 'deny' ? 'Denied' : m.metadata.status === 'cancelled' ? 'Stopped' : m.metadata.status === 'allow_always' ? 'Always' : 'Allowed' }}
                        </span>
                        <!-- Who, when it was not you. Next to the verdict rather
                             than inside the collapsed details, because it changes
