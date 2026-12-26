@@ -188,6 +188,10 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	for _, log := range logs {
 		log()
 	}
+	if security.IsPublishedKey(c.key) {
+		zlog.Warn().Msg("config: the server has no encryption key of its own: set one, " +
+			"see https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md")
+	}
 	for block, reason := range c.held {
 		zlog.Warn().Str("block", block).Str("env", c.enabledEnv(block)).Str("reason", reason).
 			Msg("config: the add-on the env var turns on refuses its settings: the server starts without it")
@@ -517,6 +521,7 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 			out.SecretsRenewed = append(out.SecretsRenewed, field)
 		}
 	}
+	out.PublishedEncryptionKey = key == "auth" && security.IsPublishedKey(c.key)
 	if key != "app" || c.defURL == nil {
 		return out
 	}

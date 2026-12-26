@@ -377,6 +377,18 @@ describe('AdminConfigView', () => {
     expect(sent.apiJwtSecret).toBe(MASK)
   })
 
+  it('says the server has no encryption key of its own, and how to change it', async () => {
+    for (const publishedEncryptionKey of [true, undefined]) {
+      serve({ [`GET ${CONFIGS}`]: [[{ configurations: [blocks()[0], { ...blocks()[1], publishedEncryptionKey }] }, 200]] })
+      const el = await mount()
+      expect(Boolean(q(el, 'config-key'))).toBe(Boolean(publishedEncryptionKey))
+      if (publishedEncryptionKey) {
+        expect(q(el, 'config-key').textContent).toContain('no encryption key of its own')
+        expect(q(el, 'config-key-guide').href).toMatch(/docs\/ENCRYPTION_KEY\.md$/)
+      }
+    }
+  })
+
   it('says which secrets the server made anew, on every tab, and who does what', async () => {
     for (const [secretsRenewed, want] of [
       [['apiJwtSecret', 'mcpJwtSecret', 'later'], /^The server made a new Api jwt secret and Mcp jwt secret at its start\. .*Everybody signs in again\. Start every agent again, .*Who does what now$/],

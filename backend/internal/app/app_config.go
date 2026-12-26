@@ -55,6 +55,7 @@ func LoadConfig(cfgSvc config.Service) (Config, error) {
 			return Config{}, fmt.Errorf("%s: %w", key, err)
 		}
 	}
+	orBuiltInKey(&cfg)
 	cfg.ConfigSvc = cfgSvc
 	return cfg, nil
 }

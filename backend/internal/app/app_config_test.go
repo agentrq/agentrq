@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	testTokenKey = "0123456789abcdef0123456789abcdef"
+	testTokenKey = "a-key-of-this-test-servers-own-x"
 	newKeyEnv    = "AGENTRQ_SECRETS_ENCRYPTION_KEY"
 	oldKeyEnv    = "AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY"
 )
@@ -262,7 +262,7 @@ func TestLoadErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.DB.Close(context.Background())
-		t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "fedcba9876543210fedcba9876543210")
+		t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", "another-key-of-this-tests-own-xx")
 		if _, err := Load(bundledConfig(t)); err == nil || !strings.Contains(err.Error(), "cannot decrypt it with auth.secretsEncryptionKey") {
 			t.Fatalf("Load: %v", err)
 		}

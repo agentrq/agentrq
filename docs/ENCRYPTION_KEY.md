@@ -106,7 +106,7 @@ step 5.
 |---|---|
 | `rekey` was stopped, or its output is lost | Run it again. It changed everything or nothing |
 | The server does not start and says `cannot decrypt it with auth.secretsEncryptionKey` | It has only one of the two keys, or a wrong one. Check both values, and that both reach the container (see [Before you start](#before-you-start)). To run as before, set the old key as `AGENTRQ_SECRETS_ENCRYPTION_KEY` and the new one as `AGENTRQ_SECRETS_ENCRYPTION_OTHER_KEY` |
-| The server does not start and says `32 bytes, not` and a number | The key is empty in the container, or not 32 characters long: see [Before you start](#before-you-start) |
+| The server does not start and says `32 bytes, not` and a number | The key is not 32 characters long |
 | `an env var is set to different values under its new and old names` | Remove `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY` |
 | `Nothing was under the other key` | It was done before, or the two keys are the wrong way round: the new one belongs in `AGENTRQ_SECRETS_ENCRYPTION_KEY` |
 | `neither key opens the server's own settings` | One of the keys is wrong, or the command reads another database than the server |

@@ -31,10 +31,15 @@ func (k Keys) Decrypt(ciphertextHex, nonceHex string) (string, error) {
 	return plain, err
 }
 
+// BuiltInKey is the key of a server that set none. A new server is refused
+// with it; one that has run keeps it until its operator changes it, as
+// nothing else opens what it stored.
+const BuiltInKey = "agentrq-token-key-change-me-32by"
+
 // publishedKeys are written in the server's own files and guides, so none of
 // them is a key of one's own.
 var publishedKeys = []string{
-	"agentrq-token-key-change-me-32by",
+	BuiltInKey,
 	"CHANGE-ME-EXACTLY-32-BYTES-LONG!",
 	"0123456789abcdef0123456789abcdef",
 	"fedcba9876543210fedcba9876543210",

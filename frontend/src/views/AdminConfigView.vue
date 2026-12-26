@@ -24,6 +24,17 @@
         </div>
 
         <!-- On every tab, as the page opens on another one than Auth. -->
+        <div v-if="publishedKey" data-test="config-key" role="note"
+          class="shrink-0 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
+          <svg class="mt-0.5 w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
+          <div class="min-w-0">
+            <p class="font-bold">This server has no encryption key of its own.</p>
+            <p class="mt-1">
+              Make one and move to it; nothing stored is lost.
+              <a data-test="config-key-guide" :href="CHANGE_KEY_GUIDE" target="_blank" rel="noopener noreferrer" class="font-bold underline underline-offset-2">How to change the key</a>
+            </p>
+          </div>
+        </div>
         <div v-if="renewed.length" data-test="config-secrets" role="note"
           class="shrink-0 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs/5 text-amber-800 dark:text-amber-200">
           <svg class="mt-0.5 w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
@@ -193,6 +204,8 @@ const MCP = 'mcp'
 /** The block with the secrets the server signs with. */
 const AUTH = 'auth'
 
+const CHANGE_KEY_GUIDE = 'https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md'
+
 const REPLACE_SECRET_GUIDE = 'https://github.com/agentrq/agentrq/blob/main/docs/SETUP_PRODUCTION.md#replace-a-secret'
 
 /** What each of them is called on its field, and what a new one asks of people. */
@@ -252,6 +265,9 @@ const groups = computed(() => {
 const navTabs = computed(() =>
   groups.value.flatMap((g) => g.blocks.map((b) => ({ id: b.key, label: title(b.key), group: g.name, dirty: dirty(b.key) }))),
 )
+
+/** Whether the server encrypts with a key anybody can read. */
+const publishedKey = computed(() => blocks.value?.find((b) => b.key === AUTH)?.publishedEncryptionKey === true)
 
 /** Those this instance made anew at its start. */
 const renewed = computed(() => (blocks.value?.find((b) => b.key === AUTH)?.secretsRenewed ?? []).filter((s) => s in SECRETS))

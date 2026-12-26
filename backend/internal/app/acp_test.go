@@ -302,6 +302,7 @@ func testConfig(t *testing.T, configure ...func(*Config)) Config {
 	dir := t.TempDir()
 	t.Setenv("ENV", "development")
 	t.Setenv("AGENTRQ_AUTH_JWT_SECRET", "acp-test-secret")
+	t.Setenv("AGENTRQ_SECRETS_ENCRYPTION_KEY", testTokenKey)
 	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(dir, "agentrq.db"))
 	t.Setenv("AGENTRQ_STORAGE_DIR", dir)
 	t.Chdir("../../cmd/server")
