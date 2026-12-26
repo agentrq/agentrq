@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -39,7 +40,8 @@ func wantFree(t *testing.T, ps *WorkspaceServer) {
 }
 
 // Nobody was shown the request, so its agent is told no rather than left
-// waiting, and the next one is asked as ever.
+// waiting, in words that no person is named by, and the next one is asked as
+// ever.
 func TestAPanicPostingACardRefusesTheRequest(t *testing.T) {
 	c := newCards(t)
 	one := attachLink(c.ps, "one")
@@ -52,11 +54,52 @@ func TestAPanicPostingACardRefusesTheRequest(t *testing.T) {
 		t.Errorf("%d calls are left open", len(calls))
 	}
 
+	tasks, _, _ := one.recorded()
+	if len(tasks) != 1 || !strings.Contains(tasks[0], "no person denied it. You may ask again.") {
+		t.Errorf("the agent was told %q", tasks)
+	}
+	said := c.msgs[42]
+	if len(said) != 1 || !strings.Contains(said[0].Text, "The server failed while asking") || cardOf(said[0]).Status != "" {
+		t.Errorf("the task's history says %+v", said)
+	}
+	if n := c.rec.count("permission_manual_deny"); n != 0 {
+		t.Errorf("%d denials counted as a person's", n)
+	}
+
 	c.ask("one", bash("s", "ls"))
-	if err := c.ps.SendPermissionVerdict(context.Background(), onCard(42, 701, "allow")); err != nil {
+	if err := c.ps.SendPermissionVerdict(context.Background(), onCard(42, 702, "allow")); err != nil {
 		t.Fatal(err)
 	}
 	wantSent(t, one, "r=deny", "s=allow")
+}
+
+// A refusal that reached nobody is not kept against the request: asked again,
+// the person is asked.
+func TestARefusalNobodyTookIsAskedAgain(t *testing.T) {
+	c := newCards(t)
+	c.posting = func() { c.posting = nil; panic("boom") }
+	c.askCutShort(t, "gone", bash("r", "ls"))
+	wantFree(t, c.ps)
+
+	one := attachLink(c.ps, "one")
+	c.ask("one", bash("r", "ls"))
+	wantSent(t, one)
+	c.want(t, 42, " pending")
+}
+
+// Saying why may fail as the asking did: the agent gets its verdict still.
+func TestAPanicSayingWhyStillRefuses(t *testing.T) {
+	c := newCards(t)
+	one := attachLink(c.ps, "one")
+	c.ps.reply = func(context.Context, string, string, []entity.Attachment, any) (int64, error) { panic("boom") }
+
+	// The card's post and the note's both fail; each is reported.
+	recoverytest.Run(t, func() {
+		defer recovery.Log("test: asking")
+		c.ask("one", bash("r", "ls"))
+	})
+	wantFree(t, c.ps)
+	wantSent(t, one, "r=deny")
 }
 
 // The card was stored before the panic: the person answers on it, and the

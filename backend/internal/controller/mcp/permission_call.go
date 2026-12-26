@@ -31,6 +31,9 @@ type permissionCall struct {
 	row    int64                    // its tool_calls row, 0 for none
 	answer entity.PermissionVerdict // no Behavior: none yet
 	marked bool                     // its card says that answer, written here
+	// refused says that answer is the server's no to a request nobody was
+	// shown: asked again, it is put to the person instead.
+	refused bool
 
 	// Under the server's callsMu.
 	taskID  int64
@@ -239,6 +242,9 @@ func (ps *WorkspaceServer) askFiled(ctx context.Context, call *permissionCall, a
 		call.lock(nil)
 		locked = true
 		ps.endIfSettled(ctx, call)
+		if call.refused {
+			call.refused, call.answer = false, entity.PermissionVerdict{}
+		}
 	}
 	switch _, asks := ps.waitsOn(call); {
 	case asks != ask: // asked once more since, and that one goes on
@@ -274,12 +280,49 @@ func (ps *WorkspaceServer) askCut(ctx context.Context, call *permissionCall, ask
 		if cardID != 0 {
 			return
 		}
-		call.answer = entity.PermissionVerdict{Behavior: "deny"}
-		if call.row != 0 {
-			ps.markRow(ctx, call.row, "cancelled")
-		}
+		ps.refuseCut(ctx, call, taskID)
 	}
 	_ = ps.giveAnswer(ctx, call)
+}
+
+// refuseCut has the server refuse a call that nobody was shown, since an agent
+// must never run what nobody allowed. Nothing records it as a person's no: the
+// row says cancelled, and the task and the agent are told whose no it is.
+func (ps *WorkspaceServer) refuseCut(ctx context.Context, call *permissionCall, taskID int64) {
+	call.answer, call.refused = entity.PermissionVerdict{Behavior: "deny"}, true
+	if call.row != 0 {
+		ps.markRow(ctx, call.row, "cancelled")
+		call.row = 0
+	}
+	ps.tellRefused(ctx, call, taskID)
+}
+
+// tellRefused says on the task, and to the asking agent, that the server's
+// failure refused its request. A verdict carries no words of its own.
+func (ps *WorkspaceServer) tellRefused(ctx context.Context, call *permissionCall, taskID int64) {
+	// What failed may fail here too: the verdict still goes.
+	defer recovery.Log("mcp: saying that a permission request was refused")
+	text := fmt.Sprintf("The server failed while asking for permission to use %s, so nobody was asked. "+
+		"The server refused the request; no person denied it. You may ask again.", call.p.ToolName)
+	chat := ""
+	if taskID != 0 {
+		chat = monoflake.ID(taskID).String()
+		if _, err := ps.reply(ctx, chat, text, nil, nil); err != nil {
+			zlog.Error().Err(err).Int64("task_id", taskID).Msg("could not say on the task that a permission request was refused")
+		}
+	}
+	session, _ := ps.waitsOn(call)
+	if link, ok := ps.agentLink(session); ok {
+		if taskID != 0 {
+			link.DeliverTask(ctx, taskID, text)
+		}
+		return
+	}
+	// Not "human", as a message of the person's says.
+	ps.notifySession(ctx, session, "notifications/claude/channel", map[string]any{
+		"content": text,
+		"meta":    map[string]string{"chat_id": chat, "message_id": chat, "user": "agentrq", "ts": time.Now().Format(time.RFC3339)},
+	})
 }
 
 // askCall puts a call that has no card yet to the rules, the task's allow-all or

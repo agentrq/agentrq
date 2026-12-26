@@ -86,6 +86,9 @@ server answered or closed wins over what a call still holds (`endIfSettled`).
 A stream that drops takes nothing more, even while `streamOpened` still runs
 (`serveGET` releases it at once), and its wait ends: a second stream is refused
 until the first has returned.
+Free that lock by a `defer`. A request a panic cuts short waits on its card;
+with none shown it is denied, and the task and the agent are told the server
+denied it, never a person (`askCut`).
 
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's
