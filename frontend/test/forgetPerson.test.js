@@ -212,12 +212,13 @@ describe('forgetPerson', () => {
   it('counts those storage would not take, once, and deletes them with the rest', async () => {
     const target = () => ({ workspaceId: 'w1', taskId: 't1' })
     useQueuedMessages({ target, storage: null }).enqueue({ text: 'too big' })
+    // Another tab's, in the same queue.
     localStorage.setItem(QUEUED, JSON.stringify([{ id: 1 }]))
-    expect(countUnsent()).toBe(1)
+    expect(countUnsent()).toBe(2)
     expect(countUnsent(null)).toBe(1)
 
     await forgetPerson({ env: world().env })
-    expect(countUnsent()).toBe(1)
+    expect(countUnsent()).toBe(2)
     await forgetPerson({ signedOut: true, env: world().env })
     expect(countUnsent()).toBe(0)
   })

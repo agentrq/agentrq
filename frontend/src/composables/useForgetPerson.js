@@ -156,7 +156,7 @@ export function countUnsent(storage = globalThis.localStorage) {
   const stored = attempt(() => Object.keys(storage)
     .filter((key) => key.startsWith(UNSENT_PREFIX) && !isUnsaved(key))
     .reduce((n, key) => n + (attempt(() => JSON.parse(storage.getItem(key)).length) || 0), 0))
-  return countUnsaved() + (stored ?? 0)
+  return countUnsaved(storage) + (stored ?? 0)
 }
 
 /** Who this tab shows, for telling a change in another tab from its own. */

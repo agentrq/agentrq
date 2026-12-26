@@ -470,6 +470,15 @@ describe('what the thread shows', () => {
     expect(queue.queued.value).toHaveLength(1)
   })
 
+  // Another task showed a key: this thread having none says nothing of the server.
+  it('goes by keys alone once the server has shown one', async () => {
+    queue.settle(TASK_B, [human('earlier', { clientKey: 'seen' })])
+    await queue.send(queue.put(TASK_A, { text: 'yes' }), TASK_A, { post: () => Promise.reject(new Error('away')), messages: [] })
+
+    queue.settle(TASK_A, [human('yes')])
+    expect(queue.queued.value).toHaveLength(1)
+  })
+
   it('leaves the queue, whoever\'s answer was lost', () => {
     queue.enqueue({ text: 'first' })
     queue.enqueue({ text: 'second' })
@@ -661,8 +670,22 @@ describe('a storage that will not cooperate', () => {
     setItem(KEY_A, JSON.stringify([{ ...second, key: 'k2', text: 'edited' }, { id: 9, key: 'k3', text: 'run tests', atts: [] }]))
     page.enqueue({ text: 'here' })
 
-    expect(shown(page)).toEqual(['big', 'edited', 'run tests', 'here'])
+    // The edit stays in its place, before what was written after it.
+    expect(shown(page)).toEqual(['edited', 'big', 'run tests', 'here'])
     expect(kept()).toEqual(['edited', 'run tests', 'here'])
+    expect(countUnsaved(small)).toBe(4)
+  })
+
+  it('takes a move another tab made, and counts what it sees', () => {
+    const { small, setItem, page } = nearlyFull()
+    page.enqueue({ text: 'x' })
+    page.enqueue({ text: 'y' })
+    page.enqueue(big)
+    const [x, y] = JSON.parse(small.getItem(KEY_A))
+    setItem(KEY_A, JSON.stringify([y, x]))
+    expect(countUnsaved(small)).toBe(3)
+    page.enqueue({ text: 'here' })
+    expect(shown(page)).toEqual(['y', 'x', 'big', 'here'])
   })
 
   it('keeps its own copy where storage cannot be read', () => {

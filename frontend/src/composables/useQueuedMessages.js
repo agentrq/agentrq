@@ -73,8 +73,18 @@ const REFUSED = [400, 413, 422];
 // those: see forgetStorage. Each with the keys of what of it storage did take.
 const unsaved = new Map();
 
-/** How many messages are held only in memory. */
-export const countUnsaved = () => [...unsaved.values()].reduce((n, { items }) => n + items.length, 0);
+/** A queue held in memory, with what another tab has since done in storage. */
+function heldNow(held, storage, key) {
+  try {
+    return merged(held, JSON.parse(storage.getItem(key)) ?? []);
+  } catch {
+    return held.items;
+  }
+}
+
+/** How many messages are in the queues held in memory. */
+export const countUnsaved = (storage = globalThis.localStorage) => [...unsaved]
+  .reduce((n, [key, held]) => n + heldNow(held, storage, key).length, 0);
 /** Whether memory, not storage, has all of a queue. */
 export const isUnsaved = (key) => unsaved.has(key);
 
@@ -92,25 +102,18 @@ const alike = (item, messages) => messages.filter(
 ).length;
 
 /**
- * Whether a message is in its task's thread. A server that takes keys shows
- * them, and there one like it, from Slack say, is another. One too old to is
- * asked for one more message like it than there was before it was first sent.
- */
-function arrived(item, messages) {
-  if (messages.some((m) => m.clientKey)) return messages.some((m) => m.clientKey === item.key);
-  return item.alike !== undefined && alike(item, messages) > item.alike;
-}
-
-/**
- * A queue only partly in storage is still every tab's: what another has added
- * there, changed or removed counts.
+ * A queue only partly in storage is still every tab's: what another has added,
+ * edited, moved or removed there counts. By id, which an edit keeps.
  */
 function merged({ items, stored }, there) {
-  const theirs = new Map(there.map((m) => [m.key, m]));
-  const ours = new Set(items.map((m) => m.key));
+  const ours = new Set(items.map((m) => m.id));
+  const theirs = new Set(there.map((m) => m.id));
+  // In storage's order: one may have been moved to the front.
+  const shared = there.filter((m) => ours.has(m.id));
+  let next = 0;
   return [
-    ...items.flatMap((m) => (theirs.has(m.key) ? [theirs.get(m.key)] : stored.has(m.key) ? [] : [m])),
-    ...there.filter((m) => !ours.has(m.key)),
+    ...items.flatMap((m) => (theirs.has(m.id) ? [shared[next++]] : stored.has(m.key) ? [] : [m])),
+    ...there.filter((m) => !ours.has(m.id)),
   ];
 }
 
@@ -136,13 +139,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   function read(key) {
     if (!key) return [];
     const held = unsaved.get(key);
-    if (held) {
-      try {
-        return merged(held, JSON.parse(storage.getItem(key)) ?? []);
-      } catch {
-        return held.items;
-      }
-    }
+    if (held) return heldNow(held, storage, key);
     // Every read is defended rather than trusted: a private window can refuse
     // storage outright, and anything on disk may predate the current shape.
     try {
@@ -157,6 +154,17 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
     } catch {
       return [];
     }
+  }
+
+  // Once the server has shown a key, only the key says a message has arrived:
+  // one like it, from Slack say, is another. A server too old for keys is asked
+  // for one more message like it than there was before it was first sent.
+  let takesKeys = false;
+  const note = (messages) => { takesKeys ||= messages.some((m) => m.clientKey); };
+  function arrived(item, messages) {
+    note(messages);
+    if (takesKeys) return messages.some((m) => m.clientKey === item.key);
+    return item.alike !== undefined && alike(item, messages) > item.alike;
   }
 
   function store(key, items) {
@@ -332,6 +340,7 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage, o
   /** Drop what the thread shows has arrived. */
   function settle(to, messages) {
     if (!messages) return;
+    note(messages);
     update(queueStorageKey(to.workspaceId, to.taskId), (items) => {
       const left = items.filter((m) => !arrived(m, messages));
       return left.length === items.length ? items : left;
