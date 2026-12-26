@@ -2713,6 +2713,9 @@ func (ps *WorkspaceServer) SendPermissionVerdict(ctx context.Context, v entity.P
 		}
 	}
 	call, err := ps.answeredCall(ctx, v)
+	if errors.Is(err, errNobodyWaits) {
+		ps.closeAnsweredCard(context.WithoutCancel(ctx), v)
+	}
 	if err != nil {
 		return err
 	}

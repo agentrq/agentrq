@@ -221,7 +221,7 @@ func waitedForHuman(t entity.Task, requestID string) bool {
 			return false
 		}
 		c := cardOf(m)
-		return c.Type == messageTypePermission && c.RequestID == requestID && c.Status == "pending"
+		return c.Type == messageTypePermission && c.RequestID == requestID && (c.Status == "pending" || c.Expired)
 	})
 }
 
