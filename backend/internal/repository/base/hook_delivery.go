@@ -137,7 +137,8 @@ func (r *repository) GetHookDelivery(ctx context.Context, id int64) (model.HookD
 
 // UpdateHookDelivery saves what processing a delivery decided: its status,
 // next attempt, request, pending events, event names, error and duration.
-// It returns ErrLeaseLost when the delivery has been claimed since d was read.
+// It returns ErrLeaseLost when the delivery has been claimed since d was read,
+// or has already moved past what d says.
 func (r *repository) UpdateHookDelivery(ctx context.Context, d model.HookDelivery) error {
 	return saveHookDelivery(r.conn(ctx), d)
 }
@@ -145,9 +146,18 @@ func (r *repository) UpdateHookDelivery(ctx context.Context, d model.HookDeliver
 // saveHookDelivery writes d only while its claim is still the latest: every
 // claim counts one and none is ever undone, so a worker whose lease ended
 // and was claimed again writes nothing.
+//
+// It never takes a delivery back a step either. A commit whose reply was lost
+// looks like a failure to its own worker, under the same claim: a published
+// row is never written over, and only a routed or a published write goes over
+// a routed one. Writing it back would make its tasks twice, or queue it to be
+// marked a duplicate of itself and lose them.
 func saveHookDelivery(db *gorm.DB, d model.HookDelivery) error {
-	res := db.Model(&model.HookDelivery{ID: d.ID}).Where("claims = ?", d.Claims).
-		Select("status", "next_attempt_at", "request", "pending", "event_names", "error", "duration_ms").
+	q := db.Model(&model.HookDelivery{ID: d.ID}).Where("claims = ? AND status <> ?", d.Claims, model.HookDeliveryPublished)
+	if d.Status != model.HookDeliveryRouted && d.Status != model.HookDeliveryPublished {
+		q = q.Where("status <> ?", model.HookDeliveryRouted)
+	}
+	res := q.Select("status", "next_attempt_at", "request", "pending", "event_names", "error", "duration_ms").
 		Updates(&d)
 	if res.Error == nil && res.RowsAffected == 0 {
 		return ErrLeaseLost

@@ -188,6 +188,11 @@ func setup(t *testing.T) fixture {
 	// the queue's workers run at once: one connection.
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
+	return setupOn(t, db)
+}
+
+func setupOn(t *testing.T, db *gorm.DB) fixture {
+	t.Helper()
 	if err := db.AutoMigrate(&model.Hook{}, &model.HookRegistration{}); err != nil {
 		t.Fatal(err)
 	}

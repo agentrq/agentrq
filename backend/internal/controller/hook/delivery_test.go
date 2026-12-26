@@ -243,7 +243,11 @@ var start = time.Date(2026, 11, 12, 7, 0, 0, 0, time.UTC)
 
 func qSetup(t *testing.T) qFixture {
 	t.Helper()
-	f := regSetup(t, false)
+	return qSetupOn(t, regSetup(t, false))
+}
+
+func qSetupOn(t *testing.T, f regFixture) qFixture {
+	t.Helper()
 	run := &fakeRunner{inspector: modules, res: hookrunner.Result{Accept: true}}
 	clock := start
 	f.c = New(Params{Repository: f.repo, Storage: f.blobs, Runner: run, IDGen: &ids{n: 1000}, Events: f.events, PubSub: f.pub, Firer: f.fire,

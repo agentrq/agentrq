@@ -122,6 +122,7 @@ jobs:
           go test ./internal/repository/appadmins/ ./internal/repository/appconfigs/
           go test ./internal/repository/slackevents/ ./internal/controller/slackevents/ ./internal/handler/slack/
           go test ./internal/service/scheduler/
+          go test ./internal/controller/hook/
           # Every test, not a list of names: one left off it runs on SQLite only.
           # The skipped ones read the source, and the other job runs them.
           go test ./internal/repository/base/ -skip TestSQLTextIsConstant

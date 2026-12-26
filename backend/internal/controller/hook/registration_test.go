@@ -123,7 +123,11 @@ type regFixture struct {
 
 func regSetup(t *testing.T, allowUserHooks bool) regFixture {
 	t.Helper()
-	f := setup(t)
+	return regSetupOn(t, setup(t), allowUserHooks)
+}
+
+func regSetupOn(t *testing.T, f fixture, allowUserHooks bool) regFixture {
+	t.Helper()
 	if err := f.repo.db.AutoMigrate(&model.HookDelivery{}, &model.HookDeliveryKey{}, &model.Task{}, &model.TaskStateTransition{}); err != nil {
 		t.Fatal(err)
 	}

@@ -165,7 +165,7 @@ func TestRouteHookDelivery(t *testing.T) {
 	ctx := context.Background()
 	for name, r := range deliveryRepos(t) {
 		t.Run(name, func(t *testing.T) {
-			for _, d := range []model.HookDelivery{delivery(20, 1, model.HookDeliveryProcessing, t0), delivery(21, 1, model.HookDeliveryProcessing, t0), delivery(22, 2, model.HookDeliveryProcessing, t0)} {
+			for _, d := range []model.HookDelivery{delivery(20, 1, model.HookDeliveryProcessing, t0), delivery(21, 1, model.HookDeliveryProcessing, t0), delivery(22, 2, model.HookDeliveryProcessing, t0), delivery(23, 1, model.HookDeliveryProcessing, t0)} {
 				if err := r.CreateHookDelivery(ctx, d); err != nil {
 					t.Fatal(err)
 				}
@@ -193,10 +193,11 @@ func TestRouteHookDelivery(t *testing.T) {
 				t.Errorf("retry = %+v, %v", kept, err)
 			}
 			// Only the keyed one: nothing kept, a duplicate.
+			d, _ = r.GetHookDelivery(ctx, 23)
 			if kept, err = r.RouteHookDelivery(ctx, d, events[:1]); err != nil || len(kept) != 0 {
 				t.Errorf("duplicate = %+v, %v", kept, err)
 			}
-			if got, _ = r.GetHookDelivery(ctx, 21); got.Status != model.HookDeliveryDuplicate || got.Pending != nil || got.EventNames != "[]" {
+			if got, _ = r.GetHookDelivery(ctx, 23); got.Status != model.HookDeliveryDuplicate || got.Pending != nil || got.EventNames != "[]" {
 				t.Errorf("duplicate = %+v", got)
 			}
 			// Another registration's key of the same text is its own.
@@ -334,6 +335,36 @@ func TestRoutedHookDeliveryClaimFencesTheLastPublisher(t *testing.T) {
 			}
 			if got, _ := r.GetHookDelivery(ctx, 70); got.Status != model.HookDeliveryPublished || got.Pending != nil {
 				t.Errorf("published = %+v", got)
+			}
+		})
+	}
+}
+
+// Under one claim a delivery only goes forward: a worker that did not hear of
+// its own commit cannot write the delivery back.
+func TestHookDeliveryIsNeverWrittenBack(t *testing.T) {
+	ctx := context.Background()
+	all := []int16{model.HookDeliveryQueued, model.HookDeliveryProcessing, model.HookDeliveryRouted, model.HookDeliveryPublished,
+		model.HookDeliveryRejected, model.HookDeliveryDuplicate, model.HookDeliveryFailed}
+	for name, r := range deliveryRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			id := int64(80)
+			for _, from := range []int16{model.HookDeliveryProcessing, model.HookDeliveryRouted, model.HookDeliveryPublished} {
+				for _, to := range all {
+					id++
+					d := delivery(id, 1, from, t0)
+					if err := r.CreateHookDelivery(ctx, d); err != nil {
+						t.Fatal(err)
+					}
+					want := from == model.HookDeliveryProcessing ||
+						from == model.HookDeliveryRouted && (to == model.HookDeliveryRouted || to == model.HookDeliveryPublished)
+					d.Status = to
+					err := r.UpdateHookDelivery(ctx, d)
+					got, _ := r.GetHookDelivery(ctx, id)
+					if want && (err != nil || got.Status != to) || !want && (!errors.Is(err, ErrLeaseLost) || got.Status != from) {
+						t.Errorf("%d over %d = %v, now %d", to, from, err, got.Status)
+					}
+				}
 			}
 		})
 	}
