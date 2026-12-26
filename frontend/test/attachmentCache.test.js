@@ -299,20 +299,28 @@ describe('serveOpenedAttachment', () => {
     const caches = { open: vi.fn(async () => ({ put })) }
     const served = () => new Response('pdf', { status: 200, headers: { 'content-length': '3' } })
     const waitUntil = vi.fn()
+    const afterStore = vi.fn(async () => {})
 
-    await serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(served()), caches, waitUntil })
+    await serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(served()), caches, waitUntil, afterStore })
     await serveOpenedAttachment(request, { cacheNames, fetchImpl: answers({ status: 401 }, { ok: true, status: 200 }, served()), caches, waitUntil })
     await serveOpenedAttachment(request, { cacheNames, fetchImpl: answers({ status: 404 }), caches })
     await Promise.all(waitUntil.mock.calls.map(([work]) => work))
 
     expect(put.mock.calls.map(([key]) => key)).toEqual([url, url])
     expect(caches.open).toHaveBeenCalledWith('attachment-cache')
+    expect(afterStore).toHaveBeenCalledWith('attachment-cache')
   })
 
   it('stores with nobody to wait on it', async () => {
     const caches = { open: vi.fn(async () => ({ put: async () => {} })) }
     const served = new Response('pdf', { status: 200, headers: { 'content-length': '3' } })
     await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(served), caches })).resolves.toBe(served)
+  })
+
+  it('serves the cached copy while the server cannot answer, and the answer without one', async () => {
+    const down = { status: 502 }
+    await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(down), caches: store('cached') })).resolves.toBe('cached')
+    await expect(serveOpenedAttachment(request, { cacheNames, fetchImpl: answers(down), caches: store() })).resolves.toBe(down)
   })
 
   it('renews an aged-out session and asks again', async () => {

@@ -185,7 +185,7 @@ export async function touchCacheEntry({ cacheName, request, response, storage = 
  * An attachment opened by its link, as a page of its own: the server is asked
  * first. It alone knows whether anybody is still signed in, and no app page
  * may have run since a session ended to empty the cache. The cached copy is
- * only for when there is no network, as for a PDF previewed again offline.
+ * only for when the server cannot answer: no network, or a 5xx.
  *
  * A navigation renews no session by itself, so an aged-out one is renewed here.
  * A refusal to renew it ends the session, and every cache goes.
@@ -195,17 +195,24 @@ export async function touchCacheEntry({ cacheName, request, response, storage = 
  * @param {string[]} deps.cacheNames  the caches that are a person's, the attachments' first
  * @param {(work: Promise<unknown>) => void} [deps.waitUntil]  keeps the worker
  *   alive while the answer is stored
+ * @param {(cacheName: string) => Promise<unknown>} [deps.afterStore]  keeps the
+ *   cache within its budget
  */
-export async function serveOpenedAttachment(request, { cacheNames, fetchImpl = fetch, caches = globalThis.caches, waitUntil = () => {} }) {
+export async function serveOpenedAttachment(request, { cacheNames, fetchImpl = fetch, caches = globalThis.caches, waitUntil = () => {}, afterStore = async () => {} }) {
   const kept = (answer) => {
     if (answer.status === 200 && withinSizeCap(answer)) {
-      waitUntil(touchCacheEntry({ cacheName: cacheNames[0], request: request.url, response: answer.clone(), storage: caches }));
+      waitUntil(touchCacheEntry({ cacheName: cacheNames[0], request: request.url, response: answer.clone(), storage: caches })
+        .then(() => afterStore(cacheNames[0])));
     }
     return answer;
   };
   let response;
   try {
     response = await fetchImpl(request);
+    if (response.status >= 500) {
+      const cache = await caches.open(cacheNames[0]);
+      return (await cache.match(request.url)) ?? response;
+    }
     if (response.status !== 401) return kept(response);
     const refreshUrl = `${request.url.split('/api/v1/')[0]}/api/v1/auth/refresh`;
     const refresh = await fetchImpl(refreshUrl, { method: 'POST', credentials: 'same-origin' });

@@ -14,3 +14,10 @@ export const PERSON_CACHES = ['attachment-cache', 'api-cache']
  * in again. Anybody else signing in, or signing out, unsubscribes.
  */
 export const PUSH_LAPSED_CACHE = 'agentrq-push-lapsed'
+
+/**
+ * There until the push service has dropped a subscription that must go, as it
+ * is somebody else's now: the service worker shows no content meanwhile, and
+ * every sign-in tries again.
+ */
+export const PUSH_DROP_CACHE = 'agentrq-push-drop'

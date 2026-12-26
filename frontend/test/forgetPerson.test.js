@@ -28,6 +28,7 @@ import { cachedUsers, openCache } from '../src/composables/useLocalCache'
 import { forgetPersonState, onForgetPerson, onSessionEnded, personEpoch, sessionEnded } from '../src/utils/personState'
 
 const LAPSED = 'agentrq-push-lapsed'
+const DROP = 'agentrq-push-drop'
 const QUEUED = `${UNSENT_PREFIX}w1:t1`
 const PERSONS = ['agentrq.toastSilence', 'agentrq:sidebarCollapsedForks', 'agentrq:lastLaunch', 'auto_title_w1', 'agentrq.cardPins.t1']
 const BROWSERS = ['theme', 'stt_lang_w1', 'agentrq:tasks:view', 'local_cache_w1', 'local_cache_days_w1', 'iosHomeScreenHintShown', 'someone-elses-app']
@@ -52,8 +53,8 @@ function world() {
     storage: localStorage,
     session: sessionStorage,
     caches: {
-      // 'agentrq-push-lapsed' is a mark, not a cache of anybody's.
-      delete: vi.fn(async (name) => { if (name === LAPSED) return marks.delete(name); deleted.push(name); return true }),
+      // The push marks are not caches of anybody's.
+      delete: vi.fn(async (name) => { if (name.startsWith('agentrq-push-')) return marks.delete(name); deleted.push(name); return true }),
       has: vi.fn(async (name) => marks.has(name)),
       open: vi.fn(async (name) => { marks.add(name) }),
     },
@@ -97,8 +98,8 @@ describe('forgetPerson', () => {
     expect(await held(w.env)).toEqual([])
     expect(w.notification.close).toHaveBeenCalled()
     expect(w.bridge.attachments.forgetAll).toHaveBeenCalled()
-    expect(w.subscription.unsubscribe).toHaveBeenCalled()
-    expect([...w.marks]).toEqual([])
+    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
+    await vi.waitFor(() => expect([...w.marks]).toEqual([]))
   })
 
   it('on a session the server ended, keeps what they chose or have not sent, and whose it is', async () => {
@@ -273,6 +274,44 @@ describe('somebody else signing in with no sign-out before', () => {
 
 })
 
+describe('a push subscription the push service does not let go', () => {
+  const takenOver = async (answer) => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    await forgetPerson({ env: w.env })
+    w.subscription.unsubscribe.mockImplementation(answer)
+    await noteSignedIn({ id: 'bob' }, { env: w.env })
+    return w
+  }
+
+  it.each([
+    ['never answers', () => new Promise(() => {})],
+    ['fails', async () => { throw new Error('unreachable') }],
+    ['says no', async () => false],
+  ])('keeps nobody waiting where it %s, shows nothing and tries again', async (_, answer) => {
+    const w = await takenOver(answer)
+    expect(localStorage.getItem(OWNER_KEY)).toBe('bob')
+    // The next page load is Bob's own: the mark is not taken for his to clear.
+    await noteSignedIn({ id: 'bob' }, { env: w.env })
+    await new Promise((r) => setTimeout(r, 0))
+    expect([...w.marks]).toContain(DROP)
+
+    w.subscription.unsubscribe.mockClear()
+    w.subscription.unsubscribe.mockResolvedValue(true)
+    await noteSignedIn({ id: 'bob' }, { env: w.env })
+    await vi.waitFor(() => expect([...w.marks]).toEqual([]))
+    expect(w.subscription.unsubscribe).toHaveBeenCalled()
+  })
+
+  it('does not hold up a log out', async () => {
+    const w = world()
+    await noteSignedIn({ id: 'alice' }, { env: w.env })
+    w.subscription.unsubscribe.mockReturnValue(new Promise(() => {}))
+    await forgetPerson({ signedOut: true, env: w.env })
+    expect([...w.marks]).toEqual([DROP])
+  })
+})
+
 describe('push after a session the server ended', () => {
   const lapse = async () => {
     const w = world()
@@ -291,16 +330,16 @@ describe('push after a session the server ended', () => {
   it('is never another person\'s', async () => {
     const w = await lapse()
     await noteSignedIn({ id: 'bob' }, { env: w.env })
-    expect(w.subscription.unsubscribe).toHaveBeenCalled()
-    expect([...w.marks]).toEqual([])
+    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
+    await vi.waitFor(() => expect([...w.marks]).toEqual([]))
   })
 
   it('goes where whose it was is no longer known', async () => {
     const w = await lapse()
     localStorage.clear()
     await noteSignedIn({ id: 'alice' }, { env: w.env })
-    expect(w.subscription.unsubscribe).toHaveBeenCalled()
-    expect([...w.marks]).toEqual([])
+    await vi.waitFor(() => expect(w.subscription.unsubscribe).toHaveBeenCalled())
+    await vi.waitFor(() => expect([...w.marks]).toEqual([]))
   })
 })
 
@@ -313,6 +352,8 @@ describe('a cache storage that fails', () => {
     localStorage.clear()
     await expect(noteSignedIn({ id: 'alice' }, { env })).resolves.toBeUndefined()
     expect(localStorage.getItem(OWNER_KEY)).toBe('alice')
+    await expect(noteSignedIn({ id: 'bob' }, { env })).resolves.toBeUndefined()
+    expect(localStorage.getItem(OWNER_KEY)).toBe('bob')
   })
 })
 

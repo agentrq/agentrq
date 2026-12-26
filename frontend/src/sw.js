@@ -18,7 +18,7 @@ import {
   touchCacheEntry,
   withinSizeCap,
 } from './composables/useAttachmentCache'
-import { PERSON_CACHES, PUSH_LAPSED_CACHE } from './utils/personCaches'
+import { PERSON_CACHES, PUSH_DROP_CACHE, PUSH_LAPSED_CACHE } from './utils/personCaches'
 import { claimOpenPages, precacheProgressPlugin, precacheTotal } from './composables/usePwaUpdateProgress'
 import { appPath, openNotificationUrl } from './composables/useNotificationClick'
 import { refreshBadge } from './composables/useAppBadge'
@@ -65,7 +65,7 @@ const [ATTACHMENT_CACHE, API_CACHE] = PERSON_CACHES
 // cache with nobody signed in. A preview's frame is a navigation too.
 registerRoute(
   ({ url, request }) => request.mode === 'navigate' && isAttachmentRequest(url.pathname),
-  ({ request, event }) => serveOpenedAttachment(request, { cacheNames: PERSON_CACHES, waitUntil: (p) => event.waitUntil(p) })
+  ({ request, event }) => serveOpenedAttachment(request, { cacheNames: PERSON_CACHES, waitUntil: (p) => event.waitUntil(p), afterStore: enforceBudget })
 )
 
 /**
@@ -151,7 +151,7 @@ async function forgetWorkspace(workspaceId) {
 }
 
 async function showPush(data) {
-  const lapsed = await caches.has(PUSH_LAPSED_CACHE).catch(() => false)
+  const lapsed = (await Promise.all([PUSH_LAPSED_CACHE, PUSH_DROP_CACHE].map((name) => caches.has(name).catch(() => false)))).some(Boolean)
   const { title, body, url, tag } = pushContent(data, lapsed, appPath(self.registration.scope))
   if (!await shouldShowPush(self.clients, url, self.navigator.userAgent)) return
   await self.registration.showNotification(title, {
