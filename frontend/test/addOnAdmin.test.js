@@ -61,6 +61,30 @@ async function type(input, value) {
   await nextTick()
 }
 
+describe('settings an add-on took over', () => {
+  it('are edited as the server\'s own: a list block by block, with callback URLs and help', async () => {
+    const provider = { id: 'okta', name: 'Okta', clientId: 'cid', clientSecret: '••••••••', scopes: ['openid'] }
+    const value = { enabled: true, google: { clientId: 'g', clientSecret: '••••••••' }, providers: [provider], names: ['a', 'b'] }
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'boards', value }] }, 200]],
+      [`PUT ${CONFIGS}/boards`]: [[{ key: 'boards', value }, 200]],
+    })
+    const el = await mount()
+    expect(qa(el, 'config-callback-url').map((u) => u.querySelector('code').textContent.replace(/^https?:\/\/[^/]+/, '')).sort())
+      .toEqual(['/api/v1/auth/google/callback', '/api/v1/auth/oauth2/okta/callback'])
+    // Its own help first, then the server's.
+    expect(el.textContent).toContain('The boards\' own client.')
+    expect(el.textContent).toContain(CONFIG_HELP['auth.oauth2Providers.id'])
+    // Any other list is still comma separated.
+    expect(q(el, 'config-boards.names').value).toBe('a, b')
+    await type(q(el, 'config-boards.providers.0.name'), 'Okta EU')
+    q(el, 'config-save').click()
+    await giveReason()
+    await settle()
+    expect(JSON.parse(seen.find((s) => s.init.method === 'PUT').init.body).value).toEqual({ ...value, providers: [{ ...provider, name: 'Okta EU' }] })
+  })
+})
+
 describe('an add-on\'s config block', () => {
   const boards = { enabled: true, maxFuture: 1, maxPerTeam: 10, maxCardsPerBoard: 500, maxListsPerBoard: 20 }
 

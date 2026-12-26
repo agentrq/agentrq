@@ -297,7 +297,8 @@ function closeReason() {
 
 async function save(key) {
   asking.value = false
-  const saved = await act(() => updateAdminConfiguration(key, drafts[key], reason.value))
+  const { revision } = blocks.value.find((b) => b.key === key)
+  const saved = await act(() => updateAdminConfiguration(key, drafts[key], reason.value, revision))
   if (!saved) return
   reason.value = ''
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
