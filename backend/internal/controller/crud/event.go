@@ -177,11 +177,8 @@ func (c *controller) DeleteEvent(ctx context.Context, req entity.DeleteEventRequ
 // and step with it.
 func (c *controller) checkActionWorkspace(ctx context.Context, id, userID int64) error {
 	ws, err := c.repository.GetWorkspace(ctx, id, userID)
-	if errors.Is(err, entity.ErrNotFound) {
-		return fmt.Errorf("workspace not found")
-	}
 	if err != nil {
-		return err
+		return notFoundAs("workspace", err)
 	}
 	if ws.ForkOfID != 0 {
 		return entity.NewForkError(entity.ErrForkTarget, forkTargetMessage(ws.Name))
@@ -202,7 +199,7 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 
 	// Verify the event exists and belongs to this user.
 	if _, err := c.repository.GetEvent(ctx, req.EventID, uid); err != nil {
-		return nil, fmt.Errorf("event not found")
+		return nil, notFoundAs("event", err)
 	}
 
 	m := targetTrigger(model.EventTrigger{
@@ -236,7 +233,7 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 
 	if m.EmitEventID != 0 {
 		if _, err := c.repository.GetEvent(ctx, m.EmitEventID, uid); err != nil {
-			return nil, fmt.Errorf("emit event not found")
+			return nil, notFoundAs("emit event", err)
 		}
 	}
 
@@ -317,7 +314,7 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 
 	if t.EmitEventID != 0 {
 		if _, err := c.repository.GetEvent(ctx, t.EmitEventID, uid); err != nil {
-			return nil, fmt.Errorf("emit event not found")
+			return nil, notFoundAs("emit event", err)
 		}
 	}
 

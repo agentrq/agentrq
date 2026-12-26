@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -155,6 +156,9 @@ func TestDeleteFinishedSessionsDatabaseUnavailable(t *testing.T) {
 func TestDeleteMachineDeletesItsSessions(t *testing.T) {
 	db := forkFolderDB(t)
 	repo := New(&mockDB{db: db})
+	if err := db.Create(&model.Machine{ID: 3, UserID: memUserID, Name: "laptop"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, s := range []model.Session{
 		{ID: 10, MachineID: 3, UserID: memUserID, Status: "running"},
 		{ID: 11, MachineID: 4, UserID: memUserID, Status: "running"},
@@ -169,4 +173,25 @@ func TestDeleteMachineDeletesItsSessions(t *testing.T) {
 	if got, want := sessionIDs(t, db), []int64{11}; !reflect.DeepEqual(got, want) {
 		t.Errorf("sessions left = %v, want %v", got, want)
 	}
+}
+
+// A machine that is not the account's answers as one that is not there, and
+// stays as it was.
+func TestDeleteMachineNotTheAccounts(t *testing.T) {
+	forEachDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		migrateAll(t, db)
+		mustCreate(t, db, &model.Machine{ID: 4, UserID: memUserID + 1, Name: "theirs"},
+			&model.Session{ID: 11, MachineID: 4, UserID: memUserID + 1, Status: "running"})
+		for _, id := range []int64{4, 5} {
+			if err := r.DeleteMachine(context.Background(), id, memUserID); !errors.Is(err, ErrNotFound) {
+				t.Errorf("machine %d: %v, want ErrNotFound", id, err)
+			}
+		}
+		if _, err := r.GetMachine(context.Background(), 4, memUserID+1); err != nil {
+			t.Errorf("the other account's machine: %v", err)
+		}
+		if got := sessionIDs(t, db); !reflect.DeepEqual(got, []int64{11}) {
+			t.Errorf("sessions left = %v, want the other account's", got)
+		}
+	})
 }

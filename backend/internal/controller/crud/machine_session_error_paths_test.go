@@ -90,7 +90,7 @@ func TestUpdateMachine_Failures(t *testing.T) {
 
 	env := newTestController(t)
 	_, err := env.controller.UpdateMachine(t.Context(), entity.UpdateMachineRequest{UserID: testUserBase62})
-	wantErrText(t, "UpdateMachine", err, "invalid id")
+	wantErrIs(t, "UpdateMachine", err, base.ErrNotFound)
 
 	env.repo.EXPECT().GetMachine(gomock.Any(), int64(5), uid).Return(model.Machine{}, base.ErrNotFound)
 	_, err = env.controller.UpdateMachine(t.Context(), req)
