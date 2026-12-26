@@ -137,7 +137,10 @@ func TestADisabledServiceRefusesEveryCall(t *testing.T) {
 	if err := svc.UpdateMessage(ctx, "tok", "C1", "1.1", nil); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Errorf("UpdateMessage err = %v, want disabled", err)
 	}
-	if _, _, _, _, err := svc.ExchangeCode(ctx, "code", "https://x/cb"); err == nil || !strings.Contains(err.Error(), "disabled") {
+	if _, _, err := svc.TeamOf(ctx, "xoxb"); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Errorf("TeamOf err = %v, want disabled", err)
+	}
+	if _, err := svc.ExchangeCode(ctx, "code", "https://x/cb"); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Errorf("ExchangeCode err = %v, want disabled", err)
 	}
 }
@@ -389,20 +392,47 @@ func TestExchangeCodeReturnsTheInstallation(t *testing.T) {
 	newFakeSlackAPI(t, map[string]func(url.Values) string{
 		"oauth.v2.access": func(f url.Values) string {
 			form = f
-			return `{"ok":true,"access_token":"xoxb-new","bot_user_id":"B1","team":{"id":"T1"},"authed_user":{"id":"U1"}}`
+			return `{"ok":true,"access_token":"xoxb-new","bot_user_id":"B1","team":{"id":"T1"},"enterprise":{"id":"E1"},"authed_user":{"id":"U1"}}`
 		},
 	})
 
-	token, team, bot, user, err := New(enabledCfg).ExchangeCode(context.Background(), "the-code", "https://app/slack/oauth/callback")
+	in, err := New(enabledCfg).ExchangeCode(context.Background(), "the-code", "https://app/slack/oauth/callback")
 	if err != nil {
 		t.Fatalf("ExchangeCode: %v", err)
 	}
-	if token != "xoxb-new" || team != "T1" || bot != "B1" || user != "U1" {
-		t.Errorf("got (%q, %q, %q, %q), want (xoxb-new, T1, B1, U1)", token, team, bot, user)
+	if want := (Installation{Token: "xoxb-new", TeamID: "T1", EnterpriseID: "E1", BotUserID: "B1", InstallerID: "U1"}); in != want {
+		t.Errorf("got %+v, want %+v", in, want)
 	}
 	if form.Get("code") != "the-code" || form.Get("client_id") != "client-id" ||
 		form.Get("client_secret") != "client-secret" || form.Get("redirect_uri") != "https://app/slack/oauth/callback" {
 		t.Errorf("exchange form = %v", form)
+	}
+}
+
+// An organisation-wide install names no team, and is the organisation's.
+func TestExchangeCodeOfAnOrganisationWideInstall(t *testing.T) {
+	newFakeSlackAPI(t, map[string]func(url.Values) string{
+		"oauth.v2.access": reply(`{"ok":true,"access_token":"xoxb-org","bot_user_id":"B1","team":null,"enterprise":{"id":"E1"},"is_enterprise_install":true,"authed_user":{"id":"U1"}}`),
+	})
+	if in, err := New(enabledCfg).ExchangeCode(context.Background(), "code", "https://app/cb"); err != nil || in.TeamID != "E1" {
+		t.Errorf("team = %q, %v; want the organisation", in.TeamID, err)
+	}
+}
+
+func TestTeamOf(t *testing.T) {
+	for _, tc := range []struct{ name, answer, team, organisation, err string }{
+		{"an organisation's token", `{"ok":true,"team_id":"T1","enterprise_id":"E1"}`, "E1", "E1", ""},
+		{"a team's token", `{"ok":true,"team_id":"T1"}`, "T1", "", ""},
+		{"a token of no team", `{"ok":true}`, "", "", "names no team"},
+		{"a revoked token", `{"ok":false,"error":"token_revoked"}`, "", "", "token_revoked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newFakeSlackAPI(t, map[string]func(url.Values) string{"auth.test": reply(tc.answer)})
+			team, organisation, err := New(enabledCfg).TeamOf(context.Background(), "xoxb")
+			if team != tc.team || organisation != tc.organisation || (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%q, %q, %v", team, organisation, err)
+			}
+		})
 	}
 }
 
@@ -421,7 +451,7 @@ func TestExchangeCodeFailures(t *testing.T) {
 				"oauth.v2.access": reply(tt.answer),
 			})
 
-			_, _, _, _, err := New(enabledCfg).ExchangeCode(context.Background(), "code", "https://app/cb")
+			_, err := New(enabledCfg).ExchangeCode(context.Background(), "code", "https://app/cb")
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
@@ -433,7 +463,7 @@ func TestExchangeCodeFailsWhenSlackIsUnreachable(t *testing.T) {
 	api := newFakeSlackAPI(t, nil)
 	api.server.Close()
 
-	_, _, _, _, err := New(enabledCfg).ExchangeCode(context.Background(), "code", "https://app/cb")
+	_, err := New(enabledCfg).ExchangeCode(context.Background(), "code", "https://app/cb")
 	if err == nil || !strings.Contains(err.Error(), "oauth exchange failed") {
 		t.Fatalf("err = %v, want oauth exchange failed", err)
 	}
@@ -586,6 +616,7 @@ func TestBuildChannelNameFromWorkspace(t *testing.T) {
 		{"spaces and punctuation", "My Cool_Project! (v2)", 35, "agentrq-my-cool-project-v2-z"},
 		{"edges trimmed", "--Hello--", 36, "agentrq-hello-10"},
 		{"long name cut to sixty without a trailing hyphen", strings.Repeat("a", 59) + " bcd", 1, "agentrq-" + strings.Repeat("a", 59) + "-1"},
+		{"a long id, eighty in all", strings.Repeat("a", 70), 1<<63 - 1, "agentrq-" + strings.Repeat("a", 58) + "-1y2p0ij32e8e7"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

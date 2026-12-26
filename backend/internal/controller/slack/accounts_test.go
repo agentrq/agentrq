@@ -38,12 +38,12 @@ func TestAccounts(t *testing.T) {
 	ctx := context.Background()
 	ws62 := monoflake.ID(accountsWorkspace).String()
 	repo.EXPECT().GetSlackTaskThreadByChannel(gomock.Any(), "C1", "1.2").Return(model.SlackTaskThread{WorkspaceID: accountsWorkspace}, nil)
-	repo.EXPECT().GetSlackWorkspaceLinkByChannel(gomock.Any(), "C1").Return(model.SlackWorkspaceLink{WorkspaceID: accountsWorkspace}, nil)
+	repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return([]model.SlackChannelLink{{SlackWorkspaceLink: model.SlackWorkspaceLink{WorkspaceID: accountsWorkspace, TeamID: "T1"}}}, nil)
 	repo.EXPECT().SystemGetWorkspace(gomock.Any(), accountsWorkspace).Return(model.Workspace{UserID: accountsAccount}, nil).Times(3)
 	if got, err := a.Event(ctx, accountsMention()); got != accountsAccount || err != nil {
 		t.Errorf("Event = %d, %v", got, err)
 	}
-	if got, err := a.Command(ctx, "C1"); got != accountsAccount || err != nil {
+	if got, err := a.Command(ctx, SlackCommand{ChannelID: "C1", TeamID: "T1"}); got != accountsAccount || err != nil {
 		t.Errorf("Command = %d, %v", got, err)
 	}
 	if got, err := a.Action(ctx, "task_respond:"+ws62+":t:allow"); got != accountsAccount || err != nil {
@@ -72,14 +72,14 @@ func TestAccountsNotFoundAndFailed(t *testing.T) {
 	ctx := context.Background()
 	failed := errors.New("connection refused")
 	repo.EXPECT().GetSlackTaskThreadByChannel(gomock.Any(), "C9", "1.2").Return(model.SlackTaskThread{}, base.ErrNotFound)
-	repo.EXPECT().GetSlackWorkspaceLinkByChannel(gomock.Any(), "C9").Return(model.SlackWorkspaceLink{}, base.ErrNotFound)
+	repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C9").Return(nil, nil)
 	repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(5)).Return(model.Workspace{}, base.ErrNotFound)
 	other := accountsMention()
 	other.Event.Channel = "C9"
 	if got, err := a.Event(ctx, other); got != 0 || err != nil {
 		t.Errorf("an unknown thread: %d, %v", got, err)
 	}
-	if got, err := a.Command(ctx, "C9"); got != 0 || err != nil {
+	if got, err := a.Command(ctx, SlackCommand{ChannelID: "C9", TeamID: "T1"}); got != 0 || err != nil {
 		t.Errorf("an unknown channel: %d, %v", got, err)
 	}
 	if got, err := a.workspaceOwner(ctx, 5); got != 0 || err != nil {
@@ -87,12 +87,12 @@ func TestAccountsNotFoundAndFailed(t *testing.T) {
 	}
 
 	repo.EXPECT().GetSlackTaskThreadByChannel(gomock.Any(), "C1", "1.2").Return(model.SlackTaskThread{}, failed)
-	repo.EXPECT().GetSlackWorkspaceLinkByChannel(gomock.Any(), "C1").Return(model.SlackWorkspaceLink{}, failed)
+	repo.EXPECT().ListSlackWorkspaceLinksByChannel(gomock.Any(), "C1").Return(nil, failed)
 	repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(6)).Return(model.Workspace{}, failed)
 	if _, err := a.Event(ctx, accountsMention()); !errors.Is(err, failed) {
 		t.Errorf("a failed thread lookup: %v", err)
 	}
-	if _, err := a.Command(ctx, "C1"); !errors.Is(err, failed) {
+	if _, err := a.Command(ctx, SlackCommand{ChannelID: "C1", TeamID: "T1"}); !errors.Is(err, failed) {
 		t.Errorf("a failed channel lookup: %v", err)
 	}
 	if _, err := a.workspaceOwner(ctx, 6); !errors.Is(err, failed) {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -61,6 +62,7 @@ type stubController struct {
 	slashEphemeral bool
 	slashErr       error
 	slashArgs      []string
+	slashTeams     []string
 }
 
 func newStubController() *stubController {
@@ -92,8 +94,9 @@ func (c *stubController) HandleOAuthCallback(ctx context.Context, workspaceID62,
 	return c.oauthErr
 }
 
-func (c *stubController) HandleSlashCommand(ctx context.Context, channelID, text string) (string, bool, error) {
-	c.slashArgs = []string{channelID, text}
+func (c *stubController) HandleSlashCommand(ctx context.Context, cmd slackctrl.SlackCommand) (string, bool, error) {
+	c.slashArgs = []string{cmd.ChannelID, cmd.Text}
+	c.slashTeams = []string{cmd.TeamID, cmd.EnterpriseID}
 	return c.slashMsg, c.slashEphemeral, c.slashErr
 }
 
@@ -311,6 +314,26 @@ func TestInteractionsIgnoresAnythingButBlockActions(t *testing.T) {
 	}
 }
 
+// The Slack teams a signed request names go with it: the team, and its
+// organisation, which alone names an organisation-wide install.
+func TestRequestsCarryTheirSlackTeams(t *testing.T) {
+	f := newFixture()
+	f.serve(formRequest("/slack/commands", url.Values{"command": {"/t"}, "text": {"x"}, "channel_id": {"C1"}, "team_id": {"T1"}, "enterprise_id": {"E1"}}))
+	if want := []string{"T1", "E1"}; !reflect.DeepEqual(f.ctrl.slashTeams, want) {
+		t.Errorf("a command's teams = %v, want %v", f.ctrl.slashTeams, want)
+	}
+	for payload, want := range map[string][]string{
+		`{"type":"block_actions","team":{"id":"T1"},"enterprise":{"id":"E1"},"actions":[{"action_id":"task_respond:W:T:allow"}]}`:                            {"T1", "E1"},
+		`{"type":"block_actions","team":null,"enterprise":{"id":"E1"},"user":{"id":"U1","team_id":"T1"},"actions":[{"action_id":"task_respond:W:T:allow"}]}`: {"T1", "E1"},
+		`{"type":"block_actions","team":{"id":"T1"},"user":{"id":"U1","team_id":"T9"},"actions":[{"action_id":"task_respond:W:T:allow"}]}`:                   {"T1", ""},
+	} {
+		f.serve(formRequest("/slack/interactions", url.Values{"payload": {payload}}))
+		if got := receive(t, f.ctrl.approvals).Teams; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: teams %v, want %v", payload, got, want)
+		}
+	}
+}
+
 func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 	logs := captureLogs(t)
 	f := newFixture()
@@ -330,13 +353,13 @@ func TestInteractionsDispatchesEachButtonByItsPrefix(t *testing.T) {
 	}
 
 	approval := receive(t, f.ctrl.approvals)
-	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", UserID: "U1", UserName: "ada"}
-	if approval != want {
+	want := slackctrl.SlackBlockAction{ActionID: "task_respond:W:T:allow", ChannelID: "C1", MessageTS: "111.222", UserID: "U1", UserName: "ada", Teams: []string{"", ""}}
+	if !reflect.DeepEqual(approval, want) {
 		t.Errorf("approval = %+v, want %+v", approval, want)
 	}
 	permission := receive(t, f.ctrl.permissions)
 	want.ActionID = "task_permission:W:T:R:deny"
-	if permission != want {
+	if !reflect.DeepEqual(permission, want) {
 		t.Errorf("permission = %+v, want %+v", permission, want)
 	}
 	logs.waitFor(t, "unknown action_id prefix")
