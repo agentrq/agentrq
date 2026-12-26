@@ -202,3 +202,30 @@ addon:
 		}
 	}
 }
+
+// A block in a list with no id keeps its secret when it is saved as shown,
+// and has none to keep once it is another.
+func TestASecretInAListWithoutIDsIsKeptAsShown(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	c := newTestController(t, db, testBase(t, "addon:\n  on: false\n  accounts: [{name: a, token: 123}, {name: b, token: tb}, plain]\n"), nil)
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := shownBlock(t, c, "addon"); got != `{"accounts":[{"name":"a","token":"••••••••"},{"name":"b","token":"••••••••"},"plain"],"on":false}` {
+		t.Fatalf("shown = %s", got)
+	}
+	for _, tc := range []struct{ sent, want string }{
+		{`{"on":true,"accounts":[{"name":"a","token":"••••••••"},{"name":"b","token":"••••••••"},"plain",{"name":"c","token":"tc"}]}`,
+			`{"accounts":[{"name":"a","token":123},{"name":"b","token":"tb"},"plain",{"name":"c","token":"tc"}],"on":true}`},
+		{`{"on":true,"accounts":[{"name":"b","token":"••••••••"},{"name":"b","token":"••••••••"},{"name":"d","token":"••••••••"}]}`,
+			`{"accounts":[{"name":"b","token":""},{"name":"b","token":"tb"},{"name":"d","token":""}],"on":true}`},
+	} {
+		if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Reason: "why", Key: "addon", Value: json.RawMessage(tc.sent)}); err != nil {
+			t.Fatal(err)
+		}
+		if got := plainRows(t, db)["addon"]; got != tc.want {
+			t.Fatalf("stored %s, want %s", got, tc.want)
+		}
+	}
+}

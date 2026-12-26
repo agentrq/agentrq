@@ -367,7 +367,7 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 
 // keepSecrets gives each secret in old that block sends back as the mask, or
 // leaves out, its stored value; nested blocks alike, and each block in a list
-// alike the stored one with its id. A mask with nothing stored behind it is
+// alike the stored one it is (storedItem). A mask with nothing stored behind it is
 // unset. An empty string clears a secret. The page edits a masked list as text,
 // comma separated, not knowing it is one.
 func keepSecrets(block, old map[string]any) {
@@ -403,9 +403,9 @@ func keepSecrets(block, old map[string]any) {
 		}
 		if list, ok := v.([]any); ok {
 			oldList, _ := old[k].([]any)
-			for _, item := range list {
+			for i, item := range list {
 				if item, ok := item.(map[string]any); ok {
-					keepSecrets(item, byID(oldList, item["id"]))
+					keepSecrets(item, storedItem(oldList, i, item))
 				}
 			}
 		}
@@ -421,6 +421,21 @@ func splitList(text string) []any {
 		}
 	}
 	return out
+}
+
+// storedItem is the block in list that item, sent as its i-th, is: the one
+// with its id, or, for one without, the i-th if item is what the page was
+// shown of it. An empty one if there is none.
+func storedItem(list []any, i int, item map[string]any) map[string]any {
+	if item["id"] == nil && i < len(list) {
+		if old, ok := list[i].(map[string]any); ok {
+			val, _ := json.Marshal(old)
+			if sent, _ := json.Marshal(item); bytes.Equal(sent, masked(val)) {
+				return old
+			}
+		}
+	}
+	return byID(list, item["id"])
 }
 
 // byID is the block in list whose id is id, or an empty one.

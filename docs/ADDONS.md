@@ -45,6 +45,7 @@ func init() {
   field in clear except one whose name contains `secret`, `password`,
   `token`, `privateKey` or `apiKey`, whatever its type: name a secret field
   that way, and never a limit or a switch, which the page could no longer edit.
+  A group is no field: each setting in it goes by its own name.
 - `Adopts` lists the settings the add-on takes over from another block, each
   `{Block: "auth", Path: "google", To: "google"}`: a setting or a whole group,
   to one `Defaults` has. The server copies it at every start, the add-on on or
