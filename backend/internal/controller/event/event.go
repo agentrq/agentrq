@@ -101,10 +101,12 @@ func (c *controller) Start(ctx context.Context) {
 const maxWorkflowDepth = 32
 
 // lookTries and lookWait space the looks for tasks whose commit got no reply
-// over some eight seconds, which outlasts a dropped connection.
+// over some eight seconds, which outlasts a dropped connection; each may take
+// lookTimeout.
 const (
-	lookTries = 5
-	lookWait  = 500 * time.Millisecond
+	lookTries   = 5
+	lookWait    = 500 * time.Millisecond
+	lookTimeout = time.Second
 )
 
 // Publish answers only once the tasks are stored: made after the answer, a
@@ -149,21 +151,31 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 
 // settle finds out whether the tasks of a commit that failed with cause are
 // stored, by the first of them: only its reply may be lost, and an agent told
-// of a failure publishes again.
+// of a failure publishes again. Not there yet says nothing until the last
+// look: the database may still be at the commit.
 func (c *controller) settle(ctx context.Context, taskID int64, cause error) error {
+	var err error
 	for try := range lookTries {
 		if try > 0 {
 			time.Sleep(lookWait << (try - 1))
 		}
-		_, err := c.repo.SystemGetTask(ctx, taskID)
-		if err == nil {
+		if err = c.look(ctx, taskID); err == nil {
 			return nil
 		}
-		if errors.Is(err, base.ErrNotFound) {
-			return fmt.Errorf("store tasks: %w", cause)
-		}
+	}
+	if errors.Is(err, base.ErrNotFound) {
+		return fmt.Errorf("store tasks: %w", cause)
 	}
 	return errors.Join(ErrUnknown, cause)
+}
+
+// look reads the task, within lookTimeout: a connection that broke unnoticed
+// answers nothing for minutes.
+func (c *controller) look(ctx context.Context, taskID int64) error {
+	ctx, cancel := context.WithTimeout(ctx, lookTimeout)
+	defer cancel()
+	_, err := c.repo.SystemGetTask(ctx, taskID)
+	return err
 }
 
 func (c *controller) Prepare(ctx context.Context, ev entity.EventPublishedPayload) ([]Work, error) {
