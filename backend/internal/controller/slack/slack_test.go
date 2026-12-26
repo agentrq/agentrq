@@ -1150,13 +1150,14 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 		ListMessages(gomock.Any(), taskID).
 		Return([]model.Message{permMsg}, nil)
 
-	var capturedMeta []byte
+	var meta map[string]any
+	var stored map[string]any
+	if err := json.Unmarshal(permMsg.Metadata, &stored); err != nil {
+		t.Fatal(err)
+	}
 	mockRepo.EXPECT().
-		UpdateMessageMetadata(gomock.Any(), taskID, int64(7), gomock.Any()).
-		DoAndReturn(func(_ context.Context, _ int64, _ int64, b []byte) error {
-			capturedMeta = b
-			return nil
-		})
+		MergeMessageMetadata(gomock.Any(), taskID, int64(7), gomock.Any()).
+		DoAndReturn(mergesCard(stored, &meta, nil))
 
 	action := SlackBlockAction{
 		ActionID:  actionID,
@@ -1172,10 +1173,6 @@ func TestHandleMCPPermission_Success_Allow(t *testing.T) {
 	}
 
 	// Assert metadata-tagging: decided_in_slack, slack_user_id, request_id
-	var meta map[string]any
-	if err := json.Unmarshal(capturedMeta, &meta); err != nil {
-		t.Fatalf("failed to unmarshal captured metadata: %v", err)
-	}
 	if decided, _ := meta["decided_in_slack"].(bool); !decided {
 		t.Error("expected decided_in_slack=true in updated metadata")
 	}

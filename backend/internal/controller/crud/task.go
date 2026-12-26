@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/agentrq/agentrq/backend/storedlink"
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 	"gorm.io/datatypes"
 )
 
@@ -1185,7 +1186,10 @@ func (c *controller) deleteTask(ctx context.Context, req entity.DeleteTaskReques
 
 	// The delete unlinks the task from its Pano docs, so read them first.
 	// Best effort: a doc's count is recounted on its next save anyway.
-	docIDs, _ := c.repository.ListPanoDocIDsOfTask(ctx, uid, req.TaskID)
+	docIDs, err := c.repository.ListPanoDocIDsOfTask(ctx, uid, req.TaskID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("taskID", req.TaskID).Msg("could not list the task's docs: their counts wait for their next save")
+	}
 
 	// 2. Delete from DB (repository handles cascaded message delete)
 	err = c.repository.DeleteTask(ctx, req.WorkspaceID, req.TaskID, uid)
@@ -1239,7 +1243,11 @@ func (c *controller) UpdateMessageMetadata(ctx context.Context, req entity.Updat
 	// since its text was heard when it was written. Another task's message
 	// changed nothing.
 	if modelMapper.AddOnCard(b) != nil {
-		if m, err := c.repository.SystemGetMessage(ctx, req.MessageID); err == nil && m.TaskID == req.TaskID {
+		if m, err := c.repository.SystemGetMessage(ctx, req.MessageID); err != nil {
+			if !errors.Is(err, base.ErrNotFound) {
+				zlog.Error().Err(err).Int64("messageID", req.MessageID).Msg("failed to get message: its change is not heard")
+			}
+		} else if m.TaskID == req.TaskID {
 			c.heardMessage(ctx, t, model.Message{ID: req.MessageID, TaskID: req.TaskID, Sender: "human", Metadata: b})
 		}
 	}

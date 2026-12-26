@@ -55,7 +55,7 @@ const ErrDisabled err = "postgres repository is not enabled"
 
 var (
 	openDB = func(dsn string) (*gorm.DB, error) {
-		return gorm.Open(postgres.New(postgres.Config{DSN: dsn}), &gorm.Config{TranslateError: true, Logger: dbconn.Logger})
+		return gorm.Open(postgres.New(postgres.Config{DSN: dsn}), dbconn.GormConfig())
 	}
 	sleep = time.Sleep
 )

@@ -193,6 +193,7 @@ func (c *controller) OnTaskCreated(ctx context.Context, task entity.Task) error 
 	}
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, task.WorkspaceID)
 	if err != nil || link.AccessToken == "" {
+		unread(err, "channel link", task.WorkspaceID)
 		return nil // no channel configured or authorized — silently skip
 	}
 
@@ -243,11 +244,13 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 	}
 	thread, err := c.repo.GetSlackTaskThreadByTask(ctx, task.ID)
 	if err != nil {
+		unread(err, "thread", task.ID)
 		return nil // no thread — silently skip
 	}
 
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, task.WorkspaceID)
 	if err != nil || link.AccessToken == "" {
+		unread(err, "channel link", task.WorkspaceID)
 		return nil // not configured or authorized
 	}
 
@@ -286,19 +289,14 @@ func (c *controller) OnMessageCreated(ctx context.Context, msg entity.Message, t
 				zlog.Warn().Err(err).Msg("[slack] failed to post permission request buttons")
 				c.handleSlackError(ctx, task.WorkspaceID, thread.SlackChannelID, err)
 			} else if ts != "" {
-				// Save the channel ID and message timestamp of the permission request block back to metadata in GORM
-				metaMap, _ := msg.Metadata.(map[string]any)
-				if metaMap == nil {
-					metaMap = make(map[string]any)
-				}
-				metaMap["slack_channel_id"] = thread.SlackChannelID
-				metaMap["slack_message_ts"] = ts
-				msg.Metadata = metaMap
-				b, marshalErr := json.Marshal(metaMap)
-				if marshalErr == nil {
-					if updateErr := c.repo.UpdateMessageMetadata(ctx, task.ID, msg.ID, b); updateErr != nil {
-						zlog.Error().Err(updateErr).Int64("messageID", msg.ID).Msg("[slack] failed to update message metadata with slack details")
-					}
+				// Kept on the card, so its verdict can replace the buttons. Only
+				// these keys: the card may have been answered since msg was read.
+				if _, updateErr := c.repo.MergeMessageMetadata(ctx, task.ID, msg.ID, func(card map[string]any) error {
+					card["slack_channel_id"] = thread.SlackChannelID
+					card["slack_message_ts"] = ts
+					return nil
+				}); updateErr != nil {
+					zlog.Error().Err(updateErr).Int64("messageID", msg.ID).Msg("[slack] failed to update message metadata with slack details")
 				}
 			}
 		}
@@ -369,6 +367,7 @@ func (c *controller) OnMessageUpdated(ctx context.Context, msg entity.Message, t
 
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, task.WorkspaceID)
 	if err != nil || link.AccessToken == "" {
+		unread(err, "channel link", task.WorkspaceID)
 		return nil
 	}
 
@@ -942,17 +941,20 @@ func (c *controller) HandleMCPPermission(ctx context.Context, action SlackBlockA
 					reqID, _ = metadata["requestId"].(string)
 				}
 				if reqID == requestID {
-					metadata["decided_in_slack"] = true
-					metadata["slack_user_id"] = action.UserID
-					metadata["slack_user_name"] = action.UserName
-					b, marshalErr := json.Marshal(metadata)
-					if marshalErr == nil {
-						_ = c.repo.UpdateMessageMetadata(ctx, taskID, m.ID, b)
+					if _, err := c.repo.MergeMessageMetadata(ctx, taskID, m.ID, func(card map[string]any) error {
+						card["decided_in_slack"] = true
+						card["slack_user_id"] = action.UserID
+						card["slack_user_name"] = action.UserName
+						return nil
+					}); err != nil {
+						zlog.Error().Err(err).Int64("messageID", m.ID).Msg("[slack] failed to mark the decision on the message")
 					}
 					break
 				}
 			}
 		}
+	} else {
+		zlog.Error().Err(listErr).Int64("taskID", taskID).Msg("[slack] failed to list messages: the decision is not marked")
 	}
 
 	if err := c.mcp.SendPermissionVerdict(ctx, workspaceID, ownerID, taskID, requestID, behavior); err != nil {
@@ -1163,6 +1165,8 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 			if err == nil {
 				task := c.fromModelTaskToEntity(t)
 				go c.OnTaskCreated(ctx, task)
+			} else {
+				unread(err, "task", event.ResourceID)
 			}
 		}
 	case entity.ResourceWorkspace:
@@ -1171,6 +1175,8 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 			if err == nil {
 				workspace := c.fromModelWorkspaceToEntity(w)
 				go c.OnWorkspaceCreated(ctx, workspace)
+			} else {
+				unread(err, "workspace", event.ResourceID)
 			}
 		}
 	case entity.ResourceMessage:
@@ -1182,7 +1188,11 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 					message := c.fromModelMessageToEntity(m)
 					task := c.fromModelTaskToEntity(t)
 					go c.OnMessageCreated(ctx, message, task)
+				} else {
+					unread(err, "task", m.TaskID)
 				}
+			} else {
+				unread(err, "message", event.ResourceID)
 			}
 		} else if event.Action == entity.ActionMessageUpdate {
 			m, err := c.repo.SystemGetMessage(ctx, event.ResourceID)
@@ -1192,13 +1202,25 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 					message := c.fromModelMessageToEntity(m)
 					task := c.fromModelTaskToEntity(t)
 					go c.OnMessageUpdated(ctx, message, task)
+				} else {
+					unread(err, "task", m.TaskID)
 				}
+			} else {
+				unread(err, "message", event.ResourceID)
 			}
 		}
 	case entity.ResourceSession:
 		if event.Action == entity.ActionSessionAsking {
 			go c.onAgentAsking(ctx, event.WorkspaceID)
 		}
+	}
+}
+
+// unread logs a post a failed read lost. A row that is not there is none: a
+// task with no thread, a workspace with no channel.
+func unread(err error, what string, id int64) {
+	if err != nil && !errors.Is(err, base.ErrNotFound) {
+		zlog.Error().Err(err).Int64("id", id).Msg("[slack] failed to get " + what + ": message not posted")
 	}
 }
 
@@ -1215,6 +1237,7 @@ func (c *controller) onAgentAsking(ctx context.Context, workspaceID int64) {
 	}
 	w, err := c.repo.SystemGetWorkspace(ctx, workspaceID)
 	if err != nil {
+		unread(err, "workspace", workspaceID)
 		return
 	}
 	var ns struct{ AgentNeedsInput bool }
@@ -1223,6 +1246,7 @@ func (c *controller) onAgentAsking(ctx context.Context, workspaceID int64) {
 	}
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
 	if err != nil || link.AccessToken == "" {
+		unread(err, "channel link", workspaceID)
 		return
 	}
 	token, err := c.keys().Decrypt(link.AccessToken, link.TokenNonce)
@@ -1234,7 +1258,9 @@ func (c *controller) onAgentAsking(ctx context.Context, workspaceID int64) {
 	var thread model.SlackTaskThread
 	if tasks, err := c.repo.LatestOngoingAgentTasks(ctx, w.UserID); err == nil && tasks[workspaceID] != 0 {
 		url += "/tasks/" + monoflake.ID(tasks[workspaceID]).String()
-		thread, _ = c.repo.GetSlackTaskThreadByTask(ctx, tasks[workspaceID])
+		if thread, err = c.repo.GetSlackTaskThreadByTask(ctx, tasks[workspaceID]); err != nil && !errors.Is(err, base.ErrNotFound) {
+			zlog.Warn().Err(err).Int64("taskID", tasks[workspaceID]).Msg("[slack] failed to get the task's thread: posting to the channel")
+		}
 	}
 	blocks := slacksvc.BuildSystemMessageBlocks(fmt.Sprintf(agentAskingText, url))
 	channelID := link.SlackChannelID

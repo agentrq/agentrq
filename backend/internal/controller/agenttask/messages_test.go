@@ -201,6 +201,30 @@ func TestEditMessage(t *testing.T) {
 	})
 }
 
+// merges is MergeMessageMetadata over the stored message, keeping what would
+// be written.
+func merges(stored model.Message, written *string) func(context.Context, int64, int64, func(map[string]any) error) (model.Message, error) {
+	return func(_ context.Context, _, _ int64, change func(map[string]any) error) (model.Message, error) {
+		held := map[string]any{}
+		if len(stored.Metadata) > 0 {
+			if err := json.Unmarshal(stored.Metadata, &held); err != nil {
+				return model.Message{}, err
+			}
+		}
+		if err := change(held); err != nil {
+			return model.Message{}, err
+		}
+		b, err := json.Marshal(held)
+		if err != nil {
+			return model.Message{}, err
+		}
+		*written = string(b)
+		m := stored
+		m.Metadata = b
+		return m, nil
+	}
+}
+
 // A metadata update merges into what the message held, key by key, sends the
 // page the task, and is announced for Slack and telemetry.
 func TestUpdateMessageMetadata(t *testing.T) {
@@ -208,66 +232,65 @@ func TestUpdateMessageMetadata(t *testing.T) {
 	row := model.Task{ID: 101, WorkspaceID: memParent, UserID: memUser, Title: "Ask"}
 	update := entity.CRUDEvent{Action: entity.ActionMessageUpdate, WorkspaceID: memParent, UserID: memUser,
 		ResourceType: entity.ResourceMessage, ResourceID: 555, Actor: entity.ActorHuman, Origin: entity.OriginAPI}
-	streamed := func(t *testing.T, e env) string {
-		t.Helper()
-		select {
-		case line := <-e.stream:
-			return string(line)
-		default:
-			t.Fatal("the task was not put on the stream")
-			return ""
-		}
-	}
+	stored := model.Message{ID: 555, TaskID: 101, Metadata: datatypes.JSON(`{"type": "permission_request", "status": "pending", "toolName": "Bash"}`)}
 
 	t.Run("merged into what the message held", func(t *testing.T) {
 		e := newEnv(t, model.Workspace{})
-		e.repo.EXPECT().SystemGetMessage(ctx, int64(555)).Return(model.Message{ID: 555, Metadata: datatypes.JSON(`{"type": "permission_request", "status": "pending", "toolName": "Bash"}`)}, nil)
-		e.repo.EXPECT().UpdateMessageMetadata(ctx, int64(101), int64(555), []byte(`{"decidedBy":"rule","status":"allow","toolName":"Bash","type":"permission_request"}`)).Return(nil)
+		var written string
+		e.repo.EXPECT().MergeMessageMetadata(ctx, int64(101), int64(555), gomock.Any()).DoAndReturn(merges(stored, &written))
 		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(row, nil)
 		if err := e.c.UpdateMessageMetadata(ctx, 101, 555, map[string]string{"status": "allow", "decidedBy": "rule"}); err != nil {
 			t.Fatal(err)
 		}
-		if line := streamed(t, e); !strings.Contains(line, `"type":"task.updated"`) || !strings.Contains(line, `"title":"Ask"`) {
-			t.Errorf("streamed %s, want the task", line)
+		if want := `{"decidedBy":"rule","status":"allow","toolName":"Bash","type":"permission_request"}`; written != want {
+			t.Errorf("wrote %s, want %s", written, want)
+		}
+		select {
+		case line := <-e.stream:
+			if !strings.Contains(string(line), `"type":"task.updated"`) || !strings.Contains(string(line), `"title":"Ask"`) {
+				t.Errorf("streamed %s, want the task", line)
+			}
+		default:
+			t.Fatal("the task was not put on the stream")
 		}
 		if len(*e.events) != 1 || (*e.events)[0] != update {
 			t.Errorf("published %+v, want %+v", *e.events, update)
 		}
 	})
 
-	// A message that cannot be read, or holds none, starts from nothing; the
-	// page is sent the task even when it cannot be read again.
-	t.Run("from nothing, and the task not read again", func(t *testing.T) {
-		for _, read := range []func(*env){
-			func(e *env) { e.repo.EXPECT().SystemGetMessage(ctx, int64(555)).Return(model.Message{}, errRepo) },
-			func(e *env) { e.repo.EXPECT().SystemGetMessage(ctx, int64(555)).Return(model.Message{ID: 555}, nil) },
-		} {
-			e := newEnv(t, model.Workspace{})
-			read(&e)
-			e.repo.EXPECT().UpdateMessageMetadata(ctx, int64(101), int64(555), []byte(`{"sessionEnded":true}`)).Return(nil)
-			e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(model.Task{}, errRepo)
-			if err := e.c.UpdateMessageMetadata(ctx, 101, 555, map[string]any{"sessionEnded": true}); err != nil {
-				t.Fatal(err)
-			}
-			if line := streamed(t, e); !strings.Contains(line, `"type":"task.updated"`) {
-				t.Errorf("streamed %s, want a task", line)
-			}
-			if len(*e.events) != 1 || (*e.events)[0] != update {
-				t.Errorf("published %+v, want %+v", *e.events, update)
-			}
+	// The change is saved and announced; a task that cannot be read again is
+	// not sent to the page empty.
+	t.Run("the task not read again", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().MergeMessageMetadata(ctx, int64(101), int64(555), gomock.Any()).DoAndReturn(merges(stored, new(string)))
+		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(model.Task{}, errRepo)
+		if err := e.c.UpdateMessageMetadata(ctx, 101, 555, map[string]any{"sessionEnded": true}); err != nil {
+			t.Fatal(err)
+		}
+		assertNothingStreamed(t, e.stream)
+		if len(*e.events) != 1 || (*e.events)[0] != update {
+			t.Errorf("published %+v, want %+v", *e.events, update)
 		}
 	})
 
 	t.Run("not saved: nothing sent", func(t *testing.T) {
 		e := newEnv(t, model.Workspace{})
-		e.repo.EXPECT().SystemGetMessage(ctx, int64(555)).Return(model.Message{}, errRepo)
-		e.repo.EXPECT().UpdateMessageMetadata(ctx, int64(101), int64(555), gomock.Any()).Return(errRepo)
+		e.repo.EXPECT().MergeMessageMetadata(ctx, int64(101), int64(555), gomock.Any()).Return(model.Message{}, errRepo)
 		if err := e.c.UpdateMessageMetadata(ctx, 101, 555, map[string]any{"status": "cancelled"}); err != errRepo {
 			t.Errorf("err = %v, want %v", err, errRepo)
 		}
 		assertNothingStreamed(t, e.stream)
 		if len(*e.events) != 0 {
 			t.Errorf("published %+v, want nothing", *e.events)
+		}
+	})
+
+	t.Run("not keys to merge", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		for _, metadata := range []any{[]int{1}, "cancelled", func() {}} {
+			if err := e.c.UpdateMessageMetadata(ctx, 101, 555, metadata); err == nil {
+				t.Errorf("%T: no error", metadata)
+			}
 		}
 	})
 }

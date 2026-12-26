@@ -115,6 +115,11 @@ type Repository interface {
 	HasMessage(ctx context.Context, taskID int64, clientKey string) (bool, error)
 	ListMessages(ctx context.Context, taskID int64) ([]model.Message, error)
 	UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata []byte) error
+	// MergeMessageMetadata changes what a message's metadata holds, with what
+	// change does to it, and returns the message as written. It reads and
+	// writes under one row lock, so of two changes at once neither undoes the
+	// other. ErrNotFound when the task has no such message.
+	MergeMessageMetadata(ctx context.Context, taskID, messageID int64, change func(metadata map[string]any) error) (model.Message, error)
 	// AnswerCard answers the card in a message in one transaction, holding
 	// its row: answer sees the message as it is now and returns the reply to
 	// store and the value of the card's "answered" key, which is the only key
@@ -1761,6 +1766,48 @@ func (r *repository) UpdateMessageMetadata(ctx context.Context, taskID int64, me
 	})
 }
 
+func (r *repository) MergeMessageMetadata(ctx context.Context, taskID, messageID int64, change func(map[string]any) error) (model.Message, error) {
+	var m model.Message
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND task_id = ?", messageID, taskID).Take(&m).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var metadata map[string]any
+		if len(m.Metadata) > 0 {
+			// Not an object: writing over it would lose it.
+			if err := json.Unmarshal(m.Metadata, &metadata); err != nil {
+				return fmt.Errorf("message %d metadata: %w", messageID, err)
+			}
+		}
+		if metadata == nil {
+			metadata = map[string]any{}
+		}
+		if err := change(metadata); err != nil {
+			return err
+		}
+		b, err := json.Marshal(metadata)
+		if err != nil {
+			return err
+		}
+		m.Metadata = b
+		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).Update("metadata", m.Metadata).Error; err != nil {
+			return err
+		}
+		if !hasRequestStatus(b) {
+			return nil
+		}
+		return syncNeedsInput(tx, taskID)
+	})
+	if err != nil {
+		return model.Message{}, err
+	}
+	return m, nil
+}
+
 func (r *repository) AnswerCard(ctx context.Context, taskID int64, messageID int64, answer func(model.Message) (model.Message, []byte, error)) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		var m model.Message
@@ -1868,7 +1915,8 @@ func (r *repository) ListTurnToolCalls(ctx context.Context, taskID, workspaceID 
 // row, in one statement: a native agent's run updates one per call it makes.
 func (r *repository) UpdateToolCallStatus(ctx context.Context, id int64, status, output string) (model.ToolCall, error) {
 	var tc model.ToolCall
-	res := r.conn(ctx).Model(&tc).Clauses(clause.Returning{}).Where("id = ?", id).
+	db := r.conn(ctx)
+	res := db.Model(&tc).Clauses(returning(db, &tc)).Where("id = ?", id).
 		Updates(map[string]any{"status": status, "output": trimToolCallOutput(output)})
 	if res.Error != nil {
 		return model.ToolCall{}, res.Error
@@ -2752,7 +2800,12 @@ func slackChannelTaken(tx *gorm.DB, link model.SlackWorkspaceLink, unknown bool)
 
 func (r *repository) ListSlackWorkspaceLinksByChannel(ctx context.Context, channelID string) ([]model.SlackChannelLink, error) {
 	var links []model.SlackChannelLink
-	err := slackLinksOn(r.conn(ctx), channelID).Select("slack_workspace_links.*, workspaces.user_id, workspaces.archived_at").Order("slack_workspace_links.workspace_id").Find(&links).Error
+	db := r.conn(ctx)
+	var selected []string
+	for _, c := range columnsOf(db, &model.SlackWorkspaceLink{}) {
+		selected = append(selected, "slack_workspace_links."+c)
+	}
+	err := slackLinksOn(db, channelID).Select(append(selected, "workspaces.user_id", "workspaces.archived_at")).Order("slack_workspace_links.workspace_id").Find(&links).Error
 	return links, err
 }
 
