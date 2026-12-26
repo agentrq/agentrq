@@ -268,6 +268,16 @@ func TestAnEditOfAMessageIsAllOrNothing(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	if err := db.Callback().Update().Before("gorm:update").Register("fail_messages", func(tx *gorm.DB) {
+		if dest, _ := tx.Statement.Dest.(map[string]any); dest["metadata"] != nil && tx.Statement.Table == "messages" {
+			_ = tx.AddError(errHook)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.EditMessage(ctx, 1, 10, func(model.Message) (string, []byte, error) { return "new", nil, nil }); !errors.Is(err, errHook) {
+		t.Errorf("EditMessage, the message itself: %v", err)
+	}
 	if left := rowsByTable(t, db); !slices.Equal(left, all) {
 		t.Error("an edit that failed changed something")
 	}
@@ -287,10 +297,16 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 		}
 	}
 	rec.fail = ""
-	for _, table := range []string{"tasks", "messages", "tool_calls", "task_plans", "pano_doc_tasks"} {
-		name := "fail_" + table
+	for _, read := range []struct {
+		table string
+		nth   int
+	}{{"tasks", 1}, {"messages", 1}, {"messages", 2}, {"tool_calls", 1}, {"task_plans", 1}, {"pano_doc_tasks", 1}} {
+		name, reads := "fail_"+read.table, 0
 		failing := func(tx *gorm.DB) {
-			if tx.Statement.Table == table {
+			if tx.Statement.Table != read.table {
+				return
+			}
+			if reads++; reads == read.nth {
 				_ = tx.AddError(errHook)
 			}
 		}
@@ -298,7 +314,7 @@ func TestDeleteFinishedTask_IsAllOrNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := r.DeleteFinishedTask(ctx, delUser, 1, delUser, ftBefore); !errors.Is(err, errHook) {
-			t.Errorf("%s not read: %v", table, err)
+			t.Errorf("%s not read, time %d: %v", read.table, read.nth, err)
 		}
 		if err := db.Callback().Query().Remove(name); err != nil {
 			t.Fatal(err)
