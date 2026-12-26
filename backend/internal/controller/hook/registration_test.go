@@ -58,6 +58,13 @@ func (r *repo) UpdateHookRegistration(ctx context.Context, reg model.HookRegistr
 	return r.Repository.UpdateHookRegistration(ctx, reg)
 }
 
+func (r *repo) SetHookRegistrationSwitch(ctx context.Context, id, userID int64, name string, enabled bool) error {
+	if err := r.err("SetHookRegistrationSwitch"); err != nil {
+		return err
+	}
+	return r.Repository.SetHookRegistrationSwitch(ctx, id, userID, name, enabled)
+}
+
 func (r *repo) SetHookRegistrationTokenHash(ctx context.Context, id, userID int64, hash string) error {
 	if err := r.err("SetHookRegistrationTokenHash"); err != nil {
 		return err
@@ -709,7 +716,7 @@ func TestUpdateRegistrationFails(t *testing.T) {
 	// A rename stores without the hook, and fails alike.
 	f := regSetup(t, false)
 	reg := f.create(t)
-	f.repo.fail["UpdateHookRegistration"] = errBoom
+	f.repo.fail["SetHookRegistrationSwitch"] = errBoom
 	if _, err := f.c.UpdateRegistration(ctx, user, reg.ID, entity.HookRegistrationRequest{Name: ptr("x")}); !errors.Is(err, errBoom) {
 		t.Errorf("rename err = %v", err)
 	}

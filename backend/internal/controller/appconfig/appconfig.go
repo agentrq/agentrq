@@ -49,7 +49,7 @@ var (
 	// regions this server is in, which differs where the list is the same,
 	// and the MCP servers' host, which the proxy in front is set up with too
 	// and hands every instance in env vars.
-	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "secretsEncryptionKey"}, "mcp": {"host"}, "regions": {"current", "home"}}
+	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "secretsEncryptionKey", "secretsEncryptionOtherKey"}, "mcp": {"host"}, "regions": {"current", "home"}}
 )
 
 // SecretMask stands in for a secret that is set: a secret is never sent out,
@@ -94,6 +94,9 @@ type (
 		Base config.Service
 		// Key encrypts the rows: auth.secretsEncryptionKey, 32 bytes.
 		Key string
+		// OtherKey, when set, opens the rows Key does not:
+		// auth.secretsEncryptionOtherKey, while the key changes.
+		OtherKey string
 		// Check refuses a config the server could not start with.
 		Check func(config.Service) error
 		// AddOns are the add-ons' blocks, by key. One with an EnabledEnv is
@@ -124,6 +127,7 @@ type (
 		repo   appconfigs.Repository
 		base   config.Service
 		key    string
+		other  string
 		check  func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
 		// built guards what AddOnsBuilt writes in addOns.
@@ -152,7 +156,10 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.secretsEncryptionKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
+	if p.OtherKey != "" && len(p.OtherKey) != 32 {
+		return nil, fmt.Errorf("auth.secretsEncryptionOtherKey: what it opens was encrypted with a key of 32 bytes, not %d", len(p.OtherKey))
+	}
+	return &controller{other: p.OtherKey, db: p.DB, repo: appconfigs.New(p.DB), base: p.Base, key: p.Key, check: p.Check, addOns: maps.Clone(p.AddOns), adopts: p.Adopts, checkAddOn: p.CheckAddOn, appURL: p.AppURL, signIn: p.SignInURLs, defURL: p.DefaultBaseURL, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -185,6 +192,10 @@ func (c *controller) Load(ctx context.Context) (config.Service, error) {
 	}
 	for _, log := range logs {
 		log()
+	}
+	if security.IsPublishedKey(c.key) {
+		zlog.Warn().Msg("config: the server has no encryption key of its own: set one, " +
+			"see https://github.com/agentrq/agentrq/blob/main/docs/ENCRYPTION_KEY.md")
 	}
 	for block, reason := range c.held {
 		zlog.Warn().Str("block", block).Str("env", c.enabledEnv(block)).Str("reason", reason).
@@ -522,6 +533,7 @@ func (c *controller) shown(key string, val []byte, cfg config.Service) entity.Ap
 			out.SecretsRenewed = append(out.SecretsRenewed, field)
 		}
 	}
+	out.PublishedEncryptionKey = key == "auth" && security.IsPublishedKey(c.key)
 	if key != "app" || c.defURL == nil {
 		return out
 	}
@@ -793,13 +805,18 @@ func (c *controller) blockRow(rows []model.AppConfiguration, key string, block m
 	return c.row(key, withDropped(block, old, yaml))
 }
 
+// sealKeys are the keys the rows are encrypted with.
+func (c *controller) sealKeys() security.Keys {
+	return security.Keys{Current: c.key, Other: c.other}
+}
+
 // decrypt is each row's block, by key, without the fields kept in env vars.
 func (c *controller) decrypt(rows []model.AppConfiguration) (map[string][]byte, error) {
 	out := make(map[string][]byte, len(rows))
 	for _, r := range rows {
-		plain, err := security.Decrypt(r.Val, c.key, r.Nonce)
+		plain, err := c.sealKeys().Decrypt(r.Val, r.Nonce)
 		if err != nil {
-			return nil, fmt.Errorf("config %s: cannot decrypt it with auth.secretsEncryptionKey: %w", r.ConfigKey, err)
+			return nil, fmt.Errorf("config %s: cannot decrypt it with auth.secretsEncryptionKey: %w: set AGENTRQ_SECRETS_ENCRYPTION_KEY to the key this server has run with", r.ConfigKey, err)
 		}
 		block, err := decodeObject([]byte(plain))
 		if err != nil {

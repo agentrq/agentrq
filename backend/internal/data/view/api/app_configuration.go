@@ -23,6 +23,9 @@ type (
 		// UnusedAccounts is how many accounts besides root are kept and
 		// cannot sign in, on the auth block; absent for none.
 		UnusedAccounts int64 `json:"unusedAccounts,omitempty"`
+		// PublishedEncryptionKey, on the auth block, is a server that encrypts
+		// with the built-in key or a guide's example.
+		PublishedEncryptionKey bool `json:"publishedEncryptionKey,omitempty"`
 		// Env is the block's settings set in env vars, which a save can't
 		// change; absent for most blocks.
 		Env map[string]any `json:"env,omitempty"`

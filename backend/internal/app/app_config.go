@@ -11,10 +11,12 @@ import (
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
+	"github.com/agentrq/agentrq/backend/internal/controller/rekey"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	regionrepo "github.com/agentrq/agentrq/backend/internal/repository/region"
+	"github.com/agentrq/agentrq/backend/internal/repository/sealed"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
@@ -23,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/region"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
+	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -54,6 +57,7 @@ func LoadConfig(cfgSvc config.Service) (Config, error) {
 			return Config{}, fmt.Errorf("%s: %w", key, err)
 		}
 	}
+	orBuiltInKey(&cfg)
 	cfg.ConfigSvc = cfgSvc
 	return cfg, nil
 }
@@ -80,11 +84,14 @@ func Load(cfgSvc config.Service) (Config, error) {
 	regions := regionctrl.New(regionrepo.New(db))
 	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
-		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, Check: check, AddOns: addOnBlocks(), Adopts: addOnAdoptions(), CheckAddOn: checkAddOnBlock, AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
+		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.SecretsEncryptionKey, OtherKey: yamlCfg.Auth.SecretsEncryptionOtherKey, Check: check, AddOns: addOnBlocks(), Adopts: addOnAdoptions(), CheckAddOn: checkAddOnBlock, AppURL: appURL, SignInURLs: signInURLs, DefaultBaseURL: regionBaseURL,
 		Saved: func(key string, next config.Service) { licenseSaved(lic, key, next) },
 	})
+	if err == nil && !ownKeySet(yamlCfg) {
+		err = rekey.CheckKeyLost(context.Background(), sealed.New(db))
+	}
 	if err == nil {
-		err = keepTokenKeys(context.Background(), stored, yamlCfg.Auth.SecretsEncryptionKey, base.New(db))
+		err = keepTokenKeys(context.Background(), stored, security.Keys{Current: yamlCfg.Auth.SecretsEncryptionKey, Other: yamlCfg.Auth.SecretsEncryptionOtherKey}, base.New(db))
 	}
 	if err == nil {
 		cfgSvc, err = stored.Load(context.Background())

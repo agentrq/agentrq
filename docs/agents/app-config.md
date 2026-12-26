@@ -27,6 +27,10 @@
 - **A renamed env var keeps its old name working** (`config.renamedEnv`), and
   two different values stop the start. A renamed *stored* field also needs its
   rows rewritten before `reconcile`, which leaves the old field out.
+- **A new server refuses a published or blank encryption key**; one that has
+  run starts as before. An unset or empty key is filled in code
+  (`orBuiltInKey`), never yaml, which keeps an empty env var and would leave
+  nothing able to open what it stored.
 - **A new server refuses an example or blank JWT secret; one that has run makes
   itself a new one** (`renewSecrets`), by the stored value, never a mark that it
   was done: a backup put back holds the example again. New means no config
@@ -47,12 +51,16 @@
   `_app_configuration_histories`: a write beside it loses a version. `Check`
   runs before that transaction, never in it, as it reads the database itself
   and would wait forever for a server's only connection.
-- **The history's `val` is the rows as stored**, encrypted already. Changing
-  `auth.secretsEncryptionKey` leaves the versions unreadable, like the config.
+- **The history's `val` is the rows as stored**, encrypted already. The key
+  changes only through `agentrq rekey` (docs/ENCRYPTION_KEY.md), which
+  encrypts the config, its versions and every other sealed column again.
+  **A new sealed column joins `rekey.CoreColumns`, and a save never writes
+  back the encrypted text it read.**
 - **A rollback reconciles like a start**, so a version from an older release
   never drops the settings added since.
 - Env-only, never stored: `postgres`, `sqlite`, `idgen` (`envOnlyBlocks`) and
-  `auth.rootAccessToken`, `auth.secretsEncryptionKey`, `mcp.host`, `regions.current`,
+  `auth.rootAccessToken`, `auth.secretsEncryptionKey`,
+  `auth.secretsEncryptionOtherKey`, `mcp.host`, `regions.current`,
   `regions.home` (`envOnlyFields`). The admin pages show the last three.
   `mcp.host` is env-only because the cluster proxy hands it to every
   instance: a stored value would outlive a change there.

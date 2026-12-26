@@ -415,7 +415,7 @@ README covers running it from source.
 
 ### Configuration
 1. Edit `backend/cmd/server/_config/base.yaml` (or `development.yaml`).
-2. Set `AGENTRQ_AUTH_JWT_SECRET` to a stable random value (at least 32 characters) when starting the backend directly. In the default development mode, `make dev` generates and reuses a local value if the variable is absent.
+2. Set `AGENTRQ_AUTH_JWT_SECRET` to a stable random value (at least 32 characters) when starting the backend directly. Set `AGENTRQ_SECRETS_ENCRYPTION_KEY` too (exactly 32 bytes, from `openssl rand -hex 16`): a new server does not start without one. In the default development mode, `make dev` generates and reuses both if they are absent; it makes an encryption key only for a database with nothing in it.
 
 ### Running Locally
 Use the provided `Makefile` to start the full stack:

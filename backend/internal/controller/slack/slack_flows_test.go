@@ -640,11 +640,18 @@ func TestSetWorkspaceChannel(t *testing.T) {
 		link := authorizedLink(t, 42)
 		link.AutoCreated = true
 		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(link, nil)
-		want := link
-		want.SlackChannelID, want.SlackChannelName, want.AutoCreated = "C9", "ops", false
-		f.repo.EXPECT().UpsertSlackWorkspaceLink(gomock.Any(), want).Return(nil)
+		// The channel alone: the token read is not written back.
+		f.repo.EXPECT().SetSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(nil)
 		if err := f.controller().SetWorkspaceChannel(context.Background(), req); err != nil {
 			t.Fatalf("SetWorkspaceChannel: %v", err)
+		}
+	})
+	t.Run("disconnected meanwhile", func(t *testing.T) {
+		f := newFlowFixture(t)
+		f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+		f.repo.EXPECT().SetSlackWorkspaceChannel(gomock.Any(), int64(42), "C9", "ops", false).Return(base.ErrNotFound)
+		if err := f.controller().SetWorkspaceChannel(context.Background(), req); !errors.Is(err, entity.ErrSlackNotAuthorized) {
+			t.Fatalf("err = %v", err)
 		}
 	})
 }

@@ -574,8 +574,20 @@ func (r *repository) DeleteSessionStartedAgain(ctx context.Context, id int64) er
 // FillSessionTokenKeys gives the key of the secret stored now to the sessions
 // from before it was kept, to those an older release launched since, and to
 // those whose key was made under another encryption key: changing that one
-// replaces no secret.
-func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey string) error {
+// replaces no secret. otherKey is that same secret's key under the encryption
+// key the server can also read with, blank without one: a session with another
+// key made under it holds a former secret, and stays stale.
+func (r *repository) FillSessionTokenKeys(ctx context.Context, tokenKey, otherKey string) error {
+	if otherKey != "" {
+		// Its first 8 characters become tokenKey's, which it is compared by. The
+		// rest is no secret's under this encryption key.
+		err := r.conn(ctx).Model(&model.Session{}).
+			Where("substr(token_key, 1, 8) = substr(?, 1, 8) AND token_key <> ?", otherKey, otherKey).
+			UpdateColumn("token_key", gorm.Expr("substr(?, 1, 8) || substr(token_key, 9)", tokenKey)).Error
+		if err != nil {
+			return err
+		}
+	}
 	return r.conn(ctx).Model(&model.Session{}).
 		Where("token_key = '' OR token_key IS NULL OR substr(token_key, 1, 8) <> substr(?, 1, 8)", tokenKey).
 		UpdateColumn("token_key", tokenKey).Error

@@ -176,6 +176,7 @@ type Repository interface {
 	GetHookRegistration(ctx context.Context, id, userID int64) (model.HookRegistration, error)
 	ListHookRegistrations(ctx context.Context, userID int64) ([]model.HookRegistration, error)
 	UpdateHookRegistration(ctx context.Context, reg model.HookRegistration) error
+	SetHookRegistrationSwitch(ctx context.Context, id, userID int64, name string, enabled bool) error
 	SetHookRegistrationTokenHash(ctx context.Context, id, userID int64, hash string) error
 	DeleteHookRegistration(ctx context.Context, id, userID int64) error
 	GetHookRegistrationByID(ctx context.Context, id int64) (model.HookRegistration, error)
@@ -292,7 +293,7 @@ type Repository interface {
 	ClaimRestart(ctx context.Context, id int64, holder string, now, until time.Time) (bool, error)
 	ReleaseRestart(ctx context.Context, id int64, holder string) error
 	DeleteSessionStartedAgain(ctx context.Context, id int64) error
-	FillSessionTokenKeys(ctx context.Context, tokenKey string) error
+	FillSessionTokenKeys(ctx context.Context, tokenKey, otherKey string) error
 	RecordStopAsked(ctx context.Context, id, userID int64) error
 	MarkStaleSessionsAway(ctx context.Context, seenBefore time.Time) (int64, error)
 	DeleteExpiredAwaySessions(ctx context.Context, awayBefore time.Time) (int64, error)
@@ -405,6 +406,7 @@ type Repository interface {
 
 	// Slack integration
 	UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error
+	SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error
 	GetSlackWorkspaceLink(ctx context.Context, workspaceID int64) (model.SlackWorkspaceLink, error)
 	GetSlackWorkspaceLinkByChannel(ctx context.Context, channelID string) (model.SlackWorkspaceLink, error)
 	DeleteSlackWorkspaceLink(ctx context.Context, workspaceID int64) error
@@ -2544,6 +2546,17 @@ func (r *repository) UpdateUser(ctx context.Context, u model.User) (model.User, 
 
 func (r *repository) UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error {
 	return r.conn(ctx).Save(&link).Error
+}
+
+// SetSlackWorkspaceChannel changes the channel of a workspace's link and
+// leaves its token alone; ErrNotFound when the link is gone.
+func (r *repository) SetSlackWorkspaceChannel(ctx context.Context, workspaceID int64, channelID, name string, autoCreated bool) error {
+	res := r.conn(ctx).Model(&model.SlackWorkspaceLink{}).Where("workspace_id = ?", workspaceID).
+		Updates(map[string]any{"slack_channel_id": channelID, "slack_channel_name": name, "auto_created": autoCreated})
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return res.Error
 }
 
 func (r *repository) GetSlackWorkspaceLink(ctx context.Context, workspaceID int64) (model.SlackWorkspaceLink, error) {

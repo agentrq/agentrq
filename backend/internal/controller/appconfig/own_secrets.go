@@ -21,6 +21,8 @@ import (
 const (
 	errNewServerSecret err = "AGENTRQ_AUTH_JWT_SECRET must be set to a value of your own before the server first starts: a blank one, or an example from a guide, does not count. " +
 		"Make one with: openssl rand -hex 32"
+	errNewServerKey err = "AGENTRQ_SECRETS_ENCRYPTION_KEY must be set to a key of your own before the server first starts: a blank one, or an example from a guide, does not count. " +
+		"Make one with: openssl rand -hex 16, and keep it: without it nothing the server stores can be read"
 	errSavedSecret err = "must be a value of your own: a blank one, or an example from a guide, does not count. Use Generate, or make one with: openssl rand -hex 32"
 )
 
@@ -41,8 +43,8 @@ func notOwn(key string, block map[string]any) []string {
 }
 
 // checkNewServer refuses to store the first config of a server that has
-// nothing yet with an example for a secret: nobody holds anything signed with
-// it, so nobody is locked out.
+// nothing yet with an example for a secret or for the encryption key: nobody
+// holds anything signed or encrypted with it, so nobody is locked out.
 func (c *controller) checkNewServer(ctx context.Context) error {
 	unused, err := c.repo.Unused(ctx)
 	if err != nil {
@@ -59,6 +61,9 @@ func (c *controller) checkNewServer(ctx context.Context) error {
 		if len(notOwn(key, block)) > 0 {
 			return errNewServerSecret
 		}
+	}
+	if security.IsPublishedKey(c.key) {
+		return errNewServerKey
 	}
 	return nil
 }

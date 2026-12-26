@@ -22,6 +22,9 @@ type AppConfiguration struct {
 	// UnusedAccounts is how many accounts besides root are kept and cannot
 	// sign in, on the auth block.
 	UnusedAccounts int64
+	// PublishedEncryptionKey, on the auth block, is a server that encrypts
+	// with the built-in key or a guide's example.
+	PublishedEncryptionKey bool
 	// Changes are the settings an update changed, before and after, with
 	// secrets masked: for the audit trail, never sent to the page.
 	Changes json.RawMessage

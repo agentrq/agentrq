@@ -167,7 +167,8 @@ func (c *controller) UpdateRegistration(ctx context.Context, userID, id int64, r
 		if err := applyName(&reg, req.Name); err != nil {
 			return entity.HookRegistration{}, err
 		}
-		if err := c.repo.UpdateHookRegistration(ctx, reg); err != nil {
+		// The inputs read above may be encrypted again by now.
+		if err := c.repo.SetHookRegistrationSwitch(ctx, reg.ID, reg.UserID, reg.Name, reg.Enabled); err != nil {
 			return entity.HookRegistration{}, err
 		}
 		auditRegistration(ctx, userID, reg)
@@ -261,7 +262,7 @@ func (c *controller) apply(ctx context.Context, reg *model.HookRegistration, h m
 		return err
 	}
 	b, _ := json.Marshal(inputs) // checked values: strings, numbers, booleans and lists of them
-	sealed, nonce, err := security.Encrypt(string(b), c.tokenKey)
+	sealed, nonce, err := c.keys().Encrypt(string(b))
 	if err != nil {
 		return fmt.Errorf("hook: seal inputs: %w", err)
 	}
@@ -371,10 +372,14 @@ func declaredInputs(m hookrunner.Manifest, inputs map[string]any) map[string]any
 	return out
 }
 
+func (c *controller) keys() security.Keys {
+	return security.Keys{Current: c.tokenKey, Other: c.otherKey}
+}
+
 // inputsOf opens a registration's stored inputs.
 func (c *controller) inputsOf(reg model.HookRegistration) (map[string]any, error) {
 	nonce, sealed, _ := strings.Cut(reg.Inputs, ":")
-	plain, err := security.Decrypt(sealed, c.tokenKey, nonce)
+	plain, err := c.keys().Decrypt(sealed, nonce)
 	if err != nil {
 		return nil, fmt.Errorf("hook: open inputs of registration %d: %w", reg.ID, err)
 	}

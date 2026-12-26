@@ -25,7 +25,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
 
-const testKey = "0123456789abcdef0123456789abcdef"
+const testKey = "a-key-of-this-test-servers-own-x"
 
 type dbConn struct{ db *gorm.DB }
 

@@ -219,7 +219,7 @@ AGENTRQ_SQLITE_DSN=./_storage/agentrq.db
 
 # 用 openssl rand -hex 32 生成你自己的密钥；留空或使用示例值时，新服务器不会启动
 AGENTRQ_AUTH_JWT_SECRET=
-# 用 openssl rand -hex 16 生成
+# 用 openssl rand -hex 16 生成；没有自己的密钥时，新服务器不会启动
 AGENTRQ_SECRETS_ENCRYPTION_KEY=
 AGENTRQ_AUTH_ROOT_LOGIN_ENABLED=true
 # 用 openssl rand -hex 24 生成你自己的令牌
@@ -228,7 +228,7 @@ AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 
 注意：
 
-- `AGENTRQ_SECRETS_ENCRYPTION_KEY` 必须正好是 32 bytes。服务器运行过后不要修改它，否则已存储的设置无法解密，服务器会拒绝启动。v0.28.2 及更早版本中名为 `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`。
+- `AGENTRQ_SECRETS_ENCRYPTION_KEY` 必须正好是 32 bytes。服务器运行过后不要直接修改它，否则已存储的设置无法解密，服务器会拒绝启动；要更换密钥，请使用 [`agentrq rekey`](docs/ENCRYPTION_KEY.md)。v0.28.2 及更早版本中名为 `AGENTRQ_AUTH_WORKSPACE_TOKEN_KEY`。
 - 使用 `AGENTRQ_AUTH_ROOT_ACCESS_TOKEN` 以 root 身份登录。在没有负责登录的扩展时，root 登录始终开启；`AGENTRQ_AUTH_ROOT_LOGIN_ENABLED` 只在扩展负责登录时生效（v0.31.0 之前的版本中它始终生效），且仅在首次启动时读取。
 - 从 v0.31.0 起，使用 Google、GitHub 等方式登录需要 [AgentRQ Pro](https://github.com/agentrq/agentrq-pro)。原有账户和数据不会删除。
 
@@ -246,7 +246,7 @@ AGENTRQ_AUTH_ROOT_ACCESS_TOKEN=
 make install
 ```
 
-启动完整开发环境。在默认开发模式下，未设置 `AGENTRQ_AUTH_JWT_SECRET` 时，`make dev` 会生成并复用本地密钥：
+启动完整开发环境。在默认开发模式下，未设置 `AGENTRQ_AUTH_JWT_SECRET` 和 `AGENTRQ_SECRETS_ENCRYPTION_KEY` 时，`make dev` 会生成并复用本地密钥（只为空数据库生成加密密钥）：
 
 ```bash
 make dev
@@ -271,8 +271,12 @@ if (!(Test-Path .env.jwt-secret) -or (Get-Item .env.jwt-secret).Length -eq 0) {
     [Convert]::ToBase64String($bytes) | Set-Content .env.jwt-secret -Encoding Ascii -NoNewline
 }
 $env:AGENTRQ_AUTH_JWT_SECRET = (Get-Content .env.jwt-secret -Encoding Ascii -Raw).TrimEnd()
+# 新数据库会得到一个保存在 .env.secrets-key 的密钥；其他数据库不受影响
+$key = go run ../devkey .env.secrets-key | Select-String -Pattern '^[0-9a-f]{32}$'
+if ($key) { $env:AGENTRQ_SECRETS_ENCRYPTION_KEY = $key.Line }
 go build -o agentrq_binary.exe main.go
-.\agentrq_binary.exe
+# 退出后清除本次设置的密钥，以免下次用于另一个数据库
+try { .\agentrq_binary.exe } finally { if ($key) { Remove-Item Env:AGENTRQ_SECRETS_ENCRYPTION_KEY } }
 ```
 
 ```powershell

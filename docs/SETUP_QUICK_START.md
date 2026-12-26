@@ -36,7 +36,8 @@ cp .env.example .env
 
 # 2. Edit .env and fill in:
 #    - Generate JWT_SECRET: openssl rand -hex 32
-#    - Generate TOKEN_KEY: openssl rand -hex 16
+#    - Generate TOKEN_KEY: openssl rand -hex 16, as AGENTRQ_SECRETS_ENCRYPTION_KEY:
+#      a new server does not start without one
 #    - Generate ROOT_ACCESS_TOKEN, which signs you in: openssl rand -hex 24
 
 # 3. Start AgentRQ
