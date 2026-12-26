@@ -173,6 +173,9 @@ describe('classifyLink', () => {
     // Until the add-on knows it, the link's text stands in.
     expect(classifyLink({ href: '/teams/tm1/boards/B-7', text: 'Login' }, origin, paths)).toMatchObject({ code: 'B-7', name: 'Login', label: 'Login' })
     expect(classifyLink({ href: '/teams/tm1/boards/0mQ4bSu8Rxa' }, origin, paths)).toMatchObject({ code: '0mQ4bSu8Rxa', name: '', label: '0mQ4bSu8Rxa' })
+    // A name that throws is as one not known yet.
+    const broken = [{ ...paths[0], name: () => { throw new Error('not loaded') } }]
+    expect(classifyLink({ href: '/teams/tm1/boards/B-7', text: 'Login' }, origin, broken)).toMatchObject({ name: 'Login', label: 'Login' })
   })
 
   it('treats a task path on another server as external', () => {

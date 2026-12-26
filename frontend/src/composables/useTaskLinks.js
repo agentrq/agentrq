@@ -201,6 +201,16 @@ function trackerLink(url, text) {
   return null;
 }
 
+// An add-on's name for one of its pages; one that throws leaves the link's own
+// text, never the whole list undrawn.
+function nameOfPage(name, match) {
+  try {
+    return name?.(match) || '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * What one link points at, or null for one the panel does not list (a mail
  * address, a local file, a memory).
@@ -261,7 +271,7 @@ export function classifyLink(link, origin, linkPaths = []) {
       if (!page) continue;
       const id = page.at(-1);
       // The page's name as the add-on knows it now, before what the link was written as.
-      const name = pageName?.(page) || (text === id ? '' : text);
+      const name = nameOfPage(pageName, page) || (text === id ? '' : text);
       const found = { kind, key: page.slice(1).join('/'), to, label: name || id };
       // Drawn with a mark, it leads with its key (`ENG-12`), its title after;
       // an opaque id (a project's) gives way to the title (`code` empty).
