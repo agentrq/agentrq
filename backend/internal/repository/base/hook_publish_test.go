@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -103,6 +104,49 @@ func TestCreateTasksStoresAllOrNone(t *testing.T) {
 			}
 			if tasks, states := count(&model.Task{}), count(&model.TaskStateTransition{}); tasks != 2 || states != 2 {
 				t.Errorf("%d tasks, %d states", tasks, states)
+			}
+		})
+	}
+}
+
+// lostCommit is a database whose commits land and are answered with an error.
+type lostCommit struct{ gorm.ConnPool }
+
+func (p lostCommit) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	tx, err := p.ConnPool.(gorm.TxBeginner).BeginTx(ctx, opts)
+	return &lostCommitTx{tx}, err
+}
+
+type lostCommitTx struct{ *sql.Tx }
+
+func (tx *lostCommitTx) Commit() error {
+	return errors.Join(errors.New("connection reset"), tx.Tx.Commit())
+}
+
+type connOf struct{ db *gorm.DB }
+
+func (c connOf) Conn(ctx context.Context) *gorm.DB { return c.db.WithContext(ctx) }
+func (connOf) Close(context.Context)               {}
+
+// Only a commit that failed leaves in doubt whether the tasks are stored: one
+// that could not be written has stored none.
+func TestCreateTasksTellsAFailedCommitApart(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range publishRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			db := r.db.Conn(ctx).Session(&gorm.Session{NewDB: true, Context: ctx})
+			db.Statement.ConnPool = lostCommit{db.Statement.ConnPool}
+			lost := &repository{db: connOf{db}, accounts: r.accounts}
+			task := model.Task{ID: 100, Status: "notstarted", CreatedAt: t0, UpdatedAt: t0}
+
+			if err := lost.CreateTasks(ctx, []model.Task{task}); !errors.Is(err, ErrCommit) {
+				t.Fatalf("lost reply = %v", err)
+			}
+			if _, err := r.SystemGetTask(ctx, 100); err != nil {
+				t.Errorf("the task is not stored: %v", err)
+			}
+			if err := lost.CreateTasks(ctx, []model.Task{task}); err == nil || errors.Is(err, ErrCommit) {
+				t.Errorf("clash = %v", err)
 			}
 		})
 	}

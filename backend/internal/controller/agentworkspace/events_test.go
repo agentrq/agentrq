@@ -54,7 +54,7 @@ func TestPublishEvent(t *testing.T) {
 		{read: base.ErrNotFound, want: `event "nope" not found`},
 		{read: errRepo, want: again},
 		{publish: errRepo, want: again},
-		{publish: event.ErrUnknown, want: `event "nope" may or may not have been published: look for the tasks it sets off, and publish it again only if there are none`},
+		{publish: event.ErrUnknown, want: `event "nope" may have been published, but the database gave no answer: do not publish it again, ask the human to check whether its tasks are there`},
 	} {
 		repo.EXPECT().GetEventByName(ctx, "nope", memUser).Return(model.Event{ID: 9}, tc.read)
 		events.err = tc.publish

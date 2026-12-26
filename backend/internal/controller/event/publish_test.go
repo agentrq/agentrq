@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/golang/mock/gomock"
 
@@ -25,50 +26,67 @@ import (
 // again, unless it is ErrUnknown.
 func TestPublishAnswersForWhatItMade(t *testing.T) {
 	errStore := errors.New("the connection broke")
+	errCommit := errors.Join(base.ErrCommit, errStore)
+	everything := []string{"tasks", "told", "add-on"}
 	for name, tc := range map[string]struct {
-		list, store, look error
-		want              error
-		made              []string
+		list, store error
+		// looks are what the looks for the tasks answer, the last one again
+		// and again.
+		looks []error
+		want  error
+		made  []string
 	}{
-		"stored":                     {made: []string{"tasks", "told", "add-on"}},
-		"triggers unread":            {list: errRead, want: errRead},
-		"tasks refused":              {store: errStore, look: base.ErrNotFound, want: errStore},
-		"refused, and cannot look":   {store: errStore, look: errRead, want: ErrUnknown},
-		"stored, the answer is lost": {store: errStore, made: []string{"tasks", "told", "add-on"}},
+		"stored":                              {made: everything},
+		"triggers unread":                     {list: errRead, want: errRead},
+		"tasks refused, so no look is needed": {store: errStore, want: errStore},
+		"the commit failed":                   {store: errCommit, looks: []error{base.ErrNotFound}, want: errStore},
+		"the commit's reply was lost":         {store: errCommit, looks: []error{nil}, made: everything},
+		"and the database came back":          {store: errCommit, looks: []error{errRead, errRead, nil}, made: everything},
+		"and it did not":                      {store: errCommit, looks: []error{errRead}, want: ErrUnknown},
 	} {
+		// In a bubble, where waiting takes no time.
 		t.Run(name, func(t *testing.T) {
-			c, repo, ps, ids := newTestController(t)
-			var made []string
-			c.targets = []*addon.TriggerTarget{{Kind: "box", Fire: func(context.Context, addon.Trigger, string, string) error {
-				made = append(made, "add-on")
-				return errors.New("the add-on's error is not the publish's")
-			}}}
-			repo.EXPECT().SystemListEventTriggersByEventID(gomock.Any(), int64(42)).Return([]model.EventTrigger{
-				{ID: 1, EventID: 42, UserID: 100, TargetKind: "box", TargetID: 7, Title: "an issue"},
-				{ID: 2, EventID: 42, UserID: 100, WorkspaceID: 20, Title: "a task"},
-			}, tc.list)
-			repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(20)).Return(model.Workspace{ID: 20, UserID: 100}, nil).MaxTimes(1)
-			ids.EXPECT().NextID().Return(int64(111)).MaxTimes(1)
-			repo.EXPECT().CreateTasks(gomock.Any(), gomock.Len(1)).DoAndReturn(func(context.Context, []model.Task) error {
-				if tc.look == nil {
-					made = append(made, "tasks")
-				}
-				return tc.store
-			}).MaxTimes(1)
-			repo.EXPECT().SystemGetTask(gomock.Any(), int64(111)).Return(model.Task{ID: 111}, tc.look).MaxTimes(1)
-			ps.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
-				made = append(made, "told")
-				return nil, nil
-			}).MaxTimes(1)
+			synctest.Test(t, func(t *testing.T) {
+				c, repo, ps, ids := newTestController(t)
+				var made []string
+				c.targets = []*addon.TriggerTarget{{Kind: "box", Fire: func(context.Context, addon.Trigger, string, string) error {
+					made = append(made, "add-on")
+					return errors.New("the add-on's error is not the publish's")
+				}}}
+				repo.EXPECT().SystemListEventTriggersByEventID(gomock.Any(), int64(42)).Return([]model.EventTrigger{
+					{ID: 1, EventID: 42, UserID: 100, TargetKind: "box", TargetID: 7, Title: "an issue"},
+					{ID: 2, EventID: 42, UserID: 100, WorkspaceID: 20, Title: "a task"},
+				}, tc.list)
+				repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(20)).Return(model.Workspace{ID: 20, UserID: 100}, nil).MaxTimes(1)
+				ids.EXPECT().NextID().Return(int64(111)).MaxTimes(1)
+				repo.EXPECT().CreateTasks(gomock.Any(), gomock.Len(1)).DoAndReturn(func(context.Context, []model.Task) error {
+					if tc.want == nil {
+						made = append(made, "tasks")
+					}
+					return tc.store
+				}).MaxTimes(1)
+				looks := 0
+				repo.EXPECT().SystemGetTask(gomock.Any(), int64(111)).DoAndReturn(func(context.Context, int64) (model.Task, error) {
+					looks++
+					return model.Task{}, tc.looks[min(looks, len(tc.looks))-1]
+				}).AnyTimes()
+				ps.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
+					made = append(made, "told")
+					return nil, nil
+				}).MaxTimes(1)
 
-			err := c.Publish(entity.EventPublishedPayload{EventID: 42})
-			if !errors.Is(err, tc.want) || !slices.Equal(made, tc.made) {
-				t.Errorf("err %v, made %v; want %v, %v", err, made, tc.want, tc.made)
-			}
-			// The log keeps why the tasks could not be stored.
-			if tc.store != nil && err != nil && !strings.Contains(err.Error(), errStore.Error()) {
-				t.Errorf("err %q leaves out its cause", err)
-			}
+				err := c.Publish(entity.EventPublishedPayload{EventID: 42})
+				if !errors.Is(err, tc.want) || !slices.Equal(made, tc.made) {
+					t.Errorf("err %v, made %v; want %v, %v", err, made, tc.want, tc.made)
+				}
+				// The log keeps why the tasks could not be stored.
+				if tc.store != nil && err != nil && !strings.Contains(err.Error(), errStore.Error()) {
+					t.Errorf("err %q leaves out its cause", err)
+				}
+				if errors.Is(tc.want, ErrUnknown) != errors.Is(err, ErrUnknown) {
+					t.Errorf("err %q, want %q", err, tc.want)
+				}
+			})
 		})
 	}
 }

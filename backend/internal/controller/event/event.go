@@ -100,6 +100,13 @@ func (c *controller) Start(ctx context.Context) {
 // it, one bad edge spawns tasks forever.
 const maxWorkflowDepth = 32
 
+// lookTries and lookWait space the looks for tasks whose commit got no reply
+// over some eight seconds, which outlasts a dropped connection.
+const (
+	lookTries = 5
+	lookWait  = 500 * time.Millisecond
+)
+
 // Publish answers only once the tasks are stored: made after the answer, a
 // stop of the server lost them.
 func (c *controller) Publish(ev entity.EventPublishedPayload) error {
@@ -122,14 +129,11 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 	if len(tasks) > 0 {
 		// Every trigger and step of an account's event is that account's.
 		if err := c.repo.CreateTasks(audit.ContextWithClient(ctx, stored[0].Client), tasks); err != nil {
-			// Only the commit's reply may be lost: told of a failure, the agent
-			// would publish again and have every task twice.
-			_, readErr := c.repo.SystemGetTask(ctx, tasks[0].ID)
-			if errors.Is(readErr, base.ErrNotFound) {
+			if !errors.Is(err, base.ErrCommit) {
 				return fmt.Errorf("store tasks: %w", err)
 			}
-			if readErr != nil {
-				return errors.Join(ErrUnknown, err, readErr)
+			if err := c.settle(ctx, tasks[0].ID, err); err != nil {
+				return err
 			}
 		}
 	}
@@ -141,6 +145,25 @@ func (c *controller) Publish(ev entity.EventPublishedPayload) error {
 		_ = w.Make(ctx) // logged there
 	}
 	return nil
+}
+
+// settle finds out whether the tasks of a commit that failed with cause are
+// stored, by the first of them: only its reply may be lost, and an agent told
+// of a failure publishes again.
+func (c *controller) settle(ctx context.Context, taskID int64, cause error) error {
+	for try := range lookTries {
+		if try > 0 {
+			time.Sleep(lookWait << (try - 1))
+		}
+		_, err := c.repo.SystemGetTask(ctx, taskID)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, base.ErrNotFound) {
+			return fmt.Errorf("store tasks: %w", cause)
+		}
+	}
+	return errors.Join(ErrUnknown, cause)
 }
 
 func (c *controller) Prepare(ctx context.Context, ev entity.EventPublishedPayload) ([]Work, error) {

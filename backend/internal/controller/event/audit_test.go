@@ -133,7 +133,6 @@ func TestAFailedFiringIsNotAudited(t *testing.T) {
 	repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100}, nil).Times(2)
 	ids.EXPECT().NextID().Return(int64(111)).Times(2)
 	repo.EXPECT().CreateTasks(gomock.Any(), gomock.Any()).Return(errors.New("db down"))
-	repo.EXPECT().SystemGetTask(gomock.Any(), int64(111)).Return(model.Task{}, errRead)
 
 	if err := c.Publish(entity.EventPublishedPayload{EventID: 42, WorkflowID: 7}); err == nil {
 		t.Error("the publish was taken")

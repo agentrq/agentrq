@@ -58,7 +58,7 @@ func (c Controller) PublishEvent(ctx context.Context, eventName string, payload 
 func notPublished(eventName string, cause error) error {
 	zlog.Error().Err(cause).Msg("[events] event not published")
 	if errors.Is(cause, event.ErrUnknown) {
-		return fmt.Errorf("event %q may or may not have been published: look for the tasks it sets off, and publish it again only if there are none", eventName)
+		return fmt.Errorf("event %q may have been published, but the database gave no answer: do not publish it again, ask the human to check whether its tasks are there", eventName)
 	}
 	return fmt.Errorf("event %q could not be published and nothing was made of it; publish it again", eventName)
 }

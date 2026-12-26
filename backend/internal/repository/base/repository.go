@@ -44,6 +44,9 @@ const (
 	// ErrLeaseLost is a write to a hook delivery that another worker has
 	// claimed since.
 	ErrLeaseLost err = "another worker claimed the delivery"
+	// ErrCommit is a change whose commit failed. Its reply alone may be lost,
+	// so what it wrote may be stored.
+	ErrCommit err = "the commit failed"
 )
 
 type Repository interface {
@@ -1122,9 +1125,19 @@ func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store 
 	return t, nil
 }
 
-// CreateTasks stores every one of tasks, or none.
+// CreateTasks stores every one of tasks, or none; which of the two is not
+// known when the error is ErrCommit.
 func (r *repository) CreateTasks(ctx context.Context, tasks []model.Task) error {
-	return r.change(ctx, func(tx *gorm.DB) error { return createTasks(tx, tasks) })
+	var written bool
+	err := r.change(ctx, func(tx *gorm.DB) error {
+		err := createTasks(tx, tasks)
+		written = err == nil
+		return err
+	})
+	if err != nil && written {
+		return errors.Join(ErrCommit, err)
+	}
+	return err
 }
 
 func createTasks(tx *gorm.DB, tasks []model.Task) error {

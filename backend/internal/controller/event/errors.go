@@ -9,6 +9,6 @@ type err string
 func (e err) Error() string { return string(e) }
 
 // ErrUnknown is a publish whose tasks may be stored or not: the database
-// answered neither the commit nor the look for them. Published again, it could
-// have every task twice.
+// answered neither the commit nor the looks for them. Published again, it
+// could have every task twice.
 const ErrUnknown err = "event: whether its tasks are stored is not known"
