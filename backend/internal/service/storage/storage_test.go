@@ -322,10 +322,39 @@ func TestWithFallback_LoadRawErrors(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
-	for err, want := range map[error]bool{nil: false, down: false, fs.ErrPermission: false, none: true, s3.ErrAccessDenied: true, errInvalidID: true} {
+	for err, want := range map[error]bool{nil: false, down: false, fs.ErrPermission: false, s3.ErrAccessDenied: false, none: true, errInvalidID: true} {
 		if NoFile(err) != want {
 			t.Errorf("NoFile(%v) = %v", err, !want)
 		}
+	}
+	if !Refused(s3.ErrAccessDenied) || Refused(none) {
+		t.Error("Refused takes the bucket's refusal alone")
+	}
+}
+
+// Under a file there is none, and Readable leaves nothing behind.
+func TestReadableAndAKeyUnderAFile(t *testing.T) {
+	svc, err := NewNested(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Readable(svc, "w/probe"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LoadRaw("w/probe"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the probe was left: %v", err)
+	}
+	if err := svc.Save("w/file", probeData); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.LoadRaw("w/file/under"); !NoFile(err) {
+		t.Errorf("under a file: %v", err)
+	}
+	if err := Readable(svc, "w/file/under"); err == nil {
+		t.Error("a probe that cannot be written passed")
+	}
+	if got := SafeContentType("video/a\nb"); got != octetStream {
+		t.Errorf("SafeContentType = %q", got)
 	}
 }
 

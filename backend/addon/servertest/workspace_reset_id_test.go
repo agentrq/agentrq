@@ -109,7 +109,9 @@ func TestResetWorkspaceID(t *testing.T) {
 						files = append(files, m.Attachments...)
 					}
 					for _, f := range files {
-						out = append(out, f.URL)
+						if f.URL != "" {
+							out = append(out, f.URL)
+						}
 					}
 					// The card's, as it is stored.
 					for _, m := range a.Task.Messages {
@@ -120,6 +122,17 @@ func TestResetWorkspaceID(t *testing.T) {
 					t.Fatalf("%d links, want 8: %s", len(out), answer)
 				}
 				return out
+			}
+			// An id an agent makes up, under a real file's, holds nothing and
+			// stops no reset.
+			var carried taskAnswer
+			if err := json.Unmarshal([]byte(call("GET", "/workspaces/"+oldID+"/tasks/"+ids[1], "")), &carried); err != nil {
+				t.Fatal(err)
+			}
+			if text, refused := agent.Tool("task", "reply", map[string]any{"taskId": ids[1], "text": "made up",
+				"attachments": []map[string]any{{"id": carried.Task.Attachments[0].ID + "/x", "filename": "x", "mimeType": "text/plain"}},
+			}); refused {
+				t.Fatal(text)
 			}
 			before := tasks(oldID)
 

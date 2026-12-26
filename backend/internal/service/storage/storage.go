@@ -135,15 +135,35 @@ func (e err) Error() string { return string(e) }
 // holdsNone reports whether a delete failed because the store has no such
 // file: none is there, or none could be under that name.
 func holdsNone(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, errInvalidID) || errors.Is(err, syscall.ENAMETOOLONG)
+	// ENOTDIR: a key under one that is a file.
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, errInvalidID) || errors.Is(err, syscall.ENAMETOOLONG) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // NoFile reports whether a load failed because no file is there to read,
-// rather than for a failure worth trying again: a bucket that refuses the
-// read may hold none, and cannot say.
+// rather than for a failure worth trying again.
 func NoFile(err error) bool {
-	return holdsNone(err) || errors.Is(err, s3.ErrAccessDenied)
+	return holdsNone(err)
 }
+
+// Refused reports whether a load failed because the bucket will not answer:
+// of a file it may not hold, or, when Readable fails, of every file.
+func Refused(err error) bool {
+	return errors.Is(err, s3.ErrAccessDenied)
+}
+
+// Readable writes a file at key, which must hold none, reads it back and
+// deletes it: a store that fails this refuses more than missing files.
+func Readable(svc Service, key string) error {
+	if err := svc.Save(key, probeData); err != nil {
+		return err
+	}
+	_, err := svc.LoadRaw(key)
+	_ = svc.Delete(key)
+	return err
+}
+
+// probeData is what Readable writes, in base64.
+const probeData = "cHJvYmU="
 
 // Remove deletes the file at key. One that is not there is removed already;
 // any other failure is worth trying again.

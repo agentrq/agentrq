@@ -8,9 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"strings"
 	"time"
 
@@ -260,6 +258,7 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 		return nil, seen, nil
 	}
 	var copied []model.TaskAttachment
+	refused := 0
 	for _, id := range append([]int64{m.ID}, forkIDs...) {
 		atts, err := c.repository.GetWorkspaceAttachments(ctx, id)
 		if err != nil {
@@ -268,15 +267,25 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 		}
 		for _, a := range atts {
 			seen[a] = true
-			ok, err := c.copyAttachment(m.ID, newID, a)
-			if err != nil {
+			switch ok, err := c.copyAttachment(m.ID, newID, a); {
+			case storage.Refused(err):
+				refused++
+			case err != nil:
 				c.deleteAttachments(newID, copied)
 				return nil, nil, err
-			}
-			if ok {
+			case ok:
 				copied = append(copied, a)
 			}
 		}
+	}
+	// A bucket without s3:ListBucket refuses to say a file is missing. One
+	// that refuses every read is told apart, or each link would move alone.
+	if refused > 0 {
+		if err := storage.Readable(c.storage, storage.AttachmentPrefix(newID)+"probe"); err != nil {
+			c.deleteAttachments(newID, copied)
+			return nil, nil, err
+		}
+		zlog.Warn().Int64("workspaceID", m.ID).Int("files", refused).Msg("workspace id reset: files the bucket refused are taken for missing")
 	}
 	return copied, seen, nil
 }
@@ -307,11 +316,13 @@ func (c *controller) copyLateAttachments(m model.Workspace, newID int64, moved [
 // reports whether there was one to copy. A file from before keys named the
 // workspace is kept under its bare id, which the new id finds the same way.
 func (c *controller) copyAttachment(fromID, toID int64, a model.TaskAttachment) (bool, error) {
-	data, err := c.storage.LoadRaw(storage.AttachmentKey(fromID, a.TaskID, a.ID))
+	key := storage.AttachmentKey(fromID, a.TaskID, a.ID)
+	// An id a client made up may be one no file can have.
+	if !storage.Storable(key) {
+		return false, nil
+	}
+	data, err := c.storage.LoadRaw(key)
 	if storage.NoFile(err) {
-		if !errors.Is(err, fs.ErrNotExist) {
-			zlog.Warn().Err(err).Int64("taskID", a.TaskID).Str("attachmentID", a.ID).Msg("workspace id reset: a file that could not be read is not copied")
-		}
 		return false, nil
 	}
 	if err != nil {
