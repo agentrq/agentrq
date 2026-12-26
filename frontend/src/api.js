@@ -229,14 +229,17 @@ export async function createTask(workspaceId, title, body, assignee = 'agent', a
  * browser never sends, as when every connection to a plain-HTTP server is
  * held, waits forever and says nothing: past this it fails, and the composer
  * gets the message back. A slow server may still have taken it, which the
- * error says.
+ * error says, but for a message with a key: sent again, it is taken once.
  */
 export const RESPOND_TIMEOUT_MS = 30000;
 export const RESPOND_BYTES_PER_SECOND = 10000;
 export const RESPOND_TIMED_OUT = 'no answer from the server in time. It may not have arrived: check the thread before sending it again';
+export const RESPOND_NO_ANSWER = 'no answer from the server in time';
 
-export async function respondToTask(workspaceId, taskId, action, text = '', attachments = []) {
-  const body = JSON.stringify({ response: { action, text, attachments } });
+// `clientKey` names the message, so that the server takes the same one once
+// however often it is sent. A server older than the key ignores it.
+export async function respondToTask(workspaceId, taskId, action, text = '', attachments = [], clientKey = undefined) {
+  const body = JSON.stringify({ response: { action, text, attachments, clientKey } });
   const controller = new AbortController();
   const limit = RESPOND_TIMEOUT_MS + Math.floor(new Blob([body]).size / RESPOND_BYTES_PER_SECOND) * 1000;
   const timer = setTimeout(() => controller.abort(), limit);
@@ -252,7 +255,7 @@ export async function respondToTask(workspaceId, taskId, action, text = '', atta
     if (!res.ok) throw new Error('Failed to respond to task');
     return await res.json();
   } catch (err) {
-    if (controller.signal.aborted) throw new Error(RESPOND_TIMED_OUT);
+    if (controller.signal.aborted) throw new Error(clientKey ? RESPOND_NO_ANSWER : RESPOND_TIMED_OUT);
     throw err;
   } finally {
     clearTimeout(timer);

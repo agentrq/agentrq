@@ -2,13 +2,15 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { describe, it, expect, beforeEach } from 'vitest'
-import { ref, nextTick } from 'vue'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { effectScope, ref, nextTick } from 'vue'
 
 import {
+  countUnsaved,
   queueStorageKey,
   useQueuedMessages,
 } from '../src/composables/useQueuedMessages'
+import { forgetPersonState } from '../src/utils/personState'
 
 /** A localStorage stand-in that can be inspected, and made to fail. */
 function fakeStorage(initial = {}) {
@@ -31,6 +33,8 @@ let target
 let queue
 
 beforeEach(() => {
+  // What storage refused is held for the person, past the test that wrote it.
+  forgetPersonState()
   storage = fakeStorage()
   target = ref(TASK_A)
   queue = useQueuedMessages({ target: () => target.value, storage })
@@ -129,8 +133,8 @@ describe('moving a queued message to the front', () => {
     queue.enqueue({ text: 'second' })
     queue.enqueue({ text: 'third' })
     queue.promote(queue.queued.value[2].id)
+    expect(queue.next().item.text).toBe('third')
     expect(queue.queued.value.map((m) => m.text)).toEqual(['third', 'first', 'second'])
-    expect(queue.dequeue().text).toBe('third')
   })
 
   it('persists the new order, so a reload sends the same one first', () => {
@@ -142,67 +146,271 @@ describe('moving a queued message to the front', () => {
 
   it('ignores an id that is not queued', () => {
     queue.enqueue({ text: 'first' })
-    queue.promote('nope')
+    queue.promote(999)
     expect(queue.queued.value.map((m) => m.text)).toEqual(['first'])
   })
 })
 
-describe('taking the next message', () => {
-  it('hands back the first one alone, addressed to the task it was written in', () => {
-    queue.enqueue({ text: 'first' })
+describe('the next message', () => {
+  it('is the first one alone, addressed to the task it was written in, and still queued', () => {
+    const atts = [{ filename: 'a.png' }]
+    queue.enqueue({ text: 'first', atts })
     queue.enqueue({ text: 'second' })
-    expect(queue.dequeue()).toEqual({
-      text: 'first',
-      atts: [],
-      target: TASK_A,
+    const { item, target: to } = queue.next()
+    expect(item).toMatchObject({ text: 'first', atts })
+    expect(to).toEqual(TASK_A)
+    expect(queue.queued.value).toHaveLength(2)
+  })
+
+  it('is none when nothing is queued', () => {
+    expect(queue.next()).toBeNull()
+  })
+})
+
+/** A server's answer, given when the test says so. */
+function held() {
+  let settle
+  const answer = new Promise((resolve, reject) => { settle = { resolve, reject } })
+  return { answer, ...settle }
+}
+const human = (text, more = {}) => ({ id: text, sender: 'human', text, ...more })
+const stored = (key = KEY_A) => JSON.parse(storage.getItem(key)) ?? []
+const texts = (key) => stored(key).map((m) => m.text)
+
+describe('sending', () => {
+  const post = vi.fn()
+  const look = vi.fn()
+  const sendNext = (messages) => {
+    const { item, target: to } = queue.next()
+    return queue.send(item, to, { post, look, messages })
+  }
+  beforeEach(() => {
+    post.mockReset().mockResolvedValue({ task: { id: 'task-a' } })
+    look.mockReset()
+  })
+
+  it('keeps the message until the server has it', async () => {
+    const { answer, resolve } = held()
+    post.mockReturnValueOnce(answer)
+    queue.enqueue({ text: 'first' })
+    const sent = sendNext([])
+    await nextTick()
+    expect(texts()).toEqual(['first'])
+    expect(queue.next()).toBeNull()
+
+    resolve({ task: { id: 'task-a' } })
+    expect(await sent).toEqual({ task: { id: 'task-a' } })
+    expect(storage.data.size).toBe(0)
+    expect(queue.queued.value).toEqual([])
+  })
+
+  it('keeps it when the send fails after its task was left, and leaves the other task alone', async () => {
+    const { answer, reject } = held()
+    post.mockReturnValueOnce(answer)
+    queue.enqueue({ text: 'for A' })
+    const sent = sendNext([])
+    target.value = TASK_B
+    await nextTick()
+    reject(new Error('no answer'))
+
+    expect((await sent).error.message).toBe('no answer')
+    expect(texts()).toEqual(['for A'])
+    expect(queue.queued.value).toEqual([])
+    target.value = TASK_A
+    await nextTick()
+    expect(queue.next().item.text).toBe('for A')
+  })
+
+  it('marks it before it goes, so that a page opened after its tab was closed knows', async () => {
+    post.mockReturnValueOnce(new Promise(() => {}))
+    queue.enqueue({ text: 'first' })
+    sendNext([human('first')])
+    await vi.waitFor(() => expect(post).toHaveBeenCalled())
+    expect(stored()).toMatchObject([{ text: 'first', tried: true, alike: 1 }])
+  })
+
+  it('sends it again under the key it had', async () => {
+    post.mockRejectedValueOnce(new Error('no answer'))
+    look.mockResolvedValue({ task: { messages: [] } })
+    queue.enqueue({ text: 'first' })
+    await sendNext([])
+    await sendNext([])
+    const [one, two] = post.mock.calls.map(([, item]) => item.key)
+    expect(one).toMatch(/^[0-9a-f]{32}$/)
+    expect(two).toBe(one)
+    expect(queue.queued.value).toEqual([])
+  })
+
+  it('looks before a second try, and does not send what has arrived', async () => {
+    post.mockRejectedValueOnce(new Error('no answer'))
+    queue.enqueue({ text: 'first' })
+    await sendNext([])
+    const { key } = queue.queued.value[0]
+    const task = { messages: [human('first', { clientKey: key })] }
+    look.mockResolvedValueOnce({ task })
+
+    expect(await sendNext([])).toEqual({ task, already: true })
+    expect(look).toHaveBeenCalledWith(TASK_A)
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(queue.queued.value).toEqual([])
+  })
+
+  it('stays when the look fails', async () => {
+    post.mockRejectedValueOnce(new Error('no answer'))
+    look.mockRejectedValueOnce(new Error('still away'))
+    queue.enqueue({ text: 'first' })
+    await sendNext([])
+    expect((await sendNext([])).error.message).toBe('still away')
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(texts()).toEqual(['first'])
+  })
+
+  // A server too old for keys shows none: one more like it means it arrived.
+  describe('to a server that takes no keys', () => {
+    const again = async (before, after, atts = []) => {
+      post.mockRejectedValueOnce(new Error('no answer'))
+      queue.enqueue({ text: 'go on', atts })
+      await sendNext(before)
+      look.mockResolvedValueOnce({ task: { messages: after } })
+      return sendNext([])
+    }
+
+    it('takes one more of the same for the one it sent', async () => {
+      expect((await again([human('go on')], [human('go on'), human('go on')])).already).toBe(true)
+    })
+
+    it('sends again when there is no more of them than before', async () => {
+      await again([human('go on')], [human('go on')])
+      expect(post).toHaveBeenCalledTimes(2)
+    })
+
+    it('counts neither an agent\'s, nor one with other files, nor one with a key of its own', async () => {
+      await again([], [{ ...human('go on'), sender: 'agent' }, human('go on', { attachments: [{ filename: 'b.png' }] }), human('go on', { clientKey: 'x' })])
+      expect(post).toHaveBeenCalledTimes(2)
+    })
+
+    it('sends again when the thread was not known the first time', async () => {
+      await again(undefined, [human('go on')])
+      expect(post).toHaveBeenCalledTimes(2)
+    })
+
+    it('tells messages of files alone by their names', async () => {
+      const files = [{ filename: 'a.png' }]
+      expect((await again([], [{ sender: 'human', attachments: files, text: 'go on' }], files)).already).toBe(true)
     })
   })
 
-  // The point of one-at-a-time: everything behind the head is still waiting,
-  // and still somebody's to change.
-  it('leaves the rest queued', () => {
+  it('sends nothing another tab has sent or deleted meanwhile', async () => {
+    queue.enqueue({ text: 'first' })
+    storage.removeItem(KEY_A)
+    expect(await sendNext([])).toEqual({})
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing back, and says nothing, once its writer has signed out', async () => {
+    for (const end of ['resolve', 'reject']) {
+      const waiting = held()
+      post.mockReturnValueOnce(waiting.answer)
+      queue.enqueue({ text: 'mine' })
+      const sent = sendNext([])
+      await nextTick()
+      forgetPersonState({ gone: true })
+      storage.removeItem(KEY_A)
+      waiting[end](end === 'resolve' ? { task: {} } : new Error('signed out'))
+      expect(await sent).toEqual({})
+      expect(storage.data.size).toBe(0)
+      target.value = TASK_B
+      await nextTick()
+      target.value = TASK_A
+      await nextTick()
+    }
+  })
+
+  it('does not send for somebody else what was being looked up', async () => {
+    post.mockRejectedValueOnce(new Error('no answer'))
+    queue.enqueue({ text: 'mine' })
+    await sendNext([])
+    const looking = held()
+    look.mockReturnValueOnce(looking.answer)
+    const sent = sendNext([])
+    forgetPersonState({ gone: true })
+    looking.resolve({ task: { messages: [] } })
+    expect(await sent).toEqual({})
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a message sent at once', () => {
+  it('goes ahead of what is queued, in the task it names', () => {
+    queue.enqueue({ text: 'queued' })
+    queue.put(TASK_A, { text: 'now' })
+    expect(queue.queued.value.map((m) => m.text)).toEqual(['now', 'queued'])
+    expect(new Set(queue.queued.value.map((m) => m.id)).size).toBe(2)
+
+    queue.put(TASK_B, { text: 'elsewhere' })
+    expect(texts(queueStorageKey('ws1', 'task-b'))).toEqual(['elsewhere'])
+    expect(queue.queued.value).toHaveLength(2)
+  })
+
+  it('is queued like any other once its send has failed', async () => {
+    const item = queue.put(TASK_A, { text: 'now' })
+    expect(queue.queued.value[0].direct).toBe(true)
+    await queue.send(item, TASK_A, { post: () => Promise.reject(new Error('no')), messages: [] })
+    expect(queue.queued.value[0].direct).toBeUndefined()
+    expect(texts()).toEqual(['now'])
+  })
+})
+
+describe('what the thread shows', () => {
+  it('leaves the queue, whoever\'s answer was lost', () => {
     queue.enqueue({ text: 'first' })
     queue.enqueue({ text: 'second' })
-    queue.dequeue()
+    queue.settle(TASK_A, [human('first', { clientKey: queue.queued.value[0].key })])
     expect(queue.queued.value.map((m) => m.text)).toEqual(['second'])
   })
 
-  it('hands back the next one the time after', () => {
+  it('changes nothing when it shows none of them, or is not known', () => {
     queue.enqueue({ text: 'first' })
+    const before = queue.queued.value
+    // Never sent, so one like it is another.
+    queue.settle(TASK_A, [human('first')])
+    queue.settle(TASK_A, undefined)
+    expect(queue.queued.value).toBe(before)
+  })
+})
+
+describe('a message rewritten', () => {
+  it('is another message, with a key of its own', async () => {
+    queue.enqueue({ text: 'first' })
+    const { item, target: to } = queue.next()
+    await queue.send(item, to, { post: () => Promise.reject(new Error('no')), messages: [] })
+    queue.edit(item.id, 'first')
+    expect(queue.queued.value[0]).toMatchObject({ key: item.key, tried: true })
+    queue.edit(item.id, 'better')
+    expect(queue.queued.value[0].key).not.toBe(item.key)
+    expect(queue.queued.value[0].tried).toBeUndefined()
+  })
+})
+
+describe('two pages with one queue', () => {
+  it('each show what the other did, until they are closed', () => {
+    const scope = effectScope()
+    const other = scope.run(() => useQueuedMessages({ target: () => TASK_A, storage }))
+    queue.enqueue({ text: 'first' })
+    expect(other.queued.value.map((m) => m.text)).toEqual(['first'])
+    scope.stop()
     queue.enqueue({ text: 'second' })
-    queue.dequeue()
-    expect(queue.dequeue().text).toBe('second')
+    expect(other.queued.value).toHaveLength(1)
   })
 
-  it('carries that message\'s own attachments and no other\'s', () => {
-    queue.enqueue({ text: 'first', atts: [{ filename: 'one.png' }] })
-    queue.enqueue({ text: 'second', atts: [{ filename: 'two.png' }] })
-    expect(queue.dequeue().atts.map((a) => a.filename)).toEqual(['one.png'])
-  })
-
-  it('keeps the shortened queue in storage, so a reload does not resend it', () => {
+  it('follow what another tab writes', () => {
     queue.enqueue({ text: 'first' })
-    queue.enqueue({ text: 'second' })
-    queue.dequeue()
-    expect(JSON.parse(storage.getItem(KEY_A)).map((m) => m.text)).toEqual(['second'])
-  })
-
-  it('forgets the stored copy once the last one is taken', () => {
-    queue.enqueue({ text: 'first' })
-    queue.dequeue()
-    expect(storage.getItem(KEY_A)).toBeNull()
-  })
-
-  it('hands back nothing when nothing is queued', () => {
-    expect(queue.dequeue()).toBeNull()
-  })
-
-  it('addresses it to the task the queue was loaded for', async () => {
-    queue.enqueue({ text: 'for A' })
-    target.value = TASK_B
-    await nextTick()
-    queue.enqueue({ text: 'for B' })
-    expect(queue.dequeue().target).toEqual(TASK_B)
+    storage.setItem(KEY_A, '[]')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'theme' }))
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+    expect(queue.queued.value).toHaveLength(1)
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY_A }))
+    expect(queue.queued.value).toEqual([])
   })
 })
 
@@ -219,6 +427,13 @@ describe('surviving a reload', () => {
     reopened.enqueue({ text: 'and now this' })
     const [a, b] = reopened.queued.value
     expect(a.id).not.toBe(b.id)
+  })
+
+  it('gives a message queued before there were keys one, and keeps it', () => {
+    storage.setItem(KEY_A, JSON.stringify([{ id: 1, text: 'old', atts: [] }]))
+    const { key } = useQueuedMessages({ target: () => TASK_A, storage }).queued.value[0]
+    expect(key).toBeTruthy()
+    expect(useQueuedMessages({ target: () => TASK_A, storage }).queued.value[0].key).toBe(key)
   })
 
   it('reads a queue it cannot parse as an empty one', () => {
@@ -268,6 +483,26 @@ describe('a storage that will not cooperate', () => {
     const overflowing = useQueuedMessages({ target: () => TASK_A, storage: full })
     overflowing.enqueue({ text: 'too big to keep' })
     expect(overflowing.queued.value.map((m) => m.text)).toEqual(['too big to keep'])
+  })
+
+  // Leaving its task must not lose it either, and logging out must warn of it.
+  it('keeps what storage refused past its page, until it is gone or its writer is', () => {
+    const full = fakeStorage()
+    full.setItem = () => {
+      throw new Error('QuotaExceededError')
+    }
+    const page = () => useQueuedMessages({ target: () => TASK_A, storage: full })
+    page().enqueue({ text: 'too big to keep' })
+    expect(page().queued.value.map((m) => m.text)).toEqual(['too big to keep'])
+    expect(countUnsaved()).toBe(1)
+
+    full.removeItem = full.setItem
+    page().remove(1)
+    expect(countUnsaved()).toBe(0)
+
+    page().enqueue({ text: 'again' })
+    forgetPersonState()
+    expect(page().queued.value).toEqual([])
   })
 
   it('still queues in memory when there is no storage at all', () => {

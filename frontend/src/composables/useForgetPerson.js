@@ -20,6 +20,7 @@ import { GITHUB_RETURN_KEY } from '../utils/githubConnect'
 import { GITLAB_RETURN_KEY } from '../utils/gitlabConnect'
 import { forgetEverything, tellShellToForgetAll } from './useCacheStorage'
 import { cachedUsers, cacheUser, destroyCache } from './useLocalCache'
+import { countUnsaved } from './useQueuedMessages'
 import { SIDE_PANEL_STORAGE_KEY } from './useSidePanel'
 
 /** Whose data this browser holds. Kept when a session expires. */
@@ -154,7 +155,7 @@ async function lapsePushSubscription({ serviceWorker, caches }) {
 export function countUnsent(storage = globalThis.localStorage) {
   return attempt(() => Object.keys(storage)
     .filter((key) => key.startsWith(UNSENT_PREFIX))
-    .reduce((n, key) => n + (attempt(() => JSON.parse(storage.getItem(key)).length) || 0), 0)) || 0
+    .reduce((n, key) => n + (attempt(() => JSON.parse(storage.getItem(key)).length) || 0), countUnsaved())) || 0
 }
 
 /** Who this tab shows, for telling a change in another tab from its own. */

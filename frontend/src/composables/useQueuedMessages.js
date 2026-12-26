@@ -2,10 +2,12 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { ref, watch } from 'vue';
+import { getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue';
+import { generateSecret } from '../utils/hooks';
+import { onForgetPerson, personEpoch } from '../utils/personState';
 
 /**
- * Messages written while the agent is mid-turn, held in the browser.
+ * The messages of a task the server has not accepted yet, held in the browser.
  *
  * The ACP gateway gives a session one turn at a time and chains a second
  * delivery behind the first, so a message posted mid-turn does not reach the
@@ -17,7 +19,7 @@ import { ref, watch } from 'vue';
  * your mind is a local edit rather than a retraction — the thing the old
  * locked composer could not offer.
  *
- * Two rules the tests exist to hold:
+ * The rules the tests exist to hold:
  *
  * - **A queued message belongs to the task it was written in.** The task view
  *   is reused across tasks, so the queue is keyed by task and a send is
@@ -27,6 +29,13 @@ import { ref, watch } from 'vue';
  *   and starts a turn of its own; the rest wait for that one to end. Which is
  *   what keeps them editable — a message only stops being yours to change at
  *   the moment it is actually its turn to go.
+ * - **A message leaves the queue once the server has it, never before.** Taken
+ *   off first, a send that failed after its task was left, or whose tab was
+ *   closed, lost the text. A message sent at once goes through here as well.
+ * - **It is sent under one key, however often.** An answer can be lost after
+ *   the server took the message, so a failed send may have arrived. The server
+ *   takes a key once; for one too old to, the thread is read before a second
+ *   try (`arrived`).
  */
 
 const KEY_PREFIX = 'agentrq:queued';
@@ -35,6 +44,38 @@ const KEY_PREFIX = 'agentrq:queued';
 export function queueStorageKey(workspaceId, taskId) {
   if (!workspaceId || !taskId) return null;
   return `${KEY_PREFIX}:${workspaceId}:${taskId}`;
+}
+
+/** The keys of the messages on their way from this tab. */
+const sending = reactive(new Set());
+
+// Queues storage would not take: attachments are carried as base64, so one can
+// be larger than the quota allows. Kept here they still outlive their page.
+const unsaved = new Map();
+onForgetPerson(() => unsaved.clear());
+
+/** How many messages are held only in memory. */
+export const countUnsaved = () => [...unsaved.values()].reduce((n, items) => n + items.length, 0);
+
+// Every queue on screen, told of a change made anywhere, in another tab too.
+const listeners = new Set();
+const changed = (key) => listeners.forEach((listener) => listener(key));
+
+const signature = (text, files) => JSON.stringify([text ?? '', (files ?? []).map((f) => f.filename)]);
+
+// How many messages like this one the thread has that came with no key.
+const alike = (item, messages) => messages.filter(
+  (m) => m.sender === 'human' && !m.clientKey && signature(m.text, m.attachments) === signature(item.text, item.atts),
+).length;
+
+/**
+ * Whether a message is in its task's thread. A server that takes keys shows
+ * them. One too old to is asked for one more message like it than there was
+ * before it was first sent.
+ */
+function arrived(item, messages) {
+  if (messages.some((m) => m.clientKey === item.key)) return true;
+  return item.alike !== undefined && alike(item, messages) > item.alike;
 }
 
 /**
@@ -48,38 +89,54 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
   const queued = ref([]);
   let loadedTarget = {};
   let loadedKey = null;
-  let nextId = 1;
 
   function read(key) {
+    if (!key) return [];
+    if (unsaved.has(key)) return unsaved.get(key);
     // Every read is defended rather than trusted: a private window can refuse
     // storage outright, and anything on disk may predate the current shape.
-    if (!key || !storage) return [];
     try {
       const parsed = JSON.parse(storage.getItem(key));
-      return Array.isArray(parsed) ? parsed : [];
+      if (!Array.isArray(parsed)) return [];
+      if (parsed.every((m) => m.key)) return parsed;
+      // Queued by a page from before messages had keys. Written back, so that
+      // it keeps the one it gets.
+      const keyed = parsed.map((m) => ({ ...m, key: m.key || generateSecret() }));
+      write(key, keyed);
+      return keyed;
     } catch {
       return [];
     }
   }
 
-  function persist() {
-    if (!loadedKey || !storage) return;
+  function write(key, items) {
     try {
-      if (queued.value.length === 0) storage.removeItem(loadedKey);
-      else storage.setItem(loadedKey, JSON.stringify(queued.value));
+      if (items.length === 0) storage.removeItem(key);
+      else storage.setItem(key, JSON.stringify(items));
+      unsaved.delete(key);
     } catch {
-      // Attachments are carried as base64, so a queue can be larger than the
-      // quota allows. Failing to write costs the reload, not the queue.
+      if (items.length === 0) unsaved.delete(key);
+      else unsaved.set(key, items);
     }
   }
+
+  /** Change a queue as it is now: another tab, or the last person's sign-out, may have been at it. */
+  function update(key, change) {
+    if (!key) return;
+    const before = read(key);
+    const after = change(before);
+    if (after === before) return;
+    write(key, after);
+    changed(key);
+  }
+
+  const without = (key) => (items) => (items.some((m) => m.key === key) ? items.filter((m) => m.key !== key) : items);
+  const patch = (key, fields) => (items) => (items.some((m) => m.key === key) ? items.map((m) => (m.key === key ? { ...m, ...fields } : m)) : items);
 
   function load() {
     loadedTarget = target();
     loadedKey = queueStorageKey(loadedTarget.workspaceId, loadedTarget.taskId);
     queued.value = read(loadedKey);
-    // Continuing past the highest id on disk, so a message queued after a
-    // reload cannot collide with one queued before it.
-    nextId = queued.value.reduce((high, m) => Math.max(high, m.id), 0) + 1;
   }
 
   load();
@@ -91,11 +148,25 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
     load
   );
 
+  const refresh = (key) => { if (key === loadedKey) queued.value = read(key); };
+  const onStorage = (event) => { if (event.key) refresh(event.key); };
+  listeners.add(refresh);
+  globalThis.addEventListener?.('storage', onStorage);
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      listeners.delete(refresh);
+      globalThis.removeEventListener?.('storage', onStorage);
+    });
+  }
+
+  // Past the highest id there, so that no two of a queue share one.
+  const message = (items, { text, atts = [] }) => ({
+    id: items.reduce((high, m) => Math.max(high, m.id), 0) + 1, key: generateSecret(), text, atts,
+  });
+
   /** Hold a message rather than sending it. */
-  function enqueue({ text, atts = [] }) {
-    queued.value = [...queued.value, { id: nextId, text, atts }];
-    nextId += 1;
-    persist();
+  function enqueue(written) {
+    update(loadedKey, (items) => [...items, message(items, written)]);
   }
 
   /**
@@ -104,20 +175,21 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
    * Emptying it removes it — an empty message is a deletion expressed the
    * obvious way, and sending one would be worse than honouring it. A message
    * whose text is gone but whose attachment is not is still a message.
+   *
+   * Rewritten it is another message, with a key of its own: under the old one,
+   * a server that has the first would not take the change.
    */
   function edit(id, text) {
-    queued.value = queued.value.flatMap((m) => {
-      if (m.id !== id) return [m];
+    update(loadedKey, (items) => items.flatMap((m) => {
+      if (m.id !== id || m.text === text) return [m];
       if (!text.trim() && m.atts.length === 0) return [];
-      return [{ ...m, text }];
-    });
-    persist();
+      return [{ id, key: generateSecret(), text, atts: m.atts }];
+    }));
   }
 
   /** Drop one queued message unsent. */
   function remove(id) {
-    queued.value = queued.value.filter((m) => m.id !== id);
-    persist();
+    update(loadedKey, (items) => items.filter((m) => m.id !== id));
   }
 
   /**
@@ -129,33 +201,87 @@ export function useQueuedMessages({ target, storage = globalThis.localStorage })
    * next queued message into this one.
    */
   function promote(id) {
-    const chosen = queued.value.find((m) => m.id === id)
-    if (!chosen) return
-    queued.value = [chosen, ...queued.value.filter((m) => m.id !== id)]
-    persist()
+    update(loadedKey, (items) => {
+      const chosen = items.find((m) => m.id === id);
+      return chosen ? [chosen, ...items.filter((m) => m.id !== id)] : items;
+    });
   }
 
   /**
-   * Take the message at the head of the queue, addressed to its own task.
+   * The message at the head of the queue, addressed to its own task.
    *
-   * One, not all of them: each starts a turn of its own, so the next is taken
-   * when that turn ends. Everything still queued therefore stays editable
-   * until its own moment comes.
+   * One, not all of them: each starts a turn of its own, so the next goes when
+   * that turn ends. Everything still queued therefore stays editable until its
+   * own moment comes. None while one is on its way.
    *
-   * It leaves the queue here rather than when the caller's send succeeds: a
-   * delivery that fails puts its text back in the composer, and leaving a copy
-   * queued as well would send it twice.
-   *
-   * @returns {{text: string, atts: Array, target: object} | null}
+   * @returns {{item: object, target: object} | null}
    */
-  function dequeue() {
-    const [head, ...rest] = queued.value;
-    if (!head) return null;
-    const to = loadedTarget;
-    queued.value = rest;
-    persist();
-    return { text: head.text, atts: head.atts, target: to };
+  function next() {
+    const items = queued.value;
+    if (!items.length || items.some((m) => sending.has(m.key))) return null;
+    return { item: items[0], target: loadedTarget };
   }
 
-  return { queued, enqueue, edit, remove, promote, dequeue };
+  /** A message to send at once, ahead of what its task has queued. */
+  function put(to, written) {
+    const key = queueStorageKey(to.workspaceId, to.taskId);
+    const item = { ...message(read(key), written), direct: true };
+    update(key, (items) => [item, ...items]);
+    return item;
+  }
+
+  /** Drop what the thread shows has arrived. */
+  function settle(to, messages) {
+    if (!messages) return;
+    update(queueStorageKey(to.workspaceId, to.taskId), (items) => {
+      const left = items.filter((m) => !arrived(m, messages));
+      return left.length === items.length ? items : left;
+    });
+  }
+
+  /**
+   * Send one message to its task. It leaves the queue once the server has it.
+   *
+   * @param {object} item
+   * @param {object} to  the task it was written in
+   * @param {object} deps
+   * @param {(to: object, item: object) => Promise<{task: object}>} deps.post
+   * @param {(to: object) => Promise<{task: object}>} deps.look  reads the task
+   * @param {Array} [deps.messages]  its thread as it is known now
+   * @returns {Promise<{task?: object, error?: Error, already?: boolean}>} the
+   *   task as answered, the error when it stays queued, and whether it turned
+   *   out to have arrived earlier; nothing once its writer has signed out
+   */
+  async function send(item, to, { post, look, messages }) {
+    const key = queueStorageKey(to.workspaceId, to.taskId);
+    const writer = personEpoch();
+    const left = () => writer !== personEpoch();
+    sending.add(item.key);
+    try {
+      let thread = messages;
+      if (item.tried) {
+        const { task } = await look(to);
+        if (left()) return {};
+        thread = task.messages ?? [];
+        if (arrived(item, thread)) {
+          update(key, without(item.key));
+          return { task, already: true };
+        }
+      }
+      // Another tab has sent it, or it was deleted there.
+      if (!read(key).some((m) => m.key === item.key)) return {};
+      // Kept before it goes: the tab may be closed before the answer.
+      update(key, patch(item.key, { tried: true, alike: thread && alike(item, thread) }));
+      const { task } = await post(to, item);
+      update(key, without(item.key));
+      return left() ? {} : { task };
+    } catch (error) {
+      update(key, patch(item.key, { direct: undefined }));
+      return left() ? {} : { error };
+    } finally {
+      sending.delete(item.key);
+    }
+  }
+
+  return { queued, sending, enqueue, edit, remove, promote, next, put, settle, send };
 }
