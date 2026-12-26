@@ -53,7 +53,7 @@
             <div class="relative" :class="isNumber(fields, key) || words(key).short ? 'w-28' : 'min-w-0 flex-1 basis-60 max-w-md'">
               <input :id="f.id" :aria-describedby="[f.describedBy, words(key).unit && `${f.id}-unit`].filter(Boolean).join(' ') || undefined" :aria-invalid="f.invalid || undefined" :data-test="`config-${path}.${key}`" :type="inputType(key, fields[key])" :value="fields[key] === SECRET_MASK ? '' : shown(key)"
                 :placeholder="placeholder(key)" v-bind="noAutofill(inputType(key, fields[key]) === 'password')"
-                :inputmode="isNumber(fields, key) ? 'numeric' : undefined" @input="type(key, $event.target.value)" @change="mistakes.leave(fields, key)" spellcheck="false"
+                :inputmode="isNumber(fields, key) ? 'numeric' : undefined" @input="type(key, $event.target.value)" @change="mistakes.leave(fields, key)" @blur="typing = null" spellcheck="false"
                 :class="[fieldClass(f.invalid), isSecret(key, fields[key]) && 'pr-10']" class="placeholder:text-quiet!" />
               <SecretRevealButton v-if="isSecret(key, fields[key])" :data-test="`config-reveal-${path}.${key}`" class="inset-y-0"
                 :revealed="isRevealed(key)" :label="settingWords(key)" @toggle="toggle(key)" />
@@ -131,7 +131,7 @@ for (const [path, own] of Object.entries(adminConfig().callbacks)) {
  * under its name; built from the shared parts of a settings page. A setting added to the server appears here as
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
-import { computed, inject, nextTick, reactive, ref, toRaw, watch } from 'vue'
+import { computed, inject, nextTick, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import CopiedIcon from './CopiedIcon.vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import FieldError from './FieldError.vue'
@@ -454,15 +454,20 @@ function inputType(key, value) {
 /** A list is edited comma separated; unset as empty, and so a 0 that stands for something else. */
 function shown(key) {
   const value = props.fields[key]
+  if (typing.value?.key === key && typing.value.fields === toRaw(props.fields) && typing.value.value === toRaw(value)) return typing.value.text
   if (value === 0 && words(key).empty) return ''
   if (Array.isArray(value)) return value.join(', ')
   return value ?? ''
 }
 
+// The text in the field being typed in, for as long as its value is the one
+// read from it: a 0 on the way from 10 to 20, or the comma before a list's next.
+const typing = shallowRef(null)
 // A number is typed as text: a number field drops what is none, and changes under the wheel.
 function type(key, text) {
   mistakes.edit(props.fields, key)
   props.fields[key] = isNumber(props.fields, key) ? typedNumber(props.fields, key, text, Boolean(words(key).empty)) : parse(text, props.fields[key], props.original[key])
+  typing.value = { fields: toRaw(props.fields), key, text, value: toRaw(props.fields[key]) }
 }
 
 /** Reads a field back as the type it had. */
