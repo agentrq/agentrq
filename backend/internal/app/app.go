@@ -565,6 +565,9 @@ func New(cfg Config) (*App, error) {
 	authn := access.NewAuthenticator(tokenSvc, signInAddOn, recheckEvery)
 	warnUnused(unused, signInOff)
 	accountsUnused(cfg.AppConfig, unused.Accounts)
+	// The login page says there is no sign-in with a provider where accounts
+	// are kept that only one would open.
+	noProviders := signInAddOn == nil && unused.Accounts > 0
 	warnRootToken(cfg, signInAddOn, signInOff)
 	// And one answer to what that person may do, asked by every door a
 	// session opens; nil, without an add-on that gives it, says yes.
@@ -932,6 +935,7 @@ func New(cfg Config) (*App, error) {
 		TokenSvc:         tokenSvc,
 		Authn:            authn,
 		AddOnAuthn:       signInAddOn,
+		NoProviders:      noProviders,
 		AddOnSignInOff:   signInOff,
 		Authz:            checker,
 		MCPManager:       mcpManager,

@@ -9,8 +9,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 	s3mocks "github.com/agentrq/agentrq/backend/internal/service/mocks/s3"
 
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
@@ -99,4 +101,40 @@ func TestNewLoginIconStorage(t *testing.T) {
 			t.Errorf("newLoginIconStorage returned %v", err)
 		}
 	})
+}
+
+// The avatars' S3 client is built first; the icons' failing after it still
+// stops the server.
+func TestNewRefusesAnS3ClientForLoginIconsThatCannotBeBuilt(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ENV", "development")
+	t.Setenv("AGENTRQ_AUTH_JWT_SECRET", "icons-test-secret")
+	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(dir, "agentrq.db"))
+	t.Setenv("AGENTRQ_STORAGE_DIR", dir)
+	t.Setenv("AGENTRQ_S3_ENDPOINT", "http://127.0.0.1:9")
+	t.Setenv("AGENTRQ_S3_BUCKET", "b")
+	t.Chdir("../../cmd/server")
+	old := newS3
+	defer func() { newS3 = old }()
+	calls := 0
+	newS3 = func(p s3.Params) (s3.Service, error) {
+		if calls++; calls > 1 {
+			return nil, errors.New("no S3 credentials configured")
+		}
+		return old(p)
+	}
+	svc, err := config.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg Config
+	for key, dst := range map[string]any{"app": &cfg.App, "auth": &cfg.Auth, "storage": &cfg.Storage, "idgen": &cfg.Idgen} {
+		if err := svc.Populate(key, dst); err != nil {
+			t.Fatalf("config %s: %v", key, err)
+		}
+	}
+	cfg.ConfigSvc = svc
+	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "login icon storage: s3: no S3 credentials configured") {
+		t.Fatalf("New = %v, want the icons' S3 client refused", err)
+	}
 }

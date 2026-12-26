@@ -54,8 +54,12 @@ func warnUnused(kept accounts.Kept, off bool) {
 	}
 	text := "[app] accounts other than root are kept and not used: they cannot sign in. Nothing is deleted, and their agents and tokens go on working. " +
 		"To bring them back, run the agentrq-pro image, add a Pro license and set AGENTRQ_AUTHN_ENABLED=true"
-	if kept.Moved && !off {
-		text += ". " + rootOnlyWayBack
+	// With the add-on on but not running, push still goes out.
+	if !off {
+		text += ". Until then they are sent no email or push notifications"
+		if kept.Moved {
+			text += ". " + rootOnlyWayBack
+		}
 	}
 	zlog.Warn().Int64("accounts", kept.Accounts).Msg(text)
 }

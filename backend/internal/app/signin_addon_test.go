@@ -8,9 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -182,8 +184,19 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 	}
 	const unused = "accounts other than root are kept and not used"
 
+	// The login page is told that there is no sign-in with a provider, and
+	// nothing of the accounts themselves.
+	page := func(a *App, unavailable bool) {
+		t.Helper()
+		body := asRequest(a, http.MethodGet, "/api/v1/auth/config", "", nil).Body.String()
+		if want := fmt.Sprintf(`"providerSignInUnavailable":%v`, unavailable); !strings.Contains(body, want) || strings.Contains(body, "ada") {
+			t.Errorf("the login page is told %s, want %s", body, want)
+		}
+	}
+
 	during(nil, plain, func(a *App) {
 		rootIn(a)
+		page(a, false)
 		if strings.Contains(log.String(), unused) || onAdminPage(a) != 0 {
 			t.Errorf("a new server:\n%s", log)
 		}
@@ -211,6 +224,19 @@ func TestOnlyRootSignsInWithoutTheAddOn(t *testing.T) {
 			t.Errorf("a session that is not root's: %d %s", code, body)
 		}
 		rootIn(a)
+		page(a, true)
+		// The log says what stops meanwhile, and the compose file hands the
+		// variable it names to the container.
+		if !strings.Contains(got, "no email or push notifications") {
+			t.Errorf("the start says:\n%s", got)
+		}
+		compose, err := os.ReadFile("../../../docker-compose.yml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(compose), "\n      AGENTRQ_AUTHN_ENABLED: ${AGENTRQ_AUTHN_ENABLED:-}\n") {
+			t.Error("docker-compose.yml does not pass AGENTRQ_AUTHN_ENABLED on, so setting it does nothing")
+		}
 		var n int64
 		if err := a.db.Conn(context.Background()).Model(&model.User{}).Where("id = ?", ada).Count(&n).Error; err != nil || n != 1 {
 			t.Errorf("the account is gone: %d, %v", n, err)
