@@ -597,14 +597,16 @@ func TestAPersonKeptOutLosesTheirSession(t *testing.T) {
 }
 
 // Another site's form sends none of the session's cookies, and must not remove
-// them either.
+// them either. The person's own request works with a content type, which a
+// browser may add: refusing it would sign them out.
 func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 	for name, s := range map[string]func(t *testing.T) *Server{
 		"the server signs in": func(t *testing.T) *Server { return Start(t, Options{}) },
 		"an add-on signs in":  func(t *testing.T) *Server { return (&signer{}).start(t, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			b := s(t).Browser()
+			s := s(t)
+			b := s.Browser()
 			for _, path := range []string{"/auth/refresh", "/auth/logout"} {
 				for _, form := range []string{"application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "text/plain"} {
 					res, err := b.Post(Origin+"/api/v1"+path, form, nil)
@@ -612,9 +614,24 @@ func TestAnotherSitesFormSignsNobodyOut(t *testing.T) {
 						t.Fatal(err)
 					}
 					body(t, res, nil)
-					if res.StatusCode < 400 || res.Header.Get("Set-Cookie") != "" {
+					if res.Header.Get("Set-Cookie") != "" {
 						t.Errorf("%s from a %s form: %d %v", path, form, res.StatusCode, res.Header)
 					}
+				}
+			}
+
+			const carol = 7700101
+			s.AddUser(carol, "Carol")
+			at, err := s.tokens.CreateToken(b62(carol), "", "", "")
+			s.must(err)
+			rt, err := s.tokens.CreateRefreshToken(b62(carol))
+			s.must(err)
+			origin, _ := url.Parse(Origin + "/api/v1/auth/refresh")
+			b.Jar.SetCookies(origin, []*http.Cookie{{Name: "at", Value: at, Path: "/"}, {Name: "rt", Value: rt, Path: "/api/v1/auth/refresh"}})
+			for _, path := range []string{"/auth/refresh", "/auth/logout"} {
+				res, err := b.Post(Origin+"/api/v1"+path, "application/x-www-form-urlencoded", nil)
+				if err != nil || res.StatusCode/100 != 2 || (session(b) == "") != (path == "/auth/logout") {
+					t.Errorf("%s of the person's own: %v %v, session %q", path, res, err, session(b))
 				}
 			}
 		})
@@ -832,8 +849,18 @@ func TestAnUnlicensedSignInAddOnLetsRootInAlone(t *testing.T) {
 		"auth": "github: {clientId: own-id, clientSecret: own-secret}\nrootAccessToken: " + rootToken + "\nrootLoginEnabled: true",
 	}})
 	s.AddUser(alice, "Alice")
-	if status, text := s.Call(alice, http.MethodGet, "/auth/user", ""); status != http.StatusUnauthorized {
+	if status, text := s.Call(alice, http.MethodGet, "/auth/user", ""); status != http.StatusServiceUnavailable {
 		t.Errorf("a person: %d %s", status, text)
+	}
+	// Their session is kept for when the add-on runs again.
+	rt, err := s.tokens.CreateRefreshToken(b62(alice))
+	s.must(err)
+	r := httptest.NewRequest(http.MethodPost, Origin+"/api/v1/auth/refresh", nil)
+	r.AddCookie(&http.Cookie{Name: "rt", Value: rt})
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Set-Cookie") != "" {
+		t.Errorf("a person's refresh: %d %v", w.Code, w.Header())
 	}
 	if status, _ := s.Call(0, http.MethodGet, "/auth/github/login", ""); status != http.StatusUnauthorized {
 		t.Errorf("the server's own provider: %d", status)

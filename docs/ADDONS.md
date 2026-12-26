@@ -346,6 +346,7 @@ func callback(c fiber.Ctx) error {
   until they are disconnected.
 - While the add-on is on but does not run, without its license or an add-on it
   needs, only root can sign in, and the login page and the start log say why.
+  Everyone else gets a 503, and their session works again once it runs.
   Workspaces still send their owners push and email notifications. The server's
   own providers come back when an admin turns the add-on off.
 - `/auth/config`, `/auth/root/login`, `/auth/refresh`, `/auth/user` and

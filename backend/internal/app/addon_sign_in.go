@@ -51,8 +51,9 @@ func checkAddOnAuthn(a addon.AddOn, authn *addon.Authn) error {
 
 // addOnAuthn is the add-on that signs people in; nil when the server does. One
 // that is on but could not be built still takes the server's place, with root
-// alone let in: falling back would let in the people it keeps out. off says
-// so, for the login page to.
+// alone let in: falling back would let in the people it keeps out. It answers
+// for nobody rather than refuse them, so their sessions are there once it runs
+// again. off says so, for the login page to.
 func addOnAuthn(c config.Service, built []builtAddOn) (authn *addon.Authn, off bool) {
 	for _, b := range built {
 		if b.parts.Authn != nil {
@@ -64,7 +65,7 @@ func addOnAuthn(c config.Service, built []builtAddOn) (authn *addon.Authn, off b
 			zlog.Warn().Str("addon", a.Name).Msg("[app] only root can sign in: the add-on that signs people in is on but not running. Turn it off for the server's own sign-in")
 			return &addon.Authn{
 				Routes:       func(fiber.Router) {},
-				Authenticate: func(context.Context, string) (addon.Identity, error) { return addon.Identity{}, addon.ErrNotSignedIn },
+				Authenticate: func(context.Context, string) (addon.Identity, error) { return addon.Identity{}, auth.ErrUnavailable },
 				LoginPage:    func(context.Context) addon.LoginPage { return addon.LoginPage{} },
 			}, true
 		}

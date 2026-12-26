@@ -354,7 +354,7 @@ func (h *handler) registerPublicAuthRoutes() {
 	// Public on purpose: the whole point is that the access token has expired,
 	// so this route cannot sit behind the middleware that checks it. It
 	// authenticates with the refresh cookie instead.
-	r.Post("/refresh", refuseForms, h.refreshSession())
+	r.Post("/refresh", h.refreshSession())
 	if h.addOnAuthn != nil {
 		h.registerAddOnAuthRoutes(r)
 		return
@@ -481,21 +481,18 @@ func (h *handler) signIn(c fiber.Ctx, accessToken string, userID int64, method, 
 // clearSession expires both halves. The refresh cookie has to be cleared at the
 // path it was set on; a deletion at "/" would not match it and would leave the
 // session renewable after signing out.
+//
+// Another site's form can be sent to a public route that ends here, and would
+// sign the person out. It carries neither cookie and always names a content
+// type; only the two together tell it, as a browser may name one for the app's
+// own request.
 func (h *handler) clearSession(c fiber.Ctx) {
+	if c.Cookies(_accessCookie) == "" && c.Cookies(_refreshCookie) == "" && c.Get(fiber.HeaderContentType) != "" {
+		return
+	}
 	expired := time.Now().Add(-1 * time.Hour)
 	h.setSession(c, _accessCookie, "", expired, "/")
 	h.setSession(c, _refreshCookie, "", expired, h.refreshCookiePath())
-}
-
-// refuseForms goes before a public route that removes the session's cookies:
-// another site's form carries none of them, and would sign the person out. A
-// form always names its content type and the app's own request has none;
-// Sec-Fetch-Site is not sent over plain HTTP.
-func refuseForms(c fiber.Ctx) error {
-	if c.Get(fiber.HeaderContentType) != "" {
-		return c.SendStatus(fiber.StatusForbidden)
-	}
-	return c.Next()
 }
 
 // refreshSession answers the web app's refresh of its session.

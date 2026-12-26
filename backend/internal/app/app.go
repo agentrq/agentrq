@@ -745,12 +745,7 @@ func New(cfg Config) (*App, error) {
 		zlog.Error().Err(err).Msg("failed to start slack controller")
 	}
 
-	// An add-on that does not run has kept nobody out, and their agents may be
-	// waiting on them.
-	var sendsNothing func(ctx context.Context, userID int64) bool
-	if !signInOff {
-		sendsNothing = isKeptOut(signInAddOn, authn, crudCtrl, sendWait)
-	}
+	sendsNothing := isKeptOut(signInAddOn, authn, crudCtrl, sendWait)
 	notificationSvc, err := notification.New(notification.Params{
 		Repository: repo,
 		PubSub:     pubsubSvc,

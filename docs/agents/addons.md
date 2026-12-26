@@ -118,9 +118,13 @@ are in agentrq-pro.
   add-on locks everyone out, or takes the root token.
 - **A sign-in add-on that is on but not running leaves root alone let in**
   (`addOnAuthn`), never the server's own providers: those would let in the
-  people it keeps out.
+  people it keeps out. The rest get a 503 and not a 401, which would end their
+  sessions for good over a license that lapsed.
 - **With a sign-in add-on, `/auth/logout` is public**, or a person it refuses,
   or cannot answer about, leaves their session in the browser.
+- **`clearSession` skips a request with a content type and no session cookie**:
+  that is another site's form. Never refuse on the content type alone: a
+  browser that names one for the app's own refresh would sign people out.
 - **The rate limiter asks the server's own check, never the add-on**: it runs on
   every request, static files too, and a slow add-on would hold up the app.
 - **A connection that stays open is watched (`Authenticator.Watch`)**, apart
