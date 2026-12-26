@@ -72,10 +72,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mount() {
+async function mount(View) {
   const el = document.createElement('div')
   document.body.append(el)
-  const app = createApp({ render: () => h(AdminConfigView) })
+  const app = createApp({ render: () => h(View) })
   app.component('RouterLink', RouterLink)
   app.mount(el)
   apps.push(app)
@@ -99,7 +99,7 @@ async function click(button) {
 const source = (id, more = {}) => ({ id, label: id.toUpperCase(), host: `${id}.example`, password: MASK, paths: ['main'], iconUrl: '', ...more })
 
 /** The page with the mirrors block holding value, and what saving it sends. */
-async function open(value) {
+async function open(value, View = AdminConfigView) {
   const block = { key: 'mirrors', value, addon: { name: 'mirrors' } }
   const seen = serve({
     [`GET ${CONFIGS}`]: [[{
@@ -110,7 +110,7 @@ async function open(value) {
     }, 200]],
     [`PUT ${CONFIGS}/mirrors`]: [[block, 200]],
   })
-  const el = await mount()
+  const el = await mount(View)
   await click(q(el, 'config-tab-mirrors'))
   return {
     el,
@@ -194,6 +194,11 @@ describe('a list an add-on describes', () => {
       .toEqual([['https://app.example/feeds/0?token=<token>&k=<password>', true]])
   })
 
+  it('never fills in a secret written as a number', async () => {
+    const { el } = await open({ feeds: { shard: 1, token: 7, password: 8 } })
+    expect(addresses(el).map(([, url]) => url)).toEqual(['https://app.example/feeds/1?token=<token>&k=<password>'])
+  })
+
   it('shows a group\'s callback address, in place of the one it is like', async () => {
     const { el } = await open({ hub: { clientId: 'c', clientSecret: MASK } })
     expect(addresses(el)).toEqual([['Callback URL', 'https://app.example/mirrors/hub', false]])
@@ -273,6 +278,48 @@ describe('the secret of an entry in an add-on\'s list', () => {
     expect((await save()).sources).toEqual([{ id: 'one', label: 'Bare', password: '' }])
   })
 
+  it('is sent empty in a group the renamed entry has not, which the server would fill', async () => {
+    const gates = [{ id: 'bare', name: 'Bare' }, { id: 'one', name: 'One', auth: { apiKey: MASK, host: 'h' } }]
+    const { el, save } = await open({ nested: gates })
+    await click(qa(el, 'config-list-remove')[1])
+    await type(field(el, 'nested.0.id'), 'one')
+    expect((await save()).nested).toEqual([{ id: 'one', name: 'Bare', auth: { apiKey: '' } }])
+  })
+
+  it('keeps what a renamed entry\'s group holds beside an empty secret', async () => {
+    const gates = [{ id: 'g', name: 'G', auth: { host: 'g.example' } }, { id: 'one', name: 'One', auth: { apiKey: MASK } }]
+    const { el, save } = await open({ nested: gates })
+    await click(qa(el, 'config-list-remove')[1])
+    await type(field(el, 'nested.0.id'), 'one')
+    expect((await save()).nested).toEqual([{ id: 'one', name: 'G', auth: { host: 'g.example', apiKey: '' } }])
+  })
+
+  it('is sent empty in the lists of a renamed entry, whose entries the server would fill', async () => {
+    const gates = [
+      { id: 'bare', name: 'Bare', headers: [{ id: 'h' }, 'text'] },
+      { id: 'one', name: 'One', headers: [{ id: 'h', token: MASK }] },
+      { id: 'two', name: 'Two', headers: [{ id: 'i', auth: { apiKey: MASK } }] },
+    ]
+    const { el, save } = await open({ nested: gates })
+    await click(el.querySelector('[aria-label="Remove Two"]'))
+    await click(el.querySelector('[aria-label="Remove One"]'))
+    await type(field(el, 'nested.0.id'), 'one')
+    expect((await save()).nested).toEqual([{ id: 'one', name: 'Bare', headers: [{ id: 'h', token: '', auth: { apiKey: '' } }, 'text'] }])
+  })
+
+  it('is not given as a list or a group an entry never had a secret in', async () => {
+    const gates = [
+      { id: 'bare', name: 'Bare', auth: 'none' },
+      { id: 'one', name: 'One', auth: { apiKey: MASK }, headers: [{ id: 'h', token: MASK }], more: { list: [{ token: MASK }] }, plain: [{ id: 'p' }] },
+      { id: 'two', name: 'Two', auth: { apiKey: MASK } },
+    ]
+    const { el, save } = await open({ nested: gates })
+    await click(el.querySelector('[aria-label="Remove Two"]'))
+    await click(el.querySelector('[aria-label="Remove One"]'))
+    await type(field(el, 'nested.0.id'), 'one')
+    expect((await save()).nested).toEqual([{ id: 'one', name: 'Bare', auth: 'none' }])
+  })
+
   it('is not taken by an entry stored without an id that is given one', async () => {
     const { el, save } = await open({ sources: [source('', { label: 'bare' }), source('one')] })
     await click(qa(el, 'config-list-remove')[1])
@@ -349,16 +396,49 @@ describe('the secret of an entry in an add-on\'s list', () => {
 })
 
 describe('a list an add-on describes wrongly', () => {
+  const described = mirrors.adminConfig
+  const said = []
+  /** The page as an app built with that description loads it. */
+  async function load(description, value) {
+    mirrors.adminConfig = description
+    vi.spyOn(console, 'error').mockImplementation((m) => said.push(m))
+    vi.resetModules()
+    return open(value, (await import('../src/views/AdminConfigView.vue')).default)
+  }
+  afterEach(() => {
+    mirrors.adminConfig = described
+    said.length = 0
+    vi.restoreAllMocks()
+  })
+
   it('still adds an entry when it names no fields', async () => {
-    const lists = mirrors.adminConfig.lists
-    mirrors.adminConfig.lists = { 'mirrors.none': { noun: 'none' } }
-    try {
-      const { el } = await open({ none: [] })
-      await click(q(el, 'config-list-add'))
-      expect(qa(el, 'config-list-item')).toHaveLength(1)
-    } finally {
-      mirrors.adminConfig.lists = lists
-    }
+    const { el } = await load({ lists: { 'mirrors.none': { noun: 'none' } } }, { none: [] })
+    await click(q(el, 'config-list-add'))
+    expect(qa(el, 'config-list-item')).toHaveLength(1)
+  })
+
+  it('leaves the page working, whatever is wrong with it', async () => {
+    const { el, save } = await load({
+      lists: {
+        'mirrors.nothing': null,
+        'mirrors.text': 'a list',
+        'mirrors.sources': { noun: 'source', fields: 'id', secrets: 'password' },
+      },
+      callbacks: { 'mirrors.sources': { path: '/a' }, 'mirrors.hub': [null, { hint: 'no path' }, { path: '/hub', hint: 'h' }] },
+    }, { sources: [{ id: 'one', password: MASK }], hub: { name: '' } })
+    expect(field(el, 'sources.0.password').type).toBe('password')
+    expect(addresses(el)).toEqual([['Callback URL', 'https://app.example/hub', false]])
+    await click(q(el, 'config-list-add'))
+    await type(field(el, 'hub.name'), 'H')
+    expect((await save()).sources).toEqual([{ id: 'one', password: MASK }, {}])
+    expect(said).toEqual([
+      "adminConfig.lists['mirrors.nothing']: is not a description",
+      "adminConfig.lists['mirrors.text']: is not a description",
+      "adminConfig.lists['mirrors.sources']: names no fields",
+      "adminConfig.lists['mirrors.sources']: secrets is not a list",
+      "adminConfig.callbacks['mirrors.sources']: not a list of addresses, each with a path",
+      "adminConfig.callbacks['mirrors.hub']: not a list of addresses, each with a path",
+    ])
   })
 
   it('is said once, in the console', async () => {

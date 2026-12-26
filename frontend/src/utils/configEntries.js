@@ -23,6 +23,42 @@ export function entryKey(item, i) {
 }
 
 /**
+ * Adds to into what block has of set secrets, blank: '' for one, the same of a
+ * group, and of a list's entries, together, as that list's one entry.
+ */
+function blankSecrets(into, block) {
+  for (const [k, v] of Object.entries(block)) {
+    if (v === SECRET_MASK) into[k] = ''
+    else if (Array.isArray(v)) {
+      const entry = v.filter(isBlock).reduce(blankSecrets, Array.isArray(into[k]) ? into[k][0] : {})
+      if (Object.keys(entry).length) into[k] = [entry]
+    } else if (isBlock(v)) {
+      const group = blankSecrets(isBlock(into[k]) ? into[k] : {}, v)
+      if (Object.keys(group).length) into[k] = group
+    }
+  }
+  return into
+}
+
+/**
+ * sent, with each secret of blanks that it has not, in the groups and list
+ * entries it is sent with. A group left out is filled in by the server too, a
+ * list left out is not.
+ */
+function under(blanks, sent) {
+  const out = { ...sent }
+  for (const [k, v] of Object.entries(blanks)) {
+    if (Array.isArray(v)) {
+      if (Array.isArray(out[k])) out[k] = out[k].map((item) => (isBlock(item) ? under(v[0], item) : item))
+    } else if (isBlock(v)) {
+      const group = under(v, isBlock(out[k]) ? out[k] : {})
+      if (isBlock(out[k]) || (!Object.hasOwn(out, k) && Object.keys(group).length)) out[k] = group
+    } else if (!Object.hasOwn(out, k)) out[k] = v
+  }
+  return out
+}
+
+/**
  * The stored block of item, one of a list stored as list: the one with its id
  * when first shown, so an id typed later never takes another entry's.
  */
@@ -33,7 +69,7 @@ export function storedEntry(list, item) {
     const all = Array.isArray(list) ? list.filter(isBlock) : []
     const stored = all.find((o) => item.id && o.id === item.id)
     // The secrets any entry of the list has set.
-    const secrets = all.flatMap((o) => Object.keys(o).filter((k) => o[k] === SECRET_MASK))
+    const secrets = all.reduce(blankSecrets, {})
     shown.set(raw, { id: item.id, stored: stored || {}, secrets })
   }
   return shown.get(raw).stored
@@ -57,7 +93,7 @@ export function asSent(value, renamed = false) {
   const sent = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, asSent(v, renamed || own)]))
   if (!own) return sent
   // The server fills a secret left out from the entry that had the id before.
-  return { ...Object.fromEntries(shown.get(toRaw(value)).secrets.map((k) => [k, ''])), ...sent }
+  return under(shown.get(toRaw(value)).secrets, sent)
 }
 
 /**

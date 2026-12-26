@@ -139,16 +139,35 @@
 
 <script>
 import { adminConfig } from '../addons'
+import { isBlock } from '../utils/configEntries'
 import { isSecretSetting } from '../utils/secretFields'
 
-const hasSecret = (fields) => Object.entries(fields).some(([k, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? hasSecret(v) : isSecretSetting(k)))
+const hasSecret = (fields) => Object.entries(fields).some(([k, v]) => (isBlock(v) ? hasSecret(v) : isSecretSetting(k)))
 
-// Says so when an add-on describes a list the page cannot edit as meant.
-for (const [path, { fields, secrets = [] }] of Object.entries(adminConfig().lists)) {
+// The lists and callback addresses add-ons describe for their own blocks, less
+// what the page cannot read: it says so, and a broken description never takes
+// the page down with it.
+const OWN_LISTS = {}
+for (const [path, own] of Object.entries(adminConfig().lists)) {
   const say = (what) => console.error(`adminConfig.lists['${path}']: ${what}`)
-  if (!fields) say('names no fields')
+  if (!isBlock(own)) {
+    say('is not a description')
+    continue
+  }
+  const fields = isBlock(own.fields) ? own.fields : {}
+  const secrets = Array.isArray(own.secrets) ? own.secrets : []
+  if (fields !== own.fields) say('names no fields')
+  if (secrets !== own.secrets && own.secrets !== undefined) say('secrets is not a list')
   for (const key of secrets.filter((k) => !isSecretSetting(k))) say(`the server masks a secret by its name, and sends ${key} as it is`)
-  if (!('id' in (fields ?? {})) && (secrets.length || hasSecret(fields ?? {}))) say("the server keeps a secret by its entry's id, which the fields do not name")
+  if (!('id' in fields) && (secrets.length || hasSecret(fields))) say("the server keeps a secret by its entry's id, which the fields do not name")
+  OWN_LISTS[path] = { ...own, fields, secrets }
+}
+
+const CALLBACKS = {}
+for (const [path, own] of Object.entries(adminConfig().callbacks)) {
+  const addresses = Array.isArray(own) ? own.filter((c) => typeof c?.path === 'string') : null
+  if (addresses) CALLBACKS[path] = addresses
+  if (addresses?.length !== own?.length || !addresses) console.error(`adminConfig.callbacks['${path}']: not a list of addresses, each with a path`)
 }
 </script>
 
@@ -225,11 +244,10 @@ function generate(key) {
   revealed.add(`${props.path}.${key}`)
 }
 
-// The lists and callback addresses add-ons describe for their own blocks.
-const { like, lists: OWN_LISTS, callbacks: CALLBACKS } = adminConfig()
+const { like } = adminConfig()
 
 /** A setting an add-on's list names as a secret, by its setting path. */
-const LISTED_SECRETS = new Set(Object.entries(OWN_LISTS).flatMap(([path, l]) => (l.secrets ?? []).map((k) => `${path}.${k}`)))
+const LISTED_SECRETS = new Set(Object.entries(OWN_LISTS).flatMap(([path, l]) => l.secrets.map((k) => `${path}.${k}`)))
 
 /** A text setting that is a secret, by its name or its list: hidden until revealed. */
 const isSecret = (key, value) => typeof value !== 'number' && (isSecretSetting(key) || LISTED_SECRETS.has(settingPath(key)))
@@ -393,7 +411,9 @@ const URLS = {
  * fields; signIn for one a sign-in finishes at. A secret is never filled in.
  */
 function ownCallback({ path, label = 'Callback URL', hint, signIn }, fields) {
-  const filled = path.replace(/\{(\w+)\}/g, (_, k) => (isSecret(k, fields[k]) || (fields[k] ?? '') === '' ? `<${k}>` : fields[k]))
+  // By name alone: a secret written as a number is one too.
+  const hidden = (k) => isSecretSetting(k) || LISTED_SECRETS.has(settingPath(k)) || (fields[k] ?? '') === ''
+  const filled = path.replace(/\{(\w+)\}/g, (_, k) => (hidden(k) ? `<${k}>` : fields[k]))
   return signIn ? signInCallbacks(filled, hint) : [{ label, hint, url: at(filled) }]
 }
 
@@ -407,7 +427,7 @@ const urls = computed(() => {
 function list(key) {
   const path = settingPath(key)
   const own = OWN_LISTS[path]
-  return own ? { ...own, item: () => JSON.parse(JSON.stringify(own.fields ?? {})) } : LISTS[likePath(path)]
+  return own ? { ...own, item: () => JSON.parse(JSON.stringify(own.fields)) } : LISTS[likePath(path)]
 }
 const isList = (key, value) => Array.isArray(value) && !!list(key)
 
