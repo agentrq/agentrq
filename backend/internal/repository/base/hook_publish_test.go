@@ -83,6 +83,31 @@ func TestPublishHookDeliveryStoresTheTasksWithTheMark(t *testing.T) {
 	}
 }
 
+// An event's tasks are stored together: one that cannot be leaves none.
+func TestCreateTasksStoresAllOrNone(t *testing.T) {
+	ctx := context.Background()
+	for name, r := range publishRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			count := func(of any) (n int64) {
+				r.db.Conn(ctx).Model(of).Count(&n)
+				return n
+			}
+			task := func(id int64) model.Task {
+				return model.Task{ID: id, Status: "notstarted", CreatedAt: t0, UpdatedAt: t0}
+			}
+			if err := r.CreateTasks(ctx, []model.Task{task(100), task(100)}); err == nil || count(&model.Task{}) != 0 {
+				t.Fatalf("clash = %v, %d tasks", err, count(&model.Task{}))
+			}
+			if err := r.CreateTasks(ctx, []model.Task{task(100), task(101)}); err != nil {
+				t.Fatal(err)
+			}
+			if tasks, states := count(&model.Task{}), count(&model.TaskStateTransition{}); tasks != 2 || states != 2 {
+				t.Errorf("%d tasks, %d states", tasks, states)
+			}
+		})
+	}
+}
+
 func TestReleaseHookDelivery(t *testing.T) {
 	ctx := context.Background()
 	for name, r := range deliveryRepos(t) {

@@ -72,8 +72,8 @@ func checkLine(t *testing.T, l map[string]any, want map[string]any) {
 
 // A trigger firing and a workflow step running are the server's work for the
 // owner, set off by an event: each writes one line naming the trigger or step,
-// the event and the task it made, and the task's own writes are attributed
-// the same way. A run is not audited: each is an ordinary line, so a delivery
+// the event and the task it made, and the tasks are written as the server's
+// work for the owner. A run is not audited: each is an ordinary line, so a delivery
 // can be followed. Nothing of the event's payload reaches the log.
 func TestFiringIsLogged(t *testing.T) {
 	lines := captureRuns(t)
@@ -89,20 +89,19 @@ func TestFiringIsLogged(t *testing.T) {
 	ids.EXPECT().NextID().Return(int64(111))
 	ids.EXPECT().NextID().Return(int64(222))
 	sources := map[string]audit.Client{}
-	repo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, task model.Task) (model.Task, error) {
+	repo.EXPECT().CreateTasks(gomock.Any(), gomock.Any()).DoAndReturn(each(func(ctx context.Context, task model.Task) {
 		sources[task.Title], _ = audit.ClientFromContext(ctx)
-		return task, nil
-	}).Times(2)
+	}))
 	ps.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).Times(2)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42, Payload: "secret payload", WorkflowID: 7})
+	publish(t, c, entity.EventPublishedPayload{EventID: 42, Payload: "secret payload", WorkflowID: 7})
 
 	owner := b62(100)
-	if s := sources["step"]; s != (audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceWorkflowStep, UserID: owner}) {
-		t.Errorf("step task written by %+v", s)
-	}
-	if s := sources["trigger"]; s != (audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceEvent, UserID: owner}) {
-		t.Errorf("trigger task written by %+v", s)
+	// Stored together, so under one client: the first's.
+	for _, title := range []string{"step", "trigger"} {
+		if s := sources[title]; s != (audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceWorkflowStep, UserID: owner}) {
+			t.Errorf("%s task written by %+v", title, s)
+		}
 	}
 	got := lines()
 	if len(got) != 2 {
@@ -133,9 +132,12 @@ func TestAFailedFiringIsNotAudited(t *testing.T) {
 	}, nil)
 	repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).Return(model.Workspace{ID: 10, UserID: 100}, nil).Times(2)
 	ids.EXPECT().NextID().Return(int64(111)).Times(2)
-	repo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).Return(model.Task{}, errors.New("db down")).Times(2)
+	repo.EXPECT().CreateTasks(gomock.Any(), gomock.Any()).Return(errors.New("db down"))
+	repo.EXPECT().SystemGetTask(gomock.Any(), int64(111)).Return(model.Task{}, errRead)
 
-	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42, WorkflowID: 7})
+	if err := c.Publish(entity.EventPublishedPayload{EventID: 42, WorkflowID: 7}); err == nil {
+		t.Error("the publish was taken")
+	}
 	if got := lines(); len(got) != 0 {
 		t.Errorf("lines %v", got)
 	}
@@ -161,7 +163,7 @@ func TestFiringATargetIsLogged(t *testing.T) {
 	}, nil)
 
 	// Published by a hook's delivery, which the line names.
-	c.processEvent(context.Background(), entity.EventPublishedPayload{EventID: 42, DeliveryID: 9})
+	publish(t, c, entity.EventPublishedPayload{EventID: 42, DeliveryID: 9})
 
 	want := audit.Client{Actor: audit.ActorSystem, RequestSource: audit.RequestSourceEvent, UserID: b62(5)}
 	if len(clients) != 2 || clients[0] != want || clients[1] != want {

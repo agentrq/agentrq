@@ -82,6 +82,7 @@ type Repository interface {
 	// once the task's row is written; an error from store creates nothing.
 	CreateTaskStoring(ctx context.Context, t model.Task, store func(tx *gorm.DB, t model.Task) error) (model.Task, error)
 	CreateTask(ctx context.Context, t model.Task) (model.Task, error)
+	CreateTasks(ctx context.Context, tasks []model.Task) error
 	// CreateTaskWithMessages writes a task and its messages together, or
 	// neither.
 	CreateTaskWithMessages(ctx context.Context, t model.Task, msgs []model.Message) (model.Task, error)
@@ -1119,6 +1120,20 @@ func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store 
 		return model.Task{}, err
 	}
 	return t, nil
+}
+
+// CreateTasks stores every one of tasks, or none.
+func (r *repository) CreateTasks(ctx context.Context, tasks []model.Task) error {
+	return r.change(ctx, func(tx *gorm.DB) error { return createTasks(tx, tasks) })
+}
+
+func createTasks(tx *gorm.DB, tasks []model.Task) error {
+	for _, t := range tasks {
+		if err := createTask(tx, t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // createTask writes a new task's row and its first state in tx.
