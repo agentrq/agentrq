@@ -57,6 +57,30 @@ describe('finishPushDrop', () => {
     expect(b.marks.size).toBe(2)
   })
 
+  it('lets the next one try when a push service never answered the first', async () => {
+    vi.useFakeTimers()
+    const locks = oneByOne()
+    const b = browser(() => new Promise(() => {}))
+    const first = finishPushDrop({ ...b, locks })
+    const second = finishPushDrop({ ...b, locks })
+    await vi.advanceTimersByTimeAsync(PUSH_DROP_LIMIT_MS)
+    await expect(first).resolves.toBe(false)
+    b.held.sub.unsubscribe.mockResolvedValue(true)
+    const third = finishPushDrop({ ...b, locks })
+    await vi.advanceTimersByTimeAsync(PUSH_DROP_LIMIT_MS)
+    await second
+    await expect(third).resolves.toBe(true)
+    expect([...b.marks]).toEqual([])
+  })
+
+  it('takes no turn where nothing waits', async () => {
+    const locks = oneByOne()
+    const b = browser()
+    b.marks.clear()
+    await expect(finishPushDrop({ ...b, locks })).resolves.toBe(true)
+    expect(locks.request).not.toHaveBeenCalled()
+  })
+
   it('leaves the next person\'s own alone when another tab was first', async () => {
     const locks = oneByOne()
     const b = browser(async () => { b.held.sub = null; return true })

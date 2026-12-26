@@ -356,16 +356,19 @@ describe('createAgentRQApp', () => {
     signedInUser.mockResolvedValue(null)
   })
 
-  it('forgets nobody a second time when a read ends after they signed out here', async () => {
+  it('keeps what the sign-in page says when a read ends after they signed out here, and empties the caches again', async () => {
     const { forgetPerson } = await import('../src/composables/useForgetPerson')
     const { onForgetPerson } = await import('../src/utils/personState')
     createAgentRQApp({ history: createMemoryHistory() })
     const reset = vi.fn()
     const stop = onForgetPerson(reset)
     await forgetPerson({ signedOut: true })
+    const wiped = vi.fn(async () => true)
+    vi.stubGlobal('caches', { delete: wiped, has: async () => false })
     sessionEnded()
-    await new Promise((r) => setTimeout(r, 0))
+    await vi.waitFor(() => expect(wiped).toHaveBeenCalledWith('api-cache'))
     expect(reset).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
     stop()
   })
 

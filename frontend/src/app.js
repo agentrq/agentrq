@@ -251,12 +251,10 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
     try {
       await leave()
     } finally {
-      // A read still out when they signed out here: all of it is forgotten, and
-      // what the sign-in page now says is not theirs.
-      if (!alreadySignedOut()) {
-        forgetPersonState()
-        await forgetPerson()
-      }
+      // A read still out when they signed out here: what the sign-in page now
+      // says is not theirs. What another such read left in a cache is.
+      if (!alreadySignedOut()) forgetPersonState()
+      await forgetPerson()
     }
   })
   watchOtherTabs(leave)

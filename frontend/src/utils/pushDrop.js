@@ -41,14 +41,21 @@ async function drop({ registration, caches, unmarked }) {
  *   push service has not answered in time
  */
 export async function finishPushDrop({ registration, caches, locks = globalThis.navigator?.locks, unmarked = false }) {
-  const run = () => drop({ registration, caches, unmarked })
-  let timer
-  const late = new Promise((resolve) => { timer = setTimeout(resolve, PUSH_DROP_LIMIT_MS, false) })
+  if (!unmarked && !await pushDropMarked(caches)) return true
+  // The limit is on the work itself: a push service that never answers would
+  // keep the lock, and with it every later try.
+  const run = async () => {
+    let timer
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, PUSH_DROP_LIMIT_MS, false) })
+    try {
+      return await Promise.race([drop({ registration, caches, unmarked }), late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   try {
-    return await Promise.race([locks ? locks.request(PUSH_DROP_CACHE, run) : run(), late])
+    return await (locks ? locks.request(PUSH_DROP_CACHE, run) : run())
   } catch {
     return false
-  } finally {
-    clearTimeout(timer)
   }
 }
