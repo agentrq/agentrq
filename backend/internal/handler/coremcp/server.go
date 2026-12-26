@@ -831,7 +831,7 @@ func (s *WorkspaceServer) handleRespondToTask(ctx context.Context, req *mcp.Call
 		if err != nil {
 			return errorResponse(err), nil, nil
 		}
-		if permissionWaits(res.Task.Messages) {
+		if permissionWaits(res.Task) {
 			return errorResponse(errPermissionWaits), nil, nil
 		}
 	}

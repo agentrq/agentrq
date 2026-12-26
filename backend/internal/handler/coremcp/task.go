@@ -353,10 +353,14 @@ func textMessages(msgs []entity.Message) []entity.Message {
 	return out
 }
 
-// permissionWaits says whether a permission request among msgs still waits for
-// the person.
-func permissionWaits(msgs []entity.Message) bool {
-	return slices.ContainsFunc(msgs, func(m entity.Message) bool {
+// permissionWaits says whether a permission request of t still waits for the
+// person. As in the web app, none does on a completed or rejected task: a card
+// left pending there would refuse allow for good.
+func permissionWaits(t entity.Task) bool {
+	if t.Status == "completed" || t.Status == "rejected" {
+		return false
+	}
+	return slices.ContainsFunc(t.Messages, func(m entity.Message) bool {
 		meta, _ := m.Metadata.(map[string]any)
 		return meta["type"] == "permission_request" && meta["status"] == "pending"
 	})
