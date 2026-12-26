@@ -225,7 +225,23 @@ type (
 	}
 
 	UpdateWorkspaceRequest struct {
-		Workspace Workspace `json:"workspace"`
+		Workspace WorkspaceChanges `json:"workspace"`
+	}
+
+	// WorkspaceChanges is what a change to a workspace carries: a setting
+	// left out stays as it is, and one sent empty is emptied. An empty icon
+	// keeps the icon.
+	WorkspaceChanges struct {
+		Name                  *string               `json:"name"`
+		Description           *string               `json:"description"`
+		Icon                  string                `json:"icon"`
+		NotificationSettings  *NotificationSettings `json:"notificationSettings"`
+		AutoAllowedTools      []string              `json:"autoAllowedTools"`
+		AllowAllCommands      *bool                 `json:"allowAllCommands"`
+		ClearContextDefault   *bool                 `json:"clearContextDefault"`
+		SelfLearningLoopNote  *string               `json:"selfLearningLoopNote"`
+		InputSendDelaySeconds *int                  `json:"inputSendDelaySeconds"`
+		WorkingDirectory      *string               `json:"workingDirectory"`
 	}
 
 	GetWorkspaceResponse struct {

@@ -23,6 +23,8 @@ tool is added; don't trust it, count `createToolCatalogue(...)`'s length.
   `after` is only for a page the result creates. A draft in any text field holds
   the move and the toast offers "Show" — never navigate over unsaved input. A
   test fails for a write tool without one.
+- **Where a route replaces (a trigger, a scheduled task), the tool sends the
+  stored values for what it is not given**, or the rest is emptied.
 - Tools act as the signed-in user with their cookie, so they inherit exactly the
   user's permissions. The registration is withdrawn on logout because the page
   is not reloaded in between.
